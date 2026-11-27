@@ -1,0 +1,10 @@
+/* Larkspur's web app (T246: the demo reel's made-up project), the plant screen's before and after; invented */
+@font-face { font-family: 'Inter'; font-weight: 400; src: url('/fonts/inter-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-weight: 500; src: url('/fonts/inter-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-weight: 600; src: url('/fonts/inter-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-weight: 700; src: url('/fonts/inter-latin-700-normal.woff2') format('woff2'); }
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 1200px; height: 800px; overflow: hidden; font-family: 'Inter', sans-serif; -webkit-font-smoothing: antialiased; }
+.bar { height: 64px; display: flex; align-items: center; gap: 28px; padding: 0 40px; font-size: 15px; }
+.brand { font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; }
+.brand i { width: 22px; height: 22px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); display: block; }

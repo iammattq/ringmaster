@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8">
+<!-- T246 storyboard only: a stand-in for beat 8's real team windows (the real run is recorded after the storyboard's
+     Good). Four tiles in the board's dark ground and a mono face, marked as a stand-in. -->
+<style>
+  @font-face { font-family: 'Inter'; font-weight: 500; src: url('/fonts/inter-latin-500-normal.woff2') format('woff2'); }
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #09090a; color: #d8d4cc; }
+  .grid { position: absolute; inset: 56px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .t { background: #141312; border-radius: 12px; box-shadow: 0 0 0 1px rgba(255,255,255,0.07); padding: 18px 24px; overflow: hidden;
+    font: 17px/1.55 ui-monospace, 'JetBrains Mono', 'DejaVu Sans Mono', monospace; }
+  .h { font-family: 'Inter', sans-serif; font-weight: 500; font-size: 15px; color: #8d8d93; margin-bottom: 12px; }
+  .h b { color: #f5e9cf; font-weight: 500; }
+  .g { color: #8fbf8f; } .a { color: #f2af48; } .q { color: #8d8d93; } .c { color: #9db4ff; }
+  .tag { position: absolute; right: 64px; bottom: 18px; font: 500 14px 'Inter', sans-serif; color: #5d5d62; }
+</style>
+<div class="grid">
+  <div class="t"><div class="h"><b>larkspur-pm</b> · PM</div>
+    <div><span class="c">●</span> Reading eng2's report for T2</div><div class="q">  report: private/tasks/reports/T2.md</div>
+    <div><span class="c">●</span> Bash(git diff main...feat/morning-note --stat)</div><div class="q">  6 files changed, 214 insertions(+), 18 deletions(-)</div>
+    <div><span class="g">✓</span> Review: the note groups plants by room; quiet hours respected</div><div><span class="c">●</span> ringmaster merge T2</div><div class="g">  merged 8e41c07 into main</div></div>
+  <div class="t"><div class="h"><b>larkspur-eng1</b> · interface · feat/watering-rhythm</div>
+    <div><span class="c">●</span> Edit(src/schedule/rhythm.ts)</div><div class="q">  + const days = base * lightFactor(plant.window)</div>
+    <div><span class="c">●</span> Bash(pnpm vitest run --maxWorkers=2 src/schedule)</div><div class="g">  ✓ rhythm.test.ts (14 tests)</div>
+    <div><span class="c">●</span> git commit -m "T1 step 3: the rhythm follows the light"</div><div class="q">  [feat/watering-rhythm 9c4a6e1]</div></div>
+  <div class="t"><div class="h"><b>larkspur-eng2</b> · data · feat/morning-note</div>
+    <div><span class="c">●</span> report.sh question "T2: one note at 8:00, or one per plant?"</div><div class="a">  asked Sam as D1</div>
+    <div class="q">  … waiting</div><div><span class="g">✓</span> D1 answered: One note at 8:00</div>
+    <div><span class="c">●</span> Edit(src/notify/morning.ts)</div><div class="q">  + schedule.daily({ at: '08:00', quiet: user.quietHours })</div></div>
+  <div class="t"><div class="h"><b>larkspur-eng3</b> · design · design/plant-screen</div>
+    <div><span class="c">●</span> Write(src/plant/PlantScreen.tsx)</div><div class="q">  the photo leads; the next watering as one line</div>
+    <div><span class="c">●</span> ringmaster heavy t3 --kind capture --on pc</div><div class="g">  ✓ plant-before.png  plant-after.png</div>
+    <div><span class="c">●</span> report.sh look "L1: the plant screen, second pass"</div></div>
+</div>
+<div class="tag">stand-in: the real run's windows replace this after the storyboard's Good</div>

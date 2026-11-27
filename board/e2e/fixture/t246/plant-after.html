@@ -1,0 +1,42 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="app.css">
+<style>
+  body { background: #f6f1e8; color: #23302a; }
+  .bar { color: #23302a; }
+  .brand i { background: #3f7a4f; }
+  .bar a { color: #6c756f; text-decoration: none; }
+  .bar a.on { color: #23302a; font-weight: 600; }
+  main { display: grid; grid-template-columns: 560px 1fr; gap: 56px; padding: 12px 40px 40px; height: 736px; }
+  .photo { border-radius: 28px; overflow: hidden; height: 100%; }
+  .photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .side { display: flex; flex-direction: column; padding-top: 44px; }
+  .room { font-size: 15px; color: #6c756f; letter-spacing: 0.02em; }
+  h1 { margin: 8px 0 0; font-size: 64px; line-height: 1; font-weight: 600; letter-spacing: -0.035em; }
+  .latin { margin-top: 10px; font-size: 17px; color: #6c756f; font-style: italic; }
+  .next { margin-top: 44px; font-size: 30px; font-weight: 500; letter-spacing: -0.02em; line-height: 1.25; }
+  .next span { color: #3f7a4f; }
+  .sub { margin-top: 8px; font-size: 16px; color: #6c756f; }
+  .light { margin-top: 40px; display: flex; align-items: center; gap: 18px; }
+  .light svg { width: 76px; height: 44px; }
+  .light b { display: block; font-size: 17px; font-weight: 600; }
+  .light small { font-size: 15px; color: #6c756f; }
+  .fold { margin-top: 36px; border-top: 1px solid #e3dbcc; border-bottom: 1px solid #e3dbcc; padding: 16px 0; display: flex; justify-content: space-between; font-size: 16px; }
+  .fold i { font-style: normal; color: #6c756f; }
+  button { margin-top: auto; align-self: flex-start; font: inherit; font-size: 17px; font-weight: 600; padding: 16px 30px; border-radius: 999px; border: 0; background: #23302a; color: #f6f1e8; }
+</style>
+<div class="bar"><span class="brand"><i></i>Larkspur</span><a class="on">Plants</a><a>Today</a><a>Journal</a></div>
+<main>
+  <div class="photo"><img src="plant.svg" alt=""></div>
+  <div class="side">
+    <div class="room">LIVING ROOM · EAST WINDOW</div>
+    <h1>Rubber plant</h1>
+    <div class="latin">Ficus elastica</div>
+    <div class="next">Water it <span>tomorrow morning</span>.</div>
+    <div class="sub">Last watered six days ago. It drinks about once a week here.</div>
+    <div class="light">
+      <svg viewBox="0 0 76 44"><path d="M6 40 A 32 32 0 0 1 70 40" fill="none" stroke="#e3dbcc" stroke-width="7" stroke-linecap="round"/><path d="M6 40 A 32 32 0 0 1 56 15" fill="none" stroke="#3f7a4f" stroke-width="7" stroke-linecap="round"/></svg>
+      <div><b>Bright, indirect</b><small>Just right for a rubber plant</small></div>
+    </div>
+    <div class="fold"><span>Care notes</span><i>3 tips ›</i></div>
+    <button>Watered it</button>
+  </div>
+</main>

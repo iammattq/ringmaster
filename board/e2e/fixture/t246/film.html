@@ -1,0 +1,783 @@
+<!doctype html><meta charset="utf-8">
+<title>T246 round 3: the film</title>
+<link rel="icon" href="data:,">
+<!-- T246 round 2: the demo reel in its illustration style, a drawn pseudo UI (no screenshots of the real board, no real
+     terminal footage). The capture (e2e/t246-film.mjs) serves this page with the board's own ring and word mark at the
+     two markers below, then either steps window.render(t) frame by frame (the open and the snap, timed to the track) or
+     shows ?scene=<name> (a storyboard frame, the style frame, the sheet).
+     The track (music-take2.wav): 87.45 BPM, a bar 2.7444 s, a three-beat pickup, bar 1 at 2.378 s, the drums in on bar 4. -->
+<style>
+  @font-face { font-family: 'Inter'; font-weight: 400; src: url('/fonts/inter-latin-400-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Inter'; font-weight: 500; src: url('/fonts/inter-latin-500-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Inter'; font-weight: 600; src: url('/fonts/inter-latin-600-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Serif'; font-weight: 300; src: url('/local/serif-Light.ttf'); }
+  @font-face { font-family: 'Serif'; font-weight: 300; font-style: italic; src: url('/local/serif-LightItalic.ttf'); }
+  @font-face { font-family: 'Serif'; font-weight: 400; src: url('/local/serif-Regular.ttf'); }
+  /* the film's palette: a warm black, three greys of card, one cream (the word mark's), three signals */
+  :root { --ground: #0c0b0a; --panel: #171512; --col: #1c1916; --card: #2a2622; --card-hi: #37312b; --term: #191714;
+    --line: rgba(242,239,233,0.1); --line2: rgba(242,239,233,0.17); --ink: #f4f1eb; --muted: #a69e93; --faint: #706960;
+    --greek: rgba(242,239,233,0.19); --cream: #f5e9cf; --cobalt: #7d97ff; --amber: #eba53d; --green: #66b981;
+    --shadow: 0 32px 64px -24px rgba(0,0,0,0.75), 0 0 0 1px var(--line2); }
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--ground); color: var(--ink);
+    font-family: 'Inter', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  .abs { position: absolute; }
+  #stage { position: absolute; inset: 0; overflow: hidden; background: var(--ground); }
+  .g { display: inline-block; height: 10px; border-radius: 5px; background: var(--greek); vertical-align: middle; flex: none; }
+
+  /* the lockup: the launch page's ring over its word mark */
+  .lock { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: calc(var(--h) * 0.42); }
+  .lock .rm-su-ring { display: block; width: calc(var(--h) * 5 / 7); height: calc(var(--h) * 5 / 7); overflow: visible; fill: none;
+    color: var(--cream); stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
+  .lock .ring { stroke-dasharray: 23.333 10; stroke-dashoffset: 28.333; }
+  .lock .rm-su-word { display: block; width: calc(var(--h) * 644 / 184); height: var(--h); color: var(--cream); }
+  .ringico { display: block; }
+
+  /* a terminal: an AI session's window, its output as greeked runs and the odd plain line */
+  .tile { position: absolute; border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); background: var(--card); }
+  .tw { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .term { background: var(--term); }
+  .tbar { height: 46px; display: flex; align-items: center; gap: 10px; padding: 0 20px; border-bottom: 1px solid var(--line);
+    font-size: 17px; font-weight: 500; white-space: nowrap; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); flex: none; }
+  .tsub { color: var(--muted); font-weight: 400; }
+  .tmeta { margin-left: auto; color: var(--faint); font-weight: 400; font-size: 15px; }
+  .tbody { position: absolute; top: 47px; left: 0; right: 0; bottom: 0; overflow: hidden; }
+  .tbody.fade { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent calc(100% - 6px)); mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent calc(100% - 6px)); }
+  .tscroll { position: absolute; left: 24px; right: 24px; top: 0; }
+  .tl { height: 31px; display: flex; align-items: center; gap: 9px; font-size: 15px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .tl .p { color: var(--cobalt); } .tl .k { color: var(--green); } .tl .t { color: var(--ink); opacity: 0.82; }
+  .ask { position: absolute; left: 20px; right: 20px; bottom: 20px; border-radius: 12px; padding: 18px 20px 16px;
+    box-shadow: 0 0 0 1.5px var(--amber); background: rgba(235,165,61,0.06); }
+  .ask .ah { font-size: 14px; font-weight: 600; color: var(--amber); letter-spacing: 0.01em; }
+  .ask .aq { font-size: 21px; font-weight: 500; margin: 8px 0 12px; letter-spacing: -0.01em; }
+  .ask .ao { font-size: 17px; color: var(--muted); height: 30px; display: flex; align-items: center; gap: 12px; }
+  .ask .ao b { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; font-size: 13px;
+    font-weight: 600; color: var(--ink); background: rgba(242,239,233,0.08); }
+  .ask .aw { margin-top: 10px; display: flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 600; color: var(--amber); }
+  .ask .aw .dot { background: var(--amber); }
+
+  /* the board: the bar, Your work, three columns of cards */
+  .board { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 960px 540px; }
+  .top { position: absolute; left: 0; right: 0; top: 0; height: 72px; display: flex; align-items: center; gap: 14px; padding: 0 56px;
+    border-bottom: 1px solid var(--line); }
+  .proj { font-size: 21px; font-weight: 600; letter-spacing: -0.01em; }
+  .tabs { display: flex; gap: 4px; margin-left: 28px; padding: 4px; border-radius: 10px; background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
+  .tabs span { padding: 6px 14px; border-radius: 7px; font-size: 15px; font-weight: 500; color: var(--muted); }
+  .tabs span.on { background: var(--card-hi); color: var(--ink); }
+  .bell { margin-left: auto; position: relative; width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center;
+    background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
+  .badge { position: absolute; right: -6px; top: -6px; min-width: 20px; height: 20px; border-radius: 10px; background: var(--amber);
+    color: #1a1206; font-size: 12px; font-weight: 600; display: grid; place-items: center; }
+  .av { width: 40px; height: 40px; border-radius: 50%; background: #4a4037; color: var(--cream); display: grid; place-items: center; font-weight: 600; font-size: 16px; }
+  .yw { position: absolute; left: 56px; top: 96px; width: 1808px; height: 186px; border-radius: 18px; background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
+  .lbl { position: absolute; left: 24px; top: 16px; font-size: 16px; font-weight: 600; }
+  .lbl span, .ch span { color: var(--muted); font-weight: 400; margin-left: 8px; }
+  .colp { position: absolute; top: 306px; width: 586px; height: 742px; border-radius: 18px; background: var(--col); box-shadow: 0 0 0 1px var(--line); }
+  .ch { position: absolute; left: 22px; top: 20px; font-size: 16px; font-weight: 600; }
+  .card { width: 554px; height: 100px; box-sizing: border-box; padding: 15px 18px; background: var(--card); border-radius: 12px;
+    box-shadow: 0 0 0 1px var(--line); }
+  .bcard { position: absolute; }
+  .cr1 { display: flex; justify-content: space-between; align-items: center; height: 16px; font-size: 13px; color: var(--muted); }
+  .tag { display: inline-flex; align-items: center; gap: 7px; } .tag i { width: 7px; height: 7px; border-radius: 50%; }
+  .ct { font-size: 19px; font-weight: 500; margin-top: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.01em; }
+  .cr3 { display: flex; align-items: center; gap: 10px; margin-top: 10px; height: 18px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .who { padding: 1px 8px; border-radius: 6px; background: rgba(242,239,233,0.1); color: var(--ink); font-weight: 500; }
+  .prog { width: 120px; height: 5px; border-radius: 3px; background: rgba(242,239,233,0.13); overflow: hidden; flex: none; }
+  .prog b { display: block; height: 100%; background: var(--cobalt); border-radius: 3px; }
+  .card.dec { width: 520px; height: 116px; padding-top: 17px; box-shadow: 0 0 0 1.5px rgba(235,165,61,0.55); }
+  .pill { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 11px; font-size: 13px; font-weight: 600; }
+  .pill.amber { color: var(--amber); background: rgba(235,165,61,0.13); }
+  .pill.cob { color: var(--cobalt); background: rgba(125,151,255,0.14); }
+  .pill.green { color: var(--green); background: rgba(102,185,129,0.14); }
+  .warn { color: var(--amber); }
+
+  /* the film's words: one face, set large */
+  .type { position: absolute; left: 0; right: 0; text-align: center; font-weight: 600; font-size: 128px; letter-spacing: -0.04em; line-height: 1; }
+  .say { position: absolute; left: 0; right: 0; text-align: center; font-weight: 600; font-size: 76px; letter-spacing: -0.03em; line-height: 1.1; }
+  .say span, .label span { color: var(--muted); }
+  .label { position: absolute; left: 120px; top: 104px; font-weight: 600; font-size: 104px; letter-spacing: -0.04em; line-height: 1.02; }
+  .dim { position: absolute; inset: 0; background: var(--ground); pointer-events: none; }
+
+  /* the decide dialog */
+  .dlg { position: absolute; width: 940px; box-sizing: border-box; padding: 40px 44px 36px; border-radius: 22px; background: var(--card);
+    box-shadow: 0 50px 100px -30px rgba(0,0,0,0.85), 0 0 0 1px var(--line2); }
+  .dh { display: flex; align-items: center; gap: 14px; font-size: 16px; color: var(--muted); }
+  .dt { font-size: 38px; font-weight: 600; letter-spacing: -0.025em; margin: 22px 0 16px; line-height: 1.15; }
+  .dq { font-size: 21px; line-height: 1.5; color: var(--muted); margin-bottom: 28px; }
+  .opt { height: 72px; border-radius: 14px; display: flex; align-items: center; gap: 16px; padding: 0 22px; font-size: 22px; font-weight: 500;
+    box-shadow: 0 0 0 1px var(--line2); margin-bottom: 12px; }
+  .opt .k { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-size: 15px; font-weight: 600; background: rgba(242,239,233,0.07); }
+  .opt.rec { box-shadow: 0 0 0 2px var(--cobalt); background: rgba(125,151,255,0.07); }
+  .opt .pill { margin-left: auto; }
+  .send { margin-top: 26px; height: 64px; border-radius: 14px; background: var(--cobalt); color: #0d1230; display: grid; place-items: center; font-size: 21px; font-weight: 600; }
+
+  /* Velour, the music site the team builds: deep aubergine ink, brass, glowing sleeves; a display serif over Inter */
+  .vel { position: absolute; left: 0; top: 0; overflow: hidden; transform-origin: 0 0; color: #f6efe6; font-family: 'Inter'; }
+  .vel .sf { font-family: 'Serif', Georgia, serif; font-weight: 300; }
+  .vel .k { font-size: 13px; font-weight: 600; letter-spacing: 0.22em; color: #e0b97f; text-transform: uppercase; }
+  .vel .mu { color: #b3a7bd; }
+  .vmark { font-family: 'Serif', Georgia, serif; font-weight: 300; letter-spacing: -0.01em; }
+  .phone { position: absolute; border-radius: 64px; background: #1b1916; box-shadow: 0 60px 120px -40px rgba(0,0,0,0.8), 0 0 0 2px rgba(242,239,233,0.08); }
+  .phone .scr { position: absolute; inset: 16px; border-radius: 50px; overflow: hidden; }
+  .notch { position: absolute; left: 50%; top: 26px; width: 120px; height: 34px; border-radius: 17px; background: #0b0a09; transform: translateX(-50%); z-index: 5; }
+
+  /* the storyboard's sheet and the style frame */
+  .sheet h1, .style h1 { margin: 0; font-size: 44px; font-weight: 600; letter-spacing: -0.03em; }
+  .sheet h1 span, .style h1 span { color: var(--muted); font-weight: 400; }
+  .thumb { position: absolute; }
+  .thumb img { display: block; width: 100%; border-radius: 10px; box-shadow: 0 0 0 1px var(--line2); }
+  .thumb .cap { margin-top: 12px; font-size: 15px; line-height: 1.4; color: var(--muted); }
+  .thumb .cap b { color: var(--ink); font-weight: 600; }
+  .sw { display: inline-block; vertical-align: top; width: 100px; margin: 0 12px 16px 0; font-size: 13px; color: var(--muted); }
+  .sw i { display: block; height: 56px; border-radius: 10px; margin-bottom: 8px; box-shadow: 0 0 0 1px var(--line2); }
+  .h3 { font-size: 15px; font-weight: 600; color: var(--muted); margin: 0 0 14px; letter-spacing: 0.01em; }
+</style>
+<template id="marks"><!--RING--><!--WORD--></template>
+<div id="stage"></div>
+<script>
+const BEAT = 60 / 87.45, BAR = 4 * BEAT, T1 = 2.378;           // the track's grid: bar 1's downbeat after a 3-beat pickup
+const at = (bar, beat = 0) => T1 + (bar - 1) * BAR + beat * BEAT; // beat 0 = the downbeat
+const HIT = at(4), END = at(7) + 0.6;                              // the snap on the drums' entry; the test's end
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), span = (t, a, b) => clamp((t - a) / (b - a)), lerp = (a, b, p) => a + (b - a) * p;
+const bez = (x1, y1, x2, y2) => p => {
+  if (p <= 0) return 0; if (p >= 1) return 1;
+  let lo = 0, hi = 1, u = 0.5;
+  for (let i = 0; i < 48; i++) { u = (lo + hi) / 2; const x = 3 * (1 - u) ** 2 * u * x1 + 3 * (1 - u) * u * u * x2 + u ** 3; if (x < p) lo = u; else hi = u; }
+  return 3 * (1 - u) ** 2 * u * y1 + 3 * (1 - u) * u * u * y2 + u ** 3;
+};
+const expo = bez(0.16, 1, 0.3, 1), inout = bez(0.65, 0, 0.35, 1), push = bez(0.55, 0, 0.12, 1);
+const outc = p => 1 - (1 - p) ** 3, inc = p => p * p * p, back = p => { const c = 1.9; return 1 + (c + 1) * (p - 1) ** 3 + c * (p - 1) ** 2; };
+const rnd = seed => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+const el = (html) => { const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstElementChild; };
+const stage = document.getElementById('stage');
+const marks = document.getElementById('marks').content;
+const RING_SVG = () => marks.querySelector('.rm-su-ring').cloneNode(true), WORD_SVG = () => marks.querySelector('.rm-su-word').cloneNode(true);
+const ringIco = (px, c = 'var(--cream)') => `<svg class="ringico" width="${px}" height="${px}" viewBox="0 0 16 16"><path d="M 8 1.5 A 6.5 6.5 0 0 0 8 14.5 A 6.5 6.5 0 0 0 8 1.5" pathLength="100" fill="none" stroke="${c}" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="23.333 10" stroke-dashoffset="28.333"/></svg>`;
+const bellIco = `<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8.5a5 5 0 0 1 10 0c0 4 1.5 5.5 1.5 5.5h-13S5 12.5 5 8.5Z"/><path d="M8.3 16.5a1.8 1.8 0 0 0 3.4 0"/></svg>`;
+
+/* ---- the launch loop (board/index.html's #rm-startup script): the line rides a track, in, round the loop, out ---- */
+const R = 6.5, L = 2 * Math.PI * R, CX = 8, CY = 8, BY = CY + R, MOUTH = 40, IN = -(MOUTH + 1), OUT = 2 * L + MOUTH + 1;
+const f3 = n => n.toFixed(3);
+const on = s => (s <= 0 ? [CX + s, BY] : s >= L ? [CX + s - L, BY] : [CX + R * Math.sin(s / R), CY + R * Math.cos(s / R)]);
+const pt = s => { const [x, y] = on(s); return `${f3(x)} ${f3(y)}`; };
+const line = h => {
+  const a = h - L; let d = `M ${pt(a)}`;
+  if (a < 0) d += ` L ${pt(Math.min(h, 0))}`;
+  const s0 = Math.max(a, 0), s1 = Math.min(h, L);
+  if (s1 > s0) { const n = Math.max(1, Math.ceil((s1 - s0) / R / Math.PI - 1e-6)); for (let i = 1; i <= n; i++) d += ` A ${f3(R)} ${f3(R)} 0 0 0 ${pt(s0 + ((s1 - s0) * i) / n)}`; }
+  if (h > L) d += ` L ${pt(h)}`;
+  return d;
+};
+const lockup = (h, top) => {
+  const l = el(`<div class="lock" style="--h:${h}px;top:${top}px"></div>`);
+  const ring = RING_SVG(), word = WORD_SVG(); l.append(ring, word);
+  const path = ring.querySelector('.ring'); path.style.stroke = 'url(#rm-su-tunnel)'; path.style.strokeDashoffset = '11.667';
+  return { l, path, word, ride: hd => path.setAttribute('d', line(hd)) };
+};
+
+/* ---- Velour's cards, as the board draws them ---- */
+const KIND = { feature: 'var(--cobalt)', polish: '#c39af0', research: 'var(--green)', fix: 'var(--amber)' };
+const C = {
+  T1: ['Album pages: the record, the story, the sleeve', 'feature'], T2: ['One weekly letter: what\'s new on your shelf', 'feature'],
+  T3: ['The album screen, second pass', 'polish'], T4: ['Your library works offline and syncs', 'feature'],
+  T5: ['Liner notes, read along as it plays', 'feature'], T6: ['Lossless: what does a hi-res tier cost?', 'research'],
+  T7: ['The empty shelf: a first-run screen', 'polish'], T8: ['Share a listening room with a friend', 'feature'],
+  T9: ['Search by producer, label or year', 'feature'], T10: ['Release dates show a day early in Tokyo', 'fix'],
+};
+const cardHTML = (id, o = {}) => {
+  if (id === 'PM') return `<div class="card"><div class="cr1"><span class="tag" style="gap:9px">${ringIco(14)}<span style="color:var(--ink);font-weight:600">PM</span></span><span>2 min ago</span></div>
+    <div class="ct">${o.pm ?? 'Checking on eng4'}</div><div class="cr3"><span class="k" style="color:var(--green)">●</span>Merged T10 · briefed T1, T2, T3</div></div>`;
+  if (id === 'D1') return `<div class="card dec"><div class="cr1"><span class="pill amber">Decide</span><span>D1</span></div>
+    <div class="ct" style="font-size:20px;margin-top:12px">Weekly letter: one letter, or one per artist?</div><div class="cr3"><span class="who">eng2</span>asked 41 min ago · blocks T2</div></div>`;
+  const [title, kind] = C[id];
+  const p = o.step ? `<span class="prog"><b style="width:${(100 * o.step) / o.steps}%"></b></span>step ${o.step} of ${o.steps}` : '';
+  return `<div class="card"><div class="cr1"><span class="tag"><i style="background:${KIND[kind]}"></i>${kind}</span><span>${id}</span></div>
+    <div class="ct">${title}</div><div class="cr3">${o.who ? `<span class="who">${o.who}</span>` : ''}${o.note ?? p}</div></div>`;
+};
+// the board's layout, in its own 1920 x 1080 coordinates
+const COLX = i => 56 + i * 610, CARDY = k => 306 + 62 + k * 110;
+const SLOTS = {
+  D1: { x: 80, y: 146, w: 520, h: 116 },
+  T5: [0, 0], T6: [0, 1], T8: [0, 2], T7: [1, 0],
+  PM: [2, 0], T1: [2, 1], T2: [2, 2], T3: [2, 3], T4: [2, 4], T9: [2, 5],
+};
+const slot = id => { const s = SLOTS[id]; return Array.isArray(s) ? { x: COLX(s[0]) + 16, y: CARDY(s[1]), w: 554, h: 100 } : s; };
+const CARDO = { T1: { who: 'eng1', step: 3, steps: 4 }, T2: { who: 'eng2', note: '<span class="warn">● waiting on you · D1</span>' },
+  T3: { who: 'eng3', step: 2, steps: 3 }, T4: { who: 'eng4', step: 1, steps: 3 }, T9: { who: 'eng5', step: 1, steps: 2 },
+  T7: { note: 'queued' } };
+const boardHTML = (omit = [], o = {}) => {
+  const cols = [['Ideas', 3], ['Queued', 1], ['In progress', 6]].map(([n, c], i) => `<div class="colp" style="left:${COLX(i)}px"><div class="ch">${n}<span>${c}</span></div></div>`).join('');
+  const cards = Object.keys(SLOTS).filter(id => !omit.includes(id)).map(id => { const r = slot(id); return `<div class="bcard" data-id="${id}" style="left:${r.x}px;top:${r.y}px">${cardHTML(id, CARDO[id])}</div>`; }).join('');
+  return `<div class="board"><div class="top">${ringIco(26)}<span class="proj">velour</span><div class="tabs"><span class="on">Board</span><span>Releases</span><span>Decisions</span></div>
+    <div class="bell">${bellIco}<span class="badge" style="${o.badge === false ? 'display:none' : ''}">1</span></div><div class="av">S</div></div>
+    <div class="yw"><div class="lbl">Your work<span>1 needs you</span></div></div>${cols}${cards}</div>`;
+};
+
+/* ---- the six AI sessions ---- */
+const SESS = [
+  { who: 'eng1', what: 'album-pages', min: '48 min', card: 'T1', say: ['reading src/album/page.tsx', 'step 3: the sleeve leads the page', 'the story sits under the record', 'tests: 38 passed', 'commit 4c1e9a  the sleeve leads'] },
+  { who: 'eng3', what: 'album-screen', min: '36 min', card: 'T3', say: ['the sleeve leads; the tracklist in one column', 'setting the title in the serif', 'step 2 of 3', 'screenshot: album-after.png', 'commit 7d2e91  the sleeve, larger'] },
+  { who: 'eng4', what: 'offline-sync', min: '12 min', card: 'T4', say: ['your library, cached on the phone', 'a queue for changes made offline', 'step 1 of 3', 'tests: 12 passed', 'reading src/sync/queue.ts'] },
+  { who: 'eng5', what: 'search', min: '9 min', card: 'T9', say: ['an index of producers and labels', 'search "Calder" finds 3 records', 'step 1 of 2', 'tests: 9 passed', 'reading data/labels.json'] },
+  { who: 'PM', what: 'velour', min: '2 h 10 min', card: 'PM', say: ['reviewing T10: the release-date fix', 'merged T10: dates in the listener\'s time zone', 'briefed T3: the album screen', 'queued seven ideas from Sam', 'checking on eng4'] },
+  { who: 'eng2', what: 'weekly-letter', min: '41 min', card: 'D1', wait: true, say: ['the letter lists this week\'s releases, by artist', 'step 2 of 3', 'tests: 21 passed'] },
+];
+const termLines = (s, n, seed) => {
+  const r = rnd(seed); let h = ''; s.k = seed % s.say.length;
+  for (let i = 0; i < n; i++) {
+    const x = r();
+    if (x < 0.22) { const w = s.say[(s.k = (s.k + 1) % s.say.length)]; h += `<div class="tl"><span class="${w.startsWith('tests') || w.startsWith('merged') ? 'k' : 'p'}">${w.startsWith('tests') || w.startsWith('merged') ? '✓' : '›'}</span><span class="t">${w}</span></div>`; }
+    else { const k = 1 + Math.floor(r() * 3); let b = ''; for (let j = 0; j < k; j++) b += `<span class="g" style="width:${Math.round(36 + r() * (j ? 150 : 260))}px;${j === 0 && r() < 0.3 ? 'background:rgba(125,151,255,0.45)' : ''}"></span>`; h += `<div class="tl" style="padding-left:${r() < 0.35 ? 22 : 0}px">${b}</div>`; }
+  }
+  return h;
+};
+const termHTML = (s, i) => `<div class="term" style="position:absolute;inset:0"><div class="tbar"><i class="dot" style="${s.wait ? 'background:var(--amber)' : s.who === 'PM' ? 'background:var(--cream)' : ''}"></i><span>${s.who}</span><span class="tsub">${s.what}</span><span class="tmeta">${s.min}</span></div>
+  <div class="tbody${s.wait ? '' : ' fade'}">${s.wait ? `<div class="tscroll" style="top:10px">${['<div class="tl"><span class="p">›</span><span class="t">the letter lists this week\'s releases, by artist</span></div>', '<div class="tl"><span class="g" style="width:180px"></span><span class="g" style="width:90px"></span></div>', '<div class="tl"><span class="k">✓</span><span class="t">tests: 21 passed</span></div>', '<div class="tl"><span class="p">›</span><span class="t">one letter, or one per artist? asking</span></div>'].join('')}</div><div class="ask"><div class="ah">A question for you</div><div class="aq">Weekly letter: one letter, or one per artist?</div>
+  <div class="ao"><b>1</b>One letter on Friday</div><div class="ao"><b>2</b>A letter per artist</div><div class="aw"><i class="dot"></i>waiting 41 min</div></div>` : `<div class="tscroll">${termLines(s, 40, 7 + i * 13)}${termLines(s, 40, 7 + i * 13)}</div>`}</div></div>`;
+
+/* the mess's layouts: 1, 2, 4, then 6 windows; a window keeps its row and column from 2 x 2 to 3 x 2 */
+const M = 64, G = 24;
+const layout = (n, i) => {
+  if (n === 1) return { x: 440, y: 210, w: 1040, h: 660 };
+  if (n === 2) { const w = (1920 - 2 * M - G) / 2; return { x: M + i * (w + G), y: 230, w, h: 620 }; }
+  const h = (1080 - 2 * M - G) / 2, rc = [[0, 0], [0, 1], [1, 0], [1, 1], [0, 2], [1, 2]][i];
+  const w = n === 4 ? (1920 - 2 * M - G) / 2 : (1920 - 2 * M - 2 * G) / 3;
+  return { x: M + rc[1] * (w + G), y: M + rc[0] * (h + G), w, h };
+};
+const OPEN = [at(2, 0), at(2, 1), at(2, 2), at(2, 3)], COUNT = [1, 2, 4, 6];
+const lerpR = (a, b, p) => ({ x: lerp(a.x, b.x, p), y: lerp(a.y, b.y, p), w: lerp(a.w, b.w, p), h: lerp(a.h, b.h, p) });
+// the push-in: onto the waiting window's question
+const W6 = layout(6, 5), PUSH = { s: 2.15, fx: W6.x + W6.w / 2, fy: W6.y + W6.h - 128 };
+const PUSHA = at(3, 3), PUSHB = at(3, 3) + 0.6;
+const camAt = t => { const p = push(span(t, PUSHA, PUSHB)); const s = lerp(1, PUSH.s, p); return { s, tx: lerp(0, 960 - PUSH.fx * PUSH.s, p), ty: lerp(0, 600 - PUSH.fy * PUSH.s, p) }; };
+const camR = (r, c) => ({ x: r.x * c.s + c.tx, y: r.y * c.s + c.ty, w: r.w * c.s, h: r.h * c.s });
+
+/* ---- the film: built once, then render(t) sets every part for time t (pure: the same t, the same frame) ---- */
+let F = null, SG = null, FILMMODE = false; // FILMMODE: the whole film (no black dip at bar 7; the chapters after it)
+const build = () => {
+  stage.innerHTML = ''; SG = null;
+  const root = el('<div class="abs" style="inset:0"></div>'); stage.append(root);
+  const open = lockup(120, 392); const openWrap = el('<div class="abs" style="inset:0"></div>'); openWrap.append(open.l); root.append(openWrap);
+  const scene = el('<div class="abs" style="inset:0"></div>'); root.append(scene);
+  const board = el(boardHTML(SESS.map(s => s.card))); scene.append(board);
+  const bcards = [...board.querySelectorAll('.bcard')], badge = board.querySelector('.badge');
+  const tiles = SESS.map((s, i) => {
+    const t = el(`<div class="tile"><div class="tw tt">${termHTML(s, i)}</div><div class="tw tc">${cardHTML(s.card, CARDO[s.card])}</div></div>`);
+    scene.append(t);
+    return { el: t, term: t.querySelector('.tt'), card: t.querySelector('.tc'), scroll: t.querySelector('.tscroll'), s, speed: [46, 38, 54, 42, 30, 0][i] };
+  });
+  const dimT = el('<div class="dim" style="opacity:0"></div>'); scene.append(dimT);
+  const band = el('<div class="abs" style="left:0;right:0;top:330px;height:214px;background:linear-gradient(to bottom, rgba(12,11,10,0), rgba(12,11,10,0.92) 30%, rgba(12,11,10,0.92) 90%, rgba(12,11,10,0))"></div>'); root.append(band);
+  const type1 = el('<div class="type" style="top:394px">Six AI sessions.</div>'), type2 = el('<div class="type" style="top:394px">Which one needs you?</div>');
+  root.append(type1, type2);
+  const dimL = el('<div class="dim" style="opacity:0"></div>'); root.append(dimL);
+  const lock2 = lockup(96, 300); const lockWrap = el('<div class="abs" style="inset:0;transform-origin:960px 470px"></div>'); lockWrap.append(lock2.l);
+  const say = el('<div class="say" style="top:590px"><span style="display:inline-block;color:var(--ink)">Run the team.</span> <span style="display:inline-block">Keep the thread.</span></div>');
+  const [say1, say2] = say.children; lockWrap.append(say); root.append(lockWrap);
+  const black = el('<div class="dim" style="background:#000;opacity:0"></div>'); root.append(black);
+  F = { root, band, open, openWrap, scene, board, bcards, badge, tiles, dimT, type1, type2, dimL, lock2, lockWrap, say1, say2, black };
+};
+const show = (e, o, y = 0, s = 1) => { e.style.opacity = o; e.style.visibility = o <= 0.001 ? 'hidden' : 'visible'; e.style.transform = `translateY(${y}px) scale(${s})`; };
+
+window.render = t => {
+  if (!F) build();
+  // 1. the open: the word mark comes up, the line rides in on the pickup and fills the loop on bar 1's downbeat, holds,
+  // rolls out on beats 3 and 4 into the right tunnel, and the launch page's own wipe (left to right) takes it off
+  const o = F.open;
+  o.word.style.opacity = outc(span(t, 0.0, 1.1));
+  o.ride(t < at(1, 2) ? IN + (L - IN) * outc(span(t, BEAT * 0.47, at(1))) : L + (OUT - L) * inc(span(t, at(1, 2), at(1, 3) + 0.52)));
+  const wp = inout(span(t, at(1, 3), at(1, 3) + 0.62));
+  F.openWrap.style.webkitMaskImage = F.openWrap.style.maskImage = 'linear-gradient(to right, transparent 43.5%, #000 56.5%)';
+  F.openWrap.style.webkitMaskSize = F.openWrap.style.maskSize = '230% 100%';
+  F.openWrap.style.webkitMaskRepeat = F.openWrap.style.maskRepeat = 'no-repeat';
+  F.openWrap.style.webkitMaskPosition = F.openWrap.style.maskPosition = `${100 * (1 - wp)}% 0`;
+  F.openWrap.style.visibility = t < at(2) ? 'visible' : 'hidden';
+
+  // 2. the mess, then the snap: each window in screen space
+  const c = camAt(t), freeze = Math.min(t, at(3, 2));
+  const settle = t < HIT ? 1.04 : lerp(1.04, 1, expo(span(t, HIT, HIT + BAR * 0.95)));
+  const toScreen = r => ({ x: 960 + (r.x - 960) * settle, y: 540 + (r.y - 540) * settle, w: r.w * settle, h: r.h * settle });
+  F.tiles.forEach((T, i) => {
+    let j = -1; for (let k = 0; k < OPEN.length; k++) if (t >= OPEN[k]) j = k;
+    const born = COUNT.findIndex(n => n > i), bornT = OPEN[born];
+    if (j < born) { show(T.el, 0); return; }
+    const from = j > born ? layout(COUNT[j - 1], i) : layout(COUNT[j], i);
+    const world = lerpR(from, layout(COUNT[j], i), expo(span(t, OPEN[j], OPEN[j] + 0.6)));
+    let r = camR(world, c), e = 0;
+    const appear = expo(span(t, bornT, bornT + 0.5));
+    if (t >= HIT) {
+      // the snap: every window flies to its card, the waiting one first, then outward from it
+      const start = camR(layout(6, i), camAt(HIT)), d = [0.1, 0.08, 0.04, 0.03, 0.06, 0][i];
+      e = expo(span(t, HIT + d, HIT + d + 0.72));
+      r = lerpR(start, toScreen(slot(T.s.card)), e);
+    }
+    T.el.style.left = r.x + 'px'; T.el.style.top = r.y + 'px'; T.el.style.width = r.w + 'px'; T.el.style.height = r.h + 'px';
+    T.el.style.borderRadius = lerp(14 * c.s, 12 * settle, e) + 'px';
+    const sc = lerp(0.94, 1, appear);
+    T.el.style.opacity = appear; T.el.style.visibility = 'visible';
+    T.el.style.transform = `scale(${sc})`;
+    const ws = t >= HIT ? r.w / layout(6, i).w : c.s;
+    T.term.style.width = world.w + 'px'; T.term.style.height = world.h + 'px'; T.term.style.transform = `scale(${ws})`;
+    T.term.style.opacity = 1 - span(e, 0.04, 0.42);
+    const cw = slot(T.s.card).w; T.card.style.width = cw + 'px'; T.card.style.transform = `scale(${r.w / cw})`;
+    T.card.style.opacity = span(e, 0.3, 0.7);
+    if (T.scroll && !T.s.wait) T.scroll.style.transform = `translateY(${-((Math.floor(freeze * T.speed / 31) * 31) % (40 * 31))}px)`; // a terminal scrolls a whole line at a time
+    T.el.style.boxShadow = '';
+  });
+  // the board around the cards: in just after the hit, settling with them; the bell's badge pops on beat 3
+  F.board.style.transform = `scale(${settle})`;
+  F.board.style.opacity = t < HIT ? 0 : outc(span(t, HIT + 0.05, HIT + 0.5));
+  F.bcards.forEach((b, k) => { const p = expo(span(t, HIT + 0.12 + k * 0.035, HIT + 0.62 + k * 0.035)); b.style.opacity = p; b.style.transform = `translateY(${16 * (1 - p)}px)`; });
+  const bp = span(t, at(4, 2), at(4, 2) + 0.4); F.badge.style.transform = `scale(${t < at(4, 2) ? 0 : back(bp)})`;
+  const d1 = F.tiles[5].el, glow = t < at(4, 2) ? 0 : Math.sin(Math.PI * span(t, at(4, 2), at(4, 2) + 0.9));
+  d1.style.boxShadow = `0 0 0 ${1.5 + 3 * glow}px rgba(235,165,61,${0.25 + 0.45 * glow}), 0 0 ${60 * glow}px rgba(235,165,61,${0.3 * glow}), 0 20px 40px -20px rgba(0,0,0,0.6)`;
+
+  // 3. the words over the mess: tiles dim under them; the question on beat 3 (the track goes quiet), out for the push
+  F.dimT.style.opacity = 0.62 * (outc(span(t, at(3), at(3) + 0.3)) - outc(span(t, at(3, 3), at(3, 3) + 0.3)));
+  const a1 = expo(span(t, at(3), at(3) + 0.5)), x1 = span(t, at(3, 2) - 0.12, at(3, 2) + 0.08);
+  show(F.type1, a1 * (1 - x1), 30 * (1 - a1) - 20 * x1);
+  const a2 = expo(span(t, at(3, 2), at(3, 2) + 0.5)), x2 = span(t, at(3, 3), at(3, 3) + 0.2);
+  show(F.type2, a2 * (1 - x2), 30 * (1 - a2) - 20 * x2);
+  show(F.band, Math.max(a1 * (1 - x1), a2 * (1 - x2)));
+
+  // 4. the lockup: the board dims and blurs on bar 4's last beat while the line rides in again, filling the loop on
+  // bar 5's downbeat as the word mark lands; the line on beats 3 and 4; a slow push through bar 6; black on its last beat
+  const dl = inout(span(t, at(4, 3), at(5) + 0.15));
+  F.dimL.style.opacity = 0.84 * dl;
+  F.scene.style.filter = dl > 0 ? `blur(${(11 * dl).toFixed(2)}px)` : 'none';
+  const l2 = F.lock2; l2.l.style.visibility = t < at(4, 3) ? 'hidden' : 'visible';
+  l2.ride(IN + (L - IN) * outc(span(t, at(4, 3), at(5))));
+  const wl = expo(span(t, at(5), at(5) + 0.7)); l2.word.style.opacity = wl; l2.word.style.transform = `translateY(${18 * (1 - wl)}px)`;
+  const s1 = expo(span(t, at(5, 2), at(5, 2) + 0.6)), s2 = expo(span(t, at(5, 3), at(5, 3) + 0.6));
+  show(F.say1, s1, 26 * (1 - s1)); show(F.say2, s2, 26 * (1 - s2));
+  F.lockWrap.style.transform = `scale(${1 + 0.022 * span(t, at(5, 2), at(7))})`;
+  F.black.style.opacity = FILMMODE ? 0 : inout(span(t, at(6, 3), at(7)));
+  if (FILMMODE) renderSegs(t);
+};
+
+/* ---- the storyboard's static frames ---- */
+let TGT = null;
+const A = (html) => { const d = document.createElement('div'); d.innerHTML = html.trim(); (TGT || stage).append(...d.children); };
+/* ---- Velour, the music site the team builds: drawn sleeves, a deep aubergine ground, brass, a display serif over Inter ---- */
+let AID = 0;
+// a sleeve: a sunset over water, in four moods (sky top, mid, low, horizon; the sun; the sea's foot)
+const ART = { tide: ['#2a1240', '#7a2a6a', '#d9547a', '#f6a25e', '#ffe2b6', '#1d0f2c'], teal: ['#0d1c30', '#1c4762', '#3f8f97', '#a6d6c3', '#f4f1dc', '#0a1624'],
+  rose: ['#2b1020', '#6e2443', '#c25a74', '#f2b4a6', '#fff0e2', '#1c0a16'], ink: ['#15131d', '#2c2a47', '#4d5290', '#aca6dc', '#f3effc', '#0e0d16'] };
+const art = (v = 'tide') => {
+  const [a, b, c, d, sun, sea] = ART[v], id = 'a' + AID++;
+  return `<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice" style="display:block;width:100%;height:100%">
+    <defs><linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="0.5" stop-color="${b}"/><stop offset="0.8" stop-color="${c}"/><stop offset="1" stop-color="${d}"/></linearGradient>
+    <linearGradient id="${id}w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}"/><stop offset="0.5" stop-color="${b}"/><stop offset="1" stop-color="${sea}"/></linearGradient>
+    <radialGradient id="${id}g" cx="0.5" cy="0.64" r="0.46"><stop offset="0" stop-color="${sun}" stop-opacity="0.5"/><stop offset="1" stop-color="${sun}" stop-opacity="0"/></radialGradient></defs>
+    <rect width="100" height="64" fill="url(#${id}s)"/><circle cx="50" cy="64" r="16" fill="${sun}"/><rect y="64" width="100" height="36" fill="url(#${id}w)"/>
+    ${[66.6, 69.6, 73.2, 77.6, 83].map((y, i) => `<rect x="${50 - (15 - i * 2.6)}" y="${y}" width="${2 * (15 - i * 2.6)}" height="${(1.25 - i * 0.14).toFixed(2)}" rx="0.6" fill="${sun}" opacity="${(0.9 - i * 0.15).toFixed(2)}"/>`).join('')}
+    <rect width="100" height="100" fill="url(#${id}g)"/></svg>`;
+};
+const VBG = 'radial-gradient(900px 640px at 22% 44%, rgba(217,84,122,0.30), transparent 70%), radial-gradient(760px 520px at 88% 6%, rgba(132,70,150,0.26), transparent 70%), linear-gradient(160deg, #2e1733 0%, #1a1020 55%, #110b15 100%)';
+const TRACKS = [['Low Tide', '4:12'], ['Salt Light', '3:48'], ['The Long Field', '5:06'], ['Harbour, Late', '4:31'], ['Glass Water', '3:57']];
+const tri = (d, c = '#1c1220') => `<svg width="${d}" height="${d}" viewBox="0 0 10 10"><path d="M2.6 1.2 L8.9 5 L2.6 8.8 Z" fill="${c}"/></svg>`;
+const playBtn = (d, pause = false) => `<span style="width:${d}px;height:${d}px;border-radius:50%;background:#e0b97f;display:grid;place-items:center;flex:none;box-shadow:0 14px 34px -10px rgba(224,185,127,0.6)">${pause ? `<svg width="${d * 0.32}" height="${d * 0.32}" viewBox="0 0 10 10"><rect x="1.8" y="1" width="2.2" height="8" rx="0.6" fill="#1c1220"/><rect x="6" y="1" width="2.2" height="8" rx="0.6" fill="#1c1220"/></svg>` : tri(d * 0.36)}</span>`;
+// the album page, after: 1280 x 800, its own coordinates
+const vAlbum = () => `<div class="vel" style="width:1280px;height:800px;background:${VBG}">
+  <div class="abs" style="left:56px;right:56px;top:0;height:78px;display:flex;align-items:center;gap:44px;border-bottom:1px solid rgba(246,239,230,0.08)">
+    <span class="vmark" style="font-size:34px">Velour</span><span style="display:flex;gap:30px;font-size:15px;font-weight:500" class="mu"><span style="color:#f6efe6">Listen</span><span>Rooms</span><span>Letters</span></span>
+    <span style="margin-left:auto;width:250px;height:40px;border-radius:20px;background:rgba(246,239,230,0.07);box-shadow:inset 0 0 0 1px rgba(246,239,230,0.1);display:flex;align-items:center;padding:0 18px;box-sizing:border-box;font-size:14px;color:#8f8399">Search records</span>
+    <span style="width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,#e9c58d,#8f5f36)"></span></div>
+  <div class="abs" style="left:56px;top:126px;width:452px;height:452px;border-radius:4px;overflow:hidden;box-shadow:0 50px 120px -30px rgba(217,84,122,0.65),0 0 0 1px rgba(255,255,255,0.06)">${art('tide')}</div>
+  <div class="abs k" style="left:570px;top:142px">Album · 2026</div>
+  <div class="abs sf" style="left:562px;top:166px;font-size:116px;line-height:1;letter-spacing:-0.025em;white-space:nowrap">Low Tide</div>
+  <div class="abs" style="left:570px;top:304px;font-size:25px;font-weight:500;letter-spacing:-0.01em">Ines Calder</div>
+  <div class="abs mu" style="left:570px;top:342px;font-size:15px">9 songs · 41 min · Lossless</div>
+  <div class="abs" style="left:570px;top:388px;display:flex;align-items:center;gap:16px">${playBtn(64)}<span style="height:44px;padding:0 22px;border-radius:22px;box-shadow:inset 0 0 0 1px rgba(246,239,230,0.24);display:grid;place-items:center;font-size:15px;font-weight:500">Save to shelf</span></div>
+  <div class="abs" style="left:570px;right:56px;top:488px">${TRACKS.map(([n, d], i) => `<div style="height:50px;display:flex;align-items:center;gap:24px;border-top:1px solid rgba(246,239,230,0.09);font-size:16px"><span style="width:20px;font-variant-numeric:tabular-nums;color:${i ? '#8f8399' : '#e0b97f'}">${String(i + 1).padStart(2, '0')}</span><span style="font-weight:500;${i ? '' : 'color:#e0b97f'}">${n}</span><span class="mu" style="margin-left:auto;font-variant-numeric:tabular-nums">${d}</span></div>`).join('')}</div>
+  <div class="abs k" style="left:56px;top:622px;color:#9a8ea4">More on Velour</div>
+  <div class="abs" style="left:56px;top:654px;display:flex;gap:22px">${['teal', 'rose', 'ink'].map(v => `<div style="width:118px;height:118px;border-radius:3px;overflow:hidden">${art(v)}</div>`).join('')}</div></div>`;
+// the album page, before: a stock template, flat grey, the sleeve small, the default blue
+const vBefore = () => `<div class="vel" style="width:1280px;height:800px;background:#29292c;color:#e4e4e6">
+  <div class="abs" style="left:0;right:0;top:0;height:62px;background:#323235;display:flex;align-items:center;padding:0 40px;gap:30px;font-size:17px">
+    <b style="font-weight:600">velour</b><span style="color:#97979c;font-size:14px;display:flex;gap:22px"><span>Home</span><span>Browse</span><span>Library</span></span><span style="margin-left:auto;width:210px;height:32px;border-radius:4px;background:#404044"></span></div>
+  <div class="abs" style="left:40px;top:102px;width:184px;height:184px;overflow:hidden;filter:saturate(0.5) brightness(0.8)">${art('tide')}</div>
+  <div class="abs" style="left:252px;top:110px;font-size:34px;font-weight:600">Low Tide</div>
+  <div class="abs" style="left:252px;top:158px;font-size:16px;color:#97979c">Ines Calder · 9 songs</div>
+  <div class="abs" style="left:252px;top:216px;height:42px;padding:0 28px;border-radius:4px;background:#3b82f6;color:#fff;font-size:15px;font-weight:600;display:grid;place-items:center">Play</div>
+  <div class="abs" style="left:40px;right:40px;top:326px">${[220, 160, 260, 190, 240, 170, 210, 150].map((w, i) => `<div style="height:52px;display:flex;align-items:center;gap:24px;border-top:1px solid rgba(255,255,255,0.07)"><span style="color:#77777c;font-size:14px;width:16px">${i + 1}</span><span class="g" style="background:rgba(255,255,255,0.14);width:${w}px"></span><span class="g" style="background:rgba(255,255,255,0.09);width:40px;margin-left:auto"></span></div>`).join('')}</div></div>`;
+const appScreen = (kind, w) => `<div class="abs" style="left:0;top:0;width:1280px;height:800px;transform:scale(${w / 1280});transform-origin:0 0">${kind === 'after' ? vAlbum() : vBefore()}</div>`;
+// now playing, on a phone: 458 x 948; the Friday letter arrives over it
+const vNote = () => `<div class="abs" style="left:14px;right:14px;top:62px;border-radius:24px;background:#faf5ee;box-shadow:0 18px 44px -14px rgba(0,0,0,0.7);padding:16px 18px;display:flex;gap:14px;align-items:center">
+    <div style="width:46px;height:46px;border-radius:12px;background:linear-gradient(160deg,#3d1f3e,#170f1d);display:grid;place-items:center;color:#e0b97f;font-family:'Serif',Georgia,serif;font-size:30px;font-weight:300;flex:none">V</div>
+    <div style="color:#1f1622;font-family:'Inter'"><div style="font-size:14px;font-weight:600;display:flex;gap:8px">Velour<span style="font-weight:400;color:#7d7280">Friday 8:00</span></div><div style="font-size:16px;margin-top:3px;line-height:1.3">Your letter: 6 new records on your shelf.</div></div></div>`;
+const vPlaying = (note = true, pos = 96 / 252) => `<div class="vel" style="width:458px;height:948px;background:radial-gradient(440px 440px at 50% 38%, rgba(217,84,122,0.45), transparent 70%), linear-gradient(180deg,#2e1733,#160e1b 72%,#100a14)">
+  <div class="abs" style="left:34px;right:34px;top:86px;display:flex;justify-content:space-between;align-items:center"><span class="mu" style="font-size:20px">⌄</span><span class="k" style="font-size:11px">Now playing</span><span class="mu" style="font-size:20px;letter-spacing:2px">···</span></div>
+  <div class="abs" style="left:34px;top:176px;width:390px;height:390px;border-radius:6px;overflow:hidden;box-shadow:0 44px 90px -24px rgba(217,84,122,0.7)">${art('tide')}</div>
+  <div class="abs sf" style="left:34px;top:598px;font-size:50px;line-height:1;letter-spacing:-0.02em">Low Tide</div>
+  <div class="abs" style="left:34px;top:660px;font-size:19px;font-weight:500">Ines Calder</div>
+  <div class="abs" style="left:34px;right:34px;top:716px;height:4px;border-radius:2px;background:rgba(246,239,230,0.14)"><b class="vpos" style="display:block;height:100%;width:${pos * 100}%;border-radius:2px;background:#e0b97f"></b></div>
+  <div class="abs mu" style="left:34px;right:34px;top:730px;display:flex;justify-content:space-between;font-size:13px;font-variant-numeric:tabular-nums"><span class="vtime">${Math.floor(pos * 252 / 60)}:${String(Math.floor(pos * 252) % 60).padStart(2, '0')}</span><span>4:12</span></div>
+  <div class="abs" style="left:34px;right:34px;top:776px;display:flex;justify-content:center;align-items:center;gap:58px">
+    <svg width="30" height="30" viewBox="0 0 20 20"><path d="M17 4 L9 10 L17 16 Z M9 4 L1 10 L9 16 Z" fill="#f6efe6"/></svg>${playBtn(78, true)}<svg width="30" height="30" viewBox="0 0 20 20"><path d="M3 4 L11 10 L3 16 Z M11 4 L19 10 L11 16 Z" fill="#f6efe6"/></svg></div>
+  <div class="abs mu" style="left:0;right:0;top:892px;text-align:center;font-size:13px;letter-spacing:0.04em">Lossless · 24-bit · up next: Salt Light</div>
+  ${note ? vNote() : ''}</div>`;
+const phone = (x, y, w, h, inner, rot = 0) => `<div class="phone" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;transform:rotate(${rot}deg)"><div class="notch"></div><div class="scr">${inner}</div></div>`;
+const SCENES = {
+  open: () => { build(); render(at(1, 1)); },
+  mess: () => { build(); render(at(3) + 0.42); },
+  push: () => { build(); render(PUSHB - 0.02); },
+  snap: () => { build(); render(HIT + 0.2); },
+  board: () => { build(); render(at(4, 3) - 0.02); },
+  lockup: () => { build(); render(at(6)); },
+};
+
+/* ---- the chapters, bars 7–26: each built once into its own root; an element with data-in="<beat>" enters on that beat of
+   its chapter (data-k: up, rise, right, left, pop, fade), a slow push runs under each chapter, the cuts land on downbeats,
+   and each chapter's tick does its own moves (typing, the slider, a press, a count) ---- */
+const FEND = 74.0, Q1 = 'Weekly letter: one letter, or one per artist?';                                                   // the track's end
+const SEGS = [['ch1', 7, 10], ['ch2', 10, 13], ['ch3', 13, 16], ['ch4', 16, 19], ['ch5', 19, 22], ['payoff', 22, 24], ['close', 24, 0]];
+const SEGB = {}, TICK = {};
+const buildSegs = () => {
+  const host = el('<div class="abs" style="inset:0"></div>'); stage.append(host);
+  SG = SEGS.map(([name, a, b]) => {
+    const root = el(`<div class="abs" style="inset:0;overflow:hidden;background:var(--ground);color:var(--ink);visibility:hidden"></div>`);
+    const inner = el('<div class="abs" style="inset:0;transform-origin:960px 540px"></div>'); root.append(inner); host.append(root);
+    TGT = inner; const ext = SEGB[name]() || {}; TGT = null;
+    const items = [...root.querySelectorAll('[data-in]')].map(e => ({ e, b: Number(e.dataset.in), k: e.dataset.k || 'up', base: e.style.transform || '' }));
+    const x = { ...ext }; root.querySelectorAll('[data-x]').forEach(e => { x[e.dataset.x] = e; });
+    return { name, a: at(a), b: b ? at(b) : 1e9, root, inner, items, x };
+  });
+};
+const ENT = 0.6;
+const enter = (it, lt) => {
+  const d = (lt - it.b) * BEAT, e = expo(clamp(d / ENT));
+  let o = e, tr = '';
+  if (it.k === 'up') tr = `translateY(${46 * (1 - e)}px)`;
+  else if (it.k === 'rise') tr = `translateY(${300 * (1 - e)}px)`;
+  else if (it.k === 'right') tr = `translateX(${140 * (1 - e)}px)`;
+  else if (it.k === 'left') tr = `translateX(${-70 * (1 - e)}px)`;
+  else if (it.k === 'pop') { tr = `scale(${d <= 0 ? 0.6 : 0.6 + 0.4 * back(clamp(d / 0.42))})`; o = clamp(d / 0.1); }
+  else if (it.k === 'fade') o = outc(clamp(d / ENT));
+  it.e.style.opacity = o;   // opacity only: a child's visibility would show through a hidden panel
+  it.e.style.transform = `${tr} ${it.base}`;
+};
+const renderSegs = t => {
+  if (!SG) buildSegs();
+  F.root.style.visibility = t < at(7) ? 'visible' : 'hidden';
+  SG.forEach(S => {
+    const live = t >= S.a && t < S.b;
+    S.root.style.visibility = live ? 'visible' : 'hidden';
+    if (!live) return;
+    const lt = (t - S.a) / BEAT;
+    S.items.forEach(it => enter(it, lt));
+    S.inner.style.transform = `scale(${1 + 0.03 * (1 - (1 - span(t, S.a, Math.min(S.b, S.a + 12 * BEAT))) ** 2)})`; // the drift eases out from the cut, no linear move
+    TICK[S.name]?.(S.x, lt, t, S);
+  });
+};
+const press = (lt, b) => 1 - 0.05 * Math.sin(Math.PI * span(lt, b, b + 0.5));
+
+// ch1, bars 7–9: an idea typed, the PM briefs it, the work fills In progress, commits land
+const IDEA = 'Album pages: the record, the story, the sleeve';
+SEGB.ch1 = () => {
+  A(`<div class="label" data-in="0">You have ideas.<br><span data-in="2" style="display:inline-block">It has a team.</span></div>`);
+  A(`<div class="abs" data-in="1" style="left:120px;top:470px;width:820px;height:150px;border-radius:18px;background:var(--card);box-shadow:var(--shadow);padding:26px 30px;box-sizing:border-box">
+    <div style="font-size:15px;color:var(--muted);font-weight:600">New idea</div><div style="font-size:29px;font-weight:500;margin-top:16px;letter-spacing:-0.015em;white-space:nowrap"><span data-x="typed"></span><span data-x="caret" style="display:inline-block;width:3px;height:33px;background:var(--cobalt);vertical-align:-6px;margin-left:3px"></span></div></div>`);
+  A(`<svg class="abs" data-in="3.5" data-k="fade" style="left:500px;top:620px" width="60" height="60"><path d="M30 4 V56" stroke="var(--cobalt)" stroke-width="2.5" stroke-dasharray="2 9" stroke-linecap="round"/></svg>`);
+  A(`<div class="abs" data-in="4" style="left:120px;top:680px;width:820px;border-radius:18px;background:var(--card);box-shadow:var(--shadow);padding:24px 30px 26px;box-sizing:border-box">
+    <div style="display:flex;align-items:center;gap:12px;font-size:17px;font-weight:600">${ringIco(20)}PM<span style="color:var(--muted);font-weight:400;margin-left:auto;font-size:15px">now</span></div>
+    <div style="font-size:24px;font-weight:500;margin:14px 0 18px;letter-spacing:-0.01em">Briefing T1, T2 and T3</div>
+    <div style="display:flex;gap:10px">${['T1 → eng1', 'T2 → eng2', 'T3 → eng3'].map((s, i) => `<span class="pill cob" data-in="${5 + i / 3}" data-k="pop" style="height:30px;font-size:15px;padding:0 12px">${s}</span>`).join('')}</div></div>`);
+  A(`<div class="colp" data-in="5" data-k="right" style="left:1040px;top:110px;width:780px;height:900px"><div class="ch" style="font-size:20px;left:28px;top:26px">In progress<span>3</span></div></div>`);
+  [['T1', 'eng1', 3, 4, '4c1e9a  step 3: the sleeve leads the page'], ['T2', 'eng2', 2, 3, '91b0d2  the letter lists this week\'s releases'], ['T3', 'eng3', 2, 3, '7d2e91  the sleeve, larger']].forEach(([id, who, st, n, cm], k) => {
+    A(`<div class="abs" data-in="${6 + k}" data-k="right" style="left:1064px;top:${180 + k * 270}px;transform:scale(1.32);transform-origin:0 0">${cardHTML(id, { who, step: st, steps: n })}</div>`);
+    A(`<div class="abs" data-in="${9 + k * 0.5}" data-k="left" style="left:1076px;top:${180 + k * 270 + 148}px;font-size:19px;color:var(--muted);display:flex;gap:12px;align-items:center"><span style="color:var(--green)">●</span><span style="color:var(--ink)">${cm.slice(0, 6)}</span>${cm.slice(7)}</div>`);
+  });
+};
+TICK.ch1 = (x, lt) => {
+  x.typed.textContent = IDEA.slice(0, Math.round(IDEA.length * clamp((lt - 1.25) / 2.3)));
+  x.caret.style.opacity = lt < 3.7 || Math.floor(lt * 2) % 2 === 0 ? 1 : 0;
+};
+
+// ch2, bars 10–12: the board dims, the bell, the question slides in; the PM's pick; it waits for you (sent from the phone in ch4)
+SEGB.ch2 = () => {
+  A(`<div class="abs" data-x="board" style="inset:0">${boardHTML([])}</div>`);
+  A(`<div class="dim" data-x="dim" style="opacity:0"></div>`);
+  A(`<div class="label" data-in="1.5" style="top:150px">Only what<br>needs you<br><span data-in="2.5" style="display:inline-block">reaches you.</span></div>`);
+  A(`<div class="dlg" data-in="2" data-k="rise" style="left:880px;top:150px"><div class="dh"><span class="pill amber">Decide</span><span>D1 · eng2 asked · blocks T2</span></div>
+    <div class="dt">${Q1}</div>
+    <div class="dq">One letter on Friday lists every new release on your shelf; a letter per artist comes the day each one drops. One letter is quieter.</div>
+    <div class="opt" data-in="4" data-x="rec"><span class="k">1</span>One letter on Friday<span class="pill cob" data-in="5.5" data-k="pop">PM recommends</span></div>
+    <div class="opt" data-in="4.5"><span class="k">2</span>A letter per artist</div><div class="send" data-in="6">Send</div></div>`);
+  A(`<div class="abs" data-in="1" data-k="pop" style="left:1792px;top:40px;transform:scale(1.4);transform-origin:100% 0"><div class="bell" data-x="bell" style="margin:0;box-shadow:0 0 0 1.5px var(--amber)">${bellIco}<span class="badge" data-x="badge">1</span></div></div>`);
+};
+TICK.ch2 = (x, lt) => {
+  const p = inout(span(lt, 0.5, 1.8));
+  const bb = x.board.querySelector('.bell'); if (bb) bb.style.visibility = 'hidden'; // only the risen bell: the board's own sits under it, at the frame's edge
+  x.board.style.filter = p > 0 ? `blur(${(7 * p).toFixed(2)}px)` : 'none'; x.dim.style.opacity = 0.78 * p;
+  x.rec.classList.toggle('rec', lt >= 5.5);
+  // the bell rings as it lands (beat 1) and again on bar 12's downbeat: it reached you, and it waits
+  const ring = b => Math.sin(Math.PI * 6 * span(lt, b, b + 1.1)) * (1 - span(lt, b, b + 1.1));
+  x.bell.style.rotate = `${(14 * (ring(1.4) + ring(8))).toFixed(2)}deg`; x.bell.style.transformOrigin = '50% 8%';
+  x.badge.style.scale = 1 + 0.25 * Math.sin(Math.PI * span(lt, 8, 8.6));
+};
+
+// ch3, bars 13–15: the look; the slider sweeps to half (before | after), holds; Good on beat 4 of bar 14; "Merged." on bar 15's downbeat
+const LK = { sx: 822, sy: 186, sw: 936, sh: 585 };
+SEGB.ch3 = () => {
+  const { sx, sy, sw, sh } = LK;
+  A(`<div class="label">See it<br><span data-in="1" style="display:inline-block;color:var(--ink)">before</span><br><span data-in="2" style="display:inline-block">it ships.</span></div>`);
+  A(`<div class="abs" data-in="0.25" data-k="fade" style="left:780px;top:96px;width:1020px;height:888px;border-radius:24px;background:var(--card);box-shadow:var(--shadow)"></div>`);
+  A(`<div class="abs" data-in="0.5" style="left:824px;top:130px;display:flex;align-items:center;gap:14px;font-size:17px;color:var(--muted)"><span class="pill cob">Look</span>L1 · The album screen, second pass</div>`);
+  A(`<div class="abs" data-in="1" style="left:${sx}px;top:${sy}px;width:${sw}px;height:${sh}px">
+    <div class="abs" style="inset:0;border-radius:14px;overflow:hidden;box-shadow:0 0 0 1px var(--line2),0 30px 60px -30px rgba(0,0,0,0.8)">
+      <div class="abs" data-x="before" style="inset:0">${appScreen('before', sw)}</div>
+      <div class="abs" data-x="after" style="inset:0">${appScreen('after', sw)}</div></div>
+    <div class="abs" data-x="bar" style="top:-18px;width:3px;height:${sh + 36}px;background:var(--ink)"></div>
+    <div class="abs" data-x="knob" style="top:46px;width:52px;height:52px;border-radius:50%;background:var(--ink);display:grid;place-items:center;color:var(--ground);font-size:20px;font-weight:600;box-shadow:0 8px 20px -6px rgba(0,0,0,0.5)">‹ ›</div>
+    <div class="abs" data-x="bef" style="left:18px;top:${sh - 48}px;height:30px;padding:0 12px;border-radius:15px;background:rgba(12,11,10,0.7);color:#e4e4e6;font-size:14px;font-weight:500;display:grid;place-items:center">Before</div>
+    <div class="abs" data-x="aft" style="right:18px;top:${sh - 48}px;height:30px;padding:0 12px;border-radius:15px;background:rgba(12,11,10,0.55);color:#f6efe6;font-size:14px;font-weight:500;display:grid;place-items:center">After</div></div>`);
+  A(`<div class="abs" data-in="1.5" style="left:824px;top:828px;display:flex;gap:14px"><span data-x="good" style="height:60px;padding:0 36px;border-radius:14px;background:var(--green);color:#0b1a10;display:grid;place-items:center;font-size:21px;font-weight:600">Good</span><span style="height:60px;padding:0 28px;border-radius:14px;box-shadow:0 0 0 1px var(--line2);display:grid;place-items:center;font-size:21px;color:var(--muted)">Send back</span></div>`);
+  A(`<div class="abs" data-x="stamp" style="left:1384px;top:806px;padding:10px 28px 14px;border-radius:18px;box-shadow:0 0 0 5px var(--green);color:var(--green);font-size:84px;font-weight:600;letter-spacing:-0.04em;background:rgba(12,11,10,0.88);transform-origin:50% 50%">Merged.</div>`);
+};
+TICK.ch3 = (x, lt) => {
+  const { sw } = LK, cut = lerp(0.985, 0.425, inout(span(lt, 2.75, 5))); // the hold: the seam in the gap between the after's sleeve and its words (544 of 1280), so both sides read whole
+  x.after.style.clipPath = `inset(0 0 0 ${(cut * 100).toFixed(2)}%)`; x.before.style.clipPath = `inset(0 ${((1 - cut) * 100).toFixed(2)}% 0 0)`;
+  x.bar.style.left = `${sw * cut - 1.5}px`; x.knob.style.left = `${sw * cut - 26}px`;
+  x.bef.style.opacity = clamp((cut - 0.12) / 0.1); x.aft.style.opacity = clamp((0.9 - cut) / 0.1);
+  x.good.style.scale = press(lt, 7);
+  x.good.style.boxShadow = `0 0 0 ${6 * Math.sin(Math.PI * span(lt, 7, 7.6))}px rgba(102,185,129,0.3)`;
+  const d = (lt - 8) * BEAT, p = clamp(d / 0.22);
+  x.stamp.style.opacity = d < 0 ? 0 : clamp(d / 0.06);
+  x.stamp.style.transform = `rotate(-6deg) scale(${lerp(1.9, 1, inc(p)) - 0.04 * Math.sin(Math.PI * clamp((d - 0.22) / 0.2))})`;
+};
+
+// ch4, bars 16–18, in the film's dark: the question on a phone, a clean mock-up turned a little in space, floating and
+// pushing in slowly; on screen the PM's pick lights up, Send presses on bar 18's downbeat, the card clears, T2 goes on
+SEGB.ch4 = () => {
+  A(`<div class="label">From<br><span data-in="1" style="display:inline-block">anywhere.</span></div>`);
+  A(`<div class="abs" data-in="1.5" style="left:124px;top:350px;width:640px;font-size:40px;font-weight:500;letter-spacing:-0.02em;line-height:1.22;color:var(--muted)">Connect remotely from your phone, over Tailscale.</div>`);
+  // the board on the laptop back at your desk: the question lands there first (beat 2), then rides the link to the phone
+  const lrow = (id, who, w, x) => `<div style="display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border-radius:7px;background:var(--card);box-shadow:0 0 0 1px var(--line);font-size:11px;color:var(--muted)"><span style="color:var(--ink);font-weight:600">${id}</span><span class="g" style="width:${w}px;height:6px"></span><span style="margin-left:auto" ${x ?? ''}>${who}</span></div>`;
+  const lap = `<div class="abs" style="inset:0;background:var(--ground);font-size:12px">
+    <div class="abs" style="left:16px;right:16px;top:12px;display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600">${ringIco(13)}velour<span style="margin-left:14px;color:var(--muted);font-weight:500">Board</span><span data-x="lbell" class="pill amber" style="margin-left:auto;height:16px;font-size:10px;padding:0 6px;opacity:0">1</span></div>
+    <div class="abs" style="left:16px;top:44px;width:250px;font-size:11px;font-weight:600;color:var(--muted)">Your work</div>
+    <div class="abs" data-x="ldec" style="left:16px;top:64px;width:250px;border-radius:9px;background:var(--card);box-shadow:0 0 0 1px rgba(235,165,61,0.7);padding:10px 12px;box-sizing:border-box;opacity:0">
+      <div style="display:flex;align-items:center;gap:6px;font-size:10px;color:var(--muted)"><span class="pill amber" style="height:15px;font-size:9px;padding:0 6px">Decide</span>D1 · blocks T2</div>
+      <div style="font-size:13px;font-weight:600;line-height:1.25;margin-top:7px">${Q1}</div></div>
+    <div class="abs" style="left:284px;right:16px;top:44px;font-size:11px;font-weight:600;color:var(--muted)">In progress</div>
+    <div class="abs" style="left:284px;right:16px;top:64px;display:flex;flex-direction:column;gap:7px">${lrow('T1', 'eng1', 90)}${lrow('T2', '● waiting', 70, 'data-x="lt2" style="margin-left:auto;color:var(--amber)"')}${lrow('T3', 'eng3', 110)}${lrow('T4', 'eng4', 80)}${lrow('T9', 'eng5', 60)}</div></div>`;
+  A(`<div class="abs" data-in="0.75" style="left:110px;top:520px;width:720px;height:470px;perspective:2000px"><div class="abs" data-x="lap" style="inset:0;transform-style:preserve-3d;transform-origin:50% 100%">
+    <div class="abs" style="left:40px;top:0;width:640px;height:404px;border-radius:18px 18px 6px 6px;background:linear-gradient(160deg,#3a3632,#161413 40%,#121110);box-shadow:0 0 0 1px rgba(255,255,255,0.07),inset 0 0 0 2px rgba(255,255,255,0.16),0 60px 110px -40px rgba(0,0,0,0.95)">
+      <div class="abs" style="inset:14px 14px 18px;border-radius:6px;overflow:hidden;box-shadow:0 0 0 1px rgba(255,255,255,0.05)">${lap}
+        <div class="abs" style="inset:0;background:linear-gradient(118deg,rgba(255,255,255,0.05) 0%,rgba(255,255,255,0.025) 25%,rgba(255,255,255,0) 50%)"></div></div></div>
+    <div class="abs" style="left:0;top:404px;width:720px;height:16px;border-radius:2px 2px 14px 14px;background:linear-gradient(180deg,#4a4540,#24211e 45%,#141211);box-shadow:0 30px 50px -20px rgba(0,0,0,0.9)"><div class="abs" style="left:50%;top:0;width:110px;height:6px;margin-left:-55px;border-radius:0 0 6px 6px;background:#14120f"></div></div></div></div>`);
+  // the link: a faint dashed arc from the laptop to the phone; a pulse rides it out with the question and back with the answer
+  A(`<svg class="abs" data-in="1.5" data-k="fade" style="left:0;top:0;overflow:visible" width="1920" height="1080"><defs><radialGradient id="lkg"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset="0.35" stop-color="#7d97ff" stop-opacity="0.9"/><stop offset="1" stop-color="#7d97ff" stop-opacity="0"/></radialGradient><radialGradient id="lkh"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset="0.35" stop-color="#66b981" stop-opacity="0.9"/><stop offset="1" stop-color="#66b981" stop-opacity="0"/></radialGradient></defs>
+    <path data-x="lk" d="M 772 652 C 880 540, 950 470, 1052 470" fill="none" stroke="rgba(125,151,255,0.4)" stroke-width="2" stroke-dasharray="2 10" stroke-linecap="round"/>
+    <circle data-x="lkd" r="22" fill="url(#lkg)" opacity="0"/></svg>`);
+  const pw = 470, ph = 960;
+  const mobile = `<div class="abs" style="inset:0;background:linear-gradient(180deg,#1a1815,#121110)">
+    <div class="abs" style="left:28px;right:28px;top:76px;display:flex;align-items:center;gap:10px;font-size:20px;font-weight:600">${ringIco(22)}velour<span style="margin-left:auto" class="pill amber" data-x="pill">1</span></div>
+    <div class="abs" data-x="yw" style="left:28px;top:140px;font-size:15px;font-weight:600;color:var(--muted)">Your work</div>
+    <div class="abs" data-x="dec" style="left:20px;right:20px;top:172px;border-radius:20px;background:var(--card);box-shadow:var(--shadow);padding:24px 22px">
+      <div style="display:flex;align-items:center;gap:10px;font-size:14px;color:var(--muted)"><span class="pill amber">Decide</span>D1 · blocks T2</div>
+      <div style="font-size:26px;font-weight:600;letter-spacing:-0.02em;line-height:1.2;margin:16px 0 12px">${Q1}</div>
+      <div style="display:flex;flex-direction:column;gap:9px;margin-bottom:22px"><span class="g" style="width:96%;height:9px"></span><span class="g" style="width:88%;height:9px"></span><span class="g" style="width:60%;height:9px"></span></div>
+      <div class="opt" data-x="o1" style="height:64px;font-size:19px;padding:0 16px;gap:12px;position:relative"><span class="k">1</span>One letter on Friday<span data-x="tap1" class="abs" style="left:50%;top:50%;width:60px;height:60px;margin:-30px;border-radius:50%;background:rgba(122,148,255,0.35);opacity:0"></span></div>
+      <div style="font-size:13px;color:var(--cobalt);font-weight:600;margin:-4px 0 12px 4px">PM recommends</div>
+      <div class="opt" style="height:64px;font-size:19px;padding:0 16px;gap:12px"><span class="k">2</span>A letter per artist</div>
+      <div class="send" style="height:58px;margin-top:18px;position:relative"><span data-x="send">Send</span><span data-x="tap2" class="abs" style="left:50%;top:50%;width:60px;height:60px;margin:-30px;border-radius:50%;background:rgba(255,255,255,0.22);opacity:0"></span></div></div>
+    <div class="abs" data-x="t2" style="left:20px;right:20px;top:172px;border-radius:20px;background:var(--card);box-shadow:var(--shadow);padding:24px 22px;opacity:0">
+      <div style="display:flex;align-items:center;gap:10px;font-size:14px;color:var(--muted)"><span class="pill cob">feature</span>T2 · eng2</div>
+      <div style="font-size:26px;font-weight:600;letter-spacing:-0.02em;line-height:1.2;margin:16px 0 18px">One weekly letter: what's new on your shelf</div>
+      <div style="display:flex;align-items:center;gap:12px;font-size:16px;color:var(--muted)"><span class="who" style="font-size:15px">eng2</span><span style="flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,0.1);overflow:hidden"><b data-x="t2p" style="display:block;height:100%;width:66%;background:var(--cobalt);border-radius:3px"></b></span>step 3 of 3</div>
+      <div style="margin-top:16px;font-size:16px;font-weight:600;color:var(--green)">● D1 answered: one letter on Friday</div></div></div>`;
+  // the mock-up: a thin dark bezel with a lit rim, side keys, the island, a soft glass sheen; a deep shadow and a faint
+  // glow behind it in the film's cobalt, so it sits in the same dark room as every other chapter
+  A(`<div class="abs" data-in="0.25" data-k="fade" style="left:900px;top:40px;width:720px;height:1000px;background:radial-gradient(closest-side, rgba(122,148,255,0.26), rgba(122,148,255,0.08) 55%, rgba(122,148,255,0) 100%)"></div>`);
+  A(`<div class="abs" data-in="0.5" data-k="rise" style="inset:0;perspective:2400px"><div class="abs" data-x="ph" style="left:${1245 - pw / 2}px;top:${540 - ph / 2}px;width:${pw}px;height:${ph}px;transform-style:preserve-3d">
+    <div class="abs" style="left:-4px;top:190px;width:4px;height:44px;border-radius:2px 0 0 2px;background:#2c2925"></div>
+    <div class="abs" style="left:-4px;top:256px;width:4px;height:78px;border-radius:2px 0 0 2px;background:#2c2925"></div>
+    <div class="abs" style="right:-4px;top:280px;width:4px;height:110px;border-radius:0 2px 2px 0;background:#2c2925"></div>
+    <div class="abs" style="inset:0;border-radius:68px;background:linear-gradient(150deg,#4a4540 0%,#1d1b19 22%,#121110 60%,#2a2724 100%);box-shadow:0 80px 140px -50px rgba(0,0,0,0.95),0 30px 60px -30px rgba(0,0,0,0.8),0 0 0 1px rgba(255,255,255,0.07),inset 0 0 0 2px rgba(255,255,255,0.26),inset 0 0 0 5px #0b0a09"></div>
+    <div class="abs" style="inset:10px;border-radius:58px;overflow:hidden;background:var(--ground);box-shadow:0 0 0 1px rgba(255,255,255,0.05)">${mobile}
+      <div class="abs" style="left:50%;top:20px;width:118px;height:34px;margin-left:-59px;border-radius:17px;background:#000"></div>
+      <div class="abs" style="inset:0;background:linear-gradient(118deg,rgba(255,255,255,0.07) 0%,rgba(255,255,255,0.04) 22%,rgba(255,255,255,0.015) 38%,rgba(255,255,255,0) 54%);pointer-events:none"></div></div></div></div>`);
+};
+TICK.ch4 = (x, lt) => {
+  // the phone: turned a little (it settles a few degrees as it rises), floats, pushes in slowly across the chapter
+  const ease = expo(span(lt, 0.5, 3)), fl = Math.sin((Math.PI * 2 * lt) / 8);
+  x.ph.style.transform = `translateY(${(8 * fl).toFixed(2)}px) scale(${(0.86 + 0.05 * inout(span(lt, 0, 12))).toFixed(4)}) rotateY(${(-18 + 6 * ease + 1.5 * fl).toFixed(2)}deg) rotateX(${(7 - 2 * ease).toFixed(2)}deg) rotateZ(-1deg)`;
+  // on screen: the PM's pick lights up (beat 6), a tap on Send (7.8), Sent on bar 18's downbeat (beat 8)
+  x.o1.classList.toggle('rec', lt >= 6); x.o1.style.scale = press(lt, 5.8);
+  const r1 = span(lt, 5.8, 6.3), r2 = span(lt, 7.5, 7.95); // each tap gone before its beat: nothing lingers on Sent
+  x.tap1.style.opacity = r1 > 0 && r1 < 1 ? 1 - r1 : 0; x.tap1.style.transform = `scale(${0.3 + 1.1 * outc(r1)})`;
+  x.tap2.style.opacity = r2 > 0 && r2 < 1 ? 1 - r2 : 0; x.tap2.style.transform = `scale(${0.3 + 1.1 * outc(r2)})`;
+  const sent = lt >= 8;
+  x.send.textContent = sent ? 'Sent' : 'Send'; x.send.parentNode.style.background = sent ? 'var(--green)' : ''; x.send.parentNode.style.color = sent ? '#0b1a10' : '';
+  x.send.parentNode.style.scale = press(lt, 7.5);
+  // then T2 goes on: the question leaves Your work, T2's card takes its place, its bar moving again
+  const sw = expo(span(lt, 9.5, 10.3)), ar = expo(span(lt, 3, 3.7));
+  x.dec.style.opacity = ar * (1 - sw); x.dec.style.transform = `translateY(${24 * (1 - ar) - 24 * sw}px)`;
+  x.t2.style.opacity = sw; x.t2.style.transform = `translateY(${24 * (1 - sw)}px)`;
+  x.yw.textContent = lt >= 9.5 ? 'In progress' : 'Your work'; x.pill.style.opacity = (lt >= 3 ? 1 : 0) * (1 - sw);
+  // the laptop: turned a little toward the phone; the question lands on its board on beat 2, clears with the phone's
+  x.lap.style.transform = `rotateY(${(16 - 4 * expo(span(lt, 0.75, 3))).toFixed(2)}deg) rotateX(4deg)`;
+  const la = expo(span(lt, 2, 2.6));
+  x.ldec.style.opacity = la * (1 - sw); x.ldec.style.transform = `translateY(${14 * (1 - la) - 14 * sw}px)`;
+  x.lbell.style.opacity = la * (1 - sw);
+  x.lt2.textContent = lt >= 9.5 ? '● D1 answered' : '● waiting'; x.lt2.style.color = lt >= 9.5 ? 'var(--green)' : 'var(--amber)';
+  // the pulse: out with the question (2.2 to 3, landing as the phone's card arrives), back with the answer (8.2 to 9.5)
+  const out = span(lt, 2.2, 3), bk = span(lt, 8.2, 9.5), L = x.lk.getTotalLength();
+  const ride = out > 0 && out < 1 ? inout(out) : bk > 0 && bk < 1 ? 1 - inout(bk) : -1;
+  if (ride < 0) x.lkd.setAttribute('opacity', 0);
+  else { const pt = x.lk.getPointAtLength(L * ride), f = out > 0 && out < 1 ? out : bk; x.lkd.setAttribute('fill', f === out ? 'url(#lkg)' : 'url(#lkh)'); x.lkd.setAttribute('cx', pt.x); x.lkd.setAttribute('cy', pt.y); x.lkd.setAttribute('opacity', Math.min(1, 6 * f, 6 * (1 - f)).toFixed(3)); }
+  x.lk.setAttribute('stroke', `rgba(${bk > 0 && bk < 1 ? '102,185,129' : '125,151,255'},${(0.35 + 0.35 * Math.sin(Math.PI * (out > 0 && out < 1 ? out : bk > 0 && bk < 1 ? bk : 0))).toFixed(3)})`);
+  x.t2p.style.width = `${66 + 14 * inout(span(lt, 10.3, 12))}%`;
+};
+
+// ch5, bars 19–21: one panel a two beats, full frame; a list on the right ticks off as they pass
+// each panel a tight crop of the board's own moment (548 x 330, shown at 2.18x); nothing floats in an empty panel
+const C86 = (id, o, y, ring = '') => `<div class="abs" style="left:36px;top:${y}px;width:554px;transform:scale(0.86);transform-origin:0 0;border-radius:12px;${ring}">${cardHTML(id, o)}</div>`;
+const RowT = (s, i, b, y0 = 72, st = 40) => `<div class="abs" data-in="${b + i * 0.3}" data-k="left" style="left:30px;right:30px;top:${y0 + i * st}px;display:flex;align-items:center;gap:12px;font-size:17px"><span style="color:var(--green);width:16px">✓</span>${s}</div>`;
+const P5 = [
+  ['A quiet engineer, flagged', `<div class="abs ch" style="left:36px;top:16px;font-size:15px">In progress<span>6</span></div>
+    ${C86('T1', CARDO.T1, 46)}${C86('T4', { who: 'eng4', note: '<span class="warn">● quiet 22 min · the PM is checking</span>' }, 140, 'box-shadow:0 0 0 2px rgba(235,165,61,0.75),0 0 30px rgba(235,165,61,0.18)')}${C86('T9', CARDO.T9, 234)}`],
+  ['A parked card says why', `<div class="abs ch" style="left:36px;top:16px;font-size:15px">Queued<span>1</span></div>
+    ${C86('T7', { note: '<span style="color:var(--muted)">❚❚ parked · waits for T4</span>' }, 46)}
+    <div class="abs" data-in="2.6" style="left:36px;right:36px;top:146px;border-radius:12px;background:var(--card);box-shadow:0 0 0 1px var(--line2);padding:16px 18px;box-sizing:border-box">
+      <div style="display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600">${ringIco(16)}PM<span style="margin-left:auto;color:var(--faint);font-weight:400">parked T7</span></div>
+      <div style="font-size:19px;line-height:1.35;margin-top:10px">The empty shelf needs the offline library first. It picks up when T4 merges.</div></div>`],
+  ['Tests on the PC', `<div class="abs" style="left:24px;right:24px;top:22px;height:286px;border-radius:12px;background:var(--term);box-shadow:0 0 0 1px var(--line2);overflow:hidden"><div class="tbar" style="height:40px;font-size:15px"><i class="dot"></i>PC<span class="tsub">tests · T1</span><span class="tmeta">on the PC, not your laptop</span></div>
+    <div style="padding:12px 20px"><div class="tl"><span class="p">›</span><span class="t">pnpm test</span></div>${['album pages, the sleeve', 'the weekly letter', 'offline queue', 'search by label'].map((s, i) => `<div class="tl" data-in="${4.2 + i * 0.3}" data-k="left"><span class="k">✓</span><span class="t">${s}</span></div>`).join('')}<div class="tl" data-in="5.4" data-k="fade" style="color:var(--green);font-weight:600">412 passed in 41 s</div></div></div>`],
+  ['Notes write themselves', `<div class="abs" style="left:24px;right:24px;top:22px;height:286px;border-radius:12px;background:var(--card);box-shadow:0 0 0 1px var(--line2)">
+    <div class="abs" style="left:30px;right:30px;top:22px;display:flex;align-items:center;gap:10px;font-size:16px;font-weight:600">v0.2.0 · release notes<span class="pill cob" style="margin-left:auto">writing</span></div>
+    ${['Album pages: the record and its story', 'One weekly letter on Friday', 'The album screen, second pass', 'Release dates in your own time zone'].map((s, i) => RowT(s, i, 6.1)).join('')}
+    <div class="abs" data-in="7.5" data-k="fade" style="left:30px;right:30px;top:236px;border-top:1px solid var(--line2);padding-top:12px;font-size:15px;color:var(--muted)">3 features · 1 fix · 4h 36m · $22</div></div>`],
+  ['Release, pressed', `<div class="abs" style="left:24px;right:24px;top:22px;height:286px;border-radius:12px;background:var(--card);box-shadow:0 0 0 1px var(--line2)">
+    <div class="abs" style="left:30px;top:22px;font-size:24px;font-weight:600;letter-spacing:-0.02em">Release v0.2.0</div>
+    ${['4 changes merged', 'Tests passed on the PC', '3 decisions, all made', 'Notes written'].map((s, i) => RowT(s, i, -1, 66, 35)).join('')}
+    <div class="abs" style="left:0;right:0;bottom:0;height:78px;border-radius:0 0 12px 12px;background:rgba(0,0,0,0.14);border-top:1px solid var(--line2)"></div>
+    <div class="abs" style="right:30px;top:223px;display:flex;gap:10px"><span style="height:48px;padding:0 20px;border-radius:12px;box-shadow:0 0 0 1px var(--line2);display:grid;place-items:center;font-size:16px;color:var(--muted)">Cancel</span><span data-x="rel" style="height:48px;padding:0 24px;border-radius:12px;background:var(--cobalt);color:#0d1230;display:grid;place-items:center;font-size:17px;font-weight:600;white-space:nowrap">Release v0.2.0</span></div></div>`],
+  ['Tagged v0.2.0', `<div class="abs" style="left:24px;top:18px;display:flex;gap:4px;font-size:14px;color:var(--muted)"><span style="padding:6px 12px">Board</span><span style="padding:6px 12px;border-radius:8px;background:var(--card-hi);color:var(--ink)">Releases</span><span style="padding:6px 12px">Decisions</span></div>
+    <div class="abs" style="left:24px;right:24px;top:62px;height:186px;border-radius:12px;background:var(--card);box-shadow:0 0 0 1px var(--line2)">
+      <div class="abs" data-in="10" data-k="pop" style="left:26px;top:18px;font-size:44px;font-weight:600;letter-spacing:-0.04em;transform-origin:0 50%">v0.2.0</div>
+      <div class="abs" data-in="10.4" style="left:200px;top:34px"><span class="pill green" style="height:28px;font-size:15px;padding:0 12px">● tagged · just now</span></div>
+      <div class="abs" style="right:26px;top:36px;font-size:15px;color:var(--muted)">4h 36m · $22</div>
+      ${['Album pages: the record and its story', 'One weekly letter on Friday', 'The album screen, second pass', 'Release dates in your own time zone'].map((s, i) => `<div class="abs" data-in="${10.6 + i * 0.15}" data-k="fade" style="left:28px;top:${90 + i * 22}px;font-size:14px;color:var(--muted)">· ${s}</div>`).join('')}</div>
+    <div class="abs" style="left:24px;right:24px;top:260px;height:56px;border-radius:12px;background:var(--card);opacity:0.5;display:flex;align-items:center;padding:0 26px;gap:16px;font-size:18px;font-weight:600">v0.1.0<span style="font-size:14px;font-weight:400;color:var(--muted)">3 weeks ago · 5 changes</span></div>`],
+];
+SEGB.ch5 = () => {
+  A(`<div class="label" data-in="0" style="top:96px">Nothing slips.</div>`);
+  P5.forEach(([, inner], k) => A(`<div class="abs" data-x="p${k}" style="left:120px;top:290px;width:548px;height:330px;transform:scale(2.18);transform-origin:0 0;border-radius:20px;background:var(--panel);box-shadow:0 0 0 1px var(--line);overflow:hidden">${inner}</div>`));
+  A(`<div class="abs" style="left:1380px;top:300px;width:440px">${P5.map(([cap], k) => `<div data-x="l${k}" style="height:104px;display:flex;align-items:center;gap:18px;font-size:27px;font-weight:500;letter-spacing:-0.015em;line-height:1.15"><span data-x="c${k}" style="width:34px;height:34px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:18px"></span><span>${cap}</span></div>`).join('')}</div>`);
+};
+TICK.ch5 = (x, lt) => {
+  const cur = Math.min(5, Math.floor(lt / 2));
+  P5.forEach((_, k) => {
+    const p = x['p' + k], on = k === cur, d = (lt - 2 * k) * BEAT;
+    p.style.visibility = on ? 'visible' : 'hidden';
+    p.style.opacity = on ? 1 : 0;
+    p.style.transform = `translateY(${on ? 26 * (1 - expo(clamp(d / 0.4))) : 0}px) scale(2.18)`;
+    const l = x['l' + k], c = x['c' + k];
+    l.style.color = k < cur ? 'var(--muted)' : k === cur ? 'var(--ink)' : 'var(--faint)';
+    c.textContent = k < cur ? '✓' : '';
+    c.style.background = k < cur ? 'rgba(102,185,129,0.16)' : 'transparent';
+    c.style.color = 'var(--green)';
+    c.style.boxShadow = k < cur ? 'none' : `0 0 0 2px ${k === cur ? 'var(--cobalt)' : 'var(--line2)'}`;
+  });
+  x.rel.style.transform = `scale(${press(lt, 9)})`;
+  x.rel.style.boxShadow = `0 0 0 ${10 * Math.sin(Math.PI * span(lt, 9, 9.8))}px rgba(125,151,255,0.22)`;
+};
+
+// the payoff, bars 22–23: Velour on a phone, the Friday letter arriving; the numbers count up one a beat; the line
+const NUMS = [['4', 'changes shipped', f => String(Math.round(4 * f)), 'change shipped'], ['3', 'decisions made', f => String(Math.round(3 * f)), 'decision made'],
+  ['4h 36m', 'start to release', f => { const m = Math.round(276 * f); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; }], ['$22', 'the whole run', f => '$' + Math.round(22 * f)]];
+SEGB.payoff = () => {
+  A(`<div class="abs" data-in="0" data-k="rise" style="inset:0">${phone(250, 66, 490, 980, vPlaying(false) + `<div class="abs" data-x="note" style="inset:0">${vNote()}</div>`, 0)}</div>`);
+  NUMS.forEach(([, l], k) => A(`<div class="abs" data-in="${k}" style="left:900px;top:${80 + k * 190}px;display:flex;align-items:baseline;gap:28px"><span data-x="n${k}" style="font-size:132px;font-weight:600;letter-spacing:-0.045em;font-variant-numeric:tabular-nums">0</span><span data-x="l${k}" style="font-size:34px;color:var(--muted);font-weight:500">${l}</span></div>`));
+  A(`<div class="abs" data-in="4" style="left:900px;top:880px;font-size:56px;font-weight:600;letter-spacing:-0.03em">Built while you did<br><span data-in="5" style="display:inline-block;color:var(--muted)">something else.</span></div>`);
+};
+TICK.payoff = (x, lt, t, S) => {
+  NUMS.forEach(([, l, f, one], k) => { const v = f(expo(clamp((lt - k) * BEAT / 0.62))); x['n' + k].textContent = v; x['l' + k].textContent = one && v === '1' ? one : l; }); // '1 change', never '1 changes'
+  const n = expo(clamp((lt - 1.5) * BEAT / 0.6));
+  x.note.style.opacity = clamp(n * 3); x.note.style.transform = `translateY(${-110 * (1 - n)}px)`;
+  // the song plays on in real time: 1:36 of 4:12 at the cut, a second a second
+  const sec = 96 + Math.max(0, lt) * BEAT;
+  S.root.querySelector('.vpos').style.width = `${(100 * sec / 252).toFixed(2)}%`;
+  S.root.querySelector('.vtime').textContent = `${Math.floor(sec / 60)}:${String(Math.floor(sec) % 60).padStart(2, '0')}`;
+};
+
+// the close, bars 24–26: the line rides in again, the word mark, the repo; the track thins out; black at the end
+SEGB.close = () => {
+  const l = lockup(120, 330); TGT.append(l.l);
+  A(`<div class="abs" data-in="4" data-k="fade" style="left:0;right:0;top:700px;text-align:center;font-size:40px;color:var(--muted)">github.com/iammattq/ringmaster</div>`);
+  A(`<div class="dim" data-x="black" style="background:#000;opacity:0"></div>`);
+  return { lk: l };
+};
+TICK.close = (x, lt, t) => {
+  x.lk.ride(IN + (L - IN) * outc(span(lt, 0, 2)));
+  const w = expo(span(lt, 2, 2 + 0.7 / BEAT)); x.lk.word.style.opacity = w; x.lk.word.style.transform = `translateY(${18 * (1 - w)}px)`;
+  x.black.style.opacity = inout(span(t, at(26) + 0.3, FEND - 0.25));
+};
+
+// the key frames (the sheet; and the storyboard's frames, rendered from the film itself) and the 20 stills
+const KEYS = [
+  ['01-open', at(1, 1), 'Open', 'pickup + bar 1', 'The launch loop: the line rides in on the pickup, fills the ring on the downbeat, rolls out; the launch wipe.'],
+  ['02-mess', at(3) + 0.42, 'The mess', 'bars 2–3', 'One window a beat: 1, 2, 4, 6 AI sessions, all scrolling. "Six AI sessions."'],
+  ['03-push', PUSHB - 0.02, 'Which one needs you?', 'bar 3, beats 3–4', 'The track drops; push in on the one that waits.'],
+  ['04-snap', HIT + 0.2, 'The snap', 'bar 4, the drums in', 'On the hit every window flies to its card; the waiting one becomes D1.'],
+  ['05-board', at(4, 3) - 0.02, 'The board', 'bar 4', 'The board settles; the bell rings on beat 3.'],
+  ['06-lockup', at(6), 'Lockup', 'bars 5–6', 'The line rides in again; the word mark lands. "Run the team. Keep the thread."'],
+  ['07-ch1', at(9, 3), 'You have ideas.', 'bars 7–9', 'An idea typed; the PM briefs it; In progress fills; commits land.'],
+  ['08-ch2', at(11, 3), 'Only what needs you', 'bars 10–12', 'The board dims; the bell; the question rises; the PM\'s pick; the bell again: it waits for you.'],
+  ['09-ch3', at(15, 1.5), 'See it before it ships', 'bars 13–15', 'The slider sweeps to half (before | after) and holds; Good; "Merged." on the downbeat.'],
+  ['10-ch4', at(18) + 0.1, 'From anywhere', 'bars 16–18', 'Over Tailscale: the question lands on the laptop\'s board and rides the link to the phone; the PM\'s pick; Send on the downbeat; both clear, T2 goes on.'],
+  ['11-ch5', at(20, 3.5), 'Nothing slips', 'bars 19–21', 'A board moment every two beats: quiet, parked, tests, notes, Release, tagged.'],
+  ['12-payoff', at(23, 3), 'Payoff', 'bars 22–23', 'Velour on a phone, the Friday letter arriving. The numbers count up, one a beat.'],
+  ['13-close', at(25, 2), 'Close', 'bars 24–26', 'The lockup and the repo as the track thins out; black.'],
+];
+const STILLS = [1.2, at(3) + 0.42, PUSHB - 0.05, HIT + 0.2, at(4, 3), at(6), at(8, 3), at(9, 3), at(11, 1), at(12, 1.5), at(14, 1.5), at(15, 1.5),
+  at(17, 1), at(18) + 0.1, at(18, 3), at(19, 2.8), at(21, 1.2), at(22, 2), at(23, 3), at(25, 2)];
+KEYS.forEach(([f, t]) => { SCENES[f.slice(3)] = () => { FILMMODE = true; build(); render(t); }; });
+// the key-frame sheet: the film's key frames (rendered by the film run into <out>/film/key-*.png), its bars and what happens
+SCENES.sheet = () => {
+  document.body.style.height = document.documentElement.style.height = '1080px';
+  A(`<div class="sheet abs" style="left:64px;top:40px"><h1>Ringmaster, the film <span>· the final · 74 s, 87.45 BPM, 26 bars after a 3-beat pickup</span></h1></div>`);
+  KEYS.forEach(([f, , n, bars, what], k) => { const col = k % 5, row = Math.floor(k / 5), w = 339; A(`<div class="thumb" style="left:${64 + col * (w + 24)}px;top:${118 + row * 318}px;width:${w}px"><img src="/out/${new URLSearchParams(location.search).get('keys') || 'film'}/key-${f}.png"><div class="cap"><b>${n}</b> · ${bars}<br>${what}</div></div>`); });
+};
+// round 3: the music site's style frame, and round 2 beside round 3
+SCENES.style3 = () => {
+  const sw = (c, n) => `<span class="sw"><i style="background:${c}"></i>${n}<br>${c}</span>`;
+  const sw2 = (a, b, n) => `<span class="sw" style="width:150px"><i style="background:linear-gradient(90deg,${a} 50%,${b} 50%)"></i>${n}<br>${a} → ${b}</span>`;
+  A(`<div class="style abs" style="left:64px;top:52px;width:560px">
+    <div style="display:flex;align-items:baseline;gap:18px"><span class="vmark" style="font-size:76px;line-height:1;color:#f6efe6">Velour</span><span style="font-size:22px;color:var(--muted)">the music site · round 3</span></div>
+    <p style="font-size:18px;line-height:1.5;color:var(--muted);margin:20px 0 26px">A made-up high-end record shop. Deep aubergine, never flat black; brass for the one action on a screen; drawn sunset sleeves for the colour. A display serif for the names, Inter for everything you read.</p>
+    <div class="h3">Velour</div>${sw('#2e1733', 'aubergine')}${sw('#1a1020', 'ink')}${sw('#d9547a', 'sleeve glow')}${sw('#f6a25e', 'sunset')}${sw('#e0b97f', 'brass · play')}${sw('#f6efe6', 'cream')}${sw('#b3a7bd', 'lilac · quiet')}
+    <div class="h3" style="margin-top:6px">Type: Noto Serif Display Light over Inter</div>
+    <div style="font-family:'Serif',Georgia,serif;font-weight:300;font-size:84px;line-height:1;letter-spacing:-0.025em;color:#f6efe6">Low Tide</div>
+    <div style="font-size:19px;margin-top:10px;color:var(--muted)">Ines Calder · 9 songs · 41 min · Lossless</div>
+    <div class="h3" style="margin-top:28px">The board, lifted out of the mud (round 2 → round 3)</div>
+    ${sw2('#121110', '#171512', 'panel')}${sw2('#161412', '#1c1916', 'column')}${sw2('#1f1c19', '#2a2622', 'card')}${sw2('#8f887e', '#a69e93', 'muted')}</div>`);
+  A(`<div class="abs" style="left:664px;top:56px;width:860px;height:537.5px;border-radius:14px;overflow:hidden;box-shadow:var(--shadow)">${appScreen('after', 860)}</div>`);
+  A(`<div class="abs" style="left:664px;top:612px;font-size:15px;color:var(--muted)"><b style="color:var(--ink);font-weight:600">The look, L1</b> · the album page after (above) and before (below), as the slider shows them in chapter 3</div>`);
+  A(`<div class="abs" style="left:664px;top:648px;width:400px;height:250px;border-radius:10px;overflow:hidden;box-shadow:var(--shadow)">${appScreen('before', 400)}</div>`);
+  A(`<div class="abs" style="left:1094px;top:648px;width:430px;transform-origin:0 0">
+    <div style="transform:scale(0.776);transform-origin:0 0;width:554px">${cardHTML('D1')}<div style="height:14px"></div>${cardHTML('T1', CARDO.T1)}<div style="height:14px"></div>${cardHTML('T3', CARDO.T3)}</div></div>`);
+  A(`<div class="abs" style="left:1560px;top:56px;width:490px;height:980px;transform:scale(0.6);transform-origin:0 0">${phone(0, 0, 490, 980, vPlaying())}</div>`);
+  A(`<div class="abs" style="left:1560px;top:660px;width:300px;font-size:15px;line-height:1.45;color:var(--muted)"><b style="color:var(--ink);font-weight:600">The payoff</b> · now playing on Velour, the Friday letter (D1's answer) arriving over it</div>`);
+  A(`<div class="abs" style="left:664px;top:1000px;width:1192px;font-size:15px;line-height:1.45;color:var(--muted)"><b style="color:var(--ink);font-weight:600">Cards</b> · T1–T10 and D1 rewritten for the music site; the counts kept: 4 changes, 3 decisions, 4h 36m, $22. No plant art anywhere.</div>`);
+};
+SCENES.compare = () => {
+  document.body.style.height = document.documentElement.style.height = '1790px';
+  A(`<div class="sheet abs" style="left:64px;top:40px"><h1>Round 2 → round 3 <span>· the plant app becomes Velour; the board's greys lifted</span></h1></div>`);
+  [['09-ch3', 'See it before it ships'], ['12-payoff', 'Payoff'], ['05-board', 'The board']].forEach(([f, n], k) => {
+    const y = 128 + k * 552;
+    A(`<div class="thumb" style="left:64px;top:${y}px;width:880px"><img src="/local/r2-${f}.png"><div class="cap"><b>${n}</b> · round 2</div></div>`);
+    A(`<div class="thumb" style="left:976px;top:${y}px;width:880px"><img src="/out/storyboard/${f}.png"><div class="cap"><b>${n}</b> · round 3</div></div>`);
+  });
+};
+
+const q = new URLSearchParams(location.search);
+window.ready = document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode().catch(() => {}))));
+window.scene = name => { stage.innerHTML = ''; F = null; SG = null; FILMMODE = false; SCENES[name](); return Promise.all([...document.images].map(i => (i.complete ? i.decode().catch(() => {}) : new Promise(r => { i.onload = i.onerror = r; })))); };
+if (q.get('scene')) window.scene(q.get('scene')); else if (q.has('t')) render(Number(q.get('t')));
+window.FILM = { END, HIT, at, BEAT, BAR, T1, FEND, KEYS, STILLS };
+window.film = on => { FILMMODE = on; };
+</script>

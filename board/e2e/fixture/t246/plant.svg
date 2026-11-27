@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-40 -150 680 830">
+  <!-- Larkspur's plant (T246): an invented, drawn rubber plant in a pot on a warm wall, for the made-up app's plant screen -->
+  <defs>
+    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#efe6d6"/><stop offset="1" stop-color="#e4d8c3"/></linearGradient>
+    <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4f8a5b"/><stop offset="1" stop-color="#2f5f3d"/></linearGradient>
+    <linearGradient id="leaf2" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5f9b69"/><stop offset="1" stop-color="#376b45"/></linearGradient>
+    <linearGradient id="pot" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#c46f4e"/><stop offset="0.6" stop-color="#d4835f"/><stop offset="1" stop-color="#b3603f"/></linearGradient>
+    <radialGradient id="sun" cx="0.8" cy="0.15" r="0.7"><stop offset="0" stop-color="#fff6e0" stop-opacity="0.9"/><stop offset="1" stop-color="#fff6e0" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect x="-40" y="-150" width="680" height="830" fill="url(#wall)"/>
+  <rect x="-40" y="-150" width="680" height="830" fill="url(#sun)"/>
+  <rect x="-40" y="470" width="680" height="210" fill="#d6c6aa"/>
+  <rect x="-40" y="470" width="680" height="6" fill="#cbb999"/>
+  <g stroke="#2f5a3a" stroke-width="5" fill="none" stroke-linecap="round">
+    <path d="M300 430 C 290 360 250 300 190 250"/>
+    <path d="M305 430 C 320 340 360 270 420 220"/>
+    <path d="M298 430 C 300 350 300 250 300 160"/>
+    <path d="M302 430 C 270 380 200 360 140 370"/>
+    <path d="M304 430 C 340 390 410 370 470 380"/>
+  </g>
+  <g>
+    <path d="M190 250 C 120 230 80 170 110 120 C 150 90 230 120 250 190 C 258 220 230 255 190 250 Z" fill="url(#leaf)"/>
+    <path d="M420 220 C 470 170 540 170 555 230 C 560 290 490 310 450 290 C 425 278 410 245 420 220 Z" fill="url(#leaf2)"/>
+    <path d="M300 160 C 250 120 250 50 300 30 C 350 50 350 120 300 160 Z" fill="url(#leaf2)"/>
+    <path d="M140 370 C 90 380 50 340 60 300 C 80 270 140 280 165 320 C 175 340 165 365 140 370 Z" fill="url(#leaf2)"/>
+    <path d="M470 380 C 520 390 560 350 550 310 C 530 280 470 290 445 330 C 435 350 445 375 470 380 Z" fill="url(#leaf)"/>
+  </g>
+  <g stroke="#9cc3a2" stroke-width="3" fill="none" stroke-linecap="round" opacity="0.55">
+    <path d="M232 228 C 200 190 160 150 118 126"/>
+    <path d="M428 230 C 460 215 500 205 548 222"/>
+    <path d="M300 150 C 298 110 298 70 300 40"/>
+    <path d="M156 352 C 130 330 100 312 66 304"/>
+    <path d="M456 360 C 480 340 510 322 546 314"/>
+  </g>
+  <path d="M235 420 L 365 420 L 352 520 C 351 528 345 532 338 532 L 262 532 C 255 532 249 528 248 520 Z" fill="url(#pot)"/>
+  <rect x="226" y="408" width="148" height="24" rx="5" fill="#c97553"/>
+  <ellipse cx="300" cy="540" rx="80" ry="7" fill="#000" opacity="0.08"/>
+</svg>

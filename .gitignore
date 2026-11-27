@@ -6,4 +6,5 @@ KICKOFF.md
 docs/*
 # the README's pictures (T247)
 !docs/images/
+!docs/*.md
 .ringmaster/inbox/
