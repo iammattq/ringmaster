@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# A team member's line for the PM's inbox. Appends {at, kind, text, hash?} to inbox/<name>.jsonl in the project's data
+# folder (the main checkout's, whichever worktree this runs in), one file per member, never committed. The board shows
+# each member's latest line; the PM reads the file when it checks in.
+#
+#   report.sh progress "<text>"   a step done: written, nobody is messaged
+#   report.sh done "<text>"       the task is finished (adds the head commit; the line to send names the unheld queued cards;
+#                                 keeps the task's stats: core/stats.mjs)
+#   report.sh blocked "<text>"    can't go on without someone else
+#   report.sh question "<text>"   needs an answer
+#   report.sh rebased "<text>"    rebased onto main after the harness's notice, checks green (T85): written, nobody is
+#                                 messaged (the PM's check-in shows it; the board reads it as a done)
+#
+# Only done, blocked and question also go to the PM as a message: this script says so, and you send it with SendMessage.
+# blocked and question also ring the PM: a `member` line in the project's bell.jsonl, where the board writes its own
+# (core/board/actions.mjs, bellFile), which the doorbell turns into a prompt. The PM answers with `ringmaster reply`.
+# The name is the worktree's folder (<team folder>/<name>); REPORT_NAME overrides it.
+set -euo pipefail
+kind="${1:-}"; shift || true; text="$*"
+case "$kind" in progress|done|blocked|question|rebased) ;; *) echo "usage: report.sh progress|done|blocked|question|rebased <text>" >&2; exit 2 ;; esac
+[ -n "$text" ] || { echo "report.sh: say what happened" >&2; exit 2; }
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+top="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+name="${REPORT_NAME:-$(basename "$top")}"
+vars="$(node "$here/env.mjs")" || { echo "report.sh: no project here (set RINGMASTER_PROJECT)" >&2; exit 2; }
+eval "$vars"
+# done: the head commit, and the branch (a send-back resumes the conversation recorded for it, core/reply.mjs);
+# question and blocked from an agy member: the branch too (a plain reply resumes one only on the branch it asked on, T235)
+hash=""; br=""; [ "$kind" = done ] && hash="$(git rev-parse --short=8 HEAD 2>/dev/null || true)"
+case "$kind" in done) br="$(git branch --show-current 2>/dev/null || true)" ;;
+  question|blocked) [ -n "${RINGMASTER_AGY_NAME:-}" ] && br="$(git branch --show-current 2>/dev/null || true)" ;; esac
+mkdir -p "$inbox"
+node -e 'const [f,kind,text,hash,branch]=process.argv.slice(1); const l={at:new Date().toISOString(),kind,text}; if(hash) l.hash=hash; if(branch) l.branch=branch; require("fs").appendFileSync(f, JSON.stringify(l)+"\n")' \
+  "$inbox/$name.jsonl" "$kind" "$text" "$hash" "$br"
+# on done, the queued cards nobody has held, so the PM triages them as it hears (D275)
+queued=""; [ "$kind" = done ] && queued="$(node -e 'let l=[]; try { l=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")) } catch {} const w=(Array.isArray(l)?l:[]).filter(x=>!x.hold); if (w.length) process.stdout.write(` · ${w.length} card${w.length===1?"":"s"} queued: ${w.map(x=>x.id ?? JSON.stringify(x.text)).join(", ")}`)' "$data/next.json")"
+# done: what the member's Claude started (its Bash-tool shells, but the one running this) is stopped and logged (T117);
+# never fails the report
+[ "$kind" = done ] && { RINGMASTER_PROJECT="$project" node "$here/sessions.mjs" shells "$name" --why "reported done" 2>&1 || true; }
+# done: the task's time, tokens and cost, once, into <data>/stats/<ID>.json (core/stats.mjs). Never fails the report,
+# but a failure is printed on one line, never swallowed (T177: it stopped silently for a day and a half)
+if [ "$kind" = done ]; then
+  st=0; sout="$(node "$here/stats.mjs" done "$name" "$text" 2>&1)" || st=$?
+  if [ "$st" -eq 0 ]; then printf '%s\n' "$sout"
+  else echo "stats: FAILED, none kept: $(printf '%s\n' "$sout" | awk 'NF && !f { f = $0 } /Error/ && !e { e = $0 } END { print substr(e ? e : f, 1, 200) }') (the report went through; tell the PM)"; fi
+fi
+if [ "$kind" = blocked ] || [ "$kind" = question ]; then
+  node --input-type=module -e '
+    const [core, project, who, said, text] = process.argv.slice(1);
+    const fs = await import("node:fs"), path = await import("node:path");
+    const { projectPaths } = await import(core + "/paths.mjs");
+    const { bellFile, BELL_VERSION } = await import(core + "/board/actions.mjs");
+    const f = bellFile(projectPaths(project));
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.appendFileSync(f, JSON.stringify({ v: BELL_VERSION, at: new Date().toISOString(), kind: "member", who, said, text }) + "\n");
+  ' "$here" "$project" "$name" "$kind" "$text"
+fi
+if [ "$kind" = progress ]; then echo "Noted in $name's inbox. Don't message the PM for progress."
+elif [ "$kind" = rebased ]; then echo "Noted in $name's inbox. Don't message the PM: its check-in shows the rebase."
+else echo "Noted. Now send the PM one line with SendMessage: ${hash:+$hash }$(git branch --show-current 2>/dev/null): $text$queued"; fi

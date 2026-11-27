@@ -1,0 +1,8 @@
+{
+  "caps": [250000, 300000],
+  "compactAt": 120000,
+  "compactAfter": 80000,
+  "compactForce": 170000,
+  "compactBy": 400000,
+  "members": { "askAt": 185000, "compactAt": 200000 }
+}

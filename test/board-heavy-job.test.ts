@@ -1,0 +1,20 @@
+// A member waiting on its heavy job (T96): the watchdog marks it busy with the job's words, and its card says them in
+// place of "Active", never Silent.
+import { describe, expect, it } from "vitest";
+import { agentOf, agentStatus, agentWord } from "../board/src/ly1/faces";
+
+const state = (people: Record<string, unknown>) => ({ inbox: {}, watch: { people, runs: [] }, progress: null, releases: null }) as any;
+const p = { who: "eng1", now: "T96: no idle alarm", tree: "/w/eng1" } as any;
+
+describe("a member's card while its heavy job waits or runs (T96)", () => {
+  it("says the job's words, active, not silent", () => {
+    const a = agentOf(p, state({ eng1: { state: "silent", lastSeen: null, alive: true, busy: true, job: "tests running on the PC" } }), null);
+    expect(agentStatus(a)).toBe("active");
+    expect(agentWord(a)).toBe("Tests running on the PC");
+    expect(a.word).toBe("tests running on the PC");
+  });
+  it("a busy lock without a job still reads Active; silence with no job reads Silent", () => {
+    expect(agentWord(agentOf(p, state({ eng1: { state: "silent", lastSeen: null, alive: true, busy: true } }), null))).toBe("Active");
+    expect(agentStatus(agentOf(p, state({ eng1: { state: "silent", lastSeen: null, alive: true } }), null))).toBe("silent");
+  });
+});

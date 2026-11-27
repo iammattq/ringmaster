@@ -1,0 +1,509 @@
+[
+ {
+  "version": "v0.1.0",
+  "to": "2026-11-23T20:02:24.820Z",
+  "partial": [
+   "cards.merged",
+   "ledger.merge",
+   "ledger.choice",
+   "breakages.harness.incidents",
+   "breakages.board.incidents",
+   "perCard.usd",
+   "perCard.minutes",
+   "perCard.breakages",
+   "perCard.answered"
+  ],
+  "cards": {
+   "merged": null
+  },
+  "perCard": {
+   "usd": null,
+   "minutes": null,
+   "breakages": null,
+   "answered": null
+  },
+  "ledger": {
+   "merge": null,
+   "choice": null
+  },
+  "breakages": {
+   "harness": {
+    "repairs": 4,
+    "incidents": null,
+    "items": [
+     "HF1",
+     "HF2",
+     "HF5",
+     "HF4"
+    ]
+   },
+   "board": {
+    "repairs": 2,
+    "incidents": null,
+    "items": [
+     "HF3",
+     "T43"
+    ]
+   }
+  },
+  "cost": null
+ },
+ {
+  "version": "v0.2.0",
+  "to": "2026-11-23T23:26:37.374Z",
+  "partial": [
+   "cards.merged",
+   "ledger.choice",
+   "breakages.harness.incidents",
+   "breakages.board.incidents",
+   "perCard.usd",
+   "perCard.minutes",
+   "perCard.breakages",
+   "perCard.answered"
+  ],
+  "cards": {
+   "merged": null
+  },
+  "perCard": {
+   "usd": null,
+   "minutes": null,
+   "breakages": null,
+   "answered": null
+  },
+  "ledger": {
+   "merge": {
+    "with": 18,
+    "against": 2,
+    "own": 0
+   },
+   "choice": null
+  },
+  "breakages": {
+   "harness": {
+    "repairs": 1,
+    "incidents": null,
+    "items": [
+     "T70"
+    ]
+   },
+   "board": {
+    "repairs": 3,
+    "incidents": null,
+    "items": [
+     "T62",
+     "T60",
+     "T71"
+    ]
+   }
+  },
+  "cost": null
+ },
+ {
+  "version": "v0.3.0",
+  "to": "2026-11-24T01:20:47.935Z",
+  "partial": [
+   "breakages.harness.incidents",
+   "breakages.board.incidents",
+   "perCard.breakages"
+  ],
+  "cards": {
+   "merged": 10
+  },
+  "perCard": {
+   "usd": 7.15,
+   "minutes": 6.75,
+   "breakages": null,
+   "answered": 3.5
+  },
+  "ledger": {
+   "merge": {
+    "with": 4,
+    "against": 1,
+    "own": 0
+   },
+   "choice": {
+    "with": 9,
+    "against": 2,
+    "own": 8
+   }
+  },
+  "breakages": {
+   "harness": {
+    "repairs": 1,
+    "incidents": null,
+    "items": [
+     "HF9"
+    ]
+   },
+   "board": {
+    "repairs": 4,
+    "incidents": null,
+    "items": [
+     "T72",
+     "T74",
+     "T67",
+     "T66 fixes T34"
+    ]
+   }
+  },
+  "cost": null
+ },
+ {
+  "version": "v0.4.0",
+  "to": "2026-11-24T03:12:04.488Z",
+  "partial": [
+   "breakages.harness.incidents",
+   "breakages.board.incidents",
+   "perCard.breakages"
+  ],
+  "cards": {
+   "merged": 10
+  },
+  "perCard": {
+   "usd": 6.32,
+   "minutes": 5.85,
+   "breakages": null,
+   "answered": 2.5
+  },
+  "ledger": {
+   "merge": {
+    "with": 5,
+    "against": 0,
+    "own": 0
+   },
+   "choice": {
+    "with": 12,
+    "against": 0,
+    "own": 1
+   }
+  },
+  "breakages": {
+   "harness": {
+    "repairs": 0,
+    "incidents": null,
+    "items": []
+   },
+   "board": {
+    "repairs": 2,
+    "incidents": null,
+    "items": [
+     "T79",
+     "T82"
+    ]
+   }
+  },
+  "cost": null
+ },
+ {
+  "version": "v0.5.0",
+  "to": "2026-11-24T11:42:31.592Z",
+  "partial": [
+   "breakages.harness.incidents",
+   "breakages.board.incidents",
+   "perCard.breakages"
+  ],
+  "cards": {
+   "merged": 10
+  },
+  "perCard": {
+   "usd": 10.29,
+   "minutes": 2.54,
+   "breakages": null,
+   "answered": 1.9
+  },
+  "ledger": {
+   "merge": {
+    "with": 5,
+    "against": 0,
+    "own": 0
+   },
+   "choice": {
+    "with": 8,
+    "against": 0,
+    "own": 0
+   }
+  },
+  "breakages": {
+   "harness": {
+    "repairs": 0,
+    "incidents": null,
+    "items": []
+   },
+   "board": {
+    "repairs": 0,
+    "incidents": null,
+    "items": []
+   }
+  },
+  "cost": null
+ },
+ {
+  "version": "v0.6.0",
+  "to": "2026-11-24T12:42:52.400Z",
+  "partial": [
+   "breakages.harness.incidents",
+   "breakages.board.incidents",
+   "perCard.breakages"
+  ],
+  "cards": {
+   "merged": 2
+  },
+  "perCard": {
+   "usd": 17.4,
+   "minutes": 21.95,
+   "breakages": null,
+   "answered": 10
+  },
+  "ledger": {
+   "merge": {
+    "with": 6,
+    "against": 0,
+    "own": 0
+   },
+   "choice": {
+    "with": 10,
+    "against": 0,
+    "own": 0
+   }
+  },
+  "breakages": {
+   "harness": {
+    "repairs": 0,
+    "incidents": null,
+    "items": []
+   },
+   "board": {
+    "repairs": 0,
+    "incidents": null,
+    "items": []
+   }
+  },
+  "cost": null
+ },
+ {
+  "version": "v0.7.0",
+  "to": "2026-11-24T12:56:38.884Z",
+  "partial": [
+   "breakages.harness.incidents",
+   "breakages.board.incidents",
+   "perCard.breakages"
+  ],
+  "cards": {
+   "merged": 10
+  },
+  "perCard": {
+   "usd": 4.36,
+   "minutes": 0.22,
+   "breakages": null,
+   "answered": 0.2
+  },
+  "ledger": {
+   "merge": {
+    "with": 1,
+    "against": 0,
+    "own": 0
+   },
+   "choice": {
+    "with": 1,
+    "against": 0,
+    "own": 0
+   }
+  },
+  "breakages": {
+   "harness": {
+    "repairs": 0,
+    "incidents": null,
+    "items": []
+   },
+   "board": {
+    "repairs": 0,
+    "incidents": null,
+    "items": []
+   }
+  },
+  "cost": null
+ },
+ {
+  "version": "v0.8.0",
+  "to": "2026-11-24T14:31:42.160Z",
+  "partial": [
+   "breakages.harness.incidents",
+   "breakages.board.incidents",
+   "perCard.breakages"
+  ],
+  "cards": {
+   "merged": 10
+  },
+  "perCard": {
+   "usd": 7.57,
+   "minutes": 2.89,
+   "breakages": null,
+   "answered": 1.3
+  },
+  "ledger": {
+   "merge": {
+    "with": 6,
+    "against": 0,
+    "own": 0
+   },
+   "choice": {
+    "with": 4,
+    "against": 0,
+    "own": 0
+   }
+  },
+  "breakages": {
+   "harness": {
+    "repairs": 0,
+    "incidents": null,
+    "items": []
+   },
+   "board": {
+    "repairs": 0,
+    "incidents": null,
+    "items": []
+   }
+  },
+  "cost": null
+ },
+ {
+  "version": "v0.9.0",
+  "to": "2026-11-24T21:37:10.517Z",
+  "partial": [
+   "breakages.harness.incidents",
+   "breakages.board.incidents",
+   "perCard.breakages"
+  ],
+  "cards": {
+   "merged": 10
+  },
+  "perCard": {
+   "usd": 6.19,
+   "minutes": 2.48,
+   "breakages": null,
+   "answered": 2.2
+  },
+  "ledger": {
+   "merge": {
+    "with": 7,
+    "against": 1,
+    "own": 0
+   },
+   "choice": {
+    "with": 2,
+    "against": 0,
+    "own": 0
+   }
+  },
+  "breakages": {
+   "harness": {
+    "repairs": 0,
+    "incidents": null,
+    "items": []
+   },
+   "board": {
+    "repairs": 0,
+    "incidents": null,
+    "items": []
+   }
+  },
+  "cost": null
+ },
+ {
+  "version": "v0.10.0",
+  "to": "2026-11-24T23:18:11.486Z",
+  "partial": [
+   "breakages.harness.incidents",
+   "breakages.board.incidents",
+   "perCard.breakages"
+  ],
+  "cards": {
+   "merged": 10
+  },
+  "perCard": {
+   "usd": 3.76,
+   "minutes": 0.69,
+   "breakages": null,
+   "answered": 0.7
+  },
+  "ledger": {
+   "merge": {
+    "with": 3,
+    "against": 0,
+    "own": 0
+   },
+   "choice": {
+    "with": 1,
+    "against": 0,
+    "own": 0
+   }
+  },
+  "breakages": {
+   "harness": {
+    "repairs": 1,
+    "incidents": null,
+    "items": [
+     "T155"
+    ]
+   },
+   "board": {
+    "repairs": 1,
+    "incidents": null,
+    "items": [
+     "T154"
+    ]
+   }
+  },
+  "cost": null
+ },
+ {
+  "version": "v0.11.0",
+  "to": "2026-11-25T11:25:28.505Z",
+  "partial": [
+   "breakages.harness.incidents",
+   "breakages.board.incidents",
+   "perCard.breakages"
+  ],
+  "cards": {
+   "merged": 10
+  },
+  "perCard": {
+   "usd": 4.74,
+   "minutes": 2.01,
+   "breakages": null,
+   "answered": 1.6
+  },
+  "ledger": {
+   "merge": {
+    "with": 6,
+    "against": 0,
+    "own": 0
+   },
+   "choice": {
+    "with": 4,
+    "against": 1,
+    "own": 1
+   }
+  },
+  "breakages": {
+   "harness": {
+    "repairs": 1,
+    "incidents": null,
+    "items": [
+     "T163"
+    ]
+   },
+   "board": {
+    "repairs": 4,
+    "incidents": null,
+    "items": [
+     "T159",
+     "T162 fixes LY1",
+     "T158b",
+     "T164 fixes LY1"
+    ]
+   }
+  },
+  "cost": null
+ }
+]

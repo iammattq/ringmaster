@@ -1,0 +1,159 @@
+#!/usr/bin/env node
+// A stand-in for `ringmaster board`, for browser checks and captures on the PC (where the project isn't): serves the
+// built page, a sample project's BoardState (fixture/state.json: invented, no real names or text), its images through
+// /api/file, the live socket, and the actions, applied in memory the way core/board/actions.mjs applies them to files.
+// `?project=sample-site` is the sample's second project (fixture/state-site.json), for the switcher.
+// Times in the fixture are shifted so it reads as recorded just now. The socket carries a pulse every 3 s with no live
+// data (T173), as the real server's does. Hooks for tests:
+//   POST /__fixture/version {"version": "…"}   the harness version changes (the page's reload rules)
+//   POST /__fixture/fail-next                  the next action answers 503 "updating" (the page retries once)
+//   POST /__fixture/solo                       only one project is registered (the switcher's name is plain text)
+//   POST /__fixture/pair                       a visual decision joins sample-app: a look pinned over its decide (fixture/pair.json, T36)
+//   GET  /__fixture/bells                      the bell lines the actions would ring (start and queue, with images)
+//   POST /__fixture/assets {"broken": true}    /assets/ answers 404 (a reload onto a page whose assets aren't there, T62)
+//   GET  /__fixture/client-errors              what the page posted to /api/client-error (T62)
+//   POST /__fixture/reset                      sample-app's state as it loaded, the actions undone (T213: a check that changes it, then frames)
+// A project it doesn't know answers /api/state with 404 { ok: false, error }, as the real server does (T62).
+// A to-do's images (T23) go through the real server's rules (core/board/actions.mjs saveImage): POST /api/upload keeps
+// them in a scratch folder, GET /api/attachment serves them. A screen recording (T229: MP4, MOV or WebM, 30 MB) too,
+// served in ranges as the real server serves it.
+//   node e2e/fixture-server.mjs [port]      (serves ../dist, or FIXTURE_DIST; no port, or 0, asks the OS for a free one: the first line printed says which)
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import os from 'node:os';
+import { accept } from '../../core/board/ws.mjs';
+import { IMAGE, RECORDING, SVG_CSP, imageFile, saveImage, tooBig } from '../../core/board/actions.mjs';
+import { apply } from '../src/apply.mjs';
+
+const here = path.dirname(new URL(import.meta.url).pathname);
+// FIXTURE_DIST serves another build (T62: main's, beside this branch's)
+const dist = process.env.FIXTURE_DIST ? path.resolve(process.env.FIXTURE_DIST) : path.join(here, '..', 'dist');
+const port = Number(process.argv[2] || 0);
+const load = f => JSON.parse(fs.readFileSync(path.join(here, 'fixture', f), 'utf8'));
+const raw = process.env.FIXTURE_STATE ? JSON.parse(fs.readFileSync(process.env.FIXTURE_STATE, 'utf8')) : load('state.json');
+const shift = Date.now() - Date.parse(raw.recordedAt);
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const moved = v => (typeof v === 'string' && ISO.test(v) ? new Date(Date.parse(v) + shift).toISOString() : typeof v === 'string' && DAY.test(v) ? new Date(Date.parse(v + 'T12:00:00Z') + shift).toISOString().slice(0, 10) : Array.isArray(v) ? v.map(moved) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'pricesAt' ? x : moved(x)])) : v);
+// each project's state by name; the first is the default, as on the real server
+const states = { 'sample-app': moved(raw), 'sample-site': moved(load('state-site.json')) };
+const nameOf = url => (url.searchParams.get('project') in states ? url.searchParams.get('project') : 'sample-app');
+let failNext = false, assetsBroken = false;
+const clientErrors = [];
+// the scratch project the images go in (its .ringmaster/attachments/), and the bell lines, in memory
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fixture-board-'));
+process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0));
+const bells = [];
+const clients = new Map(); // socket -> project name
+const push = name => { for (const [c, n] of clients) if (n === name) c.send(JSON.stringify({ type: 'state', state: states[name] })); };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg', '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml' };
+
+function act(name, a) {
+  for (const im of a.images ?? []) if (!imageFile(scratch, im)) return `no image ${im}`;
+  const item = states[name].todo.find(t => t.id === a.id);
+  const r = apply(states[name], a);
+  if (r.error) return r.error;
+  states[name] = r.state;
+  // what core/board/actions.mjs rings: start and queue carry the images as absolute paths; adding rings nothing
+  if (item && (a.kind === 'start' || a.kind === 'queue')) bells.push({ kind: a.kind === 'start' ? 'start' : 'next', id: item.id, text: item.text, ...(item.images?.length ? { images: item.images.map(i => path.join(scratch, '.ringmaster', i)) } : {}) });
+  return null;
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost'), name = nameOf(url);
+  const asked = url.searchParams.get('project');
+  if (url.pathname === '/api/state' && asked && !(asked in states)) { res.writeHead(404, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ ok: false, error: 'no such project' })); }
+  if (url.pathname === '/__fixture/client-errors') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(clientErrors)); }
+  if (url.pathname === '/api/client-error' && req.method === 'POST') {
+    let body = '';
+    req.on('data', d => (body += d));
+    req.on('end', () => { try { clientErrors.push({ ...JSON.parse(body), ua: req.headers['user-agent'] }); } catch {} res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); });
+    return;
+  }
+  if (assetsBroken && url.pathname.startsWith('/assets/')) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('no such asset'); }
+  if (url.pathname === '/api/state') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(states[name])); }
+  if (url.pathname === '/api/file') {
+    const f = path.join(here, 'fixture', path.basename(url.searchParams.get('path') ?? ''));
+    if (!fs.existsSync(f)) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream' });
+    return fs.createReadStream(f).pipe(res);
+  }
+  if (url.pathname === '/__fixture/bells') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(bells)); }
+  if (url.pathname === '/api/attachment') {
+    const f = imageFile(scratch, url.searchParams.get('path') ?? '');
+    if (!f) { res.writeHead(404); return res.end(); }
+    // an SVG (T200) with the real server's headers: it runs and fetches nothing even opened in its own tab
+    const svg = path.extname(f) === '.svg';
+    const video = { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' }[path.extname(f)];
+    if (video) {
+      const size = fs.statSync(f).size, m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
+      if (!m) { res.writeHead(200, { 'content-type': video, 'content-length': size, 'accept-ranges': 'bytes' }); return fs.createReadStream(f).pipe(res); }
+      const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2])), end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+      res.writeHead(206, { 'content-type': video, 'content-length': end - start + 1, 'content-range': `bytes ${start}-${end}/${size}`, 'accept-ranges': 'bytes' });
+      return fs.createReadStream(f, { start, end }).pipe(res);
+    }
+    res.writeHead(200, { 'content-type': { '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml' }[path.extname(f)], 'x-content-type-options': 'nosniff', ...(svg ? { 'content-security-policy': SVG_CSP } : {}) });
+    return fs.createReadStream(f).pipe(res);
+  }
+  if (url.pathname === '/api/upload' && req.method === 'POST') {
+    const json = (code, v) => { res.writeHead(code, { 'content-type': 'application/json', connection: 'close' }); res.end(JSON.stringify(v)); };
+    const type = String(req.headers['content-type'] ?? ''), recording = /^video\/(mp4|quicktime|webm)$/.test(type);
+    if (!recording && !/^image\/(png|jpeg|webp|svg\+xml)$/.test(type)) { req.resume(); return json(400, { ok: false, error: 'images can be PNG, JPEG, WebP or SVG' }); }
+    if (tooBig(Number(req.headers['content-length']), recording)) { req.resume(); return json(413, { ok: false, error: tooBig(Number(req.headers['content-length']), recording) }); }
+    const most = recording ? RECORDING.bytes : IMAGE.bytes;
+    const parts = []; let size = 0, over = false;
+    req.on('data', d => { if (over) return; size += d.length; if (size > most) { over = true; json(413, { ok: false, error: `That ${recording ? 'recording' : 'image'} is over the most` }); req.destroy(); } else parts.push(d); });
+    req.on('end', () => { if (over) return; const r = saveImage(scratch, Buffer.concat(parts), recording); json(r.error ? 400 : 200, r.error ? { ok: false, error: r.error } : { ok: true, image: r.image }); });
+    return;
+  }
+  if (url.pathname.startsWith('/__fixture/') && req.method === 'POST') {
+    let body = '';
+    req.on('data', d => (body += d));
+    req.on('end', () => {
+      if (url.pathname === '/__fixture/version') for (const n of Object.keys(states)) { states[n] = { ...states[n], version: JSON.parse(body || '{}').version ?? 'next' }; push(n); }
+      if (url.pathname === '/__fixture/fail-next') failNext = true;
+      if (url.pathname === '/__fixture/assets') assetsBroken = !!JSON.parse(body || '{}').broken;
+      if (url.pathname === '/__fixture/pair') { const pair = load('pair.json'), q = states['sample-app'].queue; states['sample-app'] = { ...states['sample-app'], queue: { ...q, decide: [...q.decide, ...pair.decide], look: [...q.look, ...pair.look] } }; push('sample-app'); }
+      if (url.pathname === '/__fixture/reset') { states['sample-app'] = moved(raw); push('sample-app'); }
+      if (url.pathname === '/__fixture/solo') for (const n of Object.keys(states)) { states[n] = { ...states[n], projects: states[n].projects.filter(p => p.name === n) }; push(n); }
+      res.writeHead(204); res.end();
+    });
+    return;
+  }
+  if (url.pathname === '/api/action' && req.method === 'POST' && failNext) {
+    failNext = false;
+    req.resume();
+    res.writeHead(503, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({ ok: false, error: 'updating', state: states[name] }));
+  }
+  if (url.pathname === '/api/action' && req.method === 'POST') {
+    let body = '';
+    req.on('data', d => (body += d));
+    req.on('end', () => {
+      const error = act(name, JSON.parse(body));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(error ? { ok: false, error, state: states[name] } : { ok: true, state: states[name] }));
+      if (!error) push(name);
+    });
+    return;
+  }
+  const rel = path.normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
+  let f = path.join(dist, rel);
+  if (!f.startsWith(dist) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(dist, 'index.html');
+  res.writeHead(200, { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream' });
+  fs.createReadStream(f).pipe(res);
+});
+server.on('upgrade', (req, socket) => {
+  const url = new URL(req.url, 'http://localhost'), c = url.pathname === '/api/live' ? accept(req, socket) : null;
+  if (!c) { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
+  clients.set(c, nameOf(url));
+  c.onClose(() => clients.delete(c));
+  c.send(JSON.stringify({ type: 'state', state: states[nameOf(url)] }));
+});
+// the pulse every few seconds, as the real server sends it (T173: the page takes a silent socket for a dead one); this
+// stand-in has no live data, so it carries none (FIXTURE_PULSE_MS=0: no pulse)
+const pulseMs = Number(process.env.FIXTURE_PULSE_MS ?? 3000);
+if (pulseMs > 0) setInterval(() => { for (const c of clients.keys()) c.send(JSON.stringify({ type: 'pulse', live: null })); }, pulseMs).unref();
+server.listen(port, '127.0.0.1', () => console.log(`fixture board: http://localhost:${server.address().port}`));

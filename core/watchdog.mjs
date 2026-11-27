@@ -1,0 +1,350 @@
+#!/usr/bin/env node
+// The watchdog, for one project: run every 5 minutes for every registered project by the ringmaster-watchdog user
+// timer (systemd/, `ringmaster watchdog`). For each person on the board with a worktree (`tree`), it looks at when their
+// session last did anything (its Claude transcript, last commit, newest uncommitted file), whether its Claude process is
+// alive, and whether it is sitting at a permission prompt. It writes what it sees to watch.json, its own file: the board
+// stays the PM's.
+//
+// A person with a task (`now`) who has done nothing for 15 minutes gets one run item in watch.json ("eng1 silent
+// 15 min: check its window"), which the board lists with the PM's run items and the PM's Stop guard raises. It goes
+// away by itself once the person moves again. Someone busy on purpose is never flagged: a project whose members hold
+// a lock while a long job runs names the lock files in its config, `busyFiles` (a glob on the file name, e.g.
+// "/tmp/locks/heavy*.who"); a person whose name starts one of those files' text is busy, not silent. So is a person
+// with a `ringmaster heavy` job started from its worktree, waiting for a slot or running (heavy.mjs's job cards, T96):
+// its watch.json entry says so ("waiting for the PC", "tests running on the PC"); a job waiting or running past an hour
+// no longer covers it, and the silent alarm comes back naming the job. A job never hides a closed window or a permission
+// prompt. Whether a session sits at a permission prompt comes from the machine's `promptStates` folder (a desktop
+// hook's session files), if set, or from its permission item on the queue (core/permission.mjs, HF6); its alarm then says "eng1 waiting for permission:
+// <command>", the command from that item, else the call its transcript has no result for. A permission item whose hook
+// was killed outright is taken down here.
+//
+// A person the PM parked (`ringmaster status --park <name> "<why>"`, the board's `park`, T101) is held or waiting on
+// purpose: "parked", never silent; its Claude exiting or a permission prompt still raises its alarm.
+//
+// A person whose code is out to the designer (T119): an unanswered decide, look or run item on the queue names one of
+// its codes (its brief's, from the session registry, and the run its `now` starts with), as the board's progression
+// matches them (core/board/progress.mjs), or its id carries the code with the PM's suffix ("D-T112drawer", "D-T88m").
+// It waits on purpose, as a parked one does: "parked", reading "waiting on the designer: D-T112drawer", never silent.
+//
+// A person whose latest inbox line is `done` has finished and is waiting on review (D315): its card stays in In progress
+// until a merge names its code, so it's "done", never silent, however long it's quiet.
+//
+// The PM sitting at a prompt in its window (T171): a permission prompt or a dialog (an AskUserQuestion) for 5 minutes
+// raises one alarm, W-pm-prompt, titled with what it waits on first ('pm-<project> stuck 6 min at a question: "<q>"', or
+// 'at a prompt: <command>'; the full sentence in its what), gone the
+// tick after the prompt goes. At a prompt the PM sees nothing: not the doorbell, not the board's answers, not members'
+// reports (pm-penumbral sat 75 minutes at a dialog on 2026-11-25). Its session is Claude Code's live session named the
+// project's pmName (as the board's PM vitals find it); the machine's promptStates file for that session says "waiting"
+// and since when (the desktop hook records a dialog as it does a permission prompt), and its transcript's call with no
+// result says what. With no promptStates, an unanswered AskUserQuestion in its transcript counts, from that call's own
+// time (the doorbell's queued lines keep the file's mtime moving). The PM is never flagged silent: it waits on purpose.
+//
+// A heavy job that has held a slot (running) for 2 hours raises its own alarm, W-slot-<pid>, naming the job
+// and its member (T117).
+//
+// The designer's answers left unrung 5 minutes (T124): one alarm, W-unrung, until each rings or is answered.
+//
+// A member's Bash-tool shell waiting over an hour (until-loops, tail -f) is named once under its card (T117,
+// sessions.mjs flagShells).
+// Incidents (T180, M3 of the metrics plan, core/metrics-events.mjs): W-pm-prompt and each member's alarm (W-<name>)
+// append one `incident` to the metrics log when raised, once per raise (not each tick it stays up; again once it has
+// cleared and comes back), a Not now included. In the machine's Ringmaster project (`source` in the machine config)
+// alone, since the board is the machine's, each tick also reads ringmaster-board.service's NRestarts and logs its rise
+// since the last tick (area board). What the last tick saw is in STATE/incidents.json.
+//
+// Each tick also runs the session clean-up and the /tmp clean-up (core/sessions.mjs), and when main has moved, the rebase
+// notices to members whose branches now conflict (core/notices.mjs, T65).
+//
+//   node core/watchdog.mjs          look and write watch.json
+//   node core/watchdog.mjs --dry    print what it would write, and close or delete nothing
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { ANSWERS, BOARD, CLAUDE_PROJECTS, CONFIG, DISMISSED, INBOX, MACHINE, PM_NAME, PROJECT, QUEUE, STATE, WATCH, needProject, projectPaths } from "./paths.mjs";
+import { notDismissed, readJson, runKey, writeJson, localIso } from "./queue-lib.mjs";
+import { freeMerged, heldSlots, jobs, longSlots, notePc, pcDownItem, probePc } from "./heavy.mjs";
+import { busyLabels } from "./busy.mjs";
+import { contextRuns } from "./context-warning.mjs";
+import { isFinished } from "./pool.mjs";
+import { flagShells, lastAll, liveSessions, longShells, resumable, sweep, tmpClean } from "./sessions.mjs";
+import { running } from "./tool-guard.mjs";
+import { asks, callText, cut, pendingCall, pendingUse, pruneDead } from "./permission.mjs";
+import { watchMain } from "./notices.mjs";
+import { redItem, redRun } from "./suite.mjs";
+import { briefCodes, leadingCodes } from "./board/progress.mjs";
+import { unrungAnswers, unrungItem } from "./doorbell-check.mjs";
+import { boardHandovers, incident, watchIncidents } from "./metrics-events.mjs";
+import { DATA } from "./paths.mjs";
+import { summary as codexSummary } from "./codex.mjs";
+import { agyOf, allowanceWords } from "./agy-member.mjs";
+import { slotClaude } from "./slots.mjs";
+
+needProject();
+const SILENT_MIN = 15;
+// a heavy job covers its member this long; past it, the job may be hung
+const JOB_MAX_MIN = 60;
+// the PM at a prompt this long is flagged (T171)
+const PM_PROMPT_MIN = 5;
+const now = Date.now();
+const board = readJson(BOARD, { people: [] });
+// Holders of the project's busy locks (config `busyFiles`): busy, not silent
+const busy = busyLabels();
+const sessionsDir = MACHINE.promptStates ?? "";
+const real = (f) => { try { return fs.realpathSync(f); } catch { return path.resolve(f); } };
+/** The board's member whose worktree a folder is (or is below), by its short name. */
+const memberOf = (tree) => {
+  const t = real(tree), p = (board.people ?? []).find(x => x.tree && (real(x.tree) === t || t.startsWith(real(x.tree) + "/")));
+  return p?.who.split(" ")[0];
+};
+// `ringmaster heavy` jobs, waiting or running, by the folder each started from; first, a job holding a slot for a branch
+// that has merged into main is stopped, freeing its slot, and logged (T121, heavy.mjs freeMerged); --dry only names it
+const allJobs = jobs();
+const freed = freeMerged(allJobs, PROJECT, { dry: process.argv.includes("--dry"), memberOf });
+for (const j of freed) console.error(`watchdog: ${process.argv.includes("--dry") ? "would free" : "freed"} the ${j.machine === "pc" ? "PC" : "laptop"} slot of ${j.label} (pid ${j.pid}): ${j.branch} has merged into main`);
+const heavyJobs = allJobs.filter(j => !freed.includes(j));
+/** A person's oldest heavy job (started in its worktree or below it), with its minutes in its current state and its
+ *  words for the card, or null. */
+function jobOf(tree) {
+  const t = real(tree);
+  const j = heavyJobs.filter(x => { const r = real(x.tree); return r === t || r.startsWith(t + "/"); }).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))[0];
+  if (!j) return null;
+  const where = j.machine === "pc" ? "the PC" : "the laptop";
+  const words = j.state === "running" ? `${j.kind === "suite" ? "tests" : j.kind || "job"} running on ${where}` : `waiting for ${where}`;
+  return { ...j, mins: Math.max(0, Math.round((now - Date.parse(j.since)) / 60000)), words };
+}
+
+/** Claude processes and their folders. */
+function claudes() {
+  const out = [];
+  for (const pid of fs.readdirSync("/proc")) {
+    if (!/^\d+$/.test(pid)) continue;
+    try {
+      if (fs.readFileSync(`/proc/${pid}/comm`, "utf8").trim() !== "claude") continue;
+      out.push({ pid: Number(pid), cwd: fs.readlinkSync(`/proc/${pid}/cwd`) });
+    } catch {}
+  }
+  return out;
+}
+/** What the desktop's session hook last recorded for sessions in a folder (state "waiting" = at a permission prompt). */
+function hookStates(tree) {
+  if (!sessionsDir) return [];
+  try {
+    return fs.readdirSync(sessionsDir).filter(f => f.endsWith(".json")).map(f => readJson(`${sessionsDir}/${f}`, {})).filter(s => s.cwd === tree);
+  } catch { return []; }
+}
+/** Newest mtime (ms) of the session transcripts Claude Code keeps for a folder, sub-agents' included. */
+function transcriptAt(tree) {
+  const dir = os.homedir() + "/.claude/projects/" + tree.replace(/[^A-Za-z0-9]/g, "-");
+  let best = 0;
+  const walk = (d, depth) => {
+    let names = [];
+    try { names = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of names) {
+      if (e.isDirectory() && depth < 2) walk(`${d}/${e.name}`, depth + 1);
+      else if (e.name.endsWith(".jsonl")) { try { best = Math.max(best, fs.statSync(`${d}/${e.name}`).mtimeMs); } catch {} }
+    }
+  };
+  walk(dir, 0);
+  return best;
+}
+/** Last commit time (ms), branch, and newest uncommitted file's mtime (ms) in a worktree. */
+function gitAt(tree) {
+  try {
+    const [ct, branch] = execFileSync("git", ["-C", tree, "log", "-1", "--format=%ct%x09%D"], { encoding: "utf8" }).trim().split("\t");
+    const dirty = execFileSync("git", ["-C", tree, "status", "--porcelain"], { encoding: "utf8" }).split("\n").filter(Boolean).slice(0, 40);
+    let edited = 0;
+    for (const l of dirty) { try { edited = Math.max(edited, fs.statSync(`${tree}/${l.slice(3).replace(/^"|"$/g, "")}`).mtimeMs); } catch {} }
+    return { commit: Number(ct) * 1000, edited, branch: (branch ?? "").replace(/^HEAD -> /, "").split(",")[0] || "detached" };
+  } catch { return { commit: 0, edited: 0, branch: "" }; }
+}
+
+// The designer's open items (T119): the queue's decides, looks and runs with no answer yet
+const answers = readJson(ANSWERS, {}) ?? {};
+const queue = readJson(QUEUE, {}) ?? {};
+const open = ["decide", "look", "run"].flatMap(k => queue[k] ?? []).filter(it => it?.id && !(it.id in answers));
+/** The open item naming one of a member's codes, or undefined: a word in its title, question, what or blocks (as
+ *  core/board/progress.mjs matches), its id (a lower-case suffix allowed: "D-T112drawer") or its branch's words. */
+function forDesigner(codes) {
+  return open.find(it => codes.some(c => new RegExp(String.raw`(^|[^A-Za-z0-9])${c}(?![A-Za-z0-9])`).test([it.title, it.q, it.what, it.blocks].filter(Boolean).join(" "))
+    || new RegExp(String.raw`(^|[^A-Za-z0-9])${c}(?![A-Z0-9])`).test(it.id)
+    || (it.branch && String(it.branch).toLowerCase().split(/[/_-]/).includes(c.toLowerCase()))));
+}
+
+/** ringmaster-board.service's NRestarts now (T180), read in the machine's Ringmaster project alone (the board is the
+ *  machine's, so one project logs it); null elsewhere or when it can't be read. WATCHDOG_SYSTEMCTL overrides the command. */
+function boardRestarts() {
+  if (!MACHINE.source || real(MACHINE.source) !== real(PROJECT)) return null;
+  try {
+    const out = execFileSync(process.env.WATCHDOG_SYSTEMCTL || "systemctl", ["--user", "show", "-p", "NRestarts", "--value", "ringmaster-board.service"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).trim();
+    return /^\d+$/.test(out) ? Number(out) : null;
+  } catch { return null; }
+}
+
+const procs = claudes();
+const people = {};
+const runs = [];
+// the members' alarm ids raised this tick: each raise is an incident (T180)
+const memberAlarms = new Set();
+/** The PM's prompt alarm, or null (T171, above). */
+function pmPrompt() {
+  const s = liveSessions().filter(x => x.name === PM_NAME && x.sessionId).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
+  if (!s) return null;
+  const h = sessionsDir ? readJson(`${sessionsDir}/claude-${s.sessionId}.json`, null) : null;
+  const use = pendingUse(`${CLAUDE_PROJECTS}/${s.cwd.replace(/[^A-Za-z0-9]/g, "-")}/${s.sessionId}.jsonl`);
+  const since = h && h.pid === s.pid && h.state === "waiting" && Number(h.since) > 0 ? Number(h.since) * 1000
+    : !sessionsDir && use?.name === "AskUserQuestion" ? use.at : 0;
+  const mins = since ? Math.floor((now - since) / 60000) : 0;
+  if (mins < PM_PROMPT_MIN) return null;
+  const what = use ? callText(use.name, use.input) : "";
+  const dialog = use?.name === "AskUserQuestion";
+  return {
+    id: "W-pm-prompt",
+    // what it waits on first: the card's title is clamped
+    title: `${PM_NAME} stuck ${mins} min at ${dialog ? cut(what) : `a prompt: ${what ? cut(what) : "check its window"}`}`,
+    what: `${PM_NAME} has been waiting at ${dialog ? "a question dialog" : "a permission prompt"} in its window for ${mins} min (since ${localIso(new Date(since)).slice(11, 16)})${what ? `, waiting on ${what}` : ""}. Until it's answered the PM sees nothing: not the doorbell, not your answers on the board, not members' reports. Answer it in its window${dialog ? " (or press Esc), and tell it to put the question on the board with ringmaster ask" : ""}.`,
+    commands: [],
+    // a Not now holds for this spell (its minutes change each tick); the next prompt shows again
+    snooze: `${PM_NAME} prompt ${since}`,
+    auto: "watchdog",
+  };
+}
+
+// Members' permission prompts on the board (core/permission.mjs, HF6): an item whose hook was killed outright comes down;
+// the rest name what each member is waiting on.
+if (!process.argv.includes("--dry")) pruneDead();
+const pending = asks();
+for (const p of board.people ?? []) {
+  if (!p.tree) continue;
+  const name = p.who.split(" ")[0];
+  const g = gitAt(p.tree);
+  // a member on agy (T235): its transcript lives under ~/.gemini, and its run is the slot's process, not a Claude
+  const agy = agyOf(name);
+  const agyAt = agy ? (() => { try { return fs.statSync(agy.transcript).mtimeMs; } catch { return 0; } })() : 0;
+  const lastSeen = Math.max(transcriptAt(p.tree), agyAt, g.commit, g.edited);
+  const alive = procs.some(c => c.cwd === p.tree) || (!!agy && !!slotClaude(name));
+  const waiting = hookStates(p.tree).filter(s => s.state === "waiting" && procs.some(c => c.pid === s.pid));
+  const ask = pending.find(a => a.member === name);
+  const prompt = alive && (waiting.length > 0 || !!ask);
+  // what it's waiting to run: its board item's command, else the last call its session's transcript has no result for
+  const asked = !prompt ? "" : ask?.command || waiting.map(s => pendingCall(`${CLAUDE_PROJECTS}/${p.tree.replace(/[^A-Za-z0-9]/g, "-")}/${s.id}.jsonl`)).find(Boolean) || "";
+  const quiet = (now - lastSeen) / 60000;
+  const done = !!p.now && isFinished(name);
+  // parked on purpose by the PM (ringmaster status --park, T101): held or waiting, never silent
+  const park = typeof p.park === "string" && p.park ? p.park : "";
+  // its code out to the designer (T119): waiting on purpose, as parked
+  const theirs = p.now && !done && !park ? forDesigner([...new Set([...briefCodes(lastAll()[name]?.task ?? "", ""), ...leadingCodes(p.now)])]) : undefined;
+  const parkWhy = park || (theirs ? `waiting on the designer: ${theirs.id}` : "");
+  const parked = !!p.now && !done && !!parkWhy;
+  const state = !p.now ? "idle" : done ? "done" : !alive ? "stopped" : prompt ? "at a prompt" : parked ? "parked" : quiet < 5 ? "active" : quiet < SILENT_MIN ? "quiet" : "silent";
+  const job = jobOf(p.tree);
+  // it covers silence only: a member whose Claude exited, or at a permission prompt, still raises that alarm
+  const jobOk = !!job && job.mins < JOB_MAX_MIN && alive && !prompt;
+  const isBusy = jobOk || busy.some((h) => h.toLowerCase().startsWith(name.toLowerCase()));
+  // a shell of its Claude's waiting over an hour (T117): one line under its card, each shell once; not after its done
+  if (alive && !done) for (const c of procs.filter(c => c.cwd === p.tree)) {
+    try { flagShells(name, longShells(c.pid), { now, dry: process.argv.includes("--dry") }); } catch (e) { console.error("watchdog: shell check failed:", e); }
+  }
+  people[name] = { state, lastSeen: lastSeen ? localIso(new Date(lastSeen)) : null, alive, branch: g.branch, ...(isBusy ? { busy: true } : {}), ...(jobOk ? { job: job.words } : {}), ...(parked ? { parked: parkWhy } : {}), ...(agy ? { agent: "agy", allowance: allowanceWords() } : {}) };
+  // a parked member's Claude exiting or sitting at a prompt still raises that alarm; silence doesn't
+  if (p.now && !done && !isBusy && quiet >= SILENT_MIN && !(parked && alive && !prompt)) {
+    const mins = lastSeen ? Math.round(quiet) : null;
+    const why = !alive ? (agy ? "its agy run has ended without a done (each agy run is one headless turn)" : "its Claude process isn't running (the window was closed or crashed)")
+      : prompt ? `it is waiting at a permission prompt${asked ? ` to run: ${asked}` : ""}${ask ? ` (Allow or Deny it on the board, ${ask.id}, or in its window)` : ""}`
+      : job ? `its ${job.kind || "heavy"} job ${job.label} has been ${job.state} ${job.mins} minutes, past the hour a job normally takes: it may be hung (ringmaster heavy, pid ${job.pid})`
+      : "it may be at a usage limit, waiting for an answer, or stuck";
+    memberAlarms.add(`W-${name}`);
+    runs.push({
+      id: `W-${name}`,
+      title: prompt ? `${name} waiting for permission: ${asked ? cut(asked) : "check its window"}`
+        : `${name} silent ${mins === null ? "" : mins + " min"}: ${alive && job ? `its job ${job.label} has been ${job.state} ${job.mins} min` : "check its window"}`.replace("  ", " "),
+      what: `${name} has a task (${p.now}) but hasn't done anything for ${mins === null ? "a long time" : mins + " minutes"}: ${why}. Its window is "${name} · ${g.branch}".`,
+      // resume only this task's own conversation (its recorded id, MP1): none recorded for this branch, no command
+      commands: alive || !resumable(name, g.branch, "-").session ? [] : [`${agy ? "AGENT=agy " : ""}CONTINUE=1 ringmaster team ${name} ${g.branch} ${lastAll()[name].task}`],
+      // the Not now key (queue-lib runKey, T101): one per member and kind, whatever the minutes say, so a Not now on a
+      // silence holds until the alarm clears; a permission prompt keeps its own title (each command is a new ask)
+      ...(prompt ? {} : { snooze: `${name} ${alive ? "silent" : "stopped"}` }),
+      auto: "watchdog",
+    });
+  }
+}
+
+// The PM at a prompt 5 minutes (T171, above).
+{ const item = pmPrompt(); if (item) runs.push(item); }
+
+// A heavy job holding a slot over 2 hours (T117, heavy.mjs longSlots): one alarm per job, naming it and its member.
+runs.push(...longSlots(heavyJobs, memberOf, now));
+
+// The PC-down item (heavy.mjs): while `ringmaster heavy` last found the PC down, look again (2 s over SSH), so the item
+// and the laptop's leave to run heavy jobs (tool-guard.mjs, D262) end within a tick of the PC answering. --dry only reads.
+if (pcDownItem()) {
+  const item = process.argv.includes("--dry") ? pcDownItem() : notePc(probePc());
+  if (item) runs.push(item);
+}
+
+// Main is red (T104, core/suite.mjs): the suite after a merge failed, and merges are held until a run is green.
+{ const red = redRun(); if (red) runs.push(redItem(red)); }
+
+// Answers the doorbell hasn't rung for 5 minutes (T124, core/doorbell-check.mjs): one alarm, gone once each rings or is
+// answered. It catches a doorbell gone deaf (a sync removed its folder at 11:05 on 2026-11-24) or a PM that isn't running.
+{ const item = unrungItem(unrungAnswers({ answers: ANSWERS, queue: QUEUE, bell: projectPaths(PROJECT).bell, state: STATE, now }), now); if (item) runs.push(item); }
+
+// The project's own watches (config `extraWatch`): scripts run each tick from the project's root, each printing run items
+// for the board, one JSON object a line ({ id, title, what, commands }), nothing when all is well. A script that fails
+// is reported on stderr (the timer's log) and adds nothing.
+// --dry writes nothing, so the project's own watches (which may write) aren't run: they're named instead.
+if (process.argv.includes("--dry") && (CONFIG.extraWatch ?? []).length) console.error(`watchdog --dry: not running the project's own watches (${CONFIG.extraWatch.join(", ")})`);
+for (const w of process.argv.includes("--dry") ? [] : CONFIG.extraWatch ?? []) {
+  const r = spawnSync("node", [path.resolve(PROJECT, w)], { cwd: PROJECT, encoding: "utf8", timeout: 30_000, env: { ...process.env, RINGMASTER_PROJECT: PROJECT, RINGMASTER_STATE: STATE } });
+  if (r.status !== 0) { console.error(`watchdog: ${w} failed: ${(r.stderr || r.error?.message || "").trim().split("\n")[0]}`); continue; }
+  for (const line of (r.stdout ?? "").split("\n").map(l => l.trim()).filter(Boolean)) {
+    try {
+      const item = JSON.parse(line);
+      if (item && typeof item.id === "string" && typeof item.title === "string") runs.push({ what: "", commands: [], ...item, auto: "watchdog" });
+    } catch { console.error(`watchdog: ${w} printed a line that isn't a run item: ${line.slice(0, 80)}`); }
+  }
+}
+
+// In-process sub-agents the PM started, logged by tool-guard.mjs: the running ones, shown on the board
+// with their age.
+const agents = running(now).map(a => ({ type: a.type, description: a.description, at: a.at }));
+// Builds running at once: team sessions with a task whose Claude is alive (team.sh warns at a fourth; the board shows it).
+const builds = Object.values(people).filter(p => p.alive && p.state !== "idle" && p.state !== "done").length;
+
+// Close the members the registry started whose work is finished and who have sat idle (each close is a board `done`
+// line), and keep /tmp under its quota; only a /tmp that stays full reaches the board.
+const dry = process.argv.includes("--dry");
+try { sweep({ now, dry }); } catch (e) { console.error("watchdog: session sweep failed:", e); }
+try { const t = tmpClean({ now, dry }); if (t?.run) runs.push(t.run); } catch (e) { console.error("watchdog: /tmp clean-up failed:", e); }
+
+// One item per id (a project's own watch may print the PC-down item too). Then the designer's "Not now"s (the board's
+// dismiss): a dismissed item stays hidden while it is the same; one that cleared is forgotten, so it shows when it comes back.
+const ids = new Set();
+const all = runs.filter(r => !ids.has(r.id) && ids.add(r.id));
+const dismissed = readJson(DISMISSED, []);
+const still = dismissed.filter(d => [...all, ...contextRuns(STATE)].some(r => r.id === d.id && runKey(r).title === d.title));
+if (still.length !== dismissed.length && !dry) writeJson(DISMISSED, still);
+
+// Incidents (T180, above): the stuck PM's and the members' alarms, each once per raise, and the board's restarts
+// (less its handovers to a new version, T202)
+if (!dry) {
+  const file = `${STATE}/incidents.json`;
+  const raised = all.filter(r => r.id === "W-pm-prompt" || memberAlarms.has(r.id)).map(r => ({ id: r.id, title: r.title }));
+  const restarts = boardRestarts();
+  const { incidents, keep } = watchIncidents(readJson(file, {}), raised, restarts, restarts === null ? null : boardHandovers());
+  for (const i of incidents) incident(DATA, i.area, i.what);
+  try { fs.mkdirSync(STATE, { recursive: true }); writeJson(file, keep); } catch (e) { console.error("watchdog: incidents.json not written:", e); }
+}
+
+// the slots held now, each with its job's label and since (T121): the board shows them on the PM's card
+// each card's Codex runs and the usage limit while it holds (T195): the card reads "Codex 1 of 3" or the limit's reset
+let codex;
+try { codex = codexSummary({ now }); } catch (e) { console.error("watchdog: codex runs not read:", e); }
+const watch = { at: localIso(new Date(now)), people, runs: notDismissed(all, still), agents, builds, slots: heldSlots(heavyJobs, memberOf), ...(codex && (Object.keys(codex.cards).length || codex.limit) ? { codex } : {}) };
+if (dry) console.log(JSON.stringify(watch, null, 2));
+else writeJson(WATCH, watch);
+
+// A merge into main made some other way than `ringmaster merge` (which tells members itself): each member whose branch
+// now conflicts gets its rebase notice (core/notices.mjs), once per main head and branch head. After watch.json, so an
+// idle member reads as idle.
+if (!dry) { try { watchMain(); } catch (e) { console.error("watchdog: rebase notices failed:", e); } }

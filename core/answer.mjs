@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+// Acts on the designer's answer to a queue item: a decide item goes into the ledger, decided.md, in the designer's
+// words; then the item leaves decisions.json and its answer leaves decisions-answers.json (all in the data folder).
+//
+//   ringmaster answer <id> ["<answer>"] [--feature "<feature>"] [--expect "<answer on the board>"]
+//
+// The answer, left out, is the one the designer gave on the board. The feature is the item's `feature`, else --feature,
+// else "General". An item with `supersedes: "D###"` marks that line superseded. An item with a `rec` keeps it on the line,
+// with how the answer stood to it (with, against or own: core/ledger.mjs bucketOf). The branch head a decide or look was
+// posted at is kept (core/merge-heads.mjs) for the tool guard's merge check. The id goes in STATE/bell-cleared.json, so the
+// doorbell never rings it again. Each answer goes on the metrics events log (T179, core/metrics-events.mjs) as
+// {kind: "answered", id, code, asked, answered, merge, rec, tag, approved}: asked is the item's `asked` (stamped by
+// `ringmaster ask` and `looks add`; null on an item from before T179 or added elsewhere), merge whether it carries a branch
+// (a decide also when its paired look does, or it carries a done line's kind), tag how the answer stood to the rec (as
+// decided.md records it), approved by merge.mjs's own rule (a run item has none).
+// A look answered with anything but a bare "Good" (T195: "Needs work: <notes>", "Good: <notes>") goes in the ledger too,
+// under the look's feature (else --feature, else "General"), so new-task's Settled, the PM's session start, ask and
+// looks add carry the designer's words. A look approved (Good) that answered earlier Needs-work lines (its `answering`,
+// set by looks add) marks them superseded by it.
+import { ANSWERS, DATA, LEDGER, QUEUE, STATE, needProject, rel } from "./paths.mjs";
+import { bucketOf, record, recText, supersede } from "./ledger.mjs";
+import { keep } from "./merge-heads.mjs";
+import { approves, lookApproves } from "./merge.mjs";
+import { branchCodes } from "./board/origins.mjs";
+import { finalCodes, leadingCodes } from "./board/progress.mjs";
+import { taskIds } from "./stats.mjs";
+import { append } from "./metrics-events.mjs";
+import { localIso, readJson, writeJson } from "./queue-lib.mjs";
+
+needProject();
+const args = process.argv.slice(2);
+const fi = args.indexOf("--feature");
+const featureArg = fi >= 0 ? args.splice(fi, 2)[1] : undefined;
+// the doorbell's routine clear (T85): only while the designer's answer is still exactly this
+const ei = args.indexOf("--expect");
+const expected = ei >= 0 ? args.splice(ei, 2)[1] : undefined;
+const [id, typed] = args;
+if (!id) { console.error('usage: answer.mjs <id> ["<answer>"] [--feature "<feature>"]'); process.exit(2); }
+
+const q = readJson(QUEUE, null), given = readJson(ANSWERS, {});
+if (!q) { console.error(`can't read ${QUEUE}`); process.exit(1); }
+const kind = ["decide", "look", "run"].find(k => (q[k] ?? []).some(x => x.id === id));
+if (!kind) { console.error(`${id} is not on the queue`); process.exit(1); }
+const item = q[kind].find(x => x.id === id);
+if (expected !== undefined && String(given[id] ?? "").trim() !== expected) { console.error(`${id}: the designer's answer is now "${String(given[id] ?? "").trim()}", not "${expected}": not cleared`); process.exit(3); }
+const answer = (typed ?? given[id] ?? "").trim();
+let bucket = null;
+if (kind === "decide") {
+  if (!answer) { console.error(`${id}: no answer given and none on the board`); process.exit(1); }
+  const title = String(item.title ?? item.q).replace(/\s+/g, " ").replace(/ — /g, " - ");
+  bucket = bucketOf(item.rec, item.options, answer);
+  record({ id, date: localIso().slice(0, 10), title, answer: answer.replace(/\s+/g, " "), ...(bucket ? { rec: recText(item.rec), bucket } : {}) }, item.feature ?? featureArg ?? "General", item.supersedes);
+}
+// a look's notes (T195): its line, and the Needs-work lines a Good look answered are closed
+let noted = false, closed = [];
+if (kind === "look" && answer) {
+  if (!/^good$/i.test(answer)) {
+    const title = String(item.title ?? item.what).replace(/\s+/g, " ").replace(/ — /g, " - ");
+    record({ id, date: localIso().slice(0, 10), title, answer: answer.replace(/\s+/g, " "), look: true }, item.feature ?? featureArg ?? "General");
+    noted = true;
+  }
+  if (/^good\b/i.test(answer) && Array.isArray(item.answering)) closed = supersede(item.answering, id);
+}
+/** The card an item is about: its branch's first code, else its title's (leading, then final parenthetical), else its id's
+ *  ("D-T57m" reads T57m: the id is the last resort); never the item's own id ("L3"). Null for none. */
+function codeOf(it) {
+  const title = String(it.title ?? "");
+  return [...branchCodes(it.branch), ...leadingCodes(title), ...finalCodes(title), ...taskIds(it.id ?? "")].find(c => c !== it.id) ?? null;
+}
+// a merge decide's paired look carries the branch (and `ringmaster merge` answers the look first, so the decide's `kind`,
+// which only a merge decide carries, stands in for it then)
+const pair = kind === "decide" ? (q.look ?? []).find(l => l.for === id) : undefined;
+const merge = Boolean(item.branch || pair?.branch || (kind === "decide" && item.kind));
+if (kind !== "run") keep(item, q); // the head a merge was asked at stays known to the tool guard
+q[kind] = q[kind].filter(x => x.id !== id);
+writeJson(QUEUE, q);
+delete given[id];
+writeJson(ANSWERS, given);
+// the doorbell never rings this id again (doorbell/hooks/bell.ts, T65): a late or repeated bell line for it stays quiet
+const cleared = readJson(`${STATE}/bell-cleared.json`, []);
+writeJson(`${STATE}/bell-cleared.json`, [...(Array.isArray(cleared) ? cleared : []).filter(x => x !== id), id].slice(-500));
+// on the metrics log once the answer is done: built inside append's guard, so nothing in it can fail the answer now
+// (ringmaster merge reads a non-zero exit as a failed answer)
+append(DATA, () => ({
+  kind: "answered", id, code: codeOf(item) ?? (pair ? codeOf(pair) : null), asked: item.asked ?? null, answered: new Date().toISOString(),
+  merge, rec: item.rec ? recText(item.rec) : null, tag: bucket,
+  ...(kind === "run" ? {} : { approved: kind === "look" ? lookApproves(answer) : approves(answer, item) }),
+}));
+console.log(kind === "decide" || noted ? `${id} recorded in ${rel(LEDGER)} and cleared` : `${id} cleared`);
+if (closed.length) console.log(`${id} answered ${closed.join(", ")}: marked superseded by ${id}`);

@@ -1,0 +1,2110 @@
+{
+  "12": {
+    "done": [
+      "Export the settings as JSON (B5)",
+      "Notification preferences per channel (B11)",
+      "Fix: search highlights whole words only (B10)",
+      "Saved views for search results (B9)",
+      "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+      "Comments on invoices (B7)",
+      "Fix: avatar crops keep the face centred (B6)",
+      "Read receipts in the inbox (B4)",
+      "Dark mode follows the system setting (B2)",
+      "Fix: the session survives a laptop sleep (B1)"
+    ],
+    "lines": [
+      {
+        "text": "Export the settings as JSON (B5)",
+        "id": "F24",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Notification preferences per channel (B11)",
+        "id": "F23",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: search highlights whole words only (B10)",
+        "id": "F22",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Saved views for search results (B9)",
+        "id": "F21",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+        "id": "F20",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Comments on invoices (B7)",
+        "id": "F19",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: avatar crops keep the face centred (B6)",
+        "id": "F18",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Read receipts in the inbox (B4)",
+        "id": "F17",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Dark mode follows the system setting (B2)",
+        "id": "F16",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: the session survives a laptop sleep (B1)",
+        "id": "F15",
+        "release": null,
+        "by": "none"
+      }
+    ],
+    "ids": {
+      "Export the settings as JSON (B5)": "F24",
+      "Notification preferences per channel (B11)": "F23",
+      "Fix: search highlights whole words only (B10)": "F22",
+      "Saved views for search results (B9)": "F21",
+      "Fix: the onboarding checklist keeps its ticks after a reload (B8)": "F20",
+      "Comments on invoices (B7)": "F19",
+      "Fix: avatar crops keep the face centred (B6)": "F18",
+      "Read receipts in the inbox (B4)": "F17",
+      "Dark mode follows the system setting (B2)": "F16",
+      "Fix: the session survives a laptop sleep (B1)": "F15"
+    },
+    "releases": {
+      "latest": "v0.3.1",
+      "count": 12,
+      "lines": [
+        {
+          "text": "Export the settings as JSON (B5)",
+          "id": "F24",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Notification preferences per channel (B11)",
+          "id": "F23",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Fix: search highlights whole words only (B10)",
+          "id": "F22",
+          "kind": "fix",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Saved views for search results (B9)",
+          "id": "F21",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+          "id": "F20",
+          "kind": "fix",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Comments on invoices (B7)",
+          "id": "F19",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Fix: avatar crops keep the face centred (B6)",
+          "id": "F18",
+          "kind": "fix",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Read receipts in the inbox (B4)",
+          "id": "F17",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Dark mode follows the system setting (B2)",
+          "id": "F16",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Fix: the session survives a laptop sleep (B1)",
+          "id": "F15",
+          "kind": "fix",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Settings sections collapse and remember their state (2c91a7e)",
+          "id": "F14",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Empty states for search, inbox and settings",
+          "id": "F13",
+          "kind": "feature",
+          "version": "v0.4.0"
+        }
+      ],
+      "versions": [
+        {
+          "version": "v0.4.0",
+          "status": "planned",
+          "lines": [
+            {
+              "text": "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+              "id": "F20",
+              "kind": "fix",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Comments on invoices (B7)",
+              "id": "F19",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Fix: avatar crops keep the face centred (B6)",
+              "id": "F18",
+              "kind": "fix",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Read receipts in the inbox (B4)",
+              "id": "F17",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Dark mode follows the system setting (B2)",
+              "id": "F16",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Fix: the session survives a laptop sleep (B1)",
+              "id": "F15",
+              "kind": "fix",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Settings sections collapse and remember their state (2c91a7e)",
+              "id": "F14",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Empty states for search, inbox and settings",
+              "id": "F13",
+              "kind": "feature",
+              "version": "v0.4.0"
+            }
+          ],
+          "pending": [
+            "B3",
+            "T6"
+          ]
+        },
+        {
+          "version": "v0.5.0",
+          "status": "planned",
+          "lines": [
+            {
+              "text": "Export the settings as JSON (B5)",
+              "id": "F24",
+              "kind": "feature",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Notification preferences per channel (B11)",
+              "id": "F23",
+              "kind": "feature",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Fix: search highlights whole words only (B10)",
+              "id": "F22",
+              "kind": "fix",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Saved views for search results (B9)",
+              "id": "F21",
+              "kind": "feature",
+              "version": "v0.5.0"
+            }
+          ],
+          "pending": []
+        }
+      ],
+      "targets": {
+        "B3": "v0.4.0",
+        "T6": "v0.4.0",
+        "F13": "v0.4.0",
+        "2c91a7e": "v0.4.0",
+        "B1": "v0.4.0",
+        "B2": "v0.4.0",
+        "B4": "v0.4.0",
+        "B6": "v0.4.0",
+        "B7": "v0.4.0",
+        "B8": "v0.4.0",
+        "B9": "v0.5.0",
+        "B10": "v0.5.0",
+        "B11": "v0.5.0",
+        "B5": "v0.5.0"
+      },
+      "next": "v0.4.0",
+      "nextKind": "minor",
+      "cut": {
+        "version": "v0.4.0",
+        "planned": "v0.4.0",
+        "status": "planned",
+        "lines": [
+          {
+            "text": "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+            "id": "F20",
+            "kind": "fix",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Comments on invoices (B7)",
+            "id": "F19",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Fix: avatar crops keep the face centred (B6)",
+            "id": "F18",
+            "kind": "fix",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Read receipts in the inbox (B4)",
+            "id": "F17",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Dark mode follows the system setting (B2)",
+            "id": "F16",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Fix: the session survives a laptop sleep (B1)",
+            "id": "F15",
+            "kind": "fix",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Settings sections collapse and remember their state (2c91a7e)",
+            "id": "F14",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Empty states for search, inbox and settings",
+            "id": "F13",
+            "kind": "feature",
+            "version": "v0.4.0"
+          }
+        ],
+        "moved": [
+          "B3",
+          "T6"
+        ],
+        "to": "v0.5.0",
+        "command": "git -C '/srv/sample-app' tag -a v0.4.0 main -m 'v0.4.0\n\nFeatures: Comments on invoices (B7); Read receipts in the inbox (B4); Dark mode follows the system setting (B2); Settings sections collapse and remember their state (2c91a7e); Empty states for search, inbox and settings\nFixes: the onboarding checklist keeps its ticks after a reload (B8); avatar crops keep the face centred (B6); the session survives a laptop sleep (B1)' && if git -C '/srv/sample-app' remote get-url origin >/dev/null 2>&1; then git -C '/srv/sample-app' push origin v0.4.0; fi"
+      }
+    },
+    "runs": [
+      {
+        "id": "W-release",
+        "title": "12 features and fixes since v0.3.1",
+        "what": "12 done lines haven't shipped since v0.3.1. The PM plans v0.4.0 (8 of them); it asks you to cut it when it's ready.",
+        "commands": [],
+        "tone": "warning",
+        "prep": {
+          "version": "v0.4.0",
+          "count": 8
+        }
+      }
+    ]
+  },
+  "15": {
+    "done": [
+      "T41: the invoice table, its totals row pinned under the scroll, with a currency per line and a quiet tax note (PR #59)",
+      "PR #57 merged: live \"12m ago\" times on every comment in the board's format, turning amber past a threshold (T38)",
+      "PR #56 merged: inbox rows can carry reply buttons; pressing one replies without opening or dragging the row (T37)",
+      "PR #55 merged: the theme is set up on <html> before the first paint, so call order no longer matters (T35)",
+      "PR #53 merged: progress ring and progress bar for uploads, sizes and status tones, contrast-tested (T33)",
+      "PR #52 merged: stacked notifications drawn as a pile, the newest on top (T34)",
+      "PR #51 merged (T32): dark status colours now pass contrast on every surface and against a progress track",
+      "PR #50 merged: dialog stack, tooltip, progress ring and bar, caution hue gaps written up; popover hit twice",
+      "PR #49 merged (T30): the client no longer needs Node types; CI typechecks it without them",
+      "PR #48 merged: a sunken surface for the settings sidebar, with its gap written up (T29)",
+      "PR #47 merged: three onboarding gaps written up (dark dialog contrast, paste-or-pick images, plain dialog)",
+      "PR #46 merged: team config committed, private folders and the inbox ignored, five gaps written up",
+      "Saved searches: name one, pin it to the sidebar and share it with the team (T28)",
+      "Fix: stacked notifications show the one behind 10 px below the front again, and a row grows out of its card and back, words fading in as the box grows (PR #58, T39+T40)",
+      "Fix: the caution colour is a true amber, apart from error, light and dark (PR #54, T36)"
+    ],
+    "lines": [
+      {
+        "text": "T41: the invoice table, its totals row pinned under the scroll, with a currency per line and a quiet tax note (PR #59)",
+        "id": "F36",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "PR #57 merged: live \"12m ago\" times on every comment in the board's format, turning amber past a threshold (T38)",
+        "id": "F37",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "PR #56 merged: inbox rows can carry reply buttons; pressing one replies without opening or dragging the row (T37)",
+        "id": "F38",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "PR #55 merged: the theme is set up on <html> before the first paint, so call order no longer matters (T35)",
+        "id": "F39",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "PR #53 merged: progress ring and progress bar for uploads, sizes and status tones, contrast-tested (T33)",
+        "id": "F40",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "PR #52 merged: stacked notifications drawn as a pile, the newest on top (T34)",
+        "id": "F41",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "PR #51 merged (T32): dark status colours now pass contrast on every surface and against a progress track",
+        "id": "F42",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "PR #50 merged: dialog stack, tooltip, progress ring and bar, caution hue gaps written up; popover hit twice",
+        "id": "F43",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "PR #49 merged (T30): the client no longer needs Node types; CI typechecks it without them",
+        "id": "F44",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "PR #48 merged: a sunken surface for the settings sidebar, with its gap written up (T29)",
+        "id": "F45",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "PR #47 merged: three onboarding gaps written up (dark dialog contrast, paste-or-pick images, plain dialog)",
+        "id": "F46",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "PR #46 merged: team config committed, private folders and the inbox ignored, five gaps written up",
+        "id": "F47",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Saved searches: name one, pin it to the sidebar and share it with the team (T28)",
+        "id": "F48",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: stacked notifications show the one behind 10 px below the front again, and a row grows out of its card and back, words fading in as the box grows (PR #58, T39+T40)",
+        "id": "F49",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: the caution colour is a true amber, apart from error, light and dark (PR #54, T36)",
+        "id": "F50",
+        "release": null,
+        "by": "none"
+      }
+    ],
+    "ids": {
+      "T41: the invoice table, its totals row pinned under the scroll, with a currency per line and a quiet tax note (PR #59)": "F36",
+      "PR #57 merged: live \"12m ago\" times on every comment in the board's format, turning amber past a threshold (T38)": "F37",
+      "PR #56 merged: inbox rows can carry reply buttons; pressing one replies without opening or dragging the row (T37)": "F38",
+      "PR #55 merged: the theme is set up on <html> before the first paint, so call order no longer matters (T35)": "F39",
+      "PR #53 merged: progress ring and progress bar for uploads, sizes and status tones, contrast-tested (T33)": "F40",
+      "PR #52 merged: stacked notifications drawn as a pile, the newest on top (T34)": "F41",
+      "PR #51 merged (T32): dark status colours now pass contrast on every surface and against a progress track": "F42",
+      "PR #50 merged: dialog stack, tooltip, progress ring and bar, caution hue gaps written up; popover hit twice": "F43",
+      "PR #49 merged (T30): the client no longer needs Node types; CI typechecks it without them": "F44",
+      "PR #48 merged: a sunken surface for the settings sidebar, with its gap written up (T29)": "F45",
+      "PR #47 merged: three onboarding gaps written up (dark dialog contrast, paste-or-pick images, plain dialog)": "F46",
+      "PR #46 merged: team config committed, private folders and the inbox ignored, five gaps written up": "F47",
+      "Saved searches: name one, pin it to the sidebar and share it with the team (T28)": "F48",
+      "Fix: stacked notifications show the one behind 10 px below the front again, and a row grows out of its card and back, words fading in as the box grows (PR #58, T39+T40)": "F49",
+      "Fix: the caution colour is a true amber, apart from error, light and dark (PR #54, T36)": "F50"
+    },
+    "releases": {
+      "latest": "v0.3.1",
+      "count": 17,
+      "lines": [
+        {
+          "text": "T41: the invoice table, its totals row pinned under the scroll, with a currency per line and a quiet tax note (PR #59)",
+          "id": "F36",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "PR #57 merged: live \"12m ago\" times on every comment in the board's format, turning amber past a threshold (T38)",
+          "id": "F37",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "PR #56 merged: inbox rows can carry reply buttons; pressing one replies without opening or dragging the row (T37)",
+          "id": "F38",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "PR #55 merged: the theme is set up on <html> before the first paint, so call order no longer matters (T35)",
+          "id": "F39",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "PR #53 merged: progress ring and progress bar for uploads, sizes and status tones, contrast-tested (T33)",
+          "id": "F40",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "PR #52 merged: stacked notifications drawn as a pile, the newest on top (T34)",
+          "id": "F41",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "PR #51 merged (T32): dark status colours now pass contrast on every surface and against a progress track",
+          "id": "F42",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "PR #50 merged: dialog stack, tooltip, progress ring and bar, caution hue gaps written up; popover hit twice",
+          "id": "F43",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "PR #49 merged (T30): the client no longer needs Node types; CI typechecks it without them",
+          "id": "F44",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "PR #48 merged: a sunken surface for the settings sidebar, with its gap written up (T29)",
+          "id": "F45",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "PR #47 merged: three onboarding gaps written up (dark dialog contrast, paste-or-pick images, plain dialog)",
+          "id": "F46",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "PR #46 merged: team config committed, private folders and the inbox ignored, five gaps written up",
+          "id": "F47",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Saved searches: name one, pin it to the sidebar and share it with the team (T28)",
+          "id": "F48",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Fix: stacked notifications show the one behind 10 px below the front again, and a row grows out of its card and back, words fading in as the box grows (PR #58, T39+T40)",
+          "id": "F49",
+          "kind": "fix",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Fix: the caution colour is a true amber, apart from error, light and dark (PR #54, T36)",
+          "id": "F50",
+          "kind": "fix",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Settings sections collapse and remember their state (2c91a7e)",
+          "id": "F14",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Empty states for search, inbox and settings",
+          "id": "F13",
+          "kind": "feature",
+          "version": "v0.5.0"
+        }
+      ],
+      "versions": [
+        {
+          "version": "v0.4.0",
+          "status": "ready",
+          "lines": [
+            {
+              "text": "T41: the invoice table, its totals row pinned under the scroll, with a currency per line and a quiet tax note (PR #59)",
+              "id": "F36",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "PR #57 merged: live \"12m ago\" times on every comment in the board's format, turning amber past a threshold (T38)",
+              "id": "F37",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "PR #56 merged: inbox rows can carry reply buttons; pressing one replies without opening or dragging the row (T37)",
+              "id": "F38",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "PR #55 merged: the theme is set up on <html> before the first paint, so call order no longer matters (T35)",
+              "id": "F39",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "PR #53 merged: progress ring and progress bar for uploads, sizes and status tones, contrast-tested (T33)",
+              "id": "F40",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "PR #52 merged: stacked notifications drawn as a pile, the newest on top (T34)",
+              "id": "F41",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "PR #51 merged (T32): dark status colours now pass contrast on every surface and against a progress track",
+              "id": "F42",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "PR #50 merged: dialog stack, tooltip, progress ring and bar, caution hue gaps written up; popover hit twice",
+              "id": "F43",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "PR #49 merged (T30): the client no longer needs Node types; CI typechecks it without them",
+              "id": "F44",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "PR #48 merged: a sunken surface for the settings sidebar, with its gap written up (T29)",
+              "id": "F45",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "PR #47 merged: three onboarding gaps written up (dark dialog contrast, paste-or-pick images, plain dialog)",
+              "id": "F46",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "PR #46 merged: team config committed, private folders and the inbox ignored, five gaps written up",
+              "id": "F47",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Saved searches: name one, pin it to the sidebar and share it with the team (T28)",
+              "id": "F48",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Fix: stacked notifications show the one behind 10 px below the front again, and a row grows out of its card and back, words fading in as the box grows (PR #58, T39+T40)",
+              "id": "F49",
+              "kind": "fix",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Fix: the caution colour is a true amber, apart from error, light and dark (PR #54, T36)",
+              "id": "F50",
+              "kind": "fix",
+              "version": "v0.4.0"
+            }
+          ],
+          "pending": []
+        },
+        {
+          "version": "v0.5.0",
+          "status": "planned",
+          "lines": [
+            {
+              "text": "Settings sections collapse and remember their state (2c91a7e)",
+              "id": "F14",
+              "kind": "feature",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Empty states for search, inbox and settings",
+              "id": "F13",
+              "kind": "feature",
+              "version": "v0.5.0"
+            }
+          ],
+          "pending": []
+        }
+      ],
+      "targets": {
+        "F50": "v0.4.0",
+        "F49": "v0.4.0",
+        "T28": "v0.4.0",
+        "F47": "v0.4.0",
+        "F46": "v0.4.0",
+        "T29": "v0.4.0",
+        "T30": "v0.4.0",
+        "F43": "v0.4.0",
+        "T32": "v0.4.0",
+        "T34": "v0.4.0",
+        "T33": "v0.4.0",
+        "T35": "v0.4.0",
+        "T37": "v0.4.0",
+        "T38": "v0.4.0",
+        "F36": "v0.4.0",
+        "F13": "v0.5.0",
+        "2c91a7e": "v0.5.0"
+      },
+      "next": "v0.4.0",
+      "nextKind": "minor",
+      "cut": {
+        "version": "v0.4.0",
+        "planned": "v0.4.0",
+        "status": "ready",
+        "lines": [
+          {
+            "text": "T41: the invoice table, its totals row pinned under the scroll, with a currency per line and a quiet tax note (PR #59)",
+            "id": "F36",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "PR #57 merged: live \"12m ago\" times on every comment in the board's format, turning amber past a threshold (T38)",
+            "id": "F37",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "PR #56 merged: inbox rows can carry reply buttons; pressing one replies without opening or dragging the row (T37)",
+            "id": "F38",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "PR #55 merged: the theme is set up on <html> before the first paint, so call order no longer matters (T35)",
+            "id": "F39",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "PR #53 merged: progress ring and progress bar for uploads, sizes and status tones, contrast-tested (T33)",
+            "id": "F40",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "PR #52 merged: stacked notifications drawn as a pile, the newest on top (T34)",
+            "id": "F41",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "PR #51 merged (T32): dark status colours now pass contrast on every surface and against a progress track",
+            "id": "F42",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "PR #50 merged: dialog stack, tooltip, progress ring and bar, caution hue gaps written up; popover hit twice",
+            "id": "F43",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "PR #49 merged (T30): the client no longer needs Node types; CI typechecks it without them",
+            "id": "F44",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "PR #48 merged: a sunken surface for the settings sidebar, with its gap written up (T29)",
+            "id": "F45",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "PR #47 merged: three onboarding gaps written up (dark dialog contrast, paste-or-pick images, plain dialog)",
+            "id": "F46",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "PR #46 merged: team config committed, private folders and the inbox ignored, five gaps written up",
+            "id": "F47",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Saved searches: name one, pin it to the sidebar and share it with the team (T28)",
+            "id": "F48",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Fix: stacked notifications show the one behind 10 px below the front again, and a row grows out of its card and back, words fading in as the box grows (PR #58, T39+T40)",
+            "id": "F49",
+            "kind": "fix",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Fix: the caution colour is a true amber, apart from error, light and dark (PR #54, T36)",
+            "id": "F50",
+            "kind": "fix",
+            "version": "v0.4.0"
+          }
+        ],
+        "moved": [],
+        "to": null,
+        "command": "git -C '/srv/sample-app' tag -a v0.4.0 main -m 'v0.4.0\n\nFeatures: T41: the invoice table, its totals row pinned under the scroll, with a currency per line and a quiet tax note (PR #59); PR #57 merged: live \"12m ago\" times on every comment in the board'\\''s format, turning amber past a threshold (T38); PR #56 merged: inbox rows can carry reply buttons; pressing one replies without opening or dragging the row (T37); PR #55 merged: the theme is set up on <html> before the first paint, so call order no longer matters (T35); PR #53 merged: progress ring and progress bar for uploads, sizes and status tones, contrast-tested (T33); PR #52 merged: stacked notifications drawn as a pile, the newest on top (T34); PR #51 merged (T32): dark status colours now pass contrast on every surface and against a progress track; PR #50 merged: dialog stack, tooltip, progress ring and bar, caution hue gaps written up; popover hit twice; PR #49 merged (T30): the client no longer needs Node types; CI typechecks it without them; PR #48 merged: a sunken surface for the settings sidebar, with its gap written up (T29); PR #47 merged: three onboarding gaps written up (dark dialog contrast, paste-or-pick images, plain dialog); PR #46 merged: team config committed, private folders and the inbox ignored, five gaps written up; Saved searches: name one, pin it to the sidebar and share it with the team (T28)\nFixes: stacked notifications show the one behind 10 px below the front again, and a row grows out of its card and back, words fading in as the box grows (PR #58, T39+T40); the caution colour is a true amber, apart from error, light and dark (PR #54, T36)' && if git -C '/srv/sample-app' remote get-url origin >/dev/null 2>&1; then git -C '/srv/sample-app' push origin v0.4.0; fi"
+      }
+    },
+    "runs": [
+      {
+        "id": "W-release",
+        "title": "17 features and fixes since v0.3.1",
+        "what": "17 done lines haven't shipped since v0.3.1. v0.4.0 is ready: \"Cut v0.4.0\" in Your work tags it on your go.",
+        "commands": [],
+        "tone": "warning"
+      },
+      {
+        "id": "R-cut-v0.4.0",
+        "title": "Cut v0.4.0",
+        "what": "v0.4.0 is ready: 15 features and fixes. Open it to release it: Release is your go, and the PM tags it.",
+        "note": "Features: T41: the invoice table, its totals row pinned under the scroll, with a currency per line and a quiet tax note (PR #59); PR #57 merged: live \"12m ago\" times on every comment in the board's format, turning amber past a threshold (T38); PR #56 merged: inbox rows can carry reply buttons; pressing one replies without opening or dragging the row (T37); PR #55 merged: the theme is set up on <html> before the first paint, so call order no longer matters (T35); PR #53 merged: progress ring and progress bar for uploads, sizes and status tones, contrast-tested (T33); PR #52 merged: stacked notifications drawn as a pile, the newest on top (T34); PR #51 merged (T32): dark status colours now pass contrast on every surface and against a progress track; PR #50 merged: dialog stack, tooltip, progress ring and bar, caution hue gaps written up; popover hit twice; PR #49 merged (T30): the client no longer needs Node types; CI typechecks it without them; PR #48 merged: a sunken surface for the settings sidebar, with its gap written up (T29); PR #47 merged: three onboarding gaps written up (dark dialog contrast, paste-or-pick images, plain dialog); PR #46 merged: team config committed, private folders and the inbox ignored, five gaps written up; Saved searches: name one, pin it to the sidebar and share it with the team (T28)\nFixes: stacked notifications show the one behind 10 px below the front again, and a row grows out of its card and back, words fading in as the box grows (PR #58, T39+T40); the caution colour is a true amber, apart from error, light and dark (PR #54, T36)",
+        "commands": [
+          "git -C '/srv/sample-app' tag -a v0.4.0 main -m 'v0.4.0\n\nFeatures: T41: the invoice table, its totals row pinned under the scroll, with a currency per line and a quiet tax note (PR #59); PR #57 merged: live \"12m ago\" times on every comment in the board'\\''s format, turning amber past a threshold (T38); PR #56 merged: inbox rows can carry reply buttons; pressing one replies without opening or dragging the row (T37); PR #55 merged: the theme is set up on <html> before the first paint, so call order no longer matters (T35); PR #53 merged: progress ring and progress bar for uploads, sizes and status tones, contrast-tested (T33); PR #52 merged: stacked notifications drawn as a pile, the newest on top (T34); PR #51 merged (T32): dark status colours now pass contrast on every surface and against a progress track; PR #50 merged: dialog stack, tooltip, progress ring and bar, caution hue gaps written up; popover hit twice; PR #49 merged (T30): the client no longer needs Node types; CI typechecks it without them; PR #48 merged: a sunken surface for the settings sidebar, with its gap written up (T29); PR #47 merged: three onboarding gaps written up (dark dialog contrast, paste-or-pick images, plain dialog); PR #46 merged: team config committed, private folders and the inbox ignored, five gaps written up; Saved searches: name one, pin it to the sidebar and share it with the team (T28)\nFixes: stacked notifications show the one behind 10 px below the front again, and a row grows out of its card and back, words fading in as the box grows (PR #58, T39+T40); the caution colour is a true amber, apart from error, light and dark (PR #54, T36)' && if git -C '/srv/sample-app' remote get-url origin >/dev/null 2>&1; then git -C '/srv/sample-app' push origin v0.4.0; fi"
+        ]
+      }
+    ]
+  },
+  "22": {
+    "done": [
+      "Fix: the invite email's link works on the first tap (B21)",
+      "Billing: download any invoice as a PDF (B20)",
+      "Breaking: the API's v1 webhooks are retired; v2 only (B19)",
+      "Search filters remember the last ones used (B18)",
+      "Fix: the date picker opens on the selected month (B17)",
+      "Keyboard shortcuts for the inbox (B16)",
+      "Fix: roles show for invited members before they accept (B15)",
+      "Bulk archive in the inbox (B14)",
+      "Team avatars in the switcher (B13)",
+      "Fix: long workspace names no longer break the header (B12)",
+      "Export the settings as JSON (B5)",
+      "Notification preferences per channel (B11)",
+      "Fix: search highlights whole words only (B10)",
+      "Saved views for search results (B9)",
+      "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+      "Comments on invoices (B7)",
+      "Fix: avatar crops keep the face centred (B6)",
+      "Read receipts in the inbox (B4)",
+      "Dark mode follows the system setting (B2)",
+      "Fix: the session survives a laptop sleep (B1)"
+    ],
+    "lines": [
+      {
+        "text": "Fix: the invite email's link works on the first tap (B21)",
+        "id": "F34",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Billing: download any invoice as a PDF (B20)",
+        "id": "F33",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Breaking: the API's v1 webhooks are retired; v2 only (B19)",
+        "id": "F32",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Search filters remember the last ones used (B18)",
+        "id": "F31",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: the date picker opens on the selected month (B17)",
+        "id": "F30",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Keyboard shortcuts for the inbox (B16)",
+        "id": "F29",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: roles show for invited members before they accept (B15)",
+        "id": "F28",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Bulk archive in the inbox (B14)",
+        "id": "F27",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Team avatars in the switcher (B13)",
+        "id": "F26",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: long workspace names no longer break the header (B12)",
+        "id": "F25",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Export the settings as JSON (B5)",
+        "id": "F24",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Notification preferences per channel (B11)",
+        "id": "F23",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: search highlights whole words only (B10)",
+        "id": "F22",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Saved views for search results (B9)",
+        "id": "F21",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+        "id": "F20",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Comments on invoices (B7)",
+        "id": "F19",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: avatar crops keep the face centred (B6)",
+        "id": "F18",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Read receipts in the inbox (B4)",
+        "id": "F17",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Dark mode follows the system setting (B2)",
+        "id": "F16",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: the session survives a laptop sleep (B1)",
+        "id": "F15",
+        "release": null,
+        "by": "none"
+      }
+    ],
+    "ids": {
+      "Fix: the invite email's link works on the first tap (B21)": "F34",
+      "Billing: download any invoice as a PDF (B20)": "F33",
+      "Breaking: the API's v1 webhooks are retired; v2 only (B19)": "F32",
+      "Search filters remember the last ones used (B18)": "F31",
+      "Fix: the date picker opens on the selected month (B17)": "F30",
+      "Keyboard shortcuts for the inbox (B16)": "F29",
+      "Fix: roles show for invited members before they accept (B15)": "F28",
+      "Bulk archive in the inbox (B14)": "F27",
+      "Team avatars in the switcher (B13)": "F26",
+      "Fix: long workspace names no longer break the header (B12)": "F25",
+      "Export the settings as JSON (B5)": "F24",
+      "Notification preferences per channel (B11)": "F23",
+      "Fix: search highlights whole words only (B10)": "F22",
+      "Saved views for search results (B9)": "F21",
+      "Fix: the onboarding checklist keeps its ticks after a reload (B8)": "F20",
+      "Comments on invoices (B7)": "F19",
+      "Fix: avatar crops keep the face centred (B6)": "F18",
+      "Read receipts in the inbox (B4)": "F17",
+      "Dark mode follows the system setting (B2)": "F16",
+      "Fix: the session survives a laptop sleep (B1)": "F15"
+    },
+    "releases": {
+      "latest": "v0.3.1",
+      "count": 22,
+      "lines": [
+        {
+          "text": "Fix: the invite email's link works on the first tap (B21)",
+          "id": "F34",
+          "kind": "fix",
+          "version": "v0.6.0"
+        },
+        {
+          "text": "Billing: download any invoice as a PDF (B20)",
+          "id": "F33",
+          "kind": "feature",
+          "version": "v0.6.0"
+        },
+        {
+          "text": "Breaking: the API's v1 webhooks are retired; v2 only (B19)",
+          "id": "F32",
+          "kind": "breaking",
+          "version": "v0.6.0"
+        },
+        {
+          "text": "Search filters remember the last ones used (B18)",
+          "id": "F31",
+          "kind": "feature",
+          "version": "v0.6.0"
+        },
+        {
+          "text": "Fix: the date picker opens on the selected month (B17)",
+          "id": "F30",
+          "kind": "fix",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Keyboard shortcuts for the inbox (B16)",
+          "id": "F29",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Fix: roles show for invited members before they accept (B15)",
+          "id": "F28",
+          "kind": "fix",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Bulk archive in the inbox (B14)",
+          "id": "F27",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Team avatars in the switcher (B13)",
+          "id": "F26",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Fix: long workspace names no longer break the header (B12)",
+          "id": "F25",
+          "kind": "fix",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Export the settings as JSON (B5)",
+          "id": "F24",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Notification preferences per channel (B11)",
+          "id": "F23",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Fix: search highlights whole words only (B10)",
+          "id": "F22",
+          "kind": "fix",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Saved views for search results (B9)",
+          "id": "F21",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+          "id": "F20",
+          "kind": "fix",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Comments on invoices (B7)",
+          "id": "F19",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Fix: avatar crops keep the face centred (B6)",
+          "id": "F18",
+          "kind": "fix",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Read receipts in the inbox (B4)",
+          "id": "F17",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Dark mode follows the system setting (B2)",
+          "id": "F16",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Fix: the session survives a laptop sleep (B1)",
+          "id": "F15",
+          "kind": "fix",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Settings sections collapse and remember their state (2c91a7e)",
+          "id": "F14",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Empty states for search, inbox and settings",
+          "id": "F13",
+          "kind": "feature",
+          "version": "v0.4.0"
+        }
+      ],
+      "versions": [
+        {
+          "version": "v0.4.0",
+          "status": "planned",
+          "lines": [
+            {
+              "text": "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+              "id": "F20",
+              "kind": "fix",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Comments on invoices (B7)",
+              "id": "F19",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Fix: avatar crops keep the face centred (B6)",
+              "id": "F18",
+              "kind": "fix",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Read receipts in the inbox (B4)",
+              "id": "F17",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Dark mode follows the system setting (B2)",
+              "id": "F16",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Fix: the session survives a laptop sleep (B1)",
+              "id": "F15",
+              "kind": "fix",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Settings sections collapse and remember their state (2c91a7e)",
+              "id": "F14",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Empty states for search, inbox and settings",
+              "id": "F13",
+              "kind": "feature",
+              "version": "v0.4.0"
+            }
+          ],
+          "pending": [
+            "B3",
+            "T6"
+          ]
+        },
+        {
+          "version": "v0.5.0",
+          "status": "planned",
+          "lines": [
+            {
+              "text": "Fix: the date picker opens on the selected month (B17)",
+              "id": "F30",
+              "kind": "fix",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Keyboard shortcuts for the inbox (B16)",
+              "id": "F29",
+              "kind": "feature",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Fix: roles show for invited members before they accept (B15)",
+              "id": "F28",
+              "kind": "fix",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Bulk archive in the inbox (B14)",
+              "id": "F27",
+              "kind": "feature",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Team avatars in the switcher (B13)",
+              "id": "F26",
+              "kind": "feature",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Fix: long workspace names no longer break the header (B12)",
+              "id": "F25",
+              "kind": "fix",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Export the settings as JSON (B5)",
+              "id": "F24",
+              "kind": "feature",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Notification preferences per channel (B11)",
+              "id": "F23",
+              "kind": "feature",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Fix: search highlights whole words only (B10)",
+              "id": "F22",
+              "kind": "fix",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Saved views for search results (B9)",
+              "id": "F21",
+              "kind": "feature",
+              "version": "v0.5.0"
+            }
+          ],
+          "pending": []
+        },
+        {
+          "version": "v0.6.0",
+          "status": "planned",
+          "lines": [
+            {
+              "text": "Fix: the invite email's link works on the first tap (B21)",
+              "id": "F34",
+              "kind": "fix",
+              "version": "v0.6.0"
+            },
+            {
+              "text": "Billing: download any invoice as a PDF (B20)",
+              "id": "F33",
+              "kind": "feature",
+              "version": "v0.6.0"
+            },
+            {
+              "text": "Breaking: the API's v1 webhooks are retired; v2 only (B19)",
+              "id": "F32",
+              "kind": "breaking",
+              "version": "v0.6.0"
+            },
+            {
+              "text": "Search filters remember the last ones used (B18)",
+              "id": "F31",
+              "kind": "feature",
+              "version": "v0.6.0"
+            }
+          ],
+          "pending": []
+        }
+      ],
+      "targets": {
+        "B3": "v0.4.0",
+        "T6": "v0.4.0",
+        "F13": "v0.4.0",
+        "2c91a7e": "v0.4.0",
+        "B1": "v0.4.0",
+        "B2": "v0.4.0",
+        "B4": "v0.4.0",
+        "B6": "v0.4.0",
+        "B7": "v0.4.0",
+        "B8": "v0.4.0",
+        "B9": "v0.5.0",
+        "B10": "v0.5.0",
+        "B11": "v0.5.0",
+        "B5": "v0.5.0",
+        "B12": "v0.5.0",
+        "B13": "v0.5.0",
+        "B14": "v0.5.0",
+        "B15": "v0.5.0",
+        "B16": "v0.5.0",
+        "B17": "v0.5.0",
+        "B18": "v0.6.0",
+        "B19": "v0.6.0",
+        "B20": "v0.6.0",
+        "B21": "v0.6.0"
+      },
+      "next": "v0.4.0",
+      "nextKind": "minor",
+      "cut": {
+        "version": "v0.4.0",
+        "planned": "v0.4.0",
+        "status": "planned",
+        "lines": [
+          {
+            "text": "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+            "id": "F20",
+            "kind": "fix",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Comments on invoices (B7)",
+            "id": "F19",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Fix: avatar crops keep the face centred (B6)",
+            "id": "F18",
+            "kind": "fix",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Read receipts in the inbox (B4)",
+            "id": "F17",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Dark mode follows the system setting (B2)",
+            "id": "F16",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Fix: the session survives a laptop sleep (B1)",
+            "id": "F15",
+            "kind": "fix",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Settings sections collapse and remember their state (2c91a7e)",
+            "id": "F14",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Empty states for search, inbox and settings",
+            "id": "F13",
+            "kind": "feature",
+            "version": "v0.4.0"
+          }
+        ],
+        "moved": [
+          "B3",
+          "T6"
+        ],
+        "to": "v0.5.0",
+        "command": "git -C '/srv/sample-app' tag -a v0.4.0 main -m 'v0.4.0\n\nFeatures: Comments on invoices (B7); Read receipts in the inbox (B4); Dark mode follows the system setting (B2); Settings sections collapse and remember their state (2c91a7e); Empty states for search, inbox and settings\nFixes: the onboarding checklist keeps its ticks after a reload (B8); avatar crops keep the face centred (B6); the session survives a laptop sleep (B1)' && if git -C '/srv/sample-app' remote get-url origin >/dev/null 2>&1; then git -C '/srv/sample-app' push origin v0.4.0; fi"
+      }
+    },
+    "runs": [
+      {
+        "id": "W-release",
+        "title": "22 features and fixes since v0.3.1",
+        "what": "22 done lines haven't shipped since v0.3.1. The PM plans v0.4.0 (8 of them); it asks you to cut it when it's ready.",
+        "commands": [],
+        "tone": "warning",
+        "prep": {
+          "version": "v0.4.0",
+          "count": 8
+        }
+      }
+    ]
+  },
+  "23": {
+    "done": [
+      "Fix: an empty inbox says so instead of loading forever (B22)",
+      "Fix: the invite email's link works on the first tap (B21)",
+      "Billing: download any invoice as a PDF (B20)",
+      "Breaking: the API's v1 webhooks are retired; v2 only (B19)",
+      "Search filters remember the last ones used (B18)",
+      "Fix: the date picker opens on the selected month (B17)",
+      "Keyboard shortcuts for the inbox (B16)",
+      "Fix: roles show for invited members before they accept (B15)",
+      "Bulk archive in the inbox (B14)",
+      "Team avatars in the switcher (B13)",
+      "Fix: long workspace names no longer break the header (B12)",
+      "Export the settings as JSON (B5)",
+      "Notification preferences per channel (B11)",
+      "Fix: search highlights whole words only (B10)",
+      "Saved views for search results (B9)",
+      "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+      "Comments on invoices (B7)",
+      "Fix: avatar crops keep the face centred (B6)",
+      "Read receipts in the inbox (B4)",
+      "Dark mode follows the system setting (B2)",
+      "Fix: the session survives a laptop sleep (B1)"
+    ],
+    "lines": [
+      {
+        "text": "Fix: an empty inbox says so instead of loading forever (B22)",
+        "id": "F35",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: the invite email's link works on the first tap (B21)",
+        "id": "F34",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Billing: download any invoice as a PDF (B20)",
+        "id": "F33",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Breaking: the API's v1 webhooks are retired; v2 only (B19)",
+        "id": "F32",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Search filters remember the last ones used (B18)",
+        "id": "F31",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: the date picker opens on the selected month (B17)",
+        "id": "F30",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Keyboard shortcuts for the inbox (B16)",
+        "id": "F29",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: roles show for invited members before they accept (B15)",
+        "id": "F28",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Bulk archive in the inbox (B14)",
+        "id": "F27",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Team avatars in the switcher (B13)",
+        "id": "F26",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: long workspace names no longer break the header (B12)",
+        "id": "F25",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Export the settings as JSON (B5)",
+        "id": "F24",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Notification preferences per channel (B11)",
+        "id": "F23",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: search highlights whole words only (B10)",
+        "id": "F22",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Saved views for search results (B9)",
+        "id": "F21",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+        "id": "F20",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Comments on invoices (B7)",
+        "id": "F19",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: avatar crops keep the face centred (B6)",
+        "id": "F18",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Read receipts in the inbox (B4)",
+        "id": "F17",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Dark mode follows the system setting (B2)",
+        "id": "F16",
+        "release": null,
+        "by": "none"
+      },
+      {
+        "text": "Fix: the session survives a laptop sleep (B1)",
+        "id": "F15",
+        "release": null,
+        "by": "none"
+      }
+    ],
+    "ids": {
+      "Fix: an empty inbox says so instead of loading forever (B22)": "F35",
+      "Fix: the invite email's link works on the first tap (B21)": "F34",
+      "Billing: download any invoice as a PDF (B20)": "F33",
+      "Breaking: the API's v1 webhooks are retired; v2 only (B19)": "F32",
+      "Search filters remember the last ones used (B18)": "F31",
+      "Fix: the date picker opens on the selected month (B17)": "F30",
+      "Keyboard shortcuts for the inbox (B16)": "F29",
+      "Fix: roles show for invited members before they accept (B15)": "F28",
+      "Bulk archive in the inbox (B14)": "F27",
+      "Team avatars in the switcher (B13)": "F26",
+      "Fix: long workspace names no longer break the header (B12)": "F25",
+      "Export the settings as JSON (B5)": "F24",
+      "Notification preferences per channel (B11)": "F23",
+      "Fix: search highlights whole words only (B10)": "F22",
+      "Saved views for search results (B9)": "F21",
+      "Fix: the onboarding checklist keeps its ticks after a reload (B8)": "F20",
+      "Comments on invoices (B7)": "F19",
+      "Fix: avatar crops keep the face centred (B6)": "F18",
+      "Read receipts in the inbox (B4)": "F17",
+      "Dark mode follows the system setting (B2)": "F16",
+      "Fix: the session survives a laptop sleep (B1)": "F15"
+    },
+    "releases": {
+      "latest": "v0.3.1",
+      "count": 23,
+      "lines": [
+        {
+          "text": "Fix: an empty inbox says so instead of loading forever (B22)",
+          "id": "F35",
+          "kind": "fix",
+          "version": "v0.6.0"
+        },
+        {
+          "text": "Fix: the invite email's link works on the first tap (B21)",
+          "id": "F34",
+          "kind": "fix",
+          "version": "v0.6.0"
+        },
+        {
+          "text": "Billing: download any invoice as a PDF (B20)",
+          "id": "F33",
+          "kind": "feature",
+          "version": "v0.6.0"
+        },
+        {
+          "text": "Breaking: the API's v1 webhooks are retired; v2 only (B19)",
+          "id": "F32",
+          "kind": "breaking",
+          "version": "v0.6.0"
+        },
+        {
+          "text": "Search filters remember the last ones used (B18)",
+          "id": "F31",
+          "kind": "feature",
+          "version": "v0.6.0"
+        },
+        {
+          "text": "Fix: the date picker opens on the selected month (B17)",
+          "id": "F30",
+          "kind": "fix",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Keyboard shortcuts for the inbox (B16)",
+          "id": "F29",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Fix: roles show for invited members before they accept (B15)",
+          "id": "F28",
+          "kind": "fix",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Bulk archive in the inbox (B14)",
+          "id": "F27",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Team avatars in the switcher (B13)",
+          "id": "F26",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Fix: long workspace names no longer break the header (B12)",
+          "id": "F25",
+          "kind": "fix",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Export the settings as JSON (B5)",
+          "id": "F24",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Notification preferences per channel (B11)",
+          "id": "F23",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Fix: search highlights whole words only (B10)",
+          "id": "F22",
+          "kind": "fix",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Saved views for search results (B9)",
+          "id": "F21",
+          "kind": "feature",
+          "version": "v0.5.0"
+        },
+        {
+          "text": "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+          "id": "F20",
+          "kind": "fix",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Comments on invoices (B7)",
+          "id": "F19",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Fix: avatar crops keep the face centred (B6)",
+          "id": "F18",
+          "kind": "fix",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Read receipts in the inbox (B4)",
+          "id": "F17",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Dark mode follows the system setting (B2)",
+          "id": "F16",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Fix: the session survives a laptop sleep (B1)",
+          "id": "F15",
+          "kind": "fix",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Settings sections collapse and remember their state (2c91a7e)",
+          "id": "F14",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Empty states for search, inbox and settings",
+          "id": "F13",
+          "kind": "feature",
+          "version": "v0.4.0"
+        }
+      ],
+      "versions": [
+        {
+          "version": "v0.4.0",
+          "status": "ready",
+          "lines": [
+            {
+              "text": "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+              "id": "F20",
+              "kind": "fix",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Comments on invoices (B7)",
+              "id": "F19",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Fix: avatar crops keep the face centred (B6)",
+              "id": "F18",
+              "kind": "fix",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Read receipts in the inbox (B4)",
+              "id": "F17",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Dark mode follows the system setting (B2)",
+              "id": "F16",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Fix: the session survives a laptop sleep (B1)",
+              "id": "F15",
+              "kind": "fix",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Settings sections collapse and remember their state (2c91a7e)",
+              "id": "F14",
+              "kind": "feature",
+              "version": "v0.4.0"
+            },
+            {
+              "text": "Empty states for search, inbox and settings",
+              "id": "F13",
+              "kind": "feature",
+              "version": "v0.4.0"
+            }
+          ],
+          "pending": []
+        },
+        {
+          "version": "v0.5.0",
+          "status": "planned",
+          "lines": [
+            {
+              "text": "Fix: the date picker opens on the selected month (B17)",
+              "id": "F30",
+              "kind": "fix",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Keyboard shortcuts for the inbox (B16)",
+              "id": "F29",
+              "kind": "feature",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Fix: roles show for invited members before they accept (B15)",
+              "id": "F28",
+              "kind": "fix",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Bulk archive in the inbox (B14)",
+              "id": "F27",
+              "kind": "feature",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Team avatars in the switcher (B13)",
+              "id": "F26",
+              "kind": "feature",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Fix: long workspace names no longer break the header (B12)",
+              "id": "F25",
+              "kind": "fix",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Export the settings as JSON (B5)",
+              "id": "F24",
+              "kind": "feature",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Notification preferences per channel (B11)",
+              "id": "F23",
+              "kind": "feature",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Fix: search highlights whole words only (B10)",
+              "id": "F22",
+              "kind": "fix",
+              "version": "v0.5.0"
+            },
+            {
+              "text": "Saved views for search results (B9)",
+              "id": "F21",
+              "kind": "feature",
+              "version": "v0.5.0"
+            }
+          ],
+          "pending": [
+            "B3",
+            "T6"
+          ]
+        },
+        {
+          "version": "v0.6.0",
+          "status": "planned",
+          "lines": [
+            {
+              "text": "Fix: an empty inbox says so instead of loading forever (B22)",
+              "id": "F35",
+              "kind": "fix",
+              "version": "v0.6.0"
+            },
+            {
+              "text": "Fix: the invite email's link works on the first tap (B21)",
+              "id": "F34",
+              "kind": "fix",
+              "version": "v0.6.0"
+            },
+            {
+              "text": "Billing: download any invoice as a PDF (B20)",
+              "id": "F33",
+              "kind": "feature",
+              "version": "v0.6.0"
+            },
+            {
+              "text": "Breaking: the API's v1 webhooks are retired; v2 only (B19)",
+              "id": "F32",
+              "kind": "breaking",
+              "version": "v0.6.0"
+            },
+            {
+              "text": "Search filters remember the last ones used (B18)",
+              "id": "F31",
+              "kind": "feature",
+              "version": "v0.6.0"
+            }
+          ],
+          "pending": []
+        }
+      ],
+      "targets": {
+        "F13": "v0.4.0",
+        "2c91a7e": "v0.4.0",
+        "B1": "v0.4.0",
+        "B2": "v0.4.0",
+        "B4": "v0.4.0",
+        "B6": "v0.4.0",
+        "B7": "v0.4.0",
+        "B8": "v0.4.0",
+        "B9": "v0.5.0",
+        "B10": "v0.5.0",
+        "B11": "v0.5.0",
+        "B5": "v0.5.0",
+        "B12": "v0.5.0",
+        "B13": "v0.5.0",
+        "B14": "v0.5.0",
+        "B15": "v0.5.0",
+        "B16": "v0.5.0",
+        "B17": "v0.5.0",
+        "B3": "v0.5.0",
+        "T6": "v0.5.0",
+        "B18": "v0.6.0",
+        "B19": "v0.6.0",
+        "B20": "v0.6.0",
+        "B21": "v0.6.0",
+        "B22": "v0.6.0"
+      },
+      "next": "v0.4.0",
+      "nextKind": "minor",
+      "cut": {
+        "version": "v0.4.0",
+        "planned": "v0.4.0",
+        "status": "ready",
+        "lines": [
+          {
+            "text": "Fix: the onboarding checklist keeps its ticks after a reload (B8)",
+            "id": "F20",
+            "kind": "fix",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Comments on invoices (B7)",
+            "id": "F19",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Fix: avatar crops keep the face centred (B6)",
+            "id": "F18",
+            "kind": "fix",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Read receipts in the inbox (B4)",
+            "id": "F17",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Dark mode follows the system setting (B2)",
+            "id": "F16",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Fix: the session survives a laptop sleep (B1)",
+            "id": "F15",
+            "kind": "fix",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Settings sections collapse and remember their state (2c91a7e)",
+            "id": "F14",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Empty states for search, inbox and settings",
+            "id": "F13",
+            "kind": "feature",
+            "version": "v0.4.0"
+          }
+        ],
+        "moved": [],
+        "to": null,
+        "command": "git -C '/srv/sample-app' tag -a v0.4.0 main -m 'v0.4.0\n\nFeatures: Comments on invoices (B7); Read receipts in the inbox (B4); Dark mode follows the system setting (B2); Settings sections collapse and remember their state (2c91a7e); Empty states for search, inbox and settings\nFixes: the onboarding checklist keeps its ticks after a reload (B8); avatar crops keep the face centred (B6); the session survives a laptop sleep (B1)' && if git -C '/srv/sample-app' remote get-url origin >/dev/null 2>&1; then git -C '/srv/sample-app' push origin v0.4.0; fi"
+      }
+    },
+    "runs": [
+      {
+        "id": "W-release",
+        "title": "23 features and fixes since v0.3.1",
+        "what": "23 done lines haven't shipped since v0.3.1. v0.4.0 is ready: \"Cut v0.4.0\" in Your work tags it on your go.",
+        "commands": [],
+        "tone": "warning"
+      },
+      {
+        "id": "R-cut-v0.4.0",
+        "title": "Cut v0.4.0",
+        "what": "v0.4.0 is ready: 8 features and fixes. Open it to release it: Release is your go, and the PM tags it.",
+        "note": "Features: Comments on invoices (B7); Read receipts in the inbox (B4); Dark mode follows the system setting (B2); Settings sections collapse and remember their state (2c91a7e); Empty states for search, inbox and settings\nFixes: the onboarding checklist keeps its ticks after a reload (B8); avatar crops keep the face centred (B6); the session survives a laptop sleep (B1)",
+        "commands": [
+          "git -C '/srv/sample-app' tag -a v0.4.0 main -m 'v0.4.0\n\nFeatures: Comments on invoices (B7); Read receipts in the inbox (B4); Dark mode follows the system setting (B2); Settings sections collapse and remember their state (2c91a7e); Empty states for search, inbox and settings\nFixes: the onboarding checklist keeps its ticks after a reload (B8); avatar crops keep the face centred (B6); the session survives a laptop sleep (B1)' && if git -C '/srv/sample-app' remote get-url origin >/dev/null 2>&1; then git -C '/srv/sample-app' push origin v0.4.0; fi"
+        ]
+      }
+    ]
+  },
+  "base": {
+    "latest": "v0.3.1",
+    "count": 2,
+    "lines": [
+      {
+        "text": "Settings sections collapse and remember their state (2c91a7e)",
+        "id": "F14",
+        "kind": "feature",
+        "version": "v0.4.0"
+      },
+      {
+        "text": "Empty states for search, inbox and settings",
+        "id": "F13",
+        "kind": "feature",
+        "version": "v0.4.0"
+      }
+    ],
+    "versions": [
+      {
+        "version": "v0.4.0",
+        "status": "planned",
+        "lines": [
+          {
+            "text": "Settings sections collapse and remember their state (2c91a7e)",
+            "id": "F14",
+            "kind": "feature",
+            "version": "v0.4.0"
+          },
+          {
+            "text": "Empty states for search, inbox and settings",
+            "id": "F13",
+            "kind": "feature",
+            "version": "v0.4.0"
+          }
+        ],
+        "pending": [
+          "B3",
+          "T6"
+        ]
+      }
+    ],
+    "targets": {
+      "B3": "v0.4.0",
+      "T6": "v0.4.0",
+      "F13": "v0.4.0",
+      "2c91a7e": "v0.4.0"
+    },
+    "next": "v0.4.0",
+    "nextKind": "minor",
+    "cut": {
+      "version": "v0.4.0",
+      "planned": "v0.4.0",
+      "status": "planned",
+      "lines": [
+        {
+          "text": "Settings sections collapse and remember their state (2c91a7e)",
+          "id": "F14",
+          "kind": "feature",
+          "version": "v0.4.0"
+        },
+        {
+          "text": "Empty states for search, inbox and settings",
+          "id": "F13",
+          "kind": "feature",
+          "version": "v0.4.0"
+        }
+      ],
+      "moved": [
+        "B3",
+        "T6"
+      ],
+      "to": "v0.5.0",
+      "command": "git -C '/srv/sample-app' tag -a v0.4.0 main -m 'v0.4.0\n\nFeatures: Settings sections collapse and remember their state (2c91a7e); Empty states for search, inbox and settings' && if git -C '/srv/sample-app' remote get-url origin >/dev/null 2>&1; then git -C '/srv/sample-app' push origin v0.4.0; fi"
+    }
+  },
+  "fixes": {
+    "latest": "v0.3.1",
+    "count": 3,
+    "lines": [
+      {
+        "text": "Fix: the rim on a focused tab (B31)",
+        "kind": "fix",
+        "version": null
+      },
+      {
+        "text": "Fix: a long title no longer wraps under the badge (B30)",
+        "kind": "fix",
+        "version": null
+      },
+      {
+        "text": "Fix: the menu closes on a route change (B29)",
+        "kind": "fix",
+        "version": null
+      }
+    ],
+    "versions": [],
+    "targets": {},
+    "next": "v0.3.2",
+    "nextKind": "patch",
+    "cut": null
+  },
+  "none": {
+    "latest": "v0.3.1",
+    "count": 0,
+    "lines": [],
+    "versions": [],
+    "targets": {},
+    "next": "v0.4.0",
+    "nextKind": "minor",
+    "cut": null
+  }
+}

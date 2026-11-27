@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "id": "T154",
+  "tier": "S",
+  "what": "clearing Your work's last item throws",
+  "idea": "When I clear the your work stack, this error is popping up.",
+  "images": [
+    "attachments/mwvb17n2-8922bded.jpg"
+  ],
+  "base": "b978a2513190d730561c0390257899fc256c613a",
+  "merge": "45fa3bb16f224461eb10159cd0132d02c2689a17",
+  "hidden": {
+    "file": "hidden.test.ts",
+    "from": "test/board-pile-empty-hooks.test.ts",
+    "coupling": "kept: it renders CardStack with props the base already has (variant, label, items, getKey, renderItem, empty); the fix adds no name"
+  }
+}

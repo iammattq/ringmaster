@@ -1,0 +1,170 @@
+#!/usr/bin/env node
+// A done line on the board (team-status.json `done`, newest first: core/board/completed.mjs places lines under the release
+// line above them), in plain words, naming the code in its final parenthetical ("… (T70, D358)"), and `updated` stamped.
+// The same line as the newest is added once. The taken cards its final parenthetical names are marked finished
+// (taken.json `finished: {by: "done", at}`, T114): that, not the line, is what takes a card off the started list.
+//
+//   ringmaster done --fix|--feature|--breaking '<text>' [--area harness|board] [--fixes <code>|old]
+//                                            the kind is required (T163, D-T163kind): the release planner reads it from the
+//                                            line's prefix (release.mjs kindOf), so --fix writes "Fix: <text>", --breaking
+//                                            "Breaking: <text>", --feature the text as given. A text already starting "Fix:"
+//                                            or "Breaking:" isn't prefixed twice; a flag that contradicts it is refused.
+//                                            A fix needs --area (T180, M3 of the metrics plan): harness or board, and may
+//                                            name what it repairs with --fixes (a card's code, or old). Both go to the
+//                                            metrics log as a `repair` event (core/metrics-events.mjs), not on the line;
+//                                            a feature or breaking line takes neither.
+//   ringmaster done --edit <code> [--fix|--feature|--breaking] ['<words>']   rewords the one done line whose final parenthetical names <code> (T154): the
+//                                            words replace the text before it, the parenthetical stays (T156). None or
+//                                            several such lines refuse, naming them. Its card number (board-ids.json) moves
+//                                            with it, and a "Cut <v>" item already posted gets the new words in its notes
+//                                            and tag message, so the release notes read the reworded line. A kind flag
+//                                            changes the line's kind (its prefix); with no flag the line keeps its kind
+//                                            (or takes the new words' prefix), and with a flag the words may be left out.
+//                                            A line made a fix by --edit needs --area too, and logs its repair then.
+//
+// --help (or -h) prints the usage and writes nothing; a line starting with "-" is refused, as a mistyped flag (T129).
+import { DATA, PROJECT, QUEUE, TAKEN, needProject, projectPaths } from "./paths.mjs";
+import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { finalCodes, markFinished } from "./board/progress.mjs";
+import { readBoardFile, writeBoardFile } from "./status.mjs";
+import { kindOf } from "./release.mjs";
+import { append, areaWrong, hasRepair, repairEvent, takeArea } from "./metrics-events.mjs";
+
+/** A done line's kinds (T163): what the release planner bumps by. */
+export const KINDS = ["fix", "feature", "breaking"];
+export const KIND_FLAGS = KINDS.map(k => `--${k}`);
+const PREFIX = { fix: "Fix: ", breaking: "Breaking: ", feature: "" };
+const PREFIXED = /^\s*(Fix|Breaking):\s*/i;
+
+/** The kind flag in `args` (T163): { kind, rest } with the flag taken out; throws when there are several. */
+export function takeKind(args) {
+  const found = args.filter(a => KIND_FLAGS.includes(a));
+  if (found.length > 1) throw new Error(`one kind only, not ${found.join(" and ")}`);
+  return { kind: found[0]?.slice(2), rest: args.filter(a => !KIND_FLAGS.includes(a)) };
+}
+
+/**
+ * `text` written as a `kind` line (T163): "Fix: …", "Breaking: …" or the text itself for a feature. A text already
+ * prefixed keeps its prefix (once); a `kind` contradicting it throws. With no `kind`, the text keeps its own (or none).
+ */
+export function withKind(text, kind) {
+  const t = String(text ?? "");
+  const has = PREFIXED.test(t) ? kindOf(t) : null;
+  if (kind && !KINDS.includes(kind)) throw new Error(`the kind is fix, feature or breaking, not ${JSON.stringify(kind)}`);
+  if (has && kind && has !== kind) throw new Error(`"${t}" starts "${PREFIXED.exec(t)[1]}:", which says ${has}, but the kind given is ${kind}`);
+  const k = kind ?? has ?? "feature";
+  return PREFIX[k] + t.replace(PREFIXED, "");
+}
+
+/** Adds `text` to the board's done lines (once); returns false when it was already the newest. */
+export function addDone(board, text) {
+  board.done = Array.isArray(board.done) ? board.done : [];
+  if (board.done[0] === text) return false;
+  board.done.unshift(text);
+  return true;
+}
+
+/** Marks the taken cards `codes` names finished, by `by` ("merge", "done"), in taken.json; returns the ids marked. */
+export function finishTaken(codes, by) {
+  const taken = readJson(TAKEN, []);
+  if (!Array.isArray(taken)) return [];
+  const marked = markFinished(taken, codes, by);
+  if (marked.length) writeJson(TAKEN, taken);
+  return marked;
+}
+
+const textOf = (t) => (typeof t === "string" ? t : typeof t?.text === "string" ? t.text : "");
+const FINAL = /\s*\(([^()]*)\)[\s.]*$/;
+/** The codes a line's final parenthetical names, each as written ("T154", "L-T153", "eng2"). */
+const parenCodes = (line) => (FINAL.exec(line)?.[1] ?? "").split(/\s*,\s*/).map(s => s.trim()).filter(Boolean);
+/** A line's words without its release kind ("Fix: "), as the release notes show them (release.mjs notesOf). */
+const noteWords = (t) => t.replace(/^\s*(Fix|Breaking):\s*/i, "");
+const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+/**
+ * Rewords the done line naming `code` in its final parenthetical (T156): `words` replace its text, the parenthetical
+ * stays. Returns { from, to } or throws an Error naming why (no line, or several). Pure on `board` and `ids`
+ * (board-ids.json's `done`, by text): the line's card number moves to the new text.
+ */
+export function editDone(board, code, words, ids = {}, kind) {
+  let w = String(words ?? "").replace(/\s+/g, " ").trim().replace(FINAL, "").trim();
+  if (!w && !kind) throw new Error("the new words are empty");
+  const done = Array.isArray(board.done) ? board.done : [];
+  const hits = done.map((t, i) => ({ i, text: textOf(t) })).filter(l => parenCodes(l.text).includes(code));
+  if (!hits.length) throw new Error(`no done line names ${code} in its final parenthetical`);
+  if (hits.length > 1) throw new Error(`${hits.length} done lines name ${code}: ${hits.map(h => `"${h.text}"`).join("; ")}: name a code only one of them carries`);
+  const { i, text: from } = hits[0];
+  // T163: no new words keeps the line's; the kind is the flag's, else the new words' prefix, else the line's own
+  const old = from.replace(FINAL, "").trim();
+  if (!w) w = noteWords(old);
+  w = withKind(w, kind ?? (PREFIXED.test(w) ? undefined : kindOf(old)));
+  const to = `${w} (${FINAL.exec(from)[1]})`;
+  done[i] = typeof done[i] === "string" ? to : { ...done[i], text: to };
+  if (ids[from] && !ids[to]) { ids[to] = ids[from]; delete ids[from]; }
+  return { from, to };
+}
+
+/** A posted "Cut <v>" item's notes and tag message with `from`'s words replaced by `to`'s; true when one changed. */
+export function rewordCut(q, from, to) {
+  let changed = false;
+  for (const r of q?.run ?? []) {
+    if (!String(r?.id).startsWith("R-cut-")) continue;
+    const a = noteWords(from), b = noteWords(to);
+    if (typeof r.note === "string" && r.note.includes(a)) { r.note = r.note.split(a).join(b); changed = true; }
+    if (Array.isArray(r.commands)) r.commands = r.commands.map(c => {
+      // the tag message sits in the command single-quoted: its words escaped as the command quotes them
+      const qa = shq(a).slice(1, -1), qb = shq(b).slice(1, -1);
+      if (typeof c === "string" && c.includes(qa)) { changed = true; return c.split(qa).join(qb); }
+      return c;
+    });
+  }
+  return changed;
+}
+
+if (isMain(import.meta.url)) {
+  const USAGE = "usage: ringmaster done --fix|--feature|--breaking '<text>' [--area harness|board] [--fixes <code>|old] | ringmaster done --edit <code> [--fix|--feature|--breaking] [--area …] [--fixes …] '<words>'";
+  let kind, argv, tags;
+  try { ({ kind, rest: argv } = takeKind(process.argv.slice(2))); const { rest, ...t } = takeArea(argv); argv = rest; tags = t; }
+  catch (e) { console.error(`ringmaster done: ${e.message}\n${USAGE}`); process.exit(2); }
+  if (argv[0] === "--edit") {
+    const [code, ...rest] = argv.slice(1);
+    const words = rest.join(" ");
+    if (!code || (!words.trim() && !kind)) { console.error(`ringmaster done --edit: name the code and the new words (or a kind flag)\n${USAGE}`); process.exit(2); }
+    needProject();
+    const IDS = projectPaths(PROJECT).ids, b = readBoardFile(), idFile = readJson(IDS, null);
+    let r;
+    try { r = editDone(b, code, words, idFile?.done ?? {}, kind); }
+    catch (e) { console.error(`ringmaster done --edit: ${e.message}`); process.exit(1); }
+    // T180: a line made a fix needs its area; one that already was a fix may be given it (a repair not yet logged)
+    const was = kindOf(r.from.replace(FINAL, "")), now = kindOf(r.to.replace(FINAL, ""));
+    const tagWrong = was === "fix" && now === "fix" && !tags.area ? (tags.fixes ? "--fixes needs --area with it" : "") : areaWrong(now, tags);
+    if (tagWrong) { console.error(`ringmaster done --edit: ${tagWrong} (nothing written)`); process.exit(2); }
+    writeBoardFile(b);
+    if (idFile?.done) writeJson(IDS, idFile);
+    const q = readJson(QUEUE, null);
+    const cut = q && rewordCut(q, r.from, r.to);
+    if (cut) writeJson(QUEUE, q);
+    // one repair per card: a line whose repair is already logged isn't logged again (the first one stands)
+    const already = tags.area && hasRepair(DATA, code);
+    const logged = tags.area && !already && append(DATA, () => repairEvent(r.to, code, tags));
+    console.log(`Reworded: ${r.to} (was: ${r.from})${cut ? "; the Cut item's notes and tag message too" : ""}${logged ? `; repair logged (${tags.area})` : ""}${already ? `; ${code}'s repair is already logged, not logged again` : ""}`);
+    process.exit(0);
+  }
+  let text = argv.join(" ").replace(/\s+/g, " ").trim();
+  if (text === "--help" || text === "-h") { console.log(USAGE); process.exit(0); }
+  if (text.startsWith("-")) { console.error(`ringmaster done: a done line can't start with "-" (a flag?): ${text}\n${USAGE}`); process.exit(2); }
+  needProject();
+  if (!text) { console.error(USAGE); process.exit(2); }
+  if (!kind) { console.error(`ringmaster done: say the line's kind: --fix, --feature or --breaking (nothing written)\n${USAGE}`); process.exit(2); }
+  try { text = withKind(text, kind); }
+  catch (e) { console.error(`ringmaster done: ${e.message} (nothing written)`); process.exit(2); }
+  const tagWrong = areaWrong(kindOf(text), tags);
+  if (tagWrong) { console.error(`ringmaster done: ${tagWrong} (nothing written)\n${USAGE}`); process.exit(2); }
+  const b = readBoardFile();
+  const added = addDone(b, text);
+  writeBoardFile(b);
+  const marked = finishTaken(finalCodes(text), "done");
+  // the repair once, with the line it added (T180)
+  const logged = added && tags.area && append(DATA, () => repairEvent(text, finalCodes(text)[0], tags));
+  console.log((added ? `Done: ${text}` : `Already the newest done line: ${text}`) + (marked.length ? `; finished: ${marked.join(", ")}` : "") + (logged ? `; repair logged (${tags.area}${tags.fixes ? `, fixes ${tags.fixes}` : ""})` : ""));
+}

@@ -1,0 +1,285 @@
+// The board's state for one project (core/types.d.ts, BoardState), read from its data files.
+import { readCategories } from "../categories.mjs";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { HARNESS, MACHINE_FILE, projectPaths, stateFor } from "../paths.mjs";
+import { checkLooks } from "../looks.mjs";
+import { doorbellStatus } from "../doorbell-check.mjs";
+import { notDismissed, readJson } from "../queue-lib.mjs";
+import { completedFor, gitFor } from "./completed.mjs";
+import { numberAll } from "./ids.mjs";
+import { askOf, latestLine } from "./asks.mjs";
+import { contextRuns } from "../context-warning.mjs";
+import { progressFor } from "./progress.mjs";
+import { originsFor } from "./origins.mjs";
+import { oneCard } from "./onecard.mjs";
+import { readBoard } from "./normalize.mjs";
+import { liveSessions } from "../sessions.mjs";
+import { pmVitals } from "./pm.mjs";
+import { pmLogFile, readPmLog } from "../pm-log.mjs";
+import { questionsFor, settleIdeas } from "./questions.mjs";
+import { poolNames, poolSize, poolSource } from "../pool.mjs";
+import { askedFor, readAsked, readDismissed, releasesFor, warningRun } from "../release.mjs";
+import { waitsOf } from "./waiting.mjs";
+import { readRepeat } from "./notify.mjs";
+
+/**
+ * The team as the board has it (MP1): the board file's people, with every pool member (eng1…eng<pool>) in it, and the
+ * members outside the pool only while they have something: a task (`now`), their own queued lines (`next`), or a
+ * window in the registry. A finished one drops off. The PM always stays.
+ */
+export function teamOf(work, p) {
+  const pool = poolNames(poolSize(poolSource(p.data, p.config), () => {}));
+  const open = new Set((readJson(stateFor(p.name) + "/sessions.json", {}).members ?? []).map(e => e.name));
+  const name = (x) => x.who.split(" ")[0];
+  const people = work.people.filter(x => name(x) === "PM" || pool.includes(name(x)) || x.now || x.next?.length || open.has(name(x)));
+  const have = new Set(people.map(name));
+  return { ...work, people: [...people, ...pool.filter(n => !have.has(n)).map(who => ({ who }))] };
+}
+
+/** The machine file, read fresh each time (it's small): a project registered while the board runs shows without a restart. */
+const machine = () => readJson(MACHINE_FILE, {});
+
+/** The release the running harness includes (T108): the newest v* tag behind sync.json's commit in the machine's source
+ *  checkout ("v0.3.0"), or null (no tag behind it, no commit, no checkout). Cached per source and commit, as the board
+ *  reads state often: each answer, a tag or none, is asked again after a minute, so a release cut later (even on that
+ *  same commit) shows within one. A git that times out keeps the last answer rather than blanking the foot. */
+const releases = new Map();
+export function releaseOf(commit, source = machine().source) {
+  if (typeof commit !== "string" || !/^[0-9a-f]{4,40}$/.test(commit) || typeof source !== "string" || !source) return null;
+  const key = source + "\0" + commit;
+  const had = releases.get(key);
+  if (had && Date.now() - had.at < 60_000) return had.v;
+  let v;
+  try { v = execFileSync("git", ["-C", source, "describe", "--tags", "--abbrev=0", "--match", "v*", commit], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 1000 }).trim() || null; }
+  // git's own answer (an exit status: no tag, no such commit or checkout) is null; a timeout or a git that didn't run
+  // (a signal, ETIMEDOUT, ENOENT: no status) keeps the last answer, asked again in a minute
+  catch (e) { v = typeof e?.status === "number" ? null : had?.v ?? null; }
+  releases.set(key, { v, at: Date.now() });
+  return v;
+}
+
+/** The registered projects that have a config, as { name, root }. */
+export function projects() {
+  return (machine().projects ?? []).filter(p => fs.existsSync(`${p}/.ringmaster/config.json`)).map(root => ({ name: projectPaths(root).name, root }));
+}
+
+const stacks = new Map();
+const stamp = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
+/**
+ * The For you slots the board shows (model.tsx `items`, pairs.ts): the queue's, minus answered and gate-failing looks.
+ * The gate (checkLooks) runs git and stats, and alerts() runs every poll, so a project's count is kept until the
+ * mtime of its queue, its answers, the seen-screenshots file or any look's screenshot changes (as `releases` is).
+ */
+function forYou(p) {
+  const queue = { decide: [], look: [], run: [], ...readJson(p.queue, {}) };
+  const seen = stateFor(p.name) + "/look-screenshots.json";
+  const shots = (Array.isArray(queue.look) ? queue.look : []).map(l => String(l.screenshot ?? "")).map(x => (x.startsWith("file://") ? x.slice(7) : x)).map(x => (path.isAbsolute(x) ? x : path.join(p.project, x)));
+  const key = [p.queue, p.answers, seen, ...shots].map(stamp).join(",") + "|" + shots.join(",");
+  const had = stacks.get(p.project);
+  if (had?.key === key) return had.n;
+  const answers = readJson(p.answers, {}), { bad } = checkLooks(queue, { root: p.project, seen });
+  const open = (l) => (Array.isArray(l) ? l : []).filter(x => !(x.id in answers));
+  const decides = open(queue.decide), looks = open(queue.look).filter(l => !(l.id in bad)), runs = open(queue.run);
+  const ids = new Set(decides.map(d => d.id)), paired = new Set();
+  const alone = looks.filter(l => { if (l.for && ids.has(l.for) && !paired.has(l.for)) { paired.add(l.for); return false; } return true; });
+  const n = decides.length + alone.length + runs.length;
+  stacks.set(p.project, { key, n });
+  return n;
+}
+
+/**
+ * A project's alert marks for the switcher, as the board's In progress head counts them: people on a task who wait on
+ * the designer (a question unanswered for 15 minutes, core/board/asks.mjs; or at a permission prompt), and those blocked
+ * plus the watchdog's alarms. Items in its For you stack (Decide, Look and Run slots not yet answered, a look that
+ * passes the gate and answers a decide in one slot with it) wait on the designer too (T159), but only for another
+ * project: the shown one's stack is on the page, so its row keeps what it showed before (`stack: false`).
+ */
+export function alerts(root, { stack = true } = {}) {
+  try {
+    const p = projectPaths(root), lines = inbox(p.inbox), watch = readJson(p.watch, null);
+    let waiting = stack ? forYou(p) : 0, blocked = (watch?.runs?.length ?? 0) + contextRuns(stateFor(p.name)).length;
+    for (const person of readJson(p.board, {}).people ?? []) {
+      if (!person.now) continue;
+      const who = String(person.who).split(" ")[0], line = lines[who], w = watch?.people?.[who];
+      const ask = askOf(line);
+      if (ask === "blocked") blocked++;
+      else if (ask === "waiting" || (!w?.busy && w?.state === "at a prompt")) waiting++;
+    }
+    return { waiting, blocked };
+  } catch { return { waiting: 0, blocked: 0 }; }
+}
+
+/**
+ * Whether a project is working now (T38, D293): its PM mid-turn (core/board/pm.mjs), or any member's live Claude session
+ * busy (the status core/sessions.mjs reads, as the member card's Active ring does). A member is a live session whose
+ * folder is in the project's team folder. No session or no data is idle, never a guess.
+ */
+export function working(root) {
+  try {
+    const p = projectPaths(root);
+    if (pmVitals(p)?.state === "working") return true;
+    const team = p.team ? p.team + "/" : "";
+    return Boolean(team) && liveSessions().some(s => s.status === "busy" && path.resolve(s.cwd).startsWith(team));
+  } catch { return false; }
+}
+
+/** Each person's latest inbox line, by name. */
+function inbox(dir) {
+  const out = {};
+  let files = [];
+  try { files = fs.readdirSync(dir).filter(f => f.endsWith(".jsonl")); } catch {}
+  for (const f of files) {
+    try {
+      const lines = fs.readFileSync(path.join(dir, f), "utf8").trim().split("\n").filter(Boolean);
+      // a harness notice (a rebase notice) never stands for the member's latest word (T65)
+      const last = latestLine(lines.slice(-20).map(l => { try { return JSON.parse(l); } catch { return null; } }));
+      if (last) out[f.slice(0, -6)] = last;
+    } catch {}
+  }
+  return out;
+}
+
+const stackCache = new Map();
+/**
+ * The stacked branches here (T125: `ringmaster team --base` keeps the base in git config as
+ * branch.<branch>.ringmasterBase) whose base isn't in main yet, as { branch: base }. A base whose branch is gone counts
+ * as merged. Cached a minute per project, as the board reads state often.
+ */
+export function stackedBranches(root, now = Date.now()) {
+  const had = stackCache.get(root);
+  if (had && now - had.at < 60_000) return had.v;
+  const git = (...a) => execFileSync("git", ["-C", root, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000 });
+  const v = {};
+  let lines = [];
+  try { lines = git("config", "--get-regexp", String.raw`^branch\..*\.ringmasterbase$`).split("\n").filter(Boolean); } catch {}
+  for (const l of lines) {
+    const m = /^branch\.(.+)\.ringmasterbase\s+(\S+)$/i.exec(l.trim());
+    if (!m) continue;
+    let merged = true;
+    try { git("merge-base", "--is-ancestor", m[2], "main"); } catch (e) { merged = e?.status !== 1; }
+    if (!merged) v[m[1]] = m[2];
+  }
+  stackCache.set(root, { v, at: now });
+  return v;
+}
+
+/** Each stacked member's base and the card on it, by name (T187): its branch (the watchdog's word) against
+ *  stackedBranches; the card is the code of the member on the base's branch, else the branch's own (feature/t184-… T184). */
+export function stacksFor(stacked, watch, codes) {
+  const out = {}, people = Object.entries(watch?.people ?? {});
+  for (const [who, w] of people) {
+    const base = w?.branch ? stacked[w.branch] : undefined;
+    if (!base) continue;
+    const on = people.find(([, x]) => x?.branch === base)?.[0];
+    const own = /(?:^|[/_-])t(\d+[a-z]?)(?=[/_-]|$)/i.exec(base);
+    const card = (on && codes[on]?.[0]) || (own ? "T" + own[1] : undefined);
+    out[who] = { base, ...(card ? { card } : {}) };
+  }
+  return out;
+}
+
+/** The unanswered Your work items a member's code can name (the waiting box's "you", T187): decides, looks that pass
+ *  the gate (`queue` has the others taken out) and runs, each with its kind. */
+export function openItems(queue, answers) {
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  return [["Decide", queue.decide], ["Look", queue.look], ["Run", queue.run]].flatMap(([kind, l]) =>
+    arr(l).filter(x => x && typeof x.id === "string" && !(x.id in answers)).map(x => ({ ...x, kind })));
+}
+
+const SNAPSHOT = /^v(\d+)\.(\d+)\.(\d+)\.json$/;
+const snapshots = new Map();
+/**
+ * Each release's metrics snapshot (T182): `<data>/metrics/v*.json` (core/metrics.mjs writes them at a tag, and its
+ * backfill), oldest release first by version. Only v 1 snapshots naming their version are kept; a file that doesn't
+ * parse is left out. Read again only when a file's name or mtime changes (the board reads state often; they change at
+ * a release).
+ */
+export function readMetrics(dataDir) {
+  const dir = path.join(dataDir, "metrics");
+  let files = [];
+  try { files = fs.readdirSync(dir).filter(f => SNAPSHOT.test(f)); } catch { return []; }
+  const key = files.map(f => f + ":" + stamp(path.join(dir, f))).sort().join(",");
+  const had = snapshots.get(dir);
+  if (had?.key === key) return had.list;
+  const num = (f) => f.match(SNAPSHOT).slice(1).map(Number);
+  const order = (a, b) => { const x = num(a), y = num(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
+  const list = [...files].sort(order).map(f => readJson(path.join(dir, f), null))
+    .filter(s => s && s.v === 1 && typeof s.version === "string" && s.cards && s.perCard && s.breakages && s.ledger && Array.isArray(s.partial));
+  snapshots.set(dir, { key, list });
+  return list;
+}
+
+const gits = new Map();
+/** The categories (T213) and each Queued or In progress card's, by its code: the label's menu and its value. */
+function categoriesOf(p, next, taken) {
+  const of = {};
+  const started = Array.isArray(taken) ? taken : [];
+  for (const x of [...started, ...next]) if (x?.id && x.category) of[x.id] = x.category;
+  // the started cards a pick can change (the category action's own test): a hand-assigned card isn't one
+  const open = started.filter(t => t?.id && !t.closed && !t.finished).map(t => t.id);
+  return { list: readCategories(p.data), of, open };
+}
+
+/** The whole board for the project at `root`. Numbers new cards first (the server is the files' one writer), unless
+ *  `readOnly`: then nothing is written and the numbers hold for this look only. */
+export function readState(root, { readOnly = false } = {}) {
+  const p = projectPaths(root);
+  // a Make an idea reply the doorbell saved becomes its idea (T105) before anything is read
+  if (!readOnly) settleIdeas(p);
+  const { ids, todo, next } = numberAll(p, { write: !readOnly });
+  if (!gits.has(root)) gits.set(root, gitFor(root));
+  const queue = { decide: [], look: [], run: [], ...readJson(p.queue, {}) };
+  // a look that fails the gate (core/looks.mjs) isn't shown: the board says why instead
+  const { bad } = checkLooks(queue, { root: p.project, seen: stateFor(p.name) + "/look-screenshots.json" });
+  if (Object.keys(bad).length) { queue.hidden = bad; queue.look = queue.look.filter(l => !(l.id in bad)); }
+  const work = teamOf(readBoard(p.board), p);
+  const taken = readJson(p.taken, []);
+  const completed = completedFor(p, gits.get(root), ids.done);
+  // the release plan (T44), and Your work's warning past 10 unreleased lines (its "Not now" and "Prep next release"
+  // memories are its own, T61)
+  const releases = releasesFor(p, gits.get(root), completed.lines);
+  const warning = warningRun(releases, readDismissed(stateFor(p.name)), askedFor(releases, readAsked(stateFor(p.name)), queue.run));
+  const sync = readJson(HARNESS + "/sync.json", null);
+  const answers = readJson(p.answers, {});
+  const watch = ((w, ctx) => w || ctx.length ? { ...w, runs: notDismissed([...(w?.runs ?? []), ...ctx], readJson(p.dismissed, [])) } : w)(readJson(p.watch, null), contextRuns(stateFor(p.name)));
+  const progress = progressFor(p, { work, queue, next, taken, registry: readJson(stateFor(p.name) + "/sessions.json", {}).members ?? [], git: gits.get(root) });
+  // what each member in progress waits on (T187), and the alerts silenced now
+  const codes = progress.members ?? {};
+  const lines = inbox(p.inbox);
+  const waiting = waitsOf(work.people, { inbox: lines, watch, codes, open: openItems(queue, answers), stacks: stacksFor(stackedBranches(root), watch, codes) });
+  const silences = Object.fromEntries(Object.entries(readRepeat(p.name)?.silences ?? {}).filter(([, t]) => t > Date.now()).map(([k, t]) => [k, new Date(t).toISOString()]));
+  // one card per code (T127): started cards go to In progress, the PM's line drops what a card there shows
+  return oneCard({
+    project: { name: p.name, root: p.project },
+    projects: projects().map(x => ({ ...x, ...alerts(x.root, { stack: x.name !== p.name }), working: working(x.root) })),
+    designer: machine().designer || "the designer",
+    boardTheme: machine().boardTheme ?? null,
+    environments: Array.isArray(p.config.environments) ? p.config.environments : [],
+    pool: poolSize(poolSource(p.data, p.config), () => {}),
+    queue,
+    answers,
+    work,
+    todo,
+    next,
+    questions: questionsFor(p),
+    ids,
+    inbox: lines,
+    watch: warning ? { ...watch, runs: [warning, ...(watch?.runs ?? [])] } : watch,
+    sync,
+    release: releaseOf(sync?.commit),
+    doorbell: doorbellStatus(stateFor(p.name), HARNESS),
+    completed,
+    releases,
+    pm: pmVitals(p),
+    pmLog: readPmLog(pmLogFile(p.data)),
+    progress,
+    waiting,
+    silences,
+    metrics: readMetrics(p.data),
+    origins: originsFor(p, { queue, next, taken, work }),
+    categories: categoriesOf(p, next, taken),
+    at: new Date().toISOString(),
+  });
+}

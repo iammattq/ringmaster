@@ -1,0 +1,35 @@
+{
+  "name": "@ringmaster/board",
+  "private": true,
+  "type": "module",
+  "description": "The web board's page (WB2). `pnpm build` makes dist/, which `ringmaster board` serves.",
+  "scripts": {
+    "build": "tsc --noEmit -p . && vite build",
+    "build:demo": "tsc --noEmit -p . && vite build --mode demo --base ./ --outDir dist-demo",
+    "demo:snapshot": "node demo/snapshot.mjs",
+    "build:sample": "tsc --noEmit -p . && vite build --mode sample --base ./ --outDir dist-sample"
+  },
+  "dependencies": {
+    "@fontsource/inter": "5.2.5",
+    "@fontsource/open-sans": "^5.2.6",
+    "@fontsource/oswald": "^5.2.6",
+    "@levain/tokens": "git+https://github.com/iammattq/levain-ds.git#82296fe9661a58ad77de66d5a4f1ef8a68c35359&path:packages/tokens",
+    "@levain/ui-react": "git+https://github.com/iammattq/levain-ds.git#82296fe9661a58ad77de66d5a4f1ef8a68c35359&path:packages/ui-react",
+    "framer-motion": "^12.4.1",
+    "lucide-react": "^0.475.0",
+    "react": "~19.2.8",
+    "react-dom": "~19.2.8",
+    "sonner": "^2.0.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "playwright-core": "1.65.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.0.0"
+  }
+}

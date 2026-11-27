@@ -1,0 +1,91 @@
+// T184: the designer's Claude and Codex usage against their limits, an icon beside the bell (the designer's card: "the
+// same stats as the tool in OmArchy in the bar at the top"). The icon is a small ring (levain's ProgressRing) filled to
+// the fullest limit across both agents, the urgent colour at 90% and over, as Omarchy's is; it isn't there at all when
+// neither record is (a machine without Omarchy). It opens the bell's popover (HeadPopover.tsx) with a section per
+// agent: each limit's name, percent, a meter (levain's ProgressBar) and its reset countdown; then tokens by day for the
+// week, today at the bottom in bold, a closed section a tap opens (levain's Accordion; the designer on L-T184); and when the record was written, saying so when it's over an hour old. Tokens by
+// model are left out: two agents' limits and weeks already fill the phone's height. The records and their words:
+// ../usage.ts; the server reads Omarchy's files (core/board/usage.mjs).
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, ProgressBar, ProgressRing } from '@levain/ui-react';
+import { Fragment } from 'react';
+import { agentsOf, dayLabel, limitsAgeText, limitsAt, percentText, resetText, tokens, topLimit, updatedText, URGENT, useUsage, type UsageRecord } from '../usage';
+import { HeadPopover } from './HeadPopover';
+
+// levain's type-* classes bring their own colour and sit outside Tailwind's layers, so a text-[…] class loses to them:
+// each line's colour goes inline (as levain's ProgressBar does for its value text)
+const ink = (token: string) => ({ color: `var(${token})` });
+
+function Agent({ rec, now }: { rec: UsageRecord; now: number }) {
+  const limits = limitsAt(rec, now);
+  const peak = Math.max(1, ...rec.days.map(d => d.tokens));
+  const updated = updatedText(rec.updatedAt, now);
+  const age = limitsAgeText(rec, now);
+  return (
+    <section data-usage-agent={rec.name} aria-label={rec.name} className="flex flex-col gap-xs">
+      <div className="flex items-baseline justify-between gap-xs">
+        <h3 className="type-label-sm m-0">{rec.name}</h3>
+        {rec.tier && <span className="type-caption" style={ink('--color-text-faint')}>{rec.tier}</span>}
+      </div>
+      {rec.note && <p className="type-caption m-0" style={ink('--color-text-muted')}>{rec.note}</p>}
+      {age && <p data-usage-limits-stale className="type-caption m-0" style={ink('--rm-amber')}>{age}</p>}
+      {rec.help && <p data-usage-help className="type-caption m-0" style={ink('--color-text-faint')}>{rec.help}</p>}
+      {limits.map((l, i) => {
+        const urgent = l.percent >= URGENT, reset = resetText(l.resetsAt, now);
+        return (
+          <div key={l.title + i} data-usage-limit={l.title} data-urgent={urgent || undefined} className="flex flex-col gap-3xs">
+            <div className="flex items-baseline justify-between gap-xs">
+              <span className="type-caption min-w-0 truncate" style={ink('--color-text-default')}>{l.title}</span>
+              <span data-usage-percent className="type-caption tabular-nums" style={ink(urgent ? '--color-error-fg' : '--color-text-default')}>{percentText(l.percent)}</span>
+            </div>
+            <ProgressBar size="xs" value={l.percent * 100} tone={urgent ? 'danger' : 'default'} label={`${rec.name}, ${l.title}`} aria-valuetext={percentText(l.percent) + ' used'} />
+            {reset && <span className="type-caption" style={ink('--color-text-faint')}>{reset}</span>}
+          </div>
+        );
+      })}
+      {rec.days.length > 0 && (
+        <Accordion type="single">
+          <AccordionItem value="days" data-usage-days className="border-b-0">
+            <AccordionTrigger textSize="xs" className="py-3xs" data-usage-days-toggle>
+              <span className="type-caption" style={ink('--color-text-faint')}>Tokens by day</span>
+            </AccordionTrigger>
+            <AccordionContent>
+              <div className="flex flex-col gap-3xs">
+                {rec.days.map(d => {
+                  const label = dayLabel(d.date, now), today = label === 'Today';
+                  return (
+                    <div key={d.date} data-usage-day={d.date} data-today={today || undefined} className="flex items-center gap-xs">
+                      <span className="type-caption w-10 flex-none" style={{ ...ink(today ? '--color-text-default' : '--color-text-faint'), ...(today ? { fontWeight: 600 } : {}) }}>{label}</span>
+                      <ProgressBar size="xs" value={d.tokens} max={peak} label={`${label}: ${tokens(d.tokens)} tokens`} aria-valuetext={tokens(d.tokens) + ' tokens'}
+                        valueLabel={<span className="inline-block w-12 text-right" style={today ? { fontWeight: 600 } : undefined}>{tokens(d.tokens)}</span>} className="flex-1" />
+                    </div>
+                  );
+                })}
+              </div>
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      )}
+      <p data-usage-updated data-stale={updated.stale || undefined} className="type-caption m-0" style={ink(updated.stale ? '--rm-amber' : '--color-text-faint')}>{updated.text}</p>
+    </section>
+  );
+}
+
+export function UsageButton() {
+  const { usage, now } = useUsage();
+  const agents = agentsOf(usage);
+  if (!agents.length) return null;
+  const top = topLimit(usage, now);
+  const urgent = !!top && top.limit.percent >= URGENT;
+  const icon = <ProgressRing size="xs" value={(top?.limit.percent ?? 0) * 100} tone={urgent ? 'danger' : 'default'} decorative className="size-4" />;
+  const label = top ? `Usage: ${percentText(top.limit.percent)} of ${top.agent}'s ${top.limit.title.toLowerCase()} limit` : 'Usage';
+  return (
+    <HeadPopover icon={icon} label={label} title="Usage against your limits" side="right" menu="usage" data-usage={urgent ? 'urgent' : 'ok'}>
+      {agents.map(({ key, rec }, i) => (
+        <Fragment key={key}>
+          {i > 0 && <hr className="notify-rule" />}
+          <Agent rec={rec} now={now} />
+        </Fragment>
+      ))}
+    </HeadPopover>
+  );
+}

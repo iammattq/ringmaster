@@ -1,0 +1,546 @@
+// What the designer does on the board (core/types.d.ts, BoardAction): each action writes its file atomically (queue-lib),
+// then appends the Bell line the doorbell wakes the PM with. The server is the data files' one writer.
+import fs from "node:fs";
+import path from "node:path";
+import { HARNESS, MACHINE_FILE, projectPaths, stateFor } from "../paths.mjs";
+import { readJson, runKey, writeJson } from "../queue-lib.mjs";
+import { numberAll } from "./ids.mjs";
+import { categoryNamed, readCategories } from "../categories.mjs";
+import { addFollowUp, addMakeIdea, addQuestion, byId, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionUnarchive } from "./questions.mjs";
+import { contextRuns } from "../context-warning.mjs";
+import { doorbellStatus } from "../doorbell-check.mjs";
+import { openAsks } from "../open-asks.mjs";
+import { askRestart, forceRestart, forceStopped, pmProcess, readRestart, restartRunning } from "../pm-restart.mjs";
+import { pmSession, pmVitals } from "./pm.mjs";
+import { POOL_MAX, POOL_MIN } from "../pool.mjs";
+import { askedFor, askPrep, deployOf, dismissWarning, goPlan, hasTag, markDeploy, planFile, readAsked, readPlan, releaseState, releasesFor, vname, warningRun, WARNING_ID } from "../release.mjs";
+import { completedFor, gitFor } from "./completed.mjs";
+import crypto from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+/** The bell lines' format version (core/types.d.ts, Bell). Fields are only ever added; a removal or rename bumps it. */
+export const BELL_VERSION = 1;
+/** Where a project's bell lines go: its data folder once it is registered (its PM runs `ringmaster pm`, with the
+ *  doorbell); before that (a switch-over's step 3, the PM still on its old harness) the project's state folder, so no
+ *  untracked file appears in its checkout and nothing rings. Read fresh, so registering takes effect at once. */
+export function bellFile(p) {
+  const registered = (readJson(MACHINE_FILE, {}).projects ?? []).some(r => path.resolve(r) === path.resolve(p.project));
+  return registered ? p.bell : `${stateFor(p.name)}/bell.jsonl`;
+}
+/** Appends bell lines in one write, so the doorbell reads them in one poll and rings once with them all. */
+function bell(p, ...lines) {
+  const f = bellFile(p), at = new Date().toISOString();
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.appendFileSync(f, lines.map(line => JSON.stringify({ v: BELL_VERSION, at, ...line }) + "\n").join(""));
+}
+const list = (f) => { const l = readJson(f, []); return Array.isArray(l) ? l : []; };
+/** `item` into `l` before the line with id `before` (null or missing: the end). */
+function insert(l, item, before) {
+  const at = before ? l.findIndex(x => x.id === before) : -1;
+  return at < 0 ? [...l, item] : [...l.slice(0, at), item, ...l.slice(at)];
+}
+
+/** Clears a Queued line's hold (next.json `hold: {reason, at}`, set by `ringmaster next hold`). The one place a hold is
+ *  released: `ringmaster next unhold`, a line sent back to To do, and the board's Nudge (T30). */
+export function unhold(item) {
+  delete item.hold;
+  return item;
+}
+
+/** The longest a to-do (added or edited) and an answer may be, in characters: the doorbell carries the text whole
+ *  into the PM's context, so a pasted wall of text is refused rather than rung. */
+export const MAX = { todo: 2000, answer: 4000 };
+const tooLong = (what, text, max) => (text.length > max ? `${what} is ${text.length.toLocaleString("en-CA")} characters; the most is ${max.toLocaleString("en-CA")}` : "");
+
+/** A to-do's images (D257): up to 4, 5 MB each, PNG, JPEG, WebP or SVG (T200). The store is dumb: files in the data folder's
+ *  attachments/ (git-ignored by its own .gitignore), named by the server; a to-do holds their paths from the data folder.
+ *  A to-do's screen recordings (T229) are kept beside them and ride in the same `images` list (so they go wherever the
+ *  images go: queued, taken, the bell, a merge decide's card), within the same 4: MP4, MOV or WebM, 30 MB each. A
+ *  question takes images only. */
+export const IMAGE = { most: 4, bytes: 5 * 1024 * 1024, dir: "attachments" };
+export const RECORDING = { bytes: 30 * 1024 * 1024 };
+const KINDS = { png: "PNG", jpg: "JPEG", webp: "WebP", svg: "SVG" };
+const VIDEO_KINDS = { mp4: "MP4", mov: "MOV", webm: "WebM" };
+const NAME = /^attachments\/[a-z0-9-]+\.(png|jpg|webp|svg|mp4|mov|webm)$/;
+/** A stored path is a recording's (T229), by the name the server gave it. */
+export const isRecording = (rel) => typeof rel === "string" && /\.(mp4|mov|webm)$/.test(rel);
+// the ftyp brands of an MP4 (ISO base media, H.264 or HEVC, as phones and browsers write them); "qt  " is a QuickTime
+// .mov. AVIF and HEIF images use ftyp too, with their own brands, so they are never read as a recording
+const MP4_BRANDS = /^(isom|iso[2-9]|mp41|mp42|M4V |M4VP|avc1|hvc1|dash|mmp4|MSNV|3gp[4-6]|f4v )$/;
+/** What a recording's bytes say it is (T229): "mp4", "mov", "webm", or "". The extension and the request's type aren't
+ *  trusted: an ftyp box with a video brand, or an EBML header whose doctype is webm (a Matroska .mkv isn't taken). */
+export function videoKind(b) {
+  const s = b.subarray(0, 64).toString("latin1");
+  if (s.slice(4, 8) === "ftyp") {
+    const brand = s.slice(8, 12);
+    if (brand === "qt  ") return "mov";
+    return MP4_BRANDS.test(brand) ? "mp4" : "";
+  }
+  if (s.startsWith("\x1a\x45\xdf\xa3")) return /\x42\x82.webm/.test(s) ? "webm" : "";
+  return "";
+}
+const mb = (n) => `${(n / 1024 / 1024).toFixed(1).replace(/\.0$/, "")} MB`;
+
+/** What an image's bytes say it is: "png", "jpg", "webp", "svg", "gif" (refused), or "". The extension and the
+ *  request's type aren't trusted. An SVG needs the whole file (isSvg); the others, their first bytes. */
+export function imageKind(b) {
+  const s = b.subarray(0, 16).toString("latin1");
+  if (s.startsWith("\x89PNG\r\n\x1a\n")) return "png";
+  if (s.startsWith("\xff\xd8\xff")) return "jpg";
+  if (s.startsWith("RIFF") && s.slice(8, 12) === "WEBP") return "webp";
+  if (s.startsWith("GIF8")) return "gif";
+  if (isSvg(b)) return "svg";
+  return "";
+}
+// before the root: an XML declaration, a doctype naming svg (its internal subset allowed), comments and whitespace,
+// each turn of the star begins with "<" and its whitespace is eaten by the \s* after it (never a turn per whitespace
+// character, which costs a backtrack entry each, nor \s+ inside the star: the (a+)* shape); each alternative starts
+// differently and a comment can't run past its own "-->", so a miss fails in one pass
+const SVG_PROLOG = /^\s*(?:(?:<\?xml\s[^?]*\?>|<!--(?:[^-]|-(?!->))*-->|<!DOCTYPE\s+svg\b[^>[]*(?:\[[^\]]*\]\s*)?>)\s*)*<svg[\s/>]/;
+/** The text closes its root at the end: after trailing whitespace and comments (peeled from the end with
+ *  lastIndexOf, no regex over the whole text), the last "</svg" closes it, or the text ends in "/>". */
+function svgClosed(t) {
+  let end = t.trimEnd();
+  while (end.endsWith("-->")) {
+    const open = end.lastIndexOf("<!--");
+    if (open < 0) return false;
+    end = end.slice(0, open).trimEnd();
+  }
+  if (end.endsWith("/>")) return true;
+  const close = end.lastIndexOf("</svg");
+  return close >= 0 && /^<\/svg\s*>$/.test(end.slice(close));
+}
+/** An uploaded SVG's policy as the server sends it (T200): no script, no fetch of any kind, its own inline styles only,
+ *  a sandboxed origin. */
+export const SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+/** The bytes are an SVG document (T200): UTF-8 text, no NUL, an <svg> root after an optional prolog, closed at the
+ *  end. A light check of the root, not a full XML parse: the server's headers (server.mjs, /api/attachment) and the
+ *  board showing it only through <img> are what keep its script from running. */
+export function isSvg(b) {
+  // anything thrown (bad UTF-8, or a regex engine limit on some input) is a miss, never a crash: saveImage runs
+  // outside the request handler's try
+  try {
+    const t = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(b);
+    return !t.includes("\0") && SVG_PROLOG.test(t) && svgClosed(t);
+  } catch { return false; }
+}
+/** Why an upload of `size` bytes can't be kept, by its size alone; "" when it can. */
+export const tooBig = (size, recording = false) => {
+  const most = recording ? RECORDING.bytes : IMAGE.bytes;
+  return size > most ? `That ${recording ? "recording" : "image"} is ${mb(size)}; the most is ${mb(most)}` : "";
+};
+/** What a to-do takes, said when a file is refused (T229). */
+export const TAKES = { image: "images can be PNG, JPEG, WebP or SVG", video: "recordings can be MP4, MOV or WebM, up to 30 MB" };
+
+/** Saves an uploaded image (or, with `recording`, a screen recording, T229) into the project's attachments/. Returns { image } (its path from the data folder) or { error }. */
+export function saveImage(root, buf, recording = false) {
+  const big = tooBig(buf.length, recording);
+  if (big) return { error: big };
+  // a recording (T229) is sent as one (its request's type) and must be one by its bytes; an image likewise
+  const kind = recording ? videoKind(buf) : imageKind(buf);
+  if (recording && !VIDEO_KINDS[kind]) return { error: `That isn't a recording: ${TAKES.video}` };
+  if (!recording && !KINDS[kind]) return { error: `${kind === "gif" ? "That's a GIF" : "That isn't an image"}: ${TAKES.image}` };
+  const p = projectPaths(root), dir = path.join(p.data, IMAGE.dir);
+  fs.mkdirSync(dir, { recursive: true });
+  const ignore = path.join(dir, ".gitignore");
+  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "# the board's to-do images (D257) and recordings (T229): never committed\n*\n");
+  const name = `${Date.now().toString(36)}-${crypto.randomBytes(4).toString("hex")}.${kind}`;
+  fs.writeFileSync(path.join(dir, name), buf);
+  return { image: `${IMAGE.dir}/${name}` };
+}
+/** The file a stored image path names, when it is one of ours and exists; else "". */
+export function imageFile(root, rel) {
+  if (typeof rel !== "string" || !NAME.test(rel)) return "";
+  const f = path.join(projectPaths(root).data, rel);
+  try { return fs.statSync(f).isFile() ? f : ""; } catch { return ""; }
+}
+/** A to-do's (or a question's, T80) `images` from an action: { images } (deduped, in order) or { error }. */
+function imagesFrom(root, given, what = "A to-do") {
+  if (given === undefined) return { images: [] };
+  if (!Array.isArray(given)) return { error: "images must be a list" };
+  const images = [...new Set(given)];
+  if (images.length > IMAGE.most) return { error: `${what} holds ${IMAGE.most} images at most` };
+  const bad = images.find(i => !imageFile(root, i));
+  if (bad !== undefined) return { error: `no image ${String(bad)}` };
+  // a recording rides with a to-do only (T229): a question takes images
+  if (what !== "A to-do" && images.some(isRecording)) return { error: `${what} takes images only, not recordings` };
+  return { images };
+}
+/** A line with `images` set, or without the key when there are none. */
+const withImages = (line, images) => { const { images: _, ...rest } = line; return images.length ? { ...rest, images } : rest; };
+/** The bell's `images`: absolute paths, so the PM opens them; nothing when the line has none. */
+const ring = (p, line) => ({
+  ...(line.images?.length ? { images: line.images.map(i => path.join(p.data, i)) } : {}),
+  // an idea made from a board question (T69): its id, so the PM can read the question and its answer
+  ...(line.question ? { question: line.question } : {}),
+});
+
+/** Why Restart PM can't start now, or "": no PM, no doorbell or an older one than this board, one already running, or a
+ *  member's question or blocker the PM hasn't answered (it would be lost in the restart). */
+export function restartRefusal(p) {
+  const state = stateFor(p.name);
+  const v = pmVitals(p);
+  if (!v || v.state === "down") return "The PM isn't running: start it with ringmaster pm";
+  const bell = doorbellStatus(state);
+  if (!bell.version) return "The PM's doorbell isn't running, so the board can't restart it: restart the PM in its window (ringmaster pm --continue)";
+  if (bell.behind) return "The PM's doorbell is older than this board and can't restart it: restart the PM in its window once (ringmaster pm --continue)";
+  const r = readRestart(state);
+  if (restartRunning(r)) return "A restart is already running";
+  const open = openAsks(p);
+  if (open.length) {
+    const a = open[0], more = open.length > 1 ? ` (and ${open.length - 1} more)` : "";
+    return `${a.who} ${a.kind === "blocked" ? "is blocked" : "asked the PM a question"} ${a.age}m ago with no answer yet${more}: the PM answers first, then Restart`;
+  }
+  return "";
+}
+
+/** Restart anyway (T172): why the board can't end a stuck PM and open a fresh one now, or what forceRestart needs. Only a
+ *  stuck PM (the vitals' `stuck`: at a prompt or dialog 5 minutes, or an `asked` nobody picked up), only its own Claude
+ *  (core/pm-restart.mjs, pmProcess), and only with a terminal in the machine config to open the fresh one in. */
+export function forceRefusal(p) {
+  const s = pmSession(p), v = pmVitals(p);
+  if (v?.restart?.forced && restartRunning(v.restart)) return { why: "A restart is already running" };
+  if (!s || !v || v.state === "down") return { why: "The PM isn't running: start it with ringmaster pm" };
+  if (!v.stuck) return { why: restartRunning(v.restart) ? "A restart is already running" : "The PM isn't stuck: Restart PM waits for it to be between turns" };
+  const terminal = readJson(MACHINE_FILE, {}).terminal;
+  if (!terminal) return { why: "The machine config has no terminal, so the board can't open the fresh PM's window: end the PM in its window and start ringmaster pm" };
+  const proc = pmProcess(s.pid, p.project, p.pmName);
+  if (typeof proc === "string") return { why: proc };
+  return { go: { state: stateFor(p.name), project: p.project, name: p.name, pid: s.pid, start: String(s.procStart ?? ""), path: proc.path || process.env.PATH || "", terminal, ringmaster: `${HARNESS}/current/bin/ringmaster`, fresh: () => { const n = pmSession(p); return !!n && n.pid !== s.pid; } } };
+}
+
+/** What an Assess question (T99) asks of the PM, after "Assess T<n>: <the idea>." */
+export const ASSESS_ASK = "Delegate the research to a read-only sub-agent; answer with a first read on feasibility: how hard, what it touches, risks, the open forks.";
+/** Assess (T99): adds the question asking for a feasibility read on To do idea `id` (its text built from the idea, its
+ *  images the idea's own still on disk). Returns the question, or why it can't be asked: an id that isn't a To do idea,
+ *  or one whose assessment is still waiting on its answer. */
+function assess(p, ids, root, id) {
+  const idea = list(p.todo).find(x => x.id === id);
+  if (!idea) return list(p.next).some(x => x.id === id) ? `${id} is queued: only a To do idea is assessed` : `no idea ${id} in To do`;
+  const answers = readJson(p.questionAnswers, {}) ?? {};
+  if (list(p.questions).some(q => q.about === id && !q.dismissed && !answers[q.id])) return `${id} is already being assessed`;
+  const said = String(idea.text ?? "").trim();
+  const text = `Assess ${id}: ${said}${/[.!?]$/.test(said) ? "" : "."} ${ASSESS_ASK}`;
+  // its images, not its recordings (T229: a question takes images only)
+  const images = (Array.isArray(idea.images) ? [...new Set(idea.images)] : []).filter(i => imageFile(root, i) && !isRecording(i)).slice(0, IMAGE.most);
+  return addQuestion(p, ids, text, undefined, images, id);
+}
+
+/** Applies one action to the project at `root`. Returns "" when done, or why it couldn't be. */
+export function apply(root, a) {
+  const p = projectPaths(root);
+  const { ids } = numberAll(p); // every To do and Queued line has its id before one is named
+  const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
+  switch (a?.kind) {
+    case "answer": {
+      const q = readJson(p.queue, {});
+      if (!onQueue(q, a.id)) return `${a.id} isn't on the queue`;
+      const text = String(a.text ?? "").trim();
+      const long = tooLong("This answer", text, MAX.answer);
+      if (long) return long;
+      const answers = readJson(p.answers, {});
+      if (text) answers[a.id] = text; else delete answers[a.id];
+      writeJson(p.answers, answers);
+      // a member's permission prompt is answered by its own hook (core/permission.mjs), not the PM: no ring
+      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text });
+      return "";
+    }
+    case "answers": {
+      // a look and the decide it's `for`, answered together: one write of decisions-answers.json, one ring
+      const given = Array.isArray(a.answers) ? a.answers.map(x => ({ id: String(x?.id ?? ""), text: String(x?.text ?? "").trim() })) : [];
+      if (!given.length) return "no answers";
+      const q = readJson(p.queue, {});
+      for (const { id, text } of given) {
+        if (!onQueue(q, id)) return `${id} isn't on the queue`;
+        if (!text) return `an empty answer for ${id}`;
+        const long = tooLong(`The answer for ${id}`, text, MAX.answer);
+        if (long) return long;
+      }
+      if (new Set(given.map(x => x.id)).size < given.length) return "an item answered twice";
+      const answers = readJson(p.answers, {});
+      for (const { id, text } of given) answers[id] = text;
+      writeJson(p.answers, answers);
+      bell(p, ...given.map(({ id, text }) => ({ kind: "answer", id, text })));
+      return "";
+    }
+    case "todo": {
+      const text = String(a.text ?? "").trim();
+      if (!text) return "an empty to-do";
+      const long = tooLong("This to-do", text, MAX.todo);
+      if (long) return long;
+      const im = imagesFrom(root, a.images);
+      if (im.error) return im.error;
+      writeJson(p.todo, [...list(p.todo), withImages({ at: new Date().toISOString(), text }, im.images)]);
+      numberAll(p);
+      return "";
+    }
+    case "drop": case "start": case "queue": {
+      const todo = list(p.todo), item = todo.find(x => x.id === a.id);
+      if (!item) return `no to-do ${a.id}`;
+      if (a.kind === "drop") { writeJson(p.todo, todo.filter(x => x !== item)); return ""; }
+      // Start takes the to-do off the list, as the /queue panel does: the bell line carries it to the PM
+      if (a.kind === "start") { writeJson(p.todo, todo.filter(x => x !== item)); bell(p, { kind: "start", text: item.text, id: item.id, ...ring(p, item) }); return ""; }
+      const next = list(p.next);
+      if (a.before && !next.some(x => x.id === a.before)) return `no Queued line ${a.before}`;
+      writeJson(p.next, insert(next, item, a.before));
+      writeJson(p.todo, todo.filter(x => x !== item));
+      bell(p, { kind: "next", text: item.text, id: item.id, ...ring(p, item) });
+      return "";
+    }
+    case "edit": {
+      // a To do line's text, by its id; it keeps its time, number and place
+      const todo = list(p.todo), item = todo.find(x => x.id === a.id);
+      if (!item) return `no to-do ${a.id}`;
+      const text = String(a.text ?? "").trim();
+      if (!text) return "an empty to-do";
+      const long = tooLong("This to-do", text, MAX.todo);
+      if (long) return long;
+      // images left out keep the line's own; a list (empty too) replaces them
+      const im = a.images === undefined ? { images: item.images ?? [] } : imagesFrom(root, a.images);
+      if (im.error) return im.error;
+      if (text === item.text && im.images.join("\n") === (item.images ?? []).join("\n")) return "";
+      const edited = withImages({ ...item, text }, im.images);
+      writeJson(p.todo, todo.map(x => (x === item ? edited : x)));
+      bell(p, { kind: "edit", id: item.id, text, list: "todo", ...ring(p, edited) });
+      return "";
+    }
+    case "unqueue": {
+      const next = list(p.next), item = next.find(x => x.id === a.id);
+      if (!item) return `no Queued line ${a.id}`;
+      // back in To do it loses its category too (T223): a category on a Queued card tells the doorbell the PM has seen it,
+      // so a card queued again must arrive without one, or its "queued" line wouldn't wake the PM
+      const { category, ...rest } = unhold(item);
+      writeJson(p.todo, [...list(p.todo), rest]);
+      writeJson(p.next, next.filter(x => x !== item));
+      bell(p, { kind: "cancel", text: item.text, whose: "PM", id: item.id });
+      return "";
+    }
+    case "nudge": {
+      // "Start it next" (D272): the Queued line goes to the top, its hold is cleared, the PM is woken. The top line can
+      // be nudged too (it rings again); nothing running is touched.
+      const next = list(p.next), item = next.find(x => x.id === a.id);
+      if (!item) return `no Queued line ${a.id}`;
+      writeJson(p.next, [unhold(item), ...next.filter(x => x !== item)]);
+      bell(p, { kind: "nudge", id: item.id, text: item.text });
+      return "";
+    }
+    case "category": {
+      // a Queued card's category (next.json), or an In progress one's (taken.json, not finished or closed): what
+      // `ringmaster next category` writes (T213). For the metrics only, so nothing rings.
+      const cats = readCategories(p.data), name = categoryNamed(cats, a.category);
+      if (!name) return `${String(a.category ?? "")} isn't a category (${cats.map(c => c.name).join(", ")})`;
+      const next = list(p.next), item = next.find(x => x.id === a.id);
+      if (item) { writeJson(p.next, next.map(x => (x === item ? { ...x, category: name } : x))); return ""; }
+      const taken = list(p.taken), card = taken.find(t => t.id === a.id && !t.closed && !t.finished);
+      if (!card) return `no Queued or In progress card ${a.id}`;
+      writeJson(p.taken, taken.map(t => (t === card ? { ...t, category: name } : t)));
+      return "";
+    }
+    case "move": {
+      // a To do or a Queued line, found by its id. To do is shown newest first (todo.json, appended to, reversed), so
+      // there `before` names a line in that shown order; the file keeps its order on disk for every other writer
+      const onTodo = list(p.todo).some(x => x.id === a.id), name = onTodo ? "To do" : "Queued";
+      const shown = onTodo ? list(p.todo).reverse() : list(p.next), from = shown.findIndex(x => x.id === a.id);
+      if (from < 0) return `no To do or Queued line ${a.id}`;
+      if (a.before === a.id) return "a line can't move before itself";
+      if (a.before && !shown.some(x => x.id === a.before)) return `no ${name} line ${a.before}`;
+      const item = shown[from], rest = shown.filter(x => x !== item), moved = insert(rest, item, a.before ?? null);
+      const to = moved.indexOf(item);
+      if (to === from) return "";
+      writeJson(onTodo ? p.todo : p.next, onTodo ? [...moved].reverse() : moved);
+      // up: it now sits above the line after it; down: below the line before it
+      const other = to < from ? moved[to + 1] : moved[to - 1];
+      bell(p, { kind: "move", list: onTodo ? "todo" : "queued", text: item.text, other: other.text, how: to < from ? "up" : "down", whose: onTodo ? "designer" : "PM", id: item.id, otherId: other.id });
+      return "";
+    }
+    case "dismiss": {
+      // the release warning (T44): "Not now" holds until the next multiple of 10 or the next tag (T197)
+      if (a.id === WARNING_ID) {
+        const r = releasesFor(p), run = warningRun(r, null);
+        if (!run) return `${a.id} isn't on the board`;
+        dismissWarning(stateFor(p.name), r);
+        bell(p, { kind: "dismiss", id: a.id, text: run.title });
+        return "";
+      }
+      // "Not now" on a watchdog alarm: hidden while it stays the same (id and title); the watchdog forgets the dismissal
+      // once the alarm clears, so its next spell shows again
+      const run = [...(readJson(p.watch, {}).runs ?? []), ...contextRuns(stateFor(p.name))].find(r => r.id === a.id);
+      if (!run) return `${a.id} isn't on the board`;
+      if (run.dismiss === false) return `${a.id} can't be dismissed: ${run.note ?? "it stays until it clears"}`;
+      const key = runKey(run);
+      writeJson(p.dismissed, [...list(p.dismissed).filter(d => d.id !== a.id), key]);
+      bell(p, { kind: "dismiss", id: a.id, text: run.title ?? key.title });
+      return "";
+    }
+    case "release-prep": {
+      // "Prep next release" on the release warning (T61): asks the PM to plan and ready the next version, once; the
+      // card says so until the "Cut" item lands or the count moves on (askedFor)
+      if (a.id !== WARNING_ID) return `${a.id} has no release to prep`;
+      const r = releasesFor(p), state = stateFor(p.name);
+      const asked = askedFor(r, readAsked(state), readJson(p.queue, {}).run);
+      const run = warningRun(r, null, asked);
+      if (!run) return `${a.id} isn't on the board`;
+      if (!run.prep) return `${r.versions.find(v => v.status === "ready")?.version} is ready: its "Cut" item is in Your work`;
+      if (asked) return "";
+      askPrep(state, r, run.prep);
+      bell(p, { kind: "release-prep", id: a.id, version: run.prep.version, count: run.prep.count, text: run.title });
+      return "";
+    }
+    case "suite-rerun": {
+      // Rerun on the Main is red card (T156): `ringmaster suite run` as the designer runs it from a terminal (D261: never
+      // the PM's; the server's own RINGMASTER_PM, if any, isn't passed on). The card says Rerunning until the run ends
+      if (a.id !== "W-main-red") return `${a.id} has no suite to rerun`;
+      const state = stateFor(p.name), r = readJson(`${state}/main-suite.json`, null);
+      if (r?.state !== "red") return "main isn't red: there's nothing to rerun";
+      if (r.pending) return `a run is already going (${r.pending.label})`;
+      const env = { ...process.env, RINGMASTER_PROJECT: p.project, RINGMASTER_STATE: state };
+      delete env.RINGMASTER_PM;
+      const core = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+      const run = spawnSync("node", [`${core}/suite.mjs`, "run"], { cwd: p.project, env, encoding: "utf8", timeout: 30_000 });
+      if (run.status !== 0) return (run.stderr || run.error?.message || `exit ${run.status}`).trim().split("\n")[0];
+      return "";
+    }
+    case "release-go": {
+      // Release, confirmed, on the release dialog (T87): the designer's go (D319, as Done on "Cut" was). The next version
+      // is cut at what has landed (unlanded items move on), made ready, and marked `go`; its "Cut" item is answered so it
+      // leaves Your work; the PM is rung to tag it and run `ringmaster release tagged`. Once per version.
+      const git = gitFor(p.project), lines = completedFor(p, git, readJson(p.ids, {}).done ?? {}).lines;
+      // the go is for what the dialog showed: a merge landing between opening it and confirming changes the cut
+      // (a go without them, from a page older than this check, is refused: nothing says what the designer saw)
+      if (!Array.isArray(a.lines)) return "this Release didn't say which lines it showed: reload the board, then Release";
+      {
+        const now = releaseState(lines, git.tags(), readPlan(planFile(p))).cut;
+        const same = (x, y) => x.length === y.length && [...x].sort().join("\n") === [...y].sort().join("\n");
+        if (now && now.version === a.version && !same(now.lines.map(l => l.text), a.lines.map(String)))
+          return `${a.version} changed since you opened it (${now.lines.length} lines now, ${a.lines.length} shown): look again, then Release`;
+      }
+      let g;
+      try { g = goPlan(lines, git.tags(), readPlan(planFile(p)), String(a.version ?? ""), p.project, undefined, git.mainLog()); } catch (e) { return e.message; }
+      if (g.again) return "";
+      writeJson(planFile(p), g.plan);
+      const id = `R-cut-${g.planned}`, q = readJson(p.queue, {});
+      if ((q.run ?? []).some(r => r.id === id || r.id === `R-cut-${g.version}`)) {
+        const answers = readJson(p.answers, {});
+        for (const r of q.run) if (r.id === id || r.id === `R-cut-${g.version}`) answers[r.id] = "Release";
+        writeJson(p.answers, answers);
+      }
+      bell(p, { kind: "release-go", version: g.version, count: g.count, text: `Release ${g.version}`, command: g.command,
+        ...(g.moved.length ? { moved: g.moved, to: g.to } : {}), ...(g.planned !== g.version ? { planned: g.planned } : {}) });
+      return "";
+    }
+    case "deploy-go": {
+      // Deploy, confirmed, on a released version (T170, D-T170deploy): the board never runs the command; it marks the
+      // version deploying and rings the PM with `ringmaster release deploy <v>` (T216), which the PM runs: the config's
+      // deploy in a worktree at the tag, stamped deployed or deploy-failed. Only the newest tag deploys from the board (an older one is a stale page)
+      const plan = readPlan(planFile(p)), d = deployOf(p.config.deploy, gitFor(p.project).tags(), plan);
+      if (!d) return "this project has no deploy command (\"deploy\" in .ringmaster/config.json)";
+      const version = vname(String(a.version ?? ""));
+      if (!version || !hasTag(p.project, version)) return `there's no tag ${version ?? a.version}: only a released (tagged) version deploys`;
+      if (d.next?.version !== version) return `the newest release is ${d.next?.version}: only it deploys from the board`;
+      // the PM is only rung with the command the confirm showed (as release-go checks its lines): the config may have changed
+      if (typeof a.command !== "string") return "this Deploy didn't say which command it showed: reload the board, then Deploy";
+      if (a.command !== d.next.command) return `the deploy command changed since you opened it (it's now: ${d.next.command}): look again, then Deploy`;
+      if (d.versions[version]?.deploying) return `${version} is already deploying: the PM marks it deployed or failed`;
+      writeJson(planFile(p), markDeploy(plan, version, "deploying"));
+      bell(p, { kind: "deploy-go", version, text: `Deploy ${version}`, command: d.next.command });
+      return "";
+    }
+    case "pool": {
+      // the worker count (MP1, D-T46-settings): `pool` in the data folder's settings.json, board-written state like the
+      // other volatile files (D211), never the tracked config; no bell (the PM's next `ringmaster team pick` reads it)
+      const n = a.size;
+      if (!Number.isInteger(n) || n < POOL_MIN || n > POOL_MAX) return `the worker count is a whole number from ${POOL_MIN} to ${POOL_MAX}`;
+      const file = path.join(p.data, "settings.json");
+      const prev = readJson(file, {});
+      writeJson(file, { ...(prev && typeof prev === "object" && !Array.isArray(prev) ? prev : {}), pool: n });
+      return "";
+    }
+    case "desktop-notify": {
+      // the laptop's Notifications switch (T108): `desktopNotify` in the data folder's settings.json, beside `pool`;
+      // the board server reads it before each desktop notification (desktop.mjs desktopOn). No bell
+      if (typeof a.on !== "boolean") return "on is true or false";
+      const file = path.join(p.data, "settings.json");
+      const prev = readJson(file, {});
+      writeJson(file, { ...(prev && typeof prev === "object" && !Array.isArray(prev) ? prev : {}), desktopNotify: a.on });
+      return "";
+    }
+    case "question": {
+      // a question for the PM (T49): kept in questions.json, rung as an /ask turn; the doorbell saves the answer.
+      // With `about` (T99, Assess): a feasibility read on that To do idea, its text built here, its images the idea's
+      if (a.about !== undefined) {
+        const q = assess(p, ids, root, String(a.about));
+        if (typeof q === "string") return q;
+        bell(p, { kind: "question", id: q.id, text: q.text, about: q.about, ...ring(p, q) });
+        return "";
+      }
+      // Make an idea (T105, D-T105): the PM writes the idea from the thread's last answer; its reply becomes the idea
+      // (questions.mjs settleIdeas), never an answer
+      if (a.makeIdea !== undefined) {
+        const r = addMakeIdea(p, ids, String(a.makeIdea));
+        if (r.error) return r.error;
+        bell(p, { kind: "question", id: r.q.id, text: r.ring, makeIdea: r.q.makeIdea, ...ring(p, { images: r.root.images }) });
+        return "";
+      }
+      const text = String(a.text ?? "").trim();
+      if (!text) return "an empty question";
+      const long = tooLong("This question", text, MAX_QUESTION);
+      if (long) return long;
+      // Respond (T105): a follow-up in an answered question's thread; the PM is asked it with the thread before it
+      if (a.followUp !== undefined) {
+        const r = addFollowUp(p, ids, String(a.followUp), text);
+        if (r.error) return r.error;
+        bell(p, { kind: "question", id: r.q.id, text: r.ring, followUp: r.q.followUp, ...ring(p, { images: r.root.images }) });
+        return "";
+      }
+      // its images (T80), checked as an idea's are; the bell names them as absolute paths for the PM to read
+      const im = imagesFrom(root, a.images, "A question");
+      if (im.error) return im.error;
+      const q = addQuestion(p, ids, text, undefined, im.images);
+      bell(p, { kind: "question", id: q.id, text, ...ring(p, q) });
+      return "";
+    }
+    case "question-done": return questionDone(p, String(a.id ?? ""));
+    // an answered question (T69): archived, back from the archive, or dismissed (removed, no archive); no bell
+    case "question-archive": return questionArchive(p, String(a.id ?? ""));
+    case "question-unarchive": return questionUnarchive(p, String(a.id ?? ""));
+    case "question-dismiss": return questionDismiss(p, String(a.id ?? ""));
+    case "question-idea": {
+      // Make an idea (T69, D356): a new idea from what the designer typed, linked back to the question (and so its
+      // answer); the question is archived with a link to the idea, and the idea carries the question's images (T80).
+      // No bell, as an added idea has none
+      const id = String(a.id ?? ""), text = String(a.text ?? "").trim();
+      const no = ideaRefusal(p, id);
+      if (no) return no;
+      if (!text) return "an empty idea";
+      const long = tooLong("This idea", text, MAX.todo);
+      if (long) return long;
+      const at = new Date().toISOString();
+      // its images, checked again: only our own attachments still on disk are carried (one gone since is left out,
+      // never a refusal the designer couldn't fix)
+      const qi = byId(list(p.questions), id)?.images;
+      const images = (Array.isArray(qi) ? [...new Set(qi)] : []).filter(i => imageFile(root, i)).slice(0, IMAGE.most);
+      writeJson(p.todo, [...list(p.todo), withImages({ at, text, question: id }, images)]);
+      const idea = numberAll(p).todo.findLast(x => x.question === id && x.at === at)?.id;
+      return questionArchive(p, id, idea, at);
+    }
+    case "restart": {
+      // Restart PM (T50): the doorbell in the PM's session carries it out (core/pm-restart.mjs); refused here when it can't
+      const why = restartRefusal(p);
+      if (why) return why;
+      askRestart(stateFor(p.name));
+      return "";
+    }
+    case "pm-restart-force": {
+      // Restart anyway (T172): the board ends the stuck PM's Claude and opens a fresh `ringmaster pm` window; its steps go
+      // to pm-restart.json as it runs (core/pm-restart.mjs, forceRestart), so the action answers at once. No bell: the
+      // fresh PM's doorbell rings what waits in the board files
+      const r = forceRefusal(p);
+      if (r.why) return r.why;
+      // it ends its record itself; should even that throw, the board still shows why
+      void forceRestart(r.go).catch(e => { try { forceStopped(r.go.state, e); } catch { /* nothing more to write to */ } });
+      return "";
+    }
+    default: return `unknown action ${a?.kind}`;
+  }
+}

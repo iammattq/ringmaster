@@ -1,0 +1,892 @@
+{
+ "pool": 8,
+ "recordedAt": "2026-01-15T15:00:00.000Z",
+ "project": {
+  "name": "sample-app",
+  "root": "/fixture"
+ },
+ "projects": [
+  {
+   "name": "sample-app",
+   "root": "/fixture",
+   "waiting": 1,
+   "blocked": 2,
+   "working": true
+  },
+  {
+   "name": "sample-site",
+   "root": "/fixture-site",
+   "waiting": 1,
+   "blocked": 0,
+   "working": false
+  }
+ ],
+ "designer": "Sam",
+ "environments": [
+  {
+   "name": "Local",
+   "url": "http://localhost:5173"
+  },
+  {
+   "name": "Staging",
+   "url": "https://staging.example.com"
+  },
+  {
+   "name": "Live",
+   "url": "https://example.com"
+  }
+ ],
+ "queue": {
+  "updated": "2026-01-15T14:40:00.000Z",
+  "decide": [
+   {
+    "id": "D12",
+    "title": "Primary button colour",
+    "q": "Which colour should the primary button take across the app? Teal reads as calm and matches the illustrations; Ink is higher contrast and quieter next to photos.",
+    "rec": "Teal",
+    "options": [
+     "Teal",
+     "Ink"
+    ],
+    "blocks": "B3 build"
+   },
+   {
+    "id": "D13",
+    "title": "Default density",
+    "q": "Should new accounts start in the comfortable or the condensed layout? Condensed fits a third more rows; comfortable is easier on a first visit.",
+    "rec": "Comfortable",
+    "options": [
+     "Comfortable",
+     "Condensed"
+    ]
+   }
+  ],
+  "look": [
+   {
+    "id": "L7",
+    "title": "Onboarding, second pass",
+    "what": "The first onboarding screen after the second pass: the heading set in the display face, the subtitle shortened, and the button rounded to a pill as in the target. Compare the two, then try it on staging.",
+    "branch": "feat/onboarding",
+    "verifiedAt": "4f1c2a9e",
+    "screenshot": "screenshot.jpg",
+    "target": "target.jpg",
+    "link": "https://staging.example.com/onboarding",
+    "links": [
+     {
+      "name": "Staging, onboarding",
+      "url": "https://staging.example.com/onboarding"
+     }
+    ]
+   }
+  ],
+  "run": [
+   {
+    "id": "R4",
+    "title": "Rotate the staging key",
+    "what": "Rotate the staging API key, then redeploy staging so it picks up the new one",
+    "note": "The first command asks for the new key and stores it in the secret store; the second redeploys. Paste the last lines if either fails.",
+    "commands": [
+     "pnpm env:rotate --target staging",
+     "pnpm deploy --env staging --yes"
+    ]
+   }
+  ]
+ },
+ "answers": {},
+ "work": {
+  "updated": "2026-01-15T14:54:00.000Z",
+  "people": [
+   {
+    "who": "PM",
+    "now": "Reviewing the onboarding pass; B5: checking eng2's search numbers; B9: briefed, opens when a member frees up",
+    "since": "2026-01-15T14:25:00.000Z",
+    "next": [
+     "Release v0.4.0: notes first",
+     "Check the staging deploy after R4"
+    ]
+   },
+   {
+    "who": "eng1 (interface)",
+    "now": "B3: the settings page, grouped and searchable (feat/settings)",
+    "since": "2026-01-15T13:40:00.000Z",
+    "next": [],
+    "tree": "~/sample-app-team/eng1"
+   },
+   {
+    "who": "eng2 (performance)",
+    "now": "Search results under 100 ms on the large fixture (perf/search)",
+    "since": "2026-01-15T12:20:00.000Z",
+    "next": [],
+    "tree": "~/sample-app-team/eng2"
+   },
+   {
+    "who": "eng3 (design)",
+    "now": "Onboarding, second pass (feat/onboarding)",
+    "since": "2026-01-15T14:10:00.000Z",
+    "next": [],
+    "tree": "~/sample-app-team/eng3"
+   },
+   {
+    "who": "eng4 (copy)",
+    "now": "Empty states for the billing pages (feat/billing-empty)",
+    "since": "2026-01-15T14:30:00.000Z",
+    "next": [],
+    "tree": "~/sample-app-team/eng4"
+   },
+   {
+    "who": "eng5 (docs)",
+    "now": "API reference: the webhooks section (docs/webhooks)",
+    "since": "2026-01-15T13:50:00.000Z",
+    "next": [],
+    "tree": "~/sample-app-team/eng5"
+   },
+   {
+    "who": "eng6 (docs)",
+    "now": "B2: the export guide, merged; tidying up",
+    "since": "2026-01-15T11:00:00.000Z",
+    "next": [],
+    "tree": "~/sample-app-team/eng6"
+   },
+   {
+    "who": "eng7 (interface)",
+    "now": "B8: the keyboard shortcuts sheet (feat/shortcuts)",
+    "since": "2026-01-15T12:40:00.000Z",
+    "next": [],
+    "tree": "~/sample-app-team/eng7"
+   }
+  ],
+  "done": [
+   "Settings sections collapse and remember their state (2c91a7e)",
+   "Empty states for search, inbox and settings",
+   "v0.3.1 live on staging and production: the search fix",
+   "Search no longer drops the last result on a page boundary (8d02f3b)",
+   "Avatar upload accepts HEIC from phones",
+   "v0.3.0 released: teams, invitations and roles",
+   "Invitations expire after seven days, with a resend",
+   "Roles: owner, editor, viewer, enforced on every route",
+   "Team switcher in the header",
+   "Audit log for role changes",
+   "v0.2.0 released: accounts and sign-in",
+   "Sign-in by email code",
+   "Password-free accounts, with a recovery code",
+   "First deploy pipeline: preview per branch, production on tag"
+  ]
+ },
+ "todo": [
+  {
+   "at": "2026-01-15T10:00:00.000Z",
+   "text": "Two tabs on the board: work and completed",
+   "id": "T4"
+  },
+  {
+   "at": "2026-01-15T13:00:00.000Z",
+   "text": "The comment box cuts off long text",
+   "id": "T5"
+  }
+ ],
+ "next": [
+  {
+   "at": "2026-01-15T14:00:00.000Z",
+   "text": "Drag and drop between To do and Queued",
+   "id": "T6",
+   "category": "feature",
+   "hold": {
+    "reason": "after the search index lands, same list",
+    "at": "2026-01-15T15:00:00.000Z"
+   }
+  },
+  {
+   "at": "2026-01-15T14:30:00.000Z",
+   "text": "Keyboard shortcuts for the search box",
+   "id": "T7",
+   "category": "polish"
+  },
+  {
+   "at": "2026-01-15T14:40:00.000Z",
+   "text": "Saved searches on the search page",
+   "id": "T8"
+  },
+  {
+   "at": "2026-01-15T14:50:00.000Z",
+   "text": "Export the audit log as CSV",
+   "id": "T9",
+   "category": "fix",
+   "hold": {
+    "reason": "after the roles work is reviewed",
+    "at": "2026-01-15T15:10:00.000Z"
+   }
+  }
+ ],
+ "ids": {
+  "last": {
+   "T": 9,
+   "Q": 2,
+   "F": 14
+  },
+  "queued": {
+   "Release v0.4.0: notes first": "Q1",
+   "Check the staging deploy after R4": "Q2"
+  },
+  "done": {
+   "Settings sections collapse and remember their state (2c91a7e)": "F14",
+   "Empty states for search, inbox and settings": "F13",
+   "v0.3.1 live on staging and production: the search fix": "F12",
+   "Search no longer drops the last result on a page boundary (8d02f3b)": "F11",
+   "Avatar upload accepts HEIC from phones": "F10",
+   "v0.3.0 released: teams, invitations and roles": "F9",
+   "Invitations expire after seven days, with a resend": "F8",
+   "Roles: owner, editor, viewer, enforced on every route": "F7",
+   "Team switcher in the header": "F6",
+   "Audit log for role changes": "F5",
+   "v0.2.0 released: accounts and sign-in": "F4",
+   "Sign-in by email code": "F3",
+   "Password-free accounts, with a recovery code": "F2",
+   "First deploy pipeline: preview per branch, production on tag": "F1"
+  }
+ },
+ "inbox": {
+  "eng1": {
+   "at": "2026-01-15T14:48:00.000Z",
+   "kind": "progress",
+   "text": "B3 step 2: sections collapse and remember their state; next, search within settings"
+  },
+  "eng2": {
+   "at": "2026-01-15T14:20:00.000Z",
+   "kind": "blocked",
+   "text": "perf/search: the large fixture needs the staging key (R4) to load; waiting"
+  },
+  "eng3": {
+   "at": "2026-01-15T14:38:00.000Z",
+   "kind": "question",
+   "text": "Onboarding: keep the illustration on phones, or drop it below 400 px?"
+  },
+  "eng4": {
+   "at": "2026-01-15T14:54:00.000Z",
+   "kind": "question",
+   "text": "Billing: does an empty invoice list link to the pricing page, or only to support?"
+  },
+  "eng5": {
+   "at": "2026-01-15T14:50:00.000Z",
+   "kind": "answer",
+   "text": "Yes: list every event, retries last."
+  },
+  "eng7": {
+   "at": "2026-01-15T14:10:00.000Z",
+   "kind": "done",
+   "text": "B8: the keyboard shortcuts sheet, ? opens it; checks green; preview /b8/"
+  }
+ },
+ "watch": {
+  "at": "2026-01-15T14:59:00.000Z",
+  "people": {
+   "eng1": {
+    "state": "active",
+    "lastSeen": "2026-01-15T14:59:00.000Z",
+    "alive": true,
+    "branch": "feat/settings"
+   },
+   "eng2": {
+    "state": "quiet",
+    "lastSeen": "2026-01-15T14:35:00.000Z",
+    "alive": true,
+    "branch": "perf/search"
+   },
+   "eng3": {
+    "state": "active",
+    "lastSeen": "2026-01-15T14:58:00.000Z",
+    "alive": true,
+    "branch": "feat/onboarding"
+   },
+   "eng4": {
+    "state": "active",
+    "lastSeen": "2026-01-15T14:57:00.000Z",
+    "alive": true,
+    "branch": "feat/billing-empty"
+   },
+   "eng5": {
+    "state": "active",
+    "lastSeen": "2026-01-15T14:59:00.000Z",
+    "alive": true,
+    "branch": "docs/webhooks"
+   },
+   "eng7": {
+    "state": "done",
+    "lastSeen": "2026-01-15T14:10:00.000Z",
+    "alive": true,
+    "branch": "feat/shortcuts"
+   }
+  },
+  "runs": [
+   {
+    "id": "W-eng4",
+    "title": "eng4 silent 25 min: check its window",
+    "what": "eng4 has a task (B5 \u00b7 Export the settings as JSON) but hasn't done anything for 25 minutes: it may be at a usage limit, waiting for an answer, or stuck. Its window is \"eng4 \u00b7 feat/export\".",
+    "commands": [],
+    "auto": "watchdog"
+   }
+  ],
+  "agents": [
+   {
+    "type": "reviewer",
+    "description": "Read the B3 settings diff",
+    "at": "2026-01-15T14:52:00.000Z"
+   }
+  ],
+  "builds": 2
+ },
+ "release": "v0.3.0",
+ "sync": {
+  "hash": "a1b2c3d4e5",
+  "ok": true,
+  "at": "2026-01-15T14:56:00.000Z"
+ },
+ "completed": {
+  "releases": [
+   {
+    "tag": "v0.3.1",
+    "date": "2026-01-12",
+    "count": 3,
+    "gapDays": 4,
+    "totals": {
+     "tasks": 2,
+     "wallMs": 13620000,
+     "activeMs": 8280000,
+     "tokens": {
+      "input": 953,
+      "output": 219700,
+      "cacheWrite": 720300,
+      "cacheRead": 24350000
+     },
+     "cost": 15.73,
+     "costUnknown": 0
+    },
+    "decisions": {
+     "with": 2,
+     "against": 1,
+     "own": 1,
+     "none": 0
+    }
+   },
+   {
+    "tag": "v0.3.0",
+    "date": "2026-01-08",
+    "count": 5,
+    "gapDays": 9,
+    "totals": {
+     "tasks": 1,
+     "wallMs": 5700000,
+     "activeMs": 3720000,
+     "tokens": {
+      "input": 300,
+      "output": 60100,
+      "cacheWrite": 201000,
+      "cacheRead": 6100000
+     },
+     "cost": 9.2,
+     "costUnknown": 0
+    },
+    "decisions": {
+     "with": 0,
+     "against": 0,
+     "own": 0,
+     "none": 2
+    }
+   },
+   {
+    "tag": "v0.2.0",
+    "date": "2025-12-30",
+    "label": "v0.2.0 and earlier",
+    "includes": [
+     "v0.1.0"
+    ],
+    "count": 4,
+    "gapDays": null
+   }
+  ],
+  "lines": [
+   {
+    "text": "Settings sections collapse and remember their state (2c91a7e)",
+    "id": "F14",
+    "release": null,
+    "by": "none",
+    "hash": "2c91a7e",
+    "stats": {
+     "v": 1,
+     "id": "T41",
+     "members": [
+      "eng1"
+     ],
+     "sessions": 1,
+     "from": "2026-01-14T15:05:00.000Z",
+     "to": "2026-01-14T17:15:00.000Z",
+     "wallMs": 7800000,
+     "activeMs": 5160000,
+     "tokens": {
+      "input": 492,
+      "output": 107500,
+      "cacheWrite": 321600,
+      "cacheRead": 3970000
+     },
+     "models": {
+      "claude-opus-5-5": {
+       "tokens": {
+        "input": 412,
+        "output": 96300,
+        "cacheWrite": 281500,
+        "cacheRead": 3720000
+       },
+       "cost": 3.89
+      },
+      "claude-sonnet-5-5": {
+       "tokens": {
+        "input": 80,
+        "output": 11200,
+        "cacheWrite": 40100,
+        "cacheRead": 250000
+       },
+       "cost": 0.4
+      }
+     },
+     "cost": 4.29,
+     "pricesAt": "2026-11-03",
+     "source": "done",
+     "at": "2026-01-14T17:15:00.000Z"
+    }
+   },
+   {
+    "text": "Empty states for search, inbox and settings",
+    "id": "F13",
+    "release": null,
+    "by": "none",
+    "stats": {
+     "v": 1,
+     "id": "T40",
+     "members": [
+      "eng2"
+     ],
+     "sessions": 1,
+     "from": "2026-01-14T13:20:00.000Z",
+     "to": "2026-01-14T14:08:00.000Z",
+     "wallMs": 2880000,
+     "activeMs": 1860000,
+     "tokens": {
+      "input": 180,
+      "output": 35300,
+      "cacheWrite": 88000,
+      "cacheRead": 1300000
+     },
+     "models": {
+      "claude-opus-5-5": {
+       "tokens": {
+        "input": 140,
+        "output": 30100,
+        "cacheWrite": 88000,
+        "cacheRead": 1210000
+       },
+       "cost": 1.55
+      },
+      "claude-nova-1": {
+       "tokens": {
+        "input": 40,
+        "output": 5200,
+        "cacheWrite": 0,
+        "cacheRead": 90000
+       },
+       "cost": null
+      }
+     },
+     "cost": null,
+     "pricesAt": "2026-11-03",
+     "source": "done",
+     "at": "2026-01-14T14:08:00.000Z"
+    }
+   },
+   {
+    "text": "v0.3.1 live on staging and production: the search fix",
+    "id": "F12",
+    "release": "v0.3.1",
+    "by": "position"
+   },
+   {
+    "text": "Search no longer drops the last result on a page boundary (8d02f3b)",
+    "id": "F11",
+    "release": "v0.3.1",
+    "by": "hash",
+    "hash": "8d02f3b",
+    "stats": {
+     "v": 1,
+     "id": "HF3",
+     "members": [
+      "eng2"
+     ],
+     "sessions": 1,
+     "from": "2026-01-12T10:02:00.000Z",
+     "to": "2026-01-12T10:24:00.000Z",
+     "wallMs": 1320000,
+     "activeMs": 1080000,
+     "tokens": {
+      "input": 51,
+      "output": 9300,
+      "cacheWrite": 30200,
+      "cacheRead": 1450000
+     },
+     "models": {
+      "claude-sonnet-5-5": {
+       "tokens": {
+        "input": 51,
+        "output": 9300,
+        "cacheWrite": 30200,
+        "cacheRead": 1450000
+       },
+       "cost": 0.36
+      }
+     },
+     "cost": 0.36,
+     "pricesAt": "2026-11-03",
+     "source": "backfill",
+     "at": "2026-01-12T10:24:00.000Z"
+    }
+   },
+   {
+    "text": "Avatar upload accepts HEIC from phones",
+    "id": "F10",
+    "release": "v0.3.1",
+    "by": "position",
+    "stats": {
+     "v": 1,
+     "id": "T35",
+     "members": [
+      "eng1",
+      "eng3"
+     ],
+     "sessions": 2,
+     "from": "2026-01-11T16:40:00.000Z",
+     "to": "2026-01-11T20:05:00.000Z",
+     "wallMs": 12300000,
+     "activeMs": 7200000,
+     "tokens": {
+      "input": 902,
+      "output": 210400,
+      "cacheWrite": 690100,
+      "cacheRead": 22900000
+     },
+     "models": {
+      "claude-opus-5-5": {
+       "tokens": {
+        "input": 902,
+        "output": 210400,
+        "cacheWrite": 690100,
+        "cacheRead": 22900000
+       },
+       "cost": 15.37
+      }
+     },
+     "cost": 15.37,
+     "pricesAt": "2026-11-03",
+     "source": "done",
+     "at": "2026-01-11T20:05:00.000Z"
+    }
+   },
+   {
+    "text": "v0.3.0 released: teams, invitations and roles",
+    "id": "F9",
+    "release": "v0.3.0",
+    "by": "position"
+   },
+   {
+    "text": "Invitations expire after seven days, with a resend",
+    "id": "F8",
+    "release": "v0.3.0",
+    "by": "position"
+   },
+   {
+    "text": "Roles: owner, editor, viewer, enforced on every route",
+    "id": "F7",
+    "release": "v0.3.0",
+    "by": "position",
+    "stats": {
+     "v": 1,
+     "id": "T31",
+     "members": [
+      "eng1"
+     ],
+     "sessions": 1,
+     "from": "2026-01-07T09:15:00.000Z",
+     "to": "2026-01-07T10:50:00.000Z",
+     "wallMs": 5700000,
+     "activeMs": 3720000,
+     "tokens": {
+      "input": 300,
+      "output": 60100,
+      "cacheWrite": 201000,
+      "cacheRead": 6100000
+     },
+     "models": {
+      "claude-fable-5-2": {
+       "tokens": {
+        "input": 300,
+        "output": 60100,
+        "cacheWrite": 201000,
+        "cacheRead": 6100000
+       },
+       "cost": 9.2
+      }
+     },
+     "cost": 9.2,
+     "pricesAt": "2026-11-03",
+     "source": "done",
+     "at": "2026-01-07T10:50:00.000Z"
+    }
+   },
+   {
+    "text": "Team switcher in the header",
+    "id": "F6",
+    "release": "v0.3.0",
+    "by": "position"
+   },
+   {
+    "text": "Audit log for role changes",
+    "id": "F5",
+    "release": "v0.3.0",
+    "by": "position"
+   },
+   {
+    "text": "v0.2.0 released: accounts and sign-in",
+    "id": "F4",
+    "release": "v0.2.0",
+    "by": "position"
+   },
+   {
+    "text": "Sign-in by email code",
+    "id": "F3",
+    "release": "v0.2.0",
+    "by": "position"
+   },
+   {
+    "text": "Password-free accounts, with a recovery code",
+    "id": "F2",
+    "release": "v0.2.0",
+    "by": "position"
+   },
+   {
+    "text": "First deploy pipeline: preview per branch, production on tag",
+    "id": "F1",
+    "release": "v0.2.0",
+    "by": "position"
+   }
+  ],
+  "stats": {
+   "releases": 4,
+   "averageGapDays": 6.5,
+   "unreleased": 2,
+   "placed": 12,
+   "total": 14
+  },
+  "unreleasedTotals": {
+   "tasks": 2,
+   "wallMs": 10680000,
+   "activeMs": 7020000,
+   "tokens": {
+    "input": 672,
+    "output": 142800,
+    "cacheWrite": 409600,
+    "cacheRead": 5270000
+   },
+   "cost": 4.29,
+   "costUnknown": 1
+  },
+  "decisions": [
+   {
+    "id": "D31",
+    "date": "2026-01-05",
+    "title": "Roles: three, or owner and member only?",
+    "answer": "Three: owner, editor, viewer",
+    "release": "v0.3.0"
+   },
+   {
+    "id": "D32",
+    "date": "2026-01-06",
+    "title": "Invitations: expire, or last forever?",
+    "answer": "Expire after seven days",
+    "release": "v0.3.0"
+   },
+   {
+    "id": "D33",
+    "date": "2026-01-09",
+    "title": "Search fix: ship alone, or with the avatar work?",
+    "answer": "Ship alone",
+    "rec": "Ship alone: it is a one-line fix",
+    "bucket": "with",
+    "release": "v0.3.1"
+   },
+   {
+    "id": "D34",
+    "date": "2026-01-10",
+    "title": "HEIC uploads: convert on the phone or on the server?",
+    "answer": "On the server",
+    "rec": "On the phone",
+    "bucket": "against",
+    "release": "v0.3.1"
+   },
+   {
+    "id": "D35",
+    "date": "2026-01-11",
+    "title": "Merge the search fix?",
+    "answer": "Merge",
+    "rec": "Merge",
+    "bucket": "with",
+    "release": "v0.3.1"
+   },
+   {
+    "id": "D36",
+    "date": "2026-01-11",
+    "title": "Staging first, or straight to production?",
+    "answer": "Both at once, it is small",
+    "rec": "Staging first",
+    "bucket": "own",
+    "release": "v0.3.1"
+   },
+   {
+    "id": "D37",
+    "date": "2026-01-14",
+    "title": "Settings sections: remember open state?",
+    "answer": "Yes",
+    "rec": "Yes: per browser",
+    "bucket": "with",
+    "release": null
+   },
+   {
+    "id": "D38",
+    "date": "2026-01-15",
+    "title": "Empty states: one illustration or none?",
+    "answer": "None, words only",
+    "rec": "None, words only",
+    "bucket": "with",
+    "release": null
+   },
+   {
+    "id": "D39",
+    "date": "2026-01-15",
+    "title": "Empty-state copy",
+    "answer": "Shorter: one line each",
+    "rec": "The draft as written",
+    "bucket": "own",
+    "release": null
+   }
+  ],
+  "unreleasedDecisions": {
+   "with": 2,
+   "against": 0,
+   "own": 1,
+   "none": 0
+  }
+ },
+ "at": "2026-01-15T15:00:00.000Z",
+ "version": "a1b2c3d4e5",
+ "doorbell": {
+  "version": "a1b2c3d4e5",
+  "current": "a1b2c3d4e5",
+  "behind": false
+ },
+ "pmLog": [
+  { "at": "2026-01-15T14:57:00.000Z", "text": "Reviewing the onboarding pass", "kind": "reviewing" },
+  { "at": "2026-01-15T14:46:00.000Z", "text": "Started B9: billing export, briefed for the next free member", "kind": "started" },
+  { "at": "2026-01-15T14:29:00.000Z", "text": "Sent eng4's work back: the empty states need the billing copy", "kind": "back" },
+  { "at": "2026-01-15T14:08:00.000Z", "text": "Merged B2: the export guide", "kind": "merged" },
+  { "at": "2026-01-15T13:45:00.000Z", "text": "Asked the designer D41: Merge: the settings page (B3)", "kind": "waiting" }
+ ],
+ "progress": {
+  "stages": {
+   "T6": {
+    "stage": "briefed"
+   },
+   "T7": {
+    "stage": "queued"
+   },
+   "T8": {
+    "stage": "briefed"
+   },
+   "B3": {
+    "stage": "building",
+    "who": "eng1",
+    "step": 2,
+    "steps": 4
+   },
+   "B4": {
+    "stage": "building",
+    "who": "eng1",
+    "steps": 2
+   },
+   "B5": {
+    "stage": "review",
+    "who": "eng2"
+   },
+   "B6": {
+    "stage": "you",
+    "who": "eng3"
+   },
+   "B2": {
+    "stage": "merged",
+    "who": "eng6"
+   },
+   "B8": {
+    "stage": "review",
+    "who": "eng7"
+   },
+   "B9": {
+    "stage": "briefed"
+   }
+  },
+  "started": [
+   {
+    "id": "B3",
+    "text": "The settings page, grouped and searchable",
+    "at": "2026-01-15T13:35:00.000Z"
+   },
+   {
+    "id": "B4",
+    "text": "Settings search: find a setting by any word in its label",
+    "at": "2026-01-15T13:36:00.000Z"
+   },
+   {
+    "id": "B5",
+    "text": "Search results under 100 ms on the large fixture",
+    "at": "2026-01-15T12:15:00.000Z"
+   },
+   {
+    "id": "B6",
+    "text": "Onboarding, second pass",
+    "at": "2026-01-15T14:05:00.000Z"
+   },
+   {
+    "id": "B8",
+    "text": "The keyboard shortcuts sheet",
+    "at": "2026-01-15T12:35:00.000Z"
+   },
+   {
+    "id": "B9",
+    "text": "Billing export: a CSV with the invoice lines",
+    "at": "2026-01-15T14:40:00.000Z"
+   }
+  ],
+  "members": {
+   "eng1": [
+    "B3",
+    "B4"
+   ],
+   "eng2": [
+    "B5"
+   ],
+   "eng3": [
+    "B6"
+   ],
+   "eng6": [
+    "B2"
+   ],
+   "eng7": [
+    "B8"
+   ]
+  }
+ },
+ "categories": {"list": [{"name": "feature", "meaning": "new behaviour"}, {"name": "fix", "meaning": "something broken"}, {"name": "polish", "meaning": "a visual or motion refinement of something that works"}, {"name": "harness", "meaning": "how the team and PM work: core, doorbell, playbook"}, {"name": "research", "meaning": "a report, no code"}], "of": {"T6": "feature", "T7": "polish", "T9": "fix", "B3": "feature", "B8": "polish"}, "open": ["B3", "B4", "B8"]}
+}

@@ -1,0 +1,48 @@
+{
+ "questions": [
+  {
+   "id": "Q1",
+   "at": "2026-01-15T10:02:00.000Z",
+   "text": "Can the board say how long a PC run has left?",
+   "archived": "2026-01-15T11:00:00.000Z",
+   "idea": "T90",
+   "answer": {
+    "at": "2026-01-15T10:06:00.000Z",
+    "text": "Not today: the heavy route reports only start and end. A progress line from vitest could feed it."
+   }
+  },
+  {
+   "id": "Q2",
+   "at": "2026-01-15T12:30:00.000Z",
+   "text": "Did the release notes go out?",
+   "archived": "2026-01-15T13:40:00.000Z",
+   "answer": {
+    "at": "2026-01-15T12:33:00.000Z",
+    "text": "Yes, with 0.4.2 this morning."
+   }
+  },
+  {
+   "id": "Q3",
+   "at": "2026-01-15T14:12:00.000Z",
+   "text": "Why did the search work stall yesterday afternoon?",
+   "answer": {
+    "at": "2026-01-15T14:16:00.000Z",
+    "text": "eng2 was waiting on the large fixture to index: the first run took **52 minutes**. It's cached now."
+   }
+  },
+  {
+   "id": "Q67",
+   "at": "2026-01-15T14:40:00.000Z",
+   "text": "there are a lot of tasks that don't seem resolve or are waiting.. what is happening?",
+   "answer": {
+    "at": "2026-01-15T14:46:00.000Z",
+    "text": "Six cards are being built and none is ready for you yet. Six more are queued with nobody free to start them. Two things are slowing it down: the PC and rebasing.\n\n**In progress (6 members, all busy):**\n\n| Card | Where it is | What it's waiting on |\n|---|---|---|\n| **T50 + T63** (PM restart, context scale), eng1 | Review fixes are in | Its PC run. No commit for about 55 minutes, which is the slowest. I'll check it on the next check-in. |\n| **T57** (started-cards fold), eng2 | Rebased | Its PC run, 30+ minutes so far. |\n| **T62** (blank screen), eng3 | Review fixes are in | Has to rebase again because T59 just merged, then re-run. |\n| **T58** (\"6 / 8\" workers), eng4 | Your tooltip answer (D354) is built | Rebasing after T59, then its final run. |\n| **T54** (look/decide stack), eng6 | Built | A levain bug hides the pile behind the look in a real browser. levain's PM has the fix, and I told eng6 not to hand it over until it's pinned. |\n| **T60** (no zoom on inbox tap), eng5 | Just started | — |\n\n**Why it feels stuck:**\n\n- **The PC is the bottleneck.** Five members each have a full test run on it at once, so each run takes 20–30 minutes instead of about 10.\n- **Every merge sends the conflicting branches back.** Each one rebases and runs the whole suite again. T59 merging just did that to T58 and T62.\n\n**Queued, held (6):**\n\n- **T55** (levain ring and bar) and **T65** (the harness cuts to PM calls) wait for T50 to merge, because they touch the same files.\n- **T61** and **T64** wait for a free member.\n- **T66** (the header's spacing) waits on T58, which owns the header.\n- **T67** (column heads' alignment) waits on T57.\n\n**What I'm doing about it:**\n\n1. Merging in an order that sends the fewest branches back: T62 first (it's ready once its run passes), then T58, then T57.\n2. Holding new starts until two of the six land, so the PC isn't split seven ways.\n3. Asking eng1 for a status line if its run hasn't moved by the next check-in.\n\nNothing needs you right now. The next thing for you will be T62's look, probably within the hour."
+   }
+  },
+  {
+   "id": "Q68",
+   "at": "2026-01-15T14:54:00.000Z",
+   "text": "Is the billing empty state using the new illustration?"
+  }
+ ]
+}

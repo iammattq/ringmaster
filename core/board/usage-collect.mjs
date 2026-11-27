@@ -1,0 +1,456 @@
+// T188: the usage ring's numbers, collected by the board server itself from Claude Code and the Codex CLI, on Linux,
+// macOS and Windows, with no Omarchy. Each agent's record keeps the shape Omarchy's collectors print (core/board/
+// usage.mjs `trim` reads it): { id, name, updatedAt, tierLabel, usageStatusText, authHelpText, limits, recentDays }.
+// Where each number comes from mirrors /usr/share/omarchy/bin/omarchy-agent-usage-{claude,codex} (the T188 report
+// names the request, the RPC and the token rules):
+// - Claude's limits: GET https://api.anthropic.com/api/oauth/usage with Claude Code's OAuth login, read from
+//   <claude dir>/.credentials.json (Linux, Windows) or the macOS Keychain (`security find-generic-password`). The token
+//   is read, held for the request and sent only to api.anthropic.com: never written, refreshed, copied or logged.
+// - Codex's limits: `codex app-server` (codex.cmd on Windows), JSON-RPC initialize → account/read →
+//   account/rateLimits/read, 4 s at most, the child always killed.
+// - Tokens by day, the last 7 local days: Claude Code's transcripts (<claude dir>/projects/**/*.jsonl, each reply once)
+//   and Codex's sessions (<codex home>/{sessions,archived_sessions}/**/*.jsonl, each token_count's last turn). Files
+//   are read incrementally: a file that only grew is read from where the last scan stopped.
+// collector() runs both on timers (limits every 5 minutes, days every 15) into an in-memory cache; records() answers
+// from it at once, never waiting on the network or the spawn.
+import { execFile, spawn as nodeSpawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export const USAGE_ENDPOINT = "https://api.anthropic.com/api/oauth/usage";
+export const KEYCHAIN_SERVICE = "Claude Code-credentials";
+export const LIMITS_MS = 5 * 60_000;
+export const DAYS_MS = 15 * 60_000;
+const DAY_MS = 86_400_000;
+
+/** The machine as the collector sees it; every part injectable for the tests. */
+export function machine({ platform = process.platform, env = process.env, home } = {}) {
+  const p = platform === "win32" ? path.win32 : path.posix;
+  const h = home ?? (platform === "win32" ? env.USERPROFILE || os.homedir() : env.HOME || os.homedir());
+  return { platform, env, home: h, path: p };
+}
+export const claudeDir = (m) => m.env.CLAUDE_CONFIG_DIR || m.path.join(m.home, ".claude");
+export const codexHome = (m) => m.env.CODEX_HOME || m.path.join(m.home, ".codex");
+
+// ---------------------------------------------------------------- Claude's limits
+
+const run = (cmd, args) => new Promise((resolve, reject) =>
+  execFile(cmd, args, { timeout: 5000, windowsHide: true }, (e, out) => (e ? reject(e) : resolve(String(out)))));
+const readText = (file) => fs.promises.readFile(file, "utf8");
+
+/** "Max 20x" from the tier, else the subscription capitalised ("Pro"), else "". */
+export function planLabel(tier, subscription) {
+  const m = /max_(\d+x)/i.exec(String(tier ?? ""));
+  if (m) return "Max " + m[1];
+  const s = String(subscription ?? "");
+  return s ? s[0].toUpperCase() + s.slice(1) : "";
+}
+
+/** Claude Code's login: { token, expiresAt (ms, 0 unknown), plan }, or null when there is none to read. On macOS the
+ *  Keychain item first, then the file (Claude Code writes the file when the Keychain can't be used). */
+export async function readClaudeLogin(m = machine(), { readFile = readText, exec = run } = {}) {
+  const texts = [];
+  if (m.platform === "darwin") texts.push(() => exec("security", ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"]));
+  texts.push(() => readFile(m.path.join(claudeDir(m), ".credentials.json")));
+  for (const get of texts) {
+    let data;
+    try { data = JSON.parse(await get()); } catch { continue; }
+    const login = data?.claudeAiOauth;
+    if (!login || typeof login !== "object") continue;
+    return {
+      token: typeof login.accessToken === "string" ? login.accessToken : "",
+      expiresAt: Number(login.expiresAt) || 0,
+      plan: planLabel(login.rateLimitTier, login.subscriptionType),
+    };
+  }
+  return null;
+}
+
+const util = (v) => { const n = parseFloat(String(v ?? "").trim().replace("%", "")); return Number.isFinite(n) ? n : NaN; };
+const scaled = (v, percent) => { const n = util(v); return !(n >= 0) ? -1 : Math.min(1, percent || n > 1 ? n / 100 : n); };
+const resetIso = (v) => {
+  if (v == null || String(v).trim() === "") return "";
+  const raw = String(v).trim();
+  if (/^\d+$/.test(raw)) { const n = Number(raw); return new Date(n < 1e12 ? n * 1000 : n).toISOString(); }
+  const t = Date.parse(raw);
+  return Number.isFinite(t) ? new Date(t).toISOString() : raw;
+};
+const scopedWindow = (kind) => {
+  const t = kind.toLowerCase();
+  return t.includes("month") ? "Monthly" : t.includes("week") || t.includes("day") ? "Weekly" : t.includes("hour") || t.includes("session") ? "Session" : "";
+};
+
+/** The limits in an /api/oauth/usage answer, as Omarchy reads them. */
+export function parseClaudeLimits(payload) {
+  const bucket = (k) => (payload?.[k] && typeof payload[k] === "object" ? payload[k] : null);
+  const weekly = bucket("seven_day_oauth_apps") ?? bucket("seven_day"), session = bucket("five_hour");
+  const entries = Array.isArray(payload?.limits) ? payload.limits.filter(e => e && typeof e === "object") : [];
+  // one payload speaks one convention: any value ≥ 1 means percents
+  const percent = [session?.utilization, weekly?.utilization, ...entries.map(e => e.percent)].some(v => util(v) >= 1);
+  const limits = [];
+  for (const [b, label] of [[session, "Session (5-hour)"], [weekly, "Weekly (7-day)"]]) {
+    if (!b) continue;
+    const p = scaled(b.utilization, percent);
+    if (p >= 0) limits.push({ label, percent: p, resetsAt: resetIso(b.resets_at) });
+  }
+  const seen = new Set();
+  for (const e of entries) {
+    const model = e.scope?.model;
+    if (!model || typeof model !== "object") continue;
+    const name = String(model.display_name || model.id || "").trim(), kind = String(e.kind ?? "").trim();
+    if (!name || seen.has(name + "\n" + kind)) continue;
+    const p = scaled(e.percent, percent);
+    if (p < 0) continue;
+    seen.add(name + "\n" + kind);
+    const w = scopedWindow(kind), title = w ? `${name} ${w}` : name;
+    limits.push({ label: title, title, percent: p, resetsAt: resetIso(e.resets_at) });
+  }
+  return limits;
+}
+
+/** A Retry-After header (seconds, or an HTTP date) in ms from `now`; 0 when absent, unreadable or already past. */
+export function retryAfter(v, now = Date.now()) {
+  const raw = String(v ?? "").trim();
+  if (!raw) return 0;
+  if (/^\d+(\.\d+)?$/.test(raw)) return Math.round(Number(raw) * 1000);
+  const t = Date.parse(raw);
+  return Number.isFinite(t) ? Math.max(0, t - now) : 0;
+}
+
+/** One probe of Claude's limits: { ok, limits } or { ok: false, help, retryAfterMs? }. `login` from readClaudeLogin. */
+export async function claudeLimits(login, { fetch = globalThis.fetch, timeoutMs = 10_000 } = {}) {
+  let res;
+  try {
+    res = await fetch(USAGE_ENDPOINT, {
+      headers: { Authorization: "Bearer " + login.token, "anthropic-beta": "oauth-2025-04-20", Accept: "application/json" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    return { ok: false, help: "Couldn't reach Anthropic's usage endpoint. Retrying shortly." };
+  }
+  if (!res.ok) {
+    const retryAfterMs = retryAfter(res.headers?.get?.("retry-after"));
+    return { ok: false, retryAfterMs, help: res.status === 429
+      ? `Anthropic's usage endpoint is rate limiting checks right now${retryAfterMs ? ` (retry after ${Math.ceil(retryAfterMs / 1000)}s)` : ""}.`
+      : `Anthropic's usage endpoint returned status ${res.status}.` };
+  }
+  let limits;
+  try { limits = parseClaudeLimits(await res.json()); } catch { limits = []; }
+  return limits.length ? { ok: true, limits } : { ok: false, help: "Anthropic's usage endpoint returned no limits." };
+}
+
+// ---------------------------------------------------------------- Codex's limits
+
+/** The codex command on PATH (plus where npm and mise put it), or null: codex.cmd or codex.exe on Windows. */
+export function findCodex(m = machine(), exists = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) {
+  const win = m.platform === "win32";
+  const dirs = String(m.env.PATH ?? m.env.Path ?? "").split(win ? ";" : ":").filter(Boolean);
+  if (!win) dirs.push(...[".local/bin", ".npm-global/bin", ".local/share/mise/shims"].map(d => m.path.join(m.home, d)));
+  for (const dir of dirs) for (const name of win ? ["codex.cmd", "codex.exe"] : ["codex"]) {
+    const f = m.path.join(dir, name);
+    if (exists(f)) return f;
+  }
+  return null;
+}
+
+const windowLabel = (mins) => (mins === 10080 ? "Weekly (7-day)" : mins && mins % 60 === 0 ? `${mins / 60}h window` : mins ? `${mins}m window` : "Limit");
+/** A rateLimits window as a limit, or null. */
+export function codexWindow(w) {
+  if (!w || typeof w !== "object" || w.usedPercent == null || !Number.isFinite(Number(w.usedPercent))) return null;
+  const reset = Number(w.resetsAt) || 0;
+  return { label: windowLabel(Math.trunc(Number(w.windowDurationMins) || 0)), percent: Number(w.usedPercent) / 100, resetsAt: reset ? new Date(reset * 1000).toISOString() : "" };
+}
+
+/** Codex's limits and plan over `codex app-server`: { ok, limits, plan } or { ok: false, note, help }. The whole
+ *  exchange gets `timeoutMs`; the child is killed however it ends (the process tree, on Windows). */
+export async function codexLimits(m = machine(), { spawn = nodeSpawn, find = findCodex, timeoutMs = 4000 } = {}) {
+  const cmd = find(m);
+  if (!cmd) return { ok: false, note: "Codex unavailable", help: "codex not found in PATH" };
+  const win = m.platform === "win32";
+  let child;
+  try {
+    // a .cmd needs a shell (Node refuses to spawn one without); the path is quoted for it
+    child = spawn(win ? `"${cmd}"` : cmd, ["-s", "read-only", "-a", "on-request", "app-server"],
+      { stdio: ["pipe", "pipe", "ignore"], windowsHide: true, shell: win, env: m.env });
+  } catch {
+    return { ok: false, note: "Codex unavailable", help: "codex could not be started" };
+  }
+  const waiting = new Map();
+  let buf = "", fail = () => {};
+  const failed = new Promise((_, reject) => { fail = reject; });
+  failed.catch(() => {});
+  child.on("error", () => fail(new Error("codex could not be started")));
+  child.on("exit", () => fail(new Error("codex app-server ended early")));
+  child.stdin?.on("error", () => {});
+  child.stdout?.on("data", (d) => {
+    buf += d;
+    for (let i; (i = buf.indexOf("\n")) >= 0;) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      let msg; try { msg = JSON.parse(line); } catch { continue; }
+      waiting.get(msg?.id)?.(msg);
+    }
+  });
+  const send = (v) => child.stdin.write(JSON.stringify(v) + "\n");
+  const ask = (id, method, params = {}) => { const got = new Promise(r => waiting.set(id, r)); send({ id, method, params }); return Promise.race([got, failed]); };
+  const timer = setTimeout(() => fail(new Error("codex app-server didn't answer in time")), timeoutMs);
+  try {
+    await ask(1, "initialize", { clientInfo: { name: "ringmaster-board", version: "1" } });
+    send({ method: "initialized", params: {} });
+    const account = (await ask(2, "account/read"))?.result?.account ?? {};
+    const rl = (await ask(3, "account/rateLimits/read"))?.result?.rateLimits ?? {};
+    const plan = rl.planType || account.planType || account.type || "";
+    return { ok: true, plan: String(plan), limits: [rl.primary, rl.secondary].map(codexWindow).filter(Boolean) };
+  } catch (e) {
+    return { ok: false, note: "Codex limits unavailable", help: e.message };
+  } finally {
+    clearTimeout(timer);
+    try {
+      if (win && child.pid) spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on?.("error", () => {});
+      else child.kill();
+    } catch {}
+  }
+}
+
+// ---------------------------------------------------------------- tokens by day
+
+const pad = (n) => String(n).padStart(2, "0");
+export const localDate = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+/** The last 7 local dates, oldest first, today last. */
+export function recentDates(now = Date.now()) {
+  const d = new Date(now), out = [];
+  for (let i = 6; i >= 0; i--) out.push(localDate(new Date(d.getFullYear(), d.getMonth(), d.getDate() - i, 12).getTime()));
+  return out;
+}
+const dayOf = (ts, fallback) => {
+  if (typeof ts === "number") return localDate(ts > 1e10 ? ts : ts * 1000);
+  const t = Date.parse(String(ts ?? ""));
+  return localDate(Number.isFinite(t) ? t : fallback);
+};
+const n = (v) => { const x = Math.round(Number(v) || 0); return Number.isFinite(x) ? x : 0; };
+
+/** A Claude transcript line's reply: [key, day, tokens], or null. `where` names the line when the reply has no id. */
+export function claudeLine(line, where, now) {
+  if (!line.includes('"usage":')) return null;
+  let e; try { e = JSON.parse(line); } catch { return null; }
+  const msg = e?.message && typeof e.message === "object" ? e.message : {};
+  if (e?.type !== "assistant" && msg.role !== "assistant") return null;
+  const u = msg.usage ?? e.usage;
+  if (!u || typeof u !== "object") return null;
+  const total = n(u.input_tokens ?? u.inputTokens) + n(u.output_tokens ?? u.outputTokens)
+    + n(u.cache_read_input_tokens ?? u.cacheReadInputTokens) + n(u.cache_creation_input_tokens ?? u.cacheCreationInputTokens);
+  if (total <= 0) return null;
+  const key = msg.id ? String(msg.id) : `${where}:${e.uuid || e.requestId || ""}`;
+  return [key, dayOf(e.timestamp ?? msg.timestamp, now), total];
+}
+
+/** A Codex session line's token_count: [day, tokens], or null. */
+export function codexLine(line, mtime) {
+  if (!line.includes('"token_count"')) return null;
+  let e; try { e = JSON.parse(line); } catch { return null; }
+  let p = e?.payload ?? e;
+  if (e?.type === "response_item" && p && typeof p === "object") p = p.payload ?? p;
+  if (!p || typeof p !== "object" || p.type !== "token_count") return null;
+  const u = p.info?.last_token_usage ?? {};
+  const read = n(u.cached_input_tokens), write = n(u.cache_write_input_tokens);
+  const total = Math.max(0, n(u.input_tokens) - read - write) + n(u.output_tokens) + read + write;
+  return total > 0 ? [dayOf(e.timestamp, mtime), total] : null;
+}
+
+async function jsonlFiles(root) {
+  let entries;
+  try { entries = await fs.promises.readdir(root, { recursive: true, withFileTypes: true }); } catch { return []; }
+  return entries.filter(d => d.isFile() && d.name.endsWith(".jsonl")).map(d => path.join(d.parentPath ?? d.path, d.name));
+}
+
+/** Read `file` from byte `from` to its last newline, calling `each(line)`; resolves to the offset reached. */
+async function readLines(file, from, each) {
+  const fh = await fs.promises.open(file, "r");
+  try {
+    const chunk = Buffer.alloc(1 << 20);
+    let offset = from, rest = Buffer.alloc(0);
+    for (;;) {
+      const { bytesRead } = await fh.read(chunk, 0, chunk.length, offset + rest.length);
+      if (!bytesRead) break;
+      const data = Buffer.concat([rest, chunk.subarray(0, bytesRead)]);
+      const last = data.lastIndexOf(10);
+      if (last < 0) { rest = data; continue; }
+      for (const l of data.subarray(0, last).toString("utf8").split("\n")) if (l) each(l);
+      offset += last + 1;
+      rest = data.subarray(last + 1);
+    }
+    return offset;
+  } finally { await fh.close(); }
+}
+
+/**
+ * Tokens by day for one agent's transcript folders, kept between scans. scan() reads what changed since the last one
+ * (a file that only grew, from where it stopped; a shrunk or replaced one again) and skips files untouched since before
+ * the 7-day window. `kind` "claude" counts each reply once across all files (Claude Code writes a line per content
+ * block, all with the reply's usage); "codex" counts every token_count.
+ */
+export function dayScanner(kind, roots) {
+  const files = new Map(); // file → { size, mtime, offset, items: Map(key → [day, tokens]) | Map(day → tokens) }
+  return {
+    async scan(now = Date.now()) {
+      const dates = recentDates(now);
+      const [y, mo, d] = dates[0].split("-").map(Number);
+      const cutoff = new Date(y, mo - 1, d).getTime();
+      const live = new Set();
+      for (const root of roots) for (const file of await jsonlFiles(root)) {
+        let st; try { st = await fs.promises.stat(file); } catch { continue; }
+        if (st.mtimeMs < cutoff) continue;
+        live.add(file);
+        let f = files.get(file);
+        if (f && f.size === st.size && f.mtime === st.mtimeMs) continue;
+        if (!f || st.size < f.offset) { f = { offset: 0, items: new Map() }; files.set(file, f); }
+        try {
+          f.offset = await readLines(file, f.offset, kind === "claude"
+            ? (l) => { const r = claudeLine(l, file, now); if (r && !f.items.has(r[0])) f.items.set(r[0], [r[1], r[2]]); }
+            : (l) => { const r = codexLine(l, st.mtimeMs); if (r) f.items.set(r[0], (f.items.get(r[0]) ?? 0) + r[1]); });
+          f.size = st.size; f.mtime = st.mtimeMs;
+        } catch { files.delete(file); live.delete(file); }
+      }
+      for (const file of files.keys()) if (!live.has(file)) files.delete(file);
+      const by = new Map(dates.map(x => [x, 0]));
+      if (kind === "claude") {
+        const seen = new Set();
+        for (const f of files.values()) for (const [key, [day, tokens]] of f.items) {
+          if (seen.has(key)) continue;
+          seen.add(key);
+          if (by.has(day)) by.set(day, by.get(day) + tokens);
+        }
+      } else {
+        for (const f of files.values()) for (const [day, tokens] of f.items) if (by.has(day)) by.set(day, by.get(day) + tokens);
+      }
+      return dates.map(date => ({ date, messageCount: by.get(date) }));
+    },
+  };
+}
+
+// ---------------------------------------------------------------- the collector
+
+const CLAUDE_HELP = "Run `claude auth login` to restore authoritative usage.";
+const CODEX_HELP = "Run `codex login` to authenticate.";
+export const RETRY_MS = 60_000;
+
+/** The machine-wide file that keeps Claude's last good limits across board restarts (T203). */
+export const claudeCacheFile = (env = process.env) =>
+  path.join(env.RINGMASTER_STATE_ROOT || path.join(os.homedir(), ".local/state/ringmaster"), "usage-claude.json");
+
+/** The cache file's { limits, at (ms), plan }, or null when there is none worth showing: none, unreadable, or read
+ *  "in the future" (clock skew, a hand-edited file), which would hold the first probe off and pass as fresh. */
+export function readClaudeCache(file, now = Date.now()) {
+  if (!file) return null;
+  try {
+    const v = JSON.parse(fs.readFileSync(file, "utf8"));
+    const at = Date.parse(String(v?.at ?? ""));
+    if (!Array.isArray(v?.limits) || !v.limits.length || !Number.isFinite(at) || at > now) return null;
+    return { limits: v.limits, at, plan: typeof v.plan === "string" ? v.plan : "" };
+  } catch { return null; }
+}
+function writeClaudeCache(file, c, log) {
+  if (!file) return;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ at: new Date(c.at).toISOString(), plan: c.plan, limits: c.limits }) + "\n");
+    fs.renameSync(tmp, file);
+  } catch (e) { log(`board: usage couldn't save Claude's limits: ${e?.message ?? e}`); }
+}
+
+/**
+ * Both agents' records, refreshed on timers: Codex's limits every `limitsMs`, tokens by day every `daysMs`, Claude's
+ * limits every `limitsMs` after a good probe and sooner after a failed one (`retryMs`, 60 s, doubling to `limitsMs`, never
+ * before the endpoint's Retry-After). records() is the cache: an agent is null until its first limits or days have
+ * come in. Limits that fail keep the last good ones (an elapsed window reads 0% in `trim`), as Omarchy's do; with none,
+ * the agent shows its note. Claude's last good limits are kept in `cacheFile` (T203): a new board shows them at once,
+ * with the time they were read (`limitsUpdatedAt`), and waits out the rest of their `limitsMs` before probing again,
+ * so a burst of hand-overs doesn't probe once per start. A failed probe's reason is the record's `probeError`, and
+ * is logged once each time it changes.
+ */
+export function collector({ m = machine(), fetch = globalThis.fetch, spawn = nodeSpawn, readFile = readText, exec = run, find = findCodex,
+  limitsMs = LIMITS_MS, daysMs = DAYS_MS, retryMs = RETRY_MS, cacheFile = null, now = () => Date.now(), log = (s) => console.error(s) } = {}) {
+  const recs = { claude: null, codex: null };
+  const base = { claude: { id: "claude", name: "Claude Code", authHelpText: CLAUDE_HELP }, codex: { id: "codex", name: "Codex", authHelpText: CODEX_HELP } };
+  const put = (id, fields) => {
+    recs[id] = { ...base[id], tierLabel: "", usageStatusText: "", limits: [], recentDays: [], ...recs[id], ...fields, updatedAt: new Date(now()).toISOString() };
+  };
+  const scanners = {
+    claude: dayScanner("claude", [m.path.join(claudeDir(m), "projects")]),
+    codex: dayScanner("codex", [m.path.join(codexHome(m), "sessions"), m.path.join(codexHome(m), "archived_sessions")]),
+  };
+  const last = { claude: [], codex: [] };
+  let claudeAt = 0, fails = 0, logged = "";
+
+  const cached = readClaudeCache(cacheFile, now());
+  if (cached) {
+    last.claude = cached.limits; claudeAt = cached.at;
+    put("claude", { limits: cached.limits, tierLabel: cached.plan, limitsUpdatedAt: new Date(cached.at).toISOString(), probeError: "" });
+  }
+  const limitsAt = () => (claudeAt ? { limitsUpdatedAt: new Date(claudeAt).toISOString() } : {});
+
+  /** One go at Claude's limits; resolves to the ms until the next. */
+  async function claudeNow() {
+    const login = await readClaudeLogin(m, { readFile, exec });
+    const failed = (help, fields, retryAfterMs = 0) => {
+      if (help !== logged) { log(`board: usage claude limits: ${help}`); logged = help; }
+      fails++;
+      put("claude", { ...fields, ...limitsAt(), probeError: help });
+      return Math.max(retryAfterMs, Math.min(limitsMs, retryMs * 2 ** (fails - 1)));
+    };
+    if (!login?.token) return failed("Not signed in", { limits: last.claude, usageStatusText: "Not signed in", authHelpText: CLAUDE_HELP, tierLabel: login?.plan ?? "" });
+    if (login.expiresAt > 0 && login.expiresAt <= now()) {
+      return failed("Sign-in expired", { limits: last.claude, usageStatusText: "Sign-in expired", tierLabel: login.plan,
+        authHelpText: "Claude Code's saved sign-in expired. Start Claude Code, or run `claude auth login`, to refresh it." });
+    }
+    const r = await claudeLimits(login, { fetch });
+    if (r.ok) {
+      if (logged) log(`board: usage claude limits back after ${fails} failed ${fails === 1 ? "probe" : "probes"}`);
+      logged = ""; fails = 0;
+      last.claude = r.limits; claudeAt = now();
+      writeClaudeCache(cacheFile, { at: claudeAt, plan: login.plan, limits: r.limits }, log);
+      put("claude", { limits: r.limits, usageStatusText: "", authHelpText: CLAUDE_HELP, tierLabel: login.plan, ...limitsAt(), probeError: "" });
+      return limitsMs;
+    }
+    return failed(r.help, last.claude.length ? { limits: last.claude, usageStatusText: "", authHelpText: CLAUDE_HELP, tierLabel: login.plan }
+      : { limits: [], usageStatusText: "Claude limits unavailable", authHelpText: r.help, tierLabel: login.plan }, r.retryAfterMs);
+  }
+  async function codexNow() {
+    const r = await codexLimits(m, { spawn, find });
+    if (r.ok) { last.codex = r.limits; return put("codex", { limits: r.limits, tierLabel: r.plan, usageStatusText: "", authHelpText: CODEX_HELP }); }
+    put("codex", last.codex.length && r.note !== "Codex unavailable" ? { limits: last.codex, usageStatusText: "" } : { limits: [], usageStatusText: r.note, authHelpText: r.help });
+  }
+
+  let codexBusy = null, daysBusy = null, claudeTimer = null, stopped = false;
+  const guard = (what, f) => f().catch(e => log(`board: usage ${what} failed: ${e?.message ?? e}`));
+  const codex = () => (codexBusy ??= guard("codex limits", codexNow).finally(() => { codexBusy = null; }));
+  const days = () => (daysBusy ??= Promise.all(["claude", "codex"].map(id => guard(`${id} days`, async () => put(id, { recentDays: await scanners[id].scan(now()) }))))
+    .finally(() => { daysBusy = null; }));
+  // Claude's limits on their own chain of timers: each go sets when the next is
+  const claude = async () => {
+    let next = limitsMs;
+    await guard("claude limits", async () => { next = await claudeNow(); });
+    if (stopped) return;
+    claudeTimer = setTimeout(claude, next);
+    claudeTimer.unref?.();
+  };
+
+  const timers = [setInterval(codex, limitsMs), setInterval(days, daysMs)];
+  for (const t of timers) t.unref?.();
+  const wait = claudeAt ? Math.min(limitsMs, claudeAt + limitsMs - now()) : 0;
+  let first;
+  if (wait > 0) {
+    claudeTimer = setTimeout(claude, wait);
+    claudeTimer.unref?.();
+    first = Promise.all([codex(), days()]);
+  } else first = Promise.all([claude(), codex(), days()]);
+  return {
+    /** The cached records, as they stand: never waits. */
+    records: () => ({ claude: recs.claude, codex: recs.codex }),
+    /** Resolves when the first round (both limits and both days) is in: for the tests and the Target comparison. A
+     *  Claude probe deferred by fresh cached limits isn't waited for. */
+    ready: () => first,
+    stop: () => { stopped = true; clearTimeout(claudeTimer); for (const t of timers) clearInterval(t); },
+  };
+}

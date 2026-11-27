@@ -1,0 +1,667 @@
+/* The board's card design: /preview/cards/ round 2, approved by the designer (LY1), ported onto levain's Cobalt Mono
+   variables (the page's values were Cobalt Mono's). Scoped to .rmb, the page's body (index.html), so a held card and
+   the dialogs, which levain draws in a portal on the body, keep the look. Dark is levain's default
+   (html.dark); light is html without it. Expand-in-place is gone (D236: a tap opens the card in its dialog). */
+
+/* T175: the Home Screen app's zoom lock (zoomLock.ts sets the marker when standalone): no pinch or double-tap page zoom,
+   scrolling stays. levain's image viewer takes every touch on its own surface (touch-action: none) and zooms the image. */
+html[data-zoom-lock] {
+  touch-action: pan-x pan-y;
+}
+
+/* T217: the look slider's labels (Before or Reference, and After: T242) sit below the image, never on it. levain's zoomed slider puts
+   them at the visible image's bottom corners (ImageCompare, ZoomedSlider) and can't place them outside (a gap on
+   levain's list), so the board widens the fit's top and bottom inset by a strip (the same on both sides, so the image's
+   centre stays the screen's, the zoom's origin) and moves each label's top to just under the visible image's bottom
+   edge, which levain hands it as --edge-b (the screen's height less the image's bottom). Zoomed past the screen's
+   bottom, they slide off it with the image's edge. The top strip keeps the viewer's ✕ off the image too. */
+.rmb [data-image-viewer] [data-image-compare-slider][data-zoomed] > div:first-child {
+  padding-block: calc(max(var(--safe-top), var(--safe-bottom), 1rem) + 2.75rem) !important;
+}
+.rmb [data-image-viewer] [data-image-compare-slider][data-zoomed] [data-image-compare-label] {
+  top: calc(100% - var(--edge-b, 0px) + var(--spacing-xs)) !important;
+  bottom: auto !important;
+}
+
+.rmb {
+  --rm-2xs: 0.75rem;   /* 12: meta */
+  --rm-xs: 0.875rem;   /* 14: supporting, controls, column heads */
+  --rm-sm: 1rem;       /* 16: card title */
+  --rm-ease-spring: linear(0, 0.008 1.1%, 0.034 2.3%, 0.263 6.6%, 0.552 11.1%, 0.777 15.6%, 0.914 20.3%, 0.984 25.2%,
+    1.016 30.4%, 1.024 36%, 1.017 42.3%, 1.004 55.4%, 0.999 76%, 1);
+  --rm-ease-spring-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --rm-ease-out: cubic-bezier(0, 0, 0.58, 1);
+  --rm-quick: 150ms; --rm-content-out: 90ms; --rm-content-in: 220ms; --rm-travel: 300ms; --rm-morph: 460ms; --rm-arrival: 620ms;
+  --rm-stagger: 28ms;
+  /* one slow turn: alive, never loading (a proposed levain token) */
+  --rm-orbit: 6000ms;
+  /* the word mark (T201): the designer's cream in dark */
+  --rm-wordmark: #f5e9cf;
+  /* waiting on you: amber (a proposed Cobalt Mono caution hue, 70), AA on the canvas */
+  --rm-amber: #f2af48;
+  --rm-red: var(--color-error-fg, #d5766f);
+  /* dark: tonal fills plus the same 1px stroke as light (T79, reverses T35's tonal-only); the column is the section surface (#181818 on the #0d0d0d page), the card one rung above it (T35) */
+  --rm-card: var(--color-surface-card);
+  --rm-card-target: var(--color-surface-component);
+  --rm-well: var(--color-surface-card);
+  /* the bell's notice cards (T75, D-T75what): solid, one rung above the popover (surface-elevated, the top rung, so the
+     step is mixed: 5% toward the text, about the rungs' own step) */
+  --rm-notice: color-mix(in srgb, var(--color-surface-elevated) 95%, var(--color-text-emphasis));
+  --rm-notice-ground: var(--color-surface-elevated);
+  --rm-edge: inset 0 0 0 1px var(--color-border-subtle);
+  --rm-edge-target: inset 0 0 0 1px var(--color-border-default);
+  --rm-hover: oklch(100% 0 0 / 5%);
+  --rm-active: oklch(100% 0 0 / 9%);
+  font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  font-size: var(--rm-xs);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  color: var(--color-text-default);
+  background: var(--color-surface-canvas);
+}
+html:not(.dark) .rmb {
+  /* light: a white card on a hairline (the rungs are too close to carry a card alone); no shadow */
+  --rm-amber: #975d04;
+  --rm-wordmark: var(--color-text-default);
+  --rm-card: var(--color-surface-component, #fcfcfc);
+  --rm-card-target: var(--color-surface-elevated, #ffffff);
+  --rm-well: var(--color-surface-section);
+  /* light: nothing is brighter than the white popover, so the bell's popover takes the step below (section) and its
+     cards are white on a hairline, as the board's cards sit on their column */
+  --rm-notice: var(--color-surface-elevated, #ffffff);
+  --rm-notice-ground: var(--color-surface-section);
+  --rm-edge: inset 0 0 0 1px var(--color-border-subtle);
+  --rm-edge-target: inset 0 0 0 1px var(--color-border-default);
+  --rm-hover: oklch(0% 0 0 / 4%);
+  --rm-active: oklch(0% 0 0 / 8%);
+}
+/* T35: a column in light is the hairline token (levain's Column since T115, #e4e4e4 on a #f2f2f2 page), and the hairline in Queued above the team's own lines (Board.tsx) would vanish on it: one step stronger */
+html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-default); }
+@media (prefers-reduced-motion: reduce) {
+  .rmb { --rm-quick: 0ms; --rm-content-out: 0ms; --rm-content-in: 0ms; --rm-travel: 0ms; --rm-morph: 0ms; --rm-arrival: 0ms; --rm-stagger: 0ms; }
+  .rmb *, .rmb *::before, .rmb *::after { animation: none !important; }
+}
+/* the phone's top: the safe area, once, in a tab and in the Home Screen app alike, so the header sits right under the
+   status bar as a native app's does (T232: T83's extra 2.5rem in the installed app, room for iOS 26's scroll-edge blur,
+   read as an empty band under the clock). Landscape phones hide the status bar: the inset is 0 there */
+.rmb { --rm-top: env(safe-area-inset-top, 0px); }
+.rmb .mono { font-family: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; }
+
+/* ---- icons: one family drawn from the mark; circles and arcs, one 1.5 px stroke, sized to their text ---- */
+.rmb .ic { display: inline-block; width: 1em; height: 1em; flex: none; vertical-align: -0.23em; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; overflow: visible; }
+.rmb .ic * { vector-effect: non-scaling-stroke; }
+.rmb .ic .fill { fill: currentColor; stroke: none; }
+.rmb .logo { width: 1.25rem; height: 1.25rem; vertical-align: middle; color: var(--rm-wordmark); }
+/* the word mark (T201, Wordmark.tsx), beside the ring: 1.75rem tall, the ring 1.25rem (5:7). The ring centres on
+   y 68.6 of the 184 box: 1.5 px at this size below the cap band's middle (the baseline, y 113, to the R's top, y 4.4:
+   y 58.7), which read a pixel or two high; the x-height middle (y 91.5) read low. The margins set the box to a 1.25rem
+   band around y 68.6 (y 2.9 to 134.3), so a centred row puts that point on the ring's middle; the g's tail hangs below.
+   Cream in dark, the text in light */
+.rmb .wordmark {
+  --h: 1.75rem;
+  display: block; flex: none; width: calc(var(--h) * 644 / 184); height: var(--h); overflow: visible;
+  margin-top: calc(var(--h) * -2.9 / 184); margin-bottom: calc(var(--h) * -49.7 / 184);
+  color: var(--rm-wordmark);
+}
+/* the ring: three arcs, even gaps; active turns slowly, idle is still, silent closes into one wide gap (a morph) */
+.rmb .rm-ring circle {
+  stroke-dasharray: 23.333 10 23.333 10 23.333 10;
+  stroke-dashoffset: 20;
+  transition: stroke-dasharray var(--rm-morph) var(--rm-ease-spring-out), stroke-dashoffset var(--rm-morph) var(--rm-ease-spring-out);
+}
+.rmb .rm-ring[data-state='silent'] circle { stroke-dasharray: 37 0 37 0 0 26; stroke-dashoffset: 12; }
+.rmb .rm-ring[data-state='active'] { animation: rm-orbit var(--rm-orbit) linear infinite; }
+@keyframes rm-orbit { to { transform: rotate(360deg); } }
+/* the thinking mark (T140, ThinkingMark.tsx): while the board waits on the PM, before the words, at their size. One loop
+   of --rm-think: the arcs shrink into dots at their centres (0-18%), the dots turn 150° together (14-40%), collapse into
+   the centre (38-50%), six rays draw outward from it as they meet and fade (T76's rays, 46-66%), and the arcs draw back in where the
+   rays end (60-90%). Each arc is a dash on its own path (pathLength 1) shrunk about its middle; a zero-length dash with
+   round caps is the dot. Still (Reduce Motion): ThinkingMark draws the ring itself */
+/* its strokes scale with it (no non-scaling-stroke): Chromium dashes a non-scaling stroke in screen pixels, so pathLength
+   holds only at 16 px and the arcs' dashes slip at any other size; 1.7 units is the ring's 1.5 px at 14 px text */
+.rmb .think { --rm-think: 2800ms; margin-inline-end: 0.375em; }
+.rmb .think:not([data-thinking='still']) { stroke-width: 1.7; }
+.rmb .think:not([data-thinking='still']) * { vector-effect: none; }
+.rmb .think .turn { transform-box: view-box; transform-origin: 8px 8px; animation: rm-think-turn var(--rm-think) linear infinite; }
+.rmb .think .in { animation: rm-think-in var(--rm-think) linear infinite; }
+.rmb .think .arc { stroke-dasharray: 1 2; stroke-dashoffset: 0; animation: rm-think-arc var(--rm-think) linear infinite; }
+.rmb .think .ray { stroke-width: 1.45; stroke-dasharray: 1 2; stroke-dashoffset: 1; opacity: 0; animation: rm-think-ray var(--rm-think) linear infinite; }
+@keyframes rm-think-arc {
+  0% { stroke-dasharray: 1 2; stroke-dashoffset: 0; animation-timing-function: var(--rm-ease-spring-out); }
+  18%, 60% { stroke-dasharray: 0.001 2; stroke-dashoffset: -0.4995; }
+  60% { animation-timing-function: var(--rm-ease-spring-out); }
+  90%, 100% { stroke-dasharray: 1 2; stroke-dashoffset: 0; }
+}
+@keyframes rm-think-turn {
+  0%, 14% { transform: rotate(0deg); animation-timing-function: var(--rm-ease-spring-out); }
+  40%, 50% { transform: rotate(150deg); }
+  52%, 100% { transform: rotate(0deg); }
+}
+@keyframes rm-think-in {
+  0%, 38% { transform: translate(0, 0); opacity: 1; animation-timing-function: var(--rm-ease-spring-out); }
+  48% { opacity: 1; }
+  50% { transform: translate(-6.5px, 0); opacity: 0; }
+  56% { transform: translate(0, 0); opacity: 0; }
+  60% { opacity: 0; animation-timing-function: var(--rm-ease-out); }
+  66%, 100% { transform: translate(0, 0); opacity: 1; }
+}
+@keyframes rm-think-ray {
+  0%, 45% { stroke-dashoffset: 1; opacity: 0; }
+  46% { stroke-dashoffset: 1; opacity: 1; animation-timing-function: var(--rm-ease-out); }
+  56% { stroke-dashoffset: 0; opacity: 1; animation-timing-function: var(--rm-ease-out); }
+  66%, 100% { stroke-dashoffset: -1; opacity: 0; }
+}
+/* To do (D250): a dashed ring, the ring not yet drawn in: six short dashes (the round caps add to each) */
+.rmb .rm-ring[data-state='dashed'] circle { stroke-dasharray: 7 9.667; stroke-dashoffset: 3.5; }
+/* the status glyphs (status.tsx): 14 px, neutral; colour only for waiting on you or a warning (amber) and blocked (red) */
+.rmb .ic.st { width: 0.875rem; height: 0.875rem; vertical-align: -0.16em; align-self: center; color: var(--color-text-muted); }
+.rmb .ic.st[data-status='silent'], .rmb .ic.st[data-status='done'] { color: var(--color-text-faint); }
+.rmb .ic.st[data-status='you'], .rmb .ic.st[data-status='stack-blocks'], .rmb .ic.st[data-status='warning'] { color: var(--rm-amber); }
+.rmb .ic.st[data-status='blocked'] { color: var(--rm-red); }
+/* a dialog's head: the glyph and its status word (levain's kind label is capitals; this isn't) */
+.rmb .rm-status { display: inline-flex; align-items: center; gap: 0.375rem; text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--color-text-muted); }
+
+/* ---- columns: levain's Column draws the container, its head and its body (T115); the Questions head (Board.tsx) keeps
+   .col-head. Both heads' counts are the board's: regular, faint, amber when waiting on you ---- */
+.rmb .col-head { display: flex; align-items: baseline; gap: 0.5rem; font-size: var(--rm-xs); font-weight: 500; }
+.rmb [data-column-head] .count, .rmb .col-head .count { font-weight: 400; color: var(--color-text-faint); }
+.rmb .count .of { color: var(--color-text-faint); }
+.rmb [data-column-head] .count.you, .rmb .col-head .count.you { color: var(--rm-amber); }
+/* T135 (over D-T67margin's heads): a head's glyph and its action sit on its cards' edges, not on their text. levain's
+   Column insets its head px-md inside the body's px-xs and has no prop for it (GAPS), and CardStack's head (Your work,
+   in its WorkBox) px-3xs: both taken off here, so each head's padding is its cards' container's */
+.rmb [data-column-head], .rmb [data-work-box] [data-stack] > div:first-child { padding-inline: 0; }
+
+/* ---- the card: three levels, meta 12 / title 16 / supporting 14 ---- */
+.rmb .card {
+  background-color: var(--rm-card);
+  border-radius: var(--radius-lg, 0.5rem);
+  padding: 1.5rem;
+  box-shadow: var(--rm-edge);
+  transition: background-color var(--rm-quick) var(--rm-ease-out), box-shadow var(--rm-quick) var(--rm-ease-out);
+  animation: rm-rise var(--rm-arrival) var(--rm-ease-spring) both, rm-fade var(--rm-travel) var(--rm-ease-out) both;
+  animation-delay: calc(var(--i, 0) * var(--rm-stagger));
+  text-align: left;
+}
+@keyframes rm-rise { from { transform: translateY(0.5rem); } to { transform: none; } }
+@keyframes rm-fade { from { opacity: 0; } }
+.rmb .card[data-open-on-tap] { cursor: pointer; }
+@media (hover: hover) { .rmb .card:hover { background-image: linear-gradient(var(--rm-hover), var(--rm-hover)); } }
+.rmb .card.is-target { background-color: var(--rm-card-target); box-shadow: var(--rm-edge-target); }
+.rmb .card.dim { opacity: 0.6; }
+
+.rmb .meta { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; font-size: var(--rm-2xs); line-height: 1.5; color: var(--color-text-faint); white-space: nowrap; }
+.rmb .meta > span { overflow: hidden; text-overflow: ellipsis; }
+.rmb .meta .lead { font-weight: 500; color: var(--color-text-muted); }
+.rmb .meta .n { color: var(--color-text-default); }
+.rmb .meta .right { display: flex; gap: 0.75rem; align-items: baseline; flex: none; }
+.rmb .meta .ic + span { margin-left: 0.25rem; }
+.rmb .meta .right > .ic { align-self: center; }
+/* a card's planned release (T44): a hairline pill sized to the top line (levain's Tag has no size this small) */
+.rmb .meta .ver { padding: 0 0.375rem; border: 1px solid var(--color-border-subtle); border-radius: 999px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+/* a card's category (T213): the version pill's shape, its button a quiet one that opens the categories' menu; dashed
+   while the card has none (levain's Tag has no size this small, and no button form) */
+/* the pill fits the meta line (its border inside the line's 1.5em), so a card's top line and title don't move */
+.rmb .meta .cat { padding: 0 0.375rem; border: 1px solid var(--color-border-subtle); border-radius: 999px; color: var(--color-text-muted); font: inherit; line-height: calc(1.5em - 2px); background: none; cursor: default; }
+.rmb .meta button.cat { cursor: pointer; }
+.rmb .meta button.cat:hover { color: var(--color-text-default); border-color: var(--color-border-default); }
+.rmb .meta button.cat:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+.rmb .meta button.cat[data-empty] { border-style: dashed; }
+
+/* the Releases tab's next release (T34): levain's filled CountBadge (T88: its size by className in Board.tsx) and a hairline pill, as a card's version pill above */
+.rmb .next-release { display: inline-flex; align-items: center; gap: 0.375rem; margin-left: 0.375rem; vertical-align: baseline; font-weight: 400; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.rmb .next-release .kind { padding: 0 0.375rem; border: 1px solid var(--color-border-subtle); border-radius: 999px; font-size: 11px; line-height: 16px; }
+
+/* a column card shows its title and its line in full, never cut (D241); only a stack card clamps (below) */
+.rmb .title { margin: 0.25rem 0 0; font-size: var(--rm-sm); line-height: 1.5; font-weight: 500; color: var(--color-text-default); overflow-wrap: anywhere; }
+.rmb .body { margin: 0.5rem 0 0; color: var(--color-text-muted); overflow-wrap: anywhere; }
+/* a line that just changed stands at full strength for a moment, then settles back: once, never looped */
+.rmb .body.is-fresh { animation: rm-fade var(--rm-content-in) var(--rm-ease-out) both, rm-settle calc(var(--rm-arrival) * 4) var(--rm-ease-out) both; }
+@keyframes rm-settle { 0%, 40% { color: var(--color-text-default); } 100% { color: var(--color-text-muted); } }
+/* an exception's line leads with its words in the status colour (the glyph carries the rest) */
+.rmb .flag { white-space: nowrap; }
+.rmb .flag.blocked { color: var(--rm-red); }
+.rmb .flag.you { color: var(--rm-amber); }
+/* a held Queued card's lead (T32): waiting with a reason, neither needs you (amber) nor blocked (red) */
+.rmb .flag.waiting { color: var(--color-info-fg); }
+/* a held card's footer (T147): one inset box under the strip, on levain's subtle surface (a rung below the card in dark,
+   two in light), no border of its own; inside it the label (the hold's blue, meta type), the chips' row, then the
+   reason in meta type, muted. Not on an unheld card: "Next up" stays the one line it was. */
+.rmb .held { display: flex; flex-direction: column; gap: 0.375rem; margin-top: 0.75rem; padding: 0.625rem 0.75rem;
+  border-radius: var(--radius-md, 0.375rem); background-color: var(--color-surface-subtle); font-size: var(--rm-2xs); line-height: 1.5; }
+.rmb .held p { margin: 0; }
+.rmb .held-label { font-weight: 500; } /* its colour: .flag.waiting, the hold's blue */
+.rmb .held .held-reason { margin-top: 0.125rem; color: var(--color-text-muted); overflow-wrap: anywhere; }
+/* its chips (T116): one hairline pill per card it waits for, as a card's version pill (.ver; levain's Tag has no size
+   this small): the code in default text, its state muted; a merged one faint, with a check, never a link. A pill that
+   opens its card is a button: the border steps up on hover, the focus ring on focus. Wraps on a narrow card. */
+.rmb .waits { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+.rmb .waits .wait { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0 0.375rem; border: 1px solid var(--color-border-subtle); border-radius: 999px;
+  font: inherit; font-size: var(--rm-2xs); line-height: 1.5; color: var(--color-text-muted); background: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rmb .waits .wait .code { color: var(--color-text-default); font-weight: 500; }
+.rmb .waits .wait[data-state='merged'], .rmb .waits .wait[data-state='merged'] .code { color: var(--color-text-faint); font-weight: 400; }
+.rmb .waits button.wait { cursor: pointer; transition: border-color var(--rm-quick) var(--rm-ease-out); }
+.rmb .waits button.wait:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+@media (hover: hover) { .rmb .waits button.wait:hover { border-color: var(--color-border-emphasis); } }
+/* a card's stage strip (T33, T52): six pips, those reached drawn in, then the stage in meta type. One colour per strip,
+   the stage's, on its filled pips and its word: Queued and Briefed neutral (the reached pips faint, the current one a
+   step up), Building the accent, Review info's cool hue, For you amber, Merged success green. All levain status
+   tokens but amber (the board's own). It's a button: hover, focus or a tap shows the stages in its tooltip
+   (.stage-tip); a little padding outside its drawn box makes the tap target, the box itself where it was. */
+.rmb .strip, .rmb .stage-tip { --stage: var(--color-text-muted); }
+.rmb :is(.strip, .stage-tip)[data-stage='building'] { --stage: var(--color-border-focus); }
+.rmb :is(.strip, .stage-tip)[data-stage='review'] { --stage: var(--color-info-fg); }
+.rmb :is(.strip, .stage-tip)[data-stage='you'] { --stage: var(--rm-amber); }
+.rmb :is(.strip, .stage-tip)[data-stage='merged'] { --stage: var(--color-success-fg); }
+.rmb .strip { display: flex; width: fit-content; max-width: calc(100% + 0.75rem); align-items: center; gap: 0.5rem; margin: 0 -0.375rem; padding: 0.25rem 0.375rem 0;
+  border-radius: 0.375rem; font-size: var(--rm-2xs); line-height: 1.5; color: var(--color-text-faint); text-align: left; cursor: default; outline: none; }
+.rmb .strip:focus-visible { box-shadow: 0 0 0 2px var(--color-border-focus); }
+.rmb .strip .pips { display: inline-flex; gap: 2px; flex: none; }
+.rmb .strip .pips i { display: block; width: 0.625rem; height: 3px; border-radius: 9999px; background: var(--color-border-subtle); }
+.rmb .strip .pips i[data-on] { background: var(--color-text-faint); }
+.rmb .strip .pips i[data-at] { background: var(--color-text-muted); }
+.rmb .strip:not([data-stage='queued'], [data-stage='briefed']) .pips i:is([data-on], [data-at]) { background: var(--stage); }
+.rmb .strip .word { color: var(--stage); }
+/* the strip's tooltip (T52): the switcher's recipe (radius, shadow, hairline) a rung lower, on the component surface,
+   where every stage colour reads at 4.5:1 or more in both themes (on the elevated one, dark Review and Merged miss);
+   the six stages, the current one in its stage's colour, and a line on what that stage means. Fixed to the window,
+   placed by Strip (faces.tsx). */
+.rmb .stage-tip { position: fixed; z-index: 60; width: max-content; max-width: min(18rem, calc(100vw - 1rem)); padding: 0.625rem 0.75rem;
+  border-radius: 10px; background-color: var(--color-surface-component); box-shadow: var(--elevation-3), inset 0 0 0 1px var(--color-border-subtle);
+  font-size: var(--rm-2xs); line-height: 1.5; color: var(--color-text-faint); text-align: left; }
+.rmb .stage-tip ol { display: flex; flex-direction: column; gap: 0.125rem; margin: 0; padding: 0; list-style: none; }
+.rmb .stage-tip li { display: flex; align-items: center; gap: 0.5rem; }
+.rmb .stage-tip li i { display: block; flex: none; width: 0.625rem; height: 3px; border-radius: 9999px; background: var(--color-border-default); }
+.rmb .stage-tip li[data-state='done'] { color: var(--color-text-muted); }
+.rmb .stage-tip li[data-state='done'] i { background: var(--color-text-faint); }
+.rmb .stage-tip li[data-state='now'] { color: var(--stage); font-weight: 600; }
+.rmb .stage-tip li[data-state='now'] i { background: var(--stage); }
+.rmb .stage-tip p { margin: 0.5rem 0 0; padding-top: 0.5rem; border-top: 1px solid var(--color-border-subtle); color: var(--color-text-muted); }
+.rmb .ref { color: inherit; text-decoration: underline; text-decoration-color: var(--color-border-emphasis); text-underline-offset: 0.2em; }
+
+/* ---- controls ---- */
+.rmb .text-action { font: inherit; font-size: var(--rm-2xs); color: var(--color-text-link); background: none; border: 0; padding: 0; cursor: pointer; }
+/* hover-only affordances stay in place (no layout shift) and always show on touch */
+@media (hover: hover) {
+  .rmb .reveal { opacity: 0; transition: opacity var(--rm-quick) var(--rm-ease-out); }
+  .rmb .card:hover .reveal, .rmb .card:focus-within .reveal { opacity: 1; }
+}
+
+/* ---- a stack card (D241): one size: the top line, the title (two lines at most), one supporting line right under
+   it; each cut with an ellipsis. The card is as tall as a two-line title makes it, from the same sizes (padding,
+   meta, title, line), so a one-line title leaves its room at the bottom, never between the lines. Answers,
+   pictures and commands are in the dialog. ---- */
+.rmb .card.compact { height: calc(3rem + 1.5 * var(--rm-2xs) + 0.25rem + 3 * var(--rm-sm) + 0.5rem + 1.5 * var(--rm-xs)); overflow: hidden; }
+.rmb .card.compact .line { margin: 0.5rem 0 0; font-size: var(--rm-xs); line-height: 1.5; color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rmb .card.compact .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* a visual decision (T36): its look's card with the decide's card pinned under it, a two-card pile that moves as one.
+   The decide's card tucks its top under the look's and shows the strip below: its top line, inset a little each side */
+.rmb .pair > .card.compact { position: relative; z-index: 1; }
+.rmb .pair > .pair-under { position: relative; z-index: 0; margin: -0.75rem 0.5rem 0; padding: 1.25rem 1rem 0.5rem; animation: none; }
+.rmb .pair > .pair-under .meta .title-inline { color: var(--color-text-muted); }
+/* the empty Your work: one card's size, dashed outline, muted centred text (no hover, no entrance) */
+.rmb .card.stack-empty { display: flex; align-items: center; justify-content: center; max-width: 100%; border: 1px dashed var(--color-border-emphasis); background: none; box-shadow: none; animation: none; color: var(--color-text-muted); font-size: var(--rm-xs); }
+
+/* ---- a dialog is never cut off at the top (BOARD.md, "Opening"). levain centres it in a fixed, scrolling layer
+   from md up, and a centred box taller than the screen loses its top above the scroll. Centre it with auto margins
+   instead: they give way when it's taller, so it starts at the top and the layer scrolls. (A levain gap.) ---- */
+@media (min-width: 48rem) {
+  .rmb > .fixed:has(> [role='dialog']) { align-items: flex-start; }
+  .rmb > .fixed > [role='dialog']:not([data-sheet]) { margin-block: auto; }
+}
+
+/* ---- the details list, in a card's dialog ---- */
+.rm-details { display: grid; grid-template-columns: auto 1fr; column-gap: 1rem; row-gap: 0.25rem; margin: 0; font-size: 0.75rem; }
+.rm-details dt { color: var(--color-text-faint); }
+.rm-details dd { margin: 0; color: var(--color-text-muted); }
+.rm-details .n { color: var(--color-text-default); }
+
+/* ---- the project switcher (Switcher.tsx, LY4): the name is a button; one surface lies under its label and grows
+   into the menu under it (a layout animation, levain's morph), so the label stays where it is, on top. ---- */
+.rmb .switcher { position: relative; z-index: 40; display: inline-flex; min-width: 0; }
+.rmb .switcher-button { position: relative; z-index: 1; display: inline-flex; min-width: 0; align-items: center; gap: 0.25rem; margin: 0 -0.375rem; padding: 0.125rem 0.375rem;
+  border-radius: 0.375rem; cursor: pointer; outline: none; transition: background-color var(--rm-quick) var(--rm-ease-out); }
+@media (hover: hover) { .rmb .switcher-button:hover { background-color: var(--rm-hover); } }
+.rmb .switcher-button:focus-visible:not([data-quiet]) { box-shadow: 0 0 0 2px var(--color-border-focus); }
+.rmb .switcher .chev { flex: none; color: var(--color-text-faint); transition: transform var(--rm-quick) var(--rm-ease-out); }
+.rmb .switcher[data-open] .chev { transform: rotate(180deg); }
+/* at rest: the button's own box (unseen, opacity 0); grown: the menu, under the button, its names under the label */
+.rmb .switcher-menu { position: absolute; top: 0; left: -0.375rem; right: -0.375rem; height: 100%; overflow: hidden; pointer-events: none;
+  background-color: var(--color-surface-elevated); box-shadow: var(--elevation-3), inset 0 0 0 1px var(--color-border-subtle); }
+.rmb .switcher-menu[data-grown] { top: calc(100% + 0.375rem); left: -0.75rem; right: auto; width: max-content; min-width: 13rem; height: auto; pointer-events: auto; }
+.rmb .switcher-list { display: flex; flex-direction: column; padding: 0.25rem; }
+/* leaving (the surface collapsing round it): the list keeps its own size, clipped, so its rows never squeeze */
+.rmb .switcher-menu:not([data-grown]) .switcher-list { position: absolute; top: 0; left: 0; width: max-content; min-width: 13rem; }
+.rmb .switcher-row { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: 2.25rem; padding: 0 0.5rem; border-radius: 0.375rem; text-align: left;
+  color: var(--color-text-muted); cursor: pointer; outline: none; }
+.rmb .switcher-row .name { flex: 1; min-width: 0; }
+.rmb .switcher-row[aria-selected='true'] { color: var(--color-text-default); font-weight: 600; }
+@media (hover: hover) { .rmb .switcher-row:hover { background-color: var(--rm-hover); color: var(--color-text-default); } }
+.rmb .switcher-row:focus-visible { background-color: var(--rm-active); color: var(--color-text-default); }
+.rmb .switcher-row .state { display: inline-flex; flex: none; width: 14px; color: var(--color-text-muted); }
+.rmb .switcher-row .state:not([data-working]) { opacity: 0.55; }
+.rmb .switcher-row .marks { display: inline-flex; flex: none; gap: 0.25rem; }
+.rmb .switcher-row .marks .ic { vertical-align: 0; }
+.rmb .switcher-row .marks .slot { display: inline-flex; flex: none; width: 14px; justify-content: center; }
+/* waiting on the designer (T95, D-T95): T76's blue burst, as the mark beside the switcher draws it */
+.rmb .switcher-row .marks .others-glyph { width: 0.875rem; height: 0.875rem; color: var(--color-text-link); }
+.rmb .switcher-row .check { display: inline-flex; flex: none; width: 0.875rem; color: var(--color-text-muted); }
+/* the other projects' mark (T76, Switcher.tsx): the chevron's size, just before the name's hover box (L-T76); a 24 px target.
+   idle: an empty circle, faint; working: the ring turning (rm-orbit); waiting: a blue dot (the link blue) whose rays draw outward and
+   fade, the first 600 ms of every 4 s, while the dot swells. Still (Reduce Motion stops every animation): the full sun. */
+.rmb .others { display: inline-grid; place-items: center; flex: none; margin: -0.3125rem -0.125rem -0.3125rem 0; padding: 0.3125rem; border-radius: 999px; color: var(--color-text-faint); }
+@media (hover: hover) { .rmb .others:hover { background-color: var(--rm-hover); } }
+.rmb .others:focus-visible:not([data-quiet]) { outline: none; box-shadow: 0 0 0 2px var(--color-border-focus); }
+.rmb .others .ic { width: 0.875rem; height: 0.875rem; vertical-align: 0; }
+.rmb .others[data-others='working'] { color: var(--color-text-muted); }
+.rmb .others[data-others='waiting'] { color: var(--color-text-link); }
+/* the burst: the glyph's own, so the switcher's menu rows (T95) draw the same one as the mark */
+.rmb .others-glyph .dot { transform-box: fill-box; transform-origin: center; animation: rm-burst-dot var(--rm-burst) var(--rm-ease-out) infinite; }
+.rmb .others-glyph .ray { stroke-width: 1.25; stroke-dasharray: 1 2; stroke-dashoffset: 0; animation: rm-burst-ray var(--rm-burst) var(--rm-ease-out) infinite; }
+.rmb .others-glyph { --rm-burst: 4000ms; }
+@keyframes rm-burst-dot { 0% { transform: scale(1); } 5% { transform: scale(1.25); } 15%, 100% { transform: scale(1); } }
+@keyframes rm-burst-ray { 0% { stroke-dashoffset: 1; opacity: 0; } 1% { opacity: 1; } 7% { stroke-dashoffset: 0; opacity: 1; } 15%, 100% { stroke-dashoffset: -1; opacity: 0; } }
+
+/* ---- a head's popover (HeadPopover.tsx: the worker count, MP1; the notifications bell, T59): the switcher's surface,
+   anchored by default to the button's right edge, since the worker button ends the In progress head ---- */
+/* its layer (z-index 40, the switcher's) only while open or its surface is still out (closing): at rest it has none,
+   so a closed bell or worker count never paints over another head's open menu, e.g. the switcher's over Your work (T71) */
+.rmb .pool { position: relative; display: inline-flex; }
+.rmb .pool:is([data-open], [data-lifted], :has(> .pool-menu[data-grown])) { z-index: 40; }
+.rmb .pool-button { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; padding: 0.25rem; border-radius: 9999px;
+  color: var(--color-text-muted); cursor: pointer; outline: none; transition: background-color var(--rm-quick) var(--rm-ease-out); }
+@media (hover: hover) { .rmb .pool-button:hover { background-color: var(--rm-hover); } }
+.rmb .pool-button:focus-visible:not([data-quiet]) { box-shadow: 0 0 0 2px var(--color-border-focus); }
+.rmb .pool[data-open] .pool-button { color: var(--color-text-default); }
+.rmb .pool-menu { position: absolute; top: 0; right: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none;
+  background-color: var(--color-surface-elevated); }
+/* T209: the outer elevation shadow is HeadPopover's own (animated with the panel's fade, so framer's layout projection
+   corrects it as it collapses instead of scaling a dark theme's wide glow across the screen); the hairline stays here */
+.rmb .pool-menu::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px var(--color-border-subtle); }
+.rmb .pool-menu[data-grown] { top: calc(100% + 0.375rem); right: -0.25rem; width: 15rem; max-width: calc(100vw - 2rem); height: auto; pointer-events: auto; }
+.rmb .pool-panel { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; }
+/* leaving: the panel keeps its size, clipped, so the slider never squeezes */
+.rmb .pool-menu:not([data-grown]) .pool-panel { position: absolute; top: 0; right: 0; width: 15rem; }
+/* beside a heading (T59's bell): anchored to the button's left edge, opening rightwards */
+.rmb .pool[data-side='left'] .pool-menu { right: auto; left: 0; }
+.rmb .pool[data-side='left'] .pool-menu[data-grown] { right: auto; left: -0.25rem; }
+.rmb .pool[data-side='left'] .pool-menu:not([data-grown]) .pool-panel { right: auto; left: 0; }
+/* the bell's notices (T75): a wider popover while any are listed (the phone's capped by the window); a red dot badge
+   on the bell while one waits (no number); each card's X, quiet until hovered or focused */
+.rmb .pool:has([data-notice-list]) .pool-menu[data-grown], .rmb .pool:has([data-notice-list]) .pool-menu:not([data-grown]) .pool-panel { width: 17rem; }
+.rmb .notify-icon { position: relative; display: inline-flex; }
+.rmb .notify-dot { position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 9999px; background: var(--color-error);
+  box-shadow: 0 0 0 2px var(--color-surface-canvas); }
+.rmb .notice-x { flex: none; display: inline-flex; padding: 0.25rem; border-radius: 9999px; color: var(--color-text-faint); cursor: pointer; outline: none;
+  transition: color var(--rm-quick) var(--rm-ease-out), background-color var(--rm-quick) var(--rm-ease-out); }
+@media (hover: hover) { .rmb .notice-x:hover { color: var(--color-text-default); background-color: var(--rm-hover); } }
+.rmb .notice-x:focus-visible { color: var(--color-text-default); box-shadow: 0 0 0 2px var(--color-border-focus); }
+/* past 3 (T77): the third card shows the edges of the ones stacked behind it, and "+N more" under them opens the rest */
+.rmb .pool[data-notify] .pool-menu { background-color: var(--rm-notice-ground); }
+.rmb .notice-card { border-radius: 8px; background-color: var(--rm-notice); box-shadow: var(--rm-edge); }
+/* the stack's edges: two slivers in the cards' fill, each on its hairline */
+.rmb [data-notice-list]:has(> .notice-more) > li:nth-child(3) { border-radius: 8px;
+  box-shadow: 0 4px 0 -1px var(--rm-notice), 0 4px 0 0 var(--color-border-subtle), 0 8px 0 -3px var(--rm-notice), 0 8px 0 -2px var(--color-border-subtle); }
+.rmb .notice-more { margin-top: 0.125rem; }
+/* T108: the rules either side of the Notifications row; levain has no separator, so the board's border token */
+.rmb .notify-rule { margin: 0; border: 0; border-top: 1px solid var(--color-border-subtle); }
+.rmb .notify-foot { display: flex; flex-direction: column; gap: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--color-border-subtle); }
+.rmb .notify-foot:empty { display: none; }
+/* T184: the usage popover (UsageButton.tsx): as wide as the bell's with notices; held under the window's height, its
+   own content scrolling past it (two agents' limits and weeks fill the phone's) */
+.rmb .pool[data-usage] .pool-menu[data-grown], .rmb .pool[data-usage] .pool-menu:not([data-grown]) .pool-panel { width: 17rem; }
+.rmb .pool[data-usage] .pool-panel { gap: 0.75rem; max-height: calc(100dvh - var(--rm-top) - 4.5rem); overflow-y: auto; }
+.rmb .notice-more button { padding: 0.125rem 0.5rem; border-radius: 9999px; color: var(--color-text-muted); font-size: 12px; line-height: 16px; cursor: pointer; outline: none;
+  transition: color var(--rm-quick) var(--rm-ease-out), background-color var(--rm-quick) var(--rm-ease-out); }
+@media (hover: hover) { .rmb .notice-more button:hover { color: var(--color-text-default); background-color: var(--rm-hover); } }
+.rmb .notice-more button:focus-visible { color: var(--color-text-default); box-shadow: 0 0 0 2px var(--color-border-focus); }
+
+/* ---- the phone's columns (levain's ColumnStrip) ----
+   T212: levain clips each column but the one the strip settled on to that column's height (an inline max-height,
+   overflow hidden) until a swipe comes to rest, so a column sliding in after a short or empty one showed only its top
+   (the rest blank) and drew in once the strip settled. Clipped to the strip's own height instead (its rail is as tall
+   as the strip, which fills the screen under a short column): what the strip shows is drawn, and nothing reaches past it
+   for the strip to scroll into. Only the clipped ones (the settled column sizes the strip: capped, it couldn't grow) */
+.rmb [data-strip] > [data-rail] > section[data-column][style*='max-height'] { max-height: 100% !important; }
+
+/* ---- the phone's pills (levain's ColumnStrip, T109: [data-pill]), in the board's own card and edge ---- */
+.rmb [data-pill] { font-size: var(--rm-xs); line-height: 1.5; font-weight: 500; color: var(--color-text-faint); }
+.rmb [data-pill] .count { font-weight: 400; }
+.rmb [data-pill] .count.you { color: var(--rm-amber); }
+.rmb [data-pill][aria-current='true'] { background: var(--rm-card); box-shadow: var(--rm-edge); color: var(--color-text-default); }
+/* the pill's icon (T109): the current column's in the link blue, as the desktop tab's underline; the others muted (the
+   exceptions' marks, deeper in the pill, keep their amber and red) */
+.rmb [data-pill][aria-current='true'] > .ic.st { color: var(--color-text-link); }
+.rmb [data-pill] .marks { display: inline-flex; gap: 0.25rem; font-size: var(--rm-2xs); align-self: center; }
+.rmb [data-pill] .marks .ic { vertical-align: 0; }
+
+/* the PM's strip at the top of In progress (T137, PmLog.tsx). L-T137b: a recessed well, not a raised card: a hairline and a
+   ground one step below the column's. Dark: the page's canvas under the column's section. Light: levain's light surfaces
+   are all lighter than the column (its ground is the hairline token, border-subtle) and there is no sunken token (GAPS),
+   so the well mixes the column's ground 5% toward the text, about a rung, its hairline one step stronger. Its head: "PM"
+   and its vitals (T139, PmVitals.tsx), the head's button opening the PM's dialog, Restart at the right end. Then the last 5
+   status lines, oldest at the top and the newest at the bottom as in a chat: the kind's icon, the words (one line, two
+   on the phone), the age at the right */
+.rmb { --rm-pm-well: var(--color-surface-canvas); --rm-pm-rim: var(--color-border-subtle); }
+html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtle) 95%, var(--color-text-emphasis)); --rm-pm-rim: var(--color-border-default); }
+.rmb .pm-log { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.5rem 0.75rem 0.625rem;
+  border: 1px solid var(--rm-pm-rim); border-radius: var(--radius-lg, 0.5rem); background: var(--rm-pm-well); font-size: 13px; line-height: 20px; }
+.rmb .pm-head { display: flex; align-items: center; gap: 0.25rem; min-height: 1.75rem; }
+/* one line at 402 too (T172 review): the ring stays beside the time; a tight head (Restart anyway beside it) shortens the
+   state's word with an ellipsis, the whole reading still in the button's name */
+.rmb .pm-vitals { display: inline-flex; align-items: center; gap: 0.375rem; min-width: 0; color: var(--color-text-muted); white-space: nowrap; }
+.rmb .pm-vitals > * { flex: none; }
+.rmb .pm-vitals > .pm-open { flex: 0 1 auto; min-width: 0; }
+.rmb .pm-vitals > .pm-open > * { flex: none; }
+.rmb .pm-vitals > .pm-open > .pm-word { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rmb .pm-open { display: inline-flex; align-items: center; gap: 0.375rem; margin: 0 -0.25rem; padding: 0.125rem 0.25rem; border-radius: 0.375rem;
+  color: inherit; cursor: pointer; outline: none; transition: background-color var(--rm-quick) var(--rm-ease-out); }
+@media (hover: hover) { .rmb .pm-open:hover { background-color: var(--rm-hover); } }
+.rmb .pm-open:focus-visible { box-shadow: 0 0 0 2px var(--color-border-focus); }
+.rmb .pm-name { font-weight: 500; color: var(--color-text-default); }
+.rmb .pm-head-end { display: inline-flex; flex: none; align-items: center; margin-left: auto; }
+.rmb .pm-head-end:empty { display: none; }
+.rmb .pm-lines { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.rmb .pm-lines li { display: flex; align-items: flex-start; gap: 0.375rem; min-height: 1.5rem; padding: 0.125rem 0; font-size: 12px; line-height: 20px; color: var(--color-text-secondary); }
+.rmb .pm-kind { display: inline-grid; place-items: center; flex: none; width: 14px; height: 20px; }
+.rmb .pm-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rmb .pm-age { flex: none; color: var(--color-text-faint); font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .rmb .pm-text { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } }
+/* the icons' colour by kind (T148), from levain's tokens: merged and released green (success), started blue (info), waiting
+   on the designer the board's amber (D-amber), sent back and answered orange and reviewing violet (levain's spectrum,
+   warm and vivid: it has no status token for either, a design-system gap), a plain status faint. The line's words keep
+   their colour */
+.rmb .pm-kind { color: var(--rm-pm-tint, var(--color-text-muted)); }
+.rmb .pm-lines li[data-kind='merged'], .rmb .pm-lines li[data-kind='released'] { --rm-pm-tint: var(--color-success-fg); }
+.rmb .pm-lines li[data-kind='started'] { --rm-pm-tint: var(--color-info-fg); }
+.rmb .pm-lines li[data-kind='waiting'] { --rm-pm-tint: var(--rm-amber); }
+.rmb .pm-lines li[data-kind='back'], .rmb .pm-lines li[data-kind='answered'] { --rm-pm-tint: var(--color-spectrum-warm); }
+.rmb .pm-lines li[data-kind='reviewing'] { --rm-pm-tint: var(--color-spectrum-vivid); }
+.rmb .pm-lines li[data-kind='other'] { --rm-pm-tint: var(--color-text-faint); }
+/* the icons' motion (L-T137b), CSS alone (D-T137zone: cheap, no timers): a line's icon eases in as its line mounts (a
+   fade and a scale, 200 ms); the newest line's icon (the last) loops in its kind's way, from the start (no delay), a
+   move of about half a second then still, every 3 s. T148: big enough to see at a glance on a 14 px icon (T137's
+   moved ~100 ms in 4.8 s, after 600 ms: the probe found it running in WebKit too, just unseen): the eye blinks twice,
+   the hourglass turns over, sent back and answered tip back twice, started nudges forward twice, released swings,
+   merged pulses, a plain status breathes. Older lines stay still. Reduce Motion stops every animation (above) */
+.rmb .pm-kind { animation: rm-pm-in 200ms var(--rm-ease-out) both; }
+@keyframes rm-pm-in { from { opacity: 0; transform: scale(0.6); } }
+.rmb .pm-kind > .lucide { transform-box: fill-box; transform-origin: center; }
+.rmb .pm-lines li:last-child .pm-kind > .lucide { animation: var(--rm-pm-loop, none) 3000ms ease-in-out infinite; }
+.rmb .pm-lines li[data-kind='reviewing'] { --rm-pm-loop: rm-pm-blink; }
+.rmb .pm-lines li[data-kind='waiting'] { --rm-pm-loop: rm-pm-turn; }
+.rmb .pm-lines li[data-kind='back'], .rmb .pm-lines li[data-kind='answered'] { --rm-pm-loop: rm-pm-tip; }
+.rmb .pm-lines li[data-kind='started'] { --rm-pm-loop: rm-pm-nudge; }
+.rmb .pm-lines li[data-kind='released'] { --rm-pm-loop: rm-pm-swing; }
+.rmb .pm-lines li[data-kind='merged'] { --rm-pm-loop: rm-pm-pulse; }
+.rmb .pm-lines li[data-kind='other'] { --rm-pm-loop: rm-pm-breathe; }
+@keyframes rm-pm-blink { 0%, 10%, 100% { transform: none; } 4%, 13% { transform: scaleY(0.1); } 7%, 16% { transform: none; } }
+@keyframes rm-pm-turn { 0% { transform: none; } 18%, 100% { transform: rotate(180deg); } }
+@keyframes rm-pm-tip { 0%, 9%, 18%, 100% { transform: none; } 4% { transform: translateX(-3px) rotate(-24deg); } 13% { transform: translateX(-2px) rotate(-14deg); } }
+@keyframes rm-pm-nudge { 0%, 8%, 16%, 100% { transform: none; } 4% { transform: translateX(4px); } 12% { transform: translateX(3px); } }
+@keyframes rm-pm-swing { 0%, 22%, 100% { transform: none; } 5% { transform: rotate(24deg); } 11% { transform: rotate(-16deg); } 16% { transform: rotate(7deg); } }
+@keyframes rm-pm-pulse { 0%, 16%, 100% { transform: none; } 6% { transform: scale(1.4); } 11% { transform: scale(0.9); } }
+@keyframes rm-pm-breathe { 0%, 30%, 100% { opacity: 1; transform: none; } 15% { opacity: 0.3; transform: scale(1.5); } }
+/* Restart PM (T50, RestartPm.tsx): a small outline button at the line's end, or a row under it in the popover, where a
+   long refusal wraps */
+.rmb .pm-restart { display: inline-flex; margin-left: 0.25rem; }
+/* D-T50what: the offer is the bare icon (its words beside it in the popover's row): no border or fill at rest or on
+   hover, the icon brightens on hover; a keyboard focus ring only. The running step is a plain status with a spinner. */
+.rmb .pm-restart-icon { display: inline-flex; align-items: center; gap: 0.375rem; min-height: 1.75rem; min-width: 1.75rem; justify-content: center;
+  padding: 0 0.25rem; border: 0; border-radius: 0.375rem; background: none; color: var(--color-text-muted); cursor: pointer; outline: none;
+  transition: color var(--rm-quick) var(--rm-ease-out); }
+@media (hover: hover) { .rmb .pm-restart-icon:hover { color: var(--color-text-default); } }
+.rmb .pm-restart-icon:focus-visible { box-shadow: 0 0 0 2px var(--color-border-focus); }
+/* offered (T139): red, and a loop: one full turn of the icon, then T76's burst rays round it (the switcher's blue dot's,
+   in red; T150: in 1.25rem, was 1.75rem, the rays 0.7 of its 16 grid, about 0.9 px on screen, half T148's 1.5 px, and
+   shorter, starting closer to the icon, RestartPm.tsx), about 3 s still, again. Shown only at red (T150, vitals.ts).
+   Reduce Motion stops every animation (above): red and still, the rays not drawn */
+.rmb .pm-restart-icon[data-offered] { color: var(--rm-red); --rm-restart: 4800ms; }
+@media (hover: hover) { .rmb .pm-restart-icon[data-offered]:hover { color: var(--rm-red); } }
+/* Restart anyway (T172): a stuck PM's offer, red and still, its words beside the icon */
+.rmb .pm-restart-icon[data-stuck] { color: var(--rm-red); white-space: nowrap; }
+@media (hover: hover) { .rmb .pm-restart-icon[data-stuck]:hover { color: var(--rm-red); text-decoration: underline; text-underline-offset: 3px; } }
+.rmb .pm-restart-turn { position: relative; display: inline-grid; place-items: center; }
+.rmb .pm-restart-icon[data-offered] .pm-restart-turn > .lucide { animation: rm-restart-turn var(--rm-restart) var(--rm-ease-out) infinite; }
+.rmb .pm-restart-rays { position: absolute; left: 50%; top: 50%; width: 1.25rem; height: 1.25rem; transform: translate(-50%, -50%); overflow: visible; pointer-events: none; }
+.rmb .pm-restart-rays .ray { fill: none; stroke: currentColor; stroke-width: 0.7; stroke-linecap: round; stroke-dasharray: 1 2; stroke-dashoffset: 1; opacity: 0;
+  animation: rm-restart-ray var(--rm-restart) var(--rm-ease-out) infinite; }
+@keyframes rm-restart-turn { 0% { transform: rotate(0deg); } 20%, 100% { transform: rotate(-360deg); } }
+@keyframes rm-restart-ray { 0%, 20% { stroke-dashoffset: 1; opacity: 0; } 21% { opacity: 1; } 27% { stroke-dashoffset: 0; opacity: 1; } 35%, 100% { stroke-dashoffset: -1; opacity: 0; } }
+.rmb .pm-restart-step { display: inline-flex; align-items: center; gap: 0.375rem; margin-left: 0.25rem; color: var(--color-text-muted); }
+.rmb .pm-restart-step .spin { animation: rm-orbit 1s linear infinite; }
+.rmb .pm-restart-step .think { margin: 0; }
+@media (prefers-reduced-motion: reduce) { .rmb .pm-restart-step .spin { animation: none; } }
+.rmb .pm-restart-note { display: inline-flex; align-items: center; gap: 0.25rem; margin-left: 0.25rem; color: var(--color-text-muted); }
+.rmb .pm-restart-note .warn { flex: none; color: var(--rm-amber); }
+
+/* ---- an answer to a board question (T49, markdown.tsx): the board's body type, its blocks spaced as a dialog's ---- */
+.md > * + * { margin-top: 0.75rem; }
+.md { overflow-wrap: anywhere; }
+.md ul, .md ol { padding-left: 1.25rem; }
+.md ul { list-style: disc; }
+.md ol { list-style: decimal; }
+.md li + li { margin-top: 0.25rem; }
+.md .md-h { font-weight: 600; }
+.md blockquote { padding-left: 0.75rem; border-left: 2px solid var(--color-border-subtle); color: var(--color-text-secondary); }
+.md hr { border: 0; border-top: 1px solid var(--color-border-subtle); }
+.md .md-code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.875em; padding: 0.05em 0.3em; border-radius: var(--radius-sm, 4px); background: var(--color-surface-section); }
+.md .md-pre { overflow-x: auto; padding: 0.5rem 0.75rem; border-radius: var(--radius-md); background: var(--color-surface-section); font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.8125rem; line-height: 1.5; }
+.md a { color: var(--color-text-link); }
+
+/* ---- the Notifications switch (T59): levain's Switch, two fixes (a design-system gap). In Cobalt Mono the accent is
+   the text colour, so the "on" track and its knob (surface-inverted) were one colour: the knob takes the page's colour
+   when on. And its focus ring followed a mouse or a tap: here it is for the keyboard only. ---- */
+.rmb [data-notify-row] input:checked ~ div:last-child { background-color: var(--color-surface-canvas); }
+.rmb [data-notify-row] input:not(:focus-visible) + div { box-shadow: none; }
+
+/* T60: iOS Safari zooms into a focused text box under 16 px and never zooms back. On touch screens every text box on
+   the board (the Add idea and Ask dialogs, a card's notes; levain's TextArea inherits the body's 14 px) takes 16 px; the
+   line stays 21 px, the 14 px text's, so a box's rows keep their height. The viewport still pinch-zooms (no
+   maximum-scale). Range, checkbox, file and button inputs never zoom and keep their size. Desktop is unchanged. */
+@media (pointer: coarse) {
+  .rmb :is(textarea, select, input:not([type="range"], [type="checkbox"], [type="radio"], [type="file"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"])) {
+    font-size: 16px;
+    line-height: 1.3125rem;
+  }
+}
+
+/* ---- every dialog fits the screen (T87, T91; T69 did it first for answers). The layer levain draws keeps a dialog
+   clear of the phone's edges: its top below --rm-top (the safe area's top; T232), its bottom above the home indicator (--rm-bottom, when a check sets it, stands in for the inset). The panel is held to the height between, made a flex column (a
+   levain gap: StatusCardDialog has no scrolling body), and only its body (data-dialog-scroll) gives way and scrolls;
+   the header and the actions (data-dialog-actions) stay on screen. In a window too short for the header, a little of
+   the body (5rem at most) and the actions (a phone held sideways), the whole column scrolls inside the panel, so the
+   actions can always be reached; so does a dialog without a body area. D242's no-inner-scroll rule yields to the designer's own ask, inside a dialog. ---- */
+/* On the phone a dialog is levain's bottom sheet (T93: data-sheet-overlay, data-sheet), docked to the screen's bottom;
+   the rules below for a layer and its panel don't apply to it. The same two promises hold inside it: its top stays
+   below --rm-top (levain caps it below its own --safe-top; --rm-top is the same inset since T232, kept as the board's one name for it), its
+   actions above --rm-bottom, and only the dialog's body (data-dialog-scroll) gives way and scrolls, not the whole sheet
+   (levain gap: the sheet scrolls its whole body; it has no slot for the part that should). */
+.rmb [data-sheet] { max-height: calc(100dvh - var(--rm-top, env(safe-area-inset-top, 0px)) - 2rem); }
+.rmb [data-sheet-body] { padding-bottom: calc(var(--rm-bottom, env(safe-area-inset-bottom, 0px)) + var(--spacing-md)); }
+.rmb [data-sheet-body] > *, .rmb [data-sheet-body] > [data-dialog-step] > * { flex-shrink: 0; }
+.rmb [data-sheet-body] > [data-dialog-scroll], .rmb [data-sheet-body] > [data-dialog-step] > [data-dialog-scroll] {
+  flex-shrink: 1; min-height: min(5rem, 20dvh); overflow-y: auto; overscroll-behavior: contain;
+  margin-inline: calc(-1 * var(--spacing-md)); padding-inline: var(--spacing-md); }
+/* the layer: a single dialog's, or a stack's (T54: levain's StatusCardDialogStack, the look and its decide). Not
+   levain's Drawer (T151): it runs the screen's full height itself, so neither its layer nor its panel takes these
+   insets or this max-height (they held it 32 px short at 402 x 874); nor the phone menu (T206), a panel under the header,
+   as tall as its rows */
+.rmb > .fixed:not([data-sheet-overlay], [data-drawer-overlay], [data-menu-overlay]):is(:has(> [role='dialog']), [data-dialog-stack]) {
+  --rm-dialog-top: calc(var(--rm-top, env(safe-area-inset-top, 0px)) + var(--spacing-sm));
+  --rm-dialog-bottom: calc(var(--rm-bottom, env(safe-area-inset-bottom, 0px)) + var(--spacing-sm));
+  padding-top: var(--rm-dialog-top); padding-bottom: var(--rm-dialog-bottom);
+}
+@media (min-width: 48rem) {
+  .rmb > .fixed:not([data-sheet-overlay], [data-drawer-overlay], [data-menu-overlay]):is(:has(> [role='dialog']), [data-dialog-stack]) {
+    --rm-dialog-top: calc(var(--rm-top, env(safe-area-inset-top, 0px)) + var(--spacing-lg));
+    --rm-dialog-bottom: calc(var(--rm-bottom, env(safe-area-inset-bottom, 0px)) + var(--spacing-lg));
+  }
+}
+/* the panel: a single dialog, or each of a stack's (the one behind shows 10 px below the front: the pile's PILE.y, held
+   back for the board's stacks of two). Its body column is the div that isn't the stack's surface. */
+.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet]) {
+  display: flex; flex-direction: column; max-height: calc(100dvh - var(--rm-dialog-top) - var(--rm-dialog-bottom)); }
+.rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet]) { max-height: calc(100dvh - var(--rm-dialog-top) - var(--rm-dialog-bottom) - 10px); }
+:is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) {
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+:is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) > *, :is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) > [data-dialog-step] > * { flex-shrink: 0; }
+:is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) > [data-dialog-scroll], :is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) > [data-dialog-step] > [data-dialog-scroll] {
+  flex-shrink: 1; min-height: min(5rem, 20dvh); overflow-y: auto; overscroll-behavior: contain;
+  margin-inline: calc(-1 * var(--spacing-md)); padding-inline: var(--spacing-md); }
+/* a body that scrolls shows where it's cut: a hairline above and below (T69's answer had them always) */
+.rmb [data-dialog-scroll][data-scrolls] { border-block: 1px solid var(--color-border-subtle); padding-block: var(--spacing-sm); }
+.rmb [data-answer-scroll] { border-block: 1px solid var(--color-border-subtle); padding-block: var(--spacing-sm); }
+
+/* ---- the release dialog (T87): Release is green. levain has no success Button (levain-ds GAPS.md): the primary Button
+   in the success tone by className, the tone's strong colour under the inverted text (dark on light green in dark mode,
+   light on dark green in light), both past 4.5:1. ---- */
+/* Assess on an idea (T99): an outline Button in levain's info tone (levain's Button has no tone: by className), apart from
+   Queue (primary) and Start (outline, neutral); the card's "Assessing…" is quiet, in the same tone */
+.rmb .assess-button { color: var(--color-info-fg); }
+.rmb .assessing { color: var(--color-info-fg); }
+/* the release dialog's "Releasing…" line (T144): the Release button's green, the mark following the text colour */
+.rmb .releasing-line { color: var(--color-success-fg); }
+.rmb .release-go { background-color: var(--color-success-fg); border-color: var(--color-success-fg); color: var(--color-text-inverted); }
+
+/* an answer's Markdown table (T69): hairline rows, the head muted; wider than the answer, it scrolls sideways */
+.md .md-table { overflow-x: auto; }
+.md table { border-collapse: collapse; font-size: 0.875em; min-width: 100%; }
+.md th, .md td { padding: 0.375rem 0.75rem 0.375rem 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--color-border-subtle); overflow-wrap: normal; min-width: 8rem; }
+.md th { font-weight: 600; color: var(--color-text-secondary); }
+.md tr:last-child td { border-bottom: 0; }
+
+/* the Questions list's archive link (T69): quiet, muted words at its foot, its text on the column's one left edge (T67, T135: the
+   cards' edge, its hover's room pulled out into the column's padding); and a link-styled button (an idea's
+   question, a question's idea), underlined as .ref is */
+.rmb .archive-link { padding: 0.125rem var(--spacing-2xs); margin-inline: calc(-1 * var(--spacing-2xs)); border-radius: 0.375rem; color: var(--color-text-muted); cursor: pointer;
+  transition: color var(--rm-quick) var(--rm-ease-out), background-color var(--rm-quick) var(--rm-ease-out); }
+@media (hover: hover) { .rmb .archive-link:hover { color: var(--color-text-default); background-color: var(--rm-hover); } }
+.rmb .archive-link:focus-visible, .rmb .ref-button:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.rmb .ref-button { color: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: var(--color-border-emphasis); text-underline-offset: 0.2em; }
+@media (hover: hover) { .rmb .ref-button:hover { color: var(--color-text-default); } }
+
+/* New idea / New question (T136): a full-width row at the top of its cards, the card's corners and hairline edge, no
+   fill; its words muted, the + before them. Open, its place is held at its size while the dialog grown from it shows */
+.rmb .new-button { display: flex; align-items: center; justify-content: center; gap: var(--spacing-2xs); min-height: 2.75rem; border-radius: var(--radius-lg, 0.5rem);
+  box-shadow: var(--rm-edge); color: var(--color-text-muted); font-size: var(--rm-xs); font-weight: 500; cursor: pointer;
+  transition: color var(--rm-quick) var(--rm-ease-out), background-color var(--rm-quick) var(--rm-ease-out); }
+.rmb div.new-button { box-shadow: none; cursor: default; }
+/* light: the subtle hairline is lost on the grey column, so the edge is the default border, as the column's hairlines are */
+html:not(.dark) .rmb button.new-button { box-shadow: inset 0 0 0 1px var(--color-border-default); }
+@media (hover: hover) { .rmb .new-button:hover { color: var(--color-text-default); background-color: var(--rm-hover); } }
+.rmb .new-button:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+
+/* Queued's drop box (T134): while an Ideas card in the hand is over Queued with New empty, New holds a box a card's
+   height, dashed as the empty Your work is (the board's empty-state style) */
+.rmb .queued-drop { border: 1px dashed var(--color-border-emphasis); border-radius: var(--radius-lg, 0.5rem); min-height: 2.75rem; }
+
+/* ---- the phone menu (T237) ----
+   Its ground: the raised surface the cards sit on, a step up from the board in dark (D-T237bg; the other options were canvas, section, elevated) */
+.rmb { --rm-menu-bg: var(--color-surface-card); }
+/* the Usage row holds the bar's ring; with no usage records (no Omarchy) there's no ring, and no row */
+.rmb [data-menu-row='usage']:not(:has(.pool)) { display: none; }
+/* the Projects sub menu's marks keep their slots as the switcher's do, so each project's ring lines up (T237 review) */
+.rmb [data-menu-project] .marks { display: inline-flex; flex: none; gap: 0.25rem; }
+.rmb [data-menu-project] .marks .slot { display: inline-flex; flex: none; width: 14px; justify-content: center; }

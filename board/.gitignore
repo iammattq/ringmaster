@@ -1,0 +1,7 @@
+node_modules/
+dist/
+dist-demo/
+demo-data/
+dist-phone/
+dist-sample/
+dist-preview/

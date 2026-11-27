@@ -1,0 +1,154 @@
+#!/usr/bin/env node
+// Puts a decide item on the designer's queue, after reading the ledger: it prints the three settled
+// decisions nearest the question, and adds the item only if it says why it isn't one of them, either
+// `supersedes: "D###"` (the designer is asked to change a settled answer) or `newBecause: "<one line>"`.
+//
+//   ringmaster ask '{"id":"D203","feature":"Mixer","title":"…","q":"…","rec":"…","options":["A","B"],"newBecause":"…"}'
+//
+// `link` (optional) is what the designer opens to decide, shown as on a look: a file:// path or a localhost URL (a path in the
+// project that exists is turned into its file:// link, T239). A visual
+// decision (one that names a look, L###) without one gets a warning: the designer would have to find the look to answer it.
+//
+// `branch` (optional, a merge decide) is the branch the designer is asked to merge: it is stamped `head` with the branch's head
+// commit, kept through `ringmaster answer`, and the PM's tool guard refuses `git merge <branch>` if the branch has moved since
+// (core/merge-heads.mjs). A decide with a paired look (the look's `for`) needs no branch: the look's counts.
+// A decide with `branch` needs `kind` (T163, D-T163kind): "fix", "feature" or "breaking", the kind of the done line its
+// merge writes (the release planner bumps by it), so the doorbell's merge on "Merge" carries it with no PM step. A
+// decide a look pairs with (its `for`) may carry it too: the look takes its decide's.
+//
+// A decide with a `feature` also prints that feature's open Needs-work notes from looks (T195).
+// When a settled decision it prints is on the same feature and the designer answered it against the PM's rec (another
+// option, None, Stop or another round), the item is refused without `"meets": "D-xxx: <how this differs from what was
+// rejected>"` (a list for several), which goes on the end of its q for the designer to see (T202).
+//
+// T223 (PM review v0.15.0, finding 2): a decide whose title, q, options or rec use a team-internal word (INTERNAL) is
+// refused, naming the word: the designer reads all four, and doesn't know them (D-review0140: "What are harness cards?").
+//
+// Each item is stamped `asked` (now, T179; a run item by addRun): `ringmaster answer` puts it on the metrics log with the answer's time.
+//
+// `wake: true` (optional, T128) marks an item the PM waits on: when the doorbell acts on its answer itself (a routine
+// merge or answer), it rings the PM instead of only telling it in the next turn's digest. The same field works on a look
+// (`ringmaster looks add`) and on a run item.
+//
+//   ringmaster ask '{"kind":"run","id":"R-x","title":"…","what":"…","checked":"…","commands":["…"]}'   a run item instead (T142): something
+//        the designer runs by hand. It needs id, title and what; commands (optional, a list of command lines) are shown
+//        to copy. Added through addRun (core/queue-lib.mjs); no ledger read, since it asks nothing to decide.
+//        It needs `checked` too (T239, PM review v0.16.0 finding 2): one line, what is already installed or set up and how
+//        the step was checked to work; it goes on the end of its `what` ("Checked: …"), which the designer reads.
+//
+// A merge decide (with `branch`) whose words claim reviews passed ("two reviews passed") is read against the send-backs
+// logged for its branch (T239, finding 6): a warning when they claim more passes than the log allows, else the logged
+// rounds ("2 reviews: back, pass") to copy.
+import fs from "node:fs";
+import { DATA, LEDGER, PROJECT, QUEUE, needProject, rel } from "./paths.mjs";
+import { headOf } from "./merge-heads.mjs";
+import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
+import { addRun, fileLink, readJson, writeJson } from "./queue-lib.mjs";
+import { KINDS } from "./done.mjs";
+import { AREAS, eventsFile } from "./metrics-events.mjs";
+import { logPm } from "./pm-log.mjs";
+
+needProject();
+let item;
+try { item = JSON.parse(process.argv[2] ?? ""); } catch { console.error("usage: ask.mjs '<decide item json>' | ask.mjs '{\"kind\":\"run\",\"id\":…,\"title\":…,\"what\":…,\"commands\":[…]}'"); process.exit(2); }
+const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
+if (item?.kind === "run") {
+  const { kind, ...run } = item;
+  for (const k of ["id", "title", "what"]) if (!String(run[k] ?? "").trim()) { console.error(`a run item needs ${k}`); process.exit(1); }
+  // T239 (PM review v0.16.0, finding 2): what is already installed or set up, and how a member checked the step works
+  if (typeof run.checked !== "string" || !run.checked.trim()) { console.error(`${run.id} not added: a run item needs "checked": one line saying what is already installed or set up, and how the step was checked to work (a member ran it, or its first part). Two sign-in items cost the designer two rounds: one didn't say gemini was installed, the other couldn't work`); process.exit(1); }
+  run.checked = run.checked.trim().replace(/\s+/g, " ");
+  run.what = `${String(run.what).trimEnd()} Checked: ${run.checked}`;
+  if (run.commands === undefined) run.commands = [];
+  if (!Array.isArray(run.commands) || run.commands.some(c => typeof c !== "string" || !c.trim())) { console.error("a run item's commands are a list of command lines"); process.exit(1); }
+  const q = readJson(QUEUE, null);
+  if (!q) { console.error(`can't read ${QUEUE}`); process.exit(1); }
+  if (onQueue(q, run.id)) { console.error(`${run.id} is already on the queue`); process.exit(1); }
+  if (!addRun(QUEUE, run)) { console.error(`${run.id} not added`); process.exit(1); }
+  logPm(`Asked the designer to run ${run.id}: ${run.title}`, "waiting");
+  console.log(`${run.id} added (run)`);
+  process.exit(0);
+}
+// kind: "run", or a decide's: left out or "decide", or its done line's kind (T163)
+if (item?.kind !== undefined && item.kind !== "decide" && !KINDS.includes(item.kind)) { console.error(`kind is "run", "fix", "feature" or "breaking" (a decide's done line), or left out (a decide), not ${JSON.stringify(item.kind)}`); process.exit(2); }
+if (item.kind === "decide") delete item.kind;
+for (const k of ["id", "title", "q"]) if (!item[k]) { console.error(`a decide item needs ${k}`); process.exit(1); }
+// T223: the team's own words, refused in what the designer reads (whole words, any case)
+// T239 (PM review v0.16.0, finding 3): "trust bypassed" in a rec; the rest are the same kind of word
+const INTERNAL = ["harness card", "H card", "tier", "look gate", "decide item", "Stop guard", "doorbell", "trust", "bypass", "hook", "guard", "worktree"];
+const shown = [item.title, item.q, item.rec, ...(Array.isArray(item.options) ? item.options : [item.options])]
+  .map(x => (typeof x === "string" ? x : x === undefined ? "" : JSON.stringify(x))).join("\n");
+const internal = INTERNAL.filter(w => new RegExp(`\\b${w.replace(/ /g, "\\s+")}\\b`, "i").test(shown));
+if (internal.length) {
+  const said = internal.map(w => `"${w}"`), list = said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said.at(-1)}` : said[0];
+  console.error(`${item.id} not added: it says ${list}, the team's own ${internal.length > 1 ? "words" : "word"}, which the designer doesn't know. Put ${internal.length > 1 ? "them" : "it"} in plain words (what the work is or does) in the title, q, options and rec.`);
+  process.exit(1);
+}
+if (item.branch !== undefined && item.kind === undefined) { console.error(`${item.id} not added: a merge decide (with "branch") needs "kind": "fix", "feature" or "breaking", the kind of the done line its merge writes`); process.exit(1); }
+// T180: its merge refuses a fix without an area, so a fix decide with a branch carries a valid one
+if (item.area !== undefined && !AREAS.includes(item.area)) { console.error(`${item.id} not added: "area" is "harness" or "board", not ${JSON.stringify(item.area)}`); process.exit(1); }
+if (item.branch !== undefined && item.kind === "fix" && item.area === undefined) { console.error(`${item.id} not added: a fix decide with "branch" needs "area": "harness" or "board", what broke (its merge logs the repair); add "fixes": "<code>" or "old" if it repairs one`); process.exit(1); }
+const text = `${item.title} ${item.q}`;
+const near = nearest(text, 3, undefined, e => !isUnknown(e));
+const hints = nearest(text, 2, undefined, isUnknown);
+const show = n => `  [${n.feature}] ${formatEntry(n.entry).slice(2)}`;
+console.log(near.length ? "Nearest settled decisions:\n" + near.map(show).join("\n") : `No settled decision near it in ${rel(LEDGER)}.`);
+if (hints.length) console.log("Asked before, answer unknown (hints only, not decisions):\n" + hints.map(show).join("\n"));
+// the designer's open Needs-work notes on the feature (T195: a look's notes, in the ledger since `ringmaster answer`)
+// (T202: under "General", only its own lineage's: its code's and its branch's)
+const notes = notesFor(item);
+if (notes.length) console.log(`Needs-work notes on ${[...new Set(notes.map(n => n.by))].join(" and ")}, still open:\n` + notes.map(n => `  ${formatEntry(n.entry).slice(2)}`).join("\n"));
+if (!item.supersedes && !String(item.newBecause ?? "").trim()) {
+  console.error(`Not added. If one of these answers it, use that answer instead of asking. Otherwise add "supersedes": "D###" or a one-line "newBecause".`);
+  process.exit(1);
+}
+// T202: a settled answer printed above, on the item's feature, that turned the PM's rec down: the item says how it differs.
+// Not a merge decide (one with a branch): its "One more round" is the designer asking for that round.
+let meets;
+try { meets = item.branch === undefined ? meetsNote(item.id, item.meets, turnedDownNear(near, item.feature)) : ""; } catch (e) { console.error(e.message); process.exit(1); }
+if (meets && !String(item.q).includes(meets)) item.q = `${String(item.q).trimEnd()}\n\n${meets}`;
+// T239 (finding 9): a repo-relative path that exists becomes its file:// link instead of a refusal
+if (item.link !== undefined) item.link = fileLink(item.link, PROJECT);
+if (item.link !== undefined && !/^(file:\/\/|https?:\/\/)/.test(String(item.link))) { console.error(`link should be a file:// path or a localhost URL, not ${item.link}`); process.exit(1); }
+if (item.branch !== undefined) {
+  const claim = reviewClaim(`${item.title}\n${item.q}\n${item.rec ?? ""}`, sendBacks(item.branch));
+  if (claim) console.log(claim);
+  const head = headOf(PROJECT, item.branch);
+  if (!head) { console.error(`branch ${item.branch} not found: ${item.id} not added`); process.exit(1); }
+  item.head = head;
+}
+const looks = String(`${item.title} ${item.q} ${item.rec ?? ""}`).match(/\bL\d{2,}\b/g);
+if (!item.link && looks) console.log(`Warning: ${item.id} names ${[...new Set(looks)].join(", ")} but has no "link": add the look's link so the designer can open it from the item.`);
+const q = readJson(QUEUE, null);
+if (!q) { console.error(`can't read ${QUEUE}`); process.exit(1); }
+if (onQueue(q, item.id)) { console.error(`${item.id} is already on the queue`); process.exit(1); }
+item.asked = new Date().toISOString(); // when it was asked, for the metrics log's time to answer (T179)
+q.decide = [...(q.decide ?? []), item];
+writeJson(QUEUE, q);
+logPm(`Asked the designer ${item.id}: ${item.title}`, "waiting");
+console.log(`${item.id} added`);
+
+/** The send-backs logged for `branch` (T179's metrics events, {kind: "back", branch}), oldest first. */
+function sendBacks(branch) {
+  let lines = [];
+  try { lines = fs.readFileSync(eventsFile(DATA), "utf8").split("\n"); } catch {}
+  return lines.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(e => e?.kind === "back" && e.branch === branch);
+}
+
+/**
+ * T239 (PM review v0.16.0, finding 6: D-T235m said "two reviews passed", but the first sent the card back): what a merge
+ * decide's words claim about its reviews, against the send-backs logged for its branch. The log has a send-back's
+ * verdict, not a pass's, so the rounds it knows are the send-backs then the pass this decide asks to merge on. "" when
+ * the words claim nothing; a warning when they claim more passes than that; else the logged rounds, to copy.
+ */
+function reviewClaim(text, backs) {
+  const words = { one: 1, two: 2, three: 3, four: 4, five: 5, both: 2 };
+  const m = /\b(?:(\d+|one|two|three|four|five|both|all)\s+)?(?:\w+\s+)?(reviews?)\s+(?:have\s+|all\s+|both\s+)?pass(?:ed|es)?\b/i.exec(text);
+  if (!m) return "";
+  const said = m[0].trim();
+  const n = m[1] ? (Number(m[1]) || words[m[1].toLowerCase()] || Infinity) : m[2].toLowerCase() === "reviews" ? 2 : 1;
+  const rounds = [...backs.map(() => "back"), "pass"];
+  const logged = `${rounds.length} review${rounds.length > 1 ? "s" : ""}: ${rounds.join(", ")}`;
+  if (backs.length && n > 1) return `Warning: it says "${said}", but ${backs.length} send-back${backs.length > 1 ? "s are" : " is"} logged for this branch (${backs.map(b => b.at?.slice(0, 16).replace("T", " ")).join(", ")}): the logged rounds are "${logged}". Say that instead (ringmaster withdraw, then ask again).`;
+  return `Logged for this branch: "${logged}" (send-backs from the metrics log, then this pass). It says "${said}": copy the logged rounds if they differ.`;
+}

@@ -1,0 +1,108 @@
+{
+ "note": "A made-up done[] history with the shapes the Completed tab must place: unreleased commits, a line above every release line, release lines with lines under them, commits placed by their first tag, tags no line landed in, and a release whose deploy failed (v0.6.0, replaced by v0.6.1).",
+ "done": [
+  "item 1 (83ca329c)",
+  "item 2 (e8f575dc)",
+  "item 3 (5b764718)",
+  "item 4 (6a79e96c)",
+  "item 5",
+  "v0.7.0 released item 6",
+  "item 7",
+  "item 8",
+  "item 9",
+  "item 10",
+  "item 11",
+  "item 12",
+  "item 13 (2270fb94)",
+  "item 14 (89165b34)",
+  "v0.6.1 released item 15",
+  "item 16",
+  "item 17",
+  "item 18",
+  "item 19",
+  "item 20",
+  "v0.6.0 released item 21",
+  "item 22",
+  "item 23",
+  "item 24",
+  "v0.5.0 released item 25",
+  "item 26",
+  "item 27",
+  "item 28",
+  "item 29",
+  "item 30 (6667b4b2)",
+  "item 31 (627b99d6)",
+  "v0.2.0 released item 32",
+  "item 33",
+  "item 34",
+  "item 35",
+  "item 36",
+  "item 37",
+  "item 38",
+  "v0.1.1 released item 39",
+  "item 40",
+  "item 41",
+  "item 42",
+  "v0.1.0 released item 43",
+  "item 44",
+  "item 45"
+ ],
+ "tags": [
+  {
+   "tag": "v0.1.0",
+   "date": "2025-03-02"
+  },
+  {
+   "tag": "v0.1.1",
+   "date": "2025-03-03"
+  },
+  {
+   "tag": "v0.2.0",
+   "date": "2025-03-07"
+  },
+  {
+   "tag": "v0.3.0",
+   "date": "2025-03-08"
+  },
+  {
+   "tag": "v0.4.0",
+   "date": "2025-03-10"
+  },
+  {
+   "tag": "v0.4.1",
+   "date": "2025-03-10"
+  },
+  {
+   "tag": "v0.5.0",
+   "date": "2025-03-14"
+  },
+  {
+   "tag": "v0.6.0",
+   "date": "2025-03-15"
+  },
+  {
+   "tag": "v0.6.1",
+   "date": "2025-03-15"
+  },
+  {
+   "tag": "v0.7.0",
+   "date": "2025-03-20"
+  }
+ ],
+ "commits": {
+  "83ca329c": null,
+  "e8f575dc": null,
+  "5b764718": null,
+  "6a79e96c": null,
+  "2270fb94": "v0.7.0",
+  "89165b34": "v0.7.0",
+  "6667b4b2": "v0.4.1",
+  "627b99d6": "v0.4.1"
+ },
+ "notShipped": [
+  {
+   "version": "0.6.0",
+   "replacedBy": "0.6.1"
+  }
+ ]
+}

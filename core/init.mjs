@@ -1,0 +1,57 @@
+#!/usr/bin/env node
+// `ringmaster init`: sets a project up for the harness. Run in the project's main checkout (or any folder of its repo).
+// It only adds files, and only those that are missing: never CLAUDE.md, AGENTS.md, .claude/ or anything else there.
+//
+//   ringmaster init [--data <dir>] [--name <name>]
+//
+//   .ringmaster/config.json   { name, dataDir }; edit it for roles, install, allowedTools, wholeSuite… (playbook/CONFIG.md)
+//   <data>/decided.md         the decisions ledger (committed)
+//   <data>/tasks/             the briefs (committed)
+//   <data>/decisions.json, decisions-answers.json, team-status.json   the queue, the answers, the board
+//   .ringmaster/.gitignore    keeps the queue, board, to-dos, inbox and watch files out of git (D211), when the data is
+//                             in .ringmaster/
+// and registers the project with the machine (~/.config/ringmaster/config.json), so the watchdog looks at it.
+import fs from "node:fs";
+import path from "node:path";
+
+const args = process.argv.slice(2);
+const opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
+const { findProject } = await import("./paths.mjs");
+const project = process.env.RINGMASTER_PROJECT || findProject() || process.cwd();
+process.env.RINGMASTER_PROJECT = project;
+const dataDir = opt("--data") ?? ".ringmaster";
+const name = opt("--name") ?? path.basename(project);
+
+const made = [];
+const add = (rel, text) => {
+  const f = path.join(project, rel);
+  if (fs.existsSync(f)) return;
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, text);
+  made.push(rel);
+};
+const json = v => JSON.stringify(v, null, 2) + "\n";
+
+add(".ringmaster/config.json", json({ name, dataDir }));
+// the config on disk wins over the flags from here on (an existing project keeps its own data folder)
+const config = JSON.parse(fs.readFileSync(path.join(project, ".ringmaster/config.json"), "utf8"));
+const data = config.dataDir || ".ringmaster";
+if (path.normalize(data) === ".ringmaster") {
+  add(".ringmaster/.gitignore", ["# volatile: the board writes these all day (D211)", "decisions.json", "decisions-answers.json", "team-status.json",
+    "todo.json", "next.json", "taken.json", "board-ids.json", "watch.json", "bell.jsonl", "questions.json", "question-answers.json", "inbox/", ""].join("\n"));
+}
+const { writeLedger } = await import("./ledger.mjs");
+const ledger = path.join(project, data, "decided.md");
+if (!fs.existsSync(ledger)) { fs.mkdirSync(path.dirname(ledger), { recursive: true }); writeLedger([], ledger); made.push(path.join(data, "decided.md")); }
+add(path.join(data, "tasks/.gitkeep"), "");
+add(path.join(data, "decisions.json"), json({ decide: [], look: [], run: [] }));
+add(path.join(data, "decisions-answers.json"), json({}));
+add(path.join(data, "team-status.json"), json({ updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] }));
+
+const { MACHINE_FILE } = await import("./paths.mjs");
+const { readJson, writeJson } = await import("./queue-lib.mjs");
+const m = readJson(MACHINE_FILE, {});
+if (!(m.projects ?? []).includes(project)) { m.projects = [...(m.projects ?? []), project]; writeJson(MACHINE_FILE, m); }
+
+console.log(made.length ? `ringmaster init: ${project}\n${made.map(f => `  added ${f}`).join("\n")}` : `ringmaster init: ${project} is set up already`);
+console.log(`  registered with ${MACHINE_FILE}`);

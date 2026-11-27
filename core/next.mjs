@@ -1,0 +1,232 @@
+#!/usr/bin/env node
+// The designer's approved queue for the PM, next.json in the data folder. The board adds to it (Queue on a to-do, or
+// a line typed into Queued) and shows it in Queued; the PM takes an item off when it starts it, and
+// puts it on the board as its `now`. An item the PM can't start yet is held with its reason (`hold: {reason, at}`),
+// which the board shows on its card; the PM's turn guard won't let the PM idle on an item that is neither (D275).
+//
+//   ringmaster next              list, oldest first, numbered, each hold's reason beside it
+//   ringmaster next take <n|id> [--as <ID>] [--tier S|V|L|H]  remove item n (from the list as it stands now), or the one with
+//                                that card number, print it, and record it in taken.json under its card number (or <ID>: the brief
+//                                is <ID>-…), with its screenshots (`images`), so a merge decide can show the card it came from (T73),
+//                                and its tier (T104, core/tiers.mjs: set once, here; `team` and `merge` read it). An H card is refused
+//                                while two run, or one whose Touches overlap its own, naming them, and held after it
+//   ringmaster next add '<text>' [--category <name>] [--hold "<reason>" [--after <ids>]]   a queued card from the PM (T65),
+//                                numbered at once like the board's; --hold holds it with its reason (the PM guard wants one
+//                                on every unstarted card); --category gives its category (T213)
+//   ringmaster next category                 the categories, each with its meaning (T213, core/categories.mjs)
+//   ringmaster next category <n|id> <name>   a queued card's category (the PM classifies every card queued, by the designer
+//                                or by `next add`; take refuses a card with none), or a taken card's
+//   ringmaster next category --new <name> "<meaning>"   a new category, kept in the data folder's categories.json
+//   ringmaster next hold <n|id> "<reason>" [--after T87,T108]   hold an item: why it isn't started yet; --after names the
+//                                cards it waits for (T116), each one on the queue, taken, carried by a member or finished
+//                                (a merge on main names it, or its taken card is finished or closed; never a done line,
+//                                T131); the board shows each one's state on the card. Show
+//                                only (D-T116): nothing unholds or starts itself when they merge
+//                                Both link every known card the reason names by themselves (T142), the set the PM guard
+//                                checks; a reason naming the harness line or a harness card gets a line suggesting --after harness
+//   ringmaster next hold <n|id> --after harness   hold an H card on the harness line (T132): the automatic H hold, which
+//                                follows whichever H cards run and lifts itself once fewer than two run and none overlaps
+//                                its Touches (D-harnessLine), so it is never re-held by hand when the running pair changes;
+//                                refused when the line has room now (take it with --tier H)
+//   ringmaster next unhold <n|id>            clear its hold
+//   ringmaster next close <id> "<why>"       finish a taken card without a merge (PM-only work, a review): its taken.json
+//                                entry keeps {closed: {why, at}} and the board stops listing it as started (T72). It writes
+//                                no done or ledger line: add a done line yourself when the work is a feature or a fix
+//   ringmaster next unqueue <n|id> "<why>"   take a queued card (not taken) off the queue without starting it (T239, PM
+//                                review v0.16.0 finding 9): it goes into unqueued.json in the data folder with its why, and
+//                                on the PM's log
+//   ringmaster next sweep [--dry]            one-off (T114): mark finished every taken card a board done line names in its
+//                                final parenthetical and no merge on main does, as progression used to infer; a card a
+//                                member still carries is skipped and said. --dry lists and writes nothing
+//
+// Every run first brings the automatic holds up to date (T104, core/tiers.mjs refreshHolds): a queued card whose brief's
+// Touches overlap a running branch's diff or brief is held after it ("after T87, same board/src/ly1/Board.tsx"), and the
+// hold clears once that card is merged or closed.
+import { BOARD, DATA, NEXT, PROJECT, STATE, TAKEN, needProject, projectPaths } from "./paths.mjs";
+import { addCategory, categoryNamed, namesOf, readCategories } from "./categories.mjs";
+import { numberAll } from "./board/ids.mjs";
+import { readJson, writeJson } from "./queue-lib.mjs";
+import { unhold } from "./board/actions.mjs";
+import { H_MAX, TIERS, briefOf, harnessBlock, mainMerges, harnessHold, holdDrift, knownCodes, parseAfter, refreshHolds } from "./tiers.mjs";
+import { finalCodes, markFinished, progression } from "./board/progress.mjs";
+import { logPm } from "./pm-log.mjs";
+
+const USAGE = 'usage: ringmaster next [sweep [--dry] | add \'<text>\' [--category <name>] [--hold "<reason>" [--after <ids>]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids>] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>"]';
+needProject();
+/** Cards taken off the queue unstarted, each with {unqueued: {why, at}} (T239). */
+const UNQUEUED = `${DATA}/unqueued.json`;
+const list = readJson(NEXT, []);
+if (Array.isArray(list) && refreshHolds(list)) writeJson(NEXT, list);
+const args = process.argv.slice(2);
+const tierAt = args.indexOf("--tier");
+const tier = tierAt >= 0 ? String(args.splice(tierAt, 2)[1] ?? "").toUpperCase() : undefined;
+const asAt = args.indexOf("--as");
+const as = asAt >= 0 ? args.splice(asAt, 2)[1] : undefined;
+const catAt = args.indexOf("--category");
+const catGiven = catAt >= 0 ? args.splice(catAt, 2)[1] : undefined;
+const categories = readCategories(DATA);
+const holdAt = args.indexOf("--hold");
+const holdWhy = holdAt >= 0 ? args.splice(holdAt, 2)[1] : undefined;
+const afterAt = args.indexOf("--after");
+const after = afterAt >= 0 ? parseAfter(args.splice(afterAt, 2)[1]) : undefined;
+const [cmd, n, reason] = args;
+let block;
+// by its card number (T12), or by its place in the list as it stands now; -1 if neither
+const at = list.findIndex(x => x.id && x.id === n);
+const index = at >= 0 ? at : Number(n) >= 1 && Number(n) <= list.length ? Number(n) - 1 : -1;
+/** --after's cards, checked (T116): each must be known, and not the card itself; else refused, naming what was looked at. */
+function checkAfter(self) {
+  if (afterAt < 0) return {};
+  if (!after.length) { console.error(`ringmaster next ${cmd}: --after needs card codes (--after T87,T108)`); process.exit(2); }
+  const known = knownCodes({ list });
+  const bad = after.filter(c => c === self || !known.has(c));
+  if (bad.length) {
+    console.error(`ringmaster next ${cmd}: ${bad.map(c => c === self ? `${c} is this card` : `${c} isn't a known card`).join("; ")}. Looked on the queue, the taken cards, the members' work and main's merges.`);
+    process.exit(2);
+  }
+  return { after };
+}
+/** A hold's links (T142, D-review080): --after's cards, checked, plus every known card its reason names, the same set
+ *  the PM guard's check (holdDrift) asks for, so a fresh hold never costs a guard turn. */
+function linksFor(why, self) {
+  const links = checkAfter(self);
+  const named = holdDrift({ reason: why, after: links.after ?? [] }, knownCodes({ list }), self);
+  return named.length ? { after: [...(links.after ?? []), ...named] } : links;
+}
+/** A reason that names the harness line (or a harness card) but isn't on it: one line suggesting --after harness. */
+const harnessHint = (why, id) => (/\bharness (line|card)/i.test(why ?? "")
+  ? `\nIts reason names the harness line: to hold it there instead (it lifts itself when the line has room), ringmaster next hold ${id} --after harness`
+  : "");
+const afterWords = (h) => (h.after?.length ? ` (after ${h.after.join(", ")})` : "");
+/** A name that isn't a category: refused, naming the list (T213). */
+const notCategory = (name) => { console.error(`ringmaster next: ${JSON.stringify(name ?? "")} isn't a category (${categories.map(c => c.name).join(", ")}; a new one: ringmaster next category --new <name> "<meaning>")`); process.exit(2); };
+const category = catAt >= 0 ? categoryNamed(categories, catGiven) ?? notCategory(catGiven) : undefined;
+const catWord = (x) => (x.category ? `[${x.category}] ` : "");
+if (!cmd) {
+  console.log(list.length ? list.map((x, i) => `${i + 1}. ${x.id ? x.id + " " : ""}${catWord(x)}${x.text}  (queued ${x.at})${x.hold ? `\n   held: ${x.hold.reason}${afterWords(x.hold)}${x.hold.auto ? " (automatic)" : ""}` : ""}`).join("\n") : "Nothing queued.");
+} else if (cmd === "add") {
+  const text = args.slice(1).join(" ").replace(/\s+/g, " ").trim();
+  if (!text || (holdAt >= 0 && !holdWhy?.trim()) || (afterAt >= 0 && holdAt < 0)) { console.error('usage: ringmaster next add \'<text>\' [--hold "<reason>" [--after <ids>]]'); process.exit(2); }
+  const links = holdWhy?.trim() ? linksFor(holdWhy) : checkAfter();
+  const at = new Date().toISOString();
+  writeJson(NEXT, [...list, { text, at, ...(category ? { category } : {}), ...(holdWhy?.trim() ? { hold: { reason: holdWhy.trim(), at, ...links } } : {}) }]);
+  // its card number now, as the board gives one (core/board/ids.mjs)
+  const added = numberAll(projectPaths(PROJECT)).next.at(-1);
+  const id = added?.id ?? "<id>";
+  console.log(`Queued: ${added?.id ? added.id + " " : ""}${category ? `[${category}] ` : ""}${text}${holdWhy?.trim() ? ` (held: ${holdWhy.trim()}${afterWords(links)})${harnessHint(holdWhy, id)}` : ""}${category ? "" : `\nNo category yet: ringmaster next category ${id} <${namesOf(categories)}>`}`);
+} else if (cmd === "category" && n === "--new") {
+  try { addCategory(DATA, reason, args.slice(3).join(" ")); }
+  catch (e) { console.error(`ringmaster next category: ${e.message}`); process.exit(2); }
+  console.log(`New category: ${reason.trim()} (${args.slice(3).join(" ").trim()})`);
+} else if (cmd === "category" && !n) {
+  console.log(categories.map(c => `${c.name}: ${c.meaning}`).join("\n"));
+} else if (cmd === "category" && args.length === 3) {
+  // a queued card, or a taken one not finished (the board changes those too)
+  const name = categoryNamed(categories, reason) ?? notCategory(reason);
+  const taken = index >= 0 ? null : readJson(TAKEN, []);
+  const card = index >= 0 ? list[index] : taken.find(t => t.id === n && !t.closed && !t.finished);
+  if (!card) { console.error(`ringmaster next category: ${n} isn't a queued or taken card (${list.map(x => x.id).filter(Boolean).join(", ") || "none queued"})`); process.exit(2); }
+  card.category = name;
+  writeJson(taken ? TAKEN : NEXT, taken ?? list);
+  console.log(`Category: ${card.id ?? card.text} is ${name}`);
+} else if (cmd === "take" && index >= 0 && !list[index].category) {
+  // every taken card carries its category to the metrics (T213): classified first
+  const id = list[index].id ?? n;
+  console.error(`ringmaster next take: ${id} has no category. Classify it first: ringmaster next category ${id} <${namesOf(categories)}>`);
+  process.exit(1);
+} else if (cmd === "take" && asAt >= 0 && !as) {
+  console.error("usage: ringmaster next take <n|id> --as <ID>");
+  process.exit(2);
+} else if (cmd === "take" && tierAt >= 0 && !TIERS.includes(tier)) {
+  console.error("usage: ringmaster next take <n|id> --tier S|V|L|H (S small, V a look, L logic, H harness)");
+  process.exit(2);
+} else if (cmd === "take" && index >= 0 && tier === "H" && (block = harnessBlock(as || list[index].id, { touches: Array.isArray(list[index].touches) ? list[index].touches : [] }))) {
+  // at most H_MAX H cards at once, never two whose Touches overlap (D-harnessLine): refused, and held after the one it waits for
+  list[index].hold = harnessHold(block);
+  writeJson(NEXT, list);
+  const running = block.cards.map(t => `${t.id} ("${t.text}")`).join(" and ");
+  console.error(`ringmaster next take: ${block.cards.length === 1 ? `${running} is the harness card running` : `${running} are the harness cards running`}; H cards run ${H_MAX} at most, never overlapping. Held: ${list[index].hold.reason}`);
+  process.exit(1);
+} else if (cmd === "close") {
+  const taken = readJson(TAKEN, []);
+  const card = taken.find(t => t.id === n);
+  if (!card || !reason?.trim()) {
+    console.error(card ? 'usage: ringmaster next close <id> "<why>"' : `ringmaster next close: ${n ?? "(no id)"} isn't a taken card (${taken.filter(t => !t.closed).map(t => t.id).join(", ") || "none taken"})`);
+    process.exit(2);
+  }
+  card.closed = { why: reason.trim(), at: new Date().toISOString() };
+  writeJson(TAKEN, taken);
+  console.log(`Closed: ${card.id} (${card.closed.why})`);
+} else if (cmd === "unqueue") {
+  // off the queue unstarted (T239): kept with its why, never into taken.json
+  if (index < 0 || !reason?.trim()) {
+    console.error(index < 0 ? `ringmaster next unqueue: ${n ?? "(no id)"} isn't a queued card (${list.map(x => x.id).filter(Boolean).join(", ") || "none queued"})` : 'usage: ringmaster next unqueue <n|id> "<why>"');
+    process.exit(2);
+  }
+  const [item] = list.splice(index, 1);
+  const why = reason.trim(), at = new Date().toISOString();
+  writeJson(NEXT, list);
+  writeJson(UNQUEUED, [...readJson(UNQUEUED, []), { ...item, unqueued: { why, at } }]);
+  logPm(`Took ${item.id ? item.id + " " : ""}off the queue: ${why}`, "other");
+  console.log(`Unqueued: ${item.id ?? item.text} (${why})`);
+} else if (cmd === "sweep" && args.length <= 2 && (args.length === 1 || args[1] === "--dry")) {
+  sweep(args[1] === "--dry");
+} else if (cmd === "take" && index >= 0) {
+  // off the queue, and its hold with it
+  const [item] = list.splice(index, 1);
+  writeJson(NEXT, list);
+  const id = as || item.id;
+  if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(tier ? { tier } : {}), ...(item.images?.length ? { images: item.images } : {}) }]);
+  logPm(`Started ${id ? id + ": " : ""}${item.text.split("\n")[0]}`, "started");
+  console.log(item.text);
+} else if (cmd === "hold" && index >= 0 && after?.includes("HARNESS")) {
+  // the harness line (T132): the automatic H hold, checked again on every run
+  const item = list[index];
+  if (after.length > 1) { console.error("ringmaster next hold: --after harness stands alone (the harness line's hold follows whichever H cards run)"); process.exit(2); }
+  const b = harnessBlock(item.id, { touches: Array.isArray(item.touches) ? item.touches : [] });
+  if (!b) { console.error(`ringmaster next hold: the harness line has room for ${item.id ?? item.text} now (fewer than ${H_MAX} H cards run, none overlapping): take it, ringmaster next take ${item.id ?? n} --tier H`); process.exit(1); }
+  item.hold = harnessHold(b);
+  writeJson(NEXT, list);
+  console.log(`Held: ${item.id ?? item.text} on the harness line (${b.reason}); it lifts itself when the line has room`);
+} else if (cmd === "hold" && index >= 0 && reason?.trim()) {
+  const links = linksFor(reason, list[index].id);
+  list[index].hold = { reason: reason.trim(), at: new Date().toISOString(), ...links };
+  writeJson(NEXT, list);
+  console.log(`Held: ${list[index].id ?? list[index].text}${afterWords(links)}${harnessHint(reason, list[index].id ?? n)}`);
+} else if (cmd === "unhold" && index >= 0) {
+  unhold(list[index]);
+  writeJson(NEXT, list);
+  console.log(`Unheld: ${list[index].id ?? list[index].text}`);
+} else {
+  console.error(USAGE + (["take", "hold", "unhold"].includes(cmd) ? ` (there are ${list.length})` : ""));
+  process.exit(2);
+}
+
+
+/** The one-off sweep (T114): the old inference from done lines, written onto the cards as `finished: {by: "sweep"}`. */
+function sweep(dry) {
+  const taken = readJson(TAKEN, []), board = readJson(BOARD, { people: [] });
+  const done = Array.isArray(board.done) ? board.done : [];
+  // the members carrying work now (a now, with its brief's and its now's codes), as the board works them out
+  const { members } = progression({ people: board.people ?? [], registry: readJson(STATE + "/sessions.json", {}).members ?? [], briefs: (c) => briefOf(c) || null, next: [], taken: [], inbox: {}, queue: {}, merges: [] });
+  // a card a merge on main names is finished by that fact already: the sweep is for the rest
+  const merged = new Set(mainMerges().flatMap(finalCodes));
+  const marks = [], said = [];
+  let skipped = 0;
+  for (const t of taken) {
+    if (!t.id || t.closed || t.finished || merged.has(t.id)) continue;
+    const line = done.find(l => finalCodes(l).includes(t.id));
+    if (!line) continue;
+    const by = Object.entries(members).find(([, codes]) => codes.includes(t.id))?.[0];
+    if (by) {
+      const now = (board.people ?? []).find(p => String(p.who).split(" ")[0] === by)?.now;
+      said.push(`skipped ${t.id} (${t.text}): done line "${line}", but ${by} carries it (now "${now}")`);
+      skipped++;
+      continue;
+    }
+    said.push(`${dry ? "would finish" : "finished"} ${t.id} (${t.text}): done line "${line}"`);
+    marks.push(t.id);
+  }
+  if (!dry && marks.length) { markFinished(taken, marks, "sweep"); writeJson(TAKEN, taken); }
+  console.log([...said, dry ? `${marks.length} to finish, ${skipped} skipped (dry run: nothing written)` : `${marks.length} finished, ${skipped} skipped`].join("\n"));
+}

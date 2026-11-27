@@ -1,0 +1,15 @@
+# The team watchdog: brings the harness copy up to Ringmaster's main, then looks at every agent on the board of every
+# registered project and writes each one's watch.json. Installed by `ringmaster install`; run every 5 min by the .timer.
+[Unit]
+Description=Ringmaster team watchdog
+
+[Service]
+Type=oneshot
+# The folders of the node and pnpm that ran `ringmaster install`, so the timer finds the same ones.
+Environment=PATH=@TOOL_DIRS@:/usr/local/bin:/usr/bin:/bin
+# Marks the timer's sync: it doesn't wait for the board page (built in the background) and keeps the spacing of a
+# failed page's retries (bin/ringmaster, page_due).
+Environment=RINGMASTER_SYNC_TIMER=1
+# A failed sync is recorded in sync.json (red on the board); the watchdog still runs from the last good copy.
+ExecStartPre=-%h/.local/share/ringmaster/current/bin/ringmaster sync
+ExecStart=%h/.local/share/ringmaster/current/bin/ringmaster watchdog

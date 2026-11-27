@@ -1,0 +1,96 @@
+{
+  "decide": [
+    {
+      "id": "D15",
+      "title": "Merge: search under 100 ms (B5)",
+      "branch": "feat/b5-search-speed",
+      "q": "Search answers in under 100 ms on the large fixture, checked on feat/b5-search-speed. Merge it to main?",
+      "rec": "Merge",
+      "options": [
+        "Merge",
+        "Wait"
+      ]
+    },
+    {
+      "id": "D16",
+      "title": "Merge: settings, grouped and searchable (B3 + B4)",
+      "branch": "feat/b3-b4-settings",
+      "q": "The settings page in groups, with a search that finds a setting by any word in its label. Merge both to main?",
+      "rec": "Merge",
+      "options": [
+        "Merge",
+        "Wait"
+      ]
+    }
+  ],
+  "look": [
+    {
+      "id": "L9",
+      "for": "D15",
+      "title": "Search results, before and after",
+      "what": "The search page on the large fixture: results show as you type, no spinner. Compare with the target.",
+      "branch": "feat/b5-search-speed",
+      "verifiedAt": "71c0d3e2",
+      "screenshot": "screenshot.jpg",
+      "target": "target.jpg"
+    }
+  ],
+  "taken": [
+    {
+      "id": "B3",
+      "text": "The settings page, grouped and searchable",
+      "at": "2026-01-15T13:35:00.000Z"
+    },
+    {
+      "id": "B4",
+      "text": "Settings search: find a setting by any word in its label",
+      "at": "2026-01-15T13:36:00.000Z"
+    },
+    {
+      "id": "B5",
+      "text": "Search results under 100 ms on the large fixture. Right now it spins for a second on every letter, see the screenshot",
+      "at": "2026-01-15T12:15:00.000Z",
+      "images": [
+        "screenshot.jpg"
+      ]
+    }
+  ],
+  "origins": {
+    "D15": [
+      {
+        "code": "B5",
+        "text": "Search results under 100 ms on the large fixture. Right now it spins for a second on every letter, see the screenshot",
+        "at": "2026-01-15T12:15:00.000Z",
+        "images": [
+          "screenshot.jpg"
+        ],
+        "from": "card"
+      }
+    ],
+    "D16": [
+      {
+        "code": "B3",
+        "text": "The settings page, grouped and searchable",
+        "at": "2026-01-15T13:35:00.000Z",
+        "from": "card"
+      },
+      {
+        "code": "B4",
+        "text": "Settings search: find a setting by any word in its label",
+        "at": "2026-01-15T13:36:00.000Z",
+        "from": "card"
+      }
+    ],
+    "L9": [
+      {
+        "code": "B5",
+        "text": "Search results under 100 ms on the large fixture. Right now it spins for a second on every letter, see the screenshot",
+        "at": "2026-01-15T12:15:00.000Z",
+        "images": [
+          "screenshot.jpg"
+        ],
+        "from": "card"
+      }
+    ]
+  }
+}

@@ -1,0 +1,577 @@
+#!/usr/bin/env node
+// Tool-call hooks. Wired in core/settings/pm-settings.json for the PM and in core/settings/team-settings.json for team
+// sessions; reads the hook input on stdin.
+//
+// PreToolUse on Agent, PM only: in-process sub-agents are invisible to the designer, so the PM may start only read-only
+// kinds (READ_ONLY), at most MAX_RUNNING at once. Build work goes to a visible team session (`ringmaster team`). Every
+// spawn, and every sub-agent's end (SubagentStop), is logged to STATE/agents.jsonl; the watchdog puts the running ones
+// in watch.json and the board shows them with their age.
+//
+// On an /ask turn (the doorbell's frame, ASK_FRAME), a background sub-agent is refused (T239, PM review v0.16.0, finding
+// 1): the board keeps only the /ask turn's own reply, so an answer that comes on a later turn never reaches the designer.
+//
+// PreToolUse on SendMessage, PM only: no idle notices. The inbox (core/report.sh) and the watchdog say when a member
+// finishes or stalls, so `notify_when_idle` only adds turns to the PM's context.
+//
+// PreToolUse on Bash, every session, every project (D260): nothing heavy on the laptop, the designer's working machine,
+// while the PC is up (D262): with no PC set up, or <state>/pc-down.json there (heavy.mjs notePc), all of this is allowed;
+// the PM's D261 refusals below hold either way.
+// Refused by default, config or not, with the `ringmaster heavy <label> --kind … --on pc <command>` that runs it on the PC:
+//   - whole suites: `pnpm|npm|yarn (run )?test`, `vitest` or `jest` with no files;
+//   - builds: `pnpm|npm|yarn (run )?build[:x]`, `vite build`, `tsc -b|--build`, `next build`;
+//   - headless browsers: `playwright` (but `install`), `chromium|chrome … --headless`, node/sh running an `e2e/` script
+//     (the board's board/e2e/; not fixture-server.mjs, which only serves), node with playwright or puppeteer in the line.
+// In the PM's session (RINGMASTER_PM=1) also every test run (files or not), every typecheck (`tsc`, a `typecheck`
+// script) and a suite through a wrapper (`ringmaster heavy --kind suite`), even on the PC and past
+// the config's `allow`/`allowCwd` (no release exception): the member runs those (D261).
+// Allowed: anything inside `ringmaster heavy … --on pc`, `claude plugin test` (the PC has no Claude Code: D266),
+// `tsc --noEmit`, tests with files (`vitest run --maxWorkers=2 <files>`), `pnpm install`. The config's `wholeSuite` adds
+// to the list or loosens it:
+//   "wholeSuite": {
+//     "scripts":   ["test:all"],                 package scripts that always run the whole suite
+//     "deny":      ["\\bnode\\s+\\S*tools/\\S*-view\\.mjs\\b"],  regexes: a part (between && ; | ||) that matches is refused
+//     "wrappers":  { "heavy.sh": { "args": 1, "flags": ["--kind", "--on", "--out"] } },
+//                                                commands that run another command after `args` words and these flags
+//     "allow":     ["^cd /tmp/rel-main\\b"],     regexes: a whole command that matches is allowed
+//     "allowPart": ["heavy\\.sh\\b.*\\s--on pc\\b"],  regexes: a part (between && ; | ||) that matches is allowed
+//     "allowCwd":  ["/tmp/rel-main"]             folders (and below) where all of it is allowed
+//   }
+//
+// PreToolUse on Bash, every session (T195, D-codexbudget): a bare `codex exec` / `codex e` is refused, naming
+// `ringmaster codex <card> -- <args>`, which runs it on the card's budget (core/codex.mjs). The wrapper spawns codex
+// itself, outside any Bash call, so only a hand-typed run meets this (bareCodex).
+//
+// PreToolUse on Bash, outside the PM's session (T195): a line that sets or exports RINGMASTER_PM is refused (setsPmEnv):
+// it would pass `ringmaster codex go` and `ringmaster reviewed` off as the PM's.
+//
+// PreToolUse on Write/Edit/MultiEdit/NotebookEdit and Bash, in an agy member's session (RINGMASTER_AGY_NAME, T235): a
+// write to .agents/ is refused (writesAgents, the call's cwd resolved): it holds the member's hooks (core/agy-member.mjs),
+// which load these checks. A deterrent: the launcher's backstop kills a run whose hooks file changes.
+//
+// PreToolUse on Bash, members only (T117): an unbounded wait is refused, `until …`/`while …` with `sleep`, or `tail -f`,
+// unless it carries `timeout <n>` or the loop has its own deadline (unboundedWait). The refusal names the fix.
+//
+// PreToolUse on Bash, PM only (T48, D324): `git merge … <branch>` is refused if the branch has a recorded head (the newest decide
+// or look naming it, kept by `ringmaster answer`: core/merge-heads.mjs) and has moved since. The message lists the new commits.
+// A branch with no recorded head merges, with a note on stderr. Read from the command line: the words after `merge` that aren't
+// flags or flag values; a branch given as a variable or `$(…)` can't be read and isn't checked.
+// The laptop and test-run checks read the commands a line runs (commandText, T120): quoted text and a heredoc's body are
+// only carried, but `bash -c "…"`, `eval "…"`, a `$(…)` in double quotes and a heredoc a shell reads are run, and count.
+// A deterrent, not a sandbox: a script file, or code that runs a suite itself (`node -e "execSync(…)"`), gets past it.
+//
+// PreToolUse on AskUserQuestion, PM only (T171): refused. The designer isn't watching the PM's window: a dialog there sat
+// 75 minutes (pm-penumbral, 2026-11-25) while the doorbell queued answers it never saw. A question goes on the board:
+// `ringmaster ask` (a decide) or a run item. Members' sessions aren't sent here (their questions go by report.sh).
+//
+// PreToolUse on Write, PM only (T101): a new brief (`<data>/tasks/<ID>-<slug>.md` that doesn't exist yet) is refused:
+// briefs start from `ringmaster new-task`, which fills Settled from the ledger and catches a duplicate. Editing a brief
+// new-task made is fine.
+//
+// PreToolUse on Bash, PM only (T221): `ringmaster looks add` or `ringmaster ask` piped into `tail` or `head` is refused
+// (gatePipedToTail): the pipeline's exit is tail's, so a refusal (exit 1, on stderr) reads as success. Three looks
+// (L-T201b, L-T203, L-T208) were refused unseen that way in v0.14.0.
+//
+// PreToolUse on Bash, PM only (T101): a command that writes the board's team-status.json itself (writeFileSync and the
+// like, `>` onto it, sed -i, tee, mv/cp onto it) is refused: `ringmaster done` adds a done line, `ringmaster status` sets
+// a `now`. Reading it is fine.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { BOARD, CONFIG, PROJECT, STATE, TASKS } from "./paths.mjs";
+import { isMain } from "./queue-lib.mjs";
+import { pcDown } from "./heavy.mjs";
+import { recordedHead } from "./merge-heads.mjs";
+import { turnPrompt } from "./transcript.mjs";
+import { ASK_FRAME } from "./pm-asks.mjs";
+
+/** Kinds the PM may start: read-only. `reviewer` (.claude/agents/reviewer.md) takes a model override for design reviews. */
+export const READ_ONLY = ["Explore", "Plan", "claude-code-guide", "reviewer"];
+/** Shell writes the reviewer may not make (it has Bash only to look). */
+const WRITES = /(^|[;&|]\s*)(git\s+(commit|checkout|switch|reset|stash|push|merge|rebase|add|rm|mv|restore|clean)|rm|mv|cp|tee|touch|mkdir|pnpm|npm|node|python3?)\b|sed\s+-i|(^|[^0-9&>])>{1,2}\s*[^&\s]/;
+export const MAX_RUNNING = 2;
+/** Why the PM's AskUserQuestion is refused (T171). */
+export const ASK_ON_BOARD = `Asks never go in the terminal: the designer isn't watching this window, and a dialog here stops the doorbell reaching you. Put the question on the board instead: ringmaster ask (a decide, with its options and your recommendation), or a run item for something the designer must do. Then carry on with other work; the answer rings the doorbell.`;
+/** Why a background sub-agent is refused on an /ask turn (T239). */
+export const ASK_FOREGROUND = "This is an /ask turn: the board keeps only this turn's reply, so a background sub-agent's answer, which comes on a later turn, never reaches the designer. Run it in the foreground (no run_in_background) and answer from its result in this turn.";
+/** A sub-agent with no logged end is counted as running for this long at most. */
+export const RUN_LIMIT_MS = 60 * 60_000;
+const LOG = STATE + "/agents.jsonl";
+
+function log(entry) {
+  fs.mkdirSync(STATE, { recursive: true });
+  fs.appendFileSync(LOG, JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n");
+}
+/** The PM's sub-agents still running: spawns without a logged end, younger than RUN_LIMIT_MS. An end closes the oldest
+ *  open spawn of its type (SubagentStop names the type, not the call). */
+export function running(now = Date.now()) {
+  let rows = [];
+  try { rows = fs.readFileSync(LOG, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch {}
+  const open = [];
+  for (const r of rows) {
+    if (r.event === "start") open.push(r);
+    else if (r.event === "end") { const i = open.findIndex(o => !r.type || o.type === r.type); if (i >= 0) open.splice(i, 1); }
+  }
+  return open.filter(o => now - Date.parse(o.at) < RUN_LIMIT_MS);
+}
+
+const PM = ["pnpm", "npm", "yarn"];
+/** Words a program may follow and still be the command: package runners and plain prefixes (`pnpm vitest`, `npx tsc`). */
+const RUNNERS = ["pnpm", "npx", "exec", "yarn", "dlx", "bunx", "env", "time", "nice", "nohup"];
+/** pnpm/npm/yarn flags that take a value (`pnpm -C board build`). */
+const VALUE_FLAGS = ["-C", "--dir", "--filter", "-F", "--prefix", "--cwd", "--workspace"];
+/** What each refusal is called, and the `ringmaster heavy --kind` that runs it on the PC. */
+const KINDS = {
+  suite: ["whole-suite test runs", "suite"],
+  build: ["builds", "build"],
+  browser: ["headless browsers", "capture"],
+  config: ["heavy runs", "suite|capture|bench|build"],
+};
+
+/** A shell's name, and a shell's flags before `-c` (short, long, `-o pipefail`). */
+const SHELL = String.raw`(\S*\/)?(bash|sh|zsh|dash|ksh)`;
+const FLAGS = String.raw`(\s+([-+][oO]\s+\S+|--[\w-]+|-[a-zA-Z]+))*`;
+/** A shell that runs the quoted script after it: `bash -c '…'` (`-lc`, `--login -c`, `-o pipefail -c`, `-c -- '…'`), or `eval '…'`. */
+const RUNS_SCRIPT = new RegExp(String.raw`(^|[\s;&|(])(${SHELL}${FLAGS}\s+-[a-zA-Z]*c(\s+--)?|eval)\s*$`);
+const SHELL_WORD = new RegExp(String.raw`^${SHELL}$`);
+/** Commands that run the command after them (with their own flags: `sudo -u x`, `nice -n 5`, `xargs -I{}`). */
+const PREFIXES = /^(\S*\/)?(sudo|doas|env|nice|ionice|nohup|time|timeout|stdbuf|command|exec|xargs)$/;
+/** A prefix flag that takes the next word (`-u x`, `-Hu x`, `--signal KILL`); not `-r`, `-0` or `--x=y`. */
+const PREFIX_ARG = /^(-[a-zA-Z]*[ugnIkLPdaCDsUoeiE]|--(user|group|signal|kill-after|chdir|adjustment|max-args|max-lines|max-chars|max-procs|replace|delimiter|arg-file|unset|split-string|class))$/;
+/** Does a flag of this prefix (its name) take the next word? sudo's own -p -h -r -t -T only after sudo (xargs -r takes
+ *  none); after stdbuf, not an attached argument (`-oL`; `env -iC /tmp` and `xargs -oI {}` still take one). */
+const takesArg = (f, prefix) =>
+  !(prefix === "stdbuf" && /^-[ioe][A-Z0-9]+$/.test(f)) && (PREFIX_ARG.test(f) || (/^(sudo|doas)$/.test(prefix) && /^-[a-zA-Z]*[phrtT]$/.test(f)));
+
+/**
+ * Does this one command run a shell that reads its script from stdin (a pipe, a heredoc, a here-string)? A shell, after
+ * any `X=y` and prefixes, whose flags carry no `-…c` (`bash`, `sh -s -- x`, `bash 2>&1`, `sudo -u x bash`); under
+ * `xargs` a shell always counts, since xargs hands it stdin's words (`xargs sh -c`).
+ */
+function readsStdin(cmd) {
+  const w = cmd.trim().split(/\s+/).filter(Boolean);
+  let k = 0, prefixed = false, xargs = false, prefix = "";
+  while (k < w.length && /^[A-Za-z_]\w*=/.test(w[k])) k++;
+  for (; k < w.length && !SHELL_WORD.test(w[k]); k++) {
+    if (PREFIXES.test(w[k])) { prefixed = true; xargs ||= /xargs$/.test(w[k]); prefix = w[k].split("/").pop(); continue; }
+    // a prefix's flags and their arguments (`-u x`, `-n 5`, `-I {}`), `timeout 600`, `env X=y`
+    if (prefixed && (/^-|^[\d.]+[smhd]?$|^[A-Za-z_]\w*=/.test(w[k]) || takesArg(w[k - 1], prefix))) continue;
+    return false;
+  }
+  if (k >= w.length) return false;
+  if (xargs) return true;
+  const rest = w.slice(k + 1), end = rest.indexOf("--");
+  return !(end < 0 ? rest : rest.slice(0, end)).some(x => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(x));
+}
+
+/** Where the bracket opened at s[i] (its `(`) closes: the index after it. Quoted text inside is skipped (`$(echo ")")`). */
+function closing(s, i) {
+  let depth = 0, k = i;
+  while (k < s.length) {
+    const c = s[k];
+    if (c === "\\") { k += 2; continue; }
+    if (c === "'") { const e = s.indexOf("'", k + 1); k = e < 0 ? s.length : e + 1; continue; }
+    if (c === '"') { k++; while (k < s.length && s[k] !== '"') k += s[k] === "\\" ? 2 : 1; k++; continue; }
+    if (c === "(") depth++;
+    else if (c === ")") depth--;
+    k++;
+    if (depth === 0) break;
+  }
+  return Math.min(k, s.length);
+}
+
+/**
+ * The commands a shell line runs, without the text it only carries (T120: "tests" in a brief's heredoc, `grep vitest`'s
+ * pattern and the `=>` of a `node -e` script were read as commands). A heredoc's body goes, and each quoted string
+ * becomes the one word `Q`; what a shell would run stays, split off with `;`: a script a shell runs (`bash -c '…'`,
+ * `eval "…"`), one a shell reads (a heredoc or here-string into `bash`, or quoted text, a heredoc or echo's words piped
+ * into `| bash`), and a `$(…)` or backquote, quoted or not. Arithmetic `$((…))` is one word; line continuations join and
+ * comments go; a heredoc's operator stays as the word `<<H`. With `subs` false, a `$(…)` or backquote is only the word
+ * `Q` (its commands aren't spliced in): the line's own pipelines stay whole (T239: `ask "$(…)" | tail`).
+ */
+export function commandText(command, subs = true) {
+  const s = String(command ?? "");
+  let out = "", i = 0, docs = [];
+  const segment = () => out.slice(Math.max(...[";", "&", "|", "\n", "("].map(c => out.lastIndexOf(c))) + 1);
+  const script = (body) => ` ; ${commandText(body)} ; `;
+  // a later command of this pipeline, from `from` on, is a shell reading stdin: quoted text hidden first (`-m "see | bash"`),
+  // `|&` a pipe too, and a `|` ending a line goes on to the next
+  const piped = (from) => s.slice(from).replace(/\\.|'[^']*'|"(\\.|[^"\\])*"/g, "Q").replace(/\|&?[ \t]*\n/g, "| ").split("\n")[0]
+    .split(/;|&&|\|\|/)[0].split(/\|&?/).slice(1).some(p => readsStdin(p.split(/[)&<>]/)[0]));
+  // quoted text at `from` (just past it) is a script: after `bash -c`/`eval`, a here-string into a shell, or piped into one
+  const run = (from) => RUNS_SCRIPT.test(out) || (/<<<\s*$/.test(out) && readsStdin(segment().replace(/<<<\s*$/, ""))) || piped(from);
+  while (i < s.length) {
+    const c = s[i];
+    if (c === "\\") { if (s[i + 1] === "\n") out += " "; else out += s.slice(i, i + 2); i += 2; continue; }
+    if (c === "#" && (i === 0 || /\s|[;&|(]/.test(s[i - 1]))) { while (i < s.length && s[i] !== "\n") i++; continue; }
+    if (c === "\n" && docs.length) {
+      out += "\n"; i++;
+      for (const d of docs) {
+        const body = [];
+        while (i < s.length) {
+          let e = s.indexOf("\n", i);
+          if (e < 0) e = s.length;
+          const line = s.slice(i, e);
+          i = e + 1;
+          if ((d.strip ? line.replace(/^\t+/, "") : line) === d.tag) break;
+          body.push(line);
+        }
+        if (d.shell) out += commandText(body.join("\n")) + "\n";
+      }
+      docs = [];
+      continue;
+    }
+    if (s.startsWith("$((", i)) { const k = closing(s, i + 1); out += "Q"; i = k; continue; }
+    if (s.startsWith("$(", i)) { const k = closing(s, i + 1); out += "Q" + (subs ? script(s.slice(i + 2, k - 1)) : ""); i = k; continue; }
+    if (c === "`") {
+      let k = s.indexOf("`", i + 1);
+      if (k < 0) k = s.length;
+      out += "Q" + (subs ? script(s.slice(i + 1, k)) : ""); i = k + 1; continue;
+    }
+    if (c === "<" && s[i + 1] === "<" && s[i + 2] !== "<" && s[i - 1] !== "<") {
+      const m = /^<<(-?)\s*(?:'([^']*)'|"([^"]*)"|\\?([A-Za-z_][\w.-]*))/.exec(s.slice(i));
+      if (m) { docs.push({ strip: !!m[1], tag: m[2] ?? m[3] ?? m[4], shell: readsStdin(segment()) || piped(i + m[0].length) }); out += " <<H "; i += m[0].length; continue; }
+    }
+    // a pipe into a shell runs echo's or printf's words (`echo cd board | bash`)
+    if (c === "|" && s[i + 1] !== "|" && s[i - 1] !== "|" && piped(i)) {
+      const m = /^\s*(echo|printf)\b([\s\S]*)$/.exec(segment());
+      if (m) out += script(m[2]);
+    }
+    if (c === "'") {
+      let e = s.indexOf("'", i + 1);
+      if (e < 0) e = s.length;
+      out += run(e + 1) ? script(s.slice(i + 1, e)) : "Q";
+      i = e + 1;
+      continue;
+    }
+    if (c === '"') {
+      let j = i + 1, body = "";
+      const inner = [];
+      while (j < s.length && s[j] !== '"') {
+        if (s[j] === "\\") { body += s[j + 1] ?? ""; j += 2; continue; }
+        if (s.startsWith("$((", j)) { const k = closing(s, j + 1); body += s.slice(j, k); j = k; continue; }
+        if (s[j] === "$" && s[j + 1] === "(") { const k = closing(s, j + 1); inner.push(s.slice(j + 2, k - 1)); body += s.slice(j, k); j = k; continue; }
+        if (s[j] === "`") {
+          let k = s.indexOf("`", j + 1);
+          if (k < 0) k = s.length;
+          inner.push(s.slice(j + 1, k)); body += s.slice(j, k + 1); j = k + 1; continue;
+        }
+        body += s[j++];
+      }
+      out += run(j + 1) ? script(body) : "Q" + (subs ? inner.map(script).join("") : "");
+      i = j + 1;
+      continue;
+    }
+    out += c; i++;
+  }
+  return out;
+}
+
+/** Why a shell command must not run on the laptop under `rules` (the config's `wholeSuite`, which may be absent):
+ *  { kind, why }, or null if it may. Each `&&`/`;`/`|` part is judged on its own. */
+export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}, isPm = false, pcUp = !pcDown()) {
+  // `ringmaster heavy … --on pc` runs it on the designer's PC (D219): always allowed; without --on pc, the command it
+  // runs is judged
+  rules = { ...rules, wrappers: { ...(rules.wrappers ?? {}), heavy: { args: 1, flags: ["--kind", "--on", "--out"] } }, allowPart: [...(rules.allowPart ?? []), "\\bringmaster\\s+heavy\\b.*\\s--on\\s+pc\\b"] };
+  const re = list => (list ?? []).map(r => new RegExp(r));
+  // the config's allow and allowCwd, and a PC that is down or not set up (D262), loosen everything but the PM's rules
+  // (D261: no release exception)
+  const allowed = !pcUp || (rules.allowCwd ?? []).some(d => cwd === d || cwd.startsWith(d.replace(/\/$/, "") + "/")) || re(rules.allow).some(r => r.test(command));
+  if (allowed && !isPm) return null;
+  const allowPart = re(rules.allowPart), deny = re(rules.deny), scripts = rules.scripts ?? [], wrappers = rules.wrappers ?? {};
+  // the commands only (commandText): quoted text and heredoc bodies aren't run; each line, and each `&&`/`;`/`|` part, on its own
+  for (const part of commandText(command).split(/&&|\|\||;|\||\n/)) {
+    // a quoted argument is one word (`heavy.sh "pm release" …` reads `heavy.sh Q …`)
+    const words = (part.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).filter(w => !/^[A-Z_]+=/.test(w));
+    const files = (from) => words.slice(from).filter(w => !w.startsWith("-"));
+    // only commands, not arguments (`grep vitest package.json` is fine); a wrapper's command counts
+    let wrappedKind = "";
+    for (const [name, w] of Object.entries(wrappers)) {
+      const h = words.findIndex(x => x === name || x.endsWith("/" + name));
+      if (h < 0) continue;
+      words.splice(0, h + 1 + (w.args ?? 0));
+      while ((w.flags ?? []).includes(words[0])) { if (words[0] === "--kind") wrappedKind = words[1]; words.splice(0, 2); }
+    }
+    /** Where the program `name` (a regex on the word) is the command, after any runners; -1 if it isn't. */
+    const at = (name) => words.findIndex((w, i) => name.test(w) && (i === 0 || RUNNERS.includes(words[i - 1]) || words[i - 2] === "timeout"));
+    const no = (kind, why) => ({ kind, why });
+    const pkg = PM.includes(words[0]);
+    // the package script a pnpm/npm/yarn call runs, past its flags and `run`
+    let s = 1;
+    while (pkg && words[s]?.startsWith("-")) s += VALUE_FLAGS.includes(words[s]) ? 2 : 1;
+    if (pkg && words[s] === "run") s++;
+    const script = pkg ? words[s] ?? "" : "";
+
+    // the PM runs no tests and no typecheck at all, not even on the PC: the member does and reports (D261)
+    if (isPm) {
+      if (wrappedKind === "suite") return no("pm", "a suite through ringmaster heavy");
+      if (/^test(:|$)/.test(script) || at(/(^|\/)(vitest|jest)$/) >= 0) return no("pm", "a test run");
+      if (/^typecheck(:|$)/.test(script) || at(/(^|\/)tsc$/) >= 0) return no("pm", "a typecheck");
+    }
+    if (allowed || allowPart.some(r => r.test(part))) continue;
+
+    const listed = scripts.find(x => pkg && words.includes(x));
+    if (listed) return no("suite", listed);
+    if (script === "test" && files(s + 1).length === 0) return no("suite", `${words[0]} ${words.slice(1, s + 1).join(" ")} with no files`);
+    for (const [name, r] of [["vitest", /(^|\/)vitest$/], ["jest", /(^|\/)jest$/]]) {
+      const v = at(r);
+      if (v < 0) continue;
+      const rest = words[v + 1] === "run" ? v + 2 : v + 1;
+      if (files(rest).length === 0) return no("suite", `${name} with no files`);
+    }
+
+    if (/^build(:|$)/.test(script)) return no("build", `${words[0]} ${script}`);
+    for (const [name, r] of [["vite", /(^|\/)vite$/], ["next", /(^|\/)next$/]]) {
+      const v = at(r);
+      if (v >= 0 && words[v + 1] === "build") return no("build", `${name} build`);
+    }
+    const t = at(/(^|\/)tsc$/);
+    if (t >= 0 && words.slice(t + 1).some(w => w === "-b" || w === "--build")) return no("build", "tsc --build");
+
+    const p = at(/(^|\/)playwright$/);
+    if (p >= 0 && !["install", "install-deps", "--version", "-V", "--help", "-h"].includes(words[p + 1] ?? "")) return no("browser", "playwright");
+    const b = at(/(^|\/)(chromium(-browser)?|(google-)?chrome(-stable)?)$/);
+    if (b >= 0 && words.some(w => w.startsWith("--headless"))) return no("browser", `${words[b]} --headless`);
+    if (/^(node|tsx|bun|deno|sh|bash)$/.test(words[0] ?? "")) {
+      const e2e = words.find(w => /(^|\/)e2e\/[^/]+\.(m?js|ts|sh)$/.test(w) && !/(^|\/)fixture-server\.m?js$/.test(w));
+      if (e2e) return no("browser", e2e);
+      // a script it reads (`-e '…'`, a heredoc or stdin) is code, not text: its own words count
+      const code = words.some(w => /^(-e|-p|--eval|--print|<<H|-)$/.test(w));
+      if (/\b(playwright|puppeteer)\b/.test(code ? command : part)) return no("browser", `${words[0]} with playwright`);
+    }
+
+    const d = deny.findIndex(r => r.test(part));
+    if (d >= 0) return no("config", `the config's wholeSuite.deny: ${rules.deny[d]}`);
+  }
+  return null;
+}
+
+/**
+ * A wait in a member's shell that may never end (T117): `until …`/`while …` with a `sleep` in it, or `tail -f`/`-F`/
+ * `--follow`. On T87 two `until grep '^done' …log; do sleep …; done` loops waited for hours on a run that had long ended.
+ * Bounded, and allowed: a command that carries `timeout <n>`, or a loop with its own deadline ($SECONDS, `date +%s`, or a
+ * counter it steps: `i=$((i+1))`, `((i++))`, `let i++`). Returns what was found ("an until loop with sleep", "tail -f"),
+ * or "" if the command is bounded.
+ */
+export function unboundedWait(command) {
+  const c = String(command ?? "");
+  if (/(^|[\s;&|(])timeout\s+(-{1,2}[\w-]+(=\S+)?\s+(\S+\s+)?)*\d+(\.\d+)?[smhd]?\s/.test(c)) return "";
+  const tail = /(^|[\s;&|(])tail\s+([^;&|\n]*\s)?(-[a-zA-Z]*[fF][a-zA-Z]*|--follow(=\S+)?)(\s|$)/.test(c);
+  // a sleep counts only in a loop's body, between its do and done (a loop in `bash -c '…'` included)
+  const loop = [...c.matchAll(/(^|[\s;&|('"])(until|while)\s[\s\S]*?[\s;]do\s([\s\S]*?)[\s;]done(?=$|[\s;&|)'"])/g)]
+    .find((m) => /(^|[\s;&|(])sleep\s/.test(m[3]));
+  const sleeps = !!loop;
+  if (!tail && !sleeps) return "";
+  const deadline = /\bSECONDS\b|date\s+\+%s|\w+=\$\(\(\s*\w+\s*[-+]|\(\(\s*(\w+\s*(\+\+|--|[-+]=)|(\+\+|--)\s*\w+)|\blet\s+\w+/.test(c);
+  if (sleeps && !tail && deadline) return "";
+  return tail ? "tail -f" : `an ${loop[2]} loop with sleep`.replace("an while", "a while");
+}
+
+/** codex's own flags that take the next word (`codex -c k=v exec`, `codex -m o3 e`). */
+const CODEX_VALUE_FLAGS = ["-c", "--config", "-m", "--model", "-p", "--profile", "-C", "--cd", "-s", "--sandbox", "-a", "--ask-for-approval", "-i", "--image", "--enable", "--disable", "--add-dir", "--local-provider"];
+/** Whether a shell line runs `codex exec` (or `codex e`) itself, outside `ringmaster codex` (T195): codex as a part's
+ *  command (after runners and prefixes: `npx @openai/codex exec`, `timeout 600 codex exec`), past its own flags. */
+export function bareCodex(command) {
+  for (const part of commandText(command).split(/&&|\|\||;|\||\n/)) {
+    // a subshell's or group's opening "(" / "{" isn't part of the command it runs: "(codex exec x)", "{ codex exec x; }"
+    const words = (part.replace(/^[\s({]+/, "").match(/"[^"]*"|'[^']*'|\S+/g) ?? []).filter(w => !/^[A-Z_]+=/.test(w));
+    const c = words.findIndex((w, i) => /(^|\/)codex$/.test(w) && (i === 0 || RUNNERS.includes(words[i - 1]) || PREFIXES.test(words[i - 1]) || words[i - 2] === "timeout"));
+    if (c < 0) continue;
+    let i = c + 1;
+    while (i < words.length && words[i].startsWith("-")) i += CODEX_VALUE_FLAGS.includes(words[i]) ? 2 : 1;
+    if (words[i] === "exec" || words[i] === "e") return true;
+  }
+  return false;
+}
+
+/** Whether a shell line sets or exports RINGMASTER_PM (T195): it marks the PM's session, which `codex go` and `reviewed`
+ *  trust, so outside the PM's session a line that sets it (`RINGMASTER_PM=1 ringmaster codex go T5`, `export
+ *  RINGMASTER_PM=1`, `env RINGMASTER_PM=1 …`) is refused. Read from the commands the line runs (commandText): a quoted
+ *  mention (`grep 'RINGMASTER_PM=1'`) passes, and so does reading it (`$RINGMASTER_PM`). */
+export function setsPmEnv(command) {
+  const text = commandText(command);
+  return /(^|[^\w$])RINGMASTER_PM\s*\+?=/.test(text) || /\b(export|declare|typeset|readonly)\b[^;&|\n]*\bRINGMASTER_PM\b/.test(text);
+}
+
+/** Merge flags that take a value as the next word (`-m msg`; `--message=msg` is one word and needs no skipping). */
+const MERGE_VALUE_FLAGS = ["-m", "--message", "-F", "--file", "-s", "--strategy", "-X", "--strategy-option", "-S", "--gpg-sign"];
+/** The branches (or other refs) a command merges: one list per `git merge` in it. `--abort`, `--continue` and `--quit` merge nothing. */
+export function mergeBranches(command) {
+  const out = [];
+  for (const part of command.split(/&&|\|\||;|\|/)) {
+    const words = (part.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map(w => w.replace(/^(["'])(.*)\1$/, "$2"));
+    const g = words.findIndex(w => w === "git" || w.endsWith("/git"));
+    if (g < 0) continue;
+    let i = g + 1;
+    while (i < words.length && words[i].startsWith("-")) i += ["-C", "-c", "--git-dir", "--work-tree"].includes(words[i]) ? 2 : 1;
+    if (words[i] !== "merge") continue;
+    const refs = [];
+    for (i++; i < words.length; i++) {
+      const w = words[i];
+      if (["--abort", "--continue", "--quit"].includes(w)) { refs.length = 0; break; }
+      if (w.startsWith("-")) { if (MERGE_VALUE_FLAGS.includes(w)) i++; continue; }
+      if (!/[$`]/.test(w)) refs.push(w);
+    }
+    out.push(...refs);
+  }
+  return out;
+}
+
+/** What the PM's `git merge` must not do: { deny } naming the commits the branch gained since its recorded head, or { note }
+ *  for a branch with none recorded; null if all is as recorded. */
+export function mergeCheck(command, cwd = "") {
+  const at = cwd || PROJECT, git = (...a) => { try { return execFileSync("git", ["-C", at, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
+  const notes = [];
+  for (const branch of mergeBranches(command)) {
+    const head = git("rev-parse", "--verify", "--quiet", `${branch}^{commit}`);
+    if (!head) continue;
+    const seen = recordedHead(branch);
+    if (!seen) { notes.push(`no recorded head for ${branch}`); continue; }
+    if (seen.length >= 7 && head.startsWith(seen)) continue;
+    const gained = git("log", "--oneline", `${seen}..${head}`);
+    const what = gained ? `new commits since ${seen}:\n${gained}` : `it no longer contains ${seen} (rewritten or reset); it is at ${head.slice(0, 10)}`;
+    return { deny: `${branch} has moved since its head was recorded (${what}).\nReview them, then re-post the look/decide (or re-stamp with ringmaster ask / looks add), and merge again.` };
+  }
+  return notes.length ? { note: notes.join("\n") } : null;
+}
+
+/** A path naming the `.agents/` folder, where an agy member's hooks live (T235). */
+const AGENTS_DIR = /(^|[\s"'=:\/(])\.agents(\/|[\s"')]|$)/;
+const AGENTS_WRITES = /\b(chmod|chown|ln|truncate|dd|perl|install|rsync|unlink|rmdir|ed|ex|vi|vim|nano)\b/;
+/** Whether a tool call writes the `.agents/` folder (an agy member's hooks, T235): a Write or Edit of a file in it, or a
+ *  shell command that names it and writes (as the reviewer's WRITES reads a write, plus chmod, ln and the like). Reading
+ *  it is fine. */
+export function writesAgents(tool, input = {}) {
+  // the folder the call runs in: a command run from inside .agents/ writes it with a bare file name
+  const cwd = typeof input.cwd === "string" && input.cwd ? path.resolve(input.cwd) : "";
+  const inside = /(^|\/)\.agents(\/|$)/.test(cwd);
+  if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") {
+    const f = String(input.file_path ?? input.notebook_path ?? "");
+    return AGENTS_DIR.test(f) || /(^|\/)\.agents(\/|$)/.test(cwd ? path.resolve(cwd, f) : f);
+  }
+  if (tool !== "Bash") return false;
+  const c = String(input.command ?? "");
+  return (inside || AGENTS_DIR.test(c)) && (WRITES.test(c) || AGENTS_WRITES.test(c));
+}
+
+/** A brief's file name: the task's code, then its slug (T101-pm-slip-guards.md, CO1a-core-carve-out.md). */
+const BRIEF = /^[A-Z]+\d[A-Za-z0-9]*-[^/]+\.md$/;
+const real = (f) => { try { return fs.realpathSync(f); } catch { return path.resolve(f); } };
+/** Whether a Write to `file` (from `cwd`) would create a brief by hand: a new file named like one, in the tasks folder. */
+export function handBrief(file, cwd = PROJECT, tasks = TASKS) {
+  if (!file || !tasks) return false;
+  const f = path.resolve(cwd || PROJECT, file);
+  return BRIEF.test(path.basename(f)) && real(path.dirname(f)) === real(tasks) && !fs.existsSync(f);
+}
+
+/** Whether a shell command writes the board file (`name`, team-status.json) itself rather than through ringmaster. */
+export function writesBoard(command, name = path.basename(BOARD || "team-status.json")) {
+  const n = name.replace(/[.]/g, "\\.");
+  if (!new RegExp(n).test(command)) return false;
+  return /\b(writeFileSync|writeFile|writeJson|appendFileSync|renameSync|copyFileSync)\b|\bsed\s+(-\w*\s+)*-i|\btee\b|\bsponge\b/.test(command)
+    || new RegExp(`(>{1,2}|\\b(mv|cp)\\b[^;&|]*)\\s*["']?[^\\s"';&|]*${n}["']?\\s*($|[;&|)<\n])`).test(command);
+}
+
+/** The bodies of a line's outermost `$(…)` and backquotes (not arithmetic `$((…))`), each a command line of its own. */
+function substitutions(s) {
+  const out = [];
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "\\") { i++; continue; }
+    if (s[i] === "'") { const e = s.indexOf("'", i + 1); i = e < 0 ? s.length : e; continue; }
+    if (s.startsWith("$((", i)) { i = closing(s, i + 1) - 1; continue; }
+    if (s.startsWith("$(", i)) { const k = closing(s, i + 1); out.push(s.slice(i + 2, k - 1)); i = k - 1; continue; }
+    if (s[i] === "`") { let k = s.indexOf("`", i + 1); if (k < 0) k = s.length; out.push(s.slice(i + 1, k)); i = k; }
+  }
+  return out;
+}
+
+/** A pipeline stage that runs the look gate or ask: `ringmaster looks add`, `ringmaster ask`, or their core scripts. */
+const GATE = /(^|\s)(\S*ringmaster\s+(looks\s+add|ask)|node\s+\S*(looks\.mjs\s+add|ask\.mjs))(\s|$)/;
+/** What the PM's command pipes `looks add` or `ask` into: "tail" or "head" (a later stage of the same pipeline), or "".
+ *  T239 (PM review v0.16.0, finding 9): a `$(…)` in the line is one word, so `ask "$(cat d.json)" | tail` stays one
+ *  pipeline, and each `$(…)` or backquote is then checked as a command of its own (`out=$(ringmaster ask '…' | tail)`);
+ *  a stage asking for `--help` (or `-h`) adds nothing, so its help may go into head. */
+export function gatePipedToTail(command) {
+  const line = String(command);
+  for (const body of substitutions(line)) { const into = gatePipedToTail(body); if (into) return into; }
+  for (const list of commandText(line, false).split(/&&|\|\||;|\n/)) {
+    const stages = list.split("|");
+    const at = stages.findIndex(s => GATE.test(s) && !/(^|\s)(--help|-h)(\s|$)/.test(s));
+    if (at < 0) continue;
+    const into = stages.slice(at + 1).map(s => s.replace(/^&/, "").trim().split(/\s+/)[0]?.split("/").pop()).find(w => w === "tail" || w === "head");
+    if (into) return into;
+  }
+  return "";
+}
+
+function main() {
+  let input = {};
+  try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
+  const isPm = process.env.RINGMASTER_PM === "1";
+  const deny = (reason) => {
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }));
+  };
+
+  if (input.hook_event_name === "SubagentStop") {
+    if (isPm) log({ event: "end", type: input.agent_type ?? "" });
+    return;
+  }
+  const t = input.tool_input ?? {};
+  if (input.tool_name === "Agent" && isPm) {
+    const type = t.subagent_type || "general-purpose";
+    if (t.run_in_background && turnPrompt(input.transcript_path).includes(ASK_FRAME))
+      return deny(ASK_FOREGROUND);
+    if (!READ_ONLY.includes(type)) return deny(`The PM starts only read-only sub-agents (${READ_ONLY.join(", ")}). Build, study and review work that edits files goes to a visible team session: ringmaster team <name> <branch> <brief>.`);
+    const now = running();
+    if (now.length >= MAX_RUNNING) return deny(`${now.length} sub-agents are running already (${now.map(r => r.description).join("; ")}); the PM runs at most ${MAX_RUNNING}. Wait for one to finish.`);
+    log({ event: "start", type, description: t.description ?? "" });
+    return;
+  }
+  if (input.tool_name === "AskUserQuestion" && isPm) return deny(ASK_ON_BOARD);
+  if (input.tool_name === "SendMessage" && isPm && t.notify_when_idle) {
+    return deny("No idle notices for the PM: members report done, blocked and questions themselves (core/report.sh), and the watchdog flags anyone silent. Send it again without notify_when_idle.");
+  }
+  // Inside a reviewer sub-agent (when the hook input names it): Bash only to look.
+  if (input.tool_name === "Bash" && input.agent_type === "reviewer" && WRITES.test(String(t.command ?? ""))) {
+    return deny("The reviewer is read-only: Bash only to look (git log/diff/show, ls, cat). Put what you'd change in your findings.");
+  }
+  if (input.tool_name === "Write" && isPm && handBrief(String(t.file_path ?? ""), input.cwd ?? "")) {
+    return deny(`A new brief starts from ringmaster new-task <ID> <slug> "<title>" [feature…] (it fills Settled from the ledger and refuses a duplicate), not a Write. Run it, then edit the file it prints.`);
+  }
+  if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""))) {
+    return deny(`Don't write team-status.json by hand (a hand edit put objects in done and broke release tagged): ringmaster done --fix|--feature|--breaking "<line>" adds a done line of that kind, ringmaster status '{"<name>":"<now>"}' sets a now (--park <name> "<why>" parks a member). Reading it is fine.`);
+  }
+  if (input.tool_name === "Bash" && isPm) {
+    const into = gatePipedToTail(String(t.command ?? ""));
+    if (into) return deny(`Don't pipe ringmaster looks add or ringmaster ask into ${into}: the pipeline's exit code is ${into}'s, so a refusal (exit 1, its reason on stderr) reads as success. L-T201b, L-T203 and L-T208 were refused unseen that way. Run it bare: its output is short.`);
+  }
+  if (input.tool_name === "Bash" && isPm) {
+    const m = mergeCheck(String(t.command ?? ""), input.cwd ?? "");
+    if (m?.deny) return deny(m.deny);
+    if (m?.note) console.error(m.note);
+  }
+  if (input.tool_name === "Bash" && bareCodex(String(t.command ?? ""))) {
+    return deny(`Codex runs only through the harness, on the card's budget (3 runs at medium unless its brief says; the second waits for the designer's pick): ringmaster codex <card> -- <codex exec args>, e.g. ringmaster codex T195 -- "explore three layouts for the card". ringmaster codex status <card> shows what's left.`);
+  }
+  // an agy member only (its hooks set RINGMASTER_AGY_NAME): a Claude member's .agents/ is no one's business here
+  if (!isPm && process.env.RINGMASTER_AGY_NAME && writesAgents(input.tool_name, t)) {
+    return deny("The .agents/ folder holds the harness's hooks for this session (the guard, the PM's notes, the context cap): a member doesn't change it. Read it if you need to; ask the PM (report.sh question) if a hook is in your way.");
+  }
+  if (input.tool_name === "Bash" && !isPm && setsPmEnv(String(t.command ?? ""))) {
+    return deny("RINGMASTER_PM marks the PM's session; only the PM's own session has it. A member doesn't set it: what it gates (ringmaster codex go, ringmaster reviewed) is the PM's to run. Ask the PM (report.sh question).");
+  }
+  if (input.tool_name === "Bash" && !isPm) {
+    const w = unboundedWait(String(t.command ?? ""));
+    if (w) return deny(`An unbounded wait (${w}) never ends if what it waits for never comes: T87 left two such loops waiting for hours on a run that had ended. Give it a deadline: timeout 900 bash -c 'until …; do sleep 10; done' (or tail -f under timeout). For a heavy job, run ringmaster heavy itself: its own wait returns when the job ends.`);
+  }
+  if (input.tool_name === "Bash") {
+    const no = laptopRefusal(String(t.command ?? ""), input.cwd ?? "", undefined, isPm);
+    if (no?.kind === "pm") return deny(`The PM runs no tests and no typecheck (${no.why}): the member runs it on the PC and reports (D261). Read the member's report.`);
+    if (no) {
+      const [what, kind] = KINDS[no.kind];
+      const touched = no.kind === "suite" ? " On the laptop, run only the test files your change touches, workers capped: pnpm vitest run --maxWorkers=2 test/<file>.test.ts." : "";
+      return deny(`No ${what} on the laptop while the PC is up (${no.why}): run it on the designer's PC with ringmaster heavy <label> --kind ${kind} --on pc <command>.${touched}`);
+    }
+  }
+}
+
+if (isMain(import.meta.url)) main();

@@ -1,0 +1,17 @@
+{
+  "name": "ringmaster",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:doorbell": "claude plugin validate doorbell && claude plugin test doorbell",
+    "test:mailbox": "claude plugin validate mailbox && claude plugin test mailbox"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "vitest": "^5.1.0"
+  },
+  "dependencies": {
+    "web-push": "3.6.7"
+  }
+}

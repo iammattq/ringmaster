@@ -1,0 +1,281 @@
+// Progression (T33, D277, D286): each card's stage from the harness facts, members' codes, started cards kept.
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { briefCodes, finalCodes, leadingCodes, progressFor, progression, stepCount } from "../core/board/progress.mjs";
+
+const BRIEF = "# T5\n\nTarget.\n\n## Steps (20 minutes or less each)\n1. Server.\n2. Page.\n\n3. Captures.\n\nStop if: never.\n";
+const at = "2026-11-23T06:00:00.000Z";
+const base = () => ({
+  next: [{ id: "T1", text: "waiting", at }],
+  taken: [] as { id: string; text: string; at: string }[],
+  people: [] as { who: string; now?: string }[],
+  registry: [] as { name: string; task?: string }[],
+  inbox: {} as Record<string, { kind: string; text: string }[]>,
+  queue: { decide: [] as object[], look: [] as object[] },
+  briefs: {} as Record<string, string>,
+  merges: [] as string[],
+});
+const take = (id: string) => ({ id, text: `card ${id}`, at });
+type Line = { at: string; kind: string; text: string; back?: boolean };
+
+describe("leading codes and step counts", () => {
+  it("reads the run of codes a line starts with, and nothing later", () => {
+    expect(leadingCodes("T23 · T29: the dialog")).toEqual(["T23", "T29"]);
+    expect(leadingCodes("T23, T29 and HF4: x")).toEqual(["T23", "T29", "HF4"]);
+    expect(leadingCodes("T31 PM vitals: rebasing onto main (T23)")).toEqual(["T31"]);
+    expect(leadingCodes("CO1a: carve-out")).toEqual(["CO1a"]);
+    expect(leadingCodes("Reviewing T32")).toEqual([]);
+  });
+  it("counts the numbered lines under ## Steps", () => {
+    expect(stepCount(BRIEF)).toBe(3);
+    expect(stepCount("# no steps")).toBeNull();
+  });
+});
+
+describe("each stage from its fact", () => {
+  it("Queued: in next.json, nothing more", () => {
+    expect(progression(base()).stages.T1).toEqual({ stage: "queued" });
+  });
+  it("Briefed: a brief tasks/<code>-*.md", () => {
+    const f = { ...base(), taken: [take("T5")], briefs: { T5: BRIEF } };
+    expect(progression(f).stages.T5).toEqual({ stage: "briefed" });
+  });
+  it("Building n/m: a member's now leads with it; its step lines over the brief's steps", () => {
+    const f = { ...base(), taken: [take("T5")], briefs: { T5: BRIEF }, people: [{ who: "eng3 (design)", now: "T5: the page" }],
+      inbox: { eng3: [{ kind: "progress", text: "T5 step 1: server" }, { kind: "progress", text: "T5 step 2: page" }, { kind: "progress", text: "T9 step 3: not this one" }] } };
+    expect(progression(f).stages.T5).toEqual({ stage: "building", who: "eng3", step: 2, steps: 3 });
+  });
+  it("Building: the member's registry brief carries the code even when its now doesn't lead with it", () => {
+    const f = { ...base(), taken: [take("T5")], people: [{ who: "eng3", now: "the settings page" }], registry: [{ name: "eng3", task: "/x/tasks/T5-settings.md" }],
+      inbox: { eng3: [{ kind: "progress", text: "HF1 steps 1-3 committed" }] } };
+    expect(progression(f).stages.T5).toEqual({ stage: "building", who: "eng3" });
+  });
+  it("Review: a done line led by the code", () => {
+    const f = { ...base(), taken: [take("T5")], people: [{ who: "eng3", now: "T5: x" }], inbox: { eng3: [{ kind: "done", text: "T5: landed" }] } };
+    expect(progression(f).stages.T5.stage).toBe("review");
+  });
+  it("For you: a decide or look naming it, or a look on its branch", () => {
+    const named = { ...base(), taken: [take("T5")], queue: { decide: [{ id: "D9", q: "Which strip for T5?" }], look: [] } };
+    expect(progression(named).stages.T5.stage).toBe("you");
+    const branch = { ...base(), taken: [take("T5")], queue: { decide: [], look: [{ id: "L2", what: "the strip", branch: "feature/t5-strip" }] } };
+    expect(progression(branch).stages.T5.stage).toBe("you");
+    const other = { ...base(), taken: [take("T5")], queue: { decide: [{ id: "D9", q: "Which strip for T55?" }], look: [{ id: "L2", what: "x", branch: "feature/t55-strip" }] } };
+    expect(progression(other).stages.T5.stage).toBe("queued");
+  });
+  it("Merged: a merge commit naming it, and the card is no longer started", () => {
+    const f = { ...base(), taken: [take("T5"), take("T6")], merges: ["Merge t5-strip: the strip (T5, D277)"] };
+    const p = progression(f);
+    expect(p.stages.T5.stage).toBe("merged");
+    expect(p.started.map((s: { id: string }) => s.id)).toEqual(["T6"]);
+  });
+});
+
+describe("codes and started cards", () => {
+  it("a member carries its brief's code and the run its now starts with; the PM and later codes don't count", () => {
+    const f = { ...base(), taken: [take("T23"), take("T31")],
+      people: [{ who: "eng10", now: "T23 · T29: the add dialog" }, { who: "eng12", now: "T31 PM vitals: rebasing onto main (T23)" }, { who: "PM", now: "T37 done; reviewing T32" }, { who: "eng9", now: "" }],
+      registry: [{ name: "eng10", task: "/d/tasks/T23-add.md" }, { name: "eng9", task: "/d/tasks/T32-q.md" }] };
+    const p = progression(f);
+    expect(p.members).toEqual({ eng10: ["T23", "T29"], eng12: ["T31"] });
+    expect(p.stages.T29).toEqual({ stage: "building", who: "eng10" });
+    expect(p.stages.T23.who).toBe("eng10");
+    expect(p.stages.T32).toBeUndefined();
+  });
+  it("a started card stays listed, in taken order, until a merge names it; a card back in next.json isn't started", () => {
+    const f = { ...base(), next: [{ id: "T7", text: "back in the queue", at }], taken: [take("T5"), take("T6"), take("T7")] };
+    expect(progression(f).started.map((s: { id: string }) => s.id)).toEqual(["T5", "T6"]);
+    expect(progression({ ...f, merges: ["Merge x (T6)"] }).started.map((s: { id: string }) => s.id)).toEqual(["T5"]);
+  });
+});
+
+describe("progressFor reads the data folder", () => {
+  it("briefs, every inbox line and git's merges", () => {
+    const data = fs.mkdtempSync(path.join(os.tmpdir(), "progress-"));
+    try {
+      fs.mkdirSync(path.join(data, "tasks")); fs.mkdirSync(path.join(data, "inbox"));
+      fs.writeFileSync(path.join(data, "tasks", "T5-strip.md"), BRIEF);
+      fs.writeFileSync(path.join(data, "tasks", "T6-other.md"), BRIEF);
+      fs.writeFileSync(path.join(data, "inbox", "eng3.jsonl"), [{ kind: "progress", text: "T5 step 1: a" }, { kind: "question", text: "T5: which?" }].map(l => JSON.stringify(l)).join("\n") + "\n");
+      fs.writeFileSync(path.join(data, "inbox", "eng4.jsonl"), JSON.stringify({ kind: "done", text: "T6: landed" }) + "\n");
+      const p = progressFor({ inbox: path.join(data, "inbox"), tasks: path.join(data, "tasks") }, {
+        work: { people: [{ who: "eng3", now: "T5: the strip" }, { who: "eng4", now: "T6: other" }] }, queue: { decide: [], look: [] },
+        next: [], taken: [take("T5"), take("T6"), take("T7")], registry: [], git: { merges: () => ["Merge t7 (T7)"] },
+      });
+      expect(p.stages).toEqual({ T5: { stage: "building", who: "eng3", step: 1, steps: 3 }, T6: { stage: "review", who: "eng4" }, T7: { stage: "merged" } });
+      expect(p.started.map((s: { id: string }) => s.id)).toEqual(["T5", "T6"]);
+    } finally { fs.rmSync(data, { recursive: true, force: true }); }
+  });
+});
+
+/** A clean environment for a core script against a scratch project: nothing RINGMASTER_* from this session. */
+function cleanEnv(dir: string, repo: string) {
+  const e: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_")) e[k] = v;
+  return { ...e, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: path.join(dir, "state"), RINGMASTER_HARNESS: path.join(dir, "h"), RINGMASTER_CONFIG: path.join(dir, "machine.json"), RINGMASTER_PM: "1" };
+}
+
+// T72: started cards tell the truth at every moment: sent back, rerun, bundled, finished without a merge
+describe("sent back, bundled and finished cards (T72)", () => {
+  const sent = "2026-11-23T21:48:16.613Z";
+  const building = () => ({ ...base(), taken: [take("T5")], briefs: { T5: BRIEF }, people: [{ who: "eng2", now: "T5: the page" }],
+    inbox: { eng2: [
+      { at: "2026-11-23T20:00:00.000Z", kind: "progress", text: "T5 step 2: page" },
+      { at: "2026-11-23T21:00:00.000Z", kind: "progress", text: "T5 step 3: captures" },
+      { at: "2026-11-23T21:46:45.348Z", kind: "done", text: "T5: landed" },
+    ] as Line[] } });
+
+  it("done → answer: Building again, no step yet, since the send-back", () => {
+    const f = building();
+    expect(progression(f).stages.T5.stage).toBe("review");
+    f.inbox.eng2.push({ at: sent, kind: "answer", text: "T5 review: one fix before the look", back: true });
+    expect(progression(f).stages.T5).toEqual({ stage: "building", who: "eng2", steps: 3, since: sent });
+  });
+  it("the step count restarts from progress lines after the send-back", () => {
+    const f = building();
+    f.inbox.eng2.push({ at: sent, kind: "answer", text: "T5 review: two fixes", back: true }, { at: "2026-11-23T22:00:00.000Z", kind: "progress", text: "T5 step 1: fix one" });
+    expect(progression(f).stages.T5).toEqual({ stage: "building", who: "eng2", step: 1, steps: 3, since: sent });
+  });
+  it("done → answer → done: Review again", () => {
+    const f = building();
+    f.inbox.eng2.push({ at: sent, kind: "answer", text: "T5 review: one fix", back: true }, { at: "2026-11-23T22:20:03.693Z", kind: "done", text: "T5 review fix: done" });
+    expect(progression(f).stages.T5).toEqual({ stage: "review", who: "eng2" });
+  });
+  it("a rebase notice, then the member's rebased line (T85): Building, then Review again", () => {
+    const f = building();
+    f.inbox.eng2.push({ at: sent, kind: "answer", text: "main moved: …; rebase onto main", back: true });
+    expect(progression(f).stages.T5.stage).toBe("building");
+    f.inbox.eng2.push({ at: "2026-11-23T22:20:03.693Z", kind: "rebased", text: "T5 rebased onto main, checks green" });
+    expect(progression(f).stages.T5).toEqual({ stage: "review", who: "eng2" });
+  });
+  it("an answer to a member that has moved on to another brief doesn't send the old card back", () => {
+    const f = { ...building(), people: [{ who: "eng2", now: "HF9: other work" }], registry: [{ name: "eng2", task: "/d/tasks/HF9-x.md", started: Date.parse("2026-11-23T22:00:00.000Z") }] };
+    f.inbox.eng2.push({ at: sent, kind: "answer", text: "HF9 review: send back", back: true });
+    expect(progression(f).stages.T5).toEqual({ stage: "review" });
+  });
+  it("a send-back before the done doesn't count", () => {
+    const f = building();
+    f.inbox.eng2.splice(2, 0, { at: "2026-11-23T21:10:00.000Z", kind: "answer", text: "yes, as you read it", back: true });
+    expect(progression(f).stages.T5.stage).toBe("review");
+  });
+
+  it("reads a brief's own codes from its file name's run and its title's head only", () => {
+    expect(briefCodes("/d/tasks/T57-started-fold.md", "# T57 (+ T56): Started cards fold\n\nT99 later.")).toEqual(["T57", "T56"]);
+    expect(briefCodes("/d/tasks/T50-T63-restart.md", "# T50: restart")).toEqual(["T50", "T63"]);
+    expect(briefCodes("/d/tasks/T65-harness.md", "# T65: Harness changes to cut PM calls (T64, D348)")).toEqual(["T65"]);
+  });
+  it("a bundled code shows its member, from the brief's title, even once the member's now is cleared", () => {
+    const f = { ...base(), taken: [take("T57"), take("T56")], people: [{ who: "eng2", now: "" }, { who: "PM", now: "T56 and more" }],
+      registry: [{ name: "eng2", task: "private/tasks/T57-started-fold.md" }], briefs: { T57: "# T57 (+ T56): fold\n" },
+      inbox: { eng2: [{ kind: "done", text: "T57+T56: fold row" }] } };
+    const p = progression(f);
+    expect(p.stages.T56).toEqual({ stage: "review", who: "eng2" });
+    expect(p.stages.T57).toEqual({ stage: "review", who: "eng2" });
+    // a member with no now has no In progress codes of its own
+    expect(p.members).toEqual({});
+  });
+  it("a bundle moves together: a done or send-back led by one of the member's codes counts for all of them", () => {
+    const f = { ...base(), taken: [take("T57"), take("T56")], people: [{ who: "eng2", now: "T57: fold" }],
+      registry: [{ name: "eng2", task: "private/tasks/T57-started-fold.md" }], briefs: { T57: "# T57 (+ T56): fold\n" },
+      inbox: { eng2: [{ at, kind: "done", text: "T57+T56: fold row" }, { at: "2026-11-23T21:48:16.613Z", kind: "answer", text: "T57 review: one fix", back: true }] as Line[] } };
+    expect(progression(f).stages.T56).toEqual({ stage: "building", who: "eng2", since: "2026-11-23T21:48:16.613Z" });
+    f.inbox.eng2.push({ at: "2026-11-23T22:20:03.693Z", kind: "done", text: "T57 review fix: the fold row ends at the cards' edge" });
+    expect(progression(f).stages.T56).toEqual({ stage: "review", who: "eng2" });
+    expect(progression(f).stages.T57).toEqual({ stage: "review", who: "eng2" });
+  });
+  it("a bundled code from the member's now (\"T50 + T63: …\") shows the member", () => {
+    const f = { ...base(), taken: [take("T50"), take("T63")], people: [{ who: "eng1", now: "T50 + T63: Restart PM — sent back" }], registry: [{ name: "eng1", task: "/d/tasks/T50-pm-restart.md" }] };
+    expect(progression(f).stages.T63).toEqual({ stage: "building", who: "eng1" });
+  });
+
+  it("a card finished on its taken entry (T114: merge and done write it) isn't started", () => {
+    const f = { ...base(), taken: [{ ...take("T70"), finished: { by: "done", at } }, take("T5")] };
+    expect(progression(f).started.map((s: { id: string }) => s.id)).toEqual(["T5"]);
+  });
+  it("a closed taken card isn't started", () => {
+    const f = { ...base(), taken: [{ ...take("T64"), closed: { why: "transcript review done", at } }, take("T5")] };
+    expect(progression(f).started.map((s: { id: string }) => s.id)).toEqual(["T5"]);
+  });
+
+  it("ringmaster next close <id> \"<why>\" records why in taken.json, and the card leaves started", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "progress-close-"));
+    try {
+      const repo = path.join(dir, "proj"), dataDir = path.join(repo, ".ringmaster");
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(path.join(dataDir, "config.json"), JSON.stringify({ name: "proj", dataDir: ".ringmaster" }));
+      fs.writeFileSync(path.join(dataDir, "next.json"), "[]");
+      fs.writeFileSync(path.join(dataDir, "taken.json"), JSON.stringify([take("T64"), take("T5")]));
+      const env = cleanEnv(dir, repo);
+      const next = path.resolve(__dirname, "../core/next.mjs");
+      expect(execFileSync("node", [next, "close", "T64", "transcript review done"], { env, encoding: "utf8" })).toContain("Closed: T64");
+      const taken = JSON.parse(fs.readFileSync(path.join(dataDir, "taken.json"), "utf8"));
+      expect(taken[0].closed.why).toBe("transcript review done");
+      expect(taken[0].closed.at).toMatch(/^\d{4}-\d\d-\d\dT/);
+      expect(progression({ ...base(), taken }).started.map((s: { id: string }) => s.id)).toEqual(["T5"]);
+      // no why, or not a taken card: refused, nothing written
+      expect(spawnSync("node", [next, "close", "T5"], { env }).status).toBe(2);
+      expect(spawnSync("node", [next, "close", "T99", "why"], { env }).status).toBe(2);
+      expect(JSON.parse(fs.readFileSync(path.join(dataDir, "taken.json"), "utf8"))[1].closed).toBeUndefined();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("an ack, a hold or a ping after a done (a plain reply) stays Review", () => {
+    const f = building();
+    f.inbox.eng2.push({ at: sent, kind: "answer", text: "T5: your PC run is at 30 min; stuck?" }, { at: sent, kind: "answer", text: "that's on the designer now" });
+    expect(progression(f).stages.T5).toEqual({ stage: "review", who: "eng2" });
+  });
+  it("since is the first send-back after the done", () => {
+    const f = building();
+    f.inbox.eng2.push({ at: sent, kind: "answer", text: "T5: thanks" }, { at: "2026-11-23T21:50:00.000Z", kind: "answer", text: "T5 review: fix", back: true }, { at: "2026-11-23T21:55:00.000Z", kind: "answer", text: "main moved, rebase", back: true });
+    expect(progression(f).stages.T5.since).toBe("2026-11-23T21:50:00.000Z");
+  });
+  it("a send-back while it's For you stays For you", () => {
+    const f = { ...building(), queue: { decide: [{ id: "D9", q: "Merge T5?" }], look: [] } };
+    f.inbox.eng2.push({ at: sent, kind: "answer", text: "T5 review: one fix", back: true });
+    expect(progression(f).stages.T5).toEqual({ stage: "you", who: "eng2" });
+  });
+  it("a bundle named only by the now keeps its owner once the now is cleared: the registered member whose inbox leads with it", () => {
+    const f = { ...base(), taken: [take("T50"), take("T63")], people: [{ who: "eng1", now: "" }, { who: "eng7", now: "" }],
+      registry: [{ name: "eng1", task: "/d/tasks/T50-pm-restart.md", started: Date.parse("2026-11-23T19:00:00.000Z") }, { name: "eng7", task: "/d/tasks/HF9-x.md", started: Date.parse("2026-11-23T22:00:00.000Z") }],
+      briefs: { T50: "# T50: PM restart\n" },
+      inbox: {
+        eng1: [{ at: "2026-11-23T20:28:55.140Z", kind: "done", text: "T50 + T63: PM compacts at 350k" }, { at: "2026-11-23T22:07:03.048Z", kind: "answer", text: "T50 re-review: one more", back: true }] as Line[],
+        // an older brief's lines, before this member's current brief started, don't make it the owner
+        eng7: [{ at: "2026-11-23T06:10:29.759Z", kind: "done", text: "T63: an old line" }] as Line[],
+      } };
+    expect(progression(f).stages.T63).toEqual({ stage: "building", who: "eng1", since: "2026-11-23T22:07:03.048Z" });
+    f.inbox.eng1.push({ at: "2026-11-23T22:30:00.000Z", kind: "done", text: "T50 re-review: fixed" });
+    expect(progression(f).stages.T63).toEqual({ stage: "review", who: "eng1" });
+    expect(progression(f).stages.T50).toEqual({ stage: "review", who: "eng1" });
+  });
+
+  it("reads codes from a line's final parenthetical only", () => {
+    expect(finalCodes("Fix: the PC runs 10 jobs (T70, D358)")).toEqual(["T70"]);
+    expect(finalCodes("pinned to levain's T80 (T54)")).toEqual(["T54"]);
+    expect(finalCodes("Merge t57-fold: in light mode (T56) every card takes the fill (T57, T56, D-T57)")).toEqual(["T57", "T56", "T57"]);
+    expect(finalCodes("v0.1.0 released: 43 features and fixes")).toEqual([]);
+    expect(finalCodes("Merge RS1: Ringmaster runs on itself")).toEqual([]);
+  });
+  it("a merge naming the code only in passing isn't its merge", () => {
+    const f = { ...base(), taken: [take("T80"), take("T54")], merges: ["Merge t54-stack: pinned to levain's T80 (T54, D328)"] };
+    const p = progression(f);
+    expect(p.stages.T54.stage).toBe("merged");
+    expect(p.stages.T80.stage).toBe("queued");
+    expect(p.started.map((s: { id: string }) => s.id)).toEqual(["T80"]);
+  });
+
+  it("ringmaster reply --back records a send-back; a plain reply doesn't", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "progress-reply-"));
+    try {
+      const repo = path.join(dir, "proj"), dataDir = path.join(repo, ".ringmaster");
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(path.join(dataDir, "config.json"), JSON.stringify({ name: "proj", dataDir: ".ringmaster" }));
+      const reply = path.resolve(__dirname, "../core/reply.mjs"), env = cleanEnv(dir, repo);
+      expect(execFileSync("node", [reply, "--back", "eng2", "T5 review: one fix"], { env, encoding: "utf8" })).toContain("sent back");
+      execFileSync("node", [reply, "eng2", "thanks"], { env, encoding: "utf8" });
+      const lines = fs.readFileSync(path.join(dataDir, "inbox", "eng2.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+      expect(lines.map(l => [l.kind, l.text, l.back])).toEqual([["answer", "T5 review: one fix", true], ["answer", "thanks", undefined]]);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});

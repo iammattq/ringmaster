@@ -1,0 +1,56 @@
+// The PM's strip at the top of In progress (T137, D-T137zone): PM admin told apart from the members' work. A recessed
+// well (L-T137b): a hairline and a ground one step below the column's, never a raised card. Its head is "PM" with its state's glyph and its vitals
+// (PmVitals.tsx, PmHead: they left the header, T139), the head opening the PM's dialog; under it the PM's last 5 status
+// lines (core/pm-log.mjs), oldest at the top and the newest at the bottom as in a chat (L-T137b over D-T137zone's newest
+// first), each with an icon for the kind of action and its age on the right. The kinds
+// are the commands' own, or read from the words of the PM's `ringmaster status`: the PM writes nothing new for them.
+// Icon motion is CSS alone (board.css): a line's icon eases in as it mounts, and the newest line's icon loops quietly in
+// its kind's way; the older lines stay still. An empty log shows the PM's current `now` alone (a plain dot), or nothing when there is none.
+import { RelativeTime } from '@levain/ui-react';
+import { Dot, Eye, GitMerge, Hourglass, Play, Reply, Tag, Undo2, type LucideIcon } from 'lucide-react';
+import type { PmLogKind, PmLogLine, PmVitals } from '../../../core/types';
+import { PmHead } from './PmVitals';
+import type { OnRestart } from './RestartPm';
+
+/** Each kind's icon (lucide, as the board's other icons) and its word, the icon's name. */
+export const PM_KINDS: Record<PmLogKind, { Icon: LucideIcon; word: string }> = {
+  reviewing: { Icon: Eye, word: 'Reviewing' },
+  back: { Icon: Undo2, word: 'Sent back' },
+  merged: { Icon: GitMerge, word: 'Merged' },
+  waiting: { Icon: Hourglass, word: 'Waiting on the designer' },
+  started: { Icon: Play, word: 'Started' },
+  released: { Icon: Tag, word: 'Released' },
+  answered: { Icon: Reply, word: 'Answered' },
+  other: { Icon: Dot, word: 'Status' },
+};
+
+/** The lines the strip shows: the log's newest 5, oldest first (the newest last, as in a chat), else the PM's `now` alone, else none. */
+export function pmLines(log: PmLogLine[] | undefined, now?: string, since?: string): PmLogLine[] {
+  if (log?.length) return log.slice(0, 5).reverse();
+  return now ? [{ at: since ?? '', text: now, kind: 'other' }] : [];
+}
+
+export function PmStrip({ log, now, since, pm, onOpen, onRestart, onForce }: {
+  log?: PmLogLine[]; now?: string; since?: string; pm: PmVitals | null; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart
+}) {
+  const lines = pmLines(log, now, since);
+  return (
+    <section className="pm-log" aria-label="PM statuses" data-pm-log>
+      <PmHead pm={pm} onOpen={onOpen} onRestart={onRestart} onForce={onForce} />
+      {lines.length > 0 && (
+        <ol className="pm-lines">
+          {lines.map(l => {
+            const { Icon, word } = PM_KINDS[l.kind] ?? PM_KINDS.other;
+            return (
+              <li key={l.at + l.text} data-kind={l.kind}>
+                <span className="pm-kind" role="img" aria-label={word} title={word}><Icon aria-hidden size={14} /></span>
+                <span className="pm-text" title={l.text}>{l.text}</span>
+                {l.at && <span className="pm-age"><RelativeTime at={l.at} /></span>}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}

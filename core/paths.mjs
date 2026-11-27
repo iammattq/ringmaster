@@ -1,0 +1,120 @@
+// Where things are, for every script in core/. Three places:
+//   - the project: the designer's main checkout of the repo being worked on, with its config in .ringmaster/config.json.
+//     RINGMASTER_PROJECT names it; left out, it is found from the folder the script runs in (a member's worktree counts
+//     as its project's main checkout: the data lives there, never in a worktree);
+//   - the harness copy the hooks run from, RINGMASTER_HARNESS (~/.local/share/ringmaster), made by `ringmaster sync`;
+//   - the state the harness keeps for itself per project, RINGMASTER_STATE (~/.local/state/ringmaster/<project>).
+// The machine's own settings (the designer's name, the terminal for team windows, the registered projects) are in
+// ~/.config/ringmaster/config.json, RINGMASTER_CONFIG.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const readJson = (f, fallback) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return fallback; } };
+const trim = p => p.replace(/\/+$/, "");
+
+/** The project's main checkout for a folder: the main worktree of its git repo, else the nearest folder up with a
+ *  .ringmaster/config.json; "" if neither. */
+export function findProject(from = process.cwd()) {
+  try {
+    const common = execFileSync("git", ["-C", from, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    if (path.basename(common) === ".git") return path.dirname(common);
+  } catch {}
+  for (let d = path.resolve(from); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, ".ringmaster", "config.json"))) return d;
+    if (d === path.dirname(d)) return "";
+  }
+}
+
+/** A project's paths, from its main checkout (the board server works on several at once). */
+export function projectPaths(root) {
+  const project = root ? trim(root) : "";
+  // RINGMASTER_PROJECT_CONFIG reads a project's config from elsewhere (the switch-over's dry runs, before the project has
+  // one); with RINGMASTER_PROJECT_CONFIG_ROOT, for that project only (a board serving it beside registered projects)
+  const only = process.env.RINGMASTER_PROJECT_CONFIG_ROOT;
+  const override = process.env.RINGMASTER_PROJECT_CONFIG && (!only || path.resolve(only) === path.resolve(project)) ? process.env.RINGMASTER_PROJECT_CONFIG : "";
+  const config = project ? readJson(override || path.join(project, ".ringmaster", "config.json"), {}) : {};
+  const name = config.name || (project ? path.basename(project) : "");
+  const data = project ? path.resolve(project, config.dataDir || ".ringmaster") : "";
+  return {
+    project, config, name, data,
+    /** The PM's Claude session name: pm-<project>, unless the config's pmName says otherwise (D252). */
+    pmName: config.pmName ?? `pm-${name}`,
+    queue: data + "/decisions.json",
+    answers: data + "/decisions-answers.json",
+    board: data + "/team-status.json",
+    ledger: data + "/decided.md",
+    inbox: data + "/inbox",
+    todo: data + "/todo.json",
+    next: data + "/next.json",
+    taken: data + "/taken.json",
+    ids: data + "/board-ids.json",
+    watch: data + "/watch.json",
+    dismissed: data + "/watch-dismissed.json",
+    bell: data + "/bell.jsonl",
+    /** The designer's questions from the board (T49): the board server writes them; the doorbell writes their answers. */
+    questions: data + "/questions.json",
+    questionAnswers: data + "/question-answers.json",
+    tasks: data + "/tasks",
+    handoff: data + "/PM-HANDOFF.md",
+    team: project ? path.resolve(project, config.teamDir || `../${name}-team`) : "",
+  };
+}
+
+const P = projectPaths(process.env.RINGMASTER_PROJECT || findProject());
+export const PROJECT = P.project;
+/** The project's config (.ringmaster/config.json); {} when there is no project. */
+export const CONFIG = P.config;
+export const NAME = P.name;
+export const PM_NAME = P.pmName;
+/** The data folder: the queue, the board, the ledger, the inbox, the briefs. `.ringmaster` unless the config says. */
+export const DATA = P.data;
+export const QUEUE = P.queue;
+export const ANSWERS = P.answers;
+export const BOARD = P.board;
+export const LEDGER = P.ledger;
+export const INBOX = P.inbox;
+export const TODO = P.todo;
+/** Approved work the designer queued for the PM. */
+export const NEXT = P.next;
+/** Queue items the PM took into work ([{id, text, at}]): new-task warns when one has no brief yet. Git-ignored like next.json. */
+export const TAKEN = P.taken;
+/** The watchdog's own file (core/watchdog.mjs is its only writer): who is alive, and its run items. */
+export const WATCH = P.watch;
+/** The watch.json alarms the designer answered "Not now" ([{id, title}]): the board adds, the watchdog forgets cleared ones. */
+export const DISMISSED = P.dismissed;
+export const TASKS = P.tasks;
+export const HANDOFF = P.handoff;
+/** Members' worktrees: `teamDir` in the config, else ../<name>-team beside the project. */
+export const TEAM = P.team;
+
+/** The harness folder; the copy in use is HARNESS/current, a link to HARNESS/releases/<hash>. */
+export const HARNESS = trim(process.env.RINGMASTER_HARNESS || os.homedir() + "/.local/share/ringmaster");
+export const STATE = trim(process.env.RINGMASTER_STATE || `${os.homedir()}/.local/state/ringmaster/${NAME || "_"}`);
+/** A project's state folder by its name: this process's own project's is STATE (RINGMASTER_STATE may move it). */
+export const stateFor = (name) => (name === NAME ? STATE : `${process.env.RINGMASTER_STATE_ROOT || os.homedir() + "/.local/state/ringmaster"}/${name || "_"}`);
+export const MACHINE_FILE = process.env.RINGMASTER_CONFIG || os.homedir() + "/.config/ringmaster/config.json";
+/** The machine's settings: { designer, terminal, workspace, source, projects }. */
+export const MACHINE = readJson(MACHINE_FILE, {});
+/** Claude Code's record of each running session: <pid>.json with its name, cwd, status and statusUpdatedAt. */
+export const CLAUDE_SESSIONS = process.env.RINGMASTER_CLAUDE_SESSIONS || os.homedir() + "/.claude/sessions";
+/** Claude Code's transcripts: one folder per working directory (its path with every non-alphanumeric as "-"). */
+export const CLAUDE_PROJECTS = trim(process.env.RINGMASTER_CLAUDE_PROJECTS || os.homedir() + "/.claude/projects");
+/** The temp root (often a tmpfs with a per-user quota) and Claude Code's per-user scratch in it. */
+export const TMP = trim(process.env.RINGMASTER_TMP || "/tmp");
+export const CLAUDE_TMP = TMP + "/claude-" + os.userInfo().uid;
+/** Where the project's tools put scratch: the session clean-up empties what goes stale there (core/sessions.mjs). */
+export const SCRATCH = `${TMP}/ringmaster/${NAME || "_"}`;
+/** The PM's Claude transcripts: the folder Claude Code keeps for the main checkout. */
+export const PM_PROJECT = os.homedir() + "/.claude/projects/" + PROJECT.replace(/[^A-Za-z0-9]/g, "-");
+
+/** A path as the PM reads it in a message: relative to the project when inside it. */
+export const rel = p => (PROJECT && p.startsWith(PROJECT + "/") ? p.slice(PROJECT.length + 1) : p);
+
+/** Stops a script that needs a project when there is none. */
+export function needProject() {
+  if (PROJECT) return;
+  console.error("ringmaster: no project here. Run it inside a project (one with .ringmaster/config.json, made by `ringmaster init`), or set RINGMASTER_PROJECT.");
+  process.exit(2);
+}

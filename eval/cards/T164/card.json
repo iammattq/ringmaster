@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "id": "T164",
+  "tier": "V",
+  "what": "the phone stack's top card sits high",
+  "idea": "Phone Your work: the top card sits high on the stack, the cards behind peek out ~40 px below it with empty space in the top card (from light-game T35, the designer; image private/attachments/mwvlgf6x-86f727d8.jpg)",
+  "images": ["attachments/mwvlgf6x-86f727d8.jpg"],
+  "base": "977f5501750429d05d7526d5c8e246eeda82f4ab",
+  "merge": "60275144b0419e22722672f6f40211c6dfe5c94a",
+  "hidden": {
+    "file": "hidden.test.ts",
+    "from": "test/board-phone-pile-height.test.ts (the T164 version)",
+    "coupling": "kept: CardStack props and the measuring the base already uses (offsetHeight through a ResizeObserver); the fix adds no name"
+  }
+}

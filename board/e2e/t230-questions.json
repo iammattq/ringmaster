@@ -1,0 +1,88 @@
+{
+ "questions": [
+  {
+   "id": "Q30",
+   "at": "2026-01-15T14:52:00.000Z",
+   "text": "Is the billing empty state using the new illustration?\nThe one from last week's review, with the folded receipt."
+  },
+  {
+   "id": "Q31",
+   "at": "2026-01-15T13:40:00.000Z",
+   "text": "Why did the search work stall yesterday afternoon?",
+   "answer": {
+    "at": "2026-01-15T13:44:00.000Z",
+    "text": "eng2 was waiting on the large fixture to index: the first run took **52 minutes**, so nothing moved on the branch.\n\nWhat changed since:\n\n- the index is now cached between runs (`perf/search`)\n- the next run should take about 4 minutes\n\nIf it stalls again I can split the fixture; say the word."
+   }
+  },
+  {
+   "id": "Q32",
+   "at": "2026-01-15T12:10:00.000Z",
+   "text": "Can you read short screen recordings?",
+   "answer": {
+    "at": "2026-01-15T12:13:00.000Z",
+    "text": "Not as video directly, but I can cut one into frames and look at each frame as an image.\n\nIf you have a short recording of the scroll problem, add it to a card and I'll cut it into frames and look."
+   },
+   "thread": [
+    {
+     "id": "Q33",
+     "at": "2026-01-15T12:20:00.000Z",
+     "followUp": "Q32",
+     "text": "So if I upload a short recording, is that what you would do? This is for chasing layout glitches, so the sound doesn't matter.",
+     "answer": {
+      "at": "2026-01-15T12:24:00.000Z",
+      "text": "Yes, that's what I'd do, but one thing blocks it today: the board doesn't take recordings yet. The Add image button and the upload behind it only accept PNG, JPEG, WebP and SVG images, up to 5 MB each. A phone's screen recording (.mov or .mp4) would be refused.\n\nOnce a recording gets through, the plan for a glitch is:\n\n1. Cut it into every frame, about 33 ms apart for a 30 fps recording.\n2. Find the frames where the layout jumps, by comparing each frame with the one before.\n3. Look at those frames and the few around them, and say what moved and by how much.\n4. Match the moment to the code that runs then (a resize, a scroll, an animation starting).\n\nThat's usually enough to name the cause. For a glitch that's one frame long, a 60 fps recording helps."
+     }
+    },
+    {
+     "id": "Q34",
+     "at": "2026-01-15T12:31:00.000Z",
+     "followUp": "Q32",
+     "text": "OK. How big a change is it to let the board take recordings?",
+     "answer": {
+      "at": "2026-01-15T12:36:00.000Z",
+      "text": "Small to medium. Three parts:\n\n- **The upload**: accept `.mov` and `.mp4`, with a higher cap (50 MB is plenty for 30 seconds).\n- **The card**: a recording shows as a still from its first frame with a play mark; a tap plays it in the viewer.\n- **The PM's side**: the frames are cut when the card is read, not when it's uploaded, so the upload stays quick.\n\nAbout a day of work for one member, most of it in the viewer. I'd queue it after the current release. Want me to write it up as an idea?"
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q35",
+   "at": "2026-01-15T11:05:00.000Z",
+   "text": "Which of the two header layouts did we settle on?",
+   "answer": {
+    "at": "2026-01-15T11:08:00.000Z",
+    "text": "Layout A: the project name on the left, the environments on the right, the bell and the theme as a pair at the end."
+   },
+   "thread": [
+    {
+     "id": "Q36",
+     "at": "2026-01-15T14:58:00.000Z",
+     "followUp": "Q35",
+     "text": "And on the phone, does the bell stay in the header or move to the menu?"
+    }
+   ]
+  },
+  {
+   "id": "Q37",
+   "at": "2026-01-14T16:20:00.000Z",
+   "archived": "2026-01-14T17:00:00.000Z",
+   "text": "Do the invitation emails go out in the recipient's language?",
+   "answer": {
+    "at": "2026-01-14T16:24:00.000Z",
+    "text": "Not yet: every invitation goes out in English. The templates are ready for more languages, but nothing picks one."
+   },
+   "thread": [
+    {
+     "id": "Q38",
+     "at": "2026-01-14T16:40:00.000Z",
+     "followUp": "Q37",
+     "text": "What would pick one?",
+     "answer": {
+      "at": "2026-01-14T16:45:00.000Z",
+      "text": "The inviter's own language is the simplest guess; the browser's language on the accept page could correct it later."
+     }
+    }
+   ]
+  }
+ ]
+}

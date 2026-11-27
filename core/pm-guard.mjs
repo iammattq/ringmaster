@@ -1,0 +1,249 @@
+#!/usr/bin/env node
+// The PM's turn guard: a Stop hook, set in core/settings/pm-settings.json, which only the PM loads (`ringmaster pm`
+// passes it with --settings and sets RINGMASTER_PM=1). It won't let the PM end a turn while the designer has unhandled
+// answers on the board the doorbell didn't ring, while a member's question or blocker has no answer (`ringmaster reply`), while the board is
+// more than 15 minutes old, or while a queued card waits with no hold. One nudge per stop: if the PM was already sent
+// back once (stop_hook_active), it lets the turn end, so it can't loop. On an /ask turn it sends back only an answer that turns to other news (T120, T198).
+//
+// A project adds its own checks with `extraGuards` in its config: scripts run from the project's root with the hook's
+// input on stdin, each printing one reason per line to send the PM back for (nothing when all is well).
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { ANSWERS, BOARD, CONFIG, DATA, HANDOFF, INBOX, NAME, NEXT, PROJECT, QUEUE, STATE, WATCH, projectPaths, rel } from "./paths.mjs";
+import { readJson, writeJson } from "./queue-lib.mjs";
+import { holdDrift, knownCodes, refreshNext } from "./tiers.mjs";
+import { namesOf, readCategories } from "./categories.mjs";
+import { clearContextWarning, setContextWarning } from "./context-warning.mjs";
+import { checkLooks } from "./looks.mjs";
+import { doorbellStatus } from "./doorbell-check.mjs";
+import { openAsks } from "./open-asks.mjs";
+import { lastContext, lastText, tail, turnCalls, turnPrompt, turnStart } from "./transcript.mjs";
+import { heardFrom } from "./checkin.mjs";
+import { bellFile } from "./board/actions.mjs";
+import { ASK_FRAME, askPhrase, filedThisTurn, offTopic } from "./pm-asks.mjs";
+let input = {};
+try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
+// Only the PM: `ringmaster pm` sets RINGMASTER_PM=1 (and RINGMASTER_PROJECT, the data's root), whatever folder the session is in.
+if (process.env.RINGMASTER_PM !== "1" || !PROJECT) process.exit(0);
+const askTurn = turnPrompt(input.transcript_path).includes(ASK_FRAME);
+// When this turn began and ended (T202, T221): the check-in timer rings only for an item newer than the end (core/checkin.mjs):
+// a member's done or ask from before it came to the PM by its own message. Stamped at every stop, the one after a send-back
+// too, so the end is the turn's real end. Not on an /ask turn, which acts on nothing.
+if (!askTurn) {
+  const start = turnStart(input.transcript_path);
+  // and when each member's newest message came in (T239), kept from stamp to stamp: a done it brought is the PM's
+  const prev = readJson(`${STATE}/pm-turn.json`, {}) ?? {}, heard = { ...(prev.heard ?? {}) };
+  for (const [who, at] of Object.entries(heardFrom(tail(input.transcript_path), NAME))) if (!(Date.parse(heard[who]) >= Date.parse(at))) heard[who] = at;
+  if (start) writeJson(`${STATE}/pm-turn.json`, { start: new Date(start).toISOString(), end: new Date().toISOString(), ...(Object.keys(heard).length ? { heard } : {}) });
+}
+if (input.stop_hook_active) process.exit(0);
+// An /ask turn (the doorbell's frame, T120): the doorbell's guard lets it change nothing, so nothing is sent back for
+// (answers, member asks, the board, the queue, looks, alarms, promises). Every latch stays as it was, so each item
+// comes up at the next turn's end. The one check there is the answer's topic (T198): an answer that turns to other news
+// ("Separately, …") is sent back once to answer only the question.
+if (askTurn) {
+  const turn = offTopic(input.last_assistant_message ?? lastText(input.transcript_path));
+  if (turn) process.stdout.write(JSON.stringify({ decision: "block", reason: `PM guard: Your answer brings in "${turn}", which the question didn't ask about. Answer only the question; that news goes in its own update on your next turn.` }));
+  process.exit(0);
+}
+const why = [];
+{
+  // a member's permission prompt (HF6) is its own hook's to act on, not the PM's
+  // an answer the doorbell rang (with this text), or holds to act on itself (a routine answer, T85), is the PM's already
+  // or the harness's: not asked for here, until it has sat 30 minutes; one it didn't ring comes with its words
+  const asks = new Set((readJson(QUEUE, {}).run ?? []).filter(r => r.auto === "permission").map(r => r.id));
+  const rung = readJson(`${STATE}/bell-rung.json`, {}) ?? {}, rungAt = readJson(`${STATE}/bell-rung-at.json`, {}) ?? {};
+  const pending = {};
+  for (const e of [].concat(readJson(`${STATE}/bell-pending.json`, []) ?? [])) for (const [id, t] of e?.act?.answers ?? []) pending[id] = { t, at: e.at };
+  const given = readJson(ANSWERS, {}) ?? {};
+  const fresh = at => Date.now() - Date.parse(at) < 30 * 60_000;
+  // a merge held for green (T156, STATE/held-merges.json) on this very answer is the harness's until main is green:
+  // clearing it would refuse the held merge's --expect
+  const waiting = {};
+  for (const h of [].concat(readJson(`${STATE}/held-merges.json`, []) ?? [])) {
+    const a = h?.answers ?? (h?.id && Array.isArray(h.args) ? { [h.id]: h.args[h.args.indexOf("--expect") + 1] } : {});
+    for (const [id, t] of Object.entries(a ?? {})) (waiting[id] ??= new Set()).add(String(t ?? "").trim());
+  }
+  const held = (id, t) => (rung[id] === t && fresh(rungAt[id])) || (pending[id]?.t === t && fresh(pending[id].at)) || !!waiting[id]?.has(t);
+  const left = Object.entries(given).filter(([id, t]) => !asks.has(id) && !held(id, String(t ?? "").trim()));
+  const cut = t => { const s = String(t ?? "").replace(/\s+/g, " ").trim(); return s.length > 200 ? s.slice(0, 199) + "…" : s; };
+  // a release-go answer (on a "Cut <v>" run item, R-cut-<v>) names that item's tag command and then `release tagged`,
+  // which takes the item and its answer off Your work (T168: the generic line sent the PM digging in decisions.json)
+  const cuts = left.filter(([id]) => /^R-cut-/.test(id)), rest = left.filter(([id]) => !/^R-cut-/.test(id));
+  if (rest.length) why.push(`The designer answered on the board: ${rest.map(([id, t]) => `${id} "${cut(t)}"`).join("; ")}. Act on each, then clear it with ringmaster answer <id>.`);
+  for (const [id, t] of cuts) {
+    const v = id.slice("R-cut-".length), command = (readJson(QUEUE, {}).run ?? []).find(r => r?.id === id)?.commands?.[0];
+    why.push(`The designer answered ${id} (Cut ${v}): "${cut(t)}". If it's a go, run its tag command${command ? `:\n${command}\nthen` : ` (${id} isn't on the queue any more to read it from), then`} ringmaster release tagged ${v}, which takes Cut ${v} and its answer off Your work.`);
+  }
+}
+// Members' questions and blockers with no answer yet (core/open-asks.mjs). One the doorbell hasn't rung yet (its bell
+// line past the doorbell's offset, under 30 minutes old) rings as its own turn when this one ends: not raised here too
+// (T202: one wake per ask; the guard's "asked 0m ago" and the bell's "asks" were the same question twice).
+{
+  const ringing = unrung(), agy = agyMembers();
+  // an agy member's blocker (T239): its run has ended, so once the PM parks its card or clears its now, it is dealt with
+  const people = readJson(BOARD, {}).people ?? [];
+  const person = (who) => people.find(p => String(p.who).split(" ")[0] === who);
+  const settled = (a) => a.kind === "blocked" && agy.has(a.who) && (!person(a.who)?.now || person(a.who)?.park);
+  const asks = openAsks({ inbox: INBOX, board: BOARD }).filter(a => !ringing.has(`${a.who}\t${a.text}`) && !settled(a));
+  const open = asks.map(a => a.kind === "blocked" ? `${a.who} is blocked (${a.age}m ago): "${a.text}"` : `${a.who} asked ${a.age}m ago: "${a.text}"`);
+  // an agy member has no SendMessage: ringmaster reply resumes its run (T239)
+  if (open.length) why.push(`${open.join("; ")}. Answer each with ringmaster reply <member> "<answer>"${asks.every(a => agy.has(a.who)) ? "." : `, and send it with SendMessage too${asks.some(a => agy.has(a.who)) ? ` (not to ${[...new Set(asks.filter(a => agy.has(a.who)).map(a => a.who))].join(", ")}: on Antigravity, the reply alone resumes it)` : ""}.`}`);
+}
+try {
+  const b = JSON.parse(fs.readFileSync(BOARD, "utf8"));
+  const age = (Date.now() - Date.parse(b.updated)) / 60000;
+  if (!(age <= 15)) why.push(`The board (${rel(BOARD)}) was last updated ${Math.round(age)} min ago: set everyone's now/next from their real files and commits, add anything shipped to done, and commit it.`);
+} catch {}
+// The queue (D275, no cap): a card in next.json is waiting until it's taken; one with no hold has no reason to wait.
+{
+  // the automatic holds (T104: Touches overlaps, one H card) brought up to date first, so they count as held
+  const list = refreshNext(writeJson);
+  const waiting = (Array.isArray(list) ? list : []).filter(x => !x.hold);
+  // every queued card gets its category for the metrics (T213): the PM classifies it, the board can't
+  const unclassed = (Array.isArray(list) ? list : []).filter(x => !x.category);
+  if (unclassed.length) why.push(`${unclassed.length} queued card${unclassed.length === 1 ? " has" : "s have"} no category: ${unclassed.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Classify each: ringmaster next category <id> <${namesOf(readCategories(DATA))}>.`);
+  if (waiting.length) why.push(`${waiting.length} queued card${waiting.length === 1 ? " is" : "s are"} waiting with no reason: ${waiting.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Start each one that doesn't conflict with running work (ringmaster next take <id>), or hold it: ringmaster next hold <id> "<reason>".`);
+  // a hold's links match its words (T116): a known card its reason names that --after doesn't list
+  const held = (Array.isArray(list) ? list : []).filter(x => x.hold && !x.hold.auto);
+  const known = held.length ? knownCodes({ list }) : new Set();
+  const drift = held.map(x => ({ x, codes: holdDrift(x.hold, known, x.id) })).filter(d => d.codes.length);
+  if (drift.length) why.push(`A hold's reason names cards its --after doesn't list: ${drift.map(({ x, codes }) => `${x.id ?? JSON.stringify(x.text)} names ${codes.join(", ")}`).join("; ")}. Re-hold each with them linked, so the board shows their state: ringmaster next hold <id> "<reason>" --after <ids>.`);
+}
+// The look gate: no look on the board that wasn't checked against its target at its branch's head.
+{
+  const { bad } = checkLooks(readJson(QUEUE, {}));
+  const ids = Object.keys(bad);
+  if (ids.length) why.push(`Looks that fail the gate (the board hides them): ${ids.map(id => `${id} (${bad[id]})`).join("; ")}. Open each link, compare it with its target, take a fresh screenshot and re-add it with ringmaster looks add, or remove it.`);
+}
+
+// The doorbell (a mod, loaded once per session) runs an older harness version: said once per session, at a turn end,
+// whatever the version (T120: once per session and version, it came back as the versions moved). Not again when
+// current moves on (every merge makes a new version): a restart is what fixes it, and that is a new session.
+{
+  const d = doorbellStatus(STATE);
+  const latch = `${STATE}/doorbell-told.json`;
+  const key = String(input.session_id ?? "");
+  const was = readJson(latch, {});
+  const told = Array.isArray(was.told) ? was.told : [];
+  if (d.behind && !told.includes(key)) {
+    writeJson(latch, { told: [...told, key].slice(-20) });
+    why.push(`Your doorbell runs an older harness version (${d.version}; current is ${d.current}): restart the PM when convenient (ringmaster pm --continue) so the board's wake-ups and compaction are the current ones. Nothing is broken meanwhile.`);
+  }
+}
+
+// The project's own checks (config `extraGuards`).
+for (const g of CONFIG.extraGuards ?? []) {
+  const r = spawnSync("node", [path.resolve(PROJECT, g)], { cwd: PROJECT, input: JSON.stringify(input), encoding: "utf8", timeout: 30_000 });
+  if (r.status !== 0 && !r.stdout) { why.push(`The project's guard ${g} failed: ${(r.stderr || r.error?.message || "no output").trim().split("\n")[0]}`); continue; }
+  for (const line of (r.stdout ?? "").split("\n").map(l => l.trim()).filter(Boolean)) why.push(line);
+}
+
+// The watchdog's alarms: each run item in watch.json is raised to the PM once, so it hears of a stalled
+// agent before the designer does. An alarm that clears and comes back is raised again. Not the PM's own prompt alarm
+// (W-pm-prompt, T171): a PM that reaches its Stop is past that prompt, and the alarm is the designer's.
+{
+  const runs = (readJson(WATCH, {}).runs ?? []).filter(r => r.id !== "W-pm-prompt");
+  const latch = `${STATE}/watch-told.json`;
+  const told = readJson(latch, []);
+  const fresh = runs.filter(r => !told.includes(r.id));
+  if (fresh.length) why.push(`The watchdog flags: ${fresh.map(r => r.title).join("; ")}. Check each now and say what you found on the board; the designer sees it there too.`);
+  const ids = runs.map(r => r.id);
+  if (fresh.length || told.some(id => !ids.includes(id))) writeJson(latch, ids);
+}
+
+// The context cap: the context the PM's last reply was given (input + cache read + cache creation, from the
+// transcript the hook names). Each threshold nudges once per session; each one also puts a warning in Your work (core/context-warning.mjs),
+// since only the designer can restart the PM (Restart PM on the board, T50); it goes when the session is a new one or the context is back under the first cap. The caps live in core/settings/context-limits.json beside the thresholds the
+// doorbell compacts the PM at (120k at a finishing point, D-PMctx, then its floor + 80k; from 170k anyway, T142).
+const CAPS = JSON.parse(fs.readFileSync(new URL("./settings/context-limits.json", import.meta.url), "utf8")).caps;
+/** The second cap is the ring's red (T63), where the board offers Restart PM. */
+const RED = CAPS[CAPS.length - 1];
+const used = lastContext(input.transcript_path);
+const crossed = CAPS.filter(c => used > c);
+if (input.session_id) clearContextWarning(STATE, input.session_id, crossed.length > 0);
+if (crossed.length && input.session_id) {
+  const latch = `${STATE}/context-${input.session_id}.json`;
+  const told = readJson(latch, []);
+  const cap = crossed[crossed.length - 1];
+  const red = cap >= RED;
+  // T101: at red the PM can't put it off. Every stop sends it back to update its handoff until the handoff is newer than
+  // the moment red was crossed, and the card goes up again each time, with no Not now.
+  const redFile = `${STATE}/context-red-${input.session_id}.json`;
+  if (red && !readJson(redFile, null)?.at) writeJson(redFile, { at: new Date().toISOString() });
+  const redAt = red ? Date.parse(readJson(redFile, {}).at) : 0;
+  const handoffAt = (() => { try { return fs.statSync(HANDOFF).mtimeMs; } catch { return 0; } })();
+  const stale = red && !(handoffAt > redAt);
+  if (!told.includes(cap) || stale) {
+    if (!told.includes(cap)) writeJson(latch, [...told, cap]);
+    // D255: the harness never suggests /clear, to the PM or on the board; the designer restarts it from the board (T50)
+    why.push(`Context over ${cap / 1000}k (${Math.round(used / 1000)}k): bring ${rel(HANDOFF)} up to date now. ${red ? "The board offers the designer Restart PM" : `From ${RED / 1000}k the board offers the designer Restart PM`}, which starts you fresh from it.${red ? " Do it in this turn: no merge or other work waits for it, and you're sent back at every stop until it's done." : ""}`);
+  }
+  if (!told.includes(cap) || red) {
+    setContextWarning(STATE, input.session_id, {
+      id: "W-pm-context",
+      title: `PM context over ${cap / 1000}k`,
+      // Restart PM shows from red (the second cap) only (T150): the first cap's words say when it comes
+      what: red
+        ? `The PM's context is over ${cap / 1000}k tokens, which makes every turn slow and costly. Press Restart PM in the PM's vitals at the top of the board: the PM brings its handoff (${rel(HANDOFF)}) up to date and a fresh conversation starts from it.`
+        : `The PM's context is over ${cap / 1000}k tokens, which makes every turn slower and costlier. At ${RED / 1000}k the ring turns red and Restart PM appears in the PM's vitals at the top of the board: the PM brings its handoff (${rel(HANDOFF)}) up to date and a fresh conversation starts from it.`,
+      note: red ? "/compact instead keeps this conversation, with a summary in place of its history. There's no Not now at red: it stays until the PM is restarted or compacted." : "/compact instead keeps this conversation, with a summary in place of its history.",
+      commands: ["/compact"],
+      context: used,
+      ...(red ? { dismiss: false } : {}),
+    });
+  }
+}
+
+// The promise check: a promise about future behaviour is only kept if it becomes a mechanism. When the PM's last
+// message says "from now on", "going forward" or "I should have", it is sent back once to make it a hook or a rule
+// in this turn, or take it back.
+{
+  const said = input.last_assistant_message ?? lastText(input.transcript_path);
+  const m = /\b(from now on|going forward|i should have)\b/i.exec(said);
+  if (m) why.push(`You wrote "${m[1]}". A promise isn't kept by remembering it: turn it into a hook or script, or a line in the project's rules, in this turn; or say plainly that you're dropping it.`);
+  // The ask check (T101): a question for the designer left in chat is lost there; it goes on the queue. A last message
+  // with an ask phrase in its own words (not quoted), in a turn that added no decide or run item, is sent back once to
+  // file it or drop it. (An /ask turn never gets here: nothing can be filed there, and the frame asks for a one-line offer.)
+  const ask = askPhrase(said);
+  if (ask && !filedThisTurn(turnCalls(input.transcript_path))) why.push(`You wrote "${ask}": an ask left in chat is lost there. Put it on the queue in this turn (ringmaster ask '<json>' for a decide, a run item for something the designer runs), or drop the ask from your message.`);
+}
+
+if (why.length) process.stdout.write(JSON.stringify({ decision: "block", reason: "PM guard: " + why.join(" ") }));
+
+/** The members whose last run is on Antigravity (sessions.json's `last`, T235): read here, not through sessions.mjs, which this hook needn't load. */
+function agyMembers() {
+  const last = readJson(STATE + "/sessions.json", {}).last ?? {};
+  return new Set(Object.keys(last).filter(k => last[k]?.agent === "agy"));
+}
+/** The member asks ("<who>\t<text>") in bell lines the doorbell hasn't read yet, written in the last 30 minutes. None
+ *  unless doorbellStatus has the doorbell up (loaded, and not behind: an old release's may have gone deaf, T124), nor
+ *  while it has no offset: a dead doorbell never hides a member's question or blocker, the guard raises it itself. */
+function unrung() {
+  const out = new Set();
+  const d = doorbellStatus(STATE);
+  if (!d.version || d.behind) return out;
+  const offset = Number(readJson(`${STATE}/bell-offset.json`, {})?.offset);
+  if (!Number.isFinite(offset) || offset < 0) return out;
+  let buf;
+  try { buf = fs.readFileSync(bellFile(projectPaths(PROJECT))); } catch { return out; }
+  // an offset past the file's end (a fresh file) reads from the start, as the doorbell does
+  const from = offset > buf.length ? 0 : offset;
+  const fresh = b => b?.kind === "member" && Date.now() - Date.parse(b.at) < 30 * 60_000;
+  for (const line of buf.subarray(from).toString("utf8").split("\n")) {
+    let b;
+    try { b = JSON.parse(line); } catch { continue; }
+    if (fresh(b)) out.add(`${b.who}\t${b.text}`);
+  }
+  // T221: one the doorbell read during this turn is rung too: its prompt waits for this turn to end (a plugin's prompt
+  // runs as a turn of its own once the session is idle), so the guard raising it was the same ask twice (eng2's T205
+  // ask, 03:39:33 by the guard and 03:39:39 by the bell). Read back 64 KiB before the offset.
+  const start = turnStart(input.transcript_path);
+  if (start) for (const line of buf.subarray(Math.max(0, from - 65536), from).toString("utf8").split("\n")) {
+    let b;
+    try { b = JSON.parse(line); } catch { continue; }
+    if (fresh(b) && Date.parse(b.at) >= start) out.add(`${b.who}\t${b.text}`);
+  }
+  return out;
+}

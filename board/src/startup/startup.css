@@ -1,0 +1,83 @@
+/* The startup page (T185; T204, D-T204read): the header's thin ring above T201's word mark while the board connects.
+   index.html links this file (so it's in the page's first frame, before any script) and draws the page itself
+   (#rm-startup); React never redraws it: handoff.ts notes an error on it and fades it out when the board's first state
+   arrives (T208: at a loop's end, with a wipe). One ink on one ground, following the mode (html.dark, set before the first paint by index.html's script):
+   near-white on near-black, near-black on white; the word mark in its own colour as the header has it (T201: cream in
+   dark, the ink in light).
+   The lockup is the header's turned upright: the ring 5/7 of the word mark's height (the header: 1.25rem beside
+   1.75rem), its stroke the header's (1.5 px on a 20 px ring: 1.2 of the 16 units), so the whole pair scales as one.
+   The motion (T204, T210) is index.html's script, not CSS: the ring's one path rides a roller-coaster track out of a
+   tunnel, round the loop (the ring) and into another. Without it (Reduce Motion, no script) the ring stands still as
+   the mark. */
+@font-face {
+  /* the line and note's face (Inter 400), likewise here so they never draw in system-ui and then switch */
+  font-family: 'RM Startup'; font-style: normal; font-weight: 400; font-display: block;
+  src: url('../../node_modules/@fontsource/inter/files/inter-latin-400-normal.woff2') format('woff2');
+}
+.rm-startup {
+  --su-ground: #ffffff; --su-ink: #0a0a0b;
+  --su-word: var(--su-ink);
+  /* the word mark's height; the ring and the gap follow it */
+  --su-h: 3rem;
+  /* iOS standalone: a fixed layer stops at the layout viewport, short of the status bar and the home indicator, so it
+     reaches out by the safe areas (the page past the screen's edge is never seen) */
+  position: fixed; z-index: 100;
+  top: calc(-1 * env(safe-area-inset-top, 0px)); right: calc(-1 * env(safe-area-inset-right, 0px));
+  bottom: calc(-1 * env(safe-area-inset-bottom, 0px)); left: calc(-1 * env(safe-area-inset-left, 0px));
+  min-height: 100lvh;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--su-ground); color: var(--su-ink);
+  font-family: 'RM Startup', 'Inter', system-ui, -apple-system, sans-serif;
+}
+/* T232: in iOS's Home Screen app (index.html marks it, from navigator.standalone, data-rm-app, and gives the screen's height, --su-screen), the page
+   is the screen itself, from the top of the screen (the status bar's band included) to the bottom, so its mark sits at
+   the screen's middle from the first frame: at launch iOS's layout viewport is about a status bar short and then grows,
+   and a page that followed it moved by half that. The mark's middle is where it was before, once launched */
+html[data-rm-app] .rm-startup {
+  top: 0; bottom: auto; height: var(--su-screen, 100lvh); min-height: 0;
+  padding-top: 0; padding-bottom: 0;
+}
+/* the page behind it takes the same ground while it shows (the status bar and anything the layer misses read it), then
+   the board's own once it has left */
+html:has(#rm-startup) { background: #ffffff; }
+html.dark:has(#rm-startup) { background: #09090a; }
+html.dark .rm-startup { --su-ground: #09090a; --su-ink: #f5f5f6; --su-word: #f5e9cf; }
+/* the leave (T208): a soft-edged wipe from left to right, the line's way, uncovering the board drawn under the page. The
+   mask is 2.3 screens wide: clear to 1, a soft edge to 1.3, solid after; at 100% the screen sees only the solid part,
+   at 0 only the clear part. handoff.ts starts it at a loop's end (the line off the right edge) and removes the page
+   after WIPE_MS */
+.rm-startup[data-leaving] {
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to right, transparent 43.5%, #000 56.5%); mask-image: linear-gradient(to right, transparent 43.5%, #000 56.5%);
+  -webkit-mask-size: 230% 100%; mask-size: 230% 100%;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  animation: rm-su-wipe 600ms cubic-bezier(0.65, 0, 0.35, 1) forwards;
+}
+@keyframes rm-su-wipe { from { -webkit-mask-position: 100% 0; mask-position: 100% 0; } to { -webkit-mask-position: 0 0; mask-position: 0 0; } }
+/* Reduce Motion: no wipe, a short fade (FADE_MS), at once */
+@media (prefers-reduced-motion: reduce) {
+  .rm-startup { transition: opacity 240ms cubic-bezier(0.4, 0, 1, 1); }
+  .rm-startup[data-leaving] { animation: none; -webkit-mask-image: none; mask-image: none; opacity: 0; }
+}
+.rm-startup .mark { position: relative; display: flex; flex-direction: column; align-items: center; gap: calc(var(--su-h) * 0.4); }
+.rm-startup .rm-su-ring { display: block; width: calc(var(--su-h) * 5 / 7); height: calc(var(--su-h) * 5 / 7); overflow: visible; fill: none; color: var(--su-word); stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
+/* the still mark: the ring's three arcs (board.css's .rm-ring, on this path: it starts at the top, in the middle of a
+   gap, and runs round the left; 5 of gap, then the arcs of 23.333 with gaps of 10) */
+.rm-startup .ring { stroke-dasharray: 23.333 10; stroke-dashoffset: 28.333; }
+/* the word mark on the drawing's own box; the g's tail hangs below the band */
+.rm-startup .rm-su-word { display: block; width: calc(var(--su-h) * 644 / 184); height: var(--su-h); color: var(--su-word); }
+/* the connecting line after a second (data-late, index.html's timer) and, after an error, the note under it: same ink,
+   quieter, below the mark so neither moves it. Transitions, not animations: Reduce Motion keeps them */
+.rm-startup .lines { position: absolute; left: 50%; top: calc(100% + 2.25rem); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 2rem); text-align: center; }
+.rm-startup .line, .rm-startup .note { margin: 0; font-family: 'RM Startup', 'Inter', system-ui, -apple-system, sans-serif; font-weight: 400; font-size: 0.875rem; line-height: 1.4; letter-spacing: 0; opacity: 0; transition: opacity 600ms ease-out; }
+.rm-startup .note { margin-top: 0.25rem; font-size: 0.8125rem; }
+.rm-startup[data-late] .line { opacity: 0.55; }
+.rm-startup .note:not(:empty) { opacity: 0.4; }
+@media (min-width: 768px) {
+  .rm-startup { --su-h: 4rem; }
+  .rm-startup .lines { top: calc(100% + 2.75rem); }
+  .rm-startup .line { font-size: 1rem; }
+  .rm-startup .note { font-size: 0.875rem; }
+}

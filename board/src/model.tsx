@@ -1,0 +1,198 @@
+// What every layout of the board shares (the desktop columns and the phone): the designer's items, the lists, the
+// moves between To do and Queued, and the item dialog. Layouts only arrange these; the cards are ly1/faces.tsx.
+import { StatusCardDialog, type SortableMove } from '@levain/ui-react';
+import { useMemo, useState } from 'react';
+import type { BoardQuestion, BoardState, Live, Person, Todo } from '../../core/types';
+import { DEMO, type Board } from './api';
+import { ItemBody, itemMarkers, KIND, PairDialog, type Item, type Slot } from './items';
+import { pairUp } from './pairs';
+import { lastOf } from './apply.mjs';
+import { ReleaseDialog, type ReleasePhase } from './Release';
+import { opensRelease, releaseView, shownCut as pickCut, type ReleaseView } from './release';
+import { StatusLabel } from './ly1/status';
+
+export const tag = (p: Person) => p.who.split(' ')[0] ?? p.who;
+
+/**
+ * Queued's sections (T136, D-T136split; T51's held cards): New, the ready cards with no brief yet (progress stage
+ * `queued`, or none: just queued, or an older server); Briefed, the ready cards with a brief, then the held ones (a hold is
+ * the PM's triage, so a held card is below whatever its stage). Each keeps next.json's order.
+ */
+export function splitQueued(queued: Todo[], stages?: NonNullable<BoardState['progress']>['stages']) {
+  const briefed = (t: Todo) => { const s = stages?.[t.id!]?.stage; return !!s && s !== 'queued'; };
+  return { fresh: queued.filter(x => !x.hold && !briefed(x)), ready: queued.filter(x => !x.hold && briefed(x)), waiting: queued.filter(x => x.hold) };
+}
+
+/** What a drag between the lists does: `todo` (Ideas), `queued` (New), `briefed` and `waiting` (held). */
+export type QueueMove = { kind: 'move' | 'queue'; id: string; before: string | null } | { kind: 'unqueue'; id: string } | null;
+/**
+ * A SortableGroup's move as an action (T136): each list reorders among its own cards only; an idea dropped anywhere in
+ * Queued lands in New (it has no brief yet); any Queued card dropped on Ideas goes back; across Queued's sections nothing
+ * changes, so the card snaps back.
+ */
+export function moveOf(m: SortableMove, l: { todo: Todo[]; fresh: Todo[]; ready: Todo[]; waiting: Todo[] }): QueueMove {
+  const lists: Record<string, Todo[]> = { todo: l.todo, queued: l.fresh, briefed: l.ready, waiting: l.waiting };
+  const inQueued = (x: string) => x === 'queued' || x === 'briefed' || x === 'waiting';
+  if (m.from === m.to && lists[m.to]) return { kind: 'move', id: m.key, before: lists[m.to]!.filter(x => x.id !== m.key)[m.index]?.id ?? null };
+  if (m.from === 'todo' && m.to === 'queued') return { kind: 'queue', id: m.key, before: l.fresh[m.index]?.id ?? null };
+  if (m.from === 'todo' && inQueued(m.to)) return { kind: 'queue', id: m.key, before: null };
+  if (inQueued(m.from) && m.to === 'todo') return { kind: 'unqueue', id: m.key };
+  return null;
+}
+
+/**
+ * The moves between Ideas and Queued, as the page shows them before the server's reply. The item may be gone already (a
+ * push, a second tap): then nothing moves, and never is an undefined put in a list, which blanked the page (T62).
+ */
+export const moves = {
+  queue(s: BoardState, id: string, before: string | null): BoardState {
+    const t = s.todo.find(x => x.id === id);
+    if (!t) return s;
+    const next = [...s.next], i = before ? next.findIndex(x => x.id === before) : -1;
+    next.splice(i < 0 ? next.length : i, 0, t);
+    return { ...s, todo: s.todo.filter(x => x.id !== id), next };
+  },
+  unqueue(s: BoardState, id: string): BoardState {
+    const it = s.next.find(x => x.id === id);
+    return it ? { ...s, next: s.next.filter(x => x.id !== id), todo: [...s.todo, it] } : s;
+  },
+  /** to the top, its hold cleared */
+  nudge(s: BoardState, id: string): BoardState {
+    const it = s.next.find(x => x.id === id);
+    if (!it) return s;
+    const { hold: _, ...rest } = it;
+    return { ...s, next: [rest, ...s.next.filter(x => x.id !== id)] };
+  },
+  /** a To do or Queued line, before `before` in the order shown (To do: newest first) */
+  move(s: BoardState, id: string, before: string | null): BoardState {
+    const onTodo = s.todo.some(x => x.id === id), shown = onTodo ? [...s.todo].reverse() : s.next;
+    const it = shown.find(x => x.id === id);
+    if (!it) return s;
+    const rest = shown.filter(x => x.id !== id), i = before ? rest.findIndex(x => x.id === before) : -1;
+    rest.splice(i < 0 ? rest.length : i, 0, it);
+    return onTodo ? { ...s, todo: rest.reverse() } : { ...s, next: rest };
+  },
+};
+
+export function useBoardModel(board: Board, state: BoardState, live: Live | null) {
+  const { act } = board;
+  const [open, setOpenRaw] = useState<string | null>(null);
+  // the release dialog (T87): opened from the "Cut" item in Your work (its card's id, so the card grows into it) or from
+  // the next version's Release in Upcoming; it keeps the last cut it showed, so it can say "Released" once tagged
+  // (?release in a preview opens it on load, for the checks and captures)
+  const [release, setRelease] = useState<string | null>(() => (DEMO && new URLSearchParams(location.search).has('release') ? 'release-sample' : null));
+  const cut = useMemo(() => releaseView(state.releases), [state.releases]);
+  // closed, it follows the live cut; open, it is frozen (release.ts shownCut), and says when the live one has moved on
+  const [heldCut, setHeldCut] = useState<ReleaseView | null>(null);
+  const { view: shownCut, newer: cutMoved } = pickCut(heldCut, cut, release !== null);
+  if (shownCut !== heldCut) setHeldCut(shownCut);
+  // only the Cut item of the cut's version opens the release dialog; any other (a stale one) is a plain run
+  const setOpen = (id: string | null) => { if (opensRelease(id, cut)) { setHeldCut(cut); setRelease(id); } else setOpenRaw(id); };
+  const openRelease = () => { if (cut) { setHeldCut(cut); setRelease('release-' + cut.version); } };
+
+  // For <designer>: everything not yet answered (an answered card collapses out; the PM clears it from the queue)
+  const items: Item[] = useMemo(() => [
+    // each decide and look with the designer's cards it answers (T73); an older server has none
+    ...state.queue.decide.map(d => ({ kind: 'decide' as const, id: d.id, title: d.title ?? d.q, d, origins: state.origins?.[d.id] })),
+    ...state.queue.look.map(l => ({ kind: 'look' as const, id: l.id, title: l.title ?? l.what, l, origins: state.origins?.[l.id] })),
+    ...(state.queue.run ?? []).map(r => ({ kind: 'run' as const, id: r.id, title: r.title ?? r.what, r })),
+  ].filter(it => !(it.id in state.answers)), [state.queue, state.answers, state.origins]);
+  // Your work's slots: a look `for` a decide is pinned over it, one slot (T36)
+  const slots = useMemo(() => pairUp(items) as Slot[], [items]);
+  const openItem = slots.find(i => i.id === open) ?? null;
+  // the dialog keeps the last slot it showed while it closes, so it can animate out after an answer
+  const [shown, setShown] = useState<Slot | null>(null);
+  if (openItem && openItem !== shown) setShown(openItem);
+
+  const todo = [...state.todo].reverse();
+  const queued = state.next;
+  // Queued's New, then Briefed: its ready cards, then the held ones (T136, T51)
+  const { fresh, ready, waiting } = splitQueued(queued, state.progress?.stages);
+  const theirs = state.work.people.flatMap(p => (p.next ?? []).map(t => ({ who: tag(p), text: t, id: state.ids.queued[t] })));
+  const working = state.work.people.filter(p => p.now);
+  // the designer's questions (T49), oldest first; an older server or snapshot has none
+  const allQuestions = state.questions ?? [];
+  /** The Questions list; the archive (T69) holds the rest, newest put away first. */
+  const questions = allQuestions.filter(q => !q.archived);
+  const archived = allQuestions.filter(q => q.archived).sort((x, y) => y.archived!.localeCompare(x.archived!));
+  /** The answers in Your work: answered, not yet put away or back from the archive (core/board/questions.mjs answerOpen). */
+  const answered = questions.filter(q => lastOf(q).answer && !q.done && !q.unarchived);
+
+  const answer = (id: string, text: string) => act({ kind: 'answer', id, text }, s => ({ ...s, answers: { ...s.answers, [id]: text } }));
+  /** A pair's one Send (T36): both answers in one action, one ring. */
+  const answerAll = (list: { id: string; text: string }[]) => act({ kind: 'answers', answers: list }, s => ({ ...s, answers: { ...s.answers, ...Object.fromEntries(list.map(x => [x.id, x.text])) } }));
+  const queue = (id: string, before: string | null) => act({ kind: 'queue', id, before }, s => moves.queue(s, id, before));
+  const unqueue = (id: string) => act({ kind: 'unqueue', id }, s => moves.unqueue(s, id));
+  /** Nudge on a Queued line: to the top, hold cleared, the PM woken */
+  const nudge = (id: string) => act({ kind: 'nudge', id }, s => moves.nudge(s, id));
+  const move = (id: string, before: string | null) => act({ kind: 'move', id, before }, s => moves.move(s, id, before));
+  const start = (id: string) => act({ kind: 'start', id }, s => ({ ...s, todo: s.todo.filter(x => x.id !== id) }));
+  const drop = (id: string) => act({ kind: 'drop', id }, s => ({ ...s, todo: s.todo.filter(x => x.id !== id) }));
+  /** "Not now" on a watchdog alarm: hidden until it clears and comes back */
+  const dismiss = (id: string) => act({ kind: 'dismiss', id }, s => (s.watch ? { ...s, watch: { ...s.watch, runs: s.watch.runs.filter(r => r.id !== id) } } : s));
+
+  /** "Prep next release" on the release warning (T61): the PM is asked to ready the next version; the card says so */
+  const prep = (id: string) => act({ kind: 'release-prep', id }, s => (s.watch ? { ...s, watch: { ...s.watch, runs: s.watch.runs.map(r => (r.id === id && r.prep ? { ...r, prep: { ...r.prep, asked: r.prep.asked ?? new Date().toISOString() } } : r)) } } : s));
+
+  /** Rerun on the Main is red card (T156): the suite on main again, as the designer; the card says Rerunning */
+  const rerun = (id: string) => act({ kind: 'suite-rerun', id }, s => (s.watch ? { ...s, watch: { ...s.watch, runs: s.watch.runs.map(r => (r.id === id ? { ...r, rerun: r.rerun ?? { at: new Date().toISOString(), label: 'main suite after a rerun' } } : r)) } } : s));
+
+  /** A question for the PM (T49): it answers in Your work, without acting. */
+  const ask = (text: string, images: string[] = []) => act({ kind: 'question', text, ...(images.length ? { images } : {}) });
+  /** Assess on an idea (T99): a question about it; the server builds the text and takes the idea's images. */
+  const assess = (id: string) => act({ kind: 'question', about: id });
+  /** An idea's latest assessment (T99), answered or not; an earlier one stays in the archive. */
+  const assessmentOf = (id: string) => allQuestions.findLast(q => q.about === id);
+  /** Done on an answer: it leaves Your work; the question stays in the list, muted, for a day. */
+  const questionDone = (id: string) => act({ kind: 'question-done', id }, s => ({ ...s, questions: (s.questions ?? []).map(q => (q.id === id ? { ...q, done: new Date().toISOString() } : q)) }));
+
+  // an answered question (T69): Archive (Archive replaces T49's Done, D-T69done; questionDone stays for an old one), back
+  // from the archive, Dismiss (gone), or Make an idea (a new idea from the designer's text; the question archived)
+  const setQ = (id: string, f: (q: BoardQuestion) => BoardQuestion | null) => (s: BoardState) => ({ ...s, questions: (s.questions ?? []).flatMap(q => (q.id === id ? [f(q)].filter(x => x !== null) : [q])) });
+  const archive = (id: string) => act({ kind: 'question-archive', id }, setQ(id, q => ({ ...q, archived: q.archived ?? new Date().toISOString() })));
+  const unarchive = (id: string) => act({ kind: 'question-unarchive', id }, setQ(id, ({ archived: _, ...q }) => ({ ...q, unarchived: new Date().toISOString() })));
+  const dismissQuestion = (id: string) => act({ kind: 'question-dismiss', id }, setQ(id, () => null));
+  // Make an idea (T105, D-T105): the PM writes it from the thread's last answer; "Writing…" until its reply lands in To do
+  const makeIdea = (id: string) => act({ kind: 'question', makeIdea: id }, setQ(id, q => ({ ...q, writing: q.writing ?? new Date().toISOString() })));
+  /** Respond (T105): a response under the thread's last answer, waiting on the PM; the server numbers it. */
+  const respond = (id: string, text: string) => act({ kind: 'question', text, followUp: id });
+
+  /** A SortableGroup's move between or within Ideas and Queued's lists (moveOf). */
+  const onMove = (m: SortableMove) => {
+    const a = moveOf(m, { todo, fresh, ready, waiting });
+    if (a?.kind === 'move') void move(a.id, a.before);
+    else if (a?.kind === 'queue') void queue(a.id, a.before);
+    else if (a?.kind === 'unqueue') void unqueue(a.id);
+  };
+  const releasePhase: ReleasePhase = !shownCut ? 'ready' : state.releases?.latest === shownCut.version ? 'released'
+    : state.releases?.cut?.version === shownCut.version && state.releases.cut.go ? 'releasing' : 'ready';
+  /** Release, confirmed (T87): the designer's go; the PM tags it (D319). */
+  const releaseGo = (version: string, lines: string[]) => act({ kind: 'release-go', version, lines }, s => (s.releases?.cut?.version === version ? { ...s, releases: { ...s.releases, cut: { ...s.releases.cut, go: s.releases.cut.go ?? new Date().toISOString() } } } : s));
+  /** Deploy, confirmed (T170): the PM runs the project's deploy command (the one the confirm showed: the server refuses
+   *  another); the version reads Deploying… until it marks it. */
+  const deployGo = (version: string, command: string) => act({ kind: 'deploy-go', version, command }, s => {
+    const d = s.releases?.deploy;
+    if (!d || !s.releases) return s;
+    const { deployFailed: _, ...st } = d.versions[version] ?? {};
+    return { ...s, releases: { ...s.releases, deploy: { ...d, versions: { ...d.versions, [version]: { ...st, deploying: st.deploying ?? new Date().toISOString() } } } } };
+  });
+  const releaseDialog = shownCut && (
+    <ReleaseDialog id={release ?? 'release-' + shownCut.version} open={!!release} onClose={() => setRelease(null)} number={release?.startsWith('R-cut-') ? release : undefined}
+      v={shownCut} phase={releasePhase} onRelease={() => releaseGo(shownCut.version, shownCut.raw)}
+      newer={cutMoved} onShowNewer={() => cut && setHeldCut(cut)} deploy={state.releases?.deploy} onDeploy={deployGo} />
+  );
+
+  // no Silence here: a decide, look, run or pair alerts once when it arrives and never repeats (T222); only warnings do
+  // a pair opens as a stack of two dialogs, the look's in front of its decide's (T46, T54, items.tsx PairDialog)
+  const dialog = shown && (shown.kind === 'pair' ? (
+    <PairDialog key={state.project.name + ' ' + shown.id} pair={shown} open={!!openItem} onClose={() => setOpen(null)} project={state.project.name}
+      send={async list => { setOpen(null); return answerAll(list); }} />
+  ) : (
+    <StatusCardDialog id={shown.id} open={!!openItem} onClose={() => setOpen(null)} number={shown.id} title={shown.title}
+      kind={{ label: <StatusLabel status={shown.kind === 'decide' && shown.d.blocks ? 'stack-blocks' : 'stack'}>{KIND[shown.kind].label}</StatusLabel> }} markers={itemMarkers(shown)}>
+      <ItemBody key={state.project.name + ' ' + shown.id} item={shown} project={state.project.name} answer={async text => { setOpen(null); return answer(shown.id, text); }} />
+    </StatusCardDialog>
+  ));
+
+  return { items, slots, todo, queued, fresh, ready, waiting, theirs, working, questions, allQuestions, archived, answered, ask, assess, assessmentOf, questionDone, archive, unarchive, dismissQuestion, makeIdea, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, prep, rerun, answer, answerAll, dialog };
+}

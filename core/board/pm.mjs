@@ -1,0 +1,154 @@
+// The PM's vitals for the board's header (T31, D273, D274): what the PM's session is doing, since when, and its
+// context size. Read from outside the session, the way core/sessions.mjs reads members':
+// - the PM is the live Claude session named the project's pmName (pm-<project>, D252; `ringmaster pm` names it);
+// - working / idle and since when: Claude Code's ~/.claude/sessions/<pid>.json (`status`, `statusUpdatedAt`), so the
+//   timer counts the current turn and restarts at each change (D274);
+// - waiting on you: the machine's `promptStates` folder says that session is at a permission prompt (and since when);
+// - tokens: the newest reply's context in its transcript (core/transcript.mjs, as the PM's guard reads it);
+// - compactions (T50): how many times this session was compacted (core/pm-compactions.mjs); the newest restart from the
+//   board and its step (core/pm-restart.mjs);
+// - stuck (T172): at a prompt or dialog 5 minutes, or an `asked` restart no doorbell picked up (core/pm-restart.mjs,
+//   stuckOf), with what it waits on and when its handoff was last written: the board offers Restart anyway. Without the
+//   machine's promptStates, an unanswered AskUserQuestion in its transcript counts, as T171's watchdog reads it;
+// - a forced restart (T172) running, or ended in the last two minutes, with no PM session (the old one ended, the fresh
+//   one not yet live): state `down`, so its steps still show;
+// - cost (D303): the conversation so far, its transcript and its sub-agents', every reply once, priced by T40's
+//   replyCost (core/stats.mjs: by model, cache tokens and fast mode included). A model it can't price leaves the cost
+//   null, never a guess. Read incrementally: each file only from where the last pulse stopped.
+// Anything missing (no PM running, a file unreadable, a status it doesn't know) gives null: the header shows nothing
+// rather than a wrong number. Tokens alone may be null while the rest is known.
+import fs from "node:fs";
+import { CLAUDE_PROJECTS, MACHINE, stateFor } from "../paths.mjs";
+import { compactionsOf } from "../pm-compactions.mjs";
+import { callText, pendingUse } from "../permission.mjs";
+import { readRestart, restartRunning, stuckOf } from "../pm-restart.mjs";
+import { readJson } from "../queue-lib.mjs";
+import { liveSessions } from "../sessions.mjs";
+import { replyCost } from "../stats.mjs";
+import { lastContext } from "../transcript.mjs";
+
+const STATES = { busy: "working", idle: "idle" };
+
+/** The transcript's context, read again only when the file changed (the pulse asks every few seconds). */
+const cache = new Map();
+function tokens(file) {
+  let st;
+  try { st = fs.statSync(file); } catch { return null; }
+  const key = `${st.mtimeMs}:${st.size}`, hit = cache.get(file);
+  if (hit?.key === key) return hit.n;
+  const n = lastContext(file) || null;
+  cache.set(file, { key, n });
+  return n;
+}
+
+/** Each transcript's replies so far (message id -> { model, usage }), and how far it has been read. A reply's usage
+ *  repeats on each of its content blocks' lines: the last one read is the final count. */
+const reads = new Map();
+function replies(file) {
+  let size;
+  try { size = fs.statSync(file).size; } catch { reads.delete(file); return null; }
+  let r = reads.get(file);
+  if (!r || size < r.offset) r = { offset: 0, rest: Buffer.alloc(0), replies: new Map() }; // new, or rewritten shorter
+  if (size > r.offset) {
+    let buf;
+    try {
+      const fd = fs.openSync(file, "r");
+      buf = Buffer.alloc(size - r.offset);
+      fs.readSync(fd, buf, 0, buf.length, r.offset);
+      fs.closeSync(fd);
+    } catch { return null; }
+    const all = Buffer.concat([r.rest, buf]), end = all.lastIndexOf(0x0a);
+    // a line still being written waits for the next read
+    for (const line of all.subarray(0, end + 1).toString("utf8").split("\n")) {
+      if (!line.includes('"usage"')) continue;
+      try {
+        const j = JSON.parse(line), m = j.message;
+        if (j.type === "assistant" && m?.usage && m.model && m.model !== "<synthetic>") r.replies.set(m.id ?? j.uuid, { model: m.model, usage: m.usage });
+      } catch {}
+    }
+    r.rest = Buffer.from(all.subarray(end + 1));
+    r.offset = size;
+  }
+  reads.set(file, r);
+  return r.replies;
+}
+
+/** The $ cost of a conversation's transcripts (the main one first; sub-agents' after), or null when the main one can't be
+ *  read or any reply's model has no price. */
+export function conversationCost(files) {
+  let cost = 0;
+  for (const [i, f] of files.entries()) {
+    const rs = replies(f);
+    if (!rs) { if (i === 0) return null; continue; }
+    for (const { model, usage } of rs.values()) {
+      const c = replyCost(model, usage);
+      if (c === null) return null;
+      cost += c;
+    }
+  }
+  return Math.round(cost * 1e6) / 1e6;
+}
+/** A session's transcripts: its own, then its sub-agents' (<id>/subagents/*.jsonl). */
+function transcripts(file) {
+  const sub = file.replace(/\.jsonl$/, "") + "/subagents";
+  let extra = [];
+  try { extra = fs.readdirSync(sub).filter(f => f.endsWith(".jsonl")).sort().map(f => `${sub}/${f}`); } catch {}
+  return [file, ...extra];
+}
+
+/** At a permission prompt: the desktop hook's file for this session says "waiting". Its `since` is in seconds. */
+function prompt(s) {
+  const dir = MACHINE.promptStates ?? "";
+  if (!dir) return null;
+  const h = readJson(`${dir}/claude-${s.sessionId}.json`, null);
+  return h && h.pid === s.pid && h.state === "waiting" && Number(h.since) > 0 ? Number(h.since) * 1000 : null;
+}
+
+/** The newest call with no result in a transcript (permission.mjs, pendingUse), read again only when the file changed. */
+const pending = new Map();
+function pendingOf(file) {
+  let st;
+  try { st = fs.statSync(file); } catch { return null; }
+  const key = `${st.mtimeMs}:${st.size}`, hit = pending.get(file);
+  if (hit?.key === key) return hit.use;
+  const use = pendingUse(file);
+  pending.set(file, { key, use });
+  return use;
+}
+/** T172: at a prompt or dialog, as T171's watchdog reads it: since when (ms), what it waits on, whether a dialog; or null. */
+function promptOf(s, file, waitingSince) {
+  if (MACHINE.promptStates && !waitingSince) return null;
+  const use = file ? pendingOf(file) : null;
+  const since = waitingSince ?? (use?.name === "AskUserQuestion" ? use.at : 0);
+  return since ? { since, what: use ? callText(use.name, use.input) : "", dialog: use?.name === "AskUserQuestion" } : null;
+}
+const mtime = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return null; } };
+/** How long a forced restart's end shows with no PM (the board's RECENT_MS, board/src/vitals.ts). */
+const DOWN_MS = 2 * 60_000;
+
+/** The PM's live Claude session (the newest named pmName), or undefined. */
+export function pmSession(p) {
+  return liveSessions().filter(x => x.name === p.pmName).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
+}
+
+/**
+ * The PM's vitals for a project, or null when its PM isn't running or can't be read.
+ * @param {{ pmName: string, name: string }} p a project's paths (paths.mjs, projectPaths)
+ * @returns {import("../types").PmVitals | null}
+ */
+export function pmVitals(p) {
+  const s = pmSession(p), restart = readRestart(stateFor(p.name)), now = Date.now();
+  if (!s) {
+    if (!restart?.forced || !(restartRunning(restart, now) || now - Date.parse(restart.updated) < DOWN_MS)) return null;
+    return { state: "down", since: Date.parse(restart.at), tokens: null, cost: null, restart };
+  }
+  const file = s.sessionId ? `${CLAUDE_PROJECTS}/${s.cwd.replace(/[^A-Za-z0-9]/g, "-")}/${s.sessionId}.jsonl` : "";
+  const waitingSince = prompt(s);
+  const state = waitingSince ? "waiting" : STATES[s.status], since = waitingSince ?? Number(s.statusUpdatedAt);
+  if (!state || !(since > 0)) return null;
+  const stuck = stuckOf(promptOf(s, file, waitingSince), restart, now);
+  return {
+    state, since, tokens: file ? tokens(file) : null, cost: file ? conversationCost(transcripts(file)) : null, compactions: compactionsOf(stateFor(p.name), s.sessionId), restart,
+    ...(stuck ? { stuck: { ...stuck, handoffAt: mtime(p.handoff) } } : {}),
+  };
+}

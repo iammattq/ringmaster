@@ -1,0 +1,131 @@
+// The eval's scores (T183, private/specs/T177-plan.md "The eval (M5)"): each run of a frozen card gives
+//   { card, pass, backs, refusals, interventions, usd, minutes }
+// and a card's runs give its medians. A whole eval goes in <data>/metrics/eval-<version>.json, compared with the last
+// one before it: a regression is a hidden test that failed, interventions that went up, or a median $ more than 30%
+// above the last eval's. With no earlier eval the run is the baseline and says so.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+export const COST_RISE = 0.3;
+const NUMBERS = ["backs", "refusals", "interventions", "usd", "minutes"];
+
+/** The median of the numbers given (nulls left out); null when none. Two runs give their mean. */
+export function median(xs) {
+  const v = xs.filter(x => typeof x === "number" && Number.isFinite(x)).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const m = v.length >> 1;
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+}
+
+const round = (n, d = 2) => (n === null ? null : Math.round(n * 10 ** d) / 10 ** d);
+
+/** A card's runs as { runs, passes, pass, median }: pass only when every run's hidden test passed. */
+export function cardSummary(runs) {
+  const med = {};
+  for (const k of NUMBERS) med[k] = round(median(runs.map(r => r[k])), k === "usd" ? 2 : 1);
+  const passes = runs.filter(r => r.pass === true).length;
+  return { runs, passes, pass: runs.length > 0 && passes === runs.length, median: med };
+}
+
+/** The regressions of `cards` ({ id: cardSummary }) against `last` (the last eval's file, or null). */
+export function regressions(cards, last) {
+  const out = [];
+  for (const [id, c] of Object.entries(cards)) {
+    if (!c.pass) out.push({ card: id, what: "hidden test", detail: `${id}: the hidden test failed (${c.runs.length - c.passes} of ${c.runs.length} runs)` });
+    const was = last?.cards?.[id]?.median;
+    if (!was) continue;
+    const now = c.median;
+    if (now.interventions !== null && was.interventions !== null && now.interventions > was.interventions)
+      out.push({ card: id, what: "interventions", detail: `${id}: interventions went up, ${was.interventions} → ${now.interventions}` });
+    if (now.usd !== null && was.usd !== null && was.usd > 0 && now.usd > was.usd * (1 + COST_RISE))
+      out.push({ card: id, what: "cost", detail: `${id}: median $ rose ${Math.round((now.usd / was.usd - 1) * 100)}%, $${was.usd} → $${now.usd}` });
+  }
+  return out;
+}
+
+/** Versions in order: "v0.9.0" < "v0.10.0". */
+export function versionCompare(a, b) {
+  const n = v => String(v).replace(/^v/, "").split(/[.-]/).map(x => (/^\d+$/.test(x) ? Number(x) : x));
+  const x = n(a), y = n(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if (x[i] === y[i]) continue;
+    if (x[i] === undefined) return -1;
+    if (y[i] === undefined) return 1;
+    return typeof x[i] === "number" && typeof y[i] === "number" ? x[i] - y[i] : String(x[i]) < String(y[i]) ? -1 : 1;
+  }
+  return 0;
+}
+
+export const evalFile = (metricsDir, version) => path.join(metricsDir, `eval-${version}.json`);
+
+/** The newest eval file in `metricsDir` before `version` (by version), parsed; null when there is none. */
+export function lastEval(metricsDir, version) {
+  let names = [];
+  try { names = fs.readdirSync(metricsDir); } catch { return null; }
+  const versions = names.map(f => /^eval-(.+)\.json$/.exec(f)?.[1]).filter(v => v && versionCompare(v, version) < 0).sort(versionCompare);
+  for (const v of versions.reverse()) {
+    try { return JSON.parse(fs.readFileSync(evalFile(metricsDir, v), "utf8")); } catch {}
+  }
+  return null;
+}
+
+/**
+ * The eval's record from every run ({ card, … } in any order): per card its summary, the regressions against `last`,
+ * and whether this is the baseline (no earlier eval).
+ */
+export function evalRecord({ version, harness = null, at = new Date().toISOString(), runs, last = null }) {
+  const cards = {};
+  for (const r of runs) (cards[r.card] ??= []).push(r);
+  for (const id of Object.keys(cards)) cards[id] = cardSummary(cards[id]);
+  const base = !last;
+  return {
+    v: 1, version, at, harness,
+    against: last?.version ?? null,
+    baseline: base,
+    note: base ? "the first eval: the baseline later evals are compared with" : `compared with the eval of ${last.version}`,
+    cards,
+    regressions: regressions(cards, last),
+  };
+}
+
+/** Writes the record to <metricsDir>/eval-<version>.json; returns the path. */
+export function writeEval(metricsDir, record) {
+  fs.mkdirSync(metricsDir, { recursive: true });
+  const f = evalFile(metricsDir, record.version);
+  fs.writeFileSync(f + ".tmp", JSON.stringify(record, null, 2) + "\n");
+  fs.renameSync(f + ".tmp", f);
+  return f;
+}
+
+/** The record as the designer reads it: one line per card, then the regressions or the baseline note. */
+export function summaryText(record) {
+  const lines = [`Eval ${record.version}${record.baseline ? " (baseline)" : ` against ${record.against}`}:`];
+  for (const [id, c] of Object.entries(record.cards)) {
+    const m = c.median;
+    lines.push(`  ${id}: hidden test ${c.passes}/${c.runs.length}, send-backs ${m.backs}, refusals ${m.refusals}, interventions ${m.interventions}, $${m.usd ?? "?"}, ${m.minutes ?? "?"} min (medians)`);
+  }
+  if (record.baseline) lines.push(`  ${record.note}`);
+  lines.push(record.regressions.length ? `  Regressions:\n${record.regressions.map(r => "    - " + r.detail).join("\n")}` : "  No regressions.");
+  return lines.join("\n");
+}
+
+/**
+ * The Cut item's line offering the eval (never run on its own): in a project with frozen cards (eval/cards/), when there
+ * is no eval yet, or core/ or playbook/ changed since the harness the last one ran. Null otherwise.
+ */
+export function evalOffer(root, metricsDir) {
+  if (!fs.existsSync(path.join(root, "eval/cards"))) return null;
+  const last = lastEval(metricsDir, "v999999");
+  const run = "`ringmaster eval --version <v>` runs each frozen card twice with scratch teams";
+  if (!last) return `No eval yet: ${run}, and the first one is the baseline (so far one trial run of T154: $1.10, 2 min; T164 and T165 not run yet).`;
+  const all = Object.values(last.cards ?? {}).flatMap(c => c.runs ?? []);
+  const usd = Math.round(all.reduce((a, r) => a + (r.usd ?? 0), 0) * 100) / 100, min = Math.round(all.reduce((a, r) => a + (r.minutes ?? 0), 0));
+  if (last.harness) {
+    try {
+      execFileSync("git", ["-C", root, "diff", "--quiet", last.harness, "HEAD", "--", "core", "playbook"], { stdio: "ignore" });
+      return null;
+    } catch {}
+  }
+  return `core/ or playbook/ changed since the last eval (${last.version}): ${run}, compared with it (the last one took $${usd} and ${min} min in all). Your call.`;
+}

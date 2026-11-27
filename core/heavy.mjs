@@ -1,0 +1,711 @@
+#!/usr/bin/env node
+// `ringmaster heavy`: runs a heavy job (a whole test suite, a capture, a benchmark, a build) on the designer's PC when it
+// answers, else on the laptop, under that machine's slot locks, for any project. See playbook/PM.md, "Machine time".
+//
+//   ringmaster heavy <label> [--kind suite|capture|bench|build] [--on pc|laptop] [--out <dir>] <command…>
+//
+// - The PC is an SSH host: the project config's `heavy.pc`, else the machine config's `pc` (RINGMASTER_PC overrides).
+//   No host, no PC: the job runs on the laptop. It counts as on when it answers within 2 s. Its info file there (the
+//   machine config's `pcInfo`, a path from the PC's home, default .ringmaster-pc.json) says whether its headless
+//   Chromium has a hardware GPU, which `capture` and `bench` need, its slots and its suite workers:
+//   { "gpu": "hardware" | "software", "renderer": "…", "slots": 2, "workers": 12 }.
+// - On the PC: the working tree (HEAD plus any uncommitted changes, as a snapshot commit that moves no ref) is pushed to
+//   the project's bare repo ~/<repo>.git (`heavy.repo`, default the project's name; made on first use), checked out in
+//   ~/<repo> (slot 0) or ~/<repo>-<n>, dependencies installed when the lockfile changed (pnpm-lock.yaml: pnpm,
+//   package-lock.json: npm ci; `heavy.install` overrides), then the command runs in the same folder relative to the
+//   repo, its output streamed back and its exit code returned. `--out <dir>` comes back to the same path on the laptop
+//   afterwards. TEST_ALL, TEST_WORKERS, CAPDIR and any variables named in HEAVY_ENV go with it.
+// - Slots: the laptop has one, the PC as many as its info file's "slots". The lock files (heavy*.lock in
+//   HEAVY_LOCK_DIR) are plain flocks any other tool on the machine may take too, so jobs from both never put more on a
+//   machine than it has slots. A job takes a
+//   free slot, on the PC first when it would go there and the laptop when only the laptop has one free, else it waits
+//   for whichever frees first, in arrival order (a ticket per waiting job in heavy*.queue/; a tool that doesn't know
+//   tickets still works, it just isn't ordered). A bench takes every slot of its machine. On the PC the job also takes
+//   a slot there, any free <pcLockDir>/<i>.lock (machine config, from the PC's home, default .heavy-slots), held until
+//   the command ends, so other tools on the PC (a project's CI) share its slots; and there each kind has a cap
+//   (machine config pcLimits, default suite 5, capture 4, build 4; CI counts as a suite) and a bench takes the PC's
+//   gate.lock as it starts waiting, so nothing new starts there, then every slot. See slotLockLines.
+// - Nothing a PC job starts outlives it (T117): the command runs in its own process group and session there, stopped
+//   whole when it ends, fails, or the ssh drops (the PC script watches its stdin, a pipe the laptop holds open), servers
+//   it started included; and a PC slot held by a job whose laptop side is gone is freed by the next job that wants one,
+//   logged in <pcLockDir>/freed.log. See guardLines, runLines and reapLines.
+// - A slot held by a job whose branch has merged into main is freed (T121): the watchdog stops the job's laptop side,
+//   which stops its PC side, and logs it. See mergedJobs and freeMerged. Its watch.json lists every held slot (heldSlots).
+// - Each job finds HEAVY_MACHINE (pc|laptop) in its environment; a bench with --out leaves <out>/machine.json.
+// - Each run's time goes in <state>/heavy-times.jsonl; the last line of output gives the other machine's last time.
+// - PC set up but not answering: the job falls back to the laptop and the project's watch.json gets one run item until
+//   a probe gets an answer.
+// HEAVY_COMMIT=<ref> runs that commit instead of the working tree.
+// Env for tests: HEAVY_SSH and HEAVY_RSYNC (the programs), HEAVY_LOCK_DIR (default /tmp/claude-<uid>), HEAVY_STATE.
+import { spawn, spawnSync, execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { CONFIG, MACHINE, NAME, STATE, WATCH } from "./paths.mjs";
+import { isMain, readJson, writeJson, localIso } from "./queue-lib.mjs";
+
+export const KINDS = ["suite", "capture", "bench", "build"];
+const GPU_KINDS = ["capture", "bench"];
+const FORWARD = ["TEST_ALL", "TEST_WORKERS", "CAPDIR"];
+
+/** `<label> [--kind k] [--on m] [--out dir] <command…>`; flags stop at the first word that isn't one. */
+export function parseArgs(argv) {
+  const [label, ...rest] = argv;
+  if (!label) throw new Error("usage: ringmaster heavy <label> [--kind suite|capture|bench|build] [--on pc|laptop] [--out <dir>] <command…>");
+  const o = { label, kind: null, on: null, out: null, cmd: [] };
+  let i = 0;
+  for (; i < rest.length; i += 2) {
+    const flag = rest[i], value = rest[i + 1];
+    if (!["--kind", "--on", "--out"].includes(flag)) break;
+    if (value === undefined) throw new Error(`ringmaster heavy: ${flag} needs a value`);
+    o[flag.slice(2)] = value;
+  }
+  o.cmd = rest.slice(i);
+  if (o.kind && !KINDS.includes(o.kind)) throw new Error(`ringmaster heavy: --kind is one of ${KINDS.join(", ")}`);
+  if (o.on && !["pc", "laptop"].includes(o.on)) throw new Error("ringmaster heavy: --on is pc or laptop");
+  if (!o.cmd.length) throw new Error("ringmaster heavy: no command");
+  return o;
+}
+
+/**
+ * Which machine runs the job, and why. `pc` is what the probe found: { configured, reachable, provisioned, gpu }.
+ * Returns { machine, reason } or { error } when `--on pc` can't be honoured.
+ * @param {{ kind?: string | null, on?: string | null }} o
+ * @param {{ configured?: boolean, reachable?: boolean, provisioned?: boolean, gpu?: string }} pc
+ */
+export function choose({ kind, on }, pc) {
+  const why = !pc.configured ? "no pc set up" : !pc.reachable ? "pc off" : !pc.provisioned ? "pc not provisioned" : "";
+  if (on === "laptop") return { machine: "laptop", reason: "asked" };
+  if (on === "pc") return why ? { error: `asked for the pc, but ${why}` } : { machine: "pc", reason: "asked" + (kind ? `, ${kind}` : "") };
+  if (why) return { machine: "laptop", reason: why };
+  if (!kind) return { machine: "pc", reason: "reachable" };
+  if (GPU_KINDS.includes(kind) && pc.gpu !== "hardware") return { machine: "laptop", reason: `pc has no hardware gpu (${pc.gpu ?? "unchecked"}), ${kind}` };
+  return { machine: "pc", reason: `reachable, ${kind}` };
+}
+
+const sshBin = () => process.env.HEAVY_SSH || "ssh";
+const host = () => process.env.RINGMASTER_PC || CONFIG.heavy?.pc || MACHINE.pc || "";
+/** The project's repo name on the PC: ~/<repo>.git and its checkouts. */
+const repo = () => CONFIG.heavy?.repo || NAME;
+/** The PC's info file, from its home. */
+const pcInfo = () => MACHINE.pcInfo || ".ringmaster-pc.json";
+/** The PC's slot locks: a folder from its home (or absolute), shared with any other tool on the PC that takes them. */
+const pcLockDir = () => MACHINE.pcLockDir || ".heavy-slots";
+const SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=2"];
+
+/** Looks at the PC over SSH: whether a host is set up at all, answers within 2 s, and what pc-provision recorded. */
+export function probePc() {
+  if (!host()) return { configured: false };
+  const g = spawnSync(sshBin(), ["-G", host()], { encoding: "utf8" });
+  const hostname = /^hostname (.+)$/m.exec(g.stdout ?? "")?.[1];
+  if (g.status !== 0 || !hostname || hostname === host()) return { configured: false };
+  const r = spawnSync(sshBin(), [...SSH_OPTS, host(), `cat ${q(pcInfo())} 2>/dev/null || echo '{}'`], { encoding: "utf8", timeout: 4000 });
+  if (r.status !== 0) return { configured: true, reachable: false };
+  let info = {};
+  try { info = JSON.parse(r.stdout); } catch {}
+  return { configured: true, reachable: true, provisioned: !!info.gpu, gpu: info.gpu, workers: info.workers, slots: info.slots, renderer: info.renderer };
+}
+
+const lockDir = () => process.env.HEAVY_LOCK_DIR || `/tmp/claude-${os.userInfo().uid}`;
+const base = (machine) => path.join(lockDir(), machine === "pc" ? "heavy-pc" : "heavy");
+/** Slot i of a machine (the laptop's one slot is heavy.lock). */
+export const slotFiles = (machine, i = 0) => ({ lock: base(machine) + (i ? `-${i}` : "") + ".lock", who: base(machine) + (i ? `-${i}` : "") + ".who" });
+/** The gate a job passes to take a slot; a bench holds it from the moment it starts waiting, so nothing new gets in. */
+const gateFiles = (machine) => ({ lock: base(machine) + ".gate", who: base(machine) + ".gate.who" });
+
+const stamp = (label) => `${label} (pid ${process.pid}, since ${new Date().toTimeString().slice(0, 8)})\n`;
+const openLock = (file) => { fs.mkdirSync(path.dirname(file), { recursive: true }); return fs.openSync(file, "w"); };
+/** flock on a descriptor this process keeps open (the lock lasts until it's closed or the process ends). */
+const flock = (fd, ...a) => spawnSync("flock", [...a, "3"], { stdio: ["ignore", "inherit", "inherit", fd] }).status === 0;
+const readWho = (f) => { try { return fs.readFileSync(f, "utf8").trim(); } catch { return ""; } };
+const rm = (f) => { try { fs.rmSync(f); } catch {} };
+
+/** What holds the machine's slots, and any bench queued at its gate. */
+export function holders(machine, slots) {
+  const who = Array.from({ length: slots }, (_, i) => readWho(slotFiles(machine, i).who)).filter(Boolean);
+  const gate = readWho(gateFiles(machine).who);
+  return [...who, ...(gate ? [`next: ${gate}`] : [])].join("; ") || "unknown";
+}
+
+/** The machine's waiting line: one empty file per waiting job, <ms>-<pid>-<seq>, oldest first. Tools that don't know
+ *  it still take slots by the plain flocks; they just aren't ordered. */
+const queueDir = (machine) => base(machine) + ".queue";
+let ticketSeq = 0;
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const ticketKey = (name) => name.split("-").map(Number);
+const byAge = (a, b) => { const x = ticketKey(a), y = ticketKey(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
+
+/** Takes a place at the end of the machine's line; returns the ticket's name. */
+export function takeTicket(machine) {
+  const dir = queueDir(machine);
+  fs.mkdirSync(dir, { recursive: true });
+  const name = `${Date.now()}-${process.pid}-${ticketSeq++}`;
+  fs.writeFileSync(path.join(dir, name), "");
+  return name;
+}
+export const dropTicket = (machine, name) => rm(path.join(queueDir(machine), name));
+
+/** The live tickets, oldest first; those of dead pids are dropped on the way. */
+export function line(machine) {
+  let names = [];
+  try { names = fs.readdirSync(queueDir(machine)); } catch { return []; }
+  names = names.filter((n) => /^\d+-\d+-\d+$/.test(n));
+  const live = names.filter((n) => alive(ticketKey(n)[1]) || (dropTicket(machine, n), false));
+  return live.sort(byAge);
+}
+
+const ordinal = (n) => (n === 1 ? "next in line" : `${n}${["th", "st", "nd", "rd"][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10 < 4 ? n % 10 : 0]} in line`);
+
+/** One free slot on the machine, without waiting; null if all are taken or a bench is at the gate. With a `ticket`, only
+ *  the oldest waiting job gets a free slot. */
+export function trySlot(machine, slots, label, ticket) {
+  if (ticket && line(machine)[0] !== ticket) return null;
+  const g = openLock(gateFiles(machine).lock);
+  try {
+    if (!flock(g, "-w", "1")) return null;
+    for (let i = 0; i < slots; i++) {
+      const f = slotFiles(machine, i), fd = openLock(f.lock);
+      if (flock(fd, "-n")) { fs.writeFileSync(f.who, stamp(label)); return { slot: i, release: () => { rm(f.who); fs.closeSync(fd); } }; }
+      fs.closeSync(fd);
+    }
+    return null;
+  } finally { fs.closeSync(g); }
+}
+
+function giveUp() { console.error("ringmaster heavy: gave up waiting"); process.exit(75); }
+
+/** Every slot of the machine, for a bench: the gate first (later jobs queue behind it), then each slot as it frees. */
+function takeMachine(machine, slots, label, deadline) {
+  const g = gateFiles(machine), gfd = openLock(g.lock);
+  const left = () => String(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+  if (!flock(gfd, "-n")) { console.error(`ringmaster heavy: waiting for the ${machine}: ${holders(machine, slots)}`); if (!flock(gfd, "-w", left())) giveUp(); }
+  fs.writeFileSync(g.who, stamp(label + ", a bench, for the whole machine"));
+  const held = [];
+  const release = () => { for (const [f, fd] of held) { rm(f.who); fs.closeSync(fd); } rm(g.who); fs.closeSync(gfd); };
+  for (let i = 0; i < slots; i++) {
+    const f = slotFiles(machine, i), fd = openLock(f.lock);
+    if (!flock(fd, "-n")) {
+      console.error(`ringmaster heavy: waiting for the ${machine}'s jobs to finish: ${readWho(f.who) || "unknown"}`);
+      if (!flock(fd, "-w", left())) { fs.closeSync(fd); release(); giveUp(); }
+    }
+    fs.writeFileSync(f.who, stamp(label + " (bench)"));
+    held.push([f, fd]);
+  }
+  return { slot: 0, release };
+}
+
+/**
+ * A slot on the first of `machines` with one free, waiting for whichever frees first; a bench takes a whole machine.
+ * HEAVY_WAIT=<seconds> caps the wait (default 1800).
+ */
+export async function acquire(machines, slotsOf, label, bench) {
+  const deadline = Date.now() + Number(process.env.HEAVY_WAIT || 1800) * 1000;
+  if (bench) return { machine: machines[0], ...takeMachine(machines[0], slotsOf(machines[0]), label, deadline) };
+  // a ticket on each machine we'd take; all dropped when we get a slot, give up, or are stopped
+  const tickets = new Map();
+  const dropAll = () => { for (const [m, t] of tickets) dropTicket(m, t); tickets.clear(); };
+  const onSignal = (code) => () => { dropAll(); process.exit(code); };
+  const sigint = onSignal(130), sigterm = onSignal(143);
+  process.on("exit", dropAll); process.on("SIGINT", sigint); process.on("SIGTERM", sigterm);
+  const placeOf = (m) => line(m).indexOf(tickets.get(m)) + 1;
+  try {
+    for (const m of machines) tickets.set(m, takeTicket(m));
+    let said = "";
+    for (;;) {
+      for (const m of machines) {
+        const s = trySlot(m, slotsOf(m), label, tickets.get(m));
+        if (s) return { machine: m, ...s };
+      }
+      const places = machines.map((m) => `${m}:${placeOf(m)}`).join(" ");
+      if (places !== said) {
+        console.error((said ? "ringmaster heavy: still waiting, " : "ringmaster heavy: waiting for ") +
+          machines.map((m) => `the ${m}: ${holders(m, slotsOf(m))}, ${ordinal(placeOf(m))}`).join("; or "));
+        said = places;
+      }
+      if (Date.now() >= deadline) throw Object.assign(new Error("gave up waiting"), { gaveUp: true });
+      await new Promise((r) => setTimeout(r, Number(process.env.HEAVY_POLL_MS) || 1000));
+    }
+  } finally {
+    dropAll();
+    process.off("exit", dropAll); process.off("SIGINT", sigint); process.off("SIGTERM", sigterm);
+  }
+}
+
+/**
+ * Each job's card, so the watchdog can tell a member waiting on its tests from a silent one (T96): <lockdir>/heavy-jobs/
+ * <pid>.json, { tree, label, kind, machine, state: "waiting" | "running", since }, `tree` the folder the job was started
+ * from (its git top: a member's worktree). Written as the job starts waiting, rewritten once it has a slot, removed when
+ * it exits; a card whose pid is gone is ignored and dropped by jobs().
+ */
+const jobsDir = () => path.join(lockDir(), "heavy-jobs");
+export function noteJob(fields, pid = process.pid) {
+  const f = path.join(jobsDir(), `${pid}.json`);
+  fs.mkdirSync(jobsDir(), { recursive: true });
+  fs.writeFileSync(f, JSON.stringify({ ...readJson(f, {}), ...fields, since: localIso(new Date()) }) + "\n");
+  return f;
+}
+/** The live jobs' cards, each with its pid. */
+export function jobs() {
+  let names = [];
+  try { names = fs.readdirSync(jobsDir()); } catch { return []; }
+  return names.flatMap((n) => {
+    const pid = Number(/^(\d+)\.json$/.exec(n)?.[1]);
+    if (!pid) return [];
+    if (!alive(pid)) { rm(path.join(jobsDir(), n)); return []; }
+    const j = readJson(path.join(jobsDir(), n), null);
+    return j?.tree ? [{ ...j, pid }] : [];
+  });
+}
+
+/** A slot held this long is an alarm (T117): a job that has held one for 2 hours is likely hung or forgotten. */
+export const SLOT_MAX_MIN = 120;
+
+const gitOut = (root, ...a) => { try { return execFileSync("git", ["-C", root, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
+/**
+ * The running jobs whose branch has merged into main (T121): the branch (else the head the job started on, when the
+ * branch is gone) is in main but not on main's first-parent line, so it came in through a merge. A branch made from
+ * main with no commits of its own is on that line, so a job on a fresh branch is never taken for a merged one; nor is
+ * a job on main itself (the suite after a merge, a PM's run). Only PC jobs (a laptop job's command outlives a KILL to
+ * heavy.mjs), and only those whose tree is in root's repo (one whose tree is gone is left: its repo can't be told).
+ * @param {{ pid: number, state?: string, branch?: string, head?: string }[]} list
+ */
+export function mergedJobs(list, root, main = "main") {
+  const run0 = list.filter((j) => j.state === "running" && j.machine === "pc" && j.branch && j.branch !== main && j.branch !== "master" && j.branch !== "HEAD");
+  if (!run0.length || !root) return [];
+  // the heavy-jobs folder is the machine's, shared by every project: only this repo's jobs, by git's common dir (a
+  // worktree shares its repo's), so another project's branch of the same name is never checked against this main
+  const common = (dir) => { const c = gitOut(dir, "rev-parse", "--git-common-dir"); return c ? path.resolve(dir, c) : ""; };
+  const mine = common(root);
+  const run = mine ? run0.filter((j) => j.tree && fs.existsSync(j.tree) && common(j.tree) === mine) : [];
+  if (!run.length) return [];
+  const line = new Set(gitOut(root, "rev-list", "--first-parent", main).split("\n").filter(Boolean));
+  if (!line.size) return [];
+  return run.filter((j) => {
+    const ref = gitOut(root, "rev-parse", "--verify", "-q", `refs/heads/${j.branch}^{commit}`) || (j.head ? gitOut(root, "rev-parse", "--verify", "-q", `${j.head}^{commit}`) : "");
+    return Boolean(ref) && !line.has(ref) && spawnSync("git", ["-C", root, "merge-base", "--is-ancestor", ref, main]).status === 0;
+  });
+}
+
+/** Whether `pid` is still a `ringmaster heavy` process (its command line names heavy.mjs), not a reused pid. */
+const isHeavy = (pid) => { try { return /(^|\/)heavy\.mjs\0/.test(fs.readFileSync(`/proc/${pid}/cmdline`, "utf8")); } catch { return false; } };
+/**
+ * Frees the slots of jobs whose branch merged (T121): KILL to each job's laptop process (it ignores TERM once it has a
+ * slot; its ssh's stdin then ends, so the PC side stops itself and its slot, guardLines), only while the pid is still a
+ * `ringmaster heavy`. Each one a `heavy-freed` line in <log>. Returns the jobs freed. `dry`: names them, stops nothing.
+ */
+export function freeMerged(list, root, { log = STATE + "/agents.jsonl", dry = false, memberOf = () => undefined } = {}) {
+  const out = [];
+  for (const j of mergedJobs(list, root)) {
+    if (!isHeavy(j.pid)) continue;
+    if (!dry) {
+      try { process.kill(j.pid, "SIGKILL"); } catch { continue; }
+      try { fs.mkdirSync(path.dirname(log), { recursive: true }); fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), event: "heavy-freed", pid: j.pid, label: j.label, kind: j.kind ?? null, machine: j.machine, branch: j.branch, member: memberOf(j.tree) ?? null, since: j.since, why: `${j.branch} merged into main` }) + "\n"); } catch {}
+    }
+    out.push(j);
+  }
+  return out;
+}
+
+/** The slots held now, for the board (T121): each running job's label, kind, machine, since and member. */
+export const heldSlots = (list, memberOf = () => undefined) => list.filter((j) => j.state === "running").map((j) => ({ pid: j.pid, label: j.label, kind: j.kind ?? null, machine: j.machine, since: j.since, member: memberOf(j.tree) ?? null }));
+/**
+ * The watchdog's alarms for jobs holding a slot over SLOT_MAX_MIN (T117): one run item per job, naming the job and the
+ * member whose worktree started it (`memberOf(tree)`, else the folder's name). Keyed by the job's pid, so a Not now holds
+ * while that job runs.
+ * @param {{ pid: number, tree: string, label?: string, kind?: string | null, machine?: string, state?: string, since: string }[]} list
+ * @param {(tree: string) => string | undefined} memberOf
+ */
+export function longSlots(list, memberOf = () => undefined, now = Date.now()) {
+  return list.filter((j) => j.state === "running" && now - Date.parse(j.since) >= SLOT_MAX_MIN * 60_000).map((j) => {
+    const mins = Math.round((now - Date.parse(j.since)) / 60_000), held = `${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, "0")}`;
+    const who = memberOf(j.tree) || path.basename(j.tree), where = j.machine === "pc" ? "a PC slot" : "the laptop's slot";
+    return {
+      id: `W-slot-${j.pid}`,
+      title: `${who}'s ${j.kind || "heavy"} job ${j.label} has held ${where} ${held}`,
+      what: `ringmaster heavy ${j.label} (pid ${j.pid}, started in ${j.tree}) has held ${where} for ${held}, past the ${SLOT_MAX_MIN / 60} hours a job may: it may be hung, and other jobs wait behind it. Check ${who}'s window; kill ${j.pid} ends it and frees the slot (the PC side stops with it).`,
+      commands: [],
+      snooze: `slot ${j.pid}`,
+      auto: "watchdog",
+    };
+  });
+}
+
+const git = (args, opts = {}) => execFileSync("git", args, { encoding: "utf8", ...opts }).trim();
+const q = (s) => /^[\w@%+=:,./-]+$/.test(s) ? s : "'" + String(s).replace(/'/g, "'\\''") + "'";
+
+/** HEAD, or a commit of HEAD plus the uncommitted changes (untracked files too) that moves no ref and no index. */
+export function snapshot(top) {
+  const head = git(["rev-parse", "HEAD"], { cwd: top });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "heavy-idx-"));
+  try {
+    const idx = path.join(tmp, "index");
+    fs.copyFileSync(path.resolve(top, git(["rev-parse", "--git-path", "index"], { cwd: top })), idx);
+    const env = { ...process.env, GIT_INDEX_FILE: idx };
+    git(["add", "-A"], { cwd: top, env });
+    const tree = git(["write-tree"], { cwd: top, env });
+    if (tree === git(["rev-parse", "HEAD^{tree}"], { cwd: top })) return { commit: head, dirty: false };
+    return { commit: git(["commit-tree", tree, "-p", head, "-m", "ringmaster heavy snapshot"], { cwd: top }), dirty: true };
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+/**
+ * The folder a job writes its files to when it gave no --out, so a PC run can bring it back: CAPDIR (our capture and
+ * bench tools write there), else the first folder under ~/.cache/pm-out named in the command (an argument or a
+ * NAME=value), else null.
+ */
+export function impliedOut(cmd, env = process.env, home = os.homedir()) {
+  if (env.CAPDIR) return path.resolve(env.CAPDIR.replace(/^~(?=\/)/, home));
+  const root = path.join(home, ".cache/pm-out") + "/";
+  for (const a of cmd) {
+    for (const v of [a, a.replace(/^[A-Za-z_]\w*=/, "")]) {
+      const abs = v.replace(/^~(?=\/)/, home);
+      if (abs.startsWith(root)) { const name = abs.slice(root.length).split("/")[0]; if (name) return root + name; }
+    }
+  }
+  return null;
+}
+
+/** Where --out lives on each side: inside the repo it follows the checkout; elsewhere it's the same absolute path. */
+export function outPaths(top, out, dir = repo()) {
+  const abs = path.resolve(out), rel = path.relative(top, abs);
+  const inRepo = rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+  return { local: abs, remote: inRepo ? dir + "/" + rel : abs, inRepo };
+}
+
+/** The PC's checkout for a slot: ~/<repo> for the first, ~/<repo>-1 for the second, each with its own branch. */
+export const slotDir = (slot, r = repo()) => (slot ? `${r}-${slot}` : r);
+const slotRef = (slot) => (slot ? `run-${slot}` : "run");
+
+/** The kinds' caps on the PC (machine config `pcLimits`): how many of a kind run there at once. CI counts as a suite;
+ *  a kind without a cap is bound only by the PC's slots; a bench always has the PC to itself. */
+export const DEFAULT_LIMITS = { suite: 5, capture: 4, build: 4 };
+export const pcLimits = (m = MACHINE) => ({ ...DEFAULT_LIMITS, ...(m.pcLimits ?? {}) });
+
+/**
+ * The PC-side locks a job takes before anything else, kept by the script's shell until the command ends. The laptop's
+ * heavy-pc*.lock can't be seen from the PC, so these are what keep every tool there (a project's CI, light-game's copy)
+ * within the PC's `slots`. In <dir>, beside each slot's <i>.lock and <i>.who:
+ * - <i>.kind: the holder's kind, trusted only while the slot is held and not older than its .who (CI writes a .who but
+ *   no kind, so it counts as a suite);
+ * - gate.lock / gate.who: a bench holds the gate from when it starts waiting until it has every slot; every other job
+ *   takes it only to choose its slot, so once a bench waits nothing new starts;
+ * - next.lock: benches queue on it (a blocking flock) for the gate, letting it go once they have the gate; a job that
+ *   gets the gate while a bench holds next.lock backs off, so a bench waiting behind a bench keeps its place.
+ * A job takes any free slot (lowest first) while fewer than `cap` of its kind hold one, else waits, polling each second;
+ * it marks the slot before it lets the gate go, so the next job counts it. A bench takes every slot as it frees.
+ * fds come from bash's {var} allocation (10 and up), so a lock never lands on stdin, stdout or stderr; $locks lists the
+ * job's, which runLines closes in the command so no child of it can keep a slot.
+ */
+export function slotLockLines({ kind = "suite", slots = 1, cap = slots, dir = pcLockDir(), label = "job", job = "", live = [] } = {}) {
+  const d = path.isAbsolute(dir) ? q(dir) : "~/" + q(dir);
+  const who = q(`ringmaster heavy ${label}${kind === "bench" ? " (bench)" : ""} since`);
+  const mark = (i) => `echo ${who} "$(date -u +%H:%MZ)" > "$d/${i}.who"; echo ${q(kind)} > "$d/${i}.kind"` + (job ? `; echo "$jobid $$ $mest" > "$d/${i}.job"; mine+=" ${i}"` : "");
+  const lines = [
+    `d=${d}; mkdir -p "$d"`,
+    ...reapLines({ slots, job, live }),
+    // the holders, by their .who: only slots held now (a .who outlives its job), and not a bench's own
+    `busy() { local i p w o=; for ((i = 0; i < ${slots}; i++)); do [ -n "\${held[i]:-}" ] && continue; exec {p}>"$d/$i.lock"; flock -n $p || { w=$(cat "$d/$i.who" 2>/dev/null || echo "slot $i"); [[ "; $o; " == *"; $w; "* ]] || o+="\${o:+; }$w"; }; exec {p}>&-; done; echo "\${o:-unknown}"; }`,
+    'gatewho() { cat "$d/gate.who" 2>/dev/null || echo another job; }',
+    'exec {gate}>"$d/gate.lock"',
+  ];
+  if (kind === "bench") {
+    return [...lines,
+      'exec {next}>"$d/next.lock"',
+      `flock -w 1 $next || { echo "ringmaster heavy: another bench is ahead of this one ($(gatewho)); waiting" >&2; flock $next; }`,
+      `flock -n $gate || { echo "ringmaster heavy: the pc's next bench is $(gatewho); waiting" >&2; flock $gate; }`,
+      `echo ${who} "$(date -u +%H:%MZ)" > "$d/gate.who"`,
+      "exec {next}>&-",
+      "held=(); said=",
+      "while :; do",
+      "  reap",
+      `  for ((i = 0; i < ${slots}; i++)); do`,
+      '    [ -n "${held[i]:-}" ] && continue',
+      '    exec {f}>"$d/$i.lock"',
+      `    if flock -n $f; then held[i]=$f; ${mark("$i")}; else exec {f}>&-; fi`,
+      "  done",
+      `  [ \${#held[@]} -eq ${slots} ] && break`,
+      `  [ -n "$said" ] || { echo "ringmaster heavy: this bench has the pc next; waiting for its jobs to end: $(busy)" >&2; said=1; }`,
+      "  sleep 1",
+      "done",
+      // every slot is ours, so nothing else can start; the next bench may take the gate and wait for us
+      'exec {gate}>&-; locks="${held[*]}"',
+    ];
+  }
+  return [...lines,
+    "slot=; said=",
+    "while :; do",
+    '  why="a bench is next: $(gatewho)"',
+    "  if flock -w 2 $gate; then",
+    '    exec {p}>"$d/next.lock"',
+    "    if ! flock -n $p; then why=\"a bench is waiting for the pc\"; exec {p}>&-",
+    "    else exec {p}>&-; reap",
+    "      used=0; free=",
+    `      for ((i = 0; i < ${slots}; i++)); do`,
+    '        exec {p}>"$d/$i.lock"',
+    '        if flock -n $p; then [ -n "$free" ] || free=$i',
+    '        else k=suite; if [ -f "$d/$i.kind" ] && ! [ "$d/$i.who" -nt "$d/$i.kind" ]; then k=$(cat "$d/$i.kind" 2>/dev/null || echo suite); fi',
+    `          if [ "$k" = ${q(kind)} ]; then used=$((used + 1)); fi; fi`,
+    "        exec {p}>&-",
+    "      done",
+    `      if [ -z "$free" ]; then why="every pc slot is busy: $(busy)"`,
+    `      elif [ $used -ge ${cap} ]; then why="${cap} ${kind} jobs already run on the pc (its cap): $(busy)"`,
+    `      else exec {lock}>"$d/$free.lock"; if flock -n $lock; then slot=$free; ${mark("$slot")}; else exec {lock}>&-; fi; fi`,
+    "    fi",
+    "    flock -u $gate",
+    "  fi",
+    '  [ -n "$slot" ] && break',
+    '  [ -n "$said" ] || { echo "ringmaster heavy: waiting for the pc: $why" >&2; said=1; }',
+    "  sleep 1",
+    "done",
+    'exec {gate}>&-; locks=$lock',
+  ];
+}
+
+/**
+ * A held PC slot whose job's laptop side is gone (T117). A job marks each slot it takes with <i>.job: "<laptop
+ * host>:<laptop pid> <script pid> <its start time> [<the command's group>]". A job from the same laptop whose pid isn't among that
+ * laptop's live jobs (`live`: the job cards it sent, see jobs()) has left the slot held with nothing connected. `reap`
+ * frees such a slot for the next job that wants one: TERM to the job's script, only while it is the process it
+ * recorded (pid and start time) and still holds the slot's lock, and to the job's group; KILL after 5 s, the script
+ * checked again. Never another process with the lock file open (a job polling for the slot). Then one line in <dir>/freed.log and on this job's stderr. Left alone: a slot whose lock is
+ * free, a .job older than the slot's .who (another tool took the slot since), one from another laptop, and one written
+ * in the 30 s before this script started (a job newer than `live`). With no job id sent, `reap` does nothing.
+ */
+export function reapLines({ slots = 1, job = "", live = [] } = {}) {
+  if (!job) return ["reap() { :; }"];
+  return [
+    // a process's start time (clock ticks since boot, /proc/<pid>/stat field 22): a reused pid has another
+    'pst() { local s; s=$(cat "/proc/$1/stat" 2>/dev/null) || return 0; s=${s##*) }; set -- $s; echo "${20}"; }',
+    `jobid=${q(job)}; live=${q(" " + live.join(" ") + " ")}; t0=$(date +%s); mine=; mest=$(pst $$)`,
+    // the processes with a file open: /proc/<pid>/fd/<n> links to it
+    'holders() { find /proc/[0-9]*/fd -maxdepth 1 -lname "$(readlink -f "$1")" 2>/dev/null | cut -d/ -f3 | sort -u || :; }',
+    "reap() {",
+    `  local i p j spid pg pids k; for ((i = 0; i < ${slots}; i++)); do`,
+    '    [ -n "${held[i]:-}" ] && continue',
+    '    [ -f "$d/$i.job" ] || continue; [ "$d/$i.who" -nt "$d/$i.job" ] && continue',
+    '    j=; spid=; sst=; pg=; read -r j spid sst pg < "$d/$i.job" || true',
+    '    [ "${j%%:*}" = "${jobid%%:*}" ] && [ "$j" != "$jobid" ] || continue',
+    '    [[ "$live" == *" $j "* ]] && continue',
+    '    [ "$(stat -c %Y "$d/$i.job")" -lt $((t0 - 30)) ] || continue',
+    '    exec {p}>"$d/$i.lock"; if flock -n $p; then exec {p}>&-; continue; fi; exec {p}>&-',
+        // only the job's own script: the process it recorded (same start time), still holding the slot's lock; never another
+    // process with the lock file open (a job polling for the slot, any project's)
+    '    [[ "$spid" =~ ^[0-9]+$ ]] && [ -n "$sst" ] && [ "$(pst "$spid")" = "$sst" ] || continue',
+    '    holders "$d/$i.lock" | grep -qx "$spid" || continue',
+    '    kill -TERM "$spid" 2>/dev/null || :; if [ -n "$pg" ]; then kill -TERM -- "-$pg" 2>/dev/null || :; fi',
+    '    for ((k = 0; k < 50; k++)); do exec {p}>"$d/$i.lock"; if flock -n $p; then exec {p}>&-; break; fi; exec {p}>&-; sleep 0.1; done',
+    '    if [ "$(pst "$spid")" = "$sst" ]; then kill -KILL "$spid" 2>/dev/null || :; fi; if [ -n "$pg" ]; then kill -KILL -- "-$pg" 2>/dev/null || :; fi',
+    '    echo "$(date -u +%FT%TZ) freed pc slot $i, $(cat "$d/$i.who" 2>/dev/null || echo "no .who"): its laptop side ($j) is gone; stopped $spid${pg:+ and group $pg}" >> "$d/freed.log"',
+    '    echo "ringmaster heavy: freed pc slot $i, $(cat "$d/$i.who" 2>/dev/null || echo "no .who"): its laptop side ($j) is gone; stopped $spid${pg:+ and group $pg}" >&2',
+'    rm -f "$d/$i.job"',
+    "  done",
+    "  return 0",
+    "}",
+  ];
+}
+
+/**
+ * Ties the job to its ssh (T117), the PC script's first lines. A watcher reads the script's stdin (the ssh channel,
+ * which the laptop keeps open and never writes to) and when it ends (the ssh dropped, or the laptop's `ringmaster heavy`
+ * is gone) TERMs the script, KILLing it 10 s later. However the script ends (the command's end, a failure under set -e,
+ * TERM, HUP, INT), its EXIT trap runs stopjob: TERM to the command's process group and session (runLines starts it in
+ * its own) and to whatever carries the job's tag in its environment (RINGMASTER_HEAVY_TAG: a server that setsid'd or
+ * double-forked out of the group still has it), KILL to what is left after 5 s, servers it started included. The script's own shell, which holds the slot
+ * locks, is never in that group.
+ */
+export const guardLines = () => [
+  "job=; me=$$; watch=; tag=rmh-$$-$RANDOM$RANDOM",
+  // what carries the job's tag in its environment: what left the group and session (setsid, a daemon's double fork)
+  "marked() { grep -lzsx \"RINGMASTER_HEAVY_TAG=$tag\" /proc/[0-9]*/environ 2>/dev/null | sed -n 's#^/proc/\\([0-9]*\\)/environ$#\\1#p' || :; }",
+  // every kill may find nothing to kill: `|| :` keeps set -e from ending the script there
+  'stopjob() { [ -n "$job" ] && [ "$job" != "$me" ] || return 0; kill -TERM -- "-$job" 2>/dev/null || :; pkill -TERM -s "$job" 2>/dev/null || :; kill -TERM $(marked) 2>/dev/null || :; local k; for ((k = 0; k < 50; k++)); do { pgrep -s "$job" >/dev/null || [ -n "$(marked)" ]; } || break; sleep 0.1; done; kill -KILL -- "-$job" 2>/dev/null || :; pkill -KILL -s "$job" 2>/dev/null || :; kill -KILL $(marked) 2>/dev/null || :; job=; }',
+  `trap 's=$?; stopjob; if [ -n "$watch" ]; then pkill -P "$watch" 2>/dev/null || :; kill "$watch" 2>/dev/null || :; fi; exit $s' EXIT`,
+  "trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM",
+  "exec {hin}<&0",
+  '( cat <&$hin >/dev/null 2>&1; kill -TERM "$me" 2>/dev/null; sleep 10; kill -KILL "$me" 2>/dev/null ) >/dev/null 2>&1 & watch=$!',
+];
+
+/** The end of a PC job: the command in its own session and process group (setsid: a subshell started with & is never a
+ *  group leader, so setsid doesn't fork and the group is $job), with the lock fds ($locks) and the ssh's stdin closed,
+ *  so nothing it leaves behind can hold a slot. Each slot it marked gets the group in its .job. The script's shell keeps
+ *  the locks, waits, stops whatever the command left in its group, and exits with the command's code. */
+export const runLines = (cmd) => [
+  `( for n in $locks \${hin:-}; do eval "exec $n>&-"; done; export RINGMASTER_HEAVY_TAG="$tag"; exec setsid ${cmd.map(q).join(" ")} ) </dev/null & job=$!`,
+  'for i in ${mine:-}; do echo "$jobid $$ ${mest:-} $job" > "$d/$i.job"; done',
+  'rc=0; wait "$job" || rc=$?',
+  "stopjob",
+  'exit "$rc"',
+];
+
+/** The script the PC runs: take a PC-side slot (`locks`, slotLockLines' options: a bench every slot), check out the
+ *  pushed commit in the laptop slot's checkout, install if the lockfile changed, run the command. */
+export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, label, job = "", live = [], r = repo(), install = CONFIG.heavy?.install }) {
+  const dir = slotDir(slot, r);
+  // the dependencies: the config's command, else by the lockfile there is; run when the lockfile changed
+  const how = install || 'if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile --reporter=silent; elif [ -f package-lock.json ]; then npm ci --silent; fi';
+  const lines = [
+    "set -e",
+    ...guardLines(),
+    ...slotLockLines({ label, job, live, ...locks }),
+    'export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" >/dev/null',
+    `[ -d ~/${dir}/.git ] || git clone -q ~/${r}.git ~/${dir} 2>/dev/null`,
+    `cd ~/${dir}`,
+    `git fetch -q ~/${r}.git ${slotRef(slot)}`,
+    "git checkout -q -f --detach FETCH_HEAD",
+    "git clean -q -ffdx -e node_modules",
+    "h=$(cat pnpm-lock.yaml package-lock.json 2>/dev/null | sha256sum | cut -d' ' -f1)",
+    'if [ ! -d node_modules ] || [ "$(cat .git/heavy-lockfile 2>/dev/null)" != "$h" ]; then',
+    `  echo "ringmaster heavy: installing (the lockfile changed)" >&2; ( ${how} ) >&2; echo "$h" > .git/heavy-lockfile`,
+    "fi",
+  ];
+  if (out) lines.push(out.inRepo ? `mkdir -p ~/${q(out.remote)}` : (out.remote.startsWith("/tmp/") ? `rm -rf ${q(out.remote)}; ` : "") + `mkdir -p ${q(out.remote)}`);
+  lines.push(`cd ${q(cwdRel || ".")}`);
+  lines.push("export " + Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" "));
+  lines.push(...runLines(cmd));
+  return lines.join("\n");
+}
+
+/** Runs a program with the terminal's output, resolving with its exit code (Ctrl-C reaches the job, not us). */
+function run(bin, args, opts = {}) {
+  return new Promise((resolve) => {
+    const c = spawn(bin, args, { stdio: "inherit", ...opts });
+    c.on("error", (e) => { console.error(`ringmaster heavy: ${bin}: ${e.message}`); resolve(127); });
+    c.on("exit", (code, sig) => resolve(code ?? (sig ? 128 + (os.constants.signals[sig] ?? 0) : 1)));
+  });
+}
+
+async function runPc(o, pc, top, slot) {
+  // HEAVY_COMMIT: run that commit, not the working tree (ringmaster sync builds the board page of a given ref)
+  const snap = process.env.HEAVY_COMMIT ? { commit: git(["rev-parse", `${process.env.HEAVY_COMMIT}^{commit}`], { cwd: top }), dirty: false } : snapshot(top);
+  const gitEnv = { ...process.env, GIT_SSH_COMMAND: [sshBin(), ...SSH_OPTS].map(q).join(" ") };
+  // the project's bare repo on the PC, made on first use
+  const r = repo();
+  spawnSync(sshBin(), [...SSH_OPTS, host(), `test -d ~/${r}.git || git init -q --bare ~/${r}.git`], { stdio: ["ignore", "inherit", "inherit"] });
+  const push = spawnSync("git", ["push", "-q", "-f", `${host()}:${r}.git`, `${snap.commit}:refs/heads/${slotRef(slot)}`], { cwd: top, env: gitEnv, stdio: ["ignore", "inherit", "inherit"] });
+  if (push.status !== 0) { console.error("ringmaster heavy: couldn't push the commit to the pc"); return 75; }
+  const env = { HEAVY_MACHINE: "pc" };
+  const names = [...FORWARD, ...(process.env.HEAVY_ENV ?? "").split(/[\s,]+/).filter(Boolean)];
+  for (const k of names) if (process.env[k] !== undefined) env[k] = process.env[k];
+  if (o.kind === "suite" && env.TEST_WORKERS === undefined && pc.workers) env.TEST_WORKERS = String(pc.workers);
+  const out = o.out ? outPaths(top, o.out, slotDir(slot)) : null;
+  const slots = Math.max(1, Number(pc.slots) || 1), kind = o.kind || "job";
+  const locks = { kind, slots, cap: Math.max(1, Math.min(slots, Number(pcLimits()[kind]) || slots)) };
+  // this job and the laptop's other live jobs, by "<host>:<pid>", so the PC can free a slot whose job is gone (T117)
+  const me = `${os.hostname()}:${process.pid}`, live = jobs().filter((j) => j.pid !== process.pid).map((j) => `${os.hostname()}:${j.pid}`);
+  const script = remoteScript({ cwdRel: path.relative(top, process.cwd()), cmd: o.cmd, env, out, slot, locks, label: o.label, job: me, live });
+  // ssh's stdin: a pipe kept open and never written, so the PC sees it end when this process or its ssh does (guardLines)
+  const code = await run(sshBin(), [...SSH_OPTS, host(), "bash -c " + q(script)], { stdio: ["pipe", "inherit", "inherit"] });
+  if (out) {
+    fs.mkdirSync(out.local, { recursive: true });
+    const r = spawnSync(process.env.HEAVY_RSYNC || "rsync", ["-a", "-e", [sshBin(), ...SSH_OPTS].map(q).join(" "), `${host()}:${out.remote}/`, out.local + "/"], { stdio: "inherit" });
+    if (r.status !== 0) console.error(`ringmaster heavy: couldn't bring back ${o.out} from the pc`);
+  }
+  return code;
+}
+
+const stateDir = () => process.env.HEAVY_STATE || STATE;
+const timesFile = () => path.join(stateDir(), "heavy-times.jsonl");
+export const fmt = (s) => s >= 60 ? `${Math.floor(s / 60)}m${String(Math.round(s % 60)).padStart(2, "0")}s` : `${s.toFixed(1)}s`;
+
+/** Records the run and returns the closing line: this time, beside the other machine's last time for the same command. */
+export function recordTime(entry) {
+  let rows = [];
+  try { rows = fs.readFileSync(timesFile(), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch {}
+  const other = entry.machine === "pc" ? "laptop" : "pc";
+  const last = rows.filter((r) => r.cmd === entry.cmd && r.machine === other && r.code === 0).at(-1);
+  fs.mkdirSync(stateDir(), { recursive: true });
+  fs.appendFileSync(timesFile(), JSON.stringify(entry) + "\n");
+  return `ringmaster heavy: ${fmt(entry.secs)} on the ${entry.machine} (exit ${entry.code})` +
+    (last ? `; ${other} last: ${fmt(last.secs)} (${last.at.slice(0, 10)})` : `; no ${other} time yet`);
+}
+
+const downFile = () => path.join(stateDir(), "pc-down.json");
+export const PC_DOWN_ID = "PC-down";
+
+/** The board's run item for a PC that is set up but hasn't answered since `since` (an ISO time), or null. */
+export function pcDownItem(since = readJson(downFile(), {}).since) {
+  if (!since) return null;
+  const hhmm = new Date(since).toTimeString().slice(0, 5);
+  return {
+    id: PC_DOWN_ID,
+    title: `PC set up but unreachable since ${hhmm}; jobs running on the laptop`,
+    what: `ringmaster heavy couldn't reach ${host()} over SSH (2 s) at ${hhmm}, so heavy jobs run on the laptop. Check the PC is on and signed in. This goes away by itself once the PC answers.`,
+    commands: [`ssh ${host()} uptime`],
+    auto: "heavy",
+  };
+}
+
+/** Whether heavy runs may go on the laptop: no PC set up, or the last probe found it down (pc-down.json, cleared by the
+ *  next `ringmaster heavy` that reaches it). No probe here: the tool guard asks before every Bash call. */
+export const pcDown = () => !host() || fs.existsSync(downFile());
+
+/**
+ * Records what a probe found: the first miss of a set-up PC starts <state>/pc-down.json and puts the item on the
+ * board; an answer (or no PC set up) clears both. Later misses change nothing, so the item isn't repeated per job.
+ * Returns the item while the PC is down, else null.
+ */
+export function notePc(pc, now = new Date()) {
+  const was = readJson(downFile(), {}).since;
+  const down = pc.configured && !pc.reachable;
+  if (down && !was) { fs.mkdirSync(stateDir(), { recursive: true }); writeJson(downFile(), { since: localIso(now) }); }
+  if (!down && was) rm(downFile());
+  if (down !== !!was) {
+    const w = readJson(WATCH, null);
+    if (w) {
+      const runs = (w.runs ?? []).filter((r) => r.id !== PC_DOWN_ID);
+      if (down) runs.push(pcDownItem());
+      writeJson(WATCH, { ...w, runs });
+    }
+  }
+  return down ? pcDownItem() : null;
+}
+
+/** <out>/machine.json for a bench: which machine made these numbers (scripts/bench-compare.mjs reads it). */
+export function tagBench(outDir, machine, extra = {}) {
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, "machine.json"), JSON.stringify({ machine, at: new Date().toISOString(), ...extra }, null, 1) + "\n");
+}
+
+async function main() {
+  let o;
+  try { o = parseArgs(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exit(2); }
+  const pc = o.on === "laptop" ? { configured: false } : probePc();
+  if (o.on !== "laptop") { try { if (notePc(pc)) console.error("ringmaster heavy: the pc is set up but not answering; the board says so"); } catch (e) { console.error(`ringmaster heavy: couldn't note the pc's state: ${e.message}`); } }
+  const c = choose(o, pc);
+  if (c.error) { console.error(`ringmaster heavy: ${c.error}`); process.exit(75); }
+  // on the PC only --out comes back: take it from CAPDIR or a ~/.cache/pm-out path, and refuse a capture with none
+  if (!o.out) o.out = impliedOut(o.cmd);
+  if (c.machine === "pc" && !o.out && o.kind === "capture") {
+    console.error("ringmaster heavy: a capture on the pc needs --out <dir> (or CAPDIR): only that folder comes back to the laptop. Add it, or --on laptop.");
+    process.exit(2);
+  }
+  let top = "";
+  try { top = git(["rev-parse", "--show-toplevel"], { stdio: ["ignore", "pipe", "ignore"] }); } catch {}
+  // the PC runs a snapshot of a git checkout; a job started outside one stays on the laptop
+  if (!top && c.machine === "pc") { if (o.on === "pc") { console.error("ringmaster heavy: asked for the pc, but this isn't a git checkout"); process.exit(75); } Object.assign(c, { machine: "laptop", reason: "not in a git checkout" }); }
+  // a suite or build the PC would take goes to the laptop when every PC slot is busy and the laptop is free;
+  // --on and benches (whose numbers belong to one machine) stay put
+  const machines = c.machine === "pc" && !o.on && o.kind !== "bench" ? ["pc", "laptop"] : [c.machine];
+  const slotsOf = (m) => (m === "pc" ? Math.max(1, Number(pc.slots) || 1) : 1);
+  // the job's card for the watchdog: waiting, then running; gone when this process exits
+  // its branch and head too, so a job whose branch has merged can be freed (T121)
+  const branch = top ? gitOut(top, "branch", "--show-current") : "", head = top ? gitOut(top, "rev-parse", "HEAD") : "";
+  try { const card = noteJob({ tree: top || process.cwd(), label: o.label, kind: o.kind, machine: machines[0], state: "waiting", ...(branch ? { branch } : {}), ...(head ? { head } : {}) }); process.on("exit", () => rm(card)); } catch {}
+  const got = await acquire(machines, slotsOf, o.label, o.kind === "bench").catch((e) => { if (e.gaveUp) giveUp(); throw e; });
+  console.log(`on ${got.machine}: ${got.machine === c.machine ? c.reason : "pc busy" + (o.kind ? `, ${o.kind}` : "")}`);
+  if (got.machine === "pc" && !o.out) console.error("ringmaster heavy: no --out, so only the output and exit code come back; files the job writes stay on the pc");
+  process.on("SIGINT", () => {}); process.on("SIGTERM", () => {});
+  const release = got.release;
+  c.machine = got.machine;
+  try { noteJob({ machine: got.machine, state: "running" }); } catch {}
+  const t0 = Date.now();
+  let code;
+  try {
+    code = c.machine === "pc" ? await runPc(o, pc, top, got.slot) : await run(o.cmd[0], o.cmd.slice(1), { env: { ...process.env, HEAVY_MACHINE: "laptop" } });
+    if (o.kind === "bench" && o.out) tagBench(path.resolve(o.out), c.machine, { ...(top ? { commit: git(["rev-parse", "HEAD"], { cwd: top }) } : {}), ...(c.machine === "pc" && pc.renderer ? { renderer: pc.renderer } : {}) });
+  } finally { release(); }
+  console.log(recordTime({ at: new Date().toISOString(), machine: c.machine, kind: o.kind, label: o.label, cmd: o.cmd.join(" "), secs: (Date.now() - t0) / 1000, code }));
+  process.exit(code);
+}
+
+if (isMain(import.meta.url)) main();

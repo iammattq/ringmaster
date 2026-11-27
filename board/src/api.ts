@@ -1,0 +1,559 @@
+// The board's only link to the data: GET /api/state, the /api/live websocket, POST /api/action (core/types.d.ts).
+// The page never writes files; every change is an action the server applies, rings the doorbell for, and answers with
+// the new state.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ActionReply, BoardAction, BoardState, DoneLine, Live, LiveMessage, PmVitals, Releases, Run, UploadReply } from '../../core/types';
+/** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan, its run items. */
+type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases; runs: Run[] };
+import { apply, pmAnswer } from './apply.mjs';
+import { shiftToNow } from './shift';
+import { oneCard } from '../../core/board/onecard.mjs';
+import { ACTION_TIMEOUT_MS, keepLive, LOAD_TIMEOUT_MS, lostLine, type Lost } from './connection';
+import { silenceUntil } from '../../core/board/silence.mjs';
+
+/** The preview build (`pnpm build:demo`): a frozen snapshot, no server, actions applied in memory and lost on reload. */
+export const DEMO = import.meta.env.MODE === 'demo' || import.meta.env.MODE === 'sample';
+/** The preview on the committed sample project, bundled (`pnpm build:sample`): the designer's look while it's built. */
+export const SAMPLE = import.meta.env.MODE === 'sample';
+
+/** The sample project (e2e/fixture), its times moved to now and its images as bundled assets; `?project=sample-site`
+ *  is its second, smaller project, so the preview's switcher has somewhere to go. */
+async function sampleState(name: string): Promise<BoardState> {
+  const raw = (name === 'sample-site' ? await import('../e2e/fixture/state-site.json') : await import('../e2e/fixture/state.json')).default as unknown as BoardState & { recordedAt: string };
+  const shot = (await import('../e2e/fixture/screenshot.jpg')).default, target = (await import('../e2e/fixture/target.jpg')).default;
+  const shift = Date.now() - Date.parse(raw.recordedAt);
+  const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+  const DAY = /^\d{4}-\d{2}-\d{2}$/;
+  // a task's price table date (T40) is a fact, not a time to move
+  const moved = (v: unknown): unknown => (typeof v === 'string' && ISO.test(v) ? new Date(Date.parse(v) + shift).toISOString() : typeof v === 'string' && DAY.test(v) ? new Date(Date.parse(v + 'T12:00:00Z') + shift).toISOString().slice(0, 10) : Array.isArray(v) ? v.map(moved) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'pricesAt' ? x : moved(x)])) : v);
+  const s = moved(raw) as BoardState;
+  // ?empty: nothing waiting on the designer (Your work's empty state)
+  if (new URLSearchParams(location.search).has('empty')) { s.queue = { ...s.queue, decide: [], look: [], run: [] }; s.watch = { ...s.watch, runs: [] }; s.questions = []; }
+  // ?context: the PM's context warning (T45) first in Your work, as the watchdog's alarms are
+  if (name !== 'sample-site' && new URLSearchParams(location.search).has('context')) {
+    s.watch = { ...s.watch!, runs: [{ id: 'W-pm-context', title: 'PM context over 300k', what: "The PM's context is over 300k tokens, which makes every turn slow and costly. Press Restart PM in the PM's vitals at the top of the board: the PM brings its handoff (.ringmaster/PM-HANDOFF.md) up to date and a fresh conversation starts from it.", note: '/compact instead keeps this conversation, with a summary in place of its history.', commands: ['/compact'], context: 328_000, auto: 'pm-guard' }, ...(s.watch?.runs ?? [])] };
+  }
+  // ?slots: heavy jobs holding slots (T121): eng3's suite on the PC 40 minutes, eng2's bench on the laptop 2h10
+  if (name !== 'sample-site' && new URLSearchParams(location.search).has('slots')) {
+    const minsAgo = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+    s.watch = { ...s.watch!, slots: [{ pid: 4101, label: 't52-suite', kind: 'suite', machine: 'pc', since: minsAgo(40), member: 'eng3' }, { pid: 4102, label: 'perf-bench', kind: 'bench', machine: 'laptop', since: minsAgo(130), member: 'eng2' }] };
+  }
+  // ?codex: Codex runs on cards (T195): eng1's B3 has used 1 of 3; ?codex=limit: the usage limit holds too (eng3's B6 hit it), resetting in 2 hours
+  if (name !== 'sample-site' && new URLSearchParams(location.search).has('codex')) {
+    const limit = new URLSearchParams(location.search).get('codex') === 'limit';
+    s.watch = { ...s.watch!, codex: { cards: { B3: { used: 1, budget: 3 }, B6: { used: 0, budget: 3 } }, ...(limit ? { limit: { resetsAt: new Date(Date.now() + 120 * 60_000).toISOString(), card: 'B6' } } : {}) } };
+  }
+  // ?pair: a visual decision too, its look pinned over its decide (T36; e2e/fixture/pair.json)
+  if (name !== 'sample-site' && new URLSearchParams(location.search).has('pair')) {
+    const pair = (await import('../e2e/fixture/pair.json')).default as unknown as Pick<BoardState['queue'], 'decide' | 'look'>;
+    s.queue = { ...s.queue, decide: [...s.queue.decide, ...pair.decide], look: [...s.queue.look, ...pair.look] };
+  }
+  // the release plan (T44, e2e/fixture/releases.mjs); ?unreleased=12, 22 or 23: more lines landed, and Your work's warning;
+  // ?unreleased=15: the designer's T87 screenshot, fifteen long lines in v0.4.0, ready, its "Cut" item in Your work
+  if (name !== 'sample-site') {
+    const fx = (await import('../e2e/fixture/releases.json')).default as unknown as { base: Releases } & Record<'12' | '15' | '22' | '23', ReleaseSample>;
+    const more = new URLSearchParams(location.search).get('unreleased');
+    const x = more === '12' || more === '15' || more === '22' || more === '23' ? fx[more] : null;
+    // ?unreleased=fixes: only fixes unreleased (a patch); =none: nothing unreleased (the Releases tab shows no count) (T34)
+    const fxs = fx as unknown as Record<string, Releases>;
+    s.releases = x ? x.releases : more === 'fixes' || more === 'none' ? fxs[more]! : fx.base;
+    if (x) {
+      s.work = { ...s.work, done: [...x.done, ...(s.work.done ?? [])] };
+      s.ids = { ...s.ids, done: { ...s.ids.done, ...x.ids } };
+      s.completed = { ...s.completed, lines: [...x.lines, ...s.completed.lines], stats: { ...s.completed.stats, unreleased: s.completed.stats.unreleased + x.lines.length, total: s.completed.stats.total + x.lines.length } };
+      // the warning is an alarm; a Cut item is the PM's run item
+      const [warning, ...cut] = x.runs;
+      s.watch = { ...s.watch, runs: [warning!, ...(s.watch?.runs ?? [])] };
+      s.queue = { ...s.queue, run: [...cut, ...(s.queue.run ?? [])] };
+    }
+  }
+  // ?permission: a member's permission prompt (HF6; e2e/fixture/permission.json) first among the run items
+  if (name !== 'sample-site' && new URLSearchParams(location.search).has('permission')) {
+    const ask = (await import('../e2e/fixture/permission.json')).default as unknown as Run;
+    s.queue = { ...s.queue, run: [ask, ...(s.queue.run ?? [])] };
+  }
+  // ?questions: the designer's questions (T49; e2e/fixture/questions.json): Q3 answered, its Answer in Your work; Q4 waiting
+  // ?questions=t80: those two with images (T80)
+  // ?questions=t69 (T69; e2e/fixture/questions-t69.json): Q67's long answer with a table, Q3's short one, Q68 waiting,
+  // and Q1 and Q2 in the archive (Q1 made into an idea)
+  if (name !== 'sample-site' && new URLSearchParams(location.search).has('questions')) {
+    const t69 = new URLSearchParams(location.search).get('questions') === 't69';
+    const q = (t69 ? await import('../e2e/fixture/questions-t69.json') : await import('../e2e/fixture/questions.json')).default as unknown as Pick<BoardState, 'questions'>;
+    s.questions = moved(q.questions) as BoardState['questions'];
+    s.ids = { ...s.ids, last: { ...s.ids.last, Q: Math.max(s.ids.last.Q, t69 ? 68 : 4) } };
+    // ?questions=t80 (T80): T49's two with images: Q3 (answered) the screenshot and the target, Q4 (waiting) the screenshot
+    if (new URLSearchParams(location.search).get('questions') === 't80') {
+      s.questions = s.questions.map(x => (x.id === 'Q3' ? { ...x, images: [shot, target] } : x.id === 'Q4' ? { ...x, images: [shot] } : x));
+    }
+  }
+  // ?assess (T99; e2e/fixture/assess.json): Assess on the ideas: T4 assessed (Q5 answered, its Assessed link and its answer
+  // in Your work), T10 a new idea mid-assessment (Q6, Assessing…), T5 not yet, for pressing Assess
+  if (name !== 'sample-site' && new URLSearchParams(location.search).has('assess')) {
+    const fx = moved((await import('../e2e/fixture/assess.json')).default) as unknown as Pick<BoardState, 'todo' | 'questions'>;
+    s.todo = [...s.todo, ...fx.todo];
+    s.questions = [...(s.questions ?? []), ...fx.questions];
+    s.ids = { ...s.ids, last: { ...s.ids.last, T: Math.max(s.ids.last.T, 10), Q: Math.max(s.ids.last.Q, 6) } };
+  }
+  // ?long (T87): a long decide, a long run and a long look-and-decide pair first in Your work, for the dialogs' fit
+  if (name !== 'sample-site' && new URLSearchParams(location.search).has('long')) {
+    const para = (n: number) => Array.from({ length: n }, (_, i) => `Paragraph ${i + 1}: the settings page groups its sections by how often they're used, so the ones touched every week sit at the top and the rest fold away under a quiet heading that remembers whether it was open.`).join('\n\n');
+    s.queue = {
+      ...s.queue,
+      // a long pair too (T54's stack): L91 `for` D91
+      look: [{ id: 'L91', title: 'Settings, grouped by use: the build', what: para(6), for: 'D91', screenshot: 'screenshot.jpg', target: 'target.jpg', sample: true } as BoardState['queue']['look'][number], ...s.queue.look],
+      decide: [{ id: 'D91', title: 'Ship the grouped settings?', q: para(12), options: ['Ship it', 'Not yet'], sample: true } as BoardState['queue']['decide'][number], { id: 'D90', title: 'Settings: group by use, or keep the A to Z order?', q: para(9), rec: 'Group by use', options: ['Group by use', 'Keep A to Z', 'Both, with a switch', 'Not yet'], sample: true } as BoardState['queue']['decide'][number], ...s.queue.decide],
+      run: [{ id: 'R90', title: 'Rebuild the search index on staging', what: para(3), note: para(4), commands: Array.from({ length: 6 }, (_, i) => `pnpm --filter @sample/search run reindex --env staging --shard ${i + 1} --batch 5000 --verbose --log /var/log/sample/reindex-${i + 1}.log`), sample: true } as Run, ...(s.queue.run ?? [])],
+    };
+    s.watch = { ...s.watch, runs: [] };
+  }
+  // the Metrics tab (T182): ringmaster's own release snapshots, v0.1.0–v0.11.0 as backfilled (e2e/fixture/metrics.json:
+  // versions, counts and card codes only)
+  if (name !== 'sample-site') s.metrics = (await import('../e2e/fixture/metrics.json')).default as unknown as NonNullable<BoardState['metrics']>;
+  // ?bare: Ideas, Queued and In progress empty (T67: each column's empty line under its head)
+  if (name !== 'sample-site' && new URLSearchParams(location.search).has('bare')) {
+    s.todo = []; s.next = []; s.work = { ...s.work, people: [] }; if (s.progress) s.progress = { ...s.progress, started: [] };
+  }
+  // ?origin: two merge decides and a look paired with one (T73; e2e/fixture/origin.json), each with the designer's cards it
+  // answers (D16 a bundle of two), as core/board/origins.mjs finds them; B5's card carries a screenshot
+  if (name !== 'sample-site' && new URLSearchParams(location.search).has('origin')) {
+    const o = moved((await import('../e2e/fixture/origin.json')).default) as unknown as Pick<BoardState['queue'], 'decide' | 'look'> & { origins: NonNullable<BoardState['origins']> };
+    s.queue = { ...s.queue, decide: [...o.decide, ...s.queue.decide], look: [...o.look, ...s.queue.look] };
+    s.watch = { ...s.watch, runs: [] }; // the merges lead Your work, no alarm ahead of them
+    s.origins = Object.fromEntries(Object.entries(o.origins).map(([id, list]) => [id, list.map(x => (x.images ? { ...x, images: x.images.map(i => (i === 'screenshot.jpg' ? shot : i)) } : x))]));
+  }
+  // ?projects=3: a third registered project, so the open switcher reaches down over Your work's head (T71)
+  if (new URLSearchParams(location.search).get('projects') === '3') s.projects = [...s.projects, { ...s.projects[1]!, name: 'sample-lab', root: '/fixture-lab', waiting: 0 }];
+  // ?others=idle|working|waiting: what the other projects are doing, for the mark beside the switcher (T76)
+  const others = new URLSearchParams(location.search).get('others');
+  if (others === 'idle' || others === 'working' || others === 'waiting') {
+    s.projects = s.projects.map(p => p.name === s.project.name ? p : { ...p, working: others === 'working', waiting: others === 'waiting' ? 1 : 0, blocked: 0 });
+  }
+  // ?held: every Queued card held (T74): Queued is the folded row, a hairline and the held cards, as on a busy day
+  if (name !== 'sample-site' && new URLSearchParams(location.search).has('held')) {
+    s.next = s.next.map(t => t.hold ? t : { ...t, hold: { reason: 'waiting on the started work', at: new Date().toISOString() } });
+  }
+  // ?waits: held cards that name what they wait for (T116): T6 after B3 (in progress) and B2 (merged), T9 after T7
+  // (queued), T8 an old hold with no `after`
+  if (name !== 'sample-site' && new URLSearchParams(location.search).has('waits')) {
+    const at = new Date().toISOString();
+    const holds: Record<string, NonNullable<BoardState['next'][number]['hold']>> = {
+      T6: { reason: 'after B3 and B2, same list', at, after: ['B3', 'B2'] },
+      T9: { reason: 'after T7, same search box', at, after: ['T7'] },
+      T8: { reason: "waiting on the designer's copy for the empty state", at },
+    };
+    s.next = s.next.map(t => (t.id && holds[t.id] ? { ...t, hold: holds[t.id] } : t));
+  }
+  // ?notices=<doorbell version>: the bell's notices (T75): the PM on an older doorbell (that version, so a check can
+  // change it), the harness sync failing, the PM silent for 2 hours, so four with the preview's own (3 and "+1 more",
+  // T77); and 7 builds running (no card: a line in In progress)
+  const notices = new URLSearchParams(location.search).get('notices');
+  if (notices !== null) {
+    s.doorbell = { version: 'old-' + (notices || '1'), current: 'new', behind: true };
+    s.sync = { ...s.sync, ok: false, error: 'git fetch failed' };
+    s.watch = { runs: [], ...s.watch, builds: 7 };
+    s.work = { ...s.work, updated: new Date(Date.now() - 2 * 3600_000).toISOString() };
+  }
+  for (const l of s.queue.look) { if (l.screenshot === 'screenshot.jpg') l.screenshot = shot; if (l.target === 'target.jpg') l.target = target; delete l.link; }
+  // the fixture is the server's state as recorded: it takes the server's last step too (T127, core/board/state.mjs)
+  return oneCard(s) as BoardState;
+}
+
+/** The sample project's live pulse (the preview has no server): each member's worktree and session, so the In progress
+ *  cards show what a live board does. */
+function sampleLive(name: string): Live {
+  const now = Math.round(Date.now() / 1000), m = 60;
+  if (name === 'sample-site') return { at: now, trees: {}, pm: samplePm({ state: 'idle', since: Date.now() - 23 * 60_000, tokens: 96_000, cost: 1.12 }), sessions: { PM: { tokens: 96_000, at: now - 40 }, web1: { tokens: 58_000, at: now - 15 * m }, web2: { tokens: 22_000, at: now - 6 } } };
+  const tree = (branch: string, subject: string, commit: number, edited: number, dirty: number) => ({ branch, subject, commitAt: now - commit * m, editedAt: now - edited * m, dirty });
+  return {
+    at: now,
+    trees: {
+      '~/sample-app-team/eng1': tree('feat/settings', 'Settings: sections collapse and remember their state', 12, 1, 3),
+      '~/sample-app-team/eng2': tree('perf/search', 'Search: index the large fixture', 95, 52, 0),
+      '~/sample-app-team/eng3': tree('feat/onboarding', 'Onboarding: second pass on the copy', 30, 8, 1),
+      '~/sample-app-team/eng4': tree('feat/billing-empty', 'Billing: empty invoice list', 20, 3, 2),
+      '~/sample-app-team/eng5': tree('docs/webhooks', 'Webhooks: the event list', 6, 1, 1),
+    },
+    pm: samplePm({ state: 'working', since: Date.now() - 4 * 60_000 - 12_000, tokens: 188_000, cost: 3.2 }),
+    sessions: { PM: { tokens: 412_000, at: now - 10 }, eng1: { tokens: 84_000, at: now - 5 }, eng2: { tokens: 151_000, at: now - 50 * m }, eng3: { tokens: 37_000, at: now - 8 * m }, eng4: { tokens: 29_000, at: now - 6 * m }, eng5: { tokens: 46_000, at: now - 20 } },
+  };
+}
+
+/** The sample PM's vitals (T31), or another reading for the captures and checks: `?pm=working|idle|waiting|stuck|amber|red|unpriced|none`.
+ *  With ?context (the context warning, T47) and no ?pm, the PM is at the warning's 328k. T50: `?compactions=<n>`, and
+ *  `?restart=waiting|handoff|restarting|done|stopped` for a restart at that step; T172: `ending|opening`, Restart anyway's. */
+function samplePm(dflt: PmVitals): PmVitals | null {
+  const pm = samplePmReading(dflt);
+  if (!pm) return pm;
+  const q = new URLSearchParams(location.search), n = Number(q.get('compactions')), step = q.get('restart');
+  const at = new Date(Date.now() - 20_000).toISOString(), updated = new Date().toISOString();
+  return {
+    ...pm,
+    ...(n > 0 ? { compactions: n } : {}),
+    ...(step && ['waiting', 'handoff', 'restarting', 'done', 'stopped', 'ending', 'opening'].includes(step)
+      ? { restart: { at, updated, step: step as NonNullable<PmVitals['restart']>['step'], ...(step === 'stopped' ? { why: "The handoff turn took over 5 minutes, so the PM wasn't cleared" } : {}), ...(step === 'ending' || step === 'opening' ? { forced: true as const } : {}) } }
+      : {}),
+  };
+}
+function samplePmReading(dflt: PmVitals): PmVitals | null {
+  const t = Date.now(), q = new URLSearchParams(location.search), want = q.get('pm');
+  if (!want && q.has('context')) return { ...dflt, tokens: 328_000 };
+  const pms: Record<string, PmVitals | null> = {
+    working: { state: 'working', since: t - 4 * 60_000 - 12_000, tokens: 188_000, cost: 3.2 },
+    idle: { state: 'idle', since: t - 23 * 60_000, tokens: 142_000, cost: 2.75 },
+    waiting: { state: 'waiting', since: t - 38_000, tokens: 188_000, cost: 3.41 },
+    // T172: 7 minutes at a question dialog, offered Restart anyway
+    stuck: { state: 'waiting', since: t - 7 * 60_000, tokens: 188_000, cost: 3.41, stuck: { why: 'prompt', since: t - 7 * 60_000, what: 'a question: "Deploy which build to the site?"', dialog: true, handoffAt: t - 95 * 60_000 } },
+    amber: { state: 'working', since: t - 11 * 60_000, tokens: 272_000, cost: 9.87 },
+    red: { state: 'working', since: t - 2 * 3600_000 - 6 * 60_000, tokens: 540_000, cost: 148.3 },
+    unpriced: { state: 'working', since: t - 4 * 60_000 - 12_000, tokens: 188_000, cost: null },
+    none: null,
+  };
+  return want && want in pms ? pms[want]! : dflt;
+}
+/** The preview's stand-in for a pulse carrying new vitals (a check's hook: `rm-sample-pm`, its detail the vitals). */
+export const SAMPLE_PM = 'rm-sample-pm';
+/** The preview's stand-in for a done line landing in the cut on offer (a check's hook: `rm-sample-landed`, its detail the line). */
+export const SAMPLE_LANDED = 'rm-sample-landed';
+/** The preview's stand-in for the PM's reply on a question's thread (T105; a check's hook: `rm-sample-answer`, its detail
+ *  `{ id, text }`): it answers the thread's waiting response, or becomes the idea Make an idea asked for (apply.mjs pmAnswer). */
+export const SAMPLE_ANSWER = 'rm-sample-answer';
+
+/** The project the address names. */
+const addressed = () => new URLSearchParams(location.search).get('project') ?? '';
+/** The project the page shows: the address once a switch has gone through, not while it's being asked (T62), so an
+ *  action, an upload or an image from the board on screen always goes to that board's project. */
+let shown = typeof location === 'undefined' ? '' : addressed();
+const project = () => shown;
+const qFor = (name: string) => (name ? `?project=${encodeURIComponent(name)}` : '');
+const q = () => qFor(shown);
+const PICKED = 'rm-project';
+/** Shows another project's board in place: the address takes `?project=<name>` (the Back button returns), the data
+ *  reloads, the page stays. Only the address says which project: nothing is remembered (D254). */
+export function pickProject(name: string) {
+  const u = new URL(location.href);
+  u.searchParams.set('project', name);
+  history.pushState(null, '', u);
+  window.dispatchEvent(new Event(PICKED));
+}
+
+/**
+ * Whether a reply is a board the page can show (T62). An error reply ({ ok: false, error }: a project the server
+ * doesn't know, another origin, a second "updating") is not: stored as the state, the board threw on its first list and
+ * the page went blank. The page keeps the board it shows and says the error instead.
+ */
+export function isState(v: unknown): v is BoardState {
+  const s = v as BoardState | null;
+  return !!s && typeof s === 'object' && !!s.project && typeof s.project.name === 'string'
+    && !!s.queue && Array.isArray(s.queue.decide) && Array.isArray(s.queue.look)
+    && Array.isArray(s.todo) && Array.isArray(s.next) && !!s.work && Array.isArray(s.work.people);
+}
+/** What the page says for a reply that isn't a board. */
+const notABoard = (v: unknown) => (v && typeof v === 'object' && typeof (v as { error?: unknown }).error === 'string' ? (v as { error: string }).error : "The board server's reply wasn't a board");
+
+/** Actions and uploads on their way to the server, page-wide: the update reload waits for them (update.ts, T62). */
+let flying = 0;
+export const inFlight = () => flying > 0;
+/** A signal that aborts a request after `ms` (T173: a request on a dropped link can hang for minutes). */
+const timeout = (ms: number): AbortSignal | undefined => (typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(ms) : undefined);
+/** The browser says there's no network: an action fails at once instead of hanging. */
+const offlineNow = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+export type Board = {
+  state: BoardState | null;
+  live: Live | null;
+  /** The live socket is open (updates arrive by themselves). */
+  connected: boolean;
+  /** The harness version the page was loaded under (UP1: when the server's changes, the page reloads at a quiet moment). */
+  loaded: string | null;
+  error: string | null;
+  /** An action the network lost (T173): what it was and that it didn't go through; the header says it until dismissed
+   *  or the next action goes through. */
+  lost: string | null;
+  dismissLost: () => void;
+  /** Posts an action. `optimistic` changes the shown state at once (a drag lands where it was dropped); the server's
+   *  reply replaces it either way, so a refused action snaps back. */
+  act: (a: BoardAction, optimistic?: (s: BoardState) => BoardState) => Promise<boolean>;
+  /** Restart PM (T50): "" when the board took it, else why not, said where it was pressed (no notice). */
+  restartPm: () => Promise<string>;
+  /** Restart anyway (T172): "" when the board took it, else why not. */
+  restartPmForce: () => Promise<string>;
+  /** Silence (T187): `key`'s repeat alerts stop for an hour, four, until 08:00, or start again (off); the item stays.
+   *  "" when the board took it, else why not. */
+  silence: (key: string, choice: Silence) => Promise<string>;
+};
+export type Silence = '1h' | '4h' | 'tomorrow' | 'off';
+
+export function useBoard(): Board {
+  const [state, setState] = useState<BoardState | null>(null);
+  const [live, setLive] = useState<Live | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [lost, setLost] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<string | null>(null);
+  const pending = useRef(0);
+  const current = useRef<BoardState | null>(null);
+  current.current = state;
+  // the project in the address: a pick in the switcher (pickProject) or the Back button changes it, and the data
+  // below loads again; the board shown stays until the other's state arrives
+  const [name, setName] = useState(addressed);
+  const nameRef = useRef(name);
+  nameRef.current = name;
+  // a switch asks for the other project's state first (T62): a board, and the switch goes ahead with it; a refusal (a
+  // project the server doesn't know) leaves the project shown as it is, its address and its socket, with a note
+  const prefetched = useRef<{ name: string; state: BoardState } | null>(null);
+  // the note a refused switch left; the next state the socket brings clears it (and only it)
+  const refused = useRef<string | null>(null);
+  const loads = useRef(0);
+  useEffect(() => {
+    let asked = 0;
+    const back = (why: string) => {
+      const u = new URL(location.href);
+      if (nameRef.current) u.searchParams.set('project', nameRef.current); else u.searchParams.delete('project');
+      history.replaceState(null, '', u);
+      refused.current = why;
+      setError(why);
+    };
+    const on = () => {
+      const want = addressed();
+      if (want === nameRef.current) return;
+      if (DEMO) { setName(want); return; }
+      const mine = ++asked;
+      fetch('/api/state' + qFor(want)).then(r => r.json()).then((s: unknown) => {
+        if (mine !== asked) return;
+        if (isState(s)) { prefetched.current = { name: want, state: s }; setName(want); } else back(notABoard(s));
+      }).catch(e => { if (mine === asked) back(String(e)); });
+    };
+    window.addEventListener('popstate', on);
+    window.addEventListener(PICKED, on);
+    return () => { window.removeEventListener('popstate', on); window.removeEventListener(PICKED, on); };
+  }, []);
+
+  useEffect(() => {
+    const load = ++loads.current;
+    shown = name;
+    let stop = false;
+    if (DEMO) {
+      const onPm = (e: Event) => setLive(l => (l ? { ...l, at: Math.round(Date.now() / 1000), pm: (e as CustomEvent<PmVitals | null>).detail } : l));
+      // a check's stand-in for a merge landing (T87): one more line in the cut on offer
+      const onLanded = (e: Event) => setState(s => {
+        const c = s?.releases?.cut, text = (e as CustomEvent<string>).detail;
+        if (!s || !s.releases || !c) return s;
+        const line = { text, kind: 'feature' as const, version: c.planned };
+        return { ...s, releases: { ...s.releases, cut: { ...c, lines: [line, ...c.lines] }, versions: s.releases.versions.map(v => (v.version === c.planned ? { ...v, lines: [line, ...v.lines] } : v)) } };
+      });
+      const onAnswer = (e: Event) => setState(s => { const d = (e as CustomEvent<{ id: string; text: string }>).detail; return (s && pmAnswer(s, d.id, d.text)) ?? s; });
+      if (SAMPLE) { window.addEventListener(SAMPLE_PM, onPm); window.addEventListener(SAMPLE_LANDED, onLanded); window.addEventListener(SAMPLE_ANSWER, onAnswer); }
+      (SAMPLE ? sampleState(name) : fetch('demo/state.json').then(r => r.json()).then((s: BoardState) => shiftToNow(s)))
+        .then(s => { if (stop) return; setLive(SAMPLE ? sampleLive(name) : null); setState(s); setConnected(true); }).catch(e => setError(String(e)));
+      return () => { stop = true; window.removeEventListener(SAMPLE_PM, onPm); window.removeEventListener(SAMPLE_LANDED, onLanded); window.removeEventListener(SAMPLE_ANSWER, onAnswer); };
+    }
+    // T173: on a bad link the board shown stays; keepLive asks again for the first load and the socket (connection.ts)
+    let version = '';
+    const onMessage = (data: unknown) => {
+      let m: LiveMessage;
+      try { m = JSON.parse(String(data)) as LiveMessage; } catch { return; }
+      // a push while an action is in flight would undo the optimistic change for a moment: the reply carries it anyway
+      if (m.type === 'state' && pending.current === 0 && isState(m.state)) {
+        setState(m.state);
+        if (refused.current) { const note = refused.current; refused.current = null; setError(e => (e === note ? null : e)); }
+      }
+      if (m.type === 'pulse') setLive(m.live);
+    };
+    /** The first board: kept, and the socket can start; false for a reply that isn't one (the error says why). */
+    const first = (s: unknown) => {
+      if (stop) return false;
+      // not a board (an unknown project on a fresh page): the error says why
+      if (!isState(s)) { setError(notABoard(s)); return false; }
+      // the first load keeps nothing; a switch drops the other project's pulse with its state, and the last note
+      if (load > 1) { setLive(null); setError(null); }
+      setState(s);
+      version = s.version ?? '';
+      setLoaded(s.version ?? null);
+      return true;
+    };
+    // a switch has the state already (the check above); the first load asks, and asks again until it has one
+    const ready = prefetched.current?.name === name ? prefetched.current.state : null;
+    prefetched.current = null;
+    if (ready && !first(ready)) return () => { stop = true; };
+    const end = keepLive({
+      load: ready ? null : () => fetch('/api/state' + qFor(name), { signal: timeout(LOAD_TIMEOUT_MS) }).then(r => r.json()).then(first),
+      // ?v= tells the server which version this page runs, so `ringmaster doctor` can list open pages
+      open: () => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/live${qFor(name)}${qFor(name) ? '&' : '?'}v=${encodeURIComponent(version)}`),
+      onMessage,
+      onConnected: up => { if (up) setError(null); setConnected(up); },
+      onLoadError: e => setError(String(e)),
+      win: window,
+      doc: document,
+    });
+    return () => { stop = true; end(); };
+  }, [name]);
+
+  const act = useCallback(async (a: BoardAction, optimistic?: (s: BoardState) => BoardState) => {
+    if (DEMO) {
+      // the preview: the same rules as the server, in memory
+      void optimistic;
+      if (!current.current) return false;
+      const r = apply(current.current, a), next = r.state;
+      if (!next) { setError(r.error ?? 'refused'); return false; }
+      current.current = next;
+      setState(next);
+      return true;
+    }
+    // no network: said at once, nothing changed on screen, the text kept by the caller (T173)
+    if (offlineNow()) { setLost(lostLine(a, 'offline')); return false; }
+    // the optimistic change, remembered so a lost action can take it back (the item it answered comes back to Your work)
+    const undo: { before: BoardState | null; after: BoardState | null } = { before: null, after: null };
+    if (optimistic) setState(s => { if (!s) return s; if (s !== undo.before) { undo.before = s; undo.after = optimistic(s); } return undo.after; });
+    const load = loads.current;
+    pending.current++;
+    flying++;
+    try {
+      const post = () => fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS) });
+      let r = await post();
+      // the server answers 503 "updating" for a moment while it hands over to a new version: once more, a second later
+      if (r.status === 503) { await new Promise(res => setTimeout(res, 1000)); r = await post(); }
+      const reply = (await r.json()) as ActionReply;
+      // a reply that lands after a switch belongs to the project left behind
+      if (load !== loads.current) return reply.ok;
+      // a refusal without a state (another origin, a second "updating"): the optimistic change stays until the next push
+      if (isState(reply.state)) setState(reply.state);
+      if (!reply.ok) setError(reply.error ?? notABoard(reply));
+      else setLost(null);
+      return reply.ok === true;
+    } catch (e) {
+      // the network lost it (or a proxy answered with its own page): the change is taken back and the header says so
+      if (load === loads.current) {
+        const why: Lost = (e as { name?: string } | null)?.name === 'TimeoutError' ? 'timeout' : 'offline';
+        const { before, after } = undo;
+        if (after) setState(s => (s === after ? before : s));
+        setLost(lostLine(a, why));
+      }
+      return false;
+    } finally {
+      pending.current--;
+      flying--;
+    }
+  }, []);
+
+  /** Restart PM (T50) or Restart anyway (T172): "" when the board took it, else why not. */
+  const restartAction = useCallback(async (kind: 'restart' | 'pm-restart-force'): Promise<string> => {
+    if (DEMO) return kind === 'restart' ? sampleRestart(setLive) : sampleForce(setLive);
+    try {
+      const r = await fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind } satisfies BoardAction) });
+      const reply = (await r.json()) as ActionReply;
+      if (isState(reply.state)) setState(reply.state);
+      return reply.ok ? '' : reply.error;
+    } catch (e) { return String(e); }
+  }, []);
+  const restartPm = useCallback(() => restartAction('restart'), [restartAction]);
+  const restartPmForce = useCallback(() => restartAction('pm-restart-force'), [restartAction]);
+
+  const dismissLost = useCallback(() => setLost(null), []);
+  const silence = useCallback(async (key: string, choice: Silence): Promise<string> => {
+    if (DEMO) {
+      // the preview: kept in memory, as the server keeps it in the state folder
+      const until = choice === 'off' ? null : silenceUntil(choice);
+      setState(s => { if (!s) return s; const { [key]: _, ...rest } = s.silences ?? {}; return { ...s, silences: until ? { ...rest, [key]: new Date(until).toISOString() } : rest }; });
+      return '';
+    }
+    try {
+      const r = await fetch('/api/silence' + q(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, for: choice }), signal: timeout(ACTION_TIMEOUT_MS) });
+      const reply = (await r.json()) as { ok: boolean; error?: string; until?: string | null };
+      if (!reply.ok) return reply.error ?? 'refused';
+      // the push with the new state follows; until then the reply's time shows
+      setState(s => { if (!s) return s; const { [key]: _, ...rest } = s.silences ?? {}; return { ...s, silences: reply.until ? { ...rest, [key]: reply.until } : rest }; });
+      return '';
+    } catch (e) { return String(e); }
+  }, []);
+
+  return { state, live, connected, loaded, error, lost, dismissLost, act, restartPm, restartPmForce, silence };
+}
+
+/** The preview's Restart PM (no server, no PM): `?restartrefuse` refuses as a member's open question would; else the
+ *  steps play out over a few seconds, ending in a fresh session (small context, no compactions). */
+function sampleRestart(setLive: (f: (l: Live | null) => Live | null) => void): Promise<string> {
+  if (new URLSearchParams(location.search).has('restartrefuse')) return Promise.resolve('eng3 asked the PM a question 4m ago with no answer yet: the PM answers first, then Restart');
+  const at = new Date().toISOString();
+  const step = (s: NonNullable<PmVitals['restart']>['step'], fresh = false) => setLive(l => (l?.pm ? { ...l, at: Math.round(Date.now() / 1000), pm: { ...l.pm, ...(fresh ? { tokens: 31_000, compactions: 0, state: 'idle' as const, since: Date.now() } : {}), restart: { at, updated: new Date().toISOString(), step: s } } } : l));
+  step('waiting');
+  const plan: [number, () => void][] = [[1500, () => step('handoff')], [4500, () => step('restarting')], [6000, () => step('done', true)]];
+  for (const [ms, f] of plan) setTimeout(f, ms);
+  return Promise.resolve('');
+}
+
+/** The preview's Restart anyway (T172): the board's steps over a few seconds (ending, then no PM while the window opens),
+ *  ending in a fresh session; `?restartrefuse` refuses as a pid that isn't the PM's would. */
+function sampleForce(setLive: (f: (l: Live | null) => Live | null) => void): Promise<string> {
+  if (new URLSearchParams(location.search).has('restartrefuse')) return Promise.resolve("pid 4242 doesn't look like the PM's Claude (claude --name pm-sample-app in ~/Projects/sample-app), so the board won't end it: end it in its window");
+  const at = new Date().toISOString();
+  const step = (s: NonNullable<PmVitals['restart']>['step'], pm: Partial<PmVitals> = {}) => setLive(l => (l?.pm ? { ...l, at: Math.round(Date.now() / 1000), pm: { ...l.pm, stuck: undefined, ...pm, restart: { at, updated: new Date().toISOString(), step: s, forced: true } } } : l));
+  step('ending');
+  const plan: [number, () => void][] = [
+    [1500, () => step('opening', { state: 'down', since: Date.parse(at), tokens: null, cost: null })],
+    [5000, () => step('done', { state: 'idle', since: Date.now(), tokens: 24_000, cost: 0.04, compactions: 0 })],
+  ];
+  for (const [ms, f] of plan) setTimeout(f, ms);
+  return Promise.resolve('');
+}
+
+/** An image the page can show: an http(s) URL as is, a local path or file:// URL through the server. */
+export function imageSrc(pathOrUrl: string) {
+  if (/^https?:\/\//.test(pathOrUrl)) return pathOrUrl;
+  if (DEMO) return pathOrUrl; // the preview's snapshot points its images at files beside the page
+  const p = pathOrUrl.replace(/^file:\/\//, '');
+  return `/api/file?${project() ? `project=${encodeURIComponent(project())}&` : ''}path=${encodeURIComponent(p)}`;
+}
+export const isImage = (s?: string) => !!s && /\.(png|jpe?g|webp|gif|avif)$/i.test(s);
+
+/** A to-do's images (D257): what the board takes, as the server checks it (core/board/actions.mjs IMAGE). */
+export const IMAGE = { most: 4, bytes: 5 * 1024 * 1024, types: ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'] };
+/** A to-do's screen recordings (T229), within the same 4 (core/board/actions.mjs RECORDING): MP4, MOV or WebM, 30 MB. */
+export const RECORDING = { bytes: 30 * 1024 * 1024, types: ['video/mp4', 'video/quicktime', 'video/webm'] };
+/** A recording's type by its name, for a file the browser gives no type (a .mov on some desktops). */
+const VIDEO_EXT: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+/** The type a file is sent as: its own, or a recording's by its name when the browser gives none. */
+export function typeOf(f: Blob): string {
+  if (f.type) return f.type;
+  const ext = (f as File).name?.split('.').pop()?.toLowerCase() ?? '';
+  return VIDEO_EXT[ext] ?? '';
+}
+/** A to-do's attachment is a recording (T229): a stored path ending .mp4, .mov or .webm, or the preview's blob: URL
+ *  marked #recording. */
+// a path, or the attachment URL that ends in one (its path= comes last)
+export const isRecording = (s?: string) => !!s && (/\.(mp4|mov|webm)$/i.test(s.split('#')[0]) || /^blob:.*#recording$/.test(s));
+const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1).replace(/\.0$/, '')} MB`;
+/** Why a file can't be a to-do's image (or, with `recordings`, its recording, T229), by its type and size, before it is
+ *  sent (the server checks its bytes too: an SVG's content, T200). The page shows an SVG only through <img>, which never
+ *  runs its script. */
+export function refusal(f: Blob, recordings = false): string {
+  const type = typeOf(f);
+  if (recordings && RECORDING.types.includes(type)) return f.size > RECORDING.bytes ? `That recording is ${mb(f.size)}; the most is 30 MB` : '';
+  const takes = recordings ? 'images can be PNG, JPEG, WebP or SVG; recordings MP4, MOV or WebM' : 'images can be PNG, JPEG, WebP or SVG';
+  if (type === 'image/gif') return `That's a GIF: ${takes}`;
+  if (!recordings && type.startsWith('video/')) return 'A question takes images only, not recordings';
+  if (!IMAGE.types.includes(type)) return `That isn't ${recordings ? 'an image or a recording' : 'an image'}: ${takes}`;
+  if (f.size > IMAGE.bytes) return `That image is ${mb(f.size)}; the most is 5 MB`;
+  return '';
+}
+/** Sends a to-do's image (or, with `recordings`, a recording, T229) to the server, which keeps it; its path, for the to-do's `images`. The preview keeps it in
+ *  the page (a blob: URL, gone on reload). */
+export async function upload(f: Blob, recordings = false): Promise<UploadReply> {
+  const no = refusal(f, recordings);
+  if (no) return { ok: false, error: no };
+  const type = typeOf(f), recording = RECORDING.types.includes(type);
+  if (DEMO) return { ok: true, image: URL.createObjectURL(f) + (recording ? '#recording' : '') };
+  flying++;
+  try {
+    const r = await fetch('/api/upload' + q(), { method: 'POST', headers: { 'content-type': type }, body: f });
+    return (await r.json()) as UploadReply;
+  } catch (e) {
+    return { ok: false, error: `The ${recording ? 'recording' : 'image'} didn't reach the board (${String(e)})` };
+  } finally {
+    flying--;
+  }
+}
+/** Where the page shows a to-do's image from. */
+export function attachmentSrc(image: string) {
+  if (DEMO || /^(blob:|data:|https?:)/.test(image)) return image; // the preview's, kept in the page or bundled
+  return `/api/attachment?${project() ? `project=${encodeURIComponent(project())}&` : ''}path=${encodeURIComponent(image)}`;
+}

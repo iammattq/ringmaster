@@ -1,0 +1,8 @@
+{
+  "ringmaster": {
+    "SessionStart": [{ "command": "node {{core}}/agy-member.mjs hook SessionStart" }],
+    "PreToolUse": [{ "matcher": "*", "hooks": [{ "command": "node {{core}}/agy-member.mjs hook PreToolUse" }] }],
+    "PreInvocation": [{ "command": "node {{core}}/agy-member.mjs hook PreInvocation" }],
+    "Stop": [{ "command": "node {{core}}/agy-member.mjs hook Stop" }]
+  }
+}

@@ -1,0 +1,664 @@
+#!/usr/bin/env node
+// The release metrics (T181, M4 of the metrics plan, private/specs/T177-plan.md): per release window, is the harness
+// getting more done for less of the designer's time and money, while it breaks less?
+//
+// - Windows: a tagged release's window runs from the previous tag's `at` to its own (releases.json); the first runs from
+//   the start. Its merged cards are its `items`.
+// - The PM's cost (banked, pm-cost.json): the PM's transcripts (the project's own Claude folder, sub-agents included)
+//   are deleted after 30 days, so each window's sum is kept once it's worked out and never shrinks after.
+//
+// - The snapshot (<data>/metrics/<version>.json, v 1, the plan's "Snapshot shape"): each metric as the plan defines
+//   it, from what's kept. A field the data can't fill honestly is null and named in `partial`, never guessed: a window
+//   that starts before a recording began (RECORDED_SINCE, the bell's first line, the project's first commit) can't fill
+//   what only that recording keeps.
+//
+//   ringmaster metrics bank                  bank the PM's cost per tagged window into <data>/metrics/pm-cost.json
+//   ringmaster metrics show <v>              <v>'s snapshot (computed now if it isn't written) and its deltas against
+//                                            the previous release and the first comparable one (3+ merged cards)
+//   ringmaster metrics backfill [--dry] [--force]   bank the PM's cost, then write each tagged release's snapshot not
+//                                            yet written (--force: every one, again)
+//   ringmaster metrics repairs [--areas <json>] [--write]   the past fix lines with no repair event: a table of each
+//                                            one's proposed area (from --areas, else its merge's files); --write logs them
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { PRICES_AT, doneCode, leadingId, measure, taskIds, transcriptDir } from "./stats.mjs";
+import { AREAS, append, eventsFile, repairEvent } from "./metrics-events.mjs";
+import { approves, lookApproves } from "./merge.mjs";
+import { finalCodes } from "./board/progress.mjs";
+import { CATEGORIES, UNCATEGORISED, readCategories } from "./categories.mjs";
+
+/* ---------------- windows ---------------- */
+
+/** The tagged releases as windows, oldest first: [{ version, from, to, items }] (`from` null for the first). */
+export function windows(releases) {
+  const tagged = (releases ?? []).filter(v => v?.status === "tagged" && v.at).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return tagged.map((v, i) => ({ version: v.version, from: i ? tagged[i - 1].at : null, to: v.at, items: [...(v.items ?? [])] }));
+}
+
+/** True when `at` (ISO) falls in window `w`: after its `from` (any time, for the first), up to and including its `to`. */
+export const inWindow = (w, at) => {
+  const t = Date.parse(at ?? "");
+  return Number.isFinite(t) && (w.from === null || t > Date.parse(w.from)) && t <= Date.parse(w.to);
+};
+
+/* ---------------- the PM's cost ---------------- */
+
+/** A transcript line kept for the cost: an assistant reply's usage, nothing else (a transcript is mostly tool output). */
+const reduce = (l, session) => {
+  const m = l?.message;
+  if (l?.type !== "assistant" || !m?.usage || !m.model) return null;
+  return { type: "assistant", timestamp: l.timestamp, session, message: { id: m.id ?? l.uuid, model: m.model, usage: m.usage } };
+};
+
+/** Streams `file`'s replies into `keep` (by session and reply id, the last line of each: its final usage); a file that
+ *  can't be read is skipped. Never holds more than one line of the file. */
+async function streamReplies(file, session, keep) {
+  const { createReadStream } = fs;
+  const { createInterface } = await import("node:readline");
+  try {
+    const rl = createInterface({ input: createReadStream(file, { encoding: "utf8" }), crlfDelay: Infinity });
+    for await (const l of rl) {
+      // a cheap test first: only an assistant line with usage is parsed
+      if (!l.includes('"assistant"') || !l.includes('"usage"')) continue;
+      let r = null;
+      try { r = reduce(JSON.parse(l), session); } catch {}
+      if (r) keep.set(`${session}\u0000${r.message.id}`, r);
+    }
+  } catch {}
+}
+
+/**
+ * The PM's replies in `dir` (a project's Claude folder), sub-agents' too, each reduced to { type, timestamp, session,
+ * message: { id, model, usage } }: { lines, oldest }. Each file is streamed, never read whole (the folder runs to
+ * gigabytes). A file last written before `since` (ms; the earliest window not yet banked) is skipped: it holds nothing
+ * for that window. `oldest` is the oldest reply left, or a skipped file's time when that's older (its lines are older
+ * still), so the windows after it aren't taken for having lost transcripts.
+ */
+export async function pmLines(dir, { since = -Infinity } = {}) {
+  let files = [];
+  try { files = fs.readdirSync(dir).filter(f => f.endsWith(".jsonl")); } catch { return { lines: [], oldest: null }; }
+  const keep = new Map();
+  let skipped = Infinity;
+  const take = async (file, id) => {
+    let mtime = Infinity;
+    try { mtime = fs.statSync(file).mtimeMs; } catch { return; }
+    if (mtime < since) { skipped = Math.min(skipped, mtime); return; }
+    await streamReplies(file, id, keep);
+  };
+  for (const f of files) {
+    const id = f.slice(0, -6);
+    await take(`${dir}/${f}`, id);
+    let subs = [];
+    try { subs = fs.readdirSync(`${dir}/${id}/subagents`).filter(s => s.endsWith(".jsonl")); } catch {}
+    for (const s of subs) await take(`${dir}/${id}/subagents/${s}`, id);
+  }
+  const lines = [...keep.values()];
+  const ts = lines.map(l => Date.parse(l.timestamp ?? "")).filter(Number.isFinite);
+  const min = Math.min(skipped, ...ts);
+  return { lines, oldest: Number.isFinite(min) ? new Date(min).toISOString() : null };
+}
+
+/** The distinct replies (assistant lines with usage, by message id) in `lines`. */
+const replyIds = (lines) => new Set(lines.filter(l => l.type === "assistant" && l.message?.usage && l.message.model && l.message.model !== "<synthetic>").map(l => l.message.id ?? l.uuid));
+
+/**
+ * The PM's cost in window `w` from transcript `lines` (pmLines): { usd, out, fresh, replies, sessions, partial, why? }.
+ * A reply is counted once however many lines or files repeat it (a resumed session copies earlier lines). `oldest` is
+ * the oldest line the folder still holds and `start` when the project began (its first commit): a window that starts
+ * before the oldest line (or, for the first window, a project that began before it) may have lost transcripts, so it's
+ * partial. `usd` is null when a reply's model isn't priced.
+ */
+export function pmCostIn(w, lines, { oldest, start }) {
+  const from = w.from ?? start ?? null;
+  const inside = lines.filter(l => inWindow(w, l.timestamp));
+  const m = measure(inside, { from: from ?? 0, to: w.to });
+  const lost = !oldest || !from || Date.parse(oldest) > Date.parse(from);
+  const out = { usd: m.cost, out: m.tokens.output, fresh: m.tokens.fresh, replies: replyIds(inside).size, sessions: new Set(inside.map(l => l.session)).size, partial: lost || m.cost === null };
+  if (lost) out.why = oldest ? `the oldest PM transcript line left is ${oldest}, after the window's start` : "no PM transcripts left";
+  else if (m.cost === null) out.why = "a reply's model isn't priced";
+  return out;
+}
+
+/** The PM-cost bank's path in data folder `dataDir`. */
+export const pmCostFile = (dataDir) => `${dataDir}/metrics/pm-cost.json`;
+
+/**
+ * The bank with every tagged window worked out again from `lines`: { v: 1, pricesAt, windows: { <version>: {from, to,
+ * …pmCostIn, at} } }. Idempotent: a window already banked keeps its entry unless the new count has more replies (it
+ * never shrinks as transcripts are deleted) or the same replies and its window moved. Returns { bank, changed: [version] }.
+ */
+export function bankPmCost(bank, wins, lines, { start, now = new Date(), oldest: given } = {}) {
+  const ts = lines.map(l => l.timestamp).filter(t => Number.isFinite(Date.parse(t ?? ""))).sort();
+  const oldest = [given, ts[0]].filter(Boolean).sort()[0] ?? null;
+  const next = { v: 1, pricesAt: bank?.pricesAt ?? PRICES_AT, windows: { ...(bank?.windows ?? {}) } };
+  const changed = [];
+  for (const w of wins) {
+    const had = next.windows[w.version];
+    const c = { from: w.from, to: w.to, ...pmCostIn(w, lines, { oldest, start }) };
+    const same = had && had.from === c.from && had.to === c.to;
+    if (had && (c.replies < had.replies || (same && c.replies === had.replies && c.usd === had.usd))) continue;
+    next.windows[w.version] = { ...c, at: now.toISOString() };
+    changed.push(w.version);
+  }
+  if (changed.length) next.pricesAt = PRICES_AT;
+  return { bank: next, changed };
+}
+
+/** The PM's transcript folder for project checkout `project`. */
+export const pmDir = (project, root = process.env.RINGMASTER_CLAUDE_PROJECTS || os.homedir() + "/.claude/projects") => transcriptDir(project, root);
+
+/** Where the PM's transcripts can be skipped from (ms): the earliest tagged window not yet banked's start; -Infinity
+ *  when that's the first window (it has no start), +Infinity when every window is banked. */
+export const unbankedSince = (bank, wins) => {
+  const w = wins.find(x => !bank?.windows?.[x.version]);
+  return !w ? Infinity : w.from ? Date.parse(w.from) : -Infinity;
+};
+
+/** Banks the PM's cost for project paths `p` (projectPaths) into its pm-cost.json; returns bankPmCost's result.
+ *  Reads only the transcripts the windows not yet banked can need. */
+export async function bankFor(p, { start, now } = {}) {
+  const file = pmCostFile(p.data);
+  const bank = readJson(file, null), wins = windows(readJson(p.data + "/releases.json", []));
+  const { lines, oldest } = await pmLines(pmDir(p.project), { since: unbankedSince(bank, wins) });
+  const r = bankPmCost(bank, wins, lines, { start, now, oldest });
+  if (r.changed.length || !fs.existsSync(file)) writeJson(file, r.bank);
+  return r;
+}
+
+/* ---------------- what's kept, and since when ---------------- */
+
+/** When each recording began on this harness (each merge's time): a window that starts before one can't fill what
+ *  only it keeps. */
+export const RECORDED_SINCE = {
+  /** Send-backs on inbox lines (`back: true`, T72's review). */
+  back: "2026-11-23T22:42:00.000Z",
+  /** The events log's `answered` and `back` (T179). Its first such event, when there is one, is when it really began. */
+  answered: "2026-11-25T19:22:20.000Z",
+  /** PM-only closes (`ringmaster next close`, T72's merge): before it, a card closed without a merge can't be told
+   *  from a merged one. */
+  closes: "2026-11-23T22:38:18.000Z",
+  /** The events log's incidents (T180). */
+  incidents: "2026-11-25T19:46:19.000Z",
+};
+
+/** Where window `w` starts: its `from`, or for the first, the project's first commit (`start`); null if neither. */
+const startOf = (w, src) => w.from ?? src.start ?? null;
+/** True when window `w` starts at or after `since`: a recording begun then covers it whole. */
+export const covers = (w, since, src) => {
+  const a = startOf(w, src);
+  return !!a && !!since && Date.parse(a) >= Date.parse(since);
+};
+
+const isCode = (x) => /^[A-Z]{1,4}\d+[a-z]?$/.test(String(x)) && !/^(D|F|Q)\d+$/.test(x) && !/^V\d+$/.test(x);
+const isHash = (x) => /^[0-9a-f]{7,40}$/.test(String(x));
+const kindOf = (text) => (/^\s*Breaking:/i.test(text) ? "breaking" : /^\s*Fix:/i.test(text) ? "fix" : "feature");
+const isReleaseLine = (text) => /^\s*v\d+\.\d+\.\d+\b/.test(text);
+/** Text with codes joined by "-" (D-T130, L-T112) blanked: they name no card. */
+const undash = (text) => String(text ?? "").replace(/[A-Za-z0-9]-[A-Z]{1,4}\d+[a-z]?\b/g, " ");
+const round = (n, d = 2) => (n === null || n === undefined ? null : Math.round(n * 10 ** d) / 10 ** d);
+const median = (xs) => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+/* ---------------- the metrics, one window at a time ---------------- */
+
+/**
+ * Window `w`'s merged cards from Completed's `lines` ({ text, id?, hash? }): each item's own done line (its card
+ * number, its code as the line's card, or its hash), else a line that names it ("V0" for "V0.6.0 review fixes (T132…)").
+ * Release lines are left out. Returns [{ item, code, kind, line }]: `code` the card's code (null for a line that has
+ * none), `kind` feature, fix or breaking (null when no line names the item).
+ */
+export function cardsOf(w, lines) {
+  const own = (i, l) => l.id === i || doneCode(l.text) === i || (!!l.hash && isHash(i) && (l.hash.startsWith(i) || i.startsWith(l.hash)));
+  const mentions = (i, l) => l.id === i || taskIds(l.text).includes(i);
+  return w.items.map(item => {
+    const l = lines.find(x => own(item, x)) ?? lines.find(x => mentions(item, x)) ?? null;
+    const code = (l && doneCode(l.text)) ?? (isCode(item) ? item : null);
+    return { item, code, kind: l ? kindOf(l.text) : null, line: l?.text ?? null };
+  }).filter(c => !(c.line && isReleaseLine(c.line)));
+}
+
+/** Active minutes in `times` (ms): the gaps of 5 minutes or less summed, plus a minute per lone event (none other
+ *  within 5 minutes). A lower bound: viewing between events isn't seen. */
+export function activeMinutes(times) {
+  const t = [...times].sort((a, b) => a - b), GAP = 5 * 60_000;
+  let ms = 0;
+  for (let i = 0; i < t.length; i++) {
+    const before = i > 0 && t[i] - t[i - 1] <= GAP, after = i < t.length - 1 && t[i + 1] - t[i] <= GAP;
+    if (before) ms += t[i] - t[i - 1];
+    if (!before && !after) ms += 60_000;
+  }
+  return round(ms / 60_000, 1);
+}
+/** The designer's bell events that count as their time. */
+export const ACTIVE_KINDS = ["answer", "next", "dismiss", "move", "edit", "cancel", "release-go"];
+
+/** Decides ("D…") and looks ("L…") are the designer's answers; run items ("R-…") aren't. */
+const answerKind = (id) => (/^D(\d|-)/.test(id) ? "decide" : /^L(\d|-)/.test(id) ? "look" : null);
+/** A ledger entry is a merge decide when its rec or title says Merge (the plan's backfill rule). */
+const isMergeEntry = (e) => /^merge\b/i.test(e.rec ?? "") || /^merge:/i.test(e.title ?? "");
+
+/** Whether look `id` carried a branch, before the events log kept it: true when the look heads or merge heads name it
+ *  (`src.lookBranches`), or its ID names a card merged on main ("L-T47" → T47); null when nothing says. */
+export function lookBranch(id, src) {
+  if (src.lookBranches?.has(id)) return true;
+  const m = /^L-([A-Z]{1,4}\d+)([a-z])?/.exec(id);
+  if (m && [m[1] + (m[2] ?? ""), m[1]].some(c => src.merges.some(x => x.codes.includes(c)))) return true;
+  return null;
+}
+
+/** When the events log's answers and send-backs began: its first such event, else RECORDED_SINCE.answered. */
+const eventsFrom = (src) => src.events.find(e => e.kind === "answered" || e.kind === "back")?.at ?? RECORDED_SINCE.answered;
+
+/**
+ * The send-backs as [{ at, code }]: before the events log, the inbox's `back: true` lines (since RECORDED_SINCE.back),
+ * leaving out "main moved" rebase notices, each matched to its card by the member's last done line before it, else
+ * the first code its text names (the plan's heuristic); from the log's start, its `back` events.
+ */
+export function sendBacks(src) {
+  const from = eventsFrom(src), out = [];
+  const inbox = [...src.inbox].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  for (const l of inbox) {
+    if (!l.back || l.kind !== "answer" || !(l.at >= RECORDED_SINCE.back) || !(l.at < from) || /^\s*main moved\b/i.test(l.text ?? "")) continue;
+    const done = inbox.filter(x => x.who === l.who && x.kind === "done" && x.at < l.at).at(-1);
+    const code = (done && leadingId(done.text)) ?? taskIds(undash(l.text)).find(isCode) ?? null;
+    out.push({ at: l.at, code });
+  }
+  for (const e of src.events) if (e.kind === "back" && e.at >= from) out.push({ at: e.at, code: e.code ?? null });
+  return out;
+}
+
+/** The ledger entry `e` placed in window `w`: true, false, or null when it can't be told. An entry with no time (no
+ *  bell line for its ID) lies within its day, and within its section's nearest timed entries before and after it
+ *  (`e.after`, `e.before`: a section's entries are appended as they're answered); null when that span straddles the
+ *  window's edge. */
+export function placed(w, e, src) {
+  if (e.at) return inWindow(w, e.at);
+  let a = new Date(`${e.date}T00:00:00`).getTime(), b = a + 86_400_000;
+  if (e.after) a = Math.max(a, Date.parse(e.after));
+  if (e.before) b = Math.min(b, Date.parse(e.before));
+  const from = startOf(w, src), lo = from ? Date.parse(from) : -Infinity, hi = Date.parse(w.to);
+  if (a >= lo && b <= hi) return true;
+  if (b <= lo || a > hi) return false;
+  return null;
+}
+
+/** The ledger's answered entries in file order ({ id, date, title, answer, rec?, bucket? }), each with its time from
+ *  the bell's newest answer line for its ID (`at`), and an untimed one with its section's nearest timed neighbours
+ *  (`after`, `before`). A backfilled "answer unknown" isn't an answer, nor is a look's notes ("[look]", T195). */
+export function ledgerEntries(sections, bell) {
+  const at = new Map();
+  for (const l of bell) if (l.kind === "answer" && l.id && l.at) at.set(l.id, l.at);
+  const out = [];
+  for (const s of sections) {
+    const es = s.entries.filter(e => !String(e.answer).startsWith("answer unknown") && !e.look).map(e => ({ ...e, ...(at.has(e.id) ? { at: at.get(e.id) } : {}) }));
+    es.forEach((e, i) => {
+      if (e.at) return out.push(e);
+      const after = es.slice(0, i).reverse().find(x => x.at)?.at, before = es.slice(i + 1).find(x => x.at)?.at;
+      out.push({ ...e, ...(after ? { after } : {}), ...(before ? { before } : {}) });
+    });
+  }
+  return out;
+}
+
+/**
+ * Window `w`'s snapshot (the plan's shape, v 1) from the sources `src`:
+ *   { releases, lines, bell, ledger, inbox, events, stats, merges, pmCost, start, bellStart }
+ * (sourcesFor reads them for a project). `partial` names each field left null because the data can't fill it.
+ */
+export function snapshot(w, src) {
+  const partial = [];
+  const fill = (field, ok, value) => { if (ok && value !== null && value !== undefined) return value; partial.push(field); return null; };
+  // a card closed without a merge (`next close`, PM-only work) isn't a merged card; before closes were kept, the
+  // window's cards can't be told apart, so every count over them is partial
+  const closed = new Set((src.taken ?? []).filter(t => t?.closed && t.id).map(t => t.id));
+  const cards = cardsOf(w, src.lines).filter(c => !closed.has(c.item) && !(c.code && closed.has(c.code)));
+  const codes = new Set(cards.map(c => c.code).filter(Boolean));
+  const known = covers(w, RECORDED_SINCE.closes, src);
+  const n = cards.length;
+  const merged = fill("cards.merged", known, n);
+
+  // cards
+  const kinds = known && cards.every(c => c.kind);
+  const feature = fill("cards.feature", kinds, cards.filter(c => c.kind && c.kind !== "fix").length);
+  const fix = fill("cards.fix", kinds, cards.filter(c => c.kind === "fix").length);
+  const backs = sendBacks(src).filter(b => b.code && Date.parse(b.at) <= Date.parse(w.to));
+  const firstPass = fill("cards.firstPass", known && n > 0 && covers(w, RECORDED_SINCE.back, src) && cards.every(c => c.code),
+    round(cards.filter(c => !backs.some(b => b.code === c.code)).length / n));
+  const mergeOf = (code) => src.merges.find(m => m.codes.includes(code) && Date.parse(m.at) <= Date.parse(w.to));
+  const ms = cards.map(c => c.code && mergeOf(c.code));
+  const sizes = [...new Map(ms.filter(Boolean).map(m => [m.hash, m.size])).values()];
+  const sizeMedian = fill("cards.sizeMedian", known && n > 0 && ms.every(Boolean), median(sizes));
+
+  // you
+  const bellOk = covers(w, src.bellStart, src);
+  const last = new Map();
+  for (const b of src.bell) if (b.kind === "answer" && b.id && answerKind(b.id) && inWindow(w, b.at)) last.set(b.id, b);
+  const answers = [...last.values()];
+  const answered = fill("you.answered", bellOk, answers.length);
+  const decides = fill("you.decides", bellOk, answers.filter(a => answerKind(a.id) === "decide").length);
+  const looks = fill("you.looks", bellOk, answers.filter(a => answerKind(a.id) === "look").length);
+  const ledgerById = new Map(src.ledger.map(e => [e.id, e]));
+  let needs = 0, unknown = false;
+  for (const a of answers) {
+    const ev = src.events.filter(e => e.kind === "answered" && e.id === a.id && inWindow(w, e.at)).at(-1);
+    if (ev) { if (ev.merge && ev.approved === false) needs++; continue; }
+    // the plan's rule on both sides of the events log: a look counts only when it carried a branch
+    if (answerKind(a.id) === "look") {
+      if (lookApproves(a.text)) continue;
+      const b = lookBranch(a.id, src);
+      if (b === null) unknown = true; else if (b) needs++;
+      continue;
+    }
+    const e = ledgerById.get(a.id);
+    if (!e) { unknown = true; continue; }
+    if (isMergeEntry(e) && !approves(a.text, { rec: e.rec })) needs++;
+  }
+  const needsWork = fill("you.needsWork", bellOk && !unknown, needs);
+  const minutes = fill("you.minutes", bellOk, activeMinutes(src.bell.filter(b => ACTIVE_KINDS.includes(b.kind) && inWindow(w, b.at)).map(b => Date.parse(b.at))));
+  const asked = src.events.filter(e => e.kind === "answered" && answerKind(e.id ?? "") && inWindow(w, e.answered ?? e.at));
+  const waits = asked.map(e => (Date.parse(e.answered ?? e.at) - Date.parse(e.asked ?? "")) / 60_000);
+  // a covered window with no answers has no median to give, and nothing missing; an answer with no `asked` leaves it
+  // partial (a median of the rest would be a guess)
+  const answerMedianMin = covers(w, eventsFrom(src), src) && !asked.length && !answers.length ? null
+    : fill("you.answerMedianMin", covers(w, eventsFrom(src), src) && asked.length > 0 && waits.every(Number.isFinite), round(median(waits.filter(Number.isFinite)), 1));
+
+  // ledger
+  const split = { merge: { with: 0, against: 0, own: 0 }, choice: { with: 0, against: 0, own: 0 } }, lost = { merge: false, choice: false };
+  for (const e of src.ledger) {
+    const k = isMergeEntry(e) ? "merge" : "choice", at = placed(w, e, src);
+    if (at === false) continue;
+    if (at === null || !(e.bucket in split[k])) { lost[k] = true; continue; }
+    split[k][e.bucket]++;
+  }
+  const ledger = { merge: fill("ledger.merge", !lost.merge, split.merge), choice: fill("ledger.choice", !lost.choice, split.choice) };
+
+  // breakages: repairs keyed by their card's code (a backfilled event's time is its merge's), incidents by time
+  const repairs = src.events.filter(e => e.kind === "repair" && (e.code ? codes.has(e.code) : inWindow(w, e.at)));
+  const unlogged = cards.filter(c => c.kind === "fix" && !repairs.some(r => r.code === c.code));
+  const incidentsOk = covers(w, RECORDED_SINCE.incidents, src);
+  const incidents = src.events.filter(e => e.kind === "incident" && inWindow(w, e.at));
+  const breakages = {};
+  for (const area of ["harness", "board"]) {
+    const rs = repairs.filter(r => r.area === area), is = incidents.filter(i => i.area === area);
+    breakages[area] = {
+      repairs: fill(`breakages.${area}.repairs`, !unlogged.length, rs.length),
+      incidents: fill(`breakages.${area}.incidents`, incidentsOk, is.length),
+      items: [...rs.map(r => (r.fixes ? `${r.code} fixes ${r.fixes}` : String(r.code))), ...(incidentsOk ? is.map(i => i.what) : [])],
+    };
+  }
+
+  // cost
+  const bank = src.pmCost?.windows?.[w.version];
+  const pm = fill("cost.pm", bank && !bank.partial && bank.usd !== null, bank ? { usd: round(bank.usd), out: bank.out, fresh: bank.fresh } : null);
+  const st = cards.map(c => c.code && src.stats[c.code]);
+  const members = fill("cost.members", known && n > 0 && st.every(s => s && s.cost !== null && s.cost !== undefined),
+    { usd: round(st.reduce((n, s) => n + (s?.cost ?? 0), 0)), out: st.reduce((n, s) => n + (s?.tokens?.output ?? 0), 0), fresh: st.reduce((n, s) => n + (s?.tokens?.fresh ?? 0), 0) });
+
+  // per merged card
+  const per = (field, ...xs) => fill(`perCard.${field}`, known && n > 0 && xs.every(x => x !== null), n > 0 ? round(xs.reduce((a, b) => a + b, 0) / n) : null);
+  const b = breakages;
+  const perCard = {
+    usd: per("usd", pm?.usd ?? null, members?.usd ?? null),
+    minutes: per("minutes", minutes),
+    breakages: per("breakages", b.harness.repairs, b.harness.incidents, b.board.repairs, b.board.incidents),
+    answered: per("answered", answered),
+  };
+
+  // per category (T213): each card's from taken.json (a repair's own first), counted as the fields above are, and left
+  // null where they are
+  const catOf = new Map((src.taken ?? []).filter(t => t?.id && t.category).map(t => [t.id, t.category]));
+  const cat = (code) => (code && catOf.get(code)) || UNCATEGORISED;
+  // an answer or a bell event's card: its code, else the code a decide or look id carries ("D-T3m", "L-T4"), else its id
+  const cardOf = (b) => b.code ?? /^[DL]-([A-Z]{1,4}\d+)/.exec(b.id ?? "")?.[1] ?? (isCode(b.id ?? "") ? b.id : null);
+  const names = [...new Set([...CATEGORIES, ...(src.categories ?? [])].map(c => c.name).concat([...catOf.values(), UNCATEGORISED]))];
+  const ok = { merged: known, answered: bellOk, minutes: bellOk, repairs: !unlogged.length };
+  for (const [k, v] of Object.entries(ok)) if (!v) partial.push(`categories.${k}`);
+  const active = src.bell.filter(b => ACTIVE_KINDS.includes(b.kind) && inWindow(w, b.at));
+  const categories = Object.fromEntries(names.map(name => [name, {
+    merged: ok.merged ? cards.filter(c => cat(c.code) === name).length : null,
+    answered: ok.answered ? answers.filter(a => cat(cardOf(a)) === name).length : null,
+    minutes: ok.minutes ? activeMinutes(active.filter(b => cat(cardOf(b)) === name).map(b => Date.parse(b.at))) : null,
+    repairs: ok.repairs ? repairs.filter(r => (r.category ?? cat(r.code)) === name).length : null,
+  }]));
+
+  return {
+    v: 1, version: w.version, from: w.from, to: w.to, partial,
+    cards: { merged, feature, fix, firstPass, sizeMedian },
+    you: { answered, decides, looks, needsWork, minutes, answerMedianMin },
+    ledger, breakages,
+    cost: { pm, members },
+    perCard,
+    categories,
+  };
+}
+
+/** A snapshot's per-category rows for `metrics show` (T213): "fix: 1 merged, 1 answers, 1 min, 1 repairs", one per
+ *  category with anything in it; none from a snapshot before categories. */
+export function categoryRows(s) {
+  const n = (x) => (x === null || x === undefined ? "null" : x);
+  return Object.entries(s.categories ?? {}).filter(([, c]) => Object.values(c).some(x => x !== null && x !== undefined && x !== 0))
+    .map(([name, c]) => `${name}: ${n(c.merged)} merged, ${n(c.answered)} answers, ${n(c.minutes)} min, ${n(c.repairs)} repairs`);
+}
+
+/* ---------------- the past fix lines' repair events ---------------- */
+
+/** A merge's files on the board side (board/, core/board/) and the harness side (the rest, tests left out). */
+const sideOf = (f) => (/^test\//.test(f) ? null : /^(core\/)?board\//.test(f) ? "board" : "harness");
+
+/**
+ * The done fix lines with no repair event, oldest first: [{ code, line, version, at, area, fixes, why, files }].
+ * `areas` ({ <code>: { area, fixes? } }, the PM's checked table) wins; else the area is proposed from the merge's
+ * changed lines (board/ and core/board/ against the rest), to be checked: what broke decides, not which files the fix
+ * touched. `version` is the tagged release that holds it, or null; `at` its merge's time, else its release's.
+ */
+export function pastRepairs(src, areas = {}) {
+  const wins = windows(src.releases), out = [];
+  for (const l of [...src.lines].reverse()) {
+    if (kindOf(l.text) !== "fix") continue;
+    const code = doneCode(l.text);
+    if (code && src.events.some(e => e.kind === "repair" && e.code === code)) continue;
+    const w = wins.find(x => cardsOf(x, [l]).some(c => c.line === l.text));
+    const m = code && src.merges.find(x => x.codes.includes(code));
+    const sides = { board: 0, harness: 0 };
+    for (const f of m?.files ?? []) { const s = sideOf(f.path); if (s) sides[s] += f.lines; }
+    const given = code && areas[code];
+    const area = given?.area ?? (m ? (sides.board > sides.harness ? "board" : "harness") : null);
+    out.push({ code, line: l.text, version: w?.version ?? null, at: m?.at ?? w?.to ?? null, area, fixes: given?.fixes ?? null,
+      why: given ? "checked" : m ? `proposed: board ${sides.board} lines, harness ${sides.harness}` : "no merge found", files: sides });
+  }
+  return out;
+}
+
+/* ---------------- reading a project ---------------- */
+
+const lines = (file) => {
+  let text = "";
+  try { text = fs.readFileSync(file, "utf8"); } catch { return []; }
+  const out = [];
+  for (const l of text.split("\n")) { if (!l) continue; try { out.push(JSON.parse(l)); } catch {} }
+  return out;
+};
+
+/** Files a merge's size leaves out: lockfiles, images, captures. */
+const NOT_SIZE = /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|[^/]+\.lock)$|\.(png|jpe?g|gif|webp|avif|ico|svg)$|(^|\/)captures?\/|-snapshots\//i;
+
+/** Main's merges, newest first: [{ hash, at, codes, size, files: [{ path, lines }] }]; `codes` its subject's final
+ *  parenthetical's, `size` its added + removed lines against its first parent, without NOT_SIZE files or binaries. */
+export function mergesOf(root) {
+  const git = (...a) => { try { return execFileSync("git", ["-C", root, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 << 20 }); } catch { return ""; } };
+  return git("log", "--first-parent", "--merges", "--format=%H%x09%aI%x09%s", "main").split("\n").filter(Boolean).map(l => {
+    const [hash, at, subject] = l.split("\t");
+    const files = [];
+    for (const r of git("diff", "--numstat", "--no-renames", `${hash}^1`, hash).split("\n").filter(Boolean)) {
+      const [a, d, p] = r.split("\t");
+      if (a === "-" || NOT_SIZE.test(p)) continue;
+      files.push({ path: p, lines: Number(a) + Number(d) });
+    }
+    return { hash, at: new Date(at).toISOString(), codes: finalCodes(undash(subject)), size: files.reduce((n, f) => n + f.lines, 0), files };
+  });
+}
+
+/** When the project began: its first commit on main (ISO), or null. */
+export function projectStart(root) {
+  try { return new Date(execFileSync("git", ["-C", root, "log", "--reverse", "--format=%aI", "--max-parents=0", "main"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n")[0].trim()).toISOString(); } catch { return null; }
+}
+
+/** Everything snapshot reads, for project paths `p` (projectPaths). */
+export async function sourcesFor(p) {
+  const { completedFor, gitFor, readStats } = await import("./board/completed.mjs");
+  const { readLedger } = await import("./ledger.mjs");
+  const git = gitFor(p.project);
+  const inbox = [];
+  let files = [];
+  try { files = fs.readdirSync(p.inbox).filter(f => f.endsWith(".jsonl")); } catch {}
+  for (const f of files) for (const l of lines(`${p.inbox}/${f}`)) inbox.push({ ...l, who: f.slice(0, -6) });
+  const bell = lines(p.bell);
+  const start = projectStart(p.project);
+  // the looks known to have carried a branch: the look heads (looks.mjs) and the merge heads (answer keeps them)
+  const { STATE } = await import("./paths.mjs");
+  const lookBranches = new Set([...Object.keys(readJson(STATE + "/look-heads.json", {})), ...Object.values(readJson(STATE + "/merge-heads.json", {})).map(h => h?.id)].filter(x => /^L/.test(x ?? "")));
+  return {
+    releases: readJson(p.data + "/releases.json", []),
+    lines: completedFor(p, git, readJson(p.ids, {}).done ?? {}).lines,
+    bell, bellStart: bell.map(b => b.at).filter(Boolean).sort()[0] ?? null,
+    ledger: ledgerEntries(readLedger(p.ledger), bell),
+    inbox, events: lines(eventsFile(p.data)),
+    stats: readStats(p.data + "/stats"),
+    merges: mergesOf(p.project),
+    pmCost: readJson(pmCostFile(p.data), null),
+    taken: readJson(p.taken, []), lookBranches, categories: readCategories(p.data),
+    start,
+  };
+}
+
+/** A snapshot's path in data folder `dataDir`. */
+export const snapshotFile = (dataDir, version) => `${dataDir}/metrics/${version}.json`;
+
+/**
+ * At `release tagged`: banks the PM's cost (the new window too), then writes `version`'s snapshot. Never throws: the
+ * release is already tagged, so a failure prints one line. Returns the snapshot, or null.
+ */
+export async function writeSnapshot(p, version) {
+  try {
+    const src0 = await sourcesFor(p);
+    await bankFor(p, { start: src0.start });
+    const src = { ...src0, pmCost: readJson(pmCostFile(p.data), null) };
+    const w = windows(src.releases).find(x => x.version === version);
+    if (!w) throw new Error(`${version} isn't tagged in releases.json`);
+    const s = snapshot(w, src);
+    writeJson(snapshotFile(p.data, version), s);
+    return s;
+  } catch (e) {
+    console.error(`metrics: no snapshot for ${version} (${e instanceof Error ? e.message : e})`);
+    return null;
+  }
+}
+
+/* ---------------- deltas, for the PM's review ---------------- */
+
+/** The headline numbers: [label, path, down-is-good]. */
+export const HEADLINE = [
+  ["merged cards", "cards.merged", false], ["first-pass rate", "cards.firstPass", false],
+  ["your answers per card", "perCard.answered", true], ["your minutes per card", "perCard.minutes", true],
+  ["breakages per card", "perCard.breakages", true], ["$ per card", "perCard.usd", true], ["Needs work", "you.needsWork", true],
+];
+const at = (s, path) => path.split(".").reduce((o, k) => (o == null ? null : o[k]), s);
+
+/** `s`'s headline numbers against `prev` and `first` (snapshots, either may be null): one line each, "n (prev → Δ,
+ *  first → Δ)". A release with fewer than 3 merged cards is shown, not compared. */
+export function deltas(s, prev, first) {
+  const cmp = (o) => o && o.cards?.merged >= 3 && s.cards?.merged >= 3 ? o : null;
+  const d = (now, then) => (now === null || then === null || then === undefined ? "n/a" : `${now - then >= 0 ? "+" : ""}${round(now - then)}`);
+  return HEADLINE.map(([label, path]) => {
+    const now = at(s, path), p = cmp(prev), f = cmp(first);
+    const parts = [p && `${p.version} ${d(now, at(p, path))}`, f && f !== p && `${f.version} ${d(now, at(f, path))}`].filter(Boolean);
+    return `${label}: ${now ?? "n/a"}${parts.length ? ` (vs ${parts.join(", ")})` : ""}`;
+  });
+}
+
+/* ---------------- the CLI ---------------- */
+
+const money = (n) => (n === null || n === undefined ? "unknown" : "$" + n.toFixed(2));
+const short = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+
+const line = (s) => {
+  const n = (x) => (x === null || x === undefined ? "null" : x);
+  return `${s.version}: ${s.cards.merged} merged (${n(s.cards.feature)} feature, ${n(s.cards.fix)} fix), first pass ${n(s.cards.firstPass)}, size ${n(s.cards.sizeMedian)}`
+    + ` · you ${n(s.you.answered)} answers (${n(s.you.needsWork)} Needs work), ${n(s.you.minutes)} min`
+    + ` · repairs ${n(s.breakages.harness.repairs)} harness, ${n(s.breakages.board.repairs)} board · incidents ${n(s.breakages.harness.incidents)}, ${n(s.breakages.board.incidents)}`
+    + ` · PM ${money(s.cost.pm?.usd)}, members ${money(s.cost.members?.usd)}, ${money(s.perCard.usd)}/card`
+    + (s.partial.length ? `\n    partial: ${s.partial.join(", ")}` : "");
+};
+
+async function main() {
+  const [cmd, ...args] = process.argv.slice(2);
+  const { projectPaths, needProject, PROJECT } = await import("./paths.mjs");
+  needProject();
+  const p = projectPaths(PROJECT);
+  if (cmd === "bank") {
+    const r = await bankFor(p, { start: projectStart(p.project) });
+    console.log(`PM cost: ${r.changed.length ? `banked ${r.changed.join(", ")}` : "nothing new"} in ${pmCostFile(p.data)}`);
+    for (const [v, c] of Object.entries(r.bank.windows)) console.log(`  ${v}: ${money(c.usd)}, ${short(c.out)} out, ${short(c.fresh)} fresh in, ${c.replies} replies, ${c.sessions} sessions${c.partial ? ` (partial: ${c.why})` : ""}`);
+    return;
+  }
+  if (cmd === "show") {
+    const want = args[0];
+    if (!want) throw new Error("usage: ringmaster metrics show <version>");
+    const src = await sourcesFor(p);
+    const wins = windows(src.releases);
+    const i = wins.findIndex(w => w.version === want || w.version === "v" + want);
+    if (i < 0) throw new Error(`${want} isn't a tagged release (releases.json)`);
+    const get = (w) => readJson(snapshotFile(p.data, w.version), null) ?? snapshot(w, src);
+    const written = fs.existsSync(snapshotFile(p.data, wins[i].version));
+    const s = get(wins[i]);
+    console.log(JSON.stringify(s, null, 2));
+    if (!written) console.log(`(not written: computed now; ringmaster metrics backfill writes it)`);
+    const rows = categoryRows(s);
+    if (rows.length) console.log(`\nBy category:\n${rows.map(r => `  ${r}`).join("\n")}`);
+    // "the first" is the first release that can be compared (3+ merged cards, merged known), not v0.1.0 as such
+    const first = wins.slice(0, i).map(get).find(x => x.cards?.merged >= 3) ?? null;
+    console.log(`\nAgainst the previous release and the first comparable one${first ? ` (${first.version})` : ""}:`);
+    for (const l of deltas(s, i > 0 ? get(wins[i - 1]) : null, first)) console.log(`  ${l}`);
+    return;
+  }
+  if (cmd === "backfill") {
+    const dry = args.includes("--dry"), force = args.includes("--force");
+    let src = await sourcesFor(p);
+    if (!dry) { await bankFor(p, { start: src.start }); src = { ...src, pmCost: readJson(pmCostFile(p.data), null) }; }
+    const wins = windows(src.releases);
+    // a snapshot already written (at its tag, or by an earlier backfill) stays, unless --force
+    const plan = wins.map(w => ({ w, kept: !force && fs.existsSync(snapshotFile(p.data, w.version)) }));
+    const fresh = plan.filter(x => !x.kept).length;
+    console.log(`${dry ? "Would write" : "Wrote"} ${fresh} snapshots${dry ? "" : ` to ${p.data}/metrics`}${fresh < wins.length ? `; ${wins.length - fresh} already written, kept (--force rewrites them)` : ""}:`);
+    for (const { w, kept } of plan) {
+      const s = kept ? readJson(snapshotFile(p.data, w.version), null) : snapshot(w, src);
+      if (!dry && !kept) writeJson(snapshotFile(p.data, w.version), s);
+      console.log(`  ${line(s)}${kept ? "  (kept)" : ""}`);
+    }
+    const left = pastRepairs(src);
+    if (left.length) console.log(`${left.length} past fix lines have no repair event, so their releases' repairs are partial: ringmaster metrics repairs`);
+    return;
+  }
+  if (cmd === "repairs") {
+    const ai = args.indexOf("--areas");
+    const areas = ai >= 0 ? JSON.parse(fs.readFileSync(args[ai + 1], "utf8")) : {};
+    const src = await sourcesFor(p);
+    const rows = pastRepairs(src, areas);
+    console.log(`| Card | Release | Area | Fixes | Why | Line |\n|---|---|---|---|---|---|`);
+    for (const r of rows) console.log(`| ${r.code} | ${r.version ?? "unreleased"} | ${r.area ?? "?"} | ${r.fixes ?? ""} | ${r.why} | ${String(r.line).replace(/\|/g, "\\|")} |`);
+    if (!args.includes("--write")) { console.log(`\n${rows.length} fix lines with no repair event (dry run; --write logs them)`); return; }
+    const bad = rows.filter(r => !r.code || !AREAS.includes(r.area) || r.why !== "checked");
+    if (bad.length) throw new Error(`not written: every line needs a checked area in --areas first (${bad.map(r => r.code ?? r.line.slice(0, 30)).join(", ")})`);
+    for (const r of rows) append(p.data, { ...repairEvent(r.line, r.code, { area: r.area, fixes: r.fixes ?? undefined }), at: r.at ?? new Date().toISOString(), backfill: true });
+    console.log(`\nLogged ${rows.length} repair events in ${eventsFile(p.data)}`);
+    return;
+  }
+  console.error("usage: ringmaster metrics bank | show <v> | backfill [--dry] [--force] | repairs [--areas <json>] [--write]");
+  process.exit(2);
+}
+if (isMain(import.meta.url)) main().catch(e => { console.error(`ringmaster metrics: ${e.message}`); process.exit(1); });

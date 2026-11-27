@@ -1,0 +1,206 @@
+// T182: the Metrics screen's read (core/board/state.mjs readMetrics) and its numbers (board/src/metrics/model.ts):
+// the tiles' values and changes, the sparkline's dashed and hollow points, breakages by area, the ledger.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createElement } from "../board/node_modules/react";
+import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
+import type { DoneLine, MetricsSnapshot, TaskStats } from "../core/types";
+import { Metrics } from "../board/src/metrics/Metrics";
+import { CardStats } from "../board/src/Completed";
+import { readMetrics } from "../core/board/state.mjs";
+import { areasOf, changeOf, changeWords, codeOf, isPartial, ledgerOf, sparkline, tilesOf, TILES, valueAt } from "../board/src/metrics/model";
+
+const snap = (version: string, o: { merged?: number | null; minutes?: number | null; usd?: number | null; breakages?: number | null; partial?: string[] } = {}): MetricsSnapshot => ({
+  v: 1, version, from: null, to: "2026-11-25T00:00:00.000Z", partial: o.partial ?? [],
+  cards: { merged: o.merged === undefined ? 10 : o.merged, feature: null, fix: null, firstPass: null, sizeMedian: null },
+  you: { answered: null, decides: null, looks: null, needsWork: null, minutes: null, answerMedianMin: null },
+  ledger: { merge: { with: 6, against: 0, own: 0 }, choice: { with: 4, against: 1, own: 1 } },
+  breakages: { board: { repairs: 2, incidents: null, items: ["T162 fixes LY1", "HF3"] }, harness: { repairs: 1, incidents: null, items: ["T163"] } },
+  cost: { pm: null, members: null },
+  perCard: { usd: o.usd === undefined ? 5 : o.usd, minutes: o.minutes === undefined ? 2 : o.minutes, breakages: o.breakages === undefined ? null : o.breakages, answered: null },
+});
+
+const dirs: string[] = [];
+afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
+const dataDir = (files: Record<string, unknown>) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "rm-metrics-"));
+  dirs.push(d);
+  fs.mkdirSync(path.join(d, "metrics"));
+  for (const [f, v] of Object.entries(files)) fs.writeFileSync(path.join(d, "metrics", f), typeof v === "string" ? v : JSON.stringify(v));
+  return d;
+};
+
+describe("readMetrics", () => {
+  it("reads each release's snapshot, oldest version first (v0.10.0 after v0.9.0), and nothing else in the folder", () => {
+    const d = dataDir({ "v0.10.0.json": snap("v0.10.0"), "v0.9.0.json": snap("v0.9.0"), "v0.1.0.json": snap("v0.1.0"), "pm-cost.json": { banked: {} }, "events.jsonl": "{}\n" });
+    expect(readMetrics(d).map((s: MetricsSnapshot) => s.version)).toEqual(["v0.1.0", "v0.9.0", "v0.10.0"]);
+  });
+  it("leaves out a file that doesn't parse or isn't a v 1 snapshot", () => {
+    const d = dataDir({ "v0.1.0.json": "{not json", "v0.2.0.json": { v: 2, version: "v0.2.0" }, "v0.3.0.json": snap("v0.3.0") });
+    expect(readMetrics(d).map((s: MetricsSnapshot) => s.version)).toEqual(["v0.3.0"]);
+  });
+  it("is empty with no metrics folder", () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "rm-metrics-")); dirs.push(d);
+    expect(readMetrics(d)).toEqual([]);
+  });
+  it("reads a new snapshot written after the last read", () => {
+    const d = dataDir({ "v0.1.0.json": snap("v0.1.0") });
+    expect(readMetrics(d)).toHaveLength(1);
+    fs.writeFileSync(path.join(d, "metrics", "v0.2.0.json"), JSON.stringify(snap("v0.2.0")));
+    expect(readMetrics(d).map((s: MetricsSnapshot) => s.version)).toEqual(["v0.1.0", "v0.2.0"]);
+  });
+  it("keeps a backfilled snapshot's partial fields null, as core/metrics.mjs wrote them", () => {
+    const d = dataDir({ "v0.1.0.json": snap("v0.1.0", { merged: null, partial: ["cards.merged"] }) });
+    const first = (readMetrics(d) as MetricsSnapshot[])[0]!;
+    expect(first.cards.merged).toBeNull();
+    expect(first.partial).toContain("cards.merged");
+  });
+});
+
+describe("the tiles", () => {
+  it("show the latest release's four numbers in the plan's order", () => {
+    const t = tilesOf([snap("v0.1.0"), snap("v0.2.0", { minutes: 1.5, usd: 4.74, merged: 12 })]);
+    expect(t.map(x => x.key)).toEqual(["minutes", "breakages", "usd", "merged"]);
+    expect(t.map(x => x.value)).toEqual([1.5, null, 4.74, 12]);
+  });
+  it("change since the previous release, better by each tile's direction", () => {
+    const [minutes, , usd, merged] = tilesOf([snap("v0.1.0", { minutes: 2, usd: 5, merged: 10 }), snap("v0.2.0", { minutes: 2.5, usd: 4, merged: 12 })]);
+    expect(minutes!.change).toEqual({ by: 0.5, better: false, against: "v0.1.0" });
+    expect(usd!.change).toEqual({ by: -1, better: true, against: "v0.1.0" });
+    expect(merged!.change).toEqual({ by: 2, better: true, against: "v0.1.0" });
+    expect(changeWords(usd!.change, usd!.format)).toBe("−$1.00 since v0.1.0");
+    expect(changeWords(minutes!.change, minutes!.format)).toBe("+0.5 since v0.1.0");
+  });
+  it("a null on either side is no change, never a guess", () => {
+    const spec = TILES.find(t => t.key === "minutes")!;
+    const c = changeOf(snap("v0.2.0"), snap("v0.1.0", { minutes: null, partial: ["perCard.minutes"] }), spec);
+    expect(c).toEqual({ none: "partial", against: "v0.1.0", mine: false });
+    expect(changeWords(c, spec.format)).toBe("v0.1.0 not recorded yet");
+    const [, breakages] = tilesOf([snap("v0.1.0"), snap("v0.2.0")]);
+    expect(breakages!.value).toBeNull();
+    expect(breakages!.change).toEqual({ none: "partial", against: "v0.1.0", mine: true });
+    expect(changeWords(breakages!.change, breakages!.format)).toBe("not recorded yet");
+  });
+  it("a merged count null on either side is partial, not small", () => {
+    const spec = TILES.find(t => t.key === "usd")!;
+    expect(changeOf(snap("v0.2.0"), snap("v0.1.0", { merged: null, partial: ["cards.merged"] }), spec)).toEqual({ none: "partial", against: "v0.1.0", mine: false });
+    const now = changeOf(snap("v0.2.0", { merged: null, partial: ["cards.merged"] }), snap("v0.1.0"), spec);
+    expect(now).toEqual({ none: "partial", against: "v0.1.0", mine: true });
+    expect(changeWords(now, spec.format)).toBe("not recorded yet");
+  });
+  it("a release under 3 merged cards isn't compared, on either side", () => {
+    const spec = TILES.find(t => t.key === "usd")!;
+    expect(changeOf(snap("v0.7.0"), snap("v0.6.0", { merged: 2 }), spec)).toEqual({ none: "small", against: "v0.6.0" });
+    expect(changeOf(snap("v0.7.0", { merged: 2 }), snap("v0.6.0"), spec)).toEqual({ none: "small", against: "v0.6.0" });
+    expect(changeWords({ none: "small", against: "v0.6.0" }, spec.format)).toBe("under 3 cards, not compared");
+  });
+  it("the first release has nothing to compare against; no release, no numbers", () => {
+    expect(tilesOf([snap("v0.1.0")])[0]!.change).toEqual({ none: "first" });
+    expect(tilesOf([]).every(t => t.value === null && t.points.length === 0)).toBe(true);
+  });
+  it("reads partial as named in partial (a parent path too) or null", () => {
+    const s = snap("v0.1.0", { partial: ["ledger.merge"] });
+    expect(isPartial(s, "ledger.merge.with")).toBe(true);
+    expect(isPartial(s, "perCard.breakages")).toBe(true);
+    expect(isPartial(s, "perCard.usd")).toBe(false);
+    expect(valueAt(s, "cards.nope")).toBeNull();
+  });
+});
+
+describe("the sparkline", () => {
+  it("bridges a partial release with a dashed segment and draws a small release hollow", () => {
+    const list = [snap("v0.1.0", { minutes: null }), snap("v0.2.0", { minutes: 4 }), snap("v0.3.0", { minutes: null }), snap("v0.4.0", { minutes: 2, merged: 2 }), snap("v0.5.0", { minutes: 3 })];
+    const t = tilesOf(list).find(x => x.key === "minutes")!;
+    const { dots, segments } = sparkline(t.points, 100, 20, 0);
+    expect(dots.map(d => [d.version, d.hollow])).toEqual([["v0.2.0", false], ["v0.4.0", true], ["v0.5.0", false]]);
+    // v0.1.0 (partial, before the first value) a dashed lead-in; v0.3.0 bridged dashed; v0.4.0 to v0.5.0 solid
+    expect(segments.map(s => s.dashed)).toEqual([true, true, false]);
+    expect(segments[0]).toMatchObject({ x1: 0, x2: 25, y1: 0, y2: 0 });
+    // x by release (5 releases across 100), y highest value at the top
+    expect(dots.map(d => d.x)).toEqual([25, 75, 100]);
+    expect(dots[0]!.y).toBe(0);
+    expect(dots[1]!.y).toBe(20);
+  });
+  it("with no known value, one dashed line across the middle; a lone value in the middle", () => {
+    expect(sparkline([{ version: "v0.1.0", value: null, hollow: false }, { version: "v0.2.0", value: null, hollow: false }], 100, 20, 0))
+      .toEqual({ dots: [], segments: [{ x1: 0, y1: 10, x2: 100, y2: 10, dashed: true }] });
+    expect(sparkline([], 100, 20)).toEqual({ dots: [], segments: [] });
+    const one = sparkline([{ version: "v0.1.0", value: 3, hollow: false }], 100, 20);
+    expect(one.dots[0]).toMatchObject({ x: 50, y: 10 });
+    expect(one.segments).toEqual([]);
+  });
+});
+
+describe("breakages and the ledger", () => {
+  it("lists the latest release's breakages by area, harness first, each item with its card", () => {
+    const a = areasOf(snap("v0.11.0"));
+    expect(a.map(x => x.area)).toEqual(["harness", "board"]);
+    expect(a[1]!.items).toEqual([{ text: "T162 fixes LY1", code: "T162" }, { text: "HF3", code: "HF3" }]);
+    expect(codeOf("T158b")).toBe("T158b");
+    expect(codeOf("main red after T154")).toBeNull();
+    expect(areasOf(undefined)).toEqual([]);
+  });
+  it("splits merges and choices with / against / own, null when partial", () => {
+    expect(ledgerOf(snap("v0.11.0"))).toEqual([
+      { label: "Merges", split: { with: 6, against: 0, own: 0 }, total: 6 },
+      { label: "Choices", split: { with: 4, against: 1, own: 1 }, total: 6 },
+    ]);
+    const s = snap("v0.1.0"); s.ledger = { merge: null, choice: null };
+    expect(ledgerOf(s).map(b => b.split)).toEqual([null, null]);
+  });
+});
+
+describe("the view, on the real snapshots", () => {
+  const real = JSON.parse(fs.readFileSync(path.join(__dirname, "../board/e2e/fixture/metrics.json"), "utf8")) as MetricsSnapshot[];
+  const lines = [{ id: "T163", text: "T163: the guard's refusal", release: "v0.11.0" }, { id: "T159", text: "T159: an old line", release: "v0.9.0" }] as DoneLine[];
+  const html = renderToStaticMarkup(createElement(Metrics, { list: real, lines }));
+  it("shows v0.11.0's four tiles, breakages per card not recorded yet", () => {
+    expect(html).toContain('data-metrics="v0.11.0"');
+    const tiles = [...html.matchAll(/data-tile="([a-z]+)"[^>]*><p[^>]*>(.*?)<\/p>/g)].map(m => [m[1], m[2]!.replace(/<[^>]+>/g, "")]);
+    expect(tiles).toEqual([["minutes", "2"], ["breakages", "not recorded yet"], ["usd", "$4.74"], ["merged", "10"]]);
+    expect(html).toContain("+$0.98 since v0.10.0");
+    expect(html).toMatch(/data-tile="breakages"[\s\S]*?<p data-change[^>]*>\u00a0<\/p>/);
+    expect(html.match(/not recorded yet/g)).toHaveLength(3); // the tile once, each area's incidents once
+    expect(html).not.toContain("— since");
+  });
+  it("draws the sparklines: v0.6.0 (2 cards) hollow, v0.1.0–v0.2.0 (partial) a dashed lead-in, breakages per card one dashed line", () => {
+    expect(html).toMatch(/data-hollow="true"[^>]*>(<title>)?v0\.6\.0/);
+    expect(html).toContain('data-dashed="true"');
+    expect(html).toMatch(/data-tile="minutes"[\s\S]*?<line data-dashed="true" x1="3"/);
+    expect(html).toMatch(/data-tile="breakages"[\s\S]*?data-spark="empty"[^>]*><line data-dashed="true"/);
+  });
+  it("lists breakages by area: a code with a done line opens it, one without is plain", () => {
+    expect(html).toMatch(/data-area="harness"[\s\S]*data-breakage="T163"[\s\S]*data-area="board"/);
+    expect(html).toContain('data-breakage="T159"');
+    expect(html).toContain("1 repair · incidents not recorded yet");
+    expect(html).toMatch(/data-breakage-plain="true">T162 fixes LY1/);
+  });
+  it("splits the ledger: merges all with, choices 4 / 1 / 1", () => {
+    expect(html).toMatch(/data-ledger="merges"[\s\S]*6 with · 0 against · 0 own/);
+    expect(html).toMatch(/data-ledger="choices"[\s\S]*4 with · 1 against · 1 own/);
+  });
+  it("runs on a fixture holding only what the screen reads (no cost, no you.*, no other card counts)", () => {
+    for (const s of real) {
+      expect(Object.keys(s).sort()).toEqual(["breakages", "cards", "cost", "ledger", "partial", "perCard", "to", "version"]);
+      expect(Object.keys(s.cards)).toEqual(["merged"]);
+      expect(s.cost).toBeNull();
+      expect(s.partial.filter(p => !/^(cards\.merged|perCard|ledger|breakages)(\.|$)/.test(p))).toEqual([]);
+    }
+  });
+  it("says so with no snapshot yet", () => {
+    expect(renderToStaticMarkup(createElement(Metrics, { list: [], lines: [] }))).toContain("No release has metrics yet");
+  });
+});
+
+describe("a breakage's dialog", () => {
+  it("shows the card's time, active time and cost, no tokens", () => {
+    const t = { input: 1200, output: 34000, cacheWrite: 5600, cacheRead: 780000 };
+    const s = { v: 1, id: "T163", members: ["eng1"], sessions: 1, from: "2026-11-25T10:00:00.000Z", to: "2026-11-25T11:30:00.000Z", wallMs: 5400000, activeMs: 2700000,
+      tokens: t, models: { "claude-opus-5-5": { tokens: t, cost: 3.2 } }, cost: 3.2, pricesAt: "2026-11-01", source: "done", at: "2026-11-25T11:30:00.000Z" } as TaskStats;
+    const html = renderToStaticMarkup(createElement(CardStats, { s }));
+    expect(html).toMatch(/Time[\s\S]*Active[\s\S]*Cost[\s\S]*\$3\.20/);
+    expect(html).not.toMatch(/Tokens|Input|Output|Cache|780|Model/);
+  });
+});

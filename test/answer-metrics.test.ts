@@ -1,0 +1,115 @@
+// T179: `ringmaster answer` puts each answer on the metrics events log (<data>/metrics/events.jsonl), with when it was
+// asked (stamped by `ringmaster ask` and `looks add`), whether it was a merge, the rec's tag and merge.mjs's approval.
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { CORE, repo, env, PM, data, write, read } from "./helpers/harness";
+import { addRun } from "../core/queue-lib.mjs";
+
+const run = (script: string, ...a: string[]) => {
+  const r = spawnSync("node", [CORE + "/" + script, ...a], { env: env(PM), encoding: "utf8", cwd: repo });
+  return { code: r.status, out: r.stdout + r.stderr };
+};
+const events = () => { try { return fs.readFileSync(data("metrics/events.jsonl"), "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
+const queue = (q: object) => write(data("decisions.json"), { decide: [], look: [], run: [], ...q });
+const ASKED = "2026-11-25T10:00:00.000Z";
+
+describe("answer: the answered event (T179)", () => {
+  it("a choice decide: asked, answered, no merge, the rec and its tag, approved by the rec's option", () => {
+    queue({ decide: [{ id: "D-T50x", title: "T50: frosted or clear?", q: "q", rec: "Frosted: it reads better", options: ["Frosted", "Clear"], asked: ASKED }] });
+    expect(run("answer.mjs", "D-T50x", "Frosted").code).toBe(0);
+    const [e] = events();
+    expect(e).toMatchObject({ kind: "answered", id: "D-T50x", code: "T50", asked: ASKED, merge: false, rec: "Frosted: it reads better", tag: "with", approved: true });
+    expect(Date.parse(e.answered)).toBeGreaterThanOrEqual(Date.parse(ASKED));
+    expect(e.at).toBeTruthy();
+  });
+
+  it("a merge decide (a branch): merge true; a Hold is against the rec and not approved", () => {
+    queue({ decide: [{ id: "D9", title: "Merge the fold (T57)", q: "q", rec: "Merge: reviewed", options: ["Merge", "Hold"], branch: "feature/t57-fold" }] });
+    run("answer.mjs", "D9", "Hold");
+    expect(events()[0]).toMatchObject({ id: "D9", code: "T57", asked: null, merge: true, tag: "against", approved: false });
+  });
+
+  it("Merge and Yes approve; an answer with no rec has no tag", () => {
+    queue({ decide: [{ id: "D1", title: "Merge T1?", q: "q", branch: "feature/t1-a" }, { id: "D2", title: "Ship it?", q: "q" }] });
+    run("answer.mjs", "D1", "Merge, and tag it");
+    run("answer.mjs", "D2", "Yes");
+    expect(events().map(e => [e.id, e.merge, e.rec, e.tag, e.approved])).toEqual([["D1", true, null, null, true], ["D2", false, null, null, true]]);
+  });
+
+  it("a decide with a paired look is a merge, while the look is on the queue and (by its kind) after the look is answered", () => {
+    queue({ decide: [{ id: "D3", title: "T60 row", q: "q", kind: "feature" }, { id: "D4", title: "T61 row", q: "q" }], look: [{ id: "L4", what: "w", for: "D4", branch: "feature/t61-row" }] });
+    run("answer.mjs", "D3", "Merge");
+    run("answer.mjs", "D4", "Merge");
+    expect(events().map(e => [e.id, e.merge])).toEqual([["D3", true], ["D4", true]]);
+  });
+
+  it("a look: approved only on a bare Good; merge when it carries a branch", () => {
+    queue({ look: [{ id: "L1", what: "w", branch: "feature/t70-a", asked: ASKED }, { id: "L2", what: "w", branch: "feature/t71-b" }, { id: "L3", what: "w" }] });
+    write(data("decisions-answers.json"), { L1: "Good", L2: "Good, but the rim is off", L3: "Good" });
+    for (const id of ["L1", "L2", "L3"]) expect(run("answer.mjs", id).code).toBe(0);
+    expect(events().map(e => [e.id, e.code, e.asked, e.merge, e.tag, e.approved])).toEqual([
+      ["L1", "T70", ASKED, true, null, true], ["L2", "T71", null, true, null, false], ["L3", null, null, false, null, true]]);
+  });
+
+  it("a run item: no approved", () => {
+    queue({ run: [{ id: "R-x", title: "Restart the board", what: "w", commands: [], asked: ASKED }] });
+    run("answer.mjs", "R-x");
+    const [e] = events();
+    expect(e).toMatchObject({ kind: "answered", id: "R-x", asked: ASKED, merge: false, rec: null, tag: null });
+    expect("approved" in e).toBe(false);
+  });
+
+  it("nothing is logged when the answer isn't acted on (--expect no longer matches, or not on the queue)", () => {
+    queue({ decide: [{ id: "D1", title: "x", q: "q" }] });
+    write(data("decisions-answers.json"), { D1: "Hold" });
+    expect(run("answer.mjs", "D1", "--expect", "Merge").code).toBe(3);
+    expect(run("answer.mjs", "D7", "x").code).toBe(1);
+    expect(events()).toEqual([]);
+  });
+
+  it("a log that can't be written says so in one line; the answer still goes through", () => {
+    queue({ decide: [{ id: "D1", title: "x", q: "q" }] });
+    write(data("metrics"), "a file where the folder goes");
+    const r = run("answer.mjs", "D1", "Yes");
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/metrics: event not logged/);
+    expect(read(data("decisions.json")).decide).toEqual([]);
+  });
+});
+
+describe("asked: stamped when an item goes on the queue (T179)", () => {
+  const near = (at: string) => Math.abs(Date.parse(at) - Date.now()) < 60_000;
+  it("ringmaster ask stamps a decide and a run item", () => {
+    expect(run("ask.mjs", JSON.stringify({ id: "D1", title: "Name the bench?", q: "Name it?", newBecause: "new" })).code).toBe(0);
+    expect(run("ask.mjs", JSON.stringify({ kind: "run", id: "R1", title: "Restart", what: "w", checked: "c" })).code).toBe(0);
+    const q = read(data("decisions.json"));
+    expect(near(q.decide[0].asked)).toBe(true);
+    expect(near(q.run[0].asked)).toBe(true);
+  });
+
+  it("addRun stamps every run item it adds (the release cut's and permission's too), and keeps the rest as given", () => {
+    expect(addRun(data("decisions.json"), { id: "R-cut", title: "Cut v1", what: "w", commands: [] })).toBe(true);
+    expect(addRun(data("decisions.json"), { id: "R-cut", title: "again", what: "w", commands: [] })).toBe(false);
+    const [r] = read(data("decisions.json")).run;
+    expect(r).toMatchObject({ id: "R-cut", title: "Cut v1", what: "w", commands: [] });
+    expect(near(r.asked)).toBe(true);
+  });
+
+  it("looks add stamps a look, and answer carries it to the event", () => {
+    const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { stdio: "pipe" });
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    write(path.join(repo, ".gitignore"), ".ringmaster/\nshots/\n");
+    git("add", "-A");
+    git("commit", "-qm", "start");
+    write(path.join(repo, "shots/row.png"), "after");
+    write(path.join(repo, "shots/row-before.png"), "before");
+    const r = run("looks.mjs", "add", JSON.stringify({ id: "L1", what: "the row", branch: "main", kind: "feature" }), "--capture", "shots/row.png");
+    expect(r.code, r.out).toBe(0);
+    const asked = read(data("decisions.json")).look[0].asked;
+    expect(near(asked)).toBe(true);
+    run("answer.mjs", "L1", "Good");
+    expect(events()[0]).toMatchObject({ id: "L1", asked, merge: true, approved: true });
+  });
+});

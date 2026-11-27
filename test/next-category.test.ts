@@ -1,0 +1,109 @@
+// T213: every queued card gets one category for the metrics. `next add --category`, `next category <id> <name>`,
+// `next category --new <name> "<meaning>"` (the data folder's categories.json), take's refusal of a card with none
+// (and the category carried to taken.json), and the Stop guard's reminder.
+import { spawnSync } from "node:child_process";
+import { describe, expect, it } from "vitest";
+import { CORE, PM, data, env, guard, read, write } from "./helpers/harness";
+import { CATEGORIES, UNCATEGORISED, addCategory, categoryNamed, readCategories } from "../core/categories.mjs";
+
+const next = (...a: string[]) => {
+  const r = spawnSync("node", [CORE + "/next.mjs", ...a], { env: env(PM), encoding: "utf8" });
+  return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
+};
+const held = { reason: "after T1", at: "t" };
+
+describe("the categories (T213)", () => {
+  it("start as feature, fix, polish, harness and research, each with its meaning", () => {
+    expect(CATEGORIES.map(c => c.name)).toEqual(["feature", "fix", "polish", "harness", "research"]);
+    expect(CATEGORIES.every(c => c.meaning.length > 0)).toBe(true);
+    expect(readCategories(data(""))).toEqual(CATEGORIES);
+  });
+
+  it("a new one is kept in the data folder's categories.json; a bad or known name is refused", () => {
+    addCategory(data(""), "docs", "writing for people, no code");
+    expect(read(data("categories.json"))).toEqual([expect.objectContaining({ name: "docs", meaning: "writing for people, no code" })]);
+    expect(readCategories(data("")).map(c => c.name)).toEqual(["feature", "fix", "polish", "harness", "research", "docs"]);
+    expect(() => addCategory(data(""), "docs", "again")).toThrow(/already/);
+    expect(() => addCategory(data(""), "Fix", "x")).toThrow(/already/);
+    expect(() => addCategory(data(""), "two words", "x")).toThrow(/a category is/);
+    expect(() => addCategory(data(""), UNCATEGORISED, "x")).toThrow(/a category is/);
+    expect(() => addCategory(data(""), "perf", " ")).toThrow(/meaning/);
+  });
+
+  it("categoryNamed matches a known name whatever its case, else null", () => {
+    const list = readCategories(data(""));
+    expect(categoryNamed(list, "Polish")).toBe("polish");
+    expect(categoryNamed(list, "bogus")).toBeNull();
+    expect(categoryNamed(list, undefined)).toBeNull();
+  });
+});
+
+describe("ringmaster next and the category (T213)", () => {
+  it("add --category queues the card with it; an unknown one is refused, naming the list", () => {
+    let r = next("add", "the rim glows", "--category", "polish");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("[polish]");
+    expect(read(data("next.json"))[0]).toMatchObject({ text: "the rim glows", category: "polish" });
+    r = next("add", "x", "--category", "bogus");
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("feature, fix, polish, harness, research");
+    expect(read(data("next.json")).length).toBe(1);
+    r = next("add", "y", "--category");
+    expect(r.code).toBe(2);
+    // no category yet: queued all the same, and said
+    r = next("add", "no kind yet");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("ringmaster next category");
+  });
+
+  it("category <id> <name> sets it on a queued card, or on a taken one; the list shows it", () => {
+    write(data("next.json"), [{ at: "t", text: "a", id: "T1" }, { at: "t", text: "b", id: "T2" }]);
+    write(data("taken.json"), [{ id: "T9", text: "c", at: "t", category: "feature" }]);
+    expect(next("category", "T2", "Fix").code).toBe(0);
+    expect(read(data("next.json"))[1].category).toBe("fix");
+    expect(next("category", "1", "harness").code).toBe(0);
+    expect(read(data("next.json"))[0].category).toBe("harness");
+    expect(next().out).toContain("2. T2 [fix] b");
+    // a taken card's too (the board changes it on In progress as well)
+    expect(next("category", "T9", "research").code).toBe(0);
+    expect(read(data("taken.json"))[0].category).toBe("research");
+    // an unknown name or card changes nothing
+    expect(next("category", "T2", "bogus").code).toBe(2);
+    expect(next("category", "T77", "fix").code).toBe(2);
+    expect(read(data("next.json"))[1].category).toBe("fix");
+  });
+
+  it("category alone lists them; --new adds one and the next card can take it", () => {
+    let r = next("category");
+    expect(r.out).toContain("feature: new behaviour");
+    r = next("category", "--new", "docs", "writing for people, no code");
+    expect(r.code, r.err).toBe(0);
+    expect(next("category").out).toContain("docs: writing for people, no code");
+    expect(next("add", "a guide", "--category", "docs").code).toBe(0);
+    expect(next("category", "--new", "docs", "again").code).toBe(2);
+    expect(next("category", "--new", "perf").code).toBe(2);
+  });
+
+  it("take refuses a card with no category, naming the command; with one, taken.json carries it", () => {
+    write(data("next.json"), [{ at: "t", text: "a", id: "T5" }, { at: "t", text: "b", id: "T6", category: "fix" }]);
+    let r = next("take", "T5");
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("T5 has no category");
+    expect(r.err).toContain("ringmaster next category T5 <feature|fix|polish|harness|research>");
+    expect(read(data("next.json")).length).toBe(2);
+    r = next("take", "T6");
+    expect(r.code, r.err).toBe(0);
+    expect(read(data("taken.json"))[0]).toMatchObject({ id: "T6", category: "fix" });
+  });
+});
+
+describe("the Stop guard's reminder (T213)", () => {
+  it("names each queued card with no category and the command; none when every card has one", () => {
+    write(data("next.json"), [{ at: "t", text: "a", id: "T5", hold: held }, { at: "t", text: "b", id: "T6", hold: held, category: "fix" }]);
+    const g = guard({});
+    expect(g).toContain("1 queued card has no category: T5");
+    expect(g).toContain("ringmaster next category <id> <feature|fix|polish|harness|research>");
+    write(data("next.json"), [{ at: "t", text: "b", id: "T6", hold: held, category: "fix" }]);
+    expect(guard({})).not.toContain("no category");
+  });
+});

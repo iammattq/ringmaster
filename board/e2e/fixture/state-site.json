@@ -1,0 +1,201 @@
+{
+ "recordedAt": "2026-01-15T15:00:00.000Z",
+ "project": {
+  "name": "sample-site",
+  "root": "/fixture-site"
+ },
+ "projects": [
+  {
+   "name": "sample-app",
+   "root": "/fixture",
+   "waiting": 1,
+   "blocked": 2,
+   "working": true
+  },
+  {
+   "name": "sample-site",
+   "root": "/fixture-site",
+   "waiting": 1,
+   "blocked": 0,
+   "working": false
+  }
+ ],
+ "designer": "Sam",
+ "environments": [
+  {
+   "name": "Local",
+   "url": "http://localhost:4321"
+  },
+  {
+   "name": "Live",
+   "url": "https://site.example.com"
+  }
+ ],
+ "queue": {
+  "updated": "2026-01-15T14:30:00.000Z",
+  "decide": [
+   {
+    "id": "D3",
+    "title": "Customer quotes on the home page",
+    "q": "Should the home page carry three customer quotes under the hero, or one long one? Three scan faster; one reads as more considered.",
+    "rec": "Three",
+    "options": [
+     "Three",
+     "One"
+    ]
+   }
+  ],
+  "look": [],
+  "run": []
+ },
+ "answers": {},
+ "work": {
+  "updated": "2026-01-15T14:50:00.000Z",
+  "people": [
+   {
+    "who": "PM",
+    "now": "Planning the pricing page's launch",
+    "since": "2026-01-15T14:00:00.000Z",
+    "next": [
+     "Write the launch note"
+    ]
+   },
+   {
+    "who": "web1 (pages)",
+    "now": "S7: the pricing page's comparison table (feat/pricing)",
+    "since": "2026-01-15T13:10:00.000Z",
+    "next": []
+   },
+   {
+    "who": "web2 (content)",
+    "now": "S8: case studies, the first two (feat/case-studies)",
+    "since": "2026-01-15T12:45:00.000Z",
+    "next": []
+   }
+  ],
+  "done": [
+   "Pricing page: the three plans side by side",
+   "v1.2.0 live: the new home page",
+   "Home page hero, with the product shot",
+   "Footer links checked on every page"
+  ]
+ },
+ "todo": [
+  {
+   "at": "2026-01-15T11:00:00.000Z",
+   "text": "A changelog page",
+   "id": "T2"
+  }
+ ],
+ "next": [
+  {
+   "at": "2026-01-15T13:30:00.000Z",
+   "text": "Open Graph images for every page",
+   "id": "T3"
+  }
+ ],
+ "ids": {
+  "last": {
+   "T": 3,
+   "Q": 1,
+   "F": 4
+  },
+  "queued": {
+   "Write the launch note": "Q1"
+  },
+  "done": {
+   "Pricing page: the three plans side by side": "F4",
+   "v1.2.0 live: the new home page": "F3",
+   "Home page hero, with the product shot": "F2",
+   "Footer links checked on every page": "F1"
+  }
+ },
+ "inbox": {
+  "web1": {
+   "at": "2026-01-15T14:44:00.000Z",
+   "kind": "question",
+   "text": "Pricing: show the yearly prices first, or the monthly ones?"
+  },
+  "web2": {
+   "at": "2026-01-15T14:40:00.000Z",
+   "kind": "progress",
+   "text": "S8 step 1: the first case study's layout; next, its pull quotes"
+  }
+ },
+ "watch": {
+  "at": "2026-01-15T14:59:00.000Z",
+  "people": {
+   "web1": {
+    "state": "quiet",
+    "lastSeen": "2026-01-15T14:44:00.000Z",
+    "alive": true,
+    "branch": "feat/pricing"
+   },
+   "web2": {
+    "state": "active",
+    "lastSeen": "2026-01-15T14:58:00.000Z",
+    "alive": true,
+    "branch": "feat/case-studies"
+   }
+  },
+  "runs": [],
+  "agents": [],
+  "builds": 1
+ },
+ "release": "v0.3.0",
+ "sync": {
+  "hash": "a1b2c3d4e5",
+  "ok": true,
+  "at": "2026-01-15T14:56:00.000Z"
+ },
+ "completed": {
+  "releases": [
+   {
+    "tag": "v1.2.0",
+    "date": "2026-01-10",
+    "count": 3,
+    "gapDays": null
+   }
+  ],
+  "lines": [
+   {
+    "text": "Pricing page: the three plans side by side",
+    "id": "F4",
+    "release": null,
+    "by": "none"
+   },
+   {
+    "text": "v1.2.0 live: the new home page",
+    "id": "F3",
+    "release": "v1.2.0",
+    "by": "position"
+   },
+   {
+    "text": "Home page hero, with the product shot",
+    "id": "F2",
+    "release": "v1.2.0",
+    "by": "position"
+   },
+   {
+    "text": "Footer links checked on every page",
+    "id": "F1",
+    "release": "v1.2.0",
+    "by": "position"
+   }
+  ],
+  "stats": {
+   "releases": 1,
+   "averageGapDays": null,
+   "unreleased": 1,
+   "placed": 3,
+   "total": 4
+  }
+ },
+ "at": "2026-01-15T15:00:00.000Z",
+ "version": "a1b2c3d4e5",
+ "doorbell": {
+  "version": "a1b2c3d4e5",
+  "current": "a1b2c3d4e5",
+  "behind": false
+ }
+}

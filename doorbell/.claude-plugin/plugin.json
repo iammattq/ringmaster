@@ -1,0 +1,1 @@
+{"name": "ringmaster-doorbell", "version": "0.1.0", "description": "Wakes the Ringmaster PM when the designer acts on the board, and compacts it at finishing points", "types": "./types/index.d.ts"}

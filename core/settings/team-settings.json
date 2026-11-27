@@ -1,0 +1,43 @@
+{
+  "autoCompactWindow": 233000,
+  "permissions": {
+    "allow": [
+      "Bash(pnpm exec vitest run --maxWorkers=2 *)",
+      "Bash(pnpm exec tsc --noEmit)",
+      "Bash(pnpm typecheck)",
+      "Bash(ringmaster report *)",
+      "Bash(echo *)",
+      "Bash(uptime)",
+      "Bash(nproc)",
+      "Bash(which *)",
+      "Bash(pgrep *)",
+      "Bash(du *)",
+      "Bash(diff *)",
+      "Bash(file *)",
+      "Bash(sort)",
+      "Bash(sort -u)",
+      "Bash(sort -n)",
+      "Bash(sort -rn)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/tool-guard.mjs\"" }] }
+    ],
+    "PermissionRequest": [
+      { "matcher": ".*", "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/permission.mjs\"", "timeout": 660 }] }
+    ],
+    "PostToolUse": [
+      { "matcher": ".*", "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/member-notes.mjs\"" }, { "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/member-cap.mjs\"" }] }
+    ],
+    "PreCompact": [
+      { "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/member-cap.mjs\"" }] }
+    ],
+    "SessionStart": [
+      { "matcher": "compact", "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/member-cap.mjs\"" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/member-notes.mjs\"" }] }
+    ]
+  }
+}

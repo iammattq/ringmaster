@@ -1,0 +1,81 @@
+#!/usr/bin/env node
+// A member's commits report its progress (T86). Git runs this after each commit (post-commit), from the repo's config:
+// `ringmaster team` installs it there as `hook.ringmaster-commit` (git 2.54 and later run hooks from config; no hook
+// file, so a project's own hooks folder is untouched; an older git skips it, and report.sh still works).
+//
+//   node core/commit-hook.mjs            the hook: in a member's worktree, one progress line in its inbox (the line
+//                                        `report.sh progress` writes: the commit's subject) and its `now` on the board,
+//                                        "<task id>: <the brief's title> — <the subject, short>"
+//   node core/commit-hook.mjs install <repo>   sets the config (idempotent)
+//
+// Nothing in the main checkout or outside the team folder (core/member.mjs). Nothing for a merge commit or a commit made
+// while a rebase, `git am`, or a cherry-pick or revert of several commits is under way (git's sequencer runs no
+// post-commit for the commits a rebase replays; one made by hand mid-way is skipped too). The `now` goes on the member's
+// own card (the first word of `who`), and only when it has one: the PM sets the first at the start, and a merged or
+// cleared card stays clear. The board's `updated` is left as it is (it says when the PM last looked);
+// the member's `since` moves only when its task changes. Never fails: a commit is done before this runs.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import { BOARD, INBOX } from "./paths.mjs";
+import { isMain } from "./queue-lib.mjs";
+import { briefOf, memberAt } from "./member.mjs";
+import { tidy } from "./status.mjs";
+
+const HOOK = "hook.ringmaster-commit";
+const COMMAND = 'node "${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/commit-hook.mjs"';
+const git = (cwd, ...a) => execFileSync("git", ["-C", cwd, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+
+/** Puts the hook in `repo`'s config (shared by all its worktrees; the hook itself acts only in a member's). */
+export function install(repo) {
+  execFileSync("git", ["-C", repo, "config", "--replace-all", `${HOOK}.event`, "post-commit"]);
+  execFileSync("git", ["-C", repo, "config", "--replace-all", `${HOOK}.command`, COMMAND]);
+}
+
+/** A subject cut to `n` characters at a word, with an ellipsis. */
+export function short(s, n = 90) {
+  if (s.length <= n) return s;
+  const cut = s.slice(0, n - 1);
+  return (cut.lastIndexOf(" ") > n / 2 ? cut.slice(0, cut.lastIndexOf(" ")) : cut).replace(/[\s,;:—-]+$/, "") + "…";
+}
+
+/** The `now` line for a commit: the brief's id and title, then the subject without the codes it starts with. */
+export function nowLine(brief, subject) {
+  const ids = brief.id.split(" · ");
+  const re = /^(?:\s*(?:[·,+&/]|and)?\s*)([A-Z]{1,4}\d+[a-z]?)(?![A-Za-z0-9])/;
+  let rest = subject;
+  for (let m = re.exec(rest); m && ids.includes(m[1]); m = re.exec(rest)) rest = rest.slice(m[0].length);
+  rest = rest.replace(/^[\s:·,—-]+/, "");
+  return `${brief.id}: ${brief.title} — ${short(rest || subject)}`;
+}
+
+export function onCommit(cwd = process.cwd()) {
+  const m = memberAt(cwd);
+  if (!m) return null;
+  const gitDir = git(m.top, "rev-parse", "--absolute-git-dir");
+  // not CHERRY_PICK_HEAD or REVERT_HEAD: git leaves them in place while a single pick's or revert's post-commit runs
+  if (["rebase-merge", "rebase-apply", "sequencer"].some(d => fs.existsSync(`${gitDir}/${d}`))) return null;
+  const [parents, hash, subject] = git(m.top, "log", "-1", "--format=%P%x00%h%x00%s").split("\0");
+  if (parents.trim().split(/\s+/).length > 1 || !subject) return null;
+  fs.mkdirSync(INBOX, { recursive: true });
+  fs.appendFileSync(`${INBOX}/${m.name}.jsonl`, JSON.stringify({ at: new Date().toISOString(), kind: "progress", text: subject, commit: hash }) + "\n");
+  const brief = briefOf(m.name, m.branch);
+  if (!brief) return { line: subject };
+  const now = nowLine(brief, subject);
+  let board;
+  try { board = JSON.parse(fs.readFileSync(BOARD, "utf8")); } catch { return { line: subject }; }
+  // the member's own card only (eng1 is never eng10's), and only while it's on something: a merged or cleared card
+  // stays clear
+  const p = (board.people ?? []).find(x => String(x.who).split(" ")[0] === m.name);
+  if (!p?.now) return { line: subject };
+  if (!String(p.now ?? "").startsWith(`${brief.id}:`)) p.since = new Date().toISOString();
+  p.now = now;
+  const tmp = `${BOARD}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(tidy(board), null, 2) + "\n");
+  fs.renameSync(tmp, BOARD);
+  return { line: subject, now };
+}
+
+if (isMain(import.meta.url)) {
+  if (process.argv[2] === "install") install(process.argv[3] ?? process.cwd());
+  else try { onCommit(); } catch {}
+}

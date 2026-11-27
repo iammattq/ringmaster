@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": ["Bash(ringmaster checkin)", "Bash(ringmaster merge *)", "Bash(ringmaster done *)", "Bash(ringmaster next *)", "Bash(ringmaster looks *)", "Bash(ringmaster status *)", "Bash(ringmaster answer *)", "Bash(ringmaster reply *)", "Bash(git merge --no-ff feature/*)"]
+  },
+  "hooks": {
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/pm-guard.mjs\"" }] }
+    ],
+    "PreCompact": [
+      { "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/pre-compact.mjs\"" }] }
+    ],
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/session-context.mjs\"" }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Agent|SendMessage|Bash|Write|AskUserQuestion", "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/tool-guard.mjs\"" }] }
+    ],
+    "SubagentStop": [
+      { "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/tool-guard.mjs\"" }] }
+    ]
+  }
+}

@@ -1,0 +1,466 @@
+#!/usr/bin/env node
+// The board server: `ringmaster board`. One server, on localhost only (D212), for every registered project; the data
+// files' one writer. See core/types.d.ts for the API:
+//   GET  /api/state?project=<name>    the board (BoardState)
+//   WS   /api/live?project=<name>     a fresh state whenever a data file changes, the pulse every few seconds
+//   POST /api/action?project=<name>   a BoardAction; replies ActionReply
+//   GET  /api/file?project=&path=     an image or video a queue item names (a look's screenshot or target, an item's
+//                                     link): only those paths, only those types (checked by their bytes), with range
+//                                     requests so a video can seek
+//   POST /api/upload?project=         a to-do's image (D257), its bytes as the body (image/png, image/jpeg, image/webp or
+//                                     image/svg+xml): 5 MB at most, PNG, JPEG, WebP or SVG (T200) by its bytes; or a screen
+//                                     recording (T229: video/mp4, video/quicktime or video/webm), 30 MB at most, MP4, MOV or
+//                                     WebM by its bytes; kept in <data>/attachments/; replies
+//                                     { ok, image } with its path from the data folder, for a `todo` or `edit` action's `images`
+//   GET  /api/attachment?project=&path=   a to-do's image or recording, by that path (a recording in ranges); an SVG with a CSP
+//                                     that runs and loads nothing
+//   POST /api/client-error            an open page's error (T62: board/src/report.ts), written to this server's journal
+//                                     with the page's version and user agent; JSON, 8 KB at most, 30 a minute a page
+//                                     (core/board/client-error.mjs), and an incident on the metrics log of the machine's
+//                                     Ringmaster project (`source`; T180, area board), unless read-only
+//   GET  /api/usage                   the designer's Claude and Codex usage against their limits (T184), from the board's
+//                                     own collector's cache (T188, core/board/usage-collect.mjs; the fixture folder when
+//                                     RINGMASTER_USAGE_DIR is set): { claude, codex }, each trimmed, or null while it has
+//                                     none (core/board/usage.mjs)
+//   GET  /…                           the page, built into <harness copy>/board/dist by `ringmaster sync`; a missing
+//                                     /assets/ file is a 404, never the page (a reload's asset check, board/src/update.ts)
+// The port is the machine config's `port` (default 4777); RINGMASTER_BOARD_PORT (0: any free port), RINGMASTER_BOARD_DIST and
+// RINGMASTER_BOARD_PULSE_MS override.
+// `--read-only` writes nothing at all (no action, no card numbers, no folders: the switch-over's step 2, the board beside
+// a project's live files); `--project <dir>` serves that project alone, registered or not.
+// Updates: a server started from a harness release (HARNESS/releases/<hash>, as `ringmaster board` from the installed
+// copy is) restarts itself when `ringmaster sync` moves HARNESS/current to a newer release. It stops taking actions
+// (503, "updating"), lets the ones in flight finish, closes its sockets, and exits: under systemd
+// (ringmaster-board.service) the unit starts the new version; started by hand, it starts the new version itself.
+// The state carries the server's `version`, so an open page can tell that it should reload.
+// Requests must name this server as their Host, and a write or a socket must come from its own page (Origin), so
+// another site open in the browser can neither read the board nor act on it. The phone (RM3): `tailscale serve` on
+// this machine proxies https://<its tailnet name> to the board, still bound to 127.0.0.1; the machine config's
+// `remoteHost` names that tailnet name, and only then is it accepted too, as Host and as an https Origin.
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { HARNESS, MACHINE, PROJECT, projectPaths } from "../paths.mjs";
+import { isMain, readJson } from "../queue-lib.mjs";
+import { IMAGE, RECORDING, SVG_CSP, TAKES, apply, imageFile, imageKind, saveImage, tooBig, videoKind } from "./actions.mjs";
+import { pulse } from "./pulse.mjs";
+import { check as notifyCheck, checkRepeats, silence, silenceUntil } from "./notify.mjs";
+import { desktopOn, desktopSender } from "./desktop.mjs";
+import { pushChannel, pushDir, subjectFor, subscribe, unsubscribe } from "./push.mjs";
+import { projects, readState } from "./state.mjs";
+import { accept } from "./ws.mjs";
+import { clientOf, journalText, MOST_BYTES, rateLimitBy } from "./client-error.mjs";
+import { countHandover, incident, sourceData } from "../metrics-events.mjs";
+import { readUsage, servedUsage, usageDir } from "./usage.mjs";
+import { claudeCacheFile, collector } from "./usage-collect.mjs";
+import { currentVersion, ownVersion } from "../version.mjs";
+import { spawn } from "node:child_process";
+
+/** This server's harness release, or null when it runs from a checkout (then it never restarts itself). */
+export const VERSION = ownVersion(import.meta.url);
+
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2", ".json": "application/json", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json" };
+const IMAGES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".avif": "image/avif" };
+const VIDEOS = { ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm" };
+
+/** The file at `asked` when a current queue item names it (a look's screenshot, target or recording, any item's link or links,
+ *  as a path or file:// URL, absolute or from the project) and it is an image or a video; else null. */
+function itemFile(root, asked) {
+  const p = projectPaths(root);
+  const q = readJson(p.queue, {});
+  const named = [];
+  for (const k of ["decide", "look", "run"]) for (const it of q[k] ?? []) {
+    named.push(it.screenshot, it.target, it.recording, it.link, ...(it.links ?? []).map(l => l?.url));
+  }
+  const local = (s) => (typeof s === "string" && !/^https?:/.test(s) ? path.resolve(root, s.replace(/^file:\/\//, "")) : null);
+  const want = local(asked);
+  const ext = want ? path.extname(want).toLowerCase() : "";
+  if (!want || !(IMAGES[ext] || VIDEOS[ext])) return null;
+  let real, home;
+  try { real = fs.realpathSync(want); home = fs.realpathSync(root); } catch { return null; }
+  // a link may not lead out of the project: outside it, the path must be the file itself, with no link on the way
+  if (real !== want && !real.startsWith(home + path.sep)) return null;
+  const ok = named.map(local).filter(Boolean).some(n => { try { return fs.realpathSync(n) === real; } catch { return false; } });
+  if (!ok || !fs.statSync(real).isFile() || !(IMAGES[ext] ? looksLikeImage(real) : looksLikeVideo(real))) return null;
+  return real;
+}
+
+/** The file's first bytes are an image's (png, jpeg, gif, webp, avif): the extension alone isn't trusted. */
+function looksLikeImage(file) {
+  const b = Buffer.alloc(16);
+  let n = 0;
+  try { const fd = fs.openSync(file, "r"); n = fs.readSync(fd, b, 0, 16, 0); fs.closeSync(fd); } catch { return false; }
+  const s = b.subarray(0, n).toString("latin1");
+  return s.startsWith("\x89PNG\r\n\x1a\n") || s.startsWith("\xff\xd8\xff") || s.startsWith("GIF8")
+    || (s.startsWith("RIFF") && s.slice(8, 12) === "WEBP") || (s.slice(4, 8) === "ftyp" && /^avi[fs]$/.test(s.slice(8, 12)));
+}
+
+/** A file's first `n` bytes (fewer when it is shorter; none when it can't be read). */
+function firstBytes(file, n) {
+  const b = Buffer.alloc(n);
+  let got = 0;
+  try { const fd = fs.openSync(file, "r"); got = fs.readSync(fd, b, 0, n, 0); fs.closeSync(fd); } catch { return Buffer.alloc(0); }
+  return b.subarray(0, got);
+}
+
+/** The file's first bytes are a video's (mp4/mov: an ftyp box that isn't an AVIF image; webm: EBML). */
+function looksLikeVideo(file) {
+  const b = Buffer.alloc(12);
+  let n = 0;
+  try { const fd = fs.openSync(file, "r"); n = fs.readSync(fd, b, 0, 12, 0); fs.closeSync(fd); } catch { return false; }
+  const s = b.subarray(0, n).toString("latin1");
+  return (s.slice(4, 8) === "ftyp" && !/^avi[fs]$/.test(s.slice(8, 12))) || s.startsWith("\x1a\x45\xdf\xa3");
+}
+
+/** Sends a file, honouring one `Range: bytes=a-b` (what a video element asks for to seek); else the whole file. */
+function sendFile(req, res, file, type, extra = {}) {
+  const size = fs.statSync(file).size;
+  const head = { "content-type": type, "cache-control": "no-store", "accept-ranges": "bytes", "x-content-type-options": "nosniff", ...extra };
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? "").trim());
+  if (m && (m[1] || m[2])) {
+    let start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+    let end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+    if (start >= size || start > end) { res.writeHead(416, { ...head, "content-range": `bytes */${size}` }); res.end(); return; }
+    res.writeHead(206, { ...head, "content-range": `bytes ${start}-${end}/${size}`, "content-length": end - start + 1 });
+    if (req.method === "HEAD") { res.end(); return; }
+    fs.createReadStream(file, { start, end }).pipe(res);
+    return;
+  }
+  res.writeHead(200, { ...head, "content-length": size });
+  if (req.method === "HEAD") { res.end(); return; }
+  fs.createReadStream(file).pipe(res);
+}
+
+const PLACEHOLDER = `<!doctype html><meta charset="utf-8"><title>Ringmaster</title><body style="font:14px system-ui;padding:2rem">The board's page isn't built yet: <code>ringmaster sync</code> builds it. The API is up: <a href="/api/state">/api/state</a>.</body>`;
+
+/**
+ * Starts the server. Returns { port, close() } once it listens.
+ * @param {{ port?: number, dist?: string, pulseMs?: number }} [o]
+ */
+export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 3000), senders = null, desktopSend = null, pushLib = null, readOnly = false, project = "", plusRegistered = false, onUpdate = null, remoteHost = MACHINE.remoteHost ?? "", port = Number(process.env.RINGMASTER_BOARD_PORT || MACHINE.port || 4777), dist = process.env.RINGMASTER_BOARD_DIST || `${HARNESS}/current/board/dist`, pulseMs = Number(process.env.RINGMASTER_BOARD_PULSE_MS || 3000), usage = null } = {}) {
+  /** The projects served: the registered ones, else the one this was started in. */
+  const one = (root) => [{ name: projectPaths(root).name, root: path.resolve(root) }];
+  // --project serves that one alone; with --plus-registered, beside the registered ones (a switch-over: a project served
+  // through a config from elsewhere until it is registered itself)
+  const all = () => {
+    if (project && plusRegistered) { const r = projects(), me = one(project)[0]; return [me, ...r.filter(p => path.resolve(p.root) !== me.root)]; }
+    if (project) return one(project);
+    const r = projects(); return r.length ? r : PROJECT ? one(PROJECT) : [];
+  };
+  const read = (root) => ({ ...readState(root, { readOnly }), version: VERSION });
+  let draining = false, inFlight = 0;
+  const pick = (url) => { const name = url.searchParams.get("project"), list = all(); return name ? list.find(p => p.name === name) : list[0]; };
+  const clients = new Map(); // root -> Set<socket>
+  const pages = new Map(); // socket -> { project, v }: the page version each open page said it runs
+  const watchers = new Map(); // root -> { close() }
+  let actual = port;
+
+  const push = (root) => {
+    const set = clients.get(root);
+    if (!set?.size) return;
+    let msg;
+    try { msg = JSON.stringify({ type: "state", state: read(root) }); } catch (e) { console.error("board: state failed:", e); return; }
+    for (const c of set) c.send(msg);
+  };
+  /** Watches a project's data folder and inbox while anyone is looking at it; a change pushes a fresh state. */
+  function watch(root) {
+    if (watchers.has(root)) return;
+    const p = projectPaths(root);
+    let timer = null;
+    const soon = () => { clearTimeout(timer); timer = setTimeout(() => push(root), 100); };
+    const ws = [];
+    for (const d of [p.data, p.inbox]) { try { if (!readOnly) fs.mkdirSync(d, { recursive: true }); ws.push(fs.watch(d, soon)); } catch {} }
+    try { ws.push(fs.watch(HARNESS, (_e, f) => { if (f === "sync.json") soon(); })); } catch {}
+    const beat = setInterval(() => {
+      const set = clients.get(root);
+      if (!set?.size) return;
+      let msg; try { msg = JSON.stringify({ type: "pulse", live: pulse(p) }); } catch { return; }
+      for (const c of set) c.send(msg);
+    }, pulseMs);
+    watchers.set(root, { close: () => { clearTimeout(timer); clearInterval(beat); for (const w of ws) w.close(); } });
+  }
+
+  // the tailnet name, when configured: as tailscale serve passes it on (with or without :443), and from https only
+  const remote = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(remoteHost) ? remoteHost.toLowerCase() : "";
+  const hostOk = (req) => {
+    const h = String(req.headers.host ?? "").toLowerCase();
+    return h === `localhost:${actual}` || h === `127.0.0.1:${actual}` || (!!remote && (h === remote || h === `${remote}:443`));
+  };
+  const originOk = (req) => {
+    const o = req.headers.origin;
+    return !o || o === `http://localhost:${actual}` || o === `http://127.0.0.1:${actual}` || (!!remote && String(o).toLowerCase() === `https://${remote}`);
+  };
+  const reportsOk = rateLimitBy();
+  /** T62: an open page's error, written to the journal (core/board/client-error.mjs). JSON only, so another site's
+   *  plain form can't post one; small; RATE a minute per page (its `client` id), so one page in a loop neither floods
+   *  the journal nor silences the others; ALL_RATE across every page. */
+  function clientError(req, res) {
+    if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) { req.resume(); return json(res, 415, { ok: false, error: "JSON only" }); }
+    if (Number(req.headers["content-length"]) > MOST_BYTES) { req.resume(); res.setHeader("connection", "close"); return json(res, 413, { ok: false, error: "too big" }); }
+    let body = "", over = false;
+    req.on("data", (d) => { if (over) return; body += d; if (body.length > MOST_BYTES) { over = true; res.setHeader("connection", "close"); json(res, 413, { ok: false, error: "too big" }); res.once("finish", () => req.destroy()); } });
+    req.on("end", () => {
+      if (over) return;
+      let r = null, text = null;
+      try { r = JSON.parse(body); text = journalText(r, req.headers["user-agent"]); } catch {}
+      if (text && !reportsOk(clientOf(r))) return json(res, 429, { ok: false, error: "too many reports: try later" });
+      if (!text) return json(res, 400, { ok: false, error: "not an error report" });
+      console.error(text);
+      // a board incident (T180): the board is the machine's, so the Ringmaster project's log takes it
+      const data = readOnly ? "" : sourceData(MACHINE, projectPaths);
+      if (data) incident(data, "board", text.split("\n")[0].replace(/^board: /, ""));
+      json(res, 200, { ok: true });
+    });
+  }
+  const json = (res, code, v) => { res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(v)); };
+
+  // a request the handler can't make sense of (a malformed %-escape, say) is a 400, never a crash: any page open in
+  // the browser can send one to localhost
+  const server = http.createServer((req, res) => {
+    try { handle(req, res); }
+    catch (e) {
+      if (!res.headersSent) { res.writeHead(400, { "content-type": "text/plain" }); res.end("bad request"); }
+      else res.destroy();
+    }
+  });
+  function handle(req, res) {
+    if (!hostOk(req)) { res.writeHead(421); res.end("wrong host"); return; }
+    const url = new URL(req.url ?? "/", `http://localhost:${actual}`);
+    if (url.pathname.startsWith("/api/")) {
+      if (!originOk(req)) return json(res, 403, { ok: false, error: "not from the board" });
+      if (url.pathname.startsWith("/api/push")) return pushApi(req, res, url);
+      if (url.pathname === "/api/client-error" && req.method === "POST") return clientError(req, res);
+      if (url.pathname === "/api/silence" && req.method === "POST") return silenceApi(req, res, url);
+      if (url.pathname === "/api/usage" && req.method === "GET") return json(res, 200, usageDir() ? readUsage() : servedUsage(usage?.records()));
+      const proj = pick(url);
+      if (!proj) return json(res, 404, { ok: false, error: "no such project" });
+      if (url.pathname === "/api/state" && req.method === "GET") return json(res, 200, read(proj.root));
+      if (url.pathname === "/api/file" && (req.method === "GET" || req.method === "HEAD")) {
+        const file = itemFile(proj.root, url.searchParams.get("path") ?? "");
+        if (!file) return json(res, 404, { ok: false, error: "not an image or video a queue item names" });
+        const ext = path.extname(file).toLowerCase();
+        return sendFile(req, res, file, IMAGES[ext] ?? VIDEOS[ext]);
+      }
+      if (url.pathname === "/api/attachment" && (req.method === "GET" || req.method === "HEAD")) {
+        const file = imageFile(proj.root, url.searchParams.get("path") ?? "");
+        // a recording (T229): its first bytes say which, and it is sent in ranges as a video element asks
+        const video = file && /\.(mp4|mov|webm)$/.test(file) ? videoKind(firstBytes(file, 64)) : "";
+        if (video) return sendFile(req, res, file, VIDEOS["." + video]);
+        // the first bytes tell a raster image; only when they don't (or the name says .svg) is the whole file read
+        let kind = file && !/\.(mp4|mov|webm)$/.test(file) ? imageKind(firstBytes(file, 16)) : "";
+        if (file && (!kind || file.endsWith(".svg"))) kind = imageKind(fs.readFileSync(file));
+        if (!file || !["png", "jpg", "webp", "svg"].includes(kind)) return json(res, 404, { ok: false, error: "no such image" });
+        // an SVG can carry script (T200): kept as uploaded, served so that even opened in its own tab it runs nothing and
+        // fetches nothing; the board itself shows it only through <img>, which never runs it
+        if (kind === "svg") return sendFile(req, res, file, "image/svg+xml", { "content-security-policy": SVG_CSP });
+        return sendFile(req, res, file, IMAGES["." + kind]);
+      }
+      if (url.pathname === "/api/upload" && req.method === "POST") {
+        // a type a plain form can't send, so another site can't post one without the browser asking this server first
+        // a screen recording (T229) is sent as video/mp4, video/quicktime or video/webm, and has its own limit
+        const type = String(req.headers["content-type"] ?? "").split(";")[0].trim();
+        const recording = /^video\/(mp4|quicktime|webm)$/.test(type);
+        if (!recording && !/^image\/(png|jpeg|webp|svg\+xml)$/.test(type)) return json(res, 400, { ok: false, error: type.startsWith("video/") ? TAKES.video : TAKES.image });
+        const most = recording ? RECORDING.bytes : IMAGE.bytes;
+        if (readOnly) return json(res, 403, { ok: false, error: "the board is read-only" });
+        if (draining) return json(res, 503, { ok: false, error: "the board is updating: try again in a moment" });
+        const told = Number(req.headers["content-length"]);
+        if (tooBig(told, recording)) { res.setHeader("connection", "close"); return json(res, 413, { ok: false, error: tooBig(told, recording) }); }
+        inFlight++;
+        res.on("close", () => inFlight--);
+        const parts = []; let size = 0, over = false;
+        req.on("data", (d) => {
+          if (over) return;
+          size += d.length;
+          if (size > most) { over = true; parts.length = 0; res.setHeader("connection", "close"); json(res, 413, { ok: false, error: `That ${recording ? "recording" : "image"} is over ${most / 1024 / 1024} MB, the most` }); res.once("finish", () => req.destroy()); return; }
+          parts.push(d);
+        });
+        req.on("end", () => {
+          if (over) return;
+          const r = saveImage(proj.root, Buffer.concat(parts), recording);
+          json(res, r.error ? 400 : 200, r.error ? { ok: false, error: r.error } : { ok: true, image: r.image });
+        });
+        return;
+      }
+      if (url.pathname === "/api/version" && req.method === "GET") return json(res, 200, { version: VERSION, current: currentVersion(), pages: [...pages.values()] });
+      if (url.pathname === "/api/action" && req.method === "POST") {
+        if (!originOk(req) || !String(req.headers["content-type"] ?? "").startsWith("application/json")) return json(res, 403, { ok: false, error: "not from the board" });
+        if (readOnly) return json(res, 403, { ok: false, error: "the board is read-only", state: read(proj.root) });
+        if (draining) return json(res, 503, { ok: false, error: "the board is updating: try again in a moment" });
+        inFlight++;
+        res.on("close", () => inFlight--);
+        let body = "";
+        req.on("data", (d) => { body += d; if (body.length > 1e6) req.destroy(); });
+        req.on("end", () => {
+          let error;
+          try { error = apply(proj.root, JSON.parse(body)); } catch (e) { error = `bad action: ${e.message}`; }
+          const state = read(proj.root);
+          json(res, error ? 400 : 200, error ? { ok: false, error, state } : { ok: true, state });
+        });
+        return;
+      }
+      return json(res, 404, { ok: false, error: "no such endpoint" });
+    }
+    // the page
+    const rel = path.normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, "");
+    let file = path.join(dist, rel === "/" ? "index.html" : rel);
+    if (!file.startsWith(dist + path.sep) && file !== dist) { res.writeHead(403); res.end(); return; }
+    const missing = !fs.existsSync(file) || fs.statSync(file).isDirectory();
+    // an asset another version named (an old page's chunk, or a page checking a new one before it reloads): a 404, not
+    // the page with a 200, which a script tag would take for a script (T62)
+    if (missing && rel.startsWith("/assets/")) { res.writeHead(404, { "content-type": "text/plain" }); res.end("no such asset"); return; }
+    if (missing) file = path.join(dist, "index.html");
+    if (!fs.existsSync(file)) { res.writeHead(200, { "content-type": MIME[".html"] }); res.end(PLACEHOLDER); return; }
+    // the page itself is asked for afresh each time (its asset names change with each version); the hashed assets may be kept
+    const fresh = path.basename(file) === "index.html" ? { "cache-control": "no-cache" } : {};
+    res.writeHead(200, { "content-type": MIME[path.extname(file)] ?? "application/octet-stream", ...fresh });
+    fs.createReadStream(file).pipe(res);
+  }
+
+  /** Silence (T187): POST /api/silence { project?, key, for: "1h" | "4h" | "tomorrow" | "off" } (or `until`, ms), JSON
+   *  from the board's page or its service worker (an alert's action): `key`'s repeat alerts stop until then; the item
+   *  stays. Open pages get the new state. */
+  function silenceApi(req, res, url) {
+    if (!originOk(req) || !String(req.headers["content-type"] ?? "").startsWith("application/json")) { req.resume(); return json(res, 403, { ok: false, error: "not from the board" }); }
+    if (readOnly) { req.resume(); return json(res, 403, { ok: false, error: "the board is read-only" }); }
+    let body = "";
+    req.on("data", (d) => { body += d; if (body.length > 1e4) req.destroy(); });
+    req.on("end", () => {
+      let v;
+      try { v = JSON.parse(body); } catch { return json(res, 400, { ok: false, error: "bad request" }); }
+      const proj = typeof v?.project === "string" && v.project ? all().find(p => p.name === v.project) : pick(url);
+      if (!proj) return json(res, 404, { ok: false, error: "no such project" });
+      const until = v?.for === "off" ? 0 : typeof v?.for === "string" ? silenceUntil(v.for) : Number(v?.until);
+      if (until === null) return json(res, 400, { ok: false, error: "silence for 1h, 4h, tomorrow or off" });
+      const error = silence(proj.name, v?.key, until);
+      if (error) return json(res, 400, { ok: false, error });
+      push(proj.root);
+      json(res, 200, { ok: true, until: until > Date.now() ? new Date(until).toISOString() : null });
+    });
+  }
+
+  /** The phone's subscriptions (T59): GET /api/push?project= { on, key, desktop: whether the laptop shows them itself,
+   *  desktopOn: whether it does for that project (T108) }; POST /api/push/subscribe { subscription } and
+   *  /api/push/unsubscribe { endpoint }, JSON from the board's own page. */
+  function pushApi(req, res, url) {
+    if (url.pathname === "/api/push" && req.method === "GET") {
+      const proj = desktop ? pick(url) : null;
+      const desktopNow = !!proj && desktopOn(projectPaths(proj.root).data);
+      void pushing.then(c => json(res, 200, { on: !!c, key: c?.key ?? null, desktop: !!desktop, desktopOn: desktopNow }));
+      return;
+    }
+    const kind = { "/api/push/subscribe": "subscribe", "/api/push/unsubscribe": "unsubscribe" }[url.pathname];
+    if (!kind || req.method !== "POST") return json(res, 404, { ok: false, error: "no such endpoint" });
+    if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) return json(res, 403, { ok: false, error: "not from the board" });
+    if (readOnly) return json(res, 403, { ok: false, error: "the board is read-only" });
+    let body = "";
+    req.on("data", (d) => { body += d; if (body.length > 1e4) req.destroy(); });
+    req.on("end", () => {
+      let v;
+      try { v = JSON.parse(body); } catch { return json(res, 400, { ok: false, error: "bad request" }); }
+      if (kind === "unsubscribe") { unsubscribe(pushDir(), String(v?.endpoint ?? "")); return json(res, 200, { ok: true }); }
+      const error = subscribe(pushDir(), v?.subscription);
+      json(res, error ? 400 : 200, error ? { ok: false, error } : { ok: true });
+    });
+  }
+
+  server.on("upgrade", (req, socket) => {
+    try { upgrade(req, socket); } catch { socket.destroy(); }
+  });
+  function upgrade(req, socket) {
+    const url = new URL(req.url ?? "/", `http://localhost:${actual}`);
+    const proj = url.pathname === "/api/live" && hostOk(req) && originOk(req) ? pick(url) : null;
+    const c = proj ? accept(req, socket) : null;
+    if (!c) { socket.end("HTTP/1.1 400 Bad Request\r\n\r\n"); return; }
+    if (!clients.has(proj.root)) clients.set(proj.root, new Set());
+    clients.get(proj.root).add(c);
+    pages.set(c, { project: proj.name, v: url.searchParams.get("v") });
+    c.onClose(() => { clients.get(proj.root)?.delete(c); pages.delete(c); });
+    watch(proj.root);
+    try { c.send(JSON.stringify({ type: "state", state: read(proj.root) })); } catch {}
+  }
+
+  // notifications (T59): every project served, every few seconds, whether or not a page is open; never when read-only
+  // the phone's channel: web-push, loaded once (missing, the phone's notifications are off and the board runs on)
+  const off = readOnly || process.env.RINGMASTER_NOTIFY === "off";
+  const pushing = off ? Promise.resolve(null) : (pushLib ? Promise.resolve(pushLib) : import("web-push").then(m => m.default ?? m))
+    .then(lib => pushChannel({ lib, subject: subjectFor(remote) }))
+    .catch(e => { console.error(`board: phone notifications off: ${e.message}`); return null; });
+  // the laptop's channel (`desktopSend` stands in for notify-send in the tests); per project, skipped while the
+  // laptop's Notifications switch is off (T108: settings.json `desktopNotify`, read at each send)
+  const silenceFrom = (n, choice) => { const u = silenceUntil(choice); const e = u === null ? "no such choice" : silence(n.project, n.key, u); if (e) console.error(`board: silence failed: ${e}`); else { const x = all().find(p => p.name === n.project); if (x) push(x.root); } };
+  const desktop = off ? null : desktopSend ?? (senders ? null : desktopSender({ silence: silenceFrom }));
+  const desktopIfOn = (n) => { const x = all().find(p => p.name === n.project); if (!x || desktopOn(projectPaths(x.root).data)) desktop(n); };
+  const channels = off ? [] : [desktop && desktopIfOn, ...(senders ?? [(n) => void pushing.then(c => c?.send(n))])].filter(Boolean);
+  const announce = () => {
+    const list = all().map(x => ({ ...x, p: projectPaths(x.root) }));
+    const out = (n) => {
+      const at = `/?project=${encodeURIComponent(n.project)}&open=${encodeURIComponent(n.id)}`;
+      for (const send of channels) { try { send({ ...n, path: at, url: `http://localhost:${actual}${at}` }); } catch (e) { console.error("board: notify failed:", e); } }
+    };
+    notifyCheck(list, out);
+    // blocked items again, hourly, until they clear or are silenced (T187)
+    checkRepeats(list, out);
+  };
+  const notifier = channels.length ? setInterval(() => { try { announce(); } catch (e) { console.error("board: notify failed:", e); } }, notifyMs) : null;
+
+  const close = () => new Promise(r => {
+    clearInterval(notifier);
+    usage?.stop();
+    for (const set of clients.values()) for (const c of set) c.close();
+    for (const w of watchers.values()) w.close();
+    clearInterval(versionCheck);
+    try { versionWatch?.close(); } catch {}
+    server.close(() => r());
+    server.closeAllConnections?.();
+  });
+
+  /** A newer release is current: stop taking actions, let those in flight finish (5 s at most), close, hand over. */
+  let versionWatch = null, versionCheck = null;
+  async function update() {
+    if (draining) return;
+    draining = true;
+    for (let i = 0; i < 50 && inFlight > 0; i++) await new Promise(r => setTimeout(r, 100));
+    await close();
+    (onUpdate ?? handOver)();
+  }
+  const check = () => { const cur = currentVersion(); if (VERSION && cur && cur !== VERSION) void update(); };
+
+  // the port may still be held for a moment by the version this one replaces: try for 10 s
+  return new Promise((resolve, reject) => {
+    let tries = 0;
+    const listen = () => server.listen(port, "127.0.0.1");
+    server.on("error", (e) => { if (e.code === "EADDRINUSE" && port !== 0 && ++tries < 50) setTimeout(listen, 200); else reject(e); });
+    server.on("listening", () => {
+      actual = server.address().port;
+      if (VERSION) {
+        try { versionWatch = fs.watch(HARNESS, (_e, f) => { if (f === "current" || f === "sync.json") check(); }); } catch {}
+        versionCheck = setInterval(check, 5000);
+        check();
+      }
+      resolve({ port: actual, close });
+    });
+    listen();
+  });
+}
+
+/** After an update: under systemd the unit starts the new version (the process just ends, and the handover is counted,
+ *  so the watchdog doesn't log systemd's restart as a breakage, T202); by hand, start it here. */
+function handOver() {
+  if (process.env.INVOCATION_ID) countHandover();
+  else {
+    const child = spawn(`${HARNESS}/current/bin/ringmaster`, ["board", ...process.argv.slice(2)], { detached: true, stdio: "ignore", env: process.env });
+    child.unref();
+  }
+  console.log(`ringmaster board: ${VERSION} hands over to ${currentVersion()}`);
+  process.exit(0);
+}
+
+if (isMain(import.meta.url)) {
+  const argv = process.argv.slice(2), at = argv.indexOf("--project");
+  const opts = { readOnly: argv.includes("--read-only"), project: at >= 0 ? argv[at + 1] ?? "" : "", plusRegistered: argv.includes("--plus-registered") };
+  if ((at >= 0 && !opts.project) || (opts.plusRegistered && !opts.project)) { console.error("usage: ringmaster board [--read-only] [--project <dir> [--plus-registered]]"); process.exit(2); }
+  // the usage ring's collector (T188): the board process's alone, so the tests' servers never spawn codex or read a login
+  start({ ...opts, usage: usageDir() ? null : collector({ cacheFile: claudeCacheFile() }) }).then(({ port }) => console.log(`ringmaster board: http://localhost:${port}${opts.readOnly ? " (read-only)" : ""}`))
+    .catch(e => { console.error(`ringmaster board: ${e.code === "EADDRINUSE" ? "the port is in use (is the board running already?)" : e.message}`); process.exit(1); });
+}

@@ -1,0 +1,7 @@
+node_modules/
+# the private notes (the ringmaster-notes repo, checked out or linked here): ledger, briefs, reports, board data
+private/
+# leftovers from before RS1 (copies live in private/)
+KICKOFF.md
+docs/
+.ringmaster/inbox/

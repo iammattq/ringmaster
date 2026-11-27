@@ -1,0 +1,18 @@
+{
+ "questions": [
+  {
+   "id": "Q3",
+   "at": "2026-01-15T14:12:00.000Z",
+   "text": "Why did the search work stall yesterday afternoon?",
+   "answer": {
+    "at": "2026-01-15T14:16:00.000Z",
+    "text": "eng2 was waiting on the large fixture to index: the first run took **52 minutes**, so nothing moved on the branch.\n\nWhat changed since:\n\n- the index is now cached between runs (`perf/search`, 95m ago)\n- the next run should take about 4 minutes\n\nIf it stalls again I can split the fixture; say the word."
+   }
+  },
+  {
+   "id": "Q4",
+   "at": "2026-01-15T14:54:00.000Z",
+   "text": "Is the billing empty state using the new illustration?"
+  }
+ ]
+}

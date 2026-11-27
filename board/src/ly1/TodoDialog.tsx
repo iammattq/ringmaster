@@ -1,0 +1,173 @@
+// A to-do's dialog (T23, T29; D257, D270): the "+" on To do grows into it to add one, and a to-do's card grows into it
+// to edit one. A large text area for the idea, and its images: pasted (Ctrl+V / Cmd+V anywhere while the dialog is
+// open) or picked with Add image (the photo library on the phone, a file picker on desktop), shown as thumbnails with
+// an ×, each opening in a new tab. Up to 4, 5 MB each, PNG, JPEG, WebP or SVG (T200: shown only through <img>, never
+// inline, so its script never runs); the server keeps them (POST /api/upload) and checks again. T229: an idea's dialog
+// takes screen recordings too (Add image or video; MP4, MOV or WebM, 30 MB), within the same 4, shown as a thumbnail of
+// the first frame with a play mark and its length (VideoThumb); a question's takes images only. The actions are the caller's (Add), or an idea's own (IdeaActions: Queue, Assess, Start, Drop).
+import { Button, TextArea } from '@levain/ui-react';
+import { ImagePlus, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { attachmentSrc, IMAGE, isRecording, RECORDING, upload } from '../api';
+import { ImageThumb } from '../ImageViewer';
+import { VideoThumb } from '../VideoThumb';
+
+/** A to-do's most characters (core/board/actions.mjs MAX.todo): the field says so before the server refuses. */
+export const TODO_MAX = 2000;
+const fmt = (n: number) => n.toLocaleString('en-CA');
+export const fits = (text: string) => text.trim().length <= TODO_MAX;
+/** The cap's line: the error past it, a quiet count near it, nothing otherwise. A question's cap is the same 2,000
+ *  (core/board/questions.mjs MAX_QUESTION). */
+const capError = (text: string, noun: Noun) => { const n = text.trim().length; return n > TODO_MAX ? `This ${noun} is ${fmt(n)} characters; the most is ${fmt(TODO_MAX)}.` : ''; };
+const capCount = (text: string) => { const n = text.trim().length; return n > TODO_MAX * 0.9 && n <= TODO_MAX ? `${fmt(n)} / ${fmt(TODO_MAX)}` : ''; };
+const muted = 'text-[var(--color-text-muted)]';
+const frame = 'h-24 w-32 rounded-[var(--radius-md)] border border-[var(--color-border-subtle)]';
+
+/** What the fields hold: an idea (Add idea, an idea's dialog) or a question (Ask a question, T80). */
+type Noun = 'idea' | 'question';
+const FIELD: Record<Noun, { label: string; placeholder: string; rows: number; holds: string }> = {
+  idea: { label: 'Idea', placeholder: "What's the idea? Paste a screenshot to attach it.", rows: 8, holds: 'An idea' },
+  question: { label: 'Question', placeholder: 'Ask the PM. Paste a screenshot to attach it.', rows: 5, holds: 'A question' },
+};
+
+/**
+ * An idea's actions: Queue, Assess (T99: a feasibility read asked of the PM, in levain's info tone; off while the idea's
+ * assessment waits on its answer), Start, Drop. `ok` is false while the text is past its cap or an image is uploading.
+ */
+export function IdeaActions({ ok, assessing, queue, assess, start, drop }: {
+  ok: boolean; assessing: boolean; queue: () => void; assess: () => void; start: () => void; drop: () => void
+}) {
+  return (
+    <div className="flex flex-wrap gap-3xs" data-dialog-actions>
+      <Button size="sm" variant="primary" disabled={!ok} onClick={queue}>Queue</Button>
+      <Button size="sm" variant="outline" className="assess-button" disabled={!ok || assessing} data-assess-button
+        title={assessing ? 'Being assessed: the answer shows on the card' : 'Ask the PM for a first read on feasibility'} onClick={assess}>Assess</Button>
+      <Button size="sm" variant="outline" disabled={!ok} onClick={start}>Start</Button>
+      <Button size="sm" variant="ghost" onClick={drop}>Drop</Button>
+    </div>
+  );
+}
+
+/** "2 images", for a card's line (D241: the pictures live in the dialog); given the list, its recordings said apart
+ *  (T229): "1 image, 1 recording". */
+export function imagesWord(n: number | string[]) {
+  const list = typeof n === 'number' ? null : n;
+  const recs = list ? list.filter(i => isRecording(i)).length : 0, imgs = (list ? list.length : (n as number)) - recs;
+  return [imgs ? `${imgs} ${imgs === 1 ? 'image' : 'images'}` : '', recs ? `${recs} ${recs === 1 ? 'recording' : 'recordings'}` : ''].filter(Boolean).join(', ');
+}
+
+/**
+ * The fields: the idea's (or question's, `noun`) text area and the images. `onSubmit` is Ctrl+Enter / Cmd+Enter (Add, in the Add dialog);
+ * `onBusy` says while an image is on its way (Add waits for it). Mounted only while its dialog is open, so a paste
+ * anywhere on the page then is the dialog's.
+ */
+export function TodoFields({ id, text, onText, onBlur, onSubmit, autoFocus, images, onImages, onBusy, noun = 'idea' }: {
+  id: string; text: string; onText: (t: string) => void; onBlur?: () => void; onSubmit?: () => void; autoFocus?: boolean
+  images: string[]; onImages: (images: string[]) => void; onBusy?: (busy: boolean) => void; noun?: Noun
+}) {
+  const field = FIELD[noun];
+  // an idea takes recordings too (T229); a question, images only
+  const recordings = noun === 'idea';
+  const error = capError(text, noun);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const [note, setNote] = useState('');
+  const [sending, setSending] = useState(0);
+  // the latest images and count in flight, for uploads that land one after another
+  const current = useRef(images), inFlight = useRef(0);
+  current.current = images;
+  useEffect(() => { onBusy?.(sending > 0); }, [sending]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the dialog focuses its panel as it opens (after this mounts): the text area takes it back a frame later
+  useEffect(() => { if (!autoFocus) return; const f = requestAnimationFrame(() => box.current?.focus()); return () => cancelAnimationFrame(f); }, [autoFocus]);
+
+  /** Attaches files in order while there's room; the first one refused says why. */
+  const attach = async (files: File[]) => {
+    if (!files.length) return;
+    setNote('');
+    const room = IMAGE.most - current.current.length - inFlight.current;
+    if (room <= 0) { setNote(`${field.holds} holds ${IMAGE.most} images at most`); return; }
+    const take = files.slice(0, room);
+    let why = files.length > room ? `${field.holds} holds ${IMAGE.most} images at most` : '';
+    inFlight.current += take.length; setSending(inFlight.current);
+    for (const f of take) {
+      const r = await upload(f, recordings);
+      inFlight.current--; setSending(inFlight.current);
+      if (r.ok) { current.current = [...current.current, r.image]; onImages(current.current); }
+      else why ||= r.error;
+    }
+    setNote(why);
+  };
+  const attachRef = useRef(attach);
+  attachRef.current = attach;
+  useEffect(() => {
+    const paste = (e: ClipboardEvent) => {
+      const files = [...(e.clipboardData?.items ?? [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter((f): f is File => !!f);
+      if (!files.length) return; // text pastes as text
+      e.preventDefault();
+      void attachRef.current(files);
+    };
+    window.addEventListener('paste', paste);
+    return () => window.removeEventListener('paste', paste);
+  }, []);
+  const remove = (image: string) => { setNote(''); current.current = current.current.filter(i => i !== image); onImages(current.current); };
+  const full = images.length + sending >= IMAGE.most;
+
+  return (
+    <div className="flex flex-col gap-sm">
+      <TextArea ref={box} id={id} label={field.label} rows={field.rows} value={text} placeholder={field.placeholder}
+        onChange={e => onText(e.target.value)} onBlur={onBlur}
+        onKeyDown={e => { if (onSubmit && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); onSubmit(); } }}
+        error={error || undefined} helperText={capCount(text) || undefined} textareaClassName="type-body-sm" />
+      {(images.length > 0 || sending > 0) && (
+        <ul aria-label="Images" className="flex flex-wrap gap-xs">
+          {images.map((im, i) => <Thumb key={im} src={attachmentSrc(im)} label={labelOf(images, i)} onRemove={() => remove(im)} />)}
+          {Array.from({ length: sending }, (_, i) => (
+            <li key={'sending-' + i} className={'grid place-items-center border-dashed type-caption ' + frame + ' ' + muted}>Adding…</li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-xs">
+        <Button size="sm" variant="outline" Icon={ImagePlus} disabled={full} onClick={() => picker.current?.click()}>{recordings ? 'Add image or video' : 'Add image'}</Button>
+        <span className={'type-caption ' + muted}>{full ? `${IMAGE.most} ${recordings ? 'attachments' : 'images'}, the most` : 'or paste one'}</span>
+        {/* .mov and .mp4 by name too: a desktop browser may give a .mov no type, and the picker then greys it out */}
+        <input ref={picker} type="file" accept={[...IMAGE.types, ...(recordings ? [...RECORDING.types, '.mov', '.mp4', '.webm'] : [])].join(',')} multiple hidden
+          aria-label={recordings ? 'Choose images or videos' : 'Choose images'}
+          onChange={e => { const files = [...(e.target.files ?? [])]; e.target.value = ''; void attach(files); }} />
+      </div>
+      {note && <p role="alert" className="type-caption text-[var(--color-error)]">{note}</p>}
+    </div>
+  );
+}
+
+/** A to-do's image in its dialog, as a decision's (items.tsx, Picture): a fixed-size thumbnail that opens in a new tab,
+ *  or in the board's viewer in the Home Screen app and at phone widths (T111); with `onRemove`, an × on its corner. */
+export function Thumb({ src, label, onRemove }: { src: string; label: string; onRemove?: () => void }) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <li className="relative">
+      {isRecording(src) ? <VideoThumb src={src} label={label} className="block" /> : <ImageThumb src={src} label={label} title={`Open ${label.toLowerCase()} in a new tab`} className="block">
+        {broken
+          ? <span className={'grid place-items-center type-caption ' + frame + ' ' + muted}>Can't show it</span>
+          : <img src={src} alt={label} onError={() => setBroken(true)} className={'bg-[var(--color-surface-section)] object-cover object-top ' + frame} />}
+      </ImageThumb>}
+      {onRemove && (
+        <button type="button" aria-label={`Remove ${label.toLowerCase()}`} onClick={onRemove}
+          className="absolute -right-2 -top-2 grid size-6 place-items-center rounded-full border border-[var(--color-border-subtle)] bg-[var(--color-surface-elevated)] text-[var(--color-text-muted)] shadow-[var(--elevation-1)] hover:text-[var(--color-text-default)]">
+          <X size={14} />
+        </button>
+      )}
+    </li>
+  );
+}
+
+/** A to-do's images, read-only (a Queued line's dialog). */
+export function Thumbs({ images }: { images?: string[] }) {
+  if (!images?.length) return null;
+  return <ul aria-label="Images" className="flex flex-wrap gap-xs">{images.map((im, i) => <Thumb key={im} src={attachmentSrc(im)} label={labelOf(images, i)} />)}</ul>;
+}
+
+/** "Image 2" or "Recording 1" (T229): each counted among its own kind. */
+export function labelOf(list: string[], i: number) {
+  const rec = isRecording(list[i]);
+  return `${rec ? 'Recording' : 'Image'} ${list.slice(0, i + 1).filter(x => isRecording(x) === rec).length}`;
+}

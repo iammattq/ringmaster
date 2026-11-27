@@ -1,0 +1,14 @@
+# Built previews for the designer's phone (`ringmaster previews`, D231): one folder, on 127.0.0.1 only, behind
+# `tailscale serve --set-path /preview`. Started at login, restarted when it stops. Installed by `ringmaster install`.
+[Unit]
+Description=Ringmaster previews
+
+[Service]
+# The folders of the node that ran `ringmaster install`.
+Environment=PATH=@TOOL_DIRS@:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/share/ringmaster/current/bin/ringmaster previews
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=default.target

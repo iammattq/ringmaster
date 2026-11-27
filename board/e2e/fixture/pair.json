@@ -1,0 +1,24 @@
+{
+  "decide": [
+    {
+      "id": "D14",
+      "title": "Settings header layout",
+      "q": "Should the settings header keep the title and the search on one line, or stack the search under the title? One line saves a row; stacked gives the search the full width on small screens.",
+      "rec": "One line",
+      "options": ["One line", "Stacked"]
+    }
+  ],
+  "look": [
+    {
+      "id": "L8",
+      "for": "D14",
+      "title": "Settings header, both layouts",
+      "what": "The settings header in both layouts, side by side with the target: the search on the title's line, and stacked under it. Pick the one that reads better.",
+      "branch": "feat/settings",
+      "verifiedAt": "9b2e7d41",
+      "screenshot": "screenshot.jpg",
+      "target": "target.jpg",
+      "link": "https://staging.example.com/settings"
+    }
+  ]
+}

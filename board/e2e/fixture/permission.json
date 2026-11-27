@@ -1,0 +1,9 @@
+{
+  "id": "P-eng3-41872",
+  "title": "eng3 asks: rm board/node_modules node_modules && pnpm install --frozen…",
+  "what": "eng3 wants to use Bash (Relink the dependencies). Allow is for this call only; a Deny's notes go to eng3 as the reason. Unanswered, its window still asks.",
+  "commands": ["rm board/node_modules node_modules && pnpm install --frozen-lockfile"],
+  "options": ["Allow", "Deny"],
+  "member": "eng3",
+  "auto": "permission"
+}

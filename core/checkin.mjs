@@ -1,0 +1,232 @@
+#!/usr/bin/env node
+// The PM's check-in (T65; the doorbell runs it with --ring every 10 minutes, T85): compares what the team looks like now with the last
+// check-in's snapshot (STATE/checkin.json) and prints only what changed, so a check-in with nothing new costs one line.
+//
+//   ringmaster checkin        "no change since 15:24", or one line per change: member, what, and new commit subjects
+//   ringmaster checkin --ring the doorbell's timer (T85): the same lines only when one of them wakes the PM (a done, a
+//                             question, a blocker, a rebase, an alarm, an answer not rung) and is newer than the end of
+//                             the PM's last turn (T202, T221; a rebase always), else nothing, the snapshot kept
+//
+// The snapshot: each member's inbox (its line count and last line), each worktree's branch and head (team-status people
+// with a `tree`), each person's `now`, whether the board is stale (over 15 minutes), the designer's answers waiting
+// (decisions-answers.json; not those the doorbell already rang, STATE/bell-rung.json and bell-cleared.json), the watchdog's alarms (watch.json runs), and the PC's jobs (heavy-times.jsonl's last 5 lines, pc-down),
+// and the held cards that can start (T125, `canStart`): one line each, kept in the snapshot so it rings once per state.
+// It is saved only when something changed, so "since" is the time of the last change. Exits 0 either way.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { ANSWERS, BOARD, INBOX, NEXT, STATE, TAKEN, WATCH, needProject } from "./paths.mjs";
+import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { leadingCodes } from "./board/progress.mjs";
+import { finishedCodes } from "./tiers.mjs";
+
+const FILE = () => `${STATE}/checkin.json`;
+const STALE_MIN = 15;
+const cut = (t, n = 160) => { const s = String(t ?? "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+const short = w => String(w).split(" ")[0];
+function git(tree, ...a) {
+  try { return execFileSync("git", ["-C", tree, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
+}
+function lines(file) {
+  try { return fs.readFileSync(file, "utf8").split("\n").filter(Boolean); } catch { return []; }
+}
+
+/** What the team looks like now. `now` in ms. */
+export function snapshot(now = Date.now()) {
+  const board = readJson(BOARD, { people: [] });
+  const people = {}, heads = {}, inbox = {};
+  for (const p of board.people ?? []) {
+    const who = short(p.who);
+    people[who] = p.now || "";
+    if (p.tree && fs.existsSync(p.tree)) heads[who] = { tree: p.tree, branch: git(p.tree, "branch", "--show-current"), head: git(p.tree, "rev-parse", "HEAD") };
+  }
+  let files = [];
+  try { files = fs.readdirSync(INBOX).filter(f => f.endsWith(".jsonl")); } catch {}
+  const boxes = {};
+  for (const f of files) {
+    const all = lines(path.join(INBOX, f));
+    inbox[f.slice(0, -6)] = { n: all.length, tail: all.slice(-50) };
+    boxes[f.slice(0, -6)] = all.map(parse).filter(Boolean);
+  }
+  const list = readJson(NEXT, []);
+  const taken = readJson(TAKEN, []);
+  const held = canStart({ list: Array.isArray(list) ? list : [], taken, finished: finishedCodes(taken), inbox: boxes, branchOf: who => heads[who]?.branch || "" });
+  const age = (now - Date.parse(board.updated)) / 60000;
+  const runs = Object.fromEntries((readJson(WATCH, {}).runs ?? []).map(r => [r.id, r.title ?? r.what ?? r.id]));
+  const answers = readJson(ANSWERS, {}) ?? {};
+  const times = lines(`${process.env.HEAVY_STATE || STATE}/heavy-times.jsonl`);
+  const down = readJson(`${process.env.HEAVY_STATE || STATE}/pc-down.json`, {}).since ?? null;
+  return { at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, pc: { last: times.slice(-5), down }, canStart: held };
+}
+
+/**
+ * A blocker's state for a stacked hold (T125, D-T130), or null while it's neither done nor finished:
+ *   "T105 merged" / "T105 closed"   finished (a taken card's `finished`, or a merge on main naming it in its final
+ *                                   parenthetical; never a done line, T131), or closed by the PM (`ringmaster next close`)
+ *   "T105 is done (stack on <branch>)"   a done or rebased line led by its code in a member's inbox, with no send-back
+ *                                   (an answer with `back`: `reply --back` or a rebase notice) after it. The branch is the
+ *                                   done line's own (report.sh records it), else the member's worktree's
+ */
+export function blockerState(code, { taken = [], finished = new Set(), inbox = {}, branchOf = () => "" }) {
+  const card = taken.find(t => t.id === code);
+  if (card?.closed) return `${code} closed`;
+  if (card?.finished || finished.has(code)) return `${code} merged`;
+  let best = null;
+  for (const [who, box] of Object.entries(inbox)) {
+    const led = (l) => leadingCodes(l.text).includes(code);
+    const at = box.findLastIndex(l => (l.kind === "done" || l.kind === "rebased") && led(l));
+    if (at < 0 || box.slice(at + 1).some(l => l.kind === "answer" && l.back === true)) continue;
+    const when = Date.parse(box[at].at) || 0;
+    if (best && best.when >= when) continue;
+    const branch = box.slice(0, at + 1).findLast(l => l.kind === "done" && l.branch && led(l))?.branch || branchOf(who);
+    best = { when, words: `${code} is done (${branch ? `stack on ${branch}` : who})` };
+  }
+  return best?.words ?? null;
+}
+
+/** The held cards whose `--after` blockers (T116) are all done or finished (T125): { <card>: "<card> can start: …" }.
+ *  Automatic holds (Touches, H) clear themselves and aren't listed. */
+export function canStart({ list = [], ...facts }) {
+  const out = {};
+  for (const item of list) {
+    const after = item.hold?.after ?? [];
+    if (!item.id || !after.length) continue;
+    const words = after.map(c => blockerState(c, facts));
+    if (words.every(Boolean)) out[item.id] = `${item.id} can start: ${words.join("; ")}`;
+  }
+  return out;
+}
+
+/** The inbox kinds that wake the PM in a check-in (T85). */
+const WAKES = new Set(["done", "question", "blocked", "rebased"]);
+const parse = l => { try { return JSON.parse(l); } catch { return null; } };
+const jobKey = j => `${j.label}\t${j.at}`;
+
+/** The changes from `a` to `b`, one line each (empty when nothing changed). */
+/** `stamps`, when given, gets each inbox line's time (ms) by its printed line. */
+export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()) {
+  const out = [];
+  for (const [who, h] of Object.entries(b.heads)) {
+    const was = a.heads?.[who];
+    if (!was) { out.push(`${who}: new worktree on ${h.branch || "a detached head"}`); continue; }
+    if (was.branch !== h.branch) out.push(`${who}: now on ${h.branch || "a detached head"}`);
+    if (was.head && h.head && was.head !== h.head) {
+      const subjects = git(h.tree, "log", "--format=%s", "-n", "6", `${was.head}..${h.head}`).split("\n").filter(Boolean);
+      if (subjects.length) out.push(`${who}: ${subjects.length > 5 ? "6+" : subjects.length} new commit${subjects.length === 1 ? "" : "s"}: ${subjects.slice(0, 5).map(s => cut(s, 120)).join(" | ")}`);
+      else out.push(`${who}: head moved to ${h.head.slice(0, 10)} (rewritten history)`);
+    }
+  }
+  for (const [who, box] of Object.entries(b.inbox)) {
+    // a file that shrank (cleared or started afresh) counts from its start
+    const was = a.inbox?.[who]?.n ?? 0, n = box.n < was ? box.n : box.n - was;
+    if (n <= 0) continue;
+    // every new line that wakes the PM (a done, a question, a blocker, a rebase, T85), however many progress lines
+    // follow it; of the rest, the last 3
+    const fresh = box.tail.slice(-Math.min(n, box.tail.length)).map(parse).filter(Boolean);
+    const others = fresh.filter(l => !WAKES.has(l.kind)), shown = new Set(others.slice(-3));
+    for (const l of fresh) if (WAKES.has(l.kind) || shown.has(l)) {
+      const line = `${who} ${l.kind}: ${cut(l.text)}`;
+      out.push(line);
+      stamps.set(line, Date.parse(l.at));
+    }
+    const more = n - fresh.filter(l => WAKES.has(l.kind)).length - shown.size;
+    if (more > 0) out.push(`${who}: ${more} more inbox line${more === 1 ? "" : "s"}`);
+  }
+  for (const [who, now] of Object.entries(b.people)) {
+    if (!(who in (a.people ?? {})) || a.people[who] === now) continue;
+    out.push(now ? `${who} now: ${cut(now, 120)}` : `${who}: now cleared`);
+  }
+  if (b.stale && !a.stale) out.push(`board: not updated for over ${STALE_MIN} minutes`);
+  // an answer the doorbell already rang (or `ringmaster answer` cleared) is the PM's already
+  for (const [id, text] of Object.entries(b.answers)) {
+    if (a.answers?.[id] === text || rang.cleared.includes(id) || rang.rung[id] === String(text).trim()) continue;
+    out.push(`answered ${id}: ${cut(text)}`);
+  }
+  for (const [id, title] of Object.entries(b.runs)) if (a.runs?.[id] !== title) out.push(`alarm: ${cut(title)}`);
+  for (const id of Object.keys(a.runs ?? {})) if (!(id in b.runs)) out.push(`alarm cleared: ${cut(a.runs[id])}`);
+  // a job is its line (label and start time, T119): only those the last snapshot's lines don't hold are new. (A count
+  // of lines once did this, and with none new, slice(-0) showed every old line again: D-checkinNoise.)
+  const seen = new Set((a.pc?.last ?? []).map(parse).filter(Boolean).map(jobKey));
+  for (const j of b.pc.last.map(parse).filter(j => j && !seen.has(jobKey(j)))) out.push(`pc job ${j.label} (${j.kind ?? "job"}) on the ${j.machine}: exit ${j.code}, ${Math.round(j.secs)} s`);
+  if (b.pc.down && !a.pc?.down) out.push(`pc: down since ${b.pc.down}`);
+  // a held card that can start (T125): once per blocker state, since the line is the state
+  for (const [id, line] of Object.entries(b.canStart ?? {})) if (a.canStart?.[id] !== line) out.push(line);
+  if (!b.pc.down && a.pc?.down) out.push("pc: answering again");
+  return out;
+}
+
+const hhmm = iso => { const d = new Date(iso); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+
+/** Whether a delta wakes the PM (T85): a member's done, question, blocker or rebase, a new alarm (a silent member, the
+ *  watchdog's others), an answer the doorbell didn't ring, or a held card that can start (T125). Commits, progress,
+ *  `now` changes, PC jobs don't. */
+export const RINGS = /^(?:\S+ (?:done|question|blocked|rebased): |\S+ can start: |alarm: |answered )/;
+export const rings = lines => lines.some(l => RINGS.test(l));
+
+/** Whether a delta rings for something newer than the PM's last turn (T202, T221). A question or blocker from before
+ *  that turn ended (`since`: STATE/pm-turn.json's end, the Stop guard's stamp) was the PM's already: it has a bell line,
+ *  so the doorbell rang it. A done has none: only the member's own message brings it, and one written mid-turn without
+ *  it would never ring, so a done counts from the turn's start (`doneSince`), as T202 had it. A rebase is never messaged
+ *  (the inbox only), so it always rings. A line with no time (an alarm, an answer, a card that can start) counts as new.
+ *  In v0.14.0, 11 check-ins rang for a done or ask; every one predated the turn before's end, 9 its start. */
+export function ringsSince(lines, stamps, since, doneSince = since, heard = {}) {
+  return lines.some(l => RINGS.test(l) && (/^\S+ rebased: /.test(l) || !(stamps.get(l) <= (/^\S+ done: /.test(l) ? doneDealt(l, stamps.get(l), since, heard) ?? doneSince : since))));
+}
+/** T239 (v0.16.0: 12 of 14 check-ins answered "already handled", nearly all for a done): a done the PM heard about from
+ *  its member's own message is the PM's, and counts from the turn's end like an ask. That message comes into the PM's
+ *  turn as a note (Claude Code's cross-session message, isMeta), so the turn's start is the prompt before it. `heard`
+ *  ({ member: ISO }, pm-turn.json, the Stop guard's) is when each member's newest message came in. The cutoff to use, or
+ *  undefined when no message came in after the done. */
+function doneDealt(line, at, since, heard) {
+  const h = Date.parse(heard?.[line.split(" ")[0]]);
+  return h >= at ? since : undefined;
+}
+/** When each member's newest message came into a PM transcript's lines ({ member: ISO }): Claude Code's cross-session
+ *  messages (`<cross-session-message … from-name="<project>-<member>">`), the project's prefix taken off. */
+export function heardFrom(lines, project) {
+  const out = {};
+  for (const line of lines) {
+    if (!line.includes("cross-session-message")) continue;
+    let j;
+    try { j = JSON.parse(line); } catch { continue; }
+    const c = j?.message?.content, text = typeof c === "string" ? c : Array.isArray(c) ? c.map(b => b?.text ?? "").join("\n") : "";
+    const at = Date.parse(j?.timestamp);
+    if (!at) continue;
+    for (const m of text.matchAll(/<cross-session-message\b[^>]*\bfrom-name="([^"]+)"/g)) {
+      const who = project && m[1].startsWith(project + "-") ? m[1].slice(project.length + 1) : m[1];
+      if (!(Date.parse(out[who]) >= at)) out[who] = new Date(at).toISOString();
+    }
+  }
+  return out;
+}
+/** The time the check-in counts asks and blockers from (T221): the PM's last turn's end, else its start (a stamp from
+ *  before T221), else 0. */
+export function lastTurn(stamp) {
+  return Date.parse(stamp?.end) || Date.parse(stamp?.start) || 0;
+}
+/** The time it counts a done from (T221 review): the PM's last turn's start, else 0. */
+export function turnBegan(stamp) {
+  return Date.parse(stamp?.start) || 0;
+}
+
+/** The check-in: the lines to print, and the snapshot saved when anything changed. With `ring` (the doorbell's timer,
+ *  T85) it prints nothing unless the delta rings for something newer than the PM's last turn (T202), and keeps the old
+ *  snapshot meanwhile, so the quiet changes come with the next ring. */
+export function checkin(now = Date.now(), { ring = false } = {}) {
+  const b = snapshot(now), a = readJson(FILE(), null);
+  if (!a) { writeJson(FILE(), b); return ring ? [] : [`first check-in: snapshot saved at ${hhmm(b.at)}; the next one shows what changed`]; }
+  const stamps = new Map();
+  const out = delta(a, b, { rung: readJson(`${STATE}/bell-rung.json`, {}) ?? {}, cleared: [].concat(readJson(`${STATE}/bell-cleared.json`, []) ?? []) }, stamps);
+  const turn = readJson(`${STATE}/pm-turn.json`, {});
+  if (ring && !ringsSince(out, stamps, lastTurn(turn), turnBegan(turn), turn?.heard)) return [];
+  if (!out.length) return [`no change since ${hhmm(a.at)}`];
+  writeJson(FILE(), b);
+  return out;
+}
+
+if (isMain(import.meta.url)) {
+  needProject();
+  const ring = process.argv.includes("--ring");
+  const out = checkin(Date.now(), { ring });
+  if (out.length) console.log(out.join("\n"));
+}

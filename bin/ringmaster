@@ -1,0 +1,510 @@
+#!/usr/bin/env bash
+# Ringmaster: the PM harness for a project. See README.md.
+#
+#   ringmaster install            from a Ringmaster checkout: the harness copy, the watchdog timer, and this command in
+#                                 ~/.local/bin (the checkout becomes the source `sync` copies from)
+#   ringmaster init [--data <dir>] [--name <name>]
+#                                 set up the project here (adds missing files only; never touches the project's own)
+#   ringmaster pm [claude args]   start the PM for the project here, with its hooks, from the latest harness
+#   ringmaster team <name> <branch> <brief>
+#                                 open a team member in its own worktree, in a new conversation (REPLACE=1 ends its
+#                                 open one first; CONTINUE=1 resumes its recorded conversation for that task); a pool
+#                                 member's task runs in its slot window, opened once and kept (T103; SLOT=1 for another name)
+#   ringmaster team auto <branch> <brief>   the same, for the lowest free pool member (eng1…eng<pool>, config `pool`)
+#   ringmaster team pick          which pool member is free, or why none is (core/pool.mjs)
+#   ringmaster team prune [--dry] remove merged, clean team worktrees outside the pool (branches stay)
+#   ringmaster close <name> [--force]
+#                                 close a member's window: only one `team` opened, and not while it's busy or has
+#                                 uncommitted work (--force anyway); a pool member's: end its Claude, the slot stays
+#   ringmaster sessions list|sweep [--dry]   the members' windows, and the idle and /tmp clean-up (core/sessions.mjs)
+#   ringmaster sync [--dry]       bring the harness copy up to the source's main (RINGMASTER_REF=<ref> for another), then
+#                                 drop each registered project's stale people rows (core/pool.mjs rows); --dry only lists
+#                                 the rows it would drop, and copies nothing
+#   ringmaster watchdog [--dry] [--project <dir>]
+#                                 look at every registered project's team (the timer runs it every 5 minutes); --dry
+#                                 writes and closes nothing, --project looks at that project alone, --config <file>
+#                                 reads its config from elsewhere
+#   ringmaster heavy <label> [--kind suite|capture|bench|build] [--on pc|laptop] [--out <dir>] <command…>
+#                                 a heavy job (a whole suite, a capture, a benchmark) on the designer's PC (core/heavy.mjs)
+#   ringmaster frames <recording> [--from <s>] [--to <s>] [--fps <n>]
+#                                 a screen recording (a to-do's, T229) cut into frames and contact sheets labelled in ms,
+#                                 under /tmp/ringmaster/<project>/frames/<name>/: a whole-clip overview at 4 a second, or
+#                                 every frame of a range; prints the clip's length, rate and size (core/frames.mjs)
+#   ringmaster codex <card> [--effort low|medium|high|xhigh] -- <codex exec args> | go <card> | status [card]
+#                                 Codex for a card on its budget (3 runs at medium unless its brief's Codex: line says),
+#                                 the pick gate after its first run, and the usage limit (core/codex.mjs)
+#   ringmaster board [--read-only] [--project <dir> [--plus-registered]]
+#                                 the web board, on localhost (machine config `port`, default 4777); --read-only writes
+#                                 nothing, --project serves that project alone, --config <file> reads its config from
+#                                 elsewhere; --plus-registered serves that project beside the registered ones (its
+#                                 --config applies to it alone)
+#   ringmaster previews           built previews for the phone: ~/.local/share/ringmaster-previews on 127.0.0.1:4790
+#                                 (machine config previewsDir, previewsPort), behind tailscale serve --set-path /preview
+#   ringmaster page [--json]      which board page is served: its commit and build time, and whether it is main's head (core/page.mjs)
+#   ringmaster doctor             which version the harness, the board, its open pages and each PM's doorbell run
+#   ringmaster ask|answer|next|status|looks|new-task …   the PM's helpers (core/<name>.mjs)
+#   ringmaster checkin            the PM's timer: what changed since the last check-in, or "no change since HH:MM" (core/checkin.mjs)
+#   ringmaster merge <branch> [<D###|L###>] [--fix|--feature|--breaking] [--member <name>] [--done '<words>']   the whole merge: guard, git merge, answer, done line, now cleared,
+#                                 sync, and rebase notices to members whose branches now conflict (core/merge.mjs); the done line's
+#                                 kind from the flag, else the decide's or look's "kind" (an S merge needs the flag)
+#   ringmaster done --fix|--feature|--breaking '<text>'   a done line on the board, of that kind (core/done.mjs)
+#   ringmaster done --edit <code> [--fix|--feature|--breaking] '<words>'   reword the done line whose final parenthetical names <code>, keeping it
+#   ringmaster show <id>                      one queue item (any kind) as JSON; its answer on stderr (core/show.mjs)
+#   ringmaster looks edit <id> [--title <t>] [--what <w>]   reword a look in place, nothing else changes (core/looks.mjs)
+#   ringmaster withdraw <id> '<why>'          take an unanswered decide, look or run item off the queue (core/withdraw.mjs)
+#   ringmaster next add '<text>' [--hold "<reason>"] [--category <name>]   a queued card from the PM
+#   ringmaster next category [<n|id> <name> | --new <name> "<meaning>"]   list the categories, set a card's (queued or
+#                                 started), or add one (<data>/categories.json); take refuses a card with none (T213)
+#   ringmaster reply [--back [--branch <b>]] <member> "<answer>"   answer a member's question or blocker (--back: send work back): recorded in its inbox
+#                                                         (send it with SendMessage too; core/reply.mjs)
+#   ringmaster next take <n|id> [--as <ID>] [--tier S|V|L|H]   take a queued item; it keeps its card number as its task ID unless
+#                                 --as renames it; --tier sets its tier once (T104: S small, V a look, L logic, H harness)
+#   ringmaster reviewed <branch> <head> [--drop <ID>]…   the PM's diff-only review passed an S branch at that head (core/reviewed.mjs)
+#   ringmaster suite status|run   the suite on main after every S merge, and its red hold (core/suite.mjs); run is the
+#                                 designer's (a flaky red), refused from the PM
+#   ringmaster next hold <n|id> "<reason>" | unhold <n|id>   why a queued item can't start yet (shown on its card); the PM guard wants one on every unstarted item
+#   ringmaster next unqueue <n|id> "<why>"   take a queued card off the queue unstarted, keeping why (T239)
+#   ringmaster commit "<message>" <file…>                commit files onto the project's main and push (core/pm-commit.sh)
+#   ringmaster report progress|done|blocked|question|rebased "<text>"   a member's inbox line (core/report.sh)
+#   ringmaster stats backfill [--dry] [--force]          time, tokens and cost for merged cards that have none (core/stats.mjs)
+#   ringmaster metrics bank | show <v> | backfill [--dry] [--force] the release snapshots, <data>/metrics/<v>.json (core/metrics.mjs)
+#   ringmaster eval --version <v> [--cards T154,…] [--runs 2] [--cap <$>]  the frozen cards run by a scratch team, scored
+#                                 against the last eval (core/eval/run.mjs; T183)
+#   ringmaster release status | plan [<v> <item…> [--notes "…"]] | ready <v> | tagged <v> | deploy <v>
+#                                                        the release plan (<data>/releases.json): the PM forecasts versions
+#                                                        (D278), ready puts "Cut <v>" in Your work, tagged marks it once the
+#                                                        designer's go has tagged it; nothing here tags; deploy runs
+#                                                        the config's deploy in a worktree at the tag (core/release.mjs)
+#   ringmaster decisions backfill [--dry] [--from <repo>] [--transcripts <dir>…]   the PM's recs for ledger lines from before T42 (core/decisions.mjs)
+set -euo pipefail
+self="$(readlink -f "${BASH_SOURCE[0]}")"
+root="$(cd "$(dirname "$self")/.." && pwd)"
+core="$root/core"
+harness="${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}"
+die() { echo "ringmaster: $*" >&2; exit 2; }
+
+# The board's page into <dir>/dist from the board sources in <dir> (built once per version, Vite), output in <log>. On
+# the PC through `ringmaster heavy` on $commit of $src; on the laptop only while the PC is down or not set up (D262:
+# builds go to the PC while it's up). Returns 0 built; 3 still waiting (every PC slot busy past heavy's wait: no
+# laptop build, a later sync tries again); 1 failed (no laptop rerun). The whole build is bounded by
+# RINGMASTER_PAGE_TIMEOUT (900 s), so a hung build can't stall a sync. Reads $src, $commit and $hash from its caller.
+page_build() {
+  local dir="$1" log="$2" pcout="/tmp/ringmaster-board-$hash-$$" limit="${RINGMASTER_PAGE_TIMEOUT:-900}" end rc=0 left wait
+  end=$((SECONDS + limit))
+  # heavy's wait in line ends inside the limit, so a busy PC reads as waiting, not as a timed-out failure
+  wait="${RINGMASTER_BUILD_WAIT:-600}"
+  if [ $((limit - 30)) -lt "$wait" ]; then wait=$((limit - 30)); fi
+  if [ "$wait" -lt 1 ]; then wait=1; fi
+  : >"$log"
+  if [ -n "${RINGMASTER_PC:-$(node "$core/machine.mjs" get pc)}" ]; then
+    (cd "$src" && OUT="$pcout" HEAVY_ENV=OUT HEAVY_COMMIT="$commit" HEAVY_WAIT="$wait" \
+      timeout -k 5 "$limit" node "$core/heavy.mjs" "board page build" --kind build --on pc --out "$pcout" \
+      sh -c 'cd board && pnpm install --frozen-lockfile --silent && pnpm build && rm -rf "$OUT"/* && cp -r dist/. "$OUT"/') >>"$log" 2>&1 || rc=$?
+    if [ "$rc" = 0 ] && [ -f "$pcout/index.html" ]; then
+      rm -rf "$dir/dist"; cp -r "$pcout" "$dir/dist"; rm -rf "$pcout"
+      return 0
+    fi
+    rm -rf "$pcout"
+    if grep -q "ringmaster heavy: gave up waiting" "$log"; then return 3; fi
+    if ! grep -qE "ringmaster heavy: asked for the pc, but (pc off|no pc set up)" "$log"; then return 1; fi
+    echo "ringmaster sync: the pc is down or not set up, so the page builds here" >>"$log"
+  fi
+  left=$((end - SECONDS))
+  if [ "$left" -gt 0 ] && timeout -k 5 "$left" sh -c 'cd "$1" && pnpm install --frozen-lockfile --silent && pnpm build' _ "$dir" >>"$log" 2>&1; then
+    rm -rf "$dir/node_modules"
+    return 0
+  fi
+  rm -rf "$dir/dist" "$dir/node_modules"
+  return 1
+}
+
+# Whether a version's page is due a build: always on an explicit `ringmaster sync` (SYNC_FORCE); else after a failure
+# (.page.failed: {count, at}) only for its first 3 tries, then once an hour.
+page_due() {
+  local f="$harness/releases/$1/.page.failed"
+  if [ -n "${SYNC_FORCE:-}" ] || [ ! -f "$f" ]; then return 0; fi
+  node -e 'let s = {}; try { s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); } catch {}
+    process.exit(!(s.count >= 3) || Date.now() - Date.parse(s.at) >= 3600e3 ? 0 : 1)' "$f"
+}
+
+# What a harness version is made of, in <src> at <ref>: what sync copies and fingerprints, and what the board's page
+# build reads (board/ imports ../core).
+harness_parts() {
+  local f
+  for f in core bin systemd playbook doorbell mailbox board package.json pnpm-lock.yaml; do git -C "$1" cat-file -e "$2:$f" 2>/dev/null && echo "$f"; done
+}
+
+# The board page's result for <hash> in sync.json (page: built, failed, or building while it waits for the PC; its note
+# in error, once, replacing an earlier page note), while sync.json still names that hash.
+page_result() {
+  node -e 'const fs = require("fs"), [f, h, page, note] = process.argv.slice(1);
+    let s; try { s = JSON.parse(fs.readFileSync(f, "utf8")); } catch { process.exit(0); }
+    if (s.hash !== h) process.exit(0);
+    s.page = page; s.pageAt = new Date().toISOString();
+    const notes = (s.error || "").split("; ").filter(n => n && !n.startsWith("board page "));
+    if (note) notes.push(note);
+    s.error = notes.length ? notes.join("; ") : undefined;
+    fs.writeFileSync(f + ".tmp." + process.pid, JSON.stringify(s) + "\n"); fs.renameSync(f + ".tmp." + process.pid, f);' \
+    "$harness/sync.json" "$1" "$2" "${3:-}"
+}
+
+# sync.json: the hash, the commit, whether the copy is good, any failure or note, the board page's state, the time. A
+# good sync of the same hash keeps what the last one said about its page (a build in the background, or its failure).
+sync_status() {
+  node -e 'const fs = require("fs"), [f, h, c, ok, e, p] = process.argv.slice(1);
+    let was = {}; try { was = JSON.parse(fs.readFileSync(f, "utf8")); } catch {}
+    const same = ok === "1" && was.hash === h && was.ok, keep = same && !p;
+    const s = { hash: h, commit: c, ok: ok === "1", error: e || (same ? was.error : undefined), page: p || (keep ? was.page : undefined), pageAt: keep ? was.pageAt : undefined, at: new Date().toISOString() };
+    fs.writeFileSync(f + ".tmp." + process.pid, JSON.stringify(s) + "\n"); fs.renameSync(f + ".tmp." + process.pid, f);' \
+    "$harness/sync.json" "$1" "$2" "$3" "${4:-}" "${5:-}"
+}
+
+# Keeps the five newest releases, and every release a PM's doorbell is loaded from (its doorbell.json): removing that
+# folder unloads the doorbell mid-session (T124: "hooks.json changed — names no hooks module now"). When that list can't
+# be read, nothing is removed this time (one line to sync's log says so). current's release always stays. The list is
+# read only when there is something to remove (a node start counts against pm's 5 s launch, HF9). Run inside sync's lock (`ringmaster __prune` runs it alone, for its test).
+prune_releases() {
+  local inuse olds old live
+  olds="$(ls -1t "$harness/releases" | tail -n +6)"
+  [ -n "$olds" ] || return 0
+  if ! inuse="$(node --input-type=module -e 'const m = await import(process.argv[1]); for (const v of m.doorbellsInUse()) console.log(v)' "$core/doorbell-check.mjs" 2>/dev/null)"; then
+    echo "ringmaster sync: couldn't read which releases the doorbells run, so no old release was removed this time" >&2
+    return 0
+  fi
+  # current's release stays whatever the folders' times say
+  live="$(readlink "$harness/current" 2>/dev/null || true)"; live="${live#releases/}"
+  while read -r old; do
+    [ -n "$old" ] || continue
+    [ "$old" = "$live" ] && continue
+    grep -qxF -- "$old" <<<"$inuse" || rm -rf "${harness:?}/releases/$old"
+  done <<<"$olds"
+}
+
+# The PM's doorbell folder (T146): HARNESS/doorbell-live, one real folder (a link would be watched at its target) that
+# `ringmaster pm` loads the doorbell from and each sync brings to the current release's doorbell/, file by file
+# (core/doorbell-check.mjs updateLive): Claude Code sees the changed files and reloads the doorbell, with no PM restart. A
+# merge that doesn't touch the doorbell changes no file there. Nothing to do when doorbell-live.json already names <hash>
+# (no node start: pm's 5 s launch, HF9). The new release's own code does the copy, so it knows its own doorbell. A copy
+# that fails says so; the board shows the PM as behind until a sync gets through. Run inside sync's lock (`ringmaster
+# __live <hash>` runs it alone, for its test).
+live_doorbell() {
+  local h="$1" m="$harness/releases/$1/core/doorbell-check.mjs"
+  [ -d "$harness/releases/$h/doorbell" ] || return 0
+  [ "$(live_release "$harness/doorbell-live.json")" = "$h" ] && [ -d "$harness/doorbell-live" ] && return 0
+  [ -f "$m" ] && grep -q "export function updateLive" "$m" || m="$core/doorbell-check.mjs"
+  if node --input-type=module -e 'const m = await import(process.argv[1]); m.updateLive(process.argv[2], process.argv[3])' "$m" "$harness" "$h" 2>"$harness/.doorbell-live.err"; then
+    printf '{"release":"%s","at":"%s"}\n' "$h" "$(date -u +%FT%TZ)" > "$harness/doorbell-live.json.tmp" && mv "$harness/doorbell-live.json.tmp" "$harness/doorbell-live.json"
+    rm -f "$harness/.doorbell-live.err"
+  else
+    echo "ringmaster sync: couldn't bring the PM's doorbell folder ($harness/doorbell-live) to $h: $(head -n1 "$harness/.doorbell-live.err"); the PM keeps the doorbell it has, and the board says it's behind" >&2
+  fi
+}
+# doorbell-live.json's release, read without node
+live_release() { sed -n 's/.*"release":"\([^"]*\)".*/\1/p' "$1" 2>/dev/null; }
+
+# sync-runs.log (T168): each sync's run, a header (when, which sync, the commit and release) and what it decided about
+# the board's page, then the page build's result as it lands; the last 20 runs are kept, so a page that didn't build
+# leaves its evidence. A timer's run with nothing to do isn't logged (one every 5 minutes would push out the rest).
+runs_log() { printf '%s\n' "$@" >> "$harness/sync-runs.log"; }
+runs_trim() {
+  local f="$harness/sync-runs.log" n
+  [ -f "$f" ] || return 0
+  n="$(grep -c '^== ' "$f" || true)"
+  if [ "$n" -ge 20 ]; then awk -v skip=$((n - 19)) '/^== /{h++} h>skip' "$f" > "$f.tmp.$$" && mv "$f.tmp.$$" "$f"; fi
+}
+# which sync this is: the watchdog timer's, the PM's start, the one a merge starts (its output goes to
+# sync-after-merge.log, core/merge.mjs), or one by hand
+sync_trigger() {
+  if [ -n "${RINGMASTER_SYNC_TIMER:-}" ]; then echo "the watchdog timer's sync"
+  elif [ -n "$1" ]; then echo "sync at the PM's start"
+  elif [[ "$(readlink "/proc/$$/fd/1" 2>/dev/null)" == */sync-after-merge.log ]]; then echo "sync after a merge"
+  else echo "sync by hand"; fi
+}
+
+# The harness copy: the source checkout's main (core, bin, systemd, playbook, doorbell) exported to
+# $harness/releases/<hash> and checked (every .mjs parses, every .json is JSON, every .sh and bin passes bash -n, the
+# files the hooks need are there); then `current` is repointed with one rename, so a hook never sees half a copy. A broken
+# main keeps the last good copy and exits 1. sync.json records the hash, the time and any failure.
+# `sync later` (the PM's start, HF9) doesn't wait for the board's page: the new copy starts with the last good page and is
+# current at once, and a job in the background builds the page (page_later), its result in sync.json. With
+# SYNC_STEP=<file>, each step's name goes in that file as it starts (pm says which one it's waiting for).
+sync() {
+  local later="${1:-}" src ref commit hash tmp live bad=() f parts pagenote="" page="" why=""
+  step() { [ -z "${SYNC_STEP:-}" ] || printf '%s\n' "$1" > "$SYNC_STEP"; }
+  step "the harness's source checkout"
+  src="${RINGMASTER_SOURCE:-$(node "$core/machine.mjs" get source)}"
+  [ -n "$src" ] && git -C "$src" rev-parse --git-dir >/dev/null 2>&1 || die "no source checkout to sync from (run ringmaster install in one)"
+  ref="${RINGMASTER_REF:-main}"
+  commit="$(git -C "$src" rev-parse --short=10 "$ref")"
+  mapfile -t parts < <(harness_parts "$src" "$ref")
+  hash="$(git -C "$src" rev-parse "${parts[@]/#/$ref:}" | git hash-object --stdin | cut -c1-10)"
+  mkdir -p "$harness/releases"
+  # one sync at a time from reading current to the swap: a second start waits, then finds the copy current (no second
+  # export, install or page build, and nothing removes a release under another sync). Closed before any page build.
+  exec 8>"$harness/.sync.lock"
+  if ! flock -n 8; then step "another sync of the harness copy to finish"; flock 8; fi
+  live="$(readlink "$harness/current" 2>/dev/null || true)"
+  if [ "$live" != "releases/$hash" ] || [ ! -d "$harness/releases/$hash" ]; then
+    step "the new harness copy ($ref $commit)"
+    tmp="$(mktemp -d "$harness/releases/.new.XXXXXX")"
+    git -C "$src" archive "$ref" "${parts[@]}" | tar -x -C "$tmp"
+    step "the check of the new harness copy"
+    for f in bin/ringmaster core/paths.mjs core/queue-lib.mjs core/pm-guard.mjs core/tool-guard.mjs core/session-context.mjs core/pre-compact.mjs core/compact-steer.mjs core/pm-compactions.mjs core/pm-restart.mjs core/open-asks.mjs core/looks.mjs core/merge-heads.mjs \
+             core/ledger.mjs core/answer.mjs core/reply.mjs core/ask.mjs core/next.mjs core/env.mjs core/machine.mjs core/watchdog.mjs core/team.sh core/report.sh \
+             core/sessions.mjs core/pool.mjs core/busy.mjs core/checkin.mjs core/merge.mjs core/done.mjs core/notices.mjs core/member-notes.mjs core/member.mjs core/member-cap.mjs core/commit-hook.mjs core/status.mjs core/heavy.mjs core/codex.mjs core/stats.mjs core/metrics.mjs core/release.mjs core/version.mjs core/doorbell-check.mjs core/board/server.mjs core/board/state.mjs core/board/actions.mjs core/board/completed.mjs \
+             core/board/ids.mjs core/board/ws.mjs core/board/pulse.mjs core/board/asks.mjs core/board/pm.mjs core/board/notify.mjs core/board/desktop.mjs core/board/push.mjs core/transcript.mjs \
+             core/settings/pm-settings.json core/settings/team-settings.json core/settings/context-limits.json core/agents.mjs \
+             playbook/PM.md playbook/MEMBER.md playbook/reviewer.md playbook/brief-template.md; do
+      [ -s "$tmp/$f" ] || bad+=("$f missing")
+    done
+    while IFS= read -r -d '' f; do node --check "$f" 2>/dev/null || bad+=("${f#"$tmp"/} does not parse"); done < <(find "$tmp" -name '*.mjs' -print0)
+    while IFS= read -r -d '' f; do node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$f" 2>/dev/null || bad+=("${f#"$tmp"/} is not JSON"); done < <(find "$tmp" -name '*.json' -not -path '*/node_modules/*' -print0)
+    while IFS= read -r -d '' f; do bash -n "$f" 2>/dev/null || bad+=("${f#"$tmp"/} does not parse"); done < <(find "$tmp" \( -name '*.sh' -o -path "$tmp/bin/*" \) -type f -print0)
+    if [ ${#bad[@]} -gt 0 ]; then
+      rm -rf "$tmp"
+      printf 'ringmaster sync: %s (%s) is broken, kept the last good copy (%s):\n' "$ref" "$commit" "${live:-none}" >&2
+      printf '  %s\n' "${bad[@]}" >&2
+      sync_status "${live#releases/}" "$commit" 0 "$ref $commit broken: ${bad[0]}"
+      exit 1
+    fi
+    # the harness's own packages (web-push, the board server's phone notifications, T59): a failed install keeps the
+    # copy, with the phone's notifications off until the next sync
+    # A time limit (RINGMASTER_INSTALL_TIMEOUT, 60 s): a network that hangs doesn't hold up the PM's start.
+    step "the harness's packages (pnpm install)"
+    if [ -f "$tmp/package.json" ]; then
+      local limit="${RINGMASTER_INSTALL_TIMEOUT:-60}" rc=0
+      (cd "$tmp" && timeout -k 5 "$limit" pnpm install --prod --frozen-lockfile --ignore-scripts --silent) >"$tmp/install.log" 2>&1 || rc=$?
+      if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+        pagenote="the harness's packages didn't install within ${limit} s (pnpm install stopped, see $harness/releases/$hash/install.log): the phone's notifications are off until the next sync"
+        echo "ringmaster sync: $pagenote" >&2
+      elif [ "$rc" != 0 ]; then
+        pagenote="packages failed to install (see $harness/releases/$hash/install.log): the phone's notifications are off"
+      fi
+    fi
+    # the board's page: the new copy starts with the last good one, and page_later builds this version's once it's current
+    if [ -f "$tmp/board/package.json" ]; then
+      page=building why="build: a new release"
+      rm -rf "$tmp/board/dist"
+      if [ -d "$harness/current/board/dist" ]; then cp -r "$harness/current/board/dist" "$tmp/board/dist"; fi
+    fi
+    step "the switch to the new harness copy"
+    rm -rf "${harness:?}/releases/$hash"
+    mv "$tmp" "$harness/releases/$hash"
+    ln -sfn "releases/$hash" "$harness/current.new"
+    mv -T "$harness/current.new" "$harness/current"
+    prune_releases
+  fi
+  live_doorbell "$hash"
+  exec 8>&-
+  # a page this version hasn't landed (stopped mid-build, waiting for the PC, or failed and due another try: page_due)
+  if [ -n "$page" ]; then :
+  elif [ ! -f "$harness/releases/$hash/board/package.json" ]; then why="nothing to build (no board in this release)"
+  elif [ -e "$harness/releases/$hash/.page.done" ]; then why="nothing to build (the live page is this release's)"
+  elif page_due "$hash"; then page=building why="build: the live page isn't this release's (none landed for it yet)"
+  else why="not due: failed $(cat "$harness/releases/$hash/.page.failed" 2>/dev/null), retried an hour after the last try"; fi
+  # the timer's runs are logged while this release has no page of its own (building, or waiting out page_due's back-off)
+  if [ -n "$page" ] || [ -z "${RINGMASTER_SYNC_TIMER:-}" ] || { [ -f "$harness/releases/$hash/board/package.json" ] && [ ! -e "$harness/releases/$hash/.page.done" ]; }; then
+    runs_trim
+    runs_log "== $(date '+%F %T %Z') $(sync_trigger "$later") ($ref $commit, release $hash)" "  page: $why"
+  fi
+  sync_status "$hash" "$commit" 1 "${pagenote:-}" "$page"
+  if [ "$page" = building ] && [ -n "$later" ]; then
+    # detached, in its own session with no terminal, so it outlives the PM's start and its window. Under the watchdog's
+    # oneshot service, a scope of its own as well (T168): the service's end kills what is left in its control group
+    # (KillMode=control-group), setsid or not, and so killed the retry of a page that had waited out a busy PC.
+    # A scope needs the user's systemd bus: a quick scope that runs `true` checks it first; without one, the build is
+    # started as before (it may die with the service), and the log says so.
+    local scoped="" scopeerr=""
+    if [ -n "${RINGMASTER_SYNC_TIMER:-}" ] && [ -n "${INVOCATION_ID:-}" ] && command -v systemd-run >/dev/null 2>&1; then
+      if scopeerr=$(timeout 10 systemd-run --user --scope --quiet --collect true 2>&1 </dev/null); then scoped=1
+      else runs_log "  page: no scope of its own (systemd-run: $(printf '%s' "${scopeerr:-failed}" | head -1)); the build may die with the timer's service"; fi
+    fi
+    if [ -n "$scoped" ]; then
+      setsid systemd-run --user --scope --quiet --collect "$self" __page "$src" "$commit" "$hash" </dev/null >/dev/null 2>&1 &
+      runs_log "  page: build started in the background, in a scope of its own"
+    else
+      setsid "$self" __page "$src" "$commit" "$hash" </dev/null >/dev/null 2>&1 &
+      runs_log "  page: build started in the background"
+    fi
+    pagenote="${pagenote:+$pagenote; }the board page builds in the background (the last good page until it lands)"
+  elif [ "$page" = building ]; then
+    step "the board page build (on the PC when it answers)"
+    runs_log "  page: building now (this sync waits for it)"
+    "$self" __page "$src" "$commit" "$hash" --wait || true
+    page="$(node -e 'try { const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(s.hash === process.argv[2] ? s.page ?? "" : "") } catch {}' "$harness/sync.json" "$hash")"
+    case "$page" in
+      failed) pagenote="${pagenote:+$pagenote; }board page build failed (see $harness/releases/$hash/board-build.log); kept the last good page" ;;
+      building) pagenote="${pagenote:+$pagenote; }the board page isn't built yet (waiting for the PC, or still building: another sync started it); the last good page stays" ;;
+    esac
+  fi
+  echo "ringmaster sync: $harness/current is $ref $commit ($hash)${pagenote:+; $pagenote}"
+}
+
+# The board's stale people rows (T121): after a sync, each registered project's rows outside the pool with no task, no
+# session and nothing open are dropped (core/pool.mjs rows, from the copy just made current); --dry lists them. A
+# project that fails is said, never the sync's failure.
+sync_rows() {
+  local p rows="$harness/current/core/pool.mjs"
+  [ -f "$rows" ] || rows="$core/pool.mjs"
+  while IFS= read -r p; do
+    [ -f "$p/.ringmaster/config.json" ] || continue
+    RINGMASTER_PROJECT="$p" node "$rows" rows "$@" || echo "ringmaster sync: $p: people rows not checked" >&2
+  done < <(node "$core/machine.mjs" projects)
+}
+
+# The board's page for release <hash>, once that release is current: built from <commit> (the version's whole tree:
+# board/ imports ../core) in a scratch folder, then swapped into the release's board/dist with one exchange, so the
+# server never sees half a page; a failed build leaves the last good page there. One build per version: a lock and a
+# done mark in the release, written only when the page lands (`sync later` runs this in the background and skips a
+# version being built; a plain sync, --wait, waits up to RINGMASTER_PAGE_TIMEOUT for that build instead of starting
+# another). A failure counts in .page.failed ({count, at}; page_due spaces the retries); a build still waiting for a
+# busy PC is neither, so a later sync lands it. The result goes in sync.json (page_result); a landed page found done is
+# written there again, so sync.json can't stay on "building".
+# `work` isn't local: the EXIT trap that removes it runs after the function returns, where a local is gone (and unset
+# under set -u: "work: unbound variable", the folder left behind).
+work=""
+page_log() { runs_log "  $(date '+%F %T %Z') page $hash: $1"; }
+page_later() {
+  local src="$1" commit="$2" hash="$3" rel="$harness/releases/$3" note="" state=built parts rc=0
+  [ -d "$rel/board" ] || exit 0
+  exec 9>"$rel/.page.lock"
+  if [ "${4:-}" = --wait ]; then flock -w "${RINGMASTER_PAGE_TIMEOUT:-900}" 9 || { page_log "another build of it still runs past the wait"; exit 0; }
+  elif ! flock -n 9; then page_log "another build of it is running"; exit 0; fi
+  if [ -e "$rel/.page.done" ]; then page_log "already built"; page_result "$hash" built; exit 0; fi
+  work="$(mktemp -d "$harness/releases/.page.XXXXXX")"
+  trap 'rm -rf "${work:-}"' EXIT
+  mapfile -t parts < <(harness_parts "$src" "$commit")
+  git -C "$src" archive "$commit" "${parts[@]}" | tar -x -C "$work"
+  page_build "$work/board" "$work/board-build.log" || rc=$?
+  [ -d "$rel/board" ] || exit 0
+  case "$rc" in
+    0)
+      # what the page was built from and when (T168, `ringmaster page` and the board's foot), inside the page, so a
+      # release that starts with the last good page carries it too
+      node -e 'const [f, commit, subject] = process.argv.slice(1); require("fs").writeFileSync(f, JSON.stringify({ commit, subject, builtAt: new Date().toISOString() }) + "\n")' \
+        "$work/board/dist/page.json" "$commit" "$(git -C "$src" log -1 --format=%s "$commit" 2>/dev/null)"
+      if [ ! -d "$rel/board/dist" ]; then mv -T "$work/board/dist" "$rel/board/dist"
+      elif ! mv -T --exchange "$work/board/dist" "$rel/board/dist" 2>/dev/null; then
+        mv -T "$rel/board/dist" "$work/board/dist.old" && mv -T "$work/board/dist" "$rel/board/dist"
+      fi
+      echo built > "$rel/.page.done"; rm -f "$rel/.page.failed" ;;
+    3) state=building note="board page waits for the PC (every slot busy past the wait, see $rel/board-build.log): the last good page stays, a later sync builds it" ;;
+    *)
+      state=failed note="board page build failed (see $rel/board-build.log); kept the last good page"
+      node -e 'const fs = require("fs"), f = process.argv[1]; let s = {}; try { s = JSON.parse(fs.readFileSync(f, "utf8")); } catch {}
+        fs.writeFileSync(f, JSON.stringify({ count: (s.count || 0) + 1, at: new Date().toISOString() }) + "\n");' "$rel/.page.failed" ;;
+  esac
+  cp "$work/board-build.log" "$rel/board-build.log"
+  case "$rc" in 0) page_log "built" ;; 3) page_log "waits for the PC (every slot busy past the wait)" ;; *) page_log "failed (see $rel/board-build.log)" ;; esac
+  page_result "$hash" "$state" "$note"
+}
+
+cmd="${1:-}"; [ $# -gt 0 ] && shift
+case "$cmd" in
+  install)
+    git -C "$root" rev-parse --git-dir >/dev/null 2>&1 || die "run install from a Ringmaster checkout"
+    node "$core/machine.mjs" set-default source "$root"
+    sync
+    if [ -z "${RINGMASTER_NO_TIMER:-}" ]; then
+      units="$HOME/.config/systemd/user"; mkdir -p "$units"
+      # the units' PATH: the folders of this node and pnpm (sync builds the board page with pnpm when the PC can't)
+      tools="$(dirname "$(command -v node)")"
+      if command -v pnpm >/dev/null; then p="$(dirname "$(command -v pnpm)")"; [ "$p" = "$tools" ] || tools="$tools:$p"; fi
+      sed "s|@TOOL_DIRS@|$tools|" "$harness/current/systemd/ringmaster-watchdog.service" > "$units/ringmaster-watchdog.service"
+      cp "$harness/current/systemd/ringmaster-watchdog.timer" "$units/"
+      sed "s|@TOOL_DIRS@|$tools|" "$harness/current/systemd/ringmaster-board.service" > "$units/ringmaster-board.service"
+      sed "s|@TOOL_DIRS@|$tools|" "$harness/current/systemd/ringmaster-previews.service" > "$units/ringmaster-previews.service"
+      systemctl --user daemon-reload
+      systemctl --user enable --now ringmaster-watchdog.timer ringmaster-board.service ringmaster-previews.service
+    fi
+    mkdir -p "$HOME/.local/bin"
+    ln -sfn "$harness/current/bin/ringmaster" "$HOME/.local/bin/ringmaster"
+    echo "Installed: the harness in $harness/current, ${RINGMASTER_NO_TIMER:+no }watchdog timer, board and previews services, and ringmaster in ~/.local/bin." ;;
+  init) exec node "$core/init.mjs" "$@" ;;
+  # The watchdog timer's (RINGMASTER_SYNC_TIMER, set in its unit) doesn't need the page: it takes the detached path, like
+  # the PM's start, and keeps page_due's spacing. By hand it waits for the page and forces a retry of a failed one.
+  sync)
+    if [ "${1:-}" = --dry ]; then sync_rows --dry
+    elif [ -n "${RINGMASTER_SYNC_TIMER:-}" ]; then sync later; sync_rows
+    else SYNC_FORCE=1 sync; sync_rows; fi ;;
+  __page) page_later "$@" ;;
+  __prune) prune_releases ;;
+  __live) live_doorbell "${1:?usage: ringmaster __live <hash>}" ;;
+  pm)
+    case "${1:-}" in -h|--help) echo "ringmaster pm: starts the PM in the project's main checkout, in auto mode, with its hooks; extra arguments go to claude (e.g. ringmaster pm --continue)."; exit 0 ;; esac
+    vars="$(node "$core/env.mjs")" || die "no project here: run it in a project set up with ringmaster init, or set RINGMASTER_PROJECT"
+    eval "$vars"
+    # Bring the harness up to main first. If main's copy is broken, the last good one is used and the reason is printed.
+    # The board's page builds in the background (sync later, HF9), so nothing here waits on the PC; a step past 2 s says
+    # what it is waiting for, once per step.
+    # RINGMASTER_NO_SYNC=1 (the eval's scratch team, T183): the harness copy under test stays as it is.
+    if [ -z "${RINGMASTER_NO_SYNC:-}" ]; then
+      stepf="$(mktemp "${TMPDIR:-/tmp}/ringmaster-pm-step.XXXXXX")"
+      SYNC_STEP="$stepf" sync later >/dev/null & spid=$!
+      ticks=0; said=""
+      while kill -0 "$spid" 2>/dev/null; do
+        sleep 0.1; ticks=$((ticks + 1))
+        if [ "$ticks" -ge "${RINGMASTER_WAIT_TICKS:-20}" ]; then
+          now="$(cat "$stepf" 2>/dev/null || true)"
+          if [ -n "$now" ] && [ "$now" != "$said" ]; then echo "ringmaster pm: waiting for $now" >&2; said="$now"; fi
+        fi
+      done
+      wait "$spid" || echo "ringmaster pm: starting with the last good harness copy (see above)." >&2
+      rm -f "$stepf"
+    fi
+    cd "$project"
+    # RINGMASTER_PM marks this session as the PM for its hooks (they run for no one else), wherever its shell has cd'd to.
+    export RINGMASTER_PM=1 RINGMASTER_PROJECT="$project"
+    cur="$(readlink -f "$harness/current")"
+    # `ringmaster` on the PM's PATH for its helpers (ask, answer, next…): through the `current` link, never the release
+    # folder, so after a sync the PM runs the new release's helpers, not the one it started with (T132)
+    export PATH="$harness/current/bin:$PATH"
+    # the PM's rules (playbook/PM.md) and its read-only reviewer; the doorbell when there is one: from the live folder
+    # each sync refreshes, so a new doorbell reloads in this session (T146), or the release's own when sync hasn't made it
+    extra=(--append-system-prompt-file "$cur/playbook/PM.md" --agents "$(node "$cur/core/agents.mjs" "$cur/playbook/reviewer.md")")
+    if [ -f "$harness/doorbell-live/hooks/hooks.json" ]; then extra+=(--plugin-dir "$harness/doorbell-live")
+    elif [ -d "$cur/doorbell" ]; then extra+=(--plugin-dir "$cur/doorbell"); fi
+    # The PM's session name, pm-<project> unless the config's pmName says otherwise (D252); members are told it (team.sh).
+    exec claude --name "$pm_name" \
+      --permission-mode auto "${extra[@]}" --settings "$cur/core/settings/pm-settings.json" "$@" ;;
+  team) exec "$core/team.sh" "$@" ;;
+  watchdog)
+    # --project <dir>: that project alone, registered or not (with --dry: print what it sees, write and close nothing)
+    if [[ " $* " == *" --project "* ]]; then
+      args=(); proj=""
+      while [ $# -gt 0 ]; do case "$1" in --project) proj="${2:?usage: ringmaster watchdog [--dry] [--project <dir>] [--config <file>]}"; shift 2 ;; --config) export RINGMASTER_PROJECT_CONFIG="$(readlink -f "${2:?}")"; shift 2 ;; *) args+=("$1"); shift ;; esac; done
+      RINGMASTER_PROJECT="$(cd "$proj" && pwd)" exec node "$core/watchdog.mjs" "${args[@]}"
+    fi
+    code=0
+    while IFS= read -r p; do
+      [ -f "$p/.ringmaster/config.json" ] || continue
+      RINGMASTER_PROJECT="$p" node "$core/watchdog.mjs" "$@" || { echo "ringmaster watchdog: $p failed" >&2; code=1; }
+    done < <(node "$core/machine.mjs" projects)
+    exit $code ;;
+  commit) exec "$core/pm-commit.sh" "$@" ;;
+  heavy) exec node "$core/heavy.mjs" "$@" ;;
+  codex) exec node "$core/codex.mjs" "$@" ;;
+  frames) exec node "$core/frames.mjs" "$@" ;;
+  page) exec node "$core/page.mjs" "$@" ;;
+  doctor) exec node "$core/doctor.mjs" "$@" ;;
+  previews) exec node "$core/previews.mjs" "$@" ;;
+  close) [ -n "${1:-}" ] || die "usage: ringmaster close <name> [--force]"; exec node "$core/sessions.mjs" close "$@" ;;
+  sessions) exec node "$core/sessions.mjs" "$@" ;;
+  report) exec "$core/report.sh" "$@" ;;
+  stats) exec node "$core/stats.mjs" "$@" ;;
+  metrics) exec node "$core/metrics.mjs" "$@" ;;
+  eval) exec node "$core/eval/run.mjs" "$@" ;;
+  release) exec node "$core/release.mjs" "$@" ;;
+  # one merge or answer at a time per project (T85): the doorbell's routine runs and the PM's own can't overlap
+  merge|answer) vars="$(node "$core/env.mjs")" || die "no project here (set RINGMASTER_PROJECT)"; eval "$vars"; mkdir -p "$state"
+    exec flock -w "${RINGMASTER_LOCK_WAIT:-120}" -E 75 "$state/merge.lock" node "$core/$cmd.mjs" "$@" ;;
+  ask|reply|next|status|looks|new-task|decisions|checkin|done|reviewed|suite|withdraw|show) exec node "$core/$cmd.mjs" "$@" ;;
+  board)
+    # --config <file>: the project's config from elsewhere (a dry run before the project has one; with --project)
+    # --plus-registered: that --project beside every registered project; its --config then applies to it alone
+    args=(); proj=""; while [ $# -gt 0 ]; do case "$1" in --config) export RINGMASTER_PROJECT_CONFIG="$(readlink -f "${2:?usage: ringmaster board [--read-only] [--project <dir> [--plus-registered]] [--config <file>]}")"; shift 2 ;; --project) proj="${2:-}"; args+=("$1" "${2:-}"); shift; [ $# -gt 0 ] && shift ;; *) args+=("$1"); shift ;; esac; done
+    [ -n "$proj" ] && [ -n "${RINGMASTER_PROJECT_CONFIG:-}" ] && export RINGMASTER_PROJECT_CONFIG_ROOT="$(readlink -f "$proj")"
+    exec node "$core/board/server.mjs" "${args[@]}" ;;
+  ""|-h|--help|help) sed -n '2,/^set -euo/p' "$self" | sed '$d' | sed 's/^# \{0,1\}//' ;;
+  *) die "unknown command $cmd (ringmaster help)" ;;
+esac

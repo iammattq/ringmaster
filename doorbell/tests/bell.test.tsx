@@ -1,0 +1,379 @@
+import { describe, expect, mock, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+import { reload } from './reload'
+
+// The doorbell: each line the board appends to bell.jsonl wakes the PM once, as a prompt of its own.
+const PROJECT = '/p/proj'
+const DATA = PROJECT + '/.ringmaster/'
+const BELL = DATA + 'bell.jsonl'
+const OFFSET = '/state/bell-offset.json'
+const at = Date.parse('2026-11-22T12:00:00Z')
+const enc = new TextEncoder(), dec = new TextDecoder()
+
+function world(on: On, opts: { bell?: string; offset?: number; pm?: boolean; hold?: boolean } = {}) {
+  const files: Record<string, string> = { [PROJECT + '/.ringmaster/config.json']: JSON.stringify({ name: 'proj' }) }
+  if (opts.bell !== undefined) files[BELL] = opts.bell
+  if (opts.offset !== undefined) files[OFFSET] = JSON.stringify({ offset: opts.offset })
+  const out = { prompts: [] as string[], release: [] as (() => void)[] }
+  on('fs.read', async (_$, e) => {
+    // the live folder's note of its release (T146), wherever the test's plugin root is
+    if (e.path.endsWith('/.release') && '*/.release' in files) return { value: files['*/.release']! }
+    if (!(e.path in files)) throw new Error('ENOENT ' + e.path)
+    const o = e as { offset?: number; length?: number }
+    if (o?.offset === undefined && o?.length === undefined) return { value: files[e.path]! }
+    const b = enc.encode(files[e.path]!), from = o.offset ?? 0
+    return { value: dec.decode(b.slice(from, o.length === undefined ? undefined : from + o.length)) }
+  })
+  on('fs.write', async (_$, e) => { files[e.path] = e.text; return { value: undefined } })
+  on('fs.stat', async (_$, e) => {
+    if (!(e.path in files)) throw new Error('ENOENT ' + e.path)
+    return { value: { kind: 'file', size: enc.encode(files[e.path]!).length, mtimeMs: at, isLink: false } }
+  })
+  on('session.cwd', async () => ({ value: PROJECT }) as never)
+  on('session.start', (async (_$: unknown, e: unknown) => e) as never)
+  // the PM's prompt: delivered at once while the session is idle, or held (a turn running) until released
+  on('prompt.submit', (async (_$: unknown, e: { text: string }) => {
+    out.prompts.push(e.text)
+    if (opts.hold) await new Promise<void>(r => out.release.push(r))
+    return { text: e.text }
+  }) as never)
+  mock.env(on, { RINGMASTER_PM: opts.pm === false ? '0' : '1', RINGMASTER_PROJECT: PROJECT, RINGMASTER_STATE: '/state', HOME: '/home/x' })
+  const clock = mock.clock(on, { now: at })
+  mock.store(on)
+  const append = (...lines: object[]) => { files[BELL] = (files[BELL] ?? '') + lines.map(l => JSON.stringify(l) + '\n').join('') }
+  const tick = async (n = 1) => { for (let i = 0; i < n; i++) { await clock.advance(1000); await clock.settle() } }
+  return { files, out, clock, append, tick }
+}
+const start = async ($: any) => { await $.session.start({ source: 'startup', sessionId: 's1', cwd: PROJECT } as never) }
+const ans = (id: string, text: string) => ({ at: '2026-11-22T12:00:01Z', kind: 'answer', id, text })
+
+describe('doorbell', () => {
+  test('session.start again (a hot reload, T146) is a resume: each line still rings once, /ask registered again by name, the running version rewritten', async ($, on) => {
+    const w = world(on, { bell: '' })
+    const commands: string[] = []
+    on('command.register', (async (_$: unknown, e: { name: string }) => { commands.push(e.name); return { value: { command: e.name } } }) as never)
+    await start($)
+    await w.tick(2)
+    const first = JSON.parse(w.files['/state/doorbell.json']!).at
+    await reload($)
+    expect(JSON.parse(w.files['/state/doorbell.json']!).at).not.toBe(first)
+    expect(commands).toEqual(['ask', 'ask'])
+    w.append(ans('D2', 'blue'))
+    await w.tick(3)
+    expect(w.out.prompts).toEqual(['The designer answered D2 on the board: "blue". Act on it, then clear it with ringmaster answer D2.'])
+  })
+
+  test('starts at the end of the file the first time, then rings each new line once', async ($, on) => {
+    const w = world(on, { bell: JSON.stringify(ans('D1', 'old')) + '\n' })
+    await start($)
+    await w.tick(2)
+    expect(w.out.prompts).toEqual([])
+    w.append(ans('D2', 'blue, with a rim'))
+    await w.tick(3)
+    expect(w.out.prompts).toEqual(['The designer answered D2 on the board: "blue, with a rim". Act on it, then clear it with ringmaster answer D2.'])
+    expect(JSON.parse(w.files[OFFSET]!).offset).toBe(enc.encode(w.files[BELL]!).length)
+  })
+
+  test('every kind reads as a turn of its own, and none starts with an item id', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    const kinds = [
+      ans('L4', ''),
+      { at: 't', kind: 'next', text: 'fix the rim', id: 'T3' },
+      { at: 't', kind: 'start', text: 'tune audio' },
+      { at: 't', kind: 'cancel', text: 'tune audio', whose: 'PM' },
+      { at: 't', kind: 'move', text: 'a', other: 'b', how: 'up', whose: 'eng1' },
+      { at: 't', kind: 'move', list: 'todo', text: 'c', other: 'd', how: 'down', whose: 'designer' },
+      { at: 't', kind: 'edit', id: 'T5', text: ' tune the audio, then the rim ', list: 'todo' },
+      { at: 't', kind: 'nudge', id: 'T30', text: 'a nudged line' },
+      { at: 't', kind: 'release-prep', id: 'W-release', text: '43 features and fixes since v0.3.1', version: 'v0.4.0', count: 10 },
+      { at: 't', kind: 'release-go', version: 'v0.4.0', count: 15, text: 'Release v0.4.0', command: "git tag -a v0.4.0 main -m 'v0.4.0'", moved: ['T88'], to: 'v0.5.0' },
+      { at: 't', kind: 'deploy-go', version: 'v0.11.0', text: 'Deploy v0.11.0', command: 'ringmaster release deploy v0.11.0' },
+      { at: 't', kind: 'held-merge', id: 'L9', text: 'The designer answered L9 Good; main was red, so the harness held the merge, and on green it stopped: x. Nothing was merged.' },
+    ]
+    for (const k of kinds) { w.append(k); await w.tick() }
+    expect(w.out.prompts).toEqual([
+      'The designer withdrew their answer to L4 on the board.',
+      'Queued by the designer: fix the rim',
+      'Start todo: tune audio',
+      'Designer cancelled "tune audio" for you (your queue): it is back on their to-do list.',
+      'Designer moved "a" above "b" for eng1.',
+      'Designer reordered their to-do list: "c" now sits below "d".',
+      'Designer edited their to-do T5: "tune the audio, then the rim".',
+      "The designer nudged T30: start it next, as soon as a member is free, and post when it starts or why it can't yet.",
+      'The designer asked you to prep the next release from the board\'s warning ("43 features and fixes since v0.3.1"): v0.4.0, 10 features and fixes. Run ringmaster release plan, then ringmaster release ready <v> for the version, so "Cut <v>" lands in Your work with its notes; if it can\'t be readied yet, tell the designer why.',
+      "The designer said go on v0.4.0 from the board's release dialog (Release, confirmed): 15 features and fixes. T88 hadn't landed and moved on to v0.5.0. It is ready in the plan: run its tag command, then ringmaster release tagged v0.4.0; the dialog says Releasing until then.\ngit tag -a v0.4.0 main -m 'v0.4.0'",
+      'The designer said deploy v0.11.0 from the board (confirmed). Run its command (below): it deploys the tag from a worktree and marks v0.11.0 deployed or deploy-failed itself. If it fails, tell the designer why.\nringmaster release deploy v0.11.0',
+      'The designer answered L9 Good; main was red, so the harness held the merge, and on green it stopped: x. Nothing was merged.',
+    ])
+    for (const p of w.out.prompts) expect(/^[A-Za-z][\w-]*:/.test(p) && !/^(Queued by the designer|Start todo):/.test(p)).toBe(false)
+  })
+
+  test('an alarm\'s Not now wakes no one (T221): one digest phrase, carried by the next prompt', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    w.append({ at: 't', kind: 'dismiss', id: 'W-tmp', text: '/tmp is 82% full: clear some space' })
+    await w.tick(3)
+    expect(w.out.prompts).toEqual([])
+    expect(JSON.parse(w.files['/state/bell-digest.json']!).map((x: { text: string }) => x.text)).toEqual([
+      'the designer answered "Not now" to the alarm W-tmp ("/tmp is 82% full: clear some space"), hidden until it clears and comes back: don\'t raise it till then',
+    ])
+    // the next thing that rings carries it, once
+    w.append({ at: 't', kind: 'next', text: 'fix the rim' })
+    await w.tick()
+    expect(w.out.prompts).toEqual(['Queued by the designer: fix the rim\n\nThe harness, since your last turn: the designer answered "Not now" to the alarm W-tmp ("/tmp is 82% full: clear some space"), hidden until it clears and comes back: don\'t raise it till then.'])
+    await w.tick()
+    expect(JSON.parse(w.files['/state/bell-digest.json']!)).toEqual([])
+  })
+
+  test('a release go for a version already tagged wakes no one (T223): a digest phrase only; a fresh go still wakes', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'releases.json'] = JSON.stringify([{ version: 'v0.15.0', items: [], status: 'tagged' }, { version: 'v0.16.0', items: ['T9'], status: 'ready' }])
+    await start($)
+    await w.tick()
+    const go = (version: string) => ({ at: 't', kind: 'release-go', version, count: 3, text: 'Release ' + version, command: `git tag -a ${version} main -m '${version}'` })
+    w.append(go('v0.15.0'))
+    await w.tick(3)
+    expect(w.out.prompts).toEqual([])
+    expect(JSON.parse(w.files['/state/bell-digest.json']!).map((x: { text: string }) => x.text)).toEqual([
+      'the designer said go on v0.15.0 again, already tagged: nothing to do',
+    ])
+    w.append(go('v0.16.0'))
+    await w.tick()
+    expect(w.out.prompts).toHaveLength(1)
+    expect(w.out.prompts[0]).toMatch(/^The designer said go on v0\.16\.0 /)
+  })
+
+  test('a queued card the PM has already taken, held or classified wakes no one (T223); a fresh untouched one still wakes', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'next.json'] = JSON.stringify([
+      { at: 't', id: 'T5', text: 'held one', hold: { reason: 'after T4', at: 't' } },
+      { at: 't', id: 'T6', text: 'classified one', category: 'fix' },
+      { at: 't', id: 'T8', text: 'fresh one' },
+    ])
+    w.files[DATA + 'taken.json'] = JSON.stringify([{ id: 'T7', text: 'taken one', at: 't' }])
+    await start($)
+    await w.tick()
+    w.append(
+      { at: 't', kind: 'next', text: 'held one', id: 'T5' },
+      { at: 't', kind: 'next', text: 'classified one', id: 'T6' },
+      { at: 't', kind: 'next', text: 'taken one', id: 'T7' },
+    )
+    await w.tick(3)
+    expect(w.out.prompts).toEqual([])
+    expect(JSON.parse(w.files['/state/bell-digest.json']!).map((x: { text: string }) => x.text)).toEqual([
+      'the designer queued T5 ("held one"), already held',
+      'the designer queued T6 ("classified one"), already classified',
+      'the designer queued T7 ("taken one"), already taken',
+    ])
+    w.append({ at: 't', kind: 'next', text: 'fresh one', id: 'T8' }, { at: 't', kind: 'next', text: 'no number' })
+    await w.tick()
+    expect(w.out.prompts).toHaveLength(1)
+    expect(w.out.prompts[0]).toMatch(/^The designer, on the board:\n- Queued by the designer: fresh one\n- Queued by the designer: no number\n\nThe harness, since your last turn: /)
+  })
+
+  test('a card queued, classified, sent back and queued again still wakes (T223): back in To do it lost its category', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'next.json'] = JSON.stringify([{ at: 't', id: 'T5', text: 'tune audio', category: 'fix' }])
+    await start($)
+    await w.tick()
+    // queued and classified by the time it rings: no wake
+    w.append({ at: 't', kind: 'next', text: 'tune audio', id: 'T5' })
+    await w.tick(3)
+    expect(w.out.prompts).toEqual([])
+    // the designer sends it back to To do (the board drops its category, actions.mjs unqueue) and queues it again
+    w.files[DATA + 'next.json'] = JSON.stringify([{ at: 't', id: 'T5', text: 'tune audio' }])
+    w.append({ at: 't', kind: 'cancel', text: 'tune audio', whose: 'PM', id: 'T5' }, { at: 't', kind: 'next', text: 'tune audio', id: 'T5' })
+    await w.tick()
+    expect(w.out.prompts).toHaveLength(1)
+    expect(w.out.prompts[0]).toContain('- Queued by the designer: tune audio')
+  })
+
+  test('a started, queued or edited to-do with images names their paths, so the PM opens them (D257)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    for (const k of [
+      { at: 't', kind: 'start', text: 'fix the rim', id: 'T3', images: ['/p/.ringmaster/attachments/a.png', '/p/.ringmaster/attachments/b.jpg'] },
+      { at: 't', kind: 'next', text: 'tune audio', id: 'T4', images: ['/p/.ringmaster/attachments/c.webp'] },
+      { at: 't', kind: 'edit', id: 'T5', text: 'hub', list: 'todo', images: ['/p/.ringmaster/attachments/d.png'] },
+      { at: 't', kind: 'next', text: 'no pictures', images: [] },
+    ]) { w.append(k); await w.tick() }
+    expect(w.out.prompts).toEqual([
+      'Start todo: fix the rim\nImages: /p/.ringmaster/attachments/a.png, /p/.ringmaster/attachments/b.jpg',
+      'Queued by the designer: tune audio\nImages: /p/.ringmaster/attachments/c.webp',
+      'Designer edited their to-do T5: "hub".\nImages: /p/.ringmaster/attachments/d.png',
+      'Queued by the designer: no pictures',
+    ])
+  })
+
+  test('a queued or started to-do with a screen recording names it on a line of its own, with the frames command (T229)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    for (const k of [
+      { at: 't', kind: 'next', text: 'the menu jumps', id: 'T6', images: ['/p/.ringmaster/attachments/a.png', '/p/.ringmaster/attachments/r.mov'] },
+      { at: 't', kind: 'start', text: 'the sheet flickers', id: 'T7', images: ["/My Work/Bob's app/.ringmaster/attachments/s.mp4"] },
+    ]) { w.append(k); await w.tick() }
+    expect(w.out.prompts).toEqual([
+      "Queued by the designer: the menu jumps\nImages: /p/.ringmaster/attachments/a.png\nRecording: /p/.ringmaster/attachments/r.mov (cut it into frames and find the glitch's before briefing: ringmaster frames '/p/.ringmaster/attachments/r.mov')",
+      // quoted for the shell: a project path with a space (or a quote) still copies as one argument
+      "Start todo: the sheet flickers\nRecording: /My Work/Bob's app/.ringmaster/attachments/s.mp4 (cut it into frames and find the glitch's before briefing: ringmaster frames '/My Work/Bob'\\''s app/.ringmaster/attachments/s.mp4')",
+    ])
+  })
+
+  test('a member\'s question or blocker rings plainly, with how to answer; mixed with designer lines, the list says "New for you"', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    w.append({ v: 1, at: 't', kind: 'member', who: 'eng10', said: 'question', text: 'Which port does the preview use?' })
+    await w.tick()
+    w.append({ v: 1, at: 't', kind: 'member', who: 'eng3', said: 'blocked', text: 'the PC is down' }, ans('D4', 'yes'))
+    await w.tick()
+    w.append({ at: 't', kind: 'member', said: 'question', text: 'no who' })
+    await w.tick(2)
+    expect(w.out.prompts).toEqual([
+      'eng10 asks: "Which port does the preview use?". Answer with ringmaster reply eng10 "<answer>" and send it with SendMessage too.',
+      'New for you:\n- eng3 is blocked: "the PC is down". Unblock them, then answer with ringmaster reply eng3 "<answer>" and send it with SendMessage too.\n- The designer answered D4 on the board: "yes". Act on it, then clear it with ringmaster answer D4.',
+    ])
+  })
+
+  test('an agy member\'s blocker or question asks for the reply alone: it has no SendMessage (T239)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files['/state/sessions.json'] = JSON.stringify({ members: [], last: { eng1: { session: 's', branch: 'b', agent: 'agy' }, eng2: { session: 't', branch: 'c' } } })
+    await start($)
+    await w.tick()
+    w.append({ v: 1, at: 't', kind: 'member', who: 'eng1', said: 'blocked', text: 'the guard refuses invoke_subagent' })
+    await w.tick()
+    w.append({ v: 1, at: 't', kind: 'member', who: 'eng2', said: 'question', text: 'which port?' })
+    await w.tick(2)
+    expect(w.out.prompts).toEqual([
+      'eng1 is blocked: "the guard refuses invoke_subagent". Unblock them, then answer with ringmaster reply eng1 "<answer>" (it runs on Antigravity: the reply alone resumes it).',
+      'eng2 asks: "which port?". Answer with ringmaster reply eng2 "<answer>" and send it with SendMessage too.',
+    ])
+  })
+
+  test('while a prompt waits for the turn to end, nothing else goes out; what came meanwhile follows as one prompt', async ($, on) => {
+    const w = world(on, { bell: '', hold: true })
+    await start($)
+    await w.tick()
+    w.append(ans('D1', 'yes'))
+    await w.tick()
+    w.append({ at: 't', kind: 'next', text: 'x' }, { at: 't', kind: 'start', text: 'y' })
+    await w.tick(3)
+    expect(w.out.prompts.length).toBe(1)
+    w.out.release.shift()!()
+    await w.tick(2)
+    expect(w.out.prompts[1]).toBe('The designer, on the board:\n- Queued by the designer: x\n- Start todo: y')
+    w.out.release.shift()!()
+    await w.tick(3)
+    expect(w.out.prompts.length).toBe(2)
+  })
+
+  test('a batch of answers the board appends in one write (a look and its decide, T36) rings once', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    w.append(ans('L1', 'Good'), ans('D288', 'Merge: after the switcher'))
+    await w.tick(3)
+    expect(w.out.prompts).toEqual([
+      'The designer, on the board:\n- The designer answered L1 on the board: "Good". Act on it, then clear it with ringmaster answer L1.\n- The designer answered D288 on the board: "Merge: after the switcher". Act on it, then clear it with ringmaster answer D288.',
+    ])
+  })
+
+  test('an answer carries the item\'s title and the PM\'s rec, so the PM needn\'t open the files; a long one is cut and names them (T65)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'decisions.json'] = JSON.stringify({
+      decide: [{ id: 'D348', title: 'T64: harness changes', q: 'Which to build?', rec: 'Build 1, 2, 3, 4 and 6' }, { id: 'D9', q: 'Long one?', rec: 'r'.repeat(300) }],
+      look: [{ id: 'L2', what: 'the fold row' }],
+    })
+    await start($)
+    await w.tick()
+    w.append(ans('D348', 'Build 1, 2, 3, 4 and 6 now: one card'))
+    await w.tick(2)
+    w.append(ans('L2', 'Good: tighter'))
+    await w.tick(2)
+    w.append(ans('D9', 'x'.repeat(500)))
+    await w.tick(2)
+    expect(w.out.prompts[0]).toBe('The designer answered D348 ("T64: harness changes"; your rec: Build 1, 2, 3, 4 and 6) on the board: "Build 1, 2, 3, 4 and 6 now: one card". Act on it, then clear it with ringmaster answer D348.')
+    expect(w.out.prompts[1]).toBe('The designer answered L2 ("the fold row") on the board: "Good: tighter". Act on it, then clear it with ringmaster answer L2.')
+    expect(w.out.prompts[2]).toContain('(cut: the whole answer is in decisions-answers.json, the item in decisions.json)')
+    expect(w.out.prompts[2]!.length).toBeLessThan(600)
+  })
+
+  test('an answer rings once: never again with the same text, never once ringmaster answer cleared it; a changed answer rings (T65)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    w.append(ans('D1', 'yes'))
+    await w.tick(2)
+    w.append(ans('D1', 'yes'))
+    await w.tick(2)
+    expect(w.out.prompts.length).toBe(1)
+    w.append(ans('D1', 'no, wait'))
+    await w.tick(2)
+    expect(w.out.prompts[1]).toContain('"no, wait"')
+    w.files['/state/bell-cleared.json'] = JSON.stringify(['D2'])
+    w.append(ans('D2', 'late duplicate'), { at: 't', kind: 'next', text: 'x' })
+    await w.tick(2)
+    expect(w.out.prompts[2]).toBe('Queued by the designer: x')
+    w.append(ans('D2', 'again'))
+    await w.tick(3)
+    expect(w.out.prompts.length).toBe(3)
+    expect(JSON.parse(w.files['/state/bell-rung.json']!)).toEqual({ D1: 'no, wait' })
+  })
+
+  test('a line still being written waits; a broken line is skipped; a restart resumes from the saved offset', async ($, on) => {
+    const done = JSON.stringify(ans('D1', 'yes')) + '\n'
+    const w = world(on, { bell: done, offset: 0 })
+    w.files[BELL] += '{"at":"t","kind":"next","te'
+    await start($)
+    await w.tick(2)
+    expect(w.out.prompts.length).toBe(1)
+    w.files[BELL] += 'xt":"later"}\nnot json\n'
+    await w.tick(2)
+    expect(w.out.prompts).toEqual([expect.stringContaining('answered D1'), 'Queued by the designer: later'])
+  })
+
+  test('an offset past the end (a fresh file) reads from the start', async ($, on) => {
+    const w = world(on, { bell: JSON.stringify(ans('D7', 'ok')) + '\n', offset: 5000 })
+    await start($)
+    await w.tick(2)
+    expect(w.out.prompts).toEqual([expect.stringContaining('answered D7')])
+  })
+
+  test('a kind this doorbell doesn\'t know (a newer board) is said plainly, never dropped; it records the version it runs', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    expect(JSON.parse(w.files['/state/doorbell.json']!)).toMatchObject({ version: null })
+    w.append({ v: 2, at: 't', kind: 'pin', id: 'T4', text: 'tune audio' })
+    await w.tick(2)
+    expect(w.out.prompts).toEqual(['The designer did something on the board (pin: T4 "tune audio").'])
+    w.append({ at: 't', text: 'no kind at all' })
+    await w.tick(2)
+    expect(w.out.prompts.length).toBe(1)
+  })
+
+  test('from the live folder (T146) it records the release the folder holds, as live', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files['*/.release'] = 'b2b2b2b2b2\n'
+    await start($)
+    expect(JSON.parse(w.files['/state/doorbell.json']!)).toMatchObject({ version: 'b2b2b2b2b2', live: true })
+    // a sync's reload, the folder holding the next release: the version moves on
+    w.files['*/.release'] = 'c3c3c3c3c3\n'
+    await reload($)
+    expect(JSON.parse(w.files['/state/doorbell.json']!)).toMatchObject({ version: 'c3c3c3c3c3', live: true })
+  })
+
+  test('outside a Ringmaster PM session it stays quiet', async ($, on) => {
+    const w = world(on, { bell: '', pm: false })
+    await start($)
+    w.append(ans('D1', 'yes'))
+    await w.tick(3)
+    expect(w.out.prompts).toEqual([])
+    expect(w.files[OFFSET]).toBeUndefined()
+  })
+})

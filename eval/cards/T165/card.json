@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "id": "T165",
+  "tier": "H",
+  "what": "a fifth worker gets no card",
+  "idea": "A worker that starts gets its card on the board: ringmaster team adds a team-status.json row for a pool member that has none (light-game eng5 had no card), and status accepts a pool name in range",
+  "images": [],
+  "base": "60275144b0419e22722672f6f40211c6dfe5c94a",
+  "merge": "c6f9c8522a9e07a8d0c733266f16f31cc0080ada",
+  "hidden": {
+    "file": "hidden.test.ts",
+    "from": "test/status-pool-row.test.ts",
+    "coupling": "rewritten: the original called setNow/setPark with the fix's new fifth argument and pinned the row's place and tree; now through `ringmaster status` only, plus the base's own staleRows"
+  }
+}

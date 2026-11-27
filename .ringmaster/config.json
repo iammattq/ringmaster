@@ -1,0 +1,11 @@
+{
+  "name": "ringmaster",
+  "dataDir": "private",
+  "keep": [
+    "fable",
+    "harness",
+    "harness2",
+    "lev"
+  ],
+  "suite": "pnpm test"
+}

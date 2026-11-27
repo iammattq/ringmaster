@@ -1,0 +1,23 @@
+{
+  "todo": [
+    { "at": "2026-01-15T14:30:00.000Z", "text": "Find an old question by what its answer said", "id": "T10" }
+  ],
+  "questions": [
+    {
+      "id": "Q5",
+      "at": "2026-01-15T11:02:00.000Z",
+      "about": "T4",
+      "text": "Assess T4: Two tabs on the board: work and completed. Delegate the research to a read-only sub-agent; answer with a first read on feasibility: how hard, what it touches, risks, the open forks.",
+      "answer": {
+        "at": "2026-01-15T11:09:00.000Z",
+        "text": "**Small to medium**: about a day for one member.\n\nWhat it touches:\n\n- the board's header (a tab row beside the project name)\n- the done list, which moves under Completed with its filter\n- the phone's bottom bar, which gains a second tab\n\nRisks:\n\n- the phone's header is already full at 402 px wide\n- links into a done line (from a notification) must open the right tab\n\nOpen forks:\n\n1. Does Completed keep the release groups, or a flat list?\n2. Which tab opens first on a phone?"
+      }
+    },
+    {
+      "id": "Q6",
+      "at": "2026-01-15T14:51:00.000Z",
+      "about": "T10",
+      "text": "Assess T10: Find an old question by what its answer said. Delegate the research to a read-only sub-agent; answer with a first read on feasibility: how hard, what it touches, risks, the open forks."
+    }
+  ]
+}
