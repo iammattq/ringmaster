@@ -105,7 +105,7 @@ describe("state", () => {
     expect(s.todo.map((x: { id: string }) => x.id)).toEqual(["T1", "T2"]);
     expect(s.next.map((x: { id: string }) => x.id)).toEqual(["T3"]);
     expect(read(data("next.json"))[0].id).toBe("T3");
-    // Q: next.json's lines, then people's own; F: oldest first (done is newest first), as light-game's panel numbers
+    // Q: next.json's lines, then people's own; F: oldest first (done is newest first), as another project's panel numbers
     expect(s.ids.queued).toEqual({ "write docs": "Q1", "ship it": "Q2" });
     expect(s.ids.done).toEqual({ "older thing": "F1", "v0.1.0 released": "F2", "A1 merged": "F3" });
     // the PM adds a line straight to next.json: it gets the next T number, never a reused one
@@ -939,10 +939,10 @@ describe("the PM's vitals for the header (T31)", () => {
     expect(read(dir + "/state/proj/pm-restart.json").step).toBe("asked");
   });
   it("finds the PM by the config's pmName when it has one (D252)", async () => {
-    put(repo + "/.ringmaster/config.json", { name: "proj", pmName: "pm-penumbral" });
+    put(repo + "/.ringmaster/config.json", { name: "proj", pmName: "pm-sample" });
     session();
     expect(await state()).toBeNull();
-    session({ name: "pm-penumbral" });
+    session({ name: "pm-sample" });
     expect((await state()).state).toBe("working");
   });
 });
@@ -1384,7 +1384,7 @@ describe("images a queue item names", () => {
   });
 });
 
-describe("step 3: the board writing beside light-game's /queue panel", () => {
+describe("step 3: the board writing beside another project's /queue panel", () => {
   const files = ["decisions.json", "team-status.json"];
   const bytes = () => Object.fromEntries(files.map(f => [f, fs.readFileSync(data(f), "utf8")]));
 

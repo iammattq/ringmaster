@@ -7,14 +7,22 @@
 //   state/         RINGMASTER_STATE
 //   harness/       RINGMASTER_HARNESS: current -> releases/<ref>, the harness under test (git archive of the source)
 //   machine.json   RINGMASTER_CONFIG: the machine's config with this project as its only project, team windows opened
-//                  by term.sh in the run's own tmux server, no workspace and no PC: only the card's hidden test runs,
-//                  so a merge's suite (`ringmaster heavy --on pc`) is refused at once as unrun, and no PC job starts.
+//                  by term.sh in the run's own tmux server, no workspace. The PC (pc, pcInfo, pcLockDir) is kept (T244,
+//                  D-T183pc): when it answers the stand-in team takes screenshots and runs full suites there with
+//                  `ringmaster heavy … --on pc`, as a real team does. When it's off, state/pc-down.json is seeded as
+//                  heavy's own probe would leave it, so the team sees the real "PC down" state (the check-in says so,
+//                  the tool guard allows the work on the laptop, heavy runs it there) and does the same work on the
+//                  laptop, as members may while the PC is down (D262).
+// Heavy jobs take the machine's real slot locks (HEAVY_LOCK_DIR kept, the PC's pcLockDir kept), so a replay never runs
+// past the PC's or the laptop's slots beside real members' jobs; heavy's times go to state/heavy-times.jsonl, which
+// the runner reads for where the jobs ran.
 // The designer's board, watchdog and timer read the real machine config, so they never see this project; the bell lines
 // go to proj/private/bell.jsonl because machine.json registers it.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { localIso } from "../queue-lib.mjs";
 
 export const EVAL_ROOT = () => process.env.RINGMASTER_EVAL_ROOT || os.homedir() + "/.local/share/ringmaster-eval";
 /** The harness parts a scratch harness is made of (what the PM, its doorbell and the members run). */
@@ -33,10 +41,11 @@ export function scratchPaths(root) {
   };
 }
 
-/** The environment every process of the scratch team runs with (the runner's, the PM's, the members', the stub's). */
+/** The environment every process of the scratch team runs with (the runner's, the PM's, the members', the stub's): none
+ *  of the designer's RINGMASTER_/CLAUDE/HEAVY_ settings but HEAVY_LOCK_DIR, the machine's slot locks. */
 export function scratchEnv(root, base = process.env) {
   const s = scratchPaths(root), e = {};
-  for (const [k, v] of Object.entries(base)) if (v !== undefined && !k.startsWith("RINGMASTER_") && !k.startsWith("CLAUDE") && !k.startsWith("HEAVY_")) e[k] = v;
+  for (const [k, v] of Object.entries(base)) if (v !== undefined && !k.startsWith("RINGMASTER_") && !k.startsWith("CLAUDE") && (!k.startsWith("HEAVY_") || k === "HEAVY_LOCK_DIR")) e[k] = v;
   return { ...e, RINGMASTER_PROJECT: s.proj, RINGMASTER_CONFIG: s.machine, RINGMASTER_STATE: s.state, RINGMASTER_HARNESS: s.harness, RINGMASTER_NO_SYNC: "1", PATH: `${s.harness}/current/bin:${e.PATH ?? ""}` };
 }
 
@@ -48,10 +57,11 @@ exec tmux -L ${sock} new-window -d -c "$PWD" -- "$@"
 
 /**
  * Makes the scratch project for `card` (eval/cards/<id>/card.json) at `root`, from `source` (the repo holding the
- * card's base) with the harness at `ref` of `harnessSource`. `realMachine`: the machine's config to copy (its PC left out).
- * `realData`: the designer's data folder, for the card's images. `install`: false skips the dependency install (tests).
+ * card's base) with the harness at `ref` of `harnessSource`. `realMachine`: the machine's config to copy. `pcOn`: the PC
+ * answers (and is provisioned); else the scratch state starts with the PC down (pc-down.json). Either way the machine's
+ * pc, pcInfo and pcLockDir are kept. `realData`: the designer's data folder, for the card's images. `install`: false skips the dependency install (tests).
  */
-export function setup({ root, card, name, source, harnessSource = source, ref = "HEAD", realMachine = {}, realData = null, install = true }) {
+export function setup({ root, card, name, source, harnessSource = source, ref = "HEAD", realMachine = {}, pcOn = false, realData = null, install = true }) {
   const s = scratchPaths(root);
   if (fs.existsSync(root)) throw new Error(`eval: ${root} exists already`);
   fs.mkdirSync(s.proj, { recursive: true });
@@ -78,10 +88,13 @@ export function setup({ root, card, name, source, harnessSource = source, ref = 
   execFileSync("tar", ["-x", "-C", rel], { input: tar });
   fs.symlinkSync(`releases/${commit}`, `${s.harness}/current`);
   // the machine
-  const { projects: _p, workspace: _w, pc: _pc, pcInfo: _pi, pcLockDir: _pl, remoteHost: _rh, ...keep } = realMachine;
-  writeJson(s.machine, { ...keep, source: harnessSource, terminal: s.term, projects: [s.proj] });
+  const { projects: _p, workspace: _w, pc, pcInfo, pcLockDir, remoteHost: _rh, ...keep } = realMachine;
+  const pcKept = pc ? { pc, ...(pcInfo ? { pcInfo } : {}), ...(pcLockDir ? { pcLockDir } : {}) } : {};
+  writeJson(s.machine, { ...keep, ...pcKept, source: harnessSource, terminal: s.term, projects: [s.proj] });
   fs.writeFileSync(s.term, termScript(s.sock), { mode: 0o755 });
   fs.mkdirSync(s.state, { recursive: true });
+  // the PC off: down from the start, as heavy's first miss records it (heavy.mjs notePc); its next answer clears it
+  if (pc && !pcOn) writeJson(`${s.state}/pc-down.json`, { since: localIso() });
   const env = scratchEnv(root);
   // the data folder is the project's private/: a repo of its own, never the project's (as the designer's is ignored)
   fs.appendFileSync(`${s.proj}/.git/info/exclude`, "/private/\n");
@@ -96,7 +109,7 @@ export function setup({ root, card, name, source, harnessSource = source, ref = 
   git(s.data, "add", "-A");
   git(s.data, "-c", `user.name=${git(source, "config", "user.name")}`, "-c", `user.email=${git(source, "config", "user.email")}`, "commit", "-q", "-m", "eval: the data folder");
   if (install) execFileSync("sh", ["-c", INSTALL], { cwd: s.proj, env, stdio: "ignore" });
-  return { ...s, harnessCommit: commit };
+  return { ...s, harnessCommit: commit, pc: pc && pcOn ? "on" : "off" };
 }
 
 /** Puts the card's idea on the scratch board as the designer did: a to-do with the card's number, then queued (the
@@ -109,6 +122,15 @@ export function queueIdea(root, card, at = new Date().toISOString()) {
   writeJson(todo, [...list, { at, text: card.idea, id: card.id, ...(card.images?.length ? { images: card.images } : {}) }]);
   const js = 'const { apply } = await import(process.argv[1]); const why = apply(process.argv[2], { kind: "queue", id: process.argv[3] }); if (why) { console.error(why); process.exit(1); }';
   execFileSync("node", ["--input-type=module", "-e", js, `${s.harness}/current/core/board/actions.mjs`, s.proj, card.id], { env: scratchEnv(root), stdio: ["ignore", "pipe", "pipe"] });
+}
+
+/** Where the scratch team's heavy jobs ran, from heavy's times (state/heavy-times.jsonl): { pc, laptop } counts. */
+export function heavyJobs(root) {
+  const out = { pc: 0, laptop: 0 };
+  let lines = [];
+  try { lines = fs.readFileSync(`${scratchPaths(root).state}/heavy-times.jsonl`, "utf8").split("\n").filter(Boolean); } catch {}
+  for (const l of lines) { try { const m = JSON.parse(l).machine; if (m in out) out[m]++; } catch {} }
+  return out;
 }
 
 /** Ends the scratch team (its tmux server: the PM, the slot, the member) and removes its folders, worktrees first. */

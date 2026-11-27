@@ -40,7 +40,7 @@ const list = (n: N): N | undefined => n.attrs.role === "list" ? n : n.kids.map(l
 const height = (el: N) => parseFloat(String(list(el)!.style.height));
 
 it.each([
-  [["a"], ["b"], CARD],               // light-game's: its one item answered and the next one parked
+  [["a"], ["b"], CARD],               // another project's: its one item answered and the next one parked
   [["a", "b", "c"], ["d", "b", "c"], CARD + 20], // three, the top one replaced
 ])("the pile stays as tall as its top card when %j becomes %j (T162)", async (from, to, tall) => {
   const el = doc.createElement("div"), root = createRoot(el as never);

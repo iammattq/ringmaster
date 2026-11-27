@@ -84,6 +84,13 @@ if (internal.length) {
   console.error(`${item.id} not added: it says ${list}, the team's own ${internal.length > 1 ? "words" : "word"}, which the designer doesn't know. Put ${internal.length > 1 ? "them" : "it"} in plain words (what the work is or does) in the title, q, options and rec.`);
   process.exit(1);
 }
+// T245 (PM review v0.17.0, finding 1: "at most $75" read as the price): a "$" limit never stands alone in what the designer reads.
+// Each part on its own (review 1): the title with the q (read together), the rec, and each option, so an expected figure in
+// the rec doesn't cover a bare limit in option B.
+const asText = (x) => (typeof x === "string" ? x : x === undefined ? "" : JSON.stringify(x));
+const money = [`${asText(item.title)}\n${asText(item.q)}`, asText(item.rec), ...(Array.isArray(item.options) ? item.options : [item.options]).map(asText)]
+  .map(moneyLimitAlone).find(Boolean);
+if (money) { console.error(`${item.id} not added: it says "${money}", a limit, with no expected cost. Add the expected spend from real runs of the same kind, named as an estimate ("about $N" or "expected $N"), and name the limit as a limit.`); process.exit(1); }
 if (item.branch !== undefined && item.kind === undefined) { console.error(`${item.id} not added: a merge decide (with "branch") needs "kind": "fix", "feature" or "breaking", the kind of the done line its merge writes`); process.exit(1); }
 // T180: its merge refuses a fix without an area, so a fix decide with a branch carries a valid one
 if (item.area !== undefined && !AREAS.includes(item.area)) { console.error(`${item.id} not added: "area" is "harness" or "board", not ${JSON.stringify(item.area)}`); process.exit(1); }
@@ -151,4 +158,19 @@ function reviewClaim(text, backs) {
   const logged = `${rounds.length} review${rounds.length > 1 ? "s" : ""}: ${rounds.join(", ")}`;
   if (backs.length && n > 1) return `Warning: it says "${said}", but ${backs.length} send-back${backs.length > 1 ? "s are" : " is"} logged for this branch (${backs.map(b => b.at?.slice(0, 16).replace("T", " ")).join(", ")}): the logged rounds are "${logged}". Say that instead (ringmaster withdraw, then ask again).`;
   return `Logged for this branch: "${logged}" (send-backs from the metrics log, then this pass). It says "${said}": copy the logged rounds if they differ.`;
+}
+
+/**
+ * T245 (finding 1): the first "$" figure in `text` that sits next to "at most", "limit", "cap" or "stopped" (within the same
+ * clause, either side), when the text gives no expected figure ("about $N", "expected $N", "estimated $N", "~$N", and
+ * after the figure "$N expected", "$N (estimated)"); else "".
+ */
+function moneyLimitAlone(text) {
+  if (/\b(?:about|around|roughly|expected(?:\s+(?:cost|spend))?(?:\s+(?:is|of))?|estimated?(?:\s+(?:at|cost))?)\s*:?\s*~?\$\s?\d|~\s?\$\s?\d/i.test(text)) return "";
+  if (/\$\s?\d[\d,]*(?:\.\d+)?\s*\(?\s*(?:expected|estimated|est\.)/i.test(text)) return "";
+  const LIMIT = "(?:at\\s+most|limit(?:ed|s)?|cap(?:ped|s)?|stop(?:ped|s)?)";
+  const FIG = "\\$\\s?\\d[\\d,]*(?:\\.\\d+)?";
+  const near = new RegExp(`\\b${LIMIT}\\b[^.;\\n$]{0,30}?${FIG}|${FIG}[^.;\\n$]{0,30}?\\b${LIMIT}\\b`, "i");
+  const m = near.exec(text);
+  return m ? m[0].trim() : "";
 }

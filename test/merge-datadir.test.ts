@@ -1,4 +1,4 @@
-// T167 (D-mergeData): a project whose data folder is tracked in git (light-game's docs/, D211) gets the board's own writes
+// T167 (D-mergeData): a project whose data folder is tracked in git (docs/, D211) gets the board's own writes
 // as uncommitted tracked changes in the main checkout. The merge guard ignores those, and only those: any other tracked
 // change still refuses, for a decide merge and an S merge alike; a dataDir of "." (the project root) excludes nothing.
 // Run as the CLI runs it against a scratch project and its git repo (the fixtures of pm-calls and tiers tests).
@@ -38,7 +38,7 @@ function commit(cwd: string, file: string, body: string, msg: string) {
 }
 const head = (cwd: string) => gitIn(cwd, "rev-parse", "--short=10", "HEAD");
 
-/** A project whose data folder `dd` is tracked: its board files are committed on main, as light-game's docs/ is. */
+/** A project whose data folder `dd` is tracked: its board files are committed on main, as docs/ is. */
 function project(dd: string) {
   dataDir = dd;
   write(path.join(repo, ".gitignore"), ".ringmaster/\n");

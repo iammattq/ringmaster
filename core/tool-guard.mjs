@@ -60,7 +60,7 @@
 // A deterrent, not a sandbox: a script file, or code that runs a suite itself (`node -e "execSync(…)"`), gets past it.
 //
 // PreToolUse on AskUserQuestion, PM only (T171): refused. The designer isn't watching the PM's window: a dialog there sat
-// 75 minutes (pm-penumbral, 2026-11-25) while the doorbell queued answers it never saw. A question goes on the board:
+// 75 minutes (a project's PM, 2026-11-25) while the doorbell queued answers it never saw. A question goes on the board:
 // `ringmaster ask` (a decide) or a run item. Members' sessions aren't sent here (their questions go by report.sh).
 //
 // PreToolUse on Write, PM only (T101): a new brief (`<data>/tasks/<ID>-<slug>.md` that doesn't exist yet) is refused:
@@ -70,6 +70,12 @@
 // PreToolUse on Bash, PM only (T221): `ringmaster looks add` or `ringmaster ask` piped into `tail` or `head` is refused
 // (gatePipedToTail): the pipeline's exit is tail's, so a refusal (exit 1, on stderr) reads as success. Three looks
 // (L-T201b, L-T203, L-T208) were refused unseen that way in v0.14.0.
+//
+// PreToolUse on Bash, PM only (T245, finding 7): `ringmaster ask`, `withdraw` or `merge` chained with another command
+// (`&&`, `;`, `||`, a new line) is refused (chainedGate): one per call, so a refusal is seen.
+//
+// PreToolUse on Bash, every session (T245): a `git push` onto main or master in another project's repository is refused
+// (pushesOtherMain): that main is its own PM's to merge after review.
 //
 // PreToolUse on Bash, PM only (T101): a command that writes the board's team-status.json itself (writeFileSync and the
 // like, `>` onto it, sed -i, tee, mv/cp onto it) is refused: `ringmaster done` adds a done line, `ringmaster status` sets
@@ -471,12 +477,16 @@ export function writesBoard(command, name = path.basename(BOARD || "team-status.
     || new RegExp(`(>{1,2}|\\b(mv|cp)\\b[^;&|]*)\\s*["']?[^\\s"';&|]*${n}["']?\\s*($|[;&|)<\n])`).test(command);
 }
 
-/** The bodies of a line's outermost `$(…)` and backquotes (not arithmetic `$((…))`), each a command line of its own. */
+/** The bodies of a line's outermost `$(…)` and backquotes (not arithmetic `$((…))`), each a command line of its own.
+ *  Single-quoted text is skipped; inside double quotes an apostrophe is only a character (T245: `echo "it's"; out=$(ask … | tail)`
+ *  had hidden the substitution behind a quote that never opened), while a `$(…)` there still runs. */
 function substitutions(s) {
   const out = [];
+  let dq = false;
   for (let i = 0; i < s.length; i++) {
     if (s[i] === "\\") { i++; continue; }
-    if (s[i] === "'") { const e = s.indexOf("'", i + 1); i = e < 0 ? s.length : e; continue; }
+    if (s[i] === '"') { dq = !dq; continue; }
+    if (s[i] === "'" && !dq) { const e = s.indexOf("'", i + 1); i = e < 0 ? s.length : e; continue; }
     if (s.startsWith("$((", i)) { i = closing(s, i + 1) - 1; continue; }
     if (s.startsWith("$(", i)) { const k = closing(s, i + 1); out.push(s.slice(i + 2, k - 1)); i = k - 1; continue; }
     if (s[i] === "`") { let k = s.indexOf("`", i + 1); if (k < 0) k = s.length; out.push(s.slice(i + 1, k)); i = k; }
@@ -499,6 +509,110 @@ export function gatePipedToTail(command) {
     if (at < 0) continue;
     const into = stages.slice(at + 1).map(s => s.replace(/^&/, "").trim().split(/\s+/)[0]?.split("/").pop()).find(w => w === "tail" || w === "head");
     if (into) return into;
+  }
+  return "";
+}
+
+/** A command that answers the designer or merges: `ringmaster ask`, `withdraw` or `merge` (or their core scripts). */
+const ONE_PER_CALL = /(^|\s)(\S*ringmaster\s+(ask|withdraw|merge)|node\s+\S*\b(ask|withdraw|merge)\.mjs)(\s|$)/;
+/**
+ * T245 (PM review v0.17.0, finding 7): the `ask`, `withdraw` or `merge` a PM line chains with another command (`&&`, `;`,
+ * `||`, a new line), or "". A refusal inside a chain was missed ("harness card" in D-T183run), and auto mode denied a
+ * chained withdraw + merge as destructive. Read from the commands the line runs, with each `$(…)` one word (commandText),
+ * so `ringmaster ask "$(cat d.json)"` is one command; a pipe is gatePipedToTail's.
+ */
+export function chainedGate(command) {
+  const parts = commandText(String(command ?? ""), false).split(/&&|\|\||;|\n/).map(p => p.trim()).filter(Boolean);
+  if (parts.length < 2) return "";
+  const gate = parts.find(p => ONE_PER_CALL.test(p) && !/(^|\s)(--help|-h)(\s|$)/.test(p));
+  return gate ? gate.match(ONE_PER_CALL)[3] ?? gate.match(ONE_PER_CALL)[4] : "";
+}
+
+/** The git options before a subcommand that take the next word. */
+const GIT_VALUE_OPTS = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"];
+const PUSH_VALUE_FLAGS = ["-o", "--push-option", "--repo", "--receive-pack", "--exec"];
+const words = (part) => (part.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map(w => w.replace(/^(["'])(.*)\1$/, "$2"));
+const gitAt = (dir, ...a) => { try { return execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
+/** A repository's shared git folder (worktrees of one repo share it), or "" outside one. */
+const commonDir = (dir) => { const d = gitAt(dir, "rev-parse", "--path-format=absolute", "--git-common-dir"); return d ? real(d) : ""; };
+
+/** A remote given as a folder (`../levain-ds`, `/x`, `~/x`, `file:///x`) rather than a name or a network URL. */
+const remotePath = (r) => /^(\.{1,2}|~)(\/|$)|^\//.test(r) ? r : r.startsWith("file://") ? r.slice(7) : "";
+/** A network URL (`https://host/a/b`, `ssh://git@host/a/b`, scp-style `git@host:a/b`) as host/path, or "". */
+const urlKey = (r) => {
+  const m = r.match(/^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?([^/:]+)(?::\d+)?\/(.+)$/i) ?? r.match(/^(?:[^@/\s]+@)?([^/:\s]+):(?!\/\/)(.+)$/);
+  return m && !r.startsWith("file://") ? `${m[1].toLowerCase()}/${m[2].replace(/^\/+|\/+$/g, "").replace(/\.git$/, "")}` : "";
+};
+/** `$HOME` and `${HOME}` and a leading `~` in a cd's folder; a folder still holding `$` or a backtick is unknown (""). */
+const expandHome = (d) => { const h = process.env.HOME ?? "~"; const e = d.replace(/\$\{HOME\}|\$HOME\b/g, h).replace(/^~(?=\/|$)/, h); return /[$`]/.test(e) ? "" : e; };
+
+/**
+ * T245 (added after the v0.17.0 review: T201's Cobalt Warm went straight onto levain's main, past pm-levain's review): the
+ * repository other than `project`'s that a line's `git push` puts a ref onto `main` or `master` in (its folder or URL), or "".
+ * The repository is the push's remote when that is a folder or URL (given in the line, or a named remote's URL), else the
+ * call's cwd after any `cd <dir>` earlier in the line (a `( … )` subshell's cd ends with it) and the push's own `git -C <dir>`.
+ * A URL, or a bare repository's folder, is another repository's unless it is one of the project's own remotes; a folder
+ * with a work tree that isn't the project's is always another's. A push onto main is a refspec whose
+ * destination is main or master (`X:main`, `+X:refs/heads/main`, a bare `main`), or no refspec while that repository has
+ * main checked out. `--all` and `--mirror` count too. A line with no "push" in it costs nothing (no git call).
+ */
+export function pushesOtherMain(command, cwd = "", project = PROJECT) {
+  const line = String(command ?? "");
+  if (!/\bpush\b/.test(line)) return "";
+  let dir = cwd || project;
+  const own = commonDir(project);
+  // the project's own remotes, each as host/path or a real folder: a push to one of them is the project's own business
+  let ownRemotes;
+  const remoteKey = (r, base) => urlKey(r) || (remotePath(r) ? real(path.resolve(base, expandHome(remotePath(r)) || ".")) : "");
+  const ownRemote = (key) => (ownRemotes ??= new Set(gitAt(project, "remote", "-v").split("\n").map(l => remoteKey(l.split(/\s+/)[1] ?? "", project)).filter(Boolean))).has(key);
+  const outer = [];
+  for (const raw of line.split(/&&|\|\||;|\n|\|/)) {
+    let part = raw.trim();
+    while (part.startsWith("(")) { outer.push(dir); part = part.slice(1).trim(); }
+    const closes = (part.match(/\)\s*$/) ? part.match(/\)+\s*$/)[0].trim().length : 0);
+    part = part.replace(/\)+\s*$/, "").trim();
+    const found = (() => {
+      const w = words(part);
+      if (w[0] === "cd" && w[1]) { const d = expandHome(w[1]); if (d) dir = path.resolve(dir, d); return ""; }
+      const g = w.findIndex(x => x === "git" || x.endsWith("/git"));
+      if (g < 0) return "";
+      let at = dir, i = g + 1;
+      while (i < w.length && w[i].startsWith("-")) {
+        if (w[i] === "-C") at = path.resolve(at, expandHome(w[i + 1] ?? "") || ".");
+        i += GIT_VALUE_OPTS.includes(w[i]) ? 2 : 1;
+      }
+      if (w[i] !== "push") return "";
+      const args = [];
+      let all = false, repoFlag = "";
+      for (i++; i < w.length; i++) {
+        if (w[i] === "--all" || w[i] === "--mirror") { all = true; continue; }
+        if (w[i].startsWith("--repo=")) { repoFlag = w[i].slice(7); continue; }
+        if (w[i].startsWith("-")) { if (w[i] === "--repo") repoFlag = w[i + 1] ?? ""; if (PUSH_VALUE_FLAGS.includes(w[i])) i++; continue; }
+        args.push(w[i]);
+      }
+      const refspecs = repoFlag ? args : args.slice(1);
+      // a destination of HEAD or @ (`git push origin HEAD`) is the branch checked out where the push runs, as with no refspec
+      let head;
+      const checkedOut = () => (head ??= gitAt(at, "symbolic-ref", "--short", "HEAD"));
+      const dest = (r) => { const d = r.replace(/^\+/, "").split(":").at(-1); return d === "HEAD" || d === "@" ? checkedOut() : d; };
+      const onMain = all || (refspecs.length
+        ? refspecs.some(r => /^(refs\/heads\/)?(main|master)$/.test(dest(r)))
+        : /^(main|master)$/.test(checkedOut()));
+      if (!onMain) return "";
+      const remote = repoFlag || args[0];
+      const target = remote && !remotePath(remote) && !urlKey(remote) ? gitAt(at, "remote", "get-url", remote) : remote;
+      if (target && remotePath(target)) {
+        const there = remoteKey(target, at), theirs = commonDir(there);
+        // a folder with a work tree is another project's checkout; a bare one is the project's own when it is one of its remotes
+        if (!theirs || theirs === own) return "";
+        return gitAt(there, "rev-parse", "--is-bare-repository") === "true" && ownRemote(there) ? "" : there;
+      }
+      if (target && urlKey(target)) return ownRemote(urlKey(target)) ? "" : target;
+      const theirs = commonDir(at);
+      return theirs && theirs !== own ? at : "";
+    })();
+    if (found) return found;
+    for (let c = 0; c < closes && outer.length; c++) dir = outer.pop();
   }
   return "";
 }
@@ -543,6 +657,14 @@ function main() {
   if (input.tool_name === "Bash" && isPm) {
     const into = gatePipedToTail(String(t.command ?? ""));
     if (into) return deny(`Don't pipe ringmaster looks add or ringmaster ask into ${into}: the pipeline's exit code is ${into}'s, so a refusal (exit 1, its reason on stderr) reads as success. L-T201b, L-T203 and L-T208 were refused unseen that way. Run it bare: its output is short.`);
+  }
+  if (input.tool_name === "Bash" && isPm) {
+    const one = chainedGate(String(t.command ?? ""));
+    if (one) return deny(`Run ringmaster ${one} on its own, one per call, not chained with another command (&&, ; or ||): a refusal inside a chain goes unseen ("harness card" in D-T183run), and auto mode denies a chained withdraw and merge as destructive. Send the other command in its own call.`);
+  }
+  if (input.tool_name === "Bash") {
+    const other = pushesOtherMain(String(t.command ?? ""), input.cwd ?? "");
+    if (other) return deny(`Don't push onto main in another project's repository (${other}): its main is its own PM's to merge, after its review (T201's Cobalt Warm went straight onto levain's main). Push your own branch there if you need to, never main, and send it to that project's PM (SendMessage to pm-<project>) to review and merge.`);
   }
   if (input.tool_name === "Bash" && isPm) {
     const m = mergeCheck(String(t.command ?? ""), input.cwd ?? "");

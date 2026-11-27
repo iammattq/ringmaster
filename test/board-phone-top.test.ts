@@ -10,8 +10,8 @@ const phone = board.slice(board.indexOf("function Phone("));
 describe("the phone's top in the installed app (T83)", () => {
   it("the strip over the clock, the header's padding and the pinned pills all use it", () => {
     expect(phone).toContain("fixed inset-x-0 top-0 z-30 h-[var(--rm-top)]");
-    expect(phone).toContain('<header ref={header} className="relative shrink-0 pt-[var(--rm-top)]">'); // T206: the menu drops from its bottom edge
-    expect(phone).toContain("sticky top-[var(--rm-top)]");
+    expect(phone).toContain('<header ref={header} className="sticky top-0 z-30 shrink-0 bg-[var(--color-surface-canvas)] pt-[var(--rm-top)]">'); // T248: pinned
+    expect(phone).toContain("sticky top-[calc(var(--rm-top)+var(--rm-bar))]"); // T248: the pills under the pinned bar
     expect(phone).not.toContain("env(safe-area-inset-top)");
   });
   it("the phone's header carries no blur, filter, opacity or transform of its own", () => {

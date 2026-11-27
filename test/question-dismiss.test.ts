@@ -1,4 +1,4 @@
-// T214: a dismissed question stays dismissed. light-game's Q105 kept coming back: its board-ids.json (tracked in git)
+// T214: a dismissed question stays dismissed. another project's Q105 kept coming back: its board-ids.json (tracked in git)
 // was put back to an older commit while questions.json (untracked) kept yesterday's questions, so the Q counter handed
 // out Q105 a second time. The server's Dismiss found the first Q105 (an old follow-up on Q103), marked that one, and
 // refused every Dismiss after ("Q105 was dismissed"); the board's poll brought the new Q105 back each time.
@@ -38,7 +38,7 @@ describe("question ids never repeat (T214)", () => {
   });
 });
 
-describe("Dismiss on a question whose id another already has (light-game's Q105)", () => {
+describe("Dismiss on a question whose id another already has (another project's Q105)", () => {
   const dup = () => {
     write(p.questions, [
       { id: "Q103", at: "t1", text: "T24?" },
@@ -56,7 +56,7 @@ describe("Dismiss on a question whose id another already has (light-game's Q105)
     expect(shown()).toEqual(["Q103"]);
     expect(read(p.questions)[1]).not.toHaveProperty("dismissed"); // Q103's follow-up untouched
   });
-  it("after the old follow-up was dismissed by mistake (the state light-game is in), Dismiss still works", () => {
+  it("after the old follow-up was dismissed by mistake (the state another project was in), Dismiss still works", () => {
     dup();
     const qs = read(p.questions);
     qs[1].dismissed = "t4";

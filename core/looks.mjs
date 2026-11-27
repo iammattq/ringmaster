@@ -16,7 +16,10 @@
 //   The target is an image file (png, jpg or webp), the before of the same frame (T176, D-beforeAfter): the same frame
 //        taken on main (or the reference the work copies) at the same size, theme, state and scroll. A look with no
 //        before (a brand-new screen) says why in "noBefore": "<why>"; its target may then be any file or URL, and the
-//        why is added to its `what` so the designer sees it. Before and after of different pixel sizes are warned of
+//        why is added to its `what` so the designer sees it. Before and after of different pixel sizes are refused
+//        (T245, finding 5) unless `--sizes-differ "<why>"` is given: the why goes on the end of the look's `what`
+//   A PNG screenshot that is mostly one colour (BLANK_SHARE of its pixels or more: a black or blank frame) is refused
+//        (T245, L-T241's black thumbnail). JPEG and WebP screenshots, and PNGs it can't decode, aren't checked
 //   `reference` (optional, T242): true when the target is a design the work copies rather than main's before; the
 //        board then labels it Reference instead of Before. true or false, nothing else
 //   ringmaster looks add '<json>' [--capture <path>] --relook <L-id>   a re-look (T152): the screenshot may be one the
@@ -51,6 +54,7 @@ import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import { LEDGER, PROJECT as REPO, QUEUE, STATE, needProject, rel } from "./paths.mjs";
 import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { fileLink, isMain, readJson, writeJson } from "./queue-lib.mjs";
@@ -60,8 +64,9 @@ import { AREAS } from "./metrics-events.mjs";
 const SEEN = STATE + "/look-screenshots.json";
 /** Each look's branch and verified head as it was added (T152): a later --relook counts commits from there. */
 const HEADS = STATE + "/look-heads.json";
-/** A path whose change can change what a look shows: the board's code, its package pins and lockfile. */
-const RENDERED = /^board\//;
+/** A path whose change can change what a look shows: the board's code, its package pins and lockfile; not its capture
+ *  scripts (board/e2e/, T245). */
+const RENDERED = /^board\/(?!e2e\/)/;
 
 function gitIn(root, ...args) {
   try { return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
@@ -87,6 +92,15 @@ export function commitsSince(root, base, head) {
     return { sha, subject: subject.join(" "), rendered: files.filter(f => RENDERED.test(f)) };
   });
 }
+/** Capture scripts (T245): a commit touching only these after the screenshot (the script that took it, committed after)
+ *  doesn't make the screenshot stale. */
+const CAPTURE = /^board\/e2e\//;
+/** Whether every commit on `head` committed after `ms` touches only capture scripts (and at least one does). */
+function captureOnlySince(root, head, ms) {
+  const out = gitIn(root, "log", "--no-merges", "--format=%x00%ct", "--name-only", `--since=@${Math.floor(ms / 1000)}`, head);
+  const later = out.split("\0").filter(x => x.trim()).map(b => b.split("\n").filter(Boolean)).filter(([ct]) => Number(ct) * 1000 > ms);
+  return later.length > 0 && later.every(([, ...files]) => files.length > 0 && files.every(f => CAPTURE.test(f)));
+}
 /** Why a re-look's commits since its base rule it out (a commit touched a rendered file), or "". */
 function relookProblem(look, head, root) {
   const commits = commitsSince(root, look.relook.base, head);
@@ -108,7 +122,7 @@ export function lookProblem(look, others = [], at = { root: REPO, seen: SEEN }) 
   const committed = Number(git("log", "-1", "--format=%ct", head)) * 1000;
   // a re-look (T152) may reuse its earlier look's screenshot, or an older one, while nothing rendered changed since
   const re = look.relook?.base ? look.relook : null;
-  if (fs.statSync(shot).mtimeMs < committed) {
+  if (fs.statSync(shot).mtimeMs < committed && !captureOnlySince(at.root, head, fs.statSync(shot).mtimeMs)) {
     if (!re) return `screenshot is older than ${look.branch}'s head commit`;
     const why = relookProblem(look, head, at.root);
     if (why) return why;
@@ -189,6 +203,63 @@ export function imageSize(file) {
   return null;
 }
 
+/** The share of a screenshot's pixels that must be one colour for it to count as blank (T245): 99%. A real page with
+ *  wide margins stays well under it; a black, white or spinner-only frame is over it. */
+export const BLANK_SHARE = 0.99;
+/**
+ * The share of a PNG's pixels taken by its most common colour (each channel to within 8 levels; fully transparent pixels
+ * are one colour), from 0 to 1, or null when the file isn't a PNG this can read: 8 or 16 bits per channel, not
+ * interlaced, every colour type. T245 (PM review v0.17.0, finding 5): L-T241's thumbnail was a black frame.
+ */
+export function oneColourShare(file) {
+  let b;
+  try { b = fs.readFileSync(file); } catch { return null; }
+  if (b.length < 33 || b.readUInt32BE(0) !== 0x89504e47) return null;
+  let w = 0, h = 0, depth = 0, type = -1, interlace = 0, palette = null, alpha = null;
+  const idat = [];
+  for (let i = 8; i + 8 <= b.length;) {
+    const len = b.readUInt32BE(i), kind = b.toString("ascii", i + 4, i + 8), body = b.subarray(i + 8, i + 8 + len);
+    if (body.length < len) return null;
+    if (kind === "IHDR") { w = body.readUInt32BE(0); h = body.readUInt32BE(4); depth = body[8]; type = body[9]; interlace = body[12]; }
+    else if (kind === "PLTE") palette = body;
+    else if (kind === "tRNS") alpha = body;
+    else if (kind === "IDAT") idat.push(body);
+    else if (kind === "IEND") break;
+    i += 12 + len;
+  }
+  const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type];
+  if (!w || !h || !channels || interlace || !(depth === 8 || depth === 16) || (type === 3 && !palette)) return null;
+  let raw;
+  try { raw = zlib.inflateSync(Buffer.concat(idat)); } catch { return null; }
+  const bpp = channels * (depth / 8), stride = w * bpp;
+  if (raw.length < h * (stride + 1)) return null;
+  const counts = new Map();
+  let prev = Buffer.alloc(stride), row = Buffer.alloc(stride);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)], line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? row[x - bpp] : 0, up = prev[x], c = x >= bpp ? prev[x - bpp] : 0;
+      let v = line[x];
+      if (f === 1) v += a;
+      else if (f === 2) v += up;
+      else if (f === 3) v += (a + up) >> 1;
+      else if (f === 4) { const p = a + up - c, pa = Math.abs(p - a), pb = Math.abs(p - up), pc = Math.abs(p - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? up : c; }
+      row[x] = v & 0xff;
+    }
+    for (let x = 0; x < w; x++) {
+      const at = x * bpp, ch = (k) => row[at + k * (depth / 8)];
+      let r, g, bl, al = 255;
+      if (type === 3) { const ix = ch(0); r = palette[ix * 3]; g = palette[ix * 3 + 1]; bl = palette[ix * 3 + 2]; if (alpha && ix < alpha.length) al = alpha[ix]; }
+      else if (type === 0 || type === 4) { r = g = bl = ch(0); if (type === 4) al = ch(1); }
+      else { r = ch(0); g = ch(1); bl = ch(2); if (type === 6) al = ch(3); }
+      const key = al === 0 ? -1 : ((r >> 3) << 10) | ((g >> 3) << 5) | (bl >> 3);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    [prev, row] = [row, prev];
+  }
+  return Math.max(...counts.values()) / (w * h);
+}
+
 /** The `-before.png` beside a capture (x.png or x-after.png → x-before.png), or null if there's none. */
 export function beforeOf(capture) {
   const p = local(String(capture));
@@ -228,7 +299,7 @@ export function lookOptions(look) {
   look.rec = look.rec.replace(/\s+/g, " ").trim();
 }
 
-function add(json, capture, relook) {
+function add(json, capture, relook, sizesDiffer) {
   const look = JSON.parse(json);
   if (capture) look.screenshot = capture;
   // T239 (finding 9): a repo-relative path that exists, as its file:// link (the board opens links, not project paths)
@@ -295,12 +366,20 @@ function add(json, capture, relook) {
     since = commitsSince(REPO, base, look.verifiedAt) ?? [];
     console.log(`re-look of ${relook}: from ${base} (${from}) to ${look.verifiedAt}, ${since.length ? `${since.length} commit${since.length === 1 ? "" : "s"}` : "no commits"}`);
   }
+  const share = look.screenshot ? oneColourShare(abs(look.screenshot)) : null;
+  if (share !== null && share >= BLANK_SHARE)
+    throw new Error(`${look.id} not added: its screenshot ${look.screenshot} is ${Math.floor(share * 1000) / 10}% one colour, a blank or black frame (the limit is ${BLANK_SHARE * 100}%). Open the page, wait for it to draw, and capture it again.`);
   const why = lookProblem(look, q.look);
   if (why) throw new Error(`${look.id} fails the look gate: ${why}. Open the link, compare it with the target, take a fresh screenshot, and try again.`);
   for (const c of since) console.log(`  ${c.sha} ${c.subject} (nothing rendered)`);
   const after = imageSize(abs(look.screenshot)), before = IMAGE.test(local(look.target)) && !/^https?:\/\//.test(look.target) ? imageSize(abs(look.target)) : null;
-  if (after && before && (after.width !== before.width || after.height !== before.height))
-    console.error(`warning: ${look.id}'s before and after differ in size: the target ${look.target} is ${before.width}×${before.height}, the screenshot ${look.screenshot} ${after.width}×${after.height}; the slider lines them up only when they match (same viewport, scroll and device scale)`);
+  // T245 (finding 5): a pair of different sizes is refused unless the PM says why (it goes on the look's what)
+  if (after && before && (after.width !== before.width || after.height !== before.height)) {
+    const sizes = `the target ${look.target} is ${before.width}×${before.height}, the screenshot ${look.screenshot} ${after.width}×${after.height}`;
+    if (!sizesDiffer) throw new Error(`${look.id} not added: its before and after differ in size (${sizes}); the slider lines them up only when they match. Take both at the same viewport, scroll and device scale, or give --sizes-differ "<why>" (shown on the look).`);
+    look.what = `${String(look.what).trimEnd()} (Sizes differ: ${sizesDiffer})`;
+    console.log(`note: ${look.id}'s before and after differ in size (${sizes}); the why is on its what`);
+  }
   const seen = readJson(SEEN, {});
   seen[digest(abs(look.screenshot))] = look.id;
   writeJson(SEEN, seen);
@@ -374,11 +453,14 @@ if (isMain(import.meta.url)) {
   const capture = ci >= 0 ? args.splice(ci, 2)[1] : undefined;
   const ri = args.indexOf("--relook");
   const relook = ri >= 0 ? args.splice(ri, 2)[1] : undefined;
+  const si = args.indexOf("--sizes-differ");
+  const sizesDiffer = si >= 0 ? args.splice(si, 2)[1] : undefined;
+  if (si >= 0 && !String(sizesDiffer ?? "").trim()) { console.error('--sizes-differ needs a why: --sizes-differ "<why the before and after differ in size>"'); process.exit(2); }
   const [cmd, arg] = args;
   try {
-    if (cmd === "add" && arg && (ci < 0 || capture) && (ri < 0 || relook)) add(arg, capture, relook);
+    if (cmd === "add" && arg && (ci < 0 || capture) && (ri < 0 || relook)) add(arg, capture, relook, sizesDiffer?.trim());
     else if (cmd === "check") console.log(JSON.stringify(checkLooks()));
-    else { console.error("usage: looks.mjs add '<look json>' [--capture <path>] [--relook <L-id>] | looks.mjs check"); process.exit(2); }
+    else { console.error("usage: looks.mjs add '<look json>' [--capture <path>] [--relook <L-id>] [--sizes-differ <why>] | looks.mjs check"); process.exit(2); }
   } catch (e) {
     console.error(String(e.message ?? e));
     if (cmd === "add") { const out = outOfStep(arg); if (out) console.error(out); }

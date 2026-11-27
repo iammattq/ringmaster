@@ -1,5 +1,8 @@
 # Ringmaster
 
+<p align="center"><img src="docs/images/launch.gif" alt="The Ringmaster word mark; the ring's three dashes ride in as a line, loop into the ring and ride out again" width="720"></p>
+<p align="center"><em>The board's launch loop, which plays while it connects.</em></p>
+
 Ringmaster is a harness for running a software project with one Claude Code **PM** session and a team of **member** sessions, steered by a human, the **designer**, through a web board of decisions, looks and commands. The PM turns the designer's instructions into briefs, starts members, reviews their work and keeps the board true; the PM is held to its rules by hooks. Members each work on one task at a time in their own git worktree and visible terminal window, report through an inbox, and never merge: the PM does, on the designer's word. The designer's attention is treated as the scarce resource, so the board shows only what needs them: questions to decide, things to look at, things only they can do.
 
 It grew out of running a team of Claude sessions on a game, where the hard part turned out not to be the code but keeping the designer's decisions, the work in flight and the review loop straight. Ringmaster is that bookkeeping, made into hooks, scripts and a board.
@@ -81,6 +84,15 @@ This syncs the harness (without waiting for the board page), then starts Claude 
 - **look**: something to open and see (a preview, a screenshot, before and after side by side), answered Good or Needs work;
 - **run**: something only you can do on your own machine (a login, a token), with the commands and what the PM already checked.
 
+![The board for a sample project: Your work along the top, then Ideas, Queued and In progress](docs/images/board.png)
+*The whole board on a sample project: Your work across the top, then Ideas, Queued and In progress with each member's card.*
+
+![A decide open over the board: the question, the PM's recommended option and the other, and a box for your own words](docs/images/decide.png)
+*A decide from Your work, open: the question, the PM's recommendation, and room to answer in your own words.*
+
+![A look's before and after on a slider](docs/images/look.png)
+*A look's before and after, on the slider: drag to compare, then answer Good or Needs work.*
+
 **Give the PM work** by telling it, or by putting a card on the board (To do for parked ideas, Queued for approved work). The PM proposes the task and waits for your go; it never starts work from its own ideas. It then queues a card (`ringmaster next add`), writes a brief (`ringmaster new-task`, which refuses a brief without a `Target:`, `Done =` and `Stop if:`) and opens a member:
 
 ```sh
@@ -125,6 +137,10 @@ For the PC and for the phone, the recommended link is [Tailscale](https://tailsc
 
 - **The PC over SSH:** set `pc` (machine config) to the PC's tailnet host name, e.g. `my-pc` (or `my-pc.<tailnet>.ts.net`); it is passed to `ssh` as the host, so it must work with a plain `ssh my-pc`.
 - **The board on a phone:** on the machine that runs the board, `tailscale serve --bg 4777` (the board's port), and set `remoteHost` in the machine config to that machine's tailnet name, e.g. `laptop.<tailnet>.ts.net`. The board then accepts that name as Host and as an https origin; Tailscale's own access rules decide which devices reach it. `ringmaster doctor` checks that the name leads to the board.
+
+  <img src="docs/images/phone.png" alt="The board on a phone: Your work spread out, a decide on top, the columns behind tabs" width="300">
+
+  *The board on a phone (402 px wide): Your work spread out with a decide on top, the columns behind tabs.*
 - **Previews on a phone:** `ringmaster previews` (the `ringmaster-previews` service) serves built previews on 127.0.0.1:4790; reach them behind `tailscale serve --set-path /preview` (`previewsDir` and `previewsPort` in the machine config change the folder and port).
 - If Tailscale isn't on PATH with its default socket (a user-space install), `tailscale: { "cli": "<path>", "socket": "<path>" }` in the machine config tells `ringmaster doctor` where it is.
 

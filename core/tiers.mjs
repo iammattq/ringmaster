@@ -41,6 +41,8 @@ const git = (...a) => { try { return execFileSync("git", ["-C", PROJECT, ...a], 
 
 const isGlob = (p) => p.includes("*");
 const lit = (p) => p.split("*")[0];
+/** A Touches entry naming a whole folder: "core/" or "board/src/**". */
+const isFolder = (p) => p.endsWith("/") || p.endsWith("/**");
 const toRe = (p) => new RegExp("^" + p.split(/(\*\*|\*)/).map(s => s === "**" ? ".*" : s === "*" ? "[^/]*" : s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("") + "$");
 
 /** Whether a Touches pattern (a path, a folder ending in "/", or a glob) covers a file path. */
@@ -142,8 +144,10 @@ function touchesOf(t, branches) {
  * hold waits for (with H_MAX running, the earliest taken; the take is checked again once it finishes), `cards` every
  * running H card, `why` the words after the code ("two harness cards at a time", "same core/next.mjs").
  */
-export function harnessBlock(id, { touches = [], taken = readJson(TAKEN, []), board = readJson(BOARD, { people: [] }) } = {}) {
-  const cards = runningCards(taken, finishedCodes(taken)).filter(t => t.tier === "H" && t.id !== id)
+export function harnessBlock(id, { touches = [], stackedOn = [], taken = readJson(TAKEN, []), board = readJson(BOARD, { people: [] }) } = {}) {
+  // a card stacked on a running H card (held after it, D-T130) builds on that card's branch: it neither counts against
+  // the line nor overlaps it (T245)
+  const cards = runningCards(taken, finishedCodes(taken)).filter(t => t.tier === "H" && t.id !== id && !stackedOn.includes(t.id))
     .sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
   if (!cards.length) return null;
   const block = (after, why) => ({ after, cards, why, reason: `after ${after.id}, ${why}` });
@@ -153,7 +157,10 @@ export function harnessBlock(id, { touches = [], taken = readJson(TAKEN, []), bo
   const branches = memberBranches(board);
   for (const t of cards) {
     if (!parseTouches(briefOf(t.id)).length) return block(t, `${t.id} has no Touches line to show it's separate`);
-    const f = firstOverlap(mine, touchesOf(t, branches));
+    // a folder in its Touches holds it only against the files a running card touches there, not that card's own
+    // folders (T245): two cards naming core/ needn't touch one file
+    const theirs = touchesOf(t, branches), files = theirs.filter(p => !isFolder(p));
+    const f = firstOverlap(mine.filter(p => !isFolder(p)), theirs) ?? firstOverlap(mine.filter(isFolder), files);
     if (f) return block(t, `same ${f}`);
   }
   return null;

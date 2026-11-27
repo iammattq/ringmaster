@@ -21,12 +21,35 @@ describe("ringmaster sync", () => {
     expect(fs.existsSync(dir + "/h/current/node_modules/vitest")).toBe(false);
     expect(read(dir + "/h/sync.json").ok).toBe(true);
     fs.writeFileSync(src + "/core/ask.mjs", "this is not javascript (");
+    fs.writeFileSync(src + "/core/settings/context-limits.json", "{ not json");
     g("commit", "-qam", "break it");
     const bad = sync();
     expect(bad.status).toBe(1);
+    // one node per check (T245): each broken file is still named, and only those
     expect(bad.stderr).toContain("core/ask.mjs does not parse");
+    expect(bad.stderr).toContain("core/settings/context-limits.json is not JSON");
+    expect(bad.stderr.match(/does not parse|is not JSON/g)).toHaveLength(2);
     expect(fs.readlinkSync(dir + "/h/current")).toBe(first);
     expect(read(dir + "/h/sync.json")).toMatchObject({ ok: false });
+  });
+
+  it("a parse check whose node doesn't run fails the sync (T245 review)", { timeout: 60_000 }, () => {
+    const src = dir + "/src";
+    execFileSync("git", ["clone", "-q", ROOT, src]);
+    const g = (...a: string[]) => execFileSync("git", ["-C", src, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8", stdio: "pipe" });
+    g("checkout", "-q", "-B", "main", "HEAD");
+    const realNode = execFileSync("sh", ["-c", "command -v node"], { encoding: "utf8" }).trim();
+    // a node that dies on the module parse check (it prints nothing, so no file is named) and runs as itself otherwise
+    const fake = dir + "/fakebin";
+    fs.mkdirSync(fake, { recursive: true });
+    fs.writeFileSync(fake + "/node", `#!/bin/sh\ncase "$*" in *--experimental-vm-modules*) exit 1;; esac\nexec ${realNode} "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(src + "/core/ask.mjs", "this is not javascript (");
+    g("commit", "-qam", "break it");
+    const e = env({ RINGMASTER_SOURCE: src });
+    const r = spawnSync(BIN, ["sync"], { env: { ...e, PATH: fake + ":" + e.PATH }, encoding: "utf8" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("node didn't finish the 'does not parse' check (xargs exited 123)");
+    expect(fs.existsSync(dir + "/h/current")).toBe(false);
   });
 });
 

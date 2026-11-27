@@ -86,6 +86,9 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
    status bar as a native app's does (T232: T83's extra 2.5rem in the installed app, room for iOS 26's scroll-edge blur,
    read as an empty band under the clock). Landscape phones hide the status bar: the inset is 0 there */
 .rmb { --rm-top: env(safe-area-inset-top, 0px); }
+/* the board's top bar, 52 px on both layouts, pinned at the top as the page scrolls (T248); the phone's column pills pin
+   right under it, at --rm-top plus this */
+.rmb { --rm-bar: 52px; }
 .rmb .mono { font-family: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; }
 
 /* ---- icons: one family drawn from the mark; circles and arcs, one 1.5 px stroke, sized to their text ---- */

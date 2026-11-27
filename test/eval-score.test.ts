@@ -5,14 +5,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cardSummary, evalOffer, evalRecord, lastEval, median, regressions, summaryText, versionCompare, writeEval } from "../core/eval/score.mjs";
+import { cardSummary, evalOffer, evalRecord, lastEval, median, regressions, summaryText, unlike, versionCompare, whereText, writeEval } from "../core/eval/score.mjs";
 import { backs, interventions, refusals, transcriptMeasures } from "../core/eval/measure.mjs";
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-score-")); });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-const run = (card: string, o: Partial<{ pass: boolean; backs: number; refusals: number; interventions: number; usd: number | null; minutes: number }> = {}) =>
+const run = (card: string, o: Partial<{ pass: boolean; backs: number; refusals: number; interventions: number; usd: number | null; minutes: number; pc: string; heavy: { pc: number; laptop: number } }> = {}) =>
   ({ card, pass: true, backs: 0, refusals: 0, interventions: 0, usd: 10, minutes: 20, ...o });
 
 describe("median", () => {
@@ -77,6 +77,31 @@ describe("the eval file", () => {
     expect(r.against).toBe("v0.10.0");
     expect(r.regressions.map(x => x.what)).toEqual(["cost"]);
     expect(summaryText(r)).toContain("Regressions:");
+  });
+
+  it("records where each card's heavy jobs ran, in the file and the summary (T244)", () => {
+    const r = evalRecord({ version: "v0.18.0", runs: [run("T1", { pc: "on", heavy: { pc: 2, laptop: 0 } }), run("T1", { pc: "on", heavy: { pc: 1, laptop: 1 } }), run("T2", { pc: "off", heavy: { pc: 0, laptop: 1 } })] });
+    expect(r.cards.T1).toMatchObject({ pc: "on", heavy: { pc: 3, laptop: 1 } });
+    expect(r.cards.T2).toMatchObject({ pc: "off", heavy: { pc: 0, laptop: 1 } });
+    expect(r.cards.T1.runs[0]).toMatchObject({ pc: "on", heavy: { pc: 2, laptop: 0 } });
+    const text = summaryText(r);
+    expect(text).toContain("T1: hidden test 2/2");
+    expect(text).toContain("PC on, heavy jobs 3 on the PC, 1 on the laptop");
+    expect(text).toContain("PC off, heavy jobs 1 on the laptop");
+    expect(whereText({ pc: "on", heavy: { pc: 0, laptop: 0 } })).toBe("PC on, no heavy jobs");
+    expect(cardSummary([run("T1", { pc: "on" }), run("T1", { pc: "off" })]).pc).toBe("mixed");
+  });
+
+  it("says when a card's PC differs from the last eval's: not like for like, and not a regression", () => {
+    // v0.17.0's runs came before T244: no pc field, and no PC
+    const old = evalRecord({ version: "v0.17.0", runs: [{ card: "T1", pass: true, backs: 0, refusals: 0, interventions: 0, usd: 10, minutes: 20 }, run("T2")] });
+    delete (old.cards.T1 as { pc?: string }).pc;
+    const r = evalRecord({ version: "v0.18.0", runs: [run("T1", { pc: "on", heavy: { pc: 1, laptop: 0 } }), run("T2", { pc: "off" })], last: old });
+    expect(r.unlike.map((u: { card: string }) => u.card)).toEqual(["T1"]);
+    expect(r.unlike[0].detail).toBe("T1: the PC was off for v0.17.0's heavy jobs and is on now, so its numbers aren't like for like");
+    expect(r.regressions).toEqual([]);
+    expect(summaryText(r)).toContain("Not like for like: T1: the PC was off");
+    expect(unlike(r.cards, null)).toEqual([]);
   });
 
   it("orders versions by number", () => {

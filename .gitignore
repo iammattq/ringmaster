@@ -3,5 +3,7 @@ node_modules/
 private/
 # leftovers from before RS1 (copies live in private/)
 KICKOFF.md
-docs/
+docs/*
+# the README's pictures (T247)
+!docs/images/
 .ringmaster/inbox/

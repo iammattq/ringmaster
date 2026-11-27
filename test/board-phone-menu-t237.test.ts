@@ -17,7 +17,7 @@ const shape = menuSrc.slice(menuSrc.indexOf("export function PhoneMenu("), menuS
 
 const projects = [
   { name: "ringmaster", working: true, waiting: 1, blocked: 0 },
-  { name: "light-game", working: false, waiting: 0, blocked: 2 },
+  { name: "sample-game", working: false, waiting: 0, blocked: 2 },
 ] as any[];
 const props = (over: Record<string, unknown> = {}) => ({
   release: "v0.8.0", releasesName: "Releases", pill: null, themeButton: createElement("button", { "data-theme-button": "" }),
@@ -101,19 +101,19 @@ describe("Projects is a sub menu (T237)", () => {
   it("open, it lists every project under the bar's row and a way back; the current one is marked", () => {
     const list = html({ view: "projects" });
     expect([...list.matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1])).toEqual(["top", "back"]);
-    expect([...list.matchAll(/data-menu-project="([a-z-]+)"/g)].map(m => m[1])).toEqual(["ringmaster", "light-game"]);
+    expect([...list.matchAll(/data-menu-project="([a-z-]+)"/g)].map(m => m[1])).toEqual(["ringmaster", "sample-game"]);
     expect(list).toMatch(/aria-current="true"[^>]*data-menu-project="ringmaster"|data-menu-project="ringmaster"[^>]*aria-current="true"/);
-    expect(list).not.toMatch(/data-menu-project="light-game"[^>]*aria-current/);
+    expect(list).not.toMatch(/data-menu-project="sample-game"[^>]*aria-current/);
     // each project's working ring and marks, as the bar's switcher shows them
-    expect(list).toMatch(/data-menu-project="light-game"[\s\S]*class="marks"/);
+    expect(list).toMatch(/data-menu-project="sample-game"[\s\S]*class="marks"/);
   });
   it("back returns to the menu; a project picks it", () => {
     let to = "", picked = "";
     const tree = MenuRows(props({ view: "projects", onView: (v: string) => { to = v; }, onPick: (n: string) => { picked = n; } }) as any);
     find(tree, "data-menu-row", "back").props.onClick();
     expect(to).toBe("main");
-    find(tree, "data-menu-project", "light-game").props.onClick();
-    expect(picked).toBe("light-game");
+    find(tree, "data-menu-project", "sample-game").props.onClick();
+    expect(picked).toBe("sample-game");
   });
   it("picking switches as the selector does (pickProject) and closes the menu; the current one only closes it", () => {
     expect(shape).toMatch(/onPick=\{name => \{ if \(name !== rows\.current\) pickProject\(name\); onClose\(\); \}\}/);

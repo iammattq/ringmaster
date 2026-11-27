@@ -15,6 +15,11 @@ export function promisesOf(handoff) {
   return lines.slice(at + 1, end < 0 ? undefined : end).filter(l => l.trim()).slice(0, 12).map(l => clip(l, 300)).join("\n");
 }
 
+/** Claude Code re-attaches up to 5 recently read files after every compaction, and has no setting to skip it (T245,
+ *  checked in 2.1.330): often files from hours before (T239 item 8). The summary carries this line so the PM doesn't act
+ *  on them. */
+export const RESTORED = 'Keep this line in the summary word for word: "Files shown after this summary as read before it are restored by Claude Code, not chosen for this work, and may be stale: don\'t act on them; read a file again when the work needs it."';
+
 /**
  * The summary's instructions.
  * @param {{
@@ -70,5 +75,6 @@ export function steer(d) {
 
   out.push("Also keep every check-in timer you set (CronCreate, ScheduleWakeup: id, when, what it checks) and what the designer decided this session.");
   out.push("Drop: file contents and diffs (they can be read again), tool output, and finished work beyond one line each.");
+  out.push(RESTORED);
   return out.join("\n\n");
 }

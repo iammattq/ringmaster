@@ -113,7 +113,7 @@ describe("the PC's slot locks, run in bash under a fake home", () => {
     bash(["set -e", ...guardLines(), ...slotLockLines({ ...o, label: name }), `echo ${name} >> ${home}/started`, tail,
       ...runLines(["bash", "-c", `${body}\nuntil [ -e ${home}/stop-${name} ]; do sleep 0.05; done`])].join("\n"));
   const lockFds = (tag: string) => `for f in /proc/$$/fd/*; do t=$(readlink "$f"); case "$t" in *.lock) echo "${tag} \${f##*/}";; esac; done`;
-  /** A CI holder, as light-game's ci-pc-slot.sh: a sleep with the slot's lock on its fd 9, then a .who and no kind
+  /** A CI holder, as another project's CI slot script: a sleep with the slot's lock on its fd 9, then a .who and no kind
    *  (it retries, since held() below takes a free lock for a moment). */
   const ci = (i: number) => { const c = bash(`exec 9>"${d}/${i}.lock"; until flock -n 9; do sleep 0.02; done; echo "CI since now" > "${d}/${i}.who"; exec sleep 60`); return c; };
   const started = () => { try { return fs.readFileSync(home + "/started", "utf8").trim().split("\n"); } catch { return []; } };

@@ -74,7 +74,9 @@ let block;
 // by its card number (T12), or by its place in the list as it stands now; -1 if neither
 const at = list.findIndex(x => x.id && x.id === n);
 const index = at >= 0 ? at : Number(n) >= 1 && Number(n) <= list.length ? Number(n) - 1 : -1;
-/** --after's cards, checked (T116): each must be known, and not the card itself; else refused, naming what was looked at. */
+/** --after's cards, checked (T116): each must be known, and not the card itself; else refused, naming what was looked at.
+ *  They are also the hold's `stacked` cards (T245 review): only a card named by --after, stacked on that card's branch,
+ *  is exempt from the two-H and overlap checks beside it, not one its reason merely names ("waiting on T20"). */
 function checkAfter(self) {
   if (afterAt < 0) return {};
   if (!after.length) { console.error(`ringmaster next ${cmd}: --after needs card codes (--after T87,T108)`); process.exit(2); }
@@ -84,14 +86,14 @@ function checkAfter(self) {
     console.error(`ringmaster next ${cmd}: ${bad.map(c => c === self ? `${c} is this card` : `${c} isn't a known card`).join("; ")}. Looked on the queue, the taken cards, the members' work and main's merges.`);
     process.exit(2);
   }
-  return { after };
+  return { after, stacked: after };
 }
 /** A hold's links (T142, D-review080): --after's cards, checked, plus every known card its reason names, the same set
  *  the PM guard's check (holdDrift) asks for, so a fresh hold never costs a guard turn. */
 function linksFor(why, self) {
   const links = checkAfter(self);
   const named = holdDrift({ reason: why, after: links.after ?? [] }, knownCodes({ list }), self);
-  return named.length ? { after: [...(links.after ?? []), ...named] } : links;
+  return named.length ? { ...links, after: [...(links.after ?? []), ...named] } : links;
 }
 /** A reason that names the harness line (or a harness card) but isn't on it: one line suggesting --after harness. */
 const harnessHint = (why, id) => (/\bharness (line|card)/i.test(why ?? "")
@@ -140,7 +142,7 @@ if (!cmd) {
 } else if (cmd === "take" && tierAt >= 0 && !TIERS.includes(tier)) {
   console.error("usage: ringmaster next take <n|id> --tier S|V|L|H (S small, V a look, L logic, H harness)");
   process.exit(2);
-} else if (cmd === "take" && index >= 0 && tier === "H" && (block = harnessBlock(as || list[index].id, { touches: Array.isArray(list[index].touches) ? list[index].touches : [] }))) {
+} else if (cmd === "take" && index >= 0 && tier === "H" && (block = harnessBlock(as || list[index].id, { touches: Array.isArray(list[index].touches) ? list[index].touches : [], stackedOn: list[index].hold?.auto ? [] : list[index].hold?.stacked ?? [] }))) {
   // at most H_MAX H cards at once, never two whose Touches overlap (D-harnessLine): refused, and held after the one it waits for
   list[index].hold = harnessHold(block);
   writeJson(NEXT, list);

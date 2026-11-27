@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // T164: on the phone, Your work's top card sat high on its pile: the cards behind it showed ~40 px under it instead of
-// a thin edge, as if the pile kept a taller card's height. Light-game's shape: six slots, short one-line titles on top,
+// a thin edge, as if the pile kept a taller card's height. Another project's shape: six slots, short one-line titles on top,
 // a visual decision (a look pinned over its decide, T36: the tallest slot) fourth, then a look and a decide.
 //   node e2e/t164-capture.mjs <out> <label>=<dist> [<label>=<dist> ...]
 // At 402 x 874 (touch), light and dark, each sequence on a fresh page: loaded; the pair parked on top and swiped past

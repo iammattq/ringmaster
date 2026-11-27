@@ -128,10 +128,10 @@ page_due() {
 }
 
 # What a harness version is made of, in <src> at <ref>: what sync copies and fingerprints, and what the board's page
-# build reads (board/ imports ../core).
+# build reads (board/ imports ../core). eval/ holds the replay test's frozen cards (core/eval reads them, T245).
 harness_parts() {
   local f
-  for f in core bin systemd playbook doorbell mailbox board package.json pnpm-lock.yaml; do git -C "$1" cat-file -e "$2:$f" 2>/dev/null && echo "$f"; done
+  for f in core bin systemd playbook doorbell mailbox board eval package.json pnpm-lock.yaml; do git -C "$1" cat-file -e "$2:$f" 2>/dev/null && echo "$f"; done
 }
 
 # The board page's result for <hash> in sync.json (page: built, failed, or building while it waits for the PC; its note
@@ -257,8 +257,19 @@ sync() {
              playbook/PM.md playbook/MEMBER.md playbook/reviewer.md playbook/brief-template.md; do
       [ -s "$tmp/$f" ] || bad+=("$f missing")
     done
-    while IFS= read -r -d '' f; do node --check "$f" 2>/dev/null || bad+=("${f#"$tmp"/} does not parse"); done < <(find "$tmp" -name '*.mjs' -print0)
-    while IFS= read -r -d '' f; do node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$f" 2>/dev/null || bad+=("${f#"$tmp"/} is not JSON"); done < <(find "$tmp" -name '*.json' -not -path '*/node_modules/*' -print0)
+    # one node parses every .mjs as a module without running it (T245: a node --check per file, ~220 of them, took 4 s of
+    # every pm start); another parses the JSON. Each prints the files that fail, NUL-separated. A node that doesn't start
+    # or dies (xargs exits non-zero) fails the check too, so a check that never ran can't pass a broken copy.
+    files_check() { # <what> <node script> <find args...>
+      local what="$1" script="$2" out rc=0 f; shift 2
+      out="$(mktemp)"
+      find "$tmp" "$@" -print0 | xargs -0 -r node --no-warnings --experimental-vm-modules -e "$script" >"$out" || rc=$?
+      while IFS= read -r -d '' f; do bad+=("${f#"$tmp"/} $what"); done <"$out"
+      rm -f "$out"
+      [ "$rc" = 0 ] || bad+=("node didn't finish the '$what' check (xargs exited $rc)")
+    }
+    files_check "does not parse" 'const vm = require("vm"), fs = require("fs"); for (const f of process.argv.slice(1)) { try { new vm.SourceTextModule(fs.readFileSync(f, "utf8")); } catch { process.stdout.write(f + "\0"); } }' -name '*.mjs'
+    files_check "is not JSON" 'for (const f of process.argv.slice(1)) { try { JSON.parse(require("fs").readFileSync(f, "utf8")); } catch { process.stdout.write(f + "\0"); } }' -name '*.json' -not -path '*/node_modules/*'
     while IFS= read -r -d '' f; do bash -n "$f" 2>/dev/null || bad+=("${f#"$tmp"/} does not parse"); done < <(find "$tmp" \( -name '*.sh' -o -path "$tmp/bin/*" \) -type f -print0)
     if [ ${#bad[@]} -gt 0 ]; then
       rm -rf "$tmp"

@@ -9,16 +9,16 @@ describe("the other projects' mark", () => {
     expect(othersOf([p("ringmaster", { working: true })], "ringmaster")).toBeNull();
   });
   it("is idle when nothing happens in the others, whatever the shown project does", () => {
-    expect(othersOf([p("ringmaster", { working: true, waiting: 2 }), p("levain"), p("light-game")], "ringmaster"))
+    expect(othersOf([p("ringmaster", { working: true, waiting: 2 }), p("levain"), p("sample-game")], "ringmaster"))
       .toEqual({ state: "idle", label: "Other projects: nothing happening" });
   });
   it("is working when a member works in another project", () => {
-    expect(othersOf([p("ringmaster"), p("levain", { working: true }), p("light-game")], "ringmaster"))
+    expect(othersOf([p("ringmaster"), p("levain", { working: true }), p("sample-game")], "ringmaster"))
       .toEqual({ state: "working", label: "Other projects: levain is working" });
   });
   it("is waiting when another project has something for the designer: waiting wins over working", () => {
-    expect(othersOf([p("ringmaster"), p("levain", { working: true }), p("light-game", { waiting: 1 })], "ringmaster"))
-      .toEqual({ state: "waiting", label: "Other projects: levain is working; light-game has 1 waiting for you" });
+    expect(othersOf([p("ringmaster"), p("levain", { working: true }), p("sample-game", { waiting: 1 })], "ringmaster"))
+      .toEqual({ state: "waiting", label: "Other projects: levain is working; sample-game has 1 waiting for you" });
   });
   it("counts blocked as waiting, and names both", () => {
     expect(othersOf([p("ringmaster"), p("levain", { working: true, waiting: 1, blocked: 2 })], "ringmaster"))

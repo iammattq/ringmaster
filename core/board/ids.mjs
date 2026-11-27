@@ -1,7 +1,7 @@
 // The board's card numbers, given once and never reused (the counters only go up), in board-ids.json:
 //   T  every To do and Queued line (todo.json, next.json), kept in the line's own `id`, so it stays as the line moves
 //      between the two, and given to a Queued line that never was a to-do (one the PM added) when the server first sees it
-//   Q  Queued lines by their text (next.json's, then people's own `next` in team-status.json), as light-game's /queue
+//   Q  Queued lines by their text (next.json's, then people's own `next` in team-status.json), as another project's /queue
 //      panel numbers them, so the two agree while both run; shared with the designer's questions (questions.mjs), so a
 //      Queued line never gets a number a question has (T214)
 //   F  the done lines, by their text, oldest first (as the panel does)

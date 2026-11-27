@@ -42,7 +42,7 @@ describe("ringmaster eval", () => {
     expect(written).toMatchObject({ version: "v0.17.0", harness: "abc", baseline: true, against: null, regressions: [] });
     expect(written.cards.T154.median).toEqual({ backs: 0.5, refusals: 0, interventions: 1, usd: 10, minutes: 30 });
     expect(written.cards.T165.median).toMatchObject({ usd: 5, minutes: 40 });
-    expect(lines.some(l => l.includes("T154 run 2: hidden test passed, $12"))).toBe(true);
+    expect(lines.some(l => l.includes("T154 run 2: hidden test passed, $12, 30 min, PC off, heavy jobs not counted"))).toBe(true);
 
     const second = fake({ T154: [{ usd: 14, interventions: 2 }, { usd: 14, interventions: 2 }], T165: [{ pass: false, ended: "timeout", usd: 5 }, { usd: 5 }] });
     const b = await evaluate({ cards, runs: 2, version: "v0.18.0", metricsDir: dir, runCard: second.runCard });
@@ -51,13 +51,40 @@ describe("ringmaster eval", () => {
     expect(fs.existsSync(path.join(dir, "eval-v0.18.0.json"))).toBe(true);
   });
 
+  describe("records whether the run's team had the PC, from the probe before set-up", () => {
+    // a set-up that succeeds; the PM's window only marks its doorbell as listening, and the run times out at once
+    const go = async (pcOn: () => boolean) => {
+      const src = `${dir}/src`;
+      fs.mkdirSync(src);
+      const g = (...a: string[]) => execFileSync("git", ["-C", src, ...a], { encoding: "utf8" }).trim();
+      g("init", "-q", "-b", "main"); g("config", "user.name", "T"); g("config", "user.email", "t@example.com");
+      fs.writeFileSync(`${src}/a.txt`, "base\n"); g("add", "."); g("commit", "-q", "-m", "base");
+      fs.writeFileSync(`${dir}/card.json`, "{}");
+      const card = { id: "T9", idea: "x", images: [], base: g("rev-parse", "HEAD"), file: `${dir}/card.json` };
+      return runCard(card, 1, {
+        source: src, harnessSource: path.resolve(__dirname, ".."), realMachine: { pc: "the-pc", pcInfo: ".the-pc.json" }, realData: null, root: `${dir}/eval`,
+        pcOn, install: false, timeout: 0, pmCommand: 'touch "$RINGMASTER_STATE/bell-offset.json"; sleep 30',
+      });
+    };
+    it("a probe that says on: pc on", async () => {
+      const r = await go(() => true);
+      expect(r).toMatchObject({ ended: "timeout", pc: "on", heavy: { pc: 0, laptop: 0 } });
+      expect(fs.readdirSync(`${dir}/eval`)).toEqual(["logs"]);
+    }, 60_000);
+    it("a probe that throws: pc off", async () => {
+      const r = await go(() => { throw new Error("no ssh"); });
+      expect(r).toMatchObject({ ended: "timeout", pc: "off" });
+    }, 60_000);
+  });
+
   it("records a set-up that fails as an error run, not passed, and still tears the scratch project down", async () => {
     const src = `${dir}/src`;
     fs.mkdirSync(src);
     execFileSync("git", ["-C", src, "init", "-q", "-b", "main"]);
     const card = { id: "T9", idea: "x", images: [], base: "0123456789abcdef0123456789abcdef01234567", file: `${dir}/card.json` };
-    const r = await runCard(card, 1, { source: src, realMachine: {}, realData: null, root: `${dir}/eval` });
+    const r = await runCard(card, 1, { source: src, realMachine: {}, realData: null, root: `${dir}/eval`, pcOn: () => { throw new Error("no ssh"); } });
     expect(r.pass).toBe(false);
+    expect(r).toMatchObject({ pc: "off", heavy: { pc: 0, laptop: 0 } });
     expect(r.ended).toMatch(/^error: /);
     expect(fs.readdirSync(`${dir}/eval`)).toEqual(["logs"]);
     expect(JSON.parse(fs.readFileSync(`${r.logs}/result.json`, "utf8"))).toMatchObject({ pass: false, ended: r.ended });

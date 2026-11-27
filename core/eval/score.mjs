@@ -1,6 +1,9 @@
 // The eval's scores (T183, private/specs/T177-plan.md "The eval (M5)"): each run of a frozen card gives
-//   { card, pass, backs, refusals, interventions, usd, minutes }
-// and a card's runs give its medians. A whole eval goes in <data>/metrics/eval-<version>.json, compared with the last
+//   { card, pass, backs, refusals, interventions, usd, minutes, pc, heavy }
+// and a card's runs give its medians. `pc` is "on" when the run's team had the PC for its heavy jobs, "off" when they
+// went to the laptop (T244; evals before T244 had no PC, so a run without `pc` counts as "off"); `heavy` counts the
+// heavy jobs that ran on each machine. A card whose PC differs from the last eval's isn't like for like: the record
+// says so in `unlike` and the summary names it, beside (never as) a regression. A whole eval goes in <data>/metrics/eval-<version>.json, compared with the last
 // one before it: a regression is a hidden test that failed, interventions that went up, or a median $ more than 30%
 // above the last eval's. With no earlier eval the run is the baseline and says so.
 import { execFileSync } from "node:child_process";
@@ -20,12 +23,39 @@ export function median(xs) {
 
 const round = (n, d = 2) => (n === null ? null : Math.round(n * 10 ** d) / 10 ** d);
 
-/** A card's runs as { runs, passes, pass, median }: pass only when every run's hidden test passed. */
+const pcOf = (r) => (r.pc === "on" ? "on" : "off");
+/** "on", "off" or "mixed" over a card's runs. */
+const pcOfRuns = (runs) => { const p = [...new Set(runs.map(pcOf))]; return p.length === 1 ? p[0] : p.length ? "mixed" : "off"; };
+
+/** Where heavy jobs went, as the designer reads it: "PC on, heavy jobs 2 on the PC, 1 on the laptop". `r`: a run, or a
+ *  card's summary ({ pc, heavy }). */
+export function whereText(r) {
+  const h = r.heavy ?? {}, n = (h.pc ?? 0) + (h.laptop ?? 0);
+  const jobs = !r.heavy ? "heavy jobs not counted" : !n ? "no heavy jobs" : `heavy jobs ${[h.pc ? `${h.pc} on the PC` : "", h.laptop ? `${h.laptop} on the laptop` : ""].filter(Boolean).join(", ")}`;
+  return `PC ${r.pc === "mixed" ? "on for some runs" : pcOf(r)}, ${jobs}`;
+}
+
+/** A card's runs as { runs, passes, pass, median, pc, heavy }: pass only when every run's hidden test passed; `pc` "on",
+ *  "off" or "mixed" over its runs; `heavy` the jobs on each machine, summed. */
 export function cardSummary(runs) {
   const med = {};
   for (const k of NUMBERS) med[k] = round(median(runs.map(r => r[k])), k === "usd" ? 2 : 1);
   const passes = runs.filter(r => r.pass === true).length;
-  return { runs, passes, pass: runs.length > 0 && passes === runs.length, median: med };
+  const heavy = { pc: 0, laptop: 0 };
+  for (const r of runs) { heavy.pc += r.heavy?.pc ?? 0; heavy.laptop += r.heavy?.laptop ?? 0; }
+  return { runs, passes, pass: runs.length > 0 && passes === runs.length, median: med, pc: pcOfRuns(runs), heavy };
+}
+
+/** The cards whose PC differs from the last eval's: their numbers aren't like for like. */
+export function unlike(cards, last) {
+  const out = [];
+  for (const [id, c] of Object.entries(cards)) {
+    const was = last?.cards?.[id];
+    if (!was) continue;
+    const then = was.pc ?? pcOfRuns(was.runs ?? []);
+    if (then !== c.pc) out.push({ card: id, detail: `${id}: the PC was ${then} for ${last.version}'s heavy jobs and is ${c.pc} now, so its numbers aren't like for like` });
+  }
+  return out;
 }
 
 /** The regressions of `cards` ({ id: cardSummary }) against `last` (the last eval's file, or null). */
@@ -86,6 +116,7 @@ export function evalRecord({ version, harness = null, at = new Date().toISOStrin
     note: base ? "the first eval: the baseline later evals are compared with" : `compared with the eval of ${last.version}`,
     cards,
     regressions: regressions(cards, last),
+    unlike: unlike(cards, last),
   };
 }
 
@@ -103,8 +134,9 @@ export function summaryText(record) {
   const lines = [`Eval ${record.version}${record.baseline ? " (baseline)" : ` against ${record.against}`}:`];
   for (const [id, c] of Object.entries(record.cards)) {
     const m = c.median;
-    lines.push(`  ${id}: hidden test ${c.passes}/${c.runs.length}, send-backs ${m.backs}, refusals ${m.refusals}, interventions ${m.interventions}, $${m.usd ?? "?"}, ${m.minutes ?? "?"} min (medians)`);
+    lines.push(`  ${id}: hidden test ${c.passes}/${c.runs.length}, send-backs ${m.backs}, refusals ${m.refusals}, interventions ${m.interventions}, $${m.usd ?? "?"}, ${m.minutes ?? "?"} min (medians); ${whereText(c)}`);
   }
+  for (const u of record.unlike ?? []) lines.push(`  Not like for like: ${u.detail}`);
   if (record.baseline) lines.push(`  ${record.note}`);
   lines.push(record.regressions.length ? `  Regressions:\n${record.regressions.map(r => "    - " + r.detail).join("\n")}` : "  No regressions.");
   return lines.join("\n");

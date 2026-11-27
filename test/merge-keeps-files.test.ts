@@ -1,6 +1,6 @@
 // T215 (D-lgnotes): a refused or failed `ringmaster merge` leaves the main checkout's working tree exactly as it found
 // it: a staged-new file, an unstaged edit and an untracked file all kept, on every refusal path (the guard, a moved
-// head, red main, a conflict, a merge already in progress, files in the merge's way). light-game lost staged-new board
+// head, red main, a conflict, a merge already in progress, files in the merge's way). another project lost staged-new board
 // files to git merge's own rewind on a refusal (stash create, read-tree --reset -u HEAD, stash apply --index with its
 // errors ignored); merge.mjs's unconditional `git merge --abort` was a second way (with a merge already in progress it
 // is reset --merge, which deletes files staged as new). Now the guard refuses all of these before git merge runs.
@@ -42,7 +42,7 @@ function commit(cwd: string, file: string, body: string, msg: string) {
 }
 const head = (cwd: string) => gitIn(cwd, "rev-parse", "--short=10", "HEAD");
 
-/** A project whose data folder docs/ is tracked, as light-game's is. */
+/** A project whose data folder docs/ is tracked, as a real project's is. */
 function project() {
   write(path.join(repo, ".gitignore"), ".ringmaster/\n");
   write(path.join(repo, ".ringmaster", "config.json"), { name: "proj", dataDir: "docs", suite: "true" });

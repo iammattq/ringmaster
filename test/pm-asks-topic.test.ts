@@ -12,10 +12,10 @@ const SEPARATELY = "Separately, the review of the Codex harness (T195) came back
 /** Q249's answer as the PM gave it (question-answers.json), its Separately paragraph cut out by `cut`. */
 const q249 = (cut = false) => [
   "Yes, the PC benchmark finished. The one set for 3 a.m. on the laptop didn't.",
-  "- **The PC benchmark ran.** This is fable's battery work for light-game (T18). It ran on the PC last night at 10:13 PM, took about 28 minutes and finished cleanly.\n- **The 3 a.m. laptop benchmark failed.** It's the follow-up the light-game PM scheduled to measure the same thing on the laptop. It started at 3:00 AM and stopped after about 3 minutes, because the game page didn't load within 30 seconds on the fourth scene. Only three of the seven scenes have results: mid, late and fresh. The other four have none (buildings, tierlit, finale and repair).",
-  "The light-game PM's handoff note still plans to bring the laptop results into T18. With only three scenes measured, that comparison has gaps. I can't tell from here whether it has noticed the failure.",
+  "- **The PC benchmark ran.** This is fable's battery work for sample-game (T18). It ran on the PC last night at 10:13 PM, took about 28 minutes and finished cleanly.\n- **The 3 a.m. laptop benchmark failed.** It's the follow-up the sample-game PM scheduled to measure the same thing on the laptop. It started at 3:00 AM and stopped after about 3 minutes, because the game page didn't load within 30 seconds on the fourth scene. Only three of the seven scenes have results: mid, late and fresh. The other four have none (dock, tower, finale and repair).",
+  "The sample-game PM's handoff note still plans to bring the laptop results into T18. With only three scenes measured, that comparison has gaps. I can't tell from here whether it has noticed the failure.",
   ...(cut ? [] : [SEPARATELY]),
-  "Want me to tell the light-game PM the laptop benchmark needs a rerun?",
+  "Want me to tell the sample-game PM the laptop benchmark needs a rerun?",
 ].join("\n\n");
 
 /** A transcript whose turn starts with `prompt` and ends with the PM saying `said`. */

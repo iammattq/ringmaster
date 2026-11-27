@@ -65,7 +65,8 @@ beforeEach(() => {
   write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] });
   write(dir + "/machine.json", {});
 });
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+// a suite run a merge started may still be writing into the folder (T245): rm retries ENOTEMPTY rather than failing
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
 describe("Touches patterns", () => {
   it("matches files, folders and globs, and finds overlaps between two lists", () => {
@@ -180,6 +181,53 @@ describe("tiers at take (T104 step 1)", () => {
     expect(read(data("next.json"))[0].hold).toBeUndefined();
     expect(run("next", ["take", "T21", "--tier", "H"]).code).toBe(0);
   });
+
+  it("a folder in an H card's Touches holds it only against files a running card touches there, not the same folder (T245)", () => {
+    queue();
+    brief("T20", "core/, doorbell/ring.sh");
+    brief("T21", "core/");
+    expect(run("next", ["take", "T20", "--tier", "H"]).code).toBe(0);
+    // T20 names core/ too, but touches no file there yet: T21 starts
+    expect(run("next", ["take", "T21", "--tier", "H"]).code).toBe(0);
+    // once T20's branch changes a file in core/, a third card naming core/ would wait for it (here, for the two-card line)
+    commit(member("eng1", "feature/t20-doorbell"), "core/merge.mjs", "x\n", "T20 step 1");
+    write(data("taken.json"), read(data("taken.json")).filter((t: { id: string }) => t.id !== "T21"));
+    brief("T22", "core/");
+    expect(run("next", ["take", "T22", "--tier", "H"]).err).toContain("Held: after T20, same core/merge.mjs");
+  });
+
+  it("a card held after a running H card (stacked on its branch) may be taken as H beside it; one held after another card still waits (T245)", () => {
+    write(data("next.json"), [
+      { category: "feature", at: "t", text: "the doorbell", id: "T20" }, { category: "feature", at: "t", text: "the guard", id: "T21" },
+      { category: "feature", at: "t", text: "the merge", id: "T22" },
+    ]);
+    brief("T20", "core/next.mjs");
+    brief("T21", "core/next.mjs");
+    brief("T22", "core/next.mjs");
+    expect(run("next", ["take", "T20", "--tier", "H"]).code).toBe(0);
+    expect(run("next", ["hold", "T21", "after T20, stacked on its branch", "--after", "T20"]).code).toBe(0);
+    expect(run("next", ["hold", "T22", "waits for the designer's pick"]).code).toBe(0);
+    const stacked = run("next", ["take", "T21", "--tier", "H"]);
+    expect(stacked.code, stacked.err).toBe(0);
+    expect(ids("taken.json")).toEqual(["T20", "T21"]);
+    // T22 isn't stacked on T20: still refused
+    const other = run("next", ["take", "T22", "--tier", "H"]);
+    expect(other.code).toBe(1);
+    expect(other.err).toContain("Held: after T20, two harness cards at a time");
+  });
+
+  it("a hold whose reason only names the running H card (no --after) isn't stacked: still refused (T245 review)", () => {
+    write(data("next.json"), [{ category: "feature", at: "t", text: "the doorbell", id: "T20" }, { category: "feature", at: "t", text: "the guard", id: "T21" }]);
+    brief("T20", "core/next.mjs");
+    brief("T21", "core/next.mjs");
+    expect(run("next", ["take", "T20", "--tier", "H"]).code).toBe(0);
+    expect(run("next", ["hold", "T21", "waiting on T20"]).code).toBe(0);
+    expect(read(data("next.json"))[0].hold).toMatchObject({ after: ["T20"] });
+    expect(read(data("next.json"))[0].hold.stacked).toBeUndefined();
+    const r = run("next", ["take", "T21", "--tier", "H"]);
+    expect(r.code).toBe(1);
+    expect(ids("taken.json")).toEqual(["T20"]);
+  });
 });
 
 describe("the light path: team and reviewed (T104 step 2)", () => {
@@ -260,6 +308,12 @@ describe("the S merge, its guard and the suite after it (T104 steps 3 and 5)", (
       await new Promise(r => setTimeout(r, 100));
     }
     return read(state + "/main-suite.json");
+  };
+  /** The watch.json run ids once `ok` holds of them (T245): the suite writes main-suite.json first, watch.json after. */
+  const watchIds = async (ok: (ids: string[]) => boolean) => {
+    const ids = () => fs.existsSync(data("watch.json")) ? read(data("watch.json")).runs.map((x: { id: string }) => x.id) : [];
+    for (let i = 0; i < 100 && !ok(ids()); i++) await new Promise(r => setTimeout(r, 100));
+    return ids();
   };
 
   it("an S card merges at its reviewed head with no decide; with no review, or a moved head, it's refused", () => {
@@ -371,9 +425,10 @@ exec "${real}" "$@"
     expect(ok.out).toContain("suite: started on main at");
     const red = await suiteState("red");
     expect(red.state).toBe("red");
-    expect(read(data("watch.json")).runs.map((x: { id: string }) => x.id)).toContain("W-main-red");
-    // main going red is one incident on the metrics log (T180)
-    const incidents = () => fs.readFileSync(data("metrics/events.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(e => e.kind === "incident");
+    expect(await watchIds(ids => ids.includes("W-main-red"))).toContain("W-main-red");
+    // main going red is one incident on the metrics log (T180), written after watch.json
+    const incidents = () => fs.existsSync(data("metrics/events.jsonl")) ? fs.readFileSync(data("metrics/events.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(e => e.kind === "incident") : [];
+    for (let i = 0; i < 100 && !incidents().length; i++) await new Promise(r => setTimeout(r, 100));
     expect(incidents()).toEqual([expect.objectContaining({ area: "harness", what: `main red: main suite after fix/t170 at ${red.commit} (run ${red.id})` })]);
     // the next merge is held, naming the run
     const f = sCard(171);
@@ -389,7 +444,7 @@ exec "${real}" "$@"
     expect(fix.code, fix.err).toBe(0);
     expect(fix.out).toContain(`main is red since run ${red.id}: green clears it`);
     expect((await suiteState("green")).state).toBe("green");
-    expect(read(data("watch.json")).runs.map((x: { id: string }) => x.id)).not.toContain("W-main-red");
+    expect(await watchIds(ids => !ids.includes("W-main-red"))).not.toContain("W-main-red");
   });
   it("an older run's red never overwrites a newer run's green", { timeout: 30_000 }, async () => {
     write(data("config.json"), { name: "proj", dataDir: ".ringmaster", suite: "sleep 1; false" });

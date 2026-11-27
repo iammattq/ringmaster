@@ -33,7 +33,7 @@
 // raises one alarm, W-pm-prompt, titled with what it waits on first ('pm-<project> stuck 6 min at a question: "<q>"', or
 // 'at a prompt: <command>'; the full sentence in its what), gone the
 // tick after the prompt goes. At a prompt the PM sees nothing: not the doorbell, not the board's answers, not members'
-// reports (pm-penumbral sat 75 minutes at a dialog on 2026-11-25). Its session is Claude Code's live session named the
+// reports (a project's PM sat 75 minutes at a dialog on 2026-11-25). Its session is Claude Code's live session named the
 // project's pmName (as the board's PM vitals find it); the machine's promptStates file for that session says "waiting"
 // and since when (the desktop hook records a dialog as it does a permission prompt), and its transcript's call with no
 // result says what. With no promptStates, an unanswered AskUserQuestion in its transcript counts, from that call's own

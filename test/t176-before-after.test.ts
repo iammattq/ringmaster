@@ -141,13 +141,14 @@ describe("looks edit keeps a look's noBefore why (T176)", () => {
 });
 
 describe("looks add: before and after of different sizes (T176)", () => {
-  it("warns, naming both sizes, and still adds the look", () => {
+  // T245 (PM review v0.17.0, finding 5): refused now, unless --sizes-differ says why (test/looks-blank-sizes.test.ts)
+  it("refuses, naming both sizes", () => {
     write(path.join(repo, "shots/row-before.png"), png(1440, 900));
     write(path.join(repo, "shots/row-after.png"), png(402, 874));
     const r = run("add", look(), "--capture", "shots/row-after.png");
-    expect(r.code, r.err).toBe(0);
-    expect(r.err).toContain("warning: L1's before and after differ in size: the target shots/row-before.png is 1440×900, the screenshot shots/row-after.png 402×874");
-    expect(looks()[0].target).toBe("shots/row-before.png");
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("L1 not added: its before and after differ in size (the target shots/row-before.png is 1440×900, the screenshot shots/row-after.png 402×874)");
+    expect(looks()).toEqual([]);
   });
   it("says nothing when they match, across file types, or when a size can't be read", () => {
     write(path.join(repo, "shots/row-before.jpg"), jpeg(402, 874));

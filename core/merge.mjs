@@ -31,7 +31,8 @@
 //
 // Each step prints one line; the first that fails stops the command, says where, and exits 1:
 //   1. guard      a branch stacked on another (T125, `team --base`) is refused until its base is in main, naming it (a
-//                 base no longer a branch counts as not stacked, and the step says so);
+//                 base no longer a branch counts as not stacked, and the step says so); when the base has an approved
+//                 decide or look on the queue, the base merges first, on it, with its own kind (T245), and then this one;
 //                 the decide is on the queue with the designer's answer, which approves (Merge, Yes, or the rec's option), the branch has a recorded head (D339: never a
 //                 merge without one; merge-heads.json is only read) and hasn't moved since (T48), and the main checkout
 //                 is on main with no changes to tracked files, no staged changes, no merge in progress, and no local
@@ -82,13 +83,13 @@ const tryGit = (...a) => { try { return git(...a); } catch { return ""; } };
 
 /**
  * The main checkout's uncommitted changes to tracked files (T167, D-mergeData), less those inside the data folder: a
- * project that tracks it (light-game's docs/) has the board's own writes there. Throws the guard's Stop on any other
+ * project that tracks it (docs/, say) has the board's own writes there. Throws the guard's Stop on any other
  * change; returns the guard's note on the ignored ones ("" for none). A data folder at or above the project root, or
  * outside it, excludes nothing.
  *
  * And nothing git merge would refuse is left to it (T215): a refusing git merge rewinds the tree itself (`stash create`,
  * `read-tree --reset -u HEAD`, then `stash apply --index`, its errors ignored), and when that apply fails, staged-new
- * files are gone from disk and edits reset, as light-game's were. So it refuses here, naming them, before anything
+ * files are gone from disk and edits reset, as another project's were. So it refuses here, naming them, before anything
  * touches the tree: a merge in progress, any staged change (the data folder's too), and a local edit or untracked file
  * at a path `ref` changes.
  */
@@ -165,6 +166,22 @@ export function approves(answer, item) {
  *  the PM's to read first). */
 export function lookApproves(answer) {
   return /^good$/i.test(String(answer ?? "").trim());
+}
+
+/**
+ * The approved decide or look that merges `base` (T245): an item on the queue whose branch is `base` (its own, or a
+ * paired look's), answered with an approval (a decide's Merge, Yes or rec option; a look alone's bare Good), as
+ * { id, answer }; null for none. A decide comes before a look.
+ */
+export function baseApproval(base, q = readJson(QUEUE, {}), given = readJson(ANSWERS, {})) {
+  for (const item of [...(q.decide ?? []), ...(q.look ?? []).filter(l => !l.for)]) {
+    if (stampOf(item, q)?.branch !== base) continue;
+    const answer = String(given[item.id] ?? "").trim();
+    if (!answer) continue;
+    const isLook = (q.look ?? []).includes(item);
+    if (isLook ? lookApproves(answer) : approves(answer, item)) return { id: item.id, answer };
+  }
+  return null;
 }
 
 /** Whether `branch` is a release branch (release/*): a version bump, not a feature or a fix (T129). */
@@ -294,7 +311,15 @@ export function merge(argv, say = console.log) {
   // a base whose branch is gone (deleted after its merge) stacks nothing any more
   const base = baseOf(branch);
   if (base && !tryGit("rev-parse", "--verify", "--quiet", `refs/heads/${base}`)) say(`guard: ${branch} was stacked on ${base}, which is no longer a branch: merged as not stacked`);
-  else if (base && !inMain(base)) throw new Stop(`guard: ${branch} is stacked on ${base}, which isn't in main yet: merge ${base} first, then the member rebases ${branch} onto main`);
+  else if (base && !inMain(base)) {
+    // T245 (PM review v0.17.0, finding 6): the base's approved decide or look merges it first; with none, this waits
+    const ok = baseApproval(base);
+    if (!ok) throw new Stop(`guard: ${branch} is stacked on ${base}, which isn't in main yet: merge ${base} first, then the member rebases ${branch} onto main. ${branch} waits for that card's merge: no approved decide or look for ${base} is on the queue. ${NO_KIND}`);
+    say(`guard: ${branch} is stacked on ${base}, not in main yet: merging ${base} first, on ${ok.id} ("${ok.answer.slice(0, 60)}")`);
+    try { merge([base, ok.id], say); }
+    catch (e) { if (e instanceof Stop && !(e instanceof Held)) throw new Stop(`${e.message} (merging the base ${base} first, on ${ok.id}; ${branch} not merged)`); throw e; }
+    if (!inMain(base)) throw new Stop(`guard: ${base} merged on ${ok.id} but isn't in main; ${branch} not merged`);
+  }
   if (!id) return small(branch, { memberArg, words, fixRed, red, say, flagKind, tags });
   const { q, given, item, pair } = answered();
   const isLook = !(q.decide ?? []).includes(item);

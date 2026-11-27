@@ -596,7 +596,7 @@ exit 255
     fs.chmodSync(dir + "/ssh", 0o755);
     const tick = () => { execFileSync("node", [CORE + "/watchdog.mjs"], { env: env({ HEAVY_SSH: dir + "/ssh", RINGMASTER_PC: "pc-host" }) }); return read(data("watch.json")).runs.map((r: { title: string }) => r.title); };
     const spell = (since: string) => { write(state + "/pc-down.json", { since }); return `PC set up but unreachable since ${new Date(since).toTimeString().slice(0, 5)}; jobs running on the laptop`; };
-    // a project's own watch printing the same item (light-game's) doesn't show it twice
+    // a project's own watch printing the same item (another project's) doesn't show it twice
     write(path.join(repo, "watch/pc.mjs"), `import fs from "node:fs";
 if (fs.existsSync(process.env.RINGMASTER_STATE + "/pc-down.json")) console.log(JSON.stringify({ id: "PC-down", title: "theirs" }));`);
     config({ extraWatch: ["watch/pc.mjs"] });
@@ -1458,7 +1458,7 @@ describe("next.mjs", () => {
     expect(run("hold", "T30", "after T87 and T31", "--after", "t87, T31,T87").trim()).toBe("Held: T30 (after T87, T31)");
     run("hold", "T32", "after the mixer", "--after", "T12 T90");
     const [a, , c] = read(data("next.json"));
-    expect(a.hold).toEqual({ reason: "after T87 and T31", at: expect.stringMatching(/^\d{4}-/), after: ["T87", "T31"] });
+    expect(a.hold).toEqual({ reason: "after T87 and T31", at: expect.stringMatching(/^\d{4}-/), after: ["T87", "T31"], stacked: ["T87", "T31"] });
     expect(c.hold.after).toEqual(["T12", "T90"]);
     expect(run()).toContain("1. T30 [feature] a  (queued t)\n   held: after T87 and T31 (after T87, T31)");
     // unknown, or the card itself: refused with what it looked for, nothing written
@@ -1571,8 +1571,8 @@ describe("the PM's session name (D252)", () => {
   it("is pm-<project> unless the config's pmName says otherwise", () => {
     config();
     expect(pmName()).toBe("pm-proj");
-    config({ pmName: "pm-penumbral" });
-    expect(pmName()).toBe("pm-penumbral");
+    config({ pmName: "pm-sample" });
+    expect(pmName()).toBe("pm-sample");
   });
 });
 

@@ -2,7 +2,7 @@
 // T162: on the phone a Your work card spilled out of its container (under the pinned pills, over the next section).
 // The cause: the pile sizes itself from a ResizeObserver on its top card, and a top card replaced in place (the same
 // count, the same index) left the observer on the removed one, which reports 0 as it leaves: the pile went to 0 px.
-// Light-game's shape, on each build: Your work with one decide (a long title, "From your card T33") and with three;
+// Another project's shape, on each build: Your work with one decide (a long title, "From your card T33") and with three;
 // loaded, then the top item replaced over the live socket (the next one parked as the last was answered).
 //   node e2e/t162-capture.mjs <out> <label>=<dist> [<label>=<dist> ...]
 // At 402 x 874 (touch), light and dark: the Your work box's bottom against its cards' and the next section's top,
@@ -22,7 +22,7 @@ fs.mkdirSync(out, { recursive: true });
 const here = path.dirname(new URL(import.meta.url).pathname);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.woff': 'font/woff', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 
-// the sample's state, its times moved to now, with Your work as light-game's: decides only, each from a card of the designer's
+// the sample's state, its times moved to now, with Your work as another project's: decides only, each from a card of the designer's
 const raw = JSON.parse(fs.readFileSync(path.join(here, 'fixture', 'state.json'), 'utf8'));
 const shift = Date.now() - Date.parse(raw.recordedAt);
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;

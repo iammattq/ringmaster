@@ -28,7 +28,7 @@ export function addQuestion(p, ids, text, at = new Date().toISOString(), images 
 }
 
 /** Question `id` as the board shows it: the last top-level one with that id, else any. Two questions can share an id
- *  from before T214 (light-game's Q105: an old follow-up and a new question); the board's actions name the top-level one. */
+ *  from before T214 (another project's Q105: an old follow-up and a new question); the board's actions name the top-level one. */
 export const byId = (qs, id) => qs.findLast(x => x.id === id && !x.followUp && !x.makeIdea) ?? qs.find(x => x.id === id);
 
 /** Marks question `id` done (its answer dismissed). Returns "" or why it couldn't be. */

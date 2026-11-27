@@ -7,23 +7,25 @@
 //   ringmaster eval --version v0.17.0 [--cards T154,T164] [--runs 2] [--cap 25] [--timeout 120] [--keep]
 //
 // One card's run, on the laptop, one at a time:
-//   1. the scratch project at the card's base, with the harness at HEAD of this checkout
+//   1. the scratch project at the card's base, with the harness at HEAD of this checkout, and the PC when it answers
+//      (T244: its heavy jobs go there, else to the laptop; the run records which, as `pc` and `heavy`)
 //   2. the PM (`ringmaster pm`) in the run's own tmux server; a pane watcher accepts Claude's folder-trust dialog for
 //      the PM and each member window team.sh opens there
 //   3. once the PM's doorbell reads the bell (its offset file), the idea is queued under the card's number
 //   4. the stub designer answers the queue until a done line names the card, the run's $ passes --cap, or --timeout
 //      minutes pass
-//   5. the hidden test on the scratch project's main; the send-backs, refusals, interventions, $ and minutes
+//   5. the hidden test on the scratch project's main; the send-backs, refusals, interventions, $ and minutes, and where
+//      its heavy jobs ran
 //   6. the logs kept under <eval root>/logs/<run>/, the scratch project removed
 // Then <data>/metrics/eval-<version>.json, and the summary printed.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { EVAL_ROOT, queueIdea, scratchEnv, scratchPaths, setup, teardown } from "./scratch.mjs";
+import { EVAL_ROOT, heavyJobs, queueIdea, scratchEnv, scratchPaths, setup, teardown } from "./scratch.mjs";
 import { hiddenTest } from "./stub.mjs";
 import { backs, dirsUnder, interventions, transcriptMeasures } from "./measure.mjs";
-import { evalRecord, lastEval, summaryText, writeEval } from "./score.mjs";
+import { evalRecord, lastEval, summaryText, whereText, writeEval } from "./score.mjs";
 import { doneCode } from "../stats.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -52,7 +54,7 @@ export async function evaluate({ cards, runs = 2, version, metricsDir, runCard, 
     for (let n = 1; n <= runs; n++) {
       say(`eval: ${card.id} run ${n} of ${runs}`);
       const r = await runCard(card, n);
-      say(`eval: ${card.id} run ${n}: hidden test ${r.pass ? "passed" : "failed"}, $${r.usd ?? "?"}, ${r.minutes} min${r.ended && r.ended !== "done" ? ` (stopped: ${r.ended})` : ""}`);
+      say(`eval: ${card.id} run ${n}: hidden test ${r.pass ? "passed" : "failed"}, $${r.usd ?? "?"}, ${r.minutes} min, ${whereText(r)}${r.ended && r.ended !== "done" ? ` (stopped: ${r.ended})` : ""}`);
       results.push({ card: card.id, ...r });
     }
   }
@@ -81,9 +83,12 @@ export function watchPanes(sock) {
 
 /**
  * One real run of `card` (the n-th): the scratch team from set-up to teardown, as the file's head says. `cap` in $,
- * `timeout` in minutes. Returns { pass, backs, refusals, interventions, usd, minutes, ended, logs }.
+ * `timeout` in minutes. `pcOn()`: whether the PC answers now (heavy's probe; asked once per run, before set-up).
+ * Returns { pass, backs, refusals, interventions, usd, minutes, ended, pc, heavy, logs }: `pc` "on" or "off" (was the PC
+ * the team's), `heavy` { pc, laptop } the heavy jobs that ran on each. For tests: `install` false skips the scratch
+ * project's install, and `pmCommand` replaces `ringmaster pm` in the PM's window.
  */
-export async function runCard(card, n, { source, harnessSource = source, realMachine, realData, cap = 25, timeout = 120, keep = false, root = EVAL_ROOT(), say = () => {} }) {
+export async function runCard(card, n, { source, harnessSource = source, realMachine, realData, pcOn = () => false, cap = 25, timeout = 120, keep = false, root = EVAL_ROOT(), say = () => {}, install = true, pmCommand = "ringmaster pm" }) {
   const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 13);
   const name = `rmeval-${card.id}-${n}`;
   const run = `${root}/${card.id}-${n}-${stamp}`;
@@ -92,12 +97,15 @@ export async function runCard(card, n, { source, harnessSource = source, realMac
   const t0 = Date.now(), from = new Date(t0).toISOString();
   const s = scratchPaths(run);
   const minutes = () => Math.round((Date.now() - t0) / 6000) / 10;
-  let stub = null, ended = "done", screens = {};
+  let stub = null, ended = "done", screens = {}, pc = "off";
   try {
-    setup({ root: run, card, name, source, harnessSource, realMachine, realData });
+    let on = false;
+    try { on = !!pcOn(); } catch {}
+    pc = setup({ root: run, card, name, source, harnessSource, realMachine, pcOn: on, realData, install }).pc;
+    say(`eval: ${name}: heavy jobs go to the ${pc === "on" ? "PC" : "laptop (the PC isn't answering)"}`);
     const env = scratchEnv(run);
     say(`eval: ${name}: the scratch project is at ${s.proj}; the PM starts in tmux -L ${s.sock}`);
-    execFileSync("tmux", ["-L", s.sock, "-f", "/dev/null", "new-session", "-d", "-x", "200", "-y", "50", "-s", name, "-n", "pm", "-c", s.proj, "ringmaster pm"], { env, stdio: "ignore" });
+    execFileSync("tmux", ["-L", s.sock, "-f", "/dev/null", "new-session", "-d", "-x", "200", "-y", "50", "-s", name, "-n", "pm", "-c", s.proj, pmCommand], { env, stdio: "ignore" });
     // the PM is listening once its doorbell has read the bell up to now (its offset file)
     while (!fs.existsSync(`${s.state}/bell-offset.json`)) {
       screens = watchPanes(s.sock);
@@ -132,9 +140,9 @@ export async function runCard(card, n, { source, harnessSource = source, realMac
     const to = new Date().toISOString();
     const hidden = ended === "done" ? hiddenTest(s.proj, "main", card) : { pass: false, out: `not run: ${ended}` };
     const m = transcriptMeasures([], { from, to, dirs: dirsUnder(run) });
-    result = { pass: hidden.pass, backs: backs(s.data, card.id), refusals: m.refusals, interventions: interventions(s.stubLog), usd: m.usd, minutes: wall, ended, logs };
+    result = { pass: hidden.pass, backs: backs(s.data, card.id), refusals: m.refusals, interventions: interventions(s.stubLog), usd: m.usd, minutes: wall, ended, pc, heavy: heavyJobs(run), logs };
     // what to look at afterwards: the stub's answers, the hidden test, the last screens, the scratch board's files
-    for (const f of [s.stubLog, `${s.data}/team-status.json`, `${s.data}/decisions.json`, `${s.data}/decided.md`, `${s.data}/metrics/events.jsonl`]) if (fs.existsSync(f)) fs.copyFileSync(f, `${logs}/${path.basename(f)}`);
+    for (const f of [s.stubLog, `${s.data}/team-status.json`, `${s.data}/decisions.json`, `${s.data}/decided.md`, `${s.data}/metrics/events.jsonl`, `${s.state}/heavy-times.jsonl`]) if (fs.existsSync(f)) fs.copyFileSync(f, `${logs}/${path.basename(f)}`);
     fs.writeFileSync(`${logs}/hidden.txt`, hidden.out);
     fs.writeFileSync(`${logs}/screens.txt`, Object.entries(screens).map(([k, v]) => `== ${k}\n${v}`).join("\n"));
     fs.writeFileSync(`${logs}/result.json`, JSON.stringify(result, null, 2) + "\n");
@@ -159,7 +167,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const version = opt("--version");
   if (!version) { console.error("ringmaster eval: give --version <v>, the version being cut (the file is eval-<v>.json)"); process.exit(1); }
   const cards = loadCards((opt("--cards", "") || "").split(",").filter(Boolean));
-  const o = { source, realMachine: readJson(MACHINE_FILE, {}), realData: p.data, cap: Number(opt("--cap", 25)), timeout: Number(opt("--timeout", 120)), keep: args.includes("--keep"), say: console.log };
+  const { probePc } = await import("../heavy.mjs");
+  const pcOn = () => { const pc = probePc(); return !!(pc.reachable && pc.provisioned); };
+  const o = { source, realMachine: readJson(MACHINE_FILE, {}), realData: p.data, pcOn, cap: Number(opt("--cap", 25)), timeout: Number(opt("--timeout", 120)), keep: args.includes("--keep"), say: console.log };
   const { record, file } = await evaluate({ cards, runs: Number(opt("--runs", 2)), version, harness, metricsDir: `${p.data}/metrics`, runCard: (c, n) => runCard(c, n, o), say: console.log });
   console.log(summaryText(record));
   console.log(`ringmaster eval: ${file}`);

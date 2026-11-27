@@ -155,9 +155,9 @@ describe("T172 review: what can go wrong after the PM is ended", () => {
     expect(unitName("my app/ünï", NOW)).toBe(`my_app__n_-pm-${NOW / 1000}`);
     expect(unitName(".hidden", NOW)).toBe(`_hidden-pm-${NOW / 1000}`);
     const seen: string[][] = [];
-    await forceRestart(go({ name: "light game" }), quick({ run: async (a: string[]) => { seen.push(a); return { status: 0, error: "" }; } }));
-    expect(seen[0]).toContain(`--unit=light_game-pm-${NOW / 1000}`);
-    expect(readRestart(state())).toMatchObject({ step: "done", unit: `light_game-pm-${NOW / 1000}` });
+    await forceRestart(go({ name: "sample game" }), quick({ run: async (a: string[]) => { seen.push(a); return { status: 0, error: "" }; } }));
+    expect(seen[0]).toContain(`--unit=sample_game-pm-${NOW / 1000}`);
+    expect(readRestart(state())).toMatchObject({ step: "done", unit: `sample_game-pm-${NOW / 1000}` });
   });
   it("a throw on the way ends the record stopped, saying why (the board never waits on it)", async () => {
     await forceRestart(go(), quick({ run: async () => { throw new Error("spawn systemd-run ENOENT"); } }));

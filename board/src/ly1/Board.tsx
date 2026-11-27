@@ -627,7 +627,9 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
   return (
     // the page scrolls as one (D242): nothing fills the window's height, nothing scrolls inside it
     <div className="flex min-h-[100dvh] flex-col">
-      <header className="relative flex h-[52px] shrink-0 items-center gap-lg border-b border-[var(--color-border-subtle)] px-md">
+      {/* the bar stays at the top as the page scrolls (T248), opaque, over the cards (they pass under it) and under the
+          dialogs (z-50) and the pop-overs that open over it */}
+      <header className="sticky top-0 z-30 flex h-[var(--rm-bar)] shrink-0 bg-[var(--color-surface-canvas)] items-center gap-lg border-b border-[var(--color-border-subtle)] px-md">
         {brand}
         <LayoutGroup id="ly1-tabs">
           <nav role="tablist" aria-label="Board" className="flex h-full items-stretch gap-md">
@@ -735,9 +737,11 @@ function Phone({ state, picker, bell, themeButton, overlays, columns, tab, setTa
       {/* run from the Home Screen, the status bar's strip stays opaque, so nothing scrolls under the clock, nor into the
           system's blur under it (T83: --rm-top, board.css) */}
       <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-30 h-[var(--rm-top)] bg-[var(--color-surface-canvas)]" />
-      {/* one 52 px bar (44 before T77's padding), clear of the notch when it runs from the Home Screen */}
-      <header ref={header} className="relative shrink-0 pt-[var(--rm-top)]">
-        <div className="flex h-[52px] items-center gap-2xs px-sm">
+      {/* one 52 px bar (44 before T77's padding), clear of the notch when it runs from the Home Screen; pinned under the
+          status bar's strip as the page scrolls (T248), opaque, the pills pinned right under it. The notices are under
+          it, not in it: they scroll away */}
+      <header ref={header} className="sticky top-0 z-30 shrink-0 bg-[var(--color-surface-canvas)] pt-[var(--rm-top)]">
+        <div className="flex h-[var(--rm-bar)] items-center gap-2xs px-sm">
           {/* menu icon | picker: the logo shows first and slides away (T112); the icon opens the menu and, an X, closes it (T206) */}
           <PhoneBrand picker={picker} menuOpen={menu} onMenu={() => setMenu(m => !m)} />
           {/* the PM's vitals are its strip's, at the top of In progress (T139) */}
@@ -746,14 +750,14 @@ function Phone({ state, picker, bell, themeButton, overlays, columns, tab, setTa
           {usageSpot && createPortal(<UsageButton />, usageSpot)}
           {bellSpot && createPortal(bell, bellSpot)}
         </div>
-        {/* T173: under the bar, so the picker keeps its room */}
-        {notices}
         {/* the menu grows from the header's menu button over the bar (T206, T237), in a portal; it holds the bar's items */}
         <PhoneMenu open={menu} onClose={() => setMenu(false)} under={header} release={state.release} releasesName={completedName(state.releases)}
           projects={state.projects} current={state.project.name} usage={<Spot el={usageSpot} />} bell={<Spot el={bellSpot} />}
           pill={<NextRelease releases={state.releases} />} themeButton={themeButton} onReleases={() => { setTab('done'); setMenu(false); }}
           onWork={() => { setTab('work'); setMenu(false); }} onMetrics={() => { setTab('metrics'); setMenu(false); }} />
       </header>
+      {/* T173: under the bar, so the picker keeps its room */}
+      {notices}
       {/* the designer's work: a pile above the columns (D240), in the columns' container (T135); Show all grows it to its full height */}
       {tab === 'work' && <section aria-label="Your work" className="px-sm pb-sm pt-xs"><WorkBox>{stack}</WorkBox></section>}
       {tab === 'work' ? (
@@ -763,7 +767,7 @@ function Phone({ state, picker, bell, themeButton, overlays, columns, tab, setTa
         // strip grows into it, so a swipe under a short or empty column pages too, and the page gains no scroll. A pill is its column's icon and count (blue when current); the
         // column's head says the rest, with its chevron. Releases is in the menu
         <ColumnStrip label="Columns" className="flex flex-1 flex-col" current={at} onCurrentChange={setAt}
-          pillsClassName="sticky top-[var(--rm-top)] z-20 border-b border-[var(--color-border-subtle)] px-sm pb-sm pt-1"
+          pillsClassName="sticky top-[calc(var(--rm-top)+var(--rm-bar))] z-20 border-b border-[var(--color-border-subtle)] px-sm pb-sm pt-1"
           columns={columns.map(({ body, ...c }) => ({
             key: c.title, ...pill(c),
             content: (

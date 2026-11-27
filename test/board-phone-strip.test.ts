@@ -25,8 +25,8 @@ describe("the phone's strip is levain's ColumnStrip (T109)", () => {
   it("each page is positioned, so its absolute boxes (sr-only words, the pool menu) can't widen the page", () => {
     expect(phone).toContain('<div className="relative px-sm pt-sm pb-lg"><Column {...c}>{body}</Column></div>');
   });
-  it("the pills pin under the phone's top (T83's --rm-top)", () => {
-    expect(phone).toMatch(/pillsClassName="sticky top-\[var\(--rm-top\)\] z-20 /);
+  it("the pills pin under the phone's top (T83's --rm-top) and the pinned bar (T248's --rm-bar)", () => {
+    expect(phone).toMatch(/pillsClassName="sticky top-\[calc\(var\(--rm-top\)\+var\(--rm-bar\)\)\] z-20 /);
   });
 });
 

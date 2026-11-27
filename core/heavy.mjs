@@ -383,7 +383,7 @@ export const pcLimits = (m = MACHINE) => ({ ...DEFAULT_LIMITS, ...(m.pcLimits ??
 
 /**
  * The PC-side locks a job takes before anything else, kept by the script's shell until the command ends. The laptop's
- * heavy-pc*.lock can't be seen from the PC, so these are what keep every tool there (a project's CI, light-game's copy)
+ * heavy-pc*.lock can't be seen from the PC, so these are what keep every tool there (a project's CI, another project's copy)
  * within the PC's `slots`. In <dir>, beside each slot's <i>.lock and <i>.who:
  * - <i>.kind: the holder's kind, trusted only while the slot is held and not older than its .who (CI writes a .who but
  *   no kind, so it counts as a suite);
