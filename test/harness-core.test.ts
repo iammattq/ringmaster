@@ -212,7 +212,7 @@ describe("pm-guard", () => {
   });
 
   it("flags an old board, and reads the data folder the config names", () => {
-    write(data("team-status.json"), { updated: new Date(Date.now() - 40 * 60000).toISOString(), people: [] });
+    write(data("team-status.json"), { updated: new Date(Date.now() - 40 * 60000).toISOString(), people: [{ who: "eng1", now: "T1: x" }] });
     expect(guard({})).toContain("The board (.ringmaster/team-status.json) was last updated 40 min ago");
     config({ dataDir: "docs" });
     write(path.join(repo, "docs/decisions-answers.json"), { D9: "no" });
@@ -422,6 +422,21 @@ describe("watchdog", () => {
     expect(incidents().map((i: { what: string }) => i.what)).toEqual(["ringmaster-board.service restarted 3 times (NRestarts 6 → 9)", "ringmaster-board.service restarted once (NRestarts 0 → 1)"]);
   });
 
+  it("on a Mac, the board agent's runs from launchctl print, its rise logged the same way (T272)", () => {
+    write(data("team-status.json"), { people: [] });
+    write(dir + "/machine.json", { source: repo });
+    const n = (v: string | null) => { write(dir + "/print", v === null ? "" : `gui/501/com.ringmaster.board = {\n\tstate = running\n\truns = ${v}\n}\n`); write(dir + "/launchctl", `#!/bin/sh
+[ -s ${dir}/print ] || exit 113
+cat ${dir}/print
+`); fs.chmodSync(dir + "/launchctl", 0o755); };
+    const tick = () => execFileSync("node", [CORE + "/watchdog.mjs"], { env: env({ RINGMASTER_OS: "darwin", RINGMASTER_LAUNCHCTL: dir + "/launchctl", WATCHDOG_SYSTEMCTL: "/nonexistent" }) });
+    n("2"); tick();
+    // not loaded: not read, so nothing is logged and the baseline stays
+    n(null); tick();
+    n("4"); tick();
+    expect(incidents().map((i: { what: string }) => i.what)).toEqual(["com.ringmaster.board restarted 2 times (runs 2 → 4)"]);
+  });
+
   describe("a member at a permission prompt (HF6)", () => {
     let claude: ReturnType<typeof spawn> | null = null;
     /** A live process named claude in the worktree, as the member's session (its /proc comm is "claude"). */
@@ -447,6 +462,43 @@ describe("watchdog", () => {
       expect(w.runs[0].title).toBe("eng1 waiting for permission: git push origin feature/x");
       expect(w.runs[0].what).toContain(`to run: git push origin feature/x (Allow or Deny it on the board, ${ask.id}, or in its window)`);
       expect(read(data("decisions.json")).run).toEqual([ask]); // its hook (here, this test) is alive: it stays
+    });
+
+    it("a hidden member (T289): its Claude in a tmux session, no window, at a prompt raises the same item, pointing at Watch", async () => {
+      const t = tree("eng1", 40);
+      write(data("team-status.json"), { people: [{ who: "eng1", tree: t, now: "a task" }] });
+      fs.copyFileSync(execFileSync("sh", ["-c", "command -v sleep"], { encoding: "utf8" }).trim(), dir + "/claude");
+      fs.chmodSync(dir + "/claude", 0o755);
+      const server = "ringmaster-hf6-" + path.basename(dir).replace(/[^A-Za-z0-9]/g, "").slice(-8);
+      const tmux = (...a: string[]) => spawnSync("tmux", ["-L", server, ...a], { encoding: "utf8" });
+      try {
+        // as open-window --tmux starts it: a detached session whose pane runs the member's Claude in its worktree
+        expect(tmux("new-session", "-d", "-s", "proj-eng1", "-c", t, "--", dir + "/claude", "60").status).toBe(0);
+        const pid = Number(tmux("list-panes", "-t", "=proj-eng1", "-F", "#{pane_pid}").stdout.trim());
+        // the pane forks, then execs the command
+        for (let i = 0; i < 100 && fs.readFileSync(`/proc/${pid}/comm`, "utf8").trim() !== "claude"; i++) await new Promise(r => setTimeout(r, 20));
+        expect(fs.readFileSync(`/proc/${pid}/comm`, "utf8").trim()).toBe("claude");
+        write(state + "/sessions.json", { members: [{ name: "eng1", unit: "u", tree: t, branch: "feature/x", started: new Date().toISOString(), tmux: { server, session: "proj-eng1" } }] });
+        write(dir + "/machine.json", { promptStates: dir + "/states" });
+        write(dir + "/states/claude-s1.json", { id: "s1", cwd: t, pid, state: "waiting" });
+        const ask = { id: `P-eng1-${process.pid}`, title: "eng1 asks: git push", what: "w", commands: ["git push origin feature/x"], options: ["Allow", "Deny"], member: "eng1", auto: "permission" };
+        write(data("decisions.json"), { decide: [], look: [], run: [ask] });
+        await new Promise(r => setTimeout(r, 100));
+        const w = tick({ RINGMASTER_CLAUDE_PROJECTS: dir + "/cp" });
+        expect(w.people.eng1).toMatchObject({ state: "at a prompt", alive: true });
+        expect(w.runs[0].title).toBe("eng1 waiting for permission: git push origin feature/x");
+        expect(w.runs[0].what).toContain(`(Allow or Deny it on the board, ${ask.id}, or in its tmux session)`);
+        expect(w.runs[0].what).toContain(`It runs hidden: Watch on its card, or tmux -L ${server} attach -t proj-eng1.`);
+        expect(read(data("decisions.json")).run).toEqual([ask]);
+        // with no board item, the hook's waiting state alone; nothing to name, it points at Watch
+        write(data("decisions.json"), { decide: [], look: [], run: [] });
+        const w2 = tick({ RINGMASTER_CLAUDE_PROJECTS: dir + "/cp" });
+        expect(w2.people.eng1.state).toBe("at a prompt");
+        expect(w2.runs[0].title).toBe("eng1 waiting for permission: Watch it on the board");
+      } finally {
+        tmux("kill-server");
+        fs.rmSync(`/tmp/tmux-${process.getuid!()}/${server}`, { force: true });
+      }
     });
 
     it("else the call its transcript has no result for, from the desktop's prompt states", async () => {
@@ -677,6 +729,22 @@ if (fs.existsSync(process.env.RINGMASTER_STATE + "/pc-down.json")) console.log(J
       card({ tree: t, state: "waiting" }, 61);
       w = tick();
       expect(w.runs[0].title).toBe("eng1 silent 40 min: its job t96-suite has been waiting 61 min");
+    });
+
+    it("a job that lost the PC (T284) covers nothing: its words and lost on the entry, the alarm naming it; dropped after 12 h", async () => {
+      const t = await member();
+      // its pid is gone, as a lost job's always is
+      card({ tree: t, state: "lost", lost: "lost the PC after 41 min" }, 5, 999999999);
+      let w = tick();
+      expect(w.people.eng1).toMatchObject({ job: "lost the PC after 41 min", lost: true });
+      expect(w.people.eng1.busy).toBeUndefined();
+      expect(w.runs.map((r: { title: string }) => r.title)).toEqual(["eng1 silent 40 min: its job t96-suite lost the PC after 41 min"]);
+      expect(w.runs[0].what).toContain("its suite job t96-suite lost the PC after 41 min (ringmaster heavy exited 76): check the PC answers, then run it again");
+      expect(fs.readdirSync(dir + "/locks/heavy-jobs")).toEqual(["999999999.json"]);
+      card({ tree: t, state: "lost", lost: "lost the PC after 41 min" }, 13 * 60, 999999999);
+      w = tick();
+      expect(w.people.eng1.job).toBeUndefined();
+      expect(fs.readdirSync(dir + "/locks/heavy-jobs")).toEqual([]);
     });
 
     it("never hides a closed window", () => {
@@ -965,7 +1033,7 @@ describe("tool-guard", () => {
     expect(hook({ tool_name: "SendMessage", tool_input: { to: "eng1", message: "hi" } })).toBe("");
   });
 
-  it("refuses whole suites, builds and headless browsers in every project, config or not (D260); plugin tests run on the laptop (D266)", () => {
+  it("refuses whole suites, builds and headless browsers in every project, config or not (D260); every test run too (T298)", () => {
     const deny = (kind: string, cmds: string[]) => {
       for (const c of cmds) {
         const why = bash(c);
@@ -976,7 +1044,8 @@ describe("tool-guard", () => {
     deny("whole-suite test runs", ["pnpm test", "npm test", "yarn test", "npx vitest", "pnpm vitest run", "npm run test", "npx jest", "cd x && CI=1 pnpm test"]);
     deny("builds", ["pnpm build", "npm run build", "yarn build", "pnpm run build", "pnpm -C board build", "cd board && pnpm build", "vite build", "npx vite build --mode demo", "pnpm exec vite build", "tsc -b", "npx tsc --build", "pnpm tsc -b tsconfig.json", "next build", "npx next build"]);
     deny("headless browsers", ["npx playwright test", "pnpm playwright test e2e/a.spec.ts", "playwright screenshot http://x a.png", "node -e \"require('playwright-core').chromium.launch()\"", "chromium --headless --screenshot http://x", "google-chrome-stable --headless=new http://x", "/usr/bin/chromium --headless http://x", "node board/e2e/capture.mjs http://localhost:4791/ out", "cd board && node e2e/interact.mjs http://localhost:4791/", "sh board/e2e/pc.sh out", "ringmaster heavy c --kind capture node board/e2e/capture.mjs u o"]);
-    for (const c of ["pnpm install", "pnpm install --frozen-lockfile --silent", "tsc --noEmit", "pnpm tsc --noEmit -p board", "pnpm vitest run --maxWorkers=2 test/harness.test.ts", "pnpm vitest run --maxWorkers=2 test/harness.test.ts -t tool-guard", "npx jest --maxWorkers=2 src/a.test.ts", "claude plugin validate doorbell", "claude plugin test doorbell", "pnpm test:doorbell", "claude plugin validate doorbell && claude plugin test doorbell", "node board/e2e/fixture-server.mjs 4791", "grep build package.json", "git log --grep playwright", "chromium --version", "pnpm playwright install chromium", "ringmaster heavy mt1 --kind suite --on pc pnpm test", "ringmaster heavy b --kind build --on pc pnpm build", "ringmaster heavy wb2 --kind capture --on pc --out x sh board/e2e/pc.sh x", "ringmaster heavy d --on pc claude plugin test doorbell"])
+    deny("test runs, touched files included,", ["pnpm vitest run --maxWorkers=2 test/harness.test.ts", "pnpm vitest run --maxWorkers=2 test/harness.test.ts -t tool-guard", "npx jest --maxWorkers=2 src/a.test.ts", "pnpm test test/a.test.ts", "node --test scripts/version.test.mjs", "pnpm test:root", "pnpm check:test", "turbo run test", "ringmaster laptop pnpm vitest run test/a.test.ts"]);
+    for (const c of ["pnpm install", "pnpm install --frozen-lockfile --silent", "ringmaster laptop tsc --noEmit", "ringmaster laptop pnpm tsc --noEmit -p board", "claude plugin validate doorbell", "node board/e2e/fixture-server.mjs 4791", "grep build package.json", "git log --grep playwright", "chromium --version", "pnpm playwright install chromium", "ringmaster heavy mt1 --kind suite --on pc pnpm test", "ringmaster heavy b --kind build --on pc pnpm build", "ringmaster heavy wb2 --kind capture --on pc --out x sh board/e2e/pc.sh x", "ringmaster heavy d --on pc claude plugin test doorbell"])
       expect(bash(c), c).toBe("");
   });
 
@@ -1003,31 +1072,45 @@ describe("tool-guard", () => {
       expect(bash(c, cwd), c).toBe("");
     }
     expect(pm("cd /tmp/rel-v1 && pnpm build")).toBe("");
-    // members keep their touched tests and typecheck
-    for (const c of ["pnpm vitest run --maxWorkers=2 test/harness.test.ts", "tsc --noEmit", "ringmaster heavy mt1 --kind suite --on pc pnpm test"]) expect(bash(c), c).toBe("");
+    // members run their tests on the PC and their typecheck in the laptop's slot (T298)
+    for (const c of ["ringmaster laptop tsc --noEmit", "ringmaster heavy mt1 --kind suite --on pc pnpm test", "ringmaster heavy t --kind suite --on pc pnpm vitest run test/harness.test.ts"]) expect(bash(c), c).toBe("");
   });
 
-  it("lets members run them on the laptop while the PC is down or not set up, silently; the PM's refusals stay (D262)", () => {
-    const heavy = ["pnpm test", "pnpm build", "node board/e2e/capture.mjs u o", "chromium --headless http://x"];
+  it("lets members run them on the laptop while the PC is down or not set up, one at a time in its slot; the PM's refusals stay (D262, T298)", () => {
+    const heavy = ["pnpm test", "pnpm build", "node board/e2e/capture.mjs u o", "chromium --headless http://x", "pnpm vitest run test/a.test.ts", "tsc --noEmit", "pnpm lint"];
+    const slot = (c: string, extra: Record<string, string> = {}) => hook({ tool_name: "Bash", tool_input: { command: c }, cwd: "/x" }, extra);
     // not set up: no PC in the machine config or the project's
-    for (const c of heavy) expect(hook({ tool_name: "Bash", tool_input: { command: c }, cwd: "/x" }, { RINGMASTER_PC: "" }), c).toBe("");
+    for (const c of heavy) {
+      expect(slot(c, { RINGMASTER_PC: "" }), c).toContain("ringmaster laptop <the same command>");
+      expect(slot(c, { RINGMASTER_PC: "" }), c).toContain("with the PC down");
+      expect(slot(`ringmaster laptop ${c}`, { RINGMASTER_PC: "" }), c).toBe("");
+    }
     expect(hook({ tool_name: "Bash", tool_input: { command: "pnpm test" }, cwd: "/x" }, { ...PM, RINGMASTER_PC: "" })).toContain("(D261)");
     // set up but down: heavy's last probe left pc-down.json
     write(state + "/pc-down.json", { since: "2026-11-23T09:00:00" });
-    for (const c of heavy) expect(bash(c), c).toBe("");
+    for (const c of heavy) {
+      expect(bash(c), c).toContain("ringmaster laptop");
+      expect(bash(`ringmaster laptop ${c}`), c).toBe("");
+      // a heavy job on the laptop takes the same slot
+      expect(bash(`ringmaster heavy x --kind suite ${c}`), c).toBe("");
+    }
     for (const c of ["pnpm test", "pnpm vitest run test/a.test.ts", "tsc --noEmit"]) expect(hook({ tool_name: "Bash", tool_input: { command: c }, cwd: "/x" }), c).toContain("(D261)");
-    expect(hook({ tool_name: "Bash", tool_input: { command: "pnpm build" }, cwd: "/x" })).toBe("");
+    expect(hook({ tool_name: "Bash", tool_input: { command: "ringmaster laptop pnpm build" }, cwd: "/x" })).toBe("");
     // back up: heavy reached it and removed the file
     fs.rmSync(state + "/pc-down.json");
-    for (const c of heavy) expect(bash(c), c).toContain("while the PC is up");
+    for (const c of heavy.slice(0, 5)) expect(bash(`ringmaster laptop ${c}`), c).toContain("while the PC is up");
+    for (const c of heavy.slice(5)) expect(bash(`ringmaster laptop ${c}`), c).toBe("");
   });
 
-  it("Ringmaster's own config: its whole suite goes to the PC, its doorbell tests run on the laptop (D266)", () => {
+  it("Ringmaster's own config: its whole suite and its doorbell tests go to the PC (Q417, replacing D266; T298)", () => {
     const own = (command: string) => hook({ tool_name: "Bash", tool_input: { command }, cwd: ROOT }, { RINGMASTER_PROJECT_CONFIG: ROOT + "/.ringmaster/config.json" });
     expect(own("pnpm test")).toContain("No whole-suite");
-    expect(own("pnpm test:doorbell")).toBe("");
-    expect(own("pnpm run test:doorbell")).toBe("");
-    expect(own("claude plugin test doorbell")).toBe("");
+    for (const c of ["pnpm test:doorbell", "pnpm run test:doorbell", "claude plugin test doorbell"]) {
+      expect(own(c), c).toContain("ringmaster heavy <label> --kind suite --on pc");
+      expect(own(`ringmaster laptop ${c}`), c).toContain("No test runs");
+      expect(own(`ringmaster heavy d --kind suite --on pc ${c}`), c).toBe("");
+    }
+    expect(own("claude plugin validate doorbell")).toBe("");
   });
 
   it("denies whole-suite runs by the config's rules: an example project's", () => {
@@ -1040,7 +1123,8 @@ describe("tool-guard", () => {
     } });
     for (const c of ["pnpm test", "pnpm test -- --reporter=dot", "pnpm vitest run", "npx vitest", "pnpm test:all", "cd x && TEST_ALL=1 pnpm vitest run", "scripts/heavy.sh tests pnpm test", "scripts/heavy.sh run --kind suite pnpm test:all", "scripts/heavy.sh run --on laptop --kind suite pnpm test", "scripts/heavy.sh x --on pc true && pnpm test:all", "ringmaster heavy s --kind suite pnpm test", "bin/ringmaster heavy s pnpm test:all"])
       expect(bash(c), c).toContain("No whole-suite");
-    for (const c of ["pnpm vitest run test/harness.test.ts", "pnpm test test/a.test.ts", "pnpm typecheck", "grep vitest package.json", "scripts/heavy.sh \"pm release\" pnpm test:all", "scripts/heavy.sh \"pm release\" --kind suite pnpm test:all", "scripts/heavy.sh one --kind suite pnpm vitest run test/a.test.ts", "scripts/heavy.sh suite-run --kind suite --on pc pnpm test:all", "scripts/heavy.sh s --on pc pnpm test", "cd /tmp/claude-1000/rel-main && pnpm test:all", "ringmaster heavy suite --kind suite --on pc pnpm test", "bin/ringmaster heavy s --on pc pnpm test:all"])
+    for (const c of ["pnpm vitest run test/harness.test.ts", "pnpm test test/a.test.ts", "scripts/heavy.sh one --kind suite pnpm vitest run test/a.test.ts"]) expect(bash(c), c).toContain("No test runs");
+    for (const c of ["ringmaster laptop pnpm typecheck", "scripts/heavy.sh t pnpm typecheck", "grep vitest package.json", "scripts/heavy.sh \"pm release\" pnpm test:all", "scripts/heavy.sh \"pm release\" --kind suite pnpm test:all", "scripts/heavy.sh one --kind suite --on pc pnpm vitest run test/a.test.ts", "scripts/heavy.sh suite-run --kind suite --on pc pnpm test:all", "scripts/heavy.sh s --on pc pnpm test", "cd /tmp/claude-1000/rel-main && pnpm test:all", "ringmaster heavy suite --kind suite --on pc pnpm test", "bin/ringmaster heavy s --on pc pnpm test:all"])
       expect(bash(c), c).toBe("");
     expect(bash("pnpm test:all", "/tmp/claude-1000/rel-main")).toBe("");
     expect(bash("pnpm test:all", "/tmp/claude-1000/rel-main-other")).toContain("No whole-suite");
@@ -1368,6 +1452,22 @@ describe("pre-compact (T50)", () => {
     expect(out).toContain("Any promise made to the designer and not yet kept.");
     expect(steer({})).toBe("");
   });
+  it("stamps the compaction's time and session for Respond (T281); only the PM's", () => {
+    const run = (extra: Record<string, string>) => execFileSync("node", [CORE + "/pre-compact.mjs"], { env: env(extra), input: JSON.stringify({ hook_event_name: "PreCompact", trigger: "auto", session_id: "s1" }), encoding: "utf8" });
+    run({});
+    expect(fs.existsSync(state + "/pm-compacted.json")).toBe(false);
+    const before = Date.now();
+    expect(run(PM)).toContain("You are the PM");
+    const stamp = read(state + "/pm-compacted.json");
+    expect(stamp.session).toBe("s1");
+    expect(Date.parse(stamp.at)).toBeGreaterThanOrEqual(before - 1000);
+    // the hook itself with no session id, and with stdin that isn't JSON: no stamp, and the steer still goes out
+    fs.rmSync(state + "/pm-compacted.json");
+    for (const input of [JSON.stringify({ hook_event_name: "PreCompact", trigger: "auto" }), "not json {"]) {
+      expect(execFileSync("node", [CORE + "/pre-compact.mjs"], { env: env(PM), input, encoding: "utf8" })).toContain("You are the PM");
+      expect(fs.existsSync(state + "/pm-compacted.json")).toBe(false);
+    }
+  });
   it("is the PM's PreCompact hook", () => {
     const hooks = read(CORE + "/settings/pm-settings.json").hooks;
     expect(JSON.stringify(hooks.PreCompact)).toContain("core/pre-compact.mjs");
@@ -1540,6 +1640,50 @@ describe("ringmaster install: the units", () => {
     fs.writeFileSync(home + "/.config/systemd/user/ringmaster-board.service", unit.replace(/^Environment=PATH=.*$/m, "Environment=PATH=/nonexistent"));
     expect(doctor()).toContain("ringmaster-board.service can't find node or pnpm on its PATH");
   });
+
+  it("on a Mac: launchd agents with the same PATH, no systemd units; doctor reads the agent and its plist (T272)", { timeout: 120_000 }, () => {
+    const src = dir + "/src", home = dir + "/home", bin = dir + "/bin";
+    execFileSync("git", ["clone", "-q", ROOT, src]);
+    const g = (...a: string[]) => execFileSync("git", ["-C", src, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8", stdio: "pipe" });
+    g("checkout", "-q", "-B", "main", "HEAD");
+    if (fs.existsSync(src + "/board")) { g("rm", "-rq", "board"); g("commit", "-qm", "no page to build"); }
+    // launchctl, a stand-in that records its calls (print finds an agent from its bootstrap to a bootout); systemctl, one
+    // that must not be called
+    write(bin + "/launchctl", `#!/bin/sh
+echo "$*" >> ${dir}/launchctl-calls
+case "$1" in
+  print) [ -f "${dir}/loaded-\${2##*/}" ] || exit 113; printf '\tstate = running\n\truns = 1\n'; exit 0 ;;
+  bootout) rm -f "${dir}/loaded-\${2##*/}" ;;
+  bootstrap) f="\${3##*/}"; : > "${dir}/loaded-\${f%.plist}" ;;
+esac
+exit 0
+`);
+    write(bin + "/systemctl", `#!/bin/sh
+echo "$*" >> ${dir}/systemctl-calls
+exit 0
+`);
+    fs.chmodSync(bin + "/launchctl", 0o755); fs.chmodSync(bin + "/systemctl", 0o755);
+    const e = { ...env({ RINGMASTER_HARNESS: "", RINGMASTER_CONFIG: "" }), HOME: home, PATH: bin + ":" + process.env.PATH, RINGMASTER_OS: "darwin" };
+    for (const k of ["RINGMASTER_HARNESS", "RINGMASTER_CONFIG"]) delete (e as Record<string, string>)[k];
+    execFileSync(src + "/bin/ringmaster", ["install"], { env: e, encoding: "utf8", stdio: "pipe" });
+    const agents = home + "/Library/LaunchAgents";
+    expect(fs.readdirSync(agents).sort()).toEqual(["com.ringmaster.board.plist", "com.ringmaster.previews.plist", "com.ringmaster.watchdog.plist"]);
+    expect(fs.existsSync(home + "/.config/systemd/user")).toBe(false);
+    expect(fs.existsSync(dir + "/systemctl-calls")).toBe(false);
+    const uid = process.getuid!();
+    expect(fs.readFileSync(dir + "/launchctl-calls", "utf8")).toContain(`bootstrap gui/${uid} ${agents}/com.ringmaster.board.plist`);
+    const board = fs.readFileSync(agents + "/com.ringmaster.board.plist", "utf8");
+    const dirs = /<key>PATH<\/key>\s*<string>([^<]*)<\/string>/.exec(board)![1].split(":");
+    const which = (t: string) => path.dirname(execFileSync("bash", ["-c", `command -v ${t}`], { encoding: "utf8" }).trim());
+    expect(dirs).toContain(which("node"));
+    expect(dirs).toContain(which("pnpm"));
+    expect(dirs).toContain("/opt/homebrew/bin");
+    const doctor = () => execFileSync(home + "/.local/bin/ringmaster", ["doctor"], { env: { ...e, RINGMASTER_BOARD_PORT: "1" }, encoding: "utf8" });
+    expect(doctor()).toMatch(/^board {5}service running; /m);
+    expect(doctor()).not.toContain("can't find");
+    fs.writeFileSync(agents + "/com.ringmaster.board.plist", board.replace(/(<key>PATH<\/key>\s*<string>)[^<]*/, "$1/nonexistent"));
+    expect(doctor()).toContain("com.ringmaster.board can't find node or pnpm on its PATH");
+  });
 });
 
 describe("main guards", () => {
@@ -1550,7 +1694,7 @@ describe("main guards", () => {
   it("every script's main guard compares real paths through isMain", () => {
     const raw = scripts.filter(([f, src]) => f !== "queue-lib.mjs" && /process\.argv\[1\][^\n]*import\.meta|import\.meta[^\n]*process\.argv\[1\]|import\.meta\.main/.test(src));
     expect(raw.map(([f]) => f)).toEqual([]);
-    expect(scripts.filter(([, src]) => /isMain\(import\.meta\.url\)/.test(src)).map(([f]) => f)).toEqual(["agy-member.mjs", "checkin.mjs", "codex.mjs", "commit-hook.mjs", "decisions.mjs", "done.mjs", "frames.mjs", "heavy.mjs", "looks.mjs", "machine.mjs", "merge.mjs", "metrics.mjs", "page.mjs", "permission.mjs", "pool.mjs", "previews.mjs", "release.mjs", "reviewed.mjs", "sessions.mjs", "show.mjs", "slots.mjs", "stats.mjs", "status.mjs", "suite.mjs", "tiers.mjs", "tool-guard.mjs", "withdraw.mjs"]);
+    expect(scripts.filter(([, src]) => /isMain\(import\.meta\.url\)/.test(src)).map(([f]) => f)).toEqual(["agy-member.mjs", "checkin.mjs", "codex.mjs", "commit-hook.mjs", "decisions.mjs", "doctor.mjs", "done.mjs", "frames.mjs", "heavy.mjs", "laptop.mjs", "launchd.mjs", "looks.mjs", "machine.mjs", "merge.mjs", "metrics.mjs", "page.mjs", "permission.mjs", "pm-restart.mjs", "pool.mjs", "previews.mjs", "proc.mjs", "release.mjs", "reviewed.mjs", "sessions.mjs", "show.mjs", "slots.mjs", "stats.mjs", "status.mjs", "suite.mjs", "tiers.mjs", "tool-guard.mjs", "withdraw.mjs"]);
   });
 
   it("guarded scripts run through a linked copy, as from HARNESS/current", () => {

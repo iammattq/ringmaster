@@ -91,13 +91,29 @@ describe("the plan", () => {
     expect(s.versions[0].pending).toEqual(["T99"]);
     expect(s.targets.T99).toBe("v0.4.0");
   });
-  it("plan into a version moves the items out of another planned one, and won't touch a ready one", () => {
+  it("plan into a version moves the items out of another planned one, and won't touch a releasing or tagged one", () => {
     const p = autoPlan(lines, tags, []);
     const q = planInto(lines, tags, p, p[1].version, ["T1"], undefined);
     expect(q[0].items).not.toContain("T1");
     expect(q[1].items).toContain("T1");
-    const ready = q.map((v: any, i: number) => (i === 0 ? { ...v, status: "ready" } : v));
-    expect(() => planInto(lines, tags, ready, ready[0].version, ["T2"], undefined)).toThrow(/ready/);
+    const go = q.map((v: any, i: number) => (i === 0 ? { ...v, status: "ready", go: "x" } : v));
+    expect(() => planInto(lines, tags, go, go[0].version, ["T1"], undefined)).toThrow(/v0\.4\.0 is releasing/);
+    const tagged = q.map((v: any, i: number) => (i === 0 ? { ...v, status: "tagged" } : v));
+    expect(() => planInto(lines, tags, tagged, tagged[0].version, ["T1"], undefined)).toThrow(/v0\.4\.0 is tagged/);
+  });
+  it("a ready version takes landed items that keep its number, out of the planned ones (T286)", () => {
+    const p = planInto(lines, tags, autoPlan(lines, tags, []), "v0.5.0", ["T1"], undefined).map((v: any, i: number) => (i === 0 ? { ...v, status: "ready", at: "x" } : v));
+    expect(p[0].items).not.toContain("T1");
+    const q = planInto(lines, tags, p, "v0.4.0", ["T1"], "new notes");
+    expect(q[0]).toMatchObject({ version: "v0.4.0", status: "ready", notes: "new notes" });
+    expect(q[0].items).toContain("T1");
+    expect(q.flatMap((v: any) => v.items).filter((i: string) => i === "T1")).toHaveLength(1);
+    // work not landed yet can't go into a ready version
+    expect(() => planInto(lines, tags, p, "v0.4.0", ["T99"], undefined)).toThrow(/only work that has landed goes into it, and T99 hasn't/);
+    // nor a feature into a ready patch: its number is frozen
+    const patch = [{ version: "v0.3.2", items: ["T4"], status: "ready", at: "x" }];
+    expect(() => planInto(lines, tags, patch, "v0.3.2", ["T1"], undefined)).toThrow(/would be v0\.4\.0, not v0\.3\.2/);
+    expect(planInto(lines, tags, patch, "v0.3.2", ["T8"], undefined)[0].items).toEqual(["T4", "T8"]);
   });
   it("a ready version keeps its number; the planned ones after it count from it", () => {
     const p = autoPlan(lines, tags, []).map((v: any, i: number) => (i === 0 ? { ...v, version: "v0.4.0", status: "ready" } : v));
@@ -290,6 +306,17 @@ describe("ringmaster release", () => {
     expect(read(data("team-status.json")).done).toEqual(["Newest (T3)", "v0.1.0 released: 2 features and fixes", "Fix: middle (T2)", "Oldest (T1)"]);
     r = run("status");
     expect(r.stdout).toMatch(/^1 unreleased since v0\.1\.0 \(next v0\.2\.0\)\nv0\.2\.0 planned: 1 done\n {2}\+ Newest \(T3\)/);
+  });
+  it("plan into a ready version replaces its Cut item with the new notes and tag commit (T286)", () => {
+    expect(run("plan", "next", "T1").status).toBe(0);
+    expect(run("plan", "later", "T2", "T3").status).toBe(0);
+    expect(run("ready", "v0.1.0").status).toBe(0);
+    expect(read(data("decisions.json")).run.map((x: any) => [x.id, x.note])).toEqual([["R-cut-v0.1.0", "Features: Oldest (T1)"]]);
+    const r = run("plan", "v0.1.0", "T2");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('v0.1.0 is ready: "Cut v0.1.0" in Your work is replaced');
+    expect(read(data("releases.json")).map((v: any) => [v.version, v.items, v.status])).toEqual([["v0.1.0", ["T1", "T2"], "ready"], ["v0.2.0", ["T3"], "planned"]]);
+    expect(read(data("decisions.json")).run.map((x: any) => [x.id, x.note])).toEqual([["R-cut-v0.1.0", "Features: Oldest (T1)\nFixes: middle (T2)"]]);
   });
   it("tagged exits 0 however the snapshot goes: a 96 MB PM transcript on a 48 MB heap is streamed, a failed write only prints (T181)", () => {
     const pm = `${dir}/claude/${repo.replace(/[^A-Za-z0-9]/g, "-")}`;

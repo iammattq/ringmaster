@@ -22,7 +22,7 @@ export type Link = { name: string; url: string }
 
 export type Decision = { id: string; /** A few words for the list; the full question shows when the item is opened. */ title?: string; q: string; rec?: string; blocks?: string; options?: string[]; /** What to open to decide, as on a look: a file:// path or a localhost URL. */ link?: string; /** More to open, named. */ links?: Link[]; /** The branch a merge decide is about (feature/t57-fold): its codes name the cards it answers (T73). */ branch?: string }
 /** A look passes the gate (core/looks.mjs) only with all four of branch, verifiedAt, screenshot and target. */
-export type Look = { id: string; title?: string; what: string; link?: string; links?: Link[]; branch?: string; verifiedAt?: string; screenshot?: string; target?: string; /** The decide this look shows (a visual decision): the board pins the look over it, and the two are answered in one batch. */ for?: string; /** A re-look (T152): the earlier look whose screenshot it reuses (or its own id), and the commit counted from: the screenshot may predate the head while no commit since `base` touches board/. */ relook?: { of: string; base: string }; /** Why the look has no before image to pair with (T176): a brand-new screen; its `what` carries the why too. */ noBefore?: string; /** The target is a design the work copies, not main's before (T242): the board names it Reference, not Before. */ reference?: boolean; /** A motion look's recording (T221): a .webm, .mp4 or .gif the card plays, muted and looping, the screenshot its poster. */ recording?: string; /** A look's choices (T239, without `for`): Good answers with `rec`, one of them; another option answers with its own words. */ options?: string[]; rec?: string }
+export type Look = { id: string; title?: string; what: string; link?: string; links?: Link[]; branch?: string; verifiedAt?: string; screenshot?: string; target?: string; /** The decide this look shows (a visual decision): the board pins the look over it, and the two are answered in one batch. */ for?: string; /** A re-look (T152): the earlier look whose screenshot it reuses (or its own id), and the commit counted from: the screenshot may predate the head while no commit since `base` touches board/. */ relook?: { of: string; base: string }; /** Why the look has no before image to pair with (T176): a brand-new screen; its `what` carries the why too. */ noBefore?: string; /** The target is a design the work copies, not main's before (T242): the board names it Reference, not Before. */ reference?: boolean; /** A motion look's recording (T221): a .webm, .mp4 or .gif the card plays, muted and looping, the screenshot its poster. */ recording?: string; /** A look's choices (T239, without `for`): Good answers with `rec`, one of them; another option answers with its own words. */ options?: string[]; rec?: string; /** A study look (T297): a page the designer opens from `link`, its preview address; no screenshot, target or branch. */ study?: true }
 /** Something only the designer can run: the commands, in order, each copied with one press. */
 export type Run = { id: string; title?: string; what: string; commands: string[]; note?: string; links?: Link[]; auto?: string; /** The PM's context warning (W-pm-context, T47): its context in tokens when it was raised; the board shows the live reading when it has one. */ context?: number; /** false: an alarm the designer can't answer "Not now" (the PM's context card at red, T101) */ dismiss?: false; /** The Not now key in place of the title (a member's silence alarm, T101): a dismissal holds while this stays the same. */ snooze?: string; /** "warning": amber, a warning not an alarm (the release warning, D334); else an alarm, red */ tone?: "warning";
   /** The release warning's "Prep next release" (T61): the version it asks the PM for and its lines; `asked` (when) once pressed, until the Cut item lands or the count moves on. Absent while a version is ready. */ prep?: { version: string; count: number; asked?: string };
@@ -45,7 +45,7 @@ export type Todo = { at: string; text: string; /** Its category for the metrics 
   /** A Queued line the PM can't start yet, and why (`ringmaster next hold`); the board shows "Waiting: <reason>". `after`:
    *  the cards it waits for (`--after`, T116), shown above the reason with each one's state; `auto`: a hold the harness
    *  wrote itself (T104), after one running card. */ hold?: { reason: string; at: string; after?: string[]; auto?: { after: string; why: string } }
-  /** The board question (Q#) this idea was made from (T69): its answer is in question-answers.json. */ question?: string }
+  /** The board question (Q#) this idea, or queued task (T251), was made from (T69): its answer is in question-answers.json. */ question?: string }
 /** The board's card numbers: the last handed out of each kind (T: to-dos and Queued lines, which keep theirs in todo.json
  * and next.json; Q: lines in people's own `next` in team-status.json; F: done lines), and Q and F numbers by their text. */
 export type Ids = { last: { T: number; Q: number; F: number }; queued: Record<string, string>; done: Record<string, string> }
@@ -56,18 +56,21 @@ export type Question = { id: string; at: string; text: string; done?: string
   /** Its images (T80), as a to-do's: up to 4 paths from the data folder. */ images?: string[]
   /** Archived (T69): out of the list, in the archive (Archive, or Make an idea). */ archived?: string
   /** The idea (a To do's T#) it was made into (T69). */ idea?: string
+  /** The task (a Queued card's T#) it was made into (T251, Make a task); a question takes one idea and one task. */ task?: string
   /** Dismissed (T69): removed from the board, no archive; kept in questions.json. */ dismissed?: string
   /** Unarchived (T69): back in the Questions list, its answer read (not in Your work again). */ unarchived?: string
   /** Assess (T99): the To do idea (T#) this question asks a feasibility read on; its text was built by the server. */ about?: string
   /** Respond (T105): a response in the thread of this question (always the thread's first); it shows under it. */ followUp?: string
   /** Make an idea (T105): a turn asking the PM for an idea from this thread's last answer (the thread's first question);
-   *  never shown; its reply becomes the idea (`idea` set on both), or `failed` when it can't. */ makeIdea?: string; failed?: string }
+   *  never shown; its reply becomes the idea (`idea` set on both), or `failed` when it can't. */ makeIdea?: string; failed?: string
+  /** Make a task (T251): as `makeIdea`, its reply queued as a card in Queued (`task` set on both). */ makeTask?: string }
 /** The answers to board questions, by question id: the /ask turn's final reply, saved by the doorbell at turn end. */
 export type QuestionAnswers = Record<string, { at: string; text: string }>
 /** A question as the board shows it: with its answer once there is one. */
 export type BoardQuestion = Question & { answer?: { at: string; text: string }
   /** The thread's responses (T105), oldest first, each with its answer once there is one. */ thread?: BoardQuestion[]
-  /** A Make an idea turn on it is being written (T105): when it was asked. */ writing?: string }
+  /** A Make an idea turn on it is being written (T105): when it was asked. */ writing?: string
+  /** A Make a task turn on it is being written (T251): when it was asked. */ writingTask?: string }
 
 /** One thing the designer did on the board that the PM must hear of (parking or dropping a to-do is not). The board appends it to bell.jsonl as one JSON line (with its newline, in one
  * write) after it has written the file the change belongs in; the doorbell (doorbell/) wakes the PM with it, once.
@@ -75,7 +78,8 @@ export type BoardQuestion = Question & { answer?: { at: string; text: string }
 export type Bell = { /** The format's version (1); fields are only added, a removal or rename bumps it. */ v?: number; at: string } & (
   /** answered a decide, look or run item (the answer itself is in decisions-answers.json); an empty `text` withdrew the answer */
   | { kind: 'answer'; id: string; text: string }
-  /** queued approved work for the PM (added to next.json); `id` is the to-do's number when it was queued from one */
+  /** queued approved work for the PM (added to next.json); `id` is the card's number: the to-do's when it was queued from
+   *  one, a New task's (T251), or a Make a task reply's (T251, with `question`) */
   | { kind: 'next'; text: string; id?: string; /** the line's images, as absolute paths, when it has any */ images?: string[]; /** the board question it was made from (T69) */ question?: string }
   /** pressed Start on a to-do (taken off todo.json; this line carries it) */
   | { kind: 'start'; text: string; id?: string; images?: string[]; question?: string }
@@ -96,7 +100,8 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   /** asked question `id` on the board (T49): the doorbell rings it as an /ask turn and saves the turn's final reply */
   | { kind: 'question'; id: string; text: string; /** its images, as absolute paths (T80) */ images?: string[]; /** an Assess question's idea (T99) */ about?: string
     /** a response in this question's thread (T105): `text` carries the thread before it */ followUp?: string
-    /** a Make an idea turn on this question's thread (T105): `text` asks for the idea */ makeIdea?: string }
+    /** a Make an idea turn on this question's thread (T105): `text` asks for the idea */ makeIdea?: string
+    /** a Make a task turn on this question's thread (T251): `text` asks for the task */ makeTask?: string }
   /** pressed "Prep next release" on the release warning `id` (T61): plan and ready `version` (`count` lines), or say why
    *  not; `text` is the warning's title */
   | { kind: 'release-prep'; id: string; text: string; version: string; count: number }
@@ -119,7 +124,7 @@ export type InboxLine = { at: string; kind: 'progress' | 'done' | 'rebased' | 'b
 export type Agent = { type: string; description: string; at: string }
 /** What the watchdog saw (core/watchdog.mjs): each person's state, the run items it raises for the silent ones, the
  * PM's running sub-agents and how many team builds run. */
-export type Watch = { at?: string; people?: Record<string, { state: string; lastSeen: string | null; alive: boolean; branch?: string; busy?: true; job?: string; /** Parked by the PM (ringmaster status --park, T101): why. */ parked?: string; /** On Antigravity (T235): its agent, and the weekly Gemini allowance left ("Gemini 72% left"). */ agent?: 'agy'; allowance?: string }>; runs: Run[]; agents?: Agent[]; builds?: number; /** The slots `ringmaster heavy` jobs hold now (T121). */ slots?: HeldSlot[]; /** Codex runs by card, and the usage limit while it holds (T195, core/codex.mjs summary): absent when no card has run Codex. */ codex?: CodexWatch }
+export type Watch = { at?: string; people?: Record<string, { state: string; lastSeen: string | null; alive: boolean; branch?: string; busy?: true; job?: string; /** Its job's link to the PC dropped (T284): `job` says "lost the PC after 41 min". */ lost?: true; /** Parked by the PM (ringmaster status --park, T101): why. */ parked?: string; /** On Antigravity (T235): its agent, and the weekly Gemini allowance left ("Gemini 72% left"). */ agent?: 'agy'; allowance?: string }>; runs: Run[]; agents?: Agent[]; builds?: number; /** The slots `ringmaster heavy` jobs hold now (T121). */ slots?: HeldSlot[]; /** Codex runs by card, and the usage limit while it holds (T195, core/codex.mjs summary): absent when no card has run Codex. */ codex?: CodexWatch }
 /** T195: each card's Codex runs used of its budget, and the account's usage limit while it holds (`resetsAt` ISO; `card` the run that hit it). */
 export type CodexWatch = { cards: Record<string, { used: number; budget: number }>; limit?: { resetsAt: string; card: string } }
 /** A slot held by a `ringmaster heavy` job (T121): its label, kind, machine, since when, and the member whose worktree started it. */
@@ -171,7 +176,7 @@ export type Sync = { hash?: string; commit?: string; ok?: boolean; error?: strin
 //   GET  /api/attachment?path= a to-do's image, by its path in `Todo.images`
 
 /** A registered project, for the switcher (shown only when there is more than one). In `projects`, each carries its
- * alert marks (core/board/state.mjs `alerts`): people waiting on the designer, and those blocked plus the alarms. */
+ * alert marks (core/board/state.mjs `alerts`): its Your work items the designer hasn't viewed (T252), and those blocked plus the alarms. */
 export type Project = { name: string; root: string; waiting?: number; blocked?: number; /** Its PM or any member is mid-turn now (core/board/state.mjs `working`). */ working?: boolean }
 
 /** One `done` line on the Completed tab, placed in the release it shipped in (core/board/completed.mjs). */
@@ -378,6 +383,9 @@ export type BoardState = {
   /** What each member in progress waits on (T187, core/board/waiting.mjs), by name; a member waiting on nothing is left
    *  out. Absent from a server before it. */
   waiting?: Record<string, Wait>
+  /** The members running hidden in tmux (T289, the registry's `tmux`): their In progress cards get Watch (GET
+   *  /api/screen). Absent from a server before it. */
+  hidden?: string[]
   /** The alerts silenced now (T187): key → until, ISO. Absent from a server before it. */
   silences?: Record<string, string>
   /** Each release's metrics snapshot (T182: <data>/metrics/v*.json, core/metrics.mjs), oldest first; empty with none.
@@ -445,6 +453,7 @@ export type LiveMessage = { type: 'state'; state: BoardState } | { type: 'pulse'
  *   drop     removes to-do `id` from todo.json                             no bell
  *   start    to-do `id` leaves todo.json (the bell line carries it)        bell: start
  *   queue    to-do `id` moves into next.json, before Queued line `before` (null or left out: the end)   bell: next
+ *   task     a new line at the end of next.json, numbered T# (New task, T251)   bell: next
  *   unqueue  Queued line `id` moves back to todo.json                      bell: cancel (whose "PM")
  *   nudge    Queued line `id` moves to the top of next.json, its hold cleared   bell: nudge
  *   category card `id`'s category (T213): next.json, else taken.json      no bell
@@ -479,6 +488,8 @@ export type BoardAction =
   | { kind: 'drop'; id: string }
   | { kind: 'start'; id: string }
   | { kind: 'queue'; id: string; before?: string | null }
+  /** New task (T251): straight to the end of Queued, numbered; never in To do. Bell: next */
+  | { kind: 'task'; text: string; images?: string[] }
   | { kind: 'unqueue'; id: string }
   | { kind: 'move'; id: string; before: string | null }
   /** a To do line's new text; it keeps its time, number and place */
@@ -501,6 +512,8 @@ export type BoardAction =
   | { kind: 'pool'; size: number }
   /** the laptop's Notifications switch (T108): `desktopNotify` in <data>/settings.json; no bell */
   | { kind: 'desktop-notify'; on: boolean }
+  /** Your work items the designer has viewed (T252): face up a second, or opened; the switcher's blue mark skips them */
+  | { kind: 'viewed'; ids: string[] }
   /** a question for the PM (T49), answered without acting */
   | { kind: 'question'; text: string; /** paths UploadReply gave, up to 4 (T80) */ images?: string[] }
   /** Assess (T99): a question asking for a feasibility read on To do idea `about`; the server builds its text and takes the idea's images */
@@ -509,6 +522,8 @@ export type BoardAction =
   | { kind: 'question'; text: string; followUp: string }
   /** Make an idea (T105): the PM writes a To do idea from the thread's last answer; its reply lands in To do, linked */
   | { kind: 'question'; makeIdea: string }
+  /** Make a task (T251): as Make an idea, its reply queued (the end of Queued), linked */
+  | { kind: 'question'; makeTask: string }
   /** Done on an answer: the question is marked done */
   | { kind: 'question-done'; id: string }
   /** an answered question into or out of the archive, or removed (T69) */

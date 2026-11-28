@@ -6,6 +6,11 @@
 // It serves files under that folder and nothing else: no directory listings (a folder without index.html is a 404),
 // no dotfiles, no path that leads out of the folder (through .. or a link), GET and HEAD only. Host must be loopback
 // or the machine config's `remoteHost` (the tailnet name), as the board's rule.
+//
+//   ringmaster previews publish <name> <folder>   (T297) copies a study page's folder (it must hold index.html) into the
+//        previews folder as <name>, replacing what was there, and prints its address: https://<remoteHost>/preview/<name>/,
+//        or http://localhost:<port>/<name>/ when there's no remoteHost. A name is letters, digits, . _ - (no .., no /,
+//        not starting with a dot). Links and dotfiles in the folder aren't copied (the server wouldn't serve them).
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -20,11 +25,75 @@ const TYPES = {
   ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8", ".wasm": "application/wasm",
 };
 
-/** Starts it; resolves { port, close() } once it listens. */
-export function startPreviews({ dir = MACHINE.previewsDir || path.join(os.homedir(), ".local/share/ringmaster-previews"), port = Number(MACHINE.previewsPort || 4790), remoteHost = MACHINE.remoteHost ?? "" } = {}) {
+/** The previews folder, port and tailnet name from the machine config. */
+export const previewsDir = () => MACHINE.previewsDir || path.join(os.homedir(), ".local/share/ringmaster-previews");
+export const previewsPort = () => Number(MACHINE.previewsPort || 4790);
+const tailnetName = (h) => (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(h ?? "") ? h.toLowerCase() : "");
+
+/** Why `name` can't be a preview's name, or "": letters, digits, . _ -, not starting with a dot (so no .. and no /). */
+export function nameProblem(name) {
+  if (typeof name !== "string" || !name) return "a preview needs a name";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) || name.includes("..")) return `${JSON.stringify(name)} isn't a preview name: letters, digits, . _ - only, starting with a letter or digit, no ..`;
+  return "";
+}
+
+/** A preview's address: on the tailnet when the machine has a remoteHost (it opens on the laptop and the phone), else
+ *  on localhost. */
+export function previewUrl(name, { remoteHost = MACHINE.remoteHost ?? "", port = previewsPort() } = {}) {
+  const remote = tailnetName(remoteHost);
+  return remote ? `https://${remote}/preview/${name}/` : `http://localhost:${port}/${name}/`;
+}
+
+/** The preview a URL names (one previewUrl makes, on this machine's remoteHost or localhost), or "". */
+export function previewOf(url, { remoteHost = MACHINE.remoteHost ?? "", port = previewsPort() } = {}) {
+  let u;
+  try { u = new URL(String(url)); } catch { return ""; }
+  const remote = tailnetName(remoteHost);
+  const m = u.protocol === "https:" && remote && u.host.toLowerCase() === remote ? u.pathname.match(/^\/preview\/([^/]+)\/(index\.html)?$/)
+    : u.protocol === "http:" && ["localhost", "127.0.0.1"].includes(u.hostname) && Number(u.port) === port ? u.pathname.match(/^\/([^/]+)\/(index\.html)?$/) : null;
+  return m && !nameProblem(m[1]) ? m[1] : "";
+}
+
+/** Whether preview `name` is up: its index.html is a file inside the previews folder (what the server answers). */
+export function published(name, dir = previewsDir()) {
+  if (nameProblem(name)) return false;
+  try {
+    const root = fs.realpathSync(dir), index = fs.realpathSync(path.join(root, name, "index.html"));
+    return index.startsWith(root + path.sep) && fs.statSync(index).isFile();
+  } catch { return false; }
+}
+
+/**
+ * Copies `folder` into the previews folder as `name` (T297), replacing an earlier one whole; returns its URL. Throws
+ * naming why not: a bad name, no index.html in the folder, or a folder that holds the previews folder. Links and dotfiles
+ * aren't copied; the new copy goes in beside under a dot name (never served) and is renamed into place.
+ */
+export function publishPreview(name, folder, { dir = previewsDir(), remoteHost = MACHINE.remoteHost ?? "", port = previewsPort() } = {}) {
+  const bad = nameProblem(name);
+  if (bad) throw new Error(bad);
+  let src;
+  try { src = fs.realpathSync(folder); } catch { throw new Error(`no folder at ${folder}`); }
+  if (!fs.statSync(src).isDirectory()) throw new Error(`${folder} isn't a folder`);
+  const index = path.join(src, "index.html");
+  if (!fs.existsSync(index) || fs.lstatSync(index).isSymbolicLink() || !fs.statSync(index).isFile()) throw new Error(`${folder} has no index.html: a study page's folder holds its page as index.html`);
   fs.mkdirSync(dir, { recursive: true });
   const root = fs.realpathSync(dir);
-  const remote = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(remoteHost) ? remoteHost.toLowerCase() : "";
+  if (root === src || root.startsWith(src + path.sep)) throw new Error(`${folder} holds the previews folder itself`);
+  const dest = path.join(root, name), tmp = path.join(root, `.${name}.new-${process.pid}`), old = path.join(root, `.${name}.old-${process.pid}`);
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.cpSync(src, tmp, { recursive: true, filter: (f) => f === src || (!path.basename(f).startsWith(".") && !fs.lstatSync(f).isSymbolicLink()) });
+  const had = fs.existsSync(dest);
+  if (had) fs.renameSync(dest, old);
+  fs.renameSync(tmp, dest);
+  if (had) fs.rmSync(old, { recursive: true, force: true });
+  return previewUrl(name, { remoteHost, port });
+}
+
+/** Starts it; resolves { port, close() } once it listens. */
+export function startPreviews({ dir = previewsDir(), port = previewsPort(), remoteHost = MACHINE.remoteHost ?? "" } = {}) {
+  fs.mkdirSync(dir, { recursive: true });
+  const root = fs.realpathSync(dir);
+  const remote = tailnetName(remoteHost);
   let actual = port;
   const hostOk = (h) => {
     h = String(h ?? "").toLowerCase();
@@ -72,7 +141,15 @@ export function startPreviews({ dir = MACHINE.previewsDir || path.join(os.homedi
   });
 }
 
-if (isMain(import.meta.url)) {
+if (isMain(import.meta.url) && process.argv[2] === "publish") {
+  const [, , , name, folder, ...extra] = process.argv;
+  if (!name || !folder || extra.length) { console.error("usage: ringmaster previews publish <name> <folder>   (the folder holds index.html)"); process.exit(2); }
+  try { console.log(publishPreview(name, folder)); }
+  catch (e) { console.error(`ringmaster previews publish: ${e.message}`); process.exit(1); }
+} else if (isMain(import.meta.url) && process.argv.length > 2) {
+  console.error("usage: ringmaster previews                         serve the previews folder (the service runs this)\n       ringmaster previews publish <name> <folder>   publish a study page and print its address");
+  process.exit(2);
+} else if (isMain(import.meta.url)) {
   startPreviews().then(({ port }) => console.log(`ringmaster previews: http://127.0.0.1:${port}/`))
     .catch(e => { console.error(`ringmaster previews: ${e.code === "EADDRINUSE" ? "the port is in use (is a preview server running already?)" : e.message}`); process.exit(1); });
 }

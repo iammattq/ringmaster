@@ -116,9 +116,10 @@ export function countHandover() {
  * (T202: every merge's handover was logged as a board breakage); a handover whose restart hasn't shown yet waits for
  * the next tick. A lower count (a reboot resets it) starts again.
  * The first tick (no `prev.raised`, as after a deploy) only seeds what's already raised: those aren't new raises.
+ * `board` names the service and its count in the line (a Mac's launchd agent and its runs, T272).
  * Returns { incidents: [{area, what}], keep } with `keep` the next tick's `prev`.
  */
-export function watchIncidents(prev, raised, restarts, handovers = null) {
+export function watchIncidents(prev, raised, restarts, handovers = null, board = { name: "ringmaster-board.service", count: "NRestarts" }) {
   const first = !Array.isArray(prev?.raised);
   const was = new Set(first ? raised.map(r => r.id) : prev.raised);
   const incidents = raised.filter(r => !was.has(r.id)).map(r => ({ area: "harness", what: `${r.id}: ${r.title}` }));
@@ -132,7 +133,7 @@ export function watchIncidents(prev, raised, restarts, handovers = null) {
     const handed = lastH !== null && nowH > lastH ? Math.min(nowH - lastH, rise) : 0;
     if (usedH !== null) usedH += handed;
     const n = rise - handed;
-    if (n > 0) incidents.push({ area: "board", what: `ringmaster-board.service restarted ${n === 1 ? "once" : `${n} times`} (NRestarts ${last} → ${restarts}${handed ? `, less ${handed} handover${handed === 1 ? "" : "s"} to a new version` : ""})` });
+    if (n > 0) incidents.push({ area: "board", what: `${board.name} restarted ${n === 1 ? "once" : `${n} times`} (${board.count} ${last} → ${restarts}${handed ? `, less ${handed} handover${handed === 1 ? "" : "s"} to a new version` : ""})` });
   } else if (Number.isInteger(restarts) && last !== null && restarts < last) usedH = nowH;
   return { incidents, keep: { raised: raised.map(r => r.id), restarts: Number.isInteger(restarts) ? restarts : last, ...(usedH !== null ? { handovers: usedH } : {}) } };
 }

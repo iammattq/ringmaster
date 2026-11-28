@@ -2,10 +2,14 @@
 // A pool member on Google's Antigravity CLI (`agy`) instead of Claude Code (T235; the wiring was proved in T234). Every
 // agy-specific part of a member is here, so a member on another agent can follow the same shape:
 //
-//   node core/agy-member.mjs run --name <n> --branch <b> --task <brief> [--conversation <id>] [--model <id>] -- <prompt>
+//   node core/agy-member.mjs run --name <n> --branch <b> --task <brief> [--conversation <id>] [--model <id>]
+//        [--past-floor <decide id>] -- <prompt>
 //        one turn, the command a slot runs (core/team.sh writes it into the assignment with AGENT=agy):
 //        1. the allowance: `agy -p /usage`; under MIN_LEFT % of the weekly Gemini allowance left it refuses, reporting
-//           the reset time to the PM (report.sh blocked), and runs nothing;
+//           the reset time to the PM (report.sh blocked), and runs nothing; unless the designer gave a one-off go
+//           (T294, D-agyfloor): --past-floor <decide id>, the designer's yes this allowance week to a decide about the
+//           floor (answeredDecide), lets this one start past it, once per id (pastFloor, under a lock), and the run's
+//           resumes of its conversation on the same branch and brief with it;
 //        2. the hooks: <worktree>/.agents/hooks.json, from core/settings/agy-hooks.json, written fresh each turn (the
 //           member could have edited it) and kept out of git through the repo's info/exclude;
 //        3. `agy -p <prompt> --output-format json --model <m> [--conversation <id>]` in the worktree, with
@@ -32,9 +36,11 @@
 //                          is sent back to finish or report
 //          SessionStart    the heartbeat only (every event writes it)
 //   node core/agy-member.mjs usage         the allowance, as the board reads it
+//   node core/agy-member.mjs go <id>       whether <id> can be a go past the floor (`ringmaster team` asks before it assigns)
 //
 // State: STATE/agy/<name>.json { run, conversation, transcript, event, at, checkpoint } (the heartbeat, and the last
-// compaction seen), STATE/agy/usage.json { left, resets, at } (the last /usage read), STATE/agy/<name>.log (one line per run).
+// compaction seen), STATE/agy/usage.json { left, resets, at } (the last /usage read), STATE/agy/<name>.log (one line per run),
+// <data>/agy-floor-goes.json { <decide id>: { member, branch, task, at, left, resets, conversation } } (each go used, T294).
 // AGY_BIN names the agy program (tests use a stand-in); AGY_HEARTBEAT_S overrides the heartbeat wait.
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -42,8 +48,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { INBOX, STATE } from "./paths.mjs";
-import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { ANSWERS, DATA, INBOX, LEDGER, QUEUE, STATE } from "./paths.mjs";
+import { isLookNote, isUnknown, readLedger } from "./ledger.mjs";
+import { isMain, localIso, readJson, writeJson } from "./queue-lib.mjs";
 import { lastAll, remember } from "./sessions.mjs";
 
 const CORE = path.dirname(fileURLToPath(import.meta.url));
@@ -270,8 +277,121 @@ export const resetWords = (iso) => { const d = new Date(iso); return isNaN(d) ? 
  *  allowance is the designer's own Google account. */
 export function allowanceRefusal(usage, min = MIN_LEFT) {
   if (!usage) return `agy's /usage couldn't be read, so its weekly Gemini allowance is unknown: no agy run starts blind. Check \`agy -p /usage\` on the laptop.`;
-  if (usage.left < min) return `agy's weekly Gemini allowance is at ${usage.left}% (under the ${min}% floor): no agy run starts until it resets, ${resetWords(usage.resets)}. Give the task to a Claude member, or wait for the reset.`;
+  if (usage.left < min) return `agy's weekly Gemini allowance is at ${usage.left}% (under the ${min}% floor): no agy run starts until it resets, ${resetWords(usage.resets)}. Give the task to a Claude member, or wait for the reset. ${GO_HOW}`;
   return null;
+}
+
+// ---- the one-off go past the floor (T294, D-agyfloor) ----
+
+/** Each go used: { <decide id>: { member, branch, task, at, left, resets, conversation } }, in the project's data folder. */
+export const goesFile = () => `${DATA}/agy-floor-goes.json`;
+/** How the PM gives the go, as the refusal says it. */
+export const GO_HOW = "To run one start past the floor on the designer's word, ask them with a decide about the floor (ringmaster ask), then start it with the id of their yes, given this allowance week: AGY_PAST_FLOOR=<id> AGENT=agy ringmaster team <member> <branch> <brief>. One start per decide; that run's resumes (same branch and brief) count as the start.";
+
+/** The local day the allowance week a reset ends began on (the reset less 7 days), "YYYY-MM-DD"; "" if unreadable. */
+export function weekStart(resets) {
+  const t = Date.parse(resets ?? "");
+  return Number.isFinite(t) ? localIso(new Date(t - 7 * 86_400_000)).slice(0, 10) : "";
+}
+/** A decide asks for this go: its title or question names the floor or the allowance. */
+const ASKS_GO = /\b(floor|allowance)\b/i;
+/** An answer that turns the go down. */
+const REFUSES = /^\s*(no|not now)\b/i;
+
+/** Whether decide `id` is the designer's go past the floor this allowance week: { answer } or { why }. It must be a
+ *  decide (decided.md's line: not a look's notes, not backfilled, not superseded; else on the queue with the designer's
+ *  answer on the board, answered now as far as the ledger knows), answered on or after the week's first day
+ *  (weekStart; decided.md keeps days, so that whole day counts), its title or answer naming the floor or the allowance,
+ *  and not answered No or Not now. A board Question (Q-…) is never one: its answer is the PM's reply. */
+export function answeredDecide(id, { resets, ledger = LEDGER, queue = QUEUE, answers = ANSWERS } = {}) {
+  if (/^Q-/i.test(id)) return { why: `${id} is a board Question, whose answer is the PM's reply, not the designer's go. Ask the designer with a decide (ringmaster ask) and use its id` };
+  let item = readLedger(ledger).flatMap(s => s.entries).findLast(x => x.id === id), day = item?.date, answer = item?.answer;
+  if (item) {
+    if (isLookNote(item)) return { why: `${id} is a look's notes in decided.md, not a decide` };
+    if (isUnknown(item)) return { why: `${id}'s answer in decided.md is unknown (backfilled), so it's no go` };
+    if (item.supersededBy) return { why: `${id} in decided.md was superseded by ${item.supersededBy}` };
+  } else {
+    item = (readJson(queue, {})?.decide ?? []).find(x => x?.id === id);
+    if (!item) return { why: `${id} isn't a decide in the project's ledger (decided.md) or on its queue` };
+    answer = String((readJson(answers, {}) ?? {})[id] ?? "").trim();
+    if (!answer) return { why: `${id} is on the queue but the designer hasn't answered it` };
+    day = localIso().slice(0, 10);
+  }
+  const from = weekStart(resets);
+  if (!from) return { why: `the allowance week's start can't be read (no reset time), so ${id} can't be checked as this week's go` };
+  if (!(day >= from)) return { why: `${id} was answered ${day}, before this allowance week began (${from}): a go is for the week it was given` };
+  // the title and the answer, the two things decided.md keeps (core/answer.mjs records title ?? q), so a decide reads
+  // the same on the queue and once recorded; the queue's question is left out, as the ledger loses it
+  const title = String(item.title ?? item.q ?? "");
+  if (![title, answer].some(t => ASKS_GO.test(t))) return { why: `${id} ("${title}", answered "${answer}") doesn't name the allowance or its floor: the go is a decide whose title or answer does, as decided.md keeps only those` };
+  if (REFUSES.test(answer)) return { why: `${id} was answered "${answer}", which turns the go down` };
+  return { answer };
+}
+
+/** Runs `fn` holding the goes file's lock: a lockfile made with O_EXCL holding this holder's token, removed by its
+ *  holder only while it still holds that token. One older than a minute is a dead run's: a waiter takes it over only
+ *  while holding the break lock (`.break`, O_EXCL too), and only if, re-read inside it, the lock is still the same
+ *  stale one; so two waiters can't both break it, nor one remove the lock the other has just taken. So two starts
+ *  can't both use one id, and one's write can't drop another's. */
+export function withGoesLock(fn, file = goesFile()) {
+  const lock = `${file}.lock`, brk = `${lock}.break`, token = `${process.pid}-${crypto.randomUUID()}`;
+  const read = f => { try { return fs.readFileSync(f, "utf8"); } catch { return null; } };
+  const stale = f => { try { return Date.now() - fs.statSync(f).mtimeMs > 60_000; } catch { return false; } };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (const until = Date.now() + 10_000; ;) {
+    try { fs.writeFileSync(lock, token, { flag: "wx" }); break; } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      const seen = read(lock);
+      if (seen !== null && stale(lock)) {
+        // a break lock a waiter died holding is itself a minute old
+        if (stale(brk)) fs.rmSync(brk, { force: true });
+        try {
+          fs.writeFileSync(brk, token, { flag: "wx" });
+          try { if (read(lock) === seen && stale(lock)) fs.rmSync(lock, { force: true }); }
+          finally { if (read(brk) === token) fs.rmSync(brk, { force: true }); }
+          continue;
+        } catch (b) { if (b.code !== "EEXIST") throw b; }
+      }
+      if (Date.now() > until) throw new Error(`the go log is locked (${lock}); try again`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  try { return fn(); } finally { if (read(lock) === token) fs.rmSync(lock, { force: true }); }
+}
+
+/** Whether `id` can be a go past the floor on the allowance `usage`: null if so, else why not (no answered go this week,
+ *  or used already). */
+export function goRefusal(id, usage, file = goesFile()) {
+  if (!String(id ?? "").trim()) return "no decide id given";
+  const used = readJson(file, {})?.[id];
+  if (used) return `${id} was used already (${used.member} on ${used.branch}, ${String(used.at).slice(0, 16).replace("T", " ")}): each answered decide is one start's go`;
+  return answeredDecide(id, { resets: usage?.resets }).why ?? null;
+}
+
+/** The go a run takes past the floor: { id, resume } or { why }. A resume (`conversation`) of a run that started on a go,
+ *  by the same member on the same branch and brief, is that same start; otherwise `id` must be an unused go
+ *  (goRefusal), and is then marked used. Checked and written under the lock. */
+export function pastFloor({ id, name, branch, task, conversation, usage, file = goesFile() }) {
+  return withGoesLock(() => {
+    const goes = readJson(file, {}) ?? {};
+    if (conversation) {
+      const prior = Object.entries(goes).find(([, g]) => g.member === name && g.conversation === conversation && g.branch === branch && g.task === task);
+      if (prior) return { id: prior[0], resume: true };
+    }
+    if (!id) return { why: "" };
+    const no = goRefusal(id, usage, file);
+    if (no) return { why: no };
+    writeJson(file, { ...goes, [id]: { member: name, branch, task, at: new Date().toISOString(), left: usage?.left ?? null, resets: usage?.resets ?? null, conversation: conversation || null } });
+    return { id, resume: false };
+  }, file);
+}
+
+/** Keeps the conversation a go's run is in, so its resumes count as the same start. */
+function goConversation(id, conversation, file = goesFile()) {
+  withGoesLock(() => {
+    const goes = readJson(file, {}) ?? {};
+    if (goes[id] && goes[id].conversation !== conversation) writeJson(file, { ...goes, [id]: { ...goes[id], conversation } });
+  }, file);
 }
 
 /** Reads the allowance (`agy -p /usage`, no model call) and keeps it for the board. */
@@ -317,10 +437,18 @@ export const AGY_NOTE = "You run on Antigravity (agy), headless, one run at a ti
 export const UNREPORTED_PROMPT = "Your run ended without a report, so the PM hasn't heard from you and your slot reads free. Report now, in this run: if the task is finished, commit, write the report, then report.sh done; if you need something, report.sh question or report.sh blocked with what you need; if work is left, do it and then report. Read your last progress line first (git log -1, your inbox) to see where you were.";
 
 /** One run: a turn, and once more if it ends with nothing reported. Returns the exit code. */
-export async function run({ name, branch, task, conversation, model, prompt, tree = process.cwd(), core = CORE }) {
+export async function run({ name, branch, task, conversation, model, prompt, pastFloorId = "", tree = process.cwd(), core = CORE }) {
   const usage = readUsage();
-  const no = allowanceRefusal(usage);
-  if (no) { log(name, { event: "refused", why: "allowance", usage }); report(tree, name, "blocked", no); return 5; }
+  let no = allowanceRefusal(usage), go = null;
+  // under the floor (an unreadable /usage never is: no run starts blind), the designer's one-off go (T294)
+  if (no && usage) {
+    const g = pastFloor({ id: pastFloorId, name, branch, task, conversation, usage });
+    if (g.id) { go = g; no = null; log(name, { event: "past floor", go: g.id, resume: g.resume, usage }); }
+    else if (g.why) no = `${no.replace(` ${GO_HOW}`, "")} The go past it was refused: ${g.why}. ${GO_HOW}`;
+  } else if (pastFloorId && usage) log(name, { event: "go not needed", go: pastFloorId, usage });
+  if (no) { log(name, { event: "refused", why: "allowance", usage, ...(pastFloorId ? { go: pastFloorId } : {}) }); report(tree, name, "blocked", no); return 5; }
+  /** The conversation as the sessions registry keeps it, and a go's record, so its resumes are the same start. */
+  const keep = (conv) => { remember(name, conv, branch, task, { agent: "agy", model }); if (go && !go.resume) goConversation(go.id, conv); };
   installHooks(tree, core);
   // the backstop behind the guard's .agents/ refusal (a regex can be got past): the hooks file as written, checked
   // while agy runs and when it exits; changed or gone, the run is stopped
@@ -355,7 +483,7 @@ export async function run({ name, branch, task, conversation, model, prompt, tre
     const tamperedEnd = async () => {
       await exited;
       const hb = readJson(stateOf(name), {});
-      if (hb.run === runId && hb.conversation) remember(name, hb.conversation, branch, task, { agent: "agy", model });
+      if (hb.run === runId && hb.conversation) keep(hb.conversation);
       log(name, { event: "stopped", why: "hooks changed", gone: hooksSum(hooksFile) === null });
       report(tree, name, "blocked", `${hooksFile} changed or vanished during the run, so the harness's checks can't be trusted: the run was stopped. A member never edits .agents/. Look at the worktree (git status, the last commands in agy's transcript) before resuming; the next start writes the hooks afresh.`);
       return { end: 6 };
@@ -370,14 +498,14 @@ export async function run({ name, branch, task, conversation, model, prompt, tre
       return { end: 4 };
     }
     const hb = readJson(stateOf(name), {});
-    if (hb.conversation) remember(name, hb.conversation, branch, task, { agent: "agy", model });
+    if (hb.conversation) keep(hb.conversation);
     const code = await exited;
     clearInterval(watch);
     if (tampered || hooksSum(hooksFile) !== sum) { tampered = true; return tamperedEnd(); }
     let result = {};
     try { result = JSON.parse(out.trim().split("\n").filter(Boolean).at(-1) ?? "{}"); } catch {}
     const id = result.conversation_id || hb.conversation;
-    if (id && id !== hb.conversation) remember(name, id, branch, task, { agent: "agy", model });
+    if (id && id !== hb.conversation) keep(id);
     log(name, { event: "exit", code, conversation: id, status: result.status ?? null, usage: result.usage ?? null });
     if (result.response) console.log(result.response);
     return { code, result, out, id };
@@ -419,11 +547,15 @@ if (isMain(import.meta.url)) {
     process.stdout.write(JSON.stringify(out));
   } else if (cmd === "run") {
     const o = flags(a);
-    if (!o.name || !o.branch || !o.prompt) { console.error("usage: agy-member.mjs run --name <n> --branch <b> --task <brief> [--conversation <id>] [--model <id>] -- <prompt>"); process.exit(2); }
-    process.exitCode = await run({ name: o.name, branch: o.branch, task: o.task || "-", conversation: o.conversation || "", model: o.model || "", prompt: o.prompt, core: o.core || process.env.RINGMASTER_AGY_CORE || CORE });
+    if (!o.name || !o.branch || !o.prompt) { console.error("usage: agy-member.mjs run --name <n> --branch <b> --task <brief> [--conversation <id>] [--model <id>] [--past-floor <decide id>] -- <prompt>"); process.exit(2); }
+    process.exitCode = await run({ name: o.name, branch: o.branch, task: o.task || "-", conversation: o.conversation || "", model: o.model || "", prompt: o.prompt, pastFloorId: o["past-floor"] || "", core: o.core || process.env.RINGMASTER_AGY_CORE || CORE });
   } else if (cmd === "usage") {
     const u = readUsage();
     console.log(u ? `${allowanceWords(u)} (resets ${resetWords(u.resets)})` : "agy's /usage couldn't be read");
     process.exit(u ? 0 : 1);
-  } else { console.error("usage: agy-member.mjs run … | hook <Event> | usage"); process.exit(2); }
+  } else if (cmd === "go") {
+    const u = readUsage();
+    const no = u ? goRefusal(a[0], u) : "agy's /usage couldn't be read, so the allowance week is unknown";
+    if (no) { console.error(`AGY_PAST_FLOOR=${a[0] ?? ""} is no go: ${no}.`); process.exit(1); }
+  } else { console.error("usage: agy-member.mjs run … | hook <Event> | usage | go <id>"); process.exit(2); }
 }

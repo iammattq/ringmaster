@@ -149,7 +149,7 @@ export function plainTitle(title) {
   return String(title ?? "").replace(/\s+/g, " ").trim()
     .replace(/^merge\b\s*[:,-]?\s*/i, "")
     .replace(/^(?:[A-Z]{1,4}\d+[a-z]?(?:\s*[·,+&/]\s*|\s+and\s+)?)+:\s*/, "")
-    .replace(/\s*\([^()]*\)[\s.]*$/, "").trim();
+    .replace(/[\s?]+$/, "").replace(/\s*\([^()]*\)[\s.?]*$/, "").replace(/[\s?]+$/, "");
 }
 
 /** Whether the designer's answer approves the merge: it starts with "Merge" or "Yes", or with the option the decide's
@@ -345,7 +345,7 @@ export function merge(argv, say = console.log) {
 
   // 2. merge
   const title = String(item.title ?? item.q ?? item.what ?? "").replace(/\s+/g, " ").trim();
-  const msg = `Merge ${branch.split("/").pop()}: ${plainTitle(title) || title} (${[...new Set([...branchCodes(branch), ...leadingCodes(title), ...finalCodes(title)])].concat(id).join(", ")})\n\n${CONFIG.commitTrailer ?? TRAILER}`;
+  const msg = `Merge ${branch.split("/").pop()}: ${plainTitle(title) || title.replace(/[\s?]+$/, "")} (${[...new Set([...branchCodes(branch), ...leadingCodes(title), ...finalCodes(title)])].concat(id).join(", ")})\n\n${CONFIG.commitTrailer ?? TRAILER}`;
   gitMerge(msg, branch);
   const merged = git("rev-parse", "--short=10", "HEAD");
   say(`merge: ${branch} merged into main at ${merged}`);
@@ -473,7 +473,7 @@ function after({ branch, member, board, merged, id, say }) {
     fs.mkdirSync(STATE, { recursive: true });
     const log = `${STATE}/sync-after-merge.log`;
     const out = fs.openSync(log, "w");
-    spawn(`${here}/../bin/ringmaster`, ["sync"], { detached: true, stdio: ["ignore", out, out], env: process.env }).unref();
+    spawn(`${here}/../bin/ringmaster`, ["sync"], { detached: true, stdio: ["ignore", out, out], env: { ...process.env, RINGMASTER_SYNC_AFTER_MERGE: "1" } }).unref();
     say(`sync: started in the background (its result in ${log} and sync.json)`);
   } else say("sync: skipped (this project isn't the harness's source)");
 

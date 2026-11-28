@@ -51,13 +51,13 @@ describe("Your work's items", () => {
 });
 
 describe("Your work's answers in a thread (T105)", () => {
-  it("a response's answer is open while its thread's first question is; a Make an idea reply never is", () => {
+  it("a response's answer is open while its thread's first question is; a Make an idea or Make a task (T251) reply never is", () => {
     put(data("decisions.json"), { decide: [], look: [], run: [] });
     put(data("watch.json"), { runs: [] });
     fs.rmSync(`${dir}/state/${name}/context-warning.json`, { force: true });
-    put(data("questions.json"), [{ id: "Q3", at: "t", text: "Why?" }, { id: "Q4", at: "t", text: "And?", followUp: "Q3" }, { id: "Q5", at: "t", text: "Make an idea from Q3", makeIdea: "Q3" },
+    put(data("questions.json"), [{ id: "Q3", at: "t", text: "Why?" }, { id: "Q4", at: "t", text: "And?", followUp: "Q3" }, { id: "Q5", at: "t", text: "Make an idea from Q3", makeIdea: "Q3" }, { id: "Q8", at: "t", text: "Make a task from Q3", makeTask: "Q3" },
       { id: "Q6", at: "t", text: "Put away", archived: "t" }, { id: "Q7", at: "t", text: "Its response", followUp: "Q6" }]);
-    put(data("question-answers.json"), { Q3: { at: "t", text: "Because" }, Q4: { at: "t", text: "More" }, Q5: { at: "t", text: "An idea" }, Q6: { at: "t", text: "x" }, Q7: { at: "t", text: "y" } });
+    put(data("question-answers.json"), { Q3: { at: "t", text: "Because" }, Q4: { at: "t", text: "More" }, Q5: { at: "t", text: "An idea" }, Q6: { at: "t", text: "x" }, Q7: { at: "t", text: "y" }, Q8: { at: "t", text: "A task" } });
     const p = { ...projectPaths(repo), questions: data("questions.json"), questionAnswers: data("question-answers.json") };
     expect(workItems(p).map((i: any) => i.id)).toEqual(["Q3", "Q4"]);
   });
@@ -201,6 +201,37 @@ describe("the laptop: notify-send", () => {
     expect(desktopSender({ cmd: "" })).toBeNull();
     expect(desktopLine("")).toMatch(/off: notify-send isn't installed/);
     expect(desktopLine("/usr/bin/notify-send")).toMatch(/on/);
+  });
+
+  it("on a Mac: terminal-notifier opens the board at the item on a click; else osascript only shows it (T272)", async () => {
+    const rec = (name: string) => { const f = `${dir}/${name}`; fs.writeFileSync(f, `#!/bin/sh\nprintf '%s\\n' "$@" > "${f}.log"\n`, { mode: 0o755 }); return f; };
+    const tn = rec("terminal-notifier"), opened: string[] = [];
+    desktopSender({ via: { kind: "terminal-notifier", cmd: tn }, open: (u: string) => opened.push(u) })!(sample);
+    await expect.poll(() => fs.existsSync(tn + ".log"), { timeout: 3000 }).toBe(true);
+    expect(fs.readFileSync(tn + ".log", "utf8").trim().split("\n")).toEqual(["-title", "Ringmaster", "-subtitle", "Decide · D341", "-message", "How notifications reach you", "-open", sample.url]);
+    // osascript: the title and body as arguments, never in the script; a real osascript isn't run here
+    const osa = rec("osascript");
+    desktopSender({ via: { kind: "osascript", cmd: osa } })!({ ...sample, title: `He said "hi" \\ end` });
+    await expect.poll(() => fs.existsSync(osa + ".log"), { timeout: 3000 }).toBe(true);
+    const a = fs.readFileSync(osa + ".log", "utf8").trim().split("\n");
+    expect(a.slice(0, 7)).toEqual(["-e", "on run argv", "-e", 'display notification (item 2 of argv) with title "Ringmaster" subtitle (item 1 of argv)', "-e", "end run", "--"]);
+    expect(a.slice(7)).toEqual([`He said "hi" \\ end`, "How notifications reach you"]);
+    expect(opened).toEqual([]);
+    expect(desktopLine("/opt/homebrew/bin/terminal-notifier", "terminal-notifier")).toBe("notify    desktop notifications on (terminal-notifier)");
+    expect(desktopLine("osascript", "osascript")).toMatch(/on \(osascript: they only show; brew install terminal-notifier/);
+  });
+
+  it("picks the Mac's sender by platform: terminal-notifier when it is on the PATH, else osascript (T272)", async () => {
+    const { notifier } = await import("../core/board/desktop.mjs");
+    const was = process.env.PATH;
+    try {
+      process.env.PATH = "/usr/bin:/bin";
+      expect(notifier("darwin")).toEqual({ kind: "osascript", cmd: "osascript" });
+      fs.mkdirSync(dir + "/tnbin", { recursive: true });
+      fs.writeFileSync(dir + "/tnbin/terminal-notifier", "#!/bin/sh\n", { mode: 0o755 });
+      process.env.PATH = dir + "/tnbin:/usr/bin:/bin";
+      expect(notifier("darwin")).toEqual({ kind: "terminal-notifier", cmd: dir + "/tnbin/terminal-notifier" });
+    } finally { process.env.PATH = was; }
   });
 });
 

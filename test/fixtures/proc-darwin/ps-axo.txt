@@ -1,0 +1,14 @@
+    1     0 Ss   Tue Nov  4 08:01:12 2026     /sbin/launchd
+  512     1 S    Tue Nov 24 09:15:00 2026     /Applications/Ghostty.app/Contents/MacOS/ghostty
+  600   512 Ss   Tue Nov 24 09:15:01 2026     -zsh
+  700   600 S+   Tue Nov 24 20:48:30 2026     /Users/d/.local/share/claude/versions/2.1.330 --name pm-proj --permission-mode auto
+  710   700 Ss   Thu Nov 27 10:00:00 2026     /bin/zsh -c source /Users/d/.claude/shell-snapshots/snapshot-zsh-1795.sh && eval 'sleep 600 && echo it'\''s done' < /dev/null
+  711   700 Ss   Thu Nov 27 10:05:00 2026     /bin/zsh -c source /Users/d/.claude/shell-snapshots/snapshot-zsh-1795.sh && eval 'node /Users/d/.local/share/ringmaster/current/core/heavy.mjs suite --on pc pnpm test' < /dev/null
+  720   710 S    Thu Nov 27 10:00:00 2026     sleep 600
+  721   711 S    Thu Nov 27 10:05:01 2026     node /Users/d/.local/share/ringmaster/current/core/heavy.mjs suite --on pc pnpm test
+  730   700 S    Tue Nov 24 20:48:31 2026     node /Users/d/.npm/_npx/mcp-server/index.js
+  800   512 S+   Wed Nov 26 14:02:09 2026     /opt/homebrew/bin/claude --name proj-eng1
+  900     1 S    Tue Nov 24 09:00:00 2026     /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --type=renderer --lang=en-GB
+  950   600 Z    Tue Nov 24 21:00:00 2026     (node)
+  960   600 S    Thu Nov 27 09:00:00 2026     node /Users/d/.local/share/ringmaster/current/core/heavy.mjs capture --on pc npm run shots
+  990     1 S    Thu Nov 27 11:00:00 2026     /usr/libexec/trustd

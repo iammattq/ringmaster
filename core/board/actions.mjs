@@ -6,7 +6,7 @@ import { HARNESS, MACHINE_FILE, projectPaths, stateFor } from "../paths.mjs";
 import { readJson, runKey, writeJson } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
 import { categoryNamed, readCategories } from "../categories.mjs";
-import { addFollowUp, addMakeIdea, addQuestion, byId, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionUnarchive } from "./questions.mjs";
+import { addFollowUp, addMake, addQuestion, byId, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionUnarchive } from "./questions.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { openAsks } from "../open-asks.mjs";
@@ -29,7 +29,7 @@ export function bellFile(p) {
   return registered ? p.bell : `${stateFor(p.name)}/bell.jsonl`;
 }
 /** Appends bell lines in one write, so the doorbell reads them in one poll and rings once with them all. */
-function bell(p, ...lines) {
+export function bell(p, ...lines) {
   const f = bellFile(p), at = new Date().toISOString();
   fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.appendFileSync(f, lines.map(line => JSON.stringify({ v: BELL_VERSION, at, ...line }) + "\n").join(""));
@@ -205,7 +205,7 @@ export function forceRefusal(p) {
   if (!v.stuck) return { why: restartRunning(v.restart) ? "A restart is already running" : "The PM isn't stuck: Restart PM waits for it to be between turns" };
   const terminal = readJson(MACHINE_FILE, {}).terminal;
   if (!terminal) return { why: "The machine config has no terminal, so the board can't open the fresh PM's window: end the PM in its window and start ringmaster pm" };
-  const proc = pmProcess(s.pid, p.project, p.pmName);
+  const proc = pmProcess(s.pid, p.project, p.pmName, stateFor(p.name));
   if (typeof proc === "string") return { why: proc };
   return { go: { state: stateFor(p.name), project: p.project, name: p.name, pid: s.pid, start: String(s.procStart ?? ""), path: proc.path || process.env.PATH || "", terminal, ringmaster: `${HARNESS}/current/bin/ringmaster`, fresh: () => { const n = pmSession(p); return !!n && n.pid !== s.pid; } } };
 }
@@ -225,6 +225,45 @@ function assess(p, ids, root, id) {
   // its images, not its recordings (T229: a question takes images only)
   const images = (Array.isArray(idea.images) ? [...new Set(idea.images)] : []).filter(i => imageFile(root, i) && !isRecording(i)).slice(0, IMAGE.most);
   return addQuestion(p, ids, text, undefined, images, id);
+}
+
+/** The Your work items the designer has viewed (T252, D-T252): each as its id and a stamp of the item as it was viewed,
+ *  in the project's state folder, so every screen the board serves (the laptop, the phone) shares them. The switcher's
+ *  blue mark counts only the others (state.mjs forYou). The stamp makes an id that comes back (a merge decide answered,
+ *  cleared and asked again after a send-back), or an item rewritten, a newer item: unviewed until it's seen again. */
+export const viewedFile = (name) => stateFor(name) + "/viewed.json";
+/** A queue item's stamp: a hash of the item as the queue has it (items carry no ask time). */
+export const itemStamp = (item) => crypto.createHash("sha1").update(JSON.stringify(item ?? null)).digest("hex").slice(0, 16);
+/** The viewed items, as id -> stamp. */
+export function readViewed(name) {
+  const v = readJson(viewedFile(name), {});
+  return new Map((Array.isArray(v?.items) ? v.items : []).filter(x => typeof x?.id === "string" && typeof x?.stamp === "string").map(x => [x.id, x.stamp]));
+}
+/** Whether `item` (a queue item) is viewed as it is now. */
+export const isViewed = (viewed, item) => viewed.get(item?.id) === itemStamp(item);
+/** Drops the viewed items no longer on `queue` (read by state.mjs forYou each poll), so an item that leaves and comes
+ *  back word for word is unviewed again. Writes only when one is dropped; returns the kept map. */
+export function pruneViewed(p, queue) {
+  const had = readViewed(p.name);
+  if (!had.size) return had;
+  const on = new Set(["decide", "look", "run"].flatMap(k => (Array.isArray(queue?.[k]) ? queue[k] : [])).map(x => x?.id));
+  const kept = new Map([...had].filter(([id]) => on.has(id)));
+  if (kept.size < had.size) writeJson(viewedFile(p.name), { items: [...kept].map(([id, stamp]) => ({ id, stamp })) });
+  return kept;
+}
+/** Marks Your work items viewed (the board's "viewed" action), stamped as the queue has them now. Kept only while the
+ *  same item is on the queue, so the file holds the open items and never grows; an id that isn't on it is left out.
+ *  Returns "" or why not. */
+export function markViewed(p, ids) {
+  if (!Array.isArray(ids) || !ids.every(x => typeof x === "string")) return "ids is a list of item ids";
+  const q = readJson(p.queue, {});
+  const open = new Map(["decide", "look", "run"].flatMap(k => (Array.isArray(q?.[k]) ? q[k] : [])).filter(x => typeof x?.id === "string").map(x => [x.id, itemStamp(x)]));
+  const had = readViewed(p.name), next = new Map([...had].filter(([id, st]) => open.get(id) === st));
+  for (const id of ids) if (open.has(id)) next.set(id, open.get(id));
+  if (next.size === had.size && [...next].every(([id, st]) => had.get(id) === st)) return "";
+  fs.mkdirSync(stateFor(p.name), { recursive: true });
+  writeJson(viewedFile(p.name), { items: [...next].map(([id, stamp]) => ({ id, stamp })) });
+  return "";
 }
 
 /** Applies one action to the project at `root`. Returns "" when done, or why it couldn't be. */
@@ -273,6 +312,21 @@ export function apply(root, a) {
       if (im.error) return im.error;
       writeJson(p.todo, [...list(p.todo), withImages({ at: new Date().toISOString(), text }, im.images)]);
       numberAll(p);
+      return "";
+    }
+    case "task": {
+      // New task (T251): straight to the end of Queued (its New section, no brief yet), numbered as any card, rung as
+      // an idea's Queue is; it never was in To do
+      const text = String(a.text ?? "").trim();
+      if (!text) return "an empty task";
+      const long = tooLong("This task", text, MAX.todo);
+      if (long) return long;
+      const im = imagesFrom(root, a.images);
+      if (im.error) return im.error;
+      const at = new Date().toISOString();
+      writeJson(p.next, [...list(p.next), withImages({ at, text }, im.images)]);
+      const item = numberAll(p).next.findLast(x => x.at === at && x.text === text);
+      bell(p, { kind: "next", text, ...(item?.id ? { id: item.id } : {}), ...ring(p, { images: im.images }) });
       return "";
     }
     case "drop": case "start": case "queue": {
@@ -456,6 +510,8 @@ export function apply(root, a) {
       writeJson(file, { ...(prev && typeof prev === "object" && !Array.isArray(prev) ? prev : {}), pool: n });
       return "";
     }
+    // a Your work card was face up a second, or opened (T252): no bell, the PM isn't told
+    case "viewed": return markViewed(p, a.ids);
     case "desktop-notify": {
       // the laptop's Notifications switch (T108): `desktopNotify` in the data folder's settings.json, beside `pool`;
       // the board server reads it before each desktop notification (desktop.mjs desktopOn). No bell
@@ -476,19 +532,23 @@ export function apply(root, a) {
       }
       // Make an idea (T105, D-T105): the PM writes the idea from the thread's last answer; its reply becomes the idea
       // (questions.mjs settleIdeas), never an answer
-      if (a.makeIdea !== undefined) {
-        const r = addMakeIdea(p, ids, String(a.makeIdea));
+      // Make a task (T251), the same way: its reply is queued, linked to the question
+      if (a.makeIdea !== undefined || a.makeTask !== undefined) {
+        const make = a.makeIdea !== undefined ? "idea" : "task";
+        const r = addMake(p, ids, String(a.makeIdea ?? a.makeTask), make);
         if (r.error) return r.error;
-        bell(p, { kind: "question", id: r.q.id, text: r.ring, makeIdea: r.q.makeIdea, ...ring(p, { images: r.root.images }) });
+        const on = make === "idea" ? { makeIdea: r.q.makeIdea } : { makeTask: r.q.makeTask };
+        bell(p, { kind: "question", id: r.q.id, text: r.ring, ...on, ...ring(p, { images: r.root.images }) });
         return "";
       }
       const text = String(a.text ?? "").trim();
       if (!text) return "an empty question";
       const long = tooLong("This question", text, MAX_QUESTION);
       if (long) return long;
-      // Respond (T105): a follow-up in an answered question's thread; the PM is asked it with the thread before it
+      // Respond (T105): a follow-up in an answered question's thread; the PM is asked it with the thread before it,
+      // or alone when the live PM is the session that answered and hasn't been compacted since (T281)
       if (a.followUp !== undefined) {
-        const r = addFollowUp(p, ids, String(a.followUp), text);
+        const r = addFollowUp(p, ids, String(a.followUp), text, undefined, { session: pmSession(p)?.sessionId, state: stateFor(p.name) });
         if (r.error) return r.error;
         bell(p, { kind: "question", id: r.q.id, text: r.ring, followUp: r.q.followUp, ...ring(p, { images: r.root.images }) });
         return "";

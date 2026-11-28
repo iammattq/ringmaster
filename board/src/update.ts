@@ -5,14 +5,21 @@ import { assetOk, draftKey, noteAfter, pageAssets, reloadAction } from '../../co
 import { inFlight } from './api';
 import { retryAfter, UPDATE_RETRY } from './connection';
 
+/** Shown to the designer: not inside a hidden part of the page, as the closed add menu's panel and its forms stay mounted
+ *  (T259: levain's FabMenu marks them aria-hidden and inert). A draft there is kept in the browser anyway (useDraft). */
+const shown = (el: Element) => !el.closest('[aria-hidden="true"], [inert]');
+
 /** What the page is in the middle of, read from the page itself so every part counts without wiring. */
-function busy() {
-  const dialog = !!document.querySelector('[role="dialog"]');
+export function busy() {
+  const dialog = [...document.querySelectorAll('[role="dialog"]')].some(shown);
   // a pointer drag turns off text selection; a keyboard drag marks the carried item
   const drag = document.body.style.userSelect === 'none' || !!document.querySelector('[aria-grabbed="true"]');
-  const unsent = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('textarea, input[type="text"], input:not([type])')].some(el => el.value.trim() !== '');
+  const unsent = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('textarea, input[type="text"], input:not([type])')].some(el => shown(el) && el.value.trim() !== '');
   return { dialog, drag, unsent, inFlight: inFlight() };
 }
+
+/** Whether the page is in view (T292). */
+const inView = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
 
 /** Whether the new page is there to reload onto: the page answers and names assets, and each of them answers (T62). */
 export async function newPageReady(): Promise<boolean> {
@@ -44,15 +51,27 @@ export function useReloadOnUpdate(loaded: string | null, current: string | null 
   const lastInput = useRef(0);
   const currentRef = useRef(current);
   currentRef.current = current;
+  // T292: when the page last came into view: set at mount and by visibilitychange only, never by a new version arriving
+  // (that would read as "just came into view" and reload a page being read)
+  const visibleSince = useRef<number | null>(null);
+  if (visibleSince.current === null) visibleSince.current = inView() ? Date.now() : 0;
+  useEffect(() => {
+    const onVisibility = () => { if (inView()) visibleSince.current = Date.now(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
   useEffect(() => {
     const touched = () => { lastInput.current = Date.now(); };
     const events = ['pointerdown', 'keydown', 'input', 'wheel'] as const;
     for (const e of events) window.addEventListener(e, touched, { passive: true, capture: true });
+    // T292: in view, the page may be being read: reloadAction waits for it to come into view or be left alone
+    const onVisibility = () => check();
+    document.addEventListener('visibilitychange', onVisibility);
     // after a check the new page didn't pass, the next waits longer each time (1 s up to 30 s, T173)
     let checking = false, notBefore = 0, failures = 0, gone = false;
     const check = () => {
       if (checking || Date.now() < notBefore) return;
-      const a = reloadAction({ loaded, current: currentRef.current ?? null, ...busy(), lastInputAt: lastInput.current, now: Date.now() });
+      const a = reloadAction({ loaded, current: currentRef.current ?? null, ...busy(), lastInputAt: lastInput.current, now: Date.now(), visible: inView(), visibleSince: visibleSince.current ?? 0 });
       if (a !== 'reload') { setNote(shown => noteAfter(a, shown)); return; }
       // the reload only onto a page that's there: a server mid-restart, or a build without its assets, waits
       checking = true;
@@ -60,7 +79,7 @@ export function useReloadOnUpdate(loaded: string | null, current: string | null 
         checking = false;
         if (gone) return;
         // still quiet, still new, now the page is there; else the header offers the reload and this asks again later
-        const still = reloadAction({ loaded, current: currentRef.current ?? null, ...busy(), lastInputAt: lastInput.current, now: Date.now() });
+        const still = reloadAction({ loaded, current: currentRef.current ?? null, ...busy(), lastInputAt: lastInput.current, now: Date.now(), visible: inView(), visibleSince: visibleSince.current ?? 0 });
         if (ok && still === 'reload') { location.reload(); return; }
         if (ok) failures = 0; else notBefore = Date.now() + retryAfter(++failures, UPDATE_RETRY);
         setNote(shown => !ok || noteAfter(still, shown));
@@ -68,7 +87,7 @@ export function useReloadOnUpdate(loaded: string | null, current: string | null 
     };
     check();
     const timer = setInterval(check, 1000);
-    return () => { gone = true; clearInterval(timer); for (const e of events) window.removeEventListener(e, touched, { capture: true }); };
+    return () => { gone = true; clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); for (const e of events) window.removeEventListener(e, touched, { capture: true }); };
   }, [loaded, current]);
   return note;
 }

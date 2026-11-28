@@ -6,6 +6,18 @@
 //   worktree, branch, task, started. Only those are ever closed: a session the registry didn't start (another project's,
 //   one opened by hand, a member on loan) is never touched. A unit whose worktree is outside the team folder is never
 //   registered.
+// - Two kinds of window (T271, core/open-window): a systemd user unit (Linux with systemd-run: probed by ActiveState,
+//   closed by `systemctl stop`, which ends its whole cgroup), or, without systemd, a pid-file window: `pidfile` names
+//   the file the window's command wrote as it started ("<pid> <start time>", core/proc.mjs), and `unit` is only its name.
+//   It is open while that process runs with that start time (or for START_GRACE_MS before the file appears); closing
+//   it sends TERM to its process group and every process under it, then, within 3 s, KILL to the group whether or not
+//   its leader is still there (a member that ignores TERM outlives a leader that doesn't) and to the rest still
+//   running. What escapes both (a daemon that left the group and was reparented away) outlives the close: no cgroup
+//   holds it.
+// - Hidden members (T289, the machine's memberWindows): the same two kinds, run in a detached tmux session instead of a
+//   window: under a systemd scope (`<unit>.scope`, probed and stopped as a unit is; its pane ends with it, and so does
+//   the session), or by its pid file (the pane's process leads its group). Their entries carry `tmux`: { server,
+//   session }, which the board's Watch shows.
 // - Busy, from outside the session: Claude Code's ~/.claude/sessions/<pid>.json says "busy" or "idle" (and since when);
 //   the machine's `promptStates` folder says "waiting" at a permission prompt; a Bash-tool shell is a child of the
 //   claude pid running a .claude/shell-snapshots/ script; a long job is a `busyFiles` label starting with the name.
@@ -31,8 +43,10 @@
 //
 //   ringmaster sessions list                          the registry, with each session's state
 //   ringmaster sessions check <name> <worktree>       exit 3 (and why) if a session is already open there
-//   ringmaster sessions add <name> <unit> <worktree> <branch> <task>
-//   ringmaster sessions slot <name> <unit> <worktree>   register a member's slot window (T103, team.sh)
+//   ringmaster sessions add <name> <unit> <worktree> <branch> <task> [--pid-file <file>] [--tmux <server> <session>]
+//                                                     a member's window (a pid-file one, T271; a hidden one, T289)
+//   ringmaster sessions slot <name> <unit> <worktree> [--tmux <server> <session>]   register a member's slot window
+//                                                     (T103, team.sh; hidden, T289)
 //   ringmaster sessions assign <name> <branch> <task>   the task its slot was given now (team.sh)
 //   ringmaster sessions remember <name> <session id> <branch> <task>   the member's conversation now (team.sh)
 //   ringmaster sessions resume <name> <branch> [<task>]   the conversation CONTINUE=1 resumes, or why there is none
@@ -53,7 +67,8 @@ import path from "node:path";
 import { BOARD, CLAUDE_SESSIONS, CLAUDE_TMP, CONFIG, INBOX, MACHINE, PROJECT, SCRATCH, STATE, TEAM, TMP, needProject } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { busyFor, busyLabels } from "./busy.mjs";
-import { assignFile as slotAssignFile, pending, procStart, slotClaude, slotLoop, slotPid } from "./slots.mjs";
+import { assignFile as slotAssignFile, pending, slotClaude, slotLoop, slotPid } from "./slots.mjs";
+import { proc } from "./proc.mjs";
 
 export const REGISTRY = STATE + "/sessions.json";
 const LOG = STATE + "/agents.jsonl";
@@ -69,7 +84,9 @@ export const TEST_PREFIX = "ringmaster-test-", TEST_STALE_H = 2;
 
 /** A pool member's slot (T103) has one entry, `slot: true`, kept while its window is open: `opened` when the window
  *  opened, `started`, `branch` and `task` for the task it was last given (sessions assign).
- *  @typedef {{ name: string, unit: string, tree: string, branch?: string, task?: string, started: number, flagged?: boolean, slot?: boolean, opened?: number, exited?: number }} Entry */
+ *  `pidfile` (T271): a window with no systemd unit, found by the pid file its command wrote (see the top).
+ *  `tmux` (T289): a hidden member's tmux session, in place of a window.
+ *  @typedef {{ name: string, unit: string, tree: string, branch?: string, task?: string, started: number, flagged?: boolean, slot?: boolean, opened?: number, exited?: number, pidfile?: string, tmux?: { server: string, session: string } }} Entry */
 /** @returns {Entry[]} */
 export const entries = () => readJson(REGISTRY, { members: [] }).members ?? [];
 const save = (members) => writeJson(REGISTRY, { ...readJson(REGISTRY, {}), members });
@@ -124,10 +141,10 @@ export function add(e) {
 }
 const drop = (unit) => save(entries().filter(x => x.unit !== unit));
 /** Registers a member's slot window (T103): one entry per name, replacing an older slot's. */
-export function addSlot(name, unit, tree) {
+export function addSlot(name, unit, tree, tmux = undefined) {
   if (!ours(name, tree)) return false;
   const now = Date.now();
-  save([...entries().filter(x => x.name !== name), { name, unit, tree, slot: true, opened: now, started: now }]);
+  save([...entries().filter(x => x.name !== name), { name, unit, tree, slot: true, opened: now, started: now, ...(tmux ? { tmux } : {}) }]);
   log({ event: "slot-open", name, unit, tree });
   return true;
 }
@@ -146,19 +163,16 @@ function log(entry) {
 
 // ---- looking at a session from outside ----
 
-/** /proc/<pid>/stat's ppid and start time (the fields after the command name, which may hold spaces). */
-function stat(pid) {
-  try { const f = fs.readFileSync(`/proc/${pid}/stat`, "utf8"); const r = f.slice(f.lastIndexOf(")") + 2).split(" "); return { ppid: Number(r[1]), start: r[19] }; }
-  catch { return null; }
-}
-const comm = (pid) => { try { return fs.readFileSync(`/proc/${pid}/comm`, "utf8").trim(); } catch { return ""; } };
-const cmdline = (pid) => { try { return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { return ""; } };
+/** A process's ppid and start time, its name and its command line (core/proc.mjs). */
+const stat = (pid) => proc.info(pid);
+const comm = (pid) => proc.info(pid)?.comm ?? "";
+const cmdline = (pid) => proc.info(pid)?.args ?? "";
 
 /** Claude Code's live sessions (its <pid>.json whose process still runs, checked by start time against pid reuse). */
 export function liveSessions() {
   let files = [];
   try { files = fs.readdirSync(CLAUDE_SESSIONS).filter(f => /^\d+\.json$/.test(f)); } catch {}
-  return files.map(f => readJson(`${CLAUDE_SESSIONS}/${f}`, null)).filter(s => s?.pid && s.cwd && stat(s.pid)?.start === String(s.procStart));
+  return files.map(f => readJson(`${CLAUDE_SESSIONS}/${f}`, null)).filter(s => s?.cwd && proc.sessionLive(s));
 }
 
 function systemctl(...a) {
@@ -175,6 +189,18 @@ function unitPids(unit) {
   };
   walk("/sys/fs/cgroup" + cg);
   return pids;
+}
+/** A pid-file window's process (T271): { pid, start } from the file its command wrote, or null (not written yet, gone). */
+export function windowPid(file) {
+  let t = ""; try { t = fs.readFileSync(file, "utf8").trim(); } catch { return null; }
+  const [pid, start] = t.split(/\s+/);
+  return /^\d+$/.test(pid ?? "") && start ? { pid: Number(pid), start } : null;
+}
+/** Every process under pid (not pid itself), from one look at the process table. */
+function descendants(pid) {
+  const map = ppids(), out = [];
+  for (let q = [pid]; q.length;) { const p = q.shift(); for (const [c, pp] of map) if (pp === p) { out.push(c); q.push(c); } }
+  return out;
 }
 const dirty = (tree) => { try { return execFileSync("git", ["-C", tree, "status", "--porcelain"], { encoding: "utf8" }).split("\n").filter(Boolean).length; } catch { return 0; } };
 
@@ -196,18 +222,23 @@ export function probe(e) {
     if (!claude) return { ...base, slot: true, unit: true, pending: pending(e.name), dirty: dirty(e.tree) };
     return { ...look(e, claude, [claude, ...children(claude)]), slot: true };
   }
-  const active = ["active", "activating", "reloading"].includes(systemctl("show", "-p", "ActiveState", "--value", e.unit).out);
-  if (!active) return base;
-  const pids = unitPids(e.unit);
+  let pids;
+  if (e.pidfile) {
+    // a pid-file window (T271): open while its command runs; before the file is written, starting for START_GRACE_MS
+    const w = windowPid(e.pidfile);
+    if (!w) return Date.now() - e.started < START_GRACE_MS ? { ...base, unit: true, dirty: dirty(e.tree) } : base;
+    if (!proc.alive(w.pid, w.start)) return base;
+    pids = [w.pid, ...descendants(w.pid)];
+  } else {
+    const active = ["active", "activating", "reloading"].includes(systemctl("show", "-p", "ActiveState", "--value", e.unit).out);
+    if (!active) return base;
+    pids = unitPids(e.unit);
+  }
   const claude = pids.find(p => fs.existsSync(`${CLAUDE_SESSIONS}/${p}.json`)) ?? pids.find(p => comm(p) === "claude" && comm(stat(p)?.ppid) === "sh") ?? null;
   return look(e, claude, pids);
 }
-/** A process's children, from /proc (a slot's Claude: its shells). */
-function children(pid) {
-  const out = [];
-  for (const p of fs.readdirSync("/proc")) if (/^\d+$/.test(p) && stat(p)?.ppid === pid) out.push(Number(p));
-  return out;
-}
+/** A process's children (a slot's Claude: its shells). */
+const children = (pid) => proc.children(pid);
 /** What a session's Claude (pid, or null) is doing, its unit's or slot's processes given. */
 function look(e, claude, pids) {
   const s = claude ? readJson(`${CLAUDE_SESSIONS}/${claude}.json`, {}) : {};
@@ -258,29 +289,25 @@ export function describe(s, now = Date.now()) {
 // member started. Claude's own processes (MCP servers and the like) don't run one, and are never touched.
 
 /** pid -> ppid for every process now. */
-function ppids() {
-  const m = new Map();
-  for (const p of ls("/proc")) if (/^\d+$/.test(p)) { const s = stat(p); if (s) m.set(Number(p), s.ppid); }
-  return m;
-}
+const ppids = () => proc.ppids();
 /** A pid and its ancestors up to init. */
 export function ancestors(pid = process.pid) {
   const out = [];
   for (let p = pid; p > 1 && out.length < 64; p = stat(p)?.ppid ?? 0) out.push(p);
   return out;
 }
-/** The Claude a process runs under (its nearest ancestor named claude), or null. */
-export const claudeAbove = (pid = process.pid) => ancestors(pid).find((p) => comm(p) === "claude") ?? null;
+/** The Claude a process runs under (its nearest ancestor that is a Claude, core/proc.mjs isClaude), or null. */
+export const claudeAbove = (pid = process.pid) => ancestors(pid).find((p) => proc.isClaude(p)) ?? null;
 /** What a Bash-tool shell runs: the command inside its `eval '…'`, else its whole command line. */
 export function shellCommand(pid) {
-  const c = cmdline(pid).replace(/\0/g, " ").trim();
+  const c = cmdline(pid).trim();
   const m = [...c.matchAll(/\beval '((?:[^']|'\\'')*)'/g)].at(-1);
   return (m ? m[1].replace(/'\\''/g, "'") : c).trim();
 }
 /** A Claude's Bash-tool shells: [{ pid, start, cmd, tree: [descendant pids] }], leaving out any shell in `keep` (the
  *  caller's own ancestors: report.sh runs in one). Nothing when `claude` isn't a process named claude. */
 export function shellsOf(claude, keep = []) {
-  if (!claude || comm(claude) !== "claude") return [];
+  if (!claude || !proc.isClaude(claude)) return [];
   const map = ppids(), kids = (p) => [...map].filter(([, pp]) => pp === p).map(([c]) => c);
   return kids(claude).filter((p) => !keep.includes(p) && cmdline(p).includes(".claude/shell-snapshots/")).map((pid) => {
     const tree = [];
@@ -288,14 +315,8 @@ export function shellsOf(claude, keep = []) {
     return { pid, start: stat(pid)?.start ?? null, cmd: shellCommand(pid), tree };
   });
 }
-/** Seconds since a process started, from /proc (its start time in clock ticks since boot). */
-function ageS(pid) {
-  const st = stat(pid);
-  if (!st) return 0;
-  try { return Number(fs.readFileSync("/proc/uptime", "utf8").split(" ")[0]) - Number(st.start) / clkTck(); } catch { return 0; }
-}
-let tck = 0;
-const clkTck = () => tck || (tck = (() => { try { return Number(execFileSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).trim()) || 100; } catch { return 100; } })());
+/** Seconds since a process started. */
+const ageS = (pid) => proc.ageS(pid);
 
 /**
  * Stops what a member's Claude started (T117): its Bash-tool shells and everything under them, never the Claude itself
@@ -319,7 +340,7 @@ export const SHELL_MAX_MIN = 60;
 /** A Claude's shells running over SHELL_MAX_MIN that aren't a `ringmaster heavy` job (which has its own alarms):
  *  [{ pid, start, cmd, mins }], oldest first. */
 export function longShells(claude) {
-  const heavy = (p) => /\bringmaster\s+heavy\b|\/heavy\.mjs\b/.test(cmdline(p).replace(/\0/g, " "));
+  const heavy = (p) => /\bringmaster\s+heavy\b|\/heavy\.mjs\b/.test(cmdline(p));
   return shellsOf(claude).map((s) => ({ ...s, mins: Math.floor(ageS(s.pid) / 60) }))
     .filter((s) => s.mins >= SHELL_MAX_MIN && !heavy(s.pid) && !s.tree.some(heavy))
     .sort((a, b) => b.mins - a.mins);
@@ -361,8 +382,33 @@ export function openIn(name, tree) {
 // ---- closing ----
 
 function stop(e) {
-  systemctl("stop", e.unit);
+  if (e.pidfile) { stopWindow(e.pidfile); try { fs.rmSync(e.pidfile); } catch {} }
+  else systemctl("stop", e.unit);
+  // a hidden member's session ends with its command; this makes sure (T289)
+  if (e.tmux) spawnSync(process.env.OPEN_WINDOW_TMUX || "tmux", ["-L", e.tmux.server, "kill-session", "-t", "=" + e.tmux.session], { stdio: "ignore" });
   drop(e.unit);
+}
+/**
+ * Closes a pid-file window (T271): TERM to its process group (the window's command leads one: a terminal starts it in a
+ * session of its own) and to every process under it (one that left the group), then after 3 s at most KILL to the
+ * group (always, once the TERM went out: a member that ignores TERM and isn't under the leader, one forked off after
+ * the look at the process table or reparented away, survives a leader that dies on TERM otherwise) and to whichever
+ * of the others still runs, by start time. Nothing when the file's process is gone or is another that took its pid.
+ * Returns the pids signalled.
+ */
+export function stopWindow(file) {
+  const w = windowPid(file);
+  if (!w || !proc.alive(w.pid, w.start)) return [];
+  const all = [w, ...descendants(w.pid).map((pid) => ({ pid, start: proc.start(pid) }))];
+  const same = (x) => x.start && proc.alive(x.pid, x.start);
+  // the group's id is the leader's pid: no new process takes that pid while the group has a member, so the group
+  // signalled is the window's, even after its leader has gone
+  const group = (sig) => { try { process.kill(-w.pid, sig); return true; } catch { return false; } };
+  const each = (sig) => { for (const x of all) if (same(x)) try { process.kill(x.pid, sig); } catch {} };
+  group("SIGTERM"); each("SIGTERM");
+  for (let i = 0; i < 30 && (all.some(same) || group(0)); i++) sleepMs(100);
+  group("SIGKILL"); each("SIGKILL");
+  return all.map((x) => x.pid);
 }
 const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 /** Ends a slot's Claude: SIGTERM, then waits up to 3 s for it to go (so the next assignment finds the slot free);
@@ -371,7 +417,7 @@ const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0
 export function endClaude(pid, force, recorded = null) {
   // the process recorded at launch (its start time, from the slot's pid file) throughout, never another that took its
   // pid since; a file from before start times were recorded falls back to the start time now
-  const start = recorded ?? procStart(pid), same = () => start !== null && procStart(pid) === String(start);
+  const start = recorded ?? proc.start(pid), same = () => start !== null && proc.start(pid) === String(start);
   if (process.env.SESSIONS_KILL) { if (recorded === null || same()) spawnSync(process.env.SESSIONS_KILL, ["-TERM", String(pid)]); return; }
   if (!same()) return;
   try { process.kill(pid, "SIGTERM"); } catch { return; }
@@ -385,7 +431,7 @@ export function close(name, { force = false, why = "closed by hand" } = {}) {
   const msgs = [];
   for (const e of mine) {
     const s = probe(e);
-    if (!s.unit) { drop(e.unit); msgs.push(`${e.unit} was already closed`); continue; }
+    if (!s.unit) { drop(e.unit); if (e.pidfile) try { fs.rmSync(e.pidfile); } catch {} msgs.push(`${e.unit} was already closed`); continue; }
     const b = busy(s) || (s.dirty ? `keeping ${s.dirty} uncommitted file${s.dirty === 1 ? "" : "s"} in ${e.tree}` : "");
     // a slot (T103): its Claude ends, its window stays and reads free
     if (e.slot) {
@@ -459,7 +505,7 @@ export function sweep({ now = Date.now(), dry = false } = {}) {
     const d = decide(e, s, { now, board, done: reportedDone(e.name, e.started) });
     out.push({ name: e.name, ...d });
     if (dry || d.act === "keep") continue;
-    if (d.act === "gone") { drop(e.unit); log({ event: "session-gone", name: e.name, unit: e.unit }); continue; }
+    if (d.act === "gone") { drop(e.unit); if (e.pidfile) try { fs.rmSync(e.pidfile); } catch {} log({ event: "session-gone", name: e.name, unit: e.unit }); continue; }
     if (d.act === "note") {
       log({ event: "slot-exit-undone", name: e.name, unit: e.unit, task: e.task, why: d.why });
       save(entries().map(x => x.unit === e.unit ? { ...x, exited: now } : x));
@@ -483,8 +529,11 @@ export function sweep({ now = Date.now(), dry = false } = {}) {
 // ---- /tmp ----
 
 /** The user's /tmp quota: { used, limit } in bytes (quotactl on the tmpfs; `df` shows the whole tmpfs, not the quota). */
-export function tmpUsage() {
+export function tmpUsage(platform = process.platform) {
   if (process.env.RINGMASTER_TMP_USAGE) { const [used, limit] = process.env.RINGMASTER_TMP_USAGE.split(",").map(Number); return { used, limit }; }
+  // 443 is quotactl_fd on Linux x86_64 only (T270): elsewhere there's no per-user /tmp quota to read, and the clean-up
+  // skips when there is none
+  if (platform !== "linux") return null;
   const py = "import ctypes,os,sys\nlibc=ctypes.CDLL(None,use_errno=True)\nfd=os.open(sys.argv[1],os.O_RDONLY)\nb=(ctypes.c_uint64*9)()\n" +
     "r=libc.syscall(443,fd,ctypes.c_uint(0x800007<<8),os.getuid(),b)\nprint(-1 if r else b[0]*1024, -1 if r else b[2])";
   try {
@@ -504,9 +553,7 @@ export const toolPatterns = () => {
 const repoCopy = (p) => readJson(`${p}/.ringmaster/config.json`, null)?.name === CONFIG.name && Boolean(CONFIG.name);
 /** Folders a running process is in (its cwd, or under it): never deleted. */
 export function busyDirs() {
-  const out = [];
-  for (const p of ls("/proc")) { if (/^\d+$/.test(p)) try { out.push(fs.readlinkSync(`/proc/${p}/cwd`)); } catch {} }
-  return out;
+  return [...proc.cwds().values()];
 }
 /** Newest mtime under a path (not following links, skipping node_modules); a tree too big to walk counts as fresh. */
 function newest(p, now) {
@@ -664,10 +711,16 @@ export function tmpClean({ now = Date.now(), dry = false } = {}) {
 
 if (isMain(import.meta.url)) {
   const [cmd, ...a] = process.argv.slice(2);
-  const usage = () => { console.error("usage: ringmaster sessions list | check <name> <worktree> | add <name> <unit> <worktree> <branch> <task> | slot <name> <unit> <worktree> | assign <name> <branch> <task> | remember <name> <session> <branch> <task> | resume <name> <branch> [<task>] | close <name> [--force] | shells <name> [--why <why>] [--claude <pid>] | sweep [--dry]"); process.exit(2); };
+  const usage = () => { console.error("usage: ringmaster sessions list | check <name> <worktree> | add <name> <unit> <worktree> <branch> <task> [--pid-file <file>] [--tmux <server> <session>] | slot <name> <unit> <worktree> [--tmux <server> <session>] | assign <name> <branch> <task> | remember <name> <session> <branch> <task> | resume <name> <branch> [<task>] | close <name> [--force] | shells <name> [--why <why>] [--claude <pid>] | sweep [--dry]"); process.exit(2); };
   if (cmd) needProject();
+  // --tmux <server> <session> (T289): a hidden member's session
+  const ti = a.indexOf("--tmux"), tmux = ti >= 0 ? { server: a[ti + 1], session: a[ti + 2] } : undefined;
+  if (tmux && (!tmux.server || !tmux.session)) usage();
+  if (ti >= 0) a.splice(ti, 3);
   if (cmd === "list") {
-    for (const e of entries()) console.log(`${e.name}\t${e.unit}\t${e.tree}\t${describe(probe(e))}`);
+    // the handle: a systemd unit's name, or a pid-file window's pid (T271)
+    const handle = (e) => { if (!e.pidfile) return e.unit; const w = windowPid(e.pidfile); return `${e.unit} (pid ${w ? w.pid : "not yet"})`; };
+    for (const e of entries()) console.log(`${e.name}\t${handle(e)}${e.tmux ? ` (tmux -L ${e.tmux.server} attach -t ${e.tmux.session})` : ""}\t${e.tree}\t${describe(probe(e))}`);
   } else if (cmd === "check") {
     const [name, tree] = a; if (!tree) usage();
     const open = openIn(name, tree), other = open.other;
@@ -689,10 +742,12 @@ if (isMain(import.meta.url)) {
     if (lines.length) { console.error("ringmaster team: " + lines.join("\nringmaster team: ")); process.exit(3); }
   } else if (cmd === "add") {
     const [name, unit, tree, branch, task] = a; if (!tree) usage();
-    if (!add({ name, unit, tree, branch, task, started: Date.now() })) console.error(`sessions: ${name} in ${tree} isn't in this project's team folder: not registered`);
+    const pi = a.indexOf("--pid-file"), pidfile = pi >= 0 ? a[pi + 1] : undefined;
+    if (pi >= 0 && !pidfile) usage();
+    if (!add({ name, unit, tree, branch, task, started: Date.now(), ...(pidfile ? { pidfile: path.resolve(pidfile) } : {}), ...(tmux ? { tmux } : {}) })) console.error(`sessions: ${name} in ${tree} isn't in this project's team folder: not registered`);
   } else if (cmd === "slot") {
     const [name, unit, tree] = a; if (!tree) usage();
-    if (!addSlot(name, unit, tree)) console.error(`sessions: ${name} in ${tree} isn't in this project's team folder: not registered`);
+    if (!addSlot(name, unit, tree, tmux)) console.error(`sessions: ${name} in ${tree} isn't in this project's team folder: not registered`);
   } else if (cmd === "assign") {
     const [name, branch, task] = a; if (!task) usage();
     if (!assignSlot(name, branch, task)) { console.error(`sessions: ${name} has no slot in the registry`); process.exit(1); }
@@ -715,7 +770,7 @@ if (isMain(import.meta.url)) {
     const wi = a.indexOf("--why"), why = wi >= 0 ? a[wi + 1] : "stopped by hand";
     const ci = a.indexOf("--claude"), claude = ci >= 0 ? Number(a[ci + 1]) : claudeAbove();
     // only a Claude the registry started (its entry for the name, in the Claude's folder): never a window opened by hand
-    let cwd = ""; try { cwd = claude ? fs.realpathSync(`/proc/${claude}/cwd`) : ""; } catch {}
+    let cwd = ""; try { cwd = claude ? fs.realpathSync(proc.cwd(claude)) : ""; } catch {}
     const ours = cwd && entries().some((e) => e.name === name && fs.existsSync(e.tree) && fs.realpathSync(e.tree) === cwd);
     if (claude && !ours) console.log(`${name}'s Claude (pid ${claude}) isn't one the registry started: its shells are left alone`);
     const gone = ours ? stopShells(name, claude, why) : [];

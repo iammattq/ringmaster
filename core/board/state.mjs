@@ -1,5 +1,6 @@
 // The board's state for one project (core/types.d.ts, BoardState), read from its data files.
 import { readCategories } from "../categories.mjs";
+import { hiddenOf } from "./screen.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,6 +20,7 @@ import { liveSessions } from "../sessions.mjs";
 import { pmVitals } from "./pm.mjs";
 import { pmLogFile, readPmLog } from "../pm-log.mjs";
 import { questionsFor, settleIdeas } from "./questions.mjs";
+import { bell, isViewed, pruneViewed, viewedFile } from "./actions.mjs";
 import { poolNames, poolSize, poolSource } from "../pool.mjs";
 import { askedFor, readAsked, readDismissed, releasesFor, warningRun } from "../release.mjs";
 import { waitsOf } from "./waiting.mjs";
@@ -68,15 +70,18 @@ export function projects() {
 const stacks = new Map();
 const stamp = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
 /**
- * The For you slots the board shows (model.tsx `items`, pairs.ts): the queue's, minus answered and gate-failing looks.
+ * The For you slots the board shows (model.tsx `items`, pairs.ts) that the designer hasn't viewed yet (T252): the
+ * queue's, minus answered and gate-failing looks, minus those viewed as they are now (viewed.json: the id and the
+ * item's stamp; a pair by its look).
  * The gate (checkLooks) runs git and stats, and alerts() runs every poll, so a project's count is kept until the
- * mtime of its queue, its answers, the seen-screenshots file or any look's screenshot changes (as `releases` is).
+ * mtime of its queue, its answers, the seen-screenshots file, the viewed file or any look's screenshot changes (as
+ * `releases` is).
  */
 function forYou(p) {
   const queue = { decide: [], look: [], run: [], ...readJson(p.queue, {}) };
   const seen = stateFor(p.name) + "/look-screenshots.json";
   const shots = (Array.isArray(queue.look) ? queue.look : []).map(l => String(l.screenshot ?? "")).map(x => (x.startsWith("file://") ? x.slice(7) : x)).map(x => (path.isAbsolute(x) ? x : path.join(p.project, x)));
-  const key = [p.queue, p.answers, seen, ...shots].map(stamp).join(",") + "|" + shots.join(",");
+  const key = [p.queue, p.answers, seen, viewedFile(p.name), ...shots].map(stamp).join(",") + "|" + shots.join(",");
   const had = stacks.get(p.project);
   if (had?.key === key) return had.n;
   const answers = readJson(p.answers, {}), { bad } = checkLooks(queue, { root: p.project, seen });
@@ -84,28 +89,37 @@ function forYou(p) {
   const decides = open(queue.decide), looks = open(queue.look).filter(l => !(l.id in bad)), runs = open(queue.run);
   const ids = new Set(decides.map(d => d.id)), paired = new Set();
   const alone = looks.filter(l => { if (l.for && ids.has(l.for) && !paired.has(l.for)) { paired.add(l.for); return false; } return true; });
-  const n = decides.length + alone.length + runs.length;
+  const viewed = pruneViewed(p, queue);
+  const n = [...decides.filter(d => !paired.has(d.id)), ...looks, ...runs].filter(x => !isViewed(viewed, x)).length;
   stacks.set(p.project, { key, n });
   return n;
 }
 
 /**
- * A project's alert marks for the switcher, as the board's In progress head counts them: people on a task who wait on
- * the designer (a question unanswered for 15 minutes, core/board/asks.mjs; or at a permission prompt), and those blocked
- * plus the watchdog's alarms. Items in its For you stack (Decide, Look and Run slots not yet answered, a look that
- * passes the gate and answers a decide in one slot with it) wait on the designer too (T159), but only for another
- * project: the shown one's stack is on the page, so its row keeps what it showed before (`stack: false`).
+ * The alarms the board shows (T296): the watchdog's (watch.json) and the PM's own (context-warning.mjs), less those the
+ * designer said Not now to (queue-lib.mjs notDismissed; core/board/actions.mjs "dismiss" writes them). Your work's
+ * warning cards, the In progress head (through readState's `watch`) and alerts()'s red mark all read this one list, so a
+ * dismissal clears all three at the board's next poll, not at the watchdog's next pass.
+ */
+function shownAlarms(p, watch = readJson(p.watch, null)) {
+  return notDismissed([...(watch?.runs ?? []), ...contextRuns(stateFor(p.name))], readJson(p.dismissed, []));
+}
+
+/**
+ * A project's alert marks for the switcher. Waiting (the blue mark, T76/T95) is the items in its For you stack the
+ * designer hasn't viewed (T252, D-T252: Decide, Look and Run slots not yet answered, a look that passes the gate and
+ * answers a decide in one slot with it; forYou). Only for another project: the shown one's stack is on the page
+ * (`stack: false`, 0). A member waiting on the designer (a question unanswered 15 minutes, or at a permission prompt)
+ * no longer lights it: that isn't a Your work card (the In progress head still marks it). Blocked (the red mark) is as
+ * the board's In progress head counts it: people blocked plus the alarms shown (shownAlarms: not the dismissed ones).
  */
 export function alerts(root, { stack = true } = {}) {
   try {
-    const p = projectPaths(root), lines = inbox(p.inbox), watch = readJson(p.watch, null);
-    let waiting = stack ? forYou(p) : 0, blocked = (watch?.runs?.length ?? 0) + contextRuns(stateFor(p.name)).length;
+    const p = projectPaths(root), lines = inbox(p.inbox);
+    const waiting = stack ? forYou(p) : 0;
+    let blocked = shownAlarms(p).length;
     for (const person of readJson(p.board, {}).people ?? []) {
-      if (!person.now) continue;
-      const who = String(person.who).split(" ")[0], line = lines[who], w = watch?.people?.[who];
-      const ask = askOf(line);
-      if (ask === "blocked") blocked++;
-      else if (ask === "waiting" || (!w?.busy && w?.state === "at a prompt")) waiting++;
+      if (person.now && askOf(lines[String(person.who).split(" ")[0]]) === "blocked") blocked++;
     }
     return { waiting, blocked };
   } catch { return { waiting: 0, blocked: 0 }; }
@@ -180,6 +194,15 @@ export function stacksFor(stacked, watch, codes) {
   return out;
 }
 
+/** The answered items the PM parked (T286, `ringmaster answer --hold`) while the designer's words still stand, each with
+ *  its kind, the answer and the park's reason. */
+export function parkedItems(queue, answers, parked) {
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  return [["Decide", queue.decide], ["Look", queue.look], ["Run", queue.run]].flatMap(([kind, l]) =>
+    arr(l).filter(x => x && typeof x.id === "string" && parked?.[x.id] && String(answers[x.id] ?? "").trim() !== "" && String(answers[x.id]).trim() === String(parked[x.id].text ?? "").trim())
+      .map(x => ({ ...x, kind, answer: String(answers[x.id]).trim(), why: String(parked[x.id].why ?? "") })));
+}
+
 /** The unanswered Your work items a member's code can name (the waiting box's "you", T187): decides, looks that pass
  *  the gate (`queue` has the others taken out) and runs, each with its kind. */
 export function openItems(queue, answers) {
@@ -226,8 +249,9 @@ function categoriesOf(p, next, taken) {
  *  `readOnly`: then nothing is written and the numbers hold for this look only. */
 export function readState(root, { readOnly = false } = {}) {
   const p = projectPaths(root);
-  // a Make an idea reply the doorbell saved becomes its idea (T105) before anything is read
-  if (!readOnly) settleIdeas(p);
+  // a Make an idea reply the doorbell saved becomes its idea (T105), a Make a task reply its queued card (T251, rung to
+  // the PM as a queued card), before anything is read
+  if (!readOnly) settleIdeas(p, undefined, lines => bell(p, ...lines));
   const { ids, todo, next } = numberAll(p, { write: !readOnly });
   if (!gits.has(root)) gits.set(root, gitFor(root));
   const queue = { decide: [], look: [], run: [], ...readJson(p.queue, {}) };
@@ -243,12 +267,13 @@ export function readState(root, { readOnly = false } = {}) {
   const warning = warningRun(releases, readDismissed(stateFor(p.name)), askedFor(releases, readAsked(stateFor(p.name)), queue.run));
   const sync = readJson(HARNESS + "/sync.json", null);
   const answers = readJson(p.answers, {});
-  const watch = ((w, ctx) => w || ctx.length ? { ...w, runs: notDismissed([...(w?.runs ?? []), ...ctx], readJson(p.dismissed, [])) } : w)(readJson(p.watch, null), contextRuns(stateFor(p.name)));
+  const watched = readJson(p.watch, null), runs = shownAlarms(p, watched);
+  const watch = watched || runs.length ? { ...watched, runs } : watched;
   const progress = progressFor(p, { work, queue, next, taken, registry: readJson(stateFor(p.name) + "/sessions.json", {}).members ?? [], git: gits.get(root) });
   // what each member in progress waits on (T187), and the alerts silenced now
   const codes = progress.members ?? {};
   const lines = inbox(p.inbox);
-  const waiting = waitsOf(work.people, { inbox: lines, watch, codes, open: openItems(queue, answers), stacks: stacksFor(stackedBranches(root), watch, codes) });
+  const waiting = waitsOf(work.people, { inbox: lines, watch, codes, open: openItems(queue, answers), parked: parkedItems(queue, answers, readJson(stateFor(p.name) + "/parked-answers.json", {})), stacks: stacksFor(stackedBranches(root), watch, codes) });
   const silences = Object.fromEntries(Object.entries(readRepeat(p.name)?.silences ?? {}).filter(([, t]) => t > Date.now()).map(([k, t]) => [k, new Date(t).toISOString()]));
   // one card per code (T127): started cards go to In progress, the PM's line drops what a card there shows
   return oneCard({
@@ -275,6 +300,8 @@ export function readState(root, { readOnly = false } = {}) {
     pm: pmVitals(p),
     pmLog: readPmLog(pmLogFile(p.data)),
     progress,
+    // the members running hidden in tmux (T289): their In progress cards get Watch
+    hidden: Object.keys(hiddenOf(p.name)),
     waiting,
     silences,
     metrics: readMetrics(p.data),

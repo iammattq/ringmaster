@@ -17,25 +17,33 @@ export function FromQuestion({ id, known, onOpen }: { id: string; known: boolean
 }
 
 /**
- * An answered question's actions, on its thread's last answer (T69, T105, T230): Make an idea, Archive, Dismiss, and under
- * them the reply box (QuestionThread's ReplyBox), pinned at the dialog's foot: what the designer writes goes to the PM as
- * a response in the thread, answered under it. Make an idea asks the PM to write the idea from the answer (D-T105):
- * "Writing…" until it lands in To do, linked back, and the question goes to the archive. While a response waits on the
- * PM only Archive and Dismiss show (a lost turn never strands the thread), the box off; once made into an idea, the link
- * to it and no box; an archived question is read only: its idea, if it was made into one, and Unarchive.
+ * An answered question's actions, on its thread's last answer (T69, T105, T230, T251): Make an idea, Make a task,
+ * Archive, Dismiss, and under them the reply box (QuestionThread's ReplyBox), pinned at the dialog's foot: what the
+ * designer writes goes to the PM as a response in the thread, answered under it. Make an idea asks the PM to write the
+ * idea from the answer (D-T105): "Writing…" until it lands in To do, linked back, and the question goes to the archive.
+ * Make a task (T251) does the same with a task, queued in Queued. One of each per question: once made, the link to it
+ * instead, and the other still offered, in the archive too. While a response waits on the PM only Archive and Dismiss
+ * show (a lost turn never strands the thread), the box off; once made into either, no box; an archived question is
+ * read only: Unarchive, the links, and the other Make while it wasn't made.
  */
-export function QuestionActions({ q, idea, onOpenIdea, archive, unarchive, dismiss, makeIdea, respond }: {
-  q: BoardQuestion; idea?: Todo; onOpenIdea: (id: string) => void
-  archive: () => void; unarchive: () => void; dismiss: () => void; makeIdea: () => void; respond: (text: string) => Promise<boolean>
+export function QuestionActions({ q, idea, task, onOpenIdea, archive, unarchive, dismiss, makeIdea, makeTask, respond }: {
+  q: BoardQuestion; idea?: Todo; task?: Todo; onOpenIdea: (id: string) => void
+  archive: () => void; unarchive: () => void; dismiss: () => void; makeIdea: () => void; makeTask: () => void; respond: (text: string) => Promise<boolean>
 }) {
-  // made into an idea already (one idea per question): the link to it, never Make an idea again
-  const madeInto = q.idea && (
-    <p className="type-body-sm ml-xs text-[var(--color-text-muted)]" data-question-idea>
-      Made into {idea ? <button type="button" className="ref-button" onClick={() => onOpenIdea(q.idea!)}>idea {q.idea}</button> : <>idea {q.idea}</>}
+  // made into an idea or a task already: the link to each, never its Make again; `card` is it while it's on the board
+  const link = (kind: 'idea' | 'task', id: string | undefined, card: Todo | undefined) => id && (
+    <p className="type-body-sm ml-xs text-[var(--color-text-muted)]" data-question-made={kind}>
+      Made into {card ? <button type="button" className="ref-button" onClick={() => onOpenIdea(id)}>{kind} {id}</button> : <>{kind} {id}</>}
     </p>
   );
+  const madeInto = <>{link('idea', q.idea, idea)}{link('task', q.task, task)}</>;
+  const made = !!(q.idea || q.task);
+  const ideaButton = !q.idea && <Button size="sm" variant="primary" disabled={!!q.writing} onClick={makeIdea} data-make-idea={q.writing ? 'writing' : undefined}>{q.writing ? <><ThinkingMark />Writing…</> : 'Make an idea'}</Button>;
+  const taskButton = !q.task && <Button size="sm" variant={q.idea ? 'primary' : 'outline'} disabled={!!q.writingTask} onClick={makeTask} data-make-task={q.writingTask ? 'writing' : undefined}>{q.writingTask ? <><ThinkingMark />Writing…</> : 'Make a task'}</Button>;
+  // archived: Unarchive; the other Make while one was made (a plain Archive offers neither: unarchive first)
   if (q.archived) return (
     <div className="flex flex-wrap items-center gap-3xs" data-question-actions="archived">
+      {made && (q.task ? ideaButton : taskButton)}
       <Button size="sm" variant="outline" onClick={unarchive}>Unarchive</Button>
       {madeInto}
     </div>
@@ -43,7 +51,7 @@ export function QuestionActions({ q, idea, onOpenIdea, archive, unarchive, dismi
   // a response waiting on the PM: nothing to make an idea from yet, but the thread can still be put away
   const last = lastOf(q), waiting = !last.answer;
   // the last answer's Options block (T238): its letter buttons send "b. <text>" as a response, while the thread takes one
-  const options = !waiting && !q.idea ? parseOptions(last.answer!.text).options : [];
+  const options = !waiting && !made ? parseOptions(last.answer!.text).options : [];
   return (
     <div className="space-y-xs" data-question-foot>
       {options.length > 0 && <AnswerLetters options={options} respond={respond} />}
@@ -54,13 +62,14 @@ export function QuestionActions({ q, idea, onOpenIdea, archive, unarchive, dismi
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-3xs" data-question-actions="answered">
-          {!q.idea && <Button size="sm" variant="primary" disabled={!!q.writing} onClick={makeIdea} data-make-idea={q.writing ? 'writing' : undefined}>{q.writing ? <><ThinkingMark />Writing…</> : 'Make an idea'}</Button>}
-          <Button size="sm" variant={q.idea ? 'primary' : 'outline'} onClick={archive}>Archive</Button>
+          {ideaButton}
+          {taskButton}
+          <Button size="sm" variant={q.idea && q.task ? 'primary' : 'outline'} onClick={archive}>Archive</Button>
           <Button size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>
           {madeInto}
         </div>
       )}
-      {!q.idea && <ReplyBox id={q.id} respond={respond} waiting={waiting} writing={!!q.writing} turns={q.thread?.length ?? 0} />}
+      {!made && <ReplyBox id={q.id} respond={respond} waiting={waiting} writing={q.writing ? 'idea' : q.writingTask ? 'task' : undefined} turns={q.thread?.length ?? 0} />}
     </div>
   );
 }

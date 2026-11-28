@@ -227,6 +227,13 @@ const project = () => shown;
 const qFor = (name: string) => (name ? `?project=${encodeURIComponent(name)}` : '');
 const q = () => qFor(shown);
 const PICKED = 'rm-project';
+/** T260: the name of the server's own default project, once the page has shown it at an address without ?project=
+ *  (Back or Forward can only reach a bare address in a page first opened at one, so the page has seen it by then). */
+let defaultName: string | null = null;
+/** The project an address names, by name: a bare address ('') is the default project, when the page knows its name. */
+export const named = (want: string, bareName: string | null) => want || bareName || '';
+/** Whether two addresses show the same project (the bare address and the default's own name are one). */
+export const sameProject = (a: string, b: string, bareName: string | null) => named(a, bareName) === named(b, bareName);
 /** Shows another project's board in place: the address takes `?project=<name>` (the Back button returns), the data
  *  reloads, the page stays. Only the address says which project: nothing is remembered (D254). */
 export function pickProject(name: string) {
@@ -280,6 +287,14 @@ export type Board = {
   /** Silence (T187): `key`'s repeat alerts stop for an hour, four, until 08:00, or start again (off); the item stays.
    *  "" when the board took it, else why not. */
   silence: (key: string, choice: Silence) => Promise<string>;
+  /** Your work items the designer has viewed (T252): told to the server quietly (no ring, no error said; a lost one is told
+   *  again once the page loads afresh). The preview keeps them on `window.__viewed`, for the checks. */
+  view: (ids: string[]) => void;
+  /** T260: the project a switch is on its way to, from the pick (the switcher, the phone menu, a notification's tap,
+   *  Back/Forward) until its board is the state, or null; a refused switch drops it (the board shown stays). Back or
+   *  Forward to an address without ?project= names the server's default project by the name it had when the page
+   *  showed it there (`named`). */
+  switching: string | null;
 };
 export type Silence = '1h' | '4h' | 'tomorrow' | 'off';
 
@@ -304,9 +319,12 @@ export function useBoard(): Board {
   // the note a refused switch left; the next state the socket brings clears it (and only it)
   const refused = useRef<string | null>(null);
   const loads = useRef(0);
+  // T260: the project picked, until its board arrives (the effect below clears it) or the switch is refused
+  const [target, setTarget] = useState<string | null>(null);
   useEffect(() => {
     let asked = 0;
     const back = (why: string) => {
+      setTarget(null);
       const u = new URL(location.href);
       if (nameRef.current) u.searchParams.set('project', nameRef.current); else u.searchParams.delete('project');
       history.replaceState(null, '', u);
@@ -315,7 +333,9 @@ export function useBoard(): Board {
     };
     const on = () => {
       const want = addressed();
-      if (want === nameRef.current) return;
+      // back to the project shown (a second pick before the first arrived): the first's reply is dropped
+      if (sameProject(want, nameRef.current, defaultName)) { asked++; setTarget(null); return; }
+      setTarget(named(want, defaultName));
       if (DEMO) { setName(want); return; }
       const mine = ++asked;
       fetch('/api/state' + qFor(want)).then(r => r.json()).then((s: unknown) => {
@@ -344,7 +364,7 @@ export function useBoard(): Board {
       const onAnswer = (e: Event) => setState(s => { const d = (e as CustomEvent<{ id: string; text: string }>).detail; return (s && pmAnswer(s, d.id, d.text)) ?? s; });
       if (SAMPLE) { window.addEventListener(SAMPLE_PM, onPm); window.addEventListener(SAMPLE_LANDED, onLanded); window.addEventListener(SAMPLE_ANSWER, onAnswer); }
       (SAMPLE ? sampleState(name) : fetch('demo/state.json').then(r => r.json()).then((s: BoardState) => shiftToNow(s)))
-        .then(s => { if (stop) return; setLive(SAMPLE ? sampleLive(name) : null); setState(s); setConnected(true); }).catch(e => setError(String(e)));
+        .then(s => { if (stop) return; if (!name) defaultName = s.project.name; setLive(SAMPLE ? sampleLive(name) : null); setState(s); setTarget(null); setConnected(true); }).catch(e => setError(String(e)));
       return () => { stop = true; window.removeEventListener(SAMPLE_PM, onPm); window.removeEventListener(SAMPLE_LANDED, onLanded); window.removeEventListener(SAMPLE_ANSWER, onAnswer); };
     }
     // T173: on a bad link the board shown stays; keepLive asks again for the first load and the socket (connection.ts)
@@ -367,6 +387,8 @@ export function useBoard(): Board {
       // the first load keeps nothing; a switch drops the other project's pulse with its state, and the last note
       if (load > 1) { setLive(null); setError(null); }
       setState(s);
+      setTarget(null);
+      if (!name) defaultName = s.project.name;
       version = s.version ?? '';
       setLoaded(s.version ?? null);
       return true;
@@ -466,7 +488,12 @@ export function useBoard(): Board {
     } catch (e) { return String(e); }
   }, []);
 
-  return { state, live, connected, loaded, error, lost, dismissLost, act, restartPm, restartPmForce, silence };
+  const view = useCallback((ids: string[]) => {
+    if (DEMO) { const w = window as { __viewed?: string[] }; w.__viewed = [...(w.__viewed ?? []), ...ids]; return; }
+    void fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'viewed', ids } satisfies BoardAction), signal: timeout(ACTION_TIMEOUT_MS) }).catch(() => {});
+  }, []);
+
+  return { state, live, connected, loaded, error, lost, dismissLost, act, restartPm, restartPmForce, silence, view, switching: target };
 }
 
 /** The preview's Restart PM (no server, no PM): `?restartrefuse` refuses as a member's open question would; else the
@@ -557,3 +584,26 @@ export function attachmentSrc(image: string) {
   if (DEMO || /^(blob:|data:|https?:)/.test(image)) return image; // the preview's, kept in the page or bundled
   return `/api/attachment?${project() ? `project=${encodeURIComponent(project())}&` : ''}path=${encodeURIComponent(image)}`;
 }
+
+/** A hidden member's screen (T289: Watch): its tmux pane's lines with their ANSI colours, `cols` wide. */
+export type Screen = { ok: true; text: string; cols: number | null; at: string } | { ok: false; error: string };
+/** One read gives up after SCREEN_TIMEOUT_MS (or when `signal` aborts), so a hung request never stops Watch's refresh. */
+export const SCREEN_TIMEOUT_MS = 5000;
+export async function screenOf(member: string, signal?: AbortSignal): Promise<Screen> {
+  const ctl = new AbortController(), stop = () => ctl.abort();
+  const timer = setTimeout(stop, SCREEN_TIMEOUT_MS);
+  if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, { once: true });
+  try {
+    const r = await fetch(`/api/screen?${project() ? `project=${encodeURIComponent(project())}&` : ''}member=${encodeURIComponent(member)}`, { signal: ctl.signal });
+    return await (r.json() as Promise<Screen>);
+  } finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
+}
+/** Open terminal (T289): a terminal window on the laptop attached to the member's tmux session; the server refuses
+ *  any request that isn't from the laptop itself. */
+export async function openTerminal(member: string): Promise<{ ok: boolean; error?: string }> {
+  const r = await fetch(`/api/terminal?${project() ? `project=${encodeURIComponent(project())}&` : ''}member=${encodeURIComponent(member)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: timeout(ACTION_TIMEOUT_MS) });
+  return r.json() as Promise<{ ok: boolean; error?: string }>;
+}
+/** The board is open on the laptop itself (not the phone through tailscale serve): Open terminal shows. Not [::1]: the
+ *  server listens on 127.0.0.1 only. */
+export const onLaptop = () => ['localhost', '127.0.0.1'].includes(location.hostname);

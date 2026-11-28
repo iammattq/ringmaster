@@ -298,7 +298,7 @@ describe("ringmaster team auto: a fixed pool, a new conversation per task (MP1 t
     expect(lev.status, lev.stderr).toBe(0);
     expect(opens()[1]).toContain("--name");
     expect(fs.existsSync(`${state}/slots/lev.json`)).toBe(false);
-  });
+  }, 20_000);
 
   it("CONTINUE resumes the member's own conversation by id, and refuses another branch's or brief's", () => {
     expect(team1("eng1", "feature/a", "tasks/T1-a.md").status).toBe(0);

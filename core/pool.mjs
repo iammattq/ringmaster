@@ -186,8 +186,8 @@ export function whyNotFree(name, { now = Date.now(), board = readJson(BOARD, { p
   }
   const live = liveSessions().filter(s => path.resolve(s.cwd) === path.resolve(tree));
   if (live.length) return `a Claude session the registry didn't start is running in its worktree (${live.map(s => s.name ?? s.pid).join(", ")})`;
-  // a window the registry can't see (a terminal other than ghostty) shows up once its Claude starts; until then, the
-  // fresh open's "<ID> started" line says it is on its way
+  // a window the registry can't see (a terminal other than ghostty, on a machine with systemd-run: core/open-window)
+  // shows up once its Claude starts; until then, the fresh open's "<ID> started" line says it is on its way
   const l = lastLine(name);
   const slotted = entries().some(x => x.name === name && x.slot && probe(x).unit);
   if (!slotted && / started$/.test(l.text ?? "") && now - Date.parse(l.at) < START_GRACE_MS) return "its window is starting";

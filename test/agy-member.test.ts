@@ -2,12 +2,12 @@
 // Code's (each of T234's six needs), the launcher's command, its heartbeat and allowance refusals, the guard's refusal
 // of writes to .agents/, and the transcript reader. agy is a stand-in (AGY_BIN) that runs the worktree's
 // .agents/hooks.json as agy does and logs how it was run; every path points into a scratch folder.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AGY_NOTE, UNREPORTED_PROMPT, allowanceRefusal, command, fromClaude, parseUsage, runGuard, strongest, toClaude, toolOf, transcriptOf } from "../core/agy-member.mjs";
+import { AGY_NOTE, GO_HOW, UNREPORTED_PROMPT, allowanceRefusal, command, fromClaude, parseUsage, runGuard, strongest, toClaude, toolOf, transcriptOf } from "../core/agy-member.mjs";
 import { writesAgents } from "../core/tool-guard.mjs";
 import { lastContext } from "../core/transcript.mjs";
 
@@ -338,6 +338,168 @@ describe("the launcher (need 4: start headless in the worktree, exit when done, 
     expect(read(state + "/agy/usage.json")).toMatchObject({ left: 22, resets: "2026-12-03T18:13:29Z" });
   });
 
+  it("T294: the refusal under the floor says how to give the one-off go", () => {
+    expect(allowanceRefusal({ left: 22, resets: "2026-12-03T18:13:29Z" })).toContain(GO_HOW);
+    expect(GO_HOW).toMatch(/AGY_PAST_FLOOR=<id> AGENT=agy ringmaster team/);
+  });
+
+  describe("T294: a one-off go past the floor, on the designer's answered decide", () => {
+    // the week the reset (2026-12-03T18:13:29Z) ends began on 2026-11-26
+    const LEDGER = "# Decided\n\n## General\n" + [
+      "- D-go · 2026-11-28 · Let T92 run under the floor? — A one-off go",
+      "- D-day1 · 2026-11-26 · Past the allowance for T93? — Yes",
+      "- D-old · 2026-11-20 · x floor — y (superseded by D-go)",
+      "- D-bf · 2026-11-01 · x floor — answer unknown",
+      "- L-T9 · 2026-11-02 · x floor — Needs work: z [look]",
+      "- D-lastweek · 2026-11-25 · Run T90 under the floor? — Yes",
+      "- D-merge · 2026-11-28 · Merge: the slots (T88) — Merge",
+      "- D-no · 2026-11-28 · Run T92 under the floor? — No, wait for the reset",
+      "- D-notnow · 2026-11-28 · Run T92 under the allowance? — Not now",
+    ].join("\n") + "\n";
+    const goes = () => { try { return read(data("agy-floor-goes.json")); } catch { return {}; } };
+    const ok = (args: string[]) => run(args, { FAKE_MODE: "done", FAKE_INBOX: data("inbox/eng2.jsonl") });
+    const under = () => write(dir + "/usage.txt", "Gemini Models\tWeekly Limit Remaining\t22%\t2026-12-03T18:13:29Z\n");
+    beforeEach(() => {
+      write(data("decided.md"), LEDGER);
+      write(data("decisions.json"), { decide: [{ id: "D-board", title: "T94 past the allowance floor?", q: "Run it anyway?" }, { id: "D-open", title: "under the floor?" }], look: [{ id: "L-x" }], run: [] });
+      write(data("decisions-answers.json"), { "D-board": "Go ahead", "L-x": "Good" });
+    }, 30_000);
+
+    it("with a valid answered id the start goes ahead past the floor, and the use is logged in both places", () => {
+      under();
+      const r = ok(["--past-floor", "D-go", "--", "Read your brief."]);
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect(agyRuns().some(x => x.args.includes("Read your brief.\n\n" + AGY_NOTE))).toBe(true);
+      expect(goes()["D-go"]).toMatchObject({ member: "eng2", branch: "feature/t235-x", task: "tasks/T235-x.md", left: 22, conversation: "conv-new" });
+      expect(lines(state + "/agy/eng2.log")[0]).toMatchObject({ event: "past floor", go: "D-go", resume: false });
+      expect(inbox().some(l => l.kind === "blocked")).toBe(false);
+    }, 30_000);
+
+    it.each([["no lock", false], ["a dead run's lock", true]])("two starts racing with one id (%s): one goes, the rest are refused, the lock goes", async (_, stale) => {
+      under();
+      if (stale) {
+        // a lock a run died holding: taken over by exactly one waiter, never a live holder's lock removed
+        write(data("agy-floor-goes.json.lock"), "dead");
+        const old = new Date(Date.now() - 120_000);
+        fs.utimesSync(data("agy-floor-goes.json.lock"), old, old);
+      }
+      // each loads the launcher, then sleeps (no spinning: T298) until the same instant to check and write
+      const at = Date.now() + 2000;
+      const racer = (name: string) => new Promise<string>(res => {
+        const c = spawn("node", ["--input-type=module", "-e", `import { pastFloor } from ${JSON.stringify(CORE + "/agy-member.mjs")}; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(0, ${at} - Date.now())); console.log(JSON.stringify(pastFloor({ id: "D-go", name: "${name}", branch: "b-${name}", task: "t", usage: { left: 22, resets: "2026-12-03T18:13:29Z" } })))`], { env: env(), cwd: tree });
+        let out = ""; c.stdout.on("data", d => { out += d; }); c.on("close", () => res(out.trim()));
+      });
+      const got = (await Promise.all(["eng1", "eng3", "eng5"].map(racer))).map(o => JSON.parse(o));
+      expect(got.filter(g => g.id === "D-go")).toHaveLength(1);
+      expect(got.filter(g => /used already/.test(g.why))).toHaveLength(2);
+      expect(Object.keys(goes())).toEqual(["D-go"]);
+      expect(fs.readdirSync(data(".")).filter(f => f.includes(".lock"))).toEqual([]);
+    }, 30_000);
+
+    it("the lock's rules: a dead lock is broken only by the waiter holding the break lock; a holder removes only its own lock", async () => {
+      const lock = data("agy-floor-goes.json.lock"), brk = lock + ".break";
+      const node = (code: string) => spawn("node", ["--input-type=module", "-e", `import { withGoesLock } from ${JSON.stringify(CORE + "/agy-member.mjs")}; import fs from "node:fs"; ${code}`], { env: env(), cwd: tree });
+      const done = (c: ReturnType<typeof spawn>) => new Promise<string>(res => { let o = ""; c.stdout!.on("data", d => { o += d; }); c.on("close", () => res(o.trim())); });
+      const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
+      // a dead lock while another waiter holds the break lock: left alone; taken once the break lock goes
+      write(lock, "dead");
+      const old = new Date(Date.now() - 120_000);
+      fs.utimesSync(lock, old, old);
+      write(brk, "another waiter");
+      const waiter = node(`console.log(withGoesLock(() => "in"))`);
+      await pause(800);
+      expect(fs.readFileSync(lock, "utf8")).toBe("dead");
+      fs.rmSync(brk);
+      expect(await done(waiter)).toBe("in");
+      expect([fs.existsSync(lock), fs.existsSync(brk)]).toEqual([false, false]);
+      // a holder whose lock was taken over (it ran past a minute) leaves the new holder's lock in place
+      const slow = node(`withGoesLock(() => fs.writeFileSync(${JSON.stringify(lock)}, "the new holder")); console.log("out")`);
+      expect(await done(slow)).toBe("out");
+      expect(fs.readFileSync(lock, "utf8")).toBe("the new holder");
+    }, 30_000);
+
+    it("a decide reads the same on the queue and once recorded: its title or answer must name the floor, not only its question", () => {
+      const check = (id: string) => spawnSync("node", [CORE + "/agy-member.mjs", "go", id], { env: env(), cwd: tree, encoding: "utf8" });
+      write(data("decisions.json"), { decide: [{ id: "D-q", title: "T95?", q: "Run T95 past the allowance floor?" }, { id: "D-a", title: "T96 on Gemini?", q: "x" }], look: [], run: [] });
+      write(data("decisions-answers.json"), { "D-q": "Yes", "D-a": "Yes, past the floor this once" });
+      const before = [check("D-q"), check("D-a")];
+      expect(before.map(r => r.status)).toEqual([1, 0]);
+      expect(before[0].stderr).toMatch(/D-q \("T95\?", answered "Yes"\) doesn't name the allowance or its floor/);
+      // recorded as core/answer.mjs records it (title, answer; the question dropped), off the queue
+      write(data("decided.md"), LEDGER + "- D-q · 2026-11-28 · T95? — Yes\n- D-a · 2026-11-28 · T96 on Gemini? — Yes, past the floor this once\n");
+      write(data("decisions.json"), { decide: [], look: [], run: [] });
+      const after = [check("D-q"), check("D-a")];
+      expect(after.map(r => r.status)).toEqual([1, 0]);
+      expect(after[0].stderr).toBe(before[0].stderr);
+    });
+
+    it("the same id a second time is refused; the run's own resume is the same start and needs no go", () => {
+      under();
+      expect(ok(["--past-floor", "D-go", "--", "go"]).status).toBe(0);
+      // a fresh start (another card) with the same id: refused, naming the earlier use
+      const again = spawnSync("node", [CORE + "/agy-member.mjs", "run", "--name", "eng1", "--branch", "feature/t300-z", "--task", "-", "--past-floor", "D-go", "--", "go"], { env: env(), cwd: tree, encoding: "utf8" });
+      expect(again.status).toBe(5);
+      expect(lines(data("inbox/eng1.jsonl")).at(-1).text).toMatch(/The go past it was refused: D-go was used already \(eng2 on feature\/t235-x/);
+      // a PM reply resuming the go's conversation: goes ahead with no id
+      const n = agyRuns().length;
+      expect(ok(["--conversation", "conv-new", "--", "the PM answers"]).status).toBe(0);
+      expect(agyRuns().slice(n).some(x => x.args.includes("--conversation"))).toBe(true);
+      expect(lines(state + "/agy/eng2.log").filter(l => l.event === "past floor").at(-1)).toMatchObject({ go: "D-go", resume: true });
+      // another conversation of the same member is not that start
+      expect(ok(["--conversation", "conv-other", "--", "x"]).status).toBe(5);
+      // nor is the go's conversation resumed on another branch or brief (RESUME=<it> for a new card)
+      const other = (args: string[]) => spawnSync("node", [CORE + "/agy-member.mjs", "run", "--name", "eng2", ...args, "--conversation", "conv-new", "--", "a new card"], { env: env({ FAKE_MODE: "done", FAKE_INBOX: data("inbox/eng2.jsonl") }), cwd: tree, encoding: "utf8", timeout: 30_000 });
+      expect(other(["--branch", "feature/t300-z", "--task", "tasks/T235-x.md"]).status).toBe(5);
+      expect(other(["--branch", "feature/t235-x", "--task", "tasks/T300-z.md"]).status).toBe(5);
+    }, 30_000);
+
+    it("under the floor with no go: refused as before, and the refusal says how to give one", () => {
+      under();
+      expect(ok(["--", "go"]).status).toBe(5);
+      expect(inbox().at(-1).text).toMatch(/under the 30% floor[\s\S]*AGY_PAST_FLOOR=<id>/);
+      expect(inbox().at(-1).text).not.toMatch(/refused:/);
+      expect(goes()).toEqual({});
+    }, 30_000);
+
+    it("an unknown, unanswered, superseded, backfilled or look id is refused, naming why, and runs no turn", () => {
+      under();
+      const why: Record<string, RegExp> = {
+        "D-none": /isn't a decide in the project's ledger/,
+        "D-open": /hasn't answered it/,
+        "D-old": /superseded by D-go/,
+        "D-bf": /unknown \(backfilled\)/,
+        "L-T9": /a look's notes/,
+        "L-x": /isn't a decide/,
+        "D-lastweek": /answered 2026-11-25, before this allowance week began \(2026-11-26\)/,
+        "D-merge": /doesn't name the allowance or its floor/,
+        "D-no": /answered "No, wait for the reset", which turns the go down/,
+        "D-notnow": /answered "Not now"/,
+        "Q-T92-floor": /a board Question, whose answer is the PM's reply, not the designer's go\. Ask the designer with a decide \(ringmaster ask\) and use its id/,
+      };
+      for (const [id, re] of Object.entries(why)) {
+        expect(ok(["--past-floor", id, "--", "go"]).status).toBe(5);
+        expect(inbox().at(-1).text).toMatch(re);
+      }
+      expect(agyRuns().every(x => x.args[1] === "/usage")).toBe(true);
+      expect(goes()).toEqual({});
+      // a decide answered on the board (its question names the floor), not yet in decided.md, is a go; so is one
+      // answered on the week's first day
+      expect(ok(["--past-floor", "D-board", "--", "go"]).status).toBe(0);
+      expect(ok(["--past-floor", "D-day1", "--", "go"]).status).toBe(0);
+      expect(Object.keys(goes()).sort()).toEqual(["D-board", "D-day1"]);
+    }, 30_000);
+
+    it("at or above the floor the go is unaffected: not needed, not used up", () => {
+      expect(ok(["--past-floor", "D-go", "--", "go"]).status).toBe(0);
+      expect(goes()).toEqual({});
+      expect(lines(state + "/agy/eng2.log")[0]).toMatchObject({ event: "go not needed", go: "D-go" });
+      // an unreadable /usage still refuses, go or not: no run starts blind
+      fs.rmSync(dir + "/usage.txt");
+      expect(ok(["--past-floor", "D-go", "--", "go"]).status).toBe(5);
+      expect(goes()).toEqual({});
+    }, 30_000);
+  });
+
   it("reads /usage, and refuses when it can't", () => {
     expect(parseUsage("Gemini Models\tWeekly Limit Remaining\t95%\t2026-12-03T18:13:29Z\n")).toEqual({ left: 95, resets: "2026-12-03T18:13:29Z" });
     expect(parseUsage("You are not logged in")).toBeNull();
@@ -381,6 +543,22 @@ describe("ringmaster team with AGENT=agy", () => {
     fs.rmSync(`${state}/slots/eng1.json`);
     expect(team("eng1").status).toBe(0);
     expect(read(`${state}/slots/eng1.json`).cmd[0]).toBe("claude");
+  });
+
+  it("T294: passes AGY_PAST_FLOOR through as --past-floor once the id checks out; a bad or used id, or no AGENT=agy, is refused up front", () => {
+    write(data("decided.md"), "# Decided\n\n## General\n- D-go · 2026-11-28 · Past the floor? — A one-off go\n- D-no · 2026-11-28 · Past the floor? — No\n");
+    expect(team("eng1", { AGENT: "agy", AGY_PAST_FLOOR: "D-go" }).status).toBe(0);
+    const a = read(`${state}/slots/eng1.json`).cmd;
+    expect(a.slice(a.indexOf("--past-floor"), a.indexOf("--past-floor") + 3)).toEqual(["--past-floor", "D-go", "--"]);
+    fs.rmSync(`${state}/slots/eng1.json`);
+    const bad = team("eng1", { AGENT: "agy", AGY_PAST_FLOOR: "D-nope" });
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toMatch(/AGY_PAST_FLOOR=D-nope is no go: D-nope isn't a decide/);
+    expect(fs.existsSync(`${state}/slots/eng1.json`)).toBe(false);
+    write(data("agy-floor-goes.json"), { "D-go": { member: "eng2", branch: "b", at: "2026-11-28T10:00:00Z" } });
+    expect(team("eng1", { AGENT: "agy", AGY_PAST_FLOOR: "D-go" }).stderr).toMatch(/D-go was used already/);
+    expect(team("eng1", { AGY_PAST_FLOOR: "D-go" }).stderr).toMatch(/needs AGENT=agy/);
+    expect(team("eng1", { AGENT: "agy", AGY_PAST_FLOOR: "D-no" }).stderr).toMatch(/turns the go down/);
   });
 
   it("refuses an agy member outside a slot, with WAIT, or an agent it doesn't know", () => {

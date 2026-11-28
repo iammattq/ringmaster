@@ -1,4 +1,5 @@
 // `ringmaster previews` (core/previews.mjs): one folder on localhost, behind tailscale serve --set-path /preview.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -53,5 +54,66 @@ describe("ringmaster previews", () => {
     expect((await get("/phone/", "evil.example")).status).toBe(421);
     expect((await get("/phone/", "other.example-tail.ts.net")).status).toBe(421);
     expect((await get("/phone/index.html", undefined, "POST")).status).toBe(405);
+  });
+});
+
+// T297: `ringmaster previews publish <name> <folder>` puts a study page in the previews folder and prints its address.
+describe("ringmaster previews publish", () => {
+  const study = (files: Record<string, string>) => {
+    const f = fs.mkdtempSync(path.join(os.tmpdir(), "study-"));
+    for (const [k, v] of Object.entries(files)) put(`${f}/${k}`, v);
+    return f;
+  };
+  const run = (...args: string[]) => spawnSync("node", [path.resolve(__dirname, "../core/previews.mjs"), "publish", ...args],
+    { encoding: "utf8", env: { ...process.env, RINGMASTER_CONFIG: dir + "/machine.json" } });
+
+  it("prints the tailnet address, or localhost with no remoteHost, and the server answers it", async () => {
+    const { publishPreview, previewOf } = await import("../core/previews.mjs");
+    const url = publishPreview("t297-study", study({ "index.html": "<h1>study</h1>", "img/a.png": "png" }), { dir: dir + "/p", remoteHost: TS, port: srv.port });
+    expect(url).toBe(`https://${TS}/preview/t297-study/`);
+    expect(previewOf(url, { remoteHost: TS, port: srv.port })).toBe("t297-study");
+    expect((await get("/t297-study/")).text).toBe("<h1>study</h1>");
+    expect((await get("/t297-study/img/a.png")).text).toBe("png");
+    expect(publishPreview("t297-local", study({ "index.html": "x" }), { dir: dir + "/p", remoteHost: "", port: 4790 })).toBe("http://localhost:4790/t297-local/");
+  });
+
+  it("the command prints the address from the machine config", () => {
+    fs.writeFileSync(dir + "/machine.json", JSON.stringify({ previewsDir: dir + "/p", remoteHost: TS }));
+    const r = run("cli-study", study({ "index.html": "cli" }));
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe(`https://${TS}/preview/cli-study/`);
+    expect(fs.readFileSync(dir + "/p/cli-study/index.html", "utf8")).toBe("cli");
+    expect(run("only-a-name").status).toBe(2);
+  });
+
+  it("refuses a folder without index.html, and a name with .. or /", async () => {
+    const { publishPreview } = await import("../core/previews.mjs");
+    const opts = { dir: dir + "/p", remoteHost: TS };
+    expect(() => publishPreview("no-index", study({ "page.html": "x" }), opts)).toThrow(/no index\.html/);
+    expect(fs.existsSync(dir + "/p/no-index")).toBe(false);
+    const ok = study({ "index.html": "x" });
+    for (const name of ["..", "a/b", "../escape", "a..b", ".hidden", "", "a\\b"]) expect(() => publishPreview(name, ok, opts)).toThrow(/name/);
+    expect(fs.existsSync(dir + "/escape")).toBe(false);
+    fs.writeFileSync(dir + "/machine.json", JSON.stringify({ previewsDir: dir + "/p", remoteHost: TS }));
+    const r = run("../escape", ok);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/isn't a preview name/);
+  });
+
+  it("republishing a name replaces it whole, and links and dotfiles aren't copied", async () => {
+    const { publishPreview, published } = await import("../core/previews.mjs");
+    const opts = { dir: dir + "/p", remoteHost: TS };
+    publishPreview("again", study({ "index.html": "one", "old.txt": "gone" }), opts);
+    const two = study({ "index.html": "two", ".env": "SECRET=1" });
+    fs.symlinkSync(dir + "/outside.txt", two + "/link.txt");
+    publishPreview("again", two, opts);
+    expect((await get("/again/")).text).toBe("two");
+    expect(fs.existsSync(dir + "/p/again/old.txt")).toBe(false);
+    expect(fs.existsSync(dir + "/p/again/.env")).toBe(false);
+    expect(fs.existsSync(dir + "/p/again/link.txt")).toBe(false);
+    expect(fs.readdirSync(dir + "/p").filter(f => f.startsWith("."))).toEqual([]);
+    expect(published("again", dir + "/p")).toBe(true);
+    expect(published("empty", dir + "/p")).toBe(false); // a folder without index.html
+    expect(published("nothing-here", dir + "/p")).toBe(false);
   });
 });

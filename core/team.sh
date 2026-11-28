@@ -20,7 +20,7 @@
 # Tiers (T104, core/tiers.mjs): the card's tier comes from taken.json (`ringmaster next take <n> --tier …`). An S card
 # (small fix) needs no brief template: a paragraph or a short file saying what, where, `Done =` and `Touches:` (a
 # paragraph is kept as tasks/<ID>-small.md); its member opens on Sonnet unless MODEL says otherwise, with the small-fix
-# prompt (touched tests, typecheck, a short report). Up to 4 S cards that touch the same files go to one member as a
+# prompt (touched tests on the PC, typecheck in the laptop's slot, a short report). Up to 4 S cards that touch the same files go to one member as a
 # batch: one branch, the briefs one after another (`team <name> fix/t110-t111 <brief> <brief>`), a commit per fix.
 #
 # Sessions open in auto mode, the same as the PM, so messages between them arrive without an approval prompt.
@@ -34,6 +34,9 @@
 # AGENT=agy runs the member on Google's Antigravity CLI instead of Claude Code (T235, core/agy-member.mjs): in a slot
 # only, one headless `agy -p` turn per start or resume, with MODEL picking the agy model (default: the strongest Gemini
 # model `agy models` lists). The conversation id is agy's own, recorded by the launcher once its hooks answer. No WAIT.
+# AGY_PAST_FLOOR=<decide id> (T294, D-agyfloor) is the designer's one-off go for this start to run under the 30% allowance
+# floor: the id must be a decide they answered (decided.md, or on the board) and not used before; it's checked here and
+# again by the launcher, which marks it used only when the allowance is under the floor. The run's resumes need no go.
 #
 # Pool members (eng1…eng<pool>) work in a slot (T103): one window per member that stays open, running core/slot.sh.
 # team opens it only when it has none (once, on the machine's workspace) and otherwise writes the task's assignment for
@@ -45,7 +48,13 @@
 # worktree between tasks; the script switches it to the new branch, which needs a clean worktree. The config's `install`
 # runs in the worktree first (e.g. "pnpm install --frozen-lockfile --silent"). The window's terminal and workspace come
 # from the machine's config (`terminal`: ghostty or xdg-terminal-exec, found if left out; `workspace`: a Hyprland
-# workspace for team windows, none if left out).
+# workspace for team windows, none if left out). Every window opens through core/open-window (T271).
+#
+# Hidden members (T289): with the machine's `memberWindows` "hidden" (the default) and tmux installed, a member's slot
+# or window is no window at all: it runs in a detached tmux session, <project>-<name> on the server ringmaster-<project>
+# (`tmux -L ringmaster-<project> attach -t <project>-<name>` shows it; the board's Watch does too), under its systemd
+# scope where systemd-run is, else found by its pid file, and is registered with its session. "windows", or no tmux,
+# opens windows as before.
 set -euo pipefail
 
 here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -71,6 +80,19 @@ shift 2; given=("$@")
 vars="$(node "$here/env.mjs" "$member")" || { echo "ringmaster team: no project here (run it in the project, or set RINGMASTER_PROJECT)" >&2; exit 2; }
 eval "$vars"
 repo="$project"
+# A member branches from main (T282): a project with no first save on main stops here, with the line that makes one,
+# before any worktree is touched. team never commits itself.
+if ! git -C "$repo" rev-parse --verify -q "refs/heads/main^{commit}" >/dev/null; then
+  on="$(git -C "$repo" symbolic-ref -q --short HEAD || true)"
+  if ! git -C "$repo" rev-parse --verify -q "HEAD^{commit}" >/dev/null && [ -z "$(git -C "$repo" for-each-ref --count=1 refs/heads)" ]; then
+    fix="git commit --allow-empty -m 'Start the project'"; [ -z "$on" ] || [ "$on" = main ] || fix="git branch -m main && $fix"
+    echo "ringmaster team: This project has no first save on main yet. Run, in $repo: $fix" >&2
+  else
+    git -C "$repo" rev-parse --verify -q "HEAD^{commit}" >/dev/null || on=""
+    echo "ringmaster team: This project has no main branch${on:+: its work is on $on}. Run, in $repo: git branch -m ${on:-<your branch>} main" >&2
+  fi
+  exit 1
+fi
 agent="${AGENT:-claude}"
 case "$agent" in claude|agy) ;; *) echo "ringmaster team: AGENT=$agent isn't an agent here (claude or agy)" >&2; exit 2 ;; esac
 dir="$team/$member"
@@ -91,7 +113,7 @@ if [ "$task" != - ] && [ -z "${CONTINUE:-}${RESUME:-}${WAIT:-}" ]; then
   tier="$(node "$here/tiers.mjs" tier "$branch" "${given[@]}")" || exit 1
   if [ "$tier" = S ]; then
     smalls="$(node "$here/tiers.mjs" small "$branch" "${given[@]}")" || exit 1
-    mapfile -t small_files <<<"$smalls"
+    small_files=(); while IFS= read -r l; do small_files+=("$l"); done <<<"$smalls"
     task="${small_files[0]}"; task_ref="$(printf '%s, then ' "${small_files[@]}")"; task_ref="${task_ref%, then }"
     [ -n "${MODEL:-}" ] || [ "$agent" = agy ] || MODEL=sonnet
   elif [ ${#given[@]} -gt 1 ]; then
@@ -128,6 +150,9 @@ slot=""; if [ "${SLOT:-}" = 1 ] || node "$here/pool.mjs" slot-keep "$member" 2>/
 if [ "$agent" = agy ]; then
   [ -n "$slot" ] || { echo "ringmaster team: AGENT=agy runs only in a slot (a pool member, or SLOT=1): $member has none" >&2; exit 2; }
   [ "${WAIT:-}" != 1 ] || { echo "ringmaster team: AGENT=agy has no WAIT: an agy member runs only with a task" >&2; exit 2; }
+  if [ -n "${AGY_PAST_FLOOR:-}" ]; then node "$here/agy-member.mjs" go "$AGY_PAST_FLOOR" || exit 1; fi
+elif [ -n "${AGY_PAST_FLOOR:-}" ]; then
+  echo "ringmaster team: AGY_PAST_FLOOR is a go for a Gemini member's allowance floor: it needs AGENT=agy" >&2; exit 2
 fi
 # One `ringmaster team` per slot member at a time, from the check to the assignment: a second waits for the first, then
 # finds the slot taken. Fd 8 is closed for everything started from here, so nothing outlives this script holding it.
@@ -141,7 +166,7 @@ fi
 # never "the latest in the worktree" (--continue), which in a reused worktree is the previous task's.
 if [ -n "${RESUME:-}" ]; then sid="$RESUME"; CONTINUE=1
 elif [ "${CONTINUE:-}" = 1 ]; then sid="$(node "$sessions" resume "$member" "$branch" "$task")" || exit 1
-else sid="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || node -e 'console.log(crypto.randomUUID())')"; fi
+else sid="$(node -e 'console.log(crypto.randomUUID())')"; fi
 # fresh: a new task in a new conversation (not resumed, not WAIT, a brief given)
 fresh=""; [ "${CONTINUE:-}" = 1 ] || [ "${WAIT:-}" = 1 ] || [ "$task" = - ] || fresh=1
 if [ "${REPLACE:-}" = 1 ]; then node "$sessions" close "$member" --force >&2 || true; fi
@@ -180,12 +205,11 @@ if [ -n "$fresh" ]; then
   node -e 'const [f,text]=process.argv.slice(1); require("fs").appendFileSync(f, JSON.stringify({at:new Date().toISOString(),kind:"progress",text})+"\n")' "$inbox/$member.jsonl" "$tid started"
 fi
 
-# Builds at once: Claude sessions already running in other team worktrees. A fourth slows every one of them.
-builds="$(for p in /proc/[0-9]*; do
-  [ "$(cat "$p/comm" 2>/dev/null)" = claude ] || continue
-  cwd="$(readlink "$p/cwd" 2>/dev/null)" || continue
+# Builds at once: Claude sessions already running in other team worktrees (core/proc.mjs claudes: "<pid>\t<cwd>"). A
+# fourth slows every one of them.
+builds="$(node "$here/proc.mjs" claudes 2>/dev/null | while IFS=$'\t' read -r _ cwd; do
   case "$cwd" in "$team"/*) rest="${cwd#"$team"/}"; [ "${rest%%/*}" = "$member" ] || echo "${rest%%/*}" ;; esac
-done | sort -u | wc -l)"
+done | sort -u | wc -l | tr -d ' ')"
 if [ "$builds" -ge 3 ]; then
   echo "ringmaster team: WARNING: $builds team sessions are running already; $member makes $((builds + 1)). Check with the designer before running a fourth build at once." >&2
 fi
@@ -197,7 +221,7 @@ prompt="You are $full ($member on the board) on the $project_name team. You are 
 # a small fix (T104): the light path
 if [ "$tier" = S ]; then
   n=${#small_files[@]}; what="your small fix"; [ "$n" -gt 1 ] && what="your $n small fixes, a batch"
-  prompt="You are $full ($member on the board) on the $project_name team. You are in your own git worktree on branch $branch. Read ${first}$role (your role), then $task_ref ($what). This is a small fix (tier S): stay inside each fix's Touches, one commit per fix with its code first (\"T110: …\"), run only the touched tests and the typecheck (no PC suite), and write a short report (what changed, the files, the check results) as your role says. The PM's reviewer reads the diff against each fix's Done = line. Message the PM (session $pm_name) only when done, blocked or with a question."
+  prompt="You are $full ($member on the board) on the $project_name team. You are in your own git worktree on branch $branch. Read ${first}$role (your role), then $task_ref ($what). This is a small fix (tier S): stay inside each fix's Touches, one commit per fix with its code first (\"T110: …\"), run only the touched tests (on the PC through ringmaster heavy) and the typecheck (through ringmaster laptop), no whole suite, and write a short report (what changed, the files, the check results) as your role says. The PM's reviewer reads the diff against each fix's Done = line. Message the PM (session $pm_name) only when done, blocked or with a question."
 fi
 
 tools=(
@@ -238,11 +262,22 @@ cmd=(claude "${cont[@]}" "${model[@]}" "${settings[@]}" "${mailbox[@]}" --name "
 if [ "$agent" = agy ]; then
   acore="$harness/current/core"; [ -f "$acore/agy-member.mjs" ] || acore="$here"
   conv=(); [ "${CONTINUE:-}" = 1 ] && conv=(--conversation "$sid")
-  cmd=(node "$acore/agy-member.mjs" run --name "$member" --branch "$branch" --task "$task" --core "$acore" "${conv[@]}" "${model[@]}" -- "$prompt")
+  go=(); [ -z "${AGY_PAST_FLOOR:-}" ] || go=(--past-floor "$AGY_PAST_FLOOR")
+  cmd=(node "$acore/agy-member.mjs" run --name "$member" --branch "$branch" --task "$task" --core "$acore" "${conv[@]}" "${model[@]}" "${go[@]}" -- "$prompt")
 fi
 wrapped=(sh -c '"$@"; code=$?; printf "\n[claude exited with %s] Press Enter to close.\n" "$code"; read _' sh "${cmd[@]}")
 
-[ -n "$terminal" ] || { command -v ghostty >/dev/null && terminal=ghostty || terminal=xdg-terminal-exec; }
+# Hidden (T289): a tmux session per member, when the machine says so and tmux is here
+hidden=""; tserver="ringmaster-$project_name"; tsession="${full//[.:]/_}"
+if [ "$(node "$here/machine.mjs" member-windows)" = hidden ]; then
+  tm="${OPEN_WINDOW_TMUX:-tmux}"
+  if [ "$tm" != none ] && command -v "$tm" >/dev/null 2>&1; then hidden=1
+  else echo "ringmaster team: no tmux here, so $member opens in a window (ringmaster doctor installs tmux)" >&2; fi
+fi
+hide=(); [ -z "$hidden" ] || hide=(--tmux "$tserver" "$tsession")
+where=""; [ -z "$hidden" ] || where=", hidden: tmux -L $tserver attach -t $tsession"
+# (on a Mac ghostty is an app, not a command on the PATH: core/open-window opens it there, T272)
+[ -n "$terminal" ] || { [ "${RINGMASTER_OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}" = darwin ] || command -v ghostty >/dev/null && terminal=ghostty || terminal=xdg-terminal-exec; }
 # Team windows go to the machine's `workspace`, so the designer's desktop stays clear. Hyprland only; the window is
 # moved silently once it appears (a few seconds at most), and the window that had focus gets it back. $1: the window's
 # title, or its start ending in "*".
@@ -269,15 +304,12 @@ if [ -n "$slot" ]; then
     poolflag=(); [ -z "${SLOT:-}" ] && poolflag=(--pool)
     loop=(env RINGMASTER_HARNESS="$harness" bash "$here/slot.sh" "$slots" "$member" "$full" "$project" "${poolflag[@]}")
     prev="$(focused)"
-    unit="slot-$member"
-    if [ "$terminal" = ghostty ]; then
-      launch=(setsid -f)
-      if command -v systemd-run >/dev/null; then unit="ringmaster-$project_name-$member-slot-$(date +%s)"; launch=(systemd-run --user --quiet --collect --unit "$unit"); fi
-      "${launch[@]}" ghostty --working-directory="$dir" -e "${loop[@]}" >/dev/null 2>&1 8>&-
-    else
-      (cd "$dir" && setsid -f "$terminal" "${loop[@]}" >/dev/null 2>&1 8>&-)
-    fi
-    node "$sessions" slot "$member" "$unit" "$dir"
+    # through the one opener (core/open-window): a systemd unit with ghostty where systemd-run is, else detached; a
+    # slot needs no handle of its own (its loop's state file says it is open)
+    unit="ringmaster-$project_name-$member-slot-$(date +%s)"
+    h="$("$here/open-window" --terminal "$terminal" --cwd "$dir" --unit "$unit" ${hide[@]+"${hide[@]}"} -- "${loop[@]}" 8>&-)"
+    case "$h" in "unit "*) unit="${h#unit }" ;; *) unit="slot-$member" ;; esac
+    node "$sessions" slot "$member" "$unit" "$dir" ${hide[@]+"${hide[@]}"}
     opened=1
   fi
   # every start in a slot gets an inbox line (a fresh one has "<ID> started"), so the last task's done never ends this
@@ -288,24 +320,24 @@ if [ -n "$slot" ]; then
   fi
   node "$here/slots.mjs" assign "$member" "$dir" "$branch" "$task" "$sid" "${MODEL:-}" -- "${cmd[@]}" || exit 1
   node "$sessions" assign "$member" "$branch" "$task"
-  [ -z "${opened:-}" ] || to_workspace "$full · *" "$prev"
+  [ -z "${opened:-}" ] || [ -n "$hidden" ] || to_workspace "$full · *" "$prev"
   # an agy member's launcher records its conversation itself: agy picks the id, and the run's heartbeat brings it
   [ "$agent" = agy ] || node "$sessions" remember "$member" "$sid" "$branch" "$task"
-  if [ -n "${opened:-}" ]; then echo "Opened $member in $dir on $branch (its slot window, opened now)"
+  if [ -n "${opened:-}" ]; then if [ -n "$hidden" ]; then echo "Opened $member in $dir on $branch (its slot, opened now$where)"; else echo "Opened $member in $dir on $branch (its slot window, opened now)"; fi
+  elif [ -n "$hidden" ]; then echo "Opened $member in $dir on $branch (in its slot)"
   else echo "Opened $member in $dir on $branch (in its slot window)"; fi
   exit 0
 fi
-if [ "$terminal" = ghostty ]; then
-  # systemd-run starts the window under the user's systemd, so it doesn't belong to (or die with)
-  # whatever session ran this script.
-  # The unit is named, and registered, so the harness can close the window when the work is done (core/sessions.mjs).
-  unit=""; launch=(setsid -f)
-  if command -v systemd-run >/dev/null; then unit="ringmaster-$project_name-$member-$(date +%s)"; launch=(systemd-run --user --quiet --collect --unit "$unit"); fi
-  "${launch[@]}" ghostty --title="$full · $branch" --working-directory="$dir" -e "${wrapped[@]}" >/dev/null 2>&1
-  if [ -n "$unit" ]; then node "$sessions" add "$member" "$unit" "$dir" "$branch" "$task"; fi
-  to_workspace "$full · $branch" ""
-else
-  (cd "$dir" && setsid -f "$terminal" "${wrapped[@]}" >/dev/null 2>&1)
-fi
+# The window, through the one opener (core/open-window), so it doesn't belong to (or die with) whatever session ran this
+# script. With ghostty and systemd-run it runs under a named systemd unit; without systemd-run, its command writes a pid
+# file first (T271). Either is registered, so the harness can close the window when the work is done
+# (core/sessions.mjs). Another terminal on a machine with systemd opens untracked, as before.
+unit="ringmaster-$project_name-$member-$(date +%s)"
+h="$("$here/open-window" --terminal "$terminal" --title "$full · $branch" --cwd "$dir" --unit "$unit" --pid-file "$state/windows/$unit.pid" ${hide[@]+"${hide[@]}"} -- "${wrapped[@]}")"
+case "$h" in
+  "unit "*) node "$sessions" add "$member" "${h#unit }" "$dir" "$branch" "$task" ${hide[@]+"${hide[@]}"} ;;
+  "pid "*) node "$sessions" add "$member" "$unit" "$dir" "$branch" "$task" --pid-file "${h#pid }" ${hide[@]+"${hide[@]}"} ;;
+esac
+[ "$terminal" != ghostty ] || [ -n "$hidden" ] || to_workspace "$full · $branch" ""
 node "$sessions" remember "$member" "$sid" "$branch" "$task"
-echo "Opened $member in $dir on $branch"
+echo "Opened $member in $dir on $branch$where"

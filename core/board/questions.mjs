@@ -1,13 +1,16 @@
 // The designer's questions from the board (T49). The board server keeps them in questions.json (Question[]: id, at,
 // text, `images` when it has any (T80), `about` on an Assess question (T99: the idea it assesses); `done` once the designer dismissed the answer (T49's Done); `archived` once put away, with `idea` when it was
-// made into one, and `dismissed` once removed (T69); `followUp` on a response in a thread and `makeIdea` on a Make an
-// idea turn, each naming the thread's first question (T105)); the doorbell, which rings each one as an /ask turn, writes
-// the turn's final reply into question-answers.json ({ Q3: { at, text } }): two files, one writer each.
+// made into one, `task` when made into a queued task (T251), and `dismissed` once removed (T69); `followUp` on a response
+// in a thread, `makeIdea` on a Make an idea turn and `makeTask` on a Make a task turn (T251), each naming the thread's
+// first question (T105)); the doorbell, which rings each one as an /ask turn, writes
+// the turn's final reply into question-answers.json ({ Q3: { at, text, session } }, `session` the answering PM's
+// session id, T281): two files, one writer each.
 // Ids come from board-ids.json's Q counter, shared with the Queued lines' Q numbers, so no two cards share one.
 import fs from "node:fs";
 import path from "node:path";
 import { readJson, writeJson } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
+import { unbrokenSince } from "../pm-compactions.mjs";
 
 /** A dismissed question stays in the list, muted, this long; then it leaves the board (it stays in questions.json). */
 export const KEEP_DONE_MS = 24 * 60 * 60 * 1000;
@@ -29,7 +32,7 @@ export function addQuestion(p, ids, text, at = new Date().toISOString(), images 
 
 /** Question `id` as the board shows it: the last top-level one with that id, else any. Two questions can share an id
  *  from before T214 (another project's Q105: an old follow-up and a new question); the board's actions name the top-level one. */
-export const byId = (qs, id) => qs.findLast(x => x.id === id && !x.followUp && !x.makeIdea) ?? qs.find(x => x.id === id);
+export const byId = (qs, id) => qs.findLast(x => x.id === id && !x.followUp && !x.makeIdea && !x.makeTask) ?? qs.find(x => x.id === id);
 
 /** Marks question `id` done (its answer dismissed). Returns "" or why it couldn't be. */
 export function questionDone(p, id, at = new Date().toISOString()) {
@@ -72,70 +75,103 @@ export function ideaRefusal(p, id) {
   return "";
 }
 
-/* ---------------- threads (T105): Respond and Make an idea ---------------- */
+/* ---------------- threads (T105): Respond, Make an idea and Make a task (T251) ---------------- */
 
-/** How long a Make an idea turn shows "Writing…" before Make an idea is offered again: the doorbell gives up on a turn
- *  left unanswered after its second ring and nothing says so, so the board stops waiting on its own. */
+/** How long a Make an idea (or Make a task) turn shows "Writing…" before its button is offered again: the doorbell gives
+ *  up on a turn left unanswered after its second ring and nothing says so, so the board stops waiting on its own. */
 export const WRITING_MS = 15 * 60 * 1000;
-/** The longest a Make an idea reply may be to become an idea, as a to-do's cap (actions.mjs MAX.todo). */
+/** The longest a Make an idea or Make a task reply may be to become its card, as a to-do's cap (actions.mjs MAX.todo). */
 const IDEA_MAX = 2000;
 
-/** A thread's first question: `followUp` and `makeIdea` always name it, so a thread is one level deep. */
-const rootId = (q) => q.followUp ?? q.makeIdea ?? q.id;
-/** A thread, oldest first: its first question, then the responses (a Make an idea turn isn't part of it). */
-const threadOf = (qs, id) => qs.filter(q => (q.id === id && !q.followUp && !q.makeIdea) || q.followUp === id);
+/** The two things a thread's last answer can be made into (T251): the turn's field naming the thread, the field the
+ *  thread's first question (and the turn) gets naming the card made. One of each per question. */
+const MAKES = {
+  idea: { turn: "makeIdea", made: "idea" },
+  task: { turn: "makeTask", made: "task" },
+};
+/** A Make turn of either kind: the thread it's on, else undefined. */
+const makeOf = (q) => q.makeIdea ?? q.makeTask;
+/** A thread's first question: `followUp`, `makeIdea` and `makeTask` always name it, so a thread is one level deep. */
+const rootId = (q) => q.followUp ?? makeOf(q) ?? q.id;
+/** A thread, oldest first: its first question, then the responses (a Make turn isn't part of it). */
+const threadOf = (qs, id) => qs.filter(q => (q.id === id && !q.followUp && !makeOf(q)) || q.followUp === id);
 
 /** The thread as the PM reads it in a follow-up's or a Make an idea turn's frame: each question and its answer. */
 function threadText(qs, answers, id) {
   return threadOf(qs, id).map((q, i) => `${i ? "The designer responded" : `${id}, the designer asked`}: ${q.text}\nYour answer: ${answers[q.id]?.text ?? "(none yet)"}`).join("\n\n");
 }
 
-/** Why thread `id` (any of its questions) can't take a response or a Make an idea now, or "": its first question must
- *  be answered, not dismissed, archived or made into an idea, and its last question answered. Returns the first id too. */
-function threadRefusal(qs, answers, id) {
+/** Why thread `id` (any of its questions) can't take a response (`make` left out) or a Make an idea / Make a task
+ *  (`make`: "idea" or "task") now, or "": its first question must be answered and not dismissed, and its last question
+ *  answered. A response needs it not archived and not made into anything; a Make, not made into that kind yet (one of
+ *  each, T251), and not archived unless a Make of the other kind archived it. Returns the first question too. */
+function threadRefusal(qs, answers, id, make) {
   const asked = byId(qs, id);
   if (!asked) return { why: `no question ${id}` };
   const root = byId(qs, rootId(asked));
   if (!root) return { why: `no question ${rootId(asked)}` };
   if (root.dismissed) return { why: `${root.id} was dismissed` };
-  if (root.idea) return { why: `${root.id} is already idea ${root.idea}` };
-  if (root.archived) return { why: `${root.id} is archived: unarchive it first` };
+  const made = make ? (root[make] ? make : "") : root.idea ? "idea" : root.task ? "task" : "";
+  if (made) return { why: `${root.id} is already ${made} ${root[made]}` };
+  if (root.archived && !(make && (root.idea || root.task))) return { why: `${root.id} is archived: unarchive it first` };
   const last = threadOf(qs, root.id).at(-1);
   if (!answers[last.id]) return { why: last === root ? `${root.id} has no answer yet` : `${root.id}'s thread is waiting on the PM (${last.id})` };
   return { why: "", root };
 }
 
-/** The Make an idea turn on thread `id` still being written: not answered or settled, and asked in the last WRITING_MS. */
-const writing = (qs, answers, id, now) => qs.find(q => q.makeIdea === id && !q.dismissed && !q.idea && !q.failed && !answers[q.id] && now - Date.parse(q.at) < WRITING_MS);
+/** A Make turn of kind `make` ("idea" or "task") on thread `id` not yet answered or settled. */
+const unsettled = (qs, answers, id, make) => qs.filter(q => q[MAKES[make].turn] === id && !q.dismissed && !q[MAKES[make].made] && !q.failed && !answers[q.id]);
+/** The Make turn of kind `make` on thread `id` still being written: unsettled, and asked in the last WRITING_MS. */
+const writing = (qs, answers, id, now, make = "idea") => unsettled(qs, answers, id, make).find(q => now - Date.parse(q.at) < WRITING_MS);
+
+/** Does the PM still hold thread `root`'s last answer (T281, D-T281)? Only when that answer names the session that wrote
+ *  it, that session is the PM's now (`pm.session`), and it hasn't been compacted since that question was asked
+ *  (`pm.state`'s stamps): a compaction during the answering turn, or before it rang, summarised the thread. */
+function remembers(qs, answers, root, pm) {
+  const last = threadOf(qs, root).at(-1), a = last && answers[last.id];
+  return !!(pm?.session && pm.state && a?.session === pm.session && unbrokenSince(pm.state, pm.session, last.at));
+}
 
 /** Respond (T105): the designer's response to thread `id`'s last answer, a question of its own (`followUp`: the
  *  thread's first). The first question's Done and Unarchive are cleared, so the new answer lands in Your work. Returns
- *  { q, ring } (ring: the text the PM is asked, the thread before it) or { error }. */
-export function addFollowUp(p, ids, id, text, at = new Date().toISOString()) {
+ *  { q, ring } (ring: the text the PM is asked) or { error }. The ring is the response alone, naming the thread, when
+ *  the PM that will hear it is the session that wrote the last answer and hasn't been compacted since (`pm`: { session:
+ *  the PM's live session id, state: the project's state folder }, T281); otherwise the thread before it. */
+export function addFollowUp(p, ids, id, text, at = new Date().toISOString(), pm = null) {
   const qs = list(p.questions), answers = answersOf(p.questionAnswers);
   const { why, root } = threadRefusal(qs, answers, id);
   if (why) return { error: why };
-  if (writing(qs, answers, root.id, Date.parse(at))) return { error: `${root.id}'s idea is being written` };
-  const ring = `Follow-up on ${root.id}. The thread so far, oldest first:\n\n${threadText(qs, answers, root.id)}\n\nThe designer now responds: ${text}`;
+  for (const make of Object.keys(MAKES)) if (writing(qs, answers, root.id, Date.parse(at), make)) return { error: `${root.id}'s ${make} is being written` };
+  const ring = remembers(qs, answers, root.id, pm) ? `Follow-up on ${root.id}. The designer now responds: ${text}`
+    : `Follow-up on ${root.id}. The thread so far, oldest first:\n\n${threadText(qs, answers, root.id)}\n\nThe designer now responds: ${text}`;
   writeJson(p.questions, qs.map(x => (x === root ? (({ done: _d, unarchived: _u, ...r }) => r)(x) : x)));
   return { q: addQuestion(p, ids, text, at, [], "", { followUp: root.id }), ring, root };
 }
 
-/** Make an idea (T105, D-T105): asks the PM for one To do idea written from thread `id`'s last answer. The question's
- *  own text is a short label (the board never shows it); the PM's reply becomes the idea (settleIdeas). A turn older
- *  than WRITING_MS with no answer is given up (dismissed) when it's asked again. Returns { q, ring, root } or { error }. */
-export function addMakeIdea(p, ids, id, at = new Date().toISOString()) {
+/** What each Make turn asks the PM (T105, T251), after "Make an idea from Q3: " / "Make a task from Q3: ". */
+const ASK = {
+  idea: (id) => `write one To do idea from your last answer in this thread, in the designer's voice, one to three sentences. `
+    + `Reply with only the idea's text: no preamble, no quotes, no offer. Don't queue or start anything: the board adds your reply to To do, linked to ${id}, and the designer edits it there.`,
+  task: (id) => `write one task from your last answer in this thread, in the designer's voice, one to three sentences: what to do, and where. `
+    + `Reply with only the task's text: no preamble, no quotes, no offer. Don't queue or start anything: the board adds your reply to Queued, linked to ${id}, as a card the designer queued; the usual rules about Queued apply.`,
+};
+
+/** Make an idea (T105, D-T105) or Make a task (T251, `make` "task"): asks the PM for one To do idea, or one Queued task,
+ *  written from thread `id`'s last answer. The question's own text is a short label (the board never shows it); the
+ *  PM's reply becomes the card (settleIdeas). A turn of that kind older than WRITING_MS with no answer is given up
+ *  (dismissed) when it's asked again. Returns { q, ring, root } or { error }. */
+export function addMake(p, ids, id, make, at = new Date().toISOString()) {
   const qs = list(p.questions), answers = answersOf(p.questionAnswers);
-  const { why, root } = threadRefusal(qs, answers, id);
+  const { why, root } = threadRefusal(qs, answers, id, make);
   if (why) return { error: why };
-  if (writing(qs, answers, root.id, Date.parse(at))) return { error: `${root.id}'s idea is being written` };
-  const stale = qs.filter(q => q.makeIdea === root.id && !q.dismissed && !q.idea && !q.failed && !answers[q.id]);
+  if (writing(qs, answers, root.id, Date.parse(at), make)) return { error: `${root.id}'s ${make} is being written` };
+  const stale = unsettled(qs, answers, root.id, make);
   if (stale.length) writeJson(p.questions, qs.map(x => (stale.includes(x) ? { ...x, dismissed: at } : x)));
-  const ring = `Make an idea from ${root.id}: write one To do idea from your last answer in this thread, in the designer's voice, one to three sentences. `
-    + `Reply with only the idea's text: no preamble, no quotes, no offer. Don't queue or start anything: the board adds your reply to To do, linked to ${root.id}, and the designer edits it there.`
-    + `\n\nThe thread, oldest first:\n\n${threadText(qs, answers, root.id)}`;
-  return { q: addQuestion(p, ids, `Make an idea from ${root.id}`, at, [], "", { makeIdea: root.id }), ring, root };
+  const label = `Make ${make === "idea" ? "an idea" : "a task"} from ${root.id}`;
+  const ring = `${label}: ${ASK[make](root.id)}\n\nThe thread, oldest first:\n\n${threadText(qs, answers, root.id)}`;
+  return { q: addQuestion(p, ids, label, at, [], "", { [MAKES[make].turn]: root.id }), ring, root };
 }
+export const addMakeIdea = (p, ids, id, at) => addMake(p, ids, id, "idea", at);
 
 /** A preamble line before the idea: a whole line that only leads in ("Here's the idea:", "The idea:", "Idea:") or a bare
  *  "Sure." / "Okay,". Never an ordinary first line ("The idea is to…", "OK files should…") or one leading into a list. */
@@ -153,36 +189,46 @@ export function ideaText(t) {
 }
 
 /**
- * The Make an idea turns the doorbell has answered become ideas (T105): each reply is added to To do linked to the
- * thread's first question (`question`, with that question's images still on disk), which is archived and linked to it
- * (`idea`), as Make an idea did (T69). An empty or overlong reply, or a thread no longer open for one, makes nothing:
- * the turn is marked `failed` and the thread is left as it was, Make an idea offered again. Run by the server before it
- * reads the state (state.mjs), so the reply never shows as an answer. Returns the ideas made.
+ * The Make turns the doorbell has answered become their cards (T105, T251): a Make an idea reply is added to To do, a
+ * Make a task reply to the end of Queued (next.json), each linked to the thread's first question (`question`, with that
+ * question's images still on disk), which is archived and linked to it (`idea`, `task`), as Make an idea did (T69). An
+ * empty or overlong reply, or a thread no longer open for one, makes nothing: the turn is marked `failed` and the thread
+ * is left as it was, its button offered again. Run by the server before it reads the state (state.mjs), so the reply
+ * never shows as an answer. `ring` gets the bell lines for the tasks queued (a "next" line each, as the designer's
+ * Queue rings), so the PM hears of them as of any queued card. Returns the cards made.
  */
-export function settleIdeas(p, at = new Date().toISOString()) {
+export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
   let qs = list(p.questions);
   const answers = answersOf(p.questionAnswers);
-  const due = qs.filter(q => q.makeIdea && !q.dismissed && !q.idea && !q.failed && typeof answers[q.id]?.text === "string");
-  const made = [];
+  const due = qs.filter(q => makeOf(q) && !q.dismissed && !q.idea && !q.task && !q.failed && typeof answers[q.id]?.text === "string");
+  const made = [], bells = [];
   for (const turn of due) {
+    const make = turn.makeIdea ? "idea" : "task", { made: field } = MAKES[make];
     const text = ideaText(answers[turn.id].text);
-    const root = byId(qs, turn.makeIdea);
-    const open = root && !root.dismissed && !root.idea && !root.archived;
+    const root = byId(qs, makeOf(turn));
+    // open: not dismissed, not made into this kind yet, and not archived unless a Make of the other kind archived it
+    const open = root && !root.dismissed && !root[field] && (!root.archived || root.idea || root.task);
     if (!text || text.length > IDEA_MAX || !open) { qs = qs.map(x => (x.id === turn.id ? { ...x, failed: at } : x)); continue; }
     const images = (Array.isArray(root.images) ? [...new Set(root.images)] : []).filter(i => typeof i === "string" && fs.existsSync(path.join(p.data, i))).slice(0, 4);
-    writeJson(p.todo, [...list(p.todo), { at, text, question: root.id, ...(images.length ? { images } : {}) }]);
-    const idea = numberAll(p).todo.findLast(x => x.question === root.id && x.at === at)?.id;
-    qs = qs.map(x => (x === root ? { ...x, archived: x.archived ?? at, ...(idea ? { idea } : {}) } : x.id === turn.id ? { ...x, ...(idea ? { idea } : {}), archived: at } : x));
-    made.push(idea);
+    const line = { at, text, question: root.id, ...(images.length ? { images } : {}) };
+    const file = make === "idea" ? p.todo : p.next;
+    writeJson(file, [...list(file), line]);
+    const numbered = numberAll(p)[make === "idea" ? "todo" : "next"];
+    const id = numbered.findLast(x => x.question === root.id && x.at === at)?.id;
+    qs = qs.map(x => (x === root ? { ...x, archived: x.archived ?? at, ...(id ? { [field]: id } : {}) } : x.id === turn.id ? { ...x, ...(id ? { [field]: id } : {}), archived: at } : x));
+    made.push(id);
+    if (make === "task") bells.push({ kind: "next", text, ...(id ? { id } : {}), question: root.id, ...(images.length ? { images: images.map(i => path.join(p.data, i)) } : {}) });
   }
   if (due.length) writeJson(p.questions, qs);
+  if (bells.length) ring(bells);
   return made;
 }
 
 /** The questions the board shows, oldest first, each with its answer when it has one: the list and the archive (an
  *  archived one is marked). A dismissed one never shows; a done one (T49's Done) leaves after a day unless archived.
  *  A thread (T105) shows as its first question: its responses under it (`thread`, each with its answer), and
- *  `writing` (when it was asked) while a Make an idea turn on it is being written. */
+ *  `writing` (when it was asked) while a Make an idea turn on it is being written, `writingTask` while a Make a task
+ *  turn is (T251). */
 export function questionsFor(p, now = Date.now()) {
   const answers = answersOf(p.questionAnswers);
   const all = list(p.questions).filter(q => q && typeof q.id === "string" && typeof q.text === "string");
@@ -191,11 +237,11 @@ export function questionsFor(p, now = Date.now()) {
     return a && typeof a.text === "string" ? { ...q, answer: { at: a.at, text: a.text } } : q;
   };
   return all
-    .filter(q => !q.followUp && !q.makeIdea)
+    .filter(q => !q.followUp && !makeOf(q))
     .filter(q => !q.dismissed)
     .filter(q => q.archived || q.unarchived || !q.done || now - Date.parse(q.done) < KEEP_DONE_MS)
     .map(q => {
-      const thread = threadOf(all, q.id).slice(1).map(shown), w = writing(all, answers, q.id, now);
-      return { ...shown(q), ...(thread.length ? { thread } : {}), ...(w ? { writing: w.at } : {}) };
+      const thread = threadOf(all, q.id).slice(1).map(shown), w = writing(all, answers, q.id, now), wt = writing(all, answers, q.id, now, "task");
+      return { ...shown(q), ...(thread.length ? { thread } : {}), ...(w ? { writing: w.at } : {}), ...(wt ? { writingTask: wt.at } : {}) };
     });
 }

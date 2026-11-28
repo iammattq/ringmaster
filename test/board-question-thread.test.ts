@@ -13,7 +13,7 @@ const byId = (id: string) => qs.find(q => q.id === id)!;
 const noop = () => {};
 const thread = (q: object) => renderToStaticMarkup(createElement(QuestionThread, { q: q as any }));
 const foot = (q: object) => renderToStaticMarkup(createElement(QuestionActions, {
-  q: q as any, onOpenIdea: noop, archive: noop, unarchive: noop, dismiss: noop, makeIdea: noop, respond: async () => true,
+  q: q as any, onOpenIdea: noop, archive: noop, unarchive: noop, dismiss: noop, makeIdea: noop, makeTask: noop, respond: async () => true,
 }));
 /** Each message's side and its id, in the order drawn. */
 const sides = (h: string) => [...h.matchAll(/data-message="(you|pm)" data-message-id="([^"]+)"/g)].map(m => `${m[1]}:${m[2]}`);
@@ -64,9 +64,9 @@ describe("the waiting and archived states (T230)", () => {
     expect(box(f)).toContain('disabled=""');
     expect(box(f)).toContain('placeholder="Waiting for the PM…"');
   });
-  it("answered: Make an idea, Archive, Dismiss, and the reply box under them, ready", () => {
+  it("answered: Make an idea, Make a task, Archive, Dismiss, and the reply box under them, ready", () => {
     const f = foot(byId("Q32"));
-    expect(buttons(f)).toEqual(["Make an idea", "Archive", "Dismiss", ""]);
+    expect(buttons(f)).toEqual(["Make an idea", "Make a task", "Archive", "Dismiss", ""]);
     expect(f).toMatch(/data-question-actions="answered"[^]*<textarea/);
     expect(box(f)).not.toContain("disabled");
     expect(f).toContain('aria-label="Send"');

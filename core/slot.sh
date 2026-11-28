@@ -37,37 +37,42 @@ main() {
   if ! flock -n 9; then echo "$full: another window already runs this slot; this one stops here."; return 0; fi
   # Ctrl-C reaches the running Claude; the loop itself carries on (a handler, not an ignore: Claude must not inherit it)
   trap ':' INT
-  local start; start="$(sed 's/.*) //' /proc/$$/stat | awk '{print $20}')"
-  state() { printf '{"loop":%s,"start":"%s","state":"%s","since":%s}\n' "$$" "$start" "$1" "$(date +%s%3N)" >"$statef.tmp" && mv -f "$statef.tmp" "$statef"; }
+  # this loop's start time, as core/proc.mjs gives it (the form slots.mjs compares against: /proc ticks, or ps's lstart)
+  local start; start="$(node "$(core)/proc.mjs" start $$)"
+  # the time in ms and as ISO 8601 with the zone's offset, the same as GNU date's +%s%3N and -Is, on BSD date and bash
+  # 3.2 too (T269): EPOCHREALTIME is bash 5's, so node then
+  now_ms() { if [ -n "${EPOCHREALTIME:-}" ]; then local t="${EPOCHREALTIME/[.,]/}"; echo "${t:0:${#t}-3}"; else node -e 'process.stdout.write(String(Date.now()))'; fi; }
+  now_iso() { local d; d="$(date +%Y-%m-%dT%H:%M:%S%z)"; echo "${d%??}:${d:${#d}-2}"; }
+  state() { printf '{"loop":%s,"start":"%s","state":"%s","since":%s}\n' "$$" "$start" "$1" "$(now_ms)" >"$statef.tmp" && mv -f "$statef.tmp" "$statef"; }
   title() { printf '\e]0;%s\a' "$1"; }
   free() { state free; title "$full · free"; printf '\n%s · free (since %s)\n' "$full" "$(date +%H:%M)"; }
   free
   while :; do
     # an assignment that failed waits until it (or the harness) changes
-    local key=""; [ -f "$a" ] && key="$(stat -c %Y.%s "$a" 2>/dev/null)/$(readlink -f "$(core)")"
+    local key=""; [ -f "$a" ] && key="$(stat -c %Y.%s "$a" 2>/dev/null || stat -f %m.%z "$a" 2>/dev/null)/$(readlink -f "$(core)")"
     if [ -f "$a" ] && [ "$key" != "$failed" ] && mv -f "$a" "$run" 2>/dev/null; then
       local sh
       if ! sh="$(node "$(core)/slots.mjs" shell "$run")"; then
         mv -f "$run" "$a" 2>/dev/null
         failed="$key"
-        printf '%s error the assignment could not be read (core %s); it stays in %s\n' "$(date -Is)" "$(core)" "$a" >>"$logf"
+        printf '%s error the assignment could not be read (core %s); it stays in %s\n' "$(now_iso)" "$(core)" "$a" >>"$logf"
         echo "$full: the assignment couldn't be read (core $(core)); it stays in $a and is tried again when it changes."
         free; continue
       fi
       failed=""
       state running
-      printf '%s start %s\n' "$(date -Is)" "$(node -e 'try{process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).sid??"")}catch{}' "$run")" >>"$logf"
+      printf '%s start %s\n' "$(now_iso)" "$(node -e 'try{process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).sid??"")}catch{}' "$run")" >>"$logf"
       (
         exec 9>&-  # the lock stays with the loop: nothing Claude starts may hold it
         for v in $(env | grep -o '^CLAUDE[A-Z_]*'); do unset "$v"; done
         eval "$sh"
         title "$full · $branch"
         # "<pid> <start time>": exec keeps both, so the file names this Claude, and only it, from its launch
-        bash -c 'read -r l </proc/$$/stat; read -ra f <<<"${l##*) }"; echo "$$ ${f[19]}" >"$0"; exec "$@"' "$pidf" "${cmd[@]}"
+        bash -c 'echo "$$ $(node "$1" start $$)" >"$0"; shift; exec "$@"' "$pidf" "$(core)/proc.mjs" "${cmd[@]}"
       )
       rc=$?
       rm -f "$pidf" "$run"
-      printf '%s exit %s\n' "$(date -Is)" "$rc" >>"$logf"
+      printf '%s exit %s\n' "$(now_iso)" "$rc" >>"$logf"
       printf '\n[claude exited with %s]\n' "$rc"
       free
       continue

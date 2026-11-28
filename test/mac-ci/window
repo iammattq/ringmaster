@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# ringmaster mac-ci stand-in terminal (T279): the machine config's `terminal` for the member check, a window with no
+# screen. core/open-window runs `<terminal> <command…>` in the window's folder, detached in a session of its own; this
+# records its pid (the session's, so check.sh can end it and all it started), the command, and its output in
+# ~/.ci-window/, then runs the command as the window would.
+dir="${CI_WINDOW_DIR:-$HOME/.ci-window}"
+mkdir -p "$dir"
+n="$(date +%s)-$$"
+echo "$$" >"$dir/$n.pid"
+printf '%s\n' "$PWD" "$*" >"$dir/$n.cmd"
+exec "$@" >"$dir/$n.log" 2>&1 </dev/null

@@ -32,7 +32,7 @@ function firstTurn(prompt: string) {
 
 describe("the /ask exemption on a fresh session's first turn (T202)", () => {
   it("sends nothing back, a board 26 minutes old included", () => {
-    write(data("team-status.json"), { updated: new Date(Date.now() - 26 * 60_000).toISOString(), people: [], done: [] });
+    write(data("team-status.json"), { updated: new Date(Date.now() - 26 * 60_000).toISOString(), people: [{ who: "eng1", now: "T1: x" }], done: [] });
     const f = firstTurn(FRAME + Q234);
     expect(turnPrompt(f)).toBe(FRAME + Q234);
     expect(guard({ transcript_path: f, last_assistant_message: ANSWER, session_id: "s-new" })).toBe("");

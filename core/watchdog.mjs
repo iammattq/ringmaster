@@ -12,7 +12,9 @@
 // "/tmp/locks/heavy*.who"); a person whose name starts one of those files' text is busy, not silent. So is a person
 // with a `ringmaster heavy` job started from its worktree, waiting for a slot or running (heavy.mjs's job cards, T96):
 // its watch.json entry says so ("waiting for the PC", "tests running on the PC"); a job waiting or running past an hour
-// no longer covers it, and the silent alarm comes back naming the job. A job never hides a closed window or a permission
+// no longer covers it, and the silent alarm comes back naming the job. A job whose link to the PC dropped (T284, its card
+// marked lost) covers nothing: its entry says "lost the PC after 41 min" with `lost: true`, for the PM to restart it,
+// and the silent alarm names it. A job never hides a closed window or a permission
 // prompt. Whether a session sits at a permission prompt comes from the machine's `promptStates` folder (a desktop
 // hook's session files), if set, or from its permission item on the queue (core/permission.mjs, HF6); its alarm then says "eng1 waiting for permission:
 // <command>", the command from that item, else the call its transcript has no result for. A permission item whose hook
@@ -42,6 +44,9 @@
 // A heavy job that has held a slot (running) for 2 hours raises its own alarm, W-slot-<pid>, naming the job
 // and its member (T117).
 //
+// The laptop pinned (T298, core/load.mjs): while its 5-minute load average is over its core count, one alarm,
+// W-laptop-load, naming the top 5 processes by CPU and whose they are; gone the first tick the average is back under.
+//
 // The designer's answers left unrung 5 minutes (T124): one alarm, W-unrung, until each rings or is answered.
 //
 // A member's Bash-tool shell waiting over an hour (until-loops, tail -f) is named once under its card (T117,
@@ -65,9 +70,10 @@ import { ANSWERS, BOARD, CLAUDE_PROJECTS, CONFIG, DISMISSED, INBOX, MACHINE, PM_
 import { notDismissed, readJson, runKey, writeJson, localIso } from "./queue-lib.mjs";
 import { freeMerged, heldSlots, jobs, longSlots, notePc, pcDownItem, probePc } from "./heavy.mjs";
 import { busyLabels } from "./busy.mjs";
+import { proc } from "./proc.mjs";
 import { contextRuns } from "./context-warning.mjs";
 import { isFinished } from "./pool.mjs";
-import { flagShells, lastAll, liveSessions, longShells, resumable, sweep, tmpClean } from "./sessions.mjs";
+import { entries as registry, flagShells, lastAll, liveSessions, longShells, resumable, sweep, tmpClean } from "./sessions.mjs";
 import { running } from "./tool-guard.mjs";
 import { asks, callText, cut, pendingCall, pendingUse, pruneDead } from "./permission.mjs";
 import { watchMain } from "./notices.mjs";
@@ -75,12 +81,17 @@ import { redItem, redRun } from "./suite.mjs";
 import { briefCodes, leadingCodes } from "./board/progress.mjs";
 import { unrungAnswers, unrungItem } from "./doorbell-check.mjs";
 import { boardHandovers, incident, watchIncidents } from "./metrics-events.mjs";
+import { laptopLoad, pinnedItem, topProcs } from "./load.mjs";
 import { DATA } from "./paths.mjs";
 import { summary as codexSummary } from "./codex.mjs";
 import { agyOf, allowanceWords } from "./agy-member.mjs";
 import { slotClaude } from "./slots.mjs";
+import { label as agentLabel, status as launchdStatus } from "./launchd.mjs";
 
 needProject();
+// macOS (T272): the board runs as a launchd agent; RINGMASTER_OS stands in (tests)
+const MAC = (process.env.RINGMASTER_OS || process.platform) === "darwin";
+const BOARD_AGENT = { name: agentLabel("board"), count: "runs" };
 const SILENT_MIN = 15;
 // a heavy job covers its member this long; past it, the job may be hung
 const JOB_MAX_MIN = 60;
@@ -110,22 +121,14 @@ function jobOf(tree) {
   const j = heavyJobs.filter(x => { const r = real(x.tree); return r === t || r.startsWith(t + "/"); }).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))[0];
   if (!j) return null;
   const where = j.machine === "pc" ? "the PC" : "the laptop";
+  // a job whose link to the PC dropped (T284): its card says so, and it no longer covers silence
+  if (j.state === "lost") return { ...j, mins: Math.max(0, Math.round((now - Date.parse(j.since)) / 60000)), words: j.lost || "lost the PC" };
   const words = j.state === "running" ? `${j.kind === "suite" ? "tests" : j.kind || "job"} running on ${where}` : `waiting for ${where}`;
   return { ...j, mins: Math.max(0, Math.round((now - Date.parse(j.since)) / 60000)), words };
 }
 
-/** Claude processes and their folders. */
-function claudes() {
-  const out = [];
-  for (const pid of fs.readdirSync("/proc")) {
-    if (!/^\d+$/.test(pid)) continue;
-    try {
-      if (fs.readFileSync(`/proc/${pid}/comm`, "utf8").trim() !== "claude") continue;
-      out.push({ pid: Number(pid), cwd: fs.readlinkSync(`/proc/${pid}/cwd`) });
-    } catch {}
-  }
-  return out;
-}
+/** Claude processes and their folders (core/proc.mjs). */
+const claudes = () => proc.claudes();
 /** What the desktop's session hook last recorded for sessions in a folder (state "waiting" = at a permission prompt). */
 function hookStates(tree) {
   if (!sessionsDir) return [];
@@ -172,9 +175,11 @@ function forDesigner(codes) {
 }
 
 /** ringmaster-board.service's NRestarts now (T180), read in the machine's Ringmaster project alone (the board is the
- *  machine's, so one project logs it); null elsewhere or when it can't be read. WATCHDOG_SYSTEMCTL overrides the command. */
+ *  machine's, so one project logs it); null elsewhere or when it can't be read. WATCHDOG_SYSTEMCTL overrides the command.
+ *  On a Mac (T272), the launchd agent's runs: its starts since it was loaded, which rise as NRestarts does. */
 function boardRestarts() {
   if (!MACHINE.source || real(MACHINE.source) !== real(PROJECT)) return null;
+  if (MAC) { const s = launchdStatus("board"); return s.state === "not-loaded" ? null : s.runs; }
   try {
     const out = execFileSync(process.env.WATCHDOG_SYSTEMCTL || "systemctl", ["--user", "show", "-p", "NRestarts", "--value", "ringmaster-board.service"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).trim();
     return /^\d+$/.test(out) ? Number(out) : null;
@@ -239,26 +244,31 @@ for (const p of board.people ?? []) {
   const state = !p.now ? "idle" : done ? "done" : !alive ? "stopped" : prompt ? "at a prompt" : parked ? "parked" : quiet < 5 ? "active" : quiet < SILENT_MIN ? "quiet" : "silent";
   const job = jobOf(p.tree);
   // it covers silence only: a member whose Claude exited, or at a permission prompt, still raises that alarm
-  const jobOk = !!job && job.mins < JOB_MAX_MIN && alive && !prompt;
+  const jobOk = !!job && job.state !== "lost" && job.mins < JOB_MAX_MIN && alive && !prompt;
+  const lostJob = job?.state === "lost" ? job : null;
   const isBusy = jobOk || busy.some((h) => h.toLowerCase().startsWith(name.toLowerCase()));
   // a shell of its Claude's waiting over an hour (T117): one line under its card, each shell once; not after its done
   if (alive && !done) for (const c of procs.filter(c => c.cwd === p.tree)) {
     try { flagShells(name, longShells(c.pid), { now, dry: process.argv.includes("--dry") }); } catch (e) { console.error("watchdog: shell check failed:", e); }
   }
-  people[name] = { state, lastSeen: lastSeen ? localIso(new Date(lastSeen)) : null, alive, branch: g.branch, ...(isBusy ? { busy: true } : {}), ...(jobOk ? { job: job.words } : {}), ...(parked ? { parked: parkWhy } : {}), ...(agy ? { agent: "agy", allowance: allowanceWords() } : {}) };
+  people[name] = { state, lastSeen: lastSeen ? localIso(new Date(lastSeen)) : null, alive, branch: g.branch, ...(isBusy ? { busy: true } : {}), ...(jobOk ? { job: job.words } : lostJob ? { job: lostJob.words, lost: true } : {}), ...(parked ? { parked: parkWhy } : {}), ...(agy ? { agent: "agy", allowance: allowanceWords() } : {}) };
   // a parked member's Claude exiting or sitting at a prompt still raises that alarm; silence doesn't
   if (p.now && !done && !isBusy && quiet >= SILENT_MIN && !(parked && alive && !prompt)) {
     const mins = lastSeen ? Math.round(quiet) : null;
-    const why = !alive ? (agy ? "its agy run has ended without a done (each agy run is one headless turn)" : "its Claude process isn't running (the window was closed or crashed)")
-      : prompt ? `it is waiting at a permission prompt${asked ? ` to run: ${asked}` : ""}${ask ? ` (Allow or Deny it on the board, ${ask.id}, or in its window)` : ""}`
+    // a hidden member (T289) has no window: its screen is Watch on its board card, or its tmux session
+    const tmux = registry().find(e => e.name === name)?.tmux;
+    const look = tmux ? "Watch it on the board" : "check its window";
+    const why = !alive ? (agy ? "its agy run has ended without a done (each agy run is one headless turn)" : `its Claude process isn't running (${tmux ? "its tmux session was closed" : "the window was closed"} or crashed)`)
+      : prompt ? `it is waiting at a permission prompt${asked ? ` to run: ${asked}` : ""}${ask ? ` (Allow or Deny it on the board, ${ask.id}, or ${tmux ? "in its tmux session" : "in its window"})` : ""}`
+      : lostJob ? `its ${job.kind || "heavy"} job ${job.label} ${job.words} (ringmaster heavy exited 76): check the PC answers, then run it again`
       : job ? `its ${job.kind || "heavy"} job ${job.label} has been ${job.state} ${job.mins} minutes, past the hour a job normally takes: it may be hung (ringmaster heavy, pid ${job.pid})`
       : "it may be at a usage limit, waiting for an answer, or stuck";
     memberAlarms.add(`W-${name}`);
     runs.push({
       id: `W-${name}`,
-      title: prompt ? `${name} waiting for permission: ${asked ? cut(asked) : "check its window"}`
-        : `${name} silent ${mins === null ? "" : mins + " min"}: ${alive && job ? `its job ${job.label} has been ${job.state} ${job.mins} min` : "check its window"}`.replace("  ", " "),
-      what: `${name} has a task (${p.now}) but hasn't done anything for ${mins === null ? "a long time" : mins + " minutes"}: ${why}. Its window is "${name} · ${g.branch}".`,
+      title: prompt ? `${name} waiting for permission: ${asked ? cut(asked) : look}`
+        : `${name} silent ${mins === null ? "" : mins + " min"}: ${lostJob ? `its job ${job.label} ${job.words}` : alive && job ? `its job ${job.label} has been ${job.state} ${job.mins} min` : look}`.replace("  ", " "),
+      what: `${name} has a task (${p.now}) but hasn't done anything for ${mins === null ? "a long time" : mins + " minutes"}: ${why}. ${tmux ? `It runs hidden: Watch on its card, or tmux -L ${tmux.server} attach -t ${tmux.session}` : `Its window is "${name} · ${g.branch}"`}.`,
       // resume only this task's own conversation (its recorded id, MP1): none recorded for this branch, no command
       commands: alive || !resumable(name, g.branch, "-").session ? [] : [`${agy ? "AGENT=agy " : ""}CONTINUE=1 ringmaster team ${name} ${g.branch} ${lastAll()[name].task}`],
       // the Not now key (queue-lib runKey, T101): one per member and kind, whatever the minutes say, so a Not now on a
@@ -274,6 +284,13 @@ for (const p of board.people ?? []) {
 
 // A heavy job holding a slot over 2 hours (T117, heavy.mjs longSlots): one alarm per job, naming it and its member.
 runs.push(...longSlots(heavyJobs, memberOf, now));
+
+// The laptop pinned (T298, core/load.mjs): the 5-minute load average over the core count, naming the top processes by
+// CPU; in the machine's Ringmaster project alone, the laptop being the machine's.
+if (MACHINE.source && real(MACHINE.source) === real(PROJECT)) {
+  try { const load = laptopLoad(); const item = pinnedItem(load, load.load5 > load.cores ? topProcs(MACHINE.projects ?? []) : []); if (item) runs.push(item); }
+  catch (e) { console.error("watchdog: the laptop's load not read:", e); }
+}
 
 // The PC-down item (heavy.mjs): while `ringmaster heavy` last found the PC down, look again (2 s over SSH), so the item
 // and the laptop's leave to run heavy jobs (tool-guard.mjs, D262) end within a tick of the PC answering. --dry only reads.
@@ -331,7 +348,7 @@ if (!dry) {
   const file = `${STATE}/incidents.json`;
   const raised = all.filter(r => r.id === "W-pm-prompt" || memberAlarms.has(r.id)).map(r => ({ id: r.id, title: r.title }));
   const restarts = boardRestarts();
-  const { incidents, keep } = watchIncidents(readJson(file, {}), raised, restarts, restarts === null ? null : boardHandovers());
+  const { incidents, keep } = watchIncidents(readJson(file, {}), raised, restarts, restarts === null ? null : boardHandovers(), MAC ? BOARD_AGENT : undefined);
   for (const i of incidents) incident(DATA, i.area, i.what);
   try { fs.mkdirSync(STATE, { recursive: true }); writeJson(file, keep); } catch (e) { console.error("watchdog: incidents.json not written:", e); }
 }

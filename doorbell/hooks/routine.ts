@@ -17,8 +17,9 @@ import type { Paths } from './paths'
 // - An act waits in STATE/bell-pending.json until the PM is idle (no main-loop turn running), then runs; a restart runs
 //   what was left there. Its answers are marked rung only once it has finished or rung.
 // - Commands run by argument vector ($.process.run: no shell, so an answer's words never reach one), through the current
-//   harness's bin/ringmaster (whose flock keeps a merge or answer by hand from overlapping), under `timeout`, which
-//   kills the whole process group. --expect makes the command refuse when the designer has changed the answer since.
+//   harness's bin/ringmaster (whose flock keeps a merge or answer by hand from overlapping), under core/timeout.mjs
+//   (timeout(1) in node, T269), which kills the whole process group. --expect makes the command refuse when the
+//   designer has changed the answer since.
 // - A command that fails rings the PM with its last step and its stop line, the answer left for the PM.
 // - An act that goes through rings the PM too (T128, D-routineWake), the digest line as its prompt, when the PM waits on
 //   it: a release is at go (the designer said go: a version releasing in releases.json), or an item it went through on is marked
@@ -159,7 +160,7 @@ export async function runAct($: EngineInterface, p: Paths, a: Act): Promise<{ di
     : ['answer', a.id, '--expect', a.answers[0]![1]]
   const shown = a.kind === 'merge' ? `ringmaster merge ${a.branch} ${a.id}` : `ringmaster answer ${a.id}`
   let r: { exitCode: number; stdout: string; stderr: string }
-  try { r = await $.process.run(['timeout', '-k', '10', String(secs), p.bin, ...words], { cwd: p.project, timeoutMs: (secs + 20) * 1000 }) }
+  try { r = await $.process.run(['node', p.timeout, '-k', '10', String(secs), p.bin, ...words], { cwd: p.project, timeoutMs: (secs + 20) * 1000 }) }
   catch (e) { r = { exitCode: 124, stdout: '', stderr: e instanceof Error ? e.message : String(e) } }
   const outLines = r.stdout.split('\n').map(l => l.trim()).filter(Boolean)
   if (r.exitCode === 0) {
@@ -282,7 +283,7 @@ export async function checkinDue($: EngineInterface, p: Paths): Promise<string> 
   due = nextCheckin(now)
   let out = '', failed = ''
   try {
-    const r = await $.process.run(['timeout', '-k', '5', '50', p.bin, 'checkin', '--ring'], { cwd: p.project, timeoutMs: 60_000 })
+    const r = await $.process.run(['node', p.timeout, '-k', '5', '50', p.bin, 'checkin', '--ring'], { cwd: p.project, timeoutMs: 60_000 })
     if (r.exitCode === 0) out = r.stdout.trim()
     else failed = r.exitCode === 124 ? 'timed out after 50 s' : r.stderr.trim().split('\n')[0] || `exit ${r.exitCode}`
   } catch (e) { failed = e instanceof Error ? e.message : String(e) }

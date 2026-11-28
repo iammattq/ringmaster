@@ -12,6 +12,8 @@
 //   GET  /__fixture/bells                      the bell lines the actions would ring (start and queue, with images)
 //   POST /__fixture/assets {"broken": true}    /assets/ answers 404 (a reload onto a page whose assets aren't there, T62)
 //   GET  /__fixture/client-errors              what the page posted to /api/client-error (T62)
+//   POST /__fixture/withdraw {"id", "why", "repost"?: {"id", "title"}}   the PM withdraws a decide (its pm-log line, as
+//                                              `ringmaster withdraw` writes it), and re-posts it under a new id (T292)
 //   POST /__fixture/reset                      sample-app's state as it loaded, the actions undone (T213: a check that changes it, then frames)
 // A project it doesn't know answers /api/state with 404 { ok: false, error }, as the real server does (T62).
 // A to-do's images (T23) go through the real server's rules (core/board/actions.mjs saveImage): POST /api/upload keeps
@@ -116,6 +118,12 @@ const server = http.createServer((req, res) => {
       if (url.pathname === '/__fixture/fail-next') failNext = true;
       if (url.pathname === '/__fixture/assets') assetsBroken = !!JSON.parse(body || '{}').broken;
       if (url.pathname === '/__fixture/pair') { const pair = load('pair.json'), q = states['sample-app'].queue; states['sample-app'] = { ...states['sample-app'], queue: { ...q, decide: [...q.decide, ...pair.decide], look: [...q.look, ...pair.look] } }; push('sample-app'); }
+      if (url.pathname === '/__fixture/withdraw') {
+        const { id, why, repost } = JSON.parse(body || '{}'), st = states['sample-app'], q = st.queue, old = q.decide.find(d => d.id === id);
+        const decide = q.decide.filter(d => d.id !== id).concat(old && repost ? [{ ...old, ...repost }] : []);
+        states['sample-app'] = { ...st, queue: { ...q, decide }, pmLog: [{ at: new Date().toISOString(), text: `Withdrew ${id} (${old?.title ?? ''}): ${why}`, kind: 'other' }, ...(st.pmLog ?? [])].slice(0, 5) };
+        push('sample-app');
+      }
       if (url.pathname === '/__fixture/reset') { states['sample-app'] = moved(raw); push('sample-app'); }
       if (url.pathname === '/__fixture/solo') for (const n of Object.keys(states)) { states[n] = { ...states[n], projects: states[n].projects.filter(p => p.name === n) }; push(n); }
       res.writeHead(204); res.end();

@@ -65,6 +65,9 @@ describe("ringmaster team: one window per member", () => {
   const teamSh = (extra: Record<string, string> = {}) => spawnSync("bash", [CORE + "/team.sh", "eng1", "feature/x", "-"], { env: env(extra), encoding: "utf8" });
 
   it("refuses a second eng1 in its worktree, saying which unit and what it's doing; REPLACE=1 closes the old one first", () => {
+    // a project with its first save on main, which team needs before anything (T282)
+    const git = (...a: string[]) => spawnSync("git", ["-C", repo, ...a], { encoding: "utf8" });
+    git("init", "-q", "-b", "main"); git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
     register("eng1");
     probe({ eng1: { ...IDLE, since: Date.now() - 5 * min } });
     const r = teamSh();
@@ -94,7 +97,7 @@ describe("ringmaster team: the session carries the project name (T41)", () => {
     put(dir + "/machine.json", { terminal: dir + "/term" });
     const r = spawnSync("bash", [CORE + "/team.sh", "eng9", "feature/x", "-"], { env: env(), encoding: "utf8" });
     expect(r.status).toBe(0);
-    for (let i = 0; i < 50 && !fs.existsSync(dir + "/argv"); i++) spawnSync("sleep", ["0.1"]); // setsid -f: the terminal starts after team.sh returns
+    for (let i = 0; i < 50 && !fs.existsSync(dir + "/argv"); i++) spawnSync("sleep", ["0.1"]); // detached (core/detach.mjs): the terminal may start after team.sh returns
     const argv = fs.readFileSync(dir + "/argv", "utf8").split("\n");
     expect(argv[argv.indexOf("--name") + 1]).toBe("proj-eng9");
     expect(argv.some(a => a.startsWith("You are proj-eng9 (eng9 on the board) on the proj team."))).toBe(true);
@@ -198,7 +201,8 @@ describe("slots (T103): the window stays, only the Claude ends", () => {
 
   it("endClaude ends only the process recorded at launch: a start time that differs ends nothing, forced or not", async () => {
     const { endClaude } = await import("../core/sessions.mjs");
-    const { procStart } = await import("../core/slots.mjs");
+    const { proc } = await import("../core/proc.mjs");
+    const procStart = proc.start;
     const p = spawn("sleep", ["30"]);
     const real = procStart(p.pid!);
     expect(real).toBeTruthy();

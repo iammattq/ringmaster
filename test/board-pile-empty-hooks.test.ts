@@ -29,3 +29,13 @@ it.each([[["a"], [], "Nothing here"], [[], ["a"], "a"]])("a pile going from %j t
   await act(async () => root.render(pile(to)));
   expect(el.textContent).toContain(shows);
 });
+
+// T252: the pile tells which card is face up (its top), and none once it leaves the page
+it("a pile tells onShown its top card, and nothing as it goes (T252)", async () => {
+  const told: string[][] = [];
+  const el = doc.createElement("div"), root = createRoot(el as never);
+  await act(async () => root.render(h(CardStack<string>, { variant: "pile", label: "Your work", items: ["a", "b", "c"], getKey: s => s, renderItem: s => h("i", null, s), onShown: k => told.push(k) })));
+  expect(told.at(-1)).toEqual(["a"]);
+  await act(async () => root.unmount());
+  expect(told.at(-1)).toEqual([]);
+});

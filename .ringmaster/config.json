@@ -7,5 +7,7 @@
     "harness2",
     "lev"
   ],
-  "suite": "pnpm test"
+  "suite": "pnpm test",
+  "publicRepo": "https://github.com/iammattq/ringmaster",
+  "publicAuthor": "iammattq <2602204+iammattq@users.noreply.github.com>"
 }

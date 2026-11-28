@@ -93,13 +93,14 @@ describe("(3) the tool guard reads the command being run, not text quoted inside
   it("still refuses the PM a real test run or typecheck, however it is wrapped (D261)", () => {
     for (const c of RUNS) expect(bash(c), c).toContain("the member runs it on the PC and reports (D261)");
   });
-  it("members: quoted text passes, a whole suite still goes to the PC, a heavy run on the PC still goes", () => {
+  it("members: quoted text passes, a whole suite and a test run still go to the PC, a heavy run on the PC still goes", () => {
     for (const c of SAFE) expect(bash(c, {}), c).toBe("");
     for (const c of ["npx vitest run", "pnpm test", "bash -c 'cd board && npx vitest run'", `echo "$(pnpm test)"`, "cd x\npnpm build", "bash <<'EOF'\npnpm test\nEOF"])
       expect(bash(c, {}), c).toContain("on the laptop while the PC is up");
     expect(bash(`node -e "require('playwright').chromium.launch()"`, {})).toContain("No headless browsers");
     expect(bash("node - <<'EOF'\nrequire('puppeteer').launch()\nEOF", {})).toContain("No headless browsers");
-    for (const c of ["pnpm vitest run --maxWorkers=2 test/a.test.ts", "ringmaster heavy t --kind suite --on pc npx vitest run", "ringmaster heavy \"t 1\" --on pc pnpm test"])
+    expect(bash("pnpm vitest run --maxWorkers=2 test/a.test.ts", {})).toContain("No test runs");
+    for (const c of ["ringmaster heavy t --kind suite --on pc npx vitest run", "ringmaster heavy \"t 1\" --on pc pnpm test"])
       expect(bash(c, {}), c).toBe("");
   });
   it("leaves the PM's other refusals as they were: a team-status.json write", () => {

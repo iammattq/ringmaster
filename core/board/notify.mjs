@@ -50,11 +50,11 @@ export function workItems(p) {
   // the answers to the designer's questions (T49): answered, not yet done, archived or dismissed (T69)
   if (p.questions) {
     const qa = obj(readJson(p.questionAnswers, {}));
-    // a response's answer (T105) is open while its thread's first question is; a Make an idea turn's reply is an idea, not an answer
+    // a response's answer (T105) is open while its thread's first question is; a Make an idea (or Make a task, T251) turn's reply is a card, not an answer
     const qs = arr(readJson(p.questions, [])), byId = new Map(qs.map(q => [q?.id, q]));
     for (const q of qs) {
       const first = q?.followUp ? byId.get(q.followUp) : q;
-      if (q && !q.makeIdea && first && answerOpen(first) && answerOpen(q) && typeof qa[q.id]?.text === "string") add("Answer", q.id, q.text);
+      if (q && !q.makeIdea && !q.makeTask && first && answerOpen(first) && answerOpen(q) && typeof qa[q.id]?.text === "string") add("Answer", q.id, q.text);
     }
   }
   return out;

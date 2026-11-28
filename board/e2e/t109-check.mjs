@@ -7,10 +7,10 @@
 //     named "<Column>, <count>" (In progress by its words); the current pill's icon in --color-text-link, the others
 //     muted (--color-text-muted); no + in the pills' row
 //   - each column, tapped to by its pill: its head (section[aria-label] > header.col-head) with its glyph (the pill's),
-//     its name and count (the pill's number); Ideas' head has the +, In progress's the pool gear; the head's computed
+//     its name and count (the pill's number); Ideas' head has no + (T259), In progress's the pool gear; the head's computed
 //     type, height and padding equal desktop's head of the same column at 1440
 //   - paging: a pill tap moves the column into view and marks the pill current; a swipe pages to the next column
-//   - the + on Ideas' head opens Add idea
+//   - the add menu's New idea opens its form (T259; was the + on Ideas' head)
 // Captures into <out>: full page and the strip crop per width and mode (before's too, given <before's dist>); each
 // column's phone head beside desktop's head (head-<column>-<mode>.png); the paging in motion, a frame every ~70 ms of a
 // pill tap and of a swipe (motion-*/); the Releases page (releases-<w>-<mode>.png). PASS/FAIL into <out>/results.txt.
@@ -18,6 +18,8 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { openAdd, closeAdd, isOpen, FIELD } from './add-menu.mjs';
+import { openRail } from './rail.mjs';
 
 const out = path.resolve(process.argv[2] ?? 't109-out'), dist = path.resolve(process.argv[3] ?? 'dist-sample');
 const beforeDist = process.argv[4] ? path.resolve(process.argv[4]) : null;
@@ -74,6 +76,7 @@ const film = async (p, dir, act, ms = 900) => {
 };
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
+openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 const after = await serve(dist), before = beforeDist ? await serve(beforeDist) : null;
 try {
   // desktop's heads, the reference
@@ -127,7 +130,7 @@ try {
       check(`${tag}: ${n}'s pill is named "${n}, ${i < 2 ? num : num + ' workers working…'}"`, named === 1);
       if (!h) { check(`${tag}: ${n} has its head`, false); continue; }
       check(`${tag}: ${n}'s head: glyph ${h.glyph} (the pill's ${x.glyph}), name "${h.name}", count "${h.count}"`, h.glyph === x.glyph && h.name === n && h.count.startsWith(num));
-      if (n === 'Ideas') check(`${tag}: Ideas' head has the +`, h.plus);
+      if (n === 'Ideas') check(`${tag}: Ideas' head has no + (T259: New idea is in the add menu)`, !h.plus);
       if (n === 'In progress') check(`${tag}: In progress's head has the pool gear, as desktop's (${h.buttons.join(', ')})`, JSON.stringify(h.buttons) === JSON.stringify(desk[mode][n]?.buttons));
       const d = desk[mode][n]?.look;
       check(`${tag}: ${n}'s head looks as desktop's (height, padding, gap, type)`, !!d && JSON.stringify(h.look) === JSON.stringify(d), { phone: h.look, desktop: d });
@@ -152,11 +155,11 @@ try {
       check(`${tag}: a swipe pages to Queued`, (await pills(p)).pills[1].current);
     }
 
-    // the + on Ideas' head opens Add idea
+    // the add menu's New idea opens its form (T259; was the + on Ideas' head and its Add idea dialog)
     await pill(p, 'Ideas').tap(); await pause(1000);
-    await p.locator('section[aria-label="Ideas"] > header [aria-label="Add idea"]').tap(); await pause(1000);
-    check(`${tag}: the + on Ideas' head opens Add idea`, await p.getByRole('dialog').isVisible());
-    await p.keyboard.press('Escape'); await pause(800);
+    const form = await openAdd(p, 'idea', l => l.tap());
+    check(`${tag}: the add menu's New idea opens its form`, await isOpen(p) && await form.locator(FIELD.idea).isVisible());
+    await closeAdd(p);
 
     // the Releases page: no pills, its "← Work board" link (PM: OK)
     await p.getByRole('button', { name: 'More' }).tap(); await pause(400);

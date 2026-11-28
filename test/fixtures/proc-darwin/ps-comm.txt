@@ -1,0 +1,14 @@
+    1 /sbin/launchd
+  512 /Applications/Ghostty.app/Contents/MacOS/ghostty
+  600 -zsh
+  700 /Users/d/.local/share/claude/versions/2.1.330
+  710 /bin/zsh
+  711 /bin/zsh
+  720 sleep
+  721 node
+  730 node
+  800 /opt/homebrew/bin/claude
+  900 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+  950 <defunct>
+  960 node
+  990 /usr/libexec/trustd

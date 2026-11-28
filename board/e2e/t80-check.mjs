@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// T80's checks: Ask a question takes images as Add idea does (a paste anywhere in the dialog, Add image's picker,
+// T80's checks: New question (the add menu, T259) takes images as New idea does (a paste anywhere in the form, Add image's picker,
 // thumbnails with an ×); the question's card says "2 images"; its dialog shows the thumbnails, each opening full size
 // in a new tab; a waiting one opens read only (the question, its images, "Waiting for the PM"); Make an idea carries them to the idea. On the sample preview with ?questions=t80 (T49's Q3 answered with
 // two images, Q4 waiting with one), at 1440×900 (mouse) and 402×874 (touch), dark and light. Shots into
@@ -9,6 +9,8 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { openAdd, closeAdd, sendOf, isOpen, FIELD } from './add-menu.mjs';
+import { openRail } from './rail.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname), dist = path.join(here, '..', 'dist-sample');
 const out = path.resolve(process.argv[2] ?? 't80-out');
@@ -26,6 +28,7 @@ const results = [], errors = [], pause = ms => new Promise(r => setTimeout(r, ms
 const shotFile = path.join(here, 'fixture', 'screenshot.jpg'), targetB64 = fs.readFileSync(path.join(here, 'fixture', 'target.jpg')).toString('base64');
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
+openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 try {
   for (const [label, w, h, phone] of [['1440', 1440, 900, false], ['402', 402, 874, true]]) {
     for (const mode of ['dark', 'light']) {
@@ -81,35 +84,35 @@ try {
       await p.screenshot({ path: `${out}/${tag}-waiting.png` });
       await p.keyboard.press('Escape'); await pause(900);
 
-      // 3. Ask a question: Add idea's fields as a question
-      await qs.scrollIntoViewIfNeeded();
-      await tap(qs.getByRole('button', { name: 'Ask a question' })); await pause(1300);
-      check('Ask opens with the Question field focused, Add image and "or paste one" under it', (await dialog.innerText()).includes('Ask a question')
-        && await p.evaluate(() => document.activeElement?.tagName === 'TEXTAREA') && await dialog.getByRole('button', { name: 'Add image' }).isVisible() && (await dialog.innerText()).includes('or paste one'));
-      // a paste anywhere in the dialog (here the dialog's panel, not the field) attaches the image
-      await dialog.evaluate((d, b64) => {
+      // 3. New question, in the add menu (T259; was Ask a question on the Questions head): New idea's fields as a question
+      const form = await openAdd(p, 'question', tap);
+      check('New question opens with the Question field focused, Add image and "or paste one" under it', (await form.innerText()).includes('New question')
+        && await p.evaluate(() => document.activeElement?.id === 'add-question-text') && await form.getByRole('button', { name: 'Add image' }).isVisible() && (await form.innerText()).includes('or paste one'));
+      // a paste anywhere in the form (here the form's panel, not the field) attaches the image
+      await form.evaluate((d, b64) => {
         const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0)), dt = new DataTransfer();
         dt.items.add(new File([bytes], 'pasted.jpg', { type: 'image/jpeg' }));
         d.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
       }, targetB64);
       await pause(600);
-      const ask = dialog.locator('ul[aria-label="Images"] > li');
-      check(`a pasted image shows as a thumbnail with an × (${await ask.count()})`, (await ask.count()) === 1 && await dialog.getByRole('button', { name: 'Remove image 1' }).isVisible());
-      await dialog.locator('input[aria-label="Choose images"]').setInputFiles(shotFile); await pause(600);
-      check(`Add image's picker adds a second (${await ask.count()})`, (await ask.count()) === 2 && await dialog.getByRole('button', { name: 'Remove image 2' }).isVisible());
-      await dialog.getByRole('textbox').fill('Which of these is the current header?'); await pause(200);
+      const ask = form.locator('ul[aria-label="Images"] > li');
+      check(`a pasted image shows as a thumbnail with an × (${await ask.count()})`, (await ask.count()) === 1 && await form.getByRole('button', { name: 'Remove image 1' }).isVisible());
+      check('…in New question only, not the other forms (they stay mounted, inert)', (await p.locator('[data-fab-level="task"] ul[aria-label="Images"] > li, [data-fab-level="idea"] ul[aria-label="Images"] > li').count()) === 0);
+      await form.locator('input[aria-label="Choose images"]').setInputFiles(shotFile); await pause(600);
+      check(`Add image's picker adds a second (${await ask.count()})`, (await ask.count()) === 2 && await form.getByRole('button', { name: 'Remove image 2' }).isVisible());
+      await form.locator(FIELD.question).fill('Which of these is the current header?'); await pause(200);
       await p.screenshot({ path: `${out}/${tag}-ask-two.png` });
-      await tap(dialog.getByRole('button', { name: 'Remove image 1' })); await pause(300);
+      await tap(form.getByRole('button', { name: 'Remove image 1' })); await pause(300);
       check(`the × removes one (${await ask.count()} left)`, (await ask.count()) === 1);
-      await tap(dialog.getByRole('button', { name: 'Ask', exact: true })); await pause(1300);
+      await tap(sendOf(p, 'question')); await pause(1300);
       const asked = list.filter({ hasText: 'Which of these is the current header?' }).first();
       check(`Ask adds the question, Waiting, its card saying "1 image" (${(await asked.innerText().catch(() => '')).replace(/\n/g, ' | ')})`,
-        (await dialog.count()) === 0 && (await asked.locator('[data-question-images]').innerText().catch(() => '')).trim() === '1 image' && (await asked.innerText()).includes('Waiting'));
+        !(await isOpen(p)) && (await asked.locator('[data-question-images]').innerText().catch(() => '')).trim() === '1 image' && (await asked.innerText()).includes('Waiting'));
       await qs.screenshot({ path: `${out}/${tag}-asked.png` });
-      // the next Ask starts empty: the draft's images went with the question
-      await tap(qs.getByRole('button', { name: 'Ask a question' })); await pause(1200);
-      check('the next Ask starts with no images', (await ask.count()) === 0 && (await dialog.getByRole('textbox').inputValue()) === '');
-      await p.keyboard.press('Escape'); await pause(900);
+      // the next New question starts empty: the draft's images went with the question
+      await openAdd(p, 'question', tap);
+      check('the next New question starts with no images', (await ask.count()) === 0 && (await form.locator(FIELD.question).inputValue()) === '');
+      await closeAdd(p);
 
       // 4. Make an idea from Q3 (dark only: the same code in light): the idea carries both images
       if (mode === 'dark') {

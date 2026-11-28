@@ -1,6 +1,5 @@
-// T136 (1) and (2): Ideas' and Questions' "+" leave their heads for a full-width New idea / New question button at the
-// top of their cards (alone when there are none), which grows into the same dialog (its morph, add-todo / add-question,
-// moves to it); each head's right side has a chevron that collapses its cards and keeps the head and its count. Collapsed
+// T136 (1) and (2): Ideas' and Questions' "+" left their heads; since T259 (D-T259menu) New idea and New question aren't
+// in the column at all, but in the board's add menu (AddMenu, levain's FabMenu) with New task. Each head's right side has a chevron that collapses its cards and keeps the head and its count. Collapsed
 // or open is the viewer's own (localStorage) and starts open. The same on the phone.
 import fs from "node:fs";
 import path from "node:path";
@@ -30,7 +29,8 @@ beforeAll(async () => {
   Object.assign(globalThis, { document: { body: {}, documentElement: { classList: { contains: () => false } }, addEventListener: noop, removeEventListener: noop } });
 });
 afterAll(() => { for (const k of ["window", "addEventListener", "removeEventListener", "location", "matchMedia", "localStorage", "document"]) delete (globalThis as Record<string, unknown>)[k]; });
-beforeEach(() => stored.clear());
+// Ideas open from its rail on desktop (T268; the phone has no rail), so its column is there to read
+beforeEach(() => { stored.clear(); stored.set("ringmaster:rail:ideas", "1"); });
 
 const draw = (s: unknown, phone = false) => {
   media.matches = phone;
@@ -52,19 +52,11 @@ for (const phone of [false, true]) {
       expect(head(h)).not.toMatch(/aria-label="Add idea"|aria-label="Ask a question"|lucide-plus/);
       expect(qHead(h)).not.toMatch(/aria-label="Add idea"|aria-label="Ask a question"|lucide-plus/);
     });
-    it("a full-width New idea button sits before the first idea; New question before the first question", () => {
-      const h = draw(state(), phone), c = ideasCards(h), q = questionsCards(h);
-      expect(c).toMatch(/<button[^>]*data-new="idea"[^>]*>[\s\S]*?New idea<\/span><\/button>/);
-      expect(c.indexOf('data-new="idea"')).toBeLessThan(c.indexOf('data-id="T'));
-      expect(q).toMatch(/<button[^>]*data-new="question"[^>]*>[\s\S]*?New question<\/span><\/button>/);
-      expect(q.indexOf('data-new="question"')).toBeLessThan(q.indexOf('data-id="Q1"'));
-      expect(c.match(/<button[^>]*data-new="idea"[^>]*>/)![0]).toMatch(/\bw-full\b/);
-    });
-    it("alone when there are none: no empty line beside it", () => {
-      const h = draw(state({ todo: [], questions: [] }), phone);
-      expect(ideasCards(h)).toContain('data-new="idea"');
-      expect(questionsCards(h)).toContain('data-new="question"');
-      expect(ideas(h)).not.toMatch(/No ideas yet|No questions\./);
+    it("no New idea or New question in the column (T259: the add menu holds them), empty or not; no empty line", () => {
+      for (const h of [draw(state(), phone), draw(state({ todo: [], questions: [] }), phone)]) {
+        expect(ideas(h)).not.toMatch(/data-new=|New idea|New question/);
+        expect(ideas(h)).not.toMatch(/No ideas yet|No questions\./);
+      }
     });
     it("the heads carry a chevron, open: it points down and says it collapses", () => {
       const h = draw(state(), phone);
@@ -72,44 +64,29 @@ for (const phone of [false, true]) {
       expect(qHead(h)).toMatch(/<button[^>]*aria-expanded="true"[^>]*aria-label="Collapse Questions"/);
       expect(head(h)).toContain("lucide-chevron-down");
     });
-    it("collapsed Ideas: its head and count stay, its cards and New idea go; Questions stays open", () => {
+    it("collapsed Ideas: its head and count stay, its cards go; Questions stays open", () => {
       stored.set("ringmaster:collapsed:ideas", "1");
       const h = draw(state(), phone);
       expect(head(h)).toMatch(/<button[^>]*aria-expanded="false"[^>]*aria-label="Expand Ideas"/);
       expect(head(h)).toMatch(/>Ideas<\/h2>/);
       expect(head(h)).toMatch(/>2<\/span>/);
-      expect(ideasCards(h)).not.toMatch(/data-new="idea"|data-id="T4"|data-id="T5"/);
-      expect(questionsCards(h)).toContain('data-new="question"');
+      expect(ideasCards(h)).not.toMatch(/data-id="T4"|data-id="T5"/);
       expect(questionsCards(h)).toContain('data-id="Q1"');
     });
-    it("collapsed Questions: its head and count stay, its cards and New question go; Ideas stays open", () => {
+    it("collapsed Questions: its head and count stay, its cards go; Ideas stays open", () => {
       stored.set("ringmaster:collapsed:questions", "1");
       const h = draw(state(), phone);
       expect(qHead(h)).toMatch(/<button[^>]*aria-expanded="false"[^>]*aria-label="Expand Questions"/);
       expect(qHead(h)).toMatch(/>Questions<\/h2>[\s\S]*>2<\/span>/);
-      expect(questionsCards(h)).not.toMatch(/data-new="question"|data-id="Q1"/);
-      expect(ideasCards(h)).toContain('data-new="idea"');
+      expect(questionsCards(h)).not.toMatch(/data-id="Q1"/);
+      expect(ideasCards(h)).toContain('data-id="T4"');
     });
   });
 }
 
-describe("the buttons open the same dialogs, with the same morph (T136 1, 2)", () => {
-  it("New idea carries add-todo's layoutId and opens Add idea; New question carries add-question's and opens Ask", () => {
-    expect(board).toMatch(/<NewButton[^>]*morph=\{morphId\('add-todo'\)\}[^>]*onClick=\{\(\) => setAdding\(true\)\}/);
-    expect(board).toMatch(/<NewButton[^>]*morph=\{morphId\('add-question'\)\}[^>]*onClick=\{\(\) => setAsking\(true\)\}/);
-    expect(board).toContain('<StatusCardDialog id="add-todo" open={adding}');
-    expect(board).toContain('<StatusCardDialog id="add-question" open={asking}');
-  });
-  it("light mode gives the button the default border as its edge (the subtle one is lost on the grey column)", () => {
-    const css = fs.readFileSync(path.join(root, "board/src/ly1/board.css"), "utf8");
-    expect(css).toMatch(/html:not\(\.dark\) \.rmb button\.new-button \{ box-shadow: inset 0 0 0 1px var\(--color-border-default\); \}/);
-  });
-  it("the button keeps its place while its dialog is open (the morph leaves from it and comes back to it)", async () => {
-    const { NewButton } = await import("../board/src/ly1/columns");
-    const shut = renderToStaticMarkup(createElement(NewButton, { label: "New idea", kind: "idea", morph: "m", open: false, onClick: noop }));
-    const open = renderToStaticMarkup(createElement(NewButton, { label: "New idea", kind: "idea", morph: "m", open: true, onClick: noop }));
-    expect(shut).toMatch(/^<button/);
-    expect(open).toMatch(/^<div aria-hidden="true"/);
-    expect(open).not.toContain("<button");
+describe("New idea and New question live in the add menu (T259, D-T259menu)", () => {
+  it("the board has no New buttons and no Add idea or Ask dialog of its own: AddMenu, on the Work tab, holds them", () => {
+    expect(board).not.toMatch(/<NewButton|setAdding|setAsking|id="add-todo"|id="add-question"/);
+    expect(board).toContain("{tab === 'work' && g('Add', addMenu, true)}");
   });
 });

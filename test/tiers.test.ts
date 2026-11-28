@@ -255,7 +255,7 @@ describe("the light path: team and reviewed (T104 step 2)", () => {
     const args = await waitFor(rec);
     expect(args).toContain("--model\nsonnet");
     expect(args).toContain(`then ${brief} (your small fix). This is a small fix (tier S)`);
-    expect(args).toContain("run only the touched tests and the typecheck (no PC suite)");
+    expect(args).toContain("run only the touched tests (on the PC through ringmaster heavy) and the typecheck (through ringmaster laptop), no whole suite");
     // an L card still needs the whole template, and only S cards batch
     write(data("tasks/T111-x.md"), "# T111\n\nTarget: x\n\nDone = y\n");
     expect(open("lev2", "feature/t111-x", data("tasks/T111-x.md")).stderr).toContain("missing Stop if: Settled:");

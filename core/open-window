@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# Opens a terminal window running a command (T271): the one window opener for ringmaster team (members' windows and
+# slots) and the board's Restart anyway (core/pm-restart.mjs). It returns once the window is started, and prints how it
+# can be found again, one line:
+#
+#   unit <name>    the window runs under a systemd user unit of that name (systemctl stops its whole cgroup)
+#   pid <file>     the window's command writes "<pid> <start time>" (core/proc.mjs) to the file as it starts
+#                  (core/sessions.mjs probes and closes it by that process and its group)
+#   none           nothing to find it by
+#
+#   open-window [--title <t>] [--cwd <dir>] [--env <K=V>]… [--unit <name>] [--service <name>] [--pid-file <file>]
+#               [--terminal <t>] [--with-e] [--tmux <server> <session>] -- <command> [args…]
+#
+#   --title     the window's title (ghostty only: other terminals keep their own)
+#   --cwd       the folder the command runs in (default: this one)
+#   --env       a variable the command gets, beyond this process's environment
+#   --unit      a window to track (ringmaster team): under this systemd unit where systemd-run is and the terminal is
+#               ghostty. Another terminal may hand the window to a terminal already running (xdg-terminal-exec does),
+#               which no unit can follow, so it is opened untracked there, as before T271
+#   --service   a window that must outlive the caller's own unit (the board's): under this systemd unit wherever
+#               systemd-run is, whatever the terminal
+#   --pid-file  where systemd-run isn't: the command writes its pid and start time here first (`pid`)
+#   --terminal  the terminal (default: the machine config's `terminal`, else ghostty, else xdg-terminal-exec)
+#   --with-e    run a terminal other than ghostty as `<terminal> -e <command…>` (the board's PM window always has, so a
+#               machine config's alacritty, say, keeps working there; team.sh's windows never have)
+#   --tmux      no window (T289): the command runs hidden, in a detached session <session> of the tmux server <server>
+#               (`tmux -L <server> attach -t <session>` shows it). Where systemd-run is, --unit (or --service) names a
+#               systemd scope the command runs in (printed as `unit <name>.scope`), whatever the terminal, so `systemctl --user stop` still ends its whole
+#               tree; it returns once that scope is up. Elsewhere, --pid-file as for a window. The server, when this
+#               starts it, runs in a scope of its own, so it never dies with the caller's unit (the board's, say). The
+#               command gets this process's environment (and --env), not the server's. Exits 3 without tmux, 1 when the
+#               session already runs. --title names the tmux window; --terminal and --with-e don't apply
+#
+# The terminal contract (the eval's opener too, core/eval/scratch.mjs termScript): ghostty is run as
+# `ghostty --title=<t> --working-directory=<dir> -e <command…>`; any other terminal as `<terminal> <command…>` in <dir>
+# (`<terminal> -e <command…>` with --with-e).
+# On macOS (T272) ghostty is the app, not a command (its binary there only runs +actions): each window is a new instance
+# of it, `open -na Ghostty.app --args --title=<t> --working-directory=<dir> … -e <command…>`, ending with its window.
+# LaunchServices starts it from launchd's environment, not this one, so the command is run through `env` with this
+# PATH and the --env variables. There is no systemd-run there: a window is found by its pid file (--pid-file).
+# OPEN_WINDOW_SYSTEMD_RUN, for tests: the systemd-run to use ("none": there is none). OPEN_WINDOW_OPEN: macOS's open
+# (tests). RINGMASTER_OS: linux or darwin in place of uname's (tests). OPEN_WINDOW_TMUX: the tmux to use ("none": there is
+# none); OPEN_WINDOW_SYSTEMCTL: the systemctl --tmux asks whether its scope is up (tests).
+set -euo pipefail
+
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+# Leads a process group of its own, in the foreground of its terminal (when it has one), then execs its arguments
+# (the same pid). Kept apart so the tests run it in a real terminal (test/open-window.test.ts).
+LEADER='use POSIX (); $SIG{TTOU} = "IGNORE"; setpgrp(0, 0); POSIX::tcsetpgrp(0, $$) if -t STDIN; $SIG{TTOU} = "DEFAULT"; exec { $ARGV[0] } @ARGV or die "open-window: $ARGV[0]: $!\n";'
+[ "${1:-}" = __leader ] && { shift; exec perl -e "$LEADER" -- "$@"; }
+
+usage() { echo "usage: open-window [--title <t>] [--cwd <dir>] [--env <K=V>]… [--unit <name> | --service <name>] [--pid-file <file>] [--terminal <t>] [--with-e] [--tmux <server> <session>] -- <command> [args…]" >&2; exit 2; }
+title=""; cwd="$PWD"; envs=(); unit=""; service=""; pidfile=""; terminal=""; with_e=""; tserver=""; tsession=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --title) title="${2:?}"; shift 2 ;;
+    --cwd) cwd="${2:?}"; shift 2 ;;
+    --env) envs+=("${2:?}"); shift 2 ;;
+    --unit) unit="${2:?}"; shift 2 ;;
+    --service) service="${2:?}"; shift 2 ;;
+    --pid-file) pidfile="${2:?}"; shift 2 ;;
+    --terminal) terminal="${2:?}"; shift 2 ;;
+    --with-e) with_e=1; shift ;;
+    --tmux) tserver="${2:?}"; tsession="${3:?}"; shift 3 ;;
+    --) shift; break ;;
+    *) usage ;;
+  esac
+done
+[ $# -gt 0 ] || usage
+[ -z "$unit" ] || [ -z "$service" ] || usage
+
+os="${RINGMASTER_OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}"
+sdrun="${OPEN_WINDOW_SYSTEMD_RUN:-systemd-run}"
+[ "$os" != darwin ] && [ "$sdrun" != none ] && command -v "$sdrun" >/dev/null 2>&1 || sdrun=""
+
+# Hidden (T289): a detached tmux session instead of a window
+if [ -n "$tserver" ]; then
+  tmux="${OPEN_WINDOW_TMUX:-tmux}"
+  { [ "$tmux" != none ] && command -v "$tmux" >/dev/null 2>&1; } || { echo "open-window: no tmux here: can't open $tsession hidden" >&2; exit 3; }
+  if "$tmux" -L "$tserver" has-session -t "=$tsession" 2>/dev/null; then
+    echo "open-window: a tmux session $tsession already runs on $tserver (tmux -L $tserver attach -t $tsession shows it)" >&2; exit 1
+  fi
+  name="${service:-$unit}"; [ -n "$sdrun" ] || name=""
+  # systemd-run expands $NAME and ${NAME} in a command's arguments (a member's prompt, the windows' sh -c lines) unless
+  # told not to (systemd 254+; older, a scope's command went as given)
+  noexpand=(); if [ -n "$sdrun" ]; then h="$("$sdrun" --help 2>/dev/null || true)"; case "$h" in *--expand-environment*) noexpand=(--expand-environment=no) ;; esac; fi
+  handle=none
+  cmd=("$@")
+  if [ -n "$name" ]; then
+    # its own scope: systemctl --user stop <name> ends the command and all it started; the pane's process ends with it
+    cmd=("$sdrun" --user --scope --quiet --collect ${noexpand[@]+"${noexpand[@]}"} --unit "$name.scope" -- "${cmd[@]}")
+    name="$name.scope"; handle="unit $name"
+  elif [ -n "$pidfile" ]; then
+    # as a window's (above): its first act, its pid and start time; a tmux pane leads a session (and a group) of its own
+    mkdir -p "$(dirname "$pidfile")"; rm -f "$pidfile"
+    cmd=(sh -c 's=$(node "$1" start $$) && [ -n "$s" ] || { echo "open-window: no start time for pid $$ from core/proc.mjs: not starting $2" >&2; exit 1; }
+      echo "$$ $s" >"$0"; shift; exec "$@"' "$pidfile" "$here/proc.mjs" "$@")
+    handle="pid $pidfile"
+  fi
+  # this process's environment and --env, never the server's (which holds whatever its first caller had). It goes in a
+  # private file the pane reads and removes as it starts: tmux's messages are too small for a whole environment
+  envf="$(mktemp "${TMPDIR:-/tmp}/open-window-env.XXXXXX")"
+  { env -0 | while IFS= read -r -d '' v; do case "$v" in TMUX=*|TMUX_PANE=*) ;; *) printf '%s\0' "$v" ;; esac; done
+    for e in ${envs[@]+"${envs[@]}"}; do printf '%s\0' "$e"; done; } >"$envf"
+  start=("$tmux" -L "$tserver" new-session -d -s "$tsession" -c "$cwd" -x "${OPEN_WINDOW_COLS:-160}" -y "${OPEN_WINDOW_ROWS:-48}")
+  [ -z "$title" ] || start+=(-n "$title")
+  start+=(-- bash -c 'v=(); while IFS= read -r -d "" x; do v+=("$x"); done <"$0"; rm -f "$0"; exec env -i "${v[@]}" "$@"' "$envf" "${cmd[@]}")
+  # the server, when this starts it: a scope of its own, so it outlives the caller's unit (the board's, a member's)
+  if [ -n "$sdrun" ] && ! "$tmux" -L "$tserver" list-sessions >/dev/null 2>&1; then
+    start=("$sdrun" --user --scope --quiet --collect ${noexpand[@]+"${noexpand[@]}"} --unit "$(printf '%s' "$tserver" | tr -c 'A-Za-z0-9_.-' '-')-tmux-$(date +%s)-$$" -- "${start[@]}")
+  fi
+  (cd "$cwd" && "${start[@]}" </dev/null >/dev/null) || { rm -f "$envf"; echo "open-window: tmux couldn't start $tsession on $tserver" >&2; exit 1; }
+  if [ -n "$name" ]; then
+    # the scope comes up as the pane starts: wait for it, so whoever registers it finds it running
+    sctl="${OPEN_WINDOW_SYSTEMCTL:-systemctl}" up=""
+    for _ in $(seq 1 50); do
+      [ "$("$sctl" --user show -p ActiveState --value "$name" 2>/dev/null)" = active ] && { up=1; break; }
+      sleep 0.1
+    done
+    [ -n "$up" ] || echo "open-window: $name isn't active after 5 s; $tsession may have failed to start (tmux -L $tserver attach -t $tsession)" >&2
+  fi
+  echo "$handle"
+  exit 0
+fi
+[ -n "$terminal" ] || terminal="$(node "$here/machine.mjs" get terminal 2>/dev/null || true)"
+[ -n "$terminal" ] || { [ "$os" = darwin ] || command -v ghostty >/dev/null && terminal=ghostty || terminal=xdg-terminal-exec; }
+
+# how it is launched: under a unit, or detached (core/detach.mjs: a session of its own, so it outlives this caller)
+name=""
+if [ -n "$sdrun" ]; then
+  if [ -n "$service" ]; then name="$service"
+  elif [ -n "$unit" ] && [ "$terminal" = ghostty ]; then name="$unit"; fi
+fi
+handle=none
+cmd=("$@")
+if [ -z "$name" ] && [ -z "$sdrun" ] && [ -n "$pidfile" ]; then
+  # the command's first act: its pid and start time (exec keeps both, so the file names the command, and only it). No
+  # start time, no file and no command: a file with a pid alone is never a window's, so it would be dropped as gone
+  # while it ran; the window says why instead
+  mkdir -p "$(dirname "$pidfile")"; rm -f "$pidfile"
+  cmd=(sh -c 's=$(node "$1" start $$) && [ -n "$s" ] || { echo "open-window: no start time for pid $$ from core/proc.mjs: not starting $2" >&2; exit 1; }
+    echo "$$ $s" >"$0"; shift; exec "$@"' "$pidfile" "$here/proc.mjs" "$@")
+  # On a Mac, Ghostty runs the command under /usr/bin/login and bash -c, so it doesn't lead a process group of its own,
+  # and the close (TERM to the group named by the pid file, core/sessions.mjs) would miss it. It makes itself one first,
+  # and the terminal's foreground group too (else reading the terminal would stop it, SIGTTIN), keeping its pid, then
+  # runs the wrapper above. perl, because macOS has no setsid(1) and ships perl (/usr/bin/perl). Without perl (on the PATH
+  # the window gets: this one) the window still opens, the wrapper as before, and the close may miss what it started
+  if [ "$os" = darwin ]; then
+    if command -v perl >/dev/null; then cmd=(perl -e "$LEADER" -- "${cmd[@]}")
+    else echo "open-window: no perl on the PATH: the window's command won't lead a process group, so closing it may leave what it started running" >&2; fi
+  fi
+  handle="pid $pidfile"
+fi
+if [ "$os" = darwin ] && [ "$terminal" = ghostty ]; then
+  # a new instance (-n) for each window, even with Ghostty open (-a by name: wherever it is installed). Without
+  # --quit-after-last-window-closed each would stay in the Dock once its window closed; without
+  # --window-save-state=never a new instance may restore old windows (or, from 1.3, open as a tab: T267 question 4)
+  win=("${OPEN_WINDOW_OPEN:-open}" -na Ghostty.app --args); [ -z "$title" ] || win+=("--title=$title")
+  win+=("--working-directory=$cwd" --quit-after-last-window-closed=true --window-save-state=never
+    -e env "PATH=$PATH" ${envs[@]+"${envs[@]}"} "${cmd[@]}")
+elif [ "$terminal" = ghostty ]; then
+  win=(ghostty); [ -z "$title" ] || win+=("--title=$title")
+  win+=("--working-directory=$cwd" -e "${cmd[@]}")
+else
+  win=("$terminal"); [ -z "$with_e" ] || win+=(-e); win+=("${cmd[@]}")
+fi
+
+if [ -n "$name" ]; then
+  # the unit gets the folder and the variables itself: it starts from systemd's environment, not this one
+  sets=(); for e in ${envs[@]+"${envs[@]}"}; do sets+=("--setenv=$e"); done
+  # (its errors, a unit name already taken say, go to stderr: the caller shows them)
+  "$sdrun" --user --quiet --collect --unit "$name" --working-directory="$cwd" ${sets[@]+"${sets[@]}"} "${win[@]}" >/dev/null </dev/null
+  handle="unit $name"
+elif [ "$os" = darwin ] && [ "$terminal" = ghostty ]; then
+  # open returns once LaunchServices has started it, in no session of this caller's; its errors go to stderr
+  "${win[@]}" >/dev/null </dev/null
+else
+  (cd "$cwd" && env ${envs[@]+"${envs[@]}"} node "$here/detach.mjs" "${win[@]}" >/dev/null </dev/null)
+fi
+echo "$handle"

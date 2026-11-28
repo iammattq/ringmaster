@@ -171,6 +171,10 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 .rmb [data-column-head] .count, .rmb .col-head .count { font-weight: 400; color: var(--color-text-faint); }
 .rmb .count .of { color: var(--color-text-faint); }
 .rmb [data-column-head] .count.you, .rmb .col-head .count.you { color: var(--rm-amber); }
+/* T285: the closed Ideas strip's Questions count is amber when one is late, as the Questions head's is; and Questions'
+   head, scrolled to from the strip, stops under the bar */
+.rmb [data-rail] .count.you { color: var(--rm-amber); }
+.rmb [data-questions-head] { scroll-margin-top: calc(var(--rm-bar) + var(--spacing-md)); }
 /* T135 (over D-T67margin's heads): a head's glyph and its action sit on its cards' edges, not on their text. levain's
    Column insets its head px-md inside the body's px-xs and has no prop for it (GAPS), and CardStack's head (Your work,
    in its WorkBox) px-3xs: both taken off here, so each head's padding is its cards' container's */
@@ -602,6 +606,12 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
     --rm-dialog-bottom: calc(var(--rm-bottom, env(safe-area-inset-bottom, 0px)) + var(--spacing-lg));
   }
 }
+/* T302 (D-T302): a look's window (items.tsx LOOK_WIDTH: a lone look's, and both steps of a look and its decide, so the
+   stack never changes width at Next or Back) widens on a large screen: Tailwind's xl and 2xl breakpoints, to its
+   container 5xl (64rem) and the page container (levain's --container-page, 80rem). Below xl it is levain's 40rem; on
+   the phone levain's sheet takes no width. */
+@media (min-width: 80rem) { .rmb { --rm-look-width: 64rem; } }
+@media (min-width: 96rem) { .rmb { --rm-look-width: var(--container-page, 80rem); } }
 /* the panel: a single dialog, or each of a stack's (the one behind shows 10 px below the front: the pile's PILE.y, held
    back for the board's stacks of two). Its body column is the div that isn't the stack's surface. */
 .rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet]) {
@@ -645,16 +655,10 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 .rmb .ref-button { color: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: var(--color-border-emphasis); text-underline-offset: 0.2em; }
 @media (hover: hover) { .rmb .ref-button:hover { color: var(--color-text-default); } }
 
-/* New idea / New question (T136): a full-width row at the top of its cards, the card's corners and hairline edge, no
-   fill; its words muted, the + before them. Open, its place is held at its size while the dialog grown from it shows */
-.rmb .new-button { display: flex; align-items: center; justify-content: center; gap: var(--spacing-2xs); min-height: 2.75rem; border-radius: var(--radius-lg, 0.5rem);
-  box-shadow: var(--rm-edge); color: var(--color-text-muted); font-size: var(--rm-xs); font-weight: 500; cursor: pointer;
-  transition: color var(--rm-quick) var(--rm-ease-out), background-color var(--rm-quick) var(--rm-ease-out); }
-.rmb div.new-button { box-shadow: none; cursor: default; }
-/* light: the subtle hairline is lost on the grey column, so the edge is the default border, as the column's hairlines are */
-html:not(.dark) .rmb button.new-button { box-shadow: inset 0 0 0 1px var(--color-border-default); }
-@media (hover: hover) { .rmb .new-button:hover { color: var(--color-text-default); background-color: var(--rm-hover); } }
-.rmb .new-button:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+
+/* the add menu (T259, D-T259menu; AddMenu.tsx, levain's FabMenu) sits 1.5rem in from the bottom-right, clear of the safe
+   area: the columns end that far above the screen's bottom, so their last card's controls scroll clear of it */
+.rmb .fab-room { padding-bottom: calc(56px + 1.5rem + var(--safe-bottom) + var(--spacing-sm)); }
 
 /* Queued's drop box (T134): while an Ideas card in the hand is over Queued with New empty, New holds a box a card's
    height, dashed as the empty Your work is (the board's empty-state style) */
@@ -668,3 +672,28 @@ html:not(.dark) .rmb button.new-button { box-shadow: inset 0 0 0 1px var(--color
 /* the Projects sub menu's marks keep their slots as the switcher's do, so each project's ring lines up (T237 review) */
 .rmb [data-menu-project] .marks { display: inline-flex; flex: none; gap: 0.25rem; }
 .rmb [data-menu-project] .marks .slot { display: inline-flex; flex: none; width: 14px; justify-content: center; }
+
+/* T260: switching projects (ProjectWipe.tsx). The blur rides the wipe's feathered band: a fixed layer over the visible
+   area under the bar (the bar is z-30, over it), masked per frame to the band alone. The loader sits in the middle of
+   the cleared box, under the board's layer (the wiping area is lifted to z 1 while it moves), so the new board covers
+   it as the edge passes. */
+.rmb .rm-wipe-blur {
+  position: fixed; left: 0; z-index: 25; pointer-events: none;
+  -webkit-backdrop-filter: blur(var(--rm-wipe-blur)); backdrop-filter: blur(var(--rm-wipe-blur));
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+}
+.rmb .rm-wipe-loader {
+  position: fixed; left: 0; z-index: 0; pointer-events: none;
+  display: grid; place-items: center;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+}
+/* the launch loop's ring (RingLoader.tsx) at the startup's size and ink (startup.css: 5/7 of the word mark's 3rem,
+   4rem from 768 px; its 1.2-unit stroke; the cream in dark, the ink in light); the tunnels reach 40 units each side */
+.rmb .rm-ring-loader {
+  display: block; width: calc(3rem * 5 / 7); height: calc(3rem * 5 / 7); overflow: visible;
+  fill: none; stroke-width: 1.2; stroke-linecap: round; color: #0a0a0b;
+}
+html.dark .rmb .rm-ring-loader { color: #f5e9cf; }
+.rmb .rm-ring-loader .loop { stroke-dasharray: 23.333 10; stroke-dashoffset: 11.667; }
+.rmb .rm-ring-loader .still { stroke: currentColor; stroke-dasharray: 23.333 10; stroke-dashoffset: 28.333; }
+@media (min-width: 768px) { .rmb .rm-ring-loader { width: calc(4rem * 5 / 7); height: calc(4rem * 5 / 7); } }

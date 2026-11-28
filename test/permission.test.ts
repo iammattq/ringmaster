@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { callText, cut, decisionFor, permissionItem } from "../core/permission.mjs";
+import { callText, cut, decisionFor, permissionItem, pidAlive } from "../core/permission.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
 const HOOK = ROOT + "/core/permission.mjs";
@@ -134,5 +134,22 @@ describe("the hook", () => {
     const none = spawnSync("node", [HOOK], { input: JSON.stringify(input()), env: env({ RINGMASTER_PROJECT: dir + "/nothing" }), cwd: dir, encoding: "utf8" });
     expect(none.stdout).toBe("");
     expect(none.status).toBe(0);
+  });
+});
+
+describe("pruneDead (T269: signal 0, not /proc)", () => {
+  it("tells a running pid from a gone one: ours, another user's (EPERM) and an ended one", () => {
+    const gone = spawnSync("sh", ["-c", "echo $$"], { encoding: "utf8" });
+    expect(pidAlive(process.pid)).toBe(true);
+    expect(pidAlive(1)).toBe(true);
+    expect(pidAlive(Number(gone.stdout))).toBe(false);
+  });
+  it("takes down only the items whose hook's pid is gone", () => {
+    const gone = Number(spawnSync("sh", ["-c", "echo $$"], { encoding: "utf8" }).stdout);
+    const item = (pid: number) => ({ id: `P-eng7-${pid}`, auto: "permission", member: "eng7", commands: ["x"] });
+    put(data("decisions.json"), { decide: [], look: [], run: [{ id: "R1", what: "w", commands: ["x"] }, item(process.pid), item(gone)] });
+    const r = spawnSync("node", ["--input-type=module", "-e", `import { pruneDead } from ${JSON.stringify(HOOK)}; console.log(JSON.stringify(pruneDead()));`], { env: env(), encoding: "utf8" });
+    expect(JSON.parse(r.stdout)).toEqual([`P-eng7-${gone}`]);
+    expect(runs().map(x => x.id)).toEqual(["R1", `P-eng7-${process.pid}`]);
   });
 });

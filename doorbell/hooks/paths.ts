@@ -43,6 +43,8 @@ export type Paths = {
   /** The current harness's command (HARNESS/current/bin/ringmaster), which the doorbell runs for the routine answers and
    *  the check-in (T85): the copy in use now, not the one this session's doorbell was loaded from. */
   bin: string
+  /** The current harness's core/timeout.mjs (T269: timeout(1) in node), which the routine answers and the check-in run under. */
+  timeout: string
   /** The PM-logged-out alarm (T152, login.ts): { run } while the PM's turns end in "Please run /login", else {}. The
    *  board shows it as it shows the context warning (core/context-warning.mjs reads both). */
   login: string
@@ -111,6 +113,7 @@ export async function findPaths($: EngineInterface): Promise<Paths | null> {
     digest: join(state, 'bell-digest.json'),
     pending: join(state, 'bell-pending.json'),
     bin: join(harness, 'current/bin/ringmaster'),
+    timeout: join(harness, 'current/core/timeout.mjs'),
     running: join(state, 'doorbell.json'),
     login: join(state, 'pm-login.json'),
     version: fromRelease ?? release,

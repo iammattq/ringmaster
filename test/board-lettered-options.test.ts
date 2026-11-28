@@ -128,7 +128,7 @@ describe("a Questions answer with an Options block", () => {
   const q = (over: object = {}) => ({ id: "Q3", at: "2026-11-26T10:00:00Z", text: "bar?", answer: { at: "2026-11-26T10:01:00Z", text: ANSWER }, ...over }) as never;
   const noop = () => {};
   const thread = (qq: never, respond?: () => void) => renderToStaticMarkup(createElement(QuestionThread, { q: qq, respond }));
-  const foot = (qq: never) => renderToStaticMarkup(createElement(QuestionActions, { q: qq, onOpenIdea: noop, archive: noop, unarchive: noop, dismiss: noop, makeIdea: noop, respond: async () => true }));
+  const foot = (qq: never) => renderToStaticMarkup(createElement(QuestionActions, { q: qq, onOpenIdea: noop, archive: noop, unarchive: noop, dismiss: noop, makeIdea: noop, makeTask: noop, respond: async () => true }));
   it("the text above as Markdown, the block as the lettered list; rows press only on the last answer with respond", () => {
     const h = thread(q(), noop);
     expect(h).toContain("Two ways to go.");

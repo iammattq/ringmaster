@@ -7,7 +7,7 @@
 //     throttle. Throughout: never blank, the board kept, no reload, and (after 5 s; 12 s dropped) "Offline, reconnecting…" in the
 //     header. Then the network back: the line gone and a change made meanwhile on the board, within 10 s;
 //   - an answer sent offline says it didn't go through, the card comes back, the words stay; an idea added while the
-//     link is aborted the same, its text still in Add idea;
+//     link is aborted the same, its text still in the add menu's New idea (T259);
 //   - a relaunch with the network down (a new page, offline, then with every connection reset) shows "Can't reach the
 //     board" with Retry, never a white page, and loads the board by itself when the network is back.
 // Captures into <out> (<viewport>-<step>.png). Prints PASS or FAIL per check; exits 1 on any FAIL. With --before (main's
@@ -17,6 +17,8 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { openAdd, closeAdd, sendOf } from './add-menu.mjs';
+import { openRail } from './rail.mjs';
 
 const base = new URL(process.argv[2] ?? 'http://localhost:4791/');
 const out = process.argv[3] ?? 'out/t173';
@@ -160,18 +162,18 @@ async function run(b, vp) {
       check(tag('…Dismiss puts the line away'), (await p.locator('[data-lost]').count()) === 0, null);
     } }
 
-  // an idea added while every connection is reset: it says so, the text waits in Add idea
+  // an idea added while every connection is reset: it says so, the text waits in the add menu's New idea (T259)
   { await prox.set('abort');
-    await p.getByRole('button', { name: 'New idea' }).first().click().catch(() => {}); await pause(900);
-    await p.getByRole('dialog').getByLabel('Idea', { exact: true }).fill('An idea the network lost').catch(() => {});
-    await p.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click().catch(() => {}); await pause(1500);
+    const idea = await openAdd(p, 'idea').catch(() => p.locator('[data-fab-level="idea"]'));
+    await idea.getByLabel('Idea', { exact: true }).fill('An idea the network lost').catch(() => {});
+    await sendOf(p, 'idea').click().catch(() => {}); await pause(1500);
     const alert = await p.locator('[data-lost]').first().innerText().catch(() => '');
     await shot(p, 'idea-aborted');
     check(tag('an idea added with the link aborted says it didn\'t go through'), alert.includes("Your new idea didn't go through"), alert);
-    await p.getByRole('button', { name: 'New idea' }).first().click().catch(() => {}); await pause(900);
-    const kept = await p.getByRole('dialog').getByLabel('Idea', { exact: true }).inputValue().catch(() => '');
-    check(tag('…and its text is still in Add idea'), kept === 'An idea the network lost', kept);
-    await p.keyboard.press('Escape').catch(() => {}); await pause(600);
+    await openAdd(p, 'idea').catch(() => {});
+    const kept = await idea.getByLabel('Idea', { exact: true }).inputValue().catch(() => '');
+    check(tag('…and its text is still in New idea'), kept === 'An idea the network lost', kept);
+    await closeAdd(p).catch(() => {});
     prox.set('up'); await pause(3000); }
 
   // relaunches with the network down: a new page, as the Home Screen app opens one
@@ -200,6 +202,7 @@ async function run(b, vp) {
 }
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
+openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 try {
   await Promise.all(Object.keys(VIEWPORTS).map(vp => run(b, vp).catch(e => check(`${vp}: the run finished`, false, String(e)))));
 } finally {

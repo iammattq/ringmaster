@@ -29,11 +29,12 @@ describe("an action the network lost", () => {
     expect(lostLine({ kind: "answer", id: "D12", text: "Ship it" }, "offline")).toBe("Your answer to D12 didn't go through: the board can't be reached. What you typed is kept; send it again once the board is back.");
     expect(lostLine({ kind: "answers", answers: [{ id: "L8", text: "Good" }, { id: "D8", text: "Yes" }] }, "offline")).toMatch(/^Your answers to L8 and D8 didn't go through.*What you typed is kept/);
     expect(lostLine({ kind: "todo", text: "x" }, "offline")).toMatch(/^Your new idea didn't go through/);
+    expect(lostLine({ kind: "task", text: "x" }, "offline")).toMatch(/^Your new task didn't go through.*kept/);
     expect(lostLine({ kind: "question", text: "why?" }, "offline")).toMatch(/^Your question didn't go through.*kept/);
     expect(lostLine({ kind: "question", text: "and?", followUp: "Q3" }, "offline")).toMatch(/^Your response on Q3 didn't go through.*kept/);
   });
   it("claims nothing kept where nothing was typed, or the dialog took it with it", () => {
-    for (const a of [{ kind: "move", id: "T4", before: null }, { kind: "question", about: "T5" }, { kind: "question", makeIdea: "Q3" }, { kind: "edit", id: "T4", text: "x" }] as const) {
+    for (const a of [{ kind: "move", id: "T4", before: null }, { kind: "question", about: "T5" }, { kind: "question", makeIdea: "Q3" }, { kind: "question", makeTask: "Q3" }, { kind: "edit", id: "T4", text: "x" }] as const) {
       const line = lostLine(a, "offline");
       expect(line).toContain("didn't go through: the board can't be reached.");
       expect(line).not.toContain("kept");

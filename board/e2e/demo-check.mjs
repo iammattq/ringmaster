@@ -6,6 +6,7 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { openAdd, sendOf } from './add-menu.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname), dist = path.join(here, '..', 'dist-demo');
 // the sample fixture as the preview's snapshot, its images beside it
@@ -45,7 +46,8 @@ try {
   await p.getByText('Primary button colour').first().click(); await pause(900);
   await p.getByRole('dialog').getByRole('button', { name: 'Teal', exact: true }).click(); await pause(1200);
   check('an answered card collapses out', (await p.getByText('Primary button colour').count()) === 0);
-  await p.getByRole('button', { name: 'Add idea' }).click(); await pause(900); await p.getByRole('dialog').getByLabel('Idea').fill('Parked in the preview'); await p.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click(); await pause(1100);
+  // New idea, in the add menu (T259)
+  { const f = await openAdd(p, 'idea'); await f.getByLabel('Idea', { exact: true }).fill('Parked in the preview'); await sendOf(p, 'idea').click(); await pause(1100); }
   check('parking adds a card', (await p.getByText('Parked in the preview').count()) === 1);
   await p.getByText('Onboarding, second pass').first().click(); await pause(1200);
   const w = await p.getByRole('dialog').locator('img').evaluateAll(els => els.map(e => e.naturalWidth));

@@ -1,0 +1,9 @@
+# The board page is its own project: `packages` makes this file count for pnpm 10.0 to 10.4, which need it here.
+# esbuild's install step is approved, so pnpm 11 and newer (which stop on a build script they ignore) install the page:
+# allowBuilds for pnpm 10.26 and newer, onlyBuiltDependencies (removed in 11) for older pnpm 10.
+packages:
+  - .
+allowBuilds:
+  esbuild: true
+onlyBuiltDependencies:
+  - esbuild

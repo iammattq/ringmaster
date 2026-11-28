@@ -175,7 +175,7 @@ describe("ringmaster heavy end to end, ssh stubbed: nothing left on the PC", () 
     laptop = dir + "/laptop"; home = dir + "/home";
     fs.mkdirSync(laptop); fs.mkdirSync(home);
     fs.writeFileSync(dir + "/ssh", `#!/usr/bin/env bash
-G=; while [ $# -gt 0 ]; do case "$1" in -o|-p|-l) shift 2;; -G) G=1; shift;; -*) shift;; *) break;; esac; done
+G=; while [ $# -gt 0 ]; do case "$1" in -o|-p|-l|-E) shift 2;; -G) G=1; shift;; -*) shift;; *) break;; esac; done
 shift
 if [ -n "$G" ]; then echo "hostname 10.9.9.9"; exit 0; fi
 cd "$STUB_HOME" && HOME="$STUB_HOME" exec bash -c "$*"

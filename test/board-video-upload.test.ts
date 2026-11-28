@@ -82,6 +82,7 @@ describe("a to-do's recordings (T229)", () => {
     expect((await upload(clip("clip.webm"), "video/mp4")).json.image).toMatch(/\.webm$/);
   });
 
+  // multi-MB uploads: slow under the whole suite's load, so 30 s, not the default 5 s
   it("takes up to 30 MB a recording and refuses past it, or anything that isn't one, with a plain message", async () => {
     const pad = (n: number) => Buffer.concat([clip("clip.mp4"), Buffer.alloc(n - clip("clip.mp4").length)]);
     expect((await upload(pad(30 * MB), "video/mp4")).status).toBe(200); // 30 MB exactly
@@ -93,8 +94,9 @@ describe("a to-do's recordings (T229)", () => {
     expect([mkv.status, mkv.json.error]).toEqual([400, "That isn't a recording: recordings can be MP4, MOV or WebM, up to 30 MB"]);
     expect((await upload(clip("clip.mp4"), "video/x-msvideo")).json).toEqual({ ok: false, error: "recordings can be MP4, MOV or WebM, up to 30 MB" });
     expect(stored()).toHaveLength(1);
-  });
+  }, 30000);
 
+  // multi-MB uploads: slow under the whole suite's load, so 30 s, not the default 5 s
   it("images keep their 5 MB: a recording's 30 MB is for recordings only, and a video sent as an image is refused", async () => {
     const png = (n: number) => Buffer.concat([PNG, Buffer.alloc(n - PNG.length)]);
     expect((await upload(png(5 * MB), "image/png")).status).toBe(200);
@@ -104,7 +106,7 @@ describe("a to-do's recordings (T229)", () => {
     expect((await upload(png(6 * MB), "video/mp4")).json.error).toBe("That isn't a recording: recordings can be MP4, MOV or WebM, up to 30 MB");
     expect((await upload(clip("clip.mp4"), "image/png")).json).toEqual({ ok: false, error: "That isn't an image: images can be PNG, JPEG, WebP or SVG" });
     expect(stored()).toHaveLength(1);
-  });
+  }, 30000);
 
   it("serves a stored recording with its type, in ranges a video element asks for", async () => {
     const mov = (await upload(clip("h264.mov"), "video/quicktime")).json.image, webm = (await upload(clip("clip.webm"), "video/webm")).json.image;

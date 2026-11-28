@@ -22,7 +22,8 @@ import path from "node:path";
 import { INBOX, PROJECT, STATE } from "./paths.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
 import { logDrop, staleWhy, voidLine } from "./notices.mjs";
-import { pidFile, procStart } from "./slots.mjs";
+import { pidFile } from "./slots.mjs";
+import { proc } from "./proc.mjs";
 
 let input = {};
 try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
@@ -30,6 +31,10 @@ try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
 // a sub-agent's tool calls carry the same session_id: a notice there would be marked shown without the member seeing it
 if (!PROJECT || process.env.RINGMASTER_PM === "1" || input.agent_id || input.agent_type) process.exit(0);
 
+/** The kill 2 s after the hook returns, in its own detached node: TERM only if the pid still has the start time read now
+ *  (argv: proc.mjs's URL, the pid, its start time). */
+const DELAYED_KILL = `const [url, pid, start] = process.argv.slice(1);
+setTimeout(async () => { const { proc } = await import(url); if (proc.start(Number(pid)) === start) try { process.kill(Number(pid), "SIGTERM"); } catch {} }, 2000);`;
 /** At a Stop that ends the turn: a slot member whose task reported done ends its own Claude (T103). */
 function endAtDone() {
   const slot = process.env.RINGMASTER_SLOT;
@@ -40,15 +45,14 @@ function endAtDone() {
   let pid = 0, recorded = null;
   try { const [p, st] = fs.readFileSync(pidFile(slot), "utf8").trim().split(/\s+/); pid = Number(p); recorded = st ?? null; } catch {}
   // only the Claude this hook runs under: the slot's pid must be one of its ancestors
-  const ppid = (p) => { try { const f = fs.readFileSync(`/proc/${p}/stat`, "utf8"); return Number(f.slice(f.lastIndexOf(")") + 2).split(" ")[1]); } catch { return 0; } };
   let p = process.ppid;
-  while (p > 1 && p !== pid) p = ppid(p);
+  while (p > 1 && p !== pid) p = proc.ppid(p);
   if (!pid || p !== pid) return;
   // only the Claude the slot launched (its start time, recorded at launch), and the kill 2 s later only if the pid still is
   // it, never a process that reused it
-  const start = procStart(pid);
+  const start = proc.start(pid);
   if (!start || (recorded !== null && recorded !== start)) return;
-  spawn("sh", ["-c", `sleep 2; [ "$(sed 's/.*) //' /proc/${pid}/stat 2>/dev/null | awk '{print $20}')" = "${start}" ] && kill -TERM ${pid}`], { detached: true, stdio: "ignore" }).unref();
+  spawn(process.execPath, ["--input-type=module", "-e", DELAYED_KILL, new URL("./proc.mjs", import.meta.url).href, String(pid), start], { detached: true, stdio: "ignore" }).unref();
   try { fs.mkdirSync(STATE, { recursive: true }); fs.appendFileSync(`${STATE}/agents.jsonl`, JSON.stringify({ at: new Date().toISOString(), event: "slot-exit-done", name: slot, pid, done: last.text }) + "\n"); } catch {}
 }
 const finish = () => { endAtDone(); process.exit(0); };

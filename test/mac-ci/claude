@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# ringmaster mac-ci stand-in claude (T279): what check.sh puts in ~/.local/bin, where Claude Code's installer puts the
+# real one, since a CI machine can't sign in to Claude. The tests' stand-ins (test/slot.test.ts) work the same way.
+#
+#   claude --version         a version line, as the setup's check asks
+#   claude … --session-id <id> …  or  … --resume <id> …
+#                            a member's session: records itself in ~/.ci-claude/runs.jsonl (pid, folder, arguments),
+#                            writes the session file Claude Code keeps (~/.claude/sessions/<pid>.json, status idle), so
+#                            the harness sees a live, idle Claude, and waits until it is stopped (TERM ends it, 143)
+#   anything else            recorded, and exits 0
+set -u
+for a in "$@"; do case "$a" in --version|-v) echo "2.1.0 (Claude Code stand-in for CI)"; exit 0 ;; esac; done
+dir="${CI_CLAUDE_DIR:-$HOME/.ci-claude}"
+mkdir -p "$dir"
+core="${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core"
+record() { # <event>
+  node -e 'const [f, event, pid, ...args] = process.argv.slice(1); require("fs").appendFileSync(f, JSON.stringify({ event, pid: +pid, cwd: process.cwd(), args, at: new Date().toISOString() }) + "\n")' \
+    "$dir/runs.jsonl" "$1" "$$" "${args[@]}"
+}
+args=("$@")
+member=""
+for a in "$@"; do case "$a" in --session-id|--resume) member=1 ;; esac; done
+if [ -z "$member" ]; then record call; exit 0; fi
+
+sessions="$HOME/.claude/sessions"
+mkdir -p "$sessions"
+# the same fields the harness reads from Claude Code's own file (core/proc.mjs sessionLive, core/sessions.mjs look)
+node -e 'const [f, pid, procStart, cwd] = process.argv.slice(1); require("fs").writeFileSync(f, JSON.stringify({ pid: +pid, procStart, startedAt: Date.now(), cwd, status: "idle", statusUpdatedAt: Date.now() }))' \
+  "$sessions/$$.json" "$$" "$(node "$core/proc.mjs" start $$ 2>/dev/null)" "$PWD"
+record start
+trap 'record stop; rm -f "$sessions/$$.json"; exit 143' TERM INT HUP
+while :; do sleep 0.2; done

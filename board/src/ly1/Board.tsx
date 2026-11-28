@@ -8,6 +8,7 @@
 // (core/board/actions.mjs).
 import { motion as motionFor } from '@levain/tokens';
 import { StripDebug } from './StripDebug';
+import { pageTitle, TAB_NAMES } from './pageTitle';
 import { useColumnScroll } from './columnScroll';
 import { Button, ColumnStrip, CountBadge, formatSpan, morphId, RelativeTime, SortableGroup, SortableList, StatusCardDialog } from '@levain/ui-react';
 import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
@@ -16,22 +17,26 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom';
 import type { BoardQuestion, BoardState, Live, Releases, Todo } from '../../../core/types';
 import { DEMO, type Board as BoardApi } from '../api';
-import { reloadIfReady, useDraft } from '../update';
+import { reloadIfReady } from '../update';
 import { useOpenRequests } from '../notifications';
 import { Completed } from '../Completed';
 import { Metrics } from '../metrics/Metrics';
-import type { Slot } from '../items';
+import { GoneNote, type Slot } from '../items';
+import { held as heldOpen, ideaGone, ticketGone } from '../gone';
 import { tag, useBoardModel } from '../model';
 import { afterOf, waitingFor } from './waitingFor';
 import type { Run } from '../../../core/types';
 import { DEBUG, DebugOverlay, debugLog } from '../phone/Debug';
 import { CardStack } from '../stack/CardStack';
+import { slotIds, useViewed } from '../viewed';
 import { olderThan, secondsSince } from '../time';
 import './board.css';
+import { WatchPanel } from './WatchPanel';
 import { AgentDetails, AgentFace, agentOf, agentStatus, agentWord, AlarmFace, WaitBox, AnswerFace, Logo, NoteFace, QuestionFace, questionLate, rank, SlotFace, AloneCard, TheirFace, TicketFace, type Agent } from './faces';
 import { StatusIcon, StatusLabel, type Status } from './status';
-import { Chevron, Collapse, Column, NewButton, overQueued, QueuedSections, WorkBox, pill, useCollapsed, type ColumnSpec } from './columns';
+import { Chevron, Collapse, Column, gridColumns, IdeasRail, overQueued, QueuedSections, WorkBox, pill, useCollapsed, useRailOpen, type ColumnSpec } from './columns';
 import { Switcher } from './Switcher';
+import { ProjectWipe, useProjectWipe } from './ProjectWipe';
 import { PhoneBrand, PhoneMenu, Spot, useSpot } from './PhoneMenu';
 import { ConnectionNotices, useOffline } from './Offline';
 import { PoolSettings } from './PoolSettings';
@@ -49,10 +54,8 @@ import { PmContextBar } from './context';
 import { SilenceActions } from './SilenceActions';
 import { pmOf } from '../vitals';
 import { Wordmark } from './Wordmark';
+import { AddMenu } from './AddMenu';
 import { Guard, maybeThrow } from '../boundary';
-
-/** A draft's images (Add idea's, Ask's): the JSON list kept as a draft string, or none. */
-const imagesOf = (raw: string) => { try { const l = JSON.parse(raw || '[]'); return Array.isArray(l) ? l as string[] : []; } catch { return []; } };
 
 const narrowQuery = () => window.matchMedia('(max-width: 767px)');
 /** The next release at a glance, beside Releases (T34): the unreleased lines and the kind D278 gives them, both from
@@ -113,15 +116,23 @@ export interface BoardProps {
   readout?: string
 }
 
-export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }: BoardProps) {
+export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated, readout }: BoardProps) {
+  // T260: a switch wipes the board under the bar away and the new one in (ProjectWipe.tsx); the board shown is held by
+  // it, the old project's until the new one wipes in. The bar's name is the project being switched to from the pick
+  const wipe = useProjectWipe(liveState, board.switching);
+  const state = wipe.shown;
+  const heading = board.switching || liveState.project.name;
   const pageBuilt = usePageBuilt();
   const reduce = useReducedMotion();
   const narrow = useNarrow();
+  const bar = useRef<HTMLElement>(null);
   const m = useBoardModel(board, state, live);
   // the header's Reload found the new page not there yet (T62): the note stays and says so
   const [notYet, setNotYet] = useState(false);
   const [tab, setTab] = useState<Tab>(() => tabOf(new URLSearchParams(location.search).get('tab')));
   const shift = motionFor('shift', reduce);
+  // T301: the browser tab's title follows the project and the open tab (laptop and phone share this state)
+  useEffect(() => { document.title = pageTitle(heading, tab); }, [heading, tab]);
   // T62: a part that throws shows a line with Reload in its place; the rest of the board stays (boundary.tsx)
   const g = (where: string, node: ReactNode, float = false) => <Guard where={where} reset={state} float={float}>{node}</Guard>;
 
@@ -130,6 +141,8 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
   const [shownNote, setShownNote] = useState<Todo | null>(null);
   const note = m.todo.find(t => t.id === openNote) ?? null;
   if (note && note !== shownNote) setShownNote(note);
+  // T292: an idea queued, started or taken off while open stays, saying where it went; what's typed then isn't saved
+  const noteHeld = heldOpen(openNote, note, shownNote, t => t.id);
   // a note and its dialog share a layoutId; the Queued card a note becomes takes it too (the same T#)
   const noteMorph = (id: string) => morphId('note-' + id);
   const [draft, setDraft] = useState('');
@@ -137,6 +150,7 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
   const [noteBusy, setNoteBusy] = useState(false);
   useEffect(() => { if (note) { setDraft(note.text); setDraftImages(note.images ?? []); } }, [openNote]); // eslint-disable-line react-hooks/exhaustive-deps
   const saveNote = () => {
+    if (noteHeld.gone) return;
     const t = shownNote, text = draft.trim(), images = draftImages;
     const same = images.join('\n') === (t?.images ?? []).join('\n');
     if (t?.id && text && fits(text) && (text !== t.text || !same)) {
@@ -146,35 +160,6 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
   const closeNote = () => { void saveNote(); setOpenNote(null); };
   // the edit lands first, so a Queue or Start carries what the dialog shows (its images too) to the bell
   const noteAct = (fn: () => void) => { const saved = saveNote(); setOpenNote(null); if (saved) void saved.then(fn); else fn(); };
-  // the Add idea dialog (T23, T29): New idea grows into it (T136; the head's "+" until then); what's typed waits there,
-  // through a reload too, until Add
-  const [adding, setAdding] = useState(false);
-  const [addText, setAddText, clearAdd] = useDraft(state.project.name, 'add-todo');
-  const [addImagesRaw, setAddImagesRaw, clearAddImages] = useDraft(state.project.name, 'add-todo-images');
-  const addImages = imagesOf(addImagesRaw);
-  const [addBusy, setAddBusy] = useState(false);
-  const add = () => {
-    const text = addText.trim();
-    if (!text || !fits(text) || addBusy) return;
-    // the draft goes once the idea is in: a lost one stays in Add idea (T173)
-    void board.act({ kind: 'todo', text, ...(addImages.length ? { images: addImages } : {}) }).then(ok => { if (ok) { clearAdd(); clearAddImages(); } });
-    setAdding(false);
-  };
-  // the Ask dialog (T49): New question grows into it, as New idea does into Add idea; its draft waits there until Ask
-  const [asking, setAsking] = useState(false);
-  const [askText, setAskText, clearAsk] = useDraft(state.project.name, 'add-question');
-  // its images (T80): pasted or picked as Add idea's are, kept with the draft until Ask
-  const [askImagesRaw, setAskImagesRaw, clearAskImages] = useDraft(state.project.name, 'add-question-images');
-  const askImages = imagesOf(askImagesRaw);
-  const [askBusy, setAskBusy] = useState(false);
-  const sendAsk = () => {
-    const text = askText.trim();
-    if (!text || !fits(text) || askBusy) return;
-    void m.ask(text, askImages).then(ok => { if (ok) { clearAsk(); clearAskImages(); } });
-    setAsking(false);
-  };
-  // another project's board (the switcher, in place): the Add and Ask dialogs close; their drafts are that project's own
-  useEffect(() => { setAdding(false); setAsking(false); }, [state.project.name]);
 
   /* ----- cards: the faces live in faces.tsx (one place, so a new card design swaps in whole) ----- */
   // a note is a card a tap opens (its dialog: the text, editable; Queue, Start, Drop); a Queued line is a plain card
@@ -197,6 +182,8 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
   const [shownTicket, setShownTicket] = useState<Todo | null>(null);
   const ticketOpen = m.queued.find(t => t.id === openTicket) ?? null;
   if (ticketOpen && ticketOpen !== shownTicket) setShownTicket(ticketOpen);
+  // T292: one taken, moved back to Ideas or taken off while open stays, saying where it went
+  const ticketHeld = heldOpen(openTicket, ticketOpen, shownTicket, t => t.id);
   // a Queued card planned into a release shows its version (T44)
   const target = (id?: string) => (id ? state.releases?.targets[id] : undefined);
   // a held card's "Waiting for" chips (T116): each card's state, and its opener while it's on the board: a queued one
@@ -228,11 +215,17 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
   const pmAgent = pmPerson ? agentOf(pmPerson, state, live) : null;
   const dialogAgents = pmAgent ? [...agents, pmAgent] : agents;
   const [openAgent, setOpenAgent] = useState<string | null>(null);
+  // Watch (T289): the hidden member whose screen is open, if any
+  const [watching, setWatching] = useState<string | null>(null);
   // the dialog keeps the last agent it showed while it closes (by name: agentOf makes a new object every render)
   const [shownWho, setShownWho] = useState<string | null>(null);
   if (openAgent && openAgent !== shownWho) setShownWho(openAgent);
   const agentOpen = dialogAgents.find(a => a.who === openAgent) ?? null;
-  const shownAgent: Agent | null = dialogAgents.find(a => a.who === shownWho) ?? null;
+  // T292: a member that leaves In progress while its dialog is open: the dialog keeps its last details and says so
+  const lastAgent = useRef<Agent | null>(null);
+  if (agentOpen) lastAgent.current = agentOpen;
+  const shownAgent: Agent | null = dialogAgents.find(a => a.who === shownWho) ?? (lastAgent.current?.who === shownWho ? lastAgent.current : null);
+  const agentHeld = heldOpen(openAgent, agentOpen, shownAgent, a => a.who);
   const waitingCount = agents.filter(a => a.waiting).length, blockedCount = agents.filter(a => a.blocked).length;
 
   /* ----- the designer's stack (D240): their work, Decide, Look, Run and the watchdog's alarms ----- */
@@ -303,11 +296,19 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
     </p>
   );
   const bell = <NotifyBell project={state.project.name} notices={notices} foot={<>{release}{pageLine}{readoutLine}</>} />;
+  const workOpen = openAlarm ?? (openAnswer ? 'answer-' + openAnswer : null) ?? m.open;
+  // viewed (T252): a Your work card face up a second, or open in its dialog, is told to the server (by its queue ids),
+  // so the switcher's blue mark on another board skips it. Alarms and answers aren't counted there, so aren't told
+  const [faceUp, setFaceUp] = useState<string[]>([]);
+  useViewed(workOpen ? [...faceUp, workOpen] : faceUp, k => {
+    const it = m.slots.find(x => x.id === k);
+    if (it) { debugLog(`${k} viewed`); board.view(slotIds(it)); }
+  }, state.project.name);
   const stack = (
     <CardStack label="Your work" icon={stackIcon} variant={narrow ? 'pile' : 'row'} items={work} getKey={w => w.key} renderItem={workCard}
-      openKey={openAlarm ?? (openAnswer ? 'answer-' + openAnswer : null) ?? m.open} layoutId={k => morphId(k)}
+      openKey={workOpen} layoutId={k => morphId(k)}
       onOpen={k => { if (k.startsWith('alarm-')) setOpenAlarm(k); else if (k.startsWith('answer-')) setOpenAnswer(k.slice(7)); else m.setOpen(k); }}
-      cardWidth={340} onEvent={debugLog} empty={stackEmpty} />
+      cardWidth={340} onEvent={debugLog} empty={stackEmpty} onShown={setFaceUp} />
   );
   // nothing for the designer: a box the size of one stack card, dashed like To do's ring (D250), in the stack's place
   const hidden = state.queue.hidden && Object.keys(state.queue.hidden).length > 0 && (
@@ -339,6 +340,8 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
   // each head's chevron collapses its cards, the head and its count kept (T136): the viewer's own, open to start with
   const [ideasShut, toggleIdeas] = useCollapsed('ideas');
   const [questionsShut, toggleQuestions] = useCollapsed('questions');
+  // on a computer, Ideas (its questions too) folds into a rail at the kanban's left, closed to start with (T268)
+  const [railOpen, toggleRail] = useRailOpen();
   const questionsBody = (
     // spaced as the column is (D336): above the head, a column's end and top padding (as if a box ended and the next
     // began); from the head to the first card, the column's own room; below the last card, the column's end padding
@@ -352,7 +355,6 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
       <Collapse id="questions-cards" collapsed={questionsShut}>
       <div className="pt-[calc(var(--spacing-3xs)+4px)]">
       <div className="space-y-md">
-      <NewButton label="New question" kind="question" morph={morphId('add-question')} open={asking} onClick={() => setAsking(true)} />
       {m.questions.length > 0 && (
         <div className="space-y-md" role="list" aria-label="Questions">
           {m.questions.map((q, i) => (
@@ -385,12 +387,12 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
       </Collapse>
     </section>
   );
-  // Ideas' cards (T136): New idea at their top, alone when there are none; the head's chevron collapses them
+  // Ideas' cards (T136); the head's chevron collapses them. New idea, New task and New question aren't here (T259: the
+  // board's add menu, AddMenu)
   const todoBody = (
     <div>
       <Collapse id="ideas-cards" collapsed={ideasShut}>
         <div className={'flex flex-col' + (m.todo.length ? ' gap-md' : '')}>
-          <NewButton label="New idea" kind="idea" morph={morphId('add-todo')} open={adding} onClick={() => setAdding(true)} />
           {cards('todo', 0, 'Ideas', m.todo, t => <NoteFace t={t} onQueue={() => {}} />, t => noteCard(t, m.todo.indexOf(t)), 'gap-md!')}
         </div>
       </Collapse>
@@ -432,7 +434,7 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
       <PmStrip log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} />
       {agents.map((a, i) => (
         <TapCard key={a.who} id={a.ticket ?? a.who} i={i} morph={morphId('agent-' + a.who)} open={openAgent === a.who} onOpen={() => setOpenAgent(a.who)} label={`${a.who}: ${a.title}`}>
-          <AgentFace a={a} state={state} onOpenCard={openCard} category={categoryOf(a.ticket ?? undefined)} />
+          <AgentFace a={a} state={state} onOpenCard={openCard} category={categoryOf(a.ticket ?? undefined)} onWatch={state.hidden?.includes(a.who) ? () => setWatching(a.who) : undefined} />
         </TapCard>
       ))}
       {alone.map((t, i) => <AloneCard key={t.id} t={t} stage={state.progress?.stages?.[t.id]} i={agents.length + i} category={categoryOf(t.id)} />)}
@@ -450,8 +452,8 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
   );
   // more than one registered project: the name is the switcher's button (LY4); else plain text
   const picker = state.projects.length > 1
-    ? <Switcher current={state.project.name} projects={state.projects} />
-    : <span className="truncate text-[13px]! leading-[20px]! font-semibold!">{state.project.name}</span>;
+    ? <Switcher current={heading} projects={state.projects} />
+    : <span className="truncate text-[13px]! leading-[20px]! font-semibold!">{heading}</span>;
   // the desktop's brand; the phone's is PhoneBrand (T112: the logo slides away for the menu icon)
   const brand = (
     <span className="inline-flex min-w-0 items-center gap-2xs">
@@ -467,32 +469,40 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
   const shownAssessment = shownNote ? m.assessmentOf(shownNote.id!) : undefined;
   const assessing = !!shownAssessment && !shownAssessment.answer;
   const noteDialog = shownNote && (
-    <StatusCardDialog id={'note-' + shownNote.id} open={!!note} onClose={closeNote} number={shownNote.id} kind={{ label: <StatusLabel status="todo" /> }}
+    <StatusCardDialog id={'note-' + shownNote.id} open={noteHeld.open} onClose={closeNote} number={shownNote.id} kind={{ label: <StatusLabel status="todo" /> }}
       title={shownNote.text.split('\n')[0]} markers={[{ icon: Clock, label: <RelativeTime at={shownNote.at} />, title: 'parked ' + formatSpan(secondsSince(shownNote.at)) + ' ago' }]}>
       <DialogBody>
+      <fieldset disabled={noteHeld.gone} className="contents">
       <TodoFields id={'todo-' + shownNote.id} text={draft} onText={setDraft} onBlur={() => void saveNote()} images={draftImages} onBusy={setNoteBusy}
         onImages={setDraftImages} />
+      </fieldset>
       {shownNote.question && <FromQuestion id={shownNote.question} known={m.allQuestions.some(q => q.id === shownNote.question)} onOpen={openQuestion} />}
       </DialogBody>
-      <IdeaActions ok={fits(draft) && !noteBusy} assessing={assessing} queue={() => noteAct(() => void m.queue(shownNote.id!, null))}
-        assess={() => noteAct(() => void m.assess(shownNote.id!))} start={() => noteAct(() => void m.start(shownNote.id!))} drop={() => noteAct(() => void m.drop(shownNote.id!))} />
+      {noteHeld.gone ? <div data-dialog-actions><GoneNote why={ideaGone(shownNote, state)} /></div> : <IdeaActions ok={fits(draft) && !noteBusy} assessing={assessing} queue={() => noteAct(() => void m.queue(shownNote.id!, null))}
+        assess={() => noteAct(() => void m.assess(shownNote.id!))} start={() => noteAct(() => void m.start(shownNote.id!))} drop={() => noteAct(() => void m.drop(shownNote.id!))} />}
     </StatusCardDialog>
   );
   // an agent's dialog: the card grows into it; its details as round 2 listed them
   // a blocking wait's key only: a wait on a Your work item never repeats, so has no Silence (T222)
   const agentSilence = shownAgent?.wait?.key;
   const agentDialog = shownAgent && (
-    <StatusCardDialog id={'agent-' + shownAgent.who} open={!!agentOpen} onClose={() => setOpenAgent(null)} number={[shownAgent.who, ...shownAgent.codes].join(' · ')}
+    <StatusCardDialog id={'agent-' + shownAgent.who} open={agentHeld.open} onClose={() => setOpenAgent(null)} number={[shownAgent.who, ...shownAgent.codes].join(' · ')}
       kind={{ label: <StatusLabel status={agentStatus(shownAgent)}>{agentWord(shownAgent)}</StatusLabel> }} title={shownAgent.title || (shownAgent.pm ? 'The PM' : '')}>
       <DialogBody className="space-y-sm">
         {/* its Silence row below says until when */}
         {shownAgent.wait && <WaitBox wait={shownAgent.wait} state={state} onOpenCard={openCard} />}
         <AgentDetails a={shownAgent} />
       </DialogBody>
-      {agentSilence && <SilenceActions key={agentSilence} k={agentSilence} until={state.silences?.[agentSilence]} silence={board.silence} />}
+      {agentHeld.gone && <div data-dialog-actions><GoneNote why={`${shownAgent.who} has left In progress.`} /></div>}
+      {!agentHeld.gone && agentSilence && <SilenceActions key={agentSilence} k={agentSilence} until={state.silences?.[agentSilence]} silence={board.silence} />}
     </StatusCardDialog>
   );
-  const shownAlarm = work.find(w => w.key === shownAlarmKey)?.alarm;
+  // T292: an alarm that clears while open: the dialog keeps it and says it cleared
+  const lastAlarm = useRef<{ key: string; alarm: Run } | null>(null);
+  const alarmNow = work.find(w => w.key === shownAlarmKey)?.alarm;
+  if (alarmNow && shownAlarmKey) lastAlarm.current = { key: shownAlarmKey, alarm: alarmNow };
+  const shownAlarm = alarmNow ?? (lastAlarm.current?.key === shownAlarmKey ? lastAlarm.current?.alarm : undefined);
+  const alarmHeld = heldOpen(openAlarm, work.some(w => w.key === openAlarm && w.alarm) ? openAlarm : null, shownAlarm ? shownAlarmKey : null, k => k);
   const stuckAlarm = shownAlarm?.id === 'W-pm-prompt' && pm?.stuck ? pm.stuck : undefined;
   const forceFromAlarm = async () => {
     const why = await board.restartPmForce().catch(e => String(e));
@@ -501,7 +511,7 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
     else setOpenAlarm(null);
   };
   const alarmDialog = shownAlarm && (
-    <StatusCardDialog id={'alarm-' + shownAlarm.id} open={!!openAlarm && work.some(w => w.key === openAlarm)} onClose={() => setOpenAlarm(null)}
+    <StatusCardDialog id={'alarm-' + shownAlarm.id} open={alarmHeld.open} onClose={() => setOpenAlarm(null)}
       number={shownAlarm.id} kind={{ label: shownAlarm.tone === 'warning' ? <StatusLabel status="warning" /> : <StatusLabel status="blocked">Needs you</StatusLabel> }} title={shownAlarm.title ?? shownAlarm.what}>
       {/* an alarm's words carry long unbroken paths (the red card's log): they wrap, never run past the edge (T156) */}
       <DialogBody className="space-y-sm [overflow-wrap:anywhere]">
@@ -516,8 +526,9 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
       {shownAlarm.prep?.asked && <p className="type-body-sm text-[var(--color-text-secondary)]" data-prep-asked>Asked the PM to prep {shownAlarm.prep.version}: "Cut {shownAlarm.prep.version}" comes to Your work when it's ready.</p>}
       {forceRefused && shownAlarm.id === 'W-pm-prompt' && <p className="type-body-sm text-[var(--color-text-secondary)]" data-force-refused>Can't restart: {forceRefused}</p>}
       </DialogBody>
-      {shownAlarm.auto !== 'pm-guard' && <SilenceActions key={'Alarm:' + shownAlarm.id} k={'Alarm:' + shownAlarm.id} until={state.silences?.['Alarm:' + shownAlarm.id]} silence={board.silence} />}
-      {(shownAlarm.prep || shownAlarm.auto === 'suite' || shownAlarm.dismiss !== false || stuckAlarm) && (
+      {alarmHeld.gone && <div data-dialog-actions><GoneNote why="This has cleared." /></div>}
+      {!alarmHeld.gone && shownAlarm.auto !== 'pm-guard' && <SilenceActions key={'Alarm:' + shownAlarm.id} k={'Alarm:' + shownAlarm.id} until={state.silences?.['Alarm:' + shownAlarm.id]} silence={board.silence} />}
+      {!alarmHeld.gone && (shownAlarm.prep || shownAlarm.auto === 'suite' || shownAlarm.dismiss !== false || stuckAlarm) && (
         <div className="flex flex-wrap gap-3xs" data-dialog-actions>
           {/* the PM stuck at a prompt (T171's alarm, T172): Restart anyway, after the same confirmation as the vitals' */}
           {stuckAlarm && <Button size="sm" variant="danger" onClick={() => { setForceRefused(''); setForcing(true); }}>Restart anyway</Button>}
@@ -532,7 +543,7 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
   // kept out of the alarm's dialog so it stays mounted as that dialog closes on success
   const forceConfirm = <RestartConfirm open={forcing && !!(stuckAlarm ?? pm?.stuck)} onClose={() => setForcing(false)} onConfirm={forceFromAlarm} stuck={stuckAlarm ?? pm?.stuck ?? undefined} />;
   const ticketDialog = shownTicket && (
-    <StatusCardDialog id={'ticket-' + shownTicket.id} open={!!ticketOpen} onClose={() => setOpenTicket(null)} number={shownTicket.id} kind={{ label: <StatusLabel status="queued" /> }}
+    <StatusCardDialog id={'ticket-' + shownTicket.id} open={ticketHeld.open} onClose={() => setOpenTicket(null)} number={shownTicket.id} kind={{ label: <StatusLabel status="queued" /> }}
       title={shownTicket.text.split('\n')[0]} markers={[{ icon: Clock, label: <RelativeTime at={shownTicket.at} />, title: 'queued ' + formatSpan(secondsSince(shownTicket.at)) + ' ago' }]}>
       <DialogBody>
       {shownTicket.hold && <p className="type-body text-[var(--color-text-secondary)]" data-hold><span className="flag waiting">Waiting</span>: {shownTicket.hold.reason}</p>}
@@ -540,38 +551,21 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
       <Thumbs images={shownTicket.images} />
       {shownTicket.question && <FromQuestion id={shownTicket.question} known={m.allQuestions.some(q => q.id === shownTicket.question)} onOpen={openQuestion} />}
       </DialogBody>
+      {ticketHeld.gone ? <div data-dialog-actions><GoneNote why={ticketGone(shownTicket, state)} /></div> : (
       <div className="flex flex-wrap gap-3xs" data-dialog-actions>
         <Button size="sm" variant="primary" onClick={() => { setOpenTicket(null); void m.nudge(shownTicket.id!); }}>Nudge</Button>
         <Button size="sm" variant="outline" onClick={() => { setOpenTicket(null); void m.unqueue(shownTicket.id!); }}>Back to Ideas</Button>
-      </div>
+      </div>)}
     </StatusCardDialog>
   );
-  const addDialog = (
-    <StatusCardDialog id="add-todo" open={adding} onClose={() => setAdding(false)} kind={{ label: <StatusLabel status="todo" /> }} title="Add idea">
-      <DialogBody>
-      <TodoFields id="add-todo-text" text={addText} onText={setAddText} onSubmit={add} autoFocus
-        images={addImages} onImages={im => setAddImagesRaw(im.length ? JSON.stringify(im) : '')} onBusy={setAddBusy} />
-      </DialogBody>
-      <div className="flex flex-wrap gap-3xs" data-dialog-actions>
-        <Button size="sm" variant="primary" disabled={!addText.trim() || !fits(addText) || addBusy} onClick={add}>Add</Button>
-      </div>
-    </StatusCardDialog>
+  // New task, New idea and New question (T259, D-T259menu): the add menu at the board's bottom-right (AddMenu.tsx)
+  const addMenu = (
+    <AddMenu project={state.project.name} addTask={m.addTask} ask={m.ask}
+      addIdea={(text, images) => board.act({ kind: 'todo', text, ...(images.length ? { images } : {}) })} />
   );
   // the worker count (MP1): ends the In progress head, on the phone too (T109)
   const savePool = (size: number) => void board.act({ kind: 'pool', size }, s => ({ ...s, pool: size }));
   const poolButton = <PoolSettings pool={state.pool ?? 4} onSave={savePool} />;
-  const askDialog = (
-    <StatusCardDialog id="add-question" open={asking} onClose={() => setAsking(false)} kind={{ label: <StatusLabel status="ask" /> }} title="Ask a question">
-      <DialogBody>
-        <p className="type-body-sm text-[var(--color-text-muted)]">The PM answers in Your work, and doesn't act on it.</p>
-        <TodoFields noun="question" id="add-question-text" text={askText} onText={setAskText} onSubmit={sendAsk} autoFocus
-          images={askImages} onImages={im => setAskImagesRaw(im.length ? JSON.stringify(im) : '')} onBusy={setAskBusy} />
-      </DialogBody>
-      <div className="flex flex-wrap gap-3xs" data-dialog-actions>
-        <Button size="sm" variant="primary" disabled={!askText.trim() || !fits(askText) || askBusy} onClick={sendAsk}>Ask</Button>
-      </div>
-    </StatusCardDialog>
-  );
   const answerOpen = m.allQuestions.find(q => q.id === openAnswer) ?? null;
   const shownAnswer = m.allQuestions.find(q => q.id === shownAnswerId) ?? null;
   // a question still waiting on the PM (T80): read only, the thread's chat (T230) with "Waiting for the PM", no actions
@@ -591,16 +585,17 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
       markers={[{ icon: Clock, label: <RelativeTime at={lastAt} />, title: (shownLast?.answer ? 'answered ' : 'responded ') + formatSpan(secondsSince(lastAt)) + ' ago' }]}>
       {/* the thread as a chat (T230), scrolling inside; the header, the actions and the reply box stay on screen (T69) */}
       <QuestionThread key={'thread-' + shownAnswer.id} q={shownAnswer} data-answer data-answer-scroll
-        respond={shownAnswer.archived || shownAnswer.idea ? undefined : text => m.respond(shownAnswer.id, text)} />
-      <QuestionActions key={shownAnswer.id} q={shownAnswer} idea={ideaOf(shownAnswer.idea)} onOpenIdea={openIdea}
+        respond={shownAnswer.archived || shownAnswer.idea || shownAnswer.task ? undefined : text => m.respond(shownAnswer.id, text)} />
+      <QuestionActions key={shownAnswer.id} q={shownAnswer} idea={ideaOf(shownAnswer.idea)} task={ideaOf(shownAnswer.task)} onOpenIdea={openIdea}
         archive={() => { setOpenAnswer(null); void m.archive(shownAnswer.id); }}
         unarchive={() => { setOpenAnswer(null); void m.unarchive(shownAnswer.id); }}
         dismiss={() => { setOpenAnswer(null); void m.dismissQuestion(shownAnswer.id); }}
         makeIdea={() => void m.makeIdea(shownAnswer.id)}
+        makeTask={() => void m.makeTask(shownAnswer.id)}
         respond={text => m.respond(shownAnswer.id, text)} />
     </StatusCardDialog>
   ) : waitingDialog;
-  const overlays = <>{g('dialog', m.dialog, true)}{g('Add idea', addDialog, true)}{g('Ask', askDialog, true)}{g('Answer', answerDialog, true)}{g('Idea', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{DEBUG && <DebugOverlay />}</>;
+  const overlays = <>{g('dialog', m.dialog, true)}{tab === 'work' && g('Add', addMenu, true)}{g('Answer', answerDialog, true)}{g('Idea', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('Watch', <WatchPanel member={watching} onClose={() => setWatching(null)} />, true)}{DEBUG && <DebugOverlay />}</>;
   // the In progress head counts the members operating: not one whose card reported done (D315: waiting on review or
   // merge), not one whose session has stopped (the watchdog's word), plus each taken card's own card (T127: running, no
   // member yet), and "/ pool". The PM is its strip, not counted (T137: no "+ PM")
@@ -620,7 +615,7 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
   const connectionNotices = (pad: string) => <ConnectionNotices offline={offline} lost={board.lost} onDismiss={board.dismissLost} className={pad} />;
 
   if (narrow) return (
-    <Phone {...{ state, picker, bell, themeButton, overlays, tab, setTab, columns }} notices={connectionNotices('px-sm pb-2xs')} onRelease={m.openRelease} onDeploy={m.deployGo}
+    <Phone {...{ state, picker, bell, themeButton, overlays, tab, setTab, columns, wipe, heading }} notices={connectionNotices('px-sm pb-2xs')} onRelease={m.openRelease} onDeploy={m.deployGo}
       stack={g('Your work', <>{stack}{hidden}</>)} />
   );
 
@@ -629,13 +624,13 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
     <div className="flex min-h-[100dvh] flex-col">
       {/* the bar stays at the top as the page scrolls (T248), opaque, over the cards (they pass under it) and under the
           dialogs (z-50) and the pop-overs that open over it */}
-      <header className="sticky top-0 z-30 flex h-[var(--rm-bar)] shrink-0 bg-[var(--color-surface-canvas)] items-center gap-lg border-b border-[var(--color-border-subtle)] px-md">
+      <header ref={bar} className="sticky top-0 z-30 flex h-[var(--rm-bar)] shrink-0 bg-[var(--color-surface-canvas)] items-center gap-lg border-b border-[var(--color-border-subtle)] px-md">
         {brand}
         <LayoutGroup id="ly1-tabs">
           <nav role="tablist" aria-label="Board" className="flex h-full items-stretch gap-md">
             {/* a tab centres its word, and Releases' count and pill, on one line; the 1 px on top puts that line on
                 a whole pixel under the bar's hairline, so the count's figure isn't snapped off its centre (T66) */}
-            {([['work', 'Work board'], ['done', 'Releases'], ['metrics', 'Metrics']] as const).map(([id, label]) => (
+            {(['work', 'done', 'metrics'] as const).map(id => [id, TAB_NAMES[id]] as const).map(([id, label]) => (
               <button key={id} role="tab" aria-selected={tab === id} aria-label={id === 'done' ? completedName(state.releases) : undefined} onClick={() => setTab(id)}
                 className={'relative inline-flex items-center pt-px text-[13px]! leading-[20px]! font-medium! ' + (tab === id ? 'text-[var(--color-text-default)]' : 'text-[var(--color-text-faint)]')}>
                 {label}{id === 'done' && <NextRelease releases={state.releases} />}
@@ -650,6 +645,7 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
         {/* the bell beside the theme, a pair (D-T75completed); the usage ring before the bell (T184) */}
         <span className="flex items-center gap-xs"><UsageButton />{bell}{themeButton}</span>
       </header>
+      <ProjectWipe phase={wipe.phase} ended={wipe.ended} bar={() => bar.current} className="flex flex-1 flex-col">
       {connectionNotices('px-lg pt-md')}
       {tab === 'work' ? (
         <SortableGroup onMove={m.onMove} onDragMove={dragAt} onDragChange={dragChange}>
@@ -661,9 +657,13 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
             </section>
             {/* the kanban: three columns, each in its own container (D245), as tall as its own cards; the containers
                 sit as far under the stack as the stack's head sits under the bar, their edges on the stack's cards' */}
-            <main className="relative grid items-start gap-sm px-lg pb-lg pt-md" style={{ gridTemplateColumns: '1fr 1fr 1.2fr' }}>
-              {columns.map(({ body, ...c }) => <Column key={c.title} {...c}>{body}</Column>)}
-            </main>
+            {/* T268: Ideas is a rail, closed to start with, so Queued and In progress lead; open, it's today's column. The
+                tracks move with levain's shift (none under reduced motion) */}
+            <motion.main className="fab-room relative grid items-start gap-sm px-lg pb-lg pt-md" initial={false}
+              style={{ gridTemplateColumns: gridColumns(railOpen) }} animate={{ gridTemplateColumns: gridColumns(railOpen) }} transition={motionFor('shift', reduce)}>
+              <IdeasRail spec={columns[0]!} body={columns[0]!.body} open={railOpen} onToggle={toggleRail} questions={{ count: m.questions.length, late: lateCount }} />
+              {columns.slice(1).map(({ body, ...c }) => <Column key={c.title} {...c}>{body}</Column>)}
+            </motion.main>
           </div>
         </SortableGroup>
       ) : tab === 'metrics' ? (
@@ -671,6 +671,7 @@ export function Ly1Board({ board, state, live, dark, onTheme, updated, readout }
       ) : (
         <main className="px-lg py-md"><div className="mx-auto max-w-5xl"><Guard where="Releases" reset={state}><Completed data={state.completed} releases={state.releases} onRelease={m.openRelease} onDeploy={m.deployGo} /></Guard></div></main>
       )}
+      </ProjectWipe>
       {overlays}
     </div>
   );
@@ -713,7 +714,9 @@ function TapCard({ id, i, morph, open, onOpen, label, dim, children }: { id: str
 
 /* ---------------- the phone ---------------- */
 
-function Phone({ state, picker, bell, themeButton, overlays, columns, tab, setTab, stack, onRelease, onDeploy, notices }: {
+function Phone({ state, picker, bell, themeButton, overlays, columns, tab, setTab, stack, onRelease, onDeploy, notices, wipe, heading }: {
+  /** T260: the switch's wipe (useProjectWipe) and the bar's name (the project being switched to, from the pick) */
+  wipe: ReturnType<typeof useProjectWipe>; heading: string
   onRelease: () => void
   /** T173: offline and an action the network lost, as Notices under the bar */
   notices: ReactNode
@@ -722,8 +725,8 @@ function Phone({ state, picker, bell, themeButton, overlays, columns, tab, setTa
   stack: ReactNode; columns: (ColumnSpec & { body: ReactNode })[]; tab: Tab; setTab: (t: Tab) => void
 }) {
   // the column in view, by its title: ColumnStrip pages to it and reports swipes; kept here so the Releases page and
-  // back return to the same column
-  const [at, setAt] = useState(columns[0]!.title);
+  // back return to the same column. It opens on Queued (D-T268start)
+  const [at, setAt] = useState('Queued');
   // each column keeps its own scroll, and paging never moves the page (T231: columnScroll.ts)
   const keep = useColumnScroll(at, tab === 'work');
   const [menu, setMenu] = useState(false);
@@ -752,10 +755,11 @@ function Phone({ state, picker, bell, themeButton, overlays, columns, tab, setTa
         </div>
         {/* the menu grows from the header's menu button over the bar (T206, T237), in a portal; it holds the bar's items */}
         <PhoneMenu open={menu} onClose={() => setMenu(false)} under={header} release={state.release} releasesName={completedName(state.releases)}
-          projects={state.projects} current={state.project.name} usage={<Spot el={usageSpot} />} bell={<Spot el={bellSpot} />}
+          projects={state.projects} current={heading} usage={<Spot el={usageSpot} />} bell={<Spot el={bellSpot} />}
           pill={<NextRelease releases={state.releases} />} themeButton={themeButton} onReleases={() => { setTab('done'); setMenu(false); }}
           onWork={() => { setTab('work'); setMenu(false); }} onMetrics={() => { setTab('metrics'); setMenu(false); }} />
       </header>
+      <ProjectWipe phase={wipe.phase} ended={wipe.ended} bar={() => header.current} className="flex flex-1 flex-col">
       {/* T173: under the bar, so the picker keeps its room */}
       {notices}
       {/* the designer's work: a pile above the columns (D240), in the columns' container (T135); Show all grows it to its full height */}
@@ -775,7 +779,7 @@ function Phone({ state, picker, bell, themeButton, overlays, columns, tab, setTa
               // Positioned, so what's absolute inside (a count's sr-only words, the pool menu) is held, and clipped, by
               // the strip: unheld, the next pages' ran the page out to 1030 px and an emulated phone laid out that wide.
               // Its body takes the shift and floor that keep paging from moving the page (T231)
-              <div ref={keep(c.title)}><div className="relative px-sm pt-sm pb-lg"><Column {...c}>{body}</Column></div></div>
+              <div ref={keep(c.title)}><div className="fab-room relative px-sm pt-sm pb-lg"><Column {...c}>{body}</Column></div></div>
             ),
           }))} />
       ) : (
@@ -786,6 +790,7 @@ function Phone({ state, picker, bell, themeButton, overlays, columns, tab, setTa
             : <Guard where="Releases" reset={state}><Completed data={state.completed} releases={state.releases} onRelease={onRelease} onDeploy={onDeploy} /></Guard>}
         </main>
       )}
+      </ProjectWipe>
       {overlays}
       <StripDebug />
     </div>

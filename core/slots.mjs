@@ -13,16 +13,15 @@
 import fs from "node:fs";
 import { STATE } from "./paths.mjs";
 import { isMain, readJson } from "./queue-lib.mjs";
+import { proc } from "./proc.mjs";
 
 export const SLOTS = STATE + "/slots";
 export const assignFile = (name) => `${SLOTS}/${name}.json`;
 export const pidFile = (name) => `${SLOTS}/${name}.pid`;
 export const stateFile = (name) => `${SLOTS}/${name}.state.json`;
 
-/** /proc/<pid>/stat's start time, or null when there is no such process. */
-export function procStart(pid) {
-  try { const f = fs.readFileSync(`/proc/${pid}/stat`, "utf8"); return f.slice(f.lastIndexOf(")") + 2).split(" ")[19]; } catch { return null; }
-}
+/** A process's start time (core/proc.mjs), or null when there is no such process. */
+const procStart = (pid) => proc.start(pid);
 
 /** The slot's loop: { loop, state: "free" | "running", since } while it runs (checked by start time against pid reuse),
  *  else null (never opened, or its window was closed). */

@@ -1,6 +1,7 @@
 // The mark beside the project switcher (T76): one glyph summing up the OTHER registered projects. Something waiting on
 // the designer in any of them (waiting or blocked) wins over a member working in one; else it's idle. Its name says
-// what it shows, project by project. With one project there is no mark (nor a switcher).
+// what it shows, project by project. With one project there is no mark (nor a switcher). Waiting is the Your work items
+// the designer hasn't viewed there (T252, core/board/state.mjs alerts): viewed, the mark falls back to working or idle.
 import type { Project } from '../../core/types';
 
 export type OthersState = 'idle' | 'working' | 'waiting';

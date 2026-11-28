@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { choose, parseArgs, outPaths, impliedOut, remoteScript, slotLockLines, guardLines, runLines, pcLimits, acquire, trySlot, takeTicket, line } from "../core/heavy.mjs";
+import { choose, parseArgs, outPaths, impliedOut, remoteScript, slotLockLines, guardLines, runLines, pcLimits, acquire, trySlot, takeTicket, line, linkOpts, linkLost, lostWords, KEEPALIVE } from "../core/heavy.mjs";
 
 const BIN = path.resolve(__dirname, "../bin/ringmaster");
 const on = { configured: true, reachable: true, provisioned: true, gpu: "hardware" };
@@ -18,6 +18,25 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["l", "--kind", "fast", "x"])).toThrow(/--kind/);
     expect(() => parseArgs(["l", "--on", "mars", "x"])).toThrow(/--on/);
     expect(() => parseArgs(["l", "--kind", "suite"])).toThrow(/no command/);
+  });
+});
+
+describe("the job's link to the pc (T284)", () => {
+  it("is its own connection with the keepalive; an ssh config's own keepalive stays", () => {
+    const own = ["-o", "ControlMaster=no", "-o", "ControlPath=none"];
+    expect(linkOpts("hostname 10.0.0.5\nserveraliveinterval 0\n")).toEqual([...own, ...KEEPALIVE]);
+    expect(linkOpts("")).toEqual([...own, ...KEEPALIVE]);
+    expect(linkOpts("hostname 10.0.0.5\nserveraliveinterval 5\nserveralivecountmax 2\n")).toEqual(own);
+    expect(KEEPALIVE).toEqual(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]);
+  });
+  it("is lost only when ssh ends 255 and says the link went; a command's own 255 says nothing", () => {
+    expect(linkLost(255, "Timeout, server my-pc not responding.\n")).toBe(true);
+    expect(linkLost(255, "client_loop: send disconnect: Broken pipe\n")).toBe(true);
+    expect(linkLost(255, "Connection to 172.16.10.50 closed by remote host.\n")).toBe(true);
+    expect(linkLost(255, "")).toBe(false);
+    expect(linkLost(1, "Timeout, server my-pc not responding.\n")).toBe(false);
+    expect(lostWords(41 * 60 + 10)).toBe("lost the PC after 41 min");
+    expect(lostWords(5)).toBe("lost the PC after 1 min");
   });
 });
 
@@ -70,6 +89,11 @@ describe("the PC's script", () => {
     expect(s).toContain("pnpm install --frozen-lockfile");
     expect(s).toContain("npm ci");
     expect(s).toMatch(/cd apps\/x\n/);
+    // Claude Code on the PC is in ~/.local/bin, which a plain ssh command's PATH lacks (plugin tests, T298)
+    expect(s).toContain('export PATH="$PATH:$HOME/.local/bin"');
+    // after nvm, and appended: nvm's node and pnpm win over anything in ~/.local/bin
+    expect(s.indexOf("nvm.sh")).toBeLessThan(s.indexOf('export PATH="$PATH:$HOME/.local/bin"'));
+    expect(s).not.toContain('export PATH="$HOME/.local/bin:$PATH"');
     expect(remoteScript({ cwdRel: "", cmd: ["x"], env: {}, out: null, r: "p", install: "make deps" })).toContain("( make deps )");
   });
   it("takes a pc slot before anything else, on fds from 10 up, held through the exec", () => {
@@ -271,10 +295,22 @@ describe("ringmaster heavy end to end, ssh stubbed", () => {
     fs.mkdirSync(laptop); fs.mkdirSync(home);
     // the stub: `ssh -G` names a host; otherwise the command after the host runs in the fake home (STUB_PC=off: no answer)
     fs.writeFileSync(dir + "/ssh", `#!/usr/bin/env bash
-G=; while [ $# -gt 0 ]; do case "$1" in -o|-p|-l) shift 2;; -G) G=1; shift;; -*) shift;; *) break;; esac; done
+G=; E=/dev/stderr; every=0; count=3
+while [ $# -gt 0 ]; do case "$1" in
+  -o) case "$2" in ServerAliveInterval=*) every=\${2#*=};; ServerAliveCountMax=*) count=\${2#*=};; esac; shift 2;;
+  -E) E=$2; shift 2;; -p|-l) shift 2;; -G) G=1; shift;; -*) shift;; *) break;; esac; done
 shift
 if [ -n "$G" ]; then echo "hostname \${STUB_HOSTNAME:-10.9.9.9}"; exit 0; fi
-if [ "$STUB_PC" = off ]; then echo "ssh: connect to host 10.9.9.9 port 22: Connection timed out" >&2; exit 255; fi
+if [ "$STUB_PC" = off ]; then echo "ssh: connect to host 10.9.9.9 port 22: Connection timed out" >> "$E"; exit 255; fi
+# STUB_DROP=<s>: the PC stops answering <s> seconds in; like ssh, give up after the keepalive's every*count seconds of
+# silence (STUB_SCALE of them to the real second), with ssh's own line in its log
+if [ -n "$STUB_DROP" ] && [[ "$*" == *"$STUB_DROP_ON"* ]]; then
+  exec 3<&0; ( cd "$STUB_HOME" && HOME="$STUB_HOME" exec bash -c "$*" <&3 ) & pc=$! # stdin kept: the PC's watcher reads it
+  [ "$every" -gt 0 ] || { wait $pc; exit; } # no keepalive: hangs as long as the job does
+  sleep "$STUB_DROP"; date +%s.%N > "$STUB_HOME/dropped-at"
+  sleep "$(awk "BEGIN { print $every * $count / \${STUB_SCALE:-1} }")"
+  echo "Timeout, server pc-host not responding." >> "$E"; exit 255
+fi
 cd "$STUB_HOME" && HOME="$STUB_HOME" exec bash -c "$*"
 `, { mode: 0o755 });
     // the laptop's repo: a lockfile and a job that says where it ran and leaves a file in its --out
@@ -408,6 +444,52 @@ exit 255
     const r = await job!;
     expect(JSON.parse(r.out.split("\n")[1])).toMatchObject({ tree: fs.realpathSync(laptop), label: "t96-suite", machine: "laptop", state: "running" });
     expect(fs.readdirSync(cards)).toEqual([]);
+  });
+
+  describe("a job whose link to the pc drops (T284)", () => {
+    const cards = () => dir + "/locks/heavy-jobs";
+    const cardsNow = () => (fs.existsSync(cards()) ? fs.readdirSync(cards()).map((f) => JSON.parse(fs.readFileSync(`${cards()}/${f}`, "utf8"))) : []);
+    beforeEach(() => fs.writeFileSync(laptop + "/long.sh", "echo started; sleep 30; echo never\n"));
+
+    it("stops within the keepalive's window with exit 76 and the line, and leaves a lost card", { timeout: 20_000 }, () => {
+      // 15 s x 4 keepalives at 60 to the second: ssh gives up 1 s after the pc goes silent
+      const r = heavy(["t284", "--kind", "suite", "--on", "pc", "bash", "long.sh"], { STUB_DROP: "2.5", STUB_DROP_ON: "long.sh", STUB_SCALE: "60" });
+      const gaveUp = Date.now() / 1000 - Number(fs.readFileSync(home + "/dropped-at", "utf8"));
+      expect(r.code).toBe(76);
+      expect(r.out).toContain("started");
+      expect(r.out).not.toContain("never");
+      expect(r.err).toContain("Timeout, server pc-host not responding.");
+      expect(r.err).toContain("ringmaster heavy: lost the PC after 1 min: the link dropped");
+      expect(r.err).toContain("Exit 76.");
+      expect(r.out).toMatch(/on the pc \(exit 76\)/);
+      expect(gaveUp).toBeLessThan(5);
+      expect(cardsNow()).toEqual([expect.objectContaining({ tree: fs.realpathSync(laptop), label: "t284", machine: "pc", state: "lost", lost: "lost the PC after 1 min" })]);
+      // the laptop's pc slot went with it
+      expect(execFileSync("flock", ["-n", dir + "/locks/heavy-pc.lock", "true"]).toString()).toBe("");
+      // the member's next job in that tree takes the lost card down
+      fs.writeFileSync(laptop + "/ok.sh", "echo ok\n");
+      expect(heavy(["t284", "--kind", "suite", "--on", "pc", "bash", "ok.sh"]).code).toBe(0);
+      expect(cardsNow()).toEqual([]);
+    });
+
+    it("passes the keepalive to the job's ssh: without one the stand-in hangs, as a real dropped link does", { timeout: 20_000 }, () => {
+      // the stand-in gives up only when told a keepalive; heavy tells it, so this ends rather than hanging 30 s
+      const t = Date.now();
+      const r = heavy(["t284", "--on", "pc", "bash", "long.sh"], { STUB_DROP: "0.2", STUB_DROP_ON: "long.sh", STUB_SCALE: "60" });
+      expect(r.code).toBe(76);
+      expect(Date.now() - t).toBeLessThan(15_000);
+    });
+
+    it("keeps a command's own exit codes: 0, a failure, even its own 255", () => {
+      fs.writeFileSync(laptop + "/ok.sh", "echo ok\n");
+      fs.writeFileSync(laptop + "/x255.sh", "exit 255\n");
+      expect(heavy(["t", "--on", "pc", "bash", "ok.sh"]).code).toBe(0);
+      expect(heavy(["t", "--on", "pc", "bash", "job.sh"]).code).toBe(3);
+      const own = heavy(["t", "--on", "pc", "bash", "x255.sh"]);
+      expect(own.code).toBe(255);
+      expect(own.err).not.toContain("lost the PC");
+      expect(cardsNow()).toEqual([]);
+    });
   });
 
   it("tags a bench's --out with its machine", () => {

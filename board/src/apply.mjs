@@ -7,7 +7,8 @@ export const lastOf = (q) => q.thread?.at(-1) ?? q;
 /**
  * The preview's stand-in for the PM's reply (T105; a check's hook, api.ts SAMPLE_ANSWER): on question `id`'s thread, a
  * Make an idea being written becomes the idea (in To do, linked; the question archived, linked to it), as the server
- * makes it; else the thread's waiting question is answered. Returns the new state, or null when nothing waits.
+ * makes it; else a Make a task being written becomes the task (T251: at the end of Queued, linked); else the thread's
+ * waiting question is answered. Returns the new state, or null when nothing waits.
  */
 export function pmAnswer(state, id, text, now = new Date().toISOString()) {
   const s = structuredClone(state), root = (s.questions ?? []).find(q => q.id === id);
@@ -18,6 +19,14 @@ export function pmAnswer(state, id, text, now = new Date().toISOString()) {
     root.idea = 'T' + s.ids.last.T;
     root.archived ??= now;
     s.todo.push({ at: now, text, id: root.idea, question: root.id, ...(root.images?.length ? { images: root.images } : {}) });
+    return { ...s, at: now };
+  }
+  if (root.writingTask) {
+    delete root.writingTask;
+    s.ids.last.T++;
+    root.task = 'T' + s.ids.last.T;
+    root.archived ??= now;
+    s.next.push({ at: now, text, id: root.task, question: root.id, ...(root.images?.length ? { images: root.images } : {}) });
     return { ...s, at: now };
   }
   const last = lastOf(root);
@@ -46,6 +55,16 @@ export function apply(state, a, now = new Date().toISOString()) {
       if ((a.images ?? []).length > 4) return { error: 'A to-do holds 4 images at most' };
       s.ids.last.T++;
       s.todo.push({ at: now, text: a.text, id: 'T' + s.ids.last.T, ...(a.images?.length ? { images: a.images } : {}) });
+      break;
+    }
+    case 'task': {
+      // New task (T251): straight to the end of Queued, numbered as any card
+      const text = String(a.text ?? '').trim();
+      if (!text) return { error: 'an empty task' };
+      if (text.length > 2000) return { error: 'This task is too long (2,000 characters at most)' };
+      if ((a.images ?? []).length > 4) return { error: 'A to-do holds 4 images at most' };
+      s.ids.last.T++;
+      s.next.push({ at: now, text, id: 'T' + s.ids.last.T, ...(a.images?.length ? { images: a.images } : {}) });
       break;
     }
     case 'drop': if (!take(s.todo, a.id)) return { error: 'no such to-do' }; break;
@@ -153,19 +172,22 @@ export function apply(state, a, now = new Date().toISOString()) {
           text: `Assess ${idea.id}: ${said}${/[.!?]$/.test(said) ? '' : '.'} Delegate the research to a read-only sub-agent; answer with a first read on feasibility: how hard, what it touches, risks, the open forks.` }];
         break;
       }
-      // Respond and Make an idea (T105): on an answered thread, shown under its first question; the preview has no PM,
-      // so they wait (pmAnswer below stands in for its reply)
-      if (a.makeIdea !== undefined || a.followUp !== undefined) {
-        const id = a.makeIdea ?? a.followUp;
+      // Respond, Make an idea and Make a task (T105, T251): on an answered thread, shown under its first question; the
+      // preview has no PM, so they wait (pmAnswer above stands in for its reply). One idea and one task per question:
+      // a Make may follow the other kind's (which archived it); a response, neither
+      if (a.makeIdea !== undefined || a.makeTask !== undefined || a.followUp !== undefined) {
+        const id = a.makeIdea ?? a.makeTask ?? a.followUp;
+        const make = a.makeIdea !== undefined ? 'idea' : a.makeTask !== undefined ? 'task' : '';
         const root = (s.questions ?? []).find(q => q.id === id || (q.thread ?? []).some(x => x.id === id));
         if (!root) return { error: `no question ${id}` };
-        if (root.idea) return { error: `${root.id} is already idea ${root.idea}` };
-        if (root.archived) return { error: `${root.id} is archived: unarchive it first` };
+        const made = make ? (root[make] ? make : '') : root.idea ? 'idea' : root.task ? 'task' : '';
+        if (made) return { error: `${root.id} is already ${made} ${root[made]}` };
+        if (root.archived && !(make && (root.idea || root.task))) return { error: `${root.id} is archived: unarchive it first` };
         if (!lastOf(root).answer) return { error: `${root.id} is waiting on the PM` };
-        if (root.writing) return { error: `${root.id}'s idea is being written` };
-        if (a.makeIdea !== undefined) {
+        if (make === 'task' ? root.writingTask : make === 'idea' ? root.writing : root.writing || root.writingTask) return { error: `${root.id}'s ${make || (root.writing ? 'idea' : 'task')} is being written` };
+        if (make) {
           s.ids.last.Q++;
-          root.writing = now;
+          root[make === 'idea' ? 'writing' : 'writingTask'] = now;
           break;
         }
         const text = String(a.text ?? '').trim();

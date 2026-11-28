@@ -10,6 +10,8 @@ import { chromium, webkit } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { openAdd, closeAdd, isOpen, sendOf } from './add-menu.mjs';
+import { openRail } from './rail.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname), dist = path.join(here, '..', 'dist-sample');
 const out = path.resolve(process.argv[2] ?? 'stack-out');
@@ -25,6 +27,7 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 const exe = [process.env.CHROMIUM, '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => p && fs.existsSync(p));
 const results = [], pause = ms => new Promise(r => setTimeout(r, ms));
 const b = await chromium.launch({ executablePath: exe, headless: true });
+openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 const errors = [];
 const queued = p => p.getByRole('region', { name: 'Queued', exact: true }).innerText();
 const box = async l => { await l.scrollIntoViewIfNeeded(); const r = await l.boundingBox(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, r }; };
@@ -102,8 +105,9 @@ try {
       // the phone's columns have desktop's heads too (T109)
       check(`the columns' heads carry their glyph (${g.heads})`, /^todo queued (active|idle)$/.test(g.heads)); }
     check('the stack is "Your work"', (await stack.getByRole('heading').first().innerText()).startsWith('Your work'));
-    // New idea leads the Ideas cards, on the phone as on desktop (T136: the head's + is gone; T109: the pills' row has none)
-    check('New idea leads the Ideas cards, and no head has a +', await p.locator('section[aria-label="Ideas"] [data-new="idea"]').count() === 1 && await p.locator('header button[aria-label="Add idea"], header button[aria-label="Ask a question"]').count() === 0);
+    // T259: New task, New idea and New question are the add menu's rows (one button, bottom-right), not buttons in Ideas;
+    // no head has a + (T136) and the pills' row has none (T109)
+    check('the add menu is the board\'s one New: no New buttons in Ideas, no head has a +', await p.locator('[data-fab-menu]').count() === 1 && await p.locator('section[aria-label="Ideas"] [data-new]').count() === 0 && await p.locator('header button[aria-label="Add idea"], header button[aria-label="Ask a question"]').count() === 0);
     check('the bar is one 52 px row (44 before T77)', (await p.locator('header').first().evaluate(h => h.lastElementChild?.getBoundingClientRect().height ?? h.getBoundingClientRect().height)) <= 54);
     check('no theme debug line without ?debug', (await p.getByText(/^Theme Cobalt/).count()) === 0);
     check('no "2h 0m" anywhere (one age format)', !/\b\d+h 0m\b/.test(await p.locator('body').innerText()));
@@ -120,11 +124,11 @@ try {
       check('every card in the row is one height', new Set(await cards.evaluateAll(els => els.map(e => e.offsetHeight))).size === 1);
     }
     if (!phone) {
-      // the columns' heads sit over their first card as the stack's head sits over its first card (Ideas': New idea, T136)
+      // the columns' heads sit over their first card as the stack's head sits over its first card (Ideas': its first idea, T259)
       const gap = (head, card) => p.evaluate(([h, c]) => Math.round((document.querySelector(c).getBoundingClientRect().top - document.querySelector(h).getBoundingClientRect().bottom) * 10) / 10,
         [head, card]);
-      const sg = await gap('[data-stack] h2', '[data-stack] [data-stack-card]'), cg = await gap('section[aria-label="Ideas"] h2', 'section[aria-label="Ideas"] [data-new="idea"]');
-      check(`a column's first card sits as far under its head as the stack's does (stack ${sg} px, Ideas' New idea ${cg} px)`, Math.abs(sg - cg) <= 3);
+      const sg = await gap('[data-stack] h2', '[data-stack] [data-stack-card]'), cg = await gap('section[aria-label="Ideas"] h2', 'section[aria-label="Ideas"] [role="list"][aria-label="Ideas"] .card');
+      check(`a column's first card sits as far under its head as the stack's does (stack ${sg} px, Ideas' first idea ${cg} px)`, Math.abs(sg - cg) <= 3);
     }
     // T135: Your work's container lines up with the Ideas column's container, and so its row's first card with Ideas' first card
     if (!phone) { const ideas = p.getByRole('region', { name: 'Ideas', exact: true }), wb = await p.locator('[data-work-box]').boundingBox();
@@ -257,11 +261,11 @@ try {
       await drag(s0, { x: s0.x - 220, y: s0.y + 2 }, 8);
       check('a swipe on the top card steps to the next, and opens nothing', (await stack.locator('[role="list"]').first().getAttribute('data-top')) !== top0 && (await dialog(p).count()) === 0);
     }
-    // the kanban: a note opens in its dialog; Queue there makes it a ticket (in Queued's New, T136: no brief yet); New idea opens the Add idea dialog
+    // the kanban: a note opens in its dialog; Queue there makes it a ticket (in Queued's New, T136: no brief yet); the add menu's New idea opens its form (T259)
     if (phone) { await p.getByRole('button', { name: /^Ideas/ }).tap(); await pause(900); }
     const todo = p.getByRole('list', { name: 'Ideas' }), note = todo.locator('[data-card-title]').first(), noteText = (await note.innerText()).trim();
     const nb = await box(note); await tap(nb.x, nb.y); await pause(1100);
-    check('a tap on a note opens its dialog', await dialog(p).isVisible() && (await dialog(p).getByLabel('Idea').inputValue()) === noteText);
+    check('a tap on a note opens its dialog', await dialog(p).isVisible() && (await dialog(p).getByLabel('Idea', { exact: true }).inputValue()) === noteText);
     await dialog(p).getByRole('button', { name: 'Queue', exact: true }).click(); await pause(1300);
     if (phone) { await p.getByRole('button', { name: /^Queued/ }).tap(); await pause(900); }
     check("the dialog's Queue moves the note to Queued", (await queued(p)).includes(noteText));
@@ -288,18 +292,18 @@ try {
       await p.screenshot({ path: `${out}/${label}-queued-held.png` });
       await p.keyboard.press('Escape'); await pause(900); }
     if (phone) { await p.getByRole('button', { name: /^Ideas/ }).tap(); await pause(900); }
-    await p.getByRole('button', { name: 'New idea' }).first().click(); await pause(900);
-    check('New idea opens the Add idea dialog, its text area focused', await dialog(p).isVisible() && (await dialog(p).getByLabel('Idea').evaluate(el => el === document.activeElement)));
+    const idea = await openAdd(p, 'idea', l => (phone ? l.tap() : l.click()));
+    check('New idea (the add menu) opens its form, its text area focused', await isOpen(p) && (await idea.getByLabel('Idea', { exact: true }).evaluate(el => el === document.activeElement)));
     await p.screenshot({ path: `${out}/${label}-add-todo.png` });
-    await dialog(p).getByLabel('Idea').fill('Parked by the check'); await dialog(p).getByRole('button', { name: 'Add', exact: true }).click(); await pause(1100);
-    check('Add saves it at the top of Ideas and closes the dialog', (await dialog(p).count()) === 0 && (await titleOf(todo)) === 'Parked by the check');
+    await idea.getByLabel('Idea', { exact: true }).fill('Parked by the check'); await sendOf(p, 'idea').click(); await pause(1100);
+    check('Add saves it at the top of Ideas and closes the menu', !(await isOpen(p)) && (await titleOf(todo)) === 'Parked by the check');
     // an image in the preview (no server: kept in the page): Add image, its thumbnail, the card's "1 image"
-    { await p.getByRole('button', { name: 'New idea' }).first().click(); await pause(900);
+    { await openAdd(p, 'idea', l => (phone ? l.tap() : l.click()));
       const png = Buffer.from(await p.evaluate(async () => { const c = Object.assign(document.createElement('canvas'), { width: 64, height: 40 }); c.getContext('2d').fillRect(0, 0, 64, 40); const b = await new Promise(r => c.toBlob(r, 'image/png')); return [...new Uint8Array(await b.arrayBuffer())]; }));
-      await dialog(p).getByLabel('Idea').fill('With a picture');
-      await dialog(p).locator('input[type="file"]').setInputFiles([{ name: 'a.png', mimeType: 'image/png', buffer: png }]); await pause(700);
-      check('Add image shows a thumbnail with an ×', (await dialog(p).getByRole('list', { name: 'Images' }).locator('img').count()) === 1 && await dialog(p).getByRole('button', { name: 'Remove image 1' }).isVisible());
-      await dialog(p).getByRole('button', { name: 'Add', exact: true }).click(); await pause(1100);
+      await idea.getByLabel('Idea', { exact: true }).fill('With a picture');
+      await idea.locator('input[type="file"]').setInputFiles([{ name: 'a.png', mimeType: 'image/png', buffer: png }]); await pause(700);
+      check('Add image shows a thumbnail with an ×', (await idea.getByRole('list', { name: 'Images' }).locator('img').count()) === 1 && await idea.getByRole('button', { name: 'Remove image 1' }).isVisible());
+      await sendOf(p, 'idea').click(); await pause(1100);
       check('the card says "1 image"', (await todo.locator('[role="listitem"]').first().innerText()).includes('1 image')); }
     if (phone) {
       // a swipe moves between columns (snap)
@@ -930,7 +934,7 @@ try {
     await pause(1000);
     await ctx.close(); });
 
-  // T136: New idea / New question at the top of their cards, each grows into its dialog; each head's chevron collapses
+  // T136 (T259: New idea and New question are the add menu's rows now, not buttons in the column); each head's chevron collapses
   // its cards (the head and count stay), remembered across a reload; no chevron on Queued or In progress; Queued in two
   // sections, New (no brief yet: T7) over Briefed (the fixture's briefed ready card, T8, then the held T6 and T9), a hairline between
   for (const [label, viewport, phone] of [['desktop', { width: 1440, height: 900 }, false], ['phone', { width: 402, height: 874 }, true]]) scene(async results => {
@@ -941,35 +945,34 @@ try {
     const press = async l => (phone ? l.tap() : l.click());
     const ideas = p.locator('section[aria-label="Ideas"]'), head = ideas.locator(':scope > header'), qHead = p.locator('[data-questions-head]');
     if (phone) { await p.getByRole('button', { name: /^Ideas/ }).tap(); await pause(900); }
-    { const order = await ideas.evaluate(s => { const b = s.querySelector('[data-new="idea"]'), c = s.querySelector('[role="list"][aria-label="Ideas"] .card'); return !!b && !!c && !!(b.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) && Math.abs(b.getBoundingClientRect().width - c.getBoundingClientRect().width) <= 1; });
-      check('New idea sits before the first idea, as wide as the cards', order); }
+    check('no New idea or New question in the column (T259: the add menu has them)', await ideas.locator('[data-new]').count() === 0);
     // the phone's only way to queue an idea is its card's Queue (no drag there): it shows, not hidden as a hover reveal
     if (phone) { const q = await ideas.evaluate(s => { const c = s.querySelector('[role="list"][aria-label="Ideas"] .card'), b = c && [...c.querySelectorAll('button')].find(x => x.textContent === 'Queue');
         if (!b) return null; const r = b.getBoundingClientRect(), cr = c.getBoundingClientRect(); return { op: getComputedStyle(b).opacity, vis: getComputedStyle(b).visibility, inside: r.width > 0 && r.left >= cr.left && r.right <= cr.right }; });
       check(`an idea card's Queue shows (${JSON.stringify(q)})`, !!q && q.op === '1' && q.vis === 'visible' && q.inside); }
-    await press(p.getByRole('button', { name: 'New idea' })); await pause(1100);
-    check('New idea opens Add idea', (await dialog(p).count()) === 1 && (await dialog(p).innerText()).includes('Add idea'));
-    await p.keyboard.press('Escape'); await pause(1100);
-    check('…and it closes back onto New idea', (await dialog(p).count()) === 0 && await p.getByRole('button', { name: 'New idea' }).isVisible());
-    await press(p.getByRole('button', { name: 'New question' })); await pause(1100);
-    check('New question opens Ask a question', (await dialog(p).count()) === 1 && (await dialog(p).innerText()).includes('Ask a question'));
-    await p.keyboard.press('Escape'); await pause(1100);
+    { const f = await openAdd(p, 'idea', press); await pause(400);
+      check('the add menu\'s New idea opens its form', await isOpen(p) && (await f.innerText()).includes('New idea'));
+      await closeAdd(p); await pause(700);
+      check('…and Escape closes it back onto its button', !(await isOpen(p)) && await p.locator('[data-fab-trigger]').isVisible());
+      const q = await openAdd(p, 'question', press); await pause(400);
+      check('its New question opens its form', await isOpen(p) && (await q.innerText()).includes('New question'));
+      await closeAdd(p); await pause(700); }
     check('no chevron on Queued or In progress', await p.locator('section[aria-label="Queued"] > header [aria-expanded], section[aria-label="In progress"] > header button[aria-label^="Collapse"]').count() === 0);
-    // collapse Ideas: its cards and New idea go, the head and its count stay; Questions stays open
+    // collapse Ideas: its cards go, the head and its count stay; Questions stays open
     const count = async h => (await h.locator('.count').first().innerText()).trim();
     const n = await count(head);
     await press(head.getByRole('button', { name: 'Collapse Ideas' })); await pause(900);
-    check(`the chevron collapses Ideas: no cards, no New idea; the head and its count (${n}) stay; Questions stays`, await ideas.locator('[role="list"][aria-label="Ideas"]').count() === 0
-      && await p.locator('[data-new="idea"]').count() === 0 && (await count(head)) === n && await head.getByRole('button', { name: 'Expand Ideas' }).getAttribute('aria-expanded') === 'false' && await p.locator('[data-new="question"]').count() === 1);
+    check(`the chevron collapses Ideas: no cards; the head and its count (${n}) stay; Questions stays`, await ideas.locator('[role="list"][aria-label="Ideas"]').count() === 0
+      && (await count(head)) === n && await head.getByRole('button', { name: 'Expand Ideas' }).getAttribute('aria-expanded') === 'false' && await qHead.getByRole('button', { name: 'Collapse Questions' }).count() === 1);
     await press(qHead.getByRole('button', { name: 'Collapse Questions' })); await pause(900);
-    check('…and Questions collapses too: its New question goes, its head stays', await p.locator('[data-new="question"]').count() === 0 && await qHead.isVisible());
+    check('…and Questions collapses too: its chevron says so, its head stays', await qHead.getByRole('button', { name: 'Expand Questions' }).getAttribute('aria-expanded') === 'false' && await qHead.isVisible());
     await p.screenshot({ path: `${out}/t136-${label}-collapsed.png`, fullPage: true });
     await p.reload({ waitUntil: 'networkidle' }); await pause(1400);
     if (phone) { await p.getByRole('button', { name: /^Ideas/ }).tap(); await pause(900); }
-    check('both stay collapsed after a reload (the viewer\'s own)', await p.locator('[data-new="idea"], [data-new="question"]').count() === 0 && await head.getByRole('button', { name: 'Expand Ideas' }).count() === 1);
+    check('both stay collapsed after a reload (the viewer\'s own)', await head.getByRole('button', { name: 'Expand Ideas' }).count() === 1 && await qHead.getByRole('button', { name: 'Expand Questions' }).count() === 1);
     await press(head.getByRole('button', { name: 'Expand Ideas' })); await pause(900);
     await press(qHead.getByRole('button', { name: 'Expand Questions' })); await pause(900);
-    check('the chevrons open them again', await p.locator('[data-new="idea"]').count() === 1 && await p.locator('[data-new="question"]').count() === 1 && await ideas.locator('[role="list"][aria-label="Ideas"] .card').count() > 0);
+    check('the chevrons open them again', await head.getByRole('button', { name: 'Collapse Ideas' }).count() === 1 && await qHead.getByRole('button', { name: 'Collapse Questions' }).count() === 1 && await ideas.locator('[role="list"][aria-label="Ideas"] .card').count() > 0);
     // Queued: New (no brief yet) over Briefed (a brief: the ready ones, then the held), a hairline between
     if (phone) { await p.getByRole('button', { name: /^Queued/ }).tap(); await pause(900); }
     const q = p.locator('section[aria-label="Queued"]');
@@ -1058,7 +1061,7 @@ try {
     check(`New empty: no hairline, no New label, no drop box (${JSON.stringify(empty)})`, !empty.line && !empty.label && !empty.box && await q.locator('[data-queued-label]').count() === 0);
     { const gap = (head, card) => p.evaluate(([h, c]) => Math.round((document.querySelector(c).getBoundingClientRect().top - document.querySelector(h).getBoundingClientRect().bottom) * 10) / 10, [head, card]);
       const qg = await gap('section[aria-label="Queued"] h2', 'section[aria-label="Queued"] [data-id]');
-      if (!phone) { const ig = await gap('section[aria-label="Ideas"] h2', 'section[aria-label="Ideas"] [data-new="idea"]');
+      if (!phone) { const ig = await gap('section[aria-label="Ideas"] h2', 'section[aria-label="Ideas"] [role="list"][aria-label="Ideas"] .card');
         check(`…its first card as far under its head as Ideas' first (Queued ${qg} px, Ideas ${ig} px)`, Math.abs(qg - ig) <= 3); }
       else check(`…its first card right under its head (${qg} px)`, qg < 24); }
     await q.screenshot({ path: `${out}/t134-${label}-queued-empty.png` });

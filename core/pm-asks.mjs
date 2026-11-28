@@ -1,9 +1,22 @@
 // The PM's asks left in chat (T101, from the PM review after v0.3.0): a turn that ends asking the designer something
 // ("Should I…", "needs your go") without putting it on the queue. The Stop guard (core/pm-guard.mjs) uses both.
 
-/** Phrases that ask the designer for something, from the PM's own lines in the review. ("Let me know" isn't one: the PM
- *  says it of members' reports far more than it asks the designer with it.) */
-const ASK = /\b(should i|shall i|say if you want|(?:do you )?want me to|needs your (?:go|ok|okay|approval)|can you (?:send|run|check|confirm))\b/i;
+/** Phrases that ask the designer for something, from the PM's own lines in the reviews. T286 (v0.20.0 review) adds the
+ *  offers and silent defaults it missed ("If you want that, add it to your To do list", "Two details go in unless you
+ *  object"), each kept narrow against the PM's real lines that only describe: "if you want" only before what it offers
+ *  (it, that, them…) or ending its sentence, not "add notes if you want, and press Next" nor "if you want them later";
+ *  "your call" not "while it's your call" nor "needs your call on D312" (an item already filed); "let me know" not a
+ *  member's ("eng3 will let me know"). T293 (v0.21.0 review): "if you object" beside "unless you object" ("Any of them can
+ *  change if you object"), as narrow: the present tense only, not "if you objected". */
+const ASK = new RegExp([
+  String.raw`\b(should i|shall i|say if you want|(?:do you )?want me to|needs your (?:go|ok|okay|approval)|can you (?:send|run|check|confirm)`,
+  String.raw`if you want (?:it|that|this|them|one|any of (?:these|those|them)|me to|a card)\b(?! later)`,
+  String.raw`if you want(?=\s*[.?!](?:\s|$)|\s*$)`,
+  String.raw`add (?:it|that|this|them|one) (?:to|on) your to[- ]?do`,
+  String.raw`(?:unless|if) you object`,
+  String.raw`(?<!\b(?:will|'ll|to|should|can|could|would|may|might|did|didn't|won't)\s)let me know`,
+  String.raw`(?<!\b(?:while|once|when|until) it's\s)your call(?!\s+on\s+\W*[A-Z]+-?\w*\d))\b`,
+].join("|"), "i");
 
 /** The message without what it quotes: a fenced code block, a `>` block, or text in quotes (a member's question the PM passes on isn't the
  *  PM's ask). */

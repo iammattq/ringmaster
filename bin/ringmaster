@@ -3,6 +3,10 @@
 #
 #   ringmaster install            from a Ringmaster checkout: the harness copy, the watchdog timer, and this command in
 #                                 ~/.local/bin (the checkout becomes the source `sync` copies from)
+#   ringmaster setup [--intro] [--no-anim] [--doctor]
+#                                 the full-screen terminal setup, from nothing to the board (core/setup/); --intro plays
+#                                 the logo's launch alone, --no-anim (or RINGMASTER_REDUCED_MOTION=1) without motion;
+#                                 --doctor checks an installed Ringmaster on one screen and changes nothing without a yes
 #   ringmaster init [--data <dir>] [--name <name>]
 #                                 set up the project here (adds missing files only; never touches the project's own)
 #   ringmaster pm [claude args]   start the PM for the project here, with its hooks, from the latest harness
@@ -26,6 +30,8 @@
 #                                 reads its config from elsewhere
 #   ringmaster heavy <label> [--kind suite|capture|bench|build] [--on pc|laptop] [--out <dir>] <command…>
 #                                 a heavy job (a whole suite, a capture, a benchmark) on the designer's PC (core/heavy.mjs)
+#   ringmaster laptop <command…>  a typecheck or lint (while the PC is down, any test run or heavy job) in the laptop's
+#                                 one slot, shared by every session and project, one at a time (core/laptop.mjs, T298)
 #   ringmaster frames <recording> [--from <s>] [--to <s>] [--fps <n>]
 #                                 a screen recording (a to-do's, T229) cut into frames and contact sheets labelled in ms,
 #                                 under /tmp/ringmaster/<project>/frames/<name>/: a whole-clip overview at 4 a second, or
@@ -40,8 +46,11 @@
 #                                 --config applies to it alone)
 #   ringmaster previews           built previews for the phone: ~/.local/share/ringmaster-previews on 127.0.0.1:4790
 #                                 (machine config previewsDir, previewsPort), behind tailscale serve --set-path /preview
+#   ringmaster previews publish <name> <folder>   a study page (the folder holds index.html) into the previews folder as
+#                                 <name>, replacing it; prints its address on the tailnet (T297)
 #   ringmaster page [--json]      which board page is served: its commit and build time, and whether it is main's head (core/page.mjs)
-#   ringmaster doctor             which version the harness, the board, its open pages and each PM's doorbell run
+#   ringmaster doctor [--plain]   which version the harness, the board, its open pages and each PM's doorbell run; on a
+#                                 terminal with no flags it opens `ringmaster setup --doctor`, --plain (or a pipe) the text
 #   ringmaster ask|answer|next|status|looks|new-task …   the PM's helpers (core/<name>.mjs)
 #   ringmaster checkin            the PM's timer: what changed since the last check-in, or "no change since HH:MM" (core/checkin.mjs)
 #   ringmaster merge <branch> [<D###|L###>] [--fix|--feature|--breaking] [--member <name>] [--done '<words>']   the whole merge: guard, git merge, answer, done line, now cleared,
@@ -70,11 +79,12 @@
 #   ringmaster metrics bank | show <v> | backfill [--dry] [--force] the release snapshots, <data>/metrics/<v>.json (core/metrics.mjs)
 #   ringmaster eval --version <v> [--cards T154,…] [--runs 2] [--cap <$>]  the frozen cards run by a scratch team, scored
 #                                 against the last eval (core/eval/run.mjs; T183)
-#   ringmaster release status | plan [<v> <item…> [--notes "…"]] | ready <v> | tagged <v> | deploy <v>
+#   ringmaster release status | plan [<v> <item…> [--notes "…"]] | ready <v> | tagged <v> | publish <v> [--dry] | deploy <v>
 #                                                        the release plan (<data>/releases.json): the PM forecasts versions
 #                                                        (D278), ready puts "Cut <v>" in Your work, tagged marks it once the
 #                                                        designer's go has tagged it; nothing here tags; deploy runs
-#                                                        the config's deploy in a worktree at the tag (core/release.mjs)
+#                                                        the config's deploy in a worktree at the tag; publish puts the tag on
+#                                                        the config's publicRepo with its GitHub release (core/release.mjs, core/publish.mjs)
 #   ringmaster decisions backfill [--dry] [--from <repo>] [--transcripts <dir>…]   the PM's recs for ledger lines from before T42 (core/decisions.mjs)
 set -euo pipefail
 self="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -98,7 +108,7 @@ page_build() {
   : >"$log"
   if [ -n "${RINGMASTER_PC:-$(node "$core/machine.mjs" get pc)}" ]; then
     (cd "$src" && OUT="$pcout" HEAVY_ENV=OUT HEAVY_COMMIT="$commit" HEAVY_WAIT="$wait" \
-      timeout -k 5 "$limit" node "$core/heavy.mjs" "board page build" --kind build --on pc --out "$pcout" \
+      node "$core/timeout.mjs" -k 5 "$limit" node "$core/heavy.mjs" "board page build" --kind build --on pc --out "$pcout" \
       sh -c 'cd board && pnpm install --frozen-lockfile --silent && pnpm build && rm -rf "$OUT"/* && cp -r dist/. "$OUT"/') >>"$log" 2>&1 || rc=$?
     if [ "$rc" = 0 ] && [ -f "$pcout/index.html" ]; then
       rm -rf "$dir/dist"; cp -r "$pcout" "$dir/dist"; rm -rf "$pcout"
@@ -110,7 +120,7 @@ page_build() {
     echo "ringmaster sync: the pc is down or not set up, so the page builds here" >>"$log"
   fi
   left=$((end - SECONDS))
-  if [ "$left" -gt 0 ] && timeout -k 5 "$left" sh -c 'cd "$1" && pnpm install --frozen-lockfile --silent && pnpm build' _ "$dir" >>"$log" 2>&1; then
+  if [ "$left" -gt 0 ] && node "$core/timeout.mjs" -k 5 "$left" sh -c 'cd "$1" && pnpm install --frozen-lockfile --silent && pnpm build' _ "$dir" >>"$log" 2>&1; then
     rm -rf "$dir/node_modules"
     return 0
   fi
@@ -212,12 +222,12 @@ runs_trim() {
   n="$(grep -c '^== ' "$f" || true)"
   if [ "$n" -ge 20 ]; then awk -v skip=$((n - 19)) '/^== /{h++} h>skip' "$f" > "$f.tmp.$$" && mv "$f.tmp.$$" "$f"; fi
 }
-# which sync this is: the watchdog timer's, the PM's start, the one a merge starts (its output goes to
-# sync-after-merge.log, core/merge.mjs), or one by hand
+# which sync this is: the watchdog timer's, the PM's start, the one a merge starts (RINGMASTER_SYNC_AFTER_MERGE, set by
+# core/merge.mjs; its output goes to sync-after-merge.log), or one by hand
 sync_trigger() {
   if [ -n "${RINGMASTER_SYNC_TIMER:-}" ]; then echo "the watchdog timer's sync"
   elif [ -n "$1" ]; then echo "sync at the PM's start"
-  elif [[ "$(readlink "/proc/$$/fd/1" 2>/dev/null)" == */sync-after-merge.log ]]; then echo "sync after a merge"
+  elif [ -n "${RINGMASTER_SYNC_AFTER_MERGE:-}" ]; then echo "sync after a merge"
   else echo "sync by hand"; fi
 }
 
@@ -236,7 +246,7 @@ sync() {
   [ -n "$src" ] && git -C "$src" rev-parse --git-dir >/dev/null 2>&1 || die "no source checkout to sync from (run ringmaster install in one)"
   ref="${RINGMASTER_REF:-main}"
   commit="$(git -C "$src" rev-parse --short=10 "$ref")"
-  mapfile -t parts < <(harness_parts "$src" "$ref")
+  parts=(); while IFS= read -r f; do parts+=("$f"); done < <(harness_parts "$src" "$ref")
   hash="$(git -C "$src" rev-parse "${parts[@]/#/$ref:}" | git hash-object --stdin | cut -c1-10)"
   mkdir -p "$harness/releases"
   # one sync at a time from reading current to the swap: a second start waits, then finds the copy current (no second
@@ -250,8 +260,8 @@ sync() {
     git -C "$src" archive "$ref" "${parts[@]}" | tar -x -C "$tmp"
     step "the check of the new harness copy"
     for f in bin/ringmaster core/paths.mjs core/queue-lib.mjs core/pm-guard.mjs core/tool-guard.mjs core/session-context.mjs core/pre-compact.mjs core/compact-steer.mjs core/pm-compactions.mjs core/pm-restart.mjs core/open-asks.mjs core/looks.mjs core/merge-heads.mjs \
-             core/ledger.mjs core/answer.mjs core/reply.mjs core/ask.mjs core/next.mjs core/env.mjs core/machine.mjs core/watchdog.mjs core/team.sh core/report.sh \
-             core/sessions.mjs core/pool.mjs core/busy.mjs core/checkin.mjs core/merge.mjs core/done.mjs core/notices.mjs core/member-notes.mjs core/member.mjs core/member-cap.mjs core/commit-hook.mjs core/status.mjs core/heavy.mjs core/codex.mjs core/stats.mjs core/metrics.mjs core/release.mjs core/version.mjs core/doorbell-check.mjs core/board/server.mjs core/board/state.mjs core/board/actions.mjs core/board/completed.mjs \
+             core/ledger.mjs core/timeout.mjs core/detach.mjs core/swap.mjs core/proc.mjs core/answer.mjs core/reply.mjs core/ask.mjs core/next.mjs core/env.mjs core/machine.mjs core/watchdog.mjs core/team.sh core/report.sh \
+             core/sessions.mjs core/pool.mjs core/busy.mjs core/checkin.mjs core/merge.mjs core/done.mjs core/notices.mjs core/member-notes.mjs core/member.mjs core/member-cap.mjs core/commit-hook.mjs core/status.mjs core/heavy.mjs core/laptop.mjs core/codex.mjs core/stats.mjs core/metrics.mjs core/release.mjs core/version.mjs core/doorbell-check.mjs core/board/server.mjs core/board/state.mjs core/board/actions.mjs core/board/completed.mjs \
              core/board/ids.mjs core/board/ws.mjs core/board/pulse.mjs core/board/asks.mjs core/board/pm.mjs core/board/notify.mjs core/board/desktop.mjs core/board/push.mjs core/transcript.mjs \
              core/settings/pm-settings.json core/settings/team-settings.json core/settings/context-limits.json core/agents.mjs \
              playbook/PM.md playbook/MEMBER.md playbook/reviewer.md playbook/brief-template.md; do
@@ -284,7 +294,7 @@ sync() {
     step "the harness's packages (pnpm install)"
     if [ -f "$tmp/package.json" ]; then
       local limit="${RINGMASTER_INSTALL_TIMEOUT:-60}" rc=0
-      (cd "$tmp" && timeout -k 5 "$limit" pnpm install --prod --frozen-lockfile --ignore-scripts --silent) >"$tmp/install.log" 2>&1 || rc=$?
+      (cd "$tmp" && node "$core/timeout.mjs" -k 5 "$limit" pnpm install --prod --frozen-lockfile --ignore-scripts --silent) >"$tmp/install.log" 2>&1 || rc=$?
       if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
         pagenote="the harness's packages didn't install within ${limit} s (pnpm install stopped, see $harness/releases/$hash/install.log): the phone's notifications are off until the next sync"
         echo "ringmaster sync: $pagenote" >&2
@@ -302,7 +312,7 @@ sync() {
     rm -rf "${harness:?}/releases/$hash"
     mv "$tmp" "$harness/releases/$hash"
     ln -sfn "releases/$hash" "$harness/current.new"
-    mv -T "$harness/current.new" "$harness/current"
+    node "$core/swap.mjs" rename "$harness/current.new" "$harness/current"
     prune_releases
   fi
   live_doorbell "$hash"
@@ -320,21 +330,22 @@ sync() {
   fi
   sync_status "$hash" "$commit" 1 "${pagenote:-}" "$page"
   if [ "$page" = building ] && [ -n "$later" ]; then
-    # detached, in its own session with no terminal, so it outlives the PM's start and its window. Under the watchdog's
-    # oneshot service, a scope of its own as well (T168): the service's end kills what is left in its control group
+    # detached (core/detach.mjs: setsid in node), in its own session with no terminal, so it outlives the PM's start
+    # and its window. Under the watchdog's oneshot service, a scope of its own as well (T168): the service's end kills
+    # what is left in its control group
     # (KillMode=control-group), setsid or not, and so killed the retry of a page that had waited out a busy PC.
     # A scope needs the user's systemd bus: a quick scope that runs `true` checks it first; without one, the build is
     # started as before (it may die with the service), and the log says so.
     local scoped="" scopeerr=""
     if [ -n "${RINGMASTER_SYNC_TIMER:-}" ] && [ -n "${INVOCATION_ID:-}" ] && command -v systemd-run >/dev/null 2>&1; then
-      if scopeerr=$(timeout 10 systemd-run --user --scope --quiet --collect true 2>&1 </dev/null); then scoped=1
+      if scopeerr=$(node "$core/timeout.mjs" 10 systemd-run --user --scope --quiet --collect true 2>&1 </dev/null); then scoped=1
       else runs_log "  page: no scope of its own (systemd-run: $(printf '%s' "${scopeerr:-failed}" | head -1)); the build may die with the timer's service"; fi
     fi
     if [ -n "$scoped" ]; then
-      setsid systemd-run --user --scope --quiet --collect "$self" __page "$src" "$commit" "$hash" </dev/null >/dev/null 2>&1 &
+      node "$core/detach.mjs" systemd-run --user --scope --quiet --collect "$self" __page "$src" "$commit" "$hash" </dev/null >/dev/null 2>&1
       runs_log "  page: build started in the background, in a scope of its own"
     else
-      setsid "$self" __page "$src" "$commit" "$hash" </dev/null >/dev/null 2>&1 &
+      node "$core/detach.mjs" "$self" __page "$src" "$commit" "$hash" </dev/null >/dev/null 2>&1
       runs_log "  page: build started in the background"
     fi
     pagenote="${pagenote:+$pagenote; }the board page builds in the background (the last good page until it lands)"
@@ -375,6 +386,11 @@ sync_rows() {
 # under set -u: "work: unbound variable", the folder left behind).
 work=""
 page_log() { runs_log "  $(date '+%F %T %Z') page $hash: $1"; }
+# a failed try at release $rel's page, counted in .page.failed ({count, at}) for page_due's spacing
+page_failed() {
+  node -e 'const fs = require("fs"), f = process.argv[1]; let s = {}; try { s = JSON.parse(fs.readFileSync(f, "utf8")); } catch {}
+    fs.writeFileSync(f, JSON.stringify({ count: (s.count || 0) + 1, at: new Date().toISOString() }) + "\n");' "$rel/.page.failed"
+}
 page_later() {
   local src="$1" commit="$2" hash="$3" rel="$harness/releases/$3" note="" state=built parts rc=0
   [ -d "$rel/board" ] || exit 0
@@ -384,7 +400,7 @@ page_later() {
   if [ -e "$rel/.page.done" ]; then page_log "already built"; page_result "$hash" built; exit 0; fi
   work="$(mktemp -d "$harness/releases/.page.XXXXXX")"
   trap 'rm -rf "${work:-}"' EXIT
-  mapfile -t parts < <(harness_parts "$src" "$commit")
+  parts=(); local p; while IFS= read -r p; do parts+=("$p"); done < <(harness_parts "$src" "$commit")
   git -C "$src" archive "$commit" "${parts[@]}" | tar -x -C "$work"
   page_build "$work/board" "$work/board-build.log" || rc=$?
   [ -d "$rel/board" ] || exit 0
@@ -394,16 +410,14 @@ page_later() {
       # release that starts with the last good page carries it too
       node -e 'const [f, commit, subject] = process.argv.slice(1); require("fs").writeFileSync(f, JSON.stringify({ commit, subject, builtAt: new Date().toISOString() }) + "\n")' \
         "$work/board/dist/page.json" "$commit" "$(git -C "$src" log -1 --format=%s "$commit" 2>/dev/null)"
-      if [ ! -d "$rel/board/dist" ]; then mv -T "$work/board/dist" "$rel/board/dist"
-      elif ! mv -T --exchange "$work/board/dist" "$rel/board/dist" 2>/dev/null; then
-        mv -T "$rel/board/dist" "$work/board/dist.old" && mv -T "$work/board/dist" "$rel/board/dist"
-      fi
-      echo built > "$rel/.page.done"; rm -f "$rel/.page.failed" ;;
+      # a swap that fails (swap.mjs's error in the build's log) is a failed build: caught, so page_result still runs
+      local swapped=0
+      if [ ! -d "$rel/board/dist" ]; then node "$core/swap.mjs" rename "$work/board/dist" "$rel/board/dist" 2>>"$work/board-build.log" || swapped=$?
+      else node "$core/swap.mjs" exchange "$work/board/dist" "$rel/board/dist" "$work/board/dist.old" 2>>"$work/board-build.log" || swapped=$?; fi
+      if [ "$swapped" = 0 ]; then echo built > "$rel/.page.done"; rm -f "$rel/.page.failed"
+      else rc=1 state=failed note="board page built but couldn't be swapped in (see $rel/board-build.log); kept the last good page"; page_failed; fi ;;
     3) state=building note="board page waits for the PC (every slot busy past the wait, see $rel/board-build.log): the last good page stays, a later sync builds it" ;;
-    *)
-      state=failed note="board page build failed (see $rel/board-build.log); kept the last good page"
-      node -e 'const fs = require("fs"), f = process.argv[1]; let s = {}; try { s = JSON.parse(fs.readFileSync(f, "utf8")); } catch {}
-        fs.writeFileSync(f, JSON.stringify({ count: (s.count || 0) + 1, at: new Date().toISOString() }) + "\n");' "$rel/.page.failed" ;;
+    *) state=failed note="board page build failed (see $rel/board-build.log); kept the last good page"; page_failed ;;
   esac
   cp "$work/board-build.log" "$rel/board-build.log"
   case "$rc" in 0) page_log "built" ;; 3) page_log "waits for the PC (every slot busy past the wait)" ;; *) page_log "failed (see $rel/board-build.log)" ;; esac
@@ -417,16 +431,21 @@ case "$cmd" in
     node "$core/machine.mjs" set-default source "$root"
     sync
     if [ -z "${RINGMASTER_NO_TIMER:-}" ]; then
-      units="$HOME/.config/systemd/user"; mkdir -p "$units"
       # the units' PATH: the folders of this node and pnpm (sync builds the board page with pnpm when the PC can't)
       tools="$(dirname "$(command -v node)")"
       if command -v pnpm >/dev/null; then p="$(dirname "$(command -v pnpm)")"; [ "$p" = "$tools" ] || tools="$tools:$p"; fi
-      sed "s|@TOOL_DIRS@|$tools|" "$harness/current/systemd/ringmaster-watchdog.service" > "$units/ringmaster-watchdog.service"
-      cp "$harness/current/systemd/ringmaster-watchdog.timer" "$units/"
-      sed "s|@TOOL_DIRS@|$tools|" "$harness/current/systemd/ringmaster-board.service" > "$units/ringmaster-board.service"
-      sed "s|@TOOL_DIRS@|$tools|" "$harness/current/systemd/ringmaster-previews.service" > "$units/ringmaster-previews.service"
-      systemctl --user daemon-reload
-      systemctl --user enable --now ringmaster-watchdog.timer ringmaster-board.service ringmaster-previews.service
+      # macOS (T272): launchd agents instead of systemd units (core/launchd.mjs); RINGMASTER_OS stands in for uname (tests)
+      if [ "${RINGMASTER_OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}" = darwin ]; then
+        node "$harness/current/core/launchd.mjs" install "$tools" >/dev/null || die "the launchd agents didn't load (above)"
+      else
+        units="$HOME/.config/systemd/user"; mkdir -p "$units"
+        sed "s|@TOOL_DIRS@|$tools|" "$harness/current/systemd/ringmaster-watchdog.service" > "$units/ringmaster-watchdog.service"
+        cp "$harness/current/systemd/ringmaster-watchdog.timer" "$units/"
+        sed "s|@TOOL_DIRS@|$tools|" "$harness/current/systemd/ringmaster-board.service" > "$units/ringmaster-board.service"
+        sed "s|@TOOL_DIRS@|$tools|" "$harness/current/systemd/ringmaster-previews.service" > "$units/ringmaster-previews.service"
+        systemctl --user daemon-reload
+        systemctl --user enable --now ringmaster-watchdog.timer ringmaster-board.service ringmaster-previews.service
+      fi
     fi
     mkdir -p "$HOME/.local/bin"
     ln -sfn "$harness/current/bin/ringmaster" "$HOME/.local/bin/ringmaster"
@@ -475,6 +494,9 @@ case "$cmd" in
     extra=(--append-system-prompt-file "$cur/playbook/PM.md" --agents "$(node "$cur/core/agents.mjs" "$cur/playbook/reviewer.md")")
     if [ -f "$harness/doorbell-live/hooks/hooks.json" ]; then extra+=(--plugin-dir "$harness/doorbell-live")
     elif [ -d "$cur/doorbell" ]; then extra+=(--plugin-dir "$cur/doorbell"); fi
+    # The PM's Claude is this shell's pid (exec keeps it): its pid, start time and PATH go in <state>/pm.json, so the
+    # board's Restart anyway opens the fresh PM with the same PATH without reading another process's environment (T270)
+    node "$cur/core/pm-restart.mjs" record "$state" "$$" || echo "ringmaster pm: couldn't record the PM's PATH (Restart anyway will use the board's)" >&2
     # The PM's session name, pm-<project> unless the config's pmName says otherwise (D252); members are told it (team.sh).
     exec claude --name "$pm_name" \
       --permission-mode auto "${extra[@]}" --settings "$cur/core/settings/pm-settings.json" "$@" ;;
@@ -494,10 +516,15 @@ case "$cmd" in
     exit $code ;;
   commit) exec "$core/pm-commit.sh" "$@" ;;
   heavy) exec node "$core/heavy.mjs" "$@" ;;
+  laptop) exec node "$core/laptop.mjs" "$@" ;;
   codex) exec node "$core/codex.mjs" "$@" ;;
   frames) exec node "$core/frames.mjs" "$@" ;;
+  setup) exec node "$core/setup/main.mjs" "$@" ;;
   page) exec node "$core/page.mjs" "$@" ;;
-  doctor) exec node "$core/doctor.mjs" "$@" ;;
+  # on a terminal (both ends) with no flags: the setup's doctor screen (T277); --plain or a pipe: the text scripts read
+  doctor) if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then exec node "$core/setup/main.mjs" --doctor; fi
+    [ "${1:-}" = --plain ] && shift
+    exec node "$core/doctor.mjs" "$@" ;;
   previews) exec node "$core/previews.mjs" "$@" ;;
   close) [ -n "${1:-}" ] || die "usage: ringmaster close <name> [--force]"; exec node "$core/sessions.mjs" close "$@" ;;
   sessions) exec node "$core/sessions.mjs" "$@" ;;

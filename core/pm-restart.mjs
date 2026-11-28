@@ -8,13 +8,16 @@
 // out. Offered when the PM has sat at a prompt or dialog PROMPT_MS (as T171's watchdog alarm, W-pm-prompt) or an `asked`
 // was never picked up (stuckOf). The board itself carries it out (forceRestart), writing the record `forced` as it goes:
 // `ending` (SIGTERM to the PM's Claude, SIGKILL after TERM_MS), `opening` (a fresh `ringmaster pm` in a new terminal
-// window, through systemd-run --user so it lives outside the board's cgroup), then `done` once a fresh PM session is
+// window, through core/open-window: under a systemd user unit where systemd-run is, so it lives outside the board's
+// cgroup; detached where it isn't, T271), then `done` once a fresh PM session is
 // live, or `stopped` with why. The fresh PM starts from its handoff and the board files; the doorbell never acts on
 // these steps (it picks up `asked` alone).
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { readJson, writeJson } from "./queue-lib.mjs";
+import { fileURLToPath } from "node:url";
+import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { proc } from "./proc.mjs";
 
 const file = (state) => `${state}/pm-restart.json`;
 const RUNNING = new Set(["asked", "waiting", "handoff", "restarting", "ending", "opening"]);
@@ -26,7 +29,7 @@ export const PROMPT_MS = 5 * 60_000;
 export const TERM_MS = 10_000, FRESH_MS = 90_000;
 /** T172: how often a forced restart looks again (and writes `updated`, so the board can tell it is alive). */
 const TICK_MS = 1000;
-/** How long systemd-run may take to start the window's unit (it returns once started; T172 review: never blocks the server). */
+/** How long the opener may take to start the window (it returns once started; T172 review: never blocks the server). */
 const RUN_MS = 5000;
 
 /** The newest restart, or null. */
@@ -63,40 +66,55 @@ export function stuckOf(prompt, r, now = Date.now()) {
   return null;
 }
 
+/** What `ringmaster pm` records as it starts the PM's Claude (T270): { pid, start, path, at }, so the board knows the PM's
+ *  PATH without reading another process's environment (macOS has no /proc/<pid>/environ). */
+export const pmFile = (state) => `${state}/pm.json`;
+/** Records the PM's Claude-to-be: `pid` (ringmaster pm's shell, which execs claude in place), its start time and PATH. */
+export function recordPm(state, pid, pathVar, p = proc) {
+  fs.mkdirSync(state, { recursive: true });
+  writeJson(pmFile(state), { pid, start: p.start(pid), path: pathVar, at: new Date().toISOString() });
+}
+const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
- * T172: whether pid is the PM's Claude, checked the way core/watchdog.mjs finds Claude processes: its comm is `claude`,
- * its cwd the project root, and its command line names the session `--name <pmName>` (`ringmaster pm` runs
- * `claude --name <pmName>`). Returns its PATH (from its environment, for the fresh window; "" when unreadable), or why
- * it isn't the PM's: nothing else is ever signalled.
+ * T172: whether pid is the PM's Claude: a Claude process (core/proc.mjs isClaude: its live session file, else its name),
+ * its cwd the project root, and its command line naming the session `--name <pmName>` (`ringmaster pm` runs
+ * `claude --name <pmName>`). Returns its PATH (as `ringmaster pm` recorded it in <state>/pm.json for this very process,
+ * for the fresh window; "" when there is no such record), or why it isn't the PM's: nothing else is ever signalled.
  * @returns {{ path: string } | string}
  */
-export function pmProcess(pid, project, pmName, proc = "/proc") {
-  const read = (f) => { try { return fs.readFileSync(`${proc}/${pid}/${f}`, "utf8"); } catch { return null; } };
-  const comm = read("comm"), argv = (read("cmdline") ?? "").split("\0");
-  let cwd = "";
-  try { cwd = fs.readlinkSync(`${proc}/${pid}/cwd`); } catch {}
-  if (comm === null) return `The PM's Claude (pid ${pid}) is gone`;
-  const named = argv.some((a, i) => (a === "--name" && argv[i + 1] === pmName) || a === `--name=${pmName}`);
-  if (comm.trim() !== "claude" || path.resolve(cwd || "/nowhere") !== path.resolve(project) || !named)
+export function pmProcess(pid, project, pmName, state, p = proc) {
+  const info = p.info(pid);
+  if (!info) return `The PM's Claude (pid ${pid}) is gone`;
+  const cwd = p.cwd(pid);
+  // the arguments themselves where the system gives them (Linux, T271), so the text inside another argument never
+  // counts; macOS's ps gives one line, matched by words
+  const argv = info.argv;
+  const named = Array.isArray(argv) && argv.length
+    ? argv.some((a, i) => a === `--name=${pmName}` || (a === "--name" && argv[i + 1] === pmName))
+    : new RegExp(`(^| )--name(=| )${escRe(pmName)}( |$)`).test(info.args);
+  if (!p.isClaude(pid) || path.resolve(cwd || "/nowhere") !== path.resolve(project) || !named)
     return `pid ${pid} doesn't look like the PM's Claude (claude --name ${pmName} in ${project}), so the board won't end it: end it in its window`;
-  const env = (read("environ") ?? "").split("\0").find(e => e.startsWith("PATH="));
-  return { path: env ? env.slice(5) : "" };
+  const rec = readJson(pmFile(state), null);
+  return { path: rec?.pid === Number(pid) && rec.start === info.start && typeof rec.path === "string" ? rec.path : "" };
 }
 
-/** The real world, for forceRestart: signals, /proc and systemd-run (RINGMASTER_SYSTEMD_RUN replaces it in tests). */
-const startOf = (pid) => { try { const f = fs.readFileSync(`/proc/${pid}/stat`, "utf8"); const r = f.slice(f.lastIndexOf(")") + 2).split(" "); return r[0] === "Z" ? null : r[19]; } catch { return null; } };
+/** The window opener (T271). */
+export const OPEN_WINDOW = path.join(path.dirname(fileURLToPath(import.meta.url)), "open-window");
+/** The real world, for forceRestart: signals, processes (core/proc.mjs) and the window opener (core/open-window; its
+ *  OPEN_WINDOW_SYSTEMD_RUN replaces systemd-run in tests). */
 export const realWorld = {
   now: () => Date.now(),
   sleep: (ms) => new Promise(r => setTimeout(r, ms)),
   kill: (pid, sig) => process.kill(pid, sig),
   /** The process still runs: the same start time (not a reused pid), not a zombie. */
-  alive: (pid, start) => { const s = startOf(pid); return s !== null && (!start || s === String(start)); },
-  /** systemd-run, without blocking the board server: it returns once the unit is started (RUN_MS at most). */
+  alive: (pid, start) => proc.alive(pid, start),
+  /** core/open-window with these arguments, without blocking the board server: it returns once the window is started
+   *  (RUN_MS at most). `handle`: the line it printed ("unit <name>", "none"). */
   run: (args) => new Promise(resolve => {
-    execFile(process.env.RINGMASTER_SYSTEMD_RUN || "systemd-run", args, { encoding: "utf8", timeout: RUN_MS }, (e, _out, err) => {
+    execFile(OPEN_WINDOW, args, { encoding: "utf8", timeout: RUN_MS }, (e, out, err) => {
       const status = !e ? 0 : typeof e.code === "number" ? e.code : -1;
       const why = e?.killed ? `no answer in ${RUN_MS / 1000} s` : (String(err ?? "").trim() || (e && typeof e.code !== "number" ? e.message : ""));
-      resolve({ status, error: why.split("\n")[0] });
+      resolve({ status, error: why.split("\n")[0], handle: String(out ?? "").trim() });
     });
   }),
 };
@@ -120,7 +138,7 @@ export function forceStopped(state, e, now = Date.now()) {
   const r = readRestart(state) ?? { at: new Date(now).toISOString(), forced: true };
   writeJson(file(state), { ...r, step: "stopped", why: `The restart failed: ${e?.message ?? e}`, updated: new Date(now).toISOString() });
 }
-/** The fresh PM's systemd unit: `<project>-pm-<seconds>`, the project's name kept to what a unit name takes, so
+/** The fresh PM's systemd unit (where systemd-run is): `<project>-pm-<seconds>`, the project's name kept to what a unit name takes, so
  *  systemd-run never refuses it after the PM is already ended. */
 export const unitName = (name, ms) => `${String(name).replace(/[^A-Za-z0-9_.-]/g, "_").replace(/^[.-]/, "_")}-pm-${Math.floor(ms / 1000)}`;
 /** forceRestart's steps, writing `rec` as they go. */
@@ -148,9 +166,18 @@ async function steps(o, w, rec) {
   }
   write("opening");
   const unit = unitName(o.name, w.now());
-  const r = await w.run(["--user", "--collect", "--quiet", `--unit=${unit}`, `--working-directory=${o.project}`, ...(o.path ? [`--setenv=PATH=${o.path}`] : []), o.terminal, "-e", o.ringmaster, "pm"]);
-  if (r.status !== 0) return write("stopped", `The fresh PM's window didn't open (systemd-run: ${r.error || `exit ${r.status}`}): start it with ringmaster pm`);
-  rec.unit = unit;
-  if (!(await until(FRESH_MS, o.fresh))) return write("stopped", `The window opened but no fresh PM started within ${FRESH_MS / 1000} s: look at its window (${unit})`);
+  const r = await w.run(["--service", unit, "--cwd", o.project, ...(o.path ? ["--env", `PATH=${o.path}`] : []), "--terminal", o.terminal, "--with-e", "--", o.ringmaster, "pm"]);
+  if (r.status !== 0) return write("stopped", `The fresh PM's window didn't open (${r.error || `exit ${r.status}`}): start it with ringmaster pm`);
+  // under a unit where systemd-run is; detached (no unit to name) where it isn't
+  const opened = /^unit /.test(r.handle ?? "") ? r.handle.slice(5) : "";
+  if (opened) rec.unit = opened;
+  if (!(await until(FRESH_MS, o.fresh))) return write("stopped", `The window opened but no fresh PM started within ${FRESH_MS / 1000} s: look at its window${opened ? ` (${opened})` : ""}`);
   write("done");
+}
+
+if (isMain(import.meta.url)) {
+  // ringmaster pm, just before it execs claude: node core/pm-restart.mjs record <state> <pid>
+  const [cmd, state, pid] = process.argv.slice(2);
+  if (cmd !== "record" || !state || !Number(pid)) { console.error("usage: pm-restart.mjs record <state> <pid>"); process.exit(2); }
+  recordPm(state, Number(pid), process.env.PATH ?? "");
 }

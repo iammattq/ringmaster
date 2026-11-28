@@ -31,6 +31,11 @@
 //   logged in <pcLockDir>/freed.log. See guardLines, runLines and reapLines.
 // - A slot held by a job whose branch has merged into main is freed (T121): the watchdog stops the job's laptop side,
 //   which stops its PC side, and logs it. See mergedJobs and freeMerged. Its watch.json lists every held slot (heldSlots).
+// - A PC job's link is kept alive (T284): its own ssh connection (never a shared ControlMaster), asking the PC every
+//   15 s and giving up after 4 unanswered (about a minute of silence from the PC, not from the command: a job that
+//   prints nothing for an hour is answered by the PC's sshd all along); an ssh config's own keepalive is kept. A link that drops ends the job on the laptop with exit LOST_PC (76) and "lost the PC after N min"; its
+//   card stays, marked lost, so the board says so (jobs(), until the same tree starts another job or LOST_KEEP_H pass).
+//   The PC side stops itself when its sshd sees the channel close, or the next job reaps its slot (reapLines).
 // - Each job finds HEAVY_MACHINE (pc|laptop) in its environment; a bench with --out leaves <out>/machine.json.
 // - Each run's time goes in <state>/heavy-times.jsonl; the last line of output gives the other machine's last time.
 // - PC set up but not answering: the job falls back to the laptop and the project's watch.json gets one run item until
@@ -43,6 +48,7 @@ import os from "node:os";
 import path from "node:path";
 import { CONFIG, MACHINE, NAME, STATE, WATCH } from "./paths.mjs";
 import { isMain, readJson, writeJson, localIso } from "./queue-lib.mjs";
+import { proc } from "./proc.mjs";
 
 export const KINDS = ["suite", "capture", "bench", "build"];
 const GPU_KINDS = ["capture", "bench"];
@@ -92,6 +98,22 @@ const pcInfo = () => MACHINE.pcInfo || ".ringmaster-pc.json";
 /** The PC's slot locks: a folder from its home (or absolute), shared with any other tool on the PC that takes them. */
 const pcLockDir = () => MACHINE.pcLockDir || ".heavy-slots";
 const SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=2"];
+/** The job's own link (T284): a keepalive every 15 s, given up after 4 unanswered, so a dropped link ends ssh with 255
+ *  in about a minute instead of hanging. The PC's sshd answers them, so a command that prints nothing isn't silence. */
+export const KEEPALIVE = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
+/** The job's ssh options for its link, from what `ssh -G <host>` says: its own connection, never a shared master
+ *  (ControlMaster): a master's keepalive and its "not responding" are the master's, so the job's ssh would end 255
+ *  with nothing said and the drop couldn't be told from the command's own 255. KEEPALIVE unless the ssh config sets
+ *  one already (a tighter one stays). */
+export function linkOpts(sshG = "") {
+  const every = Number(/^serveraliveinterval (\d+)$/m.exec(sshG)?.[1] ?? 0);
+  return ["-o", "ControlMaster=no", "-o", "ControlPath=none", ...(every > 0 ? [] : KEEPALIVE)];
+}
+/** heavy's exit when the PC's link dropped mid-job (T284): sysexits' EX_PROTOCOL, unused by heavy's other exits
+ *  (2 usage, 75 couldn't start, 127 no such program) and by test runners. */
+export const LOST_PC = 76;
+/** How long a lost job's card stays on the board when nothing replaces it. */
+export const LOST_KEEP_H = 12;
 
 /** Looks at the PC over SSH: whether a host is set up at all, answers within 2 s, and what pc-provision recorded. */
 export function probePc() {
@@ -196,9 +218,9 @@ function takeMachine(machine, slots, label, deadline) {
 
 /**
  * A slot on the first of `machines` with one free, waiting for whichever frees first; a bench takes a whole machine.
- * HEAVY_WAIT=<seconds> caps the wait (default 1800).
+ * HEAVY_WAIT=<seconds> caps the wait (default 1800). `once`: the wait is said once, not again as the line moves.
  */
-export async function acquire(machines, slotsOf, label, bench) {
+export async function acquire(machines, slotsOf, label, bench, { once = false } = {}) {
   const deadline = Date.now() + Number(process.env.HEAVY_WAIT || 1800) * 1000;
   if (bench) return { machine: machines[0], ...takeMachine(machines[0], slotsOf(machines[0]), label, deadline) };
   // a ticket on each machine we'd take; all dropped when we get a slot, give up, or are stopped
@@ -217,7 +239,7 @@ export async function acquire(machines, slotsOf, label, bench) {
         if (s) return { machine: m, ...s };
       }
       const places = machines.map((m) => `${m}:${placeOf(m)}`).join(" ");
-      if (places !== said) {
+      if (places !== said && !(once && said)) {
         console.error((said ? "ringmaster heavy: still waiting, " : "ringmaster heavy: waiting for ") +
           machines.map((m) => `the ${m}: ${holders(m, slotsOf(m))}, ${ordinal(placeOf(m))}`).join("; or "));
         said = places;
@@ -244,18 +266,31 @@ export function noteJob(fields, pid = process.pid) {
   fs.writeFileSync(f, JSON.stringify({ ...readJson(f, {}), ...fields, since: localIso(new Date()) }) + "\n");
   return f;
 }
-/** The live jobs' cards, each with its pid. */
-export function jobs() {
+/** The live jobs' cards, each with its pid, and the lost ones' (T284: state "lost", its pid gone), kept LOST_KEEP_H. */
+export function jobs(now = Date.now()) {
   let names = [];
   try { names = fs.readdirSync(jobsDir()); } catch { return []; }
   return names.flatMap((n) => {
     const pid = Number(/^(\d+)\.json$/.exec(n)?.[1]);
     if (!pid) return [];
-    if (!alive(pid)) { rm(path.join(jobsDir(), n)); return []; }
-    const j = readJson(path.join(jobsDir(), n), null);
+    const f = path.join(jobsDir(), n), j = readJson(f, null);
+    if (j?.state === "lost") {
+      if (now - Date.parse(j.since) < LOST_KEEP_H * 3600_000 && j.tree) return [{ ...j, pid }];
+      rm(f); return [];
+    }
+    if (!alive(pid)) { rm(f); return []; }
     return j?.tree ? [{ ...j, pid }] : [];
   });
 }
+/** A new job in `tree` takes down that tree's lost cards: its member has restarted it, or moved on. */
+export function clearLost(tree) {
+  for (const j of jobs()) if (j.state === "lost" && j.tree === tree) rm(path.join(jobsDir(), `${j.pid}.json`));
+}
+/** The line and the card's mark for a job whose link to the PC dropped after `secs`. */
+export const lostWords = (secs) => `lost the PC after ${Math.max(1, Math.round(secs / 60))} min`;
+/** Whether ssh's exit was the link failing, not the command: 255 and ssh's own log (its -E file) saying the link went.
+ *  A command that itself exits 255 leaves that log empty, so it keeps its code. */
+export const linkLost = (code, sshLog) => code === 255 && /not responding|closed by remote|reset by peer|broken pipe|timed out|connection refused|no route to host|network is unreachable|connection closed|could not resolve/i.test(sshLog);
 
 /** A slot held this long is an alarm (T117): a job that has held one for 2 hours is likely hung or forgotten. */
 export const SLOT_MAX_MIN = 120;
@@ -287,7 +322,7 @@ export function mergedJobs(list, root, main = "main") {
 }
 
 /** Whether `pid` is still a `ringmaster heavy` process (its command line names heavy.mjs), not a reused pid. */
-const isHeavy = (pid) => { try { return /(^|\/)heavy\.mjs\0/.test(fs.readFileSync(`/proc/${pid}/cmdline`, "utf8")); } catch { return false; } };
+const isHeavy = (pid) => /(^|\/)heavy\.mjs( |$)/.test(proc.info(pid)?.args ?? "");
 /**
  * Frees the slots of jobs whose branch merged (T121): KILL to each job's laptop process (it ignores TERM once it has a
  * slot; its ssh's stdin then ends, so the PC side stops itself and its slot, guardLines), only while the pid is still a
@@ -548,6 +583,9 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
     ...guardLines(),
     ...slotLockLines({ label, job, live, ...locks }),
     'export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" >/dev/null',
+    // ~/.local/bin, where Claude Code installs itself (plugin tests, T298): a plain ssh command's PATH lacks it
+    // appended, so nvm's node and pnpm still come first
+    'export PATH="$PATH:$HOME/.local/bin"',
     `[ -d ~/${dir}/.git ] || git clone -q ~/${r}.git ~/${dir} 2>/dev/null`,
     `cd ~/${dir}`,
     `git fetch -q ~/${r}.git ${slotRef(slot)}`,
@@ -574,7 +612,7 @@ function run(bin, args, opts = {}) {
   });
 }
 
-async function runPc(o, pc, top, slot) {
+async function runPc(o, pc, top, slot, lostCard) {
   // HEAVY_COMMIT: run that commit, not the working tree (ringmaster sync builds the board page of a given ref)
   const snap = process.env.HEAVY_COMMIT ? { commit: git(["rev-parse", `${process.env.HEAVY_COMMIT}^{commit}`], { cwd: top }), dirty: false } : snapshot(top);
   const gitEnv = { ...process.env, GIT_SSH_COMMAND: [sshBin(), ...SSH_OPTS].map(q).join(" ") };
@@ -591,10 +629,25 @@ async function runPc(o, pc, top, slot) {
   const slots = Math.max(1, Number(pc.slots) || 1), kind = o.kind || "job";
   const locks = { kind, slots, cap: Math.max(1, Math.min(slots, Number(pcLimits()[kind]) || slots)) };
   // this job and the laptop's other live jobs, by "<host>:<pid>", so the PC can free a slot whose job is gone (T117)
-  const me = `${os.hostname()}:${process.pid}`, live = jobs().filter((j) => j.pid !== process.pid).map((j) => `${os.hostname()}:${j.pid}`);
+  const me = `${os.hostname()}:${process.pid}`, live = jobs().filter((j) => j.pid !== process.pid && j.state !== "lost").map((j) => `${os.hostname()}:${j.pid}`);
   const script = remoteScript({ cwdRel: path.relative(top, process.cwd()), cmd: o.cmd, env, out, slot, locks, label: o.label, job: me, live });
-  // ssh's stdin: a pipe kept open and never written, so the PC sees it end when this process or its ssh does (guardLines)
-  const code = await run(sshBin(), [...SSH_OPTS, host(), "bash -c " + q(script)], { stdio: ["pipe", "inherit", "inherit"] });
+  // ssh's stdin: a pipe kept open and never written, so the PC sees it end when this process or its ssh does (guardLines);
+  // ssh's own messages go to a log (-E), so a dropped link (T284) is told from a command that exits 255, then shown
+  const sshLog = path.join(lockDir(), `heavy-ssh-${process.pid}.log`);
+  rm(sshLog);
+  const t0 = Date.now();
+  const link = linkOpts(spawnSync(sshBin(), ["-G", host()], { encoding: "utf8" }).stdout ?? "");
+  let code = await run(sshBin(), [...SSH_OPTS, ...link, "-E", sshLog, host(), "bash -c " + q(script)], { stdio: ["pipe", "inherit", "inherit"] });
+  let said = "";
+  try { said = fs.readFileSync(sshLog, "utf8"); } catch {}
+  rm(sshLog);
+  if (said) process.stderr.write(said);
+  if (linkLost(code, said)) {
+    const words = lostWords((Date.now() - t0) / 1000);
+    console.error(`ringmaster heavy: ${words}: the link dropped, so the job's state there is unknown. Check the PC answers (ssh ${host()} uptime), then run it again. Exit ${LOST_PC}.`);
+    lostCard?.(words);
+    return LOST_PC;
+  }
   if (out) {
     fs.mkdirSync(out.local, { recursive: true });
     const r = spawnSync(process.env.HEAVY_RSYNC || "rsync", ["-a", "-e", [sshBin(), ...SSH_OPTS].map(q).join(" "), `${host()}:${out.remote}/`, out.local + "/"], { stdio: "inherit" });
@@ -690,7 +743,10 @@ async function main() {
   // the job's card for the watchdog: waiting, then running; gone when this process exits
   // its branch and head too, so a job whose branch has merged can be freed (T121)
   const branch = top ? gitOut(top, "branch", "--show-current") : "", head = top ? gitOut(top, "rev-parse", "HEAD") : "";
-  try { const card = noteJob({ tree: top || process.cwd(), label: o.label, kind: o.kind, machine: machines[0], state: "waiting", ...(branch ? { branch } : {}), ...(head ? { head } : {}) }); process.on("exit", () => rm(card)); } catch {}
+  // a lost card (T284) outlives the process, for the board; this job's start takes down the tree's earlier lost ones
+  let lost = false;
+  try { clearLost(top || process.cwd()); const card = noteJob({ tree: top || process.cwd(), label: o.label, kind: o.kind, machine: machines[0], state: "waiting", ...(branch ? { branch } : {}), ...(head ? { head } : {}) }); process.on("exit", () => { if (!lost) rm(card); }); } catch {}
+  const lostCard = (words) => { try { noteJob({ state: "lost", lost: words }); lost = true; } catch {} };
   const got = await acquire(machines, slotsOf, o.label, o.kind === "bench").catch((e) => { if (e.gaveUp) giveUp(); throw e; });
   console.log(`on ${got.machine}: ${got.machine === c.machine ? c.reason : "pc busy" + (o.kind ? `, ${o.kind}` : "")}`);
   if (got.machine === "pc" && !o.out) console.error("ringmaster heavy: no --out, so only the output and exit code come back; files the job writes stay on the pc");
@@ -701,7 +757,7 @@ async function main() {
   const t0 = Date.now();
   let code;
   try {
-    code = c.machine === "pc" ? await runPc(o, pc, top, got.slot) : await run(o.cmd[0], o.cmd.slice(1), { env: { ...process.env, HEAVY_MACHINE: "laptop" } });
+    code = c.machine === "pc" ? await runPc(o, pc, top, got.slot, lostCard) : await run(o.cmd[0], o.cmd.slice(1), { env: { ...process.env, HEAVY_MACHINE: "laptop" } });
     if (o.kind === "bench" && o.out) tagBench(path.resolve(o.out), c.machine, { ...(top ? { commit: git(["rev-parse", "HEAD"], { cwd: top }) } : {}), ...(c.machine === "pc" && pc.renderer ? { renderer: pc.renderer } : {}) });
   } finally { release(); }
   console.log(recordTime({ at: new Date().toISOString(), machine: c.machine, kind: o.kind, label: o.label, cmd: o.cmd.join(" "), secs: (Date.now() - t0) / 1000, code }));

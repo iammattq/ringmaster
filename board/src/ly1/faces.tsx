@@ -3,8 +3,9 @@
 // where needed. Normal states are silent (an active agent's ring turns, nothing more); an exception's glyph carries
 // its colour (amber: waiting on you; red: blocked) and its supporting line says what's needed.
 // No expand-in-place (D236): a tap opens the card in its dialog, and an agent's details live there (AgentDetails).
-import { formatSpan, Menu, RelativeTime } from '@levain/ui-react';
+import { Button, formatSpan, Menu, RelativeTime } from '@levain/ui-react';
 import { recipe } from '@levain/tokens';
+import { Eye } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -34,8 +35,9 @@ export const Logo = () => (
 
 /* ---------------- parts ---------------- */
 
-const Meta = ({ left, right }: { left: ReactNode; right?: ReactNode }) => (
-  <div className="meta"><span>{left}</span>{right && <span className="right">{right}</span>}</div>
+/** `after` sits right after the left part, out of its ellipsis (an agent's Watch, T300). */
+const Meta = ({ left, after, right }: { left: ReactNode; after?: ReactNode; right?: ReactNode }) => (
+  <div className="meta"><span>{left}</span>{after}{right && <span className="right">{right}</span>}</div>
 );
 const Lead = ({ children }: { children: ReactNode }) => <span className="lead">{children}</span>;
 const N = ({ children }: { children: ReactNode }) => <span className="n">{children}</span>;
@@ -447,15 +449,27 @@ export const agentWord = (a: Agent) =>
   a.waiting ? 'Waiting on you' : a.blocked ? 'Blocked' : a.done ? 'Done, waiting on review' : a.parked ? `Parked: ${a.parked}` : a.ring === 'silent' ? `Silent${a.w?.lastSeen ? ' ' + formatSpan(secondsSince(a.w.lastSeen)) : ''}` : a.ring === 'active' ? (a.w?.job ? a.w.job[0]!.toUpperCase() + a.w.job.slice(1) : 'Active') : 'Idle';
 
 /**
+ * Watch (T289: a member running hidden, in tmux, shows its screen, read-only), in the top row right after the codes
+ * (T300): lucide's eye, as the PM log's Reviewing. 28 px tall to tap, its block margins pulled in and centred in the row so the row keeps its
+ * 18 px; positioned, so its lower edge (over the title) still takes the tap. A button, so the card's tap passes it by.
+ */
+const WatchButton = ({ who, onWatch }: { who: string; onWatch: () => void }) => (
+  <div className="relative flex-none" style={{ marginBlock: '-0.3125rem', marginRight: 'auto', alignSelf: 'center' }}>
+    <Button size="xs" variant="ghost" Icon={Eye} onClick={onWatch} data-watch-button aria-label={`Watch ${who}'s screen`}>Watch</Button>
+  </div>
+);
+
+/**
  * Someone in progress (a column card, D241: in full, at a glance): glyph, name · ticket, time on it / the title / one
  * line: what an exception needs (its lead words in the status colour), else the latest progress; then what it waits on,
  * in the Queued card's box (T187, WaitBox), in place of the exception's line. Sub-agents and the rest are in the dialog
  * (AgentDetails).
  */
-export function AgentFace({ a, state, onOpenCard, category }: { a: Agent; state: Pick<BoardState, 'next' | 'progress' | 'silences'>; onOpenCard?: (id: string) => (() => void) | undefined; category?: CategoryPick & { value?: string } }) {
+export function AgentFace({ a, state, onOpenCard, category, onWatch }: { a: Agent; state: Pick<BoardState, 'next' | 'progress' | 'silences'>; onOpenCard?: (id: string) => (() => void) | undefined; category?: CategoryPick & { value?: string }; onWatch?: () => void }) {
   return (
     <>
-      <Meta left={<><StatusIcon status={agentStatus(a)} label={agentWord(a)} /><Lead>{a.who}</Lead>{a.codes.map(c => ' · ' + c).join('')}</>} right={a.since || a.version || category ? <>{category && <CategoryLabel {...category} />}<Version v={a.version} />{a.since && <span><RelativeTime at={a.since} /></span>}</> : null} />
+      <Meta left={<><StatusIcon status={agentStatus(a)} label={agentWord(a)} /><Lead>{a.who}</Lead>{a.codes.map(c => ' · ' + c).join('')}</>}
+        after={onWatch && <WatchButton who={a.who} onWatch={onWatch} />} right={a.since || a.version || category ? <>{category && <CategoryLabel {...category} />}<Version v={a.version} />{a.since && <span><RelativeTime at={a.since} /></span>}</> : null} />
       <h3 className="title" data-card-title>{a.title}</h3>
       {a.stages.map(x => <Strip key={x.code} s={x.s} code={a.stages.length > 1 ? x.code : undefined} />)}
       {!a.waiting && !a.blocked && !a.asked && a.line && a.line.kind !== 'done' && a.line.kind !== 'answer' && <Line text={a.line.text.replace(/^[A-Z]+\d+ /, '')} />}

@@ -38,6 +38,8 @@ export function pairAnswers(p: { look: string; decide: string }, look: { verdict
 export const needsWords = (option: string | null, words: string) => option?.trim().toLowerCase() === 'needs work' && !words.trim();
 /** The line that asks for them (T113). */
 export const NEEDS_WORDS = 'Say what needs work';
+/** The caption beside a disabled Needs work (T291). */
+export const WRITE_FIRST = 'Write what needs work first';
 
 /** Step 2's Send is on with an option picked or own words typed (T78); an option "Needs work" only with words (T113). */
 export const pairCanSend = (option: string | null, words: string) => (!!option || !!words.trim()) && !needsWords(option, words);

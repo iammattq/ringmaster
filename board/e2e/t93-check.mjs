@@ -12,6 +12,7 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { openRail } from './rail.mjs';
 
 const out = path.resolve(process.argv[2] ?? 't93-out'), dist = path.resolve(process.argv[3] ?? 'dist-sample'), before = process.argv[4] === 'before';
 fs.mkdirSync(out, { recursive: true });
@@ -34,7 +35,7 @@ const DESK = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 };
 
 /** The front dialog: its box, whether it is levain's sheet, and the screen. */
 const measure = p => p.evaluate(() => {
-  const ds = [...document.querySelectorAll('[role="dialog"]')].filter(d => !d.closest('[data-pm-pop], .pool-menu, .switcher'));
+  const ds = [...document.querySelectorAll('[role="dialog"]')].filter(d => !d.closest('[data-pm-pop], .pool-menu, .switcher, [data-fab-menu]')); // not the add menu's panel (T259), there closed
   const d = ds.find(x => x.getAttribute('aria-modal') === 'true') ?? ds[0] ?? [...document.querySelectorAll('h4')].find(h => /Restart the PM\?/.test(h.textContent))?.closest('.rounded-lg');
   if (!d) return null;
   const r = d.getBoundingClientRect(), body = d.querySelector('[data-sheet-body]');
@@ -70,8 +71,7 @@ const CASES = [
   ['alarm', 'context', (p, phone) => stackCard(p, phone, 'alarm-W-pm-context')],
   ['answer', 'questions=t69', (p, phone) => stackCard(p, phone, 'answer-Q67')],
   ['todo', '', async (p, phone) => { await page(p, phone, 'Ideas'); await press(p, phone, p.getByRole('list', { name: 'Ideas' }).locator('[data-card-title]').first()); }],
-  ['add-idea', '', async (p, phone) => { await page(p, phone, 'Ideas'); await press(p, phone, p.getByRole('button', { name: 'Add idea' }).first()); }],
-  ['ask', 'questions', async (p, phone) => { await page(p, phone, 'Ideas'); await press(p, phone, p.locator('[data-questions-head]').getByRole('button', { name: 'Ask a question' }).first()); }],
+  // (add-idea and ask went with T259: New idea and New question are forms in the add menu's panel, levain's FabMenu, not dialogs)
   ['question', 'questions', async (p, phone) => { await page(p, phone, 'Ideas'); await press(p, phone, p.locator('section[aria-label="Questions"]').getByRole('listitem').first()); }],
   ['ticket', '', async (p, phone) => { await page(p, phone, 'Queued'); await press(p, phone, p.getByRole('list', { name: 'Queued' }).locator('[data-card-title]').first()); }],
   ['agent', '', async (p, phone) => { await page(p, phone, 'In progress'); await press(p, phone, p.getByRole('region', { name: 'In progress', exact: true }).locator('article', { hasText: 'eng1' }).first(), { x: 40, y: 24 }); }],
@@ -86,6 +86,7 @@ const CASES = [
 ];
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
+openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 try {
   for (const mode of ['dark', 'light']) {
     for (const [label, opts, phone] of [['390', phoneCtx(390), true], ['402', phoneCtx(402), true], ['1440', DESK, false]]) {

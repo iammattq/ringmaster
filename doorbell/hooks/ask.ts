@@ -377,7 +377,7 @@ export const RERING_MS = 60_000
 
 /**
  * A main-loop turn ends, however it ended (answer, interrupt, error): the guard lifts. A board question's turn that
- * answered saves its final reply text as the question's answer (question-answers.json, the doorbell's own file; the
+ * answered saves its final reply text as the question's answer, with the session's id (question-answers.json, the doorbell's own file; the
  * turn itself can't write it, the guard denies that); any other end leaves the question waiting and rings it once more.
  */
 export async function askTurnEnded($: EngineInterface, e: { reason?: string; answer?: string } = {}) {
@@ -388,7 +388,9 @@ export async function askTurnEnded($: EngineInterface, e: { reason?: string; ans
   if (e.reason === 'answer' && text) {
     let all: Record<string, unknown> = {}
     try { const v = JSON.parse(await $.fs.read(answers.path)); if (v && typeof v === 'object' && !Array.isArray(v)) all = v } catch { /* none yet */ }
-    all[q.id] = { at: new Date(await $.clock.now()).toISOString(), text }
+    // the answering session (T281): a Respond sends the PM only the response while this session, uncompacted, hears it
+    const session = await $.session.id().catch(() => '')
+    all[q.id] = { at: new Date(await $.clock.now()).toISOString(), text, ...(session ? { session } : {}) }
     await $.fs.write(answers.path, JSON.stringify(all, null, 2) + '\n')
     return
   }

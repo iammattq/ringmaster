@@ -38,7 +38,7 @@ export const pc = () => {
   const home = dir + "/pchome", locks = dir + "/locks";
   write(home + "/.ringmaster-pc.json", { gpu: "hardware", workers: 6, slots: 2 });
   write(dir + "/ssh", `#!/usr/bin/env bash
-G=; while [ $# -gt 0 ]; do case "$1" in -o|-p|-l) shift 2;; -G) G=1; shift;; -*) shift;; *) break;; esac; done
+G=; while [ $# -gt 0 ]; do case "$1" in -o|-p|-l|-E) shift 2;; -G) G=1; shift;; -*) shift;; *) break;; esac; done
 shift
 if [ -n "$G" ]; then echo "hostname 10.9.9.9"; exit 0; fi
 if [ "$STUB_PC" = off ]; then echo "ssh: connect to host 10.9.9.9 port 22: Connection timed out" >&2; exit 255; fi

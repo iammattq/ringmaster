@@ -122,6 +122,31 @@ describe("git push onto another project's main (added after the review)", () => 
     expect(pushesOtherMain(`git push ../levain feature/x`, repo, repo)).toBe("");
   });
 
+  it("publicRepo (T257): the project's public copy, in https and git@ forms, from any clone", () => {
+    const { other } = repos();
+    const pub = "https://github.com/iammattq/ringmaster";
+    for (const url of [pub, pub + ".git", "git@github.com:iammattq/ringmaster.git", "ssh://git@github.com/iammattq/ringmaster"]) {
+      expect(pushesOtherMain(`git push ${url} HEAD:main`, repo, repo, pub), url).toBe("");
+    }
+    // a clone whose origin is the public copy, pushed by -C
+    const clone = dir + "/public-clone";
+    execFileSync("git", ["init", "-q", "-b", "main", clone]);
+    execFileSync("git", ["-C", clone, "remote", "add", "origin", "git@github.com:iammattq/ringmaster.git"]);
+    expect(pushesOtherMain(`git -C ${clone} push origin HEAD:main`, repo, repo, pub)).toBe("");
+    // another project's main is still refused with it set
+    expect(pushesOtherMain(`git push https://github.com/iammattq/levain-ds HEAD:main`, repo, repo, pub)).toBe("https://github.com/iammattq/levain-ds");
+    expect(pushesOtherMain(`git -C ${other} push origin HEAD:main`, repo, repo, pub)).toBe(other);
+  });
+
+  it("with no publicRepo, the public copy counts as another project's", () => {
+    repos();
+    const clone = dir + "/public-clone";
+    execFileSync("git", ["init", "-q", "-b", "main", clone]);
+    execFileSync("git", ["-C", clone, "remote", "add", "origin", "git@github.com:iammattq/ringmaster.git"]);
+    expect(pushesOtherMain(`git push https://github.com/iammattq/ringmaster HEAD:main`, repo, repo, "")).toBe("https://github.com/iammattq/ringmaster");
+    expect(pushesOtherMain(`git -C ${clone} push origin HEAD:main`, repo, repo, "")).toBe("git@github.com:iammattq/ringmaster.git");
+  });
+
   it("lets through a branch push there, and any push in the project or its worktrees", () => {
     const { other, wt } = repos();
     expect(pushesOtherMain(`git -C ${other} push origin feature/x`, repo, repo)).toBe("");

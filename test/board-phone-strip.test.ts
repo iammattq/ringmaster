@@ -8,8 +8,8 @@ const pkg = JSON.parse(fs.readFileSync(new URL("../board/package.json", import.m
 const phone = board.slice(board.indexOf("function Phone("));
 
 describe("the phone's strip is levain's ColumnStrip (T109)", () => {
-  it("levain is pinned at v0.12.0 plus Cobalt Warm (levain-ds 82296fe, T201; 16d72b0 at T175), which has ColumnStrip", () => {
-    for (const p of ["@levain/tokens", "@levain/ui-react"]) expect(pkg.dependencies[p]).toContain("#82296fe9661a58ad77de66d5a4f1ef8a68c35359&");
+  it("levain is pinned at main 0cd33c7 (v0.15.0 with Modal size='6xl', T299; levain-ds c890b58 before, T259 round 4; 2496473 before that; 1ec381b at T259, 82296fe at T201, 16d72b0 at T175), which has ColumnStrip", () => {
+    for (const p of ["@levain/tokens", "@levain/ui-react"]) expect(pkg.dependencies[p]).toContain("#0cd33c775467d913ec9ef8845a3b85d30cb7a13e&");
   });
   it("the Phone pages through ColumnStrip, controlled by the column in view, with no strip of its own", () => {
     expect(phone).toMatch(/<ColumnStrip label="Columns" (className="[^"]*" )?current=\{at\} onCurrentChange=\{setAt\}/);
@@ -23,7 +23,7 @@ describe("the phone's strip is levain's ColumnStrip (T109)", () => {
     expect(phone).not.toMatch(/pillsEnd|addNote/);
   });
   it("each page is positioned, so its absolute boxes (sr-only words, the pool menu) can't widen the page", () => {
-    expect(phone).toContain('<div className="relative px-sm pt-sm pb-lg"><Column {...c}>{body}</Column></div>');
+    expect(phone).toContain('<div className="fab-room relative px-sm pt-sm pb-lg"><Column {...c}>{body}</Column></div>');
   });
   it("the pills pin under the phone's top (T83's --rm-top) and the pinned bar (T248's --rm-bar)", () => {
     expect(phone).toMatch(/pillsClassName="sticky top-\[calc\(var\(--rm-top\)\+var\(--rm-bar\)\)\] z-20 /);

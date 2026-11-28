@@ -13,7 +13,7 @@ const enc = new TextEncoder(), dec = new TextDecoder()
 type Result = { exitCode: number; stdout: string; stderr: string }
 
 function world(on: On, queue: object, files0: Record<string, string> = {}, results: (argv: string[]) => Result = argv =>
-  ({ exitCode: 0, stdout: argv[5] === 'merge' ? `merge: ${argv[6]} merged into main at abc` : '', stderr: '' })) {
+  ({ exitCode: 0, stdout: argv[6] === 'merge' ? `merge: ${argv[7]} merged into main at abc` : '', stderr: '' })) {
   const files: Record<string, string> = {
     [PROJECT + '/.ringmaster/config.json']: JSON.stringify({ name: 'proj' }),
     [DATA + 'decisions.json']: JSON.stringify(queue),
@@ -51,7 +51,7 @@ function world(on: On, queue: object, files0: Record<string, string> = {}, resul
 }
 const start = async ($: any) => { await $.session.start({ source: 'startup', sessionId: 's1', cwd: PROJECT } as never) }
 const ans = (id: string, text: string) => ({ at: 't', kind: 'answer', id, text })
-const merges = (w: { out: { runs: string[][] } }) => w.out.runs.filter(r => r[5] === 'merge' || r[5] === 'answer').map(r => r.slice(5, 7).join(' '))
+const merges = (w: { out: { runs: string[][] } }) => w.out.runs.filter(r => r[6] === 'merge' || r[6] === 'answer').map(r => r.slice(6, 8).join(' '))
 
 const QUEUE = {
   decide: [

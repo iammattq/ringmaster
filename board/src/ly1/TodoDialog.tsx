@@ -23,10 +23,11 @@ const capCount = (text: string) => { const n = text.trim().length; return n > TO
 const muted = 'text-[var(--color-text-muted)]';
 const frame = 'h-24 w-32 rounded-[var(--radius-md)] border border-[var(--color-border-subtle)]';
 
-/** What the fields hold: an idea (Add idea, an idea's dialog) or a question (Ask a question, T80). */
-type Noun = 'idea' | 'question';
+/** What the fields hold: an idea (Add idea, an idea's dialog), a task (Add task, T251) or a question (Ask a question, T80). */
+export type Noun = 'idea' | 'task' | 'question';
 const FIELD: Record<Noun, { label: string; placeholder: string; rows: number; holds: string }> = {
   idea: { label: 'Idea', placeholder: "What's the idea? Paste a screenshot to attach it.", rows: 8, holds: 'An idea' },
+  task: { label: 'Task', placeholder: "What's the task? Paste a screenshot to attach it.", rows: 8, holds: 'A task' },
   question: { label: 'Question', placeholder: 'Ask the PM. Paste a screenshot to attach it.', rows: 5, holds: 'A question' },
 };
 
@@ -58,16 +59,17 @@ export function imagesWord(n: number | string[]) {
 
 /**
  * The fields: the idea's (or question's, `noun`) text area and the images. `onSubmit` is Ctrl+Enter / Cmd+Enter (Add, in the Add dialog);
- * `onBusy` says while an image is on its way (Add waits for it). Mounted only while its dialog is open, so a paste
- * anywhere on the page then is the dialog's.
+ * `onBusy` says while an image is on its way (Add waits for it). A paste anywhere on the page is the fields' while
+ * they're live: mounted in an open dialog, and not inert (T259: the add menu keeps all three forms mounted, the ones
+ * not on screen, and all of them when it's closed, inert, so a paste goes to the form in view only).
  */
 export function TodoFields({ id, text, onText, onBlur, onSubmit, autoFocus, images, onImages, onBusy, noun = 'idea' }: {
   id: string; text: string; onText: (t: string) => void; onBlur?: () => void; onSubmit?: () => void; autoFocus?: boolean
   images: string[]; onImages: (images: string[]) => void; onBusy?: (busy: boolean) => void; noun?: Noun
 }) {
   const field = FIELD[noun];
-  // an idea takes recordings too (T229); a question, images only
-  const recordings = noun === 'idea';
+  // an idea (and a task, T251) takes recordings too (T229); a question, images only
+  const recordings = noun !== 'question';
   const error = capError(text, noun);
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -103,6 +105,7 @@ export function TodoFields({ id, text, onText, onBlur, onSubmit, autoFocus, imag
     const paste = (e: ClipboardEvent) => {
       const files = [...(e.clipboardData?.items ?? [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter((f): f is File => !!f);
       if (!files.length) return; // text pastes as text
+      if (box.current?.closest('[inert]')) return; // a form out of view (T259)
       e.preventDefault();
       void attachRef.current(files);
     };

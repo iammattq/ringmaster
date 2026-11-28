@@ -1,6 +1,6 @@
 // T62: the limiter and the journal text behind POST /api/client-error (core/board/client-error.mjs).
 import { describe, expect, it } from "vitest";
-import { clientOf, journalText, rateLimit, rateLimitBy } from "../core/board/client-error.mjs";
+import { clientOf, harmless, journalText, rateLimit, rateLimitBy } from "../core/board/client-error.mjs";
 
 describe("rateLimit", () => {
   it("allows `most` in a window, then refuses until the oldest leaves it", () => {
@@ -55,5 +55,15 @@ describe("journalText", () => {
     const t = journalText({ message: "m".repeat(1000), stack: Array.from({ length: 40 }, (_, i) => "line " + i).join("\n") }, "UA")!;
     expect(t.split("\n")[0]!.length).toBeLessThan(400);
     expect(t.split("\n").length).toBe(13);
+  });
+});
+
+describe("harmless", () => {
+  it("is true for both ResizeObserver loop wordings", () => {
+    expect(harmless({ message: "ResizeObserver loop completed with undelivered notifications." })).toBe(true);
+    expect(harmless({ message: "ResizeObserver loop limit exceeded" })).toBe(true);
+  });
+  it("is false for a real error, a lookalike, and a non-report", () => {
+    for (const r of [{ message: "TypeError: Load failed" }, { message: "ResizeObserver is not defined" }, { message: "x ResizeObserver loop limit exceeded" }, null, "x"]) expect(harmless(r)).toBe(false);
   });
 });

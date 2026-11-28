@@ -1,0 +1,159 @@
+// @vitest-environment jsdom
+// T259 (D-T259menu): the board's add menu (AddMenu.tsx, levain's FabMenu) in a DOM, driven by React itself
+// (react-dom/client and act): it opens on New task, New idea and New question; each slides to its form; a draft
+// survives a close and a reopen, and going back to the list; sending one calls the board with its text and closes it;
+// Escape steps back from a form, then closes; it reopens on the list; open, it keeps the closed fill (levain v0.14.0);
+// closed, it doesn't hold off a new version's reload (update.ts); another project's board closes it.
+import { act, createElement } from "../board/node_modules/react";
+import { createRoot, type Root } from "../board/node_modules/react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AddMenu } from "../board/src/ly1/AddMenu";
+import { busy } from "../board/src/update";
+
+(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement, root: Root;
+const sent: { kind: string; text: string; images: string[] }[] = [];
+const send = (kind: string) => async (text: string, images: string[]) => { sent.push({ kind, text, images }); return true; };
+const draw = (project: string) => root.render(createElement(AddMenu, { project, addTask: send("task"), addIdea: send("idea"), ask: send("question") }));
+
+const menu = () => host.querySelector<HTMLElement>("[data-fab-menu]")!;
+const trigger = () => host.querySelector<HTMLButtonElement>("[data-fab-trigger]")!;
+const row = (id: string) => host.querySelector<HTMLButtonElement>(`[data-fab-item="${id}"]`)!;
+const box = (id: string) => host.querySelector<HTMLTextAreaElement>(`#${id}-text`)!;
+const button = (level: string, words: string) => [...host.querySelectorAll<HTMLButtonElement>(`[data-fab-level="${level}"] button`)].find(b => b.textContent === words)!;
+const press = async (el: HTMLElement) => { await act(async () => { el.click(); }); };
+const type = async (el: HTMLTextAreaElement, text: string) => {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, text);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+};
+const escape = async () => { await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); }); };
+
+beforeEach(async () => {
+  localStorage.clear(); sent.length = 0;
+  // jsdom has no matchMedia (framer-motion's reduced motion) and no Web Animations: nothing runs, so a close ends at once
+  window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} })) as never;
+  (Element.prototype as unknown as { getAnimations: () => [] }).getAnimations = () => [];
+  host = document.createElement("div"); document.body.append(host);
+  root = createRoot(host);
+  await act(async () => { draw("sample-app"); });
+});
+afterEach(async () => {
+  await act(async () => { root.unmount(); });
+  host.remove();
+  delete (Element.prototype as unknown as { getAnimations?: unknown }).getAnimations;
+  vi.useRealTimers();
+});
+
+describe("the board's add menu in a DOM", () => {
+  it("closed at first; opens on its list: New task, New idea, New question", async () => {
+    expect(menu().dataset.open).toBe("false");
+    await press(trigger());
+    expect(menu().dataset.open).toBe("true");
+    expect(menu().dataset.level).toBe("list");
+    expect([...host.querySelectorAll("[data-fab-item]")].map(r => r.textContent)).toEqual(["New task", "New idea", "New question"]);
+  });
+
+  it("open, the panel keeps the closed fill and its text (levain v0.14.0's openFill), its contents in light mode's colours", async () => {
+    const bg = () => menu().style.getPropertyValue("--fab-bg"), fg = () => menu().style.getPropertyValue("--fab-fg");
+    const closed = [bg(), fg()];
+    await press(trigger());
+    expect([bg(), fg()]).toEqual(closed);
+    expect(bg()).toBe("var(--fab-fill)");
+    expect(menu().querySelector("[role=dialog]")!.getAttribute("data-levain-scheme")).toBe("light");
+  });
+
+  it("a row slides to its form; Escape steps back to the list, then closes", async () => {
+    await press(trigger());
+    await press(row("idea"));
+    expect(menu().dataset.level).toBe("idea");
+    await escape();
+    expect(menu().dataset.level).toBe("list");
+    expect(menu().dataset.open).toBe("true");
+    await escape();
+    expect(menu().dataset.open).toBe("false");
+  });
+
+  it("a draft survives a close and a reopen, and a trip back to the list and into another form", async () => {
+    await press(trigger());
+    await press(row("question"));
+    await type(box("add-question"), "Why is the search slow?");
+    await press(trigger()); // closes
+    expect(menu().dataset.open).toBe("false");
+    await press(trigger());
+    expect(menu().dataset.level).toBe("list"); // levain v0.14.0 (T71): it reopens on the list
+    await press(row("task"));
+    await type(box("add-task"), "Split the settings page into tabs");
+    await escape();
+    await press(row("question"));
+    expect(box("add-question").value).toBe("Why is the search slow?");
+    expect(box("add-task").value).toBe("Split the settings page into tabs");
+    // kept as the dialogs kept theirs: per project, through a reload
+    expect([...Object.keys(localStorage)].some(k => k.includes("add-question"))).toBe(true);
+  });
+
+  it("each form sends to its own action and closes the menu; the sent draft goes", async () => {
+    for (const [id, field, verb] of [["task", "add-task", "Queue"], ["idea", "add-todo", "Add"], ["question", "add-question", "Ask"]] as const) {
+      await press(trigger());
+      expect(menu().dataset.level).toBe("list"); // after a send too (levain v0.14.0, T71)
+      await press(row(id));
+      await type(box(field), `  a ${id}  `);
+      await press(button(id, verb));
+      expect(menu().dataset.open).toBe("false");
+      expect(box(field).value).toBe("");
+    }
+    expect(sent).toEqual([{ kind: "task", text: "a task", images: [] }, { kind: "idea", text: "a idea", images: [] }, { kind: "question", text: "a question", images: [] }]);
+  });
+
+  it("a pasted image goes to the form in view only, not the other two (they stay mounted, inert)", async () => {
+    const fetchWas = globalThis.fetch;
+    globalThis.fetch = (async () => ({ json: async () => ({ ok: true, image: "attachments/pasted.png" }) })) as unknown as typeof fetch;
+    try {
+      const paste = async () => {
+        const e = new Event("paste", { bubbles: true, cancelable: true });
+        const file = new File([new Uint8Array([137, 80, 78, 71])], "pasted.png", { type: "image/png" });
+        Object.defineProperty(e, "clipboardData", { value: { items: [{ kind: "file", getAsFile: () => file }] } });
+        await act(async () => { window.dispatchEvent(e); await new Promise(r => setTimeout(r, 0)); });
+      };
+      const images = (id: string) => Object.entries(localStorage).filter(([k]) => k.includes(`${id}-images`)).map(([, v]) => v).join("");
+      await paste(); // closed: every form is inert
+      expect([images("add-task"), images("add-todo"), images("add-question")]).toEqual(["", "", ""]);
+      await press(trigger());
+      await press(row("idea"));
+      await paste();
+      expect(images("add-todo")).toContain("attachments/pasted.png");
+      expect([images("add-task"), images("add-question")]).toEqual(["", ""]);
+    } finally { globalThis.fetch = fetchWas; }
+  });
+
+  it("closed, with a draft in a form, it doesn't hold off a new version's reload; open, it does (update.ts's busy)", async () => {
+    expect(busy()).toMatchObject({ dialog: false, unsent: false });
+    await press(trigger());
+    expect(busy().dialog).toBe(true);
+    await press(row("idea"));
+    await type(box("add-todo"), "half an idea");
+    expect(busy()).toMatchObject({ dialog: true, unsent: true });
+    await press(trigger()); // closes, the draft kept
+    expect(box("add-todo").value).toBe("half an idea");
+    expect(busy()).toMatchObject({ dialog: false, unsent: false });
+  });
+
+  it("an empty form can't send", async () => {
+    await press(trigger());
+    await press(row("task"));
+    expect(button("task", "Queue").disabled).toBe(true);
+  });
+
+  it("another project's board closes it; that project's drafts are its own", async () => {
+    await press(trigger());
+    await press(row("idea"));
+    await type(box("add-todo"), "for sample-app");
+    await act(async () => { draw("sample-site"); });
+    expect(menu().dataset.open).toBe("false");
+    expect(box("add-todo").value).toBe("");
+    await act(async () => { draw("sample-app"); });
+    expect(box("add-todo").value).toBe("for sample-app");
+  });
+});

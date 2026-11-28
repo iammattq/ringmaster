@@ -3,17 +3,29 @@
 //   { "designer": "<name the board shows>", "terminal": "ghostty", "workspace": "2", "promptStates": "<folder>",
 //     "source": "<Ringmaster checkout the harness syncs from>", "projects": ["<project main checkout>", …],
 //     "boardTheme": "<the board's levain theme: its name, as levain lists it, or its index>" }
+//   `terminal` opens the team's and the PM's windows through core/open-window (T271): ghostty, or any command that
+//   opens a window running its arguments in the current folder (xdg-terminal-exec; the eval's tmux opener).
+//   `memberWindows` (T289): "hidden" (the default) runs each member in a detached tmux session, no window on the screen
+//   (core/open-window --tmux; the board's Watch shows it); "windows" opens a terminal window per member, as before. With
+//   no tmux installed, members open in windows whatever it says (`ringmaster doctor` offers to install tmux).
 //
 //   node core/machine.mjs get <key>              print a value ("" if unset)
 //   node core/machine.mjs set-default <key> <v>  set a value unless it is set already
 //   node core/machine.mjs register <dir>         add a project (once)
 //   node core/machine.mjs projects               print the registered projects, one a line
+//   node core/machine.mjs member-windows         print "hidden" or "windows" (memberWindows, its default filled in)
 import fs from "node:fs";
 import path from "node:path";
 import { MACHINE_FILE } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 
 export const read = () => readJson(MACHINE_FILE, {});
+/** How members run (T289): "windows" only when the config says so, else "hidden". */
+// MACHINE_MEMBER_WINDOWS overrides the machine's (the test config sets "windows": the older tests are of windows)
+export const memberWindows = (m = read()) => ((process.env.MACHINE_MEMBER_WINDOWS || m.memberWindows) === "windows" ? "windows" : "hidden");
+/** The tmux server a project's hidden members run in, and a member's session on it (tmux turns . and : into _). */
+export const tmuxServer = (project) => `ringmaster-${project}`;
+export const tmuxSession = (project, name) => `${project}-${name}`.replace(/[.:]/g, "_");
 
 if (isMain(import.meta.url)) {
   const [cmd, a, b] = process.argv.slice(2);
@@ -25,5 +37,6 @@ if (isMain(import.meta.url)) {
     m.projects = [...new Set([...(m.projects ?? []), dir])];
     writeJson(MACHINE_FILE, m);
   } else if (cmd === "projects") { for (const p of m.projects ?? []) if (fs.existsSync(p)) console.log(p); }
-  else { console.error("usage: machine.mjs get <key> | set-default <key> <value> | register <dir> | projects"); process.exit(2); }
+  else if (cmd === "member-windows") console.log(memberWindows(m));
+  else { console.error("usage: machine.mjs get <key> | set-default <key> <value> | register <dir> | projects | member-windows"); process.exit(2); }
 }

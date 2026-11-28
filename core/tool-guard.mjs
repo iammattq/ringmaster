@@ -13,20 +13,27 @@
 // PreToolUse on SendMessage, PM only: no idle notices. The inbox (core/report.sh) and the watchdog say when a member
 // finishes or stalls, so `notify_when_idle` only adds turns to the PM's context.
 //
-// PreToolUse on Bash, every session, every project (D260): nothing heavy on the laptop, the designer's working machine,
-// while the PC is up (D262): with no PC set up, or <state>/pc-down.json there (heavy.mjs notePc), all of this is allowed;
-// the PM's D261 refusals below hold either way.
-// Refused by default, config or not, with the `ringmaster heavy <label> --kind … --on pc <command>` that runs it on the PC:
-//   - whole suites: `pnpm|npm|yarn (run )?test`, `vitest` or `jest` with no files;
+// PreToolUse on Bash, every session, every project (D260, T298): nothing heavy on the laptop, the designer's working
+// machine, while the PC is up (D262), and the laptop's own runs one at a time.
+// Refused while the PC is up, config or not, with the `ringmaster heavy <label> --kind … --on pc <command>` that runs it
+// on the PC:
+//   - every test run, touched files included (T298): `vitest`, `jest`, `node --test`, `bun|deno test`, a package script
+//     or turbo task named for tests (`test`, `test:all`, `check:test`: scriptKind);
 //   - builds: `pnpm|npm|yarn (run )?build[:x]`, `vite build`, `tsc -b|--build`, `next build`;
 //   - headless browsers: `playwright` (but `install`), `chromium|chrome … --headless`, node/sh running an `e2e/` script
 //     (the board's board/e2e/; not fixture-server.mjs, which only serves), node with playwright or puppeteer in the line.
+// Refused unless it runs in the laptop's one slot (`ringmaster laptop <command>`, core/laptop.mjs, or inside any heavy
+// wrapper, which takes the same slot on the laptop), so every session and project takes its turn (T298): typechecks and
+// lint (`tsc`, `vue-tsc`, `svelte-check`, `eslint`, `biome`, `oxlint`, `stylelint`, `next lint`, a script or task named
+// for them: `typecheck`, `check:types`, `lint`). A heavy wrapper inside `ringmaster laptop` is refused: it would wait
+// behind its own slot. Plugin tests (`claude plugin test`) are test runs like any other, on the PC (Q417, replacing
+// D266). While the PC is down or not set up (<state>/pc-down.json, heavy.mjs notePc), all of
+// the above runs on the laptop, and all of it in that slot.
 // In the PM's session (RINGMASTER_PM=1) also every test run (files or not), every typecheck (`tsc`, a `typecheck`
 // script) and a suite through a wrapper (`ringmaster heavy --kind suite`), even on the PC and past
 // the config's `allow`/`allowCwd` (no release exception): the member runs those (D261).
-// Allowed: anything inside `ringmaster heavy … --on pc`, `claude plugin test` (the PC has no Claude Code: D266),
-// `tsc --noEmit`, tests with files (`vitest run --maxWorkers=2 <files>`), `pnpm install`. The config's `wholeSuite` adds
-// to the list or loosens it:
+// Allowed: anything inside `ringmaster heavy … --on pc`, `claude plugin validate`, `pnpm install`. The config's
+// `wholeSuite` adds to the list or loosens it:
 //   "wholeSuite": {
 //     "scripts":   ["test:all"],                 package scripts that always run the whole suite
 //     "deny":      ["\\bnode\\s+\\S*tools/\\S*-view\\.mjs\\b"],  regexes: a part (between && ; | ||) that matches is refused
@@ -79,7 +86,8 @@
 //
 // PreToolUse on Bash, PM only (T101): a command that writes the board's team-status.json itself (writeFileSync and the
 // like, `>` onto it, sed -i, tee, mv/cp onto it) is refused: `ringmaster done` adds a done line, `ringmaster status` sets
-// a `now`. Reading it is fine.
+// a `now`. Reading it is fine. So is one that writes the release plan, releases.json (T286): `ringmaster release plan`
+// changes it, a ready version's too.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -120,7 +128,7 @@ export function running(now = Date.now()) {
   return open.filter(o => now - Date.parse(o.at) < RUN_LIMIT_MS);
 }
 
-const PM = ["pnpm", "npm", "yarn"];
+const PM = ["pnpm", "npm", "yarn", "bun"];
 /** Words a program may follow and still be the command: package runners and plain prefixes (`pnpm vitest`, `npx tsc`). */
 const RUNNERS = ["pnpm", "npx", "exec", "yarn", "dlx", "bunx", "env", "time", "nice", "nohup"];
 /** pnpm/npm/yarn flags that take a value (`pnpm -C board build`). */
@@ -128,6 +136,7 @@ const VALUE_FLAGS = ["-C", "--dir", "--filter", "-F", "--prefix", "--cwd", "--wo
 /** What each refusal is called, and the `ringmaster heavy --kind` that runs it on the PC. */
 const KINDS = {
   suite: ["whole-suite test runs", "suite"],
+  test: ["test runs, touched files included,", "suite"],
   build: ["builds", "build"],
   browser: ["headless browsers", "capture"],
   config: ["heavy runs", "suite|capture|bench|build"],
@@ -272,16 +281,28 @@ export function commandText(command, subs = true) {
   return out;
 }
 
-/** Why a shell command must not run on the laptop under `rules` (the config's `wholeSuite`, which may be absent):
- *  { kind, why }, or null if it may. Each `&&`/`;`/`|` part is judged on its own. */
+/** A package script's or turbo task's name read as what it runs (T298): a test run when a `:`/`-` part of it is test,
+ *  tests or spec (`test`, `test:all`, `check:test`); a typecheck or lint when one is typecheck, types, tsc or lint
+ *  (`typecheck`, `check:types`, `lint`). Else "". */
+export const scriptKind = (name = "") => {
+  const parts = name.split(/[:\-_.]/);
+  return parts.some(p => /^(tests?|spec)$/.test(p)) ? "test" : parts.some(p => /^(typecheck|types|tsc|lint|eslint)$/.test(p)) ? "check" : "";
+};
+/** A plugin test: `claude plugin test`. A test run like any other: on the PC (Q417, replacing D266; heavy puts the PC's
+ *  ~/.local/bin, where its Claude Code is, on the job's PATH). */
+const PLUGIN_TEST = /(^|[\s;&|(])claude\s+plugin\s+test\b/;
+
+/** Why a shell command must not run as it is on the laptop under `rules` (the config's `wholeSuite`, which may be
+ *  absent): { kind, why }, or null if it may. Each `&&`/`;`/`|` part is judged on its own. Kinds: "pm" (D261), "suite" |
+ *  "build" | "browser" | "config" (heavy, for the PC), "test" (a test run, files or not: the PC, T298) and "slot" (the
+ *  laptop's one slot: `ringmaster laptop <command>`, T298). */
 export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}, isPm = false, pcUp = !pcDown()) {
   // `ringmaster heavy … --on pc` runs it on the designer's PC (D219): always allowed; without --on pc, the command it
   // runs is judged
   rules = { ...rules, wrappers: { ...(rules.wrappers ?? {}), heavy: { args: 1, flags: ["--kind", "--on", "--out"] } }, allowPart: [...(rules.allowPart ?? []), "\\bringmaster\\s+heavy\\b.*\\s--on\\s+pc\\b"] };
   const re = list => (list ?? []).map(r => new RegExp(r));
-  // the config's allow and allowCwd, and a PC that is down or not set up (D262), loosen everything but the PM's rules
-  // (D261: no release exception)
-  const allowed = !pcUp || (rules.allowCwd ?? []).some(d => cwd === d || cwd.startsWith(d.replace(/\/$/, "") + "/")) || re(rules.allow).some(r => r.test(command));
+  // the config's allow and allowCwd loosen everything but the PM's rules (D261: no release exception)
+  const allowed = (rules.allowCwd ?? []).some(d => cwd === d || cwd.startsWith(d.replace(/\/$/, "") + "/")) || re(rules.allow).some(r => r.test(command));
   if (allowed && !isPm) return null;
   const allowPart = re(rules.allowPart), deny = re(rules.deny), scripts = rules.scripts ?? [], wrappers = rules.wrappers ?? {};
   // the commands only (commandText): quoted text and heredoc bodies aren't run; each line, and each `&&`/`;`/`|` part, on its own
@@ -289,11 +310,24 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
     // a quoted argument is one word (`heavy.sh "pm release" …` reads `heavy.sh Q …`)
     const words = (part.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).filter(w => !/^[A-Z_]+=/.test(w));
     const files = (from) => words.slice(from).filter(w => !w.startsWith("-"));
+    // `ringmaster laptop <command>` (T298) and any heavy wrapper take the laptop's one slot when they run there
+    let slotted = false;
+    const r = words.findIndex((w, i) => /(^|\/)ringmaster$/.test(w) && words[i + 1] === "laptop");
+    if (r >= 0) {
+      words.splice(0, r + 2); slotted = true;
+      // a heavy wrapper inside it would wait for the slot ringmaster laptop already holds (T298 review)
+      // `ringmaster heavy`, or a config wrapper as the command: not a word that merely says heavy (`eslint src/heavy`)
+      const named = (x, n) => x === n || x.endsWith("/" + n);
+      const inner = words.findIndex((x, i) => x === "heavy" && /(^|\/)ringmaster$/.test(words[i - 1] ?? "")) >= 0 ? "ringmaster heavy"
+        : Object.keys(wrappers).find(n => named(words[0] ?? "", n));
+      if (inner) return { kind: "nested", why: inner };
+    }
     // only commands, not arguments (`grep vitest package.json` is fine); a wrapper's command counts
     let wrappedKind = "";
     for (const [name, w] of Object.entries(wrappers)) {
       const h = words.findIndex(x => x === name || x.endsWith("/" + name));
       if (h < 0) continue;
+      slotted = true;
       words.splice(0, h + 1 + (w.args ?? 0));
       while ((w.flags ?? []).includes(words[0])) { if (words[0] === "--kind") wrappedKind = words[1]; words.splice(0, 2); }
     }
@@ -301,11 +335,13 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
     const at = (name) => words.findIndex((w, i) => name.test(w) && (i === 0 || RUNNERS.includes(words[i - 1]) || words[i - 2] === "timeout"));
     const no = (kind, why) => ({ kind, why });
     const pkg = PM.includes(words[0]);
-    // the package script a pnpm/npm/yarn call runs, past its flags and `run`
+    // the package script a pnpm/npm/yarn/bun call runs, past its flags and `run`
     let s = 1;
     while (pkg && words[s]?.startsWith("-")) s += VALUE_FLAGS.includes(words[s]) ? 2 : 1;
-    if (pkg && words[s] === "run") s++;
-    const script = pkg ? words[s] ?? "" : "";
+    const run = pkg && words[s] === "run";
+    if (run) s++;
+    // npm's and pnpm's short names for `test` (`npm t`, `npm tst`, `pnpm t`); `npm run t` runs a script named t
+    const script = !pkg ? "" : !run && ((words[0] === "npm" && ["t", "tst"].includes(words[s])) || (words[0] === "pnpm" && words[s] === "t")) ? "test" : words[s] ?? "";
 
     // the PM runs no tests and no typecheck at all, not even on the PC: the member does and reports (D261)
     if (isPm) {
@@ -315,38 +351,65 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
     }
     if (allowed || allowPart.some(r => r.test(part))) continue;
 
+    // what the part runs: heavy (a whole suite, a build, a browser, the config's deny), a test run, a typecheck or lint
+    let heavy = null, test = "", check = "";
     const listed = scripts.find(x => pkg && words.includes(x));
-    if (listed) return no("suite", listed);
-    if (script === "test" && files(s + 1).length === 0) return no("suite", `${words[0]} ${words.slice(1, s + 1).join(" ")} with no files`);
+    if (listed) heavy = no("suite", listed);
+    else if (script === "test" && files(s + 1).length === 0) heavy = no("suite", `${words[0]} ${words.slice(1, s + 1).join(" ")} with no files`);
     for (const [name, r] of [["vitest", /(^|\/)vitest$/], ["jest", /(^|\/)jest$/]]) {
       const v = at(r);
       if (v < 0) continue;
       const rest = words[v + 1] === "run" ? v + 2 : v + 1;
-      if (files(rest).length === 0) return no("suite", `${name} with no files`);
+      if (files(rest).length === 0) heavy ??= no("suite", `${name} with no files`);
+      else test ||= `${name} ${files(rest).join(" ")}`;
     }
-
-    if (/^build(:|$)/.test(script)) return no("build", `${words[0]} ${script}`);
+    if (/^build(:|$)/.test(script)) heavy ??= no("build", `${words[0]} ${script}`);
     for (const [name, r] of [["vite", /(^|\/)vite$/], ["next", /(^|\/)next$/]]) {
       const v = at(r);
-      if (v >= 0 && words[v + 1] === "build") return no("build", `${name} build`);
+      if (v >= 0 && words[v + 1] === "build") heavy ??= no("build", `${name} build`);
+      if (name === "next" && v >= 0 && words[v + 1] === "lint") check ||= "next lint";
     }
     const t = at(/(^|\/)tsc$/);
-    if (t >= 0 && words.slice(t + 1).some(w => w === "-b" || w === "--build")) return no("build", "tsc --build");
+    if (t >= 0 && words.slice(t + 1).some(w => w === "-b" || w === "--build")) heavy ??= no("build", "tsc --build");
+    else if (t >= 0 && !words.slice(t + 1).some(w => ["--version", "-v", "--help", "-h", "--init", "--showConfig"].includes(w))) check ||= "tsc";
 
     const p = at(/(^|\/)playwright$/);
-    if (p >= 0 && !["install", "install-deps", "--version", "-V", "--help", "-h"].includes(words[p + 1] ?? "")) return no("browser", "playwright");
+    if (p >= 0 && !["install", "install-deps", "--version", "-V", "--help", "-h"].includes(words[p + 1] ?? "")) heavy ??= no("browser", "playwright");
     const b = at(/(^|\/)(chromium(-browser)?|(google-)?chrome(-stable)?)$/);
-    if (b >= 0 && words.some(w => w.startsWith("--headless"))) return no("browser", `${words[b]} --headless`);
+    if (b >= 0 && words.some(w => w.startsWith("--headless"))) heavy ??= no("browser", `${words[b]} --headless`);
     if (/^(node|tsx|bun|deno|sh|bash)$/.test(words[0] ?? "")) {
       const e2e = words.find(w => /(^|\/)e2e\/[^/]+\.(m?js|ts|sh)$/.test(w) && !/(^|\/)fixture-server\.m?js$/.test(w));
-      if (e2e) return no("browser", e2e);
+      if (e2e) heavy ??= no("browser", e2e);
       // a script it reads (`-e '…'`, a heredoc or stdin) is code, not text: its own words count
       const code = words.some(w => /^(-e|-p|--eval|--print|<<H|-)$/.test(w));
-      if (/\b(playwright|puppeteer)\b/.test(code ? command : part)) return no("browser", `${words[0]} with playwright`);
+      if (/\b(playwright|puppeteer)\b/.test(code ? command : part)) heavy ??= no("browser", `${words[0]} with playwright`);
     }
-
     const d = deny.findIndex(r => r.test(part));
-    if (d >= 0) return no("config", `the config's wholeSuite.deny: ${rules.deny[d]}`);
+    if (d >= 0) heavy ??= no("config", `the config's wholeSuite.deny: ${rules.deny[d]}`);
+
+    // test runs with files or a runner of their own (T298): `node --test`, `bun test`, `deno test`, a test script or task
+    if (/^(node|tsx)$/.test(words[0] ?? "") && words.some(w => /^--test(=|$)/.test(w))) test ||= `${words[0]} --test`;
+    if (/^(bun|deno)$/.test(words[0] ?? "") && words[1] === "test") test ||= `${words[0]} test`;
+    const tu = at(/(^|\/)turbo$/), tasks = tu < 0 ? [] : files(words[tu + 1] === "run" ? tu + 2 : tu + 1);
+    for (const [name, kind] of [[script, scriptKind(script)], ...tasks.map(x => [x, scriptKind(x)])]) {
+      if (kind === "test") test ||= `${tu >= 0 && name !== script ? "turbo " : words[0] + " "}${name}`;
+      if (kind === "check") check ||= `${tu >= 0 && name !== script ? "turbo " : words[0] + " "}${name}`;
+    }
+    // typecheckers and linters by name (T298)
+    const c = at(/(^|\/)(vue-tsc|svelte-check|eslint|biome|oxlint|stylelint)$/);
+    if (c >= 0 && !["--version", "-v", "--help", "-h"].includes(words[c + 1] ?? "")) check ||= words[c].split("/").pop();
+    // a plugin test: `claude plugin test` (a test script that runs it is a test script already)
+    if (PLUGIN_TEST.test(part)) test ||= "claude plugin test";
+
+    // the PC is down or not set up (D262): all of it runs on the laptop, one at a time in its slot
+    if (!pcUp) {
+      const what = heavy?.why || test || check;
+      if (what && !slotted) return no("slot", `${what}, with the PC down`);
+      continue;
+    }
+    if (heavy) return heavy;
+    if (test) return no("test", test);
+    if (check && !slotted) return no("slot", check);
   }
   return null;
 }
@@ -554,9 +617,10 @@ const expandHome = (d) => { const h = process.env.HOME ?? "~"; const e = d.repla
  * A URL, or a bare repository's folder, is another repository's unless it is one of the project's own remotes; a folder
  * with a work tree that isn't the project's is always another's. A push onto main is a refspec whose
  * destination is main or master (`X:main`, `+X:refs/heads/main`, a bare `main`), or no refspec while that repository has
- * main checked out. `--all` and `--mirror` count too. A line with no "push" in it costs nothing (no git call).
+ * main checked out. The config's `publicRepo` (T257, the project's public copy) counts as one of the project's own remotes.
+ * `--all` and `--mirror` count too. A line with no "push" in it costs nothing (no git call).
  */
-export function pushesOtherMain(command, cwd = "", project = PROJECT) {
+export function pushesOtherMain(command, cwd = "", project = PROJECT, publicRepo = CONFIG.publicRepo) {
   const line = String(command ?? "");
   if (!/\bpush\b/.test(line)) return "";
   let dir = cwd || project;
@@ -564,7 +628,7 @@ export function pushesOtherMain(command, cwd = "", project = PROJECT) {
   // the project's own remotes, each as host/path or a real folder: a push to one of them is the project's own business
   let ownRemotes;
   const remoteKey = (r, base) => urlKey(r) || (remotePath(r) ? real(path.resolve(base, expandHome(remotePath(r)) || ".")) : "");
-  const ownRemote = (key) => (ownRemotes ??= new Set(gitAt(project, "remote", "-v").split("\n").map(l => remoteKey(l.split(/\s+/)[1] ?? "", project)).filter(Boolean))).has(key);
+  const ownRemote = (key) => (ownRemotes ??= new Set([...gitAt(project, "remote", "-v").split("\n").map(l => l.split(/\s+/)[1] ?? ""), publicRepo ?? ""].map(r => remoteKey(r, project)).filter(Boolean))).has(key);
   const outer = [];
   for (const raw of line.split(/&&|\|\||;|\n|\|/)) {
     let part = raw.trim();
@@ -654,6 +718,9 @@ function main() {
   if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""))) {
     return deny(`Don't write team-status.json by hand (a hand edit put objects in done and broke release tagged): ringmaster done --fix|--feature|--breaking "<line>" adds a done line of that kind, ringmaster status '{"<name>":"<now>"}' sets a now (--park <name> "<why>" parks a member). Reading it is fine.`);
   }
+  if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""), "releases.json")) {
+    return deny(`Don't write releases.json by hand: ringmaster release plan <v> <items…> [--notes "…"] puts work in a version, a ready one too (its Cut item in Your work is replaced), and ringmaster release ready|tagged <v> moves one on. Reading it is fine.`);
+  }
   if (input.tool_name === "Bash" && isPm) {
     const into = gatePipedToTail(String(t.command ?? ""));
     if (into) return deny(`Don't pipe ringmaster looks add or ringmaster ask into ${into}: the pipeline's exit code is ${into}'s, so a refusal (exit 1, its reason on stderr) reads as success. L-T201b, L-T203 and L-T208 were refused unseen that way. Run it bare: its output is short.`);
@@ -688,10 +755,11 @@ function main() {
   if (input.tool_name === "Bash") {
     const no = laptopRefusal(String(t.command ?? ""), input.cwd ?? "", undefined, isPm);
     if (no?.kind === "pm") return deny(`The PM runs no tests and no typecheck (${no.why}): the member runs it on the PC and reports (D261). Read the member's report.`);
+    if (no?.kind === "nested") return deny(`ringmaster laptop already holds the laptop's one slot, so a ${no.why} inside it waits for that slot behind itself, up to 30 minutes (T298): run the ${no.why} line on its own.`);
+    if (no?.kind === "slot") return deny(`The laptop runs this one at a time, in its one slot shared by every session and project (${no.why}; T298): run it as ringmaster laptop <the same command>. It waits its turn and says so.`);
     if (no) {
       const [what, kind] = KINDS[no.kind];
-      const touched = no.kind === "suite" ? " On the laptop, run only the test files your change touches, workers capped: pnpm vitest run --maxWorkers=2 test/<file>.test.ts." : "";
-      return deny(`No ${what} on the laptop while the PC is up (${no.why}): run it on the designer's PC with ringmaster heavy <label> --kind ${kind} --on pc <command>.${touched}`);
+      return deny(`No ${what} on the laptop while the PC is up (${no.why}): run it on the designer's PC with ringmaster heavy <label> --kind ${kind} --on pc <command>, the same command, your uncommitted changes included.`);
     }
   }
 }

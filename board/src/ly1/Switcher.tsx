@@ -46,8 +46,8 @@ const OthersGlyph = ({ state }: { state: OthersState }) => (
 /** What a project's marks say, for assistive technology: "1 waiting on you, 2 blocked". */
 const marksLabel = (p: Project) => [p.waiting ? `${p.waiting} waiting on you` : '', p.blocked ? `${p.blocked} blocked` : ''].filter(Boolean).join(', ');
 
-/** A menu row's marks: a fixed slot per kind (waiting on you, then blocked), so each kind lines up down the rows; a row
- *  without one leaves its slot empty. Waiting on you is T76's blue burst, the mark's own glyph (T95, D-T95), so the
+/** A menu row's marks: a fixed slot per kind (waiting on you: Your work items not yet viewed, T252; then blocked), so
+ *  each kind lines up down the rows; a row without one leaves its slot empty. Waiting on you is T76's blue burst, the mark's own glyph (T95, D-T95), so the
  *  project the mark beside the switcher points at reads the same in the menu; blocked keeps the red mark. */
 export const RowMarks = ({ p }: { p: Project }) => (
   <span className="marks" {...(p.waiting || p.blocked ? { role: 'img', 'aria-label': marksLabel(p) } : { 'aria-hidden': true })}>

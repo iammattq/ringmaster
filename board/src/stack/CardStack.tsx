@@ -11,9 +11,12 @@
 // A tap opens a card (`onOpen`); while open its place keeps its size and the card itself is elsewhere (the caller's
 // dialog shares its layoutId, `layoutId(key)`). Nothing in the stack drags out of it. A swipe is never a tap: past
 // TAP_SLOP px it's a swipe.
+// `onShown` (T252) is told the keys of the cards face up whenever they change: in the row, the ones in the open (the
+// right pile's top the last of them), none under a pile; in the pile, its top card; spread out, the cards at least half
+// in the window (an IntersectionObserver: one never scrolled to isn't); none once the stack leaves the page.
 import { motion as motionFor, tiltSpring } from '@levain/tokens';
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform, type MotionValue, type PanInfo } from 'framer-motion';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 export interface CardStackProps<T> {
   items: T[];
@@ -37,6 +40,51 @@ export interface CardStackProps<T> {
   cardWidth?: number;
   /** Shown in the stack's place, the full width of the row, when there are no items. */
   empty?: ReactNode;
+  /** Told the keys of the cards face up now, each time they change (T252). */
+  onShown?: (keys: string[]) => void;
+}
+
+/** The row's cards face up with it scrolled to `o` (T252): those in the open, from the card at the left edge on, the
+ *  last of them the right pile's top; a card under either pile isn't. `count` cards share the row, STEP apart. */
+export function rowFaceUp(keys: string[], o: number, step: number, count: number) {
+  const k = Math.max(0, Math.round(o / step));
+  return keys.slice(k, k + count);
+}
+/** The pile's cards face up, stacked (T252): its top card only. */
+export const pileFaceUp = (keys: string[], top: string) => (top && keys.includes(top) ? [top] : []);
+
+/** Spread out (T252), the cards face up are those at least half in the window: watched in `box` while `on`, told in
+ *  the stack's order each time one comes or goes. `again` (the keys, the open card) watches the cards afresh. */
+export const SPREAD_IN = 0.5;
+export function spreadFaceUp(keys: string[], ratios: Map<string, number>) {
+  return keys.filter(k => (ratios.get(k) ?? 0) >= SPREAD_IN);
+}
+function useSpread(box: RefObject<HTMLElement | null>, on: boolean, keys: string[], again: string, tell: (k: string[]) => void) {
+  useEffect(() => {
+    const el = box.current;
+    if (!on || !el || typeof IntersectionObserver === 'undefined') return;
+    const ratios = new Map<string, number>();
+    const io = new IntersectionObserver(es => {
+      for (const e of es) { const k = (e.target as HTMLElement).dataset.stackCard; if (k) ratios.set(k, e.isIntersecting ? e.intersectionRatio : 0); }
+      tell(spreadFaceUp(keys, ratios));
+    }, { threshold: [0, SPREAD_IN, 1] });
+    el.querySelectorAll('[data-stack-card]').forEach(c => io.observe(c));
+    return () => io.disconnect();
+  }, [on, again]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/** Tells `onShown` the keys, only when they change, and none as the stack leaves the page. */
+function useShown(onShown: ((keys: string[]) => void) | undefined) {
+  const tell = useRef(onShown);
+  tell.current = onShown;
+  const last = useRef('');
+  useEffect(() => () => { tell.current?.([]); }, []);
+  return (keys: string[]) => {
+    const k = keys.join('\n');
+    if (k === last.current) return;
+    last.current = k;
+    tell.current?.(keys);
+  };
 }
 
 /** Past this many px a press is a swipe, never a tap. */
@@ -137,7 +185,7 @@ function place(i: number, o: number, n: number, g: Geo) {
   };
 }
 
-function Row<T>({ items, getKey, renderItem, expanded, openKey, onOpen, layoutId = k => 'stack-' + k, onEvent, cardWidth = 232, empty }: CardStackProps<T> & { expanded: boolean }) {
+function Row<T>({ items, getKey, renderItem, expanded, openKey, onOpen, layoutId = k => 'stack-' + k, onEvent, cardWidth = 232, empty, onShown }: CardStackProps<T> & { expanded: boolean }) {
   const reduce = useReducedMotion();
   // the row is as tall as its tallest card (they sit absolutely, so it can't size itself)
   const [rowHeight, setRowHeight] = useState(112);
@@ -170,6 +218,18 @@ function Row<T>({ items, getKey, renderItem, expanded, openKey, onOpen, layoutId
   // at rest the row sits on a whole card, so both piles show only edges
   const settle = () => o.set(clamp(Math.round(o.get() / STEP) * STEP));
   useEffect(() => { settle(); }, [max, STEP]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the cards face up (T252), as the row scrolls (its target, not the spring) and as cards come and go
+  const shown = useShown(onShown);
+  const keys = items.map(getKey), keyList = keys.join('\n');
+  useEffect(() => {
+    if (expanded) return;
+    const tell = () => shown(width ? rowFaceUp(keys, o.get(), STEP, count) : []);
+    tell();
+    return o.on('change', tell);
+  }, [keyList, expanded, STEP, count, width]); // eslint-disable-line react-hooks/exhaustive-deps
+  const grid = useRef<HTMLDivElement>(null);
+  useSpread(grid, expanded, keys, keyList + '\n' + openKey, shown);
 
   // a sideways wheel (a trackpad's two fingers, a tilt wheel, Shift and the wheel) scrolls the row, and it settles on
   // a whole card once the wheel stops. A vertical wheel is left alone: it scrolls the page (D242: the page scrolls as
@@ -212,7 +272,7 @@ function Row<T>({ items, getKey, renderItem, expanded, openKey, onOpen, layoutId
     <div ref={box} style={{ marginInline: -left, paddingInline: left, paddingBlock: 4 }}><div>{empty}</div></div>
   );
   if (expanded) return (
-    <div role="list" className="flex flex-wrap gap-[12px]">
+    <div ref={grid} role="list" className="flex flex-wrap gap-[12px]">
       {items.map(it => <div role="listitem" key={getKey(it)} style={{ width: W }}>{live(it)}</div>)}
     </div>
   );
@@ -247,7 +307,7 @@ function RowSlot({ i, n, at, g, children }: { i: number; n: number; at: MotionVa
 
 /* ---------------- Pile ---------------- */
 
-function Pile<T>({ items, getKey, renderItem, expanded, openKey, onOpen, layoutId = k => 'stack-' + k, onEvent, empty }: CardStackProps<T> & { expanded: boolean }) {
+function Pile<T>({ items, getKey, renderItem, expanded, openKey, onOpen, layoutId = k => 'stack-' + k, onEvent, empty, onShown }: CardStackProps<T> & { expanded: boolean }) {
   const reduce = useReducedMotion();
   // the top card by its key, so it stays on top as cards come and go; a card new at the head (just parked) takes it
   const keys = items.map(getKey), n = items.length;
@@ -277,11 +337,16 @@ function Pile<T>({ items, getKey, renderItem, expanded, openKey, onOpen, layoutI
     ro.observe(el);
     return () => ro.disconnect();
   }, [top]);
+  // the cards face up (T252): the top one; spread out, those in the window
+  const shown = useShown(onShown);
+  useEffect(() => { if (!expanded) shown(pileFaceUp(keys, top)); }, [keys.join('\n'), top, expanded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const list = useRef<HTMLDivElement>(null);
+  useSpread(list, expanded, keys, keys.join('\n') + '\n' + openKey, shown);
 
   // after every hook: an early return above them gave React #300 when the last item cleared
   if (n === 0 && empty) return <>{empty}</>;
   return (
-    <motion.div role="list" layout transition={morph} data-top={top}
+    <motion.div ref={list} role="list" layout transition={morph} data-top={top}
       className={expanded ? 'flex flex-col gap-2xs' : 'relative'} style={expanded ? undefined : { height: topHeight + Math.min(n - 1, DEPTH) * 10 }}>
       {order.map((it, k) => {
         const id = getKey(it), d = Math.min(k, DEPTH), isTop = k === 0;

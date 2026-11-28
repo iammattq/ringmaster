@@ -30,6 +30,11 @@
 // merge or answer), it rings the PM instead of only telling it in the next turn's digest. The same field works on a look
 // (`ringmaster looks add`) and on a run item.
 //
+// `--look '<look json>' [--capture <path>] [--relook <L-id>] [--sizes-differ <why>]` (T293): the decide's look goes up
+// with it in one step. The look takes the decide's id as its `for` and (when it has none) its branch, and runs every check
+// `ringmaster looks add` runs (fresh against the branch head, target, sizes) before either is added: a refused look
+// leaves the decide off too. A merge decide without one whose branch touches board/ gets a warning naming this form.
+//
 //   ringmaster ask '{"kind":"run","id":"R-x","title":"…","what":"…","checked":"…","commands":["…"]}'   a run item instead (T142): something
 //        the designer runs by hand. It needs id, title and what; commands (optional, a list of command lines) are shown
 //        to copy. Added through addRun (core/queue-lib.mjs); no ledger read, since it asks nothing to decide.
@@ -40,19 +45,45 @@
 // logged for its branch (T239, finding 6): a warning when they claim more passes than the log allows, else the logged
 // rounds ("2 reviews: back, pass") to copy.
 import fs from "node:fs";
-import { DATA, LEDGER, PROJECT, QUEUE, needProject, rel } from "./paths.mjs";
+import { DATA, LEDGER, PROJECT, QUEUE, WATCH, needProject, rel } from "./paths.mjs";
 import { headOf } from "./merge-heads.mjs";
 import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { addRun, fileLink, readJson, writeJson } from "./queue-lib.mjs";
 import { KINDS } from "./done.mjs";
 import { AREAS, eventsFile } from "./metrics-events.mjs";
 import { logPm } from "./pm-log.mjs";
+import { commitsSince, prepareLook, saveLook } from "./looks.mjs";
 
 needProject();
+// T293: `--look '<look json>'` (with --capture, --relook, --sizes-differ as `looks add` takes them) puts the decide's look up with it
+const argv = process.argv.slice(2), flags = {};
+for (const f of ["--look", "--capture", "--relook", "--sizes-differ"]) {
+  const i = argv.indexOf(f);
+  if (i < 0) continue;
+  const [, v] = argv.splice(i, 2);
+  if (v === undefined || !String(v).trim()) { console.error(`${f} needs its value`); process.exit(2); }
+  flags[f.slice(2)] = v;
+}
+if (!flags.look && (flags.capture || flags.relook || flags["sizes-differ"])) { console.error("--capture, --relook and --sizes-differ go with --look '<look json>'"); process.exit(2); }
 let item;
-try { item = JSON.parse(process.argv[2] ?? ""); } catch { console.error("usage: ask.mjs '<decide item json>' | ask.mjs '{\"kind\":\"run\",\"id\":…,\"title\":…,\"what\":…,\"commands\":[…]}'"); process.exit(2); }
+try { item = JSON.parse(argv[0] ?? ""); } catch { console.error("usage: ask.mjs '<decide item json>' | ask.mjs '{\"kind\":\"run\",\"id\":…,\"title\":…,\"what\":…,\"commands\":[…]}'"); process.exit(2); }
+// T286: topics a watch.json alarm covers: `alarm` matches the alarm (id or title), `item` the new run item's title and what.
+// The PC being down is the case that happened ("start the PC" posted beside the board's PC-down card).
+const PC = String.raw`\b(?:the |your )?PC\b`;
+const TOPICS = [
+  { alarm: /^PC-down$|\bPC\b.*\b(?:unreachable|down|not answering)\b/i,
+    item: new RegExp(String.raw`\b(?:start|turn on|switch on|power on|boot|wake(?: up)?|sign in to|log in to|restart|check)\s+${PC}|${PC}\s+(?:is |was |went |seems )?(?:down|off|offline|unreachable|asleep|not answering|not responding|isn't answering|can't be reached)|${PC}\s+back (?:on|up)`, "i") },
+];
+const norm = s => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** The watch.json alarm a run item repeats (same title, or a topic both are about), or null. */
+function repeatsAlarm(run, alarms) {
+  const said = `${run.title ?? ""}\n${run.what ?? ""}`;
+  return alarms.find(a => (norm(a.title) && norm(a.title) === norm(run.title))
+    || TOPICS.some(t => t.alarm.test(`${a.id}\n${a.title ?? ""}`) && t.item.test(said))) ?? null;
+}
 const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
 if (item?.kind === "run") {
+  if (flags.look) { console.error("a run item has no look: --look goes with a decide"); process.exit(2); }
   const { kind, ...run } = item;
   for (const k of ["id", "title", "what"]) if (!String(run[k] ?? "").trim()) { console.error(`a run item needs ${k}`); process.exit(1); }
   // T239 (PM review v0.16.0, finding 2): what is already installed or set up, and how a member checked the step works
@@ -64,6 +95,9 @@ if (item?.kind === "run") {
   const q = readJson(QUEUE, null);
   if (!q) { console.error(`can't read ${QUEUE}`); process.exit(1); }
   if (onQueue(q, run.id)) { console.error(`${run.id} is already on the queue`); process.exit(1); }
+  // T286 (PM review v0.20.0, finding 4): not an item the board's own alarms (watch.json) already show; matched on topic
+  const dup = repeatsAlarm(run, readJson(WATCH, {}).runs ?? []);
+  if (dup) { console.error(`${run.id} not added: the board already shows this as ${dup.id} ("${dup.title}"), the watchdog's own alarm, and clears it by itself. Don't post it again`); process.exit(1); }
   if (!addRun(QUEUE, run)) { console.error(`${run.id} not added`); process.exit(1); }
   logPm(`Asked the designer to run ${run.id}: ${run.title}`, "waiting");
   console.log(`${run.id} added (run)`);
@@ -73,6 +107,12 @@ if (item?.kind === "run") {
 if (item?.kind !== undefined && item.kind !== "decide" && !KINDS.includes(item.kind)) { console.error(`kind is "run", "fix", "feature" or "breaking" (a decide's done line), or left out (a decide), not ${JSON.stringify(item.kind)}`); process.exit(2); }
 if (item.kind === "decide") delete item.kind;
 for (const k of ["id", "title", "q"]) if (!item[k]) { console.error(`a decide item needs ${k}`); process.exit(1); }
+// T286 (PM review v0.20.0, finding 5: "Mac 5?", "Mac groundwork 2?"): a title that is only a code name, a word or two
+// and a bare number once its task codes, decision ids and a leading "Merge"/"Merge:" are gone. A short title with no
+// number ("Split order", "Merge: notifications (T59)") names the work and passes (review 1).
+const bareTitle = String(item.title).replace(/^\s*merge\b\s*[:,-]?/i, "").replace(/\b(?:D-[\w-]+|[A-Z]{1,4}\d+[a-z]?)\b/g, " ");
+const titleWords = bareTitle.match(/\p{L}[\p{L}'’-]*/gu) ?? [];
+if (titleWords.length < 3 && /(?<![\p{L}\d.])\d+(?![\p{L}\d])/u.test(bareTitle)) { console.error(`${item.id} not added: its title, "${item.title}", is a code name ("${bareTitle.replace(/[\s?:()·,]+/g, " ").trim()}") once its codes and "Merge" are gone. The designer reads the title first: say what the work is or does ("Merge: the Mac build signs in offline (T290)")`); process.exit(1); }
 // T223: the team's own words, refused in what the designer reads (whole words, any case)
 // T239 (PM review v0.16.0, finding 3): "trust bypassed" in a rec; the rest are the same kind of word
 const INTERNAL = ["harness card", "H card", "tier", "look gate", "decide item", "Stop guard", "doorbell", "trust", "bypass", "hook", "guard", "worktree"];
@@ -130,10 +170,42 @@ const q = readJson(QUEUE, null);
 if (!q) { console.error(`can't read ${QUEUE}`); process.exit(1); }
 if (onQueue(q, item.id)) { console.error(`${item.id} is already on the queue`); process.exit(1); }
 item.asked = new Date().toISOString(); // when it was asked, for the metrics log's time to answer (T179)
-q.decide = [...(q.decide ?? []), item];
-writeJson(QUEUE, q);
+const withDecide = { ...q, decide: [...(q.decide ?? []), item] };
+if (flags.look) {
+  // T293: the look goes through every check `looks add` runs, against the queue with this decide in, before either is
+  // written; a refused look leaves both off (D-T289m had to be withdrawn and re-asked as D-T289m2 when its look failed)
+  let look, prepared;
+  try {
+    look = JSON.parse(flags.look);
+    if (!look || typeof look !== "object" || Array.isArray(look)) throw new Error("--look is a look's json object");
+    if (look.for !== undefined && look.for !== item.id) throw new Error(`the look's "for" is ${look.for}, but it goes up with ${item.id}: leave "for" off`);
+    if (look.id !== undefined && look.id === item.id) throw new Error(`the look's id is ${look.id}, the same as its decide's: give the look its own (L-…)`);
+    look.for = item.id;
+    if (look.branch === undefined && item.branch !== undefined) look.branch = item.branch;
+    // T293 review 1: a merge decide's look shows the branch it merges, nothing else
+    if (item.branch !== undefined && look.branch !== item.branch) throw new Error(`the look's branch is ${look.branch}, but ${item.id} merges ${item.branch}: a merge decide's look shows its own branch (leave "branch" off the look and it takes the decide's)`);
+    prepared = prepareLook(look, { capture: flags.capture, relook: flags.relook, sizesDiffer: flags["sizes-differ"]?.trim(), q: withDecide });
+  } catch (e) {
+    console.error(String(e.message ?? e));
+    console.error(`${item.id} not added either: a decide and its look go up together or not at all. Fix the look and ask again.`);
+    process.exit(1);
+  }
+  saveLook(prepared, withDecide);
+} else {
+  if (item.branch !== undefined) { const w = boardWarning(item); if (w) console.log(w); }
+  writeJson(QUEUE, withDecide);
+}
 logPm(`Asked the designer ${item.id}: ${item.title}`, "waiting");
 console.log(`${item.id} added`);
+
+/** T293: a merge decide whose branch touches what the board renders (board/, not its capture scripts) and has no look:
+ *  the warning that its merge will want one, naming the one-step form; "" when the branch touches nothing rendered. */
+function boardWarning(d) {
+  const rendered = (commitsSince(PROJECT, "main", d.branch) ?? []).flatMap(c => c.rendered);
+  if (!rendered.length) return "";
+  const files = [...new Set(rendered)];
+  return `Warning: ${d.branch} changes what the board shows (${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""}) and ${d.id} has no look: its merge will want one. Put both up in one step next time: ringmaster ask '<decide json>' --look '<look json>' --capture <after.png> (the look takes this decide as its "for" and its branch).`;
+}
 
 /** The send-backs logged for `branch` (T179's metrics events, {kind: "back", branch}), oldest first. */
 function sendBacks(branch) {

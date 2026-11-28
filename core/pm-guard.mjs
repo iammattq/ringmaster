@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The PM's turn guard: a Stop hook, set in core/settings/pm-settings.json, which only the PM loads (`ringmaster pm`
 // passes it with --settings and sets RINGMASTER_PM=1). It won't let the PM end a turn while the designer has unhandled
-// answers on the board the doorbell didn't ring, while a member's question or blocker has no answer (`ringmaster reply`), while the board is
-// more than 15 minutes old, or while a queued card waits with no hold. One nudge per stop: if the PM was already sent
+// answers on the board the doorbell didn't ring (or the PM didn't park, T286), while a member's question or blocker has no answer (`ringmaster reply`), while the board is
+// more than 15 minutes old (counting only time with work running, T293), or while a queued card waits with no hold. One nudge per stop: if the PM was already sent
 // back once (stop_hook_active), it lets the turn end, so it can't loop. On an /ask turn it sends back only an answer that turns to other news (T120, T198).
 //
 // A project adds its own checks with `extraGuards` in its config: scripts run from the project's root with the hook's
@@ -18,6 +18,7 @@ import { clearContextWarning, setContextWarning } from "./context-warning.mjs";
 import { checkLooks } from "./looks.mjs";
 import { doorbellStatus } from "./doorbell-check.mjs";
 import { openAsks } from "./open-asks.mjs";
+import { entries, ours, probe } from "./sessions.mjs";
 import { lastContext, lastText, tail, turnCalls, turnPrompt, turnStart } from "./transcript.mjs";
 import { heardFrom } from "./checkin.mjs";
 import { bellFile } from "./board/actions.mjs";
@@ -65,8 +66,19 @@ const why = [];
     const a = h?.answers ?? (h?.id && Array.isArray(h.args) ? { [h.id]: h.args[h.args.indexOf("--expect") + 1] } : {});
     for (const [id, t] of Object.entries(a ?? {})) (waiting[id] ??= new Set()).add(String(t ?? "").trim());
   }
-  const held = (id, t) => (rung[id] === t && fresh(rungAt[id])) || (pending[id]?.t === t && fresh(pending[id].at)) || !!waiting[id]?.has(t);
+  // an answer the PM parked while it waits on a check of its own (T286, `ringmaster answer --hold`) is quiet while its
+  // words stand; past 2 hours it is raised once more, with the park's reason
+  const parkFile = `${STATE}/parked-answers.json`, parked = readJson(parkFile, {}) ?? {};
+  const parkedOn = (id, t) => !!parked[id] && String(parked[id].text ?? "").trim() === t;
+  const held = (id, t) => (rung[id] === t && fresh(rungAt[id])) || (pending[id]?.t === t && fresh(pending[id].at)) || !!waiting[id]?.has(t) || parkedOn(id, t);
   const left = Object.entries(given).filter(([id, t]) => !asks.has(id) && !held(id, String(t ?? "").trim()));
+  const late = Object.entries(given).filter(([id, t]) => !asks.has(id) && parkedOn(id, String(t ?? "").trim()) && !parked[id].raised && !(Date.now() - Date.parse(parked[id].at) < 2 * 3600_000));
+  if (late.length) {
+    const ago = at => { const m = Math.round((Date.now() - Date.parse(at)) / 60_000); return `${Math.floor(m / 60)}h ${m % 60}m`; };
+    why.push(`Answers you parked over 2 hours ago: ${late.map(([id, t]) => `${id} "${String(t).trim()}", parked ${ago(parked[id].at)} ago for "${parked[id].why}"`).join("; ")}. Act on each now (ringmaster merge <branch> <id>), or park it again with ringmaster answer --hold <id> "<why>".`);
+    for (const [id] of late) parked[id] = { ...parked[id], raised: new Date().toISOString() };
+    writeJson(parkFile, parked);
+  }
   const cut = t => { const s = String(t ?? "").replace(/\s+/g, " ").trim(); return s.length > 200 ? s.slice(0, 199) + "…" : s; };
   // a release-go answer (on a "Cut <v>" run item, R-cut-<v>) names that item's tag command and then `release tagged`,
   // which takes the item and its answer off Your work (T168: the generic line sent the PM digging in decisions.json)
@@ -91,11 +103,32 @@ const why = [];
   // an agy member has no SendMessage: ringmaster reply resumes its run (T239)
   if (open.length) why.push(`${open.join("; ")}. Answer each with ringmaster reply <member> "<answer>"${asks.every(a => agy.has(a.who)) ? "." : `, and send it with SendMessage too${asks.some(a => agy.has(a.who)) ? ` (not to ${[...new Set(asks.filter(a => agy.has(a.who)).map(a => a.who))].join(", ")}: on Antigravity, the reply alone resumes it)` : ""}.`}`);
 }
-try {
-  const b = JSON.parse(fs.readFileSync(BOARD, "utf8"));
-  const age = (Date.now() - Date.parse(b.updated)) / 60000;
-  if (!(age <= 15)) why.push(`The board (${rel(BOARD)}) was last updated ${Math.round(age)} min ago: set everyone's now/next from their real files and commits, add anything shipped to done, and commit it.`);
-} catch {}
+/**
+ * The board's age (T293, PM review v0.21.0: it fired at 313 min after a quiet night). Time when nothing was running
+ * doesn't count: no member with a now, no answer on the board for the PM to act on, no member's ask or blocker open
+ * (review 1), no member whose Claude the registry shows running (review 1), no queued card waiting untaken
+ * (`unheld`: one with no hold; a held card waits on something else). While quiet, the board isn't stale; the first turn
+ * end that sees work again starts the clock (STATE/board-quiet.json), and the age is from then or the board's update,
+ * whichever is later. team-status.json is git-ignored: nothing to commit.
+ */
+function staleBoard(unheld) {
+  let b;
+  try { b = JSON.parse(fs.readFileSync(BOARD, "utf8")); } catch { return; }
+  const file = `${STATE}/board-quiet.json`, mark = readJson(file, {}) ?? {};
+  const running = unheld || (b.people ?? []).some(p => String(p?.now ?? "").trim()) || Object.keys(readJson(ANSWERS, {}) ?? {}).length > 0
+    || openAsks({ inbox: INBOX, board: BOARD }).length > 0 || liveMember();
+  if (!running) { if (!mark.quiet) writeJson(file, { quiet: new Date().toISOString() }); return; }
+  let since = Date.parse(mark.busySince ?? "") || 0;
+  if (mark.quiet) { since = Date.now(); writeJson(file, { busySince: new Date(since).toISOString() }); }
+  const updated = Date.parse(b.updated) || 0, age = (Date.now() - Math.max(updated, since)) / 60000;
+  const real = Math.round((Date.now() - updated) / 60000), counted = since > updated ? ` (${Math.round(age)} min of it with work running)` : "";
+  if (!(age <= 15)) why.push(`The board (${rel(BOARD)}) was last updated ${real} min ago${counted}: set everyone's now/next from their real files and commits, and add anything shipped to done.`);
+}
+/** T293 review 1: a member the team registry (STATE/sessions.json) shows with a Claude running, in a slot or its own
+ *  window: it may be working with no now on the board. Probed only when nothing else says work is running. */
+function liveMember() {
+  try { return entries().some(e => ours(e.name, e.tree) && probe(e).claude); } catch { return false; }
+}
 // The queue (D275, no cap): a card in next.json is waiting until it's taken; one with no hold has no reason to wait.
 {
   // the automatic holds (T104: Touches overlaps, one H card) brought up to date first, so they count as held
@@ -110,6 +143,7 @@ try {
   const known = held.length ? knownCodes({ list }) : new Set();
   const drift = held.map(x => ({ x, codes: holdDrift(x.hold, known, x.id) })).filter(d => d.codes.length);
   if (drift.length) why.push(`A hold's reason names cards its --after doesn't list: ${drift.map(({ x, codes }) => `${x.id ?? JSON.stringify(x.text)} names ${codes.join(", ")}`).join("; ")}. Re-hold each with them linked, so the board shows their state: ringmaster next hold <id> "<reason>" --after <ids>.`);
+  staleBoard(waiting.length > 0);
 }
 // The look gate: no look on the board that wasn't checked against its target at its branch's head.
 {

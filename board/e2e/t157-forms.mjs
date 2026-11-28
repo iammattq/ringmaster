@@ -2,13 +2,15 @@
 // T157 (levain v0.10.0's form-input convention): the screens that hold levain's inputs, before and after the bump.
 //   node e2e/t157-forms.mjs <dist> <out> <before|after>
 // On the sample build, at 1440 and at 402 x 874 with touch, dark and light: the whole board (full page); the Workers
-// popover (Slider); the Notifications popover (Switch); Add idea (TextArea); the Releases page (SegmentedControl).
+// popover (Slider); the Notifications popover (Switch); the add menu's New idea (TextArea; T259, was Add idea); the Releases page (SegmentedControl).
 // Each into <out>/<tag>-<width>-<mode>-<screen>.png, and each screen's form controls (tag, type, role, id, accessible
 // name as the page gives it, aria-checked/pressed) into <out>/<tag>-controls.json, for t157-forms-compare.mjs.
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { openAdd } from './add-menu.mjs';
+import { openRail } from './rail.mjs';
 
 const [dist, outArg, tag] = process.argv.slice(2);
 if (!dist || !outArg || !tag) { console.error('usage: t157-forms.mjs <dist> <out> <before|after>'); process.exit(2); }
@@ -45,6 +47,7 @@ const read = (p, scope) => p.evaluate(scope => {
 }, scope);
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
+openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 try {
   for (const w of [1440, 402]) for (const mode of ['dark', 'light']) {
     const phone = w === 402, at = `${w}-${mode}`;
@@ -75,7 +78,7 @@ try {
     });
     await step('add-idea', async () => {
       await open('');
-      await click(p.getByRole('button', { name: /^New idea/ }).filter({ visible: true }).first()); await shot('add-idea', '[role="dialog"]');
+      await openAdd(p, 'idea', click); await shot('add-idea', '[data-fab-level="idea"]');
     });
     await step('releases', async () => { await open('&tab=done'); await shot('releases', null, true); });
     await ctx.close();

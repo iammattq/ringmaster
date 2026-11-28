@@ -131,7 +131,7 @@ const keyboardInset = () => {
  * Shift+Enter is a new line). Off while the thread waits on the PM or an idea is being written. On the phone, the sheet's
  * bottom inset (--rm-bottom, board.css) takes the keyboard's height while it's up, so the box sits above it.
  */
-export function ReplyBox({ id, respond, waiting, writing, turns = 0 }: { id: string; respond: (text: string) => Promise<boolean>; waiting?: boolean; writing?: boolean; turns?: number }) {
+export function ReplyBox({ id, respond, waiting, writing, turns = 0 }: { id: string; respond: (text: string) => Promise<boolean>; waiting?: boolean; writing?: 'idea' | 'task'; turns?: number }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   // the response is on the board (waiting, or already answered when the PM was quick): the board's state rules from here
@@ -150,7 +150,7 @@ export function ReplyBox({ id, respond, waiting, writing, turns = 0 }: { id: str
   const off = !!waiting || !!writing || sending;
   return (
     <ChatInput ref={box} id={'respond-to-' + id} aria-label="Response" submitLabel="Send" data-reply-box
-      placeholder={waiting || sending ? 'Waiting for the PM…' : writing ? 'Writing the idea…' : 'Respond to the PM'}
+      placeholder={waiting || sending ? 'Waiting for the PM…' : writing ? `Writing the ${writing}…` : 'Respond to the PM'}
       value={text} onChange={e => setText(e.target.value)} disabled={off}
       onSubmit={() => { if (!off) sendResponse(text, respond, setText, setSending); }}
       error={fits(text) ? undefined : `This response is ${text.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />

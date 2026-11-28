@@ -11,8 +11,10 @@
 // 1 on any FAIL. Run it on the PC (browsers never run on the laptop):
 //   node e2e/t62-check.mjs <base url> <out>
 import { chromium } from 'playwright-core';
+import { openAdd, closeAdd, isOpen } from './add-menu.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { openRail } from './rail.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4791/';
 const out = process.argv[3] ?? 'out/t62';
@@ -23,9 +25,15 @@ const post = (p, body) => api(p, { method: 'POST', body: JSON.stringify(body ?? 
 const results = [];
 const check = (name, ok, got) => results.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ': ' + JSON.stringify(got)}`);
 const pause = ms => new Promise(r => setTimeout(r, ms));
+/** T292: the page out of view and back (another tab, the phone locked): a page in view and untouched may be being read,
+ *  so a new version waits for this (or 10 min) before it reloads. */
+const awayAndBack = p => p.evaluate(() => {
+  for (const v of ['hidden', 'visible']) { Object.defineProperty(document, 'visibilityState', { value: v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }
+});
 const GUARD = 'This part of the board hit an error.';
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
+openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 try {
   const ctx = await b.newContext({ viewport: { width: 402, height: 874 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true,
     userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1 (t62-check)' });
@@ -80,14 +88,16 @@ try {
   // a new version while a dialog is open: the note, no reload; closed, the reload onto the new version
   { await go('/');
     await p.evaluate(() => { window.__before = true; });
-    await p.getByRole('button', { name: 'Add idea' }).first().click({ timeout: 5000 }).catch(() => {}); await pause(900);
-    check('the Add idea dialog is open', (await p.getByRole('dialog').count()) > 0, null);
+    await openAdd(p, 'idea', l => l.tap({ timeout: 5000 })).catch(() => {});
+    check('the add menu\'s New idea is open (T259)', await isOpen(p), null);
     await post('/__fixture/version', { version: 'c3d4e5f6a7' }); await pause(3000);
     await notBlank('a new version mid-dialog');
     check('…the bell holds the new version\'s card and the page waits', (await pending()).split(' ').includes('updated') && await p.evaluate(() => window.__before === true), await pending());
     await shot('version-mid-dialog');
-    await p.keyboard.press('Escape'); await pause(4500);
-    check('…closed, the page reloads', await p.evaluate(() => window.__before !== true), null);
+    await closeAdd(p); await pause(4500);
+    check('…closed, in view and untouched (being read): no reload (T292)', await p.evaluate(() => window.__before === true), null);
+    await awayAndBack(p); await pause(3500);
+    check('…away and back, the page reloads', await p.evaluate(() => window.__before !== true), null);
     await notBlank('after the reload');
     await shot('after-reload'); }
 
@@ -108,7 +118,9 @@ try {
     await closeBell();
     await notBlank('assets missing');
     await post('/__fixture/assets', { broken: false }); await pause(8000);
-    check('…and once they answer, the page reloads', await p.evaluate(() => window.__before !== true), null);
+    check('…once they answer, in view and untouched: still no reload (T292)', await p.evaluate(() => window.__before === true), null);
+    await awayAndBack(p); await pause(3500);
+    check('…and away and back, the page reloads', await p.evaluate(() => window.__before !== true), null);
     await notBlank('after the assets came back'); }
 
   // the forced throw is the one error expected

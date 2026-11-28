@@ -16,23 +16,29 @@
 //                                                 after any plan, the first version readies itself once its work has
 //                                                 all landed and it's full or was planned ahead (readyPlan)
 //   ringmaster release plan <v> <item…> [--notes "<text>"]   put items in planned version <v> (a new one at the end if
-//                                                 there's none by that name), out of any other planned one
+//                                                 there's none by that name), out of any other planned one; a ready
+//                                                 <v> (not releasing) takes landed items that keep its number, and its
+//                                                 "Cut <v>" in Your work is replaced with the new notes (T286)
 //   ringmaster release ready <v>                 freeze <v>; Your work gets "Cut <v>": its notes and the tag command
 //                                                 (on the version's last merge; pushed only when there's an origin)
 //   ringmaster release tagged <v>                once the tag exists: mark <v> tagged, write its metrics snapshot (T181), add its release line to done,
 //                                                 take "Cut <v>" and its answer off Your work
+//   ringmaster release publish <v> [--dry]      the tag's snapshot to the config's publicRepo as one commit, tagged, with
+//                                                 its GitHub release (T304, core/publish.mjs); the tag command runs it
 //   ringmaster release deploy <v>                run the config's `deploy` for tagged <v> in a worktree at the tag (T216,
 //                                                 core/deploy.mjs), then stamp deployed or deploy-failed itself
 //   ringmaster release deployed <v>              once the deploy command ran (T170): stamp deployedAt on tagged <v>
 //   ringmaster release deploy-failed <v> "<why>" it failed: stamp deployFailed { at, why }; the board's Deploy comes back
 // The board's Release (T87) is the go on the cut (cutPlan: the next version at what has landed, unlanded items moved
-// on): goPlan readies it with `go` and the PM is rung to tag. Nothing here tags or pushes: the designer says go (D319).
+// on): goPlan readies it with `go` and the PM is rung to tag. Nothing here tags or pushes on its own: the designer says go
+// (D319), and the tag command the go carries runs `release publish` (T304) for a project with a public repository.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { completedFor, gitFor } from "./board/completed.mjs";
 import { finalCodes } from "./board/progress.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { logPm, pmLogFile } from "./pm-log.mjs";
+import { projectPaths } from "./paths.mjs";
 import { taskIds } from "./stats.mjs";
 import { evalOffer } from "./eval/score.mjs";
 
@@ -186,12 +192,24 @@ export function autoPlan(lines, tags, plan) {
   return renumber(p, lines, tags);
 }
 
-/** `plan <v> <items…>`: the items into planned version `v` (made at the end if missing), out of any other planned one. */
+/** `plan <v> <items…>`: the items into planned version `v` (made at the end if missing), out of any other planned one.
+ *  A ready version takes them too (T286), while it isn't releasing (the designer's go) and only items that have landed
+ *  and keep its number: its number is frozen, so a feature can't go into a ready patch. */
 export function planInto(lines, tags, plan, version, items, notes) {
   const p = structuredClone(dropShipped(plan, lines));
   const v0 = vname(version) ?? version;
-  const frozen = p.find(v => v.version === v0 && v.status !== "planned");
-  if (frozen) throw new Error(`${v0} is ${frozen.status}: plan into a planned version`);
+  const frozen = p.find(v => v.version === v0 && (v.status === "tagged" || (v.status === "ready" && v.go)));
+  if (frozen) throw new Error(`${v0} is ${frozen.status === "tagged" ? "tagged" : "releasing (the designer said go)"}: plan into a planned or ready version`);
+  const ready = p.find(v => v.version === v0 && v.status === "ready");
+  if (ready) {
+    const unreleased = lines.filter(l => l.release === null && !notWork(l.text));
+    const unlanded = items.filter(i => !unreleased.some(l => names(i, l)));
+    if (unlanded.length) throw new Error(`${v0} is ready: only work that has landed goes into it, and ${unlanded.join(", ")} ${unlanded.length === 1 ? "hasn't" : "haven't"}`);
+    const kinds = [...ready.items, ...items].map(i => { const l = unreleased.find(x => names(i, x)); return l ? kindOf(l.text) : "feature"; });
+    const base = [latestTag(tags), ...p.filter(v => v.status === "tagged").map(v => v.version)].filter(parse).sort(cmp).at(-1) ?? null;
+    const want = bump(base, kinds);
+    if (want !== v0) throw new Error(`${v0} is ready, and with ${items.join(", ")} it would be ${want}, not ${v0}: plan them into the next version`);
+  }
   for (const v of p) if (v.status === "planned") v.items = v.items.filter(i => !items.includes(i));
   let v = p.find(x => x.version === v0);
   if (!v) { v = { version: v0, items: [], status: "planned" }; p.push(v); }
@@ -325,8 +343,11 @@ export function cutCommit(v, lines, log = []) {
   const hashes = v.items.filter(i => /^[0-9a-f]{7,40}$/.test(i) && /[a-f]/.test(i));
   return log.find(c => taskIds(c.subject).some(t => tasks.has(t)) || hashes.some(h => c.hash.startsWith(h)))?.hash ?? null;
 }
+/** The project at `root`'s public repository (config `publicRepo`, T257), or "". */
+const publicOf = (root) => { const r = projectPaths(root).config?.publicRepo; return typeof r === "string" ? r.trim() : ""; };
 /** The designer's "Cut <v>" run item: the notes and the tag command (never run from code, D319): the tag on the
- *  version's last commit (cutCommit, else main), pushed only when the repo has an origin. */
+ *  version's last commit (cutCommit, else main), pushed only when the repo has an origin; then, when the project has a
+ *  public repository, `release publish` (T304) puts the version there with its GitHub release. */
 export function cutRun(v, lines, root, log = []) {
   const notes = notesOf(v, lines);
   const at = cutCommit(v, lines, log)?.slice(0, 12) ?? "main";
@@ -336,7 +357,7 @@ export function cutRun(v, lines, root, log = []) {
     title: `Cut ${v.version}`,
     what: `${v.version} is ready: ${v.items.length} ${v.items.length === 1 ? "feature or fix" : "features and fixes"}. Open it to release it: Release is your go, and the PM tags it.`,
     note: notes,
-    commands: [`${g} tag -a ${v.version} ${at} -m ${shq(`${v.version}\n\n${notes}`)} && if ${g} remote get-url origin >/dev/null 2>&1; then ${g} push origin ${v.version}; fi`],
+    commands: [`${g} tag -a ${v.version} ${at} -m ${shq(`${v.version}\n\n${notes}`)} && if ${g} remote get-url origin >/dev/null 2>&1; then ${g} push origin ${v.version}; fi${publicOf(root) ? ` && RINGMASTER_PROJECT=${shq(root)} ringmaster release publish ${v.version}` : ""}`],
   };
 }
 
@@ -424,7 +445,7 @@ export function placedLines(lines, git, log = git.mainLog?.() ?? []) {
 /* ---------------- the CLI ---------------- */
 
 async function main() {
-  const { projectPaths, needProject, PROJECT } = await import("./paths.mjs");
+  const { needProject, PROJECT } = await import("./paths.mjs");
   needProject();
   const { addRun } = await import("./queue-lib.mjs");
   const p = projectPaths(PROJECT);
@@ -456,6 +477,16 @@ async function main() {
     plan = r.plan;
     writeJson(file, plan);
     show();
+    // into a ready version (T286): its Cut item in Your work is replaced, with the new notes and tag commit
+    const into = version && plan.find(x => x.version === (vname(version) ?? version) && x.status === "ready");
+    if (into) {
+      const q = readJson(p.queue, null), id = `R-cut-${into.version}`;
+      if (q?.run?.some(x => x.id === id)) { q.run = q.run.filter(x => x.id !== id); writeJson(p.queue, q); }
+      const log = git.mainLog();
+      addRun(p.queue, withEval(cutRun(into, c.lines, p.project, log), p));
+      console.log(`${into.version} is ready: "Cut ${into.version}" in Your work is replaced, with the new notes and tag command`);
+      if (!cutCommit(into, c.lines, log)) console.log(`no commit on main names ${into.version}'s items: its tag command tags main's head; check it before running`);
+    }
     if (r.ready) {
       const log = git.mainLog();
       addRun(p.queue, withEval(cutRun(r.ready, c.lines, p.project, log), p));
@@ -538,7 +569,32 @@ async function main() {
     console.log(cmd === "deployed" ? `${v} deployed` : `${v} deploy failed: ${why}`);
     return;
   }
-  throw new Error("usage: ringmaster release status | plan [<v> <item…> [--notes \"…\"]] | ready <v> | tagged <v> | deploy <v> | deployed <v> | deploy-failed <v> \"<why>\"");
+  if (cmd === "publish") {
+    // the public copy (T304): the tag's snapshot, checked for private names, as one commit on the public main, tagged,
+    // with its GitHub release (core/publish.mjs)
+    const v = vname(rest.find(a => !a.startsWith("--"))), dry = rest.includes("--dry");
+    if (!v) throw new Error("usage: ringmaster release publish <v> [--dry]");
+    const repo = p.config?.publicRepo;
+    if (typeof repo !== "string" || !repo.trim()) throw new Error('this project has no public repository ("publicRepo" in .ringmaster/config.json)');
+    const pub = await import("./publish.mjs");
+    const author = pub.parseAuthor(p.config.publicAuthor);
+    const { MACHINE, SCRATCH } = await import("./paths.mjs");
+    const names = (await import("./private-check.mjs")).machineNames(MACHINE);
+    // the notes: the tag's own (the Cut item's, D319), else the plan's
+    let notes = "";
+    try { notes = execFileSync("git", ["-C", p.project, "for-each-ref", `refs/tags/${v}`, "--format=%(contents:body)"], { encoding: "utf8" }).trim(); } catch {}
+    if (!notes) { const pv = find(v); notes = pv ? notesOf(pv, c.lines) : v; }
+    const r = pub.publish({ root: p.project, tag: v, repo, author, notes, names, work: `${SCRATCH}/publish-${v}`, gh: process.env.RINGMASTER_GH || "gh",
+      title: `${p.name} ${v}`, dry, log: (s) => console.log(s) });
+    if (r.hits.length) {
+      for (const h of r.hits) console.error(`${h.file}${h.line ? `:${h.line}` : ""}: ${h.text}`);
+      throw new Error(`${v} not published: ${r.hits.length} mention${r.hits.length === 1 ? "" : "s"} of a private project (above); nothing was pushed. Only levain and ringmaster may be named in public`);
+    }
+    for (const d of r.did) console.log(d);
+    if (r.did.length) logPm(`Published ${v} to ${repo}`, "released", { file: pmLogFile(p.data) });
+    return;
+  }
+  throw new Error("usage: ringmaster release status | plan [<v> <item…> [--notes \"…\"]] | ready <v> | tagged <v> | publish <v> [--dry] | deploy <v> | deployed <v> | deploy-failed <v> \"<why>\"");
 }
 
 if (isMain(import.meta.url)) main().catch(e => { console.error("ringmaster release:", e.message); process.exit(2); });

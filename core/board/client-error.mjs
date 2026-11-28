@@ -63,3 +63,7 @@ export function journalText(r, ua) {
   const stack = String(r.stack ?? "").split("\n").map(l => clean(l, 200)).filter(Boolean).slice(0, 12).map(l => "  " + l);
   return [head, ...stack].join("\n");
 }
+
+/** T258: Safari's (and Chrome's) notice that a layout settled across frames, not a fault: reported to the journal, but no incident. Only these two wordings. */
+const HARMLESS = ["ResizeObserver loop completed with undelivered notifications", "ResizeObserver loop limit exceeded"];
+export const harmless = (r) => !!r && typeof r === "object" && HARMLESS.includes(clean(r.message, 300).replace(/\.$/, ""));

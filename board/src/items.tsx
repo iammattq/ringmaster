@@ -12,7 +12,7 @@ import { VideoThumb } from './VideoThumb';
 import { originHead } from './origins';
 import { day } from './time';
 import { StatusLabel } from './ly1/status';
-import { NEEDS_WORDS, PAIR_STEPS, needsWords, pairAnswers, pairCanSend, pairIds, pairStack, pairStart, withNotes } from './pairs';
+import { NEEDS_WORDS, WRITE_FIRST, PAIR_STEPS, needsWords, pairAnswers, pairCanSend, pairIds, pairStack, pairStart, withNotes } from './pairs';
 import { useDraft } from './update';
 import { LetterButtons, OptionList, recOf } from './options';
 
@@ -95,11 +95,32 @@ export function itemMarkers(it: Item): StatusMarker[] {
 }
 
 /**
+ * T302 (D-T302): on a large screen (xl, 1280 px and up) a look's window widens (LOOK_WIDTH) and its pictures grow with
+ * it: the thumbnail becomes the image whole, at its own aspect, as wide as the window allows and no taller than
+ * LARGE_HEIGHT, so a lone look's "Checked on" line, its links and its actions show without scrolling (T302 review 1).
+ * A look with a recording keeps its screenshot a thumbnail: the recording is the big picture. Below xl (the phone and
+ * smaller desktops) nothing changes.
+ */
+// Measured on the PC (T302 review 1): at 1440 x 900 and 1920 x 1080 alike, a lone look's window holds everything with
+// its picture capped at the screen less 34rem (21 px to spare; 36rem left 53), so the cap is that, not a share of the
+// screen; floored at the thumbnail's 6rem. A recording look's window also holds the thumbnail row and the Play button:
+// its recording is capped at the screen less 45rem (it fits at 1920 x 1080, as on main), but never below main's
+// 20.25rem (324 px) height, so at 1440 x 900 it scrolls as main's does there rather than shrink.
+const LARGE_HEIGHT = 'xl:max-h-[max(6rem,calc(100dvh_-_34rem))]';
+const REC_HEIGHT = 'xl:max-h-[max(20.25rem,calc(100dvh_-_45rem))]';
+const LARGE_THUMB = ' xl:w-auto xl:max-w-full';
+const LARGE_IMAGE = ` xl:h-auto xl:w-auto xl:max-w-full ${LARGE_HEIGHT} xl:object-contain`;
+/** A look's window's max width (levain's StatusCardDialog `width`): --rm-look-width, which board.css widens from xl up
+ *  (T302); levain's own 40rem below it, and the phone's sheet takes no width at all. */
+export const LOOK_WIDTH = 'var(--rm-look-width, 40rem)';
+
+/**
  * An image in a dialog (BOARD.md, "Opening"): a small thumbnail of one fixed size with its label; a tap opens the
  * full image in a new tab, or in the Home Screen app and at phone widths in the board's viewer (T111, ImageViewer).
- * If the server can't give it, its path as text. `compare`: the viewer opens this pair instead (lookPair).
+ * If the server can't give it, its path as text. `compare`: the viewer opens this pair instead (lookPair). `large`: a
+ * look's, which grows from xl up (T302).
  */
-function Picture({ label, src, from = imageSrc, compare, caption = true }: { label: string; src: string; from?: (src: string) => string; compare?: [ImageCompareImage, ImageCompareImage]; caption?: boolean }) {
+function Picture({ label, src, from = imageSrc, compare, caption = true, large }: { label: string; src: string; from?: (src: string) => string; compare?: [ImageCompareImage, ImageCompareImage]; caption?: boolean; large?: boolean }) {
   const [broken, setBroken] = useState(false);
   if (broken) return <p className={'type-caption break-all ' + muted}>{label}: {src}</p>;
   // a to-do's screen recording (T229): its first frame with a play mark and length
@@ -110,9 +131,9 @@ function Picture({ label, src, from = imageSrc, compare, caption = true }: { lab
     </span>
   );
   return (
-    <ImageThumb src={from(src)} label={label} title={`Open "${label}" in a new tab`} compare={compare} className="block w-32 shrink-0 space-y-3xs">
+    <ImageThumb src={from(src)} label={label} title={`Open "${label}" in a new tab`} compare={compare} className={'block w-32 shrink-0 space-y-3xs' + (large ? LARGE_THUMB : '')}>
       <img src={from(src)} alt={label} onError={() => setBroken(true)}
-        className="h-24 w-32 rounded-[var(--radius-md)] border border-[var(--color-border-subtle)] bg-[var(--color-surface-section)] object-cover object-top" />
+        className={'h-24 w-32 rounded-[var(--radius-md)] border border-[var(--color-border-subtle)] bg-[var(--color-surface-section)] object-cover object-top' + (large ? LARGE_IMAGE : '')} />
       {caption && <span className={'type-caption block truncate ' + muted}>{label}</span>}
     </ImageThumb>
   );
@@ -176,9 +197,10 @@ export function Recording({ src, poster, from = imageSrc }: { src: string; poste
     if (v) { if (v.paused) void v.play().catch(() => {}); else v.pause(); }
     else setPlaying(p => !p);
   };
-  const frame = 'block aspect-video w-full rounded-[var(--radius-md)] border border-[var(--color-border-subtle)] bg-[var(--color-surface-section)] object-contain';
+  // T302: from xl up the cap is lifted, the recording as wide as the look's window, no taller than REC_HEIGHT
+  const frame = `block aspect-video w-full rounded-[var(--radius-md)] border border-[var(--color-border-subtle)] bg-[var(--color-surface-section)] object-contain ${REC_HEIGHT}`;
   return (
-    <figure className="max-w-xl space-y-3xs" data-recording>
+    <figure className="max-w-xl space-y-3xs xl:max-w-none" data-recording>
       {gif
         ? <img src={from(playing || !poster ? src : poster)} alt={playing || !poster ? 'Recording' : 'Recording, paused'} onError={() => setBroken(true)} className={frame} />
         : <video ref={video} src={from(src)} poster={poster ? from(poster) : undefined} muted loop playsInline autoPlay={!reduce} preload="metadata"
@@ -198,10 +220,13 @@ export function pictureLabel(code: string, images: string[], i: number) {
   return `${code} ${rec ? 'recording' : 'screenshot'}${mine.length > 1 ? ' ' + (mine.indexOf(images[i]) + 1) : ''}`;
 }
 
+/** A study look's page (T297): its link, which the card opens as its one button rather than a pill among its links. */
+export const studyLink = (it: Item) => (it.kind === 'look' && it.l.study === true ? it.l.link : undefined);
+
 /** An item's recording (a motion look's, T221), its pictures, then `children`, then its links. */
 function Media({ item, children }: { item: Item; children?: ReactNode }) {
-  const rec = recordingOf(item);
-  const imgs = imagesOf(item), links = linksOf(item).filter(l => !isImage(l.url) && !sameFile(l.url, rec)), pair = lookPair(item);
+  const rec = recordingOf(item), study = studyLink(item);
+  const imgs = imagesOf(item), links = linksOf(item).filter(l => !isImage(l.url) && !sameFile(l.url, rec) && l.url !== study), pair = lookPair(item);
   return (
     <>
       {rec && <Recording src={rec} poster={item.kind === 'look' && isImage(item.l.screenshot) ? item.l.screenshot : undefined} />}
@@ -209,7 +234,7 @@ function Media({ item, children }: { item: Item; children?: ReactNode }) {
         <div className="flex flex-wrap items-start gap-sm">
           {/* D-T242label: a look's screenshot (its After) has no word under it; its alt and the slider still name it */}
           {imgs.map(i => <Picture key={i.src} {...i} compare={pair?.srcs.includes(i.src) ? pair.compare : undefined}
-            caption={!(item.kind === 'look' && i.src === item.l.screenshot)} />)}
+            caption={!(item.kind === 'look' && i.src === item.l.screenshot)} large={item.kind === 'look' && !rec} />)}
         </div>
       )}
       {children}
@@ -277,6 +302,7 @@ function LookContent({ item, onPick }: { item: LookItem; onPick?: (o: string) =>
         {l.rec && <p className={'type-caption ' + faint}>The recommended option answers Good.</p>}
       </> : null}
       <Media item={item}>
+        {l.study && l.link && <Button size="sm" variant="outline" Icon={ExternalLink} href={l.link} external data-study>Open the study</Button>}
         {l.branch && <p className={'type-caption ' + faint}>Checked on {l.branch}{l.verifiedAt ? ' at ' + l.verifiedAt.slice(0, 7) : ''}</p>}
       </Media>
       <Origins origins={item.origins} />
@@ -286,10 +312,11 @@ function LookContent({ item, onPick }: { item: LookItem; onPick?: (o: string) =>
 const optionsOf = (d: Decision) => (d.options?.length ? d.options : ['Yes', 'No']);
 
 /** One choice of several, held until Send: picked, it shows active (levain's Button) and says so (aria-pressed). */
-function Pick({ options, value, onPick, label }: { options: string[]; value: string | null; onPick: (o: string) => void; label: string }) {
+function Pick({ options, value, onPick, label, off, caption }: { options: string[]; value: string | null; onPick: (o: string) => void; label: string; off?: string; caption?: string }) {
   return (
-    <div role="group" aria-label={label} className="flex flex-wrap gap-2xs">
-      {options.map(o => <Button key={o} size="sm" variant="outline" active={o === value} aria-pressed={o === value} onClick={() => onPick(o)}>{o}</Button>)}
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-2xs">
+      {options.map(o => <Button key={o} size="sm" variant="outline" active={o === value} aria-pressed={o === value} disabled={o === off} onClick={() => onPick(o)}>{o}</Button>)}
+      {off && caption && <span className={'type-caption ' + faint}>{caption}</span>}
     </div>
   );
 }
@@ -308,7 +335,7 @@ type Send = (answers: { id: string; text: string }[]) => Promise<boolean>;
  * stack's. The pair's card is the stack's `cardId`: whichever dialog is in front when it opens grows out of the card,
  * and whichever closes last collapses into it. Any close (Escape, outside, ✕) closes the whole pair.
  */
-export function PairDialog({ pair, open, onClose, send, project }: { pair: PairSlot; open: boolean; onClose: () => void; send: Send; project: string }) {
+export function PairDialog({ pair, open, onClose, send, project, gone }: { pair: PairSlot; open: boolean; onClose: () => void; send: Send; project: string; gone?: ReactNode }) {
   const { look, decide } = pair;
   const held = useDraft(project, look.id + '#verdict');
   const lookNotes = useDraft(project, look.id), decideNotes = useDraft(project, decide.id);
@@ -318,13 +345,14 @@ export function PairDialog({ pair, open, onClose, send, project }: { pair: PairS
   if (open !== wasOpen) { setWasOpen(open); if (open) setStep(pairStart(held[0])); }
   const of = (n: number) => `${n + 1} of ${PAIR_STEPS.length}`;
   const ids = pairIds(pair.id);
+  // T302: both steps take the look's width, so the stack (its width is the front's) doesn't jump at Next or Back
   const dialog = (id: string, it: Item, n: number, children: ReactNode) => ({
-    id, number: `${it.id} · ${of(n)}`, title: it.title, markers: itemMarkers(it), children,
+    id, width: LOOK_WIDTH, number: `${it.id} · ${of(n)}`, title: it.title, markers: itemMarkers(it), children,
     kind: { label: <StatusLabel status={it.kind === 'decide' && it.d.blocks ? 'stack-blocks' : 'stack'}>{KIND[it.kind].label}</StatusLabel> },
   });
   const steps = [
-    dialog(ids.look, look, 0, <LookStep look={look} held={held} notes={lookNotes} label={of(0)} onNext={v => { held[1](v); setStep(1); }} />),
-    dialog(ids.decide, decide, 1, <DecideStep decide={decide} notes={decideNotes} label={of(1)} onBack={() => setStep(0)}
+    dialog(ids.look, look, 0, <LookStep look={look} held={held} notes={lookNotes} label={of(0)} gone={gone} onNext={v => { held[1](v); setStep(1); }} />),
+    dialog(ids.decide, decide, 1, <DecideStep decide={decide} gone={gone} notes={decideNotes} label={of(1)} onBack={() => setStep(0)}
       onSend={async (option, words) => {
         const ok = await send(pairAnswers({ look: look.id, decide: decide.id }, { verdict: held[0], notes: lookNotes[0] }, { option, notes: words }));
         if (ok) { held[2](); lookNotes[2](); decideNotes[2](); }
@@ -348,12 +376,12 @@ function Step({ name, children, actions }: { name: string; children: ReactNode; 
   );
 }
 
-function LookStep({ look, held, notes, label, onNext }: { look: LookItem; held: Draft; notes: Draft; label: string; onNext: (verdict: string) => void }) {
+function LookStep({ look, held, notes, label, onNext, gone }: { look: LookItem; held: Draft; notes: Draft; label: string; onNext: (verdict: string) => void; gone?: ReactNode }) {
   const [verdict, setVerdict] = useState<string | null>(held[0] || null);
   const can = !!verdict && !needsWords(verdict, notes[0]);
   return (
-    <Step name={`Step ${label}: Look ${look.id}`} actions={<>
-      <Pick label="The look" options={['Good', 'Needs work']} value={verdict} onPick={setVerdict} />
+    <Step name={`Step ${label}: Look ${look.id}`} actions={gone ?? <>
+      <Pick label="The look" options={['Good', 'Needs work']} value={verdict} onPick={setVerdict} off={notes[0].trim() ? undefined : 'Needs work'} caption={WRITE_FIRST} />
       <TextArea id="look-notes" label="Notes (they go with the verdict)" rows={2} value={notes[0]} onChange={e => notes[1](e.target.value)} />
       <div className="flex items-center gap-sm">
         <Button size="sm" disabled={!can} onClick={() => verdict && can && onNext(verdict)}>Next</Button>
@@ -370,11 +398,11 @@ function LookStep({ look, held, notes, label, onNext }: { look: LookItem; held: 
  * when one is picked; with none, they're the decide's answer. The step's Send, the only one (the box's own is hidden),
  * sends the one paired batch with the look's held verdict.
  */
-function DecideStep({ decide, notes, label, onBack, onSend }: { decide: DecideItem; notes: Draft; label: string; onBack: () => void; onSend: (option: string | null, words: string) => Promise<boolean> }) {
+function DecideStep({ decide, notes, label, onBack, onSend, gone }: { decide: DecideItem; notes: Draft; label: string; onBack: () => void; onSend: (option: string | null, words: string) => Promise<boolean>; gone?: ReactNode }) {
   const [option, setOption] = useState<string | null>(null);
   const can = pairCanSend(option, notes[0]);
   return (
-    <Step name={`Step ${label}: Decide ${decide.id}`} actions={<>
+    <Step name={`Step ${label}: Decide ${decide.id}`} actions={gone ?? <>
       {decide.d.options?.length
         ? <LetterButtons label="The decision" options={decide.d.options} rec={decide.d.rec} picked={option} onPick={setOption} />
         : <Pick label="The decision" options={optionsOf(decide.d)} value={option} onPick={setOption} />}
@@ -391,13 +419,16 @@ function DecideStep({ decide, notes, label, onBack, onSend }: { decide: DecideIt
 }
 
 /** An item's whole content in its dialog, with its answers. `answer` posts and reports success. */
-export function ItemBody({ item, answer, project }: { item: Item; answer: (text: string) => Promise<boolean>; project: string }) {
+/** With `gone` (T292: the item left the queue while open), its words stay and the note takes the answers' place. */
+export function ItemBody({ item, answer, project, gone }: { item: Item; answer: (text: string) => Promise<boolean>; project: string; gone?: ReactNode }) {
   // kept in the browser until sent, so a reload onto a new version doesn't lose it; an answer button sends it too
   const draft = useDraft(project, item.id);
   // "Needs work" with an empty box sends nothing: it asks for the words, in the box (T113)
   const box = useRef<HTMLTextAreaElement>(null);
   const [asked, setAsked] = useState(false);
   const hint = asked && !draft[0].trim() ? NEEDS_WORDS : undefined;
+  const pick = gone ? undefined : (o: string) => void press(o);
+  const actions = (node: ReactNode) => <div className="space-y-sm" data-dialog-actions>{gone ?? node}</div>;
   const press = async (word: string) => {
     if (needsWords(word, draft[0])) { setAsked(true); box.current?.focus(); return; }
     if (await answer(withNotes(word, draft[0]))) draft[2]();
@@ -406,32 +437,33 @@ export function ItemBody({ item, answer, project }: { item: Item; answer: (text:
     const d = item.d;
     return (
       <>
-        <DialogBody><DecideContent item={item} onPick={o => void press(o)} /></DialogBody>
-        <div className="space-y-sm" data-dialog-actions>
+        <DialogBody><DecideContent item={item} onPick={pick} /></DialogBody>
+        {actions(<>
           {d.options?.length
             ? <LetterButtons label="The decision" options={d.options} rec={d.rec} onPick={o => void press(o)} />
             : <div className="flex flex-wrap gap-2xs">
                 {optionsOf(d).map(o => <Button key={o} size="sm" variant={o === d.rec ? 'primary' : 'outline'} onClick={() => void press(o)}>{o}</Button>)}
               </div>}
           <Comment label="Or answer in your own words" onSend={answer} draft={draft} hint={hint} box={box} />
-        </div>
+        </>)}
       </>
     );
   }
   if (item.kind === 'look') {
     return (
       <>
-        <DialogBody><LookContent item={item} onPick={item.l.options?.length ? o => void press(lookAnswer(item.l, o)) : undefined} /></DialogBody>
-        <div className="space-y-sm" data-dialog-actions>
+        <DialogBody><LookContent item={item} onPick={item.l.options?.length && pick ? o => pick(lookAnswer(item.l, o)) : undefined} /></DialogBody>
+        {actions(<>
           <div className="flex flex-wrap gap-2xs">
             {/* a look's own choices (T239) by their letters (T238): the rec's answers Good, another its own words */}
             {item.l.options?.length
               ? <LetterButtons label="The look" options={item.l.options} rec={item.l.rec} onPick={o => void press(lookAnswer(item.l, o))} />
               : <Button size="sm" variant="outline" onClick={() => void press('Good')}>Good</Button>}
-            <Button size="sm" variant="outline" onClick={() => void press('Needs work')}>Needs work</Button>
+            <Button size="sm" variant="outline" disabled={!draft[0].trim()} onClick={() => void press('Needs work')}>Needs work</Button>
+            {!draft[0].trim() && <span className={'type-caption self-center ' + faint}>{WRITE_FIRST}</span>}
           </div>
           <Comment label="Or say what you see" onSend={answer} draft={draft} hint={hint} box={box} />
-        </div>
+        </>)}
       </>
     );
   }
@@ -454,14 +486,26 @@ export function ItemBody({ item, answer, project }: { item: Item; answer: (text:
       </ol>
       <Media item={item} />
     </DialogBody>
-    <div className="space-y-sm" data-dialog-actions>
+    {actions(<>
       <div className="flex flex-wrap gap-2xs">
         {/* a permission prompt answers with its own words (Allow / Deny, HF6), else the run is Done */}
         {(r.options?.length ? r.options : ['Done']).map(o => <Button key={o} size="sm" variant="outline" onClick={() => void press(o)}>{o}</Button>)}
         {r.commands.length > 1 && <Button size="sm" variant="ghost" Icon={Copy} onClick={() => void navigator.clipboard?.writeText(r.commands.join('\n'))}>Copy all</Button>}
       </div>
       <Comment label={r.options?.length ? 'Notes, or deny in your own words: ' + (r.member ?? 'the member') + ' is told why' : 'Or say what happened'} onSend={answer} draft={draft} hint={hint} box={box} />
-    </div>
+    </>)}
     </>
+  );
+}
+
+/** T292: in an open dialog whose item has gone, in the answers' place: why it went, and the item that replaced it, if
+ *  one did, with a way to open it. */
+export function GoneNote({ why, next, onOpen }: { why: string; next?: { id: string; title: string }; onOpen?: (id: string) => void }) {
+  return (
+    <div data-gone role="status" className="space-y-2xs rounded-[var(--radius-md)] bg-[var(--color-surface-section)] px-xs py-2xs">
+      <p className="type-body-sm m-0">{why}</p>
+      {next && <p className={'type-body-sm m-0 ' + muted}>Replaced by {next.id}: {next.title}</p>}
+      {next && onOpen && <Button size="sm" variant="outline" onClick={() => onOpen(next.id)}>Open {next.id}</Button>}
+    </div>
   );
 }

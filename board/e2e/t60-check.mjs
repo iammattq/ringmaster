@@ -11,6 +11,8 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { openAdd, closeAdd } from './add-menu.mjs';
+import { openRail } from './rail.mjs';
 
 const [outArg, afterDir, beforeDir] = process.argv.slice(2);
 if (!beforeDir) { console.error('usage: t60-check.mjs <out> <after dist> <before dist>'); process.exit(2); }
@@ -45,6 +47,7 @@ const measure = scope => scope.evaluate(root => [...root.querySelectorAll('input
 }));
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
+openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 // per width and mode: { after: { place: boxes }, before: { place: boxes } }
 try {
   for (const [label, viewport, phone] of [['phone', { width: 402, height: 874 }, true], ['desktop', { width: 1440, height: 900 }, false]]) {
@@ -68,13 +71,10 @@ try {
         if (kind === 'after') results.push(`${(await p.evaluate(() => matchMedia('(pointer: coarse)').matches)) === phone ? 'PASS' : 'FAIL'} ${label} ${mode}: pointer is ${phone ? 'coarse' : 'fine'}`);
         await record('page', p.locator('body'));
 
-        // Add idea (the phone: the Ideas pill first)
+        // the add menu's New idea and New question (T259; were the Add idea and Ask a question dialogs)
         if (phone) { await p.getByRole('button', { name: /^Ideas/ }).first().tap(); await pause(900); }
-        await tap(p.getByRole('button', { name: 'Add idea' }).first()); await pause(1100);
-        await record('Add idea', dialog); await close();
-        // Ask a question (Questions' "+", under Ideas)
-        await tap(p.getByRole('button', { name: 'Ask a question' }).first()); await pause(1100);
-        await record('Ask a question', dialog); await close();
+        await record('Add idea', await openAdd(p, 'idea', tap)); await closeAdd(p);
+        await record('Ask a question', await openAdd(p, 'question', tap)); await closeAdd(p);
         // each stack card's dialog, with the stack fanned out (Show all) so every card can be tapped
         const all = p.getByRole('button', { name: /^Show all/ });
         if (await all.count()) { await tap(all.first()); await pause(1200); }

@@ -2,7 +2,7 @@
 // T151: the scenes t88-compare.mjs can't reach since T149 (its phone Releases and toggle go through the … that T149
 // removed) and the two dialogs the PM named, before and after, pixels and text, so the board.css change (the dialog
 // layer skipping levain's Drawer) and the levain bump show no change outside the drawer. Scenes, at 1440 x 900 and
-// 402 x 874, dark and light: the To do dialog (Add idea, opened from New idea), the release dialog (the sample's
+// 402 x 874, dark and light: the add menu's New idea form (T259; was the To do dialog, Add idea), the release dialog (the sample's
 // ?release); on the phone only: the Releases tab and the theme toggled, both through the menu (closed before the shot).
 // Shots, diffs (red where any channel differs) and differing text into <out>; PASS/FAIL per scene; exits non-zero on
 // any difference. Run by t151-pc.sh: node e2e/t151-compare.mjs <before dist> <after dist> <out>
@@ -10,6 +10,8 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { openAdd } from './add-menu.mjs';
+import { openRail } from './rail.mjs';
 
 const [beforeDist, afterDist, outArg] = process.argv.slice(2);
 if (!beforeDist || !afterDist || !outArg) { console.error('usage: t151-compare.mjs <before dist> <after dist> <out>'); process.exit(2); }
@@ -32,6 +34,7 @@ const pause = ms => new Promise(r => setTimeout(r, ms));
 const NOW = Date.parse('2026-11-23T12:00:00Z');
 const results = [], errors = [];
 const b = await chromium.launch({ executablePath: exe, headless: true });
+openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 
 async function shoot(build, tag, scene, viewport, phone, mode) {
   const ctx = await b.newContext({ viewport, reducedMotion: 'reduce', ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : { deviceScaleFactor: 2 }) });
@@ -42,7 +45,7 @@ async function shoot(build, tag, scene, viewport, phone, mode) {
   const menu = async () => { await press(p.locator('header').getByRole('button', { name: 'Menu' })); await pause(700); return p.getByRole('dialog', { name: 'Menu' }); };
   if (scene === 'todo') {
     if (phone) { await p.getByRole('button', { name: /^Ideas/ }).first().tap(); await pause(900); }
-    await press(p.getByRole('button', { name: 'New idea' }).first()); await pause(1500);
+    await openAdd(p, 'idea', press); await pause(800); // the add menu's New idea (T259; was the New idea button and its dialog)
   }
   if (scene === 'releases') { await press((await menu()).locator('[data-menu-row="releases"]')); await pause(1200); }
   if (scene === 'toggle') {
@@ -55,7 +58,7 @@ async function shoot(build, tag, scene, viewport, phone, mode) {
   await p.screenshot({ path: file, fullPage: !modal, animations: 'disabled', caret: 'hide' });
   const text = await p.evaluate(() => document.body.innerText);
   const dark = await p.evaluate(() => document.documentElement.classList.contains('dark'));
-  const dialogs = await p.evaluate(() => [...document.querySelectorAll('[role=dialog]')].map(d => d.getAttribute('aria-label') || d.getAttribute('aria-labelledby') || '?').join('|'));
+  const dialogs = await p.evaluate(() => [...document.querySelectorAll('[role=dialog]')].filter(d => d.getAttribute('aria-hidden') !== 'true').map(d => d.getAttribute('aria-label') || d.getAttribute('aria-labelledby') || '?').join('|'));
   await ctx.close();
   return { file, text, dark, dialogs };
 }

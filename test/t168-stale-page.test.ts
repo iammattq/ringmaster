@@ -92,9 +92,9 @@ describe("a sync after a merge leaves no stale page (T168)", () => {
 
   it("each sync logs what it decided, the page's result too; the log keeps the last 20 runs", { timeout: 90_000 }, async () => {
     page("page two");
-    // a sync whose output goes to sync-after-merge.log is the merge's
+    // a sync the merge starts says so in RINGMASTER_SYNC_AFTER_MERGE (T269: no /proc/$$/fd/1 to read on a Mac)
     const out = fs.openSync(dir + "/sync-after-merge.log", "w");
-    expect(spawnSync(BIN, ["sync"], { env: base(), stdio: ["ignore", out, out] }).status).toBe(0);
+    expect(spawnSync(BIN, ["sync"], { env: { ...base(), RINGMASTER_SYNC_AFTER_MERGE: "1" }, stdio: ["ignore", out, out] }).status).toBe(0);
     const log = runs();
     expect(log).toMatch(/^== .* sync after a merge \(main [0-9a-f]{10}, release [0-9a-f]{10}\)$/m);
     expect(log).toMatch(/page: build: a new release/);

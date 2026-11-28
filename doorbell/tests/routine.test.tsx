@@ -10,6 +10,7 @@ const PROJECT = '/p/proj'
 const DATA = PROJECT + '/.ringmaster/'
 const BELL = DATA + 'bell.jsonl'
 const BIN = '/home/x/.local/share/ringmaster/current/bin/ringmaster'
+const TIMEOUT = '/home/x/.local/share/ringmaster/current/core/timeout.mjs'
 const PENDING = '/state/bell-pending.json'
 const at = Date.parse('2026-11-22T12:00:30Z')
 const enc = new TextEncoder(), dec = new TextDecoder()
@@ -62,8 +63,8 @@ const end = async ($: any, w: { clock: { settle: () => Promise<void> } }) => { a
 /** A prompt the person typed. */
 const typed = (text: string) => ({ text, wait: false, origin: { kind: 'user' } }) as never
 const ans = (id: string, text: string) => ({ at: 't', kind: 'answer', id, text })
-/** What a run asked of bin/ringmaster ("merge feature/x D1 --expect Merge"), after `timeout -k 10 <secs>`. */
-const cmd = (r: Run) => (r.argv[4] === BIN && r.argv[0] === 'timeout' ? r.argv.slice(5).join(' ') : 'not via timeout and the current bin: ' + r.argv.join(' '))
+/** What a run asked of bin/ringmaster ("merge feature/x D1 --expect Merge"), after `node <timeout.mjs> -k 10 <secs>`. */
+const cmd = (r: Run) => (r.argv[5] === BIN && r.argv[0] === 'node' && r.argv[1] === TIMEOUT ? r.argv.slice(6).join(' ') : 'not via timeout.mjs and the current bin: ' + r.argv.join(' '))
 const merged = (branch: string) => ({ exitCode: 0, stdout: `guard: ok\nmerge: ${branch} merged into main at abc\nrebase: no other member's branch conflicts with main\nclose: eng1 closed`, stderr: '' })
 
 const QUEUE = {
@@ -87,13 +88,13 @@ const QUEUE = {
 
 describe('routine answers', () => {
   test('Merge on a merge decide and Good on a look with a branch run ringmaster merge --expect; no ring, one digest line on the next turn', async ($, on) => {
-    const w = world(on, QUEUE, argv => merged(argv[6]!))
+    const w = world(on, QUEUE, argv => merged(argv[7]!))
     await start($)
     await w.tick()
     w.append(ans('D1', 'Merge'), ans('L1', 'Good'))
     await w.tick(3)
     expect(w.out.runs.map(cmd)).toEqual(['merge feature/t76-x D1 --expect Merge', 'merge feature/t79-fold L1 --expect Good'])
-    expect(w.out.runs.every(r => r.cwd === PROJECT && r.argv.slice(0, 4).join(' ') === 'timeout -k 10 280')).toBe(true)
+    expect(w.out.runs.every(r => r.cwd === PROJECT && r.argv.slice(0, 5).join(' ') === `node ${TIMEOUT} -k 10 280`)).toBe(true)
     expect(w.out.prompts).toEqual([])
     expect(JSON.parse(w.files['/state/bell-rung.json']!)).toEqual({ D1: 'Merge', L1: 'Good' })
     expect(JSON.parse(w.files[PENDING]!)).toEqual([])
@@ -105,7 +106,7 @@ describe('routine answers', () => {
   })
 
   test('while the PM is in a turn the act waits in bell-pending.json, unrung; it runs on the first idle poll after', async ($, on) => {
-    const w = world(on, QUEUE, argv => merged(argv[6]!))
+    const w = world(on, QUEUE, argv => merged(argv[7]!))
     await start($)
     await w.tick()
     await begin($, w)
@@ -135,7 +136,7 @@ describe('routine answers', () => {
   })
 
   test('a look paired with a merge decide: Good and Merge in one batch merge once, on the decide, both expected', async ($, on) => {
-    const w = world(on, QUEUE, argv => merged(argv[6]!))
+    const w = world(on, QUEUE, argv => merged(argv[7]!))
     await start($)
     await w.tick()
     w.append(ans('L3', 'Good'), ans('D4', 'Merge'))
@@ -165,7 +166,7 @@ describe('routine answers', () => {
     w.append(ans('L2', 'Good'), ans('R-login', 'Done'))
     await w.tick(3)
     expect(w.out.runs.map(cmd)).toEqual(['answer L2 --expect Good', 'answer R-login --expect Done'])
-    expect(w.out.runs.every(r => r.argv[3] === '60')).toBe(true)
+    expect(w.out.runs.every(r => r.argv[4] === '60')).toBe(true)
     expect(w.out.prompts).toEqual([])
     // the doorbell's own next prompt carries the digest after its line, and empties it once the submit went through
     w.append(ans('D3', 'Blue'))
@@ -255,7 +256,7 @@ describe('the check-in timer', () => {
     await start($)
     await w.tick()
     await w.tick(60 * 4) // 12:04:31: the first check-in, quiet
-    expect(w.out.runs.map(r => r.argv.join(' '))).toEqual([`timeout -k 5 50 ${BIN} checkin --ring`])
+    expect(w.out.runs.map(r => r.argv.join(' '))).toEqual([`node ${TIMEOUT} -k 5 50 ${BIN} checkin --ring`])
     expect(w.out.prompts).toEqual([])
     said = 'eng2 done: T80 the thing\neng1: 2 new commits: a | b'
     await w.tick(60 * 9) // 12:13:31: not yet

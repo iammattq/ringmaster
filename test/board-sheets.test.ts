@@ -14,8 +14,8 @@ const files = (dir: string): string[] => fs.readdirSync(new URL("../board/src/" 
   .flatMap(e => (e.isDirectory() ? files(dir + e.name + "/") : /\.tsx?$/.test(e.name) ? [dir + e.name] : []));
 
 describe("bottom sheets on the phone (T93)", () => {
-  it("levain is pinned to v0.12.0 plus Cobalt Warm (82296fe, T201; 16d72b0 at T175), whose dialogs are sheets below md", () => {
-    for (const dep of ["@levain/tokens", "@levain/ui-react"]) expect(pkg.dependencies[dep]).toContain("#82296fe9661a58ad77de66d5a4f1ef8a68c35359&");
+  it("levain is pinned to main 0cd33c7 (v0.15.0 with Modal size='6xl', T299; c890b58 before, T259 round 4; 2496473 before that; 1ec381b at T259, 82296fe at T201, 16d72b0 at T175), whose dialogs are sheets below md", () => {
+    for (const dep of ["@levain/tokens", "@levain/ui-react"]) expect(pkg.dependencies[dep]).toContain("#0cd33c775467d913ec9ef8845a3b85d30cb7a13e&");
   });
   it("the board draws no sheet of its own: only levain's", () => {
     for (const f of files("")) expect(read(f), f).not.toMatch(/SheetPanel|SheetScrim|data-sheet-handle/);

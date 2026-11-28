@@ -22,9 +22,15 @@ You start the PM in your project and open the board. The designer's attention is
 
 ## What it needs
 
-Linux with systemd user units, [Claude Code](https://claude.com/claude-code), node, pnpm, git (2.54 or newer is best), and a terminal such as ghostty. A Hyprland desktop, a second machine over SSH and Tailscale are optional. The full list, with why, is in [Install](docs/install.md).
+Linux with systemd user units, or macOS 12.3 or newer with Homebrew; [Claude Code](https://claude.com/claude-code), node, pnpm, git (2.54 or newer is best), and a terminal such as ghostty (Ghostty on a Mac). A Hyprland desktop, a second machine over SSH and Tailscale are optional. The full list, with why, is in [Install](docs/install.md).
 
 ## Quick start
+
+```sh
+curl -fsSL <this repo>/install.sh | RINGMASTER_REPO=<this repo> bash
+```
+
+That finds node and git (and offers your package manager's command for them; on a Mac, Homebrew's for node, git, flock, bash and pnpm), clones Ringmaster into `~/Projects/ringmaster` and runs `ringmaster setup`: a full-screen setup that checks the machine, offers a fix for what it can fix, installs, adds your first project and opens the board. Already have a checkout? Run `bin/ringmaster setup` in it. By hand, the same steps are:
 
 ```sh
 git clone <this repo> ~/Projects/ringmaster
@@ -39,7 +45,7 @@ Then open the board at **http://localhost:4777** and tell the PM what you want b
 
 ## Read more
 
-- [Install](docs/install.md): what it needs in full, and what `ringmaster install` does.
+- [Install](docs/install.md): what it needs in full, what `install.sh` and `ringmaster setup` do, and what `ringmaster install` does.
 - [Add it to a project](docs/projects.md): `ringmaster init` and the config keys.
 - [A day with it](docs/day.md): the PM, the board, work, merges and releases in detail.
 - [The members and the pool](docs/members.md): the sessions that do the work.

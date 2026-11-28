@@ -84,6 +84,6 @@ describe("the phone strip wires it around levain's ColumnStrip (T231)", () => {
     expect(phone).toContain("const keep = useColumnScroll(at, tab === 'work');");
   });
   it("each column's body carries the shift and floor, around the positioned page", () => {
-    expect(phone).toContain('<div ref={keep(c.title)}><div className="relative px-sm pt-sm pb-lg"><Column {...c}>{body}</Column></div></div>');
+    expect(phone).toContain('<div ref={keep(c.title)}><div className="fab-room relative px-sm pt-sm pb-lg"><Column {...c}>{body}</Column></div></div>');
   });
 });

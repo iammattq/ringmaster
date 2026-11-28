@@ -446,6 +446,20 @@ describe("actions", () => {
     noTmp();
   });
 
+  it("New task (T251): straight to the end of Queued with the next number, rung as a queued card; never in To do", async () => {
+    const r = await act({ kind: "task", text: "  split the fixture  " });
+    expect(r.json.ok).toBe(true);
+    expect(read(data("next.json"))).toEqual([expect.objectContaining({ id: "T3", text: "write docs" }), expect.objectContaining({ id: "T4", text: "split the fixture", at: expect.any(String) })]);
+    expect(read(data("todo.json")).map((x: { id: string }) => x.id)).toEqual(["T1", "T2"]);
+    expect(r.json.state.next.at(-1)).toMatchObject({ id: "T4", text: "split the fixture" });
+    expect(bells()).toEqual([expect.objectContaining({ kind: "next", id: "T4", text: "split the fixture" })]);
+    expect((await act({ kind: "task", text: "  " })).json).toMatchObject({ ok: false, error: "an empty task" });
+    expect((await act({ kind: "task", text: "x".repeat(2001) })).json).toMatchObject({ ok: false, error: "This task is 2,001 characters; the most is 2,000" });
+    expect((await act({ kind: "task", text: "x", images: ["attachments/nope.png"] })).json).toMatchObject({ ok: false, error: "no image attachments/nope.png" });
+    expect(bells()).toHaveLength(1);
+    noTmp();
+  });
+
   it("queue, unqueue and move address lines by id, keep their numbers, and ring once each", async () => {
     await act({ kind: "queue", id: "T1" });
     await act({ kind: "queue", id: "T2", before: "T3" });
@@ -882,9 +896,11 @@ describe("the PM's vitals for the header (T31)", () => {
       fs.chmodSync(dir + "/systemd-run", 0o755);
       put(dir + "/machine.json", { designer: "Sam", projects: [repo], promptStates: prompts(), terminal: "ghostty" });
       child?.kill(); child = null;
-      await serve({ RINGMASTER_CLAUDE_SESSIONS: sessions(), RINGMASTER_CLAUDE_PROJECTS: transcripts(), RINGMASTER_SYSTEMD_RUN: dir + "/systemd-run" });
+      await serve({ RINGMASTER_CLAUDE_SESSIONS: sessions(), RINGMASTER_CLAUDE_PROJECTS: transcripts(), OPEN_WINDOW_SYSTEMD_RUN: dir + "/systemd-run" });
       const until = async (f: () => boolean | Promise<boolean>, n = 100) => { for (let i = 0; i < n && !(await f()); i++) await new Promise(r => setTimeout(r, 100)); expect(await f()).toBe(true); };
       put(`${sessions()}/${pm.pid}.json`, { pid: pm.pid, procStart: start(pm.pid!), sessionId: "s1", cwd: repo, name: "pm-proj", startedAt: 1, status: "busy", statusUpdatedAt: 1_700_000_000_000 });
+      // its PATH as `ringmaster pm` records it at start (T270: never read from the process's environment)
+      put(dir + "/state/proj/pm.json", { pid: pm.pid, start: start(pm.pid!), path: "/pm/bin:/usr/bin:/bin", at: new Date().toISOString() });
       transcript([{ type: "assistant", timestamp: new Date().toISOString(), message: { content: [{ type: "tool_use", id: "t1", name: "AskUserQuestion", input: { questions: [{ question: "Deploy which build?" }] } }] } }]);
       put(data("PM-HANDOFF.md"), "# handoff\n");
       const handoffAt = fs.statSync(data("PM-HANDOFF.md")).mtimeMs;
@@ -910,19 +926,20 @@ describe("the PM's vitals for the header (T31)", () => {
       // pressed again while it runs: refused
       expect((await act({ kind: "pm-restart-force" })).json.error).toBe("A restart is already running");
       await until(() => !alive());
-      // the window: systemd-run --user outside the board, in the project, with the PM's own PATH, the terminal running ringmaster pm
+      // the window (core/open-window, T271): systemd-run --user outside the board, in the project, with the PM's own
+      // PATH, the terminal running ringmaster pm
       await until(() => fs.existsSync(dir + "/systemd-run.args"));
       const args = fs.readFileSync(dir + "/systemd-run.args", "utf8").trim().split("\n");
-      expect(args.slice(0, 3)).toEqual(["--user", "--collect", "--quiet"]);
-      expect(args[3]).toMatch(/^--unit=proj-pm-\d+$/);
-      expect(args.slice(4)).toEqual([`--working-directory=${repo}`, "--setenv=PATH=/pm/bin:/usr/bin:/bin", "ghostty", "-e", dir + "/h/current/bin/ringmaster", "pm"]);
+      expect(args.slice(0, 4)).toEqual(["--user", "--quiet", "--collect", "--unit"]);
+      expect(args[4]).toMatch(/^proj-pm-\d+$/);
+      expect(args.slice(5)).toEqual([`--working-directory=${repo}`, "--setenv=PATH=/pm/bin:/usr/bin:/bin", "ghostty", `--working-directory=${repo}`, "-e", dir + "/h/current/bin/ringmaster", "pm"]);
       // no PM session until the fresh one is live: the vitals say down, with the step
       await until(async () => (await state())?.restart?.step === "opening");
       expect(await state()).toMatchObject({ state: "down", tokens: null, cost: null, restart: { step: "opening", forced: true } });
       // the fresh PM: done
       session({ sessionId: "s2", startedAt: 2 });
       await until(async () => (await state())?.restart?.step === "done");
-      expect((await state()).restart).toMatchObject({ step: "done", forced: true, unit: args[3].slice(7) });
+      expect((await state()).restart).toMatchObject({ step: "done", forced: true, unit: args[4] });
     } finally { pm.kill("SIGKILL"); }
   });
   it("Restart anyway (T172) won't end a pid that isn't the PM's Claude, nor a PM that isn't stuck; an unpicked `asked` counts as stuck", async () => {
@@ -1036,7 +1053,7 @@ describe("projects and the page", () => {
     expect((await req("GET", "/api/state?project=two")).status).toBe(404);
   });
 
-  it("gives each project its alert marks for the switcher: waiting on the designer (a question past 15 minutes unanswered, HF4), and blocked plus alarms (LY4)", async () => {
+  it("gives each project its alert marks for the switcher: blocked plus alarms (LY4); a member waiting on the designer no longer lights the blue mark, only unviewed Your work items do (T252)", async () => {
     const two = dir + "/two";
     put(two + "/.ringmaster/config.json", { name: "two" });
     put(two + "/.ringmaster/team-status.json", { people: [
@@ -1055,14 +1072,15 @@ describe("projects and the page", () => {
     put(dir + "/machine.json", { designer: "Sam", projects: [repo, two] });
     child?.kill(); await serve();
     // the same marks whichever project's board is open, except that the shown project's own row leaves out its For you
-    // stack (it is on the page) while another's row counts it (T159): proj's D1 and R1
+    // stack (it is on the page) while another's row counts it (T159): proj's D1 and R1. two's members waiting on the
+    // designer (eng1's old question, eng3 at a prompt) aren't Your work cards, so they no longer light it (T252)
     expect((await req("GET", "/api/state")).json.projects).toEqual([
       { name: "proj", root: repo, waiting: 0, blocked: 0, working: false },
-      { name: "two", root: two, waiting: 2, blocked: 2, working: false },
+      { name: "two", root: two, waiting: 0, blocked: 2, working: false },
     ]);
     expect((await req("GET", "/api/state?project=two")).json.projects).toEqual([
       { name: "proj", root: repo, waiting: 2, blocked: 0, working: false },
-      { name: "two", root: two, waiting: 2, blocked: 2, working: false },
+      { name: "two", root: two, waiting: 0, blocked: 2, working: false },
     ]);
   });
 
@@ -1705,6 +1723,88 @@ describe("Respond and Make an idea (T105)", () => {
     answer("Q5", "Fresh idea.");
     await state();
     expect(read(data("todo.json")).slice(2).map((t: { text: string }) => t.text)).toEqual(["Fresh idea."]);
+  });
+});
+
+describe("Make a task (T251)", () => {
+  const state = async () => (await req("GET", "/api/state")).json;
+  const answer = (id: string, text: string) => put(data("question-answers.json"), { ...(() => { try { return read(data("question-answers.json")); } catch { return {}; } })(), [id]: { at: "2026-11-24T12:00:00Z", text } });
+  const answered = async () => { await act({ kind: "question", text: "why?" }); answer("Q3", "Because."); };
+
+  it("rings for the task, shows Writing…, and the saved reply is queued at the end of Queued, linked, and rung as a queued card", async () => {
+    await answered();
+    const r = await act({ kind: "question", makeTask: "Q3" });
+    expect(r.json.ok).toBe(true);
+    expect(read(data("questions.json"))[1]).toMatchObject({ id: "Q4", makeTask: "Q3", text: "Make a task from Q3" });
+    const b = bells().at(-1);
+    expect(b).toMatchObject({ kind: "question", id: "Q4", makeTask: "Q3" });
+    expect(b.makeIdea).toBeUndefined();
+    expect(b.text).toMatch(/^Make a task from Q3: write one task from your last answer in this thread, in the designer's voice/);
+    expect(b.text).toContain("Reply with only the task's text");
+    expect(b.text).toContain("the board adds your reply to Queued, linked to Q3");
+    expect(b.text).toContain("Q3, the designer asked: why?\nYour answer: Because.");
+    expect(r.json.state.questions).toEqual([expect.objectContaining({ id: "Q3", writingTask: expect.any(String) })]);
+    expect(r.json.state.questions[0].writing).toBeUndefined();
+    expect((await act({ kind: "question", makeTask: "Q3" })).json).toMatchObject({ ok: false, error: "Q3's task is being written" });
+    expect((await act({ kind: "question", text: "and?", followUp: "Q3" })).json).toMatchObject({ ok: false, error: "Q3's task is being written" });
+    // the turn's reply is never an answer in Your work
+    answer("Q4", "Here's the idea:\n\n\"Split the fixture into four parts.\"\n\nWant me to start it?");
+    const s = await state();
+    const next = read(data("next.json"));
+    expect(next.at(-1)).toEqual(expect.objectContaining({ text: "Split the fixture into four parts.", question: "Q3", id: "T4" }));
+    expect(read(data("todo.json"))).toHaveLength(2);
+    expect(read(data("questions.json"))[0]).toMatchObject({ archived: expect.any(String), task: "T4" });
+    expect(s.questions).toEqual([expect.objectContaining({ id: "Q3", task: "T4" })]);
+    expect(s.questions[0].writingTask).toBeUndefined();
+    expect(s.next.at(-1)).toMatchObject({ id: "T4", question: "Q3" });
+    expect(bells().at(-1)).toMatchObject({ kind: "next", id: "T4", text: "Split the fixture into four parts.", question: "Q3" });
+    // once
+    await state();
+    expect(read(data("next.json"))).toHaveLength(2);
+    expect((await act({ kind: "question", makeTask: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 is already task T4" });
+    // a response is closed once it's made into one
+    expect((await act({ kind: "question", text: "x", followUp: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 is already task T4" });
+  });
+
+  it("one of each per question: an idea after the task (the question archived by it), and a task after the idea", async () => {
+    // a queued card takes a Q number too (ids.mjs, T214): each turn's id is read back, not assumed
+    const last = () => read(data("questions.json")).at(-1).id;
+    await answered();
+    await act({ kind: "question", makeTask: "Q3" });
+    answer(last(), "Split the fixture.");
+    await state();
+    expect((await act({ kind: "question", makeIdea: "Q3" })).json.ok).toBe(true);
+    answer(last(), "Cache the index.");
+    const s = await state();
+    expect(s.questions[0]).toMatchObject({ id: "Q3", task: "T4", idea: "T5", archived: expect.any(String) });
+    expect(read(data("todo.json")).at(-1)).toMatchObject({ id: "T5", text: "Cache the index.", question: "Q3" });
+    expect((await act({ kind: "question", makeIdea: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 is already idea T5" });
+    // the other way round
+    await act({ kind: "question", text: "how?" });
+    const q = last();
+    answer(q, "Like so.");
+    await act({ kind: "question", makeIdea: q });
+    answer(last(), "An idea.");
+    await state();
+    expect((await act({ kind: "question", makeTask: q })).json.ok).toBe(true);
+    answer(last(), "A task.");
+    expect((await state()).questions.find((x: { id: string }) => x.id === q)).toMatchObject({ idea: "T6", task: "T7" });
+  });
+
+  it("a question archived by hand takes neither until it's unarchived; an empty reply makes nothing", async () => {
+    await answered();
+    await act({ kind: "question-archive", id: "Q3" });
+    expect((await act({ kind: "question", makeTask: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 is archived: unarchive it first" });
+    await act({ kind: "question-unarchive", id: "Q3" });
+    await act({ kind: "question", makeTask: "Q3" });
+    answer("Q4", " \"\" ");
+    const s = await state();
+    expect(read(data("next.json"))).toHaveLength(1);
+    expect(read(data("questions.json"))[1].failed).toBeTruthy();
+    expect(s.questions[0].task).toBeUndefined();
+    expect(s.questions[0].archived).toBeUndefined();
+    expect(bells().filter(b => b.kind === "next")).toEqual([]);
+    expect((await act({ kind: "question", makeTask: "Q3" })).json.ok).toBe(true);
   });
 });
 

@@ -151,6 +151,32 @@ describe("a thread, in memory (the preview, T105)", () => {
   });
 });
 
+describe("New task and Make a task, in memory (the preview, T251)", () => {
+  const at = "2026-11-27T12:00:00Z";
+  it("New task: to the end of Queued with the next number, never in To do", () => {
+    const b = base();
+    const s = apply(b, { kind: "task", text: " split it " }, at).state;
+    expect(s.next.at(-1)).toEqual({ at, text: "split it", id: "T" + (b.ids.last.T + 1) });
+    expect(s.todo).toEqual(b.todo);
+    expect(apply(b, { kind: "task", text: " " }).error).toBe("an empty task");
+  });
+  it("Make a task: its own Writing… until the stand-in PM's reply is queued, linked; then Make an idea still goes", () => {
+    let s = apply(base(), { kind: "question", makeTask: "Q1" }, at).state;
+    expect(s.questions[0].writingTask).toBe(at);
+    expect(s.questions[0].writing).toBeUndefined();
+    expect(apply(s, { kind: "question", makeTask: "Q1" }).error).toBe("Q1's task is being written");
+    expect(apply(s, { kind: "question", text: "and?", followUp: "Q1" }).error).toBe("Q1's task is being written");
+    s = pmAnswer(s, "Q1", "Split the fixture.", at);
+    expect(s.next.at(-1)).toEqual({ at, text: "Split the fixture.", id: "T2", question: "Q1" });
+    expect(s.questions[0]).toMatchObject({ task: "T2", archived: at });
+    expect(apply(s, { kind: "question", makeTask: "Q1" }).error).toBe("Q1 is already task T2");
+    expect(apply(s, { kind: "question", text: "x", followUp: "Q1" }).error).toBe("Q1 is already task T2");
+    s = apply(s, { kind: "question", makeIdea: "Q1" }, at).state;
+    s = pmAnswer(s, "Q1", "Cache it.", at);
+    expect(s.questions[0]).toMatchObject({ task: "T2", idea: "T3" });
+  });
+});
+
 describe("a thread's card and its answer in Your work (T105)", () => {
   const face = (q: object) => renderToStaticMarkup(createElement(QuestionFace, { q: { id: "Q3", at: new Date().toISOString(), text: "why?", answer: { at: "t", text: "because" }, ...q } as any }));
   it("reads as its last question: waiting on a response, answered once it is, with the responses counted", () => {

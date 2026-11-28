@@ -10,6 +10,8 @@
 //   node e2e/interact.mjs http://localhost:4791/
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
+import { openAdd, closeAdd, isOpen, sendOf, TRIGGER } from './add-menu.mjs';
+import { openRail } from './rail.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4791/';
 const exe = [process.env.CHROMIUM, '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium', '/usr/bin/google-chrome'].find(p => p && fs.existsSync(p));
@@ -19,8 +21,14 @@ const ids = list => list.map(t => t.id);
 const results = [];
 const check = (name, ok, got) => results.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ': ' + JSON.stringify(got)}`);
 const pause = ms => new Promise(r => setTimeout(r, ms));
+/** T292: the page out of view and back (another tab, the phone locked): a page in view and untouched may be being read,
+ *  so a new version waits for this (or 10 min) before it reloads. */
+const awayAndBack = p => p.evaluate(() => {
+  for (const v of ['hidden', 'visible']) { Object.defineProperty(document, 'visibilityState', { value: v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }
+});
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
+openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 try {
   const p = await b.newPage({ viewport: { width: 1440, height: 1800 } });
   const errors = []; p.on('pageerror', e => errors.push(e.message));
@@ -32,8 +40,9 @@ try {
 
   // To do is a column of notes (D240); the designer's work is the stack above
   const openNote = async id => { await card(id).locator('[data-card-title]').click(); await pause(900); };
-  // the + grows into the Add idea dialog (T23): the idea, then Add
-  const park = async text => { await p.getByRole('button', { name: 'Add idea' }).click(); await pause(900); await p.getByRole('dialog').getByLabel('Idea').fill(text); await p.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click(); await pause(1100); };
+  // New idea, in the add menu (T259; was T23's + and its Add idea dialog): the idea, then Add
+  const idea = () => p.locator('[data-fab-level="idea"]');
+  const park = async text => { await openAdd(p, 'idea'); await idea().getByLabel('Idea', { exact: true }).fill(text); await sendOf(p, 'idea').click(); await pause(1100); };
   const drag = async (from, to) => { await p.mouse.move(from.x, from.y); await p.mouse.down(); for (let i = 1; i <= 25; i++) { await p.mouse.move(from.x + (to.x - from.x) * i / 25, from.y + (to.y - from.y) * i / 25); await pause(16); } await pause(200); await p.mouse.up(); await pause(1100); };
 
   // drag a note (T5) from To do into Queued, before T7 (the first ready card: T6 and T9 wait under the separator, T51)
@@ -77,10 +86,10 @@ try {
   // park with the +; a note's dialog: edit, Start, Drop, Queue
   { await park('A line parked by the test');
     const parked = (await state()).todo.find(t => t.text === 'A line parked by the test');
-    check('the + opens the Add idea dialog; Add saves a numbered idea, at the top of Ideas', !!parked?.id && (await p.getByRole('list', { name: 'Ideas' }).locator('[data-card-title]').first().innerText()) === 'A line parked by the test', parked);
+    check('New idea (the add menu) saves on Add a numbered idea, at the top of Ideas', !!parked?.id && (await p.getByRole('list', { name: 'Ideas' }).locator('[data-card-title]').first().innerText()) === 'A line parked by the test', parked);
     await openNote(parked.id);
     check('a tap opens the note into its dialog', await p.getByRole('dialog').isVisible(), null);
-    await p.getByRole('dialog').getByLabel('Idea').fill('An edited line');
+    await p.getByRole('dialog').getByLabel('Idea', { exact: true }).fill('An edited line');
     await p.getByRole('dialog').getByRole('button', { name: 'Close' }).click(); await pause(1000);
     check('editing the note saves it on close (the edit action)', (await state()).todo.find(t => t.id === parked.id)?.text === 'An edited line', (await state()).todo);
     await openNote(parked.id);
@@ -91,11 +100,11 @@ try {
     await openNote(second.id);
     await p.getByRole('dialog').getByRole('button', { name: 'Drop' }).click(); await pause(900);
     check('Drop removes it', !ids((await state()).todo).includes(second.id), ids((await state()).todo));
-    await p.getByRole('button', { name: 'Add idea' }).click(); await pause(900);
-    await p.getByRole('dialog').getByLabel('Idea').fill('x'.repeat(2001)); await p.keyboard.press('Control+Enter'); await pause(700);
-    check('an idea over 2,000 characters says so, Add is off, and nothing is added', (await p.getByRole('dialog').innerText()).includes('2,001 characters; the most is 2,000') && await p.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).isDisabled() && !(await state()).todo.some(t => t.text.length > 2000), null);
-    await p.getByRole('dialog').getByLabel('Idea').fill(''); await p.keyboard.press('Escape'); await pause(900);
-    check('Escape closes the Add dialog and the + comes back', (await p.getByRole('dialog').count()) === 0 && await p.getByRole('button', { name: 'Add idea' }).isVisible(), null);
+    await openAdd(p, 'idea');
+    await idea().getByLabel('Idea', { exact: true }).fill('x'.repeat(2001)); await p.keyboard.press('Control+Enter'); await pause(700);
+    check('an idea over 2,000 characters says so, Add is off, and nothing is added', (await idea().innerText()).includes('2,001 characters; the most is 2,000') && await idea().getByRole('button', { name: 'Add', exact: true }).isDisabled() && !(await state()).todo.some(t => t.text.length > 2000), null);
+    await idea().getByLabel('Idea', { exact: true }).fill(''); await closeAdd(p); await pause(400);
+    check('Escape steps back to the list, then closes the menu, back to its button', !(await isOpen(p)) && await p.locator(TRIGGER).isVisible(), null);
     const top = (await state()).todo.at(-1).id;
     await openNote(top);
     await p.getByRole('dialog').getByRole('button', { name: 'Queue', exact: true }).click(); await pause(1100);
@@ -108,29 +117,29 @@ try {
     const png = Buffer.from(await p.evaluate(async () => { const c = Object.assign(document.createElement('canvas'), { width: 320, height: 200 }); const g = c.getContext('2d'); g.fillStyle = '#3a7'; g.fillRect(0, 0, 320, 200); g.fillStyle = '#fff'; g.font = '40px sans-serif'; g.fillText('shot', 100, 115); const b = await new Promise(r => c.toBlob(r, 'image/png')); return [...new Uint8Array(await b.arrayBuffer())]; }));
     const pasteInto = async (bytes, type, name) => p.evaluate(({ bytes, type, name }) => {
       const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(bytes)], name, { type }));
-      document.querySelector('[role="dialog"] textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      document.querySelector('#add-todo-text').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     }, { bytes: [...bytes], type, name });
-    const thumbs = () => p.getByRole('dialog').getByRole('list', { name: 'Images' }).locator('img');
-    const alertText = async () => (await p.getByRole('dialog').getByRole('alert').count()) ? (await p.getByRole('dialog').getByRole('alert').innerText()) : '';
+    const thumbs = () => idea().getByRole('list', { name: 'Images' }).locator('img');
+    const alertText = async () => (await idea().getByRole('alert').count()) ? (await idea().getByRole('alert').innerText()) : '';
     const bellsBefore = (await (await api('/__fixture/bells')).json()).length;
-    await p.getByRole('button', { name: 'Add idea' }).click(); await pause(900);
-    await p.getByRole('dialog').getByLabel('Idea').fill('The header wraps on narrow screens');
+    await openAdd(p, 'idea');
+    await idea().getByLabel('Idea', { exact: true }).fill('The header wraps on narrow screens');
     await pasteInto(png, 'image/png', 'a.png'); await pause(800);
     check('a paste attaches the image as a thumbnail', (await thumbs().count()) === 1 && (await thumbs().first().evaluate(i => i.naturalWidth)) > 0, await thumbs().count());
-    await p.getByRole('dialog').locator('input[type="file"]').setInputFiles([{ name: 'b.png', mimeType: 'image/png', buffer: png }, { name: 'c.png', mimeType: 'image/png', buffer: png }]); await pause(1000);
+    await idea().locator('input[type="file"]').setInputFiles([{ name: 'b.png', mimeType: 'image/png', buffer: png }, { name: 'c.png', mimeType: 'image/png', buffer: png }]); await pause(1000);
     check('Add image (the picker) attaches, several at once', (await thumbs().count()) === 3, await thumbs().count());
-    await p.getByRole('dialog').locator('input[type="file"]').setInputFiles([{ name: 'big.png', mimeType: 'image/png', buffer: Buffer.concat([png, Buffer.alloc(6 * 1024 * 1024)]) }]); await pause(800);
+    await idea().locator('input[type="file"]').setInputFiles([{ name: 'big.png', mimeType: 'image/png', buffer: Buffer.concat([png, Buffer.alloc(6 * 1024 * 1024)]) }]); await pause(800);
     check('a 6 MB image is refused, saying so', (await alertText()) === 'That image is 6 MB; the most is 5 MB' && (await thumbs().count()) === 3, await alertText());
     await pasteInto(Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1'), 'image/gif', 'x.gif'); await pause(600);
     check('a GIF is refused, saying so', (await alertText()) === "That's a GIF: images can be PNG, JPEG, WebP or SVG" && (await thumbs().count()) === 3, await alertText());
     await pasteInto(png, 'image/png', 'd.png'); await pause(800);
-    check('a fourth attaches; then Add image is off', (await thumbs().count()) === 4 && await p.getByRole('dialog').getByRole('button', { name: 'Add image' }).isDisabled(), await thumbs().count());
+    check('a fourth attaches; then Add image is off', (await thumbs().count()) === 4 && await idea().getByRole('button', { name: 'Add image' }).isDisabled(), await thumbs().count());
     await pasteInto(png, 'image/png', 'e.png'); await pause(600);
     check('a fifth is refused, saying so', (await alertText()) === 'An idea holds 4 images at most' && (await thumbs().count()) === 4, await alertText());
-    await p.getByRole('dialog').getByRole('button', { name: 'Remove image 4' }).click(); await pause(300);
-    await p.getByRole('dialog').getByRole('button', { name: 'Remove image 3' }).click(); await pause(300);
+    await idea().getByRole('button', { name: 'Remove image 4' }).click(); await pause(300);
+    await idea().getByRole('button', { name: 'Remove image 3' }).click(); await pause(300);
     check('× removes an image', (await thumbs().count()) === 2, await thumbs().count());
-    await p.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click(); await pause(1200);
+    await idea().getByRole('button', { name: 'Add', exact: true }).click(); await pause(1200);
     const added = (await state()).todo.find(t => t.text === 'The header wraps on narrow screens');
     check('Add saves the text and the two images\' paths', added?.images?.length === 2 && added.images.every(i => /^attachments\/[a-z0-9-]+\.png$/.test(i)), added);
     const files = await Promise.all((added?.images ?? []).map(async i => (await api('/api/attachment?path=' + encodeURIComponent(i))).status));
@@ -139,7 +148,7 @@ try {
     const cardEl = card(added.id);
     check('the card says "2 images"', (await cardEl.innerText()).includes('2 images'), await cardEl.innerText());
     await openNote(added.id);
-    check('editing opens the same dialog, with the text and the two thumbnails', (await p.getByRole('dialog').getByLabel('Idea').inputValue()) === added.text && (await thumbs().count()) === 2, await thumbs().count());
+    check('editing opens the same dialog, with the text and the two thumbnails', (await p.getByRole('dialog').getByLabel('Idea', { exact: true }).inputValue()) === added.text && (await thumbs().count()) === 2, await thumbs().count());
     check('a thumbnail opens in a new tab', (await p.getByRole('dialog').locator('a[data-thumb]').first().getAttribute('target')) === '_blank', null);
     await pasteInto(png, 'image/png', 'f.png'); await pause(800);
     await p.getByRole('dialog').getByRole('button', { name: 'Close' }).click(); await pause(1000);
@@ -211,14 +220,16 @@ try {
 
   // UP1: a new version while the designer is typing shows a note; once quiet, the page reloads
   { await p.evaluate(() => { window.__before = true; });
-    await p.getByRole('button', { name: 'Add idea' }).click(); await pause(900);
-    await p.getByRole('dialog').getByLabel('Idea').fill('half-written');
+    await openAdd(p, 'idea');
+    await idea().getByLabel('Idea', { exact: true }).fill('half-written');
     await api('/__fixture/version', { method: 'POST', body: JSON.stringify({ version: 'b2c3d4e5f6' }) }); await pause(2600);
     // the note is a card in the bell's popover (T75): the bell lists it as waiting
     const waiting = (await p.locator('[data-notify]').first().getAttribute('data-notices')) ?? '';
     check('a new version mid-typing puts its card in the bell and waits', waiting.split(' ').includes('updated') && (await p.evaluate(() => window.__before === true)), waiting);
-    await p.getByRole('dialog').getByLabel('Idea').fill(''); await p.keyboard.press('Escape'); await pause(3500);
-    check('…and reloads once the page is quiet', await p.evaluate(() => window.__before !== true), null); }
+    await idea().getByLabel('Idea', { exact: true }).fill(''); await closeAdd(p); await pause(3500);
+    check('…quiet, but in view and untouched (being read): no reload (T292)', await p.evaluate(() => window.__before === true), null);
+    await awayAndBack(p); await pause(3500);
+    check('…and reloads once the page has been away and back', await p.evaluate(() => window.__before !== true), null); }
 
   // Releases: upcoming by default, earlier releases behind the filter
   { await p.getByRole('tab', { name: 'Releases' }).click(); await pause(700);

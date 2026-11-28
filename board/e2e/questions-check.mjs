@@ -3,8 +3,8 @@
 // one answered question, Q3, and one waiting, Q4). On the PC only (a headless browser):
 //   node e2e/questions-check.mjs <branch dist-sample> <out> [<main dist-sample>]
 // PASS/FAIL per check at 1440 (mouse) and 402 (touch): the Questions head under Ideas in the same container with its
-// "+" inset as Ideas' is; the two cards (Answered, Waiting); the "+" opens Ask a question (full width on the phone) and
-// Ask adds a Waiting card; the Answer card in Your work and its dialog (the question, the answer as markdown, Make an
+// no "+" of its own (T259: New question is in the board's add menu); the two cards (Answered, Waiting); the add menu's New
+// question opens its form (the menu's width on the phone) and Ask adds a Waiting card; the Answer card in Your work and its dialog (the question, the answer as markdown, Make an
 // idea, Archive, Dismiss: T69's Archive replaces Done); Archive takes the card out of Your work and the question into
 // the archive (T69's own checks: t69-check.mjs). Captures into <out>: each step, and with main's build,
 // the left column dark and light, main's beside this branch's (<out>/compare-<width>-<mode>.png).
@@ -12,6 +12,8 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { openAdd, isOpen, sendOf } from './add-menu.mjs';
+import { openRail } from './rail.mjs';
 
 const [branchDist, outArg, mainDist] = process.argv.slice(2);
 if (!outArg) { console.error('usage: questions-check.mjs <branch dist> <out> [<main dist>]'); process.exit(2); }
@@ -31,6 +33,7 @@ const servers = [await serve(branchDist), ...(mainDist ? [await serve(mainDist)]
 const [branch, main] = servers.map(s => `http://127.0.0.1:${s.address().port}/`);
 const exe = [process.env.CHROMIUM, '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => p && fs.existsSync(p));
 const b = await chromium.launch({ executablePath: exe, headless: true });
+openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 const pause = ms => new Promise(r => setTimeout(r, ms));
 const results = [], errors = [];
 try {
@@ -48,13 +51,12 @@ try {
     // the head: in the Ideas container, its "+" where Ideas' is (desktop: the column head's; the phone has the pills')
     check('a Questions head sits in the Ideas column\'s container, under its ideas', await head.isVisible() && (await head.innerText()).includes('Questions')
       && await ideas.evaluate(c => { const l = c.querySelector('[role="list"][aria-label="Ideas"]'), q = c.querySelector('[data-questions-head]'); return !!l && !!q && l.getBoundingClientRect().bottom <= q.getBoundingClientRect().top; }));
-    const plus = head.getByRole('button', { name: 'Ask a question' });
+    // T259: New question left the column for the add menu; the head keeps no + or New button
+    check('the Questions head has no + and no New question of its own (T259: the add menu has it)', (await head.getByRole('button', { name: /Ask a question|New question/ }).count()) === 0 && (await qs.locator('[data-new]').count()) === 0);
     if (!phone) {
-      const a = await p.locator('section.column[aria-label="Ideas"] > header').getByRole('button', { name: 'Add idea' }).boundingBox(), q = await plus.boundingBox();
-      check(`its + is inset as Ideas' is (x ${a && Math.round(a.x)} and ${q && Math.round(q.x)})`, !!a && !!q && Math.abs(a.x - q.x) < 1.5 && Math.abs(a.width - q.width) < 1);
       const hi = await p.locator('section.column[aria-label="Ideas"] > header h2').boundingBox(), hq = await head.locator('h2').boundingBox();
       check(`its title lines up with Ideas' (x ${Math.round(hi.x)} and ${Math.round(hq.x)})`, Math.abs(hi.x - hq.x) < 1.5);
-    } else check('its + shows on the phone', await plus.isVisible());
+    }
     const texts = await cards.allInnerTexts();
     check(`two questions, oldest first: Answered, then Waiting (${JSON.stringify(texts.map(t => t.split('\n').pop()))})`, texts.length === 2 && /Q3/.test(texts[0]) && /Answered$/.test(texts[0].trim()) && /Q4/.test(texts[1]) && /Waiting$/.test(texts[1].trim()));
     await head.scrollIntoViewIfNeeded(); await pause(300);
@@ -80,17 +82,17 @@ try {
     check('Archive closes it and the answer leaves Your work', (await dialog.count()) === 0 && (await stackCard.count()) === 0);
     check('…and the question leaves the list for the archive (T69)', (await qs.locator('[role="list"][aria-label="Questions"] > [role="listitem"]').count()) === 1 && /Archived · 1/.test(await qs.locator('[data-archive]').innerText()));
 
-    // the "+": Ask a question, full width on the phone; Ask adds a Waiting card
-    await head.scrollIntoViewIfNeeded(); await tap(plus); await pause(1200);
-    check('the + opens Ask a question, the field focused', (await dialog.count()) === 1 && (await dialog.innerText()).includes('Ask a question') && await p.evaluate(() => document.activeElement?.tagName === 'TEXTAREA'));
-    if (phone) { const r = await dialog.boundingBox(); check(`…full width on the phone (${Math.round(r.width)} of ${w} px)`, r.width >= w - 40); }
+    // the add menu's New question (T259): its form, the menu's width on the phone; Ask adds a Waiting card
+    const form = await openAdd(p, 'question', tap); await pause(500);
+    check('New question (the add menu) opens its form, the field focused', (await form.innerText()).includes('New question') && await p.evaluate(() => document.activeElement?.id === 'add-question-text'));
+    if (phone) { const r = await p.locator('[data-fab-menu]').boundingBox(); check(`…the menu's width on the phone (${Math.round(r.width)} of ${w} px)`, r.width >= w - 56); }
     await p.screenshot({ path: `${out}/${label}-ask-dialog.png` });
-    const ask = dialog.getByRole('button', { name: 'Ask', exact: true });
+    const ask = sendOf(p, 'question');
     check('Ask waits for a question', await ask.isDisabled());
-    await dialog.getByRole('textbox').fill('Asked by the check?'); await pause(200);
+    await form.getByLabel('Question', { exact: true }).fill('Asked by the check?'); await pause(200);
     await tap(ask); await pause(1300);
     const after = await qs.locator('[role="list"][aria-label="Questions"] > [role="listitem"]').allInnerTexts();
-    check(`Ask closes it and the question lists last, Waiting (${after.length} questions)`, (await dialog.count()) === 0 && after.length === 2 && after[1].includes('Asked by the check?') && /Waiting$/.test(after[1].trim()));
+    check(`Ask closes the menu and the question lists last, Waiting (${after.length} questions)`, !(await isOpen(p)) && after.length === 2 && after[1].includes('Asked by the check?') && /Waiting$/.test(after[1].trim()));
     await head.scrollIntoViewIfNeeded(); await pause(300);
     await qs.screenshot({ path: `${out}/${label}-questions-after.png` });
     await ctx.close();

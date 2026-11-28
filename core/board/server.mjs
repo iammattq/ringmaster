@@ -22,6 +22,10 @@
 //                                     own collector's cache (T188, core/board/usage-collect.mjs; the fixture folder when
 //                                     RINGMASTER_USAGE_DIR is set): { claude, codex }, each trimmed, or null while it has
 //                                     none (core/board/usage.mjs)
+//   GET  /api/screen?project=&member= a hidden member's screen (T289, core/board/screen.mjs): { ok, text, cols, at }, its tmux
+//                                     pane's lines with their ANSI colours; 404 for a member not running hidden
+//   POST /api/terminal?project=&member=   Open terminal (T289): a terminal window attached to that member's tmux session;
+//                                     from the laptop itself only (localhost Host and Origin, no proxy headers), else 403
 //   GET  /…                           the page, built into <harness copy>/board/dist by `ringmaster sync`; a missing
 //                                     /assets/ file is a 404, never the page (a reload's asset check, board/src/update.ts)
 // The port is the machine config's `port` (default 4777); RINGMASTER_BOARD_PORT (0: any free port), RINGMASTER_BOARD_DIST and
@@ -49,12 +53,13 @@ import { desktopOn, desktopSender } from "./desktop.mjs";
 import { pushChannel, pushDir, subjectFor, subscribe, unsubscribe } from "./push.mjs";
 import { projects, readState } from "./state.mjs";
 import { accept } from "./ws.mjs";
-import { clientOf, journalText, MOST_BYTES, rateLimitBy } from "./client-error.mjs";
+import { clientOf, harmless, journalText, MOST_BYTES, rateLimitBy } from "./client-error.mjs";
 import { countHandover, incident, sourceData } from "../metrics-events.mjs";
 import { readUsage, servedUsage, usageDir } from "./usage.mjs";
 import { claudeCacheFile, collector } from "./usage-collect.mjs";
 import { currentVersion, ownVersion } from "../version.mjs";
 import { spawn } from "node:child_process";
+import { capture, fromLaptop, openTerminal } from "./screen.mjs";
 
 /** This server's harness release, or null when it runs from a checkout (then it never restarts itself). */
 export const VERSION = ownVersion(import.meta.url);
@@ -208,7 +213,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       console.error(text);
       // a board incident (T180): the board is the machine's, so the Ringmaster project's log takes it
       const data = readOnly ? "" : sourceData(MACHINE, projectPaths);
-      if (data) incident(data, "board", text.split("\n")[0].replace(/^board: /, ""));
+      if (data && !harmless(r)) incident(data, "board", text.split("\n")[0].replace(/^board: /, ""));
       json(res, 200, { ok: true });
     });
   }
@@ -280,6 +285,20 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
           const r = saveImage(proj.root, Buffer.concat(parts), recording);
           json(res, r.error ? 400 : 200, r.error ? { ok: false, error: r.error } : { ok: true, image: r.image });
         });
+        return;
+      }
+      // a hidden member's screen (T289, core/board/screen.mjs): only a member the registry has in tmux
+      if (url.pathname === "/api/screen" && req.method === "GET") {
+        capture(proj.name, url.searchParams.get("member") ?? "").then((r) => json(res, r.error ? 404 : 200, r.error ? { ok: false, error: r.error } : { ok: true, ...r }));
+        return;
+      }
+      // Open terminal (T289): from the laptop itself only, never the phone through tailscale serve
+      if (url.pathname === "/api/terminal" && req.method === "POST") {
+        req.resume();
+        if (!fromLaptop(req, actual)) return json(res, 403, { ok: false, error: "Open terminal works on the laptop only" });
+        if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) return json(res, 403, { ok: false, error: "not from the board" });
+        if (readOnly) return json(res, 403, { ok: false, error: "the board is read-only" });
+        openTerminal(proj.name, url.searchParams.get("member") ?? "").then((r) => json(res, r.error ? 400 : 200, r.error ? { ok: false, error: r.error } : { ok: true }));
         return;
       }
       if (url.pathname === "/api/version" && req.method === "GET") return json(res, 200, { version: VERSION, current: currentVersion(), pages: [...pages.values()] });

@@ -7,6 +7,9 @@
 //     dialog, drag, unsent   whether a dialog is open, a drag is in progress, a text field holds unsent text
 //     inFlight     whether an action or an upload is on its way to the server (its reply would land in a page that's gone)
 //     lastInputAt  when the designer last pressed, typed or moved something (ms); now: the clock (ms)
+//     visible, visibleSince   whether the page is in view, and since when (ms). T292: a page in view may be being read
+//                  (reading touches nothing), so it reloads only as it comes into view (before anything is read) or once
+//                  untouched READ_MS; a page out of view keeps the QUIET_MS rule. Left out, the page counts as out of view.
 //   → "none"    same version (or either unknown): nothing to do
 //   → "note"    a new version, but the designer is mid-action: show a small "updated, reload" note, don't reload
 //   → "wait"    a new version and nothing open, but the designer touched the page in the last QUIET_MS: wait
@@ -15,11 +18,18 @@
 // them on load.
 
 export const QUIET_MS = 2000;
+/** T292: how long a page in view goes untouched before it counts as left alone, not read: 10 minutes. */
+export const READ_MS = 10 * 60_000;
 
-export function reloadAction({ loaded, current, dialog = false, drag = false, unsent = false, inFlight = false, lastInputAt = 0, now = Date.now(), quietMs = QUIET_MS }) {
+export function reloadAction({ loaded, current, dialog = false, drag = false, unsent = false, inFlight = false, lastInputAt = 0, now = Date.now(), quietMs = QUIET_MS, visible = false, visibleSince = 0, readMs = READ_MS }) {
   if (!loaded || !current || loaded === current) return "none";
   if (dialog || drag || unsent || inFlight) return "note";
-  return now - lastInputAt < quietMs ? "wait" : "reload";
+  if (now - lastInputAt < quietMs) return "wait";
+  if (!visible) return "reload";
+  // in view: just come back (nothing touched since, and nothing read yet), or left alone long enough
+  const since = Math.max(lastInputAt, visibleSince);
+  if (lastInputAt <= visibleSince && now - visibleSince < quietMs) return "reload";
+  return now - since >= readMs ? "reload" : "wait";
 }
 
 /**

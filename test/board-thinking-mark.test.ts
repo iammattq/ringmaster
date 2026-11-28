@@ -81,10 +81,11 @@ describe("where the board waits on the PM (T140)", () => {
     expect(h).toMatch(/<span class="flag you"><svg class="ic think"[\s\S]*?<\/svg>Waiting /);
     expect(marks(h)).toBe(1);
   });
-  it("Make an idea's Writing… has the mark; Make an idea doesn't", () => {
+  it("Make an idea's (and Make a task's, T251) Writing… has the mark; Make an idea doesn't", () => {
     const actions = (o: object) => render(QuestionActions, {
-      q: { ...q, answer: { at: "t", text: "because" }, ...o }, onOpenIdea: noop, archive: noop, unarchive: noop, dismiss: noop, makeIdea: noop, respond: noop,
+      q: { ...q, answer: { at: "t", text: "because" }, ...o }, onOpenIdea: noop, archive: noop, unarchive: noop, dismiss: noop, makeIdea: noop, makeTask: noop, respond: noop,
     });
+    expect(actions({ writingTask: "t" })).toMatch(/data-make-task="writing"[^>]*>(<[^>]*>)*<svg class="ic think"[\s\S]*?<\/svg>Writing…/);
     expect(actions({ writing: "t" })).toMatch(/data-make-idea="writing"[^>]*>(<[^>]*>)*<svg class="ic think"[\s\S]*?<\/svg>Writing…/);
     expect(marks(actions({ writing: "t" }))).toBe(1);
     expect(marks(actions({}))).toBe(0);

@@ -3,6 +3,13 @@
 // words; then the item leaves decisions.json and its answer leaves decisions-answers.json (all in the data folder).
 //
 //   ringmaster answer <id> ["<answer>"] [--feature "<feature>"] [--expect "<answer on the board>"]
+//   ringmaster answer --hold <id> "<why>"   park the designer's answer while the PM waits on a check of its own (T286)
+//
+// Parking (T286): an approved answer the PM can't act on yet (a browser rerun it set itself, say) goes in
+// STATE/parked-answers.json ({ id: { text, why, at, raised? } }) with the designer's words as they stand. While those
+// words stand, the Stop guard doesn't raise it (once more past 2 hours) and the doorbell doesn't ring it (it's marked
+// rung); the member's card says it waits on the PM, and why. `ringmaster merge` (through this script) or a plain answer
+// clears the park; parking again replaces the reason and restarts the 2 hours.
 //
 // The answer, left out, is the one the designer gave on the board. The feature is the item's `feature`, else --feature,
 // else "General". An item with `supersedes: "D###"` marks that line superseded. An item with a `rec` keeps it on the line,
@@ -29,6 +36,30 @@ import { localIso, readJson, writeJson } from "./queue-lib.mjs";
 
 needProject();
 const args = process.argv.slice(2);
+/** The parked answers (T286): { id: { text, why, at, raised? } }. */
+const PARKED = `${STATE}/parked-answers.json`;
+if (args[0] === "--hold") {
+  const [, hid, why] = args;
+  if (!hid || !String(why ?? "").trim() || args.length > 3) { console.error('usage: ringmaster answer --hold <id> "<why>"'); process.exit(2); }
+  const hq = readJson(QUEUE, null) ?? {}, text = String((readJson(ANSWERS, {}) ?? {})[hid] ?? "").trim();
+  if (!["decide", "look", "run"].some(k => (hq[k] ?? []).some(x => x.id === hid))) { console.error(`${hid} is not on the queue`); process.exit(1); }
+  if (!text) { console.error(`${hid}: the designer hasn't answered it on the board: nothing to park`); process.exit(1); }
+  const parked = readJson(PARKED, {}) ?? {};
+  parked[hid] = { text, why: String(why).replace(/\s+/g, " ").trim(), at: new Date().toISOString() };
+  writeJson(PARKED, parked);
+  // the doorbell never rings these words for it (doorbell/hooks/bell.ts freshAnswers): a changed answer still rings
+  writeJson(`${STATE}/bell-rung.json`, { ...(readJson(`${STATE}/bell-rung.json`, {}) ?? {}), [hid]: text });
+  // the PM's park wins over a routine act the doorbell already holds for it (doorbell/hooks/routine.ts runPending would
+  // merge it at the next idle): take that act off bell-pending.json; the PM merges by hand later
+  const PENDING = `${STATE}/bell-pending.json`, held = [].concat(readJson(PENDING, []) ?? []);
+  const covers = e => e?.act?.id === hid || (e?.act?.answers ?? []).some(([a]) => a === hid);
+  const dropped = held.filter(covers);
+  if (dropped.length) writeJson(PENDING, held.filter(e => !covers(e)));
+  const also = [...new Set(dropped.flatMap(e => (e.act.answers ?? []).map(([a]) => a)))].filter(a => a !== hid);
+  const acts = dropped.map(e => e.act.kind === "merge" ? `the merge of ${e.act.branch}` : `the clear of ${e.act.id}`).join(" and ");
+  console.log(`${hid} parked ("${text.slice(0, 60)}"): ${parked[hid].why}. The Stop guard doesn't raise it and the doorbell doesn't ring it while that answer stands (raised once more past 2 hours)${dropped.length ? `; the doorbell's routine act waiting for your next idle, ${acts}, is off: run it yourself when the check is back${also.length ? ` (it also covered ${also.join(", ")}: act on that answer too)` : ""}` : ""}. ringmaster merge or ringmaster answer ${hid} clears the park.`);
+  process.exit(0);
+}
 const fi = args.indexOf("--feature");
 const featureArg = fi >= 0 ? args.splice(fi, 2)[1] : undefined;
 // the doorbell's routine clear (T85): only while the designer's answer is still exactly this
@@ -76,6 +107,9 @@ q[kind] = q[kind].filter(x => x.id !== id);
 writeJson(QUEUE, q);
 delete given[id];
 writeJson(ANSWERS, given);
+// its park, if any (T286), goes with it
+const parked = readJson(PARKED, {}) ?? {};
+if (parked[id]) { delete parked[id]; writeJson(PARKED, parked); }
 // the doorbell never rings this id again (doorbell/hooks/bell.ts, T65): a late or repeated bell line for it stays quiet
 const cleared = readJson(`${STATE}/bell-cleared.json`, []);
 writeJson(`${STATE}/bell-cleared.json`, [...(Array.isArray(cleared) ? cleared : []).filter(x => x !== id), id].slice(-500));

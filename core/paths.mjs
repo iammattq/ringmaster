@@ -13,6 +13,8 @@ import path from "node:path";
 
 const readJson = (f, fallback) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return fallback; } };
 const trim = p => p.replace(/\/+$/, "");
+/** A path resolved through its links, or as given when it doesn't exist. */
+const realOr = p => { try { return fs.realpathSync(p); } catch { return p; } };
 
 /** The project's main checkout for a folder: the main worktree of its git repo, else the nearest folder up with a
  *  .ringmaster/config.json; "" if neither. */
@@ -101,8 +103,11 @@ export const MACHINE = readJson(MACHINE_FILE, {});
 export const CLAUDE_SESSIONS = process.env.RINGMASTER_CLAUDE_SESSIONS || os.homedir() + "/.claude/sessions";
 /** Claude Code's transcripts: one folder per working directory (its path with every non-alphanumeric as "-"). */
 export const CLAUDE_PROJECTS = trim(process.env.RINGMASTER_CLAUDE_PROJECTS || os.homedir() + "/.claude/projects");
-/** The temp root (often a tmpfs with a per-user quota) and Claude Code's per-user scratch in it. */
-export const TMP = trim(process.env.RINGMASTER_TMP || "/tmp");
+/** The temp root (often a tmpfs with a per-user quota) and Claude Code's per-user scratch in it. Resolved, so paths
+ *  compare with the ones processes report (macOS's /tmp is a link to /private/tmp, T270). On macOS too Claude Code's
+ *  scratch is taken to be /tmp/claude-<uid> (so /private/tmp/claude-<uid>), not $TMPDIR's /var/folders/…: T267's open
+ *  question 3, to be checked on a Mac (T272). */
+export const TMP = realOr(trim(process.env.RINGMASTER_TMP || "/tmp"));
 export const CLAUDE_TMP = TMP + "/claude-" + os.userInfo().uid;
 /** Where the project's tools put scratch: the session clean-up empties what goes stale there (core/sessions.mjs). */
 export const SCRATCH = `${TMP}/ringmaster/${NAME || "_"}`;

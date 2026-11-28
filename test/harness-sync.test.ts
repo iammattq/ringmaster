@@ -82,4 +82,31 @@ describe("ringmaster sync: the board's page", () => {
     expect(scratch()).toEqual([]);
     expect(read(dir + "/h/sync.json")).toMatchObject({ ok: true, error: expect.stringContaining("board page build failed") });
   });
+
+  it("a built page that can't be swapped in is a failed build: sync.json says so, never left on building (T269 review)", { timeout: 120_000 }, () => {
+    const src = dir + "/src";
+    execFileSync("git", ["clone", "-q", ROOT, src]);
+    const g = (...a: string[]) => execFileSync("git", ["-C", src, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8", stdio: "pipe" });
+    g("checkout", "-q", "-B", "main", "HEAD");
+    // the build itself (in releases/.page.*/board) makes every release's board/ read-only, so neither the exchange nor
+    // the rename aside can be done
+    const lock = "const fs=require('fs'),r='../..';for(const d of fs.readdirSync(r))if(!d.startsWith('.')&&fs.existsSync(r+'/'+d+'/board'))fs.chmodSync(r+'/'+d+'/board',0o555);";
+    const page = (what: string, extra = "") => write(src + "/board/package.json", { name: "board", private: true, scripts: { build: `node -e "require('fs').mkdirSync('dist',{recursive:true});require('fs').writeFileSync('dist/index.html','${what}');${extra}"` } });
+    write(src + "/board/pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n");
+    page("page one");
+    g("add", "-A"); g("commit", "-qm", "a page");
+    const sync = () => spawnSync(BIN, ["sync"], { env: env({ RINGMASTER_SOURCE: src }), encoding: "utf8" });
+    expect(sync().status).toBe(0);
+    page("page two", lock);
+    g("commit", "-qam", "a page that can't land");
+    const r = sync();
+    for (const d of fs.readdirSync(dir + "/h/releases")) if (fs.existsSync(`${dir}/h/releases/${d}/board`)) fs.chmodSync(`${dir}/h/releases/${d}/board`, 0o755);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("board page build failed");
+    expect(fs.readFileSync(dir + "/h/current/board/dist/index.html", "utf8")).toBe("page one");
+    expect(read(dir + "/h/sync.json")).toMatchObject({ ok: true, page: "failed", error: expect.stringContaining("couldn't be swapped in") });
+    expect(fs.existsSync(dir + "/h/current/.page.done")).toBe(false);
+    expect(read(dir + "/h/current/.page.failed")).toMatchObject({ count: 1 });
+    expect(fs.readFileSync(dir + "/h/current/board-build.log", "utf8")).toContain("swap.mjs: ");
+  });
 });

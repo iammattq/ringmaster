@@ -1,9 +1,9 @@
 // The kanban's columns: one head for desktop and the phone (T109), and the phone's pills (an icon and a count).
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Column as LevainColumn, CountBadge } from '@levain/ui-react';
 import { motion as motionFor } from '@levain/tokens';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ChevronDown, Lightbulb, Plus } from 'lucide-react';
+import { ChevronDown, Lightbulb, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { progressCount } from '../counts';
 import { StatusIcon, type Status } from './status';
 
@@ -81,29 +81,102 @@ export function pill(c: ColumnSpec): { label: ReactNode; count: ReactNode } {
   };
 }
 
-/**
- * New idea / New question (T136): a full-width button at the top of a list's cards (alone when there are none) that
- * grows into its dialog, sharing the dialog's layoutId (`morph`). While the dialog is open its place is held, the
- * button's size, so the morph leaves from it and comes back to it and nothing under it moves.
- */
-export function NewButton({ label, kind, morph, open, onClick }: { label: string; kind: string; morph: string; open: boolean; onClick: () => void }) {
-  const reduce = useReducedMotion();
-  if (open) return <div aria-hidden className="new-button" />;
-  return (
-    <motion.button layoutId={morph} transition={motionFor('collapse', reduce)} type="button" data-new={kind} onClick={onClick}
-      className="new-button w-full"><Plus size={16} aria-hidden /><span>{label}</span></motion.button>
-  );
-}
-
-/** Whether a section is collapsed (T136): the viewer's own, kept in this browser; open to start with, and when storage is out of reach. */
-export function useCollapsed(name: string): [boolean, () => void] {
-  const key = 'ringmaster:collapsed:' + name;
-  const [collapsed, set] = useState(() => { try { return localStorage.getItem(key) === '1'; } catch { return false; } });
+/** A flag the viewer turns on and off, kept in this browser under `key` ("1" when on); off to start with, and when storage is out of reach. */
+function useStoredFlag(key: string): [boolean, () => void] {
+  const [on, set] = useState(() => { try { return localStorage.getItem(key) === '1'; } catch { return false; } });
   const toggle = () => set(c => {
     try { if (c) localStorage.removeItem(key); else localStorage.setItem(key, '1'); } catch { /* kept for this page only */ }
     return !c;
   });
-  return [collapsed, toggle];
+  return [on, toggle];
+}
+
+/** Whether a section is collapsed (T136): the viewer's own, kept in this browser; open to start with, and when storage is out of reach. */
+export const useCollapsed = (name: string) => useStoredFlag('ringmaster:collapsed:' + name);
+
+/** Whether Ideas is open from its rail (T268): the viewer's own, kept in this browser; closed to start with, and when storage is out of reach. */
+export const RAIL_KEY = 'ringmaster:rail:ideas';
+export const useRailOpen = () => useStoredFlag(RAIL_KEY);
+
+/**
+ * The desktop kanban's tracks (T268): Ideas' rail first, 2.5rem closed (no share of the width: Queued and In progress
+ * lead), today's 1fr open; the board's grid animates between the two (the same numbers, so they interpolate).
+ */
+export const gridColumns = (open: boolean) => `minmax(2.5rem, ${open ? 1 : 0}fr) 1fr 1.2fr`;
+
+const railButton = 'block rounded-full p-3xs text-[var(--color-text-muted)] hover:bg-[var(--color-state-hover)]';
+
+/** "1 question", "2 ideas": a count and its noun, for a name read aloud. */
+const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** Questions' share of the closed strip (T285): how many there are, and how many have waited on the PM past 15 minutes. */
+export interface RailQuestions { count: number; late: number }
+
+/**
+ * Brings Questions' head into view (T285), from the closed strip's Questions button: the head at the top of the window,
+ * under the bar (its scroll margin), and focus on its chevron, the first thing in it, without a second scroll.
+ */
+export function showQuestions(root: ParentNode, smooth: boolean) {
+  const head = root.querySelector<HTMLElement>('[data-questions-head]');
+  if (!head) return;
+  head.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
+  head.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+}
+
+/**
+ * Ideas on a computer (T268): a narrow rail at the kanban's left, closed by default; its expand button (lucide's
+ * panel-left-open), then the column's icon and count, stacked; then, a small gap under them, Questions' (T285): its
+ * head's icon and count, amber when one has waited on the PM past 15 minutes, as the head's is. Open, it's today's
+ * column (its cards, chevron, counts and Questions), a fold button beside its chevron. The contents fade in after the
+ * track (levain's contentIn; none under reduced motion); the grid's own motion is Board's. Focus follows the button
+ * pressed: to the fold button on open, back to the expand button on close. Questions' button opens it too, and once the
+ * tracks have shifted (the cards' heights settle with the width) scrolls Questions' head into view, focus on its
+ * chevron. Closed, there's no Ideas list, so nothing drags into it.
+ */
+export function IdeasRail({ spec, body, open, onToggle, questions }: {
+  spec: ColumnSpec; body: ReactNode; open: boolean; onToggle: () => void; questions: RailQuestions;
+}) {
+  const reduce = useReducedMotion();
+  const expand = useRef<HTMLButtonElement>(null), fold = useRef<HTMLButtonElement>(null);
+  const pressed = useRef<'rail' | 'questions' | null>(null);
+  useEffect(() => {
+    const from = pressed.current;
+    if (!from) return;
+    pressed.current = null;
+    if (!open) { expand.current?.focus(); return; }
+    if (from === 'rail') { fold.current?.focus(); return; }
+    const t = setTimeout(() => showQuestions(document, !reduce), reduce ? 0 : motionFor('shift', false).duration * 1000);
+    return () => clearTimeout(t);
+  }, [open]);
+  const toggle = (from: 'rail' | 'questions') => { pressed.current = from; onToggle(); };
+  const qs = counted(questions.count, 'question') + (questions.late > 0 ? `, ${questions.late} late` : '');
+  return (
+    <div id="ideas-rail" data-ideas-rail={open ? 'open' : 'closed'} className="min-w-0">
+      <AnimatePresence initial={false}>
+        <motion.div key={open ? 'open' : 'closed'} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={motionFor('contentIn', reduce)}>
+          {open ? (
+            <Column {...spec} action={<span className="flex items-center">{spec.action}
+              <button ref={fold} type="button" aria-expanded aria-controls="ideas-rail" aria-label="Fold Ideas" title="Fold Ideas" onClick={() => toggle('rail')} className={railButton}><PanelLeftClose size={18} aria-hidden /></button></span>}>
+              {body}
+            </Column>
+          ) : (
+            <section aria-label="Ideas" data-rail="" className={'flex flex-col items-center gap-xs pb-xs ' + COLUMN_BOX}>
+              <span className="flex h-8 items-center">
+                <button ref={expand} type="button" aria-expanded={false} aria-controls="ideas-rail" aria-label={`Open Ideas, ${counted(spec.count, 'idea')}, ${qs}`} title="Open Ideas" onClick={() => toggle('rail')} className={railButton}><PanelLeftOpen size={18} aria-hidden /></button>
+              </span>
+              <ColumnGlyph status={spec.glyph} title={spec.title} />
+              <span aria-hidden><Count n={spec.count} /></span>
+              <button type="button" data-rail-questions="" aria-expanded={false} aria-controls="ideas-rail" aria-label={`Open Questions, ${qs}`} title="Open Questions" onClick={() => toggle('questions')}
+                className="mt-2xs flex flex-col items-center gap-xs rounded-full px-3xs py-2xs hover:bg-[var(--color-state-hover)]">
+                <StatusIcon status="ask" decorative />
+                <span aria-hidden><Count n={questions.count} className={questions.late > 0 ? 'you' : ''} /></span>
+              </button>
+            </section>
+          )}
+        </motion.div>
+      </AnimatePresence>
+    </div>
+  );
 }
 
 /** A head's chevron (T136): down when its cards show, right when they're collapsed; it turns with the board's collapse motion. */

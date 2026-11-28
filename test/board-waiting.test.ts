@@ -49,6 +49,8 @@ describe("one member's wait", () => {
     expect(waitOf({ person, w: { busy: true, job: "waiting for the PC" }, now: NOW })).toEqual({ kind: "pc", to: "the PC", text: "Waiting for the PC" });
     expect(waitOf({ person, w: { busy: true, job: "bench running on the laptop" }, now: NOW })).toMatchObject({ kind: "pc", to: "the laptop" });
     expect(waitOf({ person, w: { busy: true }, now: NOW })).toBeNull();
+    // a job whose link to the PC dropped (T284): not busy, but the box says so for the PM
+    expect(waitOf({ person, w: { state: "silent", lost: true, job: "lost the PC after 41 min" }, now: NOW })).toEqual({ kind: "pc", to: "the PC", text: "Lost the PC after 41 min" });
   });
   it("a plain park: its reason", () => {
     expect(waitOf({ person: { ...person, park: "held until T50 merges" }, now: NOW })).toEqual({ kind: "parked", text: "held until T50 merges" });

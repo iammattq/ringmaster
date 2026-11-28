@@ -12,7 +12,7 @@ const ANSWERS = DATA + 'question-answers.json'
 const at = Date.parse('2026-11-23T12:00:00Z')
 const enc = new TextEncoder(), dec = new TextDecoder()
 
-function world(on: On) {
+function world(on: On, o: { session?: string } = { session: 's1' }) {
   const files: Record<string, string> = {
     [PROJECT + '/.ringmaster/config.json']: JSON.stringify({ name: 'proj' }),
     [BELL]: '',
@@ -32,6 +32,8 @@ function world(on: On) {
     return { value: { kind: 'file', size: enc.encode(files[e.path]!).length, mtimeMs: at, isLink: false } }
   })
   on('session.cwd', async () => ({ value: PROJECT }) as never)
+  // the answering session's id (T281), or none to be had
+  on('session.id', (async () => { if (!o.session) throw new Error('no id'); return { value: o.session } }) as never)
   on('session.start', (async (_$: unknown, e: unknown) => e) as never)
   on('command.register', (async (_$: unknown, e: { name: string }) => ({ value: { command: e.name } })) as never)
   on('prompt.submit', (async (_$: unknown, e: { text: string }) => { out.prompts.push(e.text); return { text: e.text } }) as never)
@@ -125,8 +127,18 @@ describe('a question from the board', () => {
     await end($, w, 'answer', '  eng3 is **waiting** on D12.\n\nAnswer it and they go on.  ')
     expect(JSON.parse(w.files[ANSWERS]!)).toEqual({
       Q1: { at: 'x', text: 'old' },
-      Q3: { at: '2026-11-23T12:00:02.000Z', text: 'eng3 is **waiting** on D12.\n\nAnswer it and they go on.' },
+      Q3: { at: '2026-11-23T12:00:02.000Z', text: 'eng3 is **waiting** on D12.\n\nAnswer it and they go on.', session: 's1' },
     })
+  })
+
+  test("an answer saved when the session's id can't be had has none (T281: Respond then sends the whole thread)", async ($, on) => {
+    const w = world(on, {})
+    await start($, w)
+    w.append(question('Q3', 'why is eng3 idle?'))
+    await w.tick(2)
+    await begin($, w, w.out.prompts[0]!)
+    await end($, w, 'answer', 'Because it is.')
+    expect(JSON.parse(w.files[ANSWERS]!)).toEqual({ Q3: { at: '2026-11-23T12:00:02.000Z', text: 'Because it is.' } })
   })
 
   // T202: Q234's answer was lost. The PM guard sent the turn back (a stale board), and the reply to that ("I've left
@@ -223,7 +235,8 @@ describe('a question from the board', () => {
 
 // T105: a response (followUp) and a Make an idea turn (makeIdea) are questions: the board builds their text (the thread
 // before the response; the ask for an idea), the doorbell rings it as any question and saves the reply under its id
-// (the board makes a Make an idea reply into the idea). Nothing here tells them apart.
+// (the board makes a Make an idea reply into the idea, a Make a task reply into the queued task, T251). Nothing here
+// tells them apart.
 describe('a response and a Make an idea turn (T105)', () => {
   test('ring with the text the board built, guarded, the reply saved as their answer', async ($, on) => {
     const w = world(on)
@@ -244,5 +257,19 @@ describe('a response and a Make an idea turn (T105)', () => {
     await end($, w, 'answer', 'Cache the fixture index.', 't2')
     const a = JSON.parse(w.files[ANSWERS]!)
     expect([a.Q4.text, a.Q5.text]).toEqual(['The rest is cached.', 'Cache the fixture index.'])
+  })
+  // T251: a Make a task turn (makeTask) is the same: rung as any question, its reply saved under its id (the board
+  // queues it as the task)
+  test('a Make a task turn rings with the text the board built, its reply saved as its answer', async ($, on) => {
+    const w = world(on)
+    await start($, w)
+    const task = "Make a task from Q3: write one task from your last answer in this thread, in the designer's voice, one to three sentences. Reply with only the task's text."
+    w.append({ ...question('Q6', task), makeTask: 'Q3' })
+    await w.tick(2)
+    expect(w.out.prompts[0]).toContain(task)
+    await begin($, w, w.out.prompts[0]!)
+    expect((await call($, EDIT)).deny).toContain('/ask turn')
+    await end($, w, 'answer', 'Split the fixture into four parts.')
+    expect(JSON.parse(w.files[ANSWERS]!).Q6.text).toBe('Split the fixture into four parts.')
   })
 })

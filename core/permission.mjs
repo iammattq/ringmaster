@@ -120,9 +120,14 @@ export function pendingCall(file) {
 export function asks(q = readJson(QUEUE, {})) {
   return (q?.run ?? []).filter(r => r.auto === "permission").map(r => ({ id: r.id, member: r.member ?? "", command: r.commands?.[0] ?? "", pid: Number(r.id.split("-").pop()) }));
 }
+/** Whether a pid is running: signal 0 checks without sending, on any Unix (T269: no /proc on a Mac). EPERM is a process
+ *  that is there but not ours to signal; ESRCH, none. */
+export function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+}
 /** Takes down the permission items whose hook is gone (killed outright, so it couldn't clear its own): the watchdog's
  *  tick. Returns the ids taken down. */
-export function pruneDead(alive = (pid) => fs.existsSync(`/proc/${pid}`)) {
+export function pruneDead(alive = pidAlive) {
   const dead = asks().filter(a => !(a.pid > 0 && alive(a.pid))).map(a => a.id);
   for (const id of dead) clear(id);
   return dead;

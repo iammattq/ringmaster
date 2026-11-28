@@ -199,7 +199,7 @@ describe('restart', () => {
       releases: DATA + 'releases.json', questionAnswers: DATA + 'question-answers.json', inbox: DATA + 'inbox', handoff: HANDOFF,
       restart: RESTART, tags: PROJECT + '/.git/refs/tags', offset: st('bell-offset.json'), rung: st('bell-rung.json'),
       cleared: st('bell-cleared.json'), rungAt: st('bell-rung-at.json'), digest: st('bell-digest.json'), pending: st('bell-pending.json'),
-      bin: '/home/x/.local/share/ringmaster/current/bin/ringmaster', running: st('doorbell.json'), version: null, live: false,
+      bin: '/home/x/.local/share/ringmaster/current/bin/ringmaster', timeout: '/home/x/.local/share/ringmaster/current/core/timeout.mjs', running: st('doorbell.json'), version: null, live: false,
       limits: '/core/settings/context-limits.json', rel: (f: string) => (f.startsWith(PROJECT + '/') ? f.slice(PROJECT.length + 1) : f),
     } satisfies Paths
     await restartResume($b, paths)
