@@ -1,6 +1,6 @@
 #!/bin/sh
 # T93's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t93 --kind suite --on pc --out <out> sh board/e2e/t93-pc.sh <out> [main commit]
+#   ringmaster heavy t93 --kind capture --on pc --out <out> sh board/e2e/t93-pc.sh <out> [main commit]
 # 1. the harness's whole suite (vitest) into <out>/suite.log, and the board typecheck;
 # 2. pc.sh (interact, captures, empty, pair and context checks) into <out>/pc, the sample checks into <out>/sample,
 #    restart-check into <out>/restart;

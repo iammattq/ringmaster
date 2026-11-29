@@ -12,6 +12,11 @@
 //
 //   {at, kind: "repair", code, area, fixes, line}     fixes: the code it repairs, "old", or null
 //   {at, kind: "incident", area, what}
+//
+// Pull requests (T321): each merge PR on the dev repository opened, merged and closed (core/pr.mjs); the board counts
+// them per day, week and month (core/board/prs.mjs).
+//
+//   {at, kind: "pr", action: "opened" | "merged" | "closed", branch, number, url, codes}
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

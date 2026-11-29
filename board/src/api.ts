@@ -278,8 +278,9 @@ export type Board = {
   lost: string | null;
   dismissLost: () => void;
   /** Posts an action. `optimistic` changes the shown state at once (a drag lands where it was dropped); the server's
-   *  reply replaces it either way, so a refused action snaps back. */
-  act: (a: BoardAction, optimistic?: (s: BoardState) => BoardState) => Promise<boolean>;
+   *  reply replaces it either way, so a refused action snaps back; `revert` takes the change back by itself when a
+   *  failure leaves no state to replace it (T319). */
+  act: (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => Promise<boolean>;
   /** Restart PM (T50): "" when the board took it, else why not, said where it was pressed (no notice). */
   restartPm: () => Promise<string>;
   /** Restart anyway (T172): "" when the board took it, else why not. */
@@ -410,7 +411,7 @@ export function useBoard(): Board {
     return () => { stop = true; end(); };
   }, [name]);
 
-  const act = useCallback(async (a: BoardAction, optimistic?: (s: BoardState) => BoardState) => {
+  const act = useCallback(async (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => {
     if (DEMO) {
       // the preview: the same rules as the server, in memory
       void optimistic;
@@ -437,9 +438,10 @@ export function useBoard(): Board {
       const reply = (await r.json()) as ActionReply;
       // a reply that lands after a switch belongs to the project left behind
       if (load !== loads.current) return reply.ok;
-      // a refusal without a state (another origin, a second "updating"): the optimistic change stays until the next push
+      // a refusal without a state (another origin, a second "updating"): `revert` takes back what this action changed (T319)
       if (isState(reply.state)) setState(reply.state);
-      if (!reply.ok) setError(reply.error ?? notABoard(reply));
+      else if (!reply.ok && revert) setState(s => (s ? revert(s) : s));
+      if (!reply.ok) setError(revert && !isState(reply.state) ? `${(reply.error ?? notABoard(reply)).replace(/[.\s]+$/, '')}. Your answer didn't go: send it again.` : reply.error ?? notABoard(reply));
       else setLost(null);
       return reply.ok === true;
     } catch (e) {
@@ -447,7 +449,9 @@ export function useBoard(): Board {
       if (load === loads.current) {
         const why: Lost = (e as { name?: string } | null)?.name === 'TimeoutError' ? 'timeout' : 'offline';
         const { before, after } = undo;
-        if (after) setState(s => (s === after ? before : s));
+        // `revert` takes back just what this action changed, whatever else moved meanwhile (T319)
+        if (revert) setState(s => (s ? revert(s) : s));
+        else if (after) setState(s => (s === after ? before : s));
         setLost(lostLine(a, why));
       }
       return false;

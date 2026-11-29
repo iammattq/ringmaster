@@ -5,9 +5,9 @@
 // STATE/bell-cleared.json, so a late bell line for it stays quiet.
 //
 //   ringmaster withdraw <id> '<why>'
-import { ANSWERS, QUEUE, STATE, needProject } from "./paths.mjs";
+import { ANSWERS, DATA, QUEUE, STATE, needProject, tidyLooks } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
-import { logPm } from "./pm-log.mjs";
+import { logPm, pmLogFile } from "./pm-log.mjs";
 
 const USAGE = "usage: ringmaster withdraw <id> '<why>'";
 
@@ -23,6 +23,15 @@ export function withdraw(q, answers, id) {
   return { queue: { ...q, [kind]: q[kind].filter(x => x.id !== id) }, kind, item, pair };
 }
 
+/** What a withdrawal leaves besides the queue (the CLI's and the board's, T325): the id in `state`/bell-cleared.json and
+ *  the why on the PM's log in `data`. Call it once the queue without `id` is written. */
+export function recordWithdrawal({ state, data }, id, item, why) {
+  const cleared = readJson(`${state}/bell-cleared.json`, []);
+  writeJson(`${state}/bell-cleared.json`, [...(Array.isArray(cleared) ? cleared : []).filter(x => x !== id), id].slice(-500));
+  const title = String(item?.title ?? item?.q ?? "").replace(/\s+/g, " ").trim();
+  logPm(`Withdrew ${id}${title ? ` (${title})` : ""}: ${why}`, "other", { file: pmLogFile(data) });
+}
+
 if (isMain(import.meta.url)) {
   const [id, ...rest] = process.argv.slice(2);
   const why = rest.join(" ").replace(/\s+/g, " ").trim();
@@ -33,10 +42,7 @@ if (isMain(import.meta.url)) {
   let r;
   try { r = withdraw(q, readJson(ANSWERS, {}), id); }
   catch (e) { console.error(`ringmaster withdraw: ${e.message}`); process.exit(1); }
-  writeJson(QUEUE, r.queue);
-  const cleared = readJson(`${STATE}/bell-cleared.json`, []);
-  writeJson(`${STATE}/bell-cleared.json`, [...(Array.isArray(cleared) ? cleared : []).filter(x => x !== id), id].slice(-500));
-  const title = String(r.item.title ?? r.item.q ?? "").replace(/\s+/g, " ").trim();
-  logPm(`Withdrew ${id}${title ? ` (${title})` : ""}: ${why}`, "other");
+  writeJson(QUEUE, tidyLooks(r.queue));
+  recordWithdrawal({ state: STATE, data: DATA }, id, r.item, why);
   console.log(`${id} withdrawn (${r.kind}): ${why}${r.pair ? `; its look ${r.pair.id} is still on the queue (withdraw it too if it goes)` : ""}`);
 }

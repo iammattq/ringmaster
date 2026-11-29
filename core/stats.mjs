@@ -279,7 +279,7 @@ async function main() {
   P.needProject();
   const statsDir = P.DATA + "/stats";
   const board = readJson(P.BOARD, { people: [], done: [] });
-  const trees = (board.people ?? []).map(p => p.tree).filter(Boolean);
+  const trees = (board.people ?? []).map(p => P.treeAt(p.tree)).filter(Boolean);
   const root = process.env.RINGMASTER_CLAUDE_PROJECTS || os.homedir() + "/.claude/projects";
   const reg = readJson(P.STATE + "/sessions.json", {});
   const all = () => teamSessions({ team: P.TEAM, trees, root, registry: reg.members ?? [], history: reg.history ?? {} });

@@ -1,6 +1,6 @@
 #!/bin/sh
 # T105's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t105 --kind suite --on pc --out <out> sh board/e2e/t105-pc.sh <out>
+#   ringmaster heavy t105 --kind capture --on pc --out <out> sh board/e2e/t105-pc.sh <out>
 # 1. the whole harness suite (vitest) into <out>/suite.txt;
 # 2. the board typecheck into <out>/types.txt;
 # 3. t105-check.mjs (Respond on an answer, the thread, Make an idea's Writing… and the PM's idea in Ideas, linked back)

@@ -23,7 +23,7 @@
 //                                            A line made a fix by --edit needs --area too, and logs its repair then.
 //
 // --help (or -h) prints the usage and writes nothing; a line starting with "-" is refused, as a mistyped flag (T129).
-import { DATA, PROJECT, QUEUE, TAKEN, needProject, projectPaths } from "./paths.mjs";
+import { DATA, PROJECT, QUEUE, TAKEN, needProject, projectPaths, tidyLooks } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { finalCodes, markFinished } from "./board/progress.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
@@ -143,7 +143,7 @@ if (isMain(import.meta.url)) {
     if (idFile?.done) writeJson(IDS, idFile);
     const q = readJson(QUEUE, null);
     const cut = q && rewordCut(q, r.from, r.to);
-    if (cut) writeJson(QUEUE, q);
+    if (cut) writeJson(QUEUE, tidyLooks(q));
     // one repair per card: a line whose repair is already logged isn't logged again (the first one stands)
     const already = tags.area && hasRepair(DATA, code);
     const logged = tags.area && !already && append(DATA, () => repairEvent(r.to, code, tags));

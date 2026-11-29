@@ -33,6 +33,22 @@ export function pairAnswers(p: { look: string; decide: string }, look: { verdict
   return [{ id: p.look, text: withNotes(look.verdict, look.notes) }, { id: p.decide, text: decide.option ? withNotes(decide.option, decide.notes) : decide.notes.trim() }];
 }
 
+/** Needs work on a paired look is the whole answer (T315): it sends from step 1, the look's verdict and notes alone, and
+ *  the decide goes with it (T325: the server withdraws it in the same write, core/board/actions.mjs pairEnd). Good goes
+ *  on to the decide. */
+export const lookEnds = (verdict: string | null) => verdict?.trim().toLowerCase() === 'needs work';
+/** The decides a batch Send ends (T325), for its optimistic state only: a look in `sent` answered Needs work, whose
+ *  decide is on the queue, unanswered and not in `sent`. The server withdraws them (actions.mjs pairEnd, the same rule);
+ *  its reply replaces the optimistic state, so a decide the server keeps (an old answer, a refusal) shows again. */
+export function pairEnded(queue: { decide: readonly Decision[]; look: readonly Look[] }, answers: Readonly<Record<string, string>>, sent: readonly { id: string; text: string }[]): string[] {
+  return sent.flatMap(x => {
+    const d = /^needs work(?::|$)/i.test(x.text.trim()) ? queue.look.find(l => l.id === x.id)?.for : undefined;
+    return d && !sent.some(y => y.id === d) && !answers[d] && queue.decide.some(it => it.id === d) ? [d] : [];
+  });
+}
+/** What step 1's Send writes (T315): the look's answer only. */
+export const lookOnly = (look: string, verdict: string, notes: string) => [{ id: look, text: withNotes(verdict, notes) }];
+
 /** "Needs work" (a look's verdict, or a decide's option that reads so) never goes without words saying what (T113):
  *  true when `option` is that and `words` are empty or only spaces. */
 export const needsWords = (option: string | null, words: string) => option?.trim().toLowerCase() === 'needs work' && !words.trim();
@@ -45,9 +61,10 @@ export const WRITE_FIRST = 'Write what needs work first';
 export const pairCanSend = (option: string | null, words: string) => (!!option || !!words.trim()) && !needsWords(option, words);
 
 /** The pair's dialogs, front first (T46): the look's, then its decide's. A pair opens at the first one not yet answered:
- *  with a verdict held from step 1, at the decide (index 1); else at the look (0). */
+ *  with a verdict held from step 1, at the decide (index 1); else at the look (0). Only Good is held (T315): a Needs
+ *  work held from before opens at the look, where it sends. */
 export const PAIR_STEPS = ['look', 'decide'] as const;
-export const pairStart = (heldVerdict: string) => (heldVerdict ? 1 : 0);
+export const pairStart = (heldVerdict: string) => (heldVerdict && !lookEnds(heldVerdict) ? 1 : 0);
 
 /** The pair's dialog ids on levain's stack (T54): keys only, the card's morph is the stack's `cardId` (the pair's id).
  *  Neither is the pair's id, so neither dialog carries the card's layoutId on its own. */

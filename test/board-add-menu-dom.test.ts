@@ -4,11 +4,17 @@
 // survives a close and a reopen, and going back to the list; sending one calls the board with its text and closes it;
 // Escape steps back from a form, then closes; it reopens on the list; open, it keeps the closed fill (levain v0.14.0);
 // closed, it doesn't hold off a new version's reload (update.ts); another project's board closes it.
+import fs from "node:fs";
+import path from "node:path";
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AddMenu } from "../board/src/ly1/AddMenu";
 import { busy } from "../board/src/update";
+
+// T312 (D-T312A): the open menu's softer focused edge, its selector as board.css has it
+const css = fs.readFileSync(path.join(import.meta.dirname, "../board/src/ly1/board.css"), "utf8");
+const FOCUS_EDGE = /^(\.rmb \[data-fab-content\] textarea[^{]*) \{ border-color: var\(--rm-add-focus\)/m.exec(css)?.[1] ?? "";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -138,6 +144,29 @@ describe("the board's add menu in a DOM", () => {
     await press(trigger()); // closes, the draft kept
     expect(box("add-todo").value).toBe("half an idea");
     expect(busy()).toMatchObject({ dialog: false, unsent: false });
+  });
+
+  it("T312: the softer focused edge (board.css) lands on a focused box, not on one in error (its red stays)", async () => {
+    expect(FOCUS_EDGE).toContain(":focus");
+    document.body.classList.add("rmb");
+    try {
+      await press(trigger());
+      await press(row("idea"));
+      const el = box("add-todo");
+      await act(async () => { el.focus(); });
+      expect(document.activeElement).toBe(el);
+      expect(el.getAttribute("aria-invalid")).toBe("false");
+      expect(el.matches(FOCUS_EDGE)).toBe(true);
+      // past the cap the field is in error: aria-invalid, levain's red border and ring
+      await type(el, "x".repeat(2001));
+      expect(el.getAttribute("aria-invalid")).toBe("true");
+      expect(document.activeElement).toBe(el);
+      expect(el.matches(FOCUS_EDGE)).toBe(false);
+      // and never a box outside the menu
+      const out = document.createElement("textarea"); document.body.append(out); out.focus();
+      expect(out.matches(FOCUS_EDGE)).toBe(false);
+      out.remove();
+    } finally { document.body.classList.remove("rmb"); }
   });
 
   it("an empty form can't send", async () => {

@@ -1,6 +1,6 @@
 #!/bin/sh
 # T116's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t116 --kind suite --on pc --out <out> sh board/e2e/t116-pc.sh <out>
+#   ringmaster heavy t116 --kind capture --on pc --out <out> sh board/e2e/t116-pc.sh <out>
 # 1. the whole harness suite (vitest) into <out>/suite.txt;
 # 2. the board typecheck into <out>/types.txt;
 # 3. t116-check.mjs (a held card's Waiting for line: its chips, their states and links; an old hold unchanged) into

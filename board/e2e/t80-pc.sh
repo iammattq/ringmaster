@@ -1,6 +1,6 @@
 #!/bin/sh
 # T80's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t80 --kind suite --on pc --out <out> sh board/e2e/t80-pc.sh <out>
+#   ringmaster heavy t80 --kind capture --on pc --out <out> sh board/e2e/t80-pc.sh <out>
 # 1. the whole harness suite (vitest) into <out>/suite.txt;
 # 2. the board typecheck into <out>/types.txt;
 # 3. t80-check.mjs (Ask with images: paste, Add image, thumbnails; the card's line, the dialog, Make an idea) into

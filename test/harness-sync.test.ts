@@ -5,12 +5,18 @@ import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ROOT, BIN, dir, env, write, read } from "./helpers/harness";
 
+// a board/ with no packages: its build is the page stub a test writes to board/package.json (T335: no real tsc/vite build)
+const STUB_LOCK = "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n";
+
 describe("ringmaster sync", () => {
   it("copies the source's main into a release, refuses a broken one, and keeps the last good copy", { timeout: 60_000 }, () => {
     const src = dir + "/src";
     execFileSync("git", ["clone", "-q", ROOT, src]);
     const g = (...a: string[]) => execFileSync("git", ["-C", src, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8", stdio: "pipe" });
     g("checkout", "-q", "-B", "main", "HEAD");
+    write(src + "/board/package.json", { name: "board", private: true, scripts: { build: `node -e "require('fs').mkdirSync('dist',{recursive:true});require('fs').writeFileSync('dist/index.html','page')"` } });
+    write(src + "/board/pnpm-lock.yaml", STUB_LOCK);
+    g("add", "-A"); g("commit", "-qm", "a stub page");
     const sync = () => spawnSync(BIN, ["sync"], { env: env({ RINGMASTER_SOURCE: src }), encoding: "utf8" });
     const ok = sync();
     expect(ok.stdout).toContain("is main");
@@ -61,7 +67,7 @@ describe("ringmaster sync: the board's page", () => {
     g("checkout", "-q", "-B", "main", "HEAD");
     const page = (what: string) => write(src + "/board/package.json", { name: "board", private: true, scripts: { build: `node -e "require('fs').mkdirSync('dist',{recursive:true});require('fs').writeFileSync('dist/index.html','${what}')${what === "fail" ? ";process.exit(1)" : ""}"` } });
     page("page one");
-    write(src + "/board/pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n");
+    write(src + "/board/pnpm-lock.yaml", STUB_LOCK);
     g("add", "-A"); g("commit", "-qm", "a page");
     const sync = () => spawnSync(BIN, ["sync"], { env: env({ RINGMASTER_SOURCE: src }), encoding: "utf8" });
     // T100: the page build's scratch folder goes when it ends, with no "work: unbound variable" from its EXIT trap
@@ -92,7 +98,7 @@ describe("ringmaster sync: the board's page", () => {
     // the rename aside can be done
     const lock = "const fs=require('fs'),r='../..';for(const d of fs.readdirSync(r))if(!d.startsWith('.')&&fs.existsSync(r+'/'+d+'/board'))fs.chmodSync(r+'/'+d+'/board',0o555);";
     const page = (what: string, extra = "") => write(src + "/board/package.json", { name: "board", private: true, scripts: { build: `node -e "require('fs').mkdirSync('dist',{recursive:true});require('fs').writeFileSync('dist/index.html','${what}');${extra}"` } });
-    write(src + "/board/pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n");
+    write(src + "/board/pnpm-lock.yaml", STUB_LOCK);
     page("page one");
     g("add", "-A"); g("commit", "-qm", "a page");
     const sync = () => spawnSync(BIN, ["sync"], { env: env({ RINGMASTER_SOURCE: src }), encoding: "utf8" });

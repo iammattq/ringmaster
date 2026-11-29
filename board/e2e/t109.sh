@@ -1,6 +1,6 @@
 #!/bin/sh
 # T109's checks in one PC job (browsers never run on the laptop):
-#   ringmaster heavy t109 --kind suite --on pc --out <out> sh board/e2e/t109.sh <out> <before commit>
+#   ringmaster heavy t109 --kind capture --on pc --out <out> sh board/e2e/t109.sh <out> <before commit>
 # 1. the harness's whole suite into <out>/suite.log; the board's typecheck;
 # 2. t109-check.mjs on this branch's sample build, with <before commit>'s sample build (git archive) for the strip's
 #    before captures, into <out>/t109;

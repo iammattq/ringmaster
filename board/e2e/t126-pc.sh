@@ -1,7 +1,7 @@
 #!/bin/sh
 # T126's after run: t113-pc.sh's job (the suite, the board typecheck, t113-check and sample-check on the sample build)
 # through the shared suite step, so its wall time compares with t113-pc.sh's on main. The shape a new t##-pc.sh copies:
-#   ringmaster heavy t126-after --kind suite --on pc --out <out> sh board/e2e/t126-pc.sh <out>
+#   ringmaster heavy t126-after --kind capture --on pc --out <out> sh board/e2e/t126-pc.sh <out>
 # The suite (suite.sh, TEST_WORKERS workers) into <out>/suite.txt; the board typecheck; on the sample build t113-check.mjs
 # into <out>/t113 and sample-check.mjs (SAMPLE_PAGES scenes at once) into <out>/sample. Exits non-zero if any failed.
 set -u

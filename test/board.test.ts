@@ -246,6 +246,27 @@ describe("releases (T44)", () => {
     expect((await act({ kind: "release-go", version: "v0.1.0", lines: ["Feature 0 (T10)", "Feature 1 (T11)"] })).json.ok).toBe(true);
     expect(bells().length).toBe(before + 1);
   });
+  it("Keep adding (T307): the ready version back to planned and held, its Cut item and answer gone, no bell; harmless again; never while releasing", async () => {
+    put(data("team-status.json"), { updated: "x", people: [], done: lines(3) });
+    put(data("releases.json"), [{ version: "v0.1.0", items: ["T10", "T11"], status: "ready", at: "x" }]);
+    put(data("decisions.json"), { decide: [], look: [], run: [{ id: "R-cut-v0.1.0", title: "Cut v0.1.0", what: "w", commands: [] }, { id: "R5", title: "other", what: "w", commands: [] }] });
+    put(data("decisions-answers.json"), { "R-cut-v0.1.0": "Release" });
+    const before = bells().length;
+    expect((await act({ kind: "release-hold", version: "v0.2.0" })).json).toMatchObject({ ok: false, error: "the next release is v0.1.0, not v0.2.0" });
+    const r = await act({ kind: "release-hold", version: "v0.1.0" });
+    expect(r.json.ok).toBe(true);
+    expect(read(data("releases.json"))).toEqual([{ version: "v0.1.0", items: ["T10", "T11"], status: "planned", held: expect.any(String) }]);
+    expect(read(data("decisions.json")).run.map((x: { id: string }) => x.id)).toEqual(["R5"]);
+    expect(read(data("decisions-answers.json"))).toEqual({});
+    expect(bells().length).toBe(before);
+    expect(r.json.state.releases.versions[0]).toMatchObject({ version: "v0.1.0", status: "planned", held: expect.any(String) });
+    expect(r.json.state.releases.cut).toMatchObject({ version: "v0.1.0", status: "planned" });
+    const held = read(data("releases.json"));
+    expect((await act({ kind: "release-hold", version: "v0.1.0" })).json.ok).toBe(true);
+    expect(read(data("releases.json"))).toEqual(held);
+    put(data("releases.json"), [{ version: "v0.1.0", items: ["T10", "T11"], status: "ready", at: "x", go: "y" }]);
+    expect((await act({ kind: "release-hold", version: "v0.1.0" })).json.error).toMatch(/v0\.1\.0 is releasing/);
+  });
   it("Release (T87): nothing landed for the next version, no cut and no go", async () => {
     put(data("team-status.json"), { updated: "x", people: [], done: lines(2) });
     put(data("releases.json"), [{ version: "v0.1.0", items: ["T98", "T99"], status: "planned" }]);
@@ -379,6 +400,79 @@ describe("actions", () => {
     expect(read(data("decisions-answers.json"))).toEqual({ R1: "Good", D1: "Blue: a lighter one" });
     expect(bells()).toHaveLength(2);
     noTmp();
+  });
+
+  describe("Needs work on a paired look ends the pair (T325)", () => {
+    const pair = (extra: object = {}) => put(data("decisions.json"), { decide: [{ id: "D1", title: "Sky", q: "Blue?" }], look: [{ id: "L1", what: "the sky", for: "D1" }], run: [], ...extra });
+    const queued = () => { const q = read(data("decisions.json")); return [...q.decide, ...q.look].map((x: { id: string }) => x.id); };
+    const cleared = () => { try { return read(dir + "/state/proj/bell-cleared.json"); } catch { return []; } };
+    const log = () => { try { return read(data("pm-log.json")).map((l: { text: string }) => l.text); } catch { return []; } };
+
+    it("writes the look's answer and withdraws its decide: off the queue, not answered, logged, the bell line says so", async () => {
+      pair();
+      const r = await act({ kind: "answers", answers: [{ id: "L1", text: "Needs work: the gap is off" }] });
+      expect(r.json.ok).toBe(true);
+      expect(read(data("decisions-answers.json"))).toEqual({ L1: "Needs work: the gap is off" });
+      expect(queued()).toEqual(["L1"]);
+      expect(r.json.state.queue.decide).toEqual([]);
+      expect(cleared()).toEqual(["D1"]);
+      expect(log()).toEqual(["Withdrew D1 (Sky): the look L1 needs work"]);
+      expect(bells()).toMatchObject([{ kind: "answer", id: "L1", text: "Needs work: the gap is off", withdrew: "D1" }]);
+      expect(bells()).toHaveLength(1);
+      noTmp();
+    });
+    it("Good doesn't: the decide stays, and the pair's Send answers both", async () => {
+      pair();
+      await act({ kind: "answers", answers: [{ id: "L1", text: "Good" }, { id: "D1", text: "Blue" }] });
+      expect(queued()).toEqual(["D1", "L1"]);
+      expect(read(data("decisions-answers.json"))).toEqual({ L1: "Good", D1: "Blue" });
+      expect(bells().map((b: { withdrew?: string }) => b.withdrew)).toEqual([undefined, undefined]);
+      expect(cleared()).toEqual([]);
+    });
+    it("an unpaired look's Needs work is only its answer", async () => {
+      pair({ look: [{ id: "L1", what: "the sky" }] });
+      await act({ kind: "answers", answers: [{ id: "L1", text: "Needs work: x" }] });
+      expect(queued()).toEqual(["D1", "L1"]);
+      expect(bells()).toEqual([expect.not.objectContaining({ withdrew: expect.anything() })]);
+      expect(log()).toEqual([]);
+    });
+    it("an old Needs work answer, or one through the single answer action, withdraws nothing: the decide stays in the state", async () => {
+      pair();
+      put(data("decisions-answers.json"), { L1: "Needs work: old" });
+      const r = await act({ kind: "answer", id: "D1", text: "Blue" });
+      expect(queued()).toEqual(["D1", "L1"]);
+      expect(r.json.state.queue.decide.map((d: { id: string }) => d.id)).toEqual(["D1"]);
+      put(data("decisions-answers.json"), {});
+      const s = await act({ kind: "answer", id: "L1", text: "Needs work: x" });
+      expect(queued()).toEqual(["D1", "L1"]);
+      expect(s.json.state.queue.decide.map((d: { id: string }) => d.id)).toEqual(["D1"]);
+      expect(bells().map((b: { withdrew?: string }) => b.withdrew)).toEqual([undefined, undefined]);
+      expect(cleared()).toEqual([]);
+    });
+    it("records the withdrawal straight after the queue write: a failed answers write leaves it logged", async () => {
+      pair();
+      fs.rmSync(data("decisions-answers.json"));
+      fs.mkdirSync(data("decisions-answers.json"));
+      const r = await act({ kind: "answers", answers: [{ id: "L1", text: "Needs work: x" }] });
+      expect(r.json.ok).not.toBe(true);
+      expect(queued()).toEqual(["L1"]);
+      expect(cleared()).toEqual(["D1"]);
+      expect(log()).toEqual(["Withdrew D1 (Sky): the look L1 needs work"]);
+    });
+    it("a decide already answered, or gone, is left alone", async () => {
+      pair();
+      put(data("decisions-answers.json"), { D1: "Blue" });
+      await act({ kind: "answers", answers: [{ id: "L1", text: "Needs work: x" }] });
+      expect(queued()).toEqual(["D1", "L1"]);
+      expect(read(data("decisions-answers.json"))).toEqual({ D1: "Blue", L1: "Needs work: x" });
+      expect(bells()[0].withdrew).toBeUndefined();
+      pair({ decide: [], look: [{ id: "L1", what: "the sky", for: "D1" }] });
+      put(data("decisions-answers.json"), {});
+      await act({ kind: "answers", answers: [{ id: "L1", text: "Needs work: y" }] });
+      expect(queued()).toEqual(["L1"]);
+      expect(bells()[1].withdrew).toBeUndefined();
+      expect(cleared()).toEqual([]);
+    });
   });
 
   it("todo and drop change the to-do list and ring nothing; start rings and takes it off, as the panel does", async () => {
@@ -1337,6 +1431,14 @@ describe("images a queue item names", () => {
     expect(await file("shots/b.jpg")).toBe(200);
     // a link inside the project to a file inside it is the same file
     expect(await file("shots/link-in.png")).toBe(200);
+  });
+
+  it("serves a look's file held under the home folder as ~/… (T314)", async () => {
+    child?.kill(); await serve({ HOME: dir });
+    put(data("decisions.json"), { decide: [], look: [{ id: "L1", what: "w", screenshot: "~/ref/t.webp", target: "shots/a.png" }], run: [] });
+    expect(await file("~/ref/t.webp")).toBe(200);
+    expect(await file(dir + "/ref/t.webp")).toBe(200);
+    expect(await file("~/outside/private.png")).toBe(404); // not named
   });
 
   it("refuses what isn't named, isn't an image by its bytes, leads out through a link, or comes from elsewhere", async () => {

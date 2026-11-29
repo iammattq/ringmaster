@@ -1,0 +1,308 @@
+// The harness core, run as the hooks and the CLI run it, against a scratch project (test/helpers/harness.ts): pm-guard.
+// T335 split harness-core.test.ts by its describes into harness-core*.test.ts so a suite run's workers share it; the
+// slow CLI runs are in harness-sync and harness-pc-start-* (T126).
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { CORE, BIN, dir, repo, state, env, PM, data, write, read, config, guard, transcript } from "./helpers/harness";
+
+describe("pm-guard", () => {
+  it("does nothing outside the PM, or on a second stop", () => {
+    write(data("decisions-answers.json"), { D1: "yes" });
+    expect(guard({}, {})).toBe("");
+    expect(guard({ stop_hook_active: true })).toBe("");
+    expect(guard({})).toContain("D1");
+  });
+
+  it("never sends the PM back for an answer the doorbell rang with the same words; one it didn't comes with its words (T85)", () => {
+    write(data("decisions-answers.json"), { D1: "Merge", D2: "Blue: the darker one", L3: "Good" });
+    write(state + "/bell-rung.json", { D1: "Merge", L3: "Good, earlier" });
+    write(state + "/bell-rung-at.json", { D1: new Date().toISOString(), L3: new Date().toISOString() });
+    const g = guard({});
+    expect(g).toContain('The designer answered on the board: D2 "Blue: the darker one"; L3 "Good".');
+    expect(g).not.toContain("D1");
+    const now = new Date().toISOString(), old = new Date(Date.now() - 31 * 60_000).toISOString();
+    write(state + "/bell-rung.json", { D1: "Merge", D2: "Blue: the darker one", L3: "Good" });
+    write(state + "/bell-rung-at.json", { D1: now, D2: now, L3: now });
+    expect(guard({})).toBe("");
+    // rung over 30 minutes ago and still sitting there: listed again (T85 review)
+    write(state + "/bell-rung-at.json", { D1: old, D2: now, L3: now });
+    expect(guard({})).toContain('The designer answered on the board: D1 "Merge".');
+    // a routine answer the doorbell holds for the PM's idle (bell-pending.json): not listed until it has sat 30 minutes
+    write(data("decisions-answers.json"), { L4: "Good" });
+    write(state + "/bell-pending.json", [{ act: { kind: "clear", id: "L4", answers: [["L4", "Good"]] }, at: now }]);
+    expect(guard({})).toBe("");
+    write(state + "/bell-pending.json", [{ act: { kind: "clear", id: "L4", answers: [["L4", "Good"]] }, at: old }]);
+    expect(guard({})).toContain('L4 "Good"');
+  });
+
+  it("leaves an answer a merge is held for green on to the harness while it stands; a changed one comes back (T156)", () => {
+    write(data("decisions-answers.json"), { D7: "Merge", L7: "Good", L9: "Good" });
+    write(state + "/held-merges.json", [
+      { branch: "feature/t7", id: "D7", args: ["feature/t7", "D7", "--expect", "Merge", "--look-expect", "Good"], answers: { D7: "Merge", L7: "Good" }, at: new Date(Date.now() - 3 * 3600_000).toISOString() },
+      // an entry from before `answers`: its --expect stands for it
+      { branch: "feature/t9", id: "L9", args: ["feature/t9", "L9", "--expect", "Good"], at: new Date().toISOString() },
+    ]);
+    expect(guard({})).toBe("");
+    write(data("decisions-answers.json"), { D7: "Not yet", L7: "Good", L9: "Good" });
+    expect(guard({})).toContain('The designer answered on the board: D7 "Not yet".');
+  });
+
+  it("leaves an answer to a member's permission prompt to its hook (HF6)", () => {
+    write(data("decisions.json"), { decide: [], look: [], run: [{ id: "P-eng7-42", what: "w", commands: ["git push"], auto: "permission" }] });
+    write(data("decisions-answers.json"), { "P-eng7-42": "Allow" });
+    expect(guard({})).not.toContain("P-eng7-42");
+  });
+
+  it("caps the PM's context once per threshold per session, and posts a warning (not a run item), gone with the session", () => {
+    const warn = () => read(`${state}/context-warning.json`);
+    const t = transcript(260_000);
+    const first = guard({ session_id: "s1", transcript_path: t });
+    expect(first).toContain("Context over 250k");
+    expect(first).toContain("From 300k the board offers the designer Restart PM");
+    expect(first).not.toContain("/clear");
+    expect(read(data("decisions.json")).run).toEqual([]);
+    expect(warn().run).toMatchObject({ id: "W-pm-context", title: "PM context over 250k", commands: ["/compact"], context: 260_000 });
+    expect(warn().run.what).toContain(".ringmaster/PM-HANDOFF.md");
+    // T50: at the first cap Restart PM isn't on the board yet (it shows from red, 300k): the words say when it comes
+    expect(warn().run.what).toContain("At 300k the ring turns red and Restart PM appears in the PM's vitals at the top of the board");
+    expect(warn().run.what).not.toContain("Press Restart PM");
+    // D255: the card never suggests /clear, at either cap; /compact stays, with the difference in one line (T47)
+    expect(JSON.stringify(warn().run)).not.toContain("/clear");
+    expect(warn().run.note).toBe("/compact instead keeps this conversation, with a summary in place of its history.");
+    expect(guard({ session_id: "s1", transcript_path: t })).toBe("");
+    const atRed = guard({ session_id: "s1", transcript_path: transcript(310_000) });
+    expect(atRed).toContain("Context over 300k");
+    // D255: the PM is never told to suggest /clear; it updates the handoff, the board offers Restart PM
+    expect(atRed).toContain("bring .ringmaster/PM-HANDOFF.md up to date now. The board offers the designer Restart PM");
+    expect(atRed).not.toContain("/clear");
+    expect(warn().run.title).toBe("PM context over 300k");
+    // at red the warning says to press it; still no /clear
+    expect(warn().run.what).toContain("Press Restart PM in the PM's vitals at the top of the board");
+    expect(JSON.stringify(warn().run)).not.toContain("/clear");
+    expect(warn().run.context).toBe(310_000);
+    // T101: at red the card has no Not now, and every stop sends the PM back until its handoff is newer than red
+    expect(warn().run.dismiss).toBe(false);
+    expect(guard({ session_id: "s1", transcript_path: transcript(310_000) })).toContain("you're sent back at every stop until it's done");
+    write(data("PM-HANDOFF.md"), "# handoff\n");
+    // the same session still over the cap keeps the card, and with the handoff done the PM isn't sent back
+    expect(guard({ session_id: "s1", transcript_path: transcript(310_000) })).toBe("");
+    expect(fs.existsSync(`${state}/context-warning.json`)).toBe(true);
+    // a new session (cleared or restarted) removes it
+    expect(guard({ session_id: "s2", transcript_path: transcript(100_000) })).toBe("");
+    expect(fs.existsSync(`${state}/context-warning.json`)).toBe(false);
+  });
+
+  it("keeps the 300k card up whatever happens to it, and keeps sending the PM back until its handoff is updated (T101)", () => {
+    const t = transcript(320_000);
+    expect(guard({ session_id: "s1", transcript_path: t })).toContain("Context over 300k");
+    // removed, or Not now on it: it is back (and shown) at the next stop
+    fs.rmSync(`${state}/context-warning.json`);
+    write(data("watch-dismissed.json"), [{ id: "W-pm-context", title: "PM context over 300k" }]);
+    // putting it off ("a restart can wait until T50 merges") is no answer: sent back again
+    expect(guard({ session_id: "s1", transcript_path: t, last_assistant_message: "A restart can wait until T50 merges." })).toContain("no merge or other work waits for it");
+    const card = read(`${state}/context-warning.json`).run;
+    expect(card).toMatchObject({ id: "W-pm-context", dismiss: false });
+    expect(card.note).toContain("no Not now");
+    const { notDismissed } = require(CORE + "/queue-lib.mjs");
+    expect(notDismissed([card], read(data("watch-dismissed.json")))).toHaveLength(1);
+    expect(guard({ session_id: "s1", transcript_path: t })).toContain("Context over 300k");
+    write(data("PM-HANDOFF.md"), "# handoff\n");
+    expect(guard({ session_id: "s1", transcript_path: t })).toBe("");
+    expect(fs.existsSync(`${state}/context-warning.json`)).toBe(true);
+  });
+
+  it("names the handoff in the project's data folder, wherever the config puts it", () => {
+    config({ dataDir: "private" });
+    write(path.join(repo, "private/team-status.json"), { updated: new Date().toISOString(), people: [] });
+    expect(guard({ session_id: "s1", transcript_path: transcript(260_000) })).toContain("bring private/PM-HANDOFF.md up to date");
+    const w = read(`${state}/context-warning.json`).run.what;
+    expect(w).toContain("its handoff (private/PM-HANDOFF.md) up to date");
+    expect(w).not.toContain(".ringmaster/");
+  });
+
+  it("removes the warning when the context is back under the first cap in the same session", () => {
+    guard({ session_id: "s1", transcript_path: transcript(260_000) });
+    expect(fs.existsSync(`${state}/context-warning.json`)).toBe(true);
+    guard({ session_id: "s1", transcript_path: transcript(100_000) });
+    expect(fs.existsSync(`${state}/context-warning.json`)).toBe(false);
+  });
+
+  it("sends the PM back once for a member's unanswered question or blocker, and not after a reply", () => {
+    const ago = (m: number) => new Date(Date.now() - m * 60000).toISOString();
+    const inbox = (who: string, ...lines: object[]) => write(data(`inbox/${who}.jsonl`), lines.map(l => JSON.stringify(l) + "\n").join(""));
+    inbox("eng10", { at: ago(7), kind: "progress", text: "step 1" }, { at: ago(6), kind: "question", text: "which port?" });
+    inbox("eng3", { at: ago(2), kind: "blocked", text: "the PC is down" });
+    inbox("eng4", { at: ago(60), kind: "question", text: "x?" }, { at: ago(50), kind: "answer", text: "y" });
+    inbox("eng5", { at: ago(3 * 24 * 60), kind: "question", text: "long ago" });
+    const r = guard({});
+    expect(r).toContain('eng10 asked 6m ago: "which port?"');
+    expect(r).toContain('eng3 is blocked (2m ago): "the PC is down"');
+    expect(r).toContain("ringmaster reply <member>");
+    expect(r).not.toContain("eng4");
+    expect(r).not.toContain("long ago");
+    expect(guard({ stop_hook_active: true })).toBe("");
+    // a member on a task is nudged however old its question
+    write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "eng5 (Opus)", now: "T9: x" }], done: [] });
+    expect(guard({})).toContain('eng5 asked 4320m ago: "long ago"');
+    execFileSync("bash", [BIN, "reply", "eng10", "4790"], { env: env() });
+    execFileSync("bash", [BIN, "reply", "eng3", "it's up"], { env: env() });
+    execFileSync("bash", [BIN, "reply", "eng5", "done"], { env: env() });
+    expect(guard({})).toBe("");
+  });
+
+  it("sends a promise back once, to become a mechanism", () => {
+    expect(guard({ last_assistant_message: "Sorry. From now on I'll check the board first." })).toContain('"From now on"');
+    expect(guard({ stop_hook_active: true, last_assistant_message: "From now on, yes." })).toBe("");
+    expect(guard({ last_assistant_message: "Merged; the board is current." })).toBe("");
+    const f = path.join(dir, "p.jsonl");
+    fs.writeFileSync(f, JSON.stringify({ message: { role: "assistant", content: [{ type: "text", text: "I should have asked." }] } }) + "\n");
+    expect(guard({ transcript_path: f })).toContain("I should have");
+  });
+
+  it("sends an ask left in chat back once, unless the turn put a decide or run item on the queue (T101)", () => {
+    // the PM's own last lines from the v0.3.0 review
+    for (const said of ["Should I start T50 now?", "Say if you want the old board kept.", "T92's merge needs your go.", "Can you send the PC's address?"])
+      expect(guard({ last_assistant_message: said }), said).toMatch(/an ask left in chat is lost there/);
+    expect(guard({ stop_hook_active: true, last_assistant_message: "Should I merge?" })).toBe("");
+    expect(guard({ last_assistant_message: "Merged T92; the board is current." })).toBe("");
+    // a turn that filed it: the decide (ringmaster ask) or a run item written to decisions.json, after the turn's prompt
+    const turn = (command: string, prompt = "go") => {
+      const f = path.join(dir, "turn.jsonl");
+      const lines = [
+        { message: { role: "assistant", content: [{ type: "tool_use", name: "Bash", input: { command: "ringmaster ask '{}'" } }] } },
+        { message: { role: "user", content: prompt } },
+        { message: { role: "assistant", content: [{ type: "tool_use", name: "Bash", input: { command } }] } },
+        { message: { role: "user", content: [{ type: "tool_result", content: "ok" }] } },
+        { message: { role: "assistant", content: [{ type: "text", text: "D400 is on the queue. Should I hold T50 meanwhile?" }] } },
+      ];
+      fs.writeFileSync(f, lines.map(l => JSON.stringify(l)).join("\n") + "\n");
+      return guard({ transcript_path: f });
+    };
+    expect(turn(`ringmaster ask '{"id":"D400"}'`)).toBe("");
+    expect(turn(`node -e "const q=JSON.parse(fs.readFileSync('private/decisions.json'));q.run.push(x);fs.writeFileSync('private/decisions.json',JSON.stringify(q))"`)).toBe("");
+    // an ask before this turn's prompt doesn't count, nor does reading the queue
+    expect(turn("git status")).toMatch(/You wrote "Should I"/);
+    expect(turn("cat private/decisions.json")).toMatch(/You wrote "Should I"/);
+    // an /ask turn (the doorbell's frame): an offer at the end is what the frame asks for, and nothing can be filed there
+    expect(turn("git status", "Question from the designer. Answer it; don't act. If an action would follow, end with a one-line offer.\n\nwhy is eng3 idle?")).toBe("");
+  });
+
+  it("the ask check reads only the PM's own words: not quoted text, not a > block, not 'let me know' (T101)", () => {
+    expect(guard({ last_assistant_message: 'eng3 asked "Should I rebase first?"; I answered yes with ringmaster reply.' })).toBe("");
+    expect(guard({ last_assistant_message: "eng3 asked \u201cshall I keep the old card?\u201d and got its answer." })).toBe("");
+    expect(guard({ last_assistant_message: "eng4 is blocked:\n> Can you send the PC's address?\nI answered it." })).toBe("");
+    expect(guard({ last_assistant_message: "Told eng5 to let me know if the suite fails." })).toBe("");
+    // a fenced block (a member's message pasted whole): its lines aren't the PM's, backticks inside or not
+    expect(guard({ last_assistant_message: "eng3 wrote:\n```\nShould I rebase first?\nCan you send the `pnpm` log?\n```\nAnswered with ringmaster reply." })).toBe("");
+    // the PM's own ask beside a quote still counts
+    expect(guard({ last_assistant_message: 'eng3 asked "which port?". Should I answer 4790?' })).toMatch(/You wrote "Should I"/);
+  });
+
+  it("raises each watchdog alarm once, and again if it comes back", () => {
+    const run = { id: "W-eng1", title: "eng1 silent 20 min: check its window", what: "", commands: [] };
+    write(data("watch.json"), { runs: [run] });
+    expect(guard({})).toContain("eng1 silent 20 min");
+    expect(guard({})).toBe("");
+    write(data("watch.json"), { runs: [] });
+    expect(guard({})).toBe("");
+    write(data("watch.json"), { runs: [run] });
+    expect(guard({})).toContain("eng1 silent");
+  });
+
+  it("flags an old board, and reads the data folder the config names", () => {
+    write(data("team-status.json"), { updated: new Date(Date.now() - 40 * 60000).toISOString(), people: [{ who: "eng1", now: "T1: x" }] });
+    expect(guard({})).toContain("The board (.ringmaster/team-status.json) was last updated 40 min ago");
+    config({ dataDir: "docs" });
+    write(path.join(repo, "docs/decisions-answers.json"), { D9: "no" });
+    write(path.join(repo, "docs/team-status.json"), { updated: new Date().toISOString(), people: [] });
+    expect(guard({})).toBe('PM guard: The designer answered on the board: D9 "no". Act on each, then clear it with ringmaster answer <id>.');
+  });
+
+  it("says once when the PM's doorbell runs an older harness version than the current one", () => {
+    fs.mkdirSync(dir + "/h/releases/bbbb", { recursive: true });
+    fs.symlinkSync("releases/bbbb", dir + "/h/current");
+    write(state + "/doorbell.json", { version: "bbbb" });
+    expect(guard({})).toBe("");
+    write(state + "/doorbell.json", { version: "aaaa" });
+    expect(guard({})).toContain("Your doorbell runs an older harness version (aaaa; current is bbbb)");
+    expect(guard({})).toBe("");
+    // from a checkout (no version), nothing to say
+    write(state + "/doorbell.json", { version: null });
+    expect(guard({})).toBe("");
+  });
+
+  it("the doorbell is behind only when its own files differ between releases, not on every new harness version (HF1)", () => {
+    const rel = (v: string, files: Record<string, string>) => { for (const [f, c] of Object.entries(files)) write(`${dir}/h/releases/${v}/doorbell/${f}`, c); };
+    rel("aaaa", { "hooks/a.ts": "one", ".claude-plugin/plugin.json": "{}", ".claude-plugin/types/x.d.ts": "old build" });
+    rel("bbbb", { "hooks/a.ts": "one", ".claude-plugin/plugin.json": "{}", ".claude-plugin/types/x.d.ts": "new build", "node_modules/m/i.js": "x" });
+    rel("cccc", { "hooks/a.ts": "two", ".claude-plugin/plugin.json": "{}" });
+    fs.symlinkSync("releases/bbbb", dir + "/h/current");
+    write(state + "/doorbell.json", { version: "aaaa" });
+    expect(guard({})).toBe("");
+    fs.rmSync(dir + "/h/current"); fs.symlinkSync("releases/cccc", dir + "/h/current");
+    expect(guard({})).toContain("Your doorbell runs an older harness version (aaaa; current is cccc)");
+  });
+
+  it("says it once per session and doorbell version, not again when current moves on (T65)", () => {
+    const rel = (v: string, body: string) => write(`${dir}/h/releases/${v}/doorbell/hooks/a.ts`, body);
+    rel("aaaa", "one"); rel("bbbb", "two"); rel("cccc", "three");
+    fs.symlinkSync("releases/bbbb", dir + "/h/current");
+    write(state + "/doorbell.json", { version: "aaaa" });
+    expect(guard({ session_id: "s1" })).toContain("Your doorbell runs an older harness version (aaaa; current is bbbb)");
+    expect(guard({ session_id: "s1" })).toBe("");
+    // a merge moves current: the same session's doorbell is no older than it was
+    fs.rmSync(dir + "/h/current"); fs.symlinkSync("releases/cccc", dir + "/h/current");
+    expect(guard({ session_id: "s1" })).toBe("");
+    // a new session (a restart onto an older copy) is told again
+    expect(guard({ session_id: "s2" })).toContain("older harness version (aaaa; current is cccc)");
+  });
+
+  it("sends the PM back while a queued card waits with no hold; quiet when all are held or none are queued", () => {
+    write(data("next.json"), [{ category: "feature", at: "t", text: "a", id: "T30" }, { category: "feature", at: "t", text: "b", id: "T31" }, { category: "feature", at: "t", text: "c", id: "T29", hold: { reason: "after LY4", at: "t" } }]);
+    expect(guard({})).toBe('PM guard: 2 queued cards are waiting with no reason: T30, T31. Start each one that doesn\'t conflict with running work (ringmaster next take <id>), or hold it: ringmaster next hold <id> "<reason>".');
+    expect(guard({ stop_hook_active: true })).toBe("");
+    // every stop, not once: a card still waiting is still a reason
+    expect(guard({})).toContain("T30, T31");
+    write(data("next.json"), [{ category: "feature", at: "t", text: "a", id: "T30", hold: { reason: "x", at: "t" } }, { category: "feature", at: "t", text: "b", id: "T31" }]);
+    expect(guard({})).toContain("1 queued card is waiting with no reason: T31.");
+    write(data("next.json"), [{ category: "feature", at: "t", text: "a", id: "T30", hold: { reason: "x", at: "t" } }]);
+    expect(guard({})).toBe("");
+    write(data("next.json"), []);
+    expect(guard({})).toBe("");
+    fs.rmSync(data("next.json"));
+    expect(guard({})).toBe("");
+  });
+
+  it("sends the PM back when a hold's reason names a known card its --after doesn't list (T116)", () => {
+    // T12 finished: its taken card says so (T131: a done line naming it no longer makes it known)
+    write(data("taken.json"), [{ id: "T87", text: "running", at: "t" }, { id: "T12", text: "the rim", at: "t", finished: { by: "merge", at: "t" } }]);
+    write(data("team-status.json"), { updated: new Date().toISOString(), people: [] });
+    const held = (reason: string, after?: string[]) => ({ reason, at: "t", ...(after ? { after } : {}) });
+    write(data("next.json"), [
+      { category: "feature", at: "t", text: "a", id: "T30", hold: held("after T87 and T12") },
+      { category: "feature", at: "t", text: "b", id: "T31", hold: held("after T87 and T12", ["T87"]) },
+      // linked; an unknown code (LY4) can't be linked; the automatic hold names its own; a plain reason names none
+      { category: "feature", at: "t", text: "c", id: "T32", hold: held("after T87, then LY4", ["T87"]) },
+      { category: "feature", at: "t", text: "d", id: "T33", hold: { reason: "after T87, one harness card at a time", at: "t", auto: { after: "T87", why: "H" } } },
+      { category: "feature", at: "t", text: "e", id: "T34", hold: held("waits on the designer") },
+      // its own code in its reason: never asked for (--after refuses it)
+      { category: "feature", at: "t", text: "f", id: "T35", hold: held("T35's chips wait on T87", ["T87"]) },
+    ]);
+    expect(guard({})).toBe('PM guard: A hold\'s reason names cards its --after doesn\'t list: T30 names T87, T12; T31 names T12. Re-hold each with them linked, so the board shows their state: ringmaster next hold <id> "<reason>" --after <ids>.');
+    execFileSync("node", [CORE + "/next.mjs", "hold", "T30", "after T87 and T12", "--after", "T87,T12"], { env: env(PM) });
+    execFileSync("node", [CORE + "/next.mjs", "hold", "T31", "after T87", "--after", "T87"], { env: env(PM) });
+    expect(guard({})).toBe("");
+  });
+
+  it("runs the project's own guards, one reason a line, and says when one fails", () => {
+    write(path.join(repo, "guards/tags.mjs"), `let s = ""; process.stdin.on("data", d => s += d).on("end", () => { const i = JSON.parse(s); console.log("Tag v1 has no release (" + (i.session_id ?? "") + ")"); console.log(""); console.log("second line"); });`);
+    write(path.join(repo, "guards/broken.mjs"), "throw new Error('no gh here')");
+    config({ extraGuards: ["guards/tags.mjs"] });
+    const why = guard({ session_id: "s9" });
+    expect(why).toContain("Tag v1 has no release (s9) second line");
+    config({ extraGuards: ["guards/broken.mjs"] });
+    expect(guard({})).toContain("The project's guard guards/broken.mjs failed");
+  });
+});

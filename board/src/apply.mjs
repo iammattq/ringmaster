@@ -47,6 +47,11 @@ export function apply(state, a, now = new Date().toISOString()) {
       if (!given.length) return { error: 'no answers' };
       if (given.some(x => !x.text)) return { error: 'an empty answer' };
       if (given.some(x => x.text.length > 4000)) return { error: 'This answer is too long (4,000 characters at most)' };
+      // Needs work on a paired look ends the pair (T325): its decide is withdrawn, not answered (actions.mjs pairEnd)
+      for (const x of given) {
+        const d = /^needs work(?::|$)/i.test(x.text) ? s.queue.look.find(l => l.id === x.id)?.for : undefined;
+        if (d && !given.some(y => y.id === d) && !s.answers[d]) s.queue.decide = s.queue.decide.filter(it => it.id !== d);
+      }
       for (const x of given) s.answers[x.id] = x.text;
       break;
     }
@@ -130,6 +135,22 @@ export function apply(state, a, now = new Date().toISOString()) {
       c.go ??= now;
       for (const v of s.releases.versions ?? []) if (v.version === c.planned) v.go ??= c.go;
       for (const r of s.queue.run ?? []) if (r.id === `R-cut-${c.planned}` || r.id === `R-cut-${c.version}`) s.answers[r.id] = 'Release';
+      break;
+    }
+    case 'release-hold': {
+      // Keep adding on the release dialog (T307): the next version back to planned and held open; its "Cut" item leaves
+      // Your work (the preview doesn't renumber it)
+      const c = s.releases?.cut;
+      if (!c) return { error: "there's no release to cut" };
+      if (c.planned !== a.version) return { error: `the next release is ${c.planned}, not ${a.version}` };
+      if (c.go) return { error: `${a.version} is releasing (you said go): the PM is tagging it` };
+      const v = (s.releases.versions ?? []).find(x => x.version === c.planned);
+      if (v?.held) break;
+      c.status = 'planned';
+      if (v) { v.status = 'planned'; v.held = now; }
+      const id = `R-cut-${c.planned}`;
+      if (s.queue.run) s.queue.run = s.queue.run.filter(r => r.id !== id);
+      delete s.answers[id];
       break;
     }
     case 'deploy-go': {

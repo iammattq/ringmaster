@@ -144,7 +144,7 @@ describe("the pinned-laptop alarm", () => {
   });
 
   it("reads the user's processes by CPU from ps, and who owns each by its folder", () => {
-    const P = "/home/u/Projects";
+    const P = "/srv/u/Projects";
     expect(ownerOf(`${P}/ringmaster-team/eng3/board`, [`${P}/ringmaster`, `${P}/sample-game`])).toBe("ringmaster eng3");
     expect(ownerOf(`${P}/sample-game/src`, [`${P}/ringmaster`, `${P}/sample-game`])).toBe("sample-game");
     expect(ownerOf("/usr/lib", [`${P}/ringmaster`])).toBe("");

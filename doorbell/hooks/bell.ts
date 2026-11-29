@@ -44,7 +44,7 @@ const flat = (t: unknown) => (typeof t === 'string' ? t.replace(/\s+/g, ' ').tri
 
 /** The answer line: the designer's words (their notes ride in the text, "Merge: after the switcher"), the item's title and
  *  the PM's rec, so the PM acts without reading decisions-answers.json and decisions.json; cut past ANSWER_MAX. */
-function answerLine(id: string, text: string, info?: ItemInfo): string {
+function answerLine(id: string, text: string, info?: ItemInfo, withdrew?: string): string {
   const title = flat(info?.title), rec = flat(info?.rec)
   const about = [title && `"${title}"`, rec && `your rec: ${rec}`].filter(Boolean).join('; ')
   let said = text.trim(), what = about
@@ -55,7 +55,9 @@ function answerLine(id: string, text: string, info?: ItemInfo): string {
     if (said.length + what.length > ANSWER_MAX) said = said.slice(0, Math.max(40, ANSWER_MAX - what.length) - 1) + '…'
   }
   const more = cut ? ` (cut: the whole answer is in decisions-answers.json, the item in decisions.json)` : ''
-  return `The designer answered ${id}${what ? ` (${what})` : ''} on the board: "${said}"${more}. Act on it, then clear it with ringmaster answer ${id}.`
+  // Needs work on a paired look ended the pair (T325): its decide came off the queue with it, so the PM doesn't ask it
+  const ended = withdrew ? ` Its decide ${withdrew} was withdrawn with it (Needs work ends the pair): don't ask it again.` : ''
+  return `The designer answered ${id}${what ? ` (${what})` : ''} on the board: "${said}"${more}.${ended} Act on it, then clear it with ringmaster answer ${id}.`
 }
 
 /** The digest phrase for an alarm the designer answered "Not now" (T221): it doesn't wake the PM, it rides in the next
@@ -70,7 +72,7 @@ export function lineFor(b: Bell, items: Record<string, ItemInfo> = {}, agy: Set<
   switch (b.kind) {
     case 'answer':
       return b.text.trim()
-        ? answerLine(b.id, b.text, items[b.id])
+        ? answerLine(b.id, b.text, items[b.id], typeof b.withdrew === 'string' ? b.withdrew : undefined)
         : `The designer withdrew their answer to ${b.id} on the board.`
     case 'next': return 'Queued by the designer: ' + b.text + images(b)
     case 'start': return 'Start todo: ' + b.text + images(b)

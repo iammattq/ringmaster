@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-ignore
-import { askedFor, autoPlan, bump, releaseKind, cutCommit, cutPlan, cutRun, readyPlan, goPlan, kindOf, latestTag, names, planInto, prepOf, releaseState, warningRun } from "../core/release.mjs";
+import { askedFor, autoPlan, bump, releaseKind, cutCommit, cutPlan, cutRun, readyPlan, rootArg, goPlan, holdPlan, kindOf, latestTag, names, planInto, prepOf, releaseState, warningRun } from "../core/release.mjs";
 
 const L = (text: string, extra: object = {}) => ({ text, release: null as string | null, by: "none", ...extra });
 
@@ -277,6 +277,57 @@ describe("ringmaster release", () => {
     expect(cut.what).toContain("No eval yet: `ringmaster eval --version <v>`");
   });
 
+  it("the Cut item names a root under the home folder as \"$HOME\"/'<rest>' (T311): no home path in the posted command; it still tags from another folder", () => {
+    // the home folder is the scratch folder, so the project sits in it as the designer's do
+    put(repo + "/.ringmaster/config.json", { name: "proj", publicRepo: "https://example.com/proj" });
+    let r = runWith({ HOME: dir }, "plan");
+    expect(r.status, r.stderr).toBe(0);
+    r = runWith({ HOME: dir }, "ready", "v0.1.0");
+    expect(r.status, r.stderr).toBe(0);
+    const text = fs.readFileSync(data("decisions.json"), "utf8");
+    expect(text).not.toContain(dir);
+    const cmd: string = read(data("decisions.json")).run[0].commands[0];
+    expect(cmd).toMatch(/^git -C "\$HOME"\/'proj' tag -a v0\.1\.0 /);
+    expect(cmd).toContain(`RINGMASTER_PROJECT="$HOME"/'proj' ringmaster release publish v0.1.0`);
+    // run as the PM runs it, from another folder, up to the publish (which needs the CLI): the tag is made
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "release-elsewhere-"));
+    try {
+      const tagOnly = cmd.split(" && RINGMASTER_PROJECT=")[0];
+      const e: Record<string, string> = {};
+      for (const [k, v] of Object.entries(process.env)) if (v !== undefined) e[k] = v;
+      const ran = spawnSync("bash", ["-c", tagOnly], { cwd: other, encoding: "utf8", env: { ...e, HOME: dir, GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t" } });
+      expect(ran.status, ran.stderr).toBe(0);
+      expect(git("tag").trim()).toBe("v0.1.0");
+    } finally { fs.rmSync(other, { recursive: true, force: true }); }
+    // tagged: the board's release line goes in through the board's tidy write (rows' trees relative, T311)
+    put(data("team-status.json"), { people: [{ who: "eng1", tree: dir + "/proj-team/eng1" }], done: ["Newest (T3)", "Fix: middle (T2)", "Oldest (T1)"] });
+    expect(runWith({ HOME: dir }, "tagged", "v0.1.0").status).toBe(0);
+    const b = fs.readFileSync(data("team-status.json"), "utf8");
+    expect(b).not.toContain(dir);
+    expect(JSON.parse(b).people[0].tree).toBe("../proj-team/eng1");
+  });
+
+  it("rootArg: \"$HOME\"/'<rest>' only under the home folder; elsewhere quoted in full", () => {
+    expect(rootArg("/h/u/Projects/it's", "/h/u")).toBe(`"$HOME"/'Projects/it'\\''s'`);
+    expect(rootArg("/h/u", "/h/u")).toBe(`"$HOME"`);
+    expect(rootArg("/h/u2/p", "/h/u")).toBe(`'/h/u2/p'`);
+    expect(rootArg("/x/proj", "/h/u")).toBe(`'/x/proj'`);
+    expect(rootArg("/x/proj", "/")).toBe(`'/x/proj'`);
+    expect(cutRun({ version: "v1.0.0", items: ["T1"], status: "ready" }, [L("a (T1)")], "/h/u/p", [], "/h/u").commands[0]).not.toContain("/h/u");
+  });
+
+  it("a version held open (T307): plan doesn't ready it, however landed; ready (Prep's answer) readies it, no longer held", () => {
+    put(data("releases.json"), [{ version: "v0.1.0", items: ["T1", "T2"], status: "planned", held: "h", waited: true }]);
+    let r = run("plan");
+    expect(r.status, r.stderr).toBe(0);
+    expect(read(data("releases.json"))).toEqual([{ version: "v0.1.0", items: ["T1", "T2", "T3"], status: "planned", held: "h", waited: true }]);
+    expect(read(data("decisions.json")).run).toEqual([]);
+    r = run("ready", "v0.1.0");
+    expect(r.status, r.stderr).toBe(0);
+    expect(read(data("releases.json"))[0]).not.toHaveProperty("held");
+    expect(read(data("decisions.json")).run[0].id).toBe("R-cut-v0.1.0");
+  });
+
   it("plan, ready, tagged: the Cut item comes and goes; tagged wants the tag; nothing is tagged by it", () => {
     let r = run("plan");
     expect(r.status, r.stderr).toBe(0);
@@ -485,5 +536,58 @@ describe("the cut and Release (T87)", () => {
     const go = goPlan(many, [], [{ version: "v0.1.0", items: many.map((_, i) => `T${i + 10}`), status: "planned" }], "v0.1.0").plan;
     expect(warningRun(releaseState(many, [], go), null)!.what).toMatch(/v0\.1\.0 is releasing: the PM is tagging it\.$/);
     expect(() => goPlan(lines, [], [{ version: "v0.1.0", items: ["T99"], status: "planned" }], "v0.1.0")).toThrow(/no release to cut/);
+  });
+});
+
+describe("Keep adding: a ready version held open (T307, D-T307)", () => {
+  const ten = Array.from({ length: 10 }, (_, i) => L(`F ${i} (T${i + 20})`));
+  const items = ten.map((_, i) => `T${i + 20}`);
+  const ready = [{ version: "v0.1.0", items, status: "ready", at: "x", waited: true }];
+  it("back to planned, held; only the next version; a held one again changes nothing; never while releasing", () => {
+    const h = holdPlan(ten, [], ready, "v0.1.0", "2026-11-28T00:00:00Z");
+    expect(h).toMatchObject({ again: false, version: "v0.1.0", was: "v0.1.0" });
+    expect(h.plan[0]).toEqual({ version: "v0.1.0", items, status: "planned", held: "2026-11-28T00:00:00Z" });
+    expect(ready[0]!.status).toBe("ready"); // the plan given isn't touched
+    expect(holdPlan(ten, [], h.plan, "v0.1.0").again).toBe(true);
+    // a planned version (opened from Releases) is only marked held
+    expect(holdPlan(ten, [], [{ version: "v0.1.0", items, status: "planned" }], "v0.1.0", "t").plan[0]).toMatchObject({ status: "planned", held: "t" });
+    expect(() => holdPlan(ten, [], ready, "v0.2.0")).toThrow("the next release is v0.1.0, not v0.2.0");
+    expect(() => holdPlan(ten, [], [{ ...ready[0]!, go: "t" }], "v0.1.0")).toThrow(/is releasing/);
+    expect(() => holdPlan(ten, [], [], "v0.1.0")).toThrow(/the next release is not planned yet/);
+  });
+  it("its number follows what joins it: a ready patch held open becomes a minor when a feature lands", () => {
+    const fixes = [L("Fix: a (T1)")];
+    const h = holdPlan(fixes, [{ tag: "v0.3.1" }], [{ version: "v0.3.2", items: ["T1"], status: "ready", at: "x" }], "v0.3.2");
+    expect(h.plan[0]).toMatchObject({ version: "v0.3.2", status: "planned" });
+    const more = [L("A feature (T2)"), ...fixes];
+    const p = autoPlan(more, [{ tag: "v0.3.1" }], h.plan);
+    expect(p).toEqual([expect.objectContaining({ version: "v0.4.0", items: ["T1", "T2"], held: h.plan[0].held })]);
+  });
+  it("new lines plan into it however full, and plan never readies it", () => {
+    const h = holdPlan(ten, [], ready, "v0.1.0").plan;
+    const more = [L("Later (T40)"), L("Fix: later still (T41)"), ...ten];
+    const p = autoPlan(more, [], h);
+    expect(p).toHaveLength(1);
+    expect(p[0].items).toEqual([...items, "T41", "T40"]);
+    const r = readyPlan(more, p);
+    expect(r.ready).toBeNull();
+    expect(r.plan[0]).toMatchObject({ status: "planned", held: expect.any(String) });
+  });
+  it("Releases shows it as the next version, held, with its lines; Release from there works as today", () => {
+    const more = [L("Later (T40)"), ...ten];
+    const p = autoPlan(more, [], holdPlan(ten, [], ready, "v0.1.0", "h").plan);
+    const s = releaseState(more, [], p);
+    expect(s.versions[0]).toMatchObject({ version: "v0.1.0", status: "planned", held: "h" });
+    expect(s.versions[0]!.lines).toHaveLength(11);
+    expect(s.cut).toMatchObject({ version: "v0.1.0", planned: "v0.1.0", status: "planned", moved: [] });
+    const g = goPlan(more, [], p, "v0.1.0", "/srv/app", "go");
+    expect(g.plan[0]).toEqual({ version: "v0.1.0", items: [...items, "T40"], status: "ready", at: "go", go: "go" });
+  });
+  it("the warning says it's held open, and Prep next release offers it (the PM readies it)", () => {
+    const many = Array.from({ length: 12 }, (_, i) => L(`F ${i} (T${i + 20})`));
+    const p = autoPlan(many, [], holdPlan(ten, [], ready, "v0.1.0").plan);
+    const w = warningRun(releaseState(many, [], p), null)!;
+    expect(w.what).toMatch(/You're keeping v0\.1\.0 open \(12 of them\): new work joins it; release it from Releases when you choose\./);
+    expect(w.prep).toEqual({ version: "v0.1.0", count: 12 });
   });
 });

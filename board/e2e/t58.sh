@@ -1,7 +1,7 @@
 #!/bin/sh
 # T58's checks in one PC job: the harness suite, the board typecheck, t58-check.mjs (this tree's sample preview beside
 # main's, T58_MAIN a commit) into <out>/t58, and the preview into <out>/preview.
-#   T58_MAIN=<commit> HEAVY_ENV=T58_MAIN ringmaster heavy t58 --kind suite --on pc --out <out> sh board/e2e/t58.sh <out>
+#   T58_MAIN=<commit> HEAVY_ENV=T58_MAIN ringmaster heavy t58 --kind capture --on pc --out <out> sh board/e2e/t58.sh <out>
 set -u
 out=${1:-out/t58}
 main=${T58_MAIN:?set T58_MAIN to the main commit}

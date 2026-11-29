@@ -1,6 +1,6 @@
 #!/bin/sh
 # T115's checks and captures, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t115 --kind suite --on pc --out <out> sh board/e2e/t115-pc.sh <out> [<before commit>]
+#   ringmaster heavy t115 --kind capture --on pc --out <out> sh board/e2e/t115-pc.sh <out> [<before commit>]
 # <before commit>: the board before levain's Column (default: main at this branch's base, git merge-base main HEAD).
 # 1. the whole harness suite (vitest) into <out>/suite.txt;
 # 2. the board typecheck into <out>/types.txt;

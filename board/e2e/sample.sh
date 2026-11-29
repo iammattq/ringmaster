@@ -2,7 +2,7 @@
 # The preview on the sample project, on the PC (browsers never run on the laptop): builds it (pnpm build:sample), runs
 # sample-check.mjs and progress-check.mjs (PASS/FAIL per check, captures and recordings into <out>/sample), and copies the built preview into
 # <out>/preview so it comes back with `--out` and can be published:
-#   ringmaster heavy <label> --kind suite --on pc --out <out> sh board/e2e/sample.sh <out>
+#   ringmaster heavy <label> --kind capture --on pc --out <out> sh board/e2e/sample.sh <out>
 # <out> is relative to the repo root. Exits non-zero if the build or a check fails.
 set -u
 out=${1:-out/sample}

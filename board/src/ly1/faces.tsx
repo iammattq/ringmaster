@@ -19,18 +19,20 @@ import { firstLine } from '../markdown';
 import { olderThan, secondsSince } from '../time';
 import { StatusIcon, type Status } from './status';
 import { PmContextBar } from './context';
-import { placeTip, sinceOf, STAGE_MEANS, STAGE_WORD, STAGES, tipRows, type StageOf } from './stageTip';
+import { onItSince, placeTip, STAGE_MEANS, STAGE_WORD, STAGES, tipRows, type StageOf } from './stageTip';
 import { imagesWord } from './TodoDialog';
 import { allMerged, waitingFor, waitWord, type Waiting } from './waitingFor';
 import { lastOf } from '../apply.mjs';
 import { ThinkingMark } from './ThinkingMark';
+import { PrMark } from '../pr';
 
 /* ---------------- icons: the mark; the status glyphs are status.tsx ---------------- */
 
 export type RingState = 'active' | 'idle' | 'silent';
-/** The mark (D234): the ring, still. */
+/** The mark (D234): the ring, still. Its box is its drawing (T308): the 16-unit circle's r 6.5 plus half the 1.5 px
+ *  stroke (0.6 units at the header's 1.25 px a unit), 7.1 units each way from the centre; board.css sizes it to match. */
 export const Logo = () => (
-  <svg className="ic rm-ring logo" data-state="idle" viewBox="0 0 16 16" aria-hidden><circle cx="8" cy="8" r="6.5" pathLength="100" /></svg>
+  <svg className="ic rm-ring logo" data-state="idle" viewBox="0.9 0.9 14.2 14.2" aria-hidden><circle cx="8" cy="8" r="6.5" pathLength="100" /></svg>
 );
 
 /* ---------------- parts ---------------- */
@@ -259,12 +261,13 @@ export const waitTone = (w: Wait) => (w.kind === 'blocked' ? 'blocked' : w.kind 
 /**
  * What a member in progress waits on (T187), on its card and in its dialog: the held Queued card's box (T147), reused.
  * Its label ("Blocked" in red; "Waiting for" in amber when it's the designer, else the hold's blue; "Waiting" for a
- * plain park); the chip of who or what (you, the PM, the PC, a project; the cards a stacked one waits for, as a hold's);
+ * plain park; "Working on the PC" for a job running there, T329, with no chip); the chip of who or what (you, the PM,
+ * the PC, a project; the cards a stacked one waits for, as a hold's);
  * then why, a question's or blocker's age first. A silenced one says until when.
  */
 export function WaitBox({ wait, state, silenced, onOpenCard }: { wait: Wait; state: Pick<BoardState, 'next' | 'progress'>; silenced?: string; onOpenCard?: (id: string) => (() => void) | undefined }) {
   const chip = waitChip(wait), tone = waitTone(wait);
-  const label = wait.kind === 'blocked' ? 'Blocked' : wait.kind === 'parked' ? 'Waiting' : 'Waiting for';
+  const label = wait.kind === 'blocked' ? 'Blocked' : wait.kind === 'parked' ? 'Waiting' : wait.working ? 'Working on the PC' : 'Waiting for';
   const when = wait.at && (wait.kind === 'blocked' || wait.kind === 'question') ? <>{wait.kind === 'question' ? 'Asked ' : ''}<RelativeTime at={wait.at} /> ago: </> : null;
   return (
     <div className="held" data-hold-box="" data-wait={wait.kind}>
@@ -361,9 +364,11 @@ export function ItemFace({ it }: { it: Item }) {
   const line = text && text !== it.title ? text : n > 0 ? `${n} ${what}${n === 1 ? '' : 's'}` : '';
   // the card it answers takes the supporting line (T73: one quiet line; the compact card keeps its one size)
   const from = originLine(it.origins);
+  // a merge card's PR (T321): its number and checks, quietly
+  const pr = it.kind === 'decide' ? it.d.pr : it.kind === 'look' ? it.l.pr : undefined;
   return (
     <>
-      <Meta left={<><StatusIcon status={itemStatus(it)} /><Lead>{kind}</Lead> · {it.id}{sample ? ' · sample' : ''}</>} right={blocks} />
+      <Meta left={<><StatusIcon status={itemStatus(it)} /><Lead>{kind}</Lead> · {it.id}{sample ? ' · sample' : ''}</>} right={blocks ?? (pr ? <PrMark pr={pr} /> : null)} />
       <h3 className="title" data-card-title>{it.title}</h3>
       {from ? <p className="line" data-origin-line>{from}</p> : <p className="line">{line || '\u00a0'}</p>}
     </>
@@ -397,7 +402,7 @@ export function agentOf(p: Person, state: BoardState, live: Live | null) {
   const pm = who === 'PM';
   const moving = s ? nowS - s.at < 30 : false;
   const lastChange = tree ? Math.min(nowS - tree.commitAt, tree.editedAt ? nowS - tree.editedAt : Infinity) : null;
-  // the watchdog's word (a member waiting on its heavy job: its words, "tests running on the PC", T96), else the panel's
+  // the watchdog's word (a member waiting on its heavy job: its words, "working on the PC" or "waiting for PC", T96, T329), else the panel's
   // own reading of the worktree's last change
   const word = w?.busy ? w.job ?? 'busy' : w?.state ?? (proc ? (proc.n > 0 ? 'active' : 'idle') : pm ? (moving ? 'active' : 'quiet') : lastChange === null ? 'quiet' : lastChange < 300 ? 'active' : lastChange < 1800 ? 'quiet' : 'silent');
   // a question is the PM's for its first 15 minutes (muted, not waiting); past that, unanswered, it waits on the designer
@@ -418,7 +423,8 @@ export function agentOf(p: Person, state: BoardState, live: Live | null) {
   const ticket = codes[0], title = (m?.[2] ?? p.now ?? '').replace(/ \([^)]*\)$/, '');
   const stages = codes.flatMap(c => (state.progress?.stages?.[c] ? [{ code: c, s: state.progress.stages[c]! }] : []));
   const version = ticket ? state.releases?.targets[ticket] : undefined;
-  const since = sinceOf(p.since, stages.map(x => x.s));
+  // the card's time on its work (D-T334): from its start until it's done, the card and the dialog's On it alike
+  const since = onItSince(pm ? [] : codes, state.progress?.started, p.since, stages.map(x => x.s));
   // what it waits on (T187): the server's reading (core/board/waiting.mjs), for its box
   const wait = state.waiting?.[who];
   return { who, p, since, codes, stages, line, w, s, nowS, wait, tree, proc, pm, moving, lastChange, word, blocked, waiting, asked, done, parked, ring, ticket, title, version, agents: pm ? state.watch?.agents ?? [] : [], slots: (state.watch?.slots ?? []).filter(x => pm || x.member === who), codex: codexLine(codes, state.watch?.codex), allowance: w?.allowance || null, next: p.next?.length ?? 0 };

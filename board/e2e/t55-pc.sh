@@ -1,6 +1,6 @@
 #!/bin/sh
 # T55's checks, captures and preview, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t55 --kind suite --on pc --out <out> sh board/e2e/t55-pc.sh <out> <before commit>
+#   ringmaster heavy t55 --kind capture --on pc --out <out> sh board/e2e/t55-pc.sh <out> <before commit>
 # <before commit>: the board with the stand-ins on the T63 scale (T50's head until it is on main, then main).
 # 1. the whole harness suite (vitest) into <out>/suite.txt;
 # 2. the board's sample checks (sample-check.mjs) into <out>/board-sample, and context-check.mjs (on the full build)

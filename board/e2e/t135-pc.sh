@@ -1,6 +1,6 @@
 #!/bin/sh
 # T135's checks and captures, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t135-suite --kind suite --on pc --out <out> sh board/e2e/t135-pc.sh <out> <before commit>
+#   ringmaster heavy t135-suite --kind capture --on pc --out <out> sh board/e2e/t135-pc.sh <out> <before commit>
 # <before commit>: main before T135. The suite (suite.sh) into <out>/suite.txt; the board typecheck into <out>/types.txt;
 # on this branch's sample build sample-check.mjs into <out>/sample; then <before commit>'s sample build (git archive,
 # this branch's fixture copied in: the same board state) beside this branch's, t135-capture.mjs into <out>/captures.

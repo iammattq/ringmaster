@@ -13,7 +13,7 @@
 // Input on stdin (Claude Code's PermissionRequest hook input): { cwd, transcript_path, tool_name, tool_input, ... }.
 import fs from "node:fs";
 import path from "node:path";
-import { ANSWERS, BOARD, PROJECT, QUEUE } from "./paths.mjs";
+import { ANSWERS, BOARD, PROJECT, QUEUE, treeAt } from "./paths.mjs";
 import { addRun, isMain, readJson, writeJson } from "./queue-lib.mjs";
 
 /** The id prefix of a permission item: P-<member>-<pid>. */
@@ -38,7 +38,7 @@ export const cut = (text, max = TITLE_MAX) => {
 
 /** The board's name for the session in `cwd`: the person whose worktree it is, else the folder's name. */
 export function memberAt(cwd, board = readJson(BOARD, { people: [] })) {
-  const p = (board.people ?? []).find(x => x.tree && path.resolve(x.tree) === path.resolve(cwd));
+  const p = (board.people ?? []).find(x => x.tree && path.resolve(treeAt(x.tree)) === path.resolve(cwd));
   return p ? p.who.split(" ")[0] : path.basename(cwd);
 }
 

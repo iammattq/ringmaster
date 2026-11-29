@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { waitKey, waitOf, waitsOf } from "../core/board/waiting.mjs";
+import { estimateSecs, jobLine, ordinal, waitKey, waitOf, waitsOf } from "../core/board/waiting.mjs";
 import { openItems, stackedBranches, stacksFor } from "../core/board/state.mjs";
 
 const NOW = Date.parse("2026-11-25T12:00:00Z");
@@ -51,6 +51,12 @@ describe("one member's wait", () => {
     expect(waitOf({ person, w: { busy: true }, now: NOW })).toBeNull();
     // a job whose link to the PC dropped (T284): not busy, but the box says so for the PM
     expect(waitOf({ person, w: { state: "silent", lost: true, job: "lost the PC after 41 min" }, now: NOW })).toEqual({ kind: "pc", to: "the PC", text: "Lost the PC after 41 min" });
+  });
+  it("a PC job (T329): running, Working on the PC with its line, no chip; waiting, the chip PC with its place", () => {
+    const run = { kind: "suite", label: "t327-ci", state: "running", since: ago(2), est: 360 };
+    expect(waitOf({ person, w: { busy: true, job: "working on the PC", pcJob: run }, now: NOW })).toEqual({ kind: "pc", working: true, text: "Tests: t327-ci · about 4 min left" });
+    const wait = { kind: "capture", label: "t329-look", state: "waiting", since: ago(1), place: 2 };
+    expect(waitOf({ person, w: { busy: true, job: "waiting for PC", pcJob: wait }, now: NOW })).toEqual({ kind: "pc", to: "PC", text: "Capture: t329-look · 2nd in line" });
   });
   it("a plain park: its reason", () => {
     expect(waitOf({ person: { ...person, park: "held until T50 merges" }, now: NOW })).toEqual({ kind: "parked", text: "held until T50 merges" });
@@ -117,5 +123,41 @@ describe("the state's inputs", () => {
     git("merge", "-q", "--no-edit", "feature/t1-base");
     expect(stackedBranches(dir, 2)).toEqual({ "feature/t2-Top": "feature/t1-base" });
     expect(stackedBranches(dir, 70_000)).toEqual({});
+  });
+});
+
+describe("a PC job's estimate and line (T329)", () => {
+  const r = (label: string, secs: number, extra: Record<string, unknown> = {}) => ({ machine: "pc", kind: "suite", label, secs, code: 0, ...extra });
+  it("history: the median of the label's latest 5 good PC runs, else the kind's", () => {
+    const runs = [r("a", 900), r("a", 60), r("a", 120), r("a", 180), r("a", 240), r("a", 300), r("a", 9999, { code: 1 }), r("a", 9999, { machine: "laptop" }), r("b", 1000), r("c", 50, { kind: "build" })];
+    // the latest five good ones: 60, 120, 180, 240, 300 (the 900 is older, the failed and the laptop's don't count)
+    expect(estimateSecs(runs, { kind: "suite", label: "a" })).toBe(180);
+    // a new label: the kind's latest five good ones: 120, 180, 240, 300 and b's 1000
+    expect(estimateSecs(runs, { kind: "suite", label: "new" })).toBe(240);
+    expect(estimateSecs([r("a", 100), r("a", 200)], { kind: "suite", label: "a" })).toBe(150);
+    // the kind's runs when the label has only another kind's
+    expect(estimateSecs(runs, { kind: "build", label: "a" })).toBe(50);
+  });
+  it("none: no runs, or none good, or no kind to fall back on", () => {
+    expect(estimateSecs([], { kind: "suite", label: "a" })).toBeNull();
+    expect(estimateSecs([r("a", 60, { code: 1 })], { kind: "suite", label: "a" })).toBeNull();
+    expect(estimateSecs([r("b", 60)], { kind: null, label: "a" })).toBeNull();
+  });
+  it("its line: time left; past it, longer than usual; no estimate, how long it's run", () => {
+    const job = { kind: "suite", label: "t327-ci", state: "running" };
+    expect(jobLine({ ...job, since: ago(2), est: 360 }, NOW)).toBe("Tests: t327-ci · about 4 min left");
+    expect(jobLine({ ...job, since: ago(5.8), est: 360 }, NOW)).toBe("Tests: t327-ci · about 1 min left");
+    expect(jobLine({ ...job, since: ago(12), est: 360 }, NOW)).toBe("Tests: t327-ci · running 12 min, longer than usual");
+    expect(jobLine({ ...job, since: ago(3), est: null }, NOW)).toBe("Tests: t327-ci · running 3 min");
+    expect(jobLine({ ...job, since: ago(0.2) }, NOW)).toBe("Tests: t327-ci · just started");
+    expect(jobLine({ kind: "build", label: "b", state: "running", since: ago(1), est: 600 }, NOW)).toBe("Build: b · about 9 min left");
+    expect(jobLine({ kind: "bench", label: "x", state: "running", since: ago(1), est: 120 }, NOW)).toBe("Benchmark: x · about 1 min left");
+    expect(jobLine({ kind: null, label: "x", state: "running", since: ago(3) }, NOW)).toBe("Job: x · running 3 min");
+  });
+  it("waiting: its place when known", () => {
+    expect(jobLine({ kind: "suite", label: "a", state: "waiting", since: ago(1), place: 1 }, NOW)).toBe("Tests: a · next in line");
+    expect(jobLine({ kind: "suite", label: "a", state: "waiting", since: ago(1), place: 3 }, NOW)).toBe("Tests: a · 3rd in line");
+    expect(jobLine({ kind: "suite", label: "a", state: "waiting", since: ago(1) }, NOW)).toBe("Tests: a");
+    expect([2, 11, 12, 13, 21, 22].map(ordinal)).toEqual(["2nd in line", "11th in line", "12th in line", "13th in line", "21st in line", "22nd in line"]);
   });
 });

@@ -1,6 +1,6 @@
 #!/bin/sh
 # T126's timings, on the PC (browsers never run on the laptop):
-#   ringmaster heavy t126-times --kind suite --on pc --out <out> sh board/e2e/t126-times.sh <out> [<base>]
+#   ringmaster heavy t126-times --kind capture --on pc --out <out> sh board/e2e/t126-times.sh <out> [<base>]
 # 1. test/harness*.test.ts with vitest's JSON reporter (per-test times) into <out>/harness.json;
 # 2. sample-check.mjs as it is at <base> (a full commit hash; default none) and as it is here, one after the other,
 #    each timed, into <out>/sample-base.txt and <out>/sample.txt.

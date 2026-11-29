@@ -1,21 +1,34 @@
-// Publish a release to the project's public repository (T304, D-T304): `ringmaster release publish <v> [--dry]`.
+// Publish a release to the project's public repository (T304, D-T304; through a release PR since T309, D-T309flow):
+// `ringmaster release publish <v> [--dry] [--finish]`.
 //
 // The public copy carries none of the private history (D221): each release goes up as one new commit on top of the
 // public main, holding exactly the tag commit's tracked tree (git archive of the tag, extracted into a fresh clone of the
-// public main; the commit's tree is checked to be the tag's own). It is authored and committed as the config's
-// `publicAuthor`, tagged with the version (the same notes), and a GitHub release is made on that tag with the notes,
-// through the `gh` CLI and its own sign-in (no token is read here).
+// public main; the commit's tree is checked to be the tag's own), authored and committed as the config's `publicAuthor`.
+// It never goes to main directly (T309): it is pushed to the branch `release/<v>` and a PR to main is opened with the
+// notes as its body; GitHub Actions runs the suite and a private-data scan on it (.github/workflows/release-check.yml),
+// and main takes changes only through a PR whose checks passed. Each run does the next stage:
+//
+//   no PR yet          the snapshot, checked, pushed to release/<v>; the PR opened; an older version's PR still open
+//                      (its checks failed) closed, naming this version
+//   PR open, pending   nothing ("still running"); the check-in tells the PM when they finish (core/checkin.mjs)
+//   PR open, failed    nothing merged or tagged: the failed checks returned to say
+//   PR open, passed    merged (`gh pr merge --merge`, a merge commit by the public author, at the head that passed), then:
+//   PR merged          the version tagged on the public repo at the merge commit (the notes as its message), and its
+//                      GitHub release made with the notes
+//   tag there          only the release, when it's missing; with both there, nothing
+//   PR closed unmerged refused: the version stays unpublished, its fix goes out in the next one
+// `--finish` does the same but never opens a PR. All through the `gh` CLI and its own sign-in (no token is read here).
+// When main already holds the tag's tree there's nothing for a PR to bring: the tag goes on main's head.
 //
 // A version older than one the public repo has (a newer version tag there) is refused: the public code never goes back.
-// Before anything is pushed, the snapshot (paths, text, binary bytes, link targets) and the notes are checked for private project names (the
-// T249 check, core/private-check.mjs): a hit stops the publish and names the file and line.
-//
-// Run again for a version already published (its tag on the public repo and its GitHub release there) it does nothing;
-// with the tag there and no release, it only makes the release.
+// Before anything is pushed, the snapshot (paths, text, binary bytes, link targets) and the notes are checked for private
+// project names (the T249 check, core/private-check.mjs), and what the push sends by every push's check (T306): a hit
+// stops the publish and names the file and line. The private names never leave the laptop; CI's scan is the generic one.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { findNames, isBinary } from "./private-check.mjs";
+import { checkPush, optionsFor } from "./pre-push.mjs";
 
 /** "owner/name" for a GitHub URL (https, ssh:// or git@ form, with or without .git); else the URL as given. */
 export function ghRepo(url) {
@@ -39,22 +52,70 @@ export function parseAuthor(s) {
   return { name: m[1], email: m[2] };
 }
 
+
+/** The release branch a version's snapshot goes up on (T309). */
+export const branchOf = (tag) => `release/${tag}`;
+
 /**
- * Publish tag `tag` of repo `root` to public repo `repo` (see the header). Returns { did: string[], hits: [], binaries }
- * or, on a private name, { did, hits, binaries } with nothing pushed; `binaries`: the binary files new or changed since
- * the public head (also logged). Throws when gh isn't installed or signed in, the tag is missing, the public repo has a
- * newer version, or a git step fails.
+ * A PR's checks as gh reports them (`gh pr checks <n> --json name,bucket,link`): { state: "pass" | "fail" | "pending",
+ * failed: [{ name, link }], pending: string[] }. "pass" needs both required checks (REQUIRED, the workflow's job names
+ * and main's protection) reported and passed: one missing (not reported yet, or no checks at all: gh says so and exits
+ * 1) or not passed yet is pending, and named in `pending`. Any check failed or cancelled fails; a skipped one that
+ * isn't required passes.
+ */
+export const REQUIRED = ["Test suite", "Private-data scan"];
+export function prChecks(gh, repo, pr) {
+  const r = spawnSync(gh, ["pr", "checks", String(pr), "--repo", ghRepo(repo), "--json", "name,bucket,link"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
+  if (r.error) throw new Error(`gh pr checks ${pr} failed (${r.error.message})`);
+  let list = null;
+  try { list = JSON.parse(r.stdout || "null"); } catch {}
+  if (!Array.isArray(list)) {
+    if (/no checks reported/i.test(r.stderr ?? "")) list = [];
+    else throw new Error(`gh pr checks ${pr} failed: ${(r.stderr || r.stdout || "").trim().split("\n")[0]}`);
+  }
+  const failed = list.filter(c => c.bucket === "fail" || c.bucket === "cancel").map(c => ({ name: c.name, link: c.link ?? "" }));
+  const pending = list.filter(c => c.bucket === "pending").map(c => c.name);
+  for (const n of REQUIRED) if (!pending.includes(n) && !list.some(c => c.name === n && c.bucket === "pass")) pending.push(n);
+  return { state: failed.length ? "fail" : pending.length ? "pending" : "pass", failed, pending };
+}
+
+/**
+ * Publish tag `tag` of repo `root` to public repo `repo` (see the header): one stage a run, each run picking up where the
+ * last stopped. Returns { did: string[], hits: [], binaries, stage, pr?, checks? }; `stage`: "published" (tag and
+ * release there), "opened" (the release PR is open, its checks to come), "pending" or "failed" (the PR's checks), or
+ * "checked" (--dry). On a private name { did, hits, binaries } with nothing pushed; `binaries`: the binary files new or
+ * changed since the public head (also logged). Throws when gh isn't installed or signed in, the tag is missing, the
+ * public repo has a newer version, the version's PR was closed unmerged, `finish` finds no PR, or a git or gh step fails.
  * @param {{ root: string, tag: string, repo: string, author: { name: string, email: string }, notes: string,
- *   names: string[], work: string, gh?: string, title?: string, dry?: boolean, log?: (s: string) => void }} o
+ *   names: string[], work: string, gh?: string, title?: string, dry?: boolean, finish?: boolean,
+ *   log?: (s: string) => void, check?: object }} o
  */
 export function publish(o) {
-  const { root, tag, repo, author, notes, names, work, gh = "gh", title = tag, dry = false, log = () => {} } = o;
-  const did = [];
-  const ghRun = (...a) => spawnSync(gh, a, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const { root, tag, repo, author, notes, names, work, gh = "gh", title = tag, dry = false, finish = false, log = () => {} } = o;
+  const did = [], R = ghRepo(repo), branch = branchOf(tag);
+  const ghRun = (...a) => spawnSync(gh, a, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000 });
+  const ghOk = (what, ...a) => {
+    const r = ghRun(...a);
+    if (r.status !== 0) throw new Error(`gh ${what} failed: ${(r.stderr || r.stdout || "").trim().split("\n")[0]}`);
+    return r.stdout.trim();
+  };
   const id = { GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_NAME: author.name, GIT_COMMITTER_EMAIL: author.email };
   const env = { ...process.env, ...id, GIT_TERMINAL_PROMPT: "0" };
   // no hooks, no signing, whatever the machine's git config says
   const git = (cwd, ...a) => execFileSync("git", ["-C", cwd, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...a], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20 }).trim();
+  // every push's check (T306): what a push sends (new commits' changes, messages and authors, a tag's message), every
+  // private name included (no own-name pass for the public copy), the public author's address passing
+  const check = () => o.check ?? optionsFor(root, undefined, { emails: [author.email], users: [author.name] });
+  const asHits = (sent) => sent.map(h => ({ file: h.file, line: h.line, text: `${h.kind}${h.found ? ` "${h.found}"` : ""}: ${h.text}` }));
+  const notesFile = () => { fs.mkdirSync(work, { recursive: true }); const f = path.join(work, "notes.md"); fs.writeFileSync(f, notes + "\n"); return f; };
+  const done = (stage, extra = {}) => { fs.rmSync(work, { recursive: true, force: true }); return { did, hits: [], binaries: [], stage, ...extra }; };
+  const freshClone = () => {
+    fs.rmSync(work, { recursive: true, force: true });
+    fs.mkdirSync(work, { recursive: true });
+    const clone = path.join(work, "public");
+    execFileSync("git", ["clone", "-q", "--no-tags", "--branch", "main", repo, clone], { env, stdio: ["ignore", "pipe", "pipe"] });
+    return clone;
+  };
 
   if (!dry) {
     const auth = ghRun("auth", "status");
@@ -65,8 +126,17 @@ export function publish(o) {
   try { tree = git(root, "rev-parse", "--verify", "-q", `refs/tags/${tag}^{tree}`); } catch { throw new Error(`there's no tag ${tag} here: only a tagged version publishes`); }
 
   const remoteTag = git(root, "ls-remote", "--tags", repo, `refs/tags/${tag}`) !== "";
-  const hasRelease = () => ghRun("release", "view", tag, "--repo", ghRepo(repo)).status === 0;
-  if (remoteTag && !dry && hasRelease()) { log(`${tag} is already published to ${repo} (its tag and its release): nothing to do`); return { did, hits: [], binaries: [] }; }
+  const hasRelease = () => ghRun("release", "view", tag, "--repo", R).status === 0;
+  const makeRelease = () => {
+    if (hasRelease()) return;
+    ghOk(`release create ${tag}`, "release", "create", tag, "--repo", R, "--verify-tag", "--title", tag, "--notes-file", notesFile());
+    did.push(`made the GitHub release ${tag}`);
+  };
+  if (remoteTag && !dry) {
+    if (hasRelease()) { log(`${tag} is already published to ${repo} (its tag and its release): nothing to do`); return done("published"); }
+    makeRelease();
+    return done("published");
+  }
 
   // the public code never goes back a version: a newer version tag there (on its head or anywhere) refuses this one
   if (!remoteTag) {
@@ -78,11 +148,55 @@ export function publish(o) {
     }
   }
 
+  // the tag on the public repo, at `commit` (the merged PR's merge commit, or main's head when it already held the
+  // tree), checked as every push is, then its release; only on the version's own tree (main moved under the merge, or
+  // a hand push, and it isn't the version any more)
+  const tagAt = (commit, why) => {
+    const clone = freshClone();
+    if (spawnSync("git", ["-C", clone, "cat-file", "-e", `${commit}^{commit}`]).status !== 0) git(clone, "fetch", "-q", "origin", commit);
+    const at = git(clone, "rev-parse", `${commit}^{tree}`);
+    if (at !== tree) throw new Error(`${commit.slice(0, 10)} on the public main doesn't hold ${tag}'s tree (${at.slice(0, 10)} for ${tree.slice(0, 10)}; main moved, or something was pushed by hand): ${tag} isn't tagged or released there; look at the public main, the fix goes out in the next version`);
+    git(clone, "tag", "-a", tag, commit, "-m", `${tag}\n\n${notes}`);
+    const sent = checkPush(clone, "origin", [{ localRef: `refs/tags/${tag}`, localSha: git(clone, "rev-parse", `refs/tags/${tag}`), remoteRef: `refs/tags/${tag}`, remoteSha: "0" }], check());
+    if (sent.length) return { did, hits: asHits(sent), binaries: [] };
+    git(clone, "push", "-q", "origin", `refs/tags/${tag}:refs/tags/${tag}`);
+    did.push(why);
+    makeRelease();
+    return done("published");
+  };
+
+  // the version's release PR (T309), when there is one: the newest for its branch
+  let pr = null;
+  if (!dry) {
+    const list = JSON.parse(ghOk("pr list", "pr", "list", "--repo", R, "--head", branch, "--base", "main", "--state", "all", "--json", "number,state,url,headRefOid,mergeCommit") || "[]");
+    pr = list.sort((a, b) => b.number - a.number)[0] ?? null;
+  }
+  if (pr?.state === "MERGED") return tagAt(pr.mergeCommit?.oid, `tagged ${tag} on the public main at PR #${pr.number}'s merge`);
+  if (pr?.state === "CLOSED") throw new Error(`${tag}'s release PR #${pr.number} was closed without merging (${pr.url}): ${tag} isn't published; its fix goes out in the next version`);
+  if (pr?.state === "OPEN") {
+    const checks = prChecks(gh, repo, pr.number);
+    if (checks.state === "pending") { log(`${tag}: PR #${pr.number}'s checks are still running (${pr.url})`); return done("pending", { pr, checks }); }
+    if (checks.state === "fail") return done("failed", { pr, checks });
+    // only the version's own tree is merged: the branch's head (the one the checks passed on) holds the tag's tree
+    const clone = freshClone();
+    git(clone, "fetch", "-q", "origin", `refs/heads/${branch}`);
+    const got = git(clone, "rev-parse", "FETCH_HEAD"), at = git(clone, "rev-parse", "FETCH_HEAD^{tree}");
+    if (got !== pr.headRefOid || at !== tree) throw new Error(`${branch}'s head ${(pr.headRefOid ?? "").slice(0, 10)} isn't ${tag}'s snapshot (its tree ${at.slice(0, 10)} for ${tree.slice(0, 10)}; something was pushed to it by hand): nothing merged; close PR #${pr.number} (${pr.url}), and ${tag}'s fix goes out in the next version`);
+    // and main hasn't moved since the branch was cut from it: a merge would bring main's new commits too, so main's tree
+    // wouldn't be the version's (tagAt refuses that too, but only after the merge)
+    if (spawnSync("git", ["-C", clone, "merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD"]).status !== 0) throw new Error(`the public main moved since ${branch} was cut from it (main ${git(clone, "rev-parse", "--short=10", "HEAD")} isn't in ${branch}'s history): nothing merged, as the merge wouldn't be ${tag}'s tree; look at the public main, close PR #${pr.number} (${pr.url}), and ${tag} goes out in the next version`);
+    // green: merge it as a merge commit, the public author its author, only at the head the checks passed on
+    ghOk(`pr merge ${pr.number}`, "pr", "merge", String(pr.number), "--repo", R, "--merge", "--match-head-commit", pr.headRefOid,
+      "--author-email", author.email, "--subject", title, "--body-file", notesFile());
+    did.push(`merged ${tag}'s release PR #${pr.number} into the public main (its checks passed)`);
+    const merged = JSON.parse(ghOk(`pr view ${pr.number}`, "pr", "view", String(pr.number), "--repo", R, "--json", "state,mergeCommit"));
+    if (merged.state !== "MERGED" || !merged.mergeCommit?.oid) throw new Error(`PR #${pr.number} reads ${merged.state} after the merge: publish ${tag} again to tag it once it's merged`);
+    return tagAt(merged.mergeCommit.oid, `tagged ${tag} on the public main at the merge`);
+  }
+  if (finish) throw new Error(`${tag} has no release PR on ${R} yet: \`ringmaster release publish ${tag}\` opens it`);
+
   // the snapshot: the tag's tracked tree, in a fresh clone of the public main
-  fs.rmSync(work, { recursive: true, force: true });
-  fs.mkdirSync(work, { recursive: true });
-  const clone = path.join(work, "public");
-  execFileSync("git", ["clone", "-q", "--no-tags", "--branch", "main", repo, clone], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const clone = freshClone();
   const head = (() => { try { return git(clone, "rev-parse", "-q", "--verify", "HEAD"); } catch { return ""; } })();
   if (head) git(clone, "rm", "-r", "-q", "--ignore-unmatch", "--", ".");
   const tar = path.join(work, "snapshot.tar");
@@ -100,22 +214,33 @@ export function publish(o) {
   if (binaries.length) log(`binary files new or changed since the last public snapshot (look at them): ${binaries.join(", ")}`);
   const hits = findNames(clone, names, notes);
   if (hits.length) return { did, hits, binaries };
-  if (dry) { log(`${tag}: the snapshot is ${tag}'s tree and names no private project; nothing pushed (--dry)`); return { did, hits, binaries }; }
 
-  if (!remoteTag) {
-    const same = head && git(clone, "rev-parse", "HEAD^{tree}") === tree;
-    if (!same) git(clone, "commit", "-q", "-m", `${title}\n\n${notes}`);
-    git(clone, "tag", "-a", tag, "-m", `${tag}\n\n${notes}`);
-    git(clone, "push", "-q", "--atomic", "origin", "HEAD:refs/heads/main", `refs/tags/${tag}:refs/tags/${tag}`);
-    did.push(same ? `tagged the public main ${tag} (it already held ${tag}'s tree)` : `pushed ${tag}'s snapshot to the public main and tagged it ${tag}`);
-  }
-  if (!hasRelease()) {
-    const nf = path.join(work, "notes.md");
-    fs.writeFileSync(nf, notes + "\n");
-    const r = ghRun("release", "create", tag, "--repo", ghRepo(repo), "--verify-tag", "--title", tag, "--notes-file", nf);
-    if (r.status !== 0) throw new Error(`gh release create ${tag} failed: ${(r.stderr || r.stdout || "").trim().split("\n")[0]}`);
-    did.push(`made the GitHub release ${tag}`);
+  // main already holds the tree: nothing for a PR to bring, so the tag goes on main's head
+  const same = head && git(clone, "rev-parse", "HEAD^{tree}") === tree;
+  if (!same) git(clone, "commit", "-q", "-m", `${title}\n\n${notes}`);
+  git(clone, "tag", "-a", tag, "-m", `${tag}\n\n${notes}`);
+  const sent = checkPush(clone, "origin", [
+    { localRef: "HEAD", localSha: git(clone, "rev-parse", "HEAD"), remoteRef: same ? `refs/tags/${tag}` : `refs/heads/${branch}`, remoteSha: head || "0" },
+    { localRef: `refs/tags/${tag}`, localSha: git(clone, "rev-parse", `refs/tags/${tag}`), remoteRef: `refs/tags/${tag}`, remoteSha: "0" },
+  ], check());
+  if (sent.length) return { did, hits: asHits(sent), binaries };
+  if (dry) { log(`${tag}: the snapshot is ${tag}'s tree and holds no private data; nothing pushed (--dry)`); fs.rmSync(work, { recursive: true, force: true }); return { did, hits, binaries, stage: "checked" }; }
+  if (same) return { ...tagAt(head, `tagged the public main ${tag} (it already held ${tag}'s tree)`), binaries };
+
+  // the release branch (ours alone: a rerun before its PR replaces it), then the PR to main with the notes
+  git(clone, "push", "-q", "--force", "origin", `HEAD:refs/heads/${branch}`);
+  did.push(`pushed ${tag}'s snapshot to ${branch} on the public repo`);
+  const url = ghOk(`pr create for ${tag}`, "pr", "create", "--repo", R, "--base", "main", "--head", branch, "--title", title, "--body-file", notesFile()).split("\n").pop();
+  did.push(`opened ${tag}'s release PR to main: ${url}`);
+  const opened = JSON.parse(ghOk("pr list", "pr", "list", "--repo", R, "--head", branch, "--base", "main", "--state", "open", "--json", "number,state,url,headRefOid") || "[]")[0] ?? { url };
+  // an older version's PR still open (its checks failed) is superseded by this one: closed, saying so
+  const open = JSON.parse(ghOk("pr list", "pr", "list", "--repo", R, "--base", "main", "--state", "open", "--json", "number,headRefName") || "[]");
+  for (const p of open) {
+    const v = /^release\/(v\d+\.\d+\.\d+)$/.exec(p.headRefName ?? "")?.[1];
+    if (!v || !newer(tag, v)) continue;
+    ghOk(`pr close ${p.number}`, "pr", "close", String(p.number), "--repo", R, "--delete-branch", "--comment", `Superseded by ${tag} (${url}): ${v} isn't published; its fixes go out in ${tag}.`);
+    did.push(`closed ${v}'s release PR #${p.number}: superseded by ${tag}`);
   }
   fs.rmSync(work, { recursive: true, force: true });
-  return { did, hits, binaries };
+  return { did, hits, binaries, stage: "opened", pr: opened };
 }

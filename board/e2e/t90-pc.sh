@@ -1,6 +1,6 @@
 #!/bin/sh
 # T90's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t90 --kind suite --on pc --out <out> sh board/e2e/t90-pc.sh <out>
+#   ringmaster heavy t90 --kind capture --on pc --out <out> sh board/e2e/t90-pc.sh <out>
 # The harness suite into <out>/suite.txt; pc.sh into <out>/pc; on the sample build t90-check.mjs into <out>/t90 and
 # t34-check.mjs is skipped (it needs main's build). Exits non-zero if any failed.
 set -u

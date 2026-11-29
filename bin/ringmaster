@@ -261,7 +261,7 @@ sync() {
     step "the check of the new harness copy"
     for f in bin/ringmaster core/paths.mjs core/queue-lib.mjs core/pm-guard.mjs core/tool-guard.mjs core/session-context.mjs core/pre-compact.mjs core/compact-steer.mjs core/pm-compactions.mjs core/pm-restart.mjs core/open-asks.mjs core/looks.mjs core/merge-heads.mjs \
              core/ledger.mjs core/timeout.mjs core/detach.mjs core/swap.mjs core/proc.mjs core/answer.mjs core/reply.mjs core/ask.mjs core/next.mjs core/env.mjs core/machine.mjs core/watchdog.mjs core/team.sh core/report.sh \
-             core/sessions.mjs core/pool.mjs core/busy.mjs core/checkin.mjs core/merge.mjs core/done.mjs core/notices.mjs core/member-notes.mjs core/member.mjs core/member-cap.mjs core/commit-hook.mjs core/status.mjs core/heavy.mjs core/laptop.mjs core/codex.mjs core/stats.mjs core/metrics.mjs core/release.mjs core/version.mjs core/doorbell-check.mjs core/board/server.mjs core/board/state.mjs core/board/actions.mjs core/board/completed.mjs \
+             core/sessions.mjs core/pool.mjs core/busy.mjs core/checkin.mjs core/merge.mjs core/done.mjs core/notices.mjs core/member-notes.mjs core/member.mjs core/member-cap.mjs core/commit-hook.mjs core/pre-push.mjs core/private-check.mjs core/status.mjs core/heavy.mjs core/laptop.mjs core/codex.mjs core/stats.mjs core/metrics.mjs core/release.mjs core/version.mjs core/doorbell-check.mjs core/board/server.mjs core/board/state.mjs core/board/actions.mjs core/board/completed.mjs \
              core/board/ids.mjs core/board/ws.mjs core/board/pulse.mjs core/board/asks.mjs core/board/pm.mjs core/board/notify.mjs core/board/desktop.mjs core/board/push.mjs core/transcript.mjs \
              core/settings/pm-settings.json core/settings/team-settings.json core/settings/context-limits.json core/agents.mjs \
              playbook/PM.md playbook/MEMBER.md playbook/reviewer.md playbook/brief-template.md; do
@@ -317,6 +317,10 @@ sync() {
   fi
   live_doorbell "$hash"
   exec 8>&-
+  # every registered project's pushes are checked for private data (T306): git's pre-push hook, from each repo's config
+  # (idempotent), so a project registered since the last sync gets it too; a project it can't check (an old git beside a
+  # hook of the project's own) or couldn't install says so on stderr
+  node "$harness/current/core/pre-push.mjs" install-all >/dev/null || echo "ringmaster sync: WARNING: the push check's hook wasn't installed everywhere (above)" >&2
   # a page this version hasn't landed (stopped mid-build, waiting for the PC, or failed and due another try: page_due)
   if [ -n "$page" ]; then :
   elif [ ! -f "$harness/releases/$hash/board/package.json" ]; then why="nothing to build (no board in this release)"
@@ -536,7 +540,7 @@ case "$cmd" in
   # one merge or answer at a time per project (T85): the doorbell's routine runs and the PM's own can't overlap
   merge|answer) vars="$(node "$core/env.mjs")" || die "no project here (set RINGMASTER_PROJECT)"; eval "$vars"; mkdir -p "$state"
     exec flock -w "${RINGMASTER_LOCK_WAIT:-120}" -E 75 "$state/merge.lock" node "$core/$cmd.mjs" "$@" ;;
-  ask|reply|next|status|looks|new-task|decisions|checkin|done|reviewed|suite|withdraw|show) exec node "$core/$cmd.mjs" "$@" ;;
+  ask|reply|next|status|looks|new-task|decisions|checkin|done|reviewed|suite|withdraw|show|pr) exec node "$core/$cmd.mjs" "$@" ;;
   board)
     # --config <file>: the project's config from elsewhere (a dry run before the project has one; with --project)
     # --plus-registered: that --project beside every registered project; its --config then applies to it alone

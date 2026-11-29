@@ -49,7 +49,7 @@ try {
     const state = async () => (await fetch(base + 'api/state')).json();
     const p = await b.newPage({ viewport: { width, height: phone ? 844 : 900 }, deviceScaleFactor: phone ? 2 : 1, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
     const errors = []; p.on('pageerror', e => errors.push(e.message));
-    const actions = []; p.on('request', r => { if (r.url().endsWith('/api/action') && r.method() === 'POST') actions.push(JSON.parse(r.postData() ?? '{}')); });
+    const actions = []; p.on('request', r => { if (r.url().endsWith('/api/action') && r.method() === 'POST') { const a = JSON.parse(r.postData() ?? '{}'); if (a.kind !== 'viewed') actions.push(a); } });
     await p.goto(base + (mode ? '?mode=' + mode : ''), { waitUntil: 'networkidle' });
     await pause(1200); await settled(p);
     const section = p.locator('section[aria-label="Your work"]').first();
@@ -131,9 +131,9 @@ try {
     await p.screenshot({ path: `${out}/pair-pile-${label}.png` });
     const next = dialog.getByRole('button', { name: 'Next', exact: true });
     check(`${label}: Next is off with no verdict`, await next.isDisabled());
-    await press(dialog.getByRole('group', { name: 'The look' }).getByRole('button', { name: 'Needs work' }));
+    await press(dialog.getByRole('group', { name: 'The look' }).getByRole('button', { name: 'Good' }));
     await dialog.locator('textarea').fill('the gap is off');
-    check(`${label}: …and on once a verdict is picked, shown pressed`, (await next.isEnabled()) && (await dialog.locator('[aria-pressed="true"]').allInnerTexts()).join('|') === 'Needs work');
+    check(`${label}: …and on once a verdict is picked, shown pressed`, (await next.isEnabled()) && (await dialog.locator('[aria-pressed="true"]').allInnerTexts()).join('|') === 'Good');
     await p.screenshot({ path: `${out}/pair-step1-${label}.png` });
     await press(next);
     fs_ = await frames('pair-next');
@@ -147,7 +147,7 @@ try {
     await press(dialog.getByRole('button', { name: 'Back', exact: true }));
     fs_ = await frames('pair-back', 5); await settled(p);
     ps = await panels();
-    check(`${label}: Back brings the look back to the front, the decide behind, its verdict and notes kept`, ps.length === 2 && ps[0].step === 'Step 1 of 2' && ps[1].inert && (await dialog.locator('[aria-pressed="true"]').allInnerTexts()).join('|') === 'Needs work' && (await dialog.locator('textarea').inputValue()) === 'the gap is off', ps);
+    check(`${label}: Back brings the look back to the front, the decide behind, its verdict and notes kept`, ps.length === 2 && ps[0].step === 'Step 1 of 2' && ps[1].inert && (await dialog.locator('[aria-pressed="true"]').allInnerTexts()).join('|') === 'Good' && (await dialog.locator('textarea').inputValue()) === 'the gap is off', ps);
     check(`${label}: focus moves to the look's dialog`, (await focusIn()).name === 'Settings header, both layouts', await focusIn());
 
     // Escape at the look closes the whole pair, both dialogs
@@ -189,7 +189,7 @@ try {
     await press(send); await pause(1200);
     const answers = (await state()).answers;
     check(`${label}: one Send, one action carrying both`, actions.length === 1 && actions[0].kind === 'answers' && actions[0].answers.length === 2, actions);
-    check(`${label}: each answer with its own notes`, answers.L8 === 'Needs work: the gap is off' && answers.D14 === 'Stacked: wider search box', answers);
+    check(`${label}: each answer with its own notes`, answers.L8 === 'Good: the gap is off' && answers.D14 === 'Stacked: wider search box', answers);
     check(`${label}: the dialog closes and the pair leaves the stack`, (await dialog.count()) === 0 && (await section.locator('[data-stack-card="L8"]').count()) === 0);
     check(`${label}: the held verdict is cleared after Send`, await p.evaluate(() => !Object.keys(localStorage).some(k => /\.(L8(#verdict)?|D14)$/.test(k))));
     check(`${label}: no page errors`, errors.length === 0, errors);
@@ -201,12 +201,12 @@ try {
       const port3 = await serve(), base3 = `http://localhost:${port3}/`;
       const w = await b.newPage({ viewport: { width, height: phone ? 844 : 900 }, deviceScaleFactor: phone ? 2 : 1, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
       const werr = []; w.on('pageerror', e => werr.push(e.message));
-      const wacts = []; w.on('request', r => { if (r.url().endsWith('/api/action') && r.method() === 'POST') wacts.push(JSON.parse(r.postData() ?? '{}')); });
+      const wacts = []; w.on('request', r => { if (r.url().endsWith('/api/action') && r.method() === 'POST') { const a = JSON.parse(r.postData() ?? '{}'); if (a.kind !== 'viewed') wacts.push(a); } });
       await w.goto(base3 + (mode ? '?mode=' + mode : ''), { waitUntil: 'networkidle' }); await pause(1200); await settled(w);
       const sec = w.locator('section[aria-label="Your work"]').first(), tapw = loc => (phone ? loc.tap() : loc.click());
       await tapw(sec.locator('[data-stack-card="L8"] .pair > .card.compact [data-card-title]')); await pause(1100); await settled(w);
       const wd = w.getByRole('dialog');
-      await tapw(wd.getByRole('group', { name: 'The look' }).getByRole('button', { name: 'Needs work' }));
+      await tapw(wd.getByRole('group', { name: 'The look' }).getByRole('button', { name: 'Good' }));
       await wd.locator('textarea').fill('the gap is off');
       await tapw(wd.getByRole('button', { name: 'Next', exact: true })); await pause(900); await settled(w);
       const step2 = wd.getByRole('region', { name: 'Step 2 of 2: Decide D14' });
@@ -218,7 +218,7 @@ try {
       await tapw(sends); await pause(1200);
       const wans = (await (await fetch(base3 + 'api/state')).json()).answers;
       check(`${label}, own words: one Send, one action carrying both`, wacts.length === 1 && wacts[0].kind === 'answers' && wacts[0].answers.length === 2, wacts);
-      check(`${label}, own words: the decide's answer is the words, the look's verdict with its notes`, wans.L8 === 'Needs work: the gap is off' && wans.D14 === 'neither: keep the header as it is', wans);
+      check(`${label}, own words: the decide's answer is the words, the look's verdict with its notes`, wans.L8 === 'Good: the gap is off' && wans.D14 === 'neither: keep the header as it is', wans);
       check(`${label}, own words: the dialog closes and the pair leaves the stack`, (await wd.count()) === 0 && (await sec.locator('[data-stack-card="L8"]').count()) === 0);
       check(`${label}, own words: no page errors`, werr.length === 0, werr);
       await w.close();

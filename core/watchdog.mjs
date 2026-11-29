@@ -66,9 +66,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ANSWERS, BOARD, CLAUDE_PROJECTS, CONFIG, DISMISSED, INBOX, MACHINE, PM_NAME, PROJECT, QUEUE, STATE, WATCH, needProject, projectPaths } from "./paths.mjs";
+import { ANSWERS, BOARD, CLAUDE_PROJECTS, CONFIG, DISMISSED, INBOX, MACHINE, PM_NAME, PROJECT, QUEUE, STATE, WATCH, needProject, projectPaths, treeAt } from "./paths.mjs";
 import { notDismissed, readJson, runKey, writeJson, localIso } from "./queue-lib.mjs";
-import { freeMerged, heldSlots, jobs, longSlots, notePc, pcDownItem, probePc } from "./heavy.mjs";
+import { freeMerged, heldSlots, jobs, line as pcLine, longSlots, notePc, pastRuns, pcDownItem, probePc } from "./heavy.mjs";
+import { estimateSecs } from "./board/waiting.mjs";
 import { busyLabels } from "./busy.mjs";
 import { proc } from "./proc.mjs";
 import { contextRuns } from "./context-warning.mjs";
@@ -99,6 +100,8 @@ const JOB_MAX_MIN = 60;
 const PM_PROMPT_MIN = 5;
 const now = Date.now();
 const board = readJson(BOARD, { people: [] });
+// each row's worktree as a full path (T311: rows hold it relative to the project; older ones in full); never written back
+for (const p of board.people ?? []) if (p.tree) p.tree = treeAt(p.tree);
 // Holders of the project's busy locks (config `busyFiles`): busy, not silent
 const busy = busyLabels();
 const sessionsDir = MACHINE.promptStates ?? "";
@@ -123,8 +126,20 @@ function jobOf(tree) {
   const where = j.machine === "pc" ? "the PC" : "the laptop";
   // a job whose link to the PC dropped (T284): its card says so, and it no longer covers silence
   if (j.state === "lost") return { ...j, mins: Math.max(0, Math.round((now - Date.parse(j.since)) / 60000)), words: j.lost || "lost the PC" };
-  const words = j.state === "running" ? `${j.kind === "suite" ? "tests" : j.kind || "job"} running on ${where}` : `waiting for ${where}`;
-  return { ...j, mins: Math.max(0, Math.round((now - Date.parse(j.since)) / 60000)), words };
+  // on the PC (T329): "working on the PC" or (the designer's words) "waiting for PC", and what the board's box needs for its line (its kind, label, start, and its
+  // estimate or its place in the PC's line); on the laptop (the PC down), the words as before
+  const words = j.machine === "pc" ? (j.state === "running" ? "working on the PC" : "waiting for PC")
+    : j.state === "running" ? `${j.kind === "suite" ? "tests" : j.kind || "job"} running on ${where}` : `waiting for ${where}`;
+  const pcJob = j.machine !== "pc" ? null : { kind: j.kind ?? null, label: j.label, state: j.state, since: j.since, ...(j.state === "running" ? { est: estimateSecs(runsSoFar(), j) } : { place: placeOf(j.pid) }) };
+  return { ...j, mins: Math.max(0, Math.round((now - Date.parse(j.since)) / 60000)), words, pcJob };
+}
+// heavy's record of past runs, read once a tick and only when a job runs on the PC
+let pastCache = null;
+const runsSoFar = () => (pastCache ??= pastRuns());
+/** A waiting job's place in the PC's line (its ticket's pid), or undefined. */
+function placeOf(pid) {
+  const i = pcLine("pc").findIndex((t) => Number(t.split("-")[1]) === pid);
+  return i < 0 ? undefined : i + 1;
 }
 
 /** Claude processes and their folders (core/proc.mjs). */
@@ -251,7 +266,7 @@ for (const p of board.people ?? []) {
   if (alive && !done) for (const c of procs.filter(c => c.cwd === p.tree)) {
     try { flagShells(name, longShells(c.pid), { now, dry: process.argv.includes("--dry") }); } catch (e) { console.error("watchdog: shell check failed:", e); }
   }
-  people[name] = { state, lastSeen: lastSeen ? localIso(new Date(lastSeen)) : null, alive, branch: g.branch, ...(isBusy ? { busy: true } : {}), ...(jobOk ? { job: job.words } : lostJob ? { job: lostJob.words, lost: true } : {}), ...(parked ? { parked: parkWhy } : {}), ...(agy ? { agent: "agy", allowance: allowanceWords() } : {}) };
+  people[name] = { state, lastSeen: lastSeen ? localIso(new Date(lastSeen)) : null, alive, branch: g.branch, ...(isBusy ? { busy: true } : {}), ...(jobOk ? { job: job.words, ...(job.pcJob ? { pcJob: job.pcJob } : {}) } : lostJob ? { job: lostJob.words, lost: true } : {}), ...(parked ? { parked: parkWhy } : {}), ...(agy ? { agent: "agy", allowance: allowanceWords() } : {}) };
   // a parked member's Claude exiting or sitting at a prompt still raises that alarm; silence doesn't
   if (p.now && !done && !isBusy && quiet >= SILENT_MIN && !(parked && alive && !prompt)) {
     const mins = lastSeen ? Math.round(quiet) : null;

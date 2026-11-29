@@ -42,10 +42,26 @@ function request(method: string, url: string, body?: Buffer, headers: Record<str
       res.on("end", () => { const b = Buffer.concat(parts); let j = null; try { j = JSON.parse(b.toString()); } catch {} resolve({ status: res.statusCode!, json: j, body: b, headers: res.headers }); });
     });
     r.on("error", e => (["EPIPE", "ECONNRESET"].includes((e as NodeJS.ErrnoException).code ?? "") ? undefined : reject(e)));
+    // a reset that took the reply with it fails here, not at the test's timeout (T327)
+    r.on("close", () => reject(new Error(`${method} ${url}: the connection closed with no reply`)));
     r.end(body);
   });
 }
 const upload = (body: Buffer, type: string) => request("POST", "/api/upload", body, { "content-type": type });
+/** An upload the server refuses by its Content-Length alone: the headers, then the reply, and no body (T327). Sent
+ *  whole, the body raced the server's close: a reset before the reply was read lost the reply (a 30 s hang on CI). */
+function tooBig(bytes: number, type: string) {
+  return new Promise<Reply>((resolve, reject) => {
+    const r = http.request({ host: "127.0.0.1", port, path: "/api/upload", method: "POST", headers: { host: `localhost:${port}`, "content-type": type, "content-length": String(bytes) } }, res => {
+      const parts: Buffer[] = [];
+      res.on("data", d => parts.push(d));
+      res.on("end", () => { const b = Buffer.concat(parts); resolve({ status: res.statusCode!, json: JSON.parse(b.toString()), body: b, headers: res.headers }); r.destroy(); });
+    });
+    r.on("error", e => (["EPIPE", "ECONNRESET"].includes((e as NodeJS.ErrnoException).code ?? "") ? undefined : reject(e)));
+    r.on("close", () => reject(new Error("the connection closed with no reply")));
+    r.flushHeaders();
+  });
+}
 const act = (a: object) => request("POST", "/api/action", Buffer.from(JSON.stringify(a)), { "content-type": "application/json" });
 const stored = () => fs.readdirSync(data("attachments")).filter(f => f !== ".gitignore");
 const MB = 1024 * 1024;
@@ -86,7 +102,7 @@ describe("a to-do's recordings (T229)", () => {
   it("takes up to 30 MB a recording and refuses past it, or anything that isn't one, with a plain message", async () => {
     const pad = (n: number) => Buffer.concat([clip("clip.mp4"), Buffer.alloc(n - clip("clip.mp4").length)]);
     expect((await upload(pad(30 * MB), "video/mp4")).status).toBe(200); // 30 MB exactly
-    const big = await upload(pad(31 * MB), "video/mp4");
+    const big = await tooBig(31 * MB, "video/mp4");
     expect([big.status, big.json.error]).toEqual([413, "That recording is 31 MB; the most is 30 MB"]);
     expect((await upload(PNG, "video/mp4")).json).toEqual({ ok: false, error: "That isn't a recording: recordings can be MP4, MOV or WebM, up to 30 MB" });
     expect((await upload(Buffer.from("hello"), "video/webm")).json.ok).toBe(false);
@@ -100,7 +116,7 @@ describe("a to-do's recordings (T229)", () => {
   it("images keep their 5 MB: a recording's 30 MB is for recordings only, and a video sent as an image is refused", async () => {
     const png = (n: number) => Buffer.concat([PNG, Buffer.alloc(n - PNG.length)]);
     expect((await upload(png(5 * MB), "image/png")).status).toBe(200);
-    const big = await upload(png(6 * MB), "image/png");
+    const big = await tooBig(6 * MB, "image/png");
     expect([big.status, big.json.error]).toEqual([413, "That image is 6 MB; the most is 5 MB"]);
     // a 6 MB image sent as a recording is no recording
     expect((await upload(png(6 * MB), "video/mp4")).json.error).toBe("That isn't a recording: recordings can be MP4, MOV or WebM, up to 30 MB");

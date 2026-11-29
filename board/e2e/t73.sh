@@ -2,7 +2,7 @@
 # T73's checks in one PC job: the harness suite and the board typecheck; the sample preview through t73-check.mjs into
 # <out>/t73 (PASS/FAIL, 2x captures); pair-check (the look/decide pairing, T36/T46, unchanged) into <out>/pair; and the
 # preview into <out>/preview (open it with ?origin).
-#   ringmaster heavy t73 --kind suite --on pc --out <out> sh board/e2e/t73.sh <out>
+#   ringmaster heavy t73 --kind capture --on pc --out <out> sh board/e2e/t73.sh <out>
 set -u
 out=${1:-out/t73}
 root=$(cd "$(dirname "$0")/../.." && pwd)

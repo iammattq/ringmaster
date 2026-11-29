@@ -11,8 +11,8 @@
 //   { "gpu": "hardware" | "software", "renderer": "…", "slots": 2, "workers": 12 }.
 // - On the PC: the working tree (HEAD plus any uncommitted changes, as a snapshot commit that moves no ref) is pushed to
 //   the project's bare repo ~/<repo>.git (`heavy.repo`, default the project's name; made on first use), checked out in
-//   ~/<repo> (slot 0) or ~/<repo>-<n>, dependencies installed when the lockfile changed (pnpm-lock.yaml: pnpm,
-//   package-lock.json: npm ci; `heavy.install` overrides), then the command runs in the same folder relative to the
+//   ~/<repo> (slot 0) or ~/<repo>-<n>, dependencies installed when a lockfile changed, the root's or one a folder down
+//   (pnpm-lock.yaml: pnpm, package-lock.json: npm ci, in each folder that has one; `heavy.install` overrides), then the command runs in the same folder relative to the
 //   repo, its output streamed back and its exit code returned. `--out <dir>` comes back to the same path on the laptop
 //   afterwards. TEST_ALL, TEST_WORKERS, CAPDIR and any variables named in HEAVY_ENV go with it.
 // - Slots: the laptop has one, the PC as many as its info file's "slots". The lock files (heavy*.lock in
@@ -49,6 +49,8 @@ import path from "node:path";
 import { CONFIG, MACHINE, NAME, STATE, WATCH } from "./paths.mjs";
 import { isMain, readJson, writeJson, localIso } from "./queue-lib.mjs";
 import { proc } from "./proc.mjs";
+import { PC_PUSH } from "./pre-push.mjs";
+import { ordinal } from "./board/waiting.mjs";
 
 export const KINDS = ["suite", "capture", "bench", "build"];
 const GPU_KINDS = ["capture", "bench"];
@@ -176,7 +178,6 @@ export function line(machine) {
   return live.sort(byAge);
 }
 
-const ordinal = (n) => (n === 1 ? "next in line" : `${n}${["th", "st", "nd", "rd"][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10 < 4 ? n % 10 : 0]} in line`);
 
 /** One free slot on the machine, without waiting; null if all are taken or a bench is at the gate. With a `ticket`, only
  *  the oldest waiting job gets a free slot. */
@@ -576,8 +577,10 @@ export const runLines = (cmd) => [
  *  pushed commit in the laptop slot's checkout, install if the lockfile changed, run the command. */
 export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, label, job = "", live = [], r = repo(), install = CONFIG.heavy?.install }) {
   const dir = slotDir(slot, r);
-  // the dependencies: the config's command, else by the lockfile there is; run when the lockfile changed
-  const how = install || 'if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile --reporter=silent; elif [ -f package-lock.json ]; then npm ci --silent; fi';
+  // the dependencies: the config's command (at the root), else by the lockfile there is, in the root and in each folder
+  // one level down that has its own (ringmaster's board/, T331); run when any of those lockfiles changed
+  const byLock = 'if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile --reporter=silent; elif [ -f package-lock.json ]; then npm ci --silent; fi';
+  const how = install || `for f in "\${dirs[@]}"; do echo "ringmaster heavy: installing in $f/" >&2; ( cd "$f" && ${byLock} ) || exit; done`;
   const lines = [
     "set -e",
     ...guardLines(),
@@ -591,8 +594,15 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
     `git fetch -q ~/${r}.git ${slotRef(slot)}`,
     "git checkout -q -f --detach FETCH_HEAD",
     "git clean -q -ffdx -e node_modules",
-    "h=$(cat pnpm-lock.yaml package-lock.json 2>/dev/null | sha256sum | cut -d' ' -f1)",
-    'if [ ! -d node_modules ] || [ "$(cat .git/heavy-lockfile 2>/dev/null)" != "$h" ]; then',
+    // the lockfiles: the root's and those one folder down; the [p] keeps a missing one out under nullglob
+    "shopt -s nullglob; lfs=([p]npm-lock.yaml [p]ackage-lock.json */[p]npm-lock.yaml */[p]ackage-lock.json); shopt -u nullglob",
+    // their names and contents, so a lockfile appearing, going or changing anywhere among them changes the hash
+    `h=$(for f in \${lfs[@]+"\${lfs[@]}"}; do echo "== $f"; cat "$f"; done | sha256sum | cut -d' ' -f1)`,
+    // the folders to install in: each with a lockfile, once (. for the root's); with the config's command, the root alone
+    install ? "dirs=(.)" : `dirs=(); for f in \${lfs[@]+"\${lfs[@]}"}; do d=.; if [[ "$f" == */* ]]; then d=\${f%/*}; fi; if [[ " \${dirs[*]} " != *" $d "* ]]; then dirs+=("$d"); fi; done`,
+    // one of them with no node_modules installs too (a new slot, a folder new since the last install)
+    'fresh=1; for f in "${dirs[@]}"; do [ -d "$f/node_modules" ] || fresh=; done',
+    'if [ -z "$fresh" ] || [ "$(cat .git/heavy-lockfile 2>/dev/null)" != "$h" ]; then',
     `  echo "ringmaster heavy: installing (the lockfile changed)" >&2; ( ${how} ) >&2; echo "$h" > .git/heavy-lockfile`,
     "fi",
   ];
@@ -615,11 +625,12 @@ function run(bin, args, opts = {}) {
 async function runPc(o, pc, top, slot, lostCard) {
   // HEAVY_COMMIT: run that commit, not the working tree (ringmaster sync builds the board page of a given ref)
   const snap = process.env.HEAVY_COMMIT ? { commit: git(["rev-parse", `${process.env.HEAVY_COMMIT}^{commit}`], { cwd: top }), dirty: false } : snapshot(top);
-  const gitEnv = { ...process.env, GIT_SSH_COMMAND: [sshBin(), ...SSH_OPTS].map(q).join(" ") };
   // the project's bare repo on the PC, made on first use
-  const r = repo();
+  const r = repo(), url = `${host()}:${r}.git`;
+  // the push check passes this push, to this URL only, when its host is the machine config's pc (T310)
+  const gitEnv = { ...process.env, GIT_SSH_COMMAND: [sshBin(), ...SSH_OPTS].map(q).join(" "), [PC_PUSH]: url };
   spawnSync(sshBin(), [...SSH_OPTS, host(), `test -d ~/${r}.git || git init -q --bare ~/${r}.git`], { stdio: ["ignore", "inherit", "inherit"] });
-  const push = spawnSync("git", ["push", "-q", "-f", `${host()}:${r}.git`, `${snap.commit}:refs/heads/${slotRef(slot)}`], { cwd: top, env: gitEnv, stdio: ["ignore", "inherit", "inherit"] });
+  const push = spawnSync("git", ["push", "-q", "-f", url, `${snap.commit}:refs/heads/${slotRef(slot)}`], { cwd: top, env: gitEnv, stdio: ["ignore", "inherit", "inherit"] });
   if (push.status !== 0) { console.error("ringmaster heavy: couldn't push the commit to the pc"); return 75; }
   const env = { HEAVY_MACHINE: "pc" };
   const names = [...FORWARD, ...(process.env.HEAVY_ENV ?? "").split(/[\s,]+/).filter(Boolean)];
@@ -658,12 +669,15 @@ async function runPc(o, pc, top, slot, lostCard) {
 
 const stateDir = () => process.env.HEAVY_STATE || STATE;
 const timesFile = () => path.join(stateDir(), "heavy-times.jsonl");
+/** Every recorded run, oldest first (T329: the board's estimates read them). */
+export function pastRuns() {
+  try { return fs.readFileSync(timesFile(), "utf8").trim().split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }); } catch { return []; }
+}
 export const fmt = (s) => s >= 60 ? `${Math.floor(s / 60)}m${String(Math.round(s % 60)).padStart(2, "0")}s` : `${s.toFixed(1)}s`;
 
 /** Records the run and returns the closing line: this time, beside the other machine's last time for the same command. */
 export function recordTime(entry) {
-  let rows = [];
-  try { rows = fs.readFileSync(timesFile(), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch {}
+  const rows = pastRuns();
   const other = entry.machine === "pc" ? "laptop" : "pc";
   const last = rows.filter((r) => r.cmd === entry.cmd && r.machine === other && r.code === 0).at(-1);
   fs.mkdirSync(stateDir(), { recursive: true });

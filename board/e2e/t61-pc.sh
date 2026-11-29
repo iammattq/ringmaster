@@ -1,6 +1,6 @@
 #!/bin/sh
 # T61's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t61 --kind suite --on pc --out <out> sh board/e2e/t61-pc.sh <out>
+#   ringmaster heavy t61 --kind capture --on pc --out <out> sh board/e2e/t61-pc.sh <out>
 # 1. the whole harness suite (vitest) into <out>/suite.txt;
 # 2. t61-check.mjs (the release warning's Prep next release and Not now) into <out>/t61;
 # 3. the board's sample checks (sample-check.mjs) into <out>/board-sample;

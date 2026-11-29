@@ -1,6 +1,6 @@
 #!/bin/sh
 # T88's checks and captures, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t88 --kind suite --on pc --out <out> sh board/e2e/t88-pc.sh <out> <before commit>
+#   ringmaster heavy t88 --kind capture --on pc --out <out> sh board/e2e/t88-pc.sh <out> <before commit>
 # <before commit>: the board before levain v0.4.0's parts (main before T88).
 # 1. the whole harness suite (vitest) into <out>/suite.txt;
 # 2. the board's checks: pc.sh into <out>/pc, sample-check.mjs into <out>/board-sample;

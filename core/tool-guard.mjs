@@ -21,7 +21,12 @@
 //     or turbo task named for tests (`test`, `test:all`, `check:test`: scriptKind);
 //   - builds: `pnpm|npm|yarn (run )?build[:x]`, `vite build`, `tsc -b|--build`, `next build`;
 //   - headless browsers: `playwright` (but `install`), `chromium|chrome … --headless`, node/sh running an `e2e/` script
-//     (the board's board/e2e/; not fixture-server.mjs, which only serves), node with playwright or puppeteer in the line.
+//     (the board's board/e2e/; not fixture-server.mjs, which only serves) or an `e2e/*.sh` run as the command itself,
+//     node with playwright or puppeteer in the line.
+// Refused, PC up or down: a browser script (any of the above) through `ringmaster heavy` as `--kind suite` or with no
+// --kind (T336): it goes as `--kind capture`, the captures line, so short test runs don't queue behind it in the suites
+// line. A member's `ringmaster heavy … --on pc` part is taken out whole before the rest is judged (heavyRuns), so the
+// lines of a quoted script it runs aren't read as the laptop's.
 // Refused unless it runs in the laptop's one slot (`ringmaster laptop <command>`, core/laptop.mjs, or inside any heavy
 // wrapper, which takes the same slot on the laptop), so every session and project takes its turn (T298): typechecks and
 // lint (`tsc`, `vue-tsc`, `svelte-check`, `eslint`, `biome`, `oxlint`, `stylelint`, `next lint`, a script or task named
@@ -88,7 +93,7 @@
 // like, `>` onto it, sed -i, tee, mv/cp onto it) is refused: `ringmaster done` adds a done line, `ringmaster status` sets
 // a `now`. Reading it is fine. So is one that writes the release plan, releases.json (T286): `ringmaster release plan`
 // changes it, a ready version's too.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { BOARD, CONFIG, PROJECT, STATE, TASKS } from "./paths.mjs";
@@ -281,6 +286,45 @@ export function commandText(command, subs = true) {
   return out;
 }
 
+/** The line's top-level parts outside quotes, as [start, end]: split at `&&`, `||`, `;`, `|` and newlines (T336). */
+function topParts(s) {
+  const parts = [];
+  let a = 0, q = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\\" && q !== "'") { i++; continue; }
+    if (q) { if (c === q) q = ""; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    const n = (s.startsWith("&&", i) || s.startsWith("||", i)) ? 2 : (c === ";" || c === "|" || c === "\n") ? 1 : 0;
+    if (n) { parts.push([a, i]); a = i + n; i += n - 1; }
+  }
+  parts.push([a, s.length]);
+  return parts;
+}
+
+/** Each `ringmaster heavy <label> [--kind k] [--on m] [--out dir] <command…>` in a line, read from its raw text so a
+ *  quoted script stays its command (`… --on pc sh -c "cd board && node e2e/x.mjs"`): { start, end } of its part, its
+ *  kind and machine (null when not given) and the command it runs. Not one inside `ringmaster laptop` (that's refused
+ *  as nested), nor one with a heredoc (its body is on the lines after: T336 doesn't read it). */
+export function heavyRuns(command) {
+  const s = String(command ?? ""), runs = [];
+  for (const [start, end] of topParts(s)) {
+    const part = s.slice(start, end);
+    if (part.includes("<<")) continue;
+    const toks = [...part.matchAll(/"(\\.|[^"\\])*"|'[^']*'|\S+/g)];
+    const r = toks.findIndex((t, i) => /(^|\/)ringmaster$/.test(t[0]) && toks[i + 1]?.[0] === "heavy");
+    if (r < 0 || toks.slice(0, r).some((t, i) => /(^|\/)ringmaster$/.test(t[0]) && toks[i + 1]?.[0] === "laptop")) continue;
+    const o = { kind: null, on: null, out: null };
+    let i = r + 3;
+    while (["--kind", "--on", "--out"].includes(toks[i]?.[0])) { o[toks[i][0].slice(2)] = toks[i + 1]?.[0] ?? null; i += 2; }
+    const bare = (v) => v?.replace(/^["']|["']$/g, "") ?? null;
+    // `head`: the line up to the label, as typed (`HEAVY_COMMIT=main bin/ringmaster heavy t58`); `out` as typed
+    const label = toks[r + 2];
+    if (toks[i] && label) runs.push({ start, end, kind: bare(o.kind), on: bare(o.on), out: o.out, head: part.slice(0, label.index + label[0].length).trim(), cmd: part.slice(toks[i].index).trim() });
+  }
+  return runs;
+}
+
 /** A package script's or turbo task's name read as what it runs (T298): a test run when a `:`/`-` part of it is test,
  *  tests or spec (`test`, `test:all`, `check:test`); a typecheck or lint when one is typecheck, types, tsc or lint
  *  (`typecheck`, `check:types`, `lint`). Else "". */
@@ -304,6 +348,23 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
   // the config's allow and allowCwd loosen everything but the PM's rules (D261: no release exception)
   const allowed = (rules.allowCwd ?? []).some(d => cwd === d || cwd.startsWith(d.replace(/\/$/, "") + "/")) || re(rules.allow).some(r => r.test(command));
   if (allowed && !isPm) return null;
+  // a browser script through ringmaster heavy is booked as a capture, never a suite or no kind (T336, D-tests): it would
+  // hold one of the PC's suite places for 5 to 30 minutes and a short test run would queue behind it (T332, R1). The
+  // PM's suite through heavy has its own refusal below.
+  const runs = heavyRuns(command);
+  for (const h of runs) {
+    if ((h.kind && h.kind !== "suite") || (isPm && h.kind === "suite")) continue;
+    // each piece of the job's command, so a browser after a test run counts (`sh -c "npx vitest run; node e2e/x.mjs"`)
+    const inner = [h.cmd, ...commandText(h.cmd).split(/&&|\|\||;|\||\n/)].map(c => laptopRefusal(c, cwd, {}, false, true)).find(x => x?.kind === "browser");
+    if (!inner) continue;
+    // the same line booked as a capture; with the PC down no --on pc (heavy refuses it: "asked for the pc, but …")
+    const on = h.on === "laptop" ? " --on laptop" : pcUp ? " --on pc" : "";
+    const fix = `${h.head} --kind capture${on}${h.out ? ` --out ${h.out}` : ""} ${h.cmd}`;
+    return { kind: "booking", why: inner.why, fix, booked: h.kind ?? "", pcUp };
+  }
+  // a member's `ringmaster heavy … --on pc` runs on the PC: take it out whole, so a quoted script's lines aren't judged
+  // as the laptop's (`sh -c "cd board && node e2e/x.mjs"` was refused as a browser on the laptop)
+  if (!isPm) for (const h of [...runs].reverse()) if (h.on === "pc") command = command.slice(0, h.start) + " true " + command.slice(h.end);
   const allowPart = re(rules.allowPart), deny = re(rules.deny), scripts = rules.scripts ?? [], wrappers = rules.wrappers ?? {};
   // the commands only (commandText): quoted text and heredoc bodies aren't run; each line, and each `&&`/`;`/`|` part, on its own
   for (const part of commandText(command).split(/&&|\|\||;|\||\n/)) {
@@ -377,12 +438,22 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
     if (p >= 0 && !["install", "install-deps", "--version", "-V", "--help", "-h"].includes(words[p + 1] ?? "")) heavy ??= no("browser", "playwright");
     const b = at(/(^|\/)(chromium(-browser)?|(google-)?chrome(-stable)?)$/);
     if (b >= 0 && words.some(w => w.startsWith("--headless"))) heavy ??= no("browser", `${words[b]} --headless`);
-    if (/^(node|tsx|bun|deno|sh|bash)$/.test(words[0] ?? "")) {
-      const e2e = words.find(w => /(^|\/)e2e\/[^/]+\.(m?js|ts|sh)$/.test(w) && !/(^|\/)fixture-server\.m?js$/.test(w));
+    // the program past plain prefixes (`env T75_QUICK=1 sh board/e2e/t75.sh`, T336); a browser script run as the
+    // command itself (`board/e2e/t58.sh out`)
+    const lead = words.find(w => !["env", "time", "nice", "nohup"].includes(w) && !/^\w+=/.test(w)) ?? "";
+    // not browsers (T336 review 2): fixture-server.mjs only serves; the board's suite.sh is the harness's vitest suite (a
+    // whole suite) and its preview.sh a build
+    const e2eScript = (w, ext) => new RegExp(String.raw`(^|\/)e2e\/[^/]+\.(${ext})$`).test(w) && !/(^|\/)fixture-server\.m?js$/.test(w);
+    const plain = (w) => /(^|\/)e2e\/(suite|preview)\.sh$/.test(w);
+    const p2 = plain(lead) ? lead : /^(sh|bash)$/.test(lead) ? words.find(plain) : undefined;
+    if (p2) heavy ??= p2.endsWith("suite.sh") ? no("suite", `${p2} (the vitest suite)`) : no("build", p2);
+    if (e2eScript(lead, "sh") && !plain(lead)) heavy ??= no("browser", lead);
+    if (/^(node|tsx|bun|deno|sh|bash)$/.test(lead)) {
+      const e2e = words.find(w => e2eScript(w, "m?js|ts|sh") && !plain(w));
       if (e2e) heavy ??= no("browser", e2e);
       // a script it reads (`-e '…'`, a heredoc or stdin) is code, not text: its own words count
       const code = words.some(w => /^(-e|-p|--eval|--print|<<H|-)$/.test(w));
-      if (/\b(playwright|puppeteer)\b/.test(code ? command : part)) heavy ??= no("browser", `${words[0]} with playwright`);
+      if (/\b(playwright|puppeteer)\b/.test(code ? command : part)) heavy ??= no("browser", `${lead} with playwright`);
     }
     const d = deny.findIndex(r => r.test(part));
     if (d >= 0) heavy ??= no("config", `the config's wholeSuite.deny: ${rules.deny[d]}`);
@@ -594,6 +665,12 @@ export function chainedGate(command) {
 /** The git options before a subcommand that take the next word. */
 const GIT_VALUE_OPTS = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"];
 const PUSH_VALUE_FLAGS = ["-o", "--push-option", "--repo", "--receive-pack", "--exec"];
+// git's own commands (an alias can't shadow one), so a line's `git <word>` needs an alias lookup only for another word
+const GIT_COMMANDS = new Set(("add am annotate apply archive bisect blame branch bundle cat-file check-ignore checkout cherry cherry-pick clean clone " +
+  "commit commit-tree config count-objects describe diff diff-files diff-index diff-tree difftool fetch for-each-ref format-patch fsck gc grep " +
+  "hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base merge-file mergetool mv name-rev notes pull push range-diff " +
+  "read-tree rebase reflog remote repack replace reset restore rev-list rev-parse revert rm shortlog show show-ref sparse-checkout stash status " +
+  "submodule switch symbolic-ref tag update-index update-ref var verify-commit version whatchanged worktree write-tree").split(" "));
 const words = (part) => (part.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map(w => w.replace(/^(["'])(.*)\1$/, "$2"));
 const gitAt = (dir, ...a) => { try { return execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
 /** A repository's shared git folder (worktrees of one repo share it), or "" outside one. */
@@ -620,40 +697,78 @@ const expandHome = (d) => { const h = process.env.HOME ?? "~"; const e = d.repla
  * main checked out. The config's `publicRepo` (T257, the project's public copy) counts as one of the project's own remotes.
  * `--all` and `--mirror` count too. A line with no "push" in it costs nothing (no git call).
  */
-export function pushesOtherMain(command, cwd = "", project = PROJECT, publicRepo = CONFIG.publicRepo) {
+/** Each `git push` in a line, in order: { at (the folder it runs in), args (its words after the flags' values), all
+ *  (`--all` or `--mirror`), mirror, tags, followTags (`--follow-tags`; `--no-follow-tags` false), repoFlag (`--repo`),
+ *  noVerify }. The folder follows any `cd <dir>` earlier in the line (a `( … )` subshell's cd ends with it) and the
+ *  push's own `git -C <dir>`. A git alias that pushes (`git p`, alias.p = push) is { at, alias, unresolved: why }: what it
+ *  sends isn't worked out here. A line with no "git" in it costs nothing (no git call); an alias is looked up only for
+ *  a word that isn't one of git's own commands. */
+export function pushCalls(command, cwd = "", project = PROJECT) {
   const line = String(command ?? "");
-  if (!/\bpush\b/.test(line)) return "";
+  const calls = [];
+  if (!/\bgit\b/.test(line)) return calls;
   let dir = cwd || project;
-  const own = commonDir(project);
-  // the project's own remotes, each as host/path or a real folder: a push to one of them is the project's own business
-  let ownRemotes;
-  const remoteKey = (r, base) => urlKey(r) || (remotePath(r) ? real(path.resolve(base, expandHome(remotePath(r)) || ".")) : "");
-  const ownRemote = (key) => (ownRemotes ??= new Set([...gitAt(project, "remote", "-v").split("\n").map(l => l.split(/\s+/)[1] ?? ""), publicRepo ?? ""].map(r => remoteKey(r, project)).filter(Boolean))).has(key);
   const outer = [];
   for (const raw of line.split(/&&|\|\||;|\n|\|/)) {
     let part = raw.trim();
     while (part.startsWith("(")) { outer.push(dir); part = part.slice(1).trim(); }
     const closes = (part.match(/\)\s*$/) ? part.match(/\)+\s*$/)[0].trim().length : 0);
     part = part.replace(/\)+\s*$/, "").trim();
-    const found = (() => {
+    (() => {
       const w = words(part);
-      if (w[0] === "cd" && w[1]) { const d = expandHome(w[1]); if (d) dir = path.resolve(dir, d); return ""; }
+      if (w[0] === "cd" && w[1]) { const d = expandHome(w[1]); if (d) dir = path.resolve(dir, d); return; }
       const g = w.findIndex(x => x === "git" || x.endsWith("/git"));
-      if (g < 0) return "";
+      if (g < 0) return;
       let at = dir, i = g + 1;
+      // config given on the line (-c, --config-env, GIT_CONFIG_* in the environment) can make an alias, or change what a
+      // push sends: a push or an unknown word with any is refused
+      // anywhere in the line (an earlier `export GIT_CONFIG_COUNT=…;` too); GIT_DIR/GIT_WORK_TREE, --git-dir and
+      // --work-tree point git at another repository than the one the guard checks
+      let conf = (/\b(?:GIT_CONFIG\w*|GIT_DIR|GIT_WORK_TREE)=/.exec(line) ?? [""])[0];
       while (i < w.length && w[i].startsWith("-")) {
         if (w[i] === "-C") at = path.resolve(at, expandHome(w[i + 1] ?? "") || ".");
+        if (/^--(?:git-dir|work-tree)(?:=|$)/.test(w[i])) conf ||= w[i];
+        if (w[i] === "-c" || w[i] === "--config-env") conf ||= `${w[i]} ${w[i + 1] ?? ""}`;
+        if (w[i].startsWith("--config-env=") || /^-c./.test(w[i])) conf ||= w[i];
         i += GIT_VALUE_OPTS.includes(w[i]) ? 2 : 1;
       }
-      if (w[i] !== "push") return "";
-      const args = [];
-      let all = false, repoFlag = "";
-      for (i++; i < w.length; i++) {
-        if (w[i] === "--all" || w[i] === "--mirror") { all = true; continue; }
-        if (w[i].startsWith("--repo=")) { repoFlag = w[i].slice(7); continue; }
-        if (w[i].startsWith("-")) { if (w[i] === "--repo") repoFlag = w[i + 1] ?? ""; if (PUSH_VALUE_FLAGS.includes(w[i])) i++; continue; }
-        args.push(w[i]);
+      if (conf && w[i] && (w[i] === "push" || !GIT_COMMANDS.has(w[i]))) {
+        calls.push({ at, unresolved: `"${conf}" on the line sets git config or points git at another repository, which can change what "git ${w[i]}" pushes, and the guard can't work that out: run it without (git push <remote> <branch>, from the repository's folder)` });
+        return;
       }
+      if (w[i] !== "push") {
+        if (!w[i] || GIT_COMMANDS.has(w[i])) return;
+        const alias = gitAt(at, "config", "--get", `alias.${w[i]}`);
+        if (/\bpush\b/.test(alias)) calls.push({ at, alias: w[i], unresolved: `"git ${w[i]}" is a git alias that pushes (${alias.slice(0, 80)}), and the guard can't tell what it sends: run git push itself` });
+        return;
+      }
+      const c = { at, args: [], all: false, mirror: false, tags: false, followTags: undefined, repoFlag: "", noVerify: false };
+      for (i++; i < w.length; i++) {
+        if (w[i] === "--all" || w[i] === "--branches" || w[i] === "--mirror") { c.all = true; c.mirror ||= w[i] === "--mirror"; continue; }
+        if (w[i] === "--tags") { c.tags = true; continue; }
+        if (w[i] === "--follow-tags" || w[i] === "--no-follow-tags") { c.followTags = w[i] === "--follow-tags"; continue; }
+        if (w[i] === "--no-verify") { c.noVerify = true; continue; }
+        if (w[i].startsWith("--repo=")) { c.repoFlag = w[i].slice(7); continue; }
+        if (w[i].startsWith("-")) { if (w[i] === "--repo") c.repoFlag = w[i + 1] ?? ""; if (PUSH_VALUE_FLAGS.includes(w[i])) i++; continue; }
+        c.args.push(w[i]);
+      }
+      calls.push(c);
+    })();
+    for (let c = 0; c < closes && outer.length; c++) dir = outer.pop();
+  }
+  return calls;
+}
+
+export function pushesOtherMain(command, cwd = "", project = PROJECT, publicRepo = CONFIG.publicRepo) {
+  const calls = pushCalls(command, cwd, project).filter(c => !c.unresolved);
+  if (!calls.length) return "";
+  const own = commonDir(project);
+  // the project's own remotes, each as host/path or a real folder: a push to one of them is the project's own business
+  let ownRemotes;
+  const remoteKey = (r, base) => urlKey(r) || (remotePath(r) ? real(path.resolve(base, expandHome(remotePath(r)) || ".")) : "");
+  const ownRemote = (key) => (ownRemotes ??= new Set([...gitAt(project, "remote", "-v").split("\n").map(l => l.split(/\s+/)[1] ?? ""), publicRepo ?? ""].map(r => remoteKey(r, project)).filter(Boolean))).has(key);
+  for (const { at, args, all, repoFlag } of calls) {
+    const found = (() => {
       const refspecs = repoFlag ? args : args.slice(1);
       // a destination of HEAD or @ (`git push origin HEAD`) is the branch checked out where the push runs, as with no refspec
       let head;
@@ -676,12 +791,52 @@ export function pushesOtherMain(command, cwd = "", project = PROJECT, publicRepo
       return theirs && theirs !== own ? at : "";
     })();
     if (found) return found;
-    for (let c = 0; c < closes && outer.length; c++) dir = outer.pop();
   }
   return "";
 }
 
-function main() {
+/** The private-data check's time on one line's pushes (T306): below the hook's own limits (Claude's 60s, an agy
+ *  member's 30s), so a slow check is refused here, saying why, rather than cut off by the hook's limit (which lets the
+ *  push through). */
+export const PUSH_CHECK_MS = 20_000;
+const PRE_PUSH = path.join(path.dirname(new URL(import.meta.url).pathname), "pre-push.mjs");
+
+/**
+ * T306: the private data a line's `git push`es would send (core/pre-push.mjs, the check git's pre-push hook runs, so a
+ * session hears it before git runs, `--no-verify` or not): the refs each push names, worked out here from the line and
+ * the local refs (the remote's tracking refs stand for what it has). [{ at, hits }] for each push with hits, and
+ * [{ at, refuse }] for each the guard can't check: a git alias that pushes, a wildcard refspec, --follow-tags, a check
+ * that fails or runs past `budget` ms. A push to a URL that isn't a named remote is left to the hook, which git tells.
+ */
+export async function pushPrivateHits(command, cwd = "", project = PROJECT, budget = PUSH_CHECK_MS) {
+  const calls = pushCalls(command, cwd, project);
+  if (!calls.length) return [];
+  const pp = await import("./pre-push.mjs");
+  const out = [];
+  const start = Date.now();
+  for (const c of calls) {
+    if (c.unresolved) { out.push({ at: c.at, refuse: c.unresolved }); continue; }
+    let r;
+    try { r = pp.refsOfPush(c.at, c.repoFlag || c.args[0] || "", c.repoFlag ? c.args : c.args.slice(1), c); }
+    catch (e) { out.push({ at: c.at, refuse: `the guard couldn't work out what it sends (${String(e.message).split("\n")[0]})` }); continue; }
+    if (r.unresolved) { out.push({ at: c.at, refuse: r.unresolved }); continue; }
+    if (r.unknown) continue;
+    // in a child, so the check has a time limit of its own
+    const left = budget - (Date.now() - start);
+    const run = left > 0 ? spawnSync(process.execPath, [PRE_PUSH, "guard", c.at], { input: JSON.stringify({ remote: r.remote, refs: r.refs }), encoding: "utf8", timeout: left, maxBuffer: 256 << 20 }) : { error: { code: "ETIMEDOUT" } };
+    if (run.error?.code === "ETIMEDOUT" || (run.signal && run.status === null)) {
+      out.push({ at: c.at, refuse: `the private-data check didn't finish within ${Math.round(budget / 1000)}s (a long run of unpushed commits), so the guard can't let it through: push fewer commits at a time, or ask the designer to push from a terminal, where git's pre-push hook checks it with no time limit` });
+      continue;
+    }
+    let hits;
+    try { if (run.error || run.status !== 0) throw new Error(String(run.error?.message ?? run.stderr ?? "").trim().split("\n").at(-1) || `exit ${run.status}`); hits = JSON.parse(run.stdout); }
+    catch (e) { out.push({ at: c.at, refuse: `the private-data check couldn't run (${String(e.message).split("\n")[0]})` }); continue; }
+    if (hits.length) out.push({ at: c.at, hits });
+  }
+  return out;
+}
+
+async function main() {
   let input = {};
   try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
   const isPm = process.env.RINGMASTER_PM === "1";
@@ -733,6 +888,14 @@ function main() {
     const other = pushesOtherMain(String(t.command ?? ""), input.cwd ?? "");
     if (other) return deny(`Don't push onto main in another project's repository (${other}): its main is its own PM's to merge, after its review (T201's Cobalt Warm went straight onto levain's main). Push your own branch there if you need to, never main, and send it to that project's PM (SendMessage to pm-<project>) to review and merge.`);
   }
+  if (input.tool_name === "Bash") {
+    // T306: every push's private-data check, before git runs (git's pre-push hook runs it again)
+    const found = await pushPrivateHits(String(t.command ?? ""), input.cwd ?? "");
+    if (found.length) {
+      const { report } = await import("./pre-push.mjs");
+      return deny(found.map(f => f.hits ? report(f.hits, 20).join("\n") : `Push refused (T306): ${f.refuse}; nothing was pushed.`).join("\n") + "\nDon't push with --no-verify to get past it.");
+    }
+  }
   if (input.tool_name === "Bash" && isPm) {
     const m = mergeCheck(String(t.command ?? ""), input.cwd ?? "");
     if (m?.deny) return deny(m.deny);
@@ -756,6 +919,12 @@ function main() {
     const no = laptopRefusal(String(t.command ?? ""), input.cwd ?? "", undefined, isPm);
     if (no?.kind === "pm") return deny(`The PM runs no tests and no typecheck (${no.why}): the member runs it on the PC and reports (D261). Read the member's report.`);
     if (no?.kind === "nested") return deny(`ringmaster laptop already holds the laptop's one slot, so a ${no.why} inside it waits for that slot behind itself, up to 30 minutes (T298): run the ${no.why} line on its own.`);
+    if (no?.kind === "booking") {
+      const was = no.booked === "suite" ? "As --kind suite it holds one of the PC's suite places, and short test runs queue behind it for 5 to 30 minutes."
+        : "With no --kind it runs as a plain job, outside the captures line (cap 4) where browser work waits its turn.";
+      const down = no.pcUp ? "" : " The PC is down, so it runs on the laptop now; the kind still books it as a capture.";
+      return deny(`A browser script (${no.why}) goes to the PC's captures line (T336): run ${no.fix} instead. ${was}${down}`);
+    }
     if (no?.kind === "slot") return deny(`The laptop runs this one at a time, in its one slot shared by every session and project (${no.why}; T298): run it as ringmaster laptop <the same command>. It waits its turn and says so.`);
     if (no) {
       const [what, kind] = KINDS[no.kind];

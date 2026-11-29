@@ -117,6 +117,43 @@ export const PM_PROJECT = os.homedir() + "/.claude/projects/" + PROJECT.replace(
 /** A path as the PM reads it in a message: relative to the project when inside it. */
 export const rel = p => (PROJECT && p.startsWith(PROJECT + "/") ? p.slice(PROJECT.length + 1) : p);
 
+/** A board row's worktree (`tree`) as a full path. Rows hold it relative to the project's main checkout (T311:
+ *  "../<name>-team/eng1"), so a data folder kept in the repo carries no home path; an older row's full path is read as
+ *  it is. "" for none; a relative row with no project to resolve it against is returned as it is. */
+export const treeAt = (tree, root = PROJECT) => (!tree ? "" : path.isAbsolute(tree) || !root ? tree : path.resolve(root, tree));
+/** A worktree as a board row holds it (T311): relative to the project's main checkout. */
+export const treeRow = (tree, root = PROJECT) => (!tree || !root || !path.isAbsolute(tree) ? tree : path.relative(root, tree) || ".");
+
+/** A look's file fields (T314): each holds a path or URL. */
+export const LOOK_FILES = ["screenshot", "target", "recording"];
+const isUrl = p => /^https?:\/\//.test(p);
+/** A look's file (its screenshot, target or recording) as a full path (T314). A look holds it relative to the project,
+ *  or under the home folder as `~/…`, so a data folder that is pushed carries no home path; an older look's full path
+ *  (or file:// URL) is read as it is. A web address, and a relative path with no project to resolve it against, come
+ *  back as they are. */
+export function lookAt(p, root = PROJECT, home = os.homedir()) {
+  if (typeof p !== "string" || !p || isUrl(p)) return p;
+  const s = p.startsWith("file://") ? p.slice(7) : p;
+  if (s === "~" || s.startsWith("~/")) return home + s.slice(1);
+  return path.isAbsolute(s) || !root ? s : path.resolve(root, s);
+}
+/** A look's file as the queue holds it (T314): relative to the project when inside it, `~/…` when under the home folder,
+ *  else as given. A web address and an already relative or `~` path are left as they are. */
+export function lookRow(p, root = PROJECT, home = os.homedir()) {
+  if (typeof p !== "string" || !p || isUrl(p)) return p;
+  const s = p.startsWith("file://") ? p.slice(7) : p;
+  if (!path.isAbsolute(s)) return p;
+  if (root && (s === root || s.startsWith(root + "/"))) return path.relative(root, s) || ".";
+  if (home && home !== "/" && (s === home || s.startsWith(home + "/"))) return "~" + s.slice(home.length);
+  return p;
+}
+/** Queue `q` with every look's files in the queue's form (lookRow): each queue write passes through it, so an older
+ *  look's full path is rewritten on the next save (T314, as T311's board rows). Changes `q` in place and returns it. */
+export function tidyLooks(q, root = PROJECT, home = os.homedir()) {
+  for (const l of Array.isArray(q?.look) ? q.look : []) for (const k of LOOK_FILES) if (typeof l?.[k] === "string") l[k] = lookRow(l[k], root, home);
+  return q;
+}
+
 /** Stops a script that needs a project when there is none. */
 export function needProject() {
   if (PROJECT) return;

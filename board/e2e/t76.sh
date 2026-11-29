@@ -2,7 +2,7 @@
 # T76's checks in one PC job: the harness suite and the board typecheck; the sample preview through t76-check.mjs into
 # <out>/t76 (PASS/FAIL, captures, the burst and orbit frames); sample-check (the switcher and the phone's bar) into
 # <out>/sample; and the preview into <out>/preview.
-#   ringmaster heavy t76 --kind suite --on pc --out <out> sh board/e2e/t76.sh <out>
+#   ringmaster heavy t76 --kind capture --on pc --out <out> sh board/e2e/t76.sh <out>
 set -u
 out=${1:-out/t76}
 root=$(cd "$(dirname "$0")/../.." && pwd)

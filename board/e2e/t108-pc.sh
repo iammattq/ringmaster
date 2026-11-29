@@ -1,6 +1,6 @@
 #!/bin/sh
 # T108's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t108 --kind suite --on pc --out <out> sh board/e2e/t108-pc.sh <out>
+#   ringmaster heavy t108 --kind capture --on pc --out <out> sh board/e2e/t108-pc.sh <out>
 # 1. the harness's whole suite (vitest) into <out>/suite.txt;
 # 2. on the sample build: t108-check.mjs (the laptop's switch, the rules) into <out>/t108, t59-check.mjs (the bell) into
 #    <out>/t59, t75-check.mjs (the notice cards) into <out>/t75;

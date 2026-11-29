@@ -1,6 +1,6 @@
 #!/bin/sh
 # T149's checks and captures, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t149 --kind suite --on pc --out <out> sh board/e2e/t149-pc.sh <out> <before commit>
+#   ringmaster heavy t149 --kind capture --on pc --out <out> sh board/e2e/t149-pc.sh <out> <before commit>
 # <before commit>: main before T149 (levain da2faa6). The suite (suite.sh) into <out>/suite.txt; the board typecheck
 # into <out>/types.txt; sample-check.mjs on this tree's sample build into <out>/sample; t149-capture.mjs (the phone
 # header, the open drawer, the drawer after Releases; 402, dark and light) into <out>/captures.

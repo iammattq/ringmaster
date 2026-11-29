@@ -2,7 +2,7 @@
 # T79's checks in one PC job: the harness suite and the board typecheck; this tree's sample preview and main's
 # (T79_MAIN, a commit; its api.ts taken from this tree so ?pair works there too) through t79-check.mjs into <out>/t79
 # (PASS/FAIL, 2x captures beside main's); and the preview into <out>/preview.
-#   T79_MAIN=<commit> HEAVY_ENV=T79_MAIN ringmaster heavy t79 --kind suite --on pc --out <out> sh board/e2e/t79.sh <out>
+#   T79_MAIN=<commit> HEAVY_ENV=T79_MAIN ringmaster heavy t79 --kind capture --on pc --out <out> sh board/e2e/t79.sh <out>
 set -u
 out=${1:-out/t79}
 main=${T79_MAIN:?set T79_MAIN to the main commit}

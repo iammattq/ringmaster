@@ -1,6 +1,6 @@
 #!/bin/sh
 # T185's checks and captures (the startup page, Cut), in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t185 --kind suite --on pc --out <out> sh board/e2e/t185-pc.sh <out> <main commit>
+#   ringmaster heavy t185 --kind capture --on pc --out <out> sh board/e2e/t185-pc.sh <out> <main commit>
 # 1. this tree's page (pnpm build): t185-check.mjs into <out>/after (the -after.png of each pair, strips, videos);
 # 2. <main commit>'s page (git archive, built in a temp dir): t185-check.mjs before into <out>/before (the -before.png);
 # 3. the suite (suite.sh) into <out>/suite.txt, the board typecheck into <out>/types.txt;

@@ -4,7 +4,7 @@ import { hiddenOf } from "./screen.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { HARNESS, MACHINE_FILE, projectPaths, stateFor } from "../paths.mjs";
+import { HARNESS, MACHINE_FILE, lookAt, projectPaths, stateFor } from "../paths.mjs";
 import { checkLooks } from "../looks.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { notDismissed, readJson } from "../queue-lib.mjs";
@@ -23,6 +23,7 @@ import { questionsFor, settleIdeas } from "./questions.mjs";
 import { bell, isViewed, pruneViewed, viewedFile } from "./actions.mjs";
 import { poolNames, poolSize, poolSource } from "../pool.mjs";
 import { askedFor, readAsked, readDismissed, releasesFor, warningRun } from "../release.mjs";
+import { prsFor, withPrs } from "./prs.mjs";
 import { waitsOf } from "./waiting.mjs";
 import { readRepeat } from "./notify.mjs";
 
@@ -80,7 +81,7 @@ const stamp = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; 
 function forYou(p) {
   const queue = { decide: [], look: [], run: [], ...readJson(p.queue, {}) };
   const seen = stateFor(p.name) + "/look-screenshots.json";
-  const shots = (Array.isArray(queue.look) ? queue.look : []).map(l => String(l.screenshot ?? "")).map(x => (x.startsWith("file://") ? x.slice(7) : x)).map(x => (path.isAbsolute(x) ? x : path.join(p.project, x)));
+  const shots = (Array.isArray(queue.look) ? queue.look : []).map(l => lookAt(String(l.screenshot ?? ""), p.project));
   const key = [p.queue, p.answers, seen, viewedFile(p.name), ...shots].map(stamp).join(",") + "|" + shots.join(",");
   const had = stacks.get(p.project);
   if (had?.key === key) return had.n;
@@ -258,9 +259,14 @@ export function readState(root, { readOnly = false } = {}) {
   // a look that fails the gate (core/looks.mjs) isn't shown: the board says why instead
   const { bad } = checkLooks(queue, { root: p.project, seen: stateFor(p.name) + "/look-screenshots.json" });
   if (Object.keys(bad).length) { queue.hidden = bad; queue.look = queue.look.filter(l => !(l.id in bad)); }
+  // each merge card's PR (T321)
+  Object.assign(queue, withPrs(queue, stateFor(p.name)));
   const work = teamOf(readBoard(p.board), p);
   const taken = readJson(p.taken, []);
   const completed = completedFor(p, gits.get(root), ids.done);
+  // PRs and releases per day, week and month (T321), shown in Releases
+  const prs = prsFor(p, stateFor(p.name), (completed.releases ?? []).map(r => r.date));
+  if (prs) completed.prs = prs;
   // the release plan (T44), and Your work's warning past 10 unreleased lines (its "Not now" and "Prep next release"
   // memories are its own, T61)
   const releases = releasesFor(p, gits.get(root), completed.lines);

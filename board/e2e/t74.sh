@@ -3,7 +3,7 @@
 # (T74_MAIN, a commit; its api.ts taken from this tree so ?held works there too) through t74-check.mjs into <out>/t74
 # (PASS/FAIL, 2x captures beside main's); the checks that look at the fold (t57, t52, progress) into <out>/<name>; and
 # the preview into <out>/preview.
-#   T74_MAIN=<commit> HEAVY_ENV=T74_MAIN ringmaster heavy t74 --kind suite --on pc --out <out> sh board/e2e/t74.sh <out>
+#   T74_MAIN=<commit> HEAVY_ENV=T74_MAIN ringmaster heavy t74 --kind capture --on pc --out <out> sh board/e2e/t74.sh <out>
 set -u
 out=${1:-out/t74}
 main=${T74_MAIN:?set T74_MAIN to the main commit}

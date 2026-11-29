@@ -1,6 +1,6 @@
 #!/bin/sh
 # T153's checks and captures (the phone menu's Work board row), in one job on the PC:
-#   ringmaster heavy t153 --kind suite --on pc --out <out> sh board/e2e/t153-pc.sh <out>
+#   ringmaster heavy t153 --kind capture --on pc --out <out> sh board/e2e/t153-pc.sh <out>
 # The suite (suite.sh) into <out>/suite.txt; the board typecheck into <out>/types.txt; sample-check.mjs on this tree's
 # sample build into <out>/sample; t153-capture.mjs (the open drawer at 402, dark and light, and the work board after
 # Work board from Releases) into <out>/captures. (t151-capture.mjs counts four menu rows, so it no longer applies.)

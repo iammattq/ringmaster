@@ -3,7 +3,7 @@
 # (T52_MAIN, a commit) through t52-check.mjs into <out>/t52 (PASS/FAIL, contrast, captures beside main's); T33's
 # progress-check.mjs into <out>/progress; the board's interaction checks (pc.sh) into <out>/wb2; and the preview into
 # <out>/preview.
-#   T52_MAIN=<commit> HEAVY_ENV=T52_MAIN ringmaster heavy t52 --kind suite --on pc --out <out> sh board/e2e/t52.sh <out>
+#   T52_MAIN=<commit> HEAVY_ENV=T52_MAIN ringmaster heavy t52 --kind capture --on pc --out <out> sh board/e2e/t52.sh <out>
 set -u
 out=${1:-out/t52}
 main=${T52_MAIN:?set T52_MAIN to the main commit}
