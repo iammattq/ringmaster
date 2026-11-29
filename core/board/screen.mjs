@@ -1,24 +1,35 @@
 // Hidden members' screens (T289): a member `ringmaster team` started hidden runs in a tmux session (core/open-window
 // --tmux), which its registry entry names (STATE/sessions.json, `tmux: { server, session }`). The board's Watch shows that
 // session's screen (GET /api/screen), read-only; Open terminal attaches a real terminal to it (POST /api/terminal), from
-// the laptop only.
+// the laptop only. The PM too (T346): `ringmaster pm` runs it in a tmux session of its own, which <state>/pm.json names
+// (core/pm-restart.mjs recordPm), listed here as PM_WATCH while that very process runs.
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { stateFor } from "../paths.mjs";
 import { readJson } from "../queue-lib.mjs";
+import { proc } from "../proc.mjs";
 
 const OPEN_WINDOW = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "open-window");
 const TMUX = () => process.env.RINGMASTER_BOARD_TMUX || "tmux";
 
-/** The project's hidden members: name → its tmux { server, session }, from the registry. No prototype, so a member
- *  named like an Object method (`constructor`, `toString`) is simply not there. */
-export function hiddenOf(name) {
+/** The name the PM is watched by (T346): its In progress card's, the board's `PM`. */
+export const PM_WATCH = "PM";
+const isTmux = (t) => Boolean(t) && typeof t.server === "string" && typeof t.session === "string";
+
+/** The project's hidden members: name → its tmux { server, session }, from the registry; and the PM (PM_WATCH) when
+ *  <state>/pm.json names its tmux session and the process it records still runs (the same start time: not a reused
+ *  pid). No prototype, so a member named like an Object method (`constructor`, `toString`) is simply not there.
+ *  `p`: core/proc.mjs (tests). */
+export function hiddenOf(name, p = proc) {
   const out = Object.create(null);
-  for (const e of readJson(stateFor(name) + "/sessions.json", {}).members ?? []) {
+  const state = stateFor(name);
+  for (const e of readJson(state + "/sessions.json", {}).members ?? []) {
     const t = e?.tmux;
-    if (typeof e?.name === "string" && t && typeof t.server === "string" && typeof t.session === "string") out[e.name] = { server: t.server, session: t.session };
+    if (typeof e?.name === "string" && isTmux(t)) out[e.name] = { server: t.server, session: t.session };
   }
+  const pm = readJson(state + "/pm.json", null);
+  if (isTmux(pm?.tmux) && Number(pm.pid) > 0 && pm.start && p.alive(Number(pm.pid), pm.start)) out[PM_WATCH] = { server: pm.tmux.server, session: pm.tmux.session };
   return out;
 }
 

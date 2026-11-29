@@ -4,14 +4,15 @@
 //   const form = await openAdd(p, 'idea');          // the idea's form (a locator), its field focused
 //   await form.getByRole('button', { name: 'Add', exact: true }).click();   // sends and closes
 //   await closeAdd(p);                               // Escape to the list, Escape closed
-// ids: 'task' (field #add-task-text, verb Queue), 'idea' (#add-todo-text, Add), 'question' (#add-question-text, Ask).
+// ids: 'task' (field #add-task-text, verb Queue), 'idea' (#add-todo-text, Add), 'question' (#add-question-text, Ask),
+// 'brainstorm' (#add-brainstorm-text, Start; T339).
 // `press` is how to press a locator (a tap on the phone): (locator) => Promise.
 const pause = ms => new Promise(r => setTimeout(r, ms));
 
 export const MENU = '[data-fab-menu]';
 export const TRIGGER = '[data-fab-trigger]';
-export const FIELD = { task: '#add-task-text', idea: '#add-todo-text', question: '#add-question-text' };
-export const VERB = { task: 'Queue', idea: 'Add', question: 'Ask' };
+export const FIELD = { task: '#add-task-text', idea: '#add-todo-text', question: '#add-question-text', brainstorm: '#add-brainstorm-text' };
+export const VERB = { task: 'Queue', idea: 'Add', question: 'Ask', brainstorm: 'Start' };
 
 export const isOpen = async p => (await p.locator(MENU).getAttribute('data-open')) === 'true';
 export const levelOf = p => p.locator(MENU).getAttribute('data-level');

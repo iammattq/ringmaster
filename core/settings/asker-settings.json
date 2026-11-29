@@ -1,0 +1,59 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash",
+      "Edit",
+      "Write",
+      "MultiEdit",
+      "NotebookEdit",
+      "Agent",
+      "WebFetch",
+      "WebSearch",
+      "Read(~/.ssh/**)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.kube/**)",
+      "Read(~/.azure/**)",
+      "Read(~/.config/gh/**)",
+      "Read(~/.config/gcloud/**)",
+      "Read(~/.config/op/**)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.netrc)",
+      "Read(~/.git-credentials)",
+      "Read(~/.npmrc)",
+      "Read(~/.pypirc)",
+      "Read(~/.docker/config.json)",
+      "Read(~/.password-store/**)",
+      "Read(~/.local/share/keyrings/**)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(**/id_rsa*)",
+      "Read(**/id_ed25519*)",
+      "Read(**/id_ecdsa*)",
+      "Read(/proc/**)",
+      "Read(~/.claude/**)",
+      "Read(~/.config/**)",
+      "Read(**/.envrc)",
+      "Read(**/.dev.vars*)",
+      "Read(**/*.keystore)",
+      "Read(**/*.jks)",
+      "Read(**/credentials.json)",
+      "Read(**/service-account*.json)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/tool-guard.mjs\" || exit 2"
+          }
+        ]
+      }
+    ]
+  }
+}

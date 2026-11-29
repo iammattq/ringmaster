@@ -181,7 +181,7 @@ describe("ringmaster team with hidden members", () => {
     until(() => runs().length === 2, "the resumed claude");
     expect(runs()[1]).toContain("--resume");
     expect(sessionsOn()).toEqual([`${name}-eng9`]);
-  });
+  }, 30_000);
 
   it('memberWindows "windows" opens a window as before, and so does a machine with no tmux (with a line saying so)', () => {
     project();

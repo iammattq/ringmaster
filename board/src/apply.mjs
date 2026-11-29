@@ -13,20 +13,22 @@ export const lastOf = (q) => q.thread?.at(-1) ?? q;
 export function pmAnswer(state, id, text, now = new Date().toISOString()) {
   const s = structuredClone(state), root = (s.questions ?? []).find(q => q.id === id);
   if (!root) return null;
+  // a brainstorm (T339) is never archived by a Make: the card is listed on the answer it came from (`from`, else its first)
+  const listOn = (field, id) => { const on = (root.thread ?? []).find(x => x.id === root.from) ?? root; on[field] = [...(on[field] ?? []), id]; delete root.from; };
   if (root.writing) {
     delete root.writing;
     s.ids.last.T++;
-    root.idea = 'T' + s.ids.last.T;
-    root.archived ??= now;
-    s.todo.push({ at: now, text, id: root.idea, question: root.id, ...(root.images?.length ? { images: root.images } : {}) });
+    if (root.brainstorm) listOn('ideas', 'T' + s.ids.last.T);
+    else { root.idea = 'T' + s.ids.last.T; root.archived ??= now; }
+    s.todo.push({ at: now, text, id: 'T' + s.ids.last.T, question: root.id, ...(root.images?.length ? { images: root.images } : {}) });
     return { ...s, at: now };
   }
   if (root.writingTask) {
     delete root.writingTask;
     s.ids.last.T++;
-    root.task = 'T' + s.ids.last.T;
-    root.archived ??= now;
-    s.next.push({ at: now, text, id: root.task, question: root.id, ...(root.images?.length ? { images: root.images } : {}) });
+    if (root.brainstorm) listOn('tasks', 'T' + s.ids.last.T);
+    else { root.task = 'T' + s.ids.last.T; root.archived ??= now; }
+    s.next.push({ at: now, text, id: 'T' + s.ids.last.T, question: root.id, ...(root.images?.length ? { images: root.images } : {}) });
     return { ...s, at: now };
   }
   const last = lastOf(root);
@@ -201,14 +203,16 @@ export function apply(state, a, now = new Date().toISOString()) {
         const make = a.makeIdea !== undefined ? 'idea' : a.makeTask !== undefined ? 'task' : '';
         const root = (s.questions ?? []).find(q => q.id === id || (q.thread ?? []).some(x => x.id === id));
         if (!root) return { error: `no question ${id}` };
-        const made = make ? (root[make] ? make : '') : root.idea ? 'idea' : root.task ? 'task' : '';
+        // a brainstorm (T339) makes any number of cards, from any answer in it, and stays open for Respond
+        const made = root.brainstorm ? '' : make ? (root[make] ? make : '') : root.idea ? 'idea' : root.task ? 'task' : '';
         if (made) return { error: `${root.id} is already ${made} ${root[made]}` };
-        if (root.archived && !(make && (root.idea || root.task))) return { error: `${root.id} is archived: unarchive it first` };
-        if (!lastOf(root).answer) return { error: `${root.id} is waiting on the PM` };
+        if (root.archived && (root.brainstorm || !(make && (root.idea || root.task)))) return { error: `${root.id} is archived: unarchive it first` };
+        if (!lastOf(root).answer) return { error: `${root.id} is waiting on its answer` };
         if (make === 'task' ? root.writingTask : make === 'idea' ? root.writing : root.writing || root.writingTask) return { error: `${root.id}'s ${make || (root.writing ? 'idea' : 'task')} is being written` };
         if (make) {
           s.ids.last.Q++;
           root[make === 'idea' ? 'writing' : 'writingTask'] = now;
+          if (root.brainstorm && id !== root.id && (root.thread ?? []).some(x => x.id === id && x.answer)) root.from = id;
           break;
         }
         const text = String(a.text ?? '').trim();
@@ -226,7 +230,7 @@ export function apply(state, a, now = new Date().toISOString()) {
       const images = Array.isArray(a.images) ? [...new Set(a.images)] : [];
       if (images.length > 4) return { error: 'A question holds 4 images at most' };
       s.ids.last.Q++;
-      s.questions = [...(s.questions ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, ...(images.length ? { images } : {}) }];
+      s.questions = [...(s.questions ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, ...(images.length ? { images } : {}), ...(a.brainstorm === true ? { brainstorm: true } : {}) }];
       break;
     }
     case 'question-done': {

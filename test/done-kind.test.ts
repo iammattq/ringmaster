@@ -61,7 +61,7 @@ beforeEach(() => {
   write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] });
   write(dir + "/machine.json", {});
 });
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
 describe("ringmaster done", () => {
   it("refuses a line with no kind, naming the three, and writes nothing", () => {

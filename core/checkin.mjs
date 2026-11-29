@@ -11,18 +11,20 @@
 // with a `tree`), each person's `now`, whether the board is stale (over 15 minutes), the designer's answers waiting
 // (decisions-answers.json; not those the doorbell already rang, STATE/bell-rung.json and bell-cleared.json), the watchdog's alarms (watch.json runs), and the PC's jobs (heavy-times.jsonl's last 5 lines, pc-down),
 // and the held cards that can start (T125, `canStart`): one line each, kept in the snapshot so it rings once per state;
+// the asker's open asks to the PM (T339, asker-asks.jsonl: a line, which rings, per new ask),
 // and the open release PRs' checks (T309, `publishing`): a line, which rings, when they pass or fail; the same for the
 // open merge PRs on the dev repo (T321, `pulls`).
 // It is saved only when something changed, so "since" is the time of the last change. Exits 0 either way.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { ANSWERS, BOARD, INBOX, NEXT, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
+import { ANSWERS, BOARD, DATA, INBOX, NEXT, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { leadingCodes } from "./board/progress.mjs";
 import { finishedCodes } from "./tiers.mjs";
 import { prChecks } from "./publish.mjs";
 import { pollChecks } from "./pr.mjs";
+import { openAsks } from "./asker.mjs";
 
 const FILE = () => `${STATE}/checkin.json`;
 const STALE_MIN = 15;
@@ -61,7 +63,8 @@ export function snapshot(now = Date.now()) {
   const answers = readJson(ANSWERS, {}) ?? {};
   const times = lines(`${process.env.HEAVY_STATE || STATE}/heavy-times.jsonl`);
   const down = readJson(`${process.env.HEAVY_STATE || STATE}/pc-down.json`, {}).since ?? null;
-  return { at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, pc: { last: times.slice(-5), down }, canStart: held, publishing: publishing(), pulls: pollChecks() };
+  const asks = Object.fromEntries(openAsks({ data: DATA }).map(x => [`${x.id} ${x.at}`, x.text]));
+  return { at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, publishing: publishing(), pulls: pollChecks() };
 }
 
 /** The open release PRs' checks (T309): { <v>: { pr, url, state: pass | fail | pending | unknown, failed } } for each
@@ -158,6 +161,12 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
   for (const [id, text] of Object.entries(b.answers)) {
     if (a.answers?.[id] === text || rang.cleared.includes(id) || rang.rung[id] === String(text).trim()) continue;
     out.push(`answered ${id}: ${cut(text)}`);
+  }
+  // the asker's one-line ask (T339): once per ask; it has no time, so it rings whenever it's new (the asker waits 30 min)
+  for (const [key, text] of Object.entries(b.asks ?? {})) {
+    if (key in (a.asks ?? {})) continue;
+    const id = key.split(" ")[0];
+    out.push(`asker question: ${id}: ${cut(text)} (answer: ringmaster reply asker ${id} "<answer>")`);
   }
   for (const [id, title] of Object.entries(b.runs)) if (a.runs?.[id] !== title) out.push(`alarm: ${cut(title)}`);
   for (const id of Object.keys(a.runs ?? {})) if (!(id in b.runs)) out.push(`alarm cleared: ${cut(a.runs[id])}`);

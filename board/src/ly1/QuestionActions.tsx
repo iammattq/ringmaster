@@ -4,7 +4,7 @@ import { Button } from '@levain/ui-react';
 import type { BoardQuestion, Todo } from '../../../core/types';
 import { lastOf } from '../apply.mjs';
 import { AnswerLetters, parseOptions } from '../options';
-import { ReplyBox } from './QuestionThread';
+import { ReplyBox, type Message } from './QuestionThread';
 import { ThinkingMark } from './ThinkingMark';
 
 /** An idea's link back to the question it was made from (T69): a tap opens the question and its answer. */
@@ -26,6 +26,34 @@ export function FromQuestion({ id, known, onOpen }: { id: string; known: boolean
  * show (a lost turn never strands the thread), the box off; once made into either, no box; an archived question is
  * read only: Unarchive, the links, and the other Make while it wasn't made.
  */
+/**
+ * A brainstorm's Make an idea and Make a task (T339, D-T339), under each of its answers: as many as the designer likes,
+ * each card made from that answer and listed under it (`ideas`, `tasks`); the brainstorm stays on its list. One card is
+ * written at a time: while one is, both are off. An archived brainstorm shows only the links.
+ */
+export function BrainstormMakes({ m, q, cardOf, onOpenIdea, makeIdea, makeTask }: {
+  m: Message; q: BoardQuestion; cardOf: (id: string) => Todo | undefined; onOpenIdea: (id: string) => void
+  makeIdea: (from: string) => void; makeTask: (from: string) => void
+}) {
+  const of = m.of;
+  if (!of) return null;
+  const made = [...(of.ideas ?? []).map(id => ['idea', id] as const), ...(of.tasks ?? []).map(id => ['task', id] as const)];
+  const busy = !!(q.writing || q.writingTask);
+  return (
+    <div className="flex flex-wrap items-center gap-3xs pt-3xs" data-brainstorm-makes={of.id}>
+      {!q.archived && <>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => makeIdea(of.id)} data-make-idea={q.writing ? 'writing' : undefined}>Make an idea</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => makeTask(of.id)} data-make-task={q.writingTask ? 'writing' : undefined}>Make a task</Button>
+      </>}
+      {made.map(([kind, id]) => (
+        <span key={id} className="type-body-sm ml-xs text-[var(--color-text-muted)]" data-question-made={kind}>
+          Made into {cardOf(id) ? <button type="button" className="ref-button" onClick={() => onOpenIdea(id)}>{kind} {id}</button> : <>{kind} {id}</>}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export function QuestionActions({ q, idea, task, onOpenIdea, archive, unarchive, dismiss, makeIdea, makeTask, respond }: {
   q: BoardQuestion; idea?: Todo; task?: Todo; onOpenIdea: (id: string) => void
   archive: () => void; unarchive: () => void; dismiss: () => void; makeIdea: () => void; makeTask: () => void; respond: (text: string) => Promise<boolean>
@@ -40,6 +68,27 @@ export function QuestionActions({ q, idea, task, onOpenIdea, archive, unarchive,
   const made = !!(q.idea || q.task);
   const ideaButton = !q.idea && <Button size="sm" variant="primary" disabled={!!q.writing} onClick={makeIdea} data-make-idea={q.writing ? 'writing' : undefined}>{q.writing ? <><ThinkingMark />Writing…</> : 'Make an idea'}</Button>;
   const taskButton = !q.task && <Button size="sm" variant={q.idea ? 'primary' : 'outline'} disabled={!!q.writingTask} onClick={makeTask} data-make-task={q.writingTask ? 'writing' : undefined}>{q.writingTask ? <><ThinkingMark />Writing…</> : 'Make a task'}</Button>;
+  // a brainstorm (T339): its Makes sit under each answer (BrainstormMakes); here Archive, Dismiss and the reply box,
+  // which stays while it's open, however many cards it made
+  if (q.brainstorm) {
+    if (q.archived) return (
+      <div className="flex flex-wrap items-center gap-3xs" data-question-actions="archived">
+        <Button size="sm" variant="outline" onClick={unarchive}>Unarchive</Button>
+      </div>
+    );
+    const last = lastOf(q), waiting = !last.answer;
+    const options = waiting ? [] : parseOptions(last.answer!.text).options;
+    return (
+      <div className="space-y-xs" data-question-foot>
+        {options.length > 0 && <AnswerLetters options={options} respond={respond} />}
+        <div className="flex flex-wrap items-center gap-3xs" data-question-actions={waiting ? 'waiting' : 'answered'}>
+          <Button size="sm" variant="outline" onClick={archive}>Archive</Button>
+          <Button size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>
+        </div>
+        <ReplyBox id={q.id} respond={respond} waiting={waiting} writing={q.writing ? 'idea' : q.writingTask ? 'task' : undefined} turns={q.thread?.length ?? 0} />
+      </div>
+    );
+  }
   // archived: Unarchive; the other Make while one was made (a plain Archive offers neither: unarchive first)
   if (q.archived) return (
     <div className="flex flex-wrap items-center gap-3xs" data-question-actions="archived">

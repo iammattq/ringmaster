@@ -12,11 +12,15 @@
 // Restart PM (T50, RestartPm.tsx): at the head's right end, only while offered (red, turning) or while a restart runs or
 // has just finished. While it shows, the line drops its cost (D-T50fit); the cost stays in the button's name. A stuck PM
 // (T172) has Restart anyway there; between PMs (a forced restart's window opening) the line reads "not running".
+//
+// Watch (T346): after the vitals, when the PM runs in its tmux session (`ringmaster pm`, the board's `hidden`), as a
+// hidden member's card has it (faces.tsx WatchButton): it opens WatchPanel on the PM's screen.
 import { formatSpan } from '@levain/ui-react';
 import { useEffect, useState } from 'react';
 import type { PmVitals as Vitals } from '../../../core/types';
 import { dollars, PM_STATE, restartView } from '../vitals';
 import { contextOf, PmContextRing } from './context';
+import { WatchButton } from './faces';
 import { RestartPm, type OnRestart, type Refused } from './RestartPm';
 import { StatusIcon } from './status';
 
@@ -34,7 +38,7 @@ function sentence(pm: Vitals, time: string) {
 }
 
 /** The strip's head: "PM" and its vitals, the button opening the PM's dialog; Restart PM at the right end when it shows. */
-export function PmHead({ pm, onOpen, onRestart, onForce }: { pm: Vitals | null; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart }) {
+export function PmHead({ pm, onOpen, onRestart, onForce, onWatch }: { pm: Vitals | null; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart; onWatch?: () => void }) {
   const now = useNow();
   const [refused, onRefused] = useState<Refused>(null);
   const dot = <span aria-hidden className="text-[var(--color-text-faint)]">·</span>;
@@ -44,6 +48,7 @@ export function PmHead({ pm, onOpen, onRestart, onForce }: { pm: Vitals | null; 
         <button type="button" className="pm-open" onClick={onOpen} aria-haspopup="dialog" aria-label="The PM">
           <StatusIcon status="idle" decorative /><span className="pm-name">PM</span>
         </button>
+        {onWatch && <WatchButton who="the PM" onWatch={onWatch} />}
       </div>
     );
   }
@@ -62,6 +67,7 @@ export function PmHead({ pm, onOpen, onRestart, onForce }: { pm: Vitals | null; 
         {pm.tokens ? <>{dot}<PmContextRing n={pm.tokens} /></> : null}
         {pm.cost != null && !restartShows ? <>{dot}<span data-pm-cost className="tabular-nums">{dollars(pm.cost)}</span></> : null}
       </span>
+      {onWatch && <WatchButton who="the PM" onWatch={onWatch} />}
       <span className="pm-head-end"><RestartPm pm={pm} now={now} short onRestart={onRestart} onForce={onForce} refused={refused} onRefused={onRefused} /></span>
     </div>
   );

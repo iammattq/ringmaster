@@ -95,8 +95,9 @@
 // changes it, a ready version's too.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { BOARD, CONFIG, PROJECT, STATE, TASKS } from "./paths.mjs";
+import { BOARD, CONFIG, DATA, PROJECT, STATE, TASKS } from "./paths.mjs";
 import { isMain } from "./queue-lib.mjs";
 import { pcDown } from "./heavy.mjs";
 import { recordedHead } from "./merge-heads.mjs";
@@ -611,6 +612,22 @@ export function writesBoard(command, name = path.basename(BOARD || "team-status.
     || new RegExp(`(>{1,2}|\\b(mv|cp)\\b[^;&|]*)\\s*["']?[^\\s"';&|]*${n}["']?\\s*($|[;&|)<\n])`).test(command);
 }
 
+/** The PM's refusals for a hand write of the board file and of the release plan: a shell write's, and a file tool's
+ *  with REPAIR added (T345). */
+export const BOARD_BY_HAND = `Don't write team-status.json by hand (a hand edit put objects in done and broke release tagged): ringmaster done --fix|--feature|--breaking "<line>" adds a done line of that kind, ringmaster status '{"<name>":"<now>"}' sets a now (--park <name> "<why>" parks a member). Reading it is fine.`;
+export const RELEASES_BY_HAND = `Don't write releases.json by hand: ringmaster release plan <v> <items…> [--notes "…"] puts work in a version, a ready one too (its Cut item in Your work is replaced), and ringmaster release ready|tagged <v> moves one on. Reading it is fine.`;
+export const REPAIR = "A repair no command does goes to the designer as a run item with the exact command.";
+const FILE_TOOLS = ["Edit", "Write", "MultiEdit"];
+/** Which of the two files a file tool call (Edit, Write, MultiEdit) writes (T345): "board" for the board file, by its
+ *  basename as writesBoard reads it; "releases" for releases.json in the data folder; "" for anything else. */
+export function editsBoardFile(tool, file, cwd = PROJECT, board = BOARD, data = DATA) {
+  if (!FILE_TOOLS.includes(tool) || !file) return "";
+  const f = path.resolve(cwd || PROJECT || "/", file);
+  if (path.basename(f) === path.basename(board || "team-status.json")) return "board";
+  if (path.basename(f) === "releases.json" && data && real(path.dirname(f)) === real(data)) return "releases";
+  return "";
+}
+
 /** The bodies of a line's outermost `$(…)` and backquotes (not arithmetic `$((…))`), each a command line of its own.
  *  Single-quoted text is skipped; inside double quotes an apostrophe is only a character (T245: `echo "it's"; out=$(ask … | tail)`
  *  had hidden the substitution behind a quote that never opened), while a `$(…)` there still runs. */
@@ -836,6 +853,64 @@ export async function pushPrivateHits(command, cwd = "", project = PROJECT, budg
   return out;
 }
 
+/* ---------------- the asker (T339): the board's read-only question session ---------------- */
+
+/** The tools the asker may call (its --tools; anything else is refused should one reach it). No Bash (T339 review 2): a
+ *  shell parser kept leaking, so what it needed git for comes in its prompt (asker.mjs gitContext). */
+const ASKER_TOOLS = new Set(["Read", "Grep", "Glob"]);
+/** Secrets a project folder can hold (a `.env`, a key): refused even under the two folders. The settings' Read() deny
+ *  lines are the second wall. */
+const ASKER_SECRETS = /(^|\/)(\.env(\.[^/]*)?|\.envrc|\.dev\.vars(\.[^/]*)?|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.?credentials(\.json)?|service-account[^/]*\.json|id_(rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*\.(pem|key|p12|pfx|keystore|jks))$/i;
+/** A Grep glob the asker may give (T339 review 3): rg's -g overrides its ignore rules, so a glob could reach a gitignored
+ *  `.env` or `credentials.json`. Only source and prose by extension (`*.md`, `**\/*.ts`, `core/**\/*.{ts,mjs}`); for JSON,
+ *  YAML and the like, Grep's `type` (rg --type) filters without overriding the ignores. */
+const ASKER_GLOB = /^([\w-]+\/)*(\*\*\/)?\*\.(\{(md|mdx|txt|ts|tsx|js|jsx|mjs|cjs|css|scss|html|svg|vue|svelte)(,(md|mdx|txt|ts|tsx|js|jsx|mjs|cjs|css|scss|html|svg|vue|svelte))*\}|md|mdx|txt|ts|tsx|js|jsx|mjs|cjs|css|scss|html|svg|vue|svelte)$/;
+export const ASKER_DENY = (what) => `You are the board's asker: you answer the designer's question by reading the project and its data folder, and nothing else (${what}). Answer from what you can read; if the PM alone knows something, reply with one line: Ask the PM: <question>.`;
+/** A path as it lands on disk: resolved against `cwd`, its longest existing part through fs.realpathSync (symlinks
+ *  followed, `..` gone), the rest appended. */
+export function realPath(p, cwd = process.cwd()) {
+  let at = path.resolve(cwd, p);
+  const rest = [];
+  for (;;) {
+    try { return path.join(fs.realpathSync(at), ...rest); } catch {}
+    const up = path.dirname(at);
+    if (up === at) return path.join(at, ...rest);
+    rest.unshift(path.basename(at));
+    at = up;
+  }
+}
+/** The folders the asker may read: RINGMASTER_ASKER_ROOTS (asker.mjs askerEnv: the project and its data folder),
+ *  real paths. None set, none allowed. */
+export const askerRoots = (env = process.env) => String(env.RINGMASTER_ASKER_ROOTS ?? "").split("\n").filter(Boolean).map(r => realPath(r));
+/** The paths a Read, Grep or Glob call reaches: its file_path or path, and a Glob pattern's folder part (up to its first
+ *  wildcard). A Grep or Glob with no path would search the asker's own folder: it names one instead. */
+function askerPaths(tool, input) {
+  if (tool === "Read") return [input.file_path];
+  const pat = String((tool === "Glob" ? input.pattern : input.glob) ?? "");
+  const wild = pat.search(/[*?[{]/);
+  // an absolute Glob pattern names its folder itself; else the call's path does
+  const out = tool === "Glob" && pat.startsWith("/") ? [pat.slice(0, wild < 0 ? pat.length : wild) || "/", ...(input.path ? [input.path] : [])] : [input.path];
+  return out;
+}
+/** Why the asker's tool call is refused (T339, RINGMASTER_ASKER=1), or null: Read, Grep and Glob only, only under the
+ *  project and its data folder (after symlinks), never a secret there. */
+export function askerDenies(tool, input = {}, { env = process.env, cwd = process.cwd() } = {}) {
+  if (!ASKER_TOOLS.has(tool)) return ASKER_DENY(tool);
+  // `..` anywhere in a pattern or glob (`{..,.}/.ssh/*` too) climbs out
+  for (const [name, v] of [["pattern", tool === "Glob" ? input.pattern : ""], ["glob", input.glob]])
+    if (String(v ?? "").includes("..")) return ASKER_DENY(`a ${name} with .. in it`);
+  if (tool === "Grep" && input.glob !== undefined && input.glob !== null && input.glob !== "" && !ASKER_GLOB.test(String(input.glob)))
+    return ASKER_DENY(`the glob ${input.glob}: give a source or prose extension (*.md, **/*.ts), or Grep's type for json and the like`);
+  const roots = askerRoots(env);
+  for (const p of askerPaths(tool, input)) {
+    if (p === undefined || p === null || p === "") return ASKER_DENY(`${tool} needs a path under the project or its data folder`);
+    const real = realPath(String(p).replace(/^~(?=\/|$)/, os.homedir()), cwd);
+    if (!roots.some(r => real === r || real.startsWith(r + path.sep))) return ASKER_DENY(`${p} is outside the project and its data folder`);
+    if (ASKER_SECRETS.test(real)) return ASKER_DENY(`${p}: a secret, never read`);
+  }
+  return null;
+}
+
 async function main() {
   let input = {};
   try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
@@ -849,6 +924,11 @@ async function main() {
     return;
   }
   const t = input.tool_input ?? {};
+  // the asker (T339): reads only, before every other check
+  if (process.env.RINGMASTER_ASKER === "1" && input.hook_event_name !== "SubagentStop") {
+    const why = askerDenies(String(input.tool_name ?? ""), t, { cwd: input.cwd || process.cwd() });
+    if (why) return deny(why);
+  }
   if (input.tool_name === "Agent" && isPm) {
     const type = t.subagent_type || "general-purpose";
     if (t.run_in_background && turnPrompt(input.transcript_path).includes(ASK_FRAME))
@@ -870,11 +950,11 @@ async function main() {
   if (input.tool_name === "Write" && isPm && handBrief(String(t.file_path ?? ""), input.cwd ?? "")) {
     return deny(`A new brief starts from ringmaster new-task <ID> <slug> "<title>" [feature…] (it fills Settled from the ledger and refuses a duplicate), not a Write. Run it, then edit the file it prints.`);
   }
-  if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""))) {
-    return deny(`Don't write team-status.json by hand (a hand edit put objects in done and broke release tagged): ringmaster done --fix|--feature|--breaking "<line>" adds a done line of that kind, ringmaster status '{"<name>":"<now>"}' sets a now (--park <name> "<why>" parks a member). Reading it is fine.`);
-  }
-  if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""), "releases.json")) {
-    return deny(`Don't write releases.json by hand: ringmaster release plan <v> <items…> [--notes "…"] puts work in a version, a ready one too (its Cut item in Your work is replaced), and ringmaster release ready|tagged <v> moves one on. Reading it is fine.`);
+  if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""))) return deny(BOARD_BY_HAND);
+  if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""), "releases.json")) return deny(RELEASES_BY_HAND);
+  if (isPm) {
+    const which = editsBoardFile(input.tool_name, String(t.file_path ?? ""), input.cwd ?? "");
+    if (which) return deny(`${which === "board" ? BOARD_BY_HAND : RELEASES_BY_HAND}\n${REPAIR}`);
   }
   if (input.tool_name === "Bash" && isPm) {
     const into = gatePipedToTail(String(t.command ?? ""));

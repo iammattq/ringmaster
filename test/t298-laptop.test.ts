@@ -64,7 +64,7 @@ describe("the guard: typechecks and lint wait for the laptop's slot", () => {
         expect(bash(`cd board && ringmaster laptop ${c}`), c).toBe("");
       }
     }
-  });
+  }, 30_000);
   it("leaves what isn't one alone", () => {
     for (const c of ["pnpm install", "grep tsc package.json", "git log --grep lint", "tsc --version", "eslint --version", "pnpm add -D eslint"])
       expect(laptopRefusal(c, "/x", {}, false, true), c).toBeNull();

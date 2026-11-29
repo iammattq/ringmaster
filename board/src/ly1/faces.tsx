@@ -17,7 +17,7 @@ import { tag } from '../model';
 import { silencedWord } from './SilenceActions';
 import { firstLine } from '../markdown';
 import { olderThan, secondsSince } from '../time';
-import { StatusIcon, type Status } from './status';
+import { BrainstormCardIcon, StatusIcon, type Status } from './status';
 import { PmContextBar } from './context';
 import { onItSince, placeTip, STAGE_MEANS, STAGE_WORD, STAGES, tipRows, type StageOf } from './stageTip';
 import { imagesWord } from './TodoDialog';
@@ -102,11 +102,13 @@ export function QuestionFace({ q }: { q: BoardQuestion }) {
   // a thread (T105) reads as its last question: answered, or waiting on the response; "Writing an idea…" while the PM writes one
   const late = questionLate(q), last = lastOf(q), replies = q.thread?.length ?? 0;
   const state = q.archived ? 'archived' : q.writing ? 'writing' : last.answer ? 'answered' : 'waiting';
+  // a brainstorm (T339): Brainstorm · Q3, and the cards made from it so far
+  const made = q.brainstorm ? [q, ...(q.thread ?? [])].reduce((n, t) => n + (t.ideas?.length ?? 0) + (t.tasks?.length ?? 0), 0) : 0;
   return (
     <>
-      <Meta left={<><StatusIcon status={late ? 'you' : q.done || q.archived ? 'done' : 'ask'} label={late ? 'Waiting on the PM' : last.answer ? 'Answered' : 'Question'} /><Lead>Question</Lead> · {q.id}</>} right={<span><RelativeTime at={q.at} /></span>} />
+      <Meta left={<>{q.brainstorm ? <BrainstormCardIcon label={last.answer ? 'Brainstorm, answered' : 'Brainstorm'} /> : <StatusIcon status={late ? 'you' : q.done || q.archived ? 'done' : 'ask'} label={late ? 'Waiting on the PM' : last.answer ? 'Answered' : 'Question'} />}<Lead>{q.brainstorm ? 'Brainstorm' : 'Question'}</Lead> · {q.id}</>} right={<span><RelativeTime at={q.at} /></span>} />
       <h3 className="title" data-card-title>{q.text}</h3>
-      <p className="line" data-question-state={state}>{q.archived ? (q.idea ? `Made into idea ${q.idea}` : 'Archived') : q.writing ? <><ThinkingMark />Writing an idea…</> : last.answer ? 'Answered' : late ? <span className="flag you"><ThinkingMark />Waiting <RelativeTime at={last.at} /></span> : <><ThinkingMark />Waiting</>}{replies > 0 && <> · {replies} {replies === 1 ? 'response' : 'responses'}</>}</p>
+      <p className="line" data-question-state={state}>{q.archived ? (q.idea ? `Made into idea ${q.idea}` : 'Archived') : q.writing ? <><ThinkingMark />Writing an idea…</> : last.answer ? 'Answered' : late ? <span className="flag you"><ThinkingMark />Waiting <RelativeTime at={last.at} /></span> : <><ThinkingMark />Waiting</>}{replies > 0 && <> · {replies} {replies === 1 ? 'response' : 'responses'}</>}{made > 0 && <> · {made} made</>}</p>
       {!!q.images?.length && <p className="line" data-question-images>{imagesWord(q.images.length)}</p>}
     </>
   );
@@ -458,8 +460,9 @@ export const agentWord = (a: Agent) =>
  * Watch (T289: a member running hidden, in tmux, shows its screen, read-only), in the top row right after the codes
  * (T300): lucide's eye, as the PM log's Reviewing. 28 px tall to tap, its block margins pulled in and centred in the row so the row keeps its
  * 18 px; positioned, so its lower edge (over the title) still takes the tap. A button, so the card's tap passes it by.
+ * The PM's strip has it too (T346), after its vitals.
  */
-const WatchButton = ({ who, onWatch }: { who: string; onWatch: () => void }) => (
+export const WatchButton = ({ who, onWatch }: { who: string; onWatch: () => void }) => (
   <div className="relative flex-none" style={{ marginBlock: '-0.3125rem', marginRight: 'auto', alignSelf: 'center' }}>
     <Button size="xs" variant="ghost" Icon={Eye} onClick={onWatch} data-watch-button aria-label={`Watch ${who}'s screen`}>Watch</Button>
   </div>

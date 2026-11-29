@@ -22,7 +22,7 @@ const bells = () => { try { return fs.readFileSync(data("bell.jsonl"), "utf8").t
 function env(extra: Record<string, string> = {}) {
   const e: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_")) e[k] = v;
-  return { ...e, RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_HARNESS: dir + "/h", RINGMASTER_STATE: dir + "/state", RINGMASTER_STATE_ROOT: dir + "/state", RINGMASTER_BOARD_PORT: "0", RINGMASTER_BOARD_DIST: dir + "/dist", RINGMASTER_BOARD_PULSE_MS: "200", RINGMASTER_NOTIFY: "off", ...extra };
+  return { ...e, RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_HARNESS: dir + "/h", RINGMASTER_STATE: dir + "/state", RINGMASTER_STATE_ROOT: dir + "/state", RINGMASTER_BOARD_PORT: "0", RINGMASTER_BOARD_DIST: dir + "/dist", RINGMASTER_BOARD_PULSE_MS: "200", RINGMASTER_NOTIFY: "off", RINGMASTER_ASKER: "off", ...extra }; // the PM's route for questions (T339: test/asker-route.test.ts has the asker's)
 }
 /** Starts the server; resolves once it prints its address. */
 function serve(extra: Record<string, string> = {}) {
@@ -1713,8 +1713,8 @@ describe("Respond and Make an idea (T105)", () => {
       text: "Follow-up on Q3. The thread so far, oldest first:\n\nQ3, the designer asked: why?\nYour answer: Because.\n\nThe designer now responds: and the rest?" });
     expect(r.json.state.questions).toEqual([expect.objectContaining({ id: "Q3", answer: expect.objectContaining({ text: "Because." }), thread: [expect.objectContaining({ id: "Q4", text: "and the rest?" })] })]);
     // one at a time: the thread waits on the PM
-    expect((await act({ kind: "question", text: "more?", followUp: "Q3" })).json).toMatchObject({ ok: false, error: "Q3's thread is waiting on the PM (Q4)" });
-    expect((await act({ kind: "question", makeIdea: "Q3" })).json).toMatchObject({ ok: false, error: "Q3's thread is waiting on the PM (Q4)" });
+    expect((await act({ kind: "question", text: "more?", followUp: "Q3" })).json).toMatchObject({ ok: false, error: "Q3's thread is waiting on its answer (Q4)" });
+    expect((await act({ kind: "question", makeIdea: "Q3" })).json).toMatchObject({ ok: false, error: "Q3's thread is waiting on its answer (Q4)" });
     answer("Q4", "The rest is cached.");
     expect((await state()).questions[0].thread[0].answer).toMatchObject({ text: "The rest is cached." });
     // a response to the response's answer joins the same thread, the whole thread in its frame

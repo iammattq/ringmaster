@@ -4,4 +4,4 @@
 // Option per vitest 5.1.1's InlineConfig (`fsModuleCache?: boolean`, default true).
 // MACHINE_MEMBER_WINDOWS (T289): members open in windows in the tests, as they were written for; hidden members are
 // test/hidden-members.test.ts's, which drops it.
-export default { test: { include: ["test/**/*.test.ts"], fsModuleCache: false, env: { MACHINE_MEMBER_WINDOWS: "windows" } } };
+export default { test: { include: ["test/**/*.test.ts"], fsModuleCache: false, env: { MACHINE_MEMBER_WINDOWS: "windows", RINGMASTER_ASKER: "off" } } };

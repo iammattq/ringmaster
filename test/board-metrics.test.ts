@@ -12,7 +12,7 @@ import { CardStats } from "../board/src/Completed";
 import { readMetrics } from "../core/board/state.mjs";
 import { areasOf, changeOf, changeWords, codeOf, isPartial, ledgerOf, sparkline, tilesOf, TILES, valueAt } from "../board/src/metrics/model";
 
-const snap = (version: string, o: { merged?: number | null; minutes?: number | null; usd?: number | null; breakages?: number | null; partial?: string[] } = {}): MetricsSnapshot => ({
+const snap = (version: string, o: { merged?: number | null; minutes?: number | null; usd?: number | null; breakages?: number | null; partial?: string[]; suite?: MetricsSnapshot['suite'] } = {}): MetricsSnapshot => ({
   v: 1, version, from: null, to: "2026-11-25T00:00:00.000Z", partial: o.partial ?? [],
   cards: { merged: o.merged === undefined ? 10 : o.merged, feature: null, fix: null, firstPass: null, sizeMedian: null },
   you: { answered: null, decides: null, looks: null, needsWork: null, minutes: null, answerMedianMin: null },
@@ -20,6 +20,7 @@ const snap = (version: string, o: { merged?: number | null; minutes?: number | n
   breakages: { board: { repairs: 2, incidents: null, items: ["T162 fixes LY1", "HF3"] }, harness: { repairs: 1, incidents: null, items: ["T163"] } },
   cost: { pm: null, members: null },
   perCard: { usd: o.usd === undefined ? 5 : o.usd, minutes: o.minutes === undefined ? 2 : o.minutes, breakages: o.breakages === undefined ? null : o.breakages, answered: null },
+  ...(o.suite ? { suite: o.suite } : {}),
 });
 
 const dirs: string[] = [];
@@ -60,10 +61,25 @@ describe("readMetrics", () => {
 });
 
 describe("the tiles", () => {
-  it("show the latest release's four numbers in the plan's order", () => {
-    const t = tilesOf([snap("v0.1.0"), snap("v0.2.0", { minutes: 1.5, usd: 4.74, merged: 12 })]);
-    expect(t.map(x => x.key)).toEqual(["minutes", "breakages", "usd", "merged"]);
-    expect(t.map(x => x.value)).toEqual([1.5, null, 4.74, 12]);
+  it("show the latest release's numbers in the plan's order, the suite's time fifth (T340)", () => {
+    const t = tilesOf([snap("v0.1.0"), snap("v0.2.0", { minutes: 1.5, usd: 4.74, merged: 12, suite: { avgSecs: 252, runs: 4 } })]);
+    expect(t.map(x => x.key)).toEqual(["minutes", "breakages", "usd", "merged", "suite"]);
+    expect(t.map(x => x.value)).toEqual([1.5, null, 4.74, 12, 252]);
+  });
+  it("the suite's tile: secs shown as minutes to one place, down is good, null (or a snapshot before it) not recorded", () => {
+    const [suite] = tilesOf([snap("v0.1.0", { suite: { avgSecs: 300, runs: 2 } }), snap("v0.2.0", { suite: { avgSecs: 252, runs: 4 } })]).slice(4);
+    expect(suite!.label).toBe("average test run (min)");
+    expect(suite!.format(suite!.value!)).toBe("4.2");
+    expect(suite!.format(60)).toBe("1.0");
+    expect(suite!.change).toEqual({ by: -48, better: true, against: "v0.1.0" });
+    expect(changeWords(suite!.change, suite!.format)).toBe("−0.8 since v0.1.0");
+    expect(suite!.say!(252)).toBe("4.2 min");
+    // a change under the tile's shown places is no change, not "−0.0"
+    expect(changeWords({ by: -0.7, better: true, against: "v0.21.0" }, suite!.format)).toBe("no change since v0.21.0");
+    const [none] = tilesOf([snap("v0.1.0"), snap("v0.2.0", { suite: { avgSecs: null, runs: 0 }, partial: ["suite.avgSecs"] })]).slice(4);
+    expect(none!.value).toBeNull();
+    expect(none!.change).toEqual({ none: "partial", against: "v0.1.0", mine: true });
+    expect(none!.points.map(p => p.value)).toEqual([null, null]);
   });
   it("change since the previous release, better by each tile's direction", () => {
     const [minutes, , usd, merged] = tilesOf([snap("v0.1.0", { minutes: 2, usd: 5, merged: 10 }), snap("v0.2.0", { minutes: 2.5, usd: 4, merged: 12 })]);
@@ -156,13 +172,13 @@ describe("the view, on the real snapshots", () => {
   const real = JSON.parse(fs.readFileSync(path.join(__dirname, "../board/e2e/fixture/metrics.json"), "utf8")) as MetricsSnapshot[];
   const lines = [{ id: "T163", text: "T163: the guard's refusal", release: "v0.11.0" }, { id: "T159", text: "T159: an old line", release: "v0.9.0" }] as DoneLine[];
   const html = renderToStaticMarkup(createElement(Metrics, { list: real, lines }));
-  it("shows v0.11.0's four tiles, breakages per card not recorded yet", () => {
+  it("shows v0.11.0's tiles, breakages per card and the suite's time (before T340's snapshots) not recorded yet", () => {
     expect(html).toContain('data-metrics="v0.11.0"');
     const tiles = [...html.matchAll(/data-tile="([a-z]+)"[^>]*><p[^>]*>(.*?)<\/p>/g)].map(m => [m[1], m[2]!.replace(/<[^>]+>/g, "")]);
-    expect(tiles).toEqual([["minutes", "2"], ["breakages", "not recorded yet"], ["usd", "$4.74"], ["merged", "10"]]);
+    expect(tiles).toEqual([["minutes", "2"], ["breakages", "not recorded yet"], ["usd", "$4.74"], ["merged", "10"], ["suite", "not recorded yet"]]);
     expect(html).toContain("+$0.98 since v0.10.0");
     expect(html).toMatch(/data-tile="breakages"[\s\S]*?<p data-change[^>]*>\u00a0<\/p>/);
-    expect(html.match(/not recorded yet/g)).toHaveLength(3); // the tile once, each area's incidents once
+    expect(html.match(/not recorded yet/g)).toHaveLength(4); // the two tiles once each, each area's incidents once
     expect(html).not.toContain("— since");
   });
   it("draws the sparklines: v0.6.0 (2 cards) hollow, v0.1.0–v0.2.0 (partial) a dashed lead-in, breakages per card one dashed line", () => {
@@ -191,6 +207,27 @@ describe("the view, on the real snapshots", () => {
   });
   it("says so with no snapshot yet", () => {
     expect(renderToStaticMarkup(createElement(Metrics, { list: [], lines: [] }))).toContain("No release has metrics yet");
+  });
+});
+
+describe("the suite's tile, on the real snapshots with suite backfilled (T340)", () => {
+  // v0.1.0–v0.23.0, each one's suite from heavy-times.jsonl as `metrics backfill` fills it; v0.10.0 and v0.15.0–v0.17.0 had no run
+  const real = JSON.parse(fs.readFileSync(path.join(__dirname, "../board/e2e/fixture/metrics-t340.json"), "utf8")) as MetricsSnapshot[];
+  const tileOf = (html: string) => html.match(/data-tile="suite"[\s\S]*?<\/svg>/)![0];
+  it("shows v0.23.0's average in minutes, its change, and a point per release in minutes", () => {
+    const tile = tileOf(renderToStaticMarkup(createElement(Metrics, { list: real, lines: [] })));
+    expect(tile).toMatch(/<p[^>]*>1\.2<\/p><p[^>]*>average test run \(min\)<\/p>/);
+    expect(tile).toContain("no change since v0.22.0"); // 68.4 s to 70.4 s: 0.0 min
+    expect(tile).toContain("<title>v0.23.0: 1.2 min</title>");
+    expect(tile).toContain("v0.10.0 unknown");
+    expect(tile.match(/<circle/g)).toHaveLength(real.filter(s => s.suite?.avgSecs != null).length);
+    expect(tile).toContain('data-dashed="true"'); // across v0.10.0 and v0.15.0–v0.17.0
+  });
+  it("says not recorded yet for v0.17.0 (no run in its window), its sparkline running dashed to the end", () => {
+    const list = real.slice(0, real.findIndex(s => s.version === "v0.17.0") + 1);
+    const tile = tileOf(renderToStaticMarkup(createElement(Metrics, { list, lines: [] })));
+    expect(tile).toContain("not recorded yet");
+    expect(tile).toMatch(/<line data-dashed="true" x1="[\d.]+" y1="[\d.]+" x2="117"/);
   });
 });
 

@@ -31,9 +31,9 @@ import { CardStack } from '../stack/CardStack';
 import { slotIds, useViewed } from '../viewed';
 import { olderThan, secondsSince } from '../time';
 import './board.css';
-import { WatchPanel } from './WatchPanel';
+import { PM_WATCH, WatchPanel } from './WatchPanel';
 import { AgentDetails, AgentFace, agentOf, agentStatus, agentWord, AlarmFace, WaitBox, AnswerFace, Logo, NoteFace, QuestionFace, questionLate, rank, SlotFace, AloneCard, TheirFace, TicketFace, type Agent } from './faces';
-import { StatusIcon, StatusLabel, type Status } from './status';
+import { BrainstormIcon, StatusIcon, StatusLabel, type Status } from './status';
 import { Chevron, Collapse, Column, gridColumns, IdeasRail, overQueued, QueuedSections, WorkBox, pill, useCollapsed, useRailOpen, type ColumnSpec } from './columns';
 import { Switcher } from './Switcher';
 import { ProjectWipe, useProjectWipe } from './ProjectWipe';
@@ -45,7 +45,7 @@ import { UsageButton } from './UsageButton';
 import { noticesFor } from '../notices';
 import { fits, IdeaActions, Thumbs, TodoFields } from './TodoDialog';
 import { DialogBody } from '../dialog';
-import { FromQuestion, QuestionActions } from './QuestionActions';
+import { BrainstormMakes, FromQuestion, QuestionActions } from './QuestionActions';
 import { QuestionThread } from './QuestionThread';
 import { lastOf } from '../apply.mjs';
 import { PmStrip } from './PmLog';
@@ -342,22 +342,28 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const [questionsShut, toggleQuestions] = useCollapsed('questions');
   // on a computer, Ideas (its questions too) folds into a rail at the kanban's left, closed to start with (T268)
   const [railOpen, toggleRail] = useRailOpen();
-  const questionsBody = (
+  const [brainstormsShut, toggleBrainstorms] = useCollapsed('brainstorms');
+  const [showBrainstormArchive, setShowBrainstormArchive] = useState(false);
+  // Questions and Brainstorms (T339): one shape, each list its own head, cards and archive link
+  const threadList = ({ name, key, icon, items, archived: away, late, shut, toggle, showAway, setShowAway }: {
+    name: 'Questions' | 'Brainstorms'; key: string; icon: ReactNode; items: BoardQuestion[]; archived: BoardQuestion[]; late: number
+    shut: boolean; toggle: () => void; showAway: boolean; setShowAway: (f: (v: boolean) => boolean) => void
+  }) => (
     // spaced as the column is (D336): above the head, a column's end and top padding (as if a box ended and the next
     // began); from the head to the first card, the column's own room; below the last card, the column's end padding
-    <section aria-label="Questions" data-questions className="pt-[calc(var(--spacing-xs)+var(--spacing-2xs))]">
-      <header className="col-head flex h-8 shrink-0 items-center!" data-questions-head>
-        <StatusIcon status="ask" decorative />
-        <h2 className="m-0 font-medium">Questions</h2>
-        <CountBadge count={m.questions.length} className={'count' + (lateCount > 0 ? ' you' : '')} />
-        <span className="ml-auto"><Chevron name="Questions" collapsed={questionsShut} onToggle={toggleQuestions} controls="questions-cards" /></span>
+    <section aria-label={name} data-questions={key === 'questions' || undefined} data-brainstorms={key === 'brainstorms' || undefined} className="pt-[calc(var(--spacing-xs)+var(--spacing-2xs))]">
+      <header className="col-head flex h-8 shrink-0 items-center!" data-questions-head={key === 'questions' || undefined} data-brainstorms-head={key === 'brainstorms' || undefined}>
+        {icon}
+        <h2 className="m-0 font-medium">{name}</h2>
+        <CountBadge count={items.length} className={'count' + (late > 0 ? ' you' : '')} />
+        <span className="ml-auto"><Chevron name={name} collapsed={shut} onToggle={toggle} controls={`${key}-cards`} /></span>
       </header>
-      <Collapse id="questions-cards" collapsed={questionsShut}>
+      <Collapse id={`${key}-cards`} collapsed={shut}>
       <div className="pt-[calc(var(--spacing-3xs)+4px)]">
       <div className="space-y-md">
-      {m.questions.length > 0 && (
-        <div className="space-y-md" role="list" aria-label="Questions">
-          {m.questions.map((q, i) => (
+      {items.length > 0 && (
+        <div className="space-y-md" role="list" aria-label={name}>
+          {items.map((q, i) => (
             <div key={q.id} role="listitem">
               {/* a waiting one opens too (T80): read only, the question and its images */}
               <TapCard id={q.id} i={i} open={false} onOpen={() => setOpenAnswer(q.id)} label={`${q.id}: ${q.text}, ${q.writing ? 'writing an idea' : lastOf(q).answer ? 'answered' : 'waiting'}`} dim={!!q.done}><QuestionFace q={q} /></TapCard>
@@ -366,15 +372,15 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
         </div>
       )}
       </div>
-      {/* the archive (T69): a quiet link at the foot; it opens the archived questions under it, each opening its dialog */}
-      {m.archived.length > 0 && (
-        <div className="pt-xs" data-archive>
-          <button type="button" className="archive-link type-caption" aria-expanded={showArchive} aria-controls="questions-archive" onClick={() => setShowArchive(v => !v)}>
-            {showArchive ? 'Hide archived' : 'Archived'} · {m.archived.length}
+      {/* the archive (T69): a quiet link at the foot; it opens the archived ones under it, each opening its dialog */}
+      {away.length > 0 && (
+        <div className="pt-xs" data-archive={key}>
+          <button type="button" className="archive-link type-caption" aria-expanded={showAway} aria-controls={`${key}-archive`} onClick={() => setShowAway(v => !v)}>
+            {showAway ? 'Hide archived' : 'Archived'} · {away.length}
           </button>
-          {showArchive && (
-            <div id="questions-archive" className="space-y-md pt-xs" role="list" aria-label="Archived questions">
-              {m.archived.map((q, i) => (
+          {showAway && (
+            <div id={`${key}-archive`} className="space-y-md pt-xs" role="list" aria-label={`Archived ${name.toLowerCase()}`}>
+              {away.map((q, i) => (
                 <div key={q.id} role="listitem">
                   <TapCard id={q.id} i={i} open={false} onOpen={() => setOpenAnswer(q.id)} label={`${q.id}: ${q.text}, archived`} dim><QuestionFace q={q} /></TapCard>
                 </div>
@@ -387,6 +393,11 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       </Collapse>
     </section>
   );
+  const questionsBody = threadList({ name: 'Questions', key: 'questions', icon: <StatusIcon status="ask" decorative />, items: m.questions, archived: m.archived, late: lateCount,
+    shut: questionsShut, toggle: toggleQuestions, showAway: showArchive, setShowAway: setShowArchive });
+  // Brainstorms (T339, D-T339): under Questions, each kept until dismissed or archived (a Make never archives one)
+  const brainstormsBody = threadList({ name: 'Brainstorms', key: 'brainstorms', icon: <BrainstormIcon />, items: m.brainstorms, archived: m.brainstormsArchived, late: 0,
+    shut: brainstormsShut, toggle: toggleBrainstorms, showAway: showBrainstormArchive, setShowAway: setShowBrainstormArchive });
   // Ideas' cards (T136); the head's chevron collapses them. New idea, New task and New question aren't here (T259: the
   // board's add menu, AddMenu)
   const todoBody = (
@@ -397,6 +408,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
         </div>
       </Collapse>
       {questionsBody}
+      {brainstormsBody}
     </div>
   );
   // Queued holds only cards nobody has taken (T127, D-startedCard); a started card is In progress's (its member's card, or
@@ -431,7 +443,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const progressBody = (
     <>
       {/* the PM's strip (T137): its vitals and its last 5 status lines, no card shape */}
-      <PmStrip log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} />
+      <PmStrip log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce}
+        onWatch={state.hidden?.includes(PM_WATCH) ? () => setWatching(PM_WATCH) : undefined} />
       {agents.map((a, i) => (
         <TapCard key={a.who} id={a.ticket ?? a.who} i={i} morph={morphId('agent-' + a.who)} open={openAgent === a.who} onOpen={() => setOpenAgent(a.who)} label={`${a.who}: ${a.title}`}>
           <AgentFace a={a} state={state} onOpenCard={openCard} category={categoryOf(a.ticket ?? undefined)} onWatch={state.hidden?.includes(a.who) ? () => setWatching(a.who) : undefined} />
@@ -560,7 +573,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   );
   // New task, New idea and New question (T259, D-T259menu): the add menu at the board's bottom-right (AddMenu.tsx)
   const addMenu = (
-    <AddMenu project={state.project.name} addTask={m.addTask} ask={m.ask}
+    <AddMenu project={state.project.name} addTask={m.addTask} ask={m.ask} brainstorm={m.brainstorm}
       addIdea={(text, images) => board.act({ kind: 'todo', text, ...(images.length ? { images } : {}) })} />
   );
   // the worker count (MP1): ends the In progress head, on the phone too (T109)
@@ -585,7 +598,9 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       markers={[{ icon: Clock, label: <RelativeTime at={lastAt} />, title: (shownLast?.answer ? 'answered ' : 'responded ') + formatSpan(secondsSince(lastAt)) + ' ago' }]}>
       {/* the thread as a chat (T230), scrolling inside; the header, the actions and the reply box stay on screen (T69) */}
       <QuestionThread key={'thread-' + shownAnswer.id} q={shownAnswer} data-answer data-answer-scroll
-        respond={shownAnswer.archived || shownAnswer.idea || shownAnswer.task ? undefined : text => m.respond(shownAnswer.id, text)} />
+        respond={shownAnswer.archived || shownAnswer.idea || shownAnswer.task ? undefined : text => m.respond(shownAnswer.id, text)}
+        makes={shownAnswer.brainstorm ? msg => <BrainstormMakes m={msg} q={shownAnswer} cardOf={ideaOf} onOpenIdea={openIdea}
+          makeIdea={from => void m.makeIdea(shownAnswer.id, from)} makeTask={from => void m.makeTask(shownAnswer.id, from)} /> : undefined} />
       <QuestionActions key={shownAnswer.id} q={shownAnswer} idea={ideaOf(shownAnswer.idea)} task={ideaOf(shownAnswer.task)} onOpenIdea={openIdea}
         archive={() => { setOpenAnswer(null); void m.archive(shownAnswer.id); }}
         unarchive={() => { setOpenAnswer(null); void m.unarchive(shownAnswer.id); }}
@@ -661,7 +676,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
                 tracks move with levain's shift (none under reduced motion) */}
             <motion.main className="fab-room relative grid items-start gap-sm px-lg pb-lg pt-md" initial={false}
               style={{ gridTemplateColumns: gridColumns(railOpen) }} animate={{ gridTemplateColumns: gridColumns(railOpen) }} transition={motionFor('shift', reduce)}>
-              <IdeasRail spec={columns[0]!} body={columns[0]!.body} open={railOpen} onToggle={toggleRail} questions={{ count: m.questions.length, late: lateCount }} />
+              <IdeasRail spec={columns[0]!} body={columns[0]!.body} open={railOpen} onToggle={toggleRail} questions={{ count: m.questions.length, late: lateCount }} brainstorms={m.brainstorms.length} />
               {columns.slice(1).map(({ body, ...c }) => <Column key={c.title} {...c}>{body}</Column>)}
             </motion.main>
           </div>

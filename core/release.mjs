@@ -23,6 +23,9 @@
 //                                                 (on the version's last merge; pushed only when there's an origin)
 //   ringmaster release tagged <v>                once the tag exists: mark <v> tagged, write its metrics snapshot (T181), add its release line to done,
 //                                                 take "Cut <v>" and its answer off Your work
+//   ringmaster release redate <v> [--with-next]  tagged <v>'s `at` from its tag (T347), its PM-cost window banked again
+//                                                 and metrics/<v>.json rewritten; --with-next: the next tagged version
+//                                                 too, whose window starts at <v>'s `at`; without it, a stale next is named
 //   ringmaster release publish <v> [--dry] [--finish]   the tag's snapshot to the config's publicRepo through a release
 //                                                 PR (T304, T309, core/publish.mjs): the first run opens release/<v>'s PR
 //                                                 to main; a rerun (or --finish, which never opens one) reads its checks
@@ -135,6 +138,87 @@ function owns(item, l) {
   if (own.length ? own.includes(item) : taskIds(text)[0] === item) return true;
   return !!l.hash && /^[0-9a-f]{7,40}$/.test(item) && (l.hash.startsWith(item) || item.startsWith(l.hash));
 }
+/** A done line the harness wrote when it closed a window: housekeeping, never counted (completed.mjs drops it too). */
+const windowClosed = (text) => /^\S+'s window closed( by the harness\b|$)/.test(String(text ?? "").trim());
+
+/**
+ * Where tagged version `v`'s release line goes in the board's `done` (newest first), by the tag, not the clock
+ * (T344, D-lateTag): just above the newest line `inTag(text)` says is in the tag, searching only above the newest
+ * release line already there (lines below it are an older release's). `count`: the features and fixes it places, the
+ * work lines from there down to that older release line. Null when no line above it is in the tag: the caller says so
+ * and doesn't guess.
+ */
+export function releaseSpot(done, inTag) {
+  const texts = done.map(textOf);
+  let end = texts.findIndex(isReleaseLine);
+  if (end < 0) end = texts.length;
+  const at = texts.slice(0, end).findIndex(t => !windowClosed(t) && !notWork(t) && inTag(t));
+  if (at < 0) return null;
+  return { at, count: texts.slice(at, end).filter(t => !windowClosed(t) && !notWork(t)).length };
+}
+/** The release line itself. */
+export const releaseLineText = (version, count) => `${version} released: ${count} ${count === 1 ? "feature or fix" : "features and fixes"}`;
+/**
+ * Whether a done line's work is in tag `tag` (T344): it is one of `v`'s items' own lines (`ids`: done text → card
+ * number), or its commit hash, or the newest merge on main's own line (`log`, newest first) naming its own card, is an
+ * ancestor of the tag (`isAncestor(hash, tag)`).
+ */
+export function inTagOf(v, ids, log, isAncestor) {
+  return (text) => {
+    const l = { text, id: ids[text] };
+    if (v.items.some(i => owns(i, l))) return true;
+    const hash = (text.match(/\b[0-9a-f]{7,40}\b/g) ?? []).find(h => /[a-f]/.test(h));
+    if (hash && isAncestor(hash, v.version)) return true;
+    const t = undash(text), own = finalCodes(t).length ? finalCodes(t) : taskIds(t).slice(0, 1);
+    const merge = own.length && log.find(c => finalCodes(undash(c.subject)).some(x => own.includes(x)));
+    return !!merge && isAncestor(merge.hash, v.version);
+  };
+}
+/** Whether commit `a` is an ancestor of (or is) `b` in repo `root`. */
+export function isAncestorIn(root, a, b) {
+  try { execFileSync("git", ["-C", root, "merge-base", "--is-ancestor", a, b], { stdio: "ignore" }); return true; } catch { return false; }
+}
+/** The tag's own date as ISO (T344): the tagger date of an annotated tag, the commit date of a lightweight one (git's
+ *  creatordate, gitFor's `at`). Null when the tags don't hold it. */
+export function tagAt(tags, version) {
+  const at = tags.find(t => t.tag === version)?.at;
+  const ms = at ? Date.parse(at) : NaN;
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+/**
+ * Tagged version `version`'s `at` set from its tag's own date (T347, D-redate), and with `withNext` the next tagged
+ * version's too (its window starts at this one's `at`). `windows` is metrics.mjs's windows(). Throws for a version not
+ * in the plan, not tagged, or with no tag (the next one too, with `withNext`). Returns { plan, dated: [{ version, from,
+ * to }] (each `at` that moved), targets: [version] (this one, and the next with `withNext`: the caller rebuilds any whose
+ * bank window or snapshot doesn't match its window, metrics.mjs staleWindows), next (the next tagged version, or null),
+ * moved: [version] (any other window this redate moved: not rebuilt, named) }.
+ */
+export function redatePlan(plan, tags, version, { withNext = false, windows }) {
+  const name = vname(version) ?? version;
+  const p = plan.map(v => ({ ...v }));
+  const v = p.find(x => x.version === name);
+  if (!v) throw new Error(`no version ${version ?? ""} in the plan (ringmaster release status)`);
+  if (v.status !== "tagged") throw new Error(`${v.version} isn't tagged as released (it's ${v.status ?? "planned"}): ringmaster release tagged ${v.version} dates it`);
+  const before = windows(plan);
+  const nextOf = (wins) => wins[wins.findIndex(w => w.version === v.version) + 1]?.version ?? null;
+  const dated = [];
+  const redate = (x) => {
+    const at = tagAt(tags, x.version);
+    if (!at) throw new Error(`there's no tag ${x.version}: only a tag dates a version`);
+    if (x.at !== at) { dated.push({ version: x.version, from: x.at ?? null, to: at }); x.at = at; }
+  };
+  redate(v);
+  let next = nextOf(windows(p));
+  if (withNext && next) redate(p.find(x => x.version === next));
+  next = nextOf(windows(p));
+  const after = windows(p);
+  const key = (w) => (w ? `${w.from}|${w.to}` : "");
+  const changed = after.filter(w => key(w) !== key(before.find(b => b.version === w.version))).map(w => w.version);
+  const targets = withNext && next ? [v.version, next] : [v.version];
+  return { plan: p, dated, targets, next, moved: changed.filter(x => !targets.includes(x) && x !== next) };
+}
+
 /** The plan with shipped items out of its open versions (a planned version left empty goes); tagged ones are history. */
 export function dropShipped(plan, lines) {
   return plan.map(v => (v.status === "tagged" ? v : { ...v, items: v.items.filter(i => !shipped(i, lines)) }))
@@ -553,18 +637,21 @@ async function main() {
     // tagged: only once the tag is really there
     try { execFileSync("git", ["-C", p.project, "rev-parse", "-q", "--verify", `refs/tags/${v.version}`], { stdio: "ignore" }); }
     catch { throw new Error(`there's no tag ${v.version} yet: the designer says go first`); }
-    v.status = "tagged"; v.at = new Date().toISOString();
+    // stamped with the tag's own date, so a version marked late still windows from its tag (T344, D-lateTag)
+    v.status = "tagged"; v.at = tagAt(tags, v.version) ?? new Date().toISOString();
     writeJson(file, plan);
-    // its release line on the board, just above its newest line: the lines below it are placed in it (completed.mjs,
-    // by position); newer lines, planned for later versions, stay unreleased
-    // a done entry is a string, or { text } from a hand edit
+    // its release line on the board, just above the newest line whose work is in the tag: the lines below it are placed
+    // in it (completed.mjs, by position); newer lines, planned for later versions, stay unreleased (T344: by the tag,
+    // never at the top by default). A done entry is a string, or { text } from a hand edit
     const board = readJson(p.board, null);
     if (board && !(board.done ?? []).some(t => textOf(t).startsWith(v.version + " "))) {
       const done = board.done ?? [], ids = readJson(p.ids, {}).done ?? {};
-      const at = done.findIndex(t => v.items.some(i => names(i, { text: textOf(t), id: ids[textOf(t)] })));
-      done.splice(at < 0 ? 0 : at, 0, `${v.version} released: ${v.items.length} ${v.items.length === 1 ? "feature or fix" : "features and fixes"}`);
-      board.done = done;
-      writeJson(p.board, tidy(board, p.project));
+      const spot = releaseSpot(done, inTagOf(v, ids, git.mainLog(), (a, b) => isAncestorIn(p.project, a, b)));
+      if (spot) {
+        done.splice(spot.at, 0, releaseLineText(v.version, spot.count));
+        board.done = done;
+        writeJson(p.board, tidy(board, p.project));
+      } else console.error(`${v.version}: no done line above the last release line is in the tag, so its release line isn't written; add it by hand above its newest line`);
     }
     const q = readJson(p.queue, null);
     if (q?.run?.some(r => r.id === `R-cut-${v.version}`)) { q.run = q.run.filter(r => r.id !== `R-cut-${v.version}`); writeJson(p.queue, q); }
@@ -580,6 +667,28 @@ async function main() {
     let snap = null;
     try { snap = await (await import("./metrics.mjs")).writeSnapshot(p, v.version); } catch (e) { console.error(`metrics: no snapshot for ${v.version} (${e instanceof Error ? e.message : e})`); }
     console.log(`${v.version} tagged${snap ? `; metrics/${v.version}.json written (ringmaster metrics show ${v.version})` : ""}`);
+    return;
+  }
+  if (cmd === "redate") {
+    // T347 (D-redate): a tagged version's `at` from its tag, its PM-cost window banked again and its snapshot rewritten
+    const withNext = rest.includes("--with-next");
+    const want = rest.find(a => a !== "--with-next");
+    if (!want) throw new Error("usage: ringmaster release redate <v> [--with-next]");
+    const metrics = await import("./metrics.mjs");
+    const r = redatePlan(plan, tags, want, { withNext, windows: metrics.windows });
+    const v = vname(want) ?? want;
+    for (const d of r.dated) console.log(`${d.version}: at ${d.from ?? "(none)"} → ${d.to} (its tag)`);
+    if (r.dated.length) writeJson(file, r.plan);
+    // what to rebuild comes from the bank and the snapshots against the windows, not from what this run dated: a rerun
+    // after a plain run, or after a rebuild that failed once `at` was written, still finds them stale and rebuilds them
+    const rebuild = metrics.staleWindows(p, r.plan, r.targets);
+    if (!r.dated.length && !rebuild.length) console.log(`${r.targets.join(" and ")}: already at the tag's date, window and snapshot matching; nothing changed`);
+    if (rebuild.length) {
+      const snaps = await metrics.rebuildWindows(p, rebuild);
+      for (const s of snaps) console.log(`${s.version}: PM-cost window banked again (${s.from ?? "the start"} → ${s.to}); metrics/${s.version}.json rewritten`);
+    }
+    if (!withNext && r.next && metrics.staleWindows(p, r.plan, [r.next]).length) console.log(`${r.next}'s window starts at ${v}'s date and its bank window or snapshot doesn't match it: run ringmaster release redate ${v} --with-next`);
+    if (r.moved.length) console.log(`also moved, not rebuilt: ${r.moved.join(", ")}'s window (ringmaster release redate <v> --with-next for the version before each)`);
     return;
   }
   if (cmd === "deploy") {
@@ -649,7 +758,7 @@ async function main() {
     if (r.did.some(d => d.startsWith("tagged") || d.startsWith("made the GitHub release"))) logPm(`Published ${v} to ${repo}`, "released", { file: pmLogFile(p.data) });
     return;
   }
-  throw new Error("usage: ringmaster release status | plan [<v> <item…> [--notes \"…\"]] | ready <v> | tagged <v> | publish <v> [--dry] [--finish] | deploy <v> | deployed <v> | deploy-failed <v> \"<why>\"");
+  throw new Error("usage: ringmaster release status | plan [<v> <item…> [--notes \"…\"]] | ready <v> | tagged <v> | redate <v> [--with-next] | publish <v> [--dry] [--finish] | deploy <v> | deployed <v> | deploy-failed <v> \"<why>\"");
 }
 
 if (isMain(import.meta.url)) main().catch(e => { console.error("ringmaster release:", e.message); process.exit(2); });

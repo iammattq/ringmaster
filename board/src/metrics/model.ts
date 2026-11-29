@@ -6,16 +6,19 @@ import type { LedgerSplit, MetricsSnapshot } from '../../../core/types';
 /** A release with fewer merged cards than this isn't compared, and its sparkline point is hollow (as the CLI's deltas). */
 export const SMALL = 3;
 
-export type TileKey = 'minutes' | 'breakages' | 'usd' | 'merged';
-export type TileSpec = { key: TileKey; label: string; path: string; downIsGood: boolean; format: (n: number) => string };
+export type TileKey = 'minutes' | 'breakages' | 'usd' | 'merged' | 'suite';
+/** `say`: a sparkline point's value in its tooltip, where the snapshot's unit isn't the tile's (the suite's secs). */
+export type TileSpec = { key: TileKey; label: string; path: string; downIsGood: boolean; format: (n: number) => string; say?: (n: number) => string };
 
 const trim = (n: number, places: number) => String(Number(n.toFixed(places)));
-/** The four tiles, in the plan's order: your minutes per card, breakages per card, $ per card, merged cards. */
+/** The tiles, in the plan's order: your minutes per card, breakages per card, $ per card, merged cards; then the whole
+ *  suite's average time on the PC (T340), kept in secs, shown in minutes to one place. */
 export const TILES: TileSpec[] = [
   { key: 'minutes', label: 'your minutes per card', path: 'perCard.minutes', downIsGood: true, format: n => trim(n, 1) },
   { key: 'breakages', label: 'breakages per card', path: 'perCard.breakages', downIsGood: true, format: n => trim(n, 2) },
   { key: 'usd', label: '$ per card', path: 'perCard.usd', downIsGood: true, format: n => '$' + n.toFixed(2) },
   { key: 'merged', label: 'merged cards', path: 'cards.merged', downIsGood: false, format: n => String(n) },
+  { key: 'suite', label: 'average test run (min)', path: 'suite.avgSecs', downIsGood: true, format: n => (n / 60).toFixed(1), say: n => `${(n / 60).toFixed(1)} min` },
 ];
 
 /** A dotted path's value in a snapshot: a number, or null (missing, null, or not a number). */
@@ -57,7 +60,7 @@ export type Point = { version: string; value: number | null; hollow: boolean };
 export const pointsOf = (list: MetricsSnapshot[], path: string): Point[] =>
   list.map(s => ({ version: s.version, value: valueAt(s, path), hollow: small(s) }));
 
-/** The latest release's four tiles, each with its change since the release before and its sparkline. */
+/** The latest release's tiles, each with its change since the release before and its sparkline. */
 export function tilesOf(list: MetricsSnapshot[]): Tile[] {
   const now = list.at(-1), prev = list.at(-2);
   return TILES.map(spec => ({
@@ -75,8 +78,10 @@ export const NOT_RECORDED = 'not recorded yet';
  *  "v0.10.0 not recorded yet" (the release before's), under SMALL cards, or no earlier release. */
 export function changeWords(c: Change, format: (n: number) => string): string {
   if ('none' in c) return c.none === 'first' ? 'no earlier release' : c.none === 'small' ? `under ${SMALL} cards, not compared` : c.mine ? NOT_RECORDED : `${c.against} ${NOT_RECORDED}`;
-  if (c.by === 0) return `no change since ${c.against}`;
-  return `${c.by > 0 ? '+' : '−'}${format(Math.abs(c.by))} since ${c.against}`;
+  // a change too small to show at the tile's places (the suite's 0.7 s is 0.0 min) is no change, not "−0.0"
+  const shown = format(Math.abs(c.by));
+  if (c.by === 0 || shown === format(0)) return `no change since ${c.against}`;
+  return `${c.by > 0 ? '+' : '−'}${shown} since ${c.against}`;
 }
 
 /* ---------------- the sparkline's geometry ---------------- */

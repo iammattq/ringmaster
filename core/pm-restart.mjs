@@ -67,12 +67,20 @@ export function stuckOf(prompt, r, now = Date.now()) {
 }
 
 /** What `ringmaster pm` records as it starts the PM's Claude (T270): { pid, start, path, at }, so the board knows the PM's
- *  PATH without reading another process's environment (macOS has no /proc/<pid>/environ). */
+ *  PATH without reading another process's environment (macOS has no /proc/<pid>/environ); and, when it runs in its tmux
+ *  session (T346), `tmux: { server, session }`, for the board's Watch (core/board/screen.mjs). */
 export const pmFile = (state) => `${state}/pm.json`;
-/** Records the PM's Claude-to-be: `pid` (ringmaster pm's shell, which execs claude in place), its start time and PATH. */
-export function recordPm(state, pid, pathVar, p = proc) {
+/** Records the PM's Claude-to-be: `pid` (ringmaster pm's shell, which execs claude in place), its start time and PATH,
+ *  and its tmux session when it has one. */
+export function recordPm(state, pid, pathVar, p = proc, tmux = null) {
   fs.mkdirSync(state, { recursive: true });
-  writeJson(pmFile(state), { pid, start: p.start(pid), path: pathVar, at: new Date().toISOString() });
+  writeJson(pmFile(state), { pid, start: p.start(pid), path: pathVar, ...(tmux ? { tmux } : {}), at: new Date().toISOString() });
+}
+/** T346: the PM's tmux session from `ringmaster pm`'s environment: RINGMASTER_PM_TMUX "<server> <session>" (set as it
+ *  re-ran itself in tmux), and only inside tmux (TMUX set): else null. */
+export function pmTmuxOf(env) {
+  const [server, session, ...rest] = String(env.RINGMASTER_PM_TMUX ?? "").trim().split(/\s+/);
+  return env.TMUX && server && session && !rest.length ? { server, session } : null;
 }
 const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
@@ -179,5 +187,5 @@ if (isMain(import.meta.url)) {
   // ringmaster pm, just before it execs claude: node core/pm-restart.mjs record <state> <pid>
   const [cmd, state, pid] = process.argv.slice(2);
   if (cmd !== "record" || !state || !Number(pid)) { console.error("usage: pm-restart.mjs record <state> <pid>"); process.exit(2); }
-  recordPm(state, Number(pid), process.env.PATH ?? "");
+  recordPm(state, Number(pid), process.env.PATH ?? "", proc, pmTmuxOf(process.env));
 }

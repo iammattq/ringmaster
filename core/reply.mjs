@@ -31,7 +31,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DATA, INBOX, NAME, STATE, TEAM, needProject, rel } from "./paths.mjs";
+import { DATA, INBOX, NAME, PROJECT, STATE, TEAM, needProject, projectPaths, rel } from "./paths.mjs";
+import { replyAsk } from "./asker.mjs";
 import { isIdle } from "./notices.mjs";
 import { entries, lastAll, liveSessions, recordedFor } from "./sessions.mjs";
 import { slotClaude } from "./slots.mjs";
@@ -51,6 +52,15 @@ const [who, ...words] = args.filter((a, i) => a !== "--back" && (bi < 0 || (i !=
 if (bi >= 0 && (!brArg || (!back && lastAll()[who]?.agent !== "agy"))) { console.error('usage: ringmaster reply --back [--branch <branch>] <member> "<what to fix>"  (or, to an agy member, ringmaster reply [--branch <branch>] <member> "<answer>")'); process.exit(2); }
 const text = words.join(" ").trim();
 if (!who || !text) { console.error('usage: ringmaster reply [--back] <member> "<answer>"'); process.exit(2); }
+// the asker's one-line ask (T339): `ringmaster reply asker [Qn] "<answer>"` answers it; the asker resumes its thread with it
+if (who === "asker") {
+  const [first, ...rest] = words, id = /^Q\d+$/.test(first ?? "") && rest.join(" ").trim() ? first : "";
+  const answer = id ? rest.join(" ").trim() : text;
+  const why = replyAsk(projectPaths(PROJECT), answer, id);
+  if (why) { console.error(`ringmaster reply asker: ${why}`); process.exit(1); }
+  console.log(`Recorded: the asker resumes its thread with your answer${id ? ` (${id})` : ""}; it answers the designer on the board.`);
+  process.exit(0);
+}
 if (!/^[A-Za-z0-9][\w.-]*$/.test(who)) { console.error(`ringmaster reply: "${who}" is not a member's name`); process.exit(2); }
 const file = `${INBOX}/${who}.jsonl`;
 const lines = (() => { try { return fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } })();

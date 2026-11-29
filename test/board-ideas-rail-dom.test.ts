@@ -17,15 +17,21 @@ let host: HTMLDivElement, root: Root;
 const scrolled: ScrollIntoViewOptions[] = [];
 
 // the open column's body stands in for Ideas' own: a Questions head with its chevron, as Board draws it
-const body = createElement("section", { "aria-label": "Questions" },
-  createElement("header", { "data-questions-head": "" }, createElement("h2", null, "Questions"), createElement("button", { type: "button", "aria-label": "Collapse Questions" })));
+// and Brainstorms' under it (T339)
+const body = createElement("div", null,
+  createElement("section", { "aria-label": "Questions" },
+    createElement("header", { "data-questions-head": "" }, createElement("h2", null, "Questions"), createElement("button", { type: "button", "aria-label": "Collapse Questions" }))),
+  createElement("section", { "aria-label": "Brainstorms" },
+    createElement("header", { "data-brainstorms-head": "" }, createElement("h2", null, "Brainstorms"), createElement("button", { type: "button", "aria-label": "Collapse Brainstorms" }))));
+let brainstorms = 2;
 function Rail() {
   const [open, setOpen] = useState(false);
-  return createElement(IdeasRail, { spec: { title: "Ideas", glyph: "todo", count: 2 }, body, open, onToggle: () => setOpen(o => !o), questions: { count: 1, late: 1 } });
+  return createElement(IdeasRail, { spec: { title: "Ideas", glyph: "todo", count: 2 }, body, open, onToggle: () => setOpen(o => !o), questions: { count: 1, late: 1 }, brainstorms });
 }
 
 beforeEach(async () => {
   scrolled.length = 0;
+  brainstorms = 2;
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} })) as never;
   (Element.prototype as unknown as { getAnimations: () => [] }).getAnimations = () => [];
   Element.prototype.scrollIntoView = function (o?: boolean | ScrollIntoViewOptions) { scrolled.push(o as ScrollIntoViewOptions); };
@@ -71,6 +77,27 @@ describe("the closed strip's Questions button (T285)", () => {
   });
 });
 
+describe("the closed strip's Brainstorms button (T339)", () => {
+  it("under Questions', with the count; it opens the rail and brings Brainstorms' head into view, focus on its chevron", async () => {
+    const b = host.querySelector<HTMLElement>("[data-rail-brainstorms]")!;
+    expect(b.getAttribute("aria-label")).toBe("Open Brainstorms, 2 brainstorms");
+    expect(b.previousElementSibling?.hasAttribute("data-rail-questions")).toBe(true);
+    await press("[data-rail-brainstorms]");
+    expect(rail()).toBe("open");
+    await later(300);
+    expect(scrolled).toEqual([{ block: "start", behavior: "smooth" }]);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Collapse Brainstorms");
+  });
+  it("no button while there are no brainstorms", async () => {
+    brainstorms = 0;
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    await act(async () => { root.render(createElement(Rail)); });
+    expect(host.querySelector("[data-rail-brainstorms]")).toBeNull();
+    expect(host.querySelector("[data-rail-questions]")).not.toBeNull();
+  });
+});
+
 // framer-motion reads reduced motion once per load, so its path is held here through showQuestions itself: the rail
 // calls it with smooth off and no wait (its source, below)
 describe("showQuestions", () => {
@@ -83,6 +110,6 @@ describe("showQuestions", () => {
     expect(scrolled).toHaveLength(1);
   });
   it("the rail waits for the shift only with motion on", () => {
-    expect(columnsSrc).toContain("setTimeout(() => showQuestions(document, !reduce), reduce ? 0 : motionFor('shift', false).duration * 1000)");
+    expect(columnsSrc).toContain("setTimeout(() => showQuestions(document, !reduce, from), reduce ? 0 : motionFor('shift', false).duration * 1000)");
   });
 });
