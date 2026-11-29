@@ -24,7 +24,7 @@
 // under the look's feature (else --feature, else "General"), so new-task's Settled, the PM's session start, ask and
 // looks add carry the designer's words. A look approved (Good) that answered earlier Needs-work lines (its `answering`,
 // set by looks add) marks them superseded by it.
-import { ANSWERS, DATA, LEDGER, QUEUE, STATE, needProject, rel } from "./paths.mjs";
+import { ANSWERS, DATA, LEDGER, QUEUE, STATE, needProject, rel, tidyLooks } from "./paths.mjs";
 import { bucketOf, record, recText, supersede } from "./ledger.mjs";
 import { keep } from "./merge-heads.mjs";
 import { approves, lookApproves } from "./merge.mjs";
@@ -104,7 +104,7 @@ const pair = kind === "decide" ? (q.look ?? []).find(l => l.for === id) : undefi
 const merge = Boolean(item.branch || pair?.branch || (kind === "decide" && item.kind));
 if (kind !== "run") keep(item, q); // the head a merge was asked at stays known to the tool guard
 q[kind] = q[kind].filter(x => x.id !== id);
-writeJson(QUEUE, q);
+writeJson(QUEUE, tidyLooks(q));
 delete given[id];
 writeJson(ANSWERS, given);
 // its park, if any (T286), goes with it

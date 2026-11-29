@@ -1,6 +1,6 @@
 #!/bin/sh
 # T113's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t113 --kind suite --on pc --out <out> sh board/e2e/t113-pc.sh <out>
+#   ringmaster heavy t113 --kind capture --on pc --out <out> sh board/e2e/t113-pc.sh <out>
 # The harness suite into <out>/suite.txt; the board typecheck; on the sample build t113-check.mjs into <out>/t113 and
 # sample-check.mjs into <out>/sample; the sample build into <out>/preview (for ringmaster-previews/t113). Exits non-zero if any failed.
 set -u

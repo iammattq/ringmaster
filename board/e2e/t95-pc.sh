@@ -1,6 +1,6 @@
 #!/bin/sh
 # T95's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t95 --kind suite --on pc --out <out> sh board/e2e/t95-pc.sh <out>
+#   ringmaster heavy t95 --kind capture --on pc --out <out> sh board/e2e/t95-pc.sh <out>
 # The harness suite into <out>/suite.txt; the board typecheck; on the sample build t95-check.mjs into <out>/t95 and
 # sample-check.mjs (the switcher's rows read the burst now) into <out>/sample. Exits non-zero if any failed.
 set -u

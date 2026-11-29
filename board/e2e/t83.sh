@@ -2,7 +2,7 @@
 # T83's checks in one PC job: the harness suite and the board typecheck; this tree's sample preview and main's
 # (T83_MAIN, a commit; its api.ts taken from this tree) through t83-check.mjs into <out>/t83 (PASS/FAIL, before/after
 # captures at 402 and the header at 2x); and the preview into <out>/preview.
-#   T83_MAIN=<commit> HEAVY_ENV=T83_MAIN ringmaster heavy t83 --kind suite --on pc --out <out> sh board/e2e/t83.sh <out>
+#   T83_MAIN=<commit> HEAVY_ENV=T83_MAIN ringmaster heavy t83 --kind capture --on pc --out <out> sh board/e2e/t83.sh <out>
 set -u
 out=${1:-out/t83}
 main=${T83_MAIN:?set T83_MAIN to the main commit}

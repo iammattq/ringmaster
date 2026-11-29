@@ -283,6 +283,17 @@ describe('doorbell', () => {
     ])
   })
 
+  test('Needs work on a paired look rings as the look\'s answer alone, saying its decide was withdrawn with it (T325)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    w.append({ ...ans('L1', 'Needs work: the gap is off'), withdrew: 'D288' })
+    await w.tick(3)
+    expect(w.out.prompts).toEqual([
+      'The designer answered L1 on the board: "Needs work: the gap is off". Its decide D288 was withdrawn with it (Needs work ends the pair): don\'t ask it again. Act on it, then clear it with ringmaster answer L1.',
+    ])
+  })
+
   test('an answer carries the item\'s title and the PM\'s rec, so the PM needn\'t open the files; a long one is cut and names them (T65)', async ($, on) => {
     const w = world(on, { bell: '' })
     w.files[DATA + 'decisions.json'] = JSON.stringify({

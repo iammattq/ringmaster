@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
-import { stateFor } from "../paths.mjs";
+import { stateFor, treeAt } from "../paths.mjs";
 import { readJson } from "../queue-lib.mjs";
 import { lastContext } from "../transcript.mjs";
 import { pmVitals } from "./pm.mjs";
@@ -47,9 +47,11 @@ export function pulse(p) {
   const live = { at: Math.round(Date.now() / 1000), trees: {}, sessions: {}, pm: pmVitals(p) };
   for (const x of work.people ?? []) {
     if (!x.tree) continue;
-    const t = tree(x.tree);
+    // keyed by the row's own `tree` (the page looks it up by that), read at its full path (T311: rows are relative)
+    const dir = treeAt(x.tree, p.project);
+    const t = tree(dir);
     if (t) live.trees[x.tree] = t;
-    const s = agySession(last[x.who.split(" ")[0]]) ?? session(x.tree);
+    const s = agySession(last[x.who.split(" ")[0]]) ?? session(dir);
     if (s) live.sessions[x.who.split(" ")[0]] = s;
   }
   return live;

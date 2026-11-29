@@ -1,13 +1,14 @@
-// Publish a release to the public repo (T304, D-T304): the tag's tracked tree as one commit on the public main, as the
-// public author, tagged, with a GitHub release carrying the notes; refused, with nothing pushed, on a private name; a
-// second run does nothing. A local bare repo stands in for GitHub and a stub `gh` for the GitHub CLI.
+// Publish a release to the public repo (T304, D-T304; through a release PR, T309): the tag's tracked tree as one commit
+// by the public author on release/<v>, a PR to main with the notes; once its checks pass, merged, tagged at the merge
+// and released; refused, with nothing pushed, on a private name; every rerun safe. A local bare repo stands in for
+// GitHub and a stub `gh` (test/helpers/gh-stub.mjs) for the GitHub CLI.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-ignore
-import { ghRepo, parseAuthor, publish } from "../core/publish.mjs";
+import { ghRepo, parseAuthor, publish, REQUIRED } from "../core/publish.mjs";
 // @ts-ignore
 import { findNames, namesRegex, privateNames } from "../core/private-check.mjs";
 // @ts-ignore
@@ -16,12 +17,16 @@ import { newer } from "../core/publish.mjs";
 import { cutRun } from "../core/release.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
-const AUTHOR = { name: "pubname", email: "1+pubname@users.noreply.github.com" };
+// the address is put together at run time (a GitHub no-reply address: not personal, D-noreply)
+const AUTHOR = { name: "pubname", email: ["1+pubname", "users.noreply.github.com"].join("@") };
 const NOTES = "Features: the dock opens (T1)\nFixes: the tower stands (T2)";
 let dir: string, src: string, bare: string, gh: string;
 const put = (f: string, v: string) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, v); };
 const at = (cwd: string, ...a: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.email=private@example.com", "-c", "user.name=private", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...a], { encoding: "utf8" }).trim();
 const pub = (...a: string[]) => at(bare, ...a);
+const checks = (n: number, list: object[] | "none") => put(`${dir}/checks/${n}.json`, JSON.stringify(list));
+const GREEN = [{ name: "Test suite", bucket: "pass", link: "https://x/1" }, { name: "Private-data scan", bucket: "pass", link: "https://x/2" }];
+const prs = () => (fs.existsSync(dir + "/prs.json") ? JSON.parse(fs.readFileSync(dir + "/prs.json", "utf8")) : []);
 const ghLog = () => (fs.existsSync(dir + "/gh.log") ? fs.readFileSync(dir + "/gh.log", "utf8") : "");
 const run = (o: object = {}) => publish({ root: src, tag: "v0.2.0", repo: bare, author: AUTHOR, notes: NOTES, names: ["sample-secret"], work: dir + "/work", gh, title: "proj v0.2.0", ...o });
 const env = () => {
@@ -34,17 +39,9 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "t304-"));
   src = dir + "/proj";
   bare = dir + "/public.git";
-  // the stub gh: auth status by $dir/auth, a release by its file in $dir/releases, every call logged
+  // the stub gh (test/helpers/gh-stub.mjs): its state in $dir, every call logged to $dir/gh.log
   gh = dir + "/bin/gh";
-  put(gh, `#!/bin/sh
-d='${dir}'
-echo "$*" >> "$d/gh.log"
-case "$1 $2" in
-  "auth status") exit "$(cat "$d/auth" 2>/dev/null || echo 0)" ;;
-  "release view") [ -f "$d/releases/$3" ] ;;
-  "release create") t="$3"; mkdir -p "$d/releases"; while [ $# -gt 0 ]; do [ "$1" = --notes-file ] && cp "$2" "$d/releases/$t"; shift; done; exit 0 ;;
-esac
-`);
+  put(gh, `#!/bin/sh\nGH_STUB_DIR='${dir}' GH_STUB_BARE='${bare}' exec node '${ROOT}/test/helpers/gh-stub.mjs' "$@"\n`);
   fs.chmodSync(gh, 0o755);
   // the private project: history the public copy must never carry, then the tagged tree
   fs.mkdirSync(src);
@@ -75,33 +72,117 @@ esac
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe("release publish (T304)", () => {
-  it("puts the tag's tree on the public main as one commit by the public author, tagged, with its release and notes", () => {
+  it("pushes only release/<v>: the tag's tree as one commit by the public author, and opens a PR to main with the notes", () => {
     const seed = pub("rev-parse", "main");
     const r = run();
     expect(r.hits).toEqual([]);
-    expect(r.did).toEqual(["pushed v0.2.0's snapshot to the public main and tagged it v0.2.0", "made the GitHub release v0.2.0"]);
-    const head = pub("rev-parse", "main");
-    expect(pub("rev-parse", "v0.2.0^{commit}")).toBe(head);
-    expect(pub("cat-file", "-t", "v0.2.0")).toBe("tag");
+    expect(r.stage).toBe("opened");
+    expect(r.did).toEqual(["pushed v0.2.0's snapshot to release/v0.2.0 on the public repo", "opened v0.2.0's release PR to main: https://github.com/o/n/pull/1"]);
+    expect(r.pr).toMatchObject({ number: 1, state: "OPEN", url: "https://github.com/o/n/pull/1" });
+    // main never moves, no tag goes up: only the release branch
+    expect(pub("rev-parse", "main")).toBe(seed);
+    expect(pub("for-each-ref", "--format=%(refname)").split("\n")).toEqual(["refs/heads/main", "refs/heads/release/v0.2.0"]);
+    const head = pub("rev-parse", "release/v0.2.0");
     expect(pub("rev-list", "--parents", "-n", "1", head)).toBe(`${head} ${seed}`);
     // the commit holds exactly the tag's tracked tree: modes, the link, the force-added file; nothing untracked
-    expect(pub("rev-parse", "main^{tree}")).toBe(at(src, "rev-parse", "v0.2.0^{tree}"));
-    expect(pub("ls-tree", "-r", "--name-only", "main").split("\n")).toEqual([".gitignore", "app.js", "bin/run", "build/kept.txt", "link.js", "logo.bin"]);
-    expect(pub("log", "-1", "--format=%an <%ae>|%cn <%ce>|%s", "main")).toBe(`pubname <${AUTHOR.email}>|pubname <${AUTHOR.email}>|proj v0.2.0`);
-    expect(pub("for-each-ref", "refs/tags/v0.2.0", "--format=%(taggername) %(taggeremail)|%(contents:body)").trim()).toBe(`pubname <${AUTHOR.email}>|${NOTES}`);
-    // none of the private history reached the stand-in: no private commit, no removed file's blob, one new commit
+    expect(pub("rev-parse", "release/v0.2.0^{tree}")).toBe(at(src, "rev-parse", "v0.2.0^{tree}"));
+    expect(pub("ls-tree", "-r", "--name-only", "release/v0.2.0").split("\n")).toEqual([".gitignore", "app.js", "bin/run", "build/kept.txt", "link.js", "logo.bin"]);
+    expect(pub("log", "-1", "--format=%an <%ae>|%cn <%ce>|%s", "release/v0.2.0")).toBe(`pubname <${AUTHOR.email}>|pubname <${AUTHOR.email}>|proj v0.2.0`);
+    // none of the private history reached the stand-in: no private commit, no removed file's blob
     for (const c of at(src, "rev-list", "--all").split("\n")) expect(spawnSync("git", ["-C", bare, "cat-file", "-e", c]).status).not.toBe(0);
     const draft = at(src, "rev-parse", "main~2:history-only.txt");
     expect(spawnSync("git", ["-C", bare, "cat-file", "-e", draft]).status).not.toBe(0);
-    expect(pub("rev-list", "--count", "main")).toBe("2");
-    // gh: signed in checked, the release made on the pushed tag with the notes
+    // the PR: release/v0.2.0 into main, the title, the notes as its body; no release made yet
+    expect(prs()).toEqual([expect.objectContaining({ number: 1, state: "OPEN", headRefName: "release/v0.2.0", baseRefName: "main", title: "proj v0.2.0", body: NOTES + "\n" })]);
     expect(ghLog()).toContain("auth status");
+    expect(ghLog()).not.toContain("release create");
+    expect(ghLog()).not.toContain("pr merge");
+    expect(r.binaries).toEqual(["logo.bin"]);
+    expect(fs.existsSync(dir + "/work")).toBe(false);
+  });
+
+  it("finish on green merges the PR (a merge commit by the public author), tags the merge commit and makes the release", () => {
+    const seed = pub("rev-parse", "main");
+    run();
+    const snap = pub("rev-parse", "release/v0.2.0");
+    checks(1, GREEN);
+    const r = run({ finish: true });
+    expect(r.hits).toEqual([]);
+    expect(r.stage).toBe("published");
+    expect(r.did).toEqual(["merged v0.2.0's release PR #1 into the public main (its checks passed)", "tagged v0.2.0 on the public main at the merge", "made the GitHub release v0.2.0"]);
+    // main: a merge commit on top of the last, its second parent the snapshot; its tree the tag's
+    const head = pub("rev-parse", "main");
+    expect(pub("rev-list", "--parents", "-n", "1", head)).toBe(`${head} ${seed} ${snap}`);
+    expect(pub("rev-parse", "main^{tree}")).toBe(at(src, "rev-parse", "v0.2.0^{tree}"));
+    expect(pub("log", "-1", "--format=%ae|%s|%b", "main").trim()).toBe(`${AUTHOR.email}|proj v0.2.0|${NOTES}`);
+    // merged only at the head the checks passed on
+    expect(fs.readFileSync(dir + "/merge.log", "utf8")).toContain(`--merge --match-head-commit ${snap} --author-email ${AUTHOR.email}`);
+    // the tag: annotated, by the public author, with the notes, at the merge commit
+    expect(pub("rev-parse", "v0.2.0^{commit}")).toBe(head);
+    expect(pub("cat-file", "-t", "v0.2.0")).toBe("tag");
+    expect(pub("for-each-ref", "refs/tags/v0.2.0", "--format=%(taggername) %(taggeremail)|%(contents:body)").trim()).toBe(`pubname <${AUTHOR.email}>|${NOTES}`);
     expect(ghLog()).toMatch(/release create v0\.2\.0 --repo \S+ --verify-tag --title v0\.2\.0 --notes-file /);
     expect(fs.readFileSync(dir + "/releases/v0.2.0", "utf8")).toBe(NOTES + "\n");
-    // the binary files new since the public head are named, to be looked at
-    expect(r.binaries).toEqual(["logo.bin"]);
-    // the work folder is cleaned up
     expect(fs.existsSync(dir + "/work")).toBe(false);
+  });
+
+  it("on pending or red checks merges and tags nothing, and says which", () => {
+    run();
+    const refs = pub("for-each-ref");
+    // no checks reported yet (the workflow hasn't started): pending
+    let r = run({ finish: true });
+    expect(r).toMatchObject({ stage: "pending", did: [], checks: { state: "pending", pending: ["Test suite", "Private-data scan"] } });
+    checks(1, [{ name: "Test suite", bucket: "pending" }, { name: "Private-data scan", bucket: "pass" }]);
+    r = run();
+    expect(r).toMatchObject({ stage: "pending", did: [], checks: { state: "pending", pending: ["Test suite"] } });
+    checks(1, [{ name: "Test suite", bucket: "fail", link: "https://x/run/1" }, { name: "Private-data scan", bucket: "pass" }]);
+    r = run({ finish: true });
+    expect(r).toMatchObject({ stage: "failed", did: [], pr: { number: 1 }, checks: { state: "fail", failed: [{ name: "Test suite", link: "https://x/run/1" }] } });
+    // a cancelled check fails too
+    checks(1, [{ name: "Test suite", bucket: "cancel" }, { name: "Private-data scan", bucket: "pass" }]);
+    expect(run().stage).toBe("failed");
+    expect(pub("for-each-ref")).toBe(refs);
+    expect(prs()[0].state).toBe("OPEN");
+    expect(ghLog()).not.toMatch(/pr merge|release create/);
+  });
+
+  it("finish with no PR yet opens nothing; a PR closed unmerged refuses the version", () => {
+    const before = pub("for-each-ref");
+    expect(() => run({ finish: true })).toThrow(/v0\.2\.0 has no release PR on \S+ yet: `ringmaster release publish v0\.2\.0` opens it/);
+    expect(pub("for-each-ref")).toBe(before);
+    run();
+    const l = prs(); l[0].state = "CLOSED"; fs.writeFileSync(dir + "/prs.json", JSON.stringify(l));
+    expect(() => run()).toThrow(/v0\.2\.0's release PR #1 was closed without merging \(https:\/\/github\.com\/o\/n\/pull\/1\): v0\.2\.0 isn't published; its fix goes out in the next version/);
+    expect(prs()).toHaveLength(1);
+  });
+
+  it("a newer version's PR closes an older one still open (its checks failed), naming the version that supersedes it", () => {
+    run();
+    checks(1, [{ name: "Test suite", bucket: "fail" }]);
+    expect(run().stage).toBe("failed");
+    put(src + "/app.js", "console.log('v0.3.0')\n"); at(src, "commit", "-q", "-am", "the fix");
+    at(src, "tag", "-a", "v0.3.0", "-m", "v0.3.0\n\nFixes: the suite passes");
+    const r = run({ tag: "v0.3.0", notes: "Fixes: the suite passes", title: "proj v0.3.0" });
+    expect(r.did).toEqual([
+      "pushed v0.3.0's snapshot to release/v0.3.0 on the public repo",
+      "opened v0.3.0's release PR to main: https://github.com/o/n/pull/2",
+      "closed v0.2.0's release PR #1: superseded by v0.3.0",
+    ]);
+    expect(prs().map((p: any) => [p.number, p.state])).toEqual([[1, "CLOSED"], [2, "OPEN"]]);
+    expect(prs()[0].comment).toBe("Superseded by v0.3.0 (https://github.com/o/n/pull/2): v0.2.0 isn't published; its fixes go out in v0.3.0.");
+    expect(pub("for-each-ref", "--format=%(refname)").split("\n")).toEqual(["refs/heads/main", "refs/heads/release/v0.3.0"]);
+    // the older one stays unpublished
+    expect(() => run()).toThrow(/closed without merging/);
+  });
+
+  it("when the public main already holds the tag's tree, tags main's head with no PR", () => {
+    run(); checks(1, GREEN); run();
+    const head = pub("rev-parse", "main");
+    at(src, "tag", "-a", "v0.2.1", "v0.2.0^{commit}", "-m", "v0.2.1\n\nthe same tree");
+    const r = run({ tag: "v0.2.1" });
+    expect(r.did).toEqual(["tagged the public main v0.2.1 (it already held v0.2.1's tree)", "made the GitHub release v0.2.1"]);
+    expect(pub("rev-parse", "v0.2.1^{commit}")).toBe(head);
+    expect(prs()).toHaveLength(1);
   });
 
   it("a private name in the snapshot or the notes refuses it, naming the file and line, with nothing pushed", () => {
@@ -137,7 +218,7 @@ describe("release publish (T304)", () => {
   });
 
   it("refuses a version older than one the public repo has, on its head or anywhere, with nothing pushed", () => {
-    run();
+    run(); checks(1, GREEN); run();
     const refs = pub("for-each-ref");
     at(src, "tag", "-a", "v0.1.9", "v0.2.0^{commit}", "-m", "v0.1.9");
     expect(() => run({ tag: "v0.1.9" })).toThrow(/the public repo already has v0\.2\.0, newer than v0\.1\.9: the public code never goes back a version/);
@@ -147,20 +228,92 @@ describe("release publish (T304)", () => {
     at(src, "tag", "-a", "v0.9.0", "v0.2.0^{commit}", "-m", "v0.9.0");
     expect(() => run({ tag: "v0.9.0" })).toThrow(/already has v0\.10\.0, newer than v0\.9\.0/);
     expect(pub("for-each-ref").split("\n").filter(l => !l.endsWith("refs/tags/v0.10.0"))).toEqual(refs.split("\n"));
-    expect(ghLog()).not.toMatch(/release create v0\.(1\.9|9\.0)/);
+    expect(ghLog()).not.toMatch(/release create v0\.(1\.9|9\.0)|pr create .*release\/v0\.(1\.9|9\.0)/);
   });
 
-  it("run twice for one version, the second does nothing; with the tag there and no release, it only makes the release", () => {
+  it("run again at every stage is safe: each run does only what's left", () => {
+    // opened, then run again while pending: nothing pushed, no second PR
     run();
-    const refs = pub("for-each-ref"), calls = ghLog().split("\n").length;
-    const again = run();
-    expect(again).toEqual({ did: [], hits: [], binaries: [] });
+    let refs = pub("for-each-ref");
+    expect(run()).toMatchObject({ stage: "pending", did: [] });
     expect(pub("for-each-ref")).toBe(refs);
-    expect(ghLog().split("\n").slice(calls - 1).join("\n")).not.toContain("release create");
-    // the release gone (the stub knows a release by its file), the tag still there
+    expect(prs()).toHaveLength(1);
+    // the branch pushed but the PR never opened (gh failed): the next run pushes again and opens it
+    fs.writeFileSync(dir + "/prs.json", "[]");
+    expect(run().did).toEqual(["pushed v0.2.0's snapshot to release/v0.2.0 on the public repo", "opened v0.2.0's release PR to main: https://github.com/o/n/pull/1"]);
+    // merged (by hand on GitHub, or a run stopped after the merge): the next run only tags and releases
+    checks(1, GREEN);
+    execFileSync(gh, ["pr", "merge", "1", "--repo", "o/n", "--merge", "--match-head-commit", pub("rev-parse", "release/v0.2.0")]);
+    const merge = pub("rev-parse", "main");
+    expect(run().did).toEqual(["tagged v0.2.0 on the public main at PR #1's merge", "made the GitHub release v0.2.0"]);
+    expect(pub("rev-parse", "v0.2.0^{commit}")).toBe(merge);
+    // all there: nothing
+    refs = pub("for-each-ref");
+    const calls = ghLog().split("\n").length;
+    expect(run()).toEqual({ did: [], hits: [], binaries: [], stage: "published" });
+    expect(run({ finish: true })).toEqual({ did: [], hits: [], binaries: [], stage: "published" });
+    expect(pub("for-each-ref")).toBe(refs);
+    expect(ghLog().split("\n").slice(calls - 1).join("\n")).not.toMatch(/release create|pr merge|pr create/);
+    // the release gone (the stub knows a release by its file), the tag still there: only the release
     fs.rmSync(dir + "/releases/v0.2.0");
     expect(run().did).toEqual(["made the GitHub release v0.2.0"]);
     expect(pub("for-each-ref")).toBe(refs);
+  });
+
+  it("a merge GitHub refuses (checks not passed by its rules) merges and tags nothing", () => {
+    run(); checks(1, GREEN);
+    fs.writeFileSync(dir + "/merge-fails", "");
+    const refs = pub("for-each-ref");
+    expect(() => run()).toThrow(/gh pr merge 1 failed: merge refused/);
+    expect(pub("for-each-ref")).toBe(refs);
+    fs.rmSync(dir + "/merge-fails");
+    expect(run().stage).toBe("published");
+  });
+
+  it("both required checks must be reported and passed: only the scan reported (or a passed check of another name) merges nothing", () => {
+    run();
+    const refs = pub("for-each-ref");
+    checks(1, [{ name: "Private-data scan", bucket: "pass" }]);
+    expect(run({ finish: true })).toMatchObject({ stage: "pending", checks: { state: "pending", pending: ["Test suite"], failed: [] } });
+    checks(1, [{ name: "Private-data scan", bucket: "pass" }, { name: "test suite (fork)", bucket: "pass" }, { name: "Test suite", bucket: "skipping" }]);
+    expect(run().checks.pending).toEqual(["Test suite"]);
+    expect(pub("for-each-ref")).toBe(refs);
+    expect(ghLog()).not.toMatch(/pr merge|release create/);
+    checks(1, GREEN);
+    expect(run().stage).toBe("published");
+  });
+
+  it("merges only the version's own tree: a hand push to release/<v> after the checks merges and tags nothing", () => {
+    run(); checks(1, GREEN);
+    const w = dir + "/hand";
+    execFileSync("git", ["clone", "-q", "--branch", "release/v0.2.0", bare, w], { stdio: "ignore" });
+    put(w + "/app.js", "console.log('not the release')\n");
+    at(w, "commit", "-q", "-am", "by hand"); at(w, "push", "-q", "origin", "release/v0.2.0");
+    const refs = pub("for-each-ref");
+    expect(() => run({ finish: true })).toThrow(/release\/v0\.2\.0's head \w+ isn't v0\.2\.0's snapshot .*something was pushed to it by hand\): nothing merged; close PR #1/);
+    expect(pub("for-each-ref")).toBe(refs);
+    expect(fs.existsSync(dir + "/merge.log")).toBe(false);
+    expect(ghLog()).not.toContain("release create");
+  });
+
+  it("main moved since the release branch was cut: merges nothing; a merge made anyway (by hand) is never tagged", () => {
+    run(); checks(1, GREEN);
+    // someone else's commit lands on main after the PR opened: a merge would bring both
+    const w = dir + "/other";
+    execFileSync("git", ["clone", "-q", "--branch", "main", bare, w], { stdio: "ignore" });
+    put(w + "/OTHER.md", "not in v0.2.0\n");
+    at(w, "add", "-A"); at(w, "commit", "-q", "-m", "other"); at(w, "push", "-q", "origin", "main");
+    const refs = pub("for-each-ref");
+    expect(() => run({ finish: true })).toThrow(/the public main moved since release\/v0\.2\.0 was cut from it .*: nothing merged, as the merge wouldn't be v0\.2\.0's tree/);
+    expect(pub("for-each-ref")).toBe(refs);
+    expect(fs.existsSync(dir + "/merge.log")).toBe(false);
+    expect(prs()[0].state).toBe("OPEN");
+    // the backstop: merged by hand on GitHub anyway, the merge commit isn't the version's tree, so nothing is tagged
+    const head = pub("rev-parse", "release/v0.2.0");
+    expect(spawnSync(gh, ["pr", "merge", "1", "--merge", "--match-head-commit", head], { encoding: "utf8" }).status).toBe(0);
+    expect(() => run()).toThrow(/on the public main doesn't hold v0\.2\.0's tree .*main moved, or something was pushed by hand\): v0\.2\.0 isn't tagged or released/);
+    expect(pub("tag", "-l")).toBe("");
+    expect(ghLog()).not.toContain("release create");
   });
 
   it("gh not signed in, or no such tag: stops before anything is cloned or pushed", () => {
@@ -177,14 +330,26 @@ describe("release publish (T304)", () => {
   it("--dry checks the snapshot and pushes nothing", () => {
     const before = pub("for-each-ref");
     const r = run({ dry: true });
-    expect(r).toEqual({ did: [], hits: [], binaries: ["logo.bin"] });
+    expect(r).toEqual({ did: [], hits: [], binaries: ["logo.bin"], stage: "checked" });
     expect(pub("for-each-ref")).toBe(before);
     expect(ghLog()).toBe("");
   });
 
+  it("goes through every push's check (T306): a stranger's address in the new snapshot refuses it, nothing pushed", () => {
+    put(src + "/docs/who.md", `ask ${["someone", "elsewhere.org"].join("@")}\n`);
+    at(src, "add", "-A"); at(src, "commit", "-q", "-m", "who"); at(src, "tag", "-f", "-a", "v0.2.0", "-m", "v0.2.0");
+    const before = pub("for-each-ref");
+    const r = run();
+    expect(r.hits).toEqual([{ file: "docs/who.md", line: 1, text: expect.stringMatching(/^email "someone@elsewhere\.org": ask /) }]);
+    expect(pub("for-each-ref")).toBe(before);
+    expect(ghLog()).not.toContain("release create");
+  });
+
   it("the CLI: notes from the tag, names from the machine config, author from the config; a hit exits 2", () => {
     put(src + "/.ringmaster/config.json", JSON.stringify({ name: "proj", publicRepo: bare, publicAuthor: `pubname <${AUTHOR.email}>` }));
-    put(dir + "/machine.json", JSON.stringify({ projects: [src, dir + "/sample-secret", dir + "/levain-ds"] }));
+    // (not src itself: every push's check, T306, would refuse the publish commit's own title, "proj v0.3.0", as it names a
+    // registered project that isn't levain or ringmaster)
+    put(dir + "/machine.json", JSON.stringify({ projects: [dir + "/sample-secret", dir + "/levain-ds"] }));
     put(dir + "/sample-secret/.ringmaster/config.json", JSON.stringify({ name: "sample-secret", pmName: "pm-codeword" }));
     put(src + "/x.md", "the codeword\n");
     at(src, "add", "-f", "x.md"); at(src, "commit", "-q", "-m", "x"); at(src, "tag", "-f", "-a", "v0.3.0", "-m", `v0.3.0\n\n${NOTES}`);
@@ -194,11 +359,34 @@ describe("release publish (T304)", () => {
     expect(r.stderr).toContain("x.md:1: the codeword");
     expect(r.stderr).toContain("v0.3.0 not published: 1 mention of a private project");
     at(src, "rm", "-q", "x.md"); at(src, "commit", "-q", "-m", "gone"); at(src, "tag", "-f", "-a", "v0.3.0", "-m", `v0.3.0\n\n${NOTES}`);
+    // the first run opens the PR, and the check-in watches it (STATE/publishing.json)
+    const watch = () => JSON.parse(fs.readFileSync(dir + "/state/publishing.json", "utf8"));
     r = cli("v0.3.0");
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("pushed v0.3.0's snapshot to the public main");
+    expect(r.stdout).toContain("pushed v0.3.0's snapshot to release/v0.3.0 on the public repo");
+    expect(r.stdout).toContain("the check-in tells you when they finish, then `ringmaster release publish v0.3.0 --finish` merges, tags and releases it");
+    expect(watch()).toEqual({ "v0.3.0": { repo: bare, pr: 1, url: "https://github.com/o/n/pull/1", at: expect.any(String) } });
+    // pending: exit 0, says so
+    r = cli("v0.3.0", "--finish");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("PR #1's checks haven't passed yet (waiting on Test suite, Private-data scan)");
+    // red: exit 2, names the failed check, nothing merged
+    checks(1, [{ name: "Test suite", bucket: "fail", link: "https://x/run/9" }]);
+    r = cli("v0.3.0", "--finish");
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("failed: Test suite https://x/run/9");
+    expect(r.stderr).toContain("v0.3.0 not published: PR #1's checks failed (Test suite; https://github.com/o/n/pull/1). Nothing merged or tagged");
+    // told here, so it leaves the check-in's watch: it never rings
+    expect(fs.existsSync(dir + "/state/publishing.json")).toBe(false);
+    // green (its checks run again): merged, tagged, released; no longer watched
+    checks(1, GREEN);
+    r = cli("v0.3.0", "--finish");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("merged v0.3.0's release PR #1 into the public main");
     expect(fs.readFileSync(dir + "/releases/v0.3.0", "utf8")).toBe(NOTES + "\n");
-    expect(pub("log", "-1", "--format=%an|%s", "main")).toBe("pubname|proj v0.3.0");
+    expect(pub("log", "-1", "--format=%ae|%s", "main")).toBe(`${AUTHOR.email}|proj v0.3.0`);
+    expect(pub("log", "-1", "--format=%an|%s", "main^2")).toBe("pubname|proj v0.3.0");
+    expect(fs.existsSync(dir + "/state/publishing.json")).toBe(false);
     r = cli("v0.3.0");
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("already published");
@@ -247,7 +435,104 @@ describe("the private-names check (T249, core/private-check.mjs)", () => {
   });
   it("reads GitHub URLs and the author", () => {
     for (const u of ["https://github.com/o/n", "https://github.com/o/n.git", "git@github.com:o/n.git", "ssh://git@github.com/o/n"]) expect(ghRepo(u)).toBe("o/n");
-    expect(parseAuthor("pubname <1+pubname@users.noreply.github.com>")).toEqual({ name: "pubname", email: "1+pubname@users.noreply.github.com" });
+    expect(parseAuthor(`pubname <${AUTHOR.email}>`)).toEqual({ name: "pubname", email: AUTHOR.email });
     expect(() => parseAuthor("pubname")).toThrow(/Name <email>/);
+  });
+});
+
+describe("the release PR's checks in CI (T309, .github/workflows/release-check.yml)", () => {
+  const WF = fs.readFileSync(ROOT + "/.github/workflows/release-check.yml", "utf8");
+  const scan = (cwd: string, base: string, head: string) => spawnSync("node", [ROOT + "/core/release-scan.mjs", base, head], { cwd, encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: dir } });
+
+  it("runs on a pull request to main: the suite (frozen install, pnpm test) and the scan of what the PR brings", () => {
+    expect(WF).toMatch(/^on:\n  pull_request:\n    branches: \[main\]\n/m);
+    expect(WF).toContain("permissions:\n  contents: read");
+    expect(WF).toContain("name: Private-data scan");
+    expect(WF).toContain("name: Test suite");
+    expect(WF).toContain("pnpm install --frozen-lockfile");
+    expect(WF).toContain("pnpm --dir board install --frozen-lockfile");
+    expect(WF).toMatch(/run: pnpm test$/m);
+    expect(WF).toContain('run: node core/release-scan.mjs "$BASE" "$HEAD"');
+    expect(WF).toContain("BASE: ${{ github.event.pull_request.base.sha }}");
+    expect(WF).toContain("HEAD: ${{ github.event.pull_request.head.sha }}");
+    // the scan needs main's history to tell what the PR brings
+    expect(WF).toMatch(/name: Private-data scan[\s\S]*?fetch-depth: 0[\s\S]*?release-scan/);
+    // the jobs' names are the checks publish requires (and main's protection)
+    expect(REQUIRED).toEqual(["Test suite", "Private-data scan"]);
+    for (const n of REQUIRED) expect(WF).toContain(`    name: ${n}\n`);
+  });
+
+  it("pins every action to a full commit, its version in a comment", () => {
+    const uses = WF.split("\n").filter(l => /^\s*(- )?uses:/.test(l));
+    expect(uses.length).toBe(5);
+    for (const l of uses) expect(l).toMatch(/uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
+  });
+
+  it("the scan fails on a planted secret or a stranger's address in what the PR brings, and passes a clean one", () => {
+    // a public repo's main, then a release branch on it (the scan runs from this checkout's core/, as CI runs the PR's own)
+    const repo = dir + "/ci";
+    fs.mkdirSync(repo);
+    at(repo, "init", "-q", "-b", "main");
+    put(repo + "/.ringmaster/config.json", JSON.stringify({ name: "proj", publicAuthor: `pubname <${AUTHOR.email}>` }));
+    // an old secret already on main isn't what this PR brings
+    put(repo + "/old.env", `API_KEY=${["k3y", "Old9", "Value7"].join("")}\n`);
+    at(repo, "add", "-A"); at(repo, "commit", "-q", "-m", "the last release");
+    const base = at(repo, "rev-parse", "HEAD");
+    put(repo + "/app.js", `// by pubname <${AUTHOR.email}>\nconsole.log('clean')\n`);
+    at(repo, "add", "-A"); at(repo, "commit", "-q", "-m", "proj v0.2.0", "--author", `pubname <${AUTHOR.email}>`);
+    let r = scan(repo, base, at(repo, "rev-parse", "HEAD"));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("holds no keys, secrets or strangers' addresses");
+    // a planted key (put together at run time, so this file holds none)
+    const key = ["AKIA", "Q3EGRIT7NBX5ZL2M"].join("");
+    // (it is an AWS key and an .env secret both: 3 hits with the address)
+    put(repo + "/deploy.sh", `export AWS_ACCESS_KEY_ID=${key}\n`);
+    put(repo + "/docs/who.md", `ask ${["someone", "elsewhere.org"].join("@")}\n`);
+    at(repo, "add", "-A"); at(repo, "commit", "-q", "-m", "oops", "--author", `pubname <${AUTHOR.email}>`);
+    r = scan(repo, base, at(repo, "rev-parse", "HEAD"));
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("release scan (T309): 3 private things in this release; don't merge it");
+    expect(r.stderr).toMatch(/deploy\.sh:1: AWS access key: export AWS_ACCESS_KEY_ID=\*\*\*\*/);
+    expect(r.stderr).not.toContain(key);
+    expect(r.stderr).toContain(`docs/who.md:1: email "someone@elsewhere.org"`);
+    // the config's pushAllow lets a deliberate one through
+    put(repo + "/.ringmaster/config.json", JSON.stringify({ name: "proj", publicAuthor: `pubname <${AUTHOR.email}>`, pushAllow: ["docs/who.md", "deploy.sh"] }));
+    at(repo, "add", "-A"); at(repo, "commit", "-q", "-m", "allow", "--author", `pubname <${AUTHOR.email}>`);
+    expect(scan(repo, base, at(repo, "rev-parse", "HEAD")).status).toBe(0);
+    // a scan that can't run fails
+    r = scan(repo, base, "0123456789abcdef0123456789abcdef01234567");
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("couldn't run");
+  });
+});
+
+describe("the check-in on a release PR (T309)", () => {
+  it("rings once when its checks pass or fail, and not while they're pending", () => {
+    const state = dir + "/state";
+    put(src + "/.ringmaster/config.json", JSON.stringify({ name: "proj", dataDir: ".ringmaster" }));
+    put(src + "/.ringmaster/team-status.json", JSON.stringify({ updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] }));
+    put(src + "/.ringmaster/decisions-answers.json", "{}");
+    put(state + "/publishing.json", JSON.stringify({ "v0.2.0": { repo: bare, pr: 1, url: "https://github.com/o/n/pull/1", at: "2026-11-28T00:00:00Z" } }));
+    const checkin = (...a: string[]) => spawnSync("node", [ROOT + "/core/checkin.mjs", ...a], { cwd: src, encoding: "utf8", env: env() }).stdout.trim();
+    checkin();
+    checks(1, [{ name: "Test suite", bucket: "pending" }]);
+    expect(checkin("--ring")).toBe("");
+    checks(1, GREEN);
+    expect(checkin("--ring")).toBe("release v0.2.0: PR #1's checks passed: run `ringmaster release publish v0.2.0 --finish` to merge, tag and release it");
+    expect(checkin("--ring")).toBe("");
+    // gh failing says nothing new: the passed state stands, and gh back again doesn't ring it twice
+    put(dir + "/checks/1.json", "broken");
+    expect(checkin("--ring")).toBe("");
+    checks(1, GREEN);
+    expect(checkin("--ring")).toBe("");
+    // a failed one rings once, then leaves the watch: it never rings again, whatever gh says next
+    put(state + "/publishing.json", JSON.stringify({ "v0.3.0": { repo: bare, pr: 2, url: "https://github.com/o/n/pull/2", at: "2026-11-28T00:00:00Z" } }));
+    checks(2, [{ name: "Test suite", bucket: "fail" }, { name: "Private-data scan", bucket: "pass" }]);
+    expect(checkin("--ring")).toBe("release v0.3.0: PR #2's checks failed (Test suite; https://github.com/o/n/pull/2): nothing merged or tagged; tell the designer");
+    expect(fs.existsSync(state + "/publishing.json")).toBe(false);
+    put(dir + "/checks/2.json", "broken");
+    expect(checkin("--ring")).toBe("");
+    checks(2, GREEN);
+    expect(checkin("--ring")).toBe("");
   });
 });

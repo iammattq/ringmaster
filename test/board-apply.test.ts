@@ -58,6 +58,17 @@ describe("Release, in memory (T87)", () => {
     expect(apply(st(), { kind: "release-go", version: "v0.4.0", lines: [] }).error).toBeUndefined();
     expect(apply(st(), { kind: "release-go", version: "v0.4.0" }).error).toMatch(/didn't say which lines it showed/);
   });
+  it("Keep adding (T307): back to planned and held, its Cut item gone; again changes nothing; not while releasing", () => {
+    const s = apply(st(), { kind: "release-hold", version: "v0.4.0" }, "h").state;
+    expect(s.releases.cut.status).toBe("planned");
+    expect(s.releases.versions[0]).toMatchObject({ status: "planned", held: "h" });
+    expect(s.queue.run).toEqual([]);
+    expect(apply(s, { kind: "release-hold", version: "v0.4.0" }, "later").state.releases.versions[0].held).toBe("h");
+    expect(apply(st(), { kind: "release-hold", version: "v0.5.0" }).error).toBe("the next release is v0.4.0, not v0.5.0");
+    expect(apply(base(), { kind: "release-hold", version: "v0.4.0" }).error).toBe("there's no release to cut");
+    const going = apply(st(), { kind: "release-go", version: "v0.4.0", lines: [] }).state;
+    expect(apply(going, { kind: "release-hold", version: "v0.4.0" }).error).toMatch(/is releasing/);
+  });
 });
 
 describe("Rerun on the Main is red card, in memory (T156)", () => {
@@ -78,5 +89,18 @@ describe("Restart anyway, in memory (T172)", () => {
     expect(s.pm).not.toHaveProperty("stuck");
     expect(apply(s, { kind: "pm-restart-force" }).error).toBe("The PM isn't stuck: Restart PM waits for it to be between turns");
     expect(apply(base(), { kind: "pm-restart-force" }).error).toBe("The PM isn't running: start it with ringmaster pm");
+  });
+});
+
+describe("Needs work on a paired look, in memory (T325), as core/board/actions.mjs pairEnd", () => {
+  const st = (answers = {}) => ({ ...base(), answers, queue: { decide: [{ id: "D1", q: "?" }], look: [{ id: "L1", what: "w", for: "D1" }, { id: "L2", what: "w" }], run: [] } });
+  const decides = (s: any) => s.queue.decide.map((d: { id: string }) => d.id);
+  it("withdraws the decide, unanswered; Good, an unpaired look and an answered decide leave it", () => {
+    const s = apply(st(), { kind: "answers", answers: [{ id: "L1", text: "Needs work: x" }] }).state;
+    expect(decides(s)).toEqual([]);
+    expect(s.answers).toEqual({ L1: "Needs work: x" });
+    expect(decides(apply(st(), { kind: "answers", answers: [{ id: "L1", text: "Good" }, { id: "D1", text: "Merge" }] }).state)).toEqual(["D1"]);
+    expect(decides(apply(st(), { kind: "answers", answers: [{ id: "L2", text: "Needs work: x" }] }).state)).toEqual(["D1"]);
+    expect(decides(apply(st({ D1: "Merge" }), { kind: "answers", answers: [{ id: "L1", text: "Needs work: x" }] }).state)).toEqual(["D1"]);
   });
 });

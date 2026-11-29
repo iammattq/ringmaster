@@ -1,7 +1,7 @@
 #!/bin/sh
 # T109b's PC job: t109.sh (the whole suite, typecheck, t109-check, sample-check, pc.sh, the preview), then
 # t109b-check.mjs on the same sample build (Queued's cards and dialog head take the list icon) into <out>/t109b:
-#   ringmaster heavy t109b --kind suite --on pc --out <out> sh board/e2e/t109b.sh <out> <before commit>
+#   ringmaster heavy t109b --kind capture --on pc --out <out> sh board/e2e/t109b.sh <out> <before commit>
 set -u
 # T109B_ONLY=1 (through HEAVY_ENV) skips t109.sh: the sample build and t109b-check alone
 out=${1:?usage: t109b.sh <out> <before commit>}

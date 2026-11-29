@@ -1,6 +1,6 @@
 #!/bin/sh
 # T173's checks and captures (the board on a bad connection), in one job on the PC:
-#   ringmaster heavy t173 --kind suite --on pc --out <out> sh board/e2e/t173-pc.sh <out> <main commit>
+#   ringmaster heavy t173 --kind capture --on pc --out <out> sh board/e2e/t173-pc.sh <out> <main commit>
 # 1. this tree's page built and served by the fixture server; t173-check.mjs (402 and 1440 at once, each cut 130 s)
 #    into <out>/after, its lines in <out>/after.txt;
 # 2. main's page (git archive <main commit>, built) served by this tree's fixture server, the same check with --before

@@ -1,6 +1,6 @@
 #!/bin/sh
 # T118's checks in one PC job (browsers never run on the laptop):
-#   ringmaster heavy t118 --kind suite --on pc --out <out> sh board/e2e/t118.sh <out> <main commit>
+#   ringmaster heavy t118 --kind capture --on pc --out <out> sh board/e2e/t118.sh <out> <main commit>
 # 1. the harness's whole suite into <out>/suite.log; the board's typecheck;
 # 2. t118-check.mjs on this branch's sample build, with main's sample build (git archive of <main commit>) for the
 #    side-by-side captures, into <out>/t118;

@@ -1,6 +1,6 @@
 #!/bin/sh
 # T66's checks, in one job on the PC (browsers never run on the laptop):
-#   T34_MAIN=<main commit> HEAVY_ENV=T34_MAIN ringmaster heavy t66 --kind suite --on pc --out <out> sh board/e2e/t66-pc.sh <out>
+#   T34_MAIN=<main commit> HEAVY_ENV=T34_MAIN ringmaster heavy t66 --kind capture --on pc --out <out> sh board/e2e/t66-pc.sh <out>
 # 1. the whole harness suite (vitest) into <out>/suite.txt, and the board's typecheck;
 # 2. the board's sample checks twice (sample.sh: sample-check and progress-check; the second run for the Stack step's
 #    flake) into <out>/run1, <out>/run2, the preview into <out>/run1/preview;

@@ -1,6 +1,6 @@
 #!/bin/sh
 # T60's checks, captures and preview, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t60 --kind suite --on pc --out <out> sh board/e2e/t60.sh <out> <main commit>
+#   ringmaster heavy t60 --kind capture --on pc --out <out> sh board/e2e/t60.sh <out> <main commit>
 # 1. sample-check.mjs on this branch into <out>/sample;
 # 2. t60-check.mjs (every text box's computed size at 402 touch and 1440) against main (built from <main commit> by
 #    git archive) into <out>/t60;

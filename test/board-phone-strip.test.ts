@@ -8,8 +8,8 @@ const pkg = JSON.parse(fs.readFileSync(new URL("../board/package.json", import.m
 const phone = board.slice(board.indexOf("function Phone("));
 
 describe("the phone's strip is levain's ColumnStrip (T109)", () => {
-  it("levain is pinned at main 0cd33c7 (v0.15.0 with Modal size='6xl', T299; levain-ds c890b58 before, T259 round 4; 2496473 before that; 1ec381b at T259, 82296fe at T201, 16d72b0 at T175), which has ColumnStrip", () => {
-    for (const p of ["@levain/tokens", "@levain/ui-react"]) expect(pkg.dependencies[p]).toContain("#0cd33c775467d913ec9ef8845a3b85d30cb7a13e&");
+  it("levain is pinned at v0.16.1 2d4064b (T326; main 0cd33c7 before, v0.15.0 with Modal size='6xl', T299; levain-ds c890b58 before, T259 round 4; 2496473 before that; 1ec381b at T259, 82296fe at T201, 16d72b0 at T175), which has ColumnStrip", () => {
+    for (const p of ["@levain/tokens", "@levain/ui-react"]) expect(pkg.dependencies[p]).toContain("#2d4064bee8f0bd30e4a6beef6cfd47d674d88976&");
   });
   it("the Phone pages through ColumnStrip, controlled by the column in view, with no strip of its own", () => {
     expect(phone).toMatch(/<ColumnStrip label="Columns" (className="[^"]*" )?current=\{at\} onCurrentChange=\{setAt\}/);

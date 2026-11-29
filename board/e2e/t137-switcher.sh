@@ -1,7 +1,7 @@
 #!/bin/sh
 # T137 sent back: the phone switcher's close check alone, <runs> times on this branch's sample build and on <main commit>'s
 # (git archive, this branch's fixture copied in: the same board state), alternating run by run (t137-switcher.mjs).
-#   ringmaster heavy t137-switcher --kind suite --on pc --out <out> sh board/e2e/t137-switcher.sh <out> <main commit> [runs]
+#   ringmaster heavy t137-switcher --kind capture --on pc --out <out> sh board/e2e/t137-switcher.sh <out> <main commit> [runs]
 set -u
 out=${1:?usage: t137-switcher.sh <out> <main commit> [runs]}
 base=${2:?usage: t137-switcher.sh <out> <main commit> [runs]}

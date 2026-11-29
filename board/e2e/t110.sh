@@ -1,6 +1,6 @@
 #!/bin/sh
 # T110's checks in one PC job: the harness suite, the board typecheck, and the gap check on the sample build.
-#   ringmaster heavy t110 --kind suite --on pc --out <out> sh board/e2e/t110.sh <out>
+#   ringmaster heavy t110 --kind capture --on pc --out <out> sh board/e2e/t110.sh <out>
 set -u
 out=${1:-out/t110}
 root=$(cd "$(dirname "$0")/../.." && pwd)

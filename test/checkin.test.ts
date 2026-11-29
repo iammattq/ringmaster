@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { fakeClaude } from "./helpers/fake-claude";
 
 const CORE = path.resolve(__dirname, "..", "core");
 let dir: string, repo: string, state: string;
@@ -85,8 +86,7 @@ describe("a member whose code is out to the designer (T119)", () => {
     const g = (...a: string[]) => execFileSync("git", ["-C", t, ...a], { env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }, stdio: "pipe" });
     g("init", "-q", "-b", "work");
     g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
-    fs.copyFileSync(execFileSync("sh", ["-c", "command -v sleep"], { encoding: "utf8" }).trim(), dir + "/claude");
-    fs.chmodSync(dir + "/claude", 0o755);
+    fakeClaude(dir);
     claude = spawn(dir + "/claude", ["60"], { cwd: t, stdio: "ignore" });
     await new Promise(r => setTimeout(r, 100));
     return t;

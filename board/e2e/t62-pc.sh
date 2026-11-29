@@ -1,6 +1,6 @@
 #!/bin/sh
 # T62's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t62 --kind suite --on pc --out <out> sh board/e2e/t62-pc.sh <out> <main commit>
+#   ringmaster heavy t62 --kind capture --on pc --out <out> sh board/e2e/t62-pc.sh <out> <main commit>
 # 1. the harness's whole suite (vitest) into <out>/suite.log;
 # 2. t62-check.mjs at 402 px on this branch's build into <out>/t62, then on main's (built from <main commit> by git
 #    archive, served by this branch's fixture server) into <out>/t62-main: main is expected to fail (the blank page

@@ -10,15 +10,19 @@
 // The snapshot: each member's inbox (its line count and last line), each worktree's branch and head (team-status people
 // with a `tree`), each person's `now`, whether the board is stale (over 15 minutes), the designer's answers waiting
 // (decisions-answers.json; not those the doorbell already rang, STATE/bell-rung.json and bell-cleared.json), the watchdog's alarms (watch.json runs), and the PC's jobs (heavy-times.jsonl's last 5 lines, pc-down),
-// and the held cards that can start (T125, `canStart`): one line each, kept in the snapshot so it rings once per state.
+// and the held cards that can start (T125, `canStart`): one line each, kept in the snapshot so it rings once per state;
+// and the open release PRs' checks (T309, `publishing`): a line, which rings, when they pass or fail; the same for the
+// open merge PRs on the dev repo (T321, `pulls`).
 // It is saved only when something changed, so "since" is the time of the last change. Exits 0 either way.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { ANSWERS, BOARD, INBOX, NEXT, STATE, TAKEN, WATCH, needProject } from "./paths.mjs";
+import { ANSWERS, BOARD, INBOX, NEXT, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { leadingCodes } from "./board/progress.mjs";
 import { finishedCodes } from "./tiers.mjs";
+import { prChecks } from "./publish.mjs";
+import { pollChecks } from "./pr.mjs";
 
 const FILE = () => `${STATE}/checkin.json`;
 const STALE_MIN = 15;
@@ -38,7 +42,8 @@ export function snapshot(now = Date.now()) {
   for (const p of board.people ?? []) {
     const who = short(p.who);
     people[who] = p.now || "";
-    if (p.tree && fs.existsSync(p.tree)) heads[who] = { tree: p.tree, branch: git(p.tree, "branch", "--show-current"), head: git(p.tree, "rev-parse", "HEAD") };
+    const tree = treeAt(p.tree);
+    if (tree && fs.existsSync(tree)) heads[who] = { tree, branch: git(tree, "branch", "--show-current"), head: git(tree, "rev-parse", "HEAD") };
   }
   let files = [];
   try { files = fs.readdirSync(INBOX).filter(f => f.endsWith(".jsonl")); } catch {}
@@ -56,7 +61,19 @@ export function snapshot(now = Date.now()) {
   const answers = readJson(ANSWERS, {}) ?? {};
   const times = lines(`${process.env.HEAVY_STATE || STATE}/heavy-times.jsonl`);
   const down = readJson(`${process.env.HEAVY_STATE || STATE}/pc-down.json`, {}).since ?? null;
-  return { at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, pc: { last: times.slice(-5), down }, canStart: held };
+  return { at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, pc: { last: times.slice(-5), down }, canStart: held, publishing: publishing(), pulls: pollChecks() };
+}
+
+/** The open release PRs' checks (T309): { <v>: { pr, url, state: pass | fail | pending | unknown, failed } } for each
+ *  version `release publish` left a PR open for (STATE/publishing.json); gh is asked only while one is open. */
+export function publishing(gh = process.env.RINGMASTER_GH || "gh") {
+  const out = {};
+  for (const [v, r] of Object.entries(readJson(`${STATE}/publishing.json`, {}) ?? {})) {
+    let c = { state: "unknown", failed: [] };
+    try { c = prChecks(gh, r.repo, r.pr); } catch {}
+    out[v] = { pr: r.pr, url: r.url, state: c.state, failed: c.failed.map(f => f.name) };
+  }
+  return out;
 }
 
 /**
@@ -152,15 +169,28 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
   // a held card that can start (T125): once per blocker state, since the line is the state
   for (const [id, line] of Object.entries(b.canStart ?? {})) if (a.canStart?.[id] !== line) out.push(line);
   if (!b.pc.down && a.pc?.down) out.push("pc: answering again");
+  // a release PR's checks finished (T309): once per outcome
+  for (const [v, x] of Object.entries(b.publishing ?? {})) {
+    if (a.publishing?.[v]?.state === x.state) continue;
+    if (x.state === "pass") out.push(`release ${v}: PR #${x.pr}'s checks passed: run \`ringmaster release publish ${v} --finish\` to merge, tag and release it`);
+    if (x.state === "fail") out.push(`release ${v}: PR #${x.pr}'s checks failed (${x.failed.join(", ")}; ${x.url}): nothing merged or tagged; tell the designer`);
+  }
+  // a merge PR's checks finished (T321): once per outcome
+  for (const [br, x] of Object.entries(b.pulls ?? {})) {
+    if (a.pulls?.[br]?.state === x.state) continue;
+    if (x.state === "pass") out.push(`pr ${br}: PR #${x.pr}'s checks passed (${x.url}): it merges on the designer's answer`);
+    if (x.state === "fail") out.push(`pr ${br}: PR #${x.pr}'s checks failed (${x.failed.join(", ")}; ${x.url}): back to its member`);
+  }
   return out;
 }
 
 const hhmm = iso => { const d = new Date(iso); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 /** Whether a delta wakes the PM (T85): a member's done, question, blocker or rebase, a new alarm (a silent member, the
- *  watchdog's others), an answer the doorbell didn't ring, or a held card that can start (T125). Commits, progress,
+ *  watchdog's others), an answer the doorbell didn't ring, a held card that can start (T125), or a release PR's checks
+ *  finishing (T309). Commits, progress,
  *  `now` changes, PC jobs don't. */
-export const RINGS = /^(?:\S+ (?:done|question|blocked|rebased): |\S+ can start: |alarm: |answered )/;
+export const RINGS = /^(?:\S+ (?:done|question|blocked|rebased): |\S+ can start: |alarm: |answered |release \S+: PR |pr \S+: PR )/;
 export const rings = lines => lines.some(l => RINGS.test(l));
 
 /** Whether a delta rings for something newer than the PM's last turn (T202, T221). A question or blocker from before
@@ -214,6 +244,10 @@ export function turnBegan(stamp) {
  *  snapshot meanwhile, so the quiet changes come with the next ring. */
 export function checkin(now = Date.now(), { ring = false } = {}) {
   const b = snapshot(now), a = readJson(FILE(), null);
+  // gh failing (unknown) says nothing new about a release PR: it keeps the state it had, so the same result never rings
+  // twice (T309)
+  for (const [v, x] of Object.entries(b.publishing ?? {})) if (x.state === "unknown" && a?.publishing?.[v]) b.publishing[v] = a.publishing[v];
+  for (const [br, x] of Object.entries(b.pulls ?? {})) if (x.state === "unknown" && a?.pulls?.[br]) b.pulls[br] = a.pulls[br];
   if (!a) { writeJson(FILE(), b); return ring ? [] : [`first check-in: snapshot saved at ${hhmm(b.at)}; the next one shows what changed`]; }
   const stamps = new Map();
   const out = delta(a, b, { rung: readJson(`${STATE}/bell-rung.json`, {}) ?? {}, cleared: [].concat(readJson(`${STATE}/bell-cleared.json`, []) ?? []) }, stamps);
@@ -221,6 +255,13 @@ export function checkin(now = Date.now(), { ring = false } = {}) {
   if (ring && !ringsSince(out, stamps, lastTurn(turn), turnBegan(turn), turn?.heard)) return [];
   if (!out.length) return [`no change since ${hhmm(a.at)}`];
   writeJson(FILE(), b);
+  // a failed release PR has rung: it leaves the watch (the next version's publish closes it), so it never rings again
+  const failed = Object.keys(b.publishing ?? {}).filter(v => b.publishing[v].state === "fail");
+  if (failed.length) {
+    const watch = `${STATE}/publishing.json`, open = readJson(watch, {}) ?? {};
+    for (const v of failed) delete open[v];
+    if (Object.keys(open).length) writeJson(watch, open); else fs.rmSync(watch, { force: true });
+  }
   return out;
 }
 

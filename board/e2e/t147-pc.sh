@@ -1,6 +1,6 @@
 #!/bin/sh
 # T147's checks and captures, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t147 --kind suite --on pc --out <out> sh board/e2e/t147-pc.sh <out> <before commit>
+#   ringmaster heavy t147 --kind capture --on pc --out <out> sh board/e2e/t147-pc.sh <out> <before commit>
 # <before commit>: main before T147 (5cdc65b). The suite (suite.sh) into <out>/suite.txt; the board typecheck into
 # <out>/types.txt; sample-check.mjs on this branch's sample build into <out>/sample. Then two sample builds from git
 # copies, <before commit> (git archive) and this working tree, each with the fixture patched to hold the same cards (T6 after B2 and B3 with a

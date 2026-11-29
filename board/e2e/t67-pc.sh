@@ -1,6 +1,6 @@
 #!/bin/sh
 # T67's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t67 --kind suite --on pc --out <out> sh board/e2e/t67-pc.sh <out>
+#   ringmaster heavy t67 --kind capture --on pc --out <out> sh board/e2e/t67-pc.sh <out>
 # 1. the whole harness suite (vitest) into <out>/suite.txt;
 # 2. t67-check.mjs (each column's head, empty line and cards on one edge, before and after; with the guide line) into <out>/t67;
 # 3. the board's sample checks (sample-check.mjs) into <out>/board-sample;

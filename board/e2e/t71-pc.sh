@@ -1,6 +1,6 @@
 #!/bin/sh
 # T71's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t71 --kind suite --on pc --out <out> sh board/e2e/t71-pc.sh <out>
+#   ringmaster heavy t71 --kind capture --on pc --out <out> sh board/e2e/t71-pc.sh <out>
 # 1. the whole harness suite (vitest) into <out>/suite.txt;
 # 2. t71-check.mjs (since T75: the popovers' wrappers hold no layer at rest; the switcher, Workers and More on top) into <out>/t71;
 # 3. the board's sample checks (sample-check.mjs: the switcher and the Workers popover) into <out>/board-sample;

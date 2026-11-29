@@ -1,6 +1,6 @@
 #!/bin/sh
 # T151's checks and captures (the phone menu on levain v0.9.0's canvas Drawer), in one job on the PC:
-#   ringmaster heavy t151 --kind suite --on pc --out <out> sh board/e2e/t151-pc.sh <out> <before commit>
+#   ringmaster heavy t151 --kind capture --on pc --out <out> sh board/e2e/t151-pc.sh <out> <before commit>
 # <before commit>: main before T151 (32c8440, levain v0.8.0). The suite (suite.sh) into <out>/suite.txt; the board
 # typecheck into <out>/types.txt; sample-check.mjs on this tree's sample build into <out>/sample; t151-capture.mjs (the
 # open drawer at 402, dark and light) into <out>/captures.

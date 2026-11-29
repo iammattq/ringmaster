@@ -17,6 +17,9 @@ export let dir: string, repo: string, state: string;
 export function env(extra: Record<string, string> = {}) {
   const e: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_")) e[k] = v;
+  // nor the systemd unit the tests may run under (T327: GitHub's runner is a service, so its INVOCATION_ID read as the
+  // watchdog's timer to a sync); a test that wants a unit sets it
+  delete e.INVOCATION_ID; delete e.JOURNAL_STREAM;
   // the session and /tmp clean-up (sessions.mjs) the watchdog and team run look only at scratch copies, never the live ones
   // and the watchdog reads a quiet laptop (T298: the machine running the tests may be busy), unless a test says otherwise
   const safe = { RINGMASTER_TMP: dir + "/tmp", RINGMASTER_TMP_USAGE: "0,100", RINGMASTER_CLAUDE_SESSIONS: dir + "/sessions", SESSIONS_PROBE: dir + "/probe.json", SESSIONS_SYSTEMCTL: "false", WATCHDOG_LOAD: "0 0 8" };

@@ -95,7 +95,7 @@ describe("the startup page's CSS (T185)", () => {
     expect(css).toMatch(/\.rm-startup \.rm-su-word \{[^}]*width: calc\(var\(--su-h\) \* 644 \/ 184\); height: var\(--su-h\); color: var\(--su-word\);/);
     // the header's: 1.5 px on a 20 px ring of 16 units, and 1.25rem beside 1.75rem
     expect(1.5 / (20 / 16)).toBe(1.2);
-    expect(read("src/ly1/board.css")).toMatch(/\.rmb \.logo \{ width: 1\.25rem;/);
+    expect(read("src/ly1/board.css")).toMatch(/\.rmb \.logo \{ width: calc\(1\.25rem \* 14\.2 \/ 16\);/);
   });
   it("T241: the ring takes the word mark's colour token on the splash and in the header", () => {
     expect(css).toMatch(/\.rm-startup \.rm-su-ring \{[^}]*color: var\(--su-word\);/);

@@ -2,7 +2,7 @@
 # HF6's checks in one PC job: the harness suite, the board typecheck and build, and hf6-check.mjs (a permission item
 # at 1440 and 402, PASS/FAIL and captures) into <out>, and the sample preview (its ?permission shows the item) into
 # <out>/preview.
-#   ringmaster heavy hf6 --kind suite --on pc --out <out> sh board/e2e/hf6.sh <out>
+#   ringmaster heavy hf6 --kind capture --on pc --out <out> sh board/e2e/hf6.sh <out>
 set -u
 out=${1:-out/hf6}
 root=$(cd "$(dirname "$0")/../.." && pwd)

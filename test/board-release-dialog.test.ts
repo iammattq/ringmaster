@@ -60,6 +60,14 @@ describe("Release's states (T87)", () => {
     expect(h).not.toContain("This tags it");
     expect(h).toContain("The PM tags it.");
   });
+  it("Keep adding (T307): beside Release when the board offers it, outline, saying what it does; not once releasing or released", () => {
+    const k = (phase: string) => renderToStaticMarkup(createElement(ReleaseActions, { v, phase: phase as any, onRelease: async () => true, onKeepAdding: async () => true }));
+    expect(buttons(k("ready"))).toEqual(["Release v0.4.0", "Keep adding"]);
+    expect(k("ready")).toMatch(/<button[^>]*data-keep-adding[^>]*>/);
+    expect(k("ready")).toContain("The PM tags it, or keep it open: new work joins it.");
+    expect(buttons(k("releasing"))).toEqual([]);
+    expect(buttons(k("released"))).toEqual([]);
+  });
   it("releasing and released: no buttons, the words", () => {
     expect(buttons(html("releasing"))).toEqual([]);
     expect(html("releasing")).toContain("Releasing v0.4.0…");

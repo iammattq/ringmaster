@@ -60,9 +60,13 @@ describe("a tick of the stub", () => {
 });
 
 describe("the hidden test", () => {
-  it("fails at the card's base and passes at its merge, in a worktree of the project's own", () => {
-    const here = path.resolve(__dirname, "..");
-    const card = JSON.parse(fs.readFileSync(`${here}/eval/cards/T165/card.json`, "utf8"));
+  const here = path.resolve(__dirname, "..");
+  const card = JSON.parse(fs.readFileSync(`${here}/eval/cards/T165/card.json`, "utf8"));
+  // the card's commits are in the private history only: a public snapshot (the release PR's CI, T309) has neither
+  const inHistory = [card.base, card.merge].every(c => {
+    try { execFileSync("git", ["-C", here, "cat-file", "-e", `${c}^{commit}`], { stdio: "ignore" }); return true; } catch { return false; }
+  });
+  it.skipIf(!inHistory)("fails at the card's base and passes at its merge, in a worktree of the project's own", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-hidden-"));
     try {
       execFileSync("git", ["clone", "-q", "--no-checkout", here, `${dir}/p`]);

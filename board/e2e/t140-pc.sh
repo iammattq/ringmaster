@@ -1,6 +1,6 @@
 #!/bin/sh
 # T140's checks, frames and captures, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t140-suite --kind suite --on pc --out <out> sh board/e2e/t140-pc.sh <out>
+#   ringmaster heavy t140-suite --kind capture --on pc --out <out> sh board/e2e/t140-pc.sh <out>
 # The suite (suite.sh) into <out>/suite.txt; the board typecheck into <out>/types.txt; the thinking mark's frame strip
 # (t140-frames.mjs) into <out>/frames; on this branch's sample build sample-check.mjs into <out>/sample and
 # t140-capture.mjs (the board's waits on the PM, 1440 and 402, dark and light) into <out>/captures. Each step runs

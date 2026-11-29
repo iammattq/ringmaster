@@ -3,7 +3,7 @@
 # (T57_MAIN, a commit) through t57-check.mjs into <out>/t57 (PASS/FAIL, contrast, captures beside main's); every other
 # check that looks at started cards (t52, t44, progress, sample) into <out>/<name>; the board's interaction checks
 # (pc.sh) into <out>/wb2; and the preview into <out>/preview.
-#   T57_MAIN=<commit> HEAVY_ENV=T57_MAIN ringmaster heavy t57 --kind suite --on pc --out <out> sh board/e2e/t57.sh <out>
+#   T57_MAIN=<commit> HEAVY_ENV=T57_MAIN ringmaster heavy t57 --kind capture --on pc --out <out> sh board/e2e/t57.sh <out>
 set -u
 out=${1:-out/t57}
 main=${T57_MAIN:?set T57_MAIN to the main commit}

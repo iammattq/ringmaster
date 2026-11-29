@@ -1,6 +1,6 @@
 #!/bin/sh
 # T99's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t99 --kind suite --on pc --out <out> sh board/e2e/t99-pc.sh <out>
+#   ringmaster heavy t99 --kind capture --on pc --out <out> sh board/e2e/t99-pc.sh <out>
 # 1. the whole harness suite (vitest) into <out>/suite.txt;
 # 2. the board typecheck into <out>/types.txt;
 # 3. t99-check.mjs (Assess on an idea: the cards' two states, the button's place, tone and off state, the question it

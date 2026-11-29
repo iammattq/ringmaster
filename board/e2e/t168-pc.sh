@@ -1,6 +1,6 @@
 #!/bin/sh
 # T168's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t168 --kind suite --on pc --out <out> sh board/e2e/t168-pc.sh <out>
+#   ringmaster heavy t168 --kind capture --on pc --out <out> sh board/e2e/t168-pc.sh <out>
 # 1. the harness's whole suite (suite.sh) into <out>/suite.txt, and the board typecheck into <out>/types.txt;
 # 2. the sample build, then t168-check.mjs (the bell's foot names the page) into <out>/captures, lines in <out>/t168.txt.
 # Each step runs regardless; exits non-zero if any failed.

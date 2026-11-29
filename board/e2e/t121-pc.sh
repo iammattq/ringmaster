@@ -1,6 +1,6 @@
 #!/bin/sh
 # T121's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t121 --kind suite --on pc --out <out> sh board/e2e/t121-pc.sh <out>
+#   ringmaster heavy t121 --kind capture --on pc --out <out> sh board/e2e/t121-pc.sh <out>
 # The harness suite into <out>/suite.txt; the board typecheck; on the sample build (with ?slots) t121-check.mjs into
 # <out>/t121, the held-slots captures; the sample build into <out>/preview. Exits non-zero if any failed.
 set -u

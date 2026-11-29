@@ -9,5 +9,9 @@
   ],
   "suite": "pnpm test",
   "publicRepo": "https://github.com/iammattq/ringmaster",
-  "publicAuthor": "iammattq <2602204+iammattq@users.noreply.github.com>"
+  "publicAuthor": "iammattq <2602204+iammattq@users.noreply.github.com>",
+  "pushAllow": [
+    "/^someone@elsewhere\\.org$/"
+  ],
+  "devRemote": "https://github.com/iammattq/ringmaster-dev"
 }

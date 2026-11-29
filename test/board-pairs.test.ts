@@ -1,6 +1,7 @@
 // A look and the decide it's `for`, pinned as one slot in Your work and answered in one batch (T36, board/src/pairs.ts).
 import { describe, expect, it } from "vitest";
-import { NEEDS_WORDS, needsWords, pairAnswers, pairCanSend, pairIds, pairStack, pairStart, pairUp, withNotes } from "../board/src/pairs";
+import { NEEDS_WORDS, lookOnly, lookEnds, needsWords, pairAnswers, pairCanSend, pairEnded, pairIds, pairStack, pairStart, pairUp, withNotes } from "../board/src/pairs";
+import { endsPair, pairEnd } from "../core/board/actions.mjs";
 
 const decide = (id: string) => ({ kind: "decide" as const, id, d: { id, q: "?" } });
 const look = (id: string, f?: string) => ({ kind: "look" as const, id, l: { id, what: "w", ...(f ? { for: f } : {}) } });
@@ -70,6 +71,25 @@ describe("pairStart", () => {
     expect(pairStart("")).toBe(0);
     expect(pairStart("Good")).toBe(1);
   });
+  it("a Needs work held from before (T315: it sends from step 1, it's never held) opens at the look", () => {
+    expect(pairStart("Needs work")).toBe(0);
+  });
+});
+
+describe("Needs work on a paired look sends from step 1 (T315)", () => {
+  it("Needs work ends the pair at the look; Good goes on to the decide; no verdict, neither", () => {
+    expect(lookEnds("Needs work")).toBe(true);
+    expect(lookEnds(" needs Work ")).toBe(true);
+    expect(lookEnds("Good")).toBe(false);
+    expect(lookEnds(null)).toBe(false);
+  });
+  it("step 1's Send writes the look's answer only, verdict and notes; the decide gets none", () => {
+    expect(lookOnly("L1", "Needs work", " the gap is off ")).toEqual([{ id: "L1", text: "Needs work: the gap is off" }]);
+  });
+  it("Good's path is unchanged: step 2's Send writes both", () => {
+    expect(pairAnswers({ look: "L1", decide: "D1" }, { verdict: "Good", notes: "" }, { option: "Merge", notes: "" }))
+      .toEqual([{ id: "L1", text: "Good" }, { id: "D1", text: "Merge" }]);
+  });
 });
 
 describe("the pair on levain's dialog stack (T54)", () => {
@@ -86,5 +106,31 @@ describe("the pair on levain's dialog stack (T54)", () => {
   });
   it("gives each dialog a key of its own, neither the pair card's id (the card is the stack's cardId)", () => {
     expect(pairIds("L8")).toEqual({ look: "L8/look", decide: "L8/decide" });
+  });
+});
+
+describe("Needs work on a paired look ends the pair (T325)", () => {
+  const q = () => ({ decide: [{ id: "D1", q: "?" }, { id: "D2", q: "?" }], look: [{ id: "L1", what: "w", for: "D1" }, { id: "L2", what: "w" }], run: [] });
+  it("the server's rule: Needs work, alone or with its words; nothing else", () => {
+    expect([endsPair("Needs work"), endsPair(" needs work: the gap "), endsPair("Good"), endsPair("Needs workable"), endsPair("")]).toEqual([true, true, false, false, false]);
+  });
+  it("pairEnd withdraws the look's decide, names the look; Good, an unpaired look, a decide answered or in the batch, none", () => {
+    const end = pairEnd(q(), {}, [{ id: "L1", text: "Needs work: x" }]);
+    expect(end).toMatchObject({ id: "D1", look: "L1", why: "the look L1 needs work" });
+    expect(end!.queue.decide.map((d: { id: string }) => d.id)).toEqual(["D2"]);
+    expect(end!.queue.look).toEqual(q().look);
+    expect(pairEnd(q(), {}, [{ id: "L1", text: "Good" }])).toBeNull();
+    expect(pairEnd(q(), {}, [{ id: "L2", text: "Needs work: x" }])).toBeNull();
+    expect(pairEnd(q(), { D1: "Merge" }, [{ id: "L1", text: "Needs work: x" }])).toBeNull();
+    expect(pairEnd(q(), {}, [{ id: "L1", text: "Needs work: x" }, { id: "D1", text: "Merge" }])).toBeNull();
+    expect(pairEnd({ ...q(), decide: [] }, {}, [{ id: "L1", text: "Needs work: x" }])).toBeNull();
+  });
+  it("pairEnded: the decides this Send ends, by the server's rule; an old answer, Good, an unpaired look, none", () => {
+    expect(pairEnded(q(), {}, [{ id: "L1", text: "Needs work: x" }])).toEqual(["D1"]);
+    expect(pairEnded(q(), { L1: "Needs work: old" }, [{ id: "D2", text: "Yes" }])).toEqual([]);
+    expect(pairEnded(q(), {}, [{ id: "L1", text: "Good" }])).toEqual([]);
+    expect(pairEnded(q(), {}, [{ id: "L2", text: "Needs work: x" }])).toEqual([]);
+    expect(pairEnded(q(), { D1: "Merge" }, [{ id: "L1", text: "Needs work: x" }])).toEqual([]);
+    expect(pairEnded(q(), {}, [{ id: "L1", text: "Needs work: x" }, { id: "D1", text: "Merge" }])).toEqual([]);
   });
 });

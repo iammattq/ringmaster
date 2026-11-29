@@ -38,7 +38,11 @@
 //                 is on main with no changes to tracked files, no staged changes, no merge in progress, and no local
 //                 change or untracked file at a path the branch changes (T215: a refused or failed merge leaves the
 //                 working tree as it found it; a refusing git merge rewinds the tree itself, and can lose files doing it)
-//   2. merge      git merge --no-ff, its message the decide's title and id and the commit trailer; a conflict is aborted
+//                 With a dev repository (config devRemote, T321), the branch's PR there is open at the commit being
+//                 merged and both its required checks passed (core/pr.mjs gate, asked of GitHub then; an S merge too)
+//   2. merge      git merge --no-ff, its message the decide's title and id and the commit trailer; a conflict is aborted.
+//                 With a PR (T321): the approval commented on it (the designer's answer, or the PM's review for an S
+//                 merge), then main pushed to the dev repo, which marks the PR merged (a failure is said, never a Stop)
 //   3. answer     ringmaster answer <D###> (and the look paired with it), with the designer's words
 //   4. done       the decide's title in plain words (or --done's words, when the title reads badly as what landed), as a
 //                 done line ending "(<codes>, <D###>, <member>)"; the taken cards it names get `finished: {by: "merge", at}` (T114)
@@ -54,7 +58,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ANSWERS, CONFIG, DATA, MACHINE, PROJECT, QUEUE, STATE, TAKEN, needProject } from "./paths.mjs";
+import { ANSWERS, CONFIG, DATA, MACHINE, PROJECT, QUEUE, STATE, TAKEN, needProject, treeAt } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { headOf, recordedHead, stampOf } from "./merge-heads.mjs";
 import { branchCodes } from "./board/origins.mjs";
@@ -64,6 +68,7 @@ import { personOf, readBoardFile, setNow, writeBoardFile } from "./status.mjs";
 import { logPm } from "./pm-log.mjs";
 import { KINDS, addDone, finishTaken, takeKind, withKind } from "./done.mjs";
 import { baseOf, inMain, memberBranches, rebaseNotices } from "./notices.mjs";
+import { gate, landed } from "./pr.mjs";
 import { branchTier, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
 import { holdMerge, redRun, startSuite } from "./suite.mjs";
@@ -150,6 +155,12 @@ export function plainTitle(title) {
     .replace(/^merge\b\s*[:,-]?\s*/i, "")
     .replace(/^(?:[A-Z]{1,4}\d+[a-z]?(?:\s*[·,+&/]\s*|\s+and\s+)?)+:\s*/, "")
     .replace(/[\s?]+$/, "").replace(/\s*\([^()]*\)[\s.?]*$/, "").replace(/[\s?]+$/, "");
+}
+
+/** The PR gate (T321): with a dev repository set, the branch's PR open at `sha` with its checks passed; null with none.
+ *  Its refusal is the guard's Stop. */
+function prGate(branch, sha) {
+  try { return gate(branch, sha); } catch (e) { throw new Stop(`guard: ${e.message}`); }
 }
 
 /** Whether the designer's answer approves the merge: it starts with "Merge" or "Yes", or with the option the decide's
@@ -341,6 +352,7 @@ export function merge(argv, say = console.log) {
   const kind = isBumpBranch(branch) ? undefined : kindFor(flagKind, item, pair);
   if (kind) try { doneLine(item, branch, undefined, words, kind); } catch (e) { throw new Stop(`guard: ${e.message}. ${NO_KIND}`); }
   const repair = kind ? areaFor(kind, tags, item, pair) : {};
+  const pr = prGate(branch, git("rev-parse", `refs/heads/${branch}^{commit}`));
   say(`guard: ${branch} is at its recorded head ${head}; ${id} answered "${String(given[id]).trim().slice(0, 60)}"${ignored}`);
 
   // 2. merge
@@ -349,6 +361,7 @@ export function merge(argv, say = console.log) {
   gitMerge(msg, branch);
   const merged = git("rev-parse", "--short=10", "HEAD");
   say(`merge: ${branch} merged into main at ${merged}`);
+  if (pr) for (const l of landed(branch, `Approved by the designer on the board (${id}: "${String(given[id]).trim()}"); merged into main at ${merged}`)) say(l);
 
   // 3. answer (the paired look first: it shares the designer's answer batch)
   const look = isLook ? undefined : (q.look ?? []).find(l => l.for === id);
@@ -408,6 +421,7 @@ function small(branch, { memberArg, words, fixRed, red, say, flagKind, tags }) {
   if (!flagKind) throw new Stop(`guard: an S merge needs its done line's kind: give --fix, --feature or --breaking (one for every fix in the branch). ${NO_KIND}`);
   // T180: a fix's area from its flag (one for every fix in the branch)
   const repair = areaFor(flagKind, tags);
+  const pr = prGate(branch, sha);
   say(`guard: ${branch} (S) is at its reviewed head ${head}; ${diff.length} file${diff.length === 1 ? "" : "s"}, ${diff.reduce((n, d) => n + d.lines, 0)} lines${dropped.length ? `; dropped by the review: ${dropped.join(", ")}` : ""}${ignored}`);
 
   // each fix's words: its first commit's subject, else its card
@@ -428,6 +442,7 @@ function small(branch, { memberArg, words, fixRed, red, say, flagKind, tags }) {
   gitMerge(msg, sha);
   const merged = git("rev-parse", "--short=10", "HEAD");
   say(`merge: ${branch} merged into main at ${merged} (its reviewed commit ${head})`);
+  if (pr) for (const l of landed(branch, `Merged on the PM's review (D-T104, an S fix reviewed at ${review.head.slice(0, 10)}); merged into main at ${merged}`)) say(l);
   say(`answer: none (an S merge on the PM's review at ${review.head})`);
 
   const board = readBoardFile();
@@ -490,7 +505,7 @@ function after({ branch, member, board, merged, id, say }) {
 
   // 9. close the member whose work this was, when its worktree is clean (the designer's standing OK, D-close2); a refusal
   // (busy, not opened by ringmaster team) is said, not a failure
-  const tree = member ? personOf(board, member)?.tree || memberBranches(board).find(m => m.name === member)?.tree : undefined;
+  const tree = member ? treeAt(personOf(board, member)?.tree) || memberBranches(board).find(m => m.name === member)?.tree : undefined;
   if (!member) say("close: no member to close");
   else if (tree && spawnSync("git", ["-C", tree, "status", "--porcelain"], { encoding: "utf8" }).stdout.trim()) say(`close: ${member}'s worktree has uncommitted work; left open`);
   else {

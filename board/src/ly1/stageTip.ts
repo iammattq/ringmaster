@@ -23,9 +23,23 @@ export function stepWords(s: StageOf): string {
   return s.steps ? `none of ${s.steps} steps done yet` : '';
 }
 
-/** A member card's time on its work (T72): from its now's line, or from the PM's send-back when that's later. */
+/** A member card's time on its work when its start isn't known (T72): from its now's line, or from the PM's send-back
+ *  when that's later. */
 export function sinceOf(since: string | undefined, stages: StageOf[]): string | undefined {
   return [since, ...stages.map(s => s.since)].reduce<string | undefined>((a, b) => (b && (!a || Date.parse(b) > Date.parse(a)) ? b : a), undefined);
+}
+
+/**
+ * A member card's time on its work (D-T334): from the card's start (taken.json's `at` for its code, carried in
+ * progress.started) until it's done, through every step, commit, send-back and wait; the earliest when the card leads
+ * with several codes. A card with no recorded start (none of its codes started, or one taken before `at` was kept)
+ * falls back to sinceOf.
+ */
+export function onItSince(codes: string[], started: { id: string; at?: string }[] | undefined, since: string | undefined, stages: StageOf[]): string | undefined {
+  const want = new Set(codes);
+  const start = (started ?? []).filter(t => want.has(t.id) && t.at && Number.isFinite(Date.parse(t.at))).map(t => t.at!)
+    .reduce<string | undefined>((a, b) => (!a || Date.parse(b) < Date.parse(a) ? b : a), undefined);
+  return start ?? sinceOf(since, stages);
 }
 
 /** The tooltip's six rows, in order: each stage's words and whether it's done, now, or still to come. */

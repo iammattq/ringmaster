@@ -1,6 +1,6 @@
 #!/bin/sh
 # T78's checks and captures, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t78 --kind suite --on pc --out <out> sh board/e2e/t78-pc.sh <out>
+#   ringmaster heavy t78 --kind capture --on pc --out <out> sh board/e2e/t78-pc.sh <out>
 # 1. the whole suite (pnpm test at the repo root) into <out>/suite.log;
 # 2. pc.sh (interact, captures, empty-check, pair-check) into <out>/pc;
 # 3. pair-check in dark and light (MODE) into <out>/t78-<mode>: the paired decide's own-words box, Send with words only

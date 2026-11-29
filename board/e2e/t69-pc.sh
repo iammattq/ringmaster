@@ -1,6 +1,6 @@
 #!/bin/sh
 # T69's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t69 --kind suite --on pc --out <out> sh board/e2e/t69-pc.sh <out>
+#   ringmaster heavy t69 --kind capture --on pc --out <out> sh board/e2e/t69-pc.sh <out>
 # 1. the whole harness suite (vitest) into <out>/suite.txt;
 # 2. t69-check.mjs (the answer's dialog on screen, tables, Archive, Dismiss, Make an idea, the archive) into <out>/t69;
 # 3. questions-check.mjs (T49's questions, with Archive in Done's place) into <out>/questions;

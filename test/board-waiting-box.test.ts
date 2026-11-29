@@ -68,6 +68,16 @@ describe("the box, each kind", () => {
     expect(h).toContain('data-waits=""');
     expect(h).toContain('<span class="code">T184</span> in progress · eng2');
   });
+  it("a job running on the PC (T329): Working on the PC, no chip, its line", () => {
+    const h = box({ kind: "pc", working: true, text: "Tests: t327-ci · about 4 min left" });
+    expect([label(h), tone(h)]).toEqual(["Working on the PC", "waiting"]);
+    expect(h).not.toContain('class="wait"');
+    expect(text(h)).toContain("Tests: t327-ci · about 4 min left");
+    const w = box({ kind: "pc", to: "PC", text: "Tests: t327-ci · 2nd in line" });
+    expect(label(w)).toBe("Waiting for");
+    expect(w).toMatch(/class="wait"[^>]*>PC</);
+    expect(text(w)).toContain("Tests: t327-ci · 2nd in line");
+  });
   it("the PC, or the laptop: the job in the watchdog's words", () => {
     expect(box({ kind: "pc", to: "the PC", text: "Waiting for the PC" })).toMatch(/class="wait"[^>]*>the PC</);
     expect(box({ kind: "pc", to: "the laptop", text: "Bench running on the laptop" })).toMatch(/class="wait"[^>]*>the laptop</);

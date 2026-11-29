@@ -1,6 +1,6 @@
 #!/bin/sh
 # T112's checks in one PC job (browsers never run on the laptop):
-#   ringmaster heavy t112 --kind suite --on pc --out <out> sh board/e2e/t112.sh <out>
+#   ringmaster heavy t112 --kind capture --on pc --out <out> sh board/e2e/t112.sh <out>
 # 1. the harness's whole suite into <out>/suite.log; the board's typecheck;
 # 2. t112-check.mjs on this branch's sample build into <out>/t112 (the header's slide, its captures and frames);
 # 3. the checks this change touched: sample-check.mjs (the phone's workers section) into <out>/sample, and pc.sh

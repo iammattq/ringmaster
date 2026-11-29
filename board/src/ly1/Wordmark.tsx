@@ -1,10 +1,10 @@
 // The word mark (T201): the designer's first word mark (private/attachments/mwwxkvhf-64b1a3f1.svg), its one path as
 // given; only its fill changes, currentColor (board.css: the cream in dark, the warm black text in light). Its box is
-// the drawing's own (644 x 184); board.css sizes it beside the ring and sets its margins to a ring-tall band around the
-// y 68.6, 1.5 px below the cap band's middle (y 58.7), so a flex row centres the whole word on the ring.
+// its ink (T308): the viewBox is the path's bounds (x 4.47 to 638.98, y 4.35 to 178.92) rounded out, on the drawing's
+// own 644 x 184 units; board.css sizes it beside the ring and pins its middle (--pin) on the ring's.
 export function Wordmark() {
   return (
-    <svg className="wordmark" viewBox="0 0 644 184" role="img" aria-label="Ringmaster">
+    <svg className="wordmark" viewBox="4.4 4.3 634.6 174.7" role="img" aria-label="Ringmaster">
       <path fill="currentColor" fillRule="evenodd" d={D} />
     </svg>
   );

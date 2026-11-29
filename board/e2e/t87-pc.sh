@@ -1,6 +1,6 @@
 #!/bin/sh
 # T87's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t87 --kind suite --on pc --out <out> sh board/e2e/t87-pc.sh <out>
+#   ringmaster heavy t87 --kind capture --on pc --out <out> sh board/e2e/t87-pc.sh <out>
 # 1. the whole harness suite (vitest) into <out>/suite.txt;
 # 2. the board typecheck into <out>/types.txt;
 # 3. t87-check.mjs (every dialog fits the screen, the release dialog, Release's confirm and states, Upcoming's Release)

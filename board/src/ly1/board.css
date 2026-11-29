@@ -95,16 +95,22 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 .rmb .ic { display: inline-block; width: 1em; height: 1em; flex: none; vertical-align: -0.23em; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; overflow: visible; }
 .rmb .ic * { vector-effect: non-scaling-stroke; }
 .rmb .ic .fill { fill: currentColor; stroke: none; }
-.rmb .logo { width: 1.25rem; height: 1.25rem; vertical-align: middle; color: var(--rm-wordmark); }
-/* the word mark (T201, Wordmark.tsx), beside the ring: 1.75rem tall, the ring 1.25rem (5:7). The ring centres on
-   y 68.6 of the 184 box: 1.5 px at this size below the cap band's middle (the baseline, y 113, to the R's top, y 4.4:
-   y 58.7), which read a pixel or two high; the x-height middle (y 91.5) read low. The margins set the box to a 1.25rem
-   band around y 68.6 (y 2.9 to 134.3), so a centred row puts that point on the ring's middle; the g's tail hangs below.
+/* the ring (faces.tsx Logo): drawn at 1.25rem a 16-unit box (20 px), its box its drawing, 14.2 units (17.75 px). The
+   inline margins keep the 20 px box's place, so the word mark and what follows stay where they were */
+.rmb .logo { width: calc(1.25rem * 14.2 / 16); height: calc(1.25rem * 14.2 / 16); margin-inline: calc(1.25rem * 0.9 / 16); vertical-align: middle; color: var(--rm-wordmark); }
+/* the word mark (T201, Wordmark.tsx) beside the ring, drawn 1.75rem a 184-unit height (the ring 1.25rem, 5:7). Its box is
+   its drawing (T308): Wordmark.tsx's viewBox is the path's ink (x 4.4 to 639, y 4.3 to 179, the g's tail included), and
+   its inline margins keep the full 644-unit box's place.
+   Its middle is one point, --pin: y 73.4 of the 184 box, where the ring's middle sits. Its block margins fold the box
+   to nothing at that point, so a centred row puts the point on the ring's middle and the word takes no height in the
+   row. Why y 73.4: the cap band's middle (the baseline, y 113, to the R's top, y 4.4: y 58.7) read high beside the
+   ring, and the ink's own middle (y 91.6, as good as the x-height's 91.5) read low (T201). The designer picked y 80
+   between them and then asked for the word 1 px lower (D-T308, L-T308): 1 px is 184 / 28 units, so y 80 - 6.6 = 73.4.
    Cream in dark, the text in light */
 .rmb .wordmark {
-  --h: 1.75rem;
-  display: block; flex: none; width: calc(var(--h) * 644 / 184); height: var(--h); overflow: visible;
-  margin-top: calc(var(--h) * -2.9 / 184); margin-bottom: calc(var(--h) * -49.7 / 184);
+  --k: calc(1.75rem / 184); --pin: 73.4;
+  display: block; flex: none; width: calc(var(--k) * 634.6); height: calc(var(--k) * 174.7); overflow: visible;
+  margin: calc(var(--k) * (4.3 - var(--pin))) calc(var(--k) * 5) calc(var(--k) * (var(--pin) - 179)) calc(var(--k) * 4.4);
   color: var(--rm-wordmark);
 }
 /* the ring: three arcs, even gaps; active turns slowly, idle is still, silent closes into one wide gap (a morph) */
@@ -357,10 +363,15 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 /* the other projects' mark (T76, Switcher.tsx): the chevron's size, just before the name's hover box (L-T76); a 24 px target.
    idle: an empty circle, faint; working: the ring turning (rm-orbit); waiting: a blue dot (the link blue) whose rays draw outward and
    fade, the first 600 ms of every 4 s, while the dot swells. Still (Reduce Motion stops every animation): the full sun. */
-.rmb .others { display: inline-grid; place-items: center; flex: none; margin: -0.3125rem -0.125rem -0.3125rem 0; padding: 0.3125rem; border-radius: 999px; color: var(--color-text-faint); }
+/* T308: it sits on the name's x-height middle, not its line's: the button sets one line in the name's type (Switcher.tsx:
+   13/20, semibold) and the glyph is vertical-align middle in it, the baseline plus half the x-height. The line is 20 px
+   tall like the name's, centred in the row like it, so the two baselines meet. That middle is 1 px below the line's at
+   this type, so the 24 px target's padding is 1 px over and 3 px under the line: its hover circle stays on the glyph */
+.rmb .others { display: inline-block; flex: none; margin: -1px -0.125rem -3px 0; padding: 1px 0.3125rem 3px; border-radius: 999px; color: var(--color-text-faint);
+  font-size: 13px; line-height: 20px; font-weight: 600; }
 @media (hover: hover) { .rmb .others:hover { background-color: var(--rm-hover); } }
 .rmb .others:focus-visible:not([data-quiet]) { outline: none; box-shadow: 0 0 0 2px var(--color-border-focus); }
-.rmb .others .ic { width: 0.875rem; height: 0.875rem; vertical-align: 0; }
+.rmb .others .ic { width: 0.875rem; height: 0.875rem; vertical-align: middle; }
 .rmb .others[data-others='working'] { color: var(--color-text-muted); }
 .rmb .others[data-others='waiting'] { color: var(--color-text-link); }
 /* the burst: the glyph's own, so the switcher's menu rows (T95) draw the same one as the mark */
@@ -659,6 +670,17 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 /* the add menu (T259, D-T259menu; AddMenu.tsx, levain's FabMenu) sits 1.5rem in from the bottom-right, clear of the safe
    area: the columns end that far above the screen's bottom, so their last card's controls scroll clear of it */
 .rmb .fab-room { padding-bottom: calc(56px + 1.5rem + var(--safe-bottom) + var(--spacing-sm)); }
+/* T312: open, the menu draws in light mode's colours on its own fill, and light mode's canvas (a row's hover, the back
+   arrow's) is a near-white grey that sits hard on the cream. On the open menu alone it is the fill lightened halfway to
+   white: a lighter cream (#faf4e7, 1.10:1 on #f5e9cf) and, in light, a lighter blue (#eef2fa, 1.13:1 on #dce5f6); the
+   rows' text on it 14:1, the focus ring 14:1 and 19:1 (D-T259menu's fills, AddMenu.tsx) */
+/* Its forms' text box, focused (each form opens so), had light mode's primary, a near-black (16:1), as a 2 px edge
+   (border and ring): there it is the fill's own text colour mixed into the fill to 4.5:1, still 2 px, so it stays the
+   focus indicator (WCAG 1.4.11, 2.4.7): #716857 on the cream (mixing #2b2418), #62666d on the blue (mixing black). The
+   unfocused border stays levain's (D-T312A: raising it to 3:1 would make the resting box louder); an error keeps its red. */
+html.dark .rmb [data-fab-content][data-levain-scheme] { --color-surface-canvas: #faf4e7; --rm-add-focus: #716857; }
+html:not(.dark) .rmb [data-fab-content][data-levain-scheme] { --color-surface-canvas: #eef2fa; --rm-add-focus: #62666d; }
+.rmb [data-fab-content] textarea:focus:not([aria-invalid="true"]) { border-color: var(--rm-add-focus); --tw-ring-color: var(--rm-add-focus); }
 
 /* Queued's drop box (T134): while an Ideas card in the hand is over Queued with New empty, New holds a box a card's
    height, dashed as the empty Your work is (the board's empty-state style) */

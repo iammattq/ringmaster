@@ -13,6 +13,10 @@ describe("a member's card while its heavy job waits or runs (T96)", () => {
     expect(agentWord(a)).toBe("Tests running on the PC");
     expect(a.word).toBe("tests running on the PC");
   });
+  it("a job on the PC (T329): Working on the PC, or Waiting for PC", () => {
+    expect(agentWord(agentOf(p, state({ eng1: { state: "silent", lastSeen: null, alive: true, busy: true, job: "working on the PC" } }), null))).toBe("Working on the PC");
+    expect(agentWord(agentOf(p, state({ eng1: { state: "silent", lastSeen: null, alive: true, busy: true, job: "waiting for PC" } }), null))).toBe("Waiting for PC");
+  });
   it("a job that lost the PC (T284): an active member's card says it; a silent one's stays Silent (its box says it)", () => {
     const lost = { lastSeen: null, alive: true, lost: true, job: "lost the PC after 41 min" };
     expect(agentWord(agentOf(p, state({ eng1: { state: "active", ...lost } }), null))).toBe("Lost the PC after 41 min");

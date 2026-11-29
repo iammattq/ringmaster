@@ -109,13 +109,13 @@ describe("ringmaster status fills in a pool member's missing tree", () => {
     fs.mkdirSync(path.join(team, "eng2"), { recursive: true });
     write(data("team-status.json"), { updated: "t", people: [{ who: "PM" }, { who: "eng2" }, { who: "eng4" }, { who: "fable" }], done: [] });
     expect(run("status", [JSON.stringify({ eng2: "T207: the merge" })]).code).toBe(0);
-    expect(row("eng2")).toMatchObject({ who: "eng2", tree: path.join(team, "eng2"), now: "T207: the merge" });
+    expect(row("eng2")).toMatchObject({ who: "eng2", tree: "../proj-team/eng2", now: "T207: the merge" });
     // eng4 has no worktree in the team folder yet: nothing invented
     expect(run("status", ["--park", "eng4", "held"]).code).toBe(0);
     expect(row("eng4").tree).toBeUndefined();
     fs.mkdirSync(path.join(team, "eng4"), { recursive: true });
     expect(run("status", ["--park", "eng4", "held"]).code).toBe(0);
-    expect(row("eng4").tree).toBe(path.join(team, "eng4"));
+    expect(row("eng4").tree).toBe("../proj-team/eng4");
     // a role name isn't a pool member: its row is left alone
     fs.mkdirSync(path.join(team, "fable"), { recursive: true });
     expect(run("status", [JSON.stringify({ fable: "T1: x" })]).code).toBe(0);

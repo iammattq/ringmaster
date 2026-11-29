@@ -1,6 +1,6 @@
 #!/bin/sh
 # T127's checks and captures, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t127-suite --kind suite --on pc --out <out> sh board/e2e/t127-pc.sh <out> <before commit>
+#   ringmaster heavy t127-suite --kind capture --on pc --out <out> sh board/e2e/t127-pc.sh <out> <before commit>
 # <before commit>: main before T127. The suite (suite.sh) into <out>/suite.txt; the board typecheck into <out>/types.txt;
 # on this branch's sample build sample-check.mjs into <out>/sample and progress-check.mjs into <out>/progress; then
 # <before commit>'s sample build (git archive, this branch's fixture copied in: the same board state) beside this

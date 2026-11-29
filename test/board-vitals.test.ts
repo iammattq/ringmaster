@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { formatSpan as span } from "../board/node_modules/@levain/ui-react";
 import { contextFill, dollars, forceWords, PM_STATE, pmOf, restartView, tokenTone, tokens } from "../board/src/vitals";
 import type { BoardState, Live, PmVitals } from "../core/types";
@@ -108,7 +108,11 @@ describe("Restart anyway in the vitals (T172)", () => {
   it("between PMs the line reads not running", () => {
     expect(PM_STATE.down.word).toBe("not running");
   });
+  // the clock fixed at 15:00 local (T327): a run just after midnight read the handoff, 90 minutes back, as yesterday's
   it("the confirmation's words: why, what happens, what is lost", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 25, 15, 0));
+    onTestFinished(() => { vi.useRealTimers(); });
     const at = (ms: number) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
     const w = forceWords({ ...stuck, since: Date.now() - 7 * 60_000, handoffAt: Date.now() - 90 * 60_000 });
     expect(w.why).toBe(`The PM has been stuck at a question in its window since ${at(Date.now() - 7 * 60_000)} ("Deploy which build?"), so Restart PM can't reach it.`);

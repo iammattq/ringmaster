@@ -13,8 +13,9 @@ import { openAsks } from "../open-asks.mjs";
 import { askRestart, forceRestart, forceStopped, pmProcess, readRestart, restartRunning } from "../pm-restart.mjs";
 import { pmSession, pmVitals } from "./pm.mjs";
 import { POOL_MAX, POOL_MIN } from "../pool.mjs";
-import { askedFor, askPrep, deployOf, dismissWarning, goPlan, hasTag, markDeploy, planFile, readAsked, readPlan, releaseState, releasesFor, vname, warningRun, WARNING_ID } from "../release.mjs";
+import { askedFor, askPrep, deployOf, dismissWarning, goPlan, hasTag, holdPlan, markDeploy, planFile, readAsked, readPlan, releaseState, releasesFor, vname, warningRun, WARNING_ID } from "../release.mjs";
 import { completedFor, gitFor } from "./completed.mjs";
+import { recordWithdrawal, withdraw } from "../withdraw.mjs";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -266,6 +267,29 @@ export function markViewed(p, ids) {
   return "";
 }
 
+/** A look's answer that ends its pair (T325): Needs work, with or without its words after it. */
+export const endsPair = (text) => /^needs work(?::|$)/i.test(String(text ?? "").trim());
+
+/**
+ * Needs work on a paired look ends the pair (T325, the designer: "the decide shouldn't be asked"): the decide the look is
+ * `for` comes off the queue with the look's answer, withdrawn (core/withdraw.mjs), not answered. `given` is the batch
+ * being written; a decide answered in it, already answered, or gone is left alone. Returns null, or what to write: the
+ * queue without the decide, the decide and its item, the look that ended it, and the why for the PM's log.
+ */
+export function pairEnd(q, answers, given) {
+  for (const { id, text } of given) {
+    if (!endsPair(text)) continue;
+    const look = (q.look ?? []).find(l => l.id === id);
+    const d = look?.for;
+    if (!d || given.some(x => x.id === d)) continue;
+    try {
+      const r = withdraw(q, answers, d);
+      if (r.kind === "decide") return { queue: r.queue, id: d, item: r.item, look: id, why: `the look ${id} needs work` };
+    } catch { /* answered or off the queue already: nothing to withdraw */ }
+  }
+  return null;
+}
+
 /** Applies one action to the project at `root`. Returns "" when done, or why it couldn't be. */
 export function apply(root, a) {
   const p = projectPaths(root);
@@ -298,9 +322,16 @@ export function apply(root, a) {
       }
       if (new Set(given.map(x => x.id)).size < given.length) return "an item answered twice";
       const answers = readJson(p.answers, {});
+      // the queue goes first, its withdrawal recorded at once (bell-cleared, the PM's log): a failure in the answers
+      // write leaves the look unanswered and the withdrawal logged, never the decide up alone or gone unlogged
+      const end = pairEnd(q, answers, given);
+      if (end) {
+        writeJson(p.queue, end.queue);
+        recordWithdrawal({ state: stateFor(p.name), data: p.data }, end.id, end.item, end.why);
+      }
       for (const { id, text } of given) answers[id] = text;
       writeJson(p.answers, answers);
-      bell(p, ...given.map(({ id, text }) => ({ kind: "answer", id, text })));
+      bell(p, ...given.map(({ id, text }) => ({ kind: "answer", id, text, ...(end?.look === id ? { withdrew: end.id } : {}) })));
       return "";
     }
     case "todo": {
@@ -481,6 +512,21 @@ export function apply(root, a) {
       }
       bell(p, { kind: "release-go", version: g.version, count: g.count, text: `Release ${g.version}`, command: g.command,
         ...(g.moved.length ? { moved: g.moved, to: g.to } : {}), ...(g.planned !== g.version ? { planned: g.planned } : {}) });
+      return "";
+    }
+    case "release-hold": {
+      // Keep adding on the release dialog (T307, D-T307): the next version (`version`, its number in the plan) held open:
+      // back to planned, new work joins it, plan never readies it; its "Cut" item leaves Your work (and any answer left
+      // for it) until the designer releases it from Releases. No bell: nothing for the PM to do
+      const git = gitFor(p.project), lines = completedFor(p, git, readJson(p.ids, {}).done ?? {}).lines;
+      let h;
+      try { h = holdPlan(lines, git.tags(), readPlan(planFile(p)), String(a.version ?? "")); } catch (e) { return e.message; }
+      if (h.again) return "";
+      writeJson(planFile(p), h.plan);
+      const id = `R-cut-${h.was}`, q = readJson(p.queue, null);
+      if (q?.run?.some(r => r.id === id)) { q.run = q.run.filter(r => r.id !== id); writeJson(p.queue, q); }
+      const answers = readJson(p.answers, null);
+      if (answers && typeof answers === "object" && id in answers) { delete answers[id]; writeJson(p.answers, answers); }
       return "";
     }
     case "deploy-go": {

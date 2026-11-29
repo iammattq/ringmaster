@@ -1,6 +1,6 @@
 #!/bin/sh
 # T75's checks, in one job on the PC (browsers never run on the laptop):
-#   ringmaster heavy t75 --kind suite --on pc --out <out> sh board/e2e/t75-pc.sh <out>
+#   ringmaster heavy t75 --kind capture --on pc --out <out> sh board/e2e/t75-pc.sh <out>
 # 1. the harness's whole suite (vitest) into <out>/suite.txt;
 # 2. pc.sh (interact, whose new-version check now reads the bell, plus the captures and checks) into <out>/pc;
 # 3. t62-check.mjs (its notices read from the bell's cards now) on the fixture server into <out>/t62;

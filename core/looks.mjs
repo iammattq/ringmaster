@@ -58,9 +58,8 @@
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
 import zlib from "node:zlib";
-import { LEDGER, PROJECT as REPO, QUEUE, STATE, needProject, rel } from "./paths.mjs";
+import { LEDGER, PROJECT as REPO, QUEUE, STATE, lookAt, needProject, rel, tidyLooks } from "./paths.mjs";
 import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { fileLink, isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { KINDS } from "./done.mjs";
@@ -79,7 +78,8 @@ function gitIn(root, ...args) {
 }
 const git = (...args) => gitIn(REPO, ...args);
 const local = p => (p.startsWith("file://") ? p.slice(7) : p);
-const absIn = (root, p) => (path.isAbsolute(local(p)) ? local(p) : path.join(root, local(p)));
+/** A look's file as a full path: from the project, `~/…` or full (T314, paths.mjs lookAt). */
+const absIn = (root, p) => lookAt(p, root);
 const abs = p => absIn(REPO, p);
 const digest = f => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");
 
@@ -424,7 +424,7 @@ export function saveLook({ look, since = [] }, q) {
   for (const c of since) console.log(`  ${c.sha} ${c.subject} (nothing rendered)`);
   if (look.study === true) {
     look.asked = new Date().toISOString();
-    writeJson(QUEUE, { ...q, look: [...(Array.isArray(q.look) ? q.look : []), look] });
+    writeJson(QUEUE, tidyLooks({ ...q, look: [...(Array.isArray(q.look) ? q.look : []), look] }));
     console.log(`${look.id} added, a study: ${look.link}`);
     return;
   }
@@ -435,7 +435,8 @@ export function saveLook({ look, since = [] }, q) {
   heads[look.id] = { branch: look.branch, verifiedAt: look.verifiedAt };
   writeJson(HEADS, heads);
   look.asked = new Date().toISOString(); // when it was asked, for the metrics log's time to answer (T179)
-  writeJson(QUEUE, { ...q, look: [...(Array.isArray(q.look) ? q.look : []), look] });
+  // its files go in relative to the project or as ~/… (T314), and every older look's with them
+  writeJson(QUEUE, tidyLooks({ ...q, look: [...(Array.isArray(q.look) ? q.look : []), look] }));
   console.log(`${look.id} added, verified at ${look.branch} ${look.verifiedAt}`);
 }
 
@@ -496,7 +497,7 @@ if (isMain(import.meta.url)) {
     }
     const q = readJson(QUEUE, null);
     if (!q) { console.error(`ringmaster looks edit: can't read ${QUEUE}`); process.exit(1); }
-    try { writeJson(QUEUE, editLook(q, id, words)); }
+    try { writeJson(QUEUE, tidyLooks(editLook(q, id, words))); }
     catch (e) { console.error(`ringmaster looks edit: ${e.message}`); process.exit(1); }
     console.log(`${id} reworded (${Object.keys(words).join(" and ")}); its branch, screenshot and verifiedAt are as they were`);
     process.exit(0);

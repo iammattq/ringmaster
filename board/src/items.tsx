@@ -12,8 +12,9 @@ import { VideoThumb } from './VideoThumb';
 import { originHead } from './origins';
 import { day } from './time';
 import { StatusLabel } from './ly1/status';
-import { NEEDS_WORDS, WRITE_FIRST, PAIR_STEPS, needsWords, pairAnswers, pairCanSend, pairIds, pairStack, pairStart, withNotes } from './pairs';
+import { NEEDS_WORDS, WRITE_FIRST, PAIR_STEPS, lookEnds, lookOnly, needsWords, pairAnswers, pairCanSend, pairIds, pairStack, pairStart, withNotes } from './pairs';
 import { useDraft } from './update';
+import { PrLine } from './pr';
 import { LetterButtons, OptionList, recOf } from './options';
 
 /** `origins`: the designer's cards a decide or look answers (T73, core/board/origins.mjs), from the state. */
@@ -283,6 +284,7 @@ function DecideContent({ item, picked, onPick }: { item: DecideItem; picked?: st
       {item.d.options?.length ? <OptionList options={item.d.options} rec={item.d.rec} picked={picked} onPick={onPick} label="The options" /> : null}
       {rec && <p className={'type-body-sm ' + muted}>PM recommends: {rec}</p>}
       <Media item={item} />
+      {item.d.pr && <PrLine pr={item.d.pr} />}
       <Origins origins={item.origins} />
     </>
   );
@@ -305,6 +307,7 @@ function LookContent({ item, onPick }: { item: LookItem; onPick?: (o: string) =>
         {l.study && l.link && <Button size="sm" variant="outline" Icon={ExternalLink} href={l.link} external data-study>Open the study</Button>}
         {l.branch && <p className={'type-caption ' + faint}>Checked on {l.branch}{l.verifiedAt ? ' at ' + l.verifiedAt.slice(0, 7) : ''}</p>}
       </Media>
+      {l.pr && <PrLine pr={l.pr} />}
       <Origins origins={item.origins} />
     </>
   );
@@ -328,7 +331,8 @@ type Send = (answers: { id: string; text: string }[]) => Promise<boolean>;
  * A visual decision's dialogs (T46, D304): the look's, then its decide's, two steps. Step 1 picks the look's verdict
  * (its own notes) and Next holds it; step 2 picks the decide's option (its own notes), and Send sends both in one
  * `answers` batch. The held verdict is kept (a draft, like notes), so closing after step 1 and reopening lands on step 2,
- * with Back to the look.
+ * with Back to the look. Needs work with its words is the whole answer (T315): step 1's Send writes the look's alone,
+ * and the decide goes with it, withdrawn by the server in the same write (T325).
  *
  * On levain's dialog stack (T54, D328): the look in front with the decide behind it, in the pile; Next sends the look
  * away and brings the decide forward, Back brings the look back. The motion, the overlay, focus and Escape are the
@@ -351,7 +355,12 @@ export function PairDialog({ pair, open, onClose, send, project, gone }: { pair:
     kind: { label: <StatusLabel status={it.kind === 'decide' && it.d.blocks ? 'stack-blocks' : 'stack'}>{KIND[it.kind].label}</StatusLabel> },
   });
   const steps = [
-    dialog(ids.look, look, 0, <LookStep look={look} held={held} notes={lookNotes} label={of(0)} gone={gone} onNext={v => { held[1](v); setStep(1); }} />),
+    dialog(ids.look, look, 0, <LookStep look={look} held={held} notes={lookNotes} label={of(0)} gone={gone} onNext={v => { held[1](v); setStep(1); }}
+      onSend={async verdict => {
+        const ok = await send(lookOnly(look.id, verdict, lookNotes[0]));
+        if (ok) { held[2](); lookNotes[2](); }
+        return ok;
+      }} />),
     dialog(ids.decide, decide, 1, <DecideStep decide={decide} gone={gone} notes={decideNotes} label={of(1)} onBack={() => setStep(0)}
       onSend={async (option, words) => {
         const ok = await send(pairAnswers({ look: look.id, decide: decide.id }, { verdict: held[0], notes: lookNotes[0] }, { option, notes: words }));
@@ -376,16 +385,20 @@ function Step({ name, children, actions }: { name: string; children: ReactNode; 
   );
 }
 
-function LookStep({ look, held, notes, label, onNext, gone }: { look: LookItem; held: Draft; notes: Draft; label: string; onNext: (verdict: string) => void; gone?: ReactNode }) {
+/** Step 1: the look's verdict. Good goes on to the decide (Next); Needs work, with its words, sends from here (T315). */
+function LookStep({ look, held, notes, label, onNext, onSend, gone }: { look: LookItem; held: Draft; notes: Draft; label: string; onNext: (verdict: string) => void; onSend: (verdict: string) => Promise<boolean>; gone?: ReactNode }) {
   const [verdict, setVerdict] = useState<string | null>(held[0] || null);
   const can = !!verdict && !needsWords(verdict, notes[0]);
+  const ends = lookEnds(verdict);
   return (
     <Step name={`Step ${label}: Look ${look.id}`} actions={gone ?? <>
       <Pick label="The look" options={['Good', 'Needs work']} value={verdict} onPick={setVerdict} off={notes[0].trim() ? undefined : 'Needs work'} caption={WRITE_FIRST} />
       <TextArea id="look-notes" label="Notes (they go with the verdict)" rows={2} value={notes[0]} onChange={e => notes[1](e.target.value)} />
       <div className="flex items-center gap-sm">
-        <Button size="sm" disabled={!can} onClick={() => verdict && can && onNext(verdict)}>Next</Button>
-        <span className={'type-caption ' + faint}>{!verdict ? 'Pick a verdict on the look' : can ? 'Then the decision' : NEEDS_WORDS}</span>
+        {ends
+          ? <Button size="sm" disabled={!can} onClick={() => verdict && can && void onSend(verdict)}>Send</Button>
+          : <Button size="sm" disabled={!can} onClick={() => verdict && can && onNext(verdict)}>Next</Button>}
+        <span className={'type-caption ' + faint}>{!verdict ? 'Pick a verdict on the look' : !can ? NEEDS_WORDS : ends ? 'Sends the look; the decision goes with it' : 'Then the decision'}</span>
       </div>
     </>}>
       <LookContent item={look} />

@@ -53,5 +53,10 @@ const { readJson, writeJson } = await import("./queue-lib.mjs");
 const m = readJson(MACHINE_FILE, {});
 if (!(m.projects ?? []).includes(project)) { m.projects = [...(m.projects ?? []), project]; writeJson(MACHINE_FILE, m); }
 
+// every push is checked for private data (T306): git's pre-push hook, in the repo's config
+let hook = "";
+try { const pp = await import("./pre-push.mjs"), note = pp.installNote(pp.install(project)); hook = `  push check installed (git's pre-push hook${note ? `, ${note}` : ""})`; }
+catch (e) { hook = `  WARNING: the push check wasn't installed (${String(e.message).split("\n")[0]})`; }
 console.log(made.length ? `ringmaster init: ${project}\n${made.map(f => `  added ${f}`).join("\n")}` : `ringmaster init: ${project} is set up already`);
 console.log(`  registered with ${MACHINE_FILE}`);
+console.log(hook);

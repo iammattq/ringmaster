@@ -3,7 +3,8 @@
 # vitest itself:
 #   sh "$root/board/e2e/suite.sh" "$out"; suite=$?
 # Output into <out>/suite.txt (an absolute <out>, or relative to the repo root). Workers: TEST_WORKERS (ringmaster heavy
-# sets it from the PC's info file for a suite job), 4 when unset. Exits with vitest's code.
+# sets it from the PC's info file for a suite job), 4 when unset. A t##-pc.sh runs as a capture (T336), where heavy sets
+# none, so its vitest step runs with 4 workers: about a capture slot's share of the PC. Exits with vitest's code.
 set -u
 out=${1:?usage: suite.sh <out>}
 root=$(cd "$(dirname "$0")/../.." && pwd)

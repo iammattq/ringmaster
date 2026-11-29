@@ -1,0 +1,91 @@
+# A release's checks (T309, D-T309flow): `ringmaster release publish <v>` pushes the version's snapshot to release/<v>
+# and opens a PR to main; this runs the whole test suite and the private-data scan on it. Main is protected: it takes a
+# release only through a PR whose two checks passed ("Test suite", "Private-data scan"; the names are the required
+# checks), and `ringmaster release publish <v> --finish` merges it, then tags and releases. The workflow runs from the
+# PR's own tree, the snapshot: each release carries the checks it is held to.
+# Every action is pinned to a full commit (its tag in the comment): a moved tag can't change what runs on a release.
+# The private dev repository (T321, D-T321ci) runs this on every PR too, but only the scan: there the whole suite runs on
+# the designer's PC (`ringmaster pr open`), posted as the "Test suite" commit status, as a suite here would pass the
+# private repo's free minutes. The public repository's release PR runs both, unchanged.
+name: Release check
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Private-data scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get the release and main's history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      # what the PR brings (base..head): keys, secrets, strangers' addresses, with no machine config; private project
+      # names are the laptop's check before the push (that list is never in this repo)
+      - name: Scan what the release brings
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node core/release-scan.mjs "$BASE" "$HEAD"
+
+  suite:
+    name: Test suite
+    # the public repository only: the private dev repo's "Test suite" is the PC's run, posted as a status (T321)
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # the whole history (T327): the PC tests clone this repo and push from the clone to a stand-in PC, and a push
+      # from a shallow clone (checkout's default depth of 1) is refused, so every page built "on the PC" failed
+      - name: Get the release
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 10
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            board/pnpm-lock.yaml
+
+      # the tools the harness drives (sessions in tmux, frames with ffmpeg, the PC's copies with rsync)
+      - name: The harness's tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux ffmpeg rsync
+
+      - name: Install (the harness, then the board page the board tests load)
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --dir board install --frozen-lockfile
+
+      # the tests make their own repos; some commit with the machine's identity
+      - name: A git identity for the tests
+        run: |
+          git config --global user.name "release-check"
+          git config --global user.email "release-check@example.com"
+          git config --global init.defaultBranch main
+
+      - name: The suite
+        run: pnpm test
