@@ -19,12 +19,15 @@
 //                                                 there's none by that name), out of any other planned one; a ready
 //                                                 <v> (not releasing) takes landed items that keep its number, and its
 //                                                 "Cut <v>" in Your work is replaced with the new notes (T286)
-//   ringmaster release ready <v>                 freeze <v>; Your work gets "Cut <v>": its notes and the tag command
+//   ringmaster release ready <v>                 freeze <v> (a held-open one too: no longer held); Your work gets "Cut <v>": its notes and the tag command
 //                                                 (on the version's last merge; pushed only when there's an origin)
 //   ringmaster release tagged <v>                once the tag exists: mark <v> tagged, write its metrics snapshot (T181), add its release line to done,
 //                                                 take "Cut <v>" and its answer off Your work
-//   ringmaster release publish <v> [--dry]      the tag's snapshot to the config's publicRepo as one commit, tagged, with
-//                                                 its GitHub release (T304, core/publish.mjs); the tag command runs it
+//   ringmaster release publish <v> [--dry] [--finish]   the tag's snapshot to the config's publicRepo through a release
+//                                                 PR (T304, T309, core/publish.mjs): the first run opens release/<v>'s PR
+//                                                 to main; a rerun (or --finish, which never opens one) reads its checks
+//                                                 and, green, merges, tags and makes the GitHub release; the tag command
+//                                                 runs it
 //   ringmaster release deploy <v>                run the config's `deploy` for tagged <v> in a worktree at the tag (T216,
 //                                                 core/deploy.mjs), then stamp deployed or deploy-failed itself
 //   ringmaster release deployed <v>              once the deploy command ran (T170): stamp deployedAt on tagged <v>
@@ -32,14 +35,20 @@
 // The board's Release (T87) is the go on the cut (cutPlan: the next version at what has landed, unlanded items moved
 // on): goPlan readies it with `go` and the PM is rung to tag. Nothing here tags or pushes on its own: the designer says go
 // (D319), and the tag command the go carries runs `release publish` (T304) for a project with a public repository.
+// Keep adding on the dialog (T307, D-T307: holdPlan) holds the next version open: back to planned with `held` (when),
+// its "Cut" item withdrawn; new lines plan into it however full, and plan never readies it: the designer's Release does,
+// or `release ready` (Prep next release asks the PM for that).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { completedFor, gitFor } from "./board/completed.mjs";
 import { finalCodes } from "./board/progress.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { logPm, pmLogFile } from "./pm-log.mjs";
 import { projectPaths } from "./paths.mjs";
 import { taskIds } from "./stats.mjs";
+import { tidy } from "./status.mjs";
 import { evalOffer } from "./eval/score.mjs";
 
 /** How many features and fixes fill a planned version (D318). */
@@ -150,7 +159,7 @@ function stateOf(lines, tags, plan) {
   const versionOf = (l) => open.find(v => v.items.some(i => names(i, l)))?.version ?? null;
   const out = unreleased.map(l => ({ text: l.text, ...(l.id ? { id: l.id } : {}), kind: kindOf(l.text), version: versionOf(l) }));
   const versions = open.map(v => ({
-    version: v.version, status: v.status, ...(v.notes ? { notes: v.notes } : {}),
+    version: v.version, status: v.status, ...(v.notes ? { notes: v.notes } : {}), ...(v.held ? { held: v.held } : {}),
     // its done lines, newest first; then its items no line names yet (work still to land)
     lines: out.filter(l => l.version === v.version),
     pending: v.items.filter(i => !unreleased.some(l => names(i, l))),
@@ -177,7 +186,8 @@ function renumber(plan, lines, tags) {
 }
 
 /** `plan` with no items: every unreleased line no open version names goes into the last planned version, a new one
- *  when that is full (FILL), oldest first. Then the planned ones are renumbered. */
+ *  when that is full (FILL), oldest first; while a version is held open (holdPlan) they all go into it, however full.
+ *  Then the planned ones are renumbered. */
 export function autoPlan(lines, tags, plan) {
   const p = structuredClone(dropShipped(plan, lines));
   const open = p.filter(v => v.status !== "tagged");
@@ -185,8 +195,8 @@ export function autoPlan(lines, tags, plan) {
   for (const l of loose) {
     const ref = refOf(l);
     if (!ref) continue;
-    let last = p.filter(v => v.status === "planned").at(-1);
-    if (!last || last.items.length >= FILL) { last = { version: "", items: [], status: "planned" }; p.push(last); }
+    let last = p.find(v => v.status === "planned" && v.held) ?? p.filter(v => v.status === "planned").at(-1);
+    if (!last || (!last.held && last.items.length >= FILL)) { last = { version: "", items: [], status: "planned" }; p.push(last); }
     last.items.push(ref);
   }
   return renumber(p, lines, tags);
@@ -233,7 +243,8 @@ export function readyPlan(lines, plan, runs = [], at = new Date().toISOString())
   for (const v of p) if (v.status === "planned" && v.items.some(i => !landed(i))) v.waited = true;
   const first = p.find(v => v.status !== "tagged");
   const posted = (runs ?? []).some(r => r?.id === `R-cut-${first?.version}`);
-  if (!first || first.status !== "planned" || posted || !first.items.length || !first.items.every(landed)) return { plan: p, ready: null };
+  // a version held open (Keep adding, T307) waits for the designer: plan never readies it
+  if (!first || first.status !== "planned" || first.held || posted || !first.items.length || !first.items.every(landed)) return { plan: p, ready: null };
   if (first.items.length < FILL && !first.waited) return { plan: p, ready: null };
   first.status = "ready"; first.at = at;
   return { plan: p, ready: first };
@@ -259,6 +270,25 @@ export function cutPlan(lines, tags, plan) {
   const cut = p.find(v => v.status !== "tagged");
   return { plan: p, version: cut.version, planned: first.version, status: first.status, moved, to: p.find(v => v.items.includes(moved[0]))?.version ?? null };
 }
+/**
+ * Keep adding on the release dialog (T307, D-T307): the next version (`version`, its number in the plan) held open for
+ * more work. A ready one goes back to planned, `held` (when), and is renumbered with the rest (what joins it can move its
+ * number); a planned one is only marked held. Throws when `version` isn't the plan's first open version, or it is
+ * releasing (the designer's go). `again`: it was already held, nothing changes. `was`: its number before.
+ */
+export function holdPlan(lines, tags, plan, version, at = new Date().toISOString()) {
+  const p = structuredClone(dropShipped(plan, lines));
+  const first = p.find(v => v.status !== "tagged");
+  const v0 = vname(version) ?? version;
+  if (!first || first.version !== v0) throw new Error(`the next release is ${first?.version ?? "not planned yet"}, not ${version}`);
+  if (first.go) throw new Error(`${v0} is releasing (you said go): the PM is tagging it`);
+  if (first.status === "planned" && first.held) return { plan, again: true, version: v0, was: v0 };
+  first.status = "planned"; first.held = at;
+  delete first.at; delete first.waited;
+  const out = renumber(p, lines, tags);
+  return { plan: out, again: false, version: first.version, was: v0 };
+}
+
 /** Release on the board (T87): the cut (cutPlan) made ready with the designer's go (`go`: when), its unlanded items moved
  *  on; the plan to write and what the bell says. Throws when `version` isn't the cut, or there's none. A second go on
  *  the same version changes nothing (`again`). `command`: the tag command for the PM (cutRun's, from `root` and main's
@@ -269,7 +299,7 @@ export function goPlan(lines, tags, plan, version, root = ".", at = new Date().t
   if (vname(version) !== c.version) throw new Error(`the next release is ${c.version}, not ${version}`);
   const v = c.plan.find(x => x.version === c.version);
   if (v.go) return { plan, again: true, version: c.version, count: v.items.length, moved: [], to: null, planned: c.planned, command: "" };
-  v.status = "ready"; v.at ??= at; v.go = at;
+  v.status = "ready"; v.at ??= at; v.go = at; delete v.held;
   return { plan: c.plan, again: false, version: c.version, count: v.items.length, moved: c.moved, to: c.to, planned: c.planned, command: cutRun(v, lines, root, log).commands[0] };
 }
 
@@ -331,6 +361,15 @@ export function hasTag(root, tag) {
 
 const textOf = (t) => (typeof t === "string" ? t : typeof t?.text === "string" ? t.text : "");
 const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+/** A project root for a command posted to the queue (T311, D-boardpath): under the home folder it is written "$HOME"/'<rest>',
+ *  so a data folder kept in the repo (docs/decisions.json in a project that keeps it there) holds no home path and its push passes the check;
+ *  elsewhere, quoted as it is. */
+export function rootArg(root, home = os.homedir()) {
+  const r = path.resolve(root), h = path.resolve(home);
+  if (h === "/" || (r !== h && !r.startsWith(h + "/"))) return shq(r);
+  const rest = path.relative(h, r);
+  return rest ? `"$HOME"/${shq(rest)}` : `"$HOME"`;
+}
 /**
  * The commit a version's tag goes on (T100): the newest commit on main's own line (`log`: gitFor's mainLog, newest
  * first; a merge brings a branch in) whose subject names one of its items, as `names` reads a line, or a task its
@@ -348,16 +387,16 @@ const publicOf = (root) => { const r = projectPaths(root).config?.publicRepo; re
 /** The designer's "Cut <v>" run item: the notes and the tag command (never run from code, D319): the tag on the
  *  version's last commit (cutCommit, else main), pushed only when the repo has an origin; then, when the project has a
  *  public repository, `release publish` (T304) puts the version there with its GitHub release. */
-export function cutRun(v, lines, root, log = []) {
+export function cutRun(v, lines, root, log = [], home = os.homedir()) {
   const notes = notesOf(v, lines);
   const at = cutCommit(v, lines, log)?.slice(0, 12) ?? "main";
-  const g = `git -C ${shq(root)}`;
+  const g = `git -C ${rootArg(root, home)}`;
   return {
     id: `R-cut-${v.version}`,
     title: `Cut ${v.version}`,
     what: `${v.version} is ready: ${v.items.length} ${v.items.length === 1 ? "feature or fix" : "features and fixes"}. Open it to release it: Release is your go, and the PM tags it.`,
     note: notes,
-    commands: [`${g} tag -a ${v.version} ${at} -m ${shq(`${v.version}\n\n${notes}`)} && if ${g} remote get-url origin >/dev/null 2>&1; then ${g} push origin ${v.version}; fi${publicOf(root) ? ` && RINGMASTER_PROJECT=${shq(root)} ringmaster release publish ${v.version}` : ""}`],
+    commands: [`${g} tag -a ${v.version} ${at} -m ${shq(`${v.version}\n\n${notes}`)} && if ${g} remote get-url origin >/dev/null 2>&1; then ${g} push origin ${v.version}; fi${publicOf(root) ? ` && RINGMASTER_PROJECT=${rootArg(root, home)} ringmaster release publish ${v.version}` : ""}`],
   };
 }
 
@@ -368,7 +407,8 @@ function withEval(run, p) {
 }
 
 /** What "Prep next release" (T61) asks the PM for: the first planned version and its lines, else the next version by
- *  all the unreleased lines; null when a version is ready (its "Cut" item is already in Your work). */
+ *  all the unreleased lines; null when a version is ready (its "Cut" item is already in Your work). A version held open
+ *  (T307) is offered too: Prep is the designer asking for a Cut, so the PM readies it (`release ready`). */
 export function prepOf(state) {
   if (state.versions.some(v => v.status === "ready")) return null;
   const planned = state.versions.find(v => v.status === "planned" && v.lines.length);
@@ -398,7 +438,7 @@ export function warningRun(state, dismissed, asked = null) {
   return {
     id: WARNING_ID,
     title: `${count} features and fixes ${since}`,
-    what: `${count} done lines haven't shipped${latest ? ` since ${latest}` : " (no release yet)"}. ${planned?.go ? `${planned.version} is releasing: the PM is tagging it.` : planned?.status === "ready" ? `${planned.version} is ready: "Cut ${planned.version}" in Your work tags it on your go.` : `${planned ? `The PM plans ${planned.version} (${planned.lines.length} of them)` : `The next would be ${state.next}`}; it asks you to cut it when it's ready.`}`,
+    what: `${count} done lines haven't shipped${latest ? ` since ${latest}` : " (no release yet)"}. ${planned?.go ? `${planned.version} is releasing: the PM is tagging it.` : planned?.status === "ready" ? `${planned.version} is ready: "Cut ${planned.version}" in Your work tags it on your go.` : planned?.held ? `You're keeping ${planned.version} open (${planned.lines.length} of them): new work joins it; release it from Releases when you choose.` : `${planned ? `The PM plans ${planned.version} (${planned.lines.length} of them)` : `The next would be ${state.next}`}; it asks you to cut it when it's ready.`}`,
     commands: [],
     // a warning, not an alarm (D334): amber
     tone: "warning",
@@ -502,7 +542,7 @@ async function main() {
       if (v.status === "tagged") throw new Error(`${v.version} is already tagged`);
       const waits = releaseState(c.lines, tags, plan).versions.find(x => x.version === v.version)?.pending ?? [];
       if (waits.length) throw new Error(`${v.version} still waits on ${waits.join(", ")}: land them first, or move them on (ringmaster release plan <v> ${waits.join(" ")})`);
-      v.status = "ready"; v.at = new Date().toISOString();
+      v.status = "ready"; v.at = new Date().toISOString(); delete v.held;
       writeJson(file, plan);
       const log = git.mainLog();
       addRun(p.queue, withEval(cutRun(v, c.lines, p.project, log), p));
@@ -524,7 +564,7 @@ async function main() {
       const at = done.findIndex(t => v.items.some(i => names(i, { text: textOf(t), id: ids[textOf(t)] })));
       done.splice(at < 0 ? 0 : at, 0, `${v.version} released: ${v.items.length} ${v.items.length === 1 ? "feature or fix" : "features and fixes"}`);
       board.done = done;
-      writeJson(p.board, board);
+      writeJson(p.board, tidy(board, p.project));
     }
     const q = readJson(p.queue, null);
     if (q?.run?.some(r => r.id === `R-cut-${v.version}`)) { q.run = q.run.filter(r => r.id !== `R-cut-${v.version}`); writeJson(p.queue, q); }
@@ -570,31 +610,46 @@ async function main() {
     return;
   }
   if (cmd === "publish") {
-    // the public copy (T304): the tag's snapshot, checked for private names, as one commit on the public main, tagged,
-    // with its GitHub release (core/publish.mjs)
-    const v = vname(rest.find(a => !a.startsWith("--"))), dry = rest.includes("--dry");
-    if (!v) throw new Error("usage: ringmaster release publish <v> [--dry]");
+    // the public copy (T304, T309): the tag's snapshot, checked for private data, through a release PR to the public
+    // main; each run does the next stage (core/publish.mjs)
+    const v = vname(rest.find(a => !a.startsWith("--"))), dry = rest.includes("--dry"), finish = rest.includes("--finish");
+    if (!v) throw new Error("usage: ringmaster release publish <v> [--dry] [--finish]");
     const repo = p.config?.publicRepo;
     if (typeof repo !== "string" || !repo.trim()) throw new Error('this project has no public repository ("publicRepo" in .ringmaster/config.json)');
     const pub = await import("./publish.mjs");
     const author = pub.parseAuthor(p.config.publicAuthor);
-    const { MACHINE, SCRATCH } = await import("./paths.mjs");
+    const { MACHINE, SCRATCH, STATE } = await import("./paths.mjs");
     const names = (await import("./private-check.mjs")).machineNames(MACHINE);
     // the notes: the tag's own (the Cut item's, D319), else the plan's
     let notes = "";
     try { notes = execFileSync("git", ["-C", p.project, "for-each-ref", `refs/tags/${v}`, "--format=%(contents:body)"], { encoding: "utf8" }).trim(); } catch {}
     if (!notes) { const pv = find(v); notes = pv ? notesOf(pv, c.lines) : v; }
     const r = pub.publish({ root: p.project, tag: v, repo, author, notes, names, work: `${SCRATCH}/publish-${v}`, gh: process.env.RINGMASTER_GH || "gh",
-      title: `${p.name} ${v}`, dry, log: (s) => console.log(s) });
+      title: `${p.name} ${v}`, dry, finish, log: (s) => console.log(s) });
     if (r.hits.length) {
       for (const h of r.hits) console.error(`${h.file}${h.line ? `:${h.line}` : ""}: ${h.text}`);
-      throw new Error(`${v} not published: ${r.hits.length} mention${r.hits.length === 1 ? "" : "s"} of a private project (above); nothing was pushed. Only levain and ringmaster may be named in public`);
+      throw new Error(`${v} not published: ${r.hits.length} mention${r.hits.length === 1 ? "" : "s"} of a private project or other private data (above: a name, or what every push's check finds, T306); nothing was pushed. Only levain and ringmaster may be named in public`);
     }
     for (const d of r.did) console.log(d);
-    if (r.did.length) logPm(`Published ${v} to ${repo}`, "released", { file: pmLogFile(p.data) });
+    // the open release PRs the check-in watches (T309): { <v>: { repo, pr, url, at } }
+    if (!dry) {
+      const watch = `${STATE}/publishing.json`, open = readJson(watch, {}) ?? {};
+      // a failed PR leaves the watch: its outcome is told here, and the check-in never rings it again (the next version's
+      // publish closes it)
+      if (r.stage === "published" || r.stage === "failed") delete open[v]; else if (r.pr?.number) open[v] = { repo, pr: r.pr.number, url: r.pr.url, at: open[v]?.at ?? new Date().toISOString() };
+      for (const d of r.did) { const m = /^closed (v\S+)'s release PR/.exec(d); if (m) delete open[m[1]]; }
+      if (Object.keys(open).length) writeJson(watch, open); else fs.rmSync(watch, { force: true });
+    }
+    if (r.stage === "opened") console.log(`${v}: its checks run on GitHub now; the check-in tells you when they finish, then \`ringmaster release publish ${v} --finish\` merges, tags and releases it`);
+    if (r.stage === "pending") console.log(`${v}: PR #${r.pr.number}'s checks haven't passed yet (waiting on ${r.checks.pending.join(", ")}); the check-in tells you when they finish`);
+    if (r.stage === "failed") {
+      for (const f of r.checks.failed) console.error(`failed: ${f.name}${f.link ? ` ${f.link}` : ""}`);
+      throw new Error(`${v} not published: PR #${r.pr.number}'s checks failed (${r.checks.failed.map(f => f.name).join(", ")}; ${r.pr.url}). Nothing merged or tagged; the PR stays open, and the fix goes out in the next version, whose PR closes this one`);
+    }
+    if (r.did.some(d => d.startsWith("tagged") || d.startsWith("made the GitHub release"))) logPm(`Published ${v} to ${repo}`, "released", { file: pmLogFile(p.data) });
     return;
   }
-  throw new Error("usage: ringmaster release status | plan [<v> <item…> [--notes \"…\"]] | ready <v> | tagged <v> | publish <v> [--dry] | deploy <v> | deployed <v> | deploy-failed <v> \"<why>\"");
+  throw new Error("usage: ringmaster release status | plan [<v> <item…> [--notes \"…\"]] | ready <v> | tagged <v> | publish <v> [--dry] [--finish] | deploy <v> | deployed <v> | deploy-failed <v> \"<why>\"");
 }
 
 if (isMain(import.meta.url)) main().catch(e => { console.error("ringmaster release:", e.message); process.exit(2); });

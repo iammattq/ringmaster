@@ -66,7 +66,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ANSWERS, BOARD, CLAUDE_PROJECTS, CONFIG, DISMISSED, INBOX, MACHINE, PM_NAME, PROJECT, QUEUE, STATE, WATCH, needProject, projectPaths } from "./paths.mjs";
+import { ANSWERS, BOARD, CLAUDE_PROJECTS, CONFIG, DISMISSED, INBOX, MACHINE, PM_NAME, PROJECT, QUEUE, STATE, WATCH, needProject, projectPaths, treeAt } from "./paths.mjs";
 import { notDismissed, readJson, runKey, writeJson, localIso } from "./queue-lib.mjs";
 import { freeMerged, heldSlots, jobs, longSlots, notePc, pcDownItem, probePc } from "./heavy.mjs";
 import { busyLabels } from "./busy.mjs";
@@ -99,6 +99,8 @@ const JOB_MAX_MIN = 60;
 const PM_PROMPT_MIN = 5;
 const now = Date.now();
 const board = readJson(BOARD, { people: [] });
+// each row's worktree as a full path (T311: rows hold it relative to the project; older ones in full); never written back
+for (const p of board.people ?? []) if (p.tree) p.tree = treeAt(p.tree);
 // Holders of the project's busy locks (config `busyFiles`): busy, not silent
 const busy = busyLabels();
 const sessionsDir = MACHINE.promptStates ?? "";

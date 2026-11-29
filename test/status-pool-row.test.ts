@@ -84,7 +84,8 @@ describe("ringmaster status", () => {
     expect(r.status).toBe(0);
     const p = board().people;
     expect(p.map((x: { who: string }) => x.who)).toEqual(["PM", "eng1 (interface)", "eng2", "eng3", "eng4", "eng5", "fable (research)"]);
-    expect(p[5]).toMatchObject({ who: "eng5", tree: dir + "/proj-team/eng5", now: "T37: x" });
+    // written relative to the project (T311): no home path in the data folder
+    expect(p[5]).toMatchObject({ who: "eng5", tree: "../proj-team/eng5", now: "T37: x" });
   });
 
   it("still refuses eng5 with pool 4, and an unknown name, writing nothing", () => {

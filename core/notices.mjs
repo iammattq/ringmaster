@@ -18,7 +18,7 @@
 // tick drops the stale ones first (dropStale). Each drop is a `rebase-notice-dropped` line in STATE/agents.jsonl.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { BOARD, INBOX, NAME, PROJECT, STATE, TEAM, WATCH } from "./paths.mjs";
+import { BOARD, INBOX, NAME, PROJECT, STATE, TEAM, WATCH, treeAt } from "./paths.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
 
 const TOLD = () => `${STATE}/rebase-told.json`;
@@ -31,7 +31,7 @@ export function memberBranches(board = readJson(BOARD, { people: [] }), team = T
   const out = [];
   for (const p of board.people ?? []) {
     const name = String(p.who).split(" ")[0];
-    const tree = p.tree || (team ? `${team}/${name}` : "");
+    const tree = treeAt(p.tree) || (team ? `${team}/${name}` : "");
     if (!tree || !fs.existsSync(tree)) continue;
     const branch = git(tree, "branch", "--show-current");
     if (!branch || branch === "main" || branch === "master") continue;

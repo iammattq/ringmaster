@@ -49,6 +49,7 @@ import path from "node:path";
 import { CONFIG, MACHINE, NAME, STATE, WATCH } from "./paths.mjs";
 import { isMain, readJson, writeJson, localIso } from "./queue-lib.mjs";
 import { proc } from "./proc.mjs";
+import { PC_PUSH } from "./pre-push.mjs";
 
 export const KINDS = ["suite", "capture", "bench", "build"];
 const GPU_KINDS = ["capture", "bench"];
@@ -615,11 +616,12 @@ function run(bin, args, opts = {}) {
 async function runPc(o, pc, top, slot, lostCard) {
   // HEAVY_COMMIT: run that commit, not the working tree (ringmaster sync builds the board page of a given ref)
   const snap = process.env.HEAVY_COMMIT ? { commit: git(["rev-parse", `${process.env.HEAVY_COMMIT}^{commit}`], { cwd: top }), dirty: false } : snapshot(top);
-  const gitEnv = { ...process.env, GIT_SSH_COMMAND: [sshBin(), ...SSH_OPTS].map(q).join(" ") };
   // the project's bare repo on the PC, made on first use
-  const r = repo();
+  const r = repo(), url = `${host()}:${r}.git`;
+  // the push check passes this push, to this URL only, when its host is the machine config's pc (T310)
+  const gitEnv = { ...process.env, GIT_SSH_COMMAND: [sshBin(), ...SSH_OPTS].map(q).join(" "), [PC_PUSH]: url };
   spawnSync(sshBin(), [...SSH_OPTS, host(), `test -d ~/${r}.git || git init -q --bare ~/${r}.git`], { stdio: ["ignore", "inherit", "inherit"] });
-  const push = spawnSync("git", ["push", "-q", "-f", `${host()}:${r}.git`, `${snap.commit}:refs/heads/${slotRef(slot)}`], { cwd: top, env: gitEnv, stdio: ["ignore", "inherit", "inherit"] });
+  const push = spawnSync("git", ["push", "-q", "-f", url, `${snap.commit}:refs/heads/${slotRef(slot)}`], { cwd: top, env: gitEnv, stdio: ["ignore", "inherit", "inherit"] });
   if (push.status !== 0) { console.error("ringmaster heavy: couldn't push the commit to the pc"); return 75; }
   const env = { HEAVY_MACHINE: "pc" };
   const names = [...FORWARD, ...(process.env.HEAVY_ENV ?? "").split(/[\s,]+/).filter(Boolean)];

@@ -20,9 +20,9 @@
 /** A named link: one of the project's environments (config `environments`), or one of an item's `links`. */
 export type Link = { name: string; url: string }
 
-export type Decision = { id: string; /** A few words for the list; the full question shows when the item is opened. */ title?: string; q: string; rec?: string; blocks?: string; options?: string[]; /** What to open to decide, as on a look: a file:// path or a localhost URL. */ link?: string; /** More to open, named. */ links?: Link[]; /** The branch a merge decide is about (feature/t57-fold): its codes name the cards it answers (T73). */ branch?: string }
+export type Decision = { id: string; /** A few words for the list; the full question shows when the item is opened. */ title?: string; q: string; rec?: string; blocks?: string; options?: string[]; /** What to open to decide, as on a look: a file:// path or a localhost URL. */ link?: string; /** More to open, named. */ links?: Link[]; /** The branch a merge decide is about (feature/t57-fold): its codes name the cards it answers (T73). */ branch?: string; /** The branch's PR (T321), added by the board's server. */ pr?: PullRequest }
 /** A look passes the gate (core/looks.mjs) only with all four of branch, verifiedAt, screenshot and target. */
-export type Look = { id: string; title?: string; what: string; link?: string; links?: Link[]; branch?: string; verifiedAt?: string; screenshot?: string; target?: string; /** The decide this look shows (a visual decision): the board pins the look over it, and the two are answered in one batch. */ for?: string; /** A re-look (T152): the earlier look whose screenshot it reuses (or its own id), and the commit counted from: the screenshot may predate the head while no commit since `base` touches board/. */ relook?: { of: string; base: string }; /** Why the look has no before image to pair with (T176): a brand-new screen; its `what` carries the why too. */ noBefore?: string; /** The target is a design the work copies, not main's before (T242): the board names it Reference, not Before. */ reference?: boolean; /** A motion look's recording (T221): a .webm, .mp4 or .gif the card plays, muted and looping, the screenshot its poster. */ recording?: string; /** A look's choices (T239, without `for`): Good answers with `rec`, one of them; another option answers with its own words. */ options?: string[]; rec?: string; /** A study look (T297): a page the designer opens from `link`, its preview address; no screenshot, target or branch. */ study?: true }
+export type Look = { id: string; title?: string; what: string; link?: string; links?: Link[]; branch?: string; verifiedAt?: string; screenshot?: string; target?: string; /** The decide this look shows (a visual decision): the board pins the look over it, and the two are answered in one batch. */ for?: string; /** A re-look (T152): the earlier look whose screenshot it reuses (or its own id), and the commit counted from: the screenshot may predate the head while no commit since `base` touches board/. */ relook?: { of: string; base: string }; /** Why the look has no before image to pair with (T176): a brand-new screen; its `what` carries the why too. */ noBefore?: string; /** The target is a design the work copies, not main's before (T242): the board names it Reference, not Before. */ reference?: boolean; /** A motion look's recording (T221): a .webm, .mp4 or .gif the card plays, muted and looping, the screenshot its poster. */ recording?: string; /** A look's choices (T239, without `for`): Good answers with `rec`, one of them; another option answers with its own words. */ options?: string[]; rec?: string; /** A study look (T297): a page the designer opens from `link`, its preview address; no screenshot, target or branch. */ study?: true; /** The branch's PR (T321), added by the board's server. */ pr?: PullRequest }
 /** Something only the designer can run: the commands, in order, each copied with one press. */
 export type Run = { id: string; title?: string; what: string; commands: string[]; note?: string; links?: Link[]; auto?: string; /** The PM's context warning (W-pm-context, T47): its context in tokens when it was raised; the board shows the live reading when it has one. */ context?: number; /** false: an alarm the designer can't answer "Not now" (the PM's context card at red, T101) */ dismiss?: false; /** The Not now key in place of the title (a member's silence alarm, T101): a dismissal holds while this stays the same. */ snooze?: string; /** "warning": amber, a warning not an alarm (the release warning, D334); else an alarm, red */ tone?: "warning";
   /** The release warning's "Prep next release" (T61): the version it asks the PM for and its lines; `asked` (when) once pressed, until the Cut item lands or the count moves on. Absent while a version is ready. */ prep?: { version: string; count: number; asked?: string };
@@ -77,7 +77,7 @@ export type BoardQuestion = Question & { answer?: { at: string; text: string }
  * `text` is the item's or the line's text as the designer sees it; `whose` the person whose queue it is ("PM", "eng1"). */
 export type Bell = { /** The format's version (1); fields are only added, a removal or rename bumps it. */ v?: number; at: string } & (
   /** answered a decide, look or run item (the answer itself is in decisions-answers.json); an empty `text` withdrew the answer */
-  | { kind: 'answer'; id: string; text: string }
+  | { kind: 'answer'; id: string; text: string; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string }
   /** queued approved work for the PM (added to next.json); `id` is the card's number: the to-do's when it was queued from
    *  one, a New task's (T251), or a Make a task reply's (T251, with `question`) */
   | { kind: 'next'; text: string; id?: string; /** the line's images, as absolute paths, when it has any */ images?: string[]; /** the board question it was made from (T69) */ question?: string }
@@ -256,7 +256,14 @@ export type Decided = {
   bucket?: Bucket
   release: string | null
 }
+/** A branch's pull request on the dev repository (T321, core/pr.mjs): `checks` is both required checks in one word. */
+export type PullRequest = { branch: string; number: number; url: string; state: 'open' | 'merged' | 'closed'; checks: 'pass' | 'fail' | 'pending'; title?: string }
+/** Releases' PR block (T321): PRs opened and merged, and releases, for today, this week and this month; the last few PRs. */
+export type PrCounts = { counts: { label: string; opened: number; merged: number; releases: number }[]; recent: PullRequest[] }
+
 export type Completed = {
+  /** PRs and releases per day, week and month (T321); absent for a project with no dev repository and no PR. */
+  prs?: PrCounts
   releases: Release[]
   /** Every done line, in `done` order (newest first). */
   lines: DoneLine[]
@@ -287,7 +294,9 @@ export type Progress = {
 /** One version in the PM's release plan, releases.json (core/release.mjs). Items are task IDs, done-line card numbers
  * (F12) or commit hashes. A planned version's number is a forecast, renumbered from its items (D278); ready freezes it
  * and puts "Cut <version>" in Your work; tagged once the designer's go has tagged it. */
-export type PlannedRelease = { version: string; items: string[]; notes?: string; status: 'planned' | 'ready' | 'tagged'; at?: string } & DeployState
+export type PlannedRelease = { version: string; items: string[]; notes?: string; status: 'planned' | 'ready' | 'tagged'; at?: string
+  /** Held open (Keep adding, T307): a planned version new work joins however full, never readied by `release plan`; when. */
+  held?: string } & DeployState
 /** A tagged version's deploy (T170), in releases.json: when it went out (`ringmaster release deployed`), when the
  *  designer pressed Deploy and the PM is running it (cleared by deployed or deploy-failed), its last failure
  *  (`ringmaster release deploy-failed`; cleared by deployed or a new press). */
@@ -302,7 +311,7 @@ export type Releases = {
   /** Those lines, newest first, each with its kind (a "Fix:" or "Breaking:" prefix, else a feature) and planned version. */
   lines: { text: string; id?: string; kind: ReleaseKind; version: string | null }[]
   /** The versions not yet tagged, in order: their done lines, and the items no line names yet (work still to land). */
-  versions: { version: string; status: 'planned' | 'ready'; notes?: string; lines: Releases['lines']; pending: string[]; /** When the designer said go (T87). */ go?: string }[]
+  versions: { version: string; status: 'planned' | 'ready'; notes?: string; lines: Releases['lines']; pending: string[]; /** When the designer said go (T87). */ go?: string; /** Held open (Keep adding, T307): when. */ held?: string }[]
   /** The kind of the next release (D278), from the same lines as `next`: the Completed tab's pill (T34). */
   nextKind: 'major' | 'minor' | 'patch'
   /** Each planned item's version, for the Queued and In progress cards' tags. */
@@ -449,6 +458,7 @@ export type LiveMessage = { type: 'state'; state: BoardState } | { type: 'pulse'
  * doorbell rings, then replies with the new state.
  *   answer   decisions-answers.json; `text` "" withdraws the answer      bell: answer
  *   answers  several answers at once (a look and the decide it's `for`), in one write   bell: one answer line each, in one append (one ring)
+ *            Needs work alone on a paired look also withdraws its decide (T325): off decisions.json first, the look's line carries `withdrew`
  *   todo     a new line on todo.json, numbered T#                          no bell
  *   drop     removes to-do `id` from todo.json                             no bell
  *   start    to-do `id` leaves todo.json (the bell line carries it)        bell: start
@@ -473,6 +483,8 @@ export type LiveMessage = { type: 'state'; state: BoardState } | { type: 'pulse'
  *                  refused unless main is red with no newer run going   no bell
  *   release-go     Release on the release dialog (T87): `version` must be the cut (Releases.cut), with the `lines` it showed; releases.json cut and
  *                  made ready with `go`, its "Cut" item answered; once per version   bell: release-go
+ *   release-hold   Keep adding on the release dialog (T307): `version` (the next version's number in the plan) back to planned and
+ *                  held open, its "Cut" item and answer gone; not while releasing; again changes nothing   no bell
  *   deploy-go      Deploy on a released version (T170): `version` must be the newest tag, the project must name a `deploy`
  *                  command, and it mustn't be deploying already; `command` must be the one the confirm showed (Releases.deploy.next);
  *                  releases.json marks it `deploying`   bell: deploy-go
@@ -481,7 +493,7 @@ export type LiveMessage = { type: 'state'; state: BoardState } | { type: 'pulse'
  * Lines are named by id, never by position: the PM may take one off Queued in the same second the designer drags.
  */
 export type BoardAction =
-  | { kind: 'answer'; id: string; text: string }
+  | { kind: 'answer'; id: string; text: string; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string }
   | { kind: 'answers'; answers: { id: string; text: string }[] }
   /** `images`: paths UploadReply gave, up to 4 */
   | { kind: 'todo'; text: string; images?: string[] }
@@ -506,6 +518,8 @@ export type BoardAction =
   | { kind: 'suite-rerun'; id: string }
   /** `lines`: the done lines the dialog showed (Releases.cut.lines' text); refused without them, or if the cut has changed since */
   | { kind: 'release-go'; version: string; lines: string[] }
+  /** Keep adding on the release dialog (T307): `version` is the cut's number in the plan (Releases.cut.planned) */
+  | { kind: 'release-hold'; version: string }
   /** Deploy on the newest released version (T170); `command`: the one its confirm showed, refused if the config's differs */
   | { kind: 'deploy-go'; version: string; command: string }
   /** the worker count, 1–10: `pool` in <data>/settings.json (MP1); no bell */

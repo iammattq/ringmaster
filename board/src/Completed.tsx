@@ -8,6 +8,7 @@
 // Upcoming groups the lines not released yet by the PM's planned versions (T44, core/release.mjs): each version's lines
 // with their kind (feature, fix, breaking), the work it still waits on, then the lines no version holds yet.
 // Earlier releases carry each version's deploy (T170): Deploy on the newest tag when the project names a deploy command.
+// Under the stats, with a dev repository (T321): PRs opened and merged, and releases, today, this week and this month.
 import { motion as motionFor } from '@levain/tokens';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button, morphId, SegmentedControl, StatusCardDialog } from '@levain/ui-react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
@@ -17,6 +18,7 @@ import { bucketWords, decisionsLine } from './decisionText';
 import { DialogBody } from './dialog';
 import { faint, muted } from './items';
 import { DeployActions, GREEN } from './Release';
+import { PrStats } from './pr';
 import { StatusIcon, StatusLabel } from './ly1/status';
 import { ThinkingMark } from './ly1/ThinkingMark';
 import { duration, modelName, money, summary, tokenSum, tokensLong, totalsLine } from './statsText';
@@ -224,6 +226,7 @@ export function Completed({ data, releases, onRelease, onDeploy }: { data: Data;
         <Stat value={s.releases} label="releases so far" />
         <Stat value={s.averageGapDays === null ? '–' : s.averageGapDays.toFixed(1) + ' d'} label="between releases, on average" />
       </div>
+      {data.prs && <PrStats prs={data.prs} />}
       <SegmentedControl id="completed-view" aria-label="Releases" size="sm" value={view} onChange={v => setView(v as 'upcoming' | 'all')}
         options={[{ label: `Upcoming (${unreleased.length})`, value: 'upcoming' }, { label: `Earlier releases (${data.releases.length})`, value: 'all' }]} />
       <AnimatePresence mode="wait" initial={false}>

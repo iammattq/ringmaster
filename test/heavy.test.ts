@@ -347,6 +347,24 @@ cd "$STUB_HOME" && HOME="$STUB_HOME" exec bash -c "$*"
     expect(sh(laptop, "git", "status", "--porcelain")).toBe(" M job.sh\n?? out/\n");
   });
 
+  it("its push to the pc passes the push check (T310); a hand push of the same commits to the pc is refused", () => {
+    // the push check in the laptop's repo, this checkout as the harness, and a private name in a commit
+    fs.mkdirSync(dir + "/harness"); fs.symlinkSync(path.resolve(__dirname, ".."), dir + "/harness/current");
+    fs.writeFileSync(dir + "/machine.json", JSON.stringify({ pc: "pc-host", privateNames: ["wombat"] }));
+    const e = env({ RINGMASTER_HARNESS: dir + "/harness" });
+    execFileSync("node", [path.resolve(__dirname, "../core/pre-push.mjs"), "install", laptop], { env: e, stdio: "ignore" });
+    fs.writeFileSync(laptop + "/notes.md", "the wombat build\n");
+    sh(laptop, "git", "-c", "user.email=t@t", "-c", "user.name=t", "add", "-A");
+    sh(laptop, "git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "notes");
+    const r = heavy(["t", "--kind", "suite", "--on", "pc", "bash", "job.sh"], { RINGMASTER_HARNESS: dir + "/harness" });
+    expect(r.err).not.toContain("Push refused");
+    expect(r.out).toContain("ran on pc");
+    expect(r.code).toBe(3);
+    const hand = spawnSync("git", ["push", "-q", "pc-host:proj.git", "HEAD:refs/heads/by-hand"], { cwd: laptop, env: { ...e, GIT_SSH_COMMAND: dir + "/ssh" }, encoding: "utf8" });
+    expect(hand.status).not.toBe(0);
+    expect(hand.stderr).toContain("Push refused (T306)");
+  });
+
   it("falls back to the laptop when the pc is off, and gives each machine's time beside the other's", () => {
     const off = heavy(["t", "--kind", "suite", "bash", "job.sh"], { STUB_PC: "off" });
     expect(off.out.split("\n")[0]).toBe("on laptop: pc off");

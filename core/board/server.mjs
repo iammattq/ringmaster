@@ -44,7 +44,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { HARNESS, MACHINE, PROJECT, projectPaths } from "../paths.mjs";
+import { HARNESS, MACHINE, PROJECT, lookAt, projectPaths } from "../paths.mjs";
 import { isMain, readJson } from "../queue-lib.mjs";
 import { IMAGE, RECORDING, SVG_CSP, TAKES, apply, imageFile, imageKind, saveImage, tooBig, videoKind } from "./actions.mjs";
 import { pulse } from "./pulse.mjs";
@@ -77,7 +77,8 @@ function itemFile(root, asked) {
   for (const k of ["decide", "look", "run"]) for (const it of q[k] ?? []) {
     named.push(it.screenshot, it.target, it.recording, it.link, ...(it.links ?? []).map(l => l?.url));
   }
-  const local = (s) => (typeof s === "string" && !/^https?:/.test(s) ? path.resolve(root, s.replace(/^file:\/\//, "")) : null);
+  // from the project, `~/…` or full (T314, paths.mjs lookAt)
+  const local = (s) => (typeof s === "string" && s && !/^https?:/.test(s) ? path.resolve(lookAt(s, root)) : null);
   const want = local(asked);
   const ext = want ? path.extname(want).toLowerCase() : "";
   if (!want || !(IMAGES[ext] || VIDEOS[ext])) return null;

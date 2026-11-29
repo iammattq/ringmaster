@@ -2,12 +2,12 @@
 // moves between To do and Queued, and the item dialog. Layouts only arrange these; the cards are ly1/faces.tsx.
 import { StatusCardDialog, type SortableMove } from '@levain/ui-react';
 import { useMemo, useState } from 'react';
-import type { BoardQuestion, BoardState, Live, Person, Todo } from '../../core/types';
+import type { BoardQuestion, BoardState, Decision, Live, Person, Todo } from '../../core/types';
 import { DEMO, type Board } from './api';
 import { GoneNote, ItemBody, itemMarkers, KIND, LOOK_WIDTH, PairDialog, type Item, type Slot } from './items';
 import { followSlot, held, slotGone } from './gone';
 import { slotIds } from './viewed';
-import { pairUp } from './pairs';
+import { pairEnded, pairUp } from './pairs';
 import { lastOf } from './apply.mjs';
 import { ReleaseDialog, type ReleasePhase } from './Release';
 import { opensRelease, releaseView, shownCut as pickCut, type ReleaseView } from './release';
@@ -76,6 +76,26 @@ export const moves = {
   },
 };
 
+/** A Send's optimistic change and its undo (T319): the undo removes exactly the ids this Send added, nothing else. A
+ *  batch (`ends`, the pair's Send) also takes off the decides its Needs work ends (T325, pairs.ts pairEnded) until the
+ *  server's reply; the undo puts back just those. */
+export function withAnswers(list: { id: string; text: string }[], ends = false) {
+  let added: string[] = [];
+  let gone: Decision[] = [];
+  return {
+    optimistic: (s: BoardState): BoardState => {
+      added = list.filter(x => !(x.id in s.answers)).map(x => x.id);
+      const drop = ends ? pairEnded(s.queue, s.answers, list) : [];
+      gone = s.queue.decide.filter(d => drop.includes(d.id));
+      return { ...s, answers: { ...s.answers, ...Object.fromEntries(list.map(x => [x.id, x.text])) }, ...(gone.length ? { queue: { ...s.queue, decide: s.queue.decide.filter(d => !drop.includes(d.id)) } } : {}) };
+    },
+    revert: (s: BoardState): BoardState => {
+      const back = gone.filter(d => !s.queue.decide.some(x => x.id === d.id));
+      return { ...s, answers: Object.fromEntries(Object.entries(s.answers).filter(([id]) => !added.includes(id))), ...(back.length ? { queue: { ...s.queue, decide: [...s.queue.decide, ...back] } } : {}) };
+    },
+  };
+}
+
 export function useBoardModel(board: Board, state: BoardState, live: Live | null) {
   const { act } = board;
   const [open, setOpenRaw] = useState<string | null>(null);
@@ -135,9 +155,9 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   /** The answers in Your work: answered, not yet put away or back from the archive (core/board/questions.mjs answerOpen). */
   const answered = questions.filter(q => lastOf(q).answer && !q.done && !q.unarchived);
 
-  const answer = (id: string, text: string) => act({ kind: 'answer', id, text }, s => ({ ...s, answers: { ...s.answers, [id]: text } }));
+  const answer = (id: string, text: string) => { const w = withAnswers([{ id, text }]); return act({ kind: 'answer', id, text }, w.optimistic, w.revert); };
   /** A pair's one Send (T36): both answers in one action, one ring. */
-  const answerAll = (list: { id: string; text: string }[]) => act({ kind: 'answers', answers: list }, s => ({ ...s, answers: { ...s.answers, ...Object.fromEntries(list.map(x => [x.id, x.text])) } }));
+  const answerAll = (list: { id: string; text: string }[]) => { const w = withAnswers(list, true); return act({ kind: 'answers', answers: list }, w.optimistic, w.revert); };
   const queue = (id: string, before: string | null) => act({ kind: 'queue', id, before }, s => moves.queue(s, id, before));
   const unqueue = (id: string) => act({ kind: 'unqueue', id }, s => moves.unqueue(s, id));
   /** Nudge on a Queued line: to the top, hold cleared, the PM woken */
@@ -197,9 +217,20 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
     const { deployFailed: _, ...st } = d.versions[version] ?? {};
     return { ...s, releases: { ...s.releases, deploy: { ...d, versions: { ...d.versions, [version]: { ...st, deploying: st.deploying ?? new Date().toISOString() } } } } };
   });
+  /** Keep adding (T307): the next version held open for more work, its Cut item out of Your work; the dialog closes. */
+  const keepAdding = async (planned: string) => {
+    const ok = await act({ kind: 'release-hold', version: planned }, s => {
+      const r = s.releases, c = r?.cut;
+      if (!r || !c || c.planned !== planned || c.go) return s;
+      return { ...s, releases: { ...r, cut: { ...c, status: 'planned' }, versions: r.versions.map(v => (v.version === planned ? { ...v, status: 'planned', held: v.held ?? new Date().toISOString() } : v)) },
+        queue: { ...s.queue, run: (s.queue.run ?? []).filter(x => x.id !== 'R-cut-' + planned) } };
+    });
+    if (ok) setRelease(null);
+    return ok;
+  };
   const releaseDialog = shownCut && (
     <ReleaseDialog id={release ?? 'release-' + shownCut.version} open={!!release} onClose={() => setRelease(null)} number={release?.startsWith('R-cut-') ? release : undefined}
-      v={shownCut} phase={releasePhase} onRelease={() => releaseGo(shownCut.version, shownCut.raw)}
+      v={shownCut} phase={releasePhase} onRelease={() => releaseGo(shownCut.version, shownCut.raw)} onKeepAdding={() => keepAdding(shownCut.planned)}
       newer={cutMoved} onShowNewer={() => cut && setHeldCut(cut)} deploy={state.releases?.deploy} onDeploy={deployGo} />
   );
 

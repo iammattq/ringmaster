@@ -98,6 +98,40 @@ describe("the designer's colours (D-T259menu), passed by the board, not a levain
   });
 });
 
+describe("T312: open, on its own fill, a highlight of the fill's own hue and a softer focused box (D-T312A)", () => {
+  const lum = (hex: string) => {
+    const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+  };
+  const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
+  const rule = (mode: "dark" | "light") => {
+    const sel = mode === "dark" ? "html.dark .rmb [data-fab-content][data-levain-scheme] {" : "html:not(.dark) .rmb [data-fab-content][data-levain-scheme] {";
+    const i = css.indexOf(sel); expect(i).toBeGreaterThan(-1);
+    const body = css.slice(i, css.indexOf("}", i));
+    return { canvas: /--color-surface-canvas: (#[0-9a-f]{6});/.exec(body)?.[1] ?? "", focus: /--rm-add-focus: (#[0-9a-f]{6});/.exec(body)?.[1] ?? "" };
+  };
+  for (const mode of ["dark", "light"] as const) {
+    it(`${mode}: the row highlight is the fill lightened, its own hue; the text on it AA, the ring 3:1`, () => {
+      const { canvas } = rule(mode), fill = FILL[mode];
+      expect(lum(canvas)).toBeGreaterThan(lum(fill));
+      // its channels keep the fill's order (cream: r > g > b; blue: b > g > r), so not a grey or white
+      const order = (h: string) => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); return [0, 1, 2].sort((i, j) => c[j]! - c[i]!).join(); };
+      expect(order(canvas)).toBe(order(fill));
+      expect(ratio(canvas, fill)).toBeGreaterThan(1.05);
+      expect(ratio(canvas, "#24221d")).toBeGreaterThanOrEqual(4.5); // light mode's text-default, measured (t312-capture)
+      expect(ratio(canvas, FILL_TEXT[mode])).toBeGreaterThanOrEqual(3); // the ring on a fill is the fill's text (levain)
+    });
+    it(`${mode}: the focused box's edge is 4.5:1 on the fill, not near-black`, () => {
+      const r = ratio(rule(mode).focus, FILL[mode]);
+      expect(r).toBeGreaterThanOrEqual(4.5);
+      expect(r).toBeLessThan(5);
+    });
+  }
+  it("only the open menu's own textarea, focused, and not over an error's red", () => {
+    expect(css).toContain('.rmb [data-fab-content] textarea:focus:not([aria-invalid="true"]) { border-color: var(--rm-add-focus); --tw-ring-color: var(--rm-add-focus); }');
+  });
+});
+
 describe("the columns' room: the button's size and its inset, 1.5rem plus the safe area, as FabMenu places it", () => {
   it("fab-room pads the columns' end that far", () => {
     expect(css).toContain(".rmb .fab-room { padding-bottom: calc(56px + 1.5rem + var(--safe-bottom) + var(--spacing-sm)); }");

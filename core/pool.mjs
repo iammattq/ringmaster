@@ -21,7 +21,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { BOARD, CONFIG, DATA, INBOX, NAME, PROJECT, QUEUE, SCRATCH, STATE, TAKEN, TEAM, needProject } from "./paths.mjs";
+import { BOARD, CONFIG, DATA, INBOX, NAME, PROJECT, QUEUE, SCRATCH, STATE, TAKEN, TEAM, needProject, treeAt } from "./paths.mjs";
 import { isMain, readJson } from "./queue-lib.mjs";
 import { askOf, latestLine } from "./board/asks.mjs";
 import { branchCodes, itemCodes } from "./board/origins.mjs";
@@ -308,7 +308,7 @@ export function staleRows({ size = poolSize(poolSource(), () => {}), board = rea
     if (!/^eng\d+$/.test(name) || kept.has(name)) { why(keep, "a role name"); continue; }
     if (p.now) { why(keep, `has a task (${p.now})`); continue; }
     if (Array.isArray(p.next) ? p.next.length : p.next) { why(keep, "has queued work"); continue; }
-    const tree = p.tree ? path.resolve(p.tree) : TEAM ? path.resolve(TEAM, name) : "";
+    const tree = p.tree ? path.resolve(treeAt(p.tree)) : TEAM ? path.resolve(TEAM, name) : "";
     if (tree && live.some(c => c === tree || c.startsWith(tree + "/"))) { why(keep, "a Claude session is running in its worktree"); continue; }
     const ask = askIn(name);
     if (ask) { why(keep, `its ${ask === "blocked" ? "blocker" : "question"} is open`); continue; }

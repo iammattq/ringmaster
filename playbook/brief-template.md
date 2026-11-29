@@ -12,7 +12,7 @@ Touches: <the files or folders this task will change, comma-separated (board/src
 
 Not this: <what a wrong result looks like: the near-miss to avoid, the scope not to touch>
 
-Done = <the check that says it's finished, in one or two lines the PM can verify; for visual work, before/after pairs of the same frames (main, then the branch's head: same size, theme, state and scroll)>
+Done = <the check that says it's finished, in one or two lines the PM can verify; for visual work, before/after pairs of the same frames (main, then the branch's head: same size, theme, state and scroll); for a new check that can refuse work (push, merge, tool), a dry run on every project the board knows, each hit listed per project in the report (D-dryall)>
 
 ## Steps (20 minutes or less each; commit and `report.sh progress` after each)
 1. <step>

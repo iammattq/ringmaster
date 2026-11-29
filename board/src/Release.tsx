@@ -2,7 +2,8 @@
 // and one green Release that asks first. Pressing Release in its confirm is the designer's go (D319): the board rings
 // the PM with a release-go line, and the dialog says "Releasing…" until `ringmaster release tagged` lands, then
 // "Released". The tag command is behind a quiet "Show the command". Opened from the "Cut" item in Your work and from
-// the next version's Release button in Upcoming.
+// the next version's Release button in Upcoming. Beside Release, Keep adding (T307, D-T307) holds the version open for
+// more work: it goes back to planned, its Cut item leaves Your work, and the dialog closes.
 import { Button, StatusCardDialog } from '@levain/ui-react';
 import { motion as motionFor } from '@levain/tokens';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
@@ -75,16 +76,19 @@ function Command({ command }: { command: string }) {
 export const GREEN = 'release-go';
 
 /**
- * The actions under the lists: Release <v> (green); pressed, an in-dialog confirm in its place ("Release v0.4.0? This
- * tags it." with a green Release and Cancel; Cancel writes nothing); then "Releasing…" and "Released".
+ * The actions under the lists: Release <v> (green) and Keep adding (outline, when `onKeepAdding` is given: T307); Release
+ * pressed, an in-dialog confirm in its place ("Release v0.4.0? This tags it." with a green Release and Cancel; Cancel
+ * writes nothing); then "Releasing…" and "Released". Keep adding asks nothing: it holds the version open, undone by
+ * Release from Releases.
  */
-export function ReleaseActions({ v, phase, onRelease, deploy, onDeploy }: { v: ReleaseView; phase: ReleasePhase; onRelease: () => Promise<boolean>; deploy?: Releases['deploy']; onDeploy?: (version: string, command: string) => Promise<boolean> }) {
+export function ReleaseActions({ v, phase, onRelease, onKeepAdding, deploy, onDeploy }: { v: ReleaseView; phase: ReleasePhase; onRelease: () => Promise<boolean>; onKeepAdding?: () => Promise<boolean>; deploy?: Releases['deploy']; onDeploy?: (version: string, command: string) => Promise<boolean> }) {
   const reduce = useReducedMotion();
   const [asking, setAsking] = useState(false);
   const [sending, setSending] = useState(false);
   const confirm = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (asking) confirm.current?.focus(); }, [asking]);
   const go = async () => { setSending(true); const ok = await onRelease(); setSending(false); if (ok) setAsking(false); };
+  const hold = async () => { setSending(true); await onKeepAdding!(); setSending(false); };
   const step = phase !== 'ready' ? phase : asking ? 'confirm' : 'ask';
   return (
     <div data-dialog-actions data-release-actions={step} aria-live="polite">
@@ -92,8 +96,9 @@ export function ReleaseActions({ v, phase, onRelease, deploy, onDeploy }: { v: R
         <motion.div key={step} initial={{ opacity: 0 }} animate={{ opacity: 1, transition: motionFor('contentIn', reduce) }} exit={{ opacity: 0, transition: motionFor('contentOut', reduce) }}
           className="flex flex-wrap items-center gap-x-sm gap-y-2xs">
           {step === 'ask' && <>
-            <Button size="md" variant="primary" className={GREEN} onClick={() => setAsking(true)}>Release {v.version}</Button>
-            <span className={'type-caption ' + faint}>The PM tags it.</span>
+            <Button size="md" variant="primary" className={GREEN} disabled={sending} onClick={() => setAsking(true)}>Release {v.version}</Button>
+            {onKeepAdding && <Button size="md" variant="outline" data-keep-adding disabled={sending} onClick={() => void hold()}>Keep adding</Button>}
+            <span className={'type-caption ' + faint}>{onKeepAdding ? 'The PM tags it, or keep it open: new work joins it.' : 'The PM tags it.'}</span>
           </>}
           {step === 'confirm' && <>
             <p className="type-body-sm w-full">Release {v.version}? This tags it.</p>
@@ -166,9 +171,11 @@ export function DeployActions({ version, deploy, onDeploy }: { version: string; 
 }
 
 /** The release dialog: the header, the lists scrolling between it and the actions, which stay on screen. */
-export function ReleaseDialog({ id, open, onClose, number, v, phase, onRelease, newer = false, onShowNewer, deploy, onDeploy }: {
+export function ReleaseDialog({ id, open, onClose, number, v, phase, onRelease, onKeepAdding, newer = false, onShowNewer, deploy, onDeploy }: {
   id: string; open: boolean; onClose: () => void; number?: string; v: ReleaseView; phase: ReleasePhase
   onRelease: () => Promise<boolean>
+  /** Keep adding (T307): the version held open; the dialog closes once it's done. */
+  onKeepAdding?: () => Promise<boolean>
   /** More has landed since it opened (the view is frozen while open): Release waits for Show what's new. */
   newer?: boolean; onShowNewer?: () => void
   /** Deploy once released (T170): Releases.deploy, and the press. */
@@ -197,7 +204,7 @@ export function ReleaseDialog({ id, open, onClose, number, v, phase, onRelease, 
         </div>
       ) : (
         // keyed by its lines: a new view starts the actions over, never mid-confirm
-        <ReleaseActions key={v.version + '\n' + v.raw.join('\n')} v={v} phase={phase} onRelease={onRelease} deploy={deploy} onDeploy={onDeploy} />
+        <ReleaseActions key={v.version + '\n' + v.raw.join('\n')} v={v} phase={phase} onRelease={onRelease} onKeepAdding={onKeepAdding} deploy={deploy} onDeploy={onDeploy} />
       )}
     </StatusCardDialog>
   );

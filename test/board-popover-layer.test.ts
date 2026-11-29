@@ -34,17 +34,24 @@ describe("transparentShadow (T209)", () => {
   const req = createRequire(new URL("../board/package.json", import.meta.url));
   const themes = fs.readFileSync(req.resolve("@levain/tokens/generated/themes.css"), "utf8");
   const real = [...themes.matchAll(/--elevation-3:\s*([^;]+);/g)].map(m => m[1].trim());
-  it("reads levain's elevation-3 values (both shapes: the dark glow and the light drop)", () => {
+  // both shapes: the light drop, and since levain v0.16.0 (T76, the board's T326) dark's three layers in every theme:
+  // a 1 px light line inside the top edge and two black shadows
+  const DARK = "inset 0 1px 0 0 rgba(255,255,255,0.08), 0 2px 4px 0 rgba(0,0,0,0.6), 0 16px 48px 0 rgba(0,0,0,0.5)";
+  it("reads levain's elevation-3 values (both shapes: the dark layers and the light drop)", () => {
     expect(real.length).toBeGreaterThan(10);
-    expect(real).toContain("0px 0px 36px rgba(94, 94, 94, 0.450)");
+    expect(real).toContain(DARK);
     expect(real).toContain("0px 10px 30px rgba(94, 94, 94, 0.120)");
   });
-  it("zeroes only the alpha of every real value", () => {
+  it("zeroes only the alpha of every real value, in every layer", () => {
+    const alphas = (v: string) => [...v.matchAll(/rgba\(([^)]*)\)/g)].map(m => m[1]!.split(",").pop()!.trim());
+    const bare = (v: string) => v.replace(/rgba\(([^)]*),[^,)]*\)/g, (_, c: string) => `rgba(${c.split(",").map(p => p.trim()).join(", ")})`);
     for (const v of real) {
       const t = transparentShadow(v);
-      expect(t).toMatch(/^0px (0px 36px|10px 30px)( 0px)? rgba\(\d+, \d+, \d+, 0\)$/);
-      expect(t.replace(/, 0\)$/, "")).toBe(v.replace(/, [\d.]+\)$/, ""));
+      expect(alphas(t).length).toBe(alphas(v).length);
+      expect(alphas(t).every(a => a === "0")).toBe(true);
+      expect(bare(t)).toBe(bare(v));
     }
+    expect(transparentShadow(DARK)).toBe("inset 0 1px 0 0 rgba(255, 255, 255, 0), 0 2px 4px 0 rgba(0, 0, 0, 0), 0 16px 48px 0 rgba(0, 0, 0, 0)");
     expect(transparentShadow("0px 0px 36px rgba(94, 94, 94, 0.450)")).toBe("0px 0px 36px rgba(94, 94, 94, 0)");
   });
   it("handles space syntax, with and without a slash", () => {

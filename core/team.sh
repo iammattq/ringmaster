@@ -193,9 +193,12 @@ if [ -n "$base" ]; then git -C "$repo" config "branch.$branch.ringmasterBase" "$
 # A member's commits write its progress line and its `now` (T86, core/commit-hook.mjs): a post-commit hook in the repo's
 # config (git 2.54+), shared by the worktrees and acting only in a member's.
 node "$here/commit-hook.mjs" install "$repo" || echo "ringmaster team: WARNING: the commit hook wasn't installed; report.sh progress still works" >&2
+# Every push is checked for private data (T306, core/pre-push.mjs): a pre-push hook in the same config, beside any
+# pre-push hook of the project's own.
+node "$here/pre-push.mjs" install "$repo" || echo "ringmaster team: WARNING: the push check's hook wasn't installed; the tool guard still checks a session's pushes" >&2
 gv="$(git --version | grep -oE '[0-9]+\.[0-9]+' | head -1)"
 if [ "${gv%%.*}" -lt 2 ] || { [ "${gv%%.*}" -eq 2 ] && [ "${gv#*.}" -lt 54 ]; }; then
-  echo "ringmaster team: WARNING: git $gv runs no hooks from config (2.54+): $member's commits won't set its now; set it by hand (ringmaster status)" >&2
+  echo "ringmaster team: WARNING: git $gv runs no hooks from config (2.54+): $member's commits won't set its now; set it by hand (ringmaster status); pushes are checked only by the tool guard" >&2
 fi
 # A new task's first inbox line, so the board, the alerts and the PM's Stop guard never read the last task's done or
 # question as this one's.

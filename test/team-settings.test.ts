@@ -26,11 +26,17 @@ describe("team-settings.json allow list", () => {
       expect(r).not.toMatch(/\bidentify\b/);
     }
     expect(allow).not.toContain("Bash(ringmaster *)");
+    // ringmaster codex is the one other ringmaster subcommand allowed (T313): its own gate and budget refuse it
+    expect(allow.filter((r) => r.startsWith("Bash(ringmaster ")).sort()).toEqual(["Bash(ringmaster codex *)", "Bash(ringmaster report *)"]);
     expect(allow.some((r) => /^Bash\(ringmaster:?\*?\)?$/.test(r))).toBe(false);
   });
 
-  it("is exactly the 16 rules, and keeps the hooks", () => {
-    expect(allow).toHaveLength(16);
+  it("lets members run ringmaster codex without a prompt (T313, D-codexallow)", () => {
+    expect(allow).toContain("Bash(ringmaster codex *)");
+  });
+
+  it("is exactly the 17 rules, and keeps the hooks", () => {
+    expect(allow).toHaveLength(17);
     expect(settings.hooks.PermissionRequest).toBeDefined();
   });
 });

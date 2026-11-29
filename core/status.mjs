@@ -2,7 +2,8 @@
 // Sets people's `now` on the board (team-status.json in the data folder) and stamps `updated`.
 // usage: ringmaster status '{"eng1":"text"|null, ...}' [time]   keys match `who` exactly, else the start of it, case-insensitive; null
 // or "" clears `now`. time is the board's `updated` and the new `since` (an ISO date with offset); left out, now.
-// Every write tidies the board's people: no empty `now`, and `next` only as a non-empty list (never `next: ""`, T65).
+// Every write tidies the board's people: no empty `now`, and `next` only as a non-empty list (never `next: ""`, T65),
+// and each `tree` relative to the project root (T311: no home path in a data folder that is pushed).
 // A pool member (eng<n>, n within the pool's size) with no row gets one when its now is set or it is parked (T165):
 // { who, tree } in pool order. Any other name no row matches is refused.
 //        ringmaster status --park <name> "<why>"   park a member on purpose (held, waiting on something): the watchdog raises
@@ -13,7 +14,7 @@
 // now naming merged work is more often one left standing after the merge.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { BOARD, PROJECT, TEAM, needProject } from "./paths.mjs";
+import { BOARD, PROJECT, TEAM, needProject, treeRow } from "./paths.mjs";
 import { isPoolName, poolSize, poolSource } from "./pool.mjs";
 import { isMain } from "./queue-lib.mjs";
 import { finalCodes, leadingCodes } from "./board/progress.mjs";
@@ -52,9 +53,11 @@ export function personOrPoolRow(board, key, { size = poolSize(poolSource(), () =
   return row;
 }
 
-/** Drops the fields a write must never leave: an empty `now` (with its `since`), a `next` that isn't a non-empty list. */
-export function tidy(board) {
+/** Drops the fields a write must never leave: an empty `now` (with its `since`), a `next` that isn't a non-empty list.
+ *  And a `tree` goes in relative to the project root (T311, paths.mjs treeRow): an older row's full path is rewritten. */
+export function tidy(board, root = PROJECT) {
   for (const p of board.people ?? []) {
+    if (p.tree) p.tree = treeRow(p.tree, root);
     if (p.now === "" || p.now === null) { delete p.now; delete p.since; }
     if (p.next !== undefined) {
       const list = (Array.isArray(p.next) ? p.next : [p.next]).filter(x => typeof x === "string" && x.trim());

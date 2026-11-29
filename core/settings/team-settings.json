@@ -6,6 +6,7 @@
       "Bash(pnpm exec tsc --noEmit)",
       "Bash(pnpm typecheck)",
       "Bash(ringmaster report *)",
+      "Bash(ringmaster codex *)",
       "Bash(echo *)",
       "Bash(uptime)",
       "Bash(nproc)",

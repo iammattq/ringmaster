@@ -45,7 +45,7 @@
 // logged for its branch (T239, finding 6): a warning when they claim more passes than the log allows, else the logged
 // rounds ("2 reviews: back, pass") to copy.
 import fs from "node:fs";
-import { DATA, LEDGER, PROJECT, QUEUE, WATCH, needProject, rel } from "./paths.mjs";
+import { DATA, LEDGER, PROJECT, QUEUE, WATCH, needProject, rel, tidyLooks } from "./paths.mjs";
 import { headOf } from "./merge-heads.mjs";
 import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { addRun, fileLink, readJson, writeJson } from "./queue-lib.mjs";
@@ -193,7 +193,7 @@ if (flags.look) {
   saveLook(prepared, withDecide);
 } else {
   if (item.branch !== undefined) { const w = boardWarning(item); if (w) console.log(w); }
-  writeJson(QUEUE, withDecide);
+  writeJson(QUEUE, tidyLooks(withDecide));
 }
 logPm(`Asked the designer ${item.id}: ${item.title}`, "waiting");
 console.log(`${item.id} added`);

@@ -24,13 +24,15 @@ import { imagesWord } from './TodoDialog';
 import { allMerged, waitingFor, waitWord, type Waiting } from './waitingFor';
 import { lastOf } from '../apply.mjs';
 import { ThinkingMark } from './ThinkingMark';
+import { PrMark } from '../pr';
 
 /* ---------------- icons: the mark; the status glyphs are status.tsx ---------------- */
 
 export type RingState = 'active' | 'idle' | 'silent';
-/** The mark (D234): the ring, still. */
+/** The mark (D234): the ring, still. Its box is its drawing (T308): the 16-unit circle's r 6.5 plus half the 1.5 px
+ *  stroke (0.6 units at the header's 1.25 px a unit), 7.1 units each way from the centre; board.css sizes it to match. */
 export const Logo = () => (
-  <svg className="ic rm-ring logo" data-state="idle" viewBox="0 0 16 16" aria-hidden><circle cx="8" cy="8" r="6.5" pathLength="100" /></svg>
+  <svg className="ic rm-ring logo" data-state="idle" viewBox="0.9 0.9 14.2 14.2" aria-hidden><circle cx="8" cy="8" r="6.5" pathLength="100" /></svg>
 );
 
 /* ---------------- parts ---------------- */
@@ -361,9 +363,11 @@ export function ItemFace({ it }: { it: Item }) {
   const line = text && text !== it.title ? text : n > 0 ? `${n} ${what}${n === 1 ? '' : 's'}` : '';
   // the card it answers takes the supporting line (T73: one quiet line; the compact card keeps its one size)
   const from = originLine(it.origins);
+  // a merge card's PR (T321): its number and checks, quietly
+  const pr = it.kind === 'decide' ? it.d.pr : it.kind === 'look' ? it.l.pr : undefined;
   return (
     <>
-      <Meta left={<><StatusIcon status={itemStatus(it)} /><Lead>{kind}</Lead> · {it.id}{sample ? ' · sample' : ''}</>} right={blocks} />
+      <Meta left={<><StatusIcon status={itemStatus(it)} /><Lead>{kind}</Lead> · {it.id}{sample ? ' · sample' : ''}</>} right={blocks ?? (pr ? <PrMark pr={pr} /> : null)} />
       <h3 className="title" data-card-title>{it.title}</h3>
       {from ? <p className="line" data-origin-line>{from}</p> : <p className="line">{line || '\u00a0'}</p>}
     </>

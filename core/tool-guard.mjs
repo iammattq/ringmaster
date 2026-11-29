@@ -88,7 +88,7 @@
 // like, `>` onto it, sed -i, tee, mv/cp onto it) is refused: `ringmaster done` adds a done line, `ringmaster status` sets
 // a `now`. Reading it is fine. So is one that writes the release plan, releases.json (T286): `ringmaster release plan`
 // changes it, a ready version's too.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { BOARD, CONFIG, PROJECT, STATE, TASKS } from "./paths.mjs";
@@ -594,6 +594,12 @@ export function chainedGate(command) {
 /** The git options before a subcommand that take the next word. */
 const GIT_VALUE_OPTS = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"];
 const PUSH_VALUE_FLAGS = ["-o", "--push-option", "--repo", "--receive-pack", "--exec"];
+// git's own commands (an alias can't shadow one), so a line's `git <word>` needs an alias lookup only for another word
+const GIT_COMMANDS = new Set(("add am annotate apply archive bisect blame branch bundle cat-file check-ignore checkout cherry cherry-pick clean clone " +
+  "commit commit-tree config count-objects describe diff diff-files diff-index diff-tree difftool fetch for-each-ref format-patch fsck gc grep " +
+  "hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base merge-file mergetool mv name-rev notes pull push range-diff " +
+  "read-tree rebase reflog remote repack replace reset restore rev-list rev-parse revert rm shortlog show show-ref sparse-checkout stash status " +
+  "submodule switch symbolic-ref tag update-index update-ref var verify-commit version whatchanged worktree write-tree").split(" "));
 const words = (part) => (part.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map(w => w.replace(/^(["'])(.*)\1$/, "$2"));
 const gitAt = (dir, ...a) => { try { return execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
 /** A repository's shared git folder (worktrees of one repo share it), or "" outside one. */
@@ -620,40 +626,78 @@ const expandHome = (d) => { const h = process.env.HOME ?? "~"; const e = d.repla
  * main checked out. The config's `publicRepo` (T257, the project's public copy) counts as one of the project's own remotes.
  * `--all` and `--mirror` count too. A line with no "push" in it costs nothing (no git call).
  */
-export function pushesOtherMain(command, cwd = "", project = PROJECT, publicRepo = CONFIG.publicRepo) {
+/** Each `git push` in a line, in order: { at (the folder it runs in), args (its words after the flags' values), all
+ *  (`--all` or `--mirror`), mirror, tags, followTags (`--follow-tags`; `--no-follow-tags` false), repoFlag (`--repo`),
+ *  noVerify }. The folder follows any `cd <dir>` earlier in the line (a `( … )` subshell's cd ends with it) and the
+ *  push's own `git -C <dir>`. A git alias that pushes (`git p`, alias.p = push) is { at, alias, unresolved: why }: what it
+ *  sends isn't worked out here. A line with no "git" in it costs nothing (no git call); an alias is looked up only for
+ *  a word that isn't one of git's own commands. */
+export function pushCalls(command, cwd = "", project = PROJECT) {
   const line = String(command ?? "");
-  if (!/\bpush\b/.test(line)) return "";
+  const calls = [];
+  if (!/\bgit\b/.test(line)) return calls;
   let dir = cwd || project;
-  const own = commonDir(project);
-  // the project's own remotes, each as host/path or a real folder: a push to one of them is the project's own business
-  let ownRemotes;
-  const remoteKey = (r, base) => urlKey(r) || (remotePath(r) ? real(path.resolve(base, expandHome(remotePath(r)) || ".")) : "");
-  const ownRemote = (key) => (ownRemotes ??= new Set([...gitAt(project, "remote", "-v").split("\n").map(l => l.split(/\s+/)[1] ?? ""), publicRepo ?? ""].map(r => remoteKey(r, project)).filter(Boolean))).has(key);
   const outer = [];
   for (const raw of line.split(/&&|\|\||;|\n|\|/)) {
     let part = raw.trim();
     while (part.startsWith("(")) { outer.push(dir); part = part.slice(1).trim(); }
     const closes = (part.match(/\)\s*$/) ? part.match(/\)+\s*$/)[0].trim().length : 0);
     part = part.replace(/\)+\s*$/, "").trim();
-    const found = (() => {
+    (() => {
       const w = words(part);
-      if (w[0] === "cd" && w[1]) { const d = expandHome(w[1]); if (d) dir = path.resolve(dir, d); return ""; }
+      if (w[0] === "cd" && w[1]) { const d = expandHome(w[1]); if (d) dir = path.resolve(dir, d); return; }
       const g = w.findIndex(x => x === "git" || x.endsWith("/git"));
-      if (g < 0) return "";
+      if (g < 0) return;
       let at = dir, i = g + 1;
+      // config given on the line (-c, --config-env, GIT_CONFIG_* in the environment) can make an alias, or change what a
+      // push sends: a push or an unknown word with any is refused
+      // anywhere in the line (an earlier `export GIT_CONFIG_COUNT=…;` too); GIT_DIR/GIT_WORK_TREE, --git-dir and
+      // --work-tree point git at another repository than the one the guard checks
+      let conf = (/\b(?:GIT_CONFIG\w*|GIT_DIR|GIT_WORK_TREE)=/.exec(line) ?? [""])[0];
       while (i < w.length && w[i].startsWith("-")) {
         if (w[i] === "-C") at = path.resolve(at, expandHome(w[i + 1] ?? "") || ".");
+        if (/^--(?:git-dir|work-tree)(?:=|$)/.test(w[i])) conf ||= w[i];
+        if (w[i] === "-c" || w[i] === "--config-env") conf ||= `${w[i]} ${w[i + 1] ?? ""}`;
+        if (w[i].startsWith("--config-env=") || /^-c./.test(w[i])) conf ||= w[i];
         i += GIT_VALUE_OPTS.includes(w[i]) ? 2 : 1;
       }
-      if (w[i] !== "push") return "";
-      const args = [];
-      let all = false, repoFlag = "";
-      for (i++; i < w.length; i++) {
-        if (w[i] === "--all" || w[i] === "--mirror") { all = true; continue; }
-        if (w[i].startsWith("--repo=")) { repoFlag = w[i].slice(7); continue; }
-        if (w[i].startsWith("-")) { if (w[i] === "--repo") repoFlag = w[i + 1] ?? ""; if (PUSH_VALUE_FLAGS.includes(w[i])) i++; continue; }
-        args.push(w[i]);
+      if (conf && w[i] && (w[i] === "push" || !GIT_COMMANDS.has(w[i]))) {
+        calls.push({ at, unresolved: `"${conf}" on the line sets git config or points git at another repository, which can change what "git ${w[i]}" pushes, and the guard can't work that out: run it without (git push <remote> <branch>, from the repository's folder)` });
+        return;
       }
+      if (w[i] !== "push") {
+        if (!w[i] || GIT_COMMANDS.has(w[i])) return;
+        const alias = gitAt(at, "config", "--get", `alias.${w[i]}`);
+        if (/\bpush\b/.test(alias)) calls.push({ at, alias: w[i], unresolved: `"git ${w[i]}" is a git alias that pushes (${alias.slice(0, 80)}), and the guard can't tell what it sends: run git push itself` });
+        return;
+      }
+      const c = { at, args: [], all: false, mirror: false, tags: false, followTags: undefined, repoFlag: "", noVerify: false };
+      for (i++; i < w.length; i++) {
+        if (w[i] === "--all" || w[i] === "--branches" || w[i] === "--mirror") { c.all = true; c.mirror ||= w[i] === "--mirror"; continue; }
+        if (w[i] === "--tags") { c.tags = true; continue; }
+        if (w[i] === "--follow-tags" || w[i] === "--no-follow-tags") { c.followTags = w[i] === "--follow-tags"; continue; }
+        if (w[i] === "--no-verify") { c.noVerify = true; continue; }
+        if (w[i].startsWith("--repo=")) { c.repoFlag = w[i].slice(7); continue; }
+        if (w[i].startsWith("-")) { if (w[i] === "--repo") c.repoFlag = w[i + 1] ?? ""; if (PUSH_VALUE_FLAGS.includes(w[i])) i++; continue; }
+        c.args.push(w[i]);
+      }
+      calls.push(c);
+    })();
+    for (let c = 0; c < closes && outer.length; c++) dir = outer.pop();
+  }
+  return calls;
+}
+
+export function pushesOtherMain(command, cwd = "", project = PROJECT, publicRepo = CONFIG.publicRepo) {
+  const calls = pushCalls(command, cwd, project).filter(c => !c.unresolved);
+  if (!calls.length) return "";
+  const own = commonDir(project);
+  // the project's own remotes, each as host/path or a real folder: a push to one of them is the project's own business
+  let ownRemotes;
+  const remoteKey = (r, base) => urlKey(r) || (remotePath(r) ? real(path.resolve(base, expandHome(remotePath(r)) || ".")) : "");
+  const ownRemote = (key) => (ownRemotes ??= new Set([...gitAt(project, "remote", "-v").split("\n").map(l => l.split(/\s+/)[1] ?? ""), publicRepo ?? ""].map(r => remoteKey(r, project)).filter(Boolean))).has(key);
+  for (const { at, args, all, repoFlag } of calls) {
+    const found = (() => {
       const refspecs = repoFlag ? args : args.slice(1);
       // a destination of HEAD or @ (`git push origin HEAD`) is the branch checked out where the push runs, as with no refspec
       let head;
@@ -676,12 +720,52 @@ export function pushesOtherMain(command, cwd = "", project = PROJECT, publicRepo
       return theirs && theirs !== own ? at : "";
     })();
     if (found) return found;
-    for (let c = 0; c < closes && outer.length; c++) dir = outer.pop();
   }
   return "";
 }
 
-function main() {
+/** The private-data check's time on one line's pushes (T306): below the hook's own limits (Claude's 60s, an agy
+ *  member's 30s), so a slow check is refused here, saying why, rather than cut off by the hook's limit (which lets the
+ *  push through). */
+export const PUSH_CHECK_MS = 20_000;
+const PRE_PUSH = path.join(path.dirname(new URL(import.meta.url).pathname), "pre-push.mjs");
+
+/**
+ * T306: the private data a line's `git push`es would send (core/pre-push.mjs, the check git's pre-push hook runs, so a
+ * session hears it before git runs, `--no-verify` or not): the refs each push names, worked out here from the line and
+ * the local refs (the remote's tracking refs stand for what it has). [{ at, hits }] for each push with hits, and
+ * [{ at, refuse }] for each the guard can't check: a git alias that pushes, a wildcard refspec, --follow-tags, a check
+ * that fails or runs past `budget` ms. A push to a URL that isn't a named remote is left to the hook, which git tells.
+ */
+export async function pushPrivateHits(command, cwd = "", project = PROJECT, budget = PUSH_CHECK_MS) {
+  const calls = pushCalls(command, cwd, project);
+  if (!calls.length) return [];
+  const pp = await import("./pre-push.mjs");
+  const out = [];
+  const start = Date.now();
+  for (const c of calls) {
+    if (c.unresolved) { out.push({ at: c.at, refuse: c.unresolved }); continue; }
+    let r;
+    try { r = pp.refsOfPush(c.at, c.repoFlag || c.args[0] || "", c.repoFlag ? c.args : c.args.slice(1), c); }
+    catch (e) { out.push({ at: c.at, refuse: `the guard couldn't work out what it sends (${String(e.message).split("\n")[0]})` }); continue; }
+    if (r.unresolved) { out.push({ at: c.at, refuse: r.unresolved }); continue; }
+    if (r.unknown) continue;
+    // in a child, so the check has a time limit of its own
+    const left = budget - (Date.now() - start);
+    const run = left > 0 ? spawnSync(process.execPath, [PRE_PUSH, "guard", c.at], { input: JSON.stringify({ remote: r.remote, refs: r.refs }), encoding: "utf8", timeout: left, maxBuffer: 256 << 20 }) : { error: { code: "ETIMEDOUT" } };
+    if (run.error?.code === "ETIMEDOUT" || (run.signal && run.status === null)) {
+      out.push({ at: c.at, refuse: `the private-data check didn't finish within ${Math.round(budget / 1000)}s (a long run of unpushed commits), so the guard can't let it through: push fewer commits at a time, or ask the designer to push from a terminal, where git's pre-push hook checks it with no time limit` });
+      continue;
+    }
+    let hits;
+    try { if (run.error || run.status !== 0) throw new Error(String(run.error?.message ?? run.stderr ?? "").trim().split("\n").at(-1) || `exit ${run.status}`); hits = JSON.parse(run.stdout); }
+    catch (e) { out.push({ at: c.at, refuse: `the private-data check couldn't run (${String(e.message).split("\n")[0]})` }); continue; }
+    if (hits.length) out.push({ at: c.at, hits });
+  }
+  return out;
+}
+
+async function main() {
   let input = {};
   try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
   const isPm = process.env.RINGMASTER_PM === "1";
@@ -732,6 +816,14 @@ function main() {
   if (input.tool_name === "Bash") {
     const other = pushesOtherMain(String(t.command ?? ""), input.cwd ?? "");
     if (other) return deny(`Don't push onto main in another project's repository (${other}): its main is its own PM's to merge, after its review (T201's Cobalt Warm went straight onto levain's main). Push your own branch there if you need to, never main, and send it to that project's PM (SendMessage to pm-<project>) to review and merge.`);
+  }
+  if (input.tool_name === "Bash") {
+    // T306: every push's private-data check, before git runs (git's pre-push hook runs it again)
+    const found = await pushPrivateHits(String(t.command ?? ""), input.cwd ?? "");
+    if (found.length) {
+      const { report } = await import("./pre-push.mjs");
+      return deny(found.map(f => f.hits ? report(f.hits, 20).join("\n") : `Push refused (T306): ${f.refuse}; nothing was pushed.`).join("\n") + "\nDon't push with --no-verify to get past it.");
+    }
   }
   if (input.tool_name === "Bash" && isPm) {
     const m = mergeCheck(String(t.command ?? ""), input.cwd ?? "");
