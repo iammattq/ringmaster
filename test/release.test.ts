@@ -372,7 +372,10 @@ describe("ringmaster release", () => {
   it("tagged exits 0 however the snapshot goes: a 96 MB PM transcript on a 48 MB heap is streamed, a failed write only prints (T181)", () => {
     const pm = `${dir}/claude/${repo.replace(/[^A-Za-z0-9]/g, "-")}`;
     fs.mkdirSync(pm, { recursive: true });
-    const reply = JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 1_000_000, output_tokens: 0 } } }) + "\n";
+    // the window ends at the tag's own date (T344): the reply falls between the first commit (the project's start) and
+    // an annotated tag dated two seconds after it
+    const t0 = Date.parse(git("log", "-1", "--format=%cI").trim());
+    const reply = JSON.stringify({ type: "assistant", timestamp: new Date(t0 + 1000).toISOString(), message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 1_000_000, output_tokens: 0 } } }) + "\n";
     const big = JSON.stringify({ type: "user", timestamp: new Date().toISOString(), message: { content: "x".repeat(1 << 20) } }) + "\n";
     const fd = fs.openSync(`${pm}/s1.jsonl`, "w");
     fs.writeSync(fd, reply);
@@ -380,7 +383,7 @@ describe("ringmaster release", () => {
     fs.closeSync(fd);
     expect(run("plan", "next", "T1", "T2").status).toBe(0);
     expect(run("ready", "v0.1.0").status).toBe(0);
-    git("tag", "v0.1.0");
+    execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "tag", "-a", "v0.1.0", "-m", "v0.1.0"], { env: { ...process.env, GIT_COMMITTER_DATE: new Date(t0 + 2000).toISOString() } });
     let r = runWith({ NODE_OPTIONS: "--max-old-space-size=48" }, "tagged", "v0.1.0");
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain("metrics/v0.1.0.json written");

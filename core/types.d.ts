@@ -63,9 +63,14 @@ export type Question = { id: string; at: string; text: string; done?: string
   /** Respond (T105): a response in the thread of this question (always the thread's first); it shows under it. */ followUp?: string
   /** Make an idea (T105): a turn asking the PM for an idea from this thread's last answer (the thread's first question);
    *  never shown; its reply becomes the idea (`idea` set on both), or `failed` when it can't. */ makeIdea?: string; failed?: string
-  /** Make a task (T251): as `makeIdea`, its reply queued as a card in Queued (`task` set on both). */ makeTask?: string }
+  /** Make a task (T251): as `makeIdea`, its reply queued as a card in Queued (`task` set on both). */ makeTask?: string
+  /** A brainstorm (T339, D-T339): a thread on its own list, answered on Opus, kept until dismissed or archived; making an
+   *  idea or a task from it never archives it. */ brainstorm?: boolean
+  /** The ideas and tasks made from this answer of a brainstorm (T339; on the thread's question it answers, the first
+   *  question for its own; a brainstorm sets no `idea` or `task`). */ ideas?: string[]; tasks?: string[]
+  /** A brainstorm's Make turn (T339): the answered question in the thread it makes the card from. */ from?: string }
 /** The answers to board questions, by question id: the /ask turn's final reply, saved by the doorbell at turn end. */
-export type QuestionAnswers = Record<string, { at: string; text: string }>
+export type QuestionAnswers = Record<string, { at: string; text: string; /** the Claude session that answered (the asker's or the PM's) */ session?: string }>
 /** A question as the board shows it: with its answer once there is one. */
 export type BoardQuestion = Question & { answer?: { at: string; text: string }
   /** The thread's responses (T105), oldest first, each with its answer once there is one. */ thread?: BoardQuestion[]
@@ -101,6 +106,7 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   | { kind: 'question'; id: string; text: string; /** its images, as absolute paths (T80) */ images?: string[]; /** an Assess question's idea (T99) */ about?: string
     /** a response in this question's thread (T105): `text` carries the thread before it */ followUp?: string
     /** a Make an idea turn on this question's thread (T105): `text` asks for the idea */ makeIdea?: string
+    /** a New brainstorm (T339) */ brainstorm?: boolean
     /** a Make a task turn on this question's thread (T251): `text` asks for the task */ makeTask?: string }
   /** pressed "Prep next release" on the release warning `id` (T61): plan and ready `version` (`count` lines), or say why
    *  not; `text` is the warning's title */
@@ -452,6 +458,9 @@ export type MetricsSnapshot = {
   /** Per category (T213): the merged cards, the designer's answers and minutes, and the repairs, by the card's category;
    *  "uncategorised" for cards with none. Absent from a snapshot before it. */
   categories?: Record<string, { merged: number | null; answered: number | null; minutes: number | null; repairs: number | null }>
+  /** The whole suite's time on the PC (T340): the mean secs of the window's passing whole-suite runs, and how many;
+   *  avgSecs null (and "suite.avgSecs" partial) with none. Absent from a snapshot before it, until the backfill. */
+  suite?: { avgSecs: number | null; runs: number }
 }
 export type LedgerSplit = { with: number; against: number; own: number }
 export type MetricsCost = { usd: number; out: number; fresh: number }
@@ -534,12 +543,13 @@ export type BoardAction =
   /** Your work items the designer has viewed (T252): face up a second, or opened; the switcher's blue mark skips them */
   | { kind: 'viewed'; ids: string[] }
   /** a question for the PM (T49), answered without acting */
-  | { kind: 'question'; text: string; /** paths UploadReply gave, up to 4 (T80) */ images?: string[] }
+  | { kind: 'question'; text: string; /** paths UploadReply gave, up to 4 (T80) */ images?: string[]; /** New brainstorm (T339): a thread on the Brainstorms list */ brainstorm?: boolean }
   /** Assess (T99): a question asking for a feasibility read on To do idea `about`; the server builds its text and takes the idea's images */
   | { kind: 'question'; about: string }
   /** Respond (T105): a response in the thread of question `followUp` (any of its questions), once its last is answered */
   | { kind: 'question'; text: string; followUp: string }
   /** Make an idea (T105): the PM writes a To do idea from the thread's last answer; its reply lands in To do, linked */
+  /** (on a brainstorm, T339, `makeIdea`/`makeTask` may name any answered question in its thread: the card is made from that answer) */
   | { kind: 'question'; makeIdea: string }
   /** Make a task (T251): as Make an idea, its reply queued (the end of Queued), linked */
   | { kind: 'question'; makeTask: string }

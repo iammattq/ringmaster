@@ -5,7 +5,7 @@ import { motion as motionFor } from '@levain/tokens';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ChevronDown, Lightbulb, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { progressCount } from '../counts';
-import { StatusIcon, type Status } from './status';
+import { BrainstormIcon, StatusIcon, type Status } from './status';
 
 /**
  * A column's glyph, on its head and its phone pill (the heads are the legend): its status glyph, decorative. Ideas' is
@@ -116,8 +116,8 @@ export interface RailQuestions { count: number; late: number }
  * Brings Questions' head into view (T285), from the closed strip's Questions button: the head at the top of the window,
  * under the bar (its scroll margin), and focus on its chevron, the first thing in it, without a second scroll.
  */
-export function showQuestions(root: ParentNode, smooth: boolean) {
-  const head = root.querySelector<HTMLElement>('[data-questions-head]');
+export function showQuestions(root: ParentNode, smooth: boolean, which: 'questions' | 'brainstorms' = 'questions') {
+  const head = root.querySelector<HTMLElement>(`[data-${which}-head]`);
   if (!head) return;
   head.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
   head.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
@@ -131,24 +131,25 @@ export function showQuestions(root: ParentNode, smooth: boolean) {
  * track (levain's contentIn; none under reduced motion); the grid's own motion is Board's. Focus follows the button
  * pressed: to the fold button on open, back to the expand button on close. Questions' button opens it too, and once the
  * tracks have shifted (the cards' heights settle with the width) scrolls Questions' head into view, focus on its
- * chevron. Closed, there's no Ideas list, so nothing drags into it.
+ * chevron. Brainstorms' button (T339), under it while there are brainstorms, does the same for Brainstorms' head. Closed,
+ * there's no Ideas list, so nothing drags into it.
  */
-export function IdeasRail({ spec, body, open, onToggle, questions }: {
-  spec: ColumnSpec; body: ReactNode; open: boolean; onToggle: () => void; questions: RailQuestions;
+export function IdeasRail({ spec, body, open, onToggle, questions, brainstorms = 0 }: {
+  spec: ColumnSpec; body: ReactNode; open: boolean; onToggle: () => void; questions: RailQuestions; brainstorms?: number;
 }) {
   const reduce = useReducedMotion();
   const expand = useRef<HTMLButtonElement>(null), fold = useRef<HTMLButtonElement>(null);
-  const pressed = useRef<'rail' | 'questions' | null>(null);
+  const pressed = useRef<'rail' | 'questions' | 'brainstorms' | null>(null);
   useEffect(() => {
     const from = pressed.current;
     if (!from) return;
     pressed.current = null;
     if (!open) { expand.current?.focus(); return; }
     if (from === 'rail') { fold.current?.focus(); return; }
-    const t = setTimeout(() => showQuestions(document, !reduce), reduce ? 0 : motionFor('shift', false).duration * 1000);
+    const t = setTimeout(() => showQuestions(document, !reduce, from), reduce ? 0 : motionFor('shift', false).duration * 1000);
     return () => clearTimeout(t);
   }, [open]);
-  const toggle = (from: 'rail' | 'questions') => { pressed.current = from; onToggle(); };
+  const toggle = (from: 'rail' | 'questions' | 'brainstorms') => { pressed.current = from; onToggle(); };
   const qs = counted(questions.count, 'question') + (questions.late > 0 ? `, ${questions.late} late` : '');
   return (
     <div id="ideas-rail" data-ideas-rail={open ? 'open' : 'closed'} className="min-w-0">
@@ -171,6 +172,14 @@ export function IdeasRail({ spec, body, open, onToggle, questions }: {
                 <StatusIcon status="ask" decorative />
                 <span aria-hidden><Count n={questions.count} className={questions.late > 0 ? 'you' : ''} /></span>
               </button>
+              {/* Brainstorms' (T339), under Questions', as its list is: only while there are some */}
+              {brainstorms > 0 && (
+                <button type="button" data-rail-brainstorms="" aria-expanded={false} aria-controls="ideas-rail" aria-label={`Open Brainstorms, ${counted(brainstorms, 'brainstorm')}`} title="Open Brainstorms" onClick={() => toggle('brainstorms')}
+                  className="flex flex-col items-center gap-xs rounded-full px-3xs py-2xs hover:bg-[var(--color-state-hover)]">
+                  <BrainstormIcon />
+                  <span aria-hidden><Count n={brainstorms} /></span>
+                </button>
+              )}
             </section>
           )}
         </motion.div>

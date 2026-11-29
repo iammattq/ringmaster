@@ -59,7 +59,7 @@ describe("the board's add menu in a DOM", () => {
     await press(trigger());
     expect(menu().dataset.open).toBe("true");
     expect(menu().dataset.level).toBe("list");
-    expect([...host.querySelectorAll("[data-fab-item]")].map(r => r.textContent)).toEqual(["New task", "New idea", "New question"]);
+    expect([...host.querySelectorAll("[data-fab-item]")].map(r => r.textContent)).toEqual(["New task", "New idea", "New question", "New brainstorm"]);
   });
 
   it("open, the panel keeps the closed fill and its text (levain v0.14.0's openFill), its contents in light mode's colours", async () => {

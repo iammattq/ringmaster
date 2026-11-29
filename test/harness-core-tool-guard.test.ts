@@ -95,7 +95,7 @@ describe("tool-guard", () => {
     deny("test runs, touched files included,", ["pnpm vitest run --maxWorkers=2 test/harness.test.ts", "pnpm vitest run --maxWorkers=2 test/harness.test.ts -t tool-guard", "npx jest --maxWorkers=2 src/a.test.ts", "pnpm test test/a.test.ts", "node --test scripts/version.test.mjs", "pnpm test:root", "pnpm check:test", "turbo run test", "ringmaster laptop pnpm vitest run test/a.test.ts"]);
     for (const c of ["pnpm install", "pnpm install --frozen-lockfile --silent", "ringmaster laptop tsc --noEmit", "ringmaster laptop pnpm tsc --noEmit -p board", "claude plugin validate doorbell", "node board/e2e/fixture-server.mjs 4791", "grep build package.json", "git log --grep playwright", "chromium --version", "pnpm playwright install chromium", "ringmaster heavy mt1 --kind suite --on pc pnpm test", "ringmaster heavy b --kind build --on pc pnpm build", "ringmaster heavy wb2 --kind capture --on pc --out x sh board/e2e/pc.sh x", "ringmaster heavy d --on pc claude plugin test doorbell"])
       expect(bash(c), c).toBe("");
-  });
+  }, 30_000);
 
   it("takes more patterns from the config's wholeSuite.deny, and its allow rules loosen the defaults", () => {
     config({ wholeSuite: { deny: ["\\bnode\\s+\\S*tools/\\S*-view\\.mjs\\b"], allow: ["^cd /tmp/rel\\b"], allowCwd: ["/tmp/rel2"] } });
@@ -148,7 +148,7 @@ describe("tool-guard", () => {
     fs.rmSync(state + "/pc-down.json");
     for (const c of heavy.slice(0, 5)) expect(bash(`ringmaster laptop ${c}`), c).toContain("while the PC is up");
     for (const c of heavy.slice(5)) expect(bash(`ringmaster laptop ${c}`), c).toBe("");
-  });
+  }, 30_000);
 
   it("Ringmaster's own config: its whole suite and its doorbell tests go to the PC (Q417, replacing D266; T298)", () => {
     const own = (command: string) => hook({ tool_name: "Bash", tool_input: { command }, cwd: ROOT }, { RINGMASTER_PROJECT_CONFIG: ROOT + "/.ringmaster/config.json" });

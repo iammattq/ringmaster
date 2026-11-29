@@ -11,12 +11,16 @@
 //   it, from what's kept. A field the data can't fill honestly is null and named in `partial`, never guessed: a window
 //   that starts before a recording began (RECORDED_SINCE, the bell's first line, the project's first commit) can't fill
 //   what only that recording keeps.
+// - The whole suite's time (T340, `suite`): the mean secs of the window's passing whole-suite runs on the PC, from
+//   heavy's times (<state>/heavy-times.jsonl, kept since 2026-11-22): the config's suite or the package's test script,
+//   run bare (isWholeSuite); null, and partial, with none.
 //
 //   ringmaster metrics bank                  bank the PM's cost per tagged window into <data>/metrics/pm-cost.json
 //   ringmaster metrics show <v>              <v>'s snapshot (computed now if it isn't written) and its deltas against
 //                                            the previous release and the first comparable one (3+ merged cards)
 //   ringmaster metrics backfill [--dry] [--force]   bank the PM's cost, then write each tagged release's snapshot not
-//                                            yet written (--force: every one, again)
+//                                            yet written (--force: every one, again); one already written gets
+//                                            only its `suite` filled again (T340)
 //   ringmaster metrics repairs [--areas <json>] [--write]   the past fix lines with no repair event: a table of each
 //                                            one's proposed area (from --areas, else its merge's files); --write logs them
 import { execFileSync } from "node:child_process";
@@ -157,10 +161,15 @@ export const unbankedSince = (bank, wins) => {
 };
 
 /** Banks the PM's cost for project paths `p` (projectPaths) into its pm-cost.json; returns bankPmCost's result.
- *  Reads only the transcripts the windows not yet banked can need. */
-export async function bankFor(p, { start, now } = {}) {
+ *  Reads only the transcripts the windows not yet banked can need. `only`: bank just these versions' windows, afresh. */
+export async function bankFor(p, { start, now, only } = {}) {
   const file = pmCostFile(p.data);
-  const bank = readJson(file, null), wins = windows(readJson(p.data + "/releases.json", []));
+  let bank = readJson(file, null), wins = windows(readJson(p.data + "/releases.json", []));
+  // `only` (T347): just those versions' windows, dropped first so they're worked out afresh; every other one is kept
+  if (only) {
+    wins = wins.filter(w => only.includes(w.version));
+    if (bank?.windows) bank = { ...bank, windows: Object.fromEntries(Object.entries(bank.windows).filter(([v]) => !only.includes(v))) };
+  }
   const { lines, oldest } = await pmLines(pmDir(p.project), { since: unbankedSince(bank, wins) });
   const r = bankPmCost(bank, wins, lines, { start, now, oldest });
   if (r.changed.length || !fs.existsSync(file)) writeJson(file, r.bank);
@@ -307,7 +316,7 @@ export function ledgerEntries(sections, bell) {
 
 /**
  * Window `w`'s snapshot (the plan's shape, v 1) from the sources `src`:
- *   { releases, lines, bell, ledger, inbox, events, stats, merges, pmCost, start, bellStart }
+ *   { releases, lines, bell, ledger, inbox, events, stats, merges, pmCost, start, bellStart, runs, suite, testScript }
  * (sourcesFor reads them for a project). `partial` names each field left null because the data can't fill it.
  */
 export function snapshot(w, src) {
@@ -426,7 +435,7 @@ export function snapshot(w, src) {
     repairs: ok.repairs ? repairs.filter(r => (r.category ?? cat(r.code)) === name).length : null,
   }]));
 
-  return {
+  return withSuite({
     v: 1, version: w.version, from: w.from, to: w.to, partial,
     cards: { merged, feature, fix, firstPass, sizeMedian },
     you: { answered, decides, looks, needsWork, minutes, answerMedianMin },
@@ -434,7 +443,59 @@ export function snapshot(w, src) {
     cost: { pm, members },
     perCard,
     categories,
-  };
+  }, suiteOf(w, src.runs, src.suite, src.testScript));
+}
+
+/* ---------------- the whole suite's time on the PC (T340) ---------------- */
+
+/** `cmd` without what wraps it: a leading "-- ", "sh -c " or "bash -c " (the harness's suite on main books
+ *  `sh -c <suite>`, core/suite.mjs), "env K=V" or a bare "K=V", in any order and repeated. */
+export const unwrapCmd = (cmd) => {
+  let c = String(cmd ?? "").trim(), was;
+  do {
+    was = c;
+    c = c.replace(/^--\s+/, "").replace(/^(ba)?sh\s+-c\s+/, "").replace(/^env\s+(?=[A-Za-z_]\w*=)/, "").replace(/^[A-Za-z_]\w*=\S*\s+/, "").trim();
+  } while (c !== was);
+  return c;
+};
+
+/** True when heavy-times.jsonl's `cmd` runs the whole suite: once unwrapped (unwrapCmd), the config's `suite` ("pnpm
+ *  test"), or the package's test script `script` ("vitest run") run bare: as is, or through npx, pnpm exec or pnpm.
+ *  Anything more is not: file args or flags (a targeted run), "&&", ";" (an install's time in it) or a pipe (the
+ *  recorded exit is the pipe's last command's). */
+export function isWholeSuite(cmd, suite, script) {
+  const c = unwrapCmd(cmd);
+  if (!c || /&&|\|\||[|;]/.test(c)) return false;
+  const whole = [suite, ...(script ? [script, `npx ${script}`, `pnpm exec ${script}`, `pnpm ${script}`] : [])].filter(Boolean);
+  return whole.includes(c);
+}
+
+/** Window `w`'s whole-suite runs that passed on the PC, from heavy's times (`runs`, <state>/heavy-times.jsonl): { avgSecs,
+ *  runs }, avgSecs the mean of their secs to one place, null with none. */
+export function suiteOf(w, runs, suite, script) {
+  const ok = (runs ?? []).filter(r => r?.kind === "suite" && r.code === 0 && r.machine === "pc" && isWholeSuite(r.cmd, suite, script)
+    && Number.isFinite(r.secs) && inWindow(w, r.at));
+  return { avgSecs: ok.length ? round(ok.reduce((n, r) => n + r.secs, 0) / ok.length, 1) : null, runs: ok.length };
+}
+
+/** Snapshot `s` with its `suite` set to `suite` (suiteOf) and nothing else changed but `partial`'s suite entry: named
+ *  when avgSecs is null, else gone. */
+export function withSuite(s, suite) {
+  const partial = s.partial.filter(p => p !== "suite" && !p.startsWith("suite."));
+  if (suite.avgSecs === null) partial.push("suite.avgSecs");
+  return { ...s, partial, suite };
+}
+
+/** Backfill's change to snapshot `s` (window `w`, written before): its suite from heavy's times in `src` (runs, suite),
+ *  every other field as it was. */
+export const fillSuite = (s, w, src) => withSuite(s, suiteOf(w, src.runs, src.suite, src.testScript));
+
+/** A snapshot's suite line for `metrics show`: "average test run: 4.2 min over 12 passing whole-suite runs on the PC". */
+export function suiteLine(s) {
+  const r = s.suite;
+  if (!r) return "average test run: not in this snapshot (ringmaster metrics backfill fills it)";
+  if (r.avgSecs === null) return "average test run: not recorded yet (no passing whole-suite run on the PC in the window)";
+  return `average test run: ${round(r.avgSecs / 60, 1).toFixed(1)} min over ${r.runs} passing whole-suite run${r.runs === 1 ? "" : "s"} on the PC`;
 }
 
 /** A snapshot's per-category rows for `metrics show` (T213): "fix: 1 merged, 1 answers, 1 min, 1 repairs", one per
@@ -520,7 +581,7 @@ export async function sourcesFor(p) {
   const bell = lines(p.bell);
   const start = projectStart(p.project);
   // the looks known to have carried a branch: the look heads (looks.mjs) and the merge heads (answer keeps them)
-  const { STATE } = await import("./paths.mjs");
+  const { STATE, stateFor } = await import("./paths.mjs");
   const lookBranches = new Set([...Object.keys(readJson(STATE + "/look-heads.json", {})), ...Object.values(readJson(STATE + "/merge-heads.json", {})).map(h => h?.id)].filter(x => /^L/.test(x ?? "")));
   return {
     releases: readJson(p.data + "/releases.json", []),
@@ -533,6 +594,9 @@ export async function sourcesFor(p) {
     pmCost: readJson(pmCostFile(p.data), null),
     taken: readJson(p.taken, []), lookBranches, categories: readCategories(p.data),
     start,
+    // heavy's times (T340): every run this project booked, and the command that's its whole suite
+    runs: lines(`${stateFor(p.name)}/heavy-times.jsonl`), suite: p.config.suite || "pnpm test",
+    testScript: readJson(p.project + "/package.json", {})?.scripts?.test ?? null,
   };
 }
 
@@ -557,6 +621,38 @@ export async function writeSnapshot(p, version) {
     console.error(`metrics: no snapshot for ${version} (${e instanceof Error ? e.message : e})`);
     return null;
   }
+}
+
+/**
+ * Of `versions`, those whose banked PM-cost window or written snapshot doesn't match its window in `releases` (from and
+ * to), or is missing (T347): what `release redate` rebuilds.
+ */
+export function staleWindows(p, releases, versions) {
+  const bank = readJson(pmCostFile(p.data), null)?.windows ?? {};
+  const wins = windows(releases);
+  const off = (x, w) => !x || x.from !== w.from || x.to !== w.to;
+  return versions.filter(v => {
+    const w = wins.find(x => x.version === v);
+    return w && (off(bank[v], w) || off(readJson(snapshotFile(p.data, v), null), w));
+  });
+}
+
+/**
+ * At `release redate` (T347): `versions`' PM-cost windows dropped and banked again for their dates now, then each one's
+ * snapshot written as writeSnapshot writes it. No other window or snapshot is touched. Throws (the caller reports it).
+ */
+export async function rebuildWindows(p, versions) {
+  const src0 = await sourcesFor(p);
+  await bankFor(p, { start: src0.start, only: versions });
+  const src = { ...src0, pmCost: readJson(pmCostFile(p.data), null) };
+  const wins = windows(src.releases);
+  return versions.map(v => {
+    const w = wins.find(x => x.version === v);
+    if (!w) throw new Error(`${v} isn't tagged in releases.json`);
+    const s = snapshot(w, src);
+    writeJson(snapshotFile(p.data, v), s);
+    return s;
+  });
 }
 
 /* ---------------- deltas, for the PM's review ---------------- */
@@ -592,6 +688,7 @@ const line = (s) => {
     + ` · you ${n(s.you.answered)} answers (${n(s.you.needsWork)} Needs work), ${n(s.you.minutes)} min`
     + ` · repairs ${n(s.breakages.harness.repairs)} harness, ${n(s.breakages.board.repairs)} board · incidents ${n(s.breakages.harness.incidents)}, ${n(s.breakages.board.incidents)}`
     + ` · PM ${money(s.cost.pm?.usd)}, members ${money(s.cost.members?.usd)}, ${money(s.perCard.usd)}/card`
+    + ` · suite ${s.suite?.avgSecs == null ? "null" : `${s.suite.avgSecs}s (${s.suite.runs} runs)`}`
     + (s.partial.length ? `\n    partial: ${s.partial.join(", ")}` : "");
 };
 
@@ -619,6 +716,7 @@ async function main() {
     console.log(JSON.stringify(s, null, 2));
     if (!written) console.log(`(not written: computed now; ringmaster metrics backfill writes it)`);
     const rows = categoryRows(s);
+    console.log(`\n${suiteLine(s)}`);
     if (rows.length) console.log(`\nBy category:\n${rows.map(r => `  ${r}`).join("\n")}`);
     // "the first" is the first release that can be compared (3+ merged cards, merged known), not v0.1.0 as such
     const first = wins.slice(0, i).map(get).find(x => x.cards?.merged >= 3) ?? null;
@@ -631,14 +729,17 @@ async function main() {
     let src = await sourcesFor(p);
     if (!dry) { await bankFor(p, { start: src.start }); src = { ...src, pmCost: readJson(pmCostFile(p.data), null) }; }
     const wins = windows(src.releases);
-    // a snapshot already written (at its tag, or by an earlier backfill) stays, unless --force
+    // a snapshot already written (at its tag, or by an earlier backfill) stays, unless --force; only its `suite` is
+    // filled again from heavy's times (T340: the log began 2026-11-22, after the snapshots before it were written)
     const plan = wins.map(w => ({ w, kept: !force && fs.existsSync(snapshotFile(p.data, w.version)) }));
     const fresh = plan.filter(x => !x.kept).length;
-    console.log(`${dry ? "Would write" : "Wrote"} ${fresh} snapshots${dry ? "" : ` to ${p.data}/metrics`}${fresh < wins.length ? `; ${wins.length - fresh} already written, kept (--force rewrites them)` : ""}:`);
+    console.log(`${dry ? "Would write" : "Wrote"} ${fresh} snapshots${dry ? "" : ` to ${p.data}/metrics`}${fresh < wins.length ? `; ${wins.length - fresh} already written, kept (--force rewrites them), their suite filled` : ""}:`);
     for (const { w, kept } of plan) {
-      const s = kept ? readJson(snapshotFile(p.data, w.version), null) : snapshot(w, src);
-      if (!dry && !kept) writeJson(snapshotFile(p.data, w.version), s);
-      console.log(`  ${line(s)}${kept ? "  (kept)" : ""}`);
+      const had = kept ? readJson(snapshotFile(p.data, w.version), null) : null;
+      const s = kept ? fillSuite(had, w, src) : snapshot(w, src);
+      const changed = !kept || JSON.stringify(s) !== JSON.stringify(had);
+      if (!dry && changed) writeJson(snapshotFile(p.data, w.version), s);
+      console.log(`  ${line(s)}${kept ? (changed ? "  (kept, suite filled)" : "  (kept)") : ""}`);
     }
     const left = pastRepairs(src);
     if (left.length) console.log(`${left.length} past fix lines have no repair event, so their releases' repairs are partial: ringmaster metrics repairs`);

@@ -24,11 +24,12 @@ const muted = 'text-[var(--color-text-muted)]';
 const frame = 'h-24 w-32 rounded-[var(--radius-md)] border border-[var(--color-border-subtle)]';
 
 /** What the fields hold: an idea (Add idea, an idea's dialog), a task (Add task, T251) or a question (Ask a question, T80). */
-export type Noun = 'idea' | 'task' | 'question';
+export type Noun = 'idea' | 'task' | 'question' | 'brainstorm';
 const FIELD: Record<Noun, { label: string; placeholder: string; rows: number; holds: string }> = {
   idea: { label: 'Idea', placeholder: "What's the idea? Paste a screenshot to attach it.", rows: 8, holds: 'An idea' },
   task: { label: 'Task', placeholder: "What's the task? Paste a screenshot to attach it.", rows: 8, holds: 'A task' },
-  question: { label: 'Question', placeholder: 'Ask the PM. Paste a screenshot to attach it.', rows: 5, holds: 'A question' },
+  question: { label: 'Question', placeholder: 'Ask about the work. Paste a screenshot to attach it.', rows: 5, holds: 'A question' },
+  brainstorm: { label: 'Brainstorm', placeholder: 'What do you want to think through? Paste a screenshot to attach it.', rows: 5, holds: 'A brainstorm' },
 };
 
 /**
@@ -69,7 +70,7 @@ export function TodoFields({ id, text, onText, onBlur, onSubmit, autoFocus, imag
 }) {
   const field = FIELD[noun];
   // an idea (and a task, T251) takes recordings too (T229); a question, images only
-  const recordings = noun !== 'question';
+  const recordings = noun !== 'question' && noun !== 'brainstorm';
   const error = capError(text, noun);
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);

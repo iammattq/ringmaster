@@ -79,10 +79,13 @@
 #   ringmaster metrics bank | show <v> | backfill [--dry] [--force] the release snapshots, <data>/metrics/<v>.json (core/metrics.mjs)
 #   ringmaster eval --version <v> [--cards T154,…] [--runs 2] [--cap <$>]  the frozen cards run by a scratch team, scored
 #                                 against the last eval (core/eval/run.mjs; T183)
-#   ringmaster release status | plan [<v> <item…> [--notes "…"]] | ready <v> | tagged <v> | publish <v> [--dry] | deploy <v>
+#   ringmaster release status | plan [<v> <item…> [--notes "…"]] | ready <v> | tagged <v> | redate <v> [--with-next]
+#                    | publish <v> [--dry] | deploy <v>
 #                                                        the release plan (<data>/releases.json): the PM forecasts versions
 #                                                        (D278), ready puts "Cut <v>" in Your work, tagged marks it once the
-#                                                        designer's go has tagged it; nothing here tags; deploy runs
+#                                                        designer's go has tagged it; nothing here tags; redate sets a
+#                                                        tagged version's date from its tag and rebuilds its metrics
+#                                                        (--with-next: the next version's too); deploy runs
 #                                                        the config's deploy in a worktree at the tag; publish puts the tag on
 #                                                        the config's publicRepo with its GitHub release (core/release.mjs, core/publish.mjs)
 #   ringmaster decisions backfill [--dry] [--from <repo>] [--transcripts <dir>…]   the PM's recs for ledger lines from before T42 (core/decisions.mjs)
@@ -468,6 +471,31 @@ case "$cmd" in
     case "${1:-}" in -h|--help) echo "ringmaster pm: starts the PM in the project's main checkout, in auto mode, with its hooks; extra arguments go to claude (e.g. ringmaster pm --continue)."; exit 0 ;; esac
     vars="$(node "$core/env.mjs")" || die "no project here: run it in a project set up with ringmaster init, or set RINGMASTER_PROJECT"
     eval "$vars"
+    # T346: the PM's Claude runs in a tmux session, so the board can Watch it, on a server of its own (ringmaster-<pmName>,
+    # session <pmName>) with its own config (core/pm-tmux.conf: no prefix, no bindings, the window's scrollback): this
+    # same command again inside it, attached in this terminal, so the window shows it and typing works as before. Closing
+    # the window ends the session and the PM (destroy-unattached); the PM exiting ends the session and this command.
+    # Only on a terminal (tmux attaches to it) with tmux here (RINGMASTER_PM_TMUX_BIN, "none": there is none; tests),
+    # and not when its session already runs: a second ringmaster pm starts in its window as it did before T346.
+    # Inside, RINGMASTER_PM_TMUX="<server> <session>" says so, and goes in <state>/pm.json for the board (screen.mjs).
+    # (A tmux session of the PM's own: not the members' server, so its config and its window's size are its own.)
+    if [ -z "${RINGMASTER_PM_TMUX:-}" ] && [ -t 0 ] && [ -t 1 ]; then
+      tm="${RINGMASTER_PM_TMUX_BIN:-tmux}"
+      if [ "$tm" != none ] && command -v "$tm" >/dev/null 2>&1; then
+        tses="$(printf '%s' "$pm_name" | tr -c 'A-Za-z0-9_-' '_')"; tsrv="ringmaster-$tses"
+        if "$tm" -L "$tsrv" has-session -t "=$tses" 2>/dev/null; then
+          echo "ringmaster pm: $pm_name already runs in tmux (tmux -L $tsrv attach -t $tses shows it): this one starts in this window, with no Watch" >&2
+        else
+          # the outer terminal's TMUX dropped, so it starts nested inside the designer's own tmux too
+          export RINGMASTER_PM_TMUX="$tsrv $tses"
+          exec env -u TMUX -u TMUX_PANE "$tm" -L "$tsrv" -f "$core/pm-tmux.conf" new-session -s "$tses" -c "$PWD" \
+            -e "RINGMASTER_PM_TMUX=$RINGMASTER_PM_TMUX" -- "$0" pm "$@"
+        fi
+      fi
+    fi
+    # inside it, the mark is this command's alone: read here, kept from Claude and all it starts (a board or a shell
+    # started from the PM never takes itself for the PM's tmux), and handed to the record below
+    pm_tmux="${RINGMASTER_PM_TMUX:-}"; unset RINGMASTER_PM_TMUX
     # Bring the harness up to main first. If main's copy is broken, the last good one is used and the reason is printed.
     # The board's page builds in the background (sync later, HF9), so nothing here waits on the PC; a step past 2 s says
     # what it is waiting for, once per step.
@@ -500,7 +528,7 @@ case "$cmd" in
     elif [ -d "$cur/doorbell" ]; then extra+=(--plugin-dir "$cur/doorbell"); fi
     # The PM's Claude is this shell's pid (exec keeps it): its pid, start time and PATH go in <state>/pm.json, so the
     # board's Restart anyway opens the fresh PM with the same PATH without reading another process's environment (T270)
-    node "$cur/core/pm-restart.mjs" record "$state" "$$" || echo "ringmaster pm: couldn't record the PM's PATH (Restart anyway will use the board's)" >&2
+    RINGMASTER_PM_TMUX="$pm_tmux" node "$cur/core/pm-restart.mjs" record "$state" "$$" || echo "ringmaster pm: couldn't record the PM's PATH (Restart anyway will use the board's)" >&2
     # The PM's session name, pm-<project> unless the config's pmName says otherwise (D252); members are told it (team.sh).
     exec claude --name "$pm_name" \
       --permission-mode auto "${extra[@]}" --settings "$cur/core/settings/pm-settings.json" "$@" ;;

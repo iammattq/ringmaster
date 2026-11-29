@@ -9,6 +9,8 @@ import { onLaptop, openTerminal, screenOf, type Screen } from '../api';
 import { cssOf, parseAnsi } from '../ansi';
 
 export const WATCH_MS = 3000;
+/** The PM's name in the state's `hidden` and to GET /api/screen (T346; core/board/screen.mjs PM_WATCH). */
+export const PM_WATCH = 'PM';
 /** The screen's own colours: a terminal's, the same in light and dark. */
 const SCREEN = { fg: '#e5e5e5', bg: '#141414' };
 /** The screen's text: fitted between these sizes (px); below MIN it wraps at WRAP instead. */

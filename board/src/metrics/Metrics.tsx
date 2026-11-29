@@ -1,4 +1,4 @@
-// The Metrics view (T182, the T177 plan's "The screen (M6)"): the latest release's four tiles, each with its change
+// The Metrics view (T182, the T177 plan's "The screen (M6)"): the latest release's five tiles (the fifth T340's), each with its change
 // since the release before and its sparkline across releases; the latest release's breakages by area, each opening
 // its card; the ledger split as two small bars. Read only from the snapshots on the state (model.ts); a field the
 // snapshot left partial reads "not recorded yet", never a guess. Built as Releases is: its Stat strip, its headings, its dialog.
@@ -15,10 +15,10 @@ import { areasOf, changeWords, ledgerOf, NOT_RECORDED, SMALL, sparkline, tilesOf
 /** The sparkline's box, in px: fixed, so its dots stay round (a stretched viewBox would draw ovals). */
 const W = 120, H = 28;
 
-function Spark({ points, label }: { points: Point[]; label: string }) {
+function Spark({ points, label, say = String }: { points: Point[]; label: string; say?: (n: number) => string }) {
   const { dots, segments } = sparkline(points, W, H);
   const last = dots.at(-1);
-  const said = points.map(p => `${p.version} ${p.value ?? 'unknown'}`).join(', ');
+  const said = points.map(p => `${p.version} ${p.value === null ? 'unknown' : say(p.value)}`).join(', ');
   return (
     <svg data-spark={dots.length ? '' : 'empty'} width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${label} across releases: ${said}`} className="block overflow-visible">
       {segments.map((s, i) => (
@@ -29,7 +29,7 @@ function Spark({ points, label }: { points: Point[]; label: string }) {
         <circle key={d.version} data-hollow={d.hollow || undefined} cx={d.x} cy={d.y} r={d === last ? 2.75 : 2.25}
           fill={d.hollow ? 'var(--color-surface-canvas)' : d === last ? 'var(--color-text-link)' : 'var(--color-text-muted)'}
           stroke={d === last ? 'var(--color-text-link)' : 'var(--color-text-muted)'} strokeWidth={d.hollow ? 1.25 : 0}>
-          <title>{`${d.version}: ${d.value}${d.hollow ? ` (under ${SMALL} cards)` : ''}`}</title>
+          <title>{`${d.version}: ${say(d.value)}${d.hollow ? ` (under ${SMALL} cards)` : ''}`}</title>
         </circle>
       ))}
     </svg>
@@ -43,7 +43,7 @@ function TileView({ t }: { t: Tile }) {
       <p className={'type-caption ' + muted}>{t.label}</p>
       {/* no value: "not recorded yet" said once, in its place; the change line stays, empty, so the sparklines line up */}
       <p data-change className={'type-caption tabular-nums ' + faint}>{t.value === null ? '\u00a0' : changeWords(t.change, t.format)}</p>
-      <div className="pt-2xs"><Spark points={t.points} label={t.label} /></div>
+      <div className="pt-2xs"><Spark points={t.points} label={t.label} say={t.say} /></div>
     </div>
   );
 }
@@ -129,7 +129,7 @@ export function Metrics({ list, lines }: { list: MetricsSnapshot[]; lines: DoneL
     <div className="space-y-lg" data-metrics={latest.version}>
       <section className="space-y-sm">
         <Head title={`Latest release, ${latest.version}`} aside={[latest.to && day(latest.to), latest.cards.merged !== null && latest.cards.merged < SMALL ? `under ${SMALL} cards` : ''].filter(Boolean).join(' · ')} />
-        <div className="grid grid-cols-2 gap-x-sm gap-y-md sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-x-sm gap-y-md sm:grid-cols-3 lg:grid-cols-5">
           {tilesOf(list).map(t => <TileView key={t.key} t={t} />)}
         </div>
         <p className={'type-caption m-0 ' + faint}>

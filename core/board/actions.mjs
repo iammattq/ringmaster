@@ -16,6 +16,7 @@ import { POOL_MAX, POOL_MIN } from "../pool.mjs";
 import { askedFor, askPrep, deployOf, dismissWarning, goPlan, hasTag, holdPlan, markDeploy, planFile, readAsked, readPlan, releaseState, releasesFor, vname, warningRun, WARNING_ID } from "../release.mjs";
 import { completedFor, gitFor } from "./completed.mjs";
 import { recordWithdrawal, withdraw } from "../withdraw.mjs";
+import { askerOn, startAsker } from "../asker.mjs";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -36,6 +37,20 @@ export function bell(p, ...lines) {
   fs.appendFileSync(f, lines.map(line => JSON.stringify({ v: BELL_VERSION, at, ...line }) + "\n").join(""));
 }
 const list = (f) => { const l = readJson(f, []); return Array.isArray(l) ? l : []; };
+
+/** Starts the asker on a job (T339; the tests swap it with setAskerStarter). */
+let starter = startAsker;
+export const setAskerStarter = (f) => { starter = f ?? startAsker; };
+/** A board question's answer (T339): the asker's, a read-only Claude of its own, when the project has it (askerOn), else
+ *  the PM's, rung as an /ask turn (`line`, the bell's). `job` (core/asker.mjs answer): the question the answer is for, its
+ *  thread's first question, the text a resumed thread is sent, the whole thread for a fresh one, the images. */
+function toAnswer(p, line, job) {
+  if (askerOn(p)) starter(p, job);
+  else bell(p, line);
+}
+/** `<id>, the designer asks: <text>`: a new thread's first prompt for the asker. */
+const asks = (q) => `${q.id}, the designer ${q.brainstorm ? "starts a brainstorm" : "asks"}: ${q.text}`;
+
 /** `item` into `l` before the line with id `before` (null or missing: the end). */
 function insert(l, item, before) {
   const at = before ? l.findIndex(x => x.id === before) : -1;
@@ -568,12 +583,14 @@ export function apply(root, a) {
       return "";
     }
     case "question": {
-      // a question for the PM (T49): kept in questions.json, rung as an /ask turn; the doorbell saves the answer.
+      // a question (T49): kept in questions.json, answered by the asker (T339) or, with `asker: false`, rung to the PM as an
+      // /ask turn, the doorbell saving the answer.
       // With `about` (T99, Assess): a feasibility read on that To do idea, its text built here, its images the idea's
       if (a.about !== undefined) {
         const q = assess(p, ids, root, String(a.about));
         if (typeof q === "string") return q;
-        bell(p, { kind: "question", id: q.id, text: q.text, about: q.about, ...ring(p, q) });
+        const line = { kind: "question", id: q.id, text: q.text, about: q.about, ...ring(p, q) };
+        toAnswer(p, line, { id: q.id, thread: q.id, text: asks(q), images: line.images ?? [] });
         return "";
       }
       // Make an idea (T105, D-T105): the PM writes the idea from the thread's last answer; its reply becomes the idea
@@ -584,7 +601,8 @@ export function apply(root, a) {
         const r = addMake(p, ids, String(a.makeIdea ?? a.makeTask), make);
         if (r.error) return r.error;
         const on = make === "idea" ? { makeIdea: r.q.makeIdea } : { makeTask: r.q.makeTask };
-        bell(p, { kind: "question", id: r.q.id, text: r.ring, ...on, ...ring(p, { images: r.root.images }) });
+        const line = { kind: "question", id: r.q.id, text: r.ring, ...on, ...ring(p, { images: r.root.images }) };
+        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, full: r.ring, brainstorm: !!r.root.brainstorm });
         return "";
       }
       const text = String(a.text ?? "").trim();
@@ -596,14 +614,17 @@ export function apply(root, a) {
       if (a.followUp !== undefined) {
         const r = addFollowUp(p, ids, String(a.followUp), text, undefined, { session: pmSession(p)?.sessionId, state: stateFor(p.name) });
         if (r.error) return r.error;
-        bell(p, { kind: "question", id: r.q.id, text: r.ring, followUp: r.q.followUp, ...ring(p, { images: r.root.images }) });
+        const line = { kind: "question", id: r.q.id, text: r.ring, followUp: r.q.followUp, ...ring(p, { images: r.root.images }) };
+        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, full: r.whole, images: line.images ?? [], brainstorm: !!r.root.brainstorm });
         return "";
       }
       // its images (T80), checked as an idea's are; the bell names them as absolute paths for the PM to read
       const im = imagesFrom(root, a.images, "A question");
       if (im.error) return im.error;
-      const q = addQuestion(p, ids, text, undefined, im.images);
-      bell(p, { kind: "question", id: q.id, text, ...ring(p, q) });
+      // New brainstorm (T339, D-T339): a thread of its own list, kept going with Respond, on Opus
+      const q = addQuestion(p, ids, text, undefined, im.images, "", a.brainstorm === true ? { brainstorm: true } : {});
+      const line = { kind: "question", id: q.id, text, ...(q.brainstorm ? { brainstorm: true } : {}), ...ring(p, q) };
+      toAnswer(p, line, { id: q.id, thread: q.id, text: asks(q), images: line.images ?? [], brainstorm: !!q.brainstorm });
       return "";
     }
     case "question-done": return questionDone(p, String(a.id ?? ""));

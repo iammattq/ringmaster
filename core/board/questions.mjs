@@ -2,9 +2,11 @@
 // text, `images` when it has any (T80), `about` on an Assess question (T99: the idea it assesses); `done` once the designer dismissed the answer (T49's Done); `archived` once put away, with `idea` when it was
 // made into one, `task` when made into a queued task (T251), and `dismissed` once removed (T69); `followUp` on a response
 // in a thread, `makeIdea` on a Make an idea turn and `makeTask` on a Make a task turn (T251), each naming the thread's
-// first question (T105)); the doorbell, which rings each one as an /ask turn, writes
-// the turn's final reply into question-answers.json ({ Q3: { at, text, session } }, `session` the answering PM's
-// session id, T281): two files, one writer each.
+// first question (T105)); `brainstorm` on a brainstorm's first question (T339: a thread the designer keeps going, on its
+// own list, never archived by a Make; `ideas` and `tasks` list the cards made from it). The answers go into
+// question-answers.json ({ Q3: { at, text, session } }): written by the asker (core/asker.mjs, T339: a read-only Claude of
+// its own, `session` its thread's) or, in a project with `asker: false`, by the doorbell, which rings each one as an
+// /ask turn (`session` the answering PM's, T281): two files, one writer each.
 // Ids come from board-ids.json's Q counter, shared with the Queued lines' Q numbers, so no two cards share one.
 import fs from "node:fs";
 import path from "node:path";
@@ -111,11 +113,12 @@ function threadRefusal(qs, answers, id, make) {
   const root = byId(qs, rootId(asked));
   if (!root) return { why: `no question ${rootId(asked)}` };
   if (root.dismissed) return { why: `${root.id} was dismissed` };
-  const made = make ? (root[make] ? make : "") : root.idea ? "idea" : root.task ? "task" : "";
+  // a brainstorm (T339, D-T339) makes as many ideas and tasks as the designer likes, and stays open for Respond
+  const made = root.brainstorm ? "" : make ? (root[make] ? make : "") : root.idea ? "idea" : root.task ? "task" : "";
   if (made) return { why: `${root.id} is already ${made} ${root[made]}` };
-  if (root.archived && !(make && (root.idea || root.task))) return { why: `${root.id} is archived: unarchive it first` };
+  if (root.archived && (root.brainstorm || !(make && (root.idea || root.task)))) return { why: `${root.id} is archived: unarchive it first` };
   const last = threadOf(qs, root.id).at(-1);
-  if (!answers[last.id]) return { why: last === root ? `${root.id} has no answer yet` : `${root.id}'s thread is waiting on the PM (${last.id})` };
+  if (!answers[last.id]) return { why: last === root ? `${root.id} has no answer yet` : `${root.id}'s thread is waiting on its answer (${last.id})` };
   return { why: "", root };
 }
 
@@ -142,17 +145,18 @@ export function addFollowUp(p, ids, id, text, at = new Date().toISOString(), pm 
   const { why, root } = threadRefusal(qs, answers, id);
   if (why) return { error: why };
   for (const make of Object.keys(MAKES)) if (writing(qs, answers, root.id, Date.parse(at), make)) return { error: `${root.id}'s ${make} is being written` };
-  const ring = remembers(qs, answers, root.id, pm) ? `Follow-up on ${root.id}. The designer now responds: ${text}`
-    : `Follow-up on ${root.id}. The thread so far, oldest first:\n\n${threadText(qs, answers, root.id)}\n\nThe designer now responds: ${text}`;
+  const short = `Follow-up on ${root.id}. The designer now responds: ${text}`;
+  const whole = `Follow-up on ${root.id}. The thread so far, oldest first:\n\n${threadText(qs, answers, root.id)}\n\nThe designer now responds: ${text}`;
+  const ring = remembers(qs, answers, root.id, pm) ? short : whole;
   writeJson(p.questions, qs.map(x => (x === root ? (({ done: _d, unarchived: _u, ...r }) => r)(x) : x)));
-  return { q: addQuestion(p, ids, text, at, [], "", { followUp: root.id }), ring, root };
+  return { q: addQuestion(p, ids, text, at, [], "", { followUp: root.id }), ring, root, short, whole };
 }
 
 /** What each Make turn asks the PM (T105, T251), after "Make an idea from Q3: " / "Make a task from Q3: ". */
 const ASK = {
-  idea: (id) => `write one To do idea from your last answer in this thread, in the designer's voice, one to three sentences. `
+  idea: (id, from = "your last answer") => `write one To do idea from ${from} in this thread, in the designer's voice, one to three sentences. `
     + `Reply with only the idea's text: no preamble, no quotes, no offer. Don't queue or start anything: the board adds your reply to To do, linked to ${id}, and the designer edits it there.`,
-  task: (id) => `write one task from your last answer in this thread, in the designer's voice, one to three sentences: what to do, and where. `
+  task: (id, from = "your last answer") => `write one task from ${from} in this thread, in the designer's voice, one to three sentences: what to do, and where. `
     + `Reply with only the task's text: no preamble, no quotes, no offer. Don't queue or start anything: the board adds your reply to Queued, linked to ${id}, as a card the designer queued; the usual rules about Queued apply.`,
 };
 
@@ -167,9 +171,12 @@ export function addMake(p, ids, id, make, at = new Date().toISOString()) {
   if (writing(qs, answers, root.id, Date.parse(at), make)) return { error: `${root.id}'s ${make} is being written` };
   const stale = unsettled(qs, answers, root.id, make);
   if (stale.length) writeJson(p.questions, qs.map(x => (stale.includes(x) ? { ...x, dismissed: at } : x)));
+  // a brainstorm's Make (T339) may name any answered question in it: the card is made from that answer, and listed on it
+  const from = root.brainstorm && id !== root.id && answers[id] && threadOf(qs, root.id).some(x => x.id === id) ? id : "";
   const label = `Make ${make === "idea" ? "an idea" : "a task"} from ${root.id}`;
-  const ring = `${label}: ${ASK[make](root.id)}\n\nThe thread, oldest first:\n\n${threadText(qs, answers, root.id)}`;
-  return { q: addQuestion(p, ids, label, at, [], "", { [MAKES[make].turn]: root.id }), ring, root };
+  const short = `${label}: ${ASK[make](root.id, from ? `your answer that begins "${String(answers[from].text ?? "").replace(/\s+/g, " ").slice(0, 120)}"` : undefined)}`;
+  const ring = `${short}\n\nThe thread, oldest first:\n\n${threadText(qs, answers, root.id)}`;
+  return { q: addQuestion(p, ids, label, at, [], "", { [MAKES[make].turn]: root.id, ...(from ? { from } : {}) }), ring, root, short };
 }
 export const addMakeIdea = (p, ids, id, at) => addMake(p, ids, id, "idea", at);
 
@@ -206,8 +213,9 @@ export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
     const make = turn.makeIdea ? "idea" : "task", { made: field } = MAKES[make];
     const text = ideaText(answers[turn.id].text);
     const root = byId(qs, makeOf(turn));
-    // open: not dismissed, not made into this kind yet, and not archived unless a Make of the other kind archived it
-    const open = root && !root.dismissed && !root[field] && (!root.archived || root.idea || root.task);
+    // open: not dismissed, not made into this kind yet, and not archived unless a Make of the other kind archived it;
+    // a brainstorm (T339): not dismissed or archived, any number made
+    const open = root && !root.dismissed && (root.brainstorm ? !root.archived : !root[field] && (!root.archived || root.idea || root.task));
     if (!text || text.length > IDEA_MAX || !open) { qs = qs.map(x => (x.id === turn.id ? { ...x, failed: at } : x)); continue; }
     const images = (Array.isArray(root.images) ? [...new Set(root.images)] : []).filter(i => typeof i === "string" && fs.existsSync(path.join(p.data, i))).slice(0, 4);
     const line = { at, text, question: root.id, ...(images.length ? { images } : {}) };
@@ -215,7 +223,12 @@ export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
     writeJson(file, [...list(file), line]);
     const numbered = numberAll(p)[make === "idea" ? "todo" : "next"];
     const id = numbered.findLast(x => x.question === root.id && x.at === at)?.id;
-    qs = qs.map(x => (x === root ? { ...x, archived: x.archived ?? at, ...(id ? { [field]: id } : {}) } : x.id === turn.id ? { ...x, ...(id ? { [field]: id } : {}), archived: at } : x));
+    // a question is archived, linked to the card; a brainstorm stays open, each card made listed (`ideas`, `tasks`)
+    const many = field + "s";
+    // (on the answered question it came from, `from`, else the brainstorm's first)
+    const listed = (x) => (id ? { ...x, [many]: [...(Array.isArray(x[many]) ? x[many] : []), id] } : x);
+    const on = root.brainstorm ? (qs.find(x => turn.from && x.id === turn.from && x.followUp === root.id) ?? root) : null;
+    qs = qs.map(x => (x === on ? listed(x) : x === root ? (root.brainstorm ? x : { ...x, archived: x.archived ?? at, ...(id ? { [field]: id } : {}) }) : x.id === turn.id ? { ...x, ...(id ? { [field]: id } : {}), archived: at } : x));
     made.push(id);
     if (make === "task") bells.push({ kind: "next", text, ...(id ? { id } : {}), question: root.id, ...(images.length ? { images: images.map(i => path.join(p.data, i)) } : {}) });
   }

@@ -5,7 +5,7 @@
 // under the actions while the thread can take a response (QuestionActions).
 // levain has no chat bubble or message list (levain-ds GAPS.md): built here from its tokens.
 import { ChatInput } from '@levain/ui-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { BoardQuestion } from '../../../core/types';
 import { DialogBody } from '../dialog';
 import { Markdown } from '../markdown';
@@ -15,13 +15,14 @@ import { ThinkingMark } from './ThinkingMark';
 import { fits, Thumbs } from './TodoDialog';
 
 /** One message in the thread: the designer's (`you`) or the PM's; a PM turn not answered yet is `waiting`. */
-export type Message = { key: string; from: 'you' | 'pm'; at: string; text: string; images?: string[]; waiting?: boolean };
+export type Message = { key: string; from: 'you' | 'pm'; at: string; text: string; images?: string[]; waiting?: boolean
+  /** an answer's question (the thread's first, or the response it answers) */ of?: BoardQuestion };
 
 /** The thread, oldest first: the question, its answer (or the wait for it), then each response and its answer. */
 export function messagesOf(q: BoardQuestion): Message[] {
   return [q, ...(q.thread ?? [])].flatMap((t): Message[] => [
     { key: t.id, from: 'you', at: t.at, text: t.text, ...(t.images?.length ? { images: t.images } : {}) },
-    t.answer ? { key: t.id + '-answer', from: 'pm', at: t.answer.at, text: t.answer.text } : { key: t.id + '-waiting', from: 'pm', at: t.at, text: '', waiting: true },
+    t.answer ? { key: t.id + '-answer', from: 'pm', at: t.answer.at, text: t.answer.text, of: t } : { key: t.id + '-waiting', from: 'pm', at: t.at, text: '', waiting: true },
   ]);
 }
 
@@ -50,7 +51,7 @@ function Answer({ text, respond }: { text: string; respond?: (text: string) => u
   );
 }
 
-function Bubble({ m, respond }: { m: Message; respond?: (text: string) => unknown }) {
+function Bubble({ m, respond, makes }: { m: Message; respond?: (text: string) => unknown; makes?: (m: Message) => ReactNode }) {
   if (m.from === 'you') return (
     <div className="ml-auto flex max-w-[85%] flex-col items-end gap-3xs" data-message="you" data-message-id={m.key}>
       <div className="space-y-xs rounded-[var(--radius-xl)] rounded-br-[var(--radius-xs)] bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-surface-elevated))] px-sm py-xs">
@@ -68,6 +69,7 @@ function Bubble({ m, respond }: { m: Message; respond?: (text: string) => unknow
       {m.waiting
         ? <p className="type-body-sm m-0 text-[var(--color-text-muted)]"><ThinkingMark />Waiting for the PM</p>
         : <Answer text={m.text} respond={respond} />}
+      {!m.waiting && makes?.(m)}
     </div>
   );
 }
@@ -83,7 +85,8 @@ export function follows(atNewest: boolean, messages: Message[]) {
  * The thread in the dialog's scrolling body, oldest first. It opens scrolled to the newest message and stays there as
  * messages arrive or images load, until the designer scrolls up to read.
  */
-export function QuestionThread({ q, respond, ...data }: { q: BoardQuestion; respond?: (text: string) => unknown } & Record<`data-${string}`, unknown>) {
+export function QuestionThread({ q, respond, makes, ...data }: { q: BoardQuestion; respond?: (text: string) => unknown
+  /** under each answer (a brainstorm's, T339): its Make an idea and Make a task, and the cards made from it */ makes?: (m: Message) => ReactNode } & Record<`data-${string}`, unknown>) {
   const messages = messagesOf(q);
   const list = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -103,7 +106,7 @@ export function QuestionThread({ q, respond, ...data }: { q: BoardQuestion; resp
   return (
     <DialogBody className="flex flex-col" aria-label="Thread" {...data}>
       <div ref={list} className="flex flex-col gap-md" role="list" aria-label="Messages">
-        {messages.map(m => <div key={m.key} role="listitem" className="flex flex-col"><Bubble m={m} respond={m === last && m.from === 'pm' && !m.waiting ? respond : undefined} /></div>)}
+        {messages.map(m => <div key={m.key} role="listitem" className="flex flex-col"><Bubble m={m} respond={m === last && m.from === 'pm' && !m.waiting ? respond : undefined} makes={makes} /></div>)}
       </div>
     </DialogBody>
   );

@@ -1,0 +1,274 @@
+#!/usr/bin/env node
+// The asker (T339, D-T339): the designer's board questions and brainstorms are answered by a session of their own, a
+// headless read-only Claude, not the PM. The board server (actions.mjs) hands each question, Respond, Make an idea and
+// Make a task to startAsker, which runs this file detached (`node core/asker.mjs run <job file>`), so an answer never
+// waits on the PM's turn and survives the board restarting.
+//
+// One answer is one `claude -p` call in the project's checkout:
+//   --settings core/settings/asker-settings.json   read-only: Read, Grep and Glob, no Bash; the tool guard keeps them
+//                                                  to the project and its data folder (RINGMASTER_ASKER=1,
+//                                                  core/tool-guard.mjs askerDenies); git's history comes in the prompt
+//   --append-system-prompt-file playbook/ASKER.md  who it is and how it answers
+//   --model sonnet                                 opus for a brainstorm
+//   --session-id <new> | --resume <thread's>       one conversation per thread, kept in <data>/asker-sessions.json
+//                                                  ({ Q3: { session, model, at } }), so a Respond carries only that thread
+// Its reply goes to question-answers.json as the doorbell's did ({ at, text, session }), where the board and settleIdeas
+// read it. A failed or empty reply runs once more a minute on (RERING_MS), as a board question rerang; a second failure
+// leaves the question waiting.
+//
+// Ask the PM (step 4): when only the PM knows something in flight, the asker's reply is one line `Ask the PM: <question>`.
+// That line goes to <data>/asker-asks.jsonl ({at, kind: "ask", id, thread, text}); the PM's check-in shows it, the PM
+// answers with `ringmaster reply asker [<Qn>] "<answer>"` ({at, kind: "reply", id, text}), and this run resumes the thread
+// with it. One round: past ASK_WAIT_MS with no reply, or a second ask, it answers with what it has.
+//
+// The asker session itself writes nothing; this script writes the sessions file, the asks file and the answer, each
+// under one lock (a folder made exclusively), since several threads can be answered at once.
+import { execFileSync, spawn as nodeSpawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { projectPaths, stateFor } from "./paths.mjs";
+import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const SETTINGS = path.join(HERE, "settings", "asker-settings.json");
+export const PROMPT_FILE = path.join(path.dirname(HERE), "playbook", "ASKER.md");
+/** The tools the asker has at all (no Bash, T339 review 2: git's reads come in its prompt, gitContext); the guard keeps
+ *  them to the project and its data folder. */
+export const TOOLS = "Read,Grep,Glob";
+export const MODEL = { question: "sonnet", brainstorm: "opus" };
+/** A failed or empty answer runs once more, this long after. */
+export const RERING_MS = 60_000;
+/** How long one claude call may run. */
+export const CALL_MS = 15 * 60_000;
+/** How long an ask waits for the PM's reply before the asker answers with what it has. */
+export const ASK_WAIT_MS = 30 * 60_000;
+const POLL_MS = 5_000;
+/** The asker's ask: its whole reply is the one line `Ask the PM: <question>` (not a line of a longer answer). */
+const ASK_LINE = /^\s*\**ask the pm\**\s*:\s*\**\s*([^\n]+?)\s*$/i;
+/** The longest a job can hold its thread's lock: two tries of the first turn, the wait for the PM, two of the second. */
+export const JOB_MS = 4 * CALL_MS + 2 * RERING_MS + ASK_WAIT_MS + POLL_MS;
+/** A lock untouched this long is stale: a live job touches it before every call and every poll, so the most it goes
+ *  untouched is one call and a re-ring wait. */
+export const LOCK_STALE_MS = 2 * CALL_MS;
+
+export const sessionsFile = (p) => path.join(p.data, "asker-sessions.json");
+export const asksFile = (p) => path.join(p.data, "asker-asks.jsonl");
+const jobsDir = (p) => path.join(stateFor(p.name), "asker");
+
+/** Does this project route board questions to the asker? Yes unless its config says `asker: false`, or
+ *  RINGMASTER_ASKER=off (the tests' default, vitest.config.mjs, so a test never starts a Claude). */
+export const askerOn = (p, env = process.env) => p.config?.asker !== false && env.RINGMASTER_ASKER !== "off";
+
+/** The claude arguments for one answer: a fresh thread (`session` new) or a resumed one (`resume`). The call runs in
+ *  the asker's own folder (askerCwd), the project and its data folder added (--add-dir); a fresh thread is told where
+ *  they are. `git` (gitContext) leads every turn's prompt, so a Respond sees what landed since. */
+export function claudeArgs({ session, resume, model, prompt, project = "", data = "", git = "" }) {
+  const dirs = [...new Set([project, data].filter(Boolean))];
+  const where = project && !resume ? `The project is at ${project}${data && data !== project ? `; its data folder is ${data}` : ""}. Read them there, giving Read, Grep and Glob a full path.\n\n` : "";
+  return ["-p", ...(resume ? ["--resume", resume] : ["--session-id", session]), "--model", model,
+    "--settings", SETTINGS, "--append-system-prompt-file", PROMPT_FILE, "--tools", TOOLS, "--strict-mcp-config",
+    ...dirs.flatMap(d => ["--add-dir", d]), "--output-format", "json", "--", where + (git ? git + "\n\n" : "") + prompt];
+}
+/** What the asker used git for, read by the harness before each call (it has no Bash): the default branch's last 30
+ *  commits and the branches, newest first, with their last commit. "" outside a repo. */
+export function gitContext(project, run = (args) => execFileSync("git", ["-C", project, ...args], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] })) {
+  try {
+    const main = ["main", "master"].find(b => { try { run(["rev-parse", "--verify", "--quiet", `refs/heads/${b}`]); return true; } catch { return false; } }) ?? "HEAD";
+    const log = run(["log", "--oneline", "-30", main]).trim();
+    const branches = run(["for-each-ref", "--sort=-committerdate", "--count=30", "refs/heads", "--format=%(refname:short) (%(committerdate:relative)): %(subject)"]).trim();
+    return `Git, read just now (you have no shell; this is the project's history):\n\nThe last 30 commits on ${main}:\n${log}\n\nBranches, newest first:\n${branches}`;
+  } catch { return ""; }
+}
+/** Where the asker's calls run (T339): a folder of its own in the project's state, not the project, so its sessions
+ *  and transcripts (Claude Code files them by folder) are never taken for the PM's. The same folder every call, as a
+ *  --resume needs. */
+export const askerCwd = (p) => path.join(jobsDir(p), "work");
+
+/** The claude command: RINGMASTER_CLAUDE, else on PATH, else where its installer and mise put it (the board's systemd
+ *  unit has only node's folders on PATH). */
+export function findClaude(env = process.env, home = os.homedir()) {
+  if (env.RINGMASTER_CLAUDE) return env.RINGMASTER_CLAUDE;
+  const dirs = [...String(env.PATH ?? "").split(":").filter(Boolean), ...[".local/bin", ".local/share/mise/shims"].map(d => path.join(home, d))];
+  for (const d of dirs) { const f = path.join(d, "claude"); try { fs.accessSync(f, fs.constants.X_OK); return f; } catch {} }
+  return "claude";
+}
+
+/** What claude needs to run and sign in (T339 review 2): no tokens of the PM's (GH_TOKEN and the like) reach the asker. */
+const ENV_KEEP = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|TMPDIR|XDG_(CONFIG|DATA|STATE|CACHE|RUNTIME)_(HOME|DIR)|ANTHROPIC_\w+|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_(BEDROCK|VERTEX)|RINGMASTER_\w+)$/;
+/** The environment a call runs in: only ENV_KEEP's, the asker's mark for the guard and the folders it may read
+ *  (RINGMASTER_ASKER_ROOTS), never the PM's mark. */
+export function askerEnv(p, env = process.env) {
+  const kept = Object.fromEntries(Object.entries(env).filter(([k]) => ENV_KEEP.test(k) && k !== "RINGMASTER_PM"));
+  return { ...kept, RINGMASTER_ASKER: "1", RINGMASTER_PROJECT: p.project, RINGMASTER_ASKER_ROOTS: [p.project, p.data].filter(Boolean).join("\n") };
+}
+
+/** One claude call: resolves { ok, text, session, error }. `spawn` is node's (the tests stub it). */
+export function callClaude(p, a, { spawn = nodeSpawn, env = process.env, bin = findClaude(env), timeoutMs = CALL_MS } = {}) {
+  return new Promise(resolve => {
+    let out = "", err = "", done = false;
+    const end = (r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
+    let child;
+    try { fs.mkdirSync(askerCwd(p), { recursive: true }); child = spawn(bin, claudeArgs({ ...a, project: p.project, data: p.data, git: gitContext(p.project) }), { cwd: askerCwd(p), env: askerEnv(p, env), stdio: ["ignore", "pipe", "pipe"] }); }
+    catch (e) { return resolve({ ok: false, text: "", error: String(e.message ?? e) }); }
+    const timer = setTimeout(() => { try { child.kill("SIGTERM"); } catch {} end({ ok: false, text: "", error: "timed out" }); }, timeoutMs);
+    child.stdout?.on("data", d => { out += d; });
+    child.stderr?.on("data", d => { err += d; });
+    child.on("error", e => end({ ok: false, text: "", error: String(e.message ?? e) }));
+    child.on("close", code => {
+      let r = null;
+      try { r = JSON.parse(out); } catch {}
+      const text = typeof r?.result === "string" ? r.result.trim() : "";
+      const ok = code === 0 && !!r && !r.is_error && !!text;
+      end({ ok, text, session: typeof r?.session_id === "string" ? r.session_id : "", error: ok ? "" : (r?.is_error ? String(r.result ?? r.subtype ?? "error") : err.trim().split("\n").at(-1) || `exit ${code}`) });
+    });
+  });
+}
+
+/** Runs `fn` holding the data folder's asker lock (one older than a minute is a dead run's, taken over). */
+export function withLock(p, fn) {
+  const lock = path.join(p.data, ".asker.lock");
+  fs.mkdirSync(p.data, { recursive: true });
+  const until = Date.now() + 10_000;
+  for (;;) {
+    try { fs.mkdirSync(lock); break; } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > 60_000) { fs.rmdirSync(lock); continue; } } catch {}
+      if (Date.now() > until) throw new Error(`the asker's lock is held (${lock})`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  try { return fn(); } finally { try { fs.rmdirSync(lock); } catch {} }
+}
+const record = (f) => { const v = readJson(f, {}); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; };
+/** Thread `id`'s session ({ session, model, at }), or null. */
+export const threadSession = (p, id) => record(sessionsFile(p))[id] ?? null;
+function keepSession(p, id, session, model, at) {
+  withLock(p, () => writeJson(sessionsFile(p), { ...record(sessionsFile(p)), [id]: { session, model, at } }));
+}
+function saveAnswer(p, id, text, session, at) {
+  withLock(p, () => writeJson(p.questionAnswers, { ...record(p.questionAnswers), [id]: { at, text, ...(session ? { session } : {}) } }));
+}
+
+/** The asks file's lines. */
+export function asks(p) {
+  try { return fs.readFileSync(asksFile(p), "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); }
+  catch { return []; }
+}
+/** The asks with no reply yet, oldest first: one past ASK_WAIT_MS is closed (the asker answered without it). */
+export const openAsks = (p, now = Date.now()) => {
+  const all = asks(p);
+  return all.filter(a => a.kind === "ask" && now - Date.parse(a.at) < ASK_WAIT_MS
+    && !all.some(r => r.kind === "reply" && r.id === a.id && Date.parse(r.at) >= Date.parse(a.at)));
+};
+const appendAsk = (p, line) => withLock(p, () => { fs.mkdirSync(p.data, { recursive: true }); fs.appendFileSync(asksFile(p), JSON.stringify(line) + "\n"); });
+/** The PM's reply to an ask: appended for question `id`, the one open ask (or the one `id` names). Returns "" or why not. */
+export function replyAsk(p, text, id = "", at = new Date().toISOString()) {
+  const open = openAsks(p);
+  if (!open.length) return "the asker has nothing open";
+  const one = id ? open.find(a => a.id === id) : open.length === 1 ? open[0] : null;
+  if (!one) return id ? `the asker has no open ask on ${id} (open: ${open.map(a => a.id).join(", ")})` : `the asker has ${open.length} open asks (${open.map(a => a.id).join(", ")}): name one, ringmaster reply asker <Qn> "<answer>"`;
+  appendAsk(p, { at, kind: "reply", id: one.id, text });
+  return "";
+}
+/** An ask in a reply: the question after `Ask the PM:`, or "". */
+export const askOf = (text) => ASK_LINE.exec(String(text ?? ""))?.[1] ?? "";
+
+/**
+ * One job, start to end: `job` is { id: the question the answer is for, thread: its thread's first question, text: what
+ * a resumed thread is sent, full: what a fresh one is (the thread so far; else text), images, brainstorm }. Resolves the
+ * answer saved, or "" when none could be had. `deps` stubs the call, the clock and the waits for the tests.
+ */
+export async function answer(p, job, deps = {}) {
+  const call = deps.call ?? ((a) => callClaude(p, a));
+  const sleep = deps.sleep ?? ((ms) => new Promise(r => setTimeout(r, ms)));
+  const now = deps.now ?? (() => new Date().toISOString());
+  const uuid = deps.uuid ?? (() => crypto.randomUUID());
+  const log = deps.log ?? (() => {});
+  // the thread's lock kept fresh while the job lives (main's), so a long job's lock is never taken for a stale one
+  const touch = deps.touch ?? (() => {});
+  const images = Array.isArray(job.images) && job.images.length ? `\n\nImages: ${job.images.join(", ")}` : "";
+  let kept = threadSession(p, job.thread);
+  const model = kept?.model ?? (job.brainstorm ? MODEL.brainstorm : MODEL.question);
+  // one turn on the thread: resumed when it has a session, else a fresh one sent the whole thread; once more on a failure
+  const turn = async (prompt, fresh) => {
+    for (let t = 1; t <= 2; t++) {
+      const a = kept ? { resume: kept.session, model, prompt } : { session: uuid(), model, prompt: fresh ?? prompt };
+      touch();
+      const r = await call(a);
+      if (r.ok && r.text) {
+        const session = r.session || a.resume || a.session;
+        if (!kept || kept.session !== session) { kept = { session, model, at: now() }; keepSession(p, job.thread, session, model, kept.at); }
+        return r.text;
+      }
+      log(`${job.id}: try ${t} failed: ${r.error || "an empty reply"}`);
+      if (t === 1) await sleep(RERING_MS);
+    }
+    return "";
+  };
+  let text = await turn(job.text + images, (job.full ?? job.text) + images);
+  if (!text) return "";
+  const asked = askOf(text);
+  if (asked) {
+    const at = now();
+    appendAsk(p, { at, kind: "ask", id: job.id, thread: job.thread, text: asked });
+    log(`${job.id}: asked the PM: ${asked}`);
+    let reply = null;
+    for (let waited = 0; waited < ASK_WAIT_MS && !reply; waited += POLL_MS) {
+      reply = asks(p).find(l => l.kind === "reply" && l.id === job.id && Date.parse(l.at) >= Date.parse(at)) ?? null;
+      if (!reply) { touch(); await sleep(POLL_MS); }
+    }
+    const then = reply
+      ? `The PM answers your question ("${asked}"): ${reply.text}\n\nNow answer the designer. Don't ask the PM again.`
+      : `The PM didn't answer your question ("${asked}") in ${ASK_WAIT_MS / 60_000} minutes. Answer the designer now with what you have, saying what you couldn't check. Don't ask the PM again.`;
+    const second = await turn(then);
+    if (!second) return "";
+    // one round only: a second ask is answered as it stands, the ask line said plainly
+    text = askOf(second) ? second.replace(ASK_LINE, (_, q) => `I couldn't check this with the PM: ${q}`) : second;
+  }
+  saveAnswer(p, job.id, text, kept?.session ?? "", now());
+  return text;
+}
+
+/** Starts the job detached (the board's half): its file in the project's state folder, `node asker.mjs run <file>`.
+ *  `spawn` is node's (the tests stub it). Returns the job file. */
+export function startAsker(p, job, { spawn = nodeSpawn } = {}) {
+  const dir = jobsDir(p);
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${job.id}-${Date.now()}.json`);
+  writeJson(file, { project: p.project, ...job });
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "run", file], { detached: true, stdio: "ignore", env: { ...process.env, RINGMASTER_PROJECT: p.project } });
+  child.unref?.();
+  return file;
+}
+
+async function main() {
+  const [cmd, file] = process.argv.slice(2);
+  if (cmd !== "run" || !file) { console.error("usage: node core/asker.mjs run <job file>"); process.exit(2); }
+  const job = readJson(file, null);
+  if (!job?.project || !job.id) { console.error(`asker: no job in ${file}`); process.exit(2); }
+  const p = projectPaths(job.project);
+  fs.mkdirSync(jobsDir(p), { recursive: true });
+  const logFile = path.join(jobsDir(p), "asker.log");
+  const log = (l) => { try { fs.appendFileSync(logFile, `${new Date().toISOString()} ${l}\n`); } catch {} };
+  // one call at a time on a thread (a Make an idea and a Make a task pressed together): its own lock, waited for
+  const lock = path.join(jobsDir(p), `${job.thread ?? job.id}.lock`);
+  for (const until = Date.now() + JOB_MS; ;) {
+    try { fs.mkdirSync(lock); break; } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) { fs.rmdirSync(lock); continue; } } catch {}
+      if (Date.now() > until) { log(`${job.id}: its thread stayed busy; given up`); return; }
+      await new Promise(r => setTimeout(r, 2000));
+    }
+  }
+  try {
+    const touch = () => { try { const t = new Date(); fs.utimesSync(lock, t, t); } catch {} };
+    const text = await answer(p, job, { log, touch });
+    log(text ? `${job.id}: answered` : `${job.id}: no answer after two tries; it waits`);
+  } catch (e) { log(`${job.id}: ${e.stack ?? e}`); }
+  finally { try { fs.rmSync(file); } catch {} try { fs.rmdirSync(lock); } catch {} }
+}
+
+if (isMain(import.meta.url)) main();

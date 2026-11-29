@@ -114,7 +114,7 @@ describe("a question's images on the page (T80)", () => {
     const { TodoFields } = await import("../board/src/ly1/TodoDialog");
     const html = renderToStaticMarkup(createElement(TodoFields, { noun: "question", id: "q", text: "", onText: () => {}, images: ["attachments/a.png"], onImages: () => {} }));
     expect(html).toMatch(/<label[^>]*>Question\s*<\/label>/);
-    expect(html).toContain("Ask the PM. Paste a screenshot to attach it.");
+    expect(html).toContain("Ask about the work. Paste a screenshot to attach it.");
     expect(html).toContain("Add image");
     expect(html).toContain('aria-label="Remove image 1"');
   });
@@ -127,8 +127,8 @@ describe("a thread, in memory (the preview, T105)", () => {
     expect(s.questions).toHaveLength(1);
     expect(s.questions[0].thread).toEqual([{ id: "Q3", at, text: "and?", followUp: "Q1" }]);
     expect(s.questions[0].done).toBeUndefined();
-    expect(apply(s, { kind: "question", text: "more?", followUp: "Q1" }).error).toBe("Q1 is waiting on the PM");
-    expect(apply(s, { kind: "question", makeIdea: "Q1" }).error).toBe("Q1 is waiting on the PM");
+    expect(apply(s, { kind: "question", text: "more?", followUp: "Q1" }).error).toBe("Q1 is waiting on its answer");
+    expect(apply(s, { kind: "question", makeIdea: "Q1" }).error).toBe("Q1 is waiting on its answer");
     s = pmAnswer(s, "Q1", "Yes, and more.", at);
     expect(s.questions[0].thread[0].answer).toEqual({ at, text: "Yes, and more." });
     expect(pmAnswer(s, "Q1", "again")).toBeNull();
@@ -195,5 +195,18 @@ describe("a thread's card and its answer in Your work (T105)", () => {
     const h = renderToStaticMarkup(createElement(AnswerFace, { q: { id: "Q3", at: "t", text: "why?", answer: { at: "t", text: "because" }, thread: [{ id: "Q4", at: "t", text: "and?", answer: { at: "t", text: "The rest is cached." } }] } as any }));
     expect(h).toContain("The rest is cached.");
     expect(h).not.toContain("because");
+  });
+});
+
+describe("a brainstorm's card glyph (T339 review 1)", () => {
+  it("a brainstorm's card leads with the brainstorm glyph, named; a question's keeps the question ring", () => {
+    const q = { id: "Q3", at: new Date().toISOString(), text: "this?" };
+    const b = renderToStaticMarkup(createElement(QuestionFace, { q: { ...q, brainstorm: true } as any }));
+    expect(b).toContain("data-brainstorm-icon");
+    expect(b).toMatch(/aria-label="Brainstorm"/);
+    expect(b).not.toContain('data-status="ask" viewBox');
+    const plain = renderToStaticMarkup(createElement(QuestionFace, { q }));
+    expect(plain).not.toContain("data-brainstorm-icon");
+    expect(plain).toContain('aria-label="Question"');
   });
 });

@@ -3,7 +3,13 @@
 // only for waiting on you or a warning (amber) and blocked or an alarm (red). A column's head carries its column's glyph, so the
 // heads are the legend; a dialog's head shows the glyph with its status word (StatusLabel).
 import type { ReactNode } from 'react';
-import { ListOrdered } from 'lucide-react';
+import { ListOrdered, MessagesSquare } from 'lucide-react';
+
+/** Brainstorms' glyph (T339): lucide's messages-square, as the rings have no brainstorm (a design-system gap). */
+export const BrainstormIcon = () => <MessagesSquare size={16} strokeWidth={1.75} aria-hidden="true" data-brainstorm-icon />;
+/** …on a brainstorm's card: named, with the status glyphs' size, stroke and colour (board.css `.ic.st`), as Queued's is. */
+export const BrainstormCardIcon = ({ label }: { label: string }) =>
+  <MessagesSquare className="ic st" data-status="ask" data-brainstorm-icon role="img" aria-label={label}><title>{label}</title></MessagesSquare>;
 
 export type Status =
   | 'todo'          // a dashed ring: the ring not yet drawn in (D250)

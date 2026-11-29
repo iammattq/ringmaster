@@ -55,7 +55,7 @@ describe("heads on the cards' edges (T135, over D-T67margin's heads)", () => {
     expect(renderToStaticMarkup(stack(["a"]))).toMatch(/^<section [^>]*data-stack="row"[^>]*><div class="[^"]*\bpx-3xs\b/);
   });
   it("the Questions head, the empty lines and the hidden line carry no inset of their own (Ideas and Questions have none since T136: New idea / New question)", () => {
-    expect(board).toMatch(/<header className="col-head flex h-8 shrink-0 items-center!" data-questions-head>/);
+    expect(board).toMatch(/<header className="col-head flex h-8 shrink-0 items-center!" data-questions-head=\{key === 'questions' \|\| undefined\}/);
     for (const line of ["Nothing queued.", "Nobody's on anything.", "Hidden until"]) {
       const at = board.indexOf(line);
       expect(at).toBeGreaterThan(0);

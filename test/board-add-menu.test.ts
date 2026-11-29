@@ -54,7 +54,8 @@ for (const phone of [false, true]) {
     it("its list: New task, New idea, New question, in that order, each with the board's own icon", () => {
       const m = menu(draw(phone));
       const rows = [...m.matchAll(/data-fab-item="(\w+)"/g)].map(x => x[1]);
-      expect(rows).toEqual(["task", "idea", "question"]);
+      expect(rows).toEqual(["task", "idea", "question", "brainstorm"]);
+      expect(m.indexOf(">New question<")).toBeLessThan(m.indexOf(">New brainstorm<"));
       expect(m.indexOf(">New task<")).toBeLessThan(m.indexOf(">New idea<"));
       expect(m.indexOf(">New idea<")).toBeLessThan(m.indexOf(">New question<"));
       expect(m).toMatch(/lucide-list-ordered/);
@@ -66,7 +67,9 @@ for (const phone of [false, true]) {
       expect(level("task")).toContain("It goes straight to Queued, for the PM to brief.");
       expect(level("idea")).toMatch(/id="add-todo-text"[\s\S]*>Add</);
       expect(level("question")).toMatch(/id="add-question-text"[\s\S]*>Ask</);
-      expect(level("question")).toContain("The PM answers in Your work, and doesn&#x27;t act on it.");
+      expect(level("question")).toContain("Answered in Your work, without acting on it.");
+      expect(level("brainstorm")).toMatch(/id="add-brainstorm-text"[\s\S]*>Start</);
+      expect(level("brainstorm")).toContain("A thread on the Brainstorms list");
     });
     it("the columns keep room under their last card for it", () => {
       expect((draw(phone).match(/class="fab-room /g) ?? []).length).toBeGreaterThan(0);

@@ -1,5 +1,5 @@
 // The board's add menu (T259, D-T259menu): one round button at the bottom-right, levain's FabMenu, that holds New
-// task, New idea and New question and slides to each one's form. It replaces T251's Add task, T23's Add idea and T49's
+// task, New idea, New question and New brainstorm (T339) and slides to each one's form. It replaces T251's Add task, T23's Add idea and T49's
 // Ask dialogs and their New buttons in Ideas. Each form keeps its draft (and its images) as those dialogs did: per
 // project, through a close and a reload, until it's sent. The fill is the designer's, passed here, not a levain token:
 // dark, the word mark's cream with a dark brown mark; light, a soft blue with black. Open, the panel keeps it (levain
@@ -7,7 +7,8 @@
 import { Button, FabMenu, type FabMenuColor, type FabMenuItem } from '@levain/ui-react';
 import { useEffect, useState } from 'react';
 import { useDraft } from '../update';
-import { StatusIcon } from './status';
+import { BrainstormIcon, StatusIcon } from './status';
+export { BrainstormIcon };
 import { fits, TodoFields, type Noun } from './TodoDialog';
 
 export const FILL: FabMenuColor = { dark: '#f5e9cf', light: '#dce5f6' };
@@ -44,16 +45,18 @@ function Form({ project, id, noun, note, verb, send, done }: { project: string; 
 const TaskIcon = () => <StatusIcon status="queued" decorative />;
 const IdeaIcon = () => <StatusIcon status="todo" decorative />;
 const QuestionIcon = () => <StatusIcon status="ask" decorative />;
+/** A brainstorm's (T339): the board's status rings have none, so lucide's, at their size. */
 
 /** The menu. `project` keys the drafts (another project's board closes it; its drafts are its own). */
-export function AddMenu({ project, addTask, addIdea, ask }: { project: string; addTask: Send; addIdea: Send; ask: Send }) {
+export function AddMenu({ project, addTask, addIdea, ask, brainstorm }: { project: string; addTask: Send; addIdea: Send; ask: Send; brainstorm: Send }) {
   const [open, setOpen] = useState(false);
   useEffect(() => { setOpen(false); }, [project]);
   const done = () => setOpen(false);
   const items: FabMenuItem[] = [
     { id: 'task', label: 'New task', icon: TaskIcon, content: <Form key={project} project={project} id="add-task" noun="task" note="It goes straight to Queued, for the PM to brief." verb="Queue" send={addTask} done={done} /> },
     { id: 'idea', label: 'New idea', icon: IdeaIcon, content: <Form key={project} project={project} id="add-todo" noun="idea" verb="Add" send={addIdea} done={done} /> },
-    { id: 'question', label: 'New question', icon: QuestionIcon, content: <Form key={project} project={project} id="add-question" noun="question" note="The PM answers in Your work, and doesn't act on it." verb="Ask" send={ask} done={done} /> },
+    { id: 'question', label: 'New question', icon: QuestionIcon, content: <Form key={project} project={project} id="add-question" noun="question" note="Answered in Your work, without acting on it." verb="Ask" send={ask} done={done} /> },
+    { id: 'brainstorm', label: 'New brainstorm', icon: BrainstormIcon, content: <Form key={project} project={project} id="add-brainstorm" noun="brainstorm" note="A thread on the Brainstorms list: keep it going with replies, make ideas and tasks from any answer." verb="Start" send={brainstorm} done={done} /> },
   ];
   return <FabMenu items={items} label="Add" glyph="plus" width="28rem" fill={FILL} fillText={FILL_TEXT} openFill openScheme="light" open={open} onOpenChange={setOpen} />;
 }

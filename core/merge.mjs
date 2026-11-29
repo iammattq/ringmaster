@@ -24,6 +24,9 @@
 // goes through before the whole suite (its member ran only the touched tests): the merge starts it on main, at the
 // merged commit (core/suite.mjs). What merges is the reviewed commit itself (its full sha), never the branch name. While a suite on main is red,
 // every merge is refused, naming the run, except one with --fix-red (the fix), whose merge starts the suite again.
+// A project whose config has `"suiteAfter": "every"` (T342, D-suiteall) gets the suite after every merge, a decide's,
+// a look's and a release/* bump's too, started once (--fix-red or not); unset, only S and --fix-red merges start it.
+// Any other value is refused at the guard, before anything merges.
 //
 // A look without `for` stands in for the decide (D-T84merge, T85): a bare "Good" on it is the approval. --expect (and
 // --look-expect, for the paired look) refuse the merge unless the designer's answer is still exactly that (the doorbell's
@@ -282,6 +285,7 @@ export function merge(argv, say = console.log) {
   if (wrong) throw new Stop(`usage: ${wrong}\n${USAGE}`);
 
   // 1. guard
+  const every = suiteEvery();
   // the designer's answer: on the queue, answered, still what --expect says, and approving
   const answered = () => {
     const q = readJson(QUEUE, {}), given = readJson(ANSWERS, {});
@@ -390,7 +394,7 @@ export function merge(argv, say = console.log) {
   logPm(line ? mergedWords(line) : `Merged ${branch}`, "merged");
   say(member ? `now: ${member}'s now cleared` : "now: no member's worktree is on this branch (name one with --member)");
 
-  if (fixRed) suiteAfter(merged, branch, say, red);
+  if (fixRed || every) suiteAfter(merged, branch, say, red);
   return after({ branch, member, board, merged, id, say });
 }
 
@@ -465,6 +469,15 @@ function small(branch, { memberArg, words, fixRed, red, say, flagKind, tags }) {
   // every S merge gets the whole suite after it (T104 review): the member ran only the touched tests
   suiteAfter(merged, branch, say, red);
   return after({ branch, member, board, merged, id: codes.join(", "), say });
+}
+
+/** Whether the project's config asks for the suite after every merge (T342): `"suiteAfter": "every"`; unset is false,
+ *  anything else a Stop, so a misspelt setting never merges as if it were off. */
+function suiteEvery() {
+  const v = CONFIG.suiteAfter;
+  if (v === undefined || v === null) return false;
+  if (v === "every") return true;
+  throw new Stop(`guard: the project config's suiteAfter is ${JSON.stringify(v)}; the only setting is "every" (the suite after every merge), or leave it out (after S and --fix-red merges only). Nothing was merged`);
 }
 
 /** The suite on main after this merge (T104): started in the background through ringmaster heavy. */

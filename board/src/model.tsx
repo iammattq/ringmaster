@@ -149,9 +149,13 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const working = state.work.people.filter(p => p.now);
   // the designer's questions (T49), oldest first; an older server or snapshot has none
   const allQuestions = state.questions ?? [];
-  /** The Questions list; the archive (T69) holds the rest, newest put away first. */
-  const questions = allQuestions.filter(q => !q.archived);
-  const archived = allQuestions.filter(q => q.archived).sort((x, y) => y.archived!.localeCompare(x.archived!));
+  /** The Questions list; the archive (T69) holds the rest, newest put away first. Brainstorms (T339) are a list of their
+   *  own, with an archive of their own. */
+  const questions = allQuestions.filter(q => !q.archived && !q.brainstorm);
+  const putAway = (x: BoardQuestion, y: BoardQuestion) => y.archived!.localeCompare(x.archived!);
+  const archived = allQuestions.filter(q => q.archived && !q.brainstorm).sort(putAway);
+  const brainstorms = allQuestions.filter(q => !q.archived && q.brainstorm);
+  const brainstormsArchived = allQuestions.filter(q => q.archived && q.brainstorm).sort(putAway);
   /** The answers in Your work: answered, not yet put away or back from the archive (core/board/questions.mjs answerOpen). */
   const answered = questions.filter(q => lastOf(q).answer && !q.done && !q.unarchived);
 
@@ -176,6 +180,8 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
 
   /** A question for the PM (T49): it answers in Your work, without acting. */
   const ask = (text: string, images: string[] = []) => act({ kind: 'question', text, ...(images.length ? { images } : {}) });
+  /** New brainstorm (T339): a thread on the Brainstorms list, kept going with Respond until dismissed or archived. */
+  const brainstorm = (text: string, images: string[] = []) => act({ kind: 'question', text, brainstorm: true, ...(images.length ? { images } : {}) });
   /** Assess on an idea (T99): a question about it; the server builds the text and takes the idea's images. */
   const assess = (id: string) => act({ kind: 'question', about: id });
   /** An idea's latest assessment (T99), answered or not; an earlier one stays in the archive. */
@@ -190,9 +196,10 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const unarchive = (id: string) => act({ kind: 'question-unarchive', id }, setQ(id, ({ archived: _, ...q }) => ({ ...q, unarchived: new Date().toISOString() })));
   const dismissQuestion = (id: string) => act({ kind: 'question-dismiss', id }, setQ(id, () => null));
   // Make an idea (T105, D-T105): the PM writes it from the thread's last answer; "Writing…" until its reply lands in To do
-  const makeIdea = (id: string) => act({ kind: 'question', makeIdea: id }, setQ(id, q => ({ ...q, writing: q.writing ?? new Date().toISOString() })));
+  // a brainstorm's (T339): `from`, the answered question in its thread the card is made from
+  const makeIdea = (id: string, from = id) => act({ kind: 'question', makeIdea: from }, setQ(id, q => ({ ...q, writing: q.writing ?? new Date().toISOString() })));
   // Make a task (T251): the same, its reply queued in Queued, linked; "Writing…" on its own button meanwhile
-  const makeTask = (id: string) => act({ kind: 'question', makeTask: id }, setQ(id, q => ({ ...q, writingTask: q.writingTask ?? new Date().toISOString() })));
+  const makeTask = (id: string, from = id) => act({ kind: 'question', makeTask: from }, setQ(id, q => ({ ...q, writingTask: q.writingTask ?? new Date().toISOString() })));
   /** New task (T251): straight to Queued's New, numbered; never in Ideas. */
   const addTask = (text: string, images: string[] = []) => act({ kind: 'task', text, ...(images.length ? { images } : {}) });
   /** Respond (T105): a response under the thread's last answer, waiting on the PM; the server numbers it. */
@@ -246,5 +253,5 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
     </StatusCardDialog>
   ));
 
-  return { items, slots, todo, queued, fresh, ready, waiting, theirs, working, questions, allQuestions, archived, answered, ask, assess, assessmentOf, questionDone, archive, unarchive, dismissQuestion, makeIdea, makeTask, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, prep, rerun, answer, answerAll, dialog };
+  return { items, slots, todo, queued, fresh, ready, waiting, theirs, working, questions, allQuestions, archived, brainstorms, brainstormsArchived, answered, ask, brainstorm, assess, assessmentOf, questionDone, archive, unarchive, dismissQuestion, makeIdea, makeTask, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, prep, rerun, answer, answerAll, dialog };
 }
