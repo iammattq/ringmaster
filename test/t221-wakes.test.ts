@@ -63,7 +63,7 @@ describe("the check-in counts from the PM's last turn's end", () => {
     expect(ring()).toBe("");
     // a done written mid-turn with no message from the member: nothing else brings it, so it rings
     inbox("eng3", { at: ago(2), kind: "done", text: "T2 landed" });
-    expect(ring().split("\n")).toEqual(["eng2 question: which port?", "eng3 done: T2 landed"]);
+    expect(ring().split("\n")).toEqual(['new: eng3 done T2', "eng2 question: which port?", "eng3 done: T2 landed"]);
     write(state + "/pm-turn.json", { start: ago(30), end: ago(20) });
     guard({ transcript_path: turn(10), stop_hook_active: true });
     expect(Date.now() - Date.parse(read(state + "/pm-turn.json").end)).toBeLessThan(60_000);

@@ -322,7 +322,7 @@ describe("ringmaster team auto: a fixed pool, a new conversation per task (MP1 t
     put(state + "/sessions.json", { members: [] });
     const none = team1("eng2", "feature/b", "-", { CONTINUE: "1" });
     expect([none.status, none.stderr]).toEqual([1, expect.stringContaining("no conversation is recorded for eng2")]);
-  });
+  }, 20_000); // six synchronous team scripts, each a bash + git run: ~1 s apiece, 5 s+ on a busy PC (T352)
 
   it("a fresh open empties the member's scratch from the last task, keeping its context handoff; CONTINUE leaves it", () => {
     const scratch = `${dir}/tmp/ringmaster/proj/eng1`;

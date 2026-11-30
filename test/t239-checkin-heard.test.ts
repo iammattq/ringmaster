@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { heardFrom, ringsSince } from "../core/checkin.mjs";
+import { tail, tailSince } from "../core/transcript.mjs";
 import { CORE, config, data, dir, env, guard, read, repo, state, write } from "./helpers/harness";
 
 const ago = (m: number) => new Date(Date.now() - m * 60000).toISOString();
@@ -45,6 +46,19 @@ describe("a done the PM heard by its member's message doesn't ring the check-in 
     expect(ringsSince(["eng1 done: T234"], new Map([["eng1 done: T234", end + 1000]]), end, start, { eng1: new Date(end + 2000).toISOString() })).toBe(true);
   });
 
+  it("ringsSince: a rebase its member messaged about before the turn's end is the PM's; one it didn't still rings (T362)", () => {
+    const start = Date.parse("2026-11-26T18:11:34Z"), end = Date.parse("2026-11-26T18:19:03Z");
+    const l = "eng4 rebased: T210 rebased onto main, checks green", stamps = new Map([[l, Date.parse("2026-11-26T18:15:00Z")]]);
+    expect(ringsSince([l], stamps, end, start)).toBe(true);
+    expect(ringsSince([l], stamps, end, start, { eng4: "2026-11-26T18:15:20Z" })).toBe(false);
+    // a message from before the rebase doesn't cover it, nor another member's
+    expect(ringsSince([l], stamps, end, start, { eng4: "2026-11-26T18:14:00Z" })).toBe(true);
+    expect(ringsSince([l], stamps, end, start, { eng2: "2026-11-26T18:15:20Z" })).toBe(true);
+    // after the turn's end it rings, heard or not; and with no time (an old line) it rings
+    expect(ringsSince([l], new Map([[l, end + 1000]]), end, start, { eng4: new Date(end + 2000).toISOString() })).toBe(true);
+    expect(ringsSince([l], new Map(), end, start, { eng4: "2026-11-26T18:15:20Z" })).toBe(true);
+  });
+
   it("end to end: the guard notes the message, the check-in stays quiet; a done with no message still rings", () => {
     config();
     write(data("inbox/eng1.jsonl"), "");
@@ -60,5 +74,26 @@ describe("a done the PM heard by its member's message doesn't ring the check-in 
     inbox("eng3", { at: ago(0.5), kind: "done", text: "T2 landed" });
     write(state + "/pm-turn.json", { ...read(state + "/pm-turn.json"), end: new Date().toISOString() });
     expect(ring().split("\n")).toContain("eng3 done: T2 landed");
+  });
+
+  it("a message further back than 2 MB (a turn of captures after it) still counts, back to the last stamp's end (T362)", () => {
+    write(state + "/pm-turn.json", { start: ago(30), end: ago(20) });
+    const msg = message(5, "proj-eng1", "abc1234 feature/t1: landed; report: x");
+    const big = { type: "user", timestamp: ago(1), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "r", content: "x".repeat(3_000_000) }] } };
+    const f = turn(10, [msg, big]);
+    expect(heardFrom(tail(f), "proj").eng1).toBeUndefined();
+    guard({ transcript_path: f });
+    expect(read(state + "/pm-turn.json").heard.eng1).toBe(msg.timestamp);
+  });
+
+  it("tailSince: grows the tail until it reaches the time asked for, or the whole file", () => {
+    const f = path.join(dir, "big.jsonl");
+    fs.writeFileSync(f, [6, 5, 4, 3, 2, 1].map(m => JSON.stringify({ type: "user", timestamp: ago(m), message: { role: "user", content: `m${m} ` + "y".repeat(1_000_000) } }) + "\n").join(""));
+    const has = (lines: string[], m: number) => lines.some(l => l.includes(`"m${m} `));
+    expect(has(tail(f), 3)).toBe(false);
+    const back = tailSince(f, Date.now() - 2.5 * 60000);
+    expect(has(back, 3)).toBe(true);
+    expect(has(back, 6)).toBe(false);
+    expect(has(tailSince(f, 0), 6)).toBe(true);
   });
 });

@@ -52,7 +52,7 @@ const inbox = (name: string, line: Record<string, unknown>) => {
 const inboxLines = (name: string) => fs.readFileSync(data(`inbox/${name}.jsonl`), "utf8").trim().split("\n").map(l => JSON.parse(l));
 const ring = () => run("checkin", ["--ring"]).out;
 /** The check-in's lines that wake the PM: done, rebased, can start (quiet lines held over ride along with them). */
-const loud = (out: string) => out.split("\n").filter(l => / (done|rebased): | can start: /.test(l));
+const loud = (out: string) => out.split("\n").filter(l => !l.startsWith("new: ") && / (done|rebased): | can start: /.test(l));
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "ringmaster-t125-"));
@@ -126,7 +126,7 @@ describe("the check-in says when a held card can start (T125 1)", () => {
     member("eng1", "feature/t105-answer-respond");
     run("checkin");
     inbox("eng1", { kind: "done", text: "T105 answers" });
-    expect(ring()).toBe("eng1 done: T105 answers");
+    expect(ring()).toBe("new: eng1 done T105\neng1 done: T105 answers");
   });
 });
 

@@ -457,11 +457,11 @@ describe("T85: a look alone merges on Good; checkin --ring for the doorbell's ti
     expect(run("checkin", ["--ring"]).out).toBe("");
     fs.appendFileSync(data("inbox/eng1.jsonl"), JSON.stringify({ at: "t", kind: "done", text: "T1 finished" }) + "\n");
     // the quiet changes come with the ring
-    expect(run("checkin", ["--ring"]).out.split("\n")).toEqual(["eng1: 1 new commit: T1: a step", "eng1 progress: step 1", "eng1 done: T1 finished"]);
+    expect(run("checkin", ["--ring"]).out.split("\n")).toEqual(["new: eng1 done T1", "eng1: 1 new commit: T1: a step", "eng1 progress: step 1", "eng1 done: T1 finished"]);
     expect(run("checkin", ["--ring"]).out).toBe("");
     // a done (or a rebase) behind 3+ progress lines is never dropped from the delta (T85 review)
     for (const l of [{ kind: "rebased", text: "T1 rebased onto main" }, ...[1, 2, 3, 4].map(i => ({ kind: "progress", text: `fix ${i}` }))]) fs.appendFileSync(data("inbox/eng1.jsonl"), JSON.stringify({ at: "t", ...l }) + "\n");
-    expect(run("checkin", ["--ring"]).out.split("\n")).toEqual(["eng1 rebased: T1 rebased onto main", "eng1 progress: fix 2", "eng1 progress: fix 3", "eng1 progress: fix 4", "eng1: 1 more inbox line"]);
+    expect(run("checkin", ["--ring"]).out.split("\n")).toEqual(["new: eng1 rebased T1", "eng1 rebased: T1 rebased onto main", "eng1 progress: fix 2", "eng1 progress: fix 3", "eng1 progress: fix 4", "eng1: 1 more inbox line"]);
     for (const [line, rings] of [["eng2 question: which port?", true], ["eng2 blocked: pc down", true], ["alarm: eng2 silent 15 min", true], ["answered D9: No", true],
       ["alarm cleared: x", false], ["eng2 now: T5", false], ["eng2: 2 new commits: a | b", false], ["pc job t1 (suite) on the pc: exit 0, 3 s", false], ["eng2 rebased: onto main", true]] as const) {
       const r = execFileSync("node", ["--input-type=module", "-e", `import { rings } from ${JSON.stringify(CORE + "/checkin.mjs")}; console.log(rings([${JSON.stringify(line)}]))`], { env: env(), encoding: "utf8", cwd: repo }).trim();

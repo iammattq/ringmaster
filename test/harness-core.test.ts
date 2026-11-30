@@ -224,6 +224,27 @@ describe("report.sh", () => {
     expect(() => execFileSync("bash", [CORE + "/report.sh", "later", "x"], { env: env(), stdio: "pipe" })).toThrow();
   });
 
+  it("names the member, never another checkout's folder: a run from the private repo uses the pool slot, or refuses (T362)", () => {
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "x");
+    git("worktree", "add", "-q", dir + "/proj-team/eng3", "-b", "feature/y");
+    const priv = dir + "/private";
+    fs.mkdirSync(priv);
+    execFileSync("git", ["-C", priv, "-c", "user.name=t", "-c", "user.email=t@t", "init", "-q", "-b", "master"]);
+    execFileSync("git", ["-C", priv, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "r"]);
+    const run = (cwd: string, extra: Record<string, string> = {}) => execFileSync("bash", [CORE + "/report.sh", "done", "T9 landed"], { cwd, env: env(extra), encoding: "utf8", stdio: "pipe" });
+    // the private repo with no slot: refused, nothing written
+    expect(() => run(priv)).toThrow(/run it from your worktree/);
+    // nor the project's main checkout
+    expect(() => run(repo)).toThrow(/run it from your worktree/);
+    expect(fs.existsSync(data("inbox/private.jsonl"))).toBe(false);
+    // in a pool slot: the slot's name, its worktree's head and branch
+    expect(run(priv, { RINGMASTER_SLOT: "eng3" })).toContain(" feature/y: T9 landed");
+    const line = JSON.parse(fs.readFileSync(data("inbox/eng3.jsonl"), "utf8").trim());
+    expect(line).toMatchObject({ kind: "done", text: "T9 landed", branch: "feature/y", hash: git("-C", dir + "/proj-team/eng3", "rev-parse", "--short=8", "HEAD").trim() });
+    expect(fs.existsSync(data("inbox/private.jsonl"))).toBe(false);
+  });
+
   it("rings the PM on question and blocked: a member line in bell.jsonl where the board writes its own", () => {
     const run = (...a: string[]) => execFileSync("bash", [CORE + "/report.sh", ...a], { cwd: repo, env: env({ REPORT_NAME: "eng10" }), encoding: "utf8" });
     const bells = (f: string) => fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim().split("\n").map(l => JSON.parse(l)) : [];

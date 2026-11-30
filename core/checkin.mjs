@@ -5,7 +5,8 @@
 //   ringmaster checkin        "no change since 15:24", or one line per change: member, what, and new commit subjects
 //   ringmaster checkin --ring the doorbell's timer (T85): the same lines only when one of them wakes the PM (a done, a
 //                             question, a blocker, a rebase, an alarm, an answer not rung) and is newer than the end of
-//                             the PM's last turn (T202, T221; a rebase always), else nothing, the snapshot kept
+//                             the PM's last turn (T202, T221; T239, T362: a done or rebase its member messaged about),
+//                             else nothing, the snapshot kept; a first line names what's new ("new: eng3 done T354", T362)
 //
 // The snapshot: each member's inbox (its line count and last line), each worktree's branch and head (team-status people
 // with a `tree`), each person's `now`, whether the board is stale (over 15 minutes), the designer's answers waiting
@@ -205,11 +206,28 @@ export const rings = lines => lines.some(l => RINGS.test(l));
 /** Whether a delta rings for something newer than the PM's last turn (T202, T221). A question or blocker from before
  *  that turn ended (`since`: STATE/pm-turn.json's end, the Stop guard's stamp) was the PM's already: it has a bell line,
  *  so the doorbell rang it. A done has none: only the member's own message brings it, and one written mid-turn without
- *  it would never ring, so a done counts from the turn's start (`doneSince`), as T202 had it. A rebase is never messaged
- *  (the inbox only), so it always rings. A line with no time (an alarm, an answer, a card that can start) counts as new.
+ *  it would never ring, so a done counts from the turn's start (`doneSince`), as T202 had it. A rebase is meant for
+ *  the inbox only, so it rings, unless its member messaged the PM after it (`heard`) and before the turn's end (T362:
+ *  3 of 10 rebases in four days were messaged too). A line with no time (an alarm, an answer, a card that can start) counts as new.
  *  In v0.14.0, 11 check-ins rang for a done or ask; every one predated the turn before's end, 9 its start. */
 export function ringsSince(lines, stamps, since, doneSince = since, heard = {}) {
-  return lines.some(l => RINGS.test(l) && (/^\S+ rebased: /.test(l) || !(stamps.get(l) <= (/^\S+ done: /.test(l) ? doneDealt(l, stamps.get(l), since, heard) ?? doneSince : since))));
+  return newSince(lines, stamps, since, doneSince, heard).length > 0;
+}
+/** The lines that ring by ringsSince's rule: what's new to the PM. */
+export function newSince(lines, stamps, since, doneSince = since, heard = {}) {
+  const cutoff = l => /^\S+ rebased: /.test(l) ? doneDealt(l, stamps.get(l), since, heard) ?? -Infinity
+    : /^\S+ done: /.test(l) ? doneDealt(l, stamps.get(l), since, heard) ?? doneSince : since;
+  return lines.filter(l => RINGS.test(l) && !(stamps.get(l) <= cutoff(l)));
+}
+/** The --ring output's first line (T362): what's new, short ("new: eng3 done T354; alarm: PC down"). A member's line
+ *  gives its card code, else its words; any other line, itself. */
+export function newLine(lines) {
+  return "new: " + lines.map(l => {
+    const m = /^(\S+) (done|question|blocked|rebased): (.*)$/.exec(l);
+    if (!m) return cut(l.replace(/ \([^)]*\)/g, ""), 80);
+    const code = /\b[A-Z][A-Za-z]*-?\d+[a-z0-9]*\b/.exec(m[3])?.[0];
+    return `${m[1]} ${m[2]} ${code ?? `"${cut(m[3], 50)}"`}`;
+  }).join("; ");
 }
 /** T239 (v0.16.0: 12 of 14 check-ins answered "already handled", nearly all for a done): a done the PM heard about from
  *  its member's own message is the PM's, and counts from the turn's end like an ask. That message comes into the PM's
@@ -250,7 +268,7 @@ export function turnBegan(stamp) {
 
 /** The check-in: the lines to print, and the snapshot saved when anything changed. With `ring` (the doorbell's timer,
  *  T85) it prints nothing unless the delta rings for something newer than the PM's last turn (T202), and keeps the old
- *  snapshot meanwhile, so the quiet changes come with the next ring. */
+ *  snapshot meanwhile, so the quiet changes come with the next ring; when it rings, a first line names what's new (T362). */
 export function checkin(now = Date.now(), { ring = false } = {}) {
   const b = snapshot(now), a = readJson(FILE(), null);
   // gh failing (unknown) says nothing new about a release PR: it keeps the state it had, so the same result never rings
@@ -261,7 +279,8 @@ export function checkin(now = Date.now(), { ring = false } = {}) {
   const stamps = new Map();
   const out = delta(a, b, { rung: readJson(`${STATE}/bell-rung.json`, {}) ?? {}, cleared: [].concat(readJson(`${STATE}/bell-cleared.json`, []) ?? []) }, stamps);
   const turn = readJson(`${STATE}/pm-turn.json`, {});
-  if (ring && !ringsSince(out, stamps, lastTurn(turn), turnBegan(turn), turn?.heard)) return [];
+  const fresh = ring ? newSince(out, stamps, lastTurn(turn), turnBegan(turn), turn?.heard) : [];
+  if (ring && !fresh.length) return [];
   if (!out.length) return [`no change since ${hhmm(a.at)}`];
   writeJson(FILE(), b);
   // a failed release PR has rung: it leaves the watch (the next version's publish closes it), so it never rings again
@@ -271,7 +290,7 @@ export function checkin(now = Date.now(), { ring = false } = {}) {
     for (const v of failed) delete open[v];
     if (Object.keys(open).length) writeJson(watch, open); else fs.rmSync(watch, { force: true });
   }
-  return out;
+  return ring ? [newLine(fresh), ...out] : out;
 }
 
 if (isMain(import.meta.url)) {

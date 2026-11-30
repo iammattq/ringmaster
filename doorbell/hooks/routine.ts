@@ -293,5 +293,8 @@ export async function checkinDue($: EngineInterface, p: Paths): Promise<string> 
     return `The harness's check-in (ringmaster checkin --ring, every 10 minutes) failed: ${failed}. Run ringmaster checkin yourself to see what changed; this won't ring again until a check-in works.`
   }
   setFailing($, false)
-  return out ? `Check-in (what changed since the last one that woke you):\n${out.split('\n').map(l => '- ' + l).join('\n')}` : ''
+  if (!out) return ''
+  // its first line names what's new (T362), the prompt's own first line; the rest is what changed
+  const lines = out.split('\n'), fresh = lines[0]!.startsWith('new: ') ? lines.shift()! : ''
+  return `Check-in${fresh ? `, ${fresh}` : ''} (what changed since the last one that woke you):\n${lines.map(l => '- ' + l).join('\n')}`
 }

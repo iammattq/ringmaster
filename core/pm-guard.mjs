@@ -2,7 +2,7 @@
 // The PM's turn guard: a Stop hook, set in core/settings/pm-settings.json, which only the PM loads (`ringmaster pm`
 // passes it with --settings and sets RINGMASTER_PM=1). It won't let the PM end a turn while the designer has unhandled
 // answers on the board the doorbell didn't ring (or the PM didn't park, T286), while a member's question or blocker has no answer (`ringmaster reply`), while the board is
-// more than 15 minutes old (counting only time with work running, T293), or while a queued card waits with no hold. One nudge per stop: if the PM was already sent
+// more than 15 minutes old (counting only time with work running, T293) with a member whose Claude runs with no now (else it refreshes the PM's line itself, T363), or while a queued card waits with no hold. One nudge per stop: if the PM was already sent
 // back once (stop_hook_active), it lets the turn end, so it can't loop. On an /ask turn it sends back only an answer that turns to other news (T120, T198).
 //
 // A project adds its own checks with `extraGuards` in its config: scripts run from the project's root with the hook's
@@ -10,7 +10,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { ANSWERS, BOARD, CONFIG, DATA, HANDOFF, INBOX, NAME, NEXT, PROJECT, QUEUE, STATE, WATCH, projectPaths, rel } from "./paths.mjs";
+import { ANSWERS, BOARD, CONFIG, DATA, HANDOFF, INBOX, NAME, NEXT, PROJECT, QUEUE, STATE, TAKEN, WATCH, projectPaths, rel } from "./paths.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
 import { holdDrift, knownCodes, refreshNext } from "./tiers.mjs";
 import { namesOf, readCategories } from "./categories.mjs";
@@ -19,10 +19,12 @@ import { checkLooks } from "./looks.mjs";
 import { doorbellStatus } from "./doorbell-check.mjs";
 import { openAsks } from "./open-asks.mjs";
 import { entries, ours, probe } from "./sessions.mjs";
-import { lastContext, lastText, tail, turnCalls, turnPrompt, turnStart } from "./transcript.mjs";
+import { lastContext, lastText, tailSince, turnCalls, turnPrompt, turnStart } from "./transcript.mjs";
 import { heardFrom } from "./checkin.mjs";
 import { bellFile } from "./board/actions.mjs";
 import { ASK_FRAME, askPhrase, filedThisTurn, offTopic } from "./pm-asks.mjs";
+import { refreshPmLine } from "./board/pm-line.mjs";
+import { readBoardFile, writeBoardFile } from "./status.mjs";
 let input = {};
 try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
 // Only the PM: `ringmaster pm` sets RINGMASTER_PM=1 (and RINGMASTER_PROJECT, the data's root), whatever folder the session is in.
@@ -33,9 +35,10 @@ const askTurn = turnPrompt(input.transcript_path).includes(ASK_FRAME);
 // too, so the end is the turn's real end. Not on an /ask turn, which acts on nothing.
 if (!askTurn) {
   const start = turnStart(input.transcript_path);
-  // and when each member's newest message came in (T239), kept from stamp to stamp: a done it brought is the PM's
+  // and when each member's newest message came in (T239), kept from stamp to stamp: a done it brought is the PM's; read
+  // back to the last stamp's end, not a fixed tail (T362)
   const prev = readJson(`${STATE}/pm-turn.json`, {}) ?? {}, heard = { ...(prev.heard ?? {}) };
-  for (const [who, at] of Object.entries(heardFrom(tail(input.transcript_path), NAME))) if (!(Date.parse(heard[who]) >= Date.parse(at))) heard[who] = at;
+  for (const [who, at] of Object.entries(heardFrom(tailSince(input.transcript_path, Date.parse(prev.end) || start), NAME))) if (!(Date.parse(heard[who]) >= Date.parse(at))) heard[who] = at;
   if (start) writeJson(`${STATE}/pm-turn.json`, { start: new Date(start).toISOString(), end: new Date().toISOString(), ...(Object.keys(heard).length ? { heard } : {}) });
 }
 if (input.stop_hook_active) process.exit(0);
@@ -121,8 +124,38 @@ function staleBoard(unheld) {
   let since = Date.parse(mark.busySince ?? "") || 0;
   if (mark.quiet) { since = Date.now(); writeJson(file, { busySince: new Date(since).toISOString() }); }
   const updated = Date.parse(b.updated) || 0, age = (Date.now() - Math.max(updated, since)) / 60000;
+  if (age <= 15) return;
   const real = Math.round((Date.now() - updated) / 60000), counted = since > updated ? ` (${Math.round(age)} min of it with work running)` : "";
-  if (!(age <= 15)) why.push(`The board (${rel(BOARD)}) was last updated ${real} min ago${counted}: set everyone's now/next from their real files and commits, and add anything shipped to done.`);
+  // T363: members' lines are their commits' (T86) and merges add to done, so what goes stale is the PM's own line: the
+  // harness refreshes it (pm-line.mjs) instead of sending the PM back. Only a member whose Claude runs with no now (and
+  // no park) is something the harness can't word: that still sends the PM back, naming it.
+  const unworded = silentMembers(b);
+  if (unworded.length) {
+    why.push(`The board (${rel(BOARD)}) was last updated ${real} min ago${counted}, and ${unworded.join(", ")} ${unworded.length === 1 ? "has" : "have"} a Claude running with no now on it: set ${unworded.length === 1 ? "its" : "each one's"} now from its real files and commits (ringmaster status '{"<name>":"<now>"}'), or park it.`);
+    return;
+  }
+  refreshBoard();
+}
+/** The members the registry shows with a Claude running whose board row has no now and no park (T363). */
+function silentMembers(b) {
+  const row = (name) => (b.people ?? []).find(p => String(p?.who ?? "").split(" ")[0] === name);
+  try {
+    return [...new Set(entries().filter(e => ours(e.name, e.tree) && probe(e).claude).map(e => e.name))]
+      .filter(name => { const p = row(name); return !String(p?.now ?? "").trim() && !p?.park; });
+  } catch { return []; }
+}
+/** Writes the PM's refreshed line (its own words with a new since, or the plain line) and stamps the board (T363). */
+function refreshBoard() {
+  let b;
+  try { b = readBoardFile(); } catch { return; }
+  b.people = Array.isArray(b.people) ? b.people : [];
+  const { text } = refreshPmLine({ board: b, queue: readJson(QUEUE, {}) ?? {}, answers: readJson(ANSWERS, {}) ?? {}, next: readJson(NEXT, []) ?? [], taken: readJson(TAKEN, []) ?? [] });
+  let pm = b.people.find(p => String(p?.who ?? "").split(" ")[0] === "PM");
+  if (!pm) b.people.unshift(pm = { who: "PM" });
+  const t = new Date().toISOString();
+  pm.now = text;
+  pm.since = t;
+  writeBoardFile(b, t);
 }
 /** T293 review 1: a member the team registry (STATE/sessions.json) shows with a Claude running, in a slot or its own
  *  window: it may be working with no now on the board. Probed only when nothing else says work is running. */

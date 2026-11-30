@@ -89,7 +89,7 @@ describe("finishedCodes reads the taken card and main's merges, never done lines
 
 describe("a held card --after T50 (the check-in's can start)", () => {
   const held = () => write(data("next.json"), [{ id: "T60", text: "after the blocker", at: "t", hold: { reason: "after T50", at: "t", after: ["T50"] } }]);
-  const ring = () => canStartLines(run("checkin", ["--ring"]).out);
+  const ring = () => canStartLines(run("checkin", ["--ring"]).out).filter(l => !l.startsWith("new: "));
 
   it("stays held while only an old done line names T50", () => {
     taken();

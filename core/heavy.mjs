@@ -7,8 +7,9 @@
 // - The PC is an SSH host: the project config's `heavy.pc`, else the machine config's `pc` (RINGMASTER_PC overrides).
 //   No host, no PC: the job runs on the laptop. It counts as on when it answers within 2 s. Its info file there (the
 //   machine config's `pcInfo`, a path from the PC's home, default .ringmaster-pc.json) says whether its headless
-//   Chromium has a hardware GPU, which `capture` and `bench` need, its slots and its suite workers:
-//   { "gpu": "hardware" | "software", "renderer": "…", "slots": 2, "workers": 12 }.
+//   Chromium has a hardware GPU, which `capture` and `bench` need, and its slots:
+//   { "gpu": "hardware" | "software", "renderer": "…", "slots": 2 }. A "workers" there is no longer read (T357): a suite
+//   gets TEST_WORKERS = the PC's threads over the suite cap, unless the caller set it (see remoteScript).
 // - On the PC: the working tree (HEAD plus any uncommitted changes, as a snapshot commit that moves no ref) is pushed to
 //   the project's bare repo ~/<repo>.git (`heavy.repo`, default the project's name; made on first use), checked out in
 //   ~/<repo> (slot 0) or ~/<repo>-<n>, dependencies installed when a lockfile changed, the root's or one a folder down
@@ -130,7 +131,7 @@ export function probePc() {
   if (r.status !== 0) return { configured: true, reachable: false };
   let info = {};
   try { info = JSON.parse(r.stdout); } catch {}
-  return { configured: true, reachable: true, provisioned: !!info.gpu, gpu: info.gpu, workers: info.workers, slots: info.slots, renderer: info.renderer };
+  return { configured: true, reachable: true, provisioned: !!info.gpu, gpu: info.gpu, slots: info.slots, renderer: info.renderer };
 }
 
 const lockDir = () => process.env.HEAVY_LOCK_DIR || `/tmp/claude-${os.userInfo().uid}`;
@@ -430,15 +431,22 @@ export const pcLimits = (m = MACHINE) => ({ ...DEFAULT_LIMITS, ...(m.pcLimits ??
  *   takes it only to choose its slot, so once a bench waits nothing new starts;
  * - next.lock: benches queue on it (a blocking flock) for the gate, letting it go once they have the gate; a job that
  *   gets the gate while a bench holds next.lock backs off, so a bench waiting behind a bench keeps its place.
+ * - <i>.proj: the holder's project (its repo name), trusted like .kind; CI writes none, so its slot is no project's;
+ * - suitewait-<pid>: a suite waiting for a place, holding its project's name, flocked while it waits (T357).
  * A job takes any free slot (lowest first) while fewer than `cap` of its kind hold one, else waits, polling each second;
+ * and a suite whose project holds (cap - 1) suite places or more waits while another project's suite does (cap 2 and up),
+ * so no project fills every suite place while another waits;
  * it marks the slot before it lets the gate go, so the next job counts it. A bench takes every slot as it frees.
  * fds come from bash's {var} allocation (10 and up), so a lock never lands on stdin, stdout or stderr; $locks lists the
  * job's, which runLines closes in the command so no child of it can keep a slot.
  */
-export function slotLockLines({ kind = "suite", slots = 1, cap = slots, dir = pcLockDir(), label = "job", job = "", live = [] } = {}) {
+export function slotLockLines({ kind = "suite", slots = 1, cap = slots, dir = pcLockDir(), label = "job", job = "", live = [], project = "" } = {}) {
   const d = path.isAbsolute(dir) ? q(dir) : "~/" + q(dir);
   const who = q(`ringmaster heavy ${label}${kind === "bench" ? " (bench)" : ""} since`);
-  const mark = (i) => `echo ${who} "$(date -u +%H:%MZ)" > "$d/${i}.who"; echo ${q(kind)} > "$d/${i}.kind"` + (job ? `; echo "$jobid $$ $mest" > "$d/${i}.job"; mine+=" ${i}"` : "");
+  const mark = (i) => `echo ${who} "$(date -u +%H:%MZ)" > "$d/${i}.who"; echo ${q(kind)} > "$d/${i}.kind"` + (project ? `; echo ${q(project)} > "$d/${i}.proj"` : "") + (job ? `; echo "$jobid $$ $mest" > "$d/${i}.job"; mine+=" ${i}"` : "");
+  // each project's share of the suite places (T357): with a cap of 2 or more, no project takes its (cap - 1)th-plus-one
+  // while another project's suite waits
+  const share = kind === "suite" && !!project && cap >= 2;
   const lines = [
     `d=${d}; mkdir -p "$d"`,
     ...reapLines({ slots, job, live }),
@@ -470,7 +478,15 @@ export function slotLockLines({ kind = "suite", slots = 1, cap = slots, dir = pc
       'exec {gate}>&-; locks="${held[*]}"',
     ];
   }
-  return [...lines,
+  const shareLines = share ? [
+    // this job's waiting mark: suitewait-<pid> holding the project's name, flocked while it waits (a killed job's lock
+    // goes with it, so a mark left behind isn't counted, and goes once it's a minute old). A blocking flock: another
+    // job's waiting() may hold it for a moment, checking for a dead mark, between the create and this flock
+    `proj=${q(project)}; exec {waitfd}>"$d/suitewait-$$"; echo "$proj" >&$waitfd; flock $waitfd`,
+    // another project's waiting suite, by its live mark: prints its project
+    'waiting() { local w p; for w in "$d"/suitewait-*; do [ -e "$w" ] && [ "$w" != "$d/suitewait-$$" ] || continue; { exec {p}<"$w"; } 2>/dev/null || continue; if flock -n $p; then exec {p}>&-; if [ -n "$(find "$w" -mmin +1 2>/dev/null)" ]; then rm -f "$w"; fi; continue; fi; exec {p}>&-; if [ "$(cat "$w" 2>/dev/null)" != "$proj" ]; then cat "$w"; return 0; fi; done; return 1; }',
+  ] : [];
+  return [...lines, ...shareLines,
     "slot=; said=",
     "while :; do",
     '  why="a bench is next: $(gatewho)"',
@@ -478,25 +494,30 @@ export function slotLockLines({ kind = "suite", slots = 1, cap = slots, dir = pc
     '    exec {p}>"$d/next.lock"',
     "    if ! flock -n $p; then why=\"a bench is waiting for the pc\"; exec {p}>&-",
     "    else exec {p}>&-; reap",
-    "      used=0; free=",
+    "      used=0; ours=0; free=",
     `      for ((i = 0; i < ${slots}; i++)); do`,
     '        exec {p}>"$d/$i.lock"',
     '        if flock -n $p; then [ -n "$free" ] || free=$i',
     '        else k=suite; if [ -f "$d/$i.kind" ] && ! [ "$d/$i.who" -nt "$d/$i.kind" ]; then k=$(cat "$d/$i.kind" 2>/dev/null || echo suite); fi',
-    `          if [ "$k" = ${q(kind)} ]; then used=$((used + 1)); fi; fi`,
+    `          if [ "$k" = ${q(kind)} ]; then used=$((used + 1)); fi`,
+    ...(share ? ['          if [ "$k" = suite ] && [ -f "$d/$i.proj" ] && ! [ "$d/$i.who" -nt "$d/$i.proj" ] && [ "$(cat "$d/$i.proj" 2>/dev/null)" = "$proj" ]; then ours=$((ours + 1)); fi'] : []),
+    "        fi",
     "        exec {p}>&-",
     "      done",
     `      if [ -z "$free" ]; then why="every pc slot is busy: $(busy)"`,
     `      elif [ $used -ge ${cap} ]; then why="${cap} ${kind} jobs already run on the pc (its cap): $(busy)"`,
+    ...(share ? [`      elif [ $ours -ge ${cap - 1} ] && o=$(waiting); then why="$proj has $ours of the pc's ${cap} suite places and $o's suite is waiting, so it goes first"`] : []),
     `      else exec {lock}>"$d/$free.lock"; if flock -n $lock; then slot=$free; ${mark("$slot")}; else exec {lock}>&-; fi; fi`,
     "    fi",
     "    flock -u $gate",
     "  fi",
     '  [ -n "$slot" ] && break',
-    '  [ -n "$said" ] || { echo "ringmaster heavy: waiting for the pc: $why" >&2; said=1; }',
+    // once for each reason (its words before any ":"), so a job held back by its project's share after the cap says so
+    '  [ "$said" = "${why%%:*}" ] || { echo "ringmaster heavy: waiting for the pc: $why" >&2; said=${why%%:*}; }',
     "  sleep 1",
     "done",
     'exec {gate}>&-; locks=$lock',
+    ...(share ? ['rm -f "$d/suitewait-$$"; exec {waitfd}>&-'] : []),
   ];
 }
 
@@ -577,8 +598,10 @@ export const runLines = (cmd) => [
 ];
 
 /** The script the PC runs: take a PC-side slot (`locks`, slotLockLines' options: a bench every slot), check out the
- *  pushed commit in the laptop slot's checkout, install if the lockfile changed, run the command. */
-export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, label, job = "", live = [], r = repo(), install = CONFIG.heavy?.install }) {
+ *  pushed commit in the laptop slot's checkout, install if the lockfile changed, run the command. `shareThreads` (T357):
+ *  the suite cap; the command gets TEST_WORKERS = the PC's threads (nproc) over it, at least 1, so the suites the cap
+ *  lets run at once never ask for more threads than the PC has. */
+export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, label, job = "", live = [], r = repo(), install = CONFIG.heavy?.install, shareThreads = 0 }) {
   const dir = slotDir(slot, r);
   // the dependencies: the config's command (at the root), else by the lockfile there is, in the root and in each folder
   // one level down that has its own (ringmaster's board/, T331); run when any of those lockfiles changed
@@ -612,6 +635,7 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
   if (out) lines.push(out.inRepo ? `mkdir -p ~/${q(out.remote)}` : (out.remote.startsWith("/tmp/") ? `rm -rf ${q(out.remote)}; ` : "") + `mkdir -p ${q(out.remote)}`);
   lines.push(`cd ${q(cwdRel || ".")}`);
   lines.push("export " + Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" "));
+  if (shareThreads) lines.push(`w=$(( $(nproc) / ${shareThreads} )); export TEST_WORKERS=$(( w > 0 ? w : 1 ))`);
   lines.push(...runLines(cmd));
   return lines.join("\n");
 }
@@ -659,13 +683,14 @@ async function runPc(o, pc, top, slot, lostCard) {
   const env = { HEAVY_MACHINE: "pc" };
   const names = [...FORWARD, ...(process.env.HEAVY_ENV ?? "").split(/[\s,]+/).filter(Boolean)];
   for (const k of names) if (process.env[k] !== undefined) env[k] = process.env[k];
-  if (o.kind === "suite" && env.TEST_WORKERS === undefined && pc.workers) env.TEST_WORKERS = String(pc.workers);
   const out = o.out ? outPaths(top, o.out, slotDir(slot)) : null;
   const slots = Math.max(1, Number(pc.slots) || 1), kind = o.kind || "job";
-  const locks = { kind, slots, cap: Math.max(1, Math.min(slots, Number(pcLimits()[kind]) || slots)) };
+  const locks = { kind, slots, cap: Math.max(1, Math.min(slots, Number(pcLimits()[kind]) || slots)), project: r };
+  // a suite's workers (T357): the PC's threads over the suite cap, worked out there, unless the caller set TEST_WORKERS
+  const shareThreads = o.kind === "suite" && env.TEST_WORKERS === undefined ? locks.cap : 0;
   // this job and the laptop's other live jobs, by "<host>:<pid>", so the PC can free a slot whose job is gone (T117)
   const me = `${os.hostname()}:${process.pid}`, live = jobs().filter((j) => j.pid !== process.pid && j.state !== "lost").map((j) => `${os.hostname()}:${j.pid}`);
-  const script = remoteScript({ cwdRel: path.relative(top, process.cwd()), cmd: o.cmd, env, out, slot, locks, label: o.label, job: me, live });
+  const script = remoteScript({ cwdRel: path.relative(top, process.cwd()), cmd: o.cmd, env, out, slot, locks, label: o.label, job: me, live, shareThreads });
   // ssh's stdin: a pipe kept open and never written, so the PC sees it end when this process or its ssh does (guardLines);
   // ssh's own messages go to a log (-E), so a dropped link (T284) is told from a command that exits 255, then shown
   const sshLog = path.join(lockDir(), `heavy-ssh-${process.pid}.log`);

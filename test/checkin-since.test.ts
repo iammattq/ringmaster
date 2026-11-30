@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { ringsSince } from "../core/checkin.mjs";
+import { newLine, ringsSince } from "../core/checkin.mjs";
 import { turnStart } from "../core/transcript.mjs";
 import { CORE, data, dir, env, guard, read, repo, state, write } from "./helpers/harness";
 
@@ -42,10 +42,33 @@ describe("the check-in rings only for what's newer than the PM's last turn (T202
     expect(guard({ transcript_path: turn(10) })).toBe("");
     expect(Date.parse(read(state + "/pm-turn.json").start)).toBe(turnStart(path.join(dir, "turn.jsonl")));
     expect(ring()).toBe("");
-    // a line newer than the turn's end (T221) rings, and brings the held one with it
+    // a line newer than the turn's end (T221) rings, and brings the held one with it; the first line names only the new one
     write(state + "/pm-turn.json", { ...read(state + "/pm-turn.json"), end: ago(5) });
     inbox("eng3", { at: ago(1), kind: "question", text: "which port?" });
-    expect(ring().split("\n")).toEqual(["eng2 done: T1 landed", "eng3 question: which port?"]);
+    expect(ring().split("\n")).toEqual(['new: eng3 question "which port?"', "eng2 done: T1 landed", "eng3 question: which port?"]);
+  });
+
+  it("the --ring output's first line names only what's new (T362): a card code, else the words; other lines short", () => {
+    expect(newLine(["eng3 done: T354: the bell rings once"])).toBe("new: eng3 done T354");
+    expect(newLine(["eng2 question: which port?", "eng1 blocked: needs an answer on D7", "alarm: PC down", "pr feature/x: PR #4's checks passed (https://x/4): it merges on the designer's answer"]))
+      .toBe('new: eng2 question "which port?"; eng1 blocked D7; alarm: PC down; pr feature/x: PR #4\'s checks passed: it merges on the designer\'s answer');
+    // a done the PM already had stays in the lines, but not in the first
+    write(data("inbox/eng2.jsonl"), "");
+    write(data("inbox/eng3.jsonl"), "");
+    write(state + "/pm-turn.json", { start: ago(30), end: ago(1), heard: { eng2: ago(4) } });
+    ring();
+    inbox("eng2", { at: ago(5), kind: "done", text: "T1 landed" });
+    inbox("eng3", { at: ago(0.5), kind: "done", text: "T2 landed" });
+    expect(ring().split("\n")).toEqual(["new: eng3 done T2", "eng2 done: T1 landed", "eng3 done: T2 landed"]);
+  });
+
+  it("a request copy Claude Code keeps in the transcript (api-request-blob, no time) doesn't hide the turn's prompt (T362)", () => {
+    const f = turn(10);
+    fs.appendFileSync(f, JSON.stringify({ type: "api-request-blob", hash: "ab12", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }, { type: "text", text: "Tool loaded." }] } }) + "\n");
+    expect(turnStart(f)).toBeGreaterThan(Date.now() - 11 * 60000);
+    expect(turnStart(f)).toBeLessThan(Date.now() - 9 * 60000);
+    guard({ transcript_path: f });
+    expect(Date.parse(read(state + "/pm-turn.json").start)).toBe(turnStart(f));
   });
 
   it("an /ask turn leaves the stamp as it was", () => {

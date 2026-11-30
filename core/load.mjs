@@ -1,8 +1,11 @@
 // The laptop pinned (T298): the watchdog's alarm when the laptop's CPU stays busier than it has cores. Its tick is
 // 5 minutes apart, so it can't see "3 minutes in a row" itself; the kernel's 5-minute load average is that window: from
 // idle, a load of 18 on 8 cores takes it over 8 in about 3 minutes, and it falls back under about 5 minutes after the
-// load drops. So the alarm is up while the 5-minute average is over the core count and gone the first tick it is back
-// under: nothing kept between ticks. It names the top processes by CPU, the designer's own only (`ps -U`), each with
+// load drops. One reading over was often a spike already gone by the time the PM looked (T365: 2 of the alarms in
+// four days), so the alarm needs two in a row: the 5-minute average over the core count at this tick and the last (the
+// watchdog keeps the last reading in STATE/laptop-load.json; one older than READING_GAP_MIN isn't the last tick, nor one under
+// READING_MIN_GAP_MIN old or in the future: a hand run just after a tick, or a clock set back). It is
+// gone the first tick the average is back under. It names the top processes by CPU, the designer's own only (`ps -U`), each with
 // its project, or project and member, when its folder is one of the machine's projects or their team worktrees.
 // Raised in the machine's Ringmaster project alone (`source` in the machine config), as the board's restarts are: the
 // laptop is the machine's, not a project's. Its `snooze` stays the same while it is up, so a Not now holds until it clears.
@@ -56,14 +59,25 @@ export function topProcs(projects = [], n = TOP, env = process.env) {
   });
 }
 
-/** The alarm, or null: up while the 5-minute load average is over the core count. */
+/** Two ticks apart at most: a reading older than this is from before a gap (the laptop asleep), not the last tick. */
+export const READING_GAP_MIN = 11;
+export const READING_MIN_GAP_MIN = 4;
+/** Whether the laptop is pinned (T365): this reading and the last one (`prev`, { at, load5, cores }) both over the core
+ *  count, the last between READING_MIN_GAP_MIN and READING_GAP_MIN old. */
+export function twoInARow(prev, { load5, cores }, now = Date.now()) {
+  const age = now - Number(prev?.at);
+  return load5 > cores && !!prev && prev.load5 > prev.cores && age >= READING_MIN_GAP_MIN * 60_000 && age <= READING_GAP_MIN * 60_000;
+}
+
+/** The alarm, or null: up while the 5-minute load average is over the core count (the watchdog asks only once
+ *  twoInARow holds). */
 export function pinnedItem({ load1, load5, cores }, procs = []) {
   if (!(load5 > cores)) return null;
   const top = procs.map(p => `${p.cmd}${p.owner ? ` (${p.owner})` : ""} ${Math.round(p.cpu)}%`);
   return {
     id: LOAD_ID,
     title: `Laptop pinned: load ${load5.toFixed(1)} on ${cores} cores${top.length ? `; top: ${top[0]}` : ""}`,
-    what: `The laptop's 5-minute load average is ${load5.toFixed(1)} (1-minute ${load1.toFixed(1)}) on ${cores} cores: it has been busier than it can keep up with for a few minutes. Most CPU: ${top.length ? top.join("; ") : "couldn't be read"}. Tests, suites, builds and captures belong on the PC (ringmaster heavy … --on pc), typechecks and lint in the laptop's one slot (ringmaster laptop …). This goes away once the load is back under ${cores}.`,
+    what: `The laptop's 5-minute load average is ${load5.toFixed(1)} (1-minute ${load1.toFixed(1)}) on ${cores} cores: it has been busier than it can keep up with at two checks in a row, 5 minutes apart. Most CPU: ${top.length ? top.join("; ") : "couldn't be read"}. Tests, suites, builds and captures belong on the PC (ringmaster heavy … --on pc), typechecks and lint in the laptop's one slot (ringmaster laptop …). This goes away once the load is back under ${cores}.`,
     commands: [`ps -U ${os.userInfo().username} -o pid,pcpu,args --sort=-pcpu | head -${TOP + 1}`],
     snooze: "laptop pinned",
     auto: "watchdog",

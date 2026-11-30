@@ -20,7 +20,8 @@ export function heavyE2E() {
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_")) e[k] = v;
     return {
       ...e, HEAVY_SSH: dir + "/ssh", RINGMASTER_PC: "pc-host", STUB_HOME: home, RINGMASTER_PROJECT: laptop, RINGMASTER_CONFIG: dir + "/machine.json",
-      HEAVY_LOCK_DIR: dir + "/locks", HEAVY_STATE: dir + "/state", RINGMASTER_STATE: dir + "/state", TEST_WORKERS: "", ...extra,
+      HEAVY_LOCK_DIR: dir + "/locks", HEAVY_STATE: dir + "/state", RINGMASTER_STATE: dir + "/state", TEST_WORKERS: "",
+      PATH: `${dir}/pc-bin:${process.env.PATH}`, ...extra,
     };
   };
   /** `ringmaster heavy` in the background: resolves with its output and exit code. */
@@ -70,6 +71,9 @@ if [ -n "$STUB_DROP" ] && [[ "$*" == *"$STUB_DROP_ON"* ]]; then
 fi
 cd "$STUB_HOME" && HOME="$STUB_HOME" exec bash -c "$*"
 `, { mode: 0o755 });
+    // the PC's threads (T357): the stub's "remote" command finds this nproc first
+    fs.mkdirSync(dir + "/pc-bin");
+    fs.writeFileSync(dir + "/pc-bin/nproc", "#!/bin/sh\necho 32\n", { mode: 0o755 });
     // the laptop's repo: a lockfile and a job that says where it ran and leaves a file in its --out
     fs.mkdirSync(laptop + "/.ringmaster");
     fs.writeFileSync(laptop + "/.ringmaster/config.json", JSON.stringify({ name: "proj", heavy: { repo: "proj" } }));

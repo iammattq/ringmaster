@@ -25,7 +25,7 @@ export function slotLocks() {
   };
   /** A job under slotLockLines that logs when it starts and holds its slot until `<home>/stop-<name>` exists: `tail` runs
    *  in the script's shell, `body` in the command (runLines, as a PC job's command runs). */
-  const job = (name: string, o: { kind: string; slots: number; cap?: number }, tail = "", body = "") =>
+  const job = (name: string, o: { kind: string; slots: number; cap?: number; project?: string }, tail = "", body = "") =>
     bash(["set -e", ...guardLines(), ...slotLockLines({ ...o, label: name }), `echo ${name} >> ${home}/started`, tail,
       ...runLines(["bash", "-c", `${body}\nuntil [ -e ${home}/stop-${name} ]; do sleep 0.05; done`])].join("\n"));
   const lockFds = (tag: string) => `for f in /proc/$$/fd/*; do t=$(readlink "$f"); case "$t" in *.lock) echo "${tag} \${f##*/}";; esac; done`;

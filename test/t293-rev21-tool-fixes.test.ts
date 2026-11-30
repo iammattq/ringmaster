@@ -161,40 +161,51 @@ describe("3. the Stop guard's stale-board line (core/pm-guard.mjs)", () => {
     const out = execFileSync("node", [CORE + "/pm-guard.mjs"], { input: "{}", env: { ...env(), RINGMASTER_PM: "1", SESSIONS_PROBE: dir + "/probe.json" }, encoding: "utf8" });
     return out ? (JSON.parse(out).reason as string) : "";
   };
+  // T363: a stale board with work running has its PM line refreshed by the harness (updated stamped now) instead of a send-back
+  const refreshed = () => Date.now() - Date.parse(JSON.parse(fs.readFileSync(data("team-status.json"), "utf8")).updated) < 60_000;
   const busy = [{ who: "eng1", now: "T293: the stale line" }];
 
-  it("still fires when a member has a now, and doesn't say to commit the board", () => {
+  it("counts a member with a now as work: the harness refreshes the board, and doesn't send the PM back (T363)", () => {
     board(40, busy);
     const g = guard();
-    expect(g).toContain("The board (.ringmaster/team-status.json) was last updated 40 min ago: set everyone's now/next from their real files and commits, and add anything shipped to done.");
-    expect(g).not.toContain("commit it");
+    expect(g).not.toContain("last updated");
+    expect(refreshed()).toBe(true);
   });
 
-  it("fires on an answer waiting for the PM, or a queued card with no hold; not on a held one", () => {
+  it("counts an answer waiting for the PM, or a queued card with no hold; not a held one", () => {
     board(40);
     write(data("decisions-answers.json"), { D9: "no" });
-    expect(guard()).toContain("last updated 40 min ago");
+    guard();
+    expect(refreshed()).toBe(true);
+    board(40);
     write(data("decisions-answers.json"), {});
     write(data("next.json"), [{ at: "t", text: "a", id: "T30", category: "harness" }]);
-    expect(guard()).toContain("last updated 40 min ago");
+    guard();
+    expect(refreshed()).toBe(true);
+    board(40);
     write(data("next.json"), [{ at: "t", text: "a", id: "T30", category: "harness", hold: { reason: "after the designer's pick", at: "t" } }]);
-    expect(guard()).not.toContain("last updated");
+    expect(guard()).toBe("");
+    expect(refreshed()).toBe(false);
   });
 
   it("with nothing running the board isn't stale, and a quiet spell doesn't count once work starts again", () => {
     board(313);
     expect(guard()).toBe("");
+    expect(refreshed()).toBe(false);
     // the morning: a member takes a card. The night isn't counted: the clock starts at the first turn end that sees it
     board(320, busy);
-    expect(guard()).not.toContain("last updated");
+    guard();
+    expect(refreshed()).toBe(false);
     const mark = JSON.parse(fs.readFileSync(dir + "/state/board-quiet.json", "utf8"));
     expect(Date.now() - Date.parse(mark.busySince)).toBeLessThan(60_000);
-    // 20 minutes of work later with the board untouched, it fires, saying both ages
+    // 20 minutes of work later with the board untouched, it's stale: refreshed
     write(dir + "/state/board-quiet.json", { busySince: new Date(Date.now() - 20 * 60_000).toISOString() });
-    expect(guard()).toContain("was last updated 320 min ago (20 min of it with work running)");
+    guard();
+    expect(refreshed()).toBe(true);
     // a board updated since counts from its update
     board(5, busy);
-    expect(guard()).not.toContain("last updated");
+    guard();
+    expect(JSON.parse(fs.readFileSync(data("team-status.json"), "utf8")).people.some((p: { who: string }) => p.who === "PM")).toBe(false);
   });
 
   it("an open member ask, or a member whose Claude the registry shows running, counts as work (review 1)", () => {
@@ -202,17 +213,21 @@ describe("3. the Stop guard's stale-board line (core/pm-guard.mjs)", () => {
     const fresh = () => fs.rmSync(dir + "/state/board-quiet.json", { force: true });
     board(40);
     expect(guard()).toBe("");
+    expect(refreshed()).toBe(false);
     // a member's question waiting on the PM
     write(data("inbox/eng1.jsonl"), JSON.stringify({ at: new Date().toISOString(), kind: "question", text: "Which way?" }) + "\n");
     fresh();
-    expect(guard()).toContain("was last updated 40 min ago");
+    guard();
+    expect(refreshed()).toBe(true);
     fs.rmSync(data("inbox/eng1.jsonl"));
+    board(40);
     expect(guard()).toBe("");
-    // a member working in its slot with no now on the board
+    // a member working in its slot with no now on the board: the one case the harness can't word (T363), named
     write(dir + "/state/sessions.json", { members: [{ name: "eng1", unit: "u1", tree: dir + "/proj-team/eng1", slot: true, started: Date.now() }] });
     write(dir + "/probe.json", { eng1: { unit: true, claude: 4242, status: "busy" } });
     fresh();
-    expect(guard()).toContain("was last updated 40 min ago");
+    expect(guard()).toContain("was last updated 40 min ago, and eng1 has a Claude running with no now on it");
+    expect(refreshed()).toBe(false);
     // its Claude gone (the slot free): quiet again
     write(dir + "/probe.json", { eng1: { unit: true, claude: null } });
     expect(guard()).toBe("");

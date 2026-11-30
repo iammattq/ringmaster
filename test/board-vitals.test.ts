@@ -128,4 +128,16 @@ describe("Restart anyway in the vitals (T172)", () => {
     // a handoff from another day names the day
     expect(forceWords({ ...stuck, handoffAt: Date.parse("2026-11-20T13:20:00") }).lost).toContain("written at 20 Nov 13:20.");
   });
+  // just after local midnight (T358): what was minutes ago is yesterday's and names its day; what is today's doesn't
+  it("at 00:05 local, a stuck spell and a handoff from before midnight name yesterday; one from 00:01 is a bare time", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 26, 0, 5));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const w = forceWords({ ...stuck, since: Date.now() - 7 * 60_000, handoffAt: Date.now() - 90 * 60_000 });
+    expect(w.why).toContain("in its window since 25 Nov 23:58 (");
+    expect(w.lost).toContain("since its handoff was written at 25 Nov 22:35.");
+    const today = forceWords({ ...stuck, since: new Date(2026, 10, 26, 0, 1).getTime(), handoffAt: new Date(2026, 10, 26, 0, 0).getTime() });
+    expect(today.why).toContain("in its window since 00:01 (");
+    expect(today.lost).toContain("since its handoff was written at 00:00.");
+  });
 });

@@ -211,9 +211,12 @@ describe("pm-guard", () => {
     expect(guard({})).toContain("eng1 silent");
   });
 
-  it("flags an old board, and reads the data folder the config names", () => {
-    write(data("team-status.json"), { updated: new Date(Date.now() - 40 * 60000).toISOString(), people: [{ who: "eng1", now: "T1: x" }] });
-    expect(guard({})).toContain("The board (.ringmaster/team-status.json) was last updated 40 min ago");
+  it("refreshes an old board's PM line itself, and reads the data folder the config names", () => {
+    write(data("team-status.json"), { updated: new Date(Date.now() - 40 * 60000).toISOString(), people: [{ who: "PM", now: "On T1 (eng1)", since: "2026-01-01T00:00:00.000Z" }, { who: "eng1", now: "T1: x" }] });
+    expect(guard({})).toBe("");
+    const b = read(data("team-status.json"));
+    expect(Date.now() - Date.parse(b.updated)).toBeLessThan(60_000);
+    expect(b.people[0]).toMatchObject({ who: "PM", now: "On T1 (eng1)", since: b.updated });
     config({ dataDir: "docs" });
     write(path.join(repo, "docs/decisions-answers.json"), { D9: "no" });
     write(path.join(repo, "docs/team-status.json"), { updated: new Date().toISOString(), people: [] });
@@ -304,5 +307,99 @@ describe("pm-guard", () => {
     expect(why).toContain("Tag v1 has no release (s9) second line");
     config({ extraGuards: ["guards/broken.mjs"] });
     expect(guard({})).toContain("The project's guard guards/broken.mjs failed");
+  });
+});
+
+describe("the PM's line on a stale board (T363)", () => {
+  const old = new Date(Date.now() - 40 * 60_000).toISOString();
+  const board = (people: object[]) => write(data("team-status.json"), { updated: old, people, done: [] });
+  const pmRow = () => read(data("team-status.json")).people.find((p: { who: string }) => p.who === "PM");
+
+  it("keeps the PM's words, with a new since, while every id they name is live", () => {
+    board([{ who: "PM", now: "Waiting on you: Merge for the check-in fix (D-T362m). T357 sharing the PC started (eng4)", since: old }, { who: "eng4", now: "T357: share the PC — starting" }]);
+    write(data("decisions.json"), { decide: [{ id: "D-T362m", title: "Merge for the check-in fix", q: "Merge?" }], look: [], run: [] });
+    expect(guard({})).toBe("");
+    const pm = pmRow();
+    expect(pm.now).toBe("Waiting on you: Merge for the check-in fix (D-T362m). T357 sharing the PC started (eng4)");
+    expect(Date.now() - Date.parse(pm.since)).toBeLessThan(60_000);
+  });
+
+  it("writes a plain line from what it knows when the PM's words name something gone, or nothing it can check", () => {
+    board([{ who: "PM", now: "Waiting on you: Merge for T340 (D-T340m)", since: old }, { who: "eng3 (Opus)", now: "T368: round 2" }, { who: "eng5", now: "T358 + T359: flaky tests" }, { who: "eng2" }]);
+    write(data("decisions.json"), { decide: [{ id: "D-T368", title: "Look B or C", q: "?" }, { id: "D9", title: "Old one", q: "?" }], look: [{ id: "L4", title: "The new header" }], run: [{ id: "P-eng7-1", title: "push", auto: "permission" }] });
+    write(data("decisions-answers.json"), { D9: "yes" });
+    write(data("next.json"), [{ at: "t", id: "T30", text: "a", category: "harness" }, { at: "t", id: "T31", text: "b", category: "harness", hold: { reason: "r", at: "t" } }]);
+    guard({});
+    expect(pmRow().now).toBe("Running: eng3 T368, eng5 T358+T359. Waiting on you: Look B or C (D-T368), The new header (L4). Answers to act on: D9. Queued, not started: T30.");
+    // words with no id in them can't be checked: the plain line too
+    board([{ who: "PM", now: "Reviewing eng3's work", since: old }, { who: "eng3", now: "T368: round 2" }]);
+    write(data("decisions.json"), { decide: [], look: [], run: [] });
+    write(data("decisions-answers.json"), {});
+    write(data("next.json"), []);
+    expect(guard({})).toBe("");
+    expect(pmRow().now).toBe("Running: eng3 T368.");
+  });
+
+  it("counts a finished id as gone, even when another card mentions it in passing (review 1)", () => {
+    const pm = { who: "PM", now: "T357 sharing the PC (eng4)", since: old };
+    const eng5 = { who: "eng5", now: "T358: retry the flaky tests after T357's merge" };
+    // merged: a done line names T357 in its final parenthetical
+    write(data("team-status.json"), { updated: old, people: [pm, eng5], done: ["Share the PC between projects (T357)"] });
+    guard({});
+    expect(pmRow().now).toBe("Running: eng5 T358.");
+    // finished on taken.json (merge or done marked it), no done line yet
+    write(data("team-status.json"), { updated: old, people: [pm, eng5], done: [] });
+    write(data("taken.json"), [{ id: "T357", text: "share the PC", finished: { by: "merge", at: old } }]);
+    guard({});
+    expect(pmRow().now).toBe("Running: eng5 T358.");
+    // unfinished, the same mention keeps the PM's words
+    write(data("team-status.json"), { updated: old, people: [pm, eng5], done: [] });
+    write(data("taken.json"), [{ id: "T357", text: "share the PC" }]);
+    guard({});
+    expect(pmRow().now).toBe("T357 sharing the PC (eng4)");
+  });
+
+  it("counts an id a queue item's branch carries as live", () => {
+    board([{ who: "PM", now: "Waiting on you: the merge for T360", since: old }, { who: "eng1", now: "T1: x" }]);
+    write(data("decisions.json"), { decide: [{ id: "D-x9", title: "Merge the header fix", q: "Merge?", branch: "fix/t360-header" }], look: [], run: [] });
+    guard({});
+    expect(pmRow().now).toBe("Waiting on you: the merge for T360");
+    // a branch that only starts the same (t3600) isn't it
+    write(data("decisions.json"), { decide: [{ id: "D-x9", title: "Merge the header fix", q: "Merge?", branch: "fix/t3600-header" }], look: [], run: [] });
+    board([{ who: "PM", now: "Waiting on you: the merge for T360", since: old }, { who: "eng1", now: "T1: x" }]);
+    guard({});
+    expect(pmRow().now).toBe("Running: eng1 T1. Waiting on you: Merge the header fix (D-x9).");
+  });
+
+  it("gives the board a PM row when it has none", () => {
+    board([{ who: "eng1", now: "T1: x" }]);
+    guard({});
+    expect(read(data("team-status.json")).people[0]).toMatchObject({ who: "PM", now: "Running: eng1 T1." });
+  });
+
+  it("still sends the PM back for a member whose Claude runs with no now, naming it, and leaves the board alone; not for a parked one", () => {
+    board([{ who: "PM", now: "On T1 (eng1)", since: old }, { who: "eng1", now: "T1: x" }, { who: "eng2" }]);
+    write(state + "/sessions.json", { members: [{ name: "eng2", unit: "u2", tree: dir + "/proj-team/eng2", slot: true, started: Date.now() }] });
+    write(dir + "/probe.json", { eng2: { unit: true, claude: 4242, status: "busy" } });
+    const g = guard({});
+    expect(g).toContain("The board (.ringmaster/team-status.json) was last updated 40 min ago, and eng2 has a Claude running with no now on it: set its now");
+    expect(read(data("team-status.json")).updated).toBe(old);
+    board([{ who: "PM", now: "On T1 (eng1)", since: old }, { who: "eng1", now: "T1: x" }, { who: "eng2", park: "waiting on levain" }]);
+    expect(guard({})).toBe("");
+    expect(pmRow().now).toBe("On T1 (eng1)");
+  });
+
+  it("a fresh board is left alone", () => {
+    write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "PM", now: "Gone T9", since: old }, { who: "eng1", now: "T1: x" }], done: [] });
+    expect(guard({})).toBe("");
+    expect(pmRow()).toMatchObject({ now: "Gone T9", since: old });
+  });
+});
+
+describe("lineIds (T363)", () => {
+  it("picks the id-like words: a capital first, a digit in it", async () => {
+    const { lineIds } = await import("../core/board/pm-line.mjs");
+    expect(lineIds("Waiting on you: Merge (D-T362m). T357 started (eng4), PM's v0.21.0 R-cut-v0.21.0, M6.")).toEqual(["D-T362m", "T357", "R-cut-v0.21.0", "M6"]);
+    expect(lineIds("")).toEqual([]);
   });
 });
