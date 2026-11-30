@@ -403,6 +403,10 @@ export function agentOf(p: Person, state: BoardState, live: Live | null) {
   const tree = p.tree ? live?.trees?.[p.tree] : undefined, proc = p.proc ? live?.procs?.[p.proc] : undefined;
   const pm = who === 'PM';
   const moving = s ? nowS - s.at < 30 : false;
+  // its Claude's own word (T348): mid-turn or running a Bash call is working, idle is idle, however long since the
+  // transcript last moved (a long command writes nothing to it); the PM's from its vitals. Unknown (no live Claude, a
+  // member on agy, a status it doesn't know): the transcript, worktree and watchdog readings decide, as before.
+  const turn = pm ? (live?.pm ? live.pm.state === 'working' : undefined) : s?.status === 'busy' || s?.status === 'shell' ? true : s?.status === 'idle' ? false : undefined;
   const lastChange = tree ? Math.min(nowS - tree.commitAt, tree.editedAt ? nowS - tree.editedAt : Infinity) : null;
   // the watchdog's word (a member waiting on its heavy job: its words, "working on the PC" or "waiting for PC", T96, T329), else the panel's
   // own reading of the worktree's last change
@@ -417,7 +421,7 @@ export function agentOf(p: Person, state: BoardState, live: Live | null) {
   const done = !blocked && !waiting && !asked && line?.kind === 'done';
   // parked by the PM on purpose (T101): held or waiting, idle, never silent
   const parked = !blocked && !waiting && !asked && !done && word === 'parked' ? w?.parked ?? p.park ?? 'held' : '';
-  const ring: RingState = done || parked ? 'idle' : word === 'silent' || word === 'stopped' ? 'silent' : moving || word === 'active' || !!w?.busy || (proc?.n ?? 0) > 0 ? 'active' : 'idle';
+  const ring: RingState = done || parked ? 'idle' : word === 'silent' || word === 'stopped' ? 'silent' : (turn ?? (moving || word === 'active')) || !!w?.busy || (proc?.n ?? 0) > 0 ? 'active' : 'idle';
   // the task: "B3: the settings page" → B3 and its title; "T23 · T29: …" → both codes. The codes themselves are the
   // server's (progress.members: the member's brief, then the run its line starts with), not the PM's wording
   const m = /^((?:[A-Z]{1,4}\d+[a-z]?\s*(?:[·,+&/]|and)?\s*)+):\s*(.*)$/.exec(p.now ?? '');
@@ -429,7 +433,7 @@ export function agentOf(p: Person, state: BoardState, live: Live | null) {
   const since = onItSince(pm ? [] : codes, state.progress?.started, p.since, stages.map(x => x.s));
   // what it waits on (T187): the server's reading (core/board/waiting.mjs), for its box
   const wait = state.waiting?.[who];
-  return { who, p, since, codes, stages, line, w, s, nowS, wait, tree, proc, pm, moving, lastChange, word, blocked, waiting, asked, done, parked, ring, ticket, title, version, agents: pm ? state.watch?.agents ?? [] : [], slots: (state.watch?.slots ?? []).filter(x => pm || x.member === who), codex: codexLine(codes, state.watch?.codex), allowance: w?.allowance || null, next: p.next?.length ?? 0 };
+  return { who, p, since, codes, stages, line, w, s, nowS, wait, tree, proc, pm, moving, turn, lastChange, word, blocked, waiting, asked, done, parked, ring, ticket, title, version, agents: pm ? state.watch?.agents ?? [] : [], slots: (state.watch?.slots ?? []).filter(x => pm || x.member === who), codex: codexLine(codes, state.watch?.codex), allowance: w?.allowance || null, next: p.next?.length ?? 0 };
 }
 export type Agent = ReturnType<typeof agentOf>;
 
@@ -505,7 +509,7 @@ export function AgentDetails({ a }: { a: Agent }) {
     : a.word === 'at a prompt' ? 'At a permission prompt'
     : a.waiting ? <>Waiting on you · asked <N><RelativeTime at={a.line!.at} /></N> ago</>
     : a.asked ? <>Asked the PM <N><RelativeTime at={a.line!.at} /></N> ago</>
-    : a.pm && a.moving ? 'Active, mid-turn'
+    : a.pm && (a.turn ?? a.moving) ? 'Active, mid-turn'
     : a.word[0]!.toUpperCase() + a.word.slice(1);
   const rows: [string, ReactNode][] = [
     ['Status', status],

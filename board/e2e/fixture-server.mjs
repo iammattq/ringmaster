@@ -161,7 +161,9 @@ server.on('upgrade', (req, socket) => {
   c.send(JSON.stringify({ type: 'state', state: states[nameOf(url)] }));
 });
 // the pulse every few seconds, as the real server sends it (T173: the page takes a silent socket for a dead one); this
-// stand-in has no live data, so it carries none (FIXTURE_PULSE_MS=0: no pulse)
+// stand-in has no live data, so it carries none (FIXTURE_PULSE_MS=0: no pulse); FIXTURE_LIVE names a JSON file of one
+// (core/types.d.ts, Live), sent with its `at` stamped now (T348: a member's Claude status)
 const pulseMs = Number(process.env.FIXTURE_PULSE_MS ?? 3000);
-if (pulseMs > 0) setInterval(() => { for (const c of clients.keys()) c.send(JSON.stringify({ type: 'pulse', live: null })); }, pulseMs).unref();
+const liveOf = () => (process.env.FIXTURE_LIVE ? { ...JSON.parse(fs.readFileSync(process.env.FIXTURE_LIVE, 'utf8')), at: Math.round(Date.now() / 1000) } : null);
+if (pulseMs > 0) setInterval(() => { for (const c of clients.keys()) c.send(JSON.stringify({ type: 'pulse', live: liveOf() })); }, pulseMs).unref();
 server.listen(port, '127.0.0.1', () => console.log(`fixture board: http://localhost:${server.address().port}`));

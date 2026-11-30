@@ -1,6 +1,6 @@
 // T184: the usage popover's words (board/src/usage.ts), as Omarchy's agents panel writes them.
 import { describe, expect, it } from "vitest";
-import { agentsOf, dayLabel, duration, limitsAgeText, limitsAt, parseUsage, percentText, resetText, tokens, topLimit, updatedText, type Usage, type UsageRecord } from "../board/src/usage";
+import { agentsOf, dayLabel, duration, limitsAgeText, limitsAt, parseUsage, percentText, resetText, tokens, agentTops, updatedText, usageLabel, type Usage, type UsageRecord } from "../board/src/usage";
 
 const NOW = new Date(2026, 10, 25, 14, 0, 0).getTime(); // Wed 25 Nov, 2 pm local
 const at = (ms: number) => new Date(NOW + ms).toISOString();
@@ -73,11 +73,21 @@ describe("limits and the icon's ring", () => {
   it("a window that reset since the record was read reads 0%, no reset", () => {
     expect(limitsAt(usage.codex!, NOW + 31 * M)).toEqual([{ title: "Session", percent: 0, resetsAt: null }]);
   });
-  it("the ring is the fullest limit across both agents, until it resets", () => {
-    expect(topLimit(usage, NOW)).toEqual({ agent: "Codex", limit: usage.codex!.limits[0] });
-    expect(topLimit(usage, NOW + 31 * M)?.limit).toMatchObject({ title: "Weekly", percent: 0.67 });
-    expect(topLimit({ claude: null, codex: null }, NOW)).toBeNull();
-    expect(topLimit(null, NOW)).toBeNull();
+  it("each agent's ring is its own fullest limit, until it resets (T349)", () => {
+    expect(agentTops(usage, NOW)).toEqual([
+      { key: "claude", agent: "Claude Code", limit: usage.claude!.limits[0] },
+      { key: "codex", agent: "Codex", limit: usage.codex!.limits[0] },
+    ]);
+    expect(agentTops(usage, NOW + 31 * M).map(t => t.limit?.percent)).toEqual([0.67, 0]);
+    expect(agentTops({ claude: null, codex: usage.codex }, NOW).map(t => t.key)).toEqual(["codex"]);
+    expect(agentTops({ claude: rec({ limits: [] }), codex: null }, NOW)).toEqual([{ key: "claude", agent: "Claude Code", limit: null }]);
+    expect(agentTops({ claude: null, codex: null }, NOW)).toEqual([]);
+    expect(agentTops(null, NOW)).toEqual([]);
+  });
+  it("the button's label names each agent's ring (T349)", () => {
+    expect(usageLabel(agentTops(usage, NOW))).toBe("Usage: Claude Code 67% of weekly, Codex 95% of session");
+    expect(usageLabel(agentTops({ claude: null, codex: usage.codex }, NOW))).toBe("Usage: Codex 95% of session");
+    expect(usageLabel(agentTops({ claude: rec({ limits: [] }), codex: usage.codex }, NOW))).toBe("Usage: Claude Code no limits, Codex 95% of session");
   });
   it("the agents are those with a record, Claude first", () => {
     expect(agentsOf(usage).map(a => a.key)).toEqual(["claude", "codex"]);

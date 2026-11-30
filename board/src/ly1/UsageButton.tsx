@@ -8,7 +8,7 @@
 // ../usage.ts; the server reads Omarchy's files (core/board/usage.mjs).
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, ProgressBar, ProgressRing } from '@levain/ui-react';
 import { Fragment } from 'react';
-import { agentsOf, dayLabel, limitsAgeText, limitsAt, percentText, resetText, tokens, topLimit, updatedText, URGENT, useUsage, type UsageRecord } from '../usage';
+import { agentsOf, dayLabel, limitsAgeText, limitsAt, percentText, resetText, tokens, agentTops, updatedText, URGENT, usageLabel, useUsage, type Usage, type UsageRecord } from '../usage';
 import { HeadPopover } from './HeadPopover';
 
 // levain's type-* classes bring their own colour and sit outside Tailwind's layers, so a text-[…] class loses to them:
@@ -72,12 +72,25 @@ function Agent({ rec, now }: { rec: UsageRecord; now: number }) {
 
 export function UsageButton() {
   const { usage, now } = useUsage();
+  return <UsageView usage={usage} now={now} />;
+}
+
+/** The button and popover for given records (the tests render this). */
+export function UsageView({ usage, now }: { usage: Usage | null; now: number }) {
   const agents = agentsOf(usage);
   if (!agents.length) return null;
-  const top = topLimit(usage, now);
-  const urgent = !!top && top.limit.percent >= URGENT;
-  const icon = <ProgressRing size="xs" value={(top?.limit.percent ?? 0) * 100} tone={urgent ? 'danger' : 'default'} decorative className="size-4" />;
-  const label = top ? `Usage: ${percentText(top.limit.percent)} of ${top.agent}'s ${top.limit.title.toLowerCase()} limit` : 'Usage';
+  const tops = agentTops(usage, now);
+  const urgent = tops.some(t => (t.limit?.percent ?? 0) >= URGENT);
+  const icon = (
+    <span data-usage-rings className="flex items-center gap-3xs">
+      {tops.map(({ key, limit }) => {
+        // levain's ring passes no data- attributes: the checks read each ring's data-tone, in order
+        const hot = (limit?.percent ?? 0) >= URGENT;
+        return <ProgressRing key={key} size="xs" value={(limit?.percent ?? 0) * 100} tone={hot ? 'danger' : 'default'} decorative className="size-4" />;
+      })}
+    </span>
+  );
+  const label = usageLabel(tops);
   return (
     <HeadPopover icon={icon} label={label} title="Usage against your limits" side="right" menu="usage" data-usage={urgent ? 'urgent' : 'ok'}>
       {agents.map(({ key, rec }, i) => (
