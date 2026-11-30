@@ -138,7 +138,7 @@ export type HeldSlot = { pid: number; label: string; kind: string | null; machin
 
 /** What a worktree shows right now, read from git every few seconds. Times are seconds since the epoch. */
 export type Pulse = { commitAt: number; branch: string; subject: string; dirty: number; editedAt: number }
-export type Live = { at: number; trees: Record<string, Pulse>; /** By a person's `proc` pattern: how many such processes run now, and for how long the oldest has (seconds). */ procs?: Record<string, { n: number; secs: number }>; /** By a person's tag: tokens on the current item, and when their session's transcript last moved (seconds). */ sessions?: Record<string, { tokens: number; at: number }>; /** The PM's vitals, fresh each pulse (null: no PM running, or unreadable). */ pm?: PmVitals | null }
+export type Live = { at: number; trees: Record<string, Pulse>; /** By a person's `proc` pattern: how many such processes run now, and for how long the oldest has (seconds). */ procs?: Record<string, { n: number; secs: number }>; /** By a person's tag: tokens on the current item, when their session's transcript last moved (seconds), and what its live Claude is doing (T348: Claude Code's status, "busy" mid-turn, "shell" running a Bash call, "idle"; absent with no live Claude). */ sessions?: Record<string, { tokens: number; at: number; status?: string }>; /** The PM's vitals, fresh each pulse (null: no PM running, or unreadable). */ pm?: PmVitals | null }
 /** The PM's vitals for the header (T31): its state, since when (ms; the timer counts from it, D274), its context in
  *  tokens (null when the transcript can't be read), and its conversation's cost so far in $ (D303; null when a model is
  *  unpriced or the transcript unreadable). */

@@ -27,7 +27,8 @@ import { liveSessions } from "../sessions.mjs";
 import { replyCost } from "../stats.mjs";
 import { lastContext } from "../transcript.mjs";
 
-const STATES = { busy: "working", idle: "idle" };
+// "shell": a Bash call running mid-turn (T348), still working
+const STATES = { busy: "working", shell: "working", idle: "idle" };
 
 /** The transcript's context, read again only when the file changed (the pulse asks every few seconds). */
 const cache = new Map();

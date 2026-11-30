@@ -1,11 +1,14 @@
 // The board's live pulse (core/types.d.ts, Live): what each person's worktree shows right now (last commit, branch,
-// uncommitted files and the newest edit) and their session's context size and last move, from its Claude transcript;
+// uncommitted files and the newest edit) and their session's context size and last move, from its Claude transcript,
+// and what its Claude is doing (T348: Claude Code's own status, "busy" mid-turn, "shell" while a Bash call runs, "idle");
 // and the PM's vitals for the header (T31).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { stateFor, treeAt } from "../paths.mjs";
 import { readJson } from "../queue-lib.mjs";
+import { liveSessions } from "../sessions.mjs";
 import { lastContext } from "../transcript.mjs";
 import { pmVitals } from "./pm.mjs";
 
@@ -31,6 +34,16 @@ function session(dir) {
   return { tokens, at: Math.round(newest.m / 1000) };
 }
 
+/** What the live Claude in a folder is doing (T348): Claude Code's ~/.claude/sessions/<pid>.json `status` ("busy",
+ *  "shell", "idle"): any working one's (a newer idle Claude in the same folder, a `claude -p` by hand, never hides an
+ *  older one mid-command), else the newest's; undefined with none or no status. A Bash call writes nothing to the
+ *  transcript while it runs, so the transcript's last move can't tell a long command from an idle session; this can. */
+function statusIn(dir, live) {
+  const at = path.resolve(dir);
+  const here = live.filter(x => path.resolve(x.cwd) === at && typeof x.status === "string").sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0));
+  return (here.find(x => x.status === "busy" || x.status === "shell") ?? here[0])?.status;
+}
+
 /** A member on agy (T235): its conversation's transcript (core/agy-member.mjs, transcriptOf), from the project's own
  *  registry; else null. */
 function agySession(rec) {
@@ -45,14 +58,18 @@ export function pulse(p) {
   const work = readJson(p.board, { people: [] });
   const last = readJson(`${stateFor(p.name)}/sessions.json`, {}).last ?? {};
   const live = { at: Math.round(Date.now() / 1000), trees: {}, sessions: {}, pm: pmVitals(p) };
+  let claudes = [];
+  try { claudes = liveSessions(); } catch {}
   for (const x of work.people ?? []) {
     if (!x.tree) continue;
     // keyed by the row's own `tree` (the page looks it up by that), read at its full path (T311: rows are relative)
     const dir = treeAt(x.tree, p.project);
     const t = tree(dir);
     if (t) live.trees[x.tree] = t;
-    const s = agySession(last[x.who.split(" ")[0]]) ?? session(dir);
-    if (s) live.sessions[x.who.split(" ")[0]] = s;
+    const agy = agySession(last[x.who.split(" ")[0]]);
+    const s = agy ?? session(dir);
+    const status = agy ? undefined : statusIn(dir, claudes);
+    if (s) live.sessions[x.who.split(" ")[0]] = status ? { ...s, status } : s;
   }
   return live;
 }

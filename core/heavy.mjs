@@ -29,6 +29,9 @@
 //   whole when it ends, fails, or the ssh drops (the PC script watches its stdin, a pipe the laptop holds open), servers
 //   it started included; and a PC slot held by a job whose laptop side is gone is freed by the next job that wants one,
 //   logged in <pcLockDir>/freed.log. See guardLines, runLines and reapLines.
+// - Stopping a running job on the laptop (SIGINT, SIGTERM, SIGHUP to its pid, or its terminal closing) stops its child
+//   too: ssh for a PC job, so the PC side's watcher sees its stdin end and stops the job; then the laptop's slot and the
+//   job's card go, and heavy exits 128 + the signal (130, 143, 129) (T350). See stopRunning.
 // - A slot held by a job whose branch has merged into main is freed (T121): the watchdog stops the job's laptop side,
 //   which stops its PC side, and logs it. See mergedJobs and freeMerged. Its watch.json lists every held slot (heldSlots).
 // - A PC job's link is kept alive (T284): its own ssh connection (never a shared ControlMaster), asking the PC every
@@ -228,8 +231,8 @@ export async function acquire(machines, slotsOf, label, bench, { once = false } 
   const tickets = new Map();
   const dropAll = () => { for (const [m, t] of tickets) dropTicket(m, t); tickets.clear(); };
   const onSignal = (code) => () => { dropAll(); process.exit(code); };
-  const sigint = onSignal(130), sigterm = onSignal(143);
-  process.on("exit", dropAll); process.on("SIGINT", sigint); process.on("SIGTERM", sigterm);
+  const sigint = onSignal(130), sigterm = onSignal(143), sighup = onSignal(129);
+  process.on("exit", dropAll); process.on("SIGINT", sigint); process.on("SIGTERM", sigterm); process.on("SIGHUP", sighup);
   const placeOf = (m) => line(m).indexOf(tickets.get(m)) + 1;
   try {
     for (const m of machines) tickets.set(m, takeTicket(m));
@@ -250,7 +253,7 @@ export async function acquire(machines, slotsOf, label, bench, { once = false } 
     }
   } finally {
     dropAll();
-    process.off("exit", dropAll); process.off("SIGINT", sigint); process.off("SIGTERM", sigterm);
+    process.off("exit", dropAll); process.off("SIGINT", sigint); process.off("SIGTERM", sigterm); process.off("SIGHUP", sighup);
   }
 }
 
@@ -613,12 +616,33 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
   return lines.join("\n");
 }
 
-/** Runs a program with the terminal's output, resolving with its exit code (Ctrl-C reaches the job, not us). */
+/**
+ * A running job stopped on the laptop (T350): SIGINT, SIGTERM or SIGHUP to this process, or its terminal closing. The
+ * job's child (ssh for a PC job, the command for a laptop one) gets the same signal, SIGKILL if it's still there after
+ * STOP_GRACE_MS; ssh ending closes the PC side's stdin, so its watcher stops the job and frees its slot there (guardLines).
+ * `stopped` is the exit code heavy then ends with: 128 + the signal's number.
+ */
+const STOP_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
+const STOP_GRACE_MS = 5000;
+let running = null, stopped = 0;
+function stopRunning(sig) {
+  if (stopped) return;
+  stopped = STOP_CODES[sig];
+  console.error(`ringmaster heavy: stopped (${sig}); stopping the job`);
+  const c = running;
+  if (!c) return; // between children (pushing to the pc): run() starts nothing more
+  try { c.kill(sig); } catch {}
+  setTimeout(() => { if (running === c) try { c.kill("SIGKILL"); } catch {} }, STOP_GRACE_MS).unref();
+}
+
+/** Runs a program with the terminal's output, resolving with its exit code (Ctrl-C reaches the job too). */
 function run(bin, args, opts = {}) {
   return new Promise((resolve) => {
+    if (stopped) return resolve(stopped);
     const c = spawn(bin, args, { stdio: "inherit", ...opts });
-    c.on("error", (e) => { console.error(`ringmaster heavy: ${bin}: ${e.message}`); resolve(127); });
-    c.on("exit", (code, sig) => resolve(code ?? (sig ? 128 + (os.constants.signals[sig] ?? 0) : 1)));
+    running = c;
+    c.on("error", (e) => { if (running === c) running = null; console.error(`ringmaster heavy: ${bin}: ${e.message}`); resolve(127); });
+    c.on("exit", (code, sig) => { if (running === c) running = null; resolve(code ?? (sig ? 128 + (os.constants.signals[sig] ?? 0) : 1)); });
   });
 }
 
@@ -653,6 +677,7 @@ async function runPc(o, pc, top, slot, lostCard) {
   try { said = fs.readFileSync(sshLog, "utf8"); } catch {}
   rm(sshLog);
   if (said) process.stderr.write(said);
+  if (stopped) return stopped; // stopped on the laptop (T350): its ssh's exit isn't a lost link, and nothing comes back
   if (linkLost(code, said)) {
     const words = lostWords((Date.now() - t0) / 1000);
     console.error(`ringmaster heavy: ${words}: the link dropped, so the job's state there is unknown. Check the PC answers (ssh ${host()} uptime), then run it again. Exit ${LOST_PC}.`);
@@ -764,7 +789,7 @@ async function main() {
   const got = await acquire(machines, slotsOf, o.label, o.kind === "bench").catch((e) => { if (e.gaveUp) giveUp(); throw e; });
   console.log(`on ${got.machine}: ${got.machine === c.machine ? c.reason : "pc busy" + (o.kind ? `, ${o.kind}` : "")}`);
   if (got.machine === "pc" && !o.out) console.error("ringmaster heavy: no --out, so only the output and exit code come back; files the job writes stay on the pc");
-  process.on("SIGINT", () => {}); process.on("SIGTERM", () => {});
+  for (const sig of Object.keys(STOP_CODES)) process.on(sig, () => stopRunning(sig));
   const release = got.release;
   c.machine = got.machine;
   try { noteJob({ machine: got.machine, state: "running" }); } catch {}
@@ -772,7 +797,8 @@ async function main() {
   let code;
   try {
     code = c.machine === "pc" ? await runPc(o, pc, top, got.slot, lostCard) : await run(o.cmd[0], o.cmd.slice(1), { env: { ...process.env, HEAVY_MACHINE: "laptop" } });
-    if (o.kind === "bench" && o.out) tagBench(path.resolve(o.out), c.machine, { ...(top ? { commit: git(["rev-parse", "HEAD"], { cwd: top }) } : {}), ...(c.machine === "pc" && pc.renderer ? { renderer: pc.renderer } : {}) });
+    if (stopped) code = stopped;
+    if (o.kind === "bench" && o.out && !stopped) tagBench(path.resolve(o.out), c.machine, { ...(top ? { commit: git(["rev-parse", "HEAD"], { cwd: top }) } : {}), ...(c.machine === "pc" && pc.renderer ? { renderer: pc.renderer } : {}) });
   } finally { release(); }
   console.log(recordTime({ at: new Date().toISOString(), machine: c.machine, kind: o.kind, label: o.label, cmd: o.cmd.join(" "), secs: (Date.now() - t0) / 1000, code }));
   process.exit(code);

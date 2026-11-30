@@ -128,7 +128,7 @@ export function alerts(root, { stack = true } = {}) {
 
 /**
  * Whether a project is working now (T38, D293): its PM mid-turn (core/board/pm.mjs), or any member's live Claude session
- * busy (the status core/sessions.mjs reads, as the member card's Active ring does). A member is a live session whose
+ * busy or running a Bash call ("shell", T348: the status core/sessions.mjs reads, as the member card's Active ring does). A member is a live session whose
  * folder is in the project's team folder. No session or no data is idle, never a guess.
  */
 export function working(root) {
@@ -136,7 +136,7 @@ export function working(root) {
     const p = projectPaths(root);
     if (pmVitals(p)?.state === "working") return true;
     const team = p.team ? p.team + "/" : "";
-    return Boolean(team) && liveSessions().some(s => s.status === "busy" && path.resolve(s.cwd).startsWith(team));
+    return Boolean(team) && liveSessions().some(s => (s.status === "busy" || s.status === "shell") && path.resolve(s.cwd).startsWith(team));
   } catch { return false; }
 }
 

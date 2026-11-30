@@ -40,12 +40,13 @@ export const agentsOf = (u: Usage | null) => (u ? (['claude', 'codex'] as const)
 export const limitsAt = (rec: UsageRecord, now: number): UsageLimit[] =>
   rec.limits.map(l => (l.resetsAt && Date.parse(l.resetsAt) <= now ? { ...l, percent: 0, resetsAt: null } : l));
 
-/** The fullest limit across every agent (what the icon's ring shows), or null with none. */
-export function topLimit(u: Usage | null, now: number) {
-  let top: { agent: string; limit: UsageLimit } | null = null;
-  for (const { rec } of agentsOf(u)) for (const limit of limitsAt(rec, now)) if (!top || limit.percent > top.limit.percent) top = { agent: rec.name, limit };
-  return top;
-}
+/** Each agent's fullest limit as of `now`, in the popover's order (T349: a ring per agent); null for one with no limits. */
+export const agentTops = (u: Usage | null, now: number) =>
+  agentsOf(u).map(({ key, rec }) => ({ key, agent: rec.name, limit: limitsAt(rec, now).reduce<UsageLimit | null>((top, l) => (!top || l.percent > top.percent ? l : top), null) }));
+
+/** The icon's accessible name: "Usage: Claude Code 67% of weekly, Codex 12% of session". */
+export const usageLabel = (tops: ReturnType<typeof agentTops>) =>
+  'Usage: ' + tops.map(t => (t.limit ? `${t.agent} ${percentText(t.limit.percent)} of ${t.limit.title.toLowerCase()}` : `${t.agent} no limits`)).join(', ');
 
 /** "67%" */
 export const percentText = (p: number) => Math.round(p * 100) + '%';
