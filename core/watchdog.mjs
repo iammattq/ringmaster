@@ -11,8 +11,12 @@
 // a lock while a long job runs names the lock files in its config, `busyFiles` (a glob on the file name, e.g.
 // "/tmp/locks/heavy*.who"); a person whose name starts one of those files' text is busy, not silent. So is a person
 // with a `ringmaster heavy` job started from its worktree, waiting for a slot or running (heavy.mjs's job cards, T96):
-// its watch.json entry says so ("waiting for the PC", "tests running on the PC"); a job waiting or running past an hour
-// no longer covers it, and the silent alarm comes back naming the job. A job whose link to the PC dropped (T284, its card
+// its watch.json entry says so ("waiting for the PC", "tests running on the PC"). A waiting job covers it up to 3 hours:
+// it's in the PC's line, not hung, and the slot's holder has its own alarm at 2 hours (below); the 3 hours catch a slot
+// held by something with no card (CI, a leftover ~/.heavy-slots lock), which raises no such alarm. A running job
+// covers it within its usual length (T365): twice the median of its label's last 5 runs on that machine in
+// heavy-times.jsonl (any exit but a lost link, 255 or 76), at least 10 minutes; a label with no runs, an hour. Past that
+// the silent alarm comes back naming the job. A job whose link to the PC dropped (T284, its card
 // marked lost) covers nothing: its entry says "lost the PC after 41 min" with `lost: true`, for the PM to restart it,
 // and the silent alarm names it. A job never hides a closed window or a permission
 // prompt. Whether a session sits at a permission prompt comes from the machine's `promptStates` folder (a desktop
@@ -44,8 +48,9 @@
 // A heavy job that has held a slot (running) for 2 hours raises its own alarm, W-slot-<pid>, naming the job
 // and its member (T117).
 //
-// The laptop pinned (T298, core/load.mjs): while its 5-minute load average is over its core count, one alarm,
-// W-laptop-load, naming the top 5 processes by CPU and whose they are; gone the first tick the average is back under.
+// The laptop pinned (T298, core/load.mjs): while its 5-minute load average is over its core count at two ticks in a row
+// (T365: one reading was often a spike already over), one alarm, W-laptop-load, naming the top 5 processes by CPU and
+// whose they are; gone the first tick the average is back under. The last reading is in STATE/laptop-load.json.
 //
 // The designer's answers left unrung 5 minutes (T124): one alarm, W-unrung, until each rings or is answered.
 //
@@ -82,7 +87,7 @@ import { redItem, redRun } from "./suite.mjs";
 import { briefCodes, leadingCodes } from "./board/progress.mjs";
 import { unrungAnswers, unrungItem } from "./doorbell-check.mjs";
 import { boardHandovers, incident, watchIncidents } from "./metrics-events.mjs";
-import { laptopLoad, pinnedItem, topProcs } from "./load.mjs";
+import { laptopLoad, pinnedItem, topProcs, twoInARow } from "./load.mjs";
 import { DATA } from "./paths.mjs";
 import { summary as codexSummary } from "./codex.mjs";
 import { agyOf, allowanceWords } from "./agy-member.mjs";
@@ -94,8 +99,12 @@ needProject();
 const MAC = (process.env.RINGMASTER_OS || process.platform) === "darwin";
 const BOARD_AGENT = { name: agentLabel("board"), count: "runs" };
 const SILENT_MIN = 15;
-// a heavy job covers its member this long; past it, the job may be hung
+// a running heavy job with no past runs of its label covers its member this long; past it, the job may be hung
 const JOB_MAX_MIN = 60;
+// one with past runs (T365): twice their median, at least this long
+const JOB_MIN_MIN = 10;
+// a waiting one (T365): longer than a slot's holder is let run (2 hours) before its own alarm, with room to spare
+const WAIT_MAX_MIN = 180;
 // the PM at a prompt this long is flagged (T171)
 const PM_PROMPT_MIN = 5;
 const now = Date.now();
@@ -136,6 +145,21 @@ function jobOf(tree) {
 // heavy's record of past runs, read once a tick and only when a job runs on the PC
 let pastCache = null;
 const runsSoFar = () => (pastCache ??= pastRuns());
+/** A running job's usual length in seconds (T365): the median of its label's last 5 runs on its machine, any exit but a
+ *  lost link (255, 76), so a capture that checked and failed still counts; null when the label has none. */
+function usualSecs(runs, { label, machine }) {
+  const s = (runs ?? []).filter(r => r?.label === label && r.machine === machine && Number.isFinite(r.secs) && r.code !== 255 && r.code !== 76)
+    .slice(-5).map(r => r.secs).sort((a, b) => a - b), mid = s.length >> 1;
+  return !s.length ? null : s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+/** How long a job covers its member's silence, in minutes, and the words for its alarm once past it (T365, above). */
+function jobLimit(j) {
+  if (j.state === "waiting") return { mins: WAIT_MAX_MIN, words: "past the 3 hours a job may wait for a slot" };
+  const usual = usualSecs(runsSoFar(), j);
+  if (usual === null) return { mins: JOB_MAX_MIN, words: "past the hour a job normally takes" };
+  const u = Math.max(1, Math.round(usual / 60));
+  return { mins: Math.max(JOB_MIN_MIN, (2 * usual) / 60), words: `past twice its usual ${u} min` };
+}
 /** A waiting job's place in the PC's line (its ticket's pid), or undefined. */
 function placeOf(pid) {
   const i = pcLine("pc").findIndex((t) => Number(t.split("-")[1]) === pid);
@@ -259,7 +283,8 @@ for (const p of board.people ?? []) {
   const state = !p.now ? "idle" : done ? "done" : !alive ? "stopped" : prompt ? "at a prompt" : parked ? "parked" : quiet < 5 ? "active" : quiet < SILENT_MIN ? "quiet" : "silent";
   const job = jobOf(p.tree);
   // it covers silence only: a member whose Claude exited, or at a permission prompt, still raises that alarm
-  const jobOk = !!job && job.state !== "lost" && job.mins < JOB_MAX_MIN && alive && !prompt;
+  const limit = job && job.state !== "lost" ? jobLimit(job) : null;
+  const jobOk = !!limit && job.mins < limit.mins && alive && !prompt;
   const lostJob = job?.state === "lost" ? job : null;
   const isBusy = jobOk || busy.some((h) => h.toLowerCase().startsWith(name.toLowerCase()));
   // a shell of its Claude's waiting over an hour (T117): one line under its card, each shell once; not after its done
@@ -276,7 +301,7 @@ for (const p of board.people ?? []) {
     const why = !alive ? (agy ? "its agy run has ended without a done (each agy run is one headless turn)" : `its Claude process isn't running (${tmux ? "its tmux session was closed" : "the window was closed"} or crashed)`)
       : prompt ? `it is waiting at a permission prompt${asked ? ` to run: ${asked}` : ""}${ask ? ` (Allow or Deny it on the board, ${ask.id}, or ${tmux ? "in its tmux session" : "in its window"})` : ""}`
       : lostJob ? `its ${job.kind || "heavy"} job ${job.label} ${job.words} (ringmaster heavy exited 76): check the PC answers, then run it again`
-      : job ? `its ${job.kind || "heavy"} job ${job.label} has been ${job.state} ${job.mins} minutes, past the hour a job normally takes: it may be hung (ringmaster heavy, pid ${job.pid})`
+      : job ? `its ${job.kind || "heavy"} job ${job.label} has been ${job.state} ${job.mins} minutes, ${limit?.words}: it may be hung (ringmaster heavy, pid ${job.pid})`
       : "it may be at a usage limit, waiting for an answer, or stuck";
     memberAlarms.add(`W-${name}`);
     runs.push({
@@ -300,10 +325,16 @@ for (const p of board.people ?? []) {
 // A heavy job holding a slot over 2 hours (T117, heavy.mjs longSlots): one alarm per job, naming it and its member.
 runs.push(...longSlots(heavyJobs, memberOf, now));
 
-// The laptop pinned (T298, core/load.mjs): the 5-minute load average over the core count, naming the top processes by
-// CPU; in the machine's Ringmaster project alone, the laptop being the machine's.
+// The laptop pinned (T298, core/load.mjs): the 5-minute load average over the core count at this tick and the last
+// (T365), naming the top processes by CPU; in the machine's Ringmaster project alone, the laptop being the machine's.
 if (MACHINE.source && real(MACHINE.source) === real(PROJECT)) {
-  try { const load = laptopLoad(); const item = pinnedItem(load, load.load5 > load.cores ? topProcs(MACHINE.projects ?? []) : []); if (item) runs.push(item); }
+  try {
+    const load = laptopLoad(), file = `${STATE}/laptop-load.json`;
+    const pinned = twoInARow(readJson(file, null), load, now);
+    if (!process.argv.includes("--dry")) { fs.mkdirSync(STATE, { recursive: true }); writeJson(file, { at: now, ...load }); }
+    const item = pinned ? pinnedItem(load, topProcs(MACHINE.projects ?? [])) : null;
+    if (item) runs.push(item);
+  }
   catch (e) { console.error("watchdog: the laptop's load not read:", e); }
 }
 

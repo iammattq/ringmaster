@@ -60,7 +60,9 @@ describe("ringmaster eval", () => {
       g("init", "-q", "-b", "main"); g("config", "user.name", "T"); g("config", "user.email", "t@example.com");
       fs.writeFileSync(`${src}/a.txt`, "base\n"); g("add", "."); g("commit", "-q", "-m", "base");
       fs.writeFileSync(`${dir}/card.json`, "{}");
-      const card = { id: "T9", idea: "x", images: [], base: g("rev-parse", "HEAD"), file: `${dir}/card.json` };
+      // the run's tmux server is named for the card, run and minute only (rmeval-T9-1-<minute>), so two suites on one
+      // machine in the same minute shared it and the second's new-session failed (T358): an id of this process's own
+      const card = { id: `T9${process.pid}`, idea: "x", images: [], base: g("rev-parse", "HEAD"), file: `${dir}/card.json` };
       return runCard(card, 1, {
         source: src, harnessSource: path.resolve(__dirname, ".."), realMachine: { pc: "the-pc", pcInfo: ".the-pc.json" }, realData: null, root: `${dir}/eval`,
         pcOn, install: false, timeout: 0, pmCommand: 'touch "$RINGMASTER_STATE/bell-offset.json"; sleep 30',

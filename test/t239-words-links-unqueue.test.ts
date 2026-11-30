@@ -37,6 +37,10 @@ beforeEach(() => {
   write(repo + "/private/tasks/reports/T9/frame.png", "z");
   git("add", "-A"); git("commit", "-qm", "init");
   git("branch", "feat/x");
+  // the screenshot is taken after the head commit, as for real: written before it, a commit that lands in the next
+  // second (its time is whole seconds) left it "older than feat/x's head commit" for the look gate (T358)
+  const later = new Date(Date.now() + 2000);
+  fs.utimesSync(repo + "/shot.png", later, later);
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { laptopRefusal, scriptKind } from "../core/tool-guard.mjs";
 import { trySlot } from "../core/heavy.mjs";
-import { LOAD_ID, ownerOf, pinnedItem, shortCmd, topProcs } from "../core/load.mjs";
+import { LOAD_ID, ownerOf, pinnedItem, shortCmd, topProcs, twoInARow } from "../core/load.mjs";
 import { CORE, data, dir, env, read, repo, state, write } from "./helpers/harness";
 
 /** The guard's deny reason for a member's Bash call ("" if it goes ahead), a PC set up. */
@@ -143,6 +143,27 @@ describe("the pinned-laptop alarm", () => {
     expect(pinnedItem({ load1: 9, load5: 9.1, cores: 8 }, procs)!.snooze).toBe(item.snooze);
   });
 
+  it("needs two readings in a row over the core count, the last no more than two ticks old (T365)", () => {
+    const now = Date.parse("2026-11-28T19:24:00Z"), min = 60_000;
+    const prev = (load5: number, ago = 5) => ({ at: now - ago * min, load1: 9, load5, cores: 8 });
+    const load = (load5: number) => ({ load1: 9, load5, cores: 8 });
+    // 2026-11-28 19:24: 8.0 alone, the tick before under: no alarm
+    expect(twoInARow(prev(7.6), load(8.04), now)).toBe(false);
+    expect(twoInARow(null, load(9.6), now)).toBe(false);
+    expect(twoInARow(prev(9.4), load(9.6), now)).toBe(true);
+    // now under: gone at once
+    expect(twoInARow(prev(9.4), load(7.9), now)).toBe(false);
+    // a reading from before a gap (the laptop asleep) isn't the last tick
+    expect(twoInARow(prev(9.4, 12), load(9.6), now)).toBe(false);
+    expect(twoInARow(prev(9.4, 10), load(9.6), now)).toBe(true);
+    // nor one under 4 minutes old (a hand watchdog run just after a tick) or in the future (the clock set back)
+    expect(twoInARow(prev(9.4, 0.5), load(9.6), now)).toBe(false);
+    expect(twoInARow(prev(9.4, 3.9), load(9.6), now)).toBe(false);
+    expect(twoInARow(prev(9.4, 4), load(9.6), now)).toBe(true);
+    expect(twoInARow(prev(9.4, -5), load(9.6), now)).toBe(false);
+    expect(twoInARow({ load5: 9.4, cores: 8 } as never, load(9.6), now)).toBe(false);
+  });
+
   it("reads the user's processes by CPU from ps, and who owns each by its folder", () => {
     const P = "/srv/u/Projects";
     expect(ownerOf(`${P}/ringmaster-team/eng3/board`, [`${P}/ringmaster`, `${P}/sample-game`])).toBe("ringmaster eng3");
@@ -164,13 +185,23 @@ describe("the pinned-laptop alarm", () => {
     write(dir + "/machine.json", { source: dir + "/elsewhere", projects: [repo] });
     expect(tick("12 9.5 8")).toEqual([]);
     write(dir + "/machine.json", { source: repo, projects: [repo] });
+    // the last reading, made a tick (5 minutes) old
+    const aged = () => { const f = state + "/laptop-load.json"; write(f, { ...read(f), at: Date.now() - 5 * 60_000 }); };
+    // one reading over is not enough (T365): the second in a row raises it, not a hand run seconds after the first
+    expect(tick("12 9.5 8")).toEqual([]);
+    expect(read(state + "/laptop-load.json")).toMatchObject({ load5: 9.5, cores: 8 });
+    expect(tick("12 9.5 8")).toEqual([]);
+    aged();
     const [item] = tick("12 9.5 8");
     expect(item.title).toBe("Laptop pinned: load 9.5 on 8 cores; top: node vitest.mjs run (proj eng3) 251%");
     // the designer's Not now holds while it stays up, the numbers moving; it is forgotten once it clears
     write(data("watch-dismissed.json"), [{ id: LOAD_ID, title: "laptop pinned" }]);
+    aged();
     expect(tick("13 10.2 8")).toEqual([]);
     expect(tick("3 7.9 8")).toEqual([]);
     expect(read(data("watch-dismissed.json"))).toEqual([]);
+    expect(tick("12 9 8")).toEqual([]);
+    aged();
     expect(tick("12 9 8")).toHaveLength(1);
   });
 });

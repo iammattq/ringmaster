@@ -37,10 +37,14 @@ describe("(1) the Stop guard on an /ask turn", () => {
     write(data("watch.json"), { runs: [{ id: "W-eng1", title: "eng1 silent 20 min", what: "", commands: [] }] });
     const said = "From now on I check the PC first.";
     expect(guard({ transcript_path: turn(ASK), last_assistant_message: said, session_id: "s1" })).toBe("");
-    // the next plain turn: each comes up (the /ask turn left every latch as it was)
+    const age = () => Date.now() - Date.parse(JSON.parse(fs.readFileSync(data("team-status.json"), "utf8")).updated);
+    expect(age()).toBeGreaterThan(30 * 60_000);
+    // the next plain turn: each comes up (the /ask turn left every latch as it was); the old board the harness
+    // refreshes itself (T363)
     const why = guard({ transcript_path: turn("go on"), last_assistant_message: said, session_id: "s1" });
-    for (const s of ['answered on the board: D9 "no"', "1 queued card is waiting with no reason: T30", "fail the gate", "last updated 40 min ago", "eng1 silent 20 min", 'You wrote "From now on"'])
+    for (const s of ['answered on the board: D9 "no"', "1 queued card is waiting with no reason: T30", "fail the gate", "eng1 silent 20 min", 'You wrote "From now on"'])
       expect(why, s).toContain(s);
+    expect(age()).toBeLessThan(60_000);
   });
 });
 
@@ -92,7 +96,7 @@ describe("(3) the tool guard reads the command being run, not text quoted inside
   });
   it("still refuses the PM a real test run or typecheck, however it is wrapped (D261)", () => {
     for (const c of RUNS) expect(bash(c), c).toContain("the member runs it on the PC and reports (D261)");
-  });
+  }, 20_000); // ~55 synchronous node spawns of the guard, ~100 ms apiece, 5 s+ on a busy PC (T353)
   it("members: quoted text passes, a whole suite and a test run still go to the PC, a heavy run on the PC still goes", () => {
     for (const c of SAFE) expect(bash(c, {}), c).toBe("");
     for (const c of ["npx vitest run", "pnpm test", "bash -c 'cd board && npx vitest run'", `echo "$(pnpm test)"`, "cd x\npnpm build", "bash <<'EOF'\npnpm test\nEOF"])

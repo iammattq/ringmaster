@@ -251,8 +251,10 @@ export async function pollBell($: EngineInterface, p: Paths) {
     const { rest: waking, phrases } = await handled($, p, left.filter(b => b.kind !== 'dismiss'))
     await addDigest($, p, phrases)
     const ring = pmIdle() ? await runPending($, p) : []
-    // the check-in timer rings only when nothing else does this poll (it comes on a later one)
-    const prompt = promptFor(waking, itemsFor(queue, waking), ring, await agyMembers($, p, waking)) || (await checkinDue($, p))
+    // the check-in timer rings only when nothing else does this poll (it comes on a later one), and is worked out only
+    // while the PM is idle (T362): mid-turn its stamps are the turn before's, so the item the PM was handling right then
+    // rang the moment it stopped. A check-in due meanwhile runs on the first idle poll
+    const prompt = promptFor(waking, itemsFor(queue, waking), ring, await agyMembers($, p, waking)) || (pmIdle() ? await checkinDue($, p) : '')
     if (prompt) {
       const d = await claimDigest($, p)
       out = true

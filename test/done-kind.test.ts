@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { removeScratch } from "./helpers/scratch-leftovers";
 
 const CORE = path.resolve(__dirname, "..", "core");
 let dir: string, repo: string, state: string, team: string;
@@ -61,7 +62,8 @@ beforeEach(() => {
   write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] });
   write(dir + "/machine.json", {});
 });
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+// an S merge leaves the suite on main running detached in dir: wait for it before the dir goes (T358)
+afterEach(() => removeScratch(dir), 45_000);
 
 describe("ringmaster done", () => {
   it("refuses a line with no kind, naming the three, and writes nothing", () => {

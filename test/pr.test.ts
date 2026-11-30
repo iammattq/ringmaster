@@ -195,13 +195,13 @@ describe("the check-in on a merge PR (T321)", () => {
     checks([{ name: "Test suite", bucket: "pending" }, { name: "Private-data scan", bucket: "pass" }]);
     expect(checkin("--ring")).toBe("");
     checks([{ name: "Test suite", bucket: "pass" }, { name: "Private-data scan", bucket: "pass" }]);
-    expect(checkin("--ring")).toBe("pr feature/t50-dock: PR #1's checks passed (https://github.com/o/n/pull/1): it merges on the designer's answer");
+    expect(checkin("--ring")).toBe("new: pr feature/t50-dock: PR #1's checks passed: it merges on the designer's answer\npr feature/t50-dock: PR #1's checks passed (https://github.com/o/n/pull/1): it merges on the designer's answer");
     expect(record()["feature/t50-dock"].checks.state).toBe("pass");
     expect(checkin("--ring")).toBe("");
     checks("broken");
     expect(checkin("--ring")).toBe("");
     checks([{ name: "Test suite", bucket: "fail" }, { name: "Private-data scan", bucket: "pass" }]);
-    expect(checkin("--ring")).toBe("pr feature/t50-dock: PR #1's checks failed (Test suite; https://github.com/o/n/pull/1): back to its member");
+    expect(checkin("--ring")).toBe("new: pr feature/t50-dock: PR #1's checks failed: back to its member\npr feature/t50-dock: PR #1's checks failed (Test suite; https://github.com/o/n/pull/1): back to its member");
     // a merged PR isn't asked about
     put(state + "/prs.json", { "feature/t50-dock": { ...record()["feature/t50-dock"], state: "merged" } });
     checks([{ name: "Test suite", bucket: "pass" }, { name: "Private-data scan", bucket: "pass" }]);

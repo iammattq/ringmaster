@@ -623,7 +623,21 @@ describe("a to-do's images (T23, D257)", () => {
         let t = ""; res.on("data", d => t += d); res.on("end", () => { let j = null; try { j = JSON.parse(t); } catch {} resolve({ status: res.statusCode!, json: j }); });
       });
       r.on("error", e => (e as NodeJS.ErrnoException).code === "EPIPE" || (e as NodeJS.ErrnoException).code === "ECONNRESET" ? undefined : reject(e));
+      // a reset that took the reply with it fails here, not at the test's timeout (T358, as T327 did for recordings)
+      r.on("close", () => reject(new Error("the connection closed with no reply")));
       r.end(body);
+    });
+  }
+  /** An upload the server refuses by its Content-Length alone: the headers, then the reply, and no body (T358). Sent whole,
+   *  the 6 MB body raced the server's close: a reset before the reply was read lost it, and the test hung to its limit. */
+  function tooBig(bytes: number, type = "image/png") {
+    return new Promise<{ status: number; json: any }>((resolve, reject) => {
+      const r = http.request({ host: "127.0.0.1", port, path: "/api/upload", method: "POST", headers: { host: `localhost:${port}`, "content-type": type, "content-length": String(bytes) } }, res => {
+        let t = ""; res.on("data", d => t += d); res.on("end", () => { resolve({ status: res.statusCode!, json: JSON.parse(t) }); r.destroy(); });
+      });
+      r.on("error", e => (e as NodeJS.ErrnoException).code === "EPIPE" || (e as NodeJS.ErrnoException).code === "ECONNRESET" ? undefined : reject(e));
+      r.on("close", () => reject(new Error("the connection closed with no reply")));
+      r.flushHeaders();
     });
   }
   const stored = () => fs.readdirSync(data("attachments")).filter(f => f !== ".gitignore");
@@ -639,7 +653,7 @@ describe("a to-do's images (T23, D257)", () => {
     expect((await upload(GIF)).json).toEqual({ ok: false, error: "That's a GIF: images can be PNG, JPEG, WebP or SVG" });
     expect((await upload(Buffer.from("hello"))).json).toEqual({ ok: false, error: "That isn't an image: images can be PNG, JPEG, WebP or SVG" });
     expect((await upload(GIF, "image/gif")).json).toEqual({ ok: false, error: "images can be PNG, JPEG, WebP or SVG" });
-    const big = await upload(Buffer.concat([PNG, Buffer.alloc(6 * 1024 * 1024)]));
+    const big = await tooBig(PNG.length + 6 * 1024 * 1024);
     expect(big.status).toBe(413);
     expect(big.json.error).toBe("That image is 6 MB; the most is 5 MB");
     expect((await upload(Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024 - PNG.length)]))).status).toBe(200); // 5 MB exactly

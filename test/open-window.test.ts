@@ -106,8 +106,11 @@ describe("without systemd-run: pid-file windows (T271)", () => {
     expect([r.status, r.stdout]).toEqual([0, `pid ${f}\n`]);
     until(() => fs.existsSync(f) && /^\d+ \d+$/.test(fs.readFileSync(f, "utf8").trim()), "the pid file");
     const [pid, start] = fs.readFileSync(f, "utf8").trim().split(" ");
-    // the file names the command itself (exec kept the pid), started where it was asked
-    expect(fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").slice(0, 2)).toEqual(["sleep", "30"]);
+    // the file names the command itself (exec kept the pid), started where it was asked; the pid file is written before
+    // the exec, so on a busy machine wait for the process to become the command (it reads sh -c until then)
+    const argv = () => { try { return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").slice(0, 2); } catch { return []; } };
+    until(() => argv()[0] === "sleep", "the pid to become the command");
+    expect(argv()).toEqual(["sleep", "30"]);
     expect(fs.readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1].split(" ")[19]).toBe(start);
     expect(fs.realpathSync(fs.readlinkSync(`/proc/${pid}/cwd`))).toBe(repo);
     process.kill(Number(pid), "SIGKILL");

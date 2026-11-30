@@ -61,7 +61,25 @@ beforeEach(() => {
   write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] });
   write(dir + "/machine.json", {});
 });
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+// An S merge starts the whole suite on main in a detached process (core/suite.mjs), which writes into dir (state, locks,
+// tmp) until it records its result: wait for that run to end before the folder goes. If it outlasts the wait, kill it
+// (matched by its run id on its command line) and fail, so it never lives on writing into a removed dir (T353).
+afterEach(async () => {
+  const f = state + "/main-suite.json";
+  let r: { state?: string; id?: string; pending?: { id?: string } } | null = null, ended = false;
+  for (let i = 0; i < 300 && !ended; i++) {
+    try { r = JSON.parse(fs.readFileSync(f, "utf8")); } catch { r = null; }
+    ended = r ? r.state !== "running" && !r.pending : !fs.existsSync(f); // no record: none started; a bad read: look again
+    if (!ended) await new Promise(res => setTimeout(res, 100));
+  }
+  // the suite process leads its own group (detached), and its heavy.mjs and the suite's sh are in it: kill the group
+  if (!ended && r) for (const id of [r.id, r.pending?.id]) if (id) {
+    for (const pid of spawnSync("pgrep", ["-f", `suite.mjs _run ${id}`], { encoding: "utf8" }).stdout.split("\n").filter(Boolean))
+      try { process.kill(-Number(pid), "SIGKILL"); } catch { /* already gone */ }
+  }
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  if (!ended) throw new Error("the after-merge suite was still running after 30 s: killed its group");
+}, 45_000); // the wait is up to 30 s; vitest's default hook timeout is 5 s
 
 describe("a merge finds a member whose row has no tree", () => {
   it("a look's Good (the doorbell's routine) clears the member's now", () => {

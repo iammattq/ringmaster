@@ -513,7 +513,7 @@ describe("the check-in on a release PR (T309)", () => {
     put(src + "/.ringmaster/team-status.json", JSON.stringify({ updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] }));
     put(src + "/.ringmaster/decisions-answers.json", "{}");
     put(state + "/publishing.json", JSON.stringify({ "v0.2.0": { repo: bare, pr: 1, url: "https://github.com/o/n/pull/1", at: "2026-11-28T00:00:00Z" } }));
-    const checkin = (...a: string[]) => spawnSync("node", [ROOT + "/core/checkin.mjs", ...a], { cwd: src, encoding: "utf8", env: env() }).stdout.trim();
+    const checkin = (...a: string[]) => spawnSync("node", [ROOT + "/core/checkin.mjs", ...a], { cwd: src, encoding: "utf8", env: env() }).stdout.trim().split("\n").filter(l => !l.startsWith("new: ")).join("\n");
     checkin();
     checks(1, [{ name: "Test suite", bucket: "pending" }]);
     expect(checkin("--ring")).toBe("");

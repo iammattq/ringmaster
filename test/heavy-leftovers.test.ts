@@ -63,7 +63,8 @@ describe("a PC job's process group (the PC script in bash, fake home)", () => {
   });
 
   it("stops a server that left the job's group and session (setsid, as a daemon does), by the tag in its environment", async () => {
-    const j = pcJob(`setsid sleep 9999 >/dev/null 2>&1 & echo $! > ${home}/server; until [ -e ${home}/stop ]; do sleep 0.05; done; exit 0`);
+    // the server writes its own pid: `setsid sleep & echo $!` names the setsid that forks away when it leads a group (T352)
+    const j = pcJob(`setsid bash -c 'echo $$ > ${home}/server; exec sleep 9999' >/dev/null 2>&1 & until [ -e ${home}/stop ]; do sleep 0.05; done; exit 0`);
     await until(() => server() > 0); strays.push(server());
     const sid = Number(fs.readFileSync(`/proc/${server()}/stat`, "utf8").split(") ")[1].split(" ")[3]);
     expect(sid).toBe(server()); // its own session: the group and session kill can't reach it

@@ -418,16 +418,83 @@ if (fs.existsSync(process.env.RINGMASTER_STATE + "/pc-down.json")) console.log(J
       expect(tick().runs.map((r: { id: string }) => r.id)).toEqual(["W-eng1"]);
     });
 
-    it("alarms again once its job has run (or waited) past an hour, naming the job", async () => {
+    it("alarms again once its job has run past an hour, with no past runs of its label, naming the job", async () => {
       const t = await member();
       card({ tree: t }, 70);
-      let w = tick();
+      const w = tick();
       expect(w.runs.map((r: { title: string }) => r.title)).toEqual(["eng1 silent 40 min: its job t96-suite has been running 70 min"]);
       expect(w.runs[0].what).toContain(`its suite job t96-suite has been running 70 minutes, past the hour a job normally takes: it may be hung (ringmaster heavy, pid ${process.pid})`);
       expect(w.people.eng1.busy).toBeUndefined();
-      card({ tree: t, state: "waiting" }, 61);
-      w = tick();
-      expect(w.runs[0].title).toBe("eng1 silent 40 min: its job t96-suite has been waiting 61 min");
+    });
+
+    /** heavy-times.jsonl with these runs of t96-suite on the PC, and a tick reading it. */
+    const withRuns = (runs: [secs: number, code?: number, machine?: string][]) => {
+      const hstate = dir + "/hstate";
+      fs.mkdirSync(hstate, { recursive: true });
+      fs.writeFileSync(hstate + "/heavy-times.jsonl", runs.map(([secs, code = 0, machine = "pc"]) => JSON.stringify({ at: "2026-11-28T10:00:00Z", machine, kind: "suite", label: "t96-suite", cmd: "pnpm test", secs, code })).join("\n") + "\n");
+      return () => { execFileSync("node", [CORE + "/watchdog.mjs"], { env: env({ HEAVY_LOCK_DIR: dir + "/locks", HEAVY_STATE: hstate }) }); return read(data("watch.json")); };
+    };
+    const titles = (w: { runs: { title: string }[] }) => w.runs.map(r => r.title);
+
+    it("a running job covers it within twice its label's usual length (T365): a slow run inside it raises nothing", async () => {
+      const t = await member();
+      // t259-e2e on 2026-11-27: its last run took 36 min (and exited 1: a capture that checked and failed still counts);
+      // a double run was at 64 min when the hour's rule called its member silent
+      const at = withRuns([[2159, 1]]);
+      card({ tree: t }, 64);
+      let w = at();
+      expect(w.runs).toEqual([]);
+      expect(w.people.eng1).toMatchObject({ busy: true, job: "working on the PC" });
+      card({ tree: t }, 73);
+      w = at();
+      expect(titles(w)).toEqual(["eng1 silent 40 min: its job t96-suite has been running 73 min"]);
+      expect(w.runs[0].what).toContain("its suite job t96-suite has been running 73 minutes, past twice its usual 36 min: it may be hung");
+    });
+
+    it("the usual length is the median of the label's last 5 runs on its machine, a lost link's (255, 76) left out; 10 minutes at least", async () => {
+      const t = await member();
+      // 2, 3, 4 min: median 3, twice 6, under the floor: covered to 10 min
+      let at = withRuns([[999, 0, "laptop"], [120], [9000, 255], [180], [9000, 76], [240]]);
+      card({ tree: t }, 9);
+      expect(at().runs).toEqual([]);
+      card({ tree: t }, 11);
+      let w = at();
+      expect(titles(w)).toEqual(["eng1 silent 40 min: its job t96-suite has been running 11 min"]);
+      expect(w.runs[0].what).toContain("past twice its usual 3 min");
+      // only the last 5: an old 3-hour run no longer counts; 20, 20, 25, 30, 30 min: median 25, covered to 50
+      at = withRuns([[999, 0, "laptop"], [10800], [1200], [1200], [1500], [1800], [1800]]);
+      card({ tree: t }, 49);
+      expect(at().runs).toEqual([]);
+      card({ tree: t }, 51);
+      expect(titles(at())).toEqual(["eng1 silent 40 min: its job t96-suite has been running 51 min"]);
+      // a laptop job reads the laptop's runs: its one run of 999 s, twice is 33 min
+      card({ tree: t, machine: "laptop" }, 51);
+      w = at();
+      expect(w.runs[0].what).toContain("past twice its usual 17 min");
+      card({ tree: t, machine: "laptop" }, 30);
+      expect(at().runs).toEqual([]);
+    });
+
+    it("a waiting job covers it up to 3 hours, while the slot's holder raises its own alarm at 2 hours (T365)", async () => {
+      const t = await member();
+      card({ tree: t, state: "waiting" }, 90);
+      // the job holding the PC's slot: someone else's, running 130 min (the stand-in Claude's pid stands for it)
+      card({ tree: dir + "/eng2", label: "t99-e2e", kind: "capture" }, 130, claude!.pid);
+      const w = tick();
+      expect(w.runs.map((r: { id: string }) => r.id)).toEqual([`W-slot-${claude!.pid}`]);
+      expect(w.runs[0].title).toContain("t99-e2e");
+      expect(w.people.eng1).toMatchObject({ busy: true, job: "waiting for PC" });
+    });
+
+    it("a job waiting past 3 hours covers it no more (T365): a slot held with no card (CI, a leftover lock) alarms nothing else", async () => {
+      const t = await member();
+      card({ tree: t, state: "waiting" }, 179);
+      expect(tick().runs).toEqual([]);
+      card({ tree: t, state: "waiting" }, 181);
+      const w = tick();
+      expect(w.runs.map((r: { title: string }) => r.title)).toEqual(["eng1 silent 40 min: its job t96-suite has been waiting 181 min"]);
+      expect(w.runs[0].what).toContain("its suite job t96-suite has been waiting 181 minutes, past the 3 hours a job may wait for a slot: it may be hung");
+      expect(w.people.eng1.busy).toBeUndefined();
     });
 
     it("a job that lost the PC (T284) covers nothing: its words and lost on the entry, the alarm naming it; dropped after 12 h", async () => {

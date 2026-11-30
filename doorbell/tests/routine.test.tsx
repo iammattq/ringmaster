@@ -264,11 +264,29 @@ describe('the check-in timer', () => {
     await w.tick(60)
     expect(w.out.runs.length).toBe(2)
     expect(w.out.prompts).toEqual(['Check-in (what changed since the last one that woke you):\n- eng2 done: T80 the thing\n- eng1: 2 new commits: a | b'])
+    // checkin.mjs's first line (T362) heads the prompt
+    said = 'new: eng3 done T354\neng3 done: T354 landed\neng1: 1 new commit: c'
+    await w.tick(60 * 10)
+    expect(w.out.prompts[1]).toBe('Check-in, new: eng3 done T354 (what changed since the last one that woke you):\n- eng3 done: T354 landed\n- eng1: 1 new commit: c')
     code = 1
     await w.tick(60 * 20)
-    expect(w.out.runs.length).toBe(4)
-    expect(w.out.prompts.length).toBe(2)
-    expect(w.out.prompts[1]).toContain("The harness's check-in (ringmaster checkin --ring, every 10 minutes) failed: boom.")
+    expect(w.out.runs.length).toBe(5)
+    expect(w.out.prompts.length).toBe(3)
+    expect(w.out.prompts[2]).toContain("The harness's check-in (ringmaster checkin --ring, every 10 minutes) failed: boom.")
+  })
+
+  test('a check-in due while the PM is in a turn waits for its end, then runs on the first idle poll (T362)', { timeoutMs: 30_000 }, async ($, on) => {
+    const w = world(on, QUEUE, argv => ({ exitCode: 0, stdout: argv.includes('--ring') ? 'new: eng3 done T354\neng3 done: T354 landed' : '', stderr: '' }))
+    await start($)
+    await w.tick()
+    await begin($, w)
+    await w.tick(60 * 5) // 12:05:31: past :04, the PM busy
+    expect(w.out.runs).toEqual([])
+    expect(w.out.prompts).toEqual([])
+    await end($, w)
+    await w.tick()
+    expect(w.out.runs.map(r => r.argv.join(' '))).toEqual([`node ${TIMEOUT} -k 5 50 ${BIN} checkin --ring`])
+    expect(w.out.prompts).toEqual(['Check-in, new: eng3 done T354 (what changed since the last one that woke you):\n- eng3 done: T354 landed'])
   })
 
   test('a hot reload (T146) keeps a failing check-in rung once: it rings again only after one has worked', { timeoutMs: 30_000 }, async ($, on) => {

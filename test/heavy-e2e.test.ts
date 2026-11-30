@@ -18,7 +18,10 @@ describe("ringmaster heavy end to end, ssh stubbed", () => {
     const r = heavy(["t", "--kind", "suite", "--out", "out", "bash", "job.sh", "out"]);
     expect(r.err).not.toMatch(/installing/);
     expect(r.out.split("\n")[0]).toBe("on pc: reachable, suite");
-    expect(r.out).toContain("ran on pc workers=7 v2 uncommitted");
+    // no slots in the info file: one suite at a time, so it gets all 32 of the PC's threads (T357), not the info's workers
+    expect(r.out).toContain("ran on pc workers=32 v2 uncommitted");
+    // its PC slot is marked with the project, its repo name there (T357)
+    expect(fs.readFileSync(home + "/.heavy-slots/0.proj", "utf8")).toBe("proj\n");
     expect(r.code).toBe(3);
     expect(fs.readFileSync(laptop + "/out/result.txt", "utf8")).toBe("made\n");
     expect(r.out).toMatch(/on the pc \(exit 3\); no laptop time yet/);
@@ -303,10 +306,13 @@ mkdir -p node_modules
 
   it("reads the PC's info from the machine config's pcInfo", () => {
     fs.rmSync(home + "/.ringmaster-pc.json");
-    fs.writeFileSync(home + "/other-info.json", JSON.stringify({ gpu: "software", workers: 3 }));
-    fs.writeFileSync(dir + "/machine.json", JSON.stringify({ pcInfo: "other-info.json" }));
+    fs.writeFileSync(home + "/other-info.json", JSON.stringify({ gpu: "software", slots: 8 }));
+    fs.writeFileSync(dir + "/machine.json", JSON.stringify({ pcInfo: "other-info.json", pcLimits: { suite: 3 } }));
     expect(heavy(["t", "--kind", "capture", "bash", "job.sh"]).out.split("\n")[0]).toBe("on laptop: pc has no hardware gpu (software), capture");
-    expect(heavy(["t", "--kind", "suite", "bash", "job.sh"]).out).toContain("ran on pc workers=3");
+    // its 8 slots, the suite cap of 3: 32 threads / 3 = 10 workers a suite (T357)
+    expect(heavy(["t", "--kind", "suite", "bash", "job.sh"]).out).toContain("ran on pc workers=10");
+    // a caller's TEST_WORKERS wins
+    expect(heavy(["t", "--kind", "suite", "bash", "job.sh"], { TEST_WORKERS: "4" }).out).toContain("ran on pc workers=4");
   });
 
   it("makes the project's bare repo on the PC the first time, and stays on the laptop with no PC named", () => {

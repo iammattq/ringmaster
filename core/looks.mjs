@@ -25,9 +25,19 @@
 //   ringmaster looks add '<json>' [--capture <path>] --relook <L-id>   a re-look (T152): the screenshot may be one the
 //        earlier look <L-id> used, or (naming the look's own id) one taken before the branch's last commits, when no
 //        commit since the commit it was checked at touches a rendered file (board/: the board's code, its @levain pins
-//        and lockfile). The commits are counted from <L-id>'s verified head (recorded at each add), else from the
+//        and lockfile; in ringmaster's own tree also every file the page loads, below). The commits are counted from
+//        <L-id>'s verified head (recorded at each add), else from the
 //        newest branch commit no newer than the screenshot; a rebased commit with the same patch as before isn't
 //        counted. It names the commits it let through, or refuses naming the commit that touched what.
+//   A screenshot older than the head commit (T366) passes without --relook, in ringmaster's own tree (one with
+//        core/board/server.mjs), when no commit after it touches a file the page loads: board/ less its capture scripts
+//        (board/e2e/), the files the server reads at run time (.ringmaster/config.json, through paths.mjs, and the root
+//        package.json, whose version the page shows), and every file outside board/ that board/'s code or the board
+//        server (the page's data) imports, followed import by import at the head (relative imports only: import,
+//        export … from, import()). "Since" is from the screenshot's base, the newest first-parent ancestor of the head
+//        no newer than it: whatever the base-to-head diff changes counts, merges of main and conflict fixes included.
+//        Otherwise it is refused naming the newest commit that did. In another project's tree the page's files aren't known, so a
+//        screenshot older than the head is refused as before (unless only capture scripts changed since)
 //   `recording` (optional, T221): a motion look's .webm, .mp4 or .gif (in the project, or absolute); with none, the first
 //        such file its link, links or what names is taken. The board plays it on the look's card, muted and looping,
 //        with the screenshot as its poster
@@ -58,6 +68,7 @@
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import zlib from "node:zlib";
 import { LEDGER, PROJECT as REPO, QUEUE, STATE, lookAt, needProject, rel, tidyLooks } from "./paths.mjs";
 import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
@@ -84,18 +95,19 @@ const abs = p => absIn(REPO, p);
 const digest = f => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");
 
 /**
- * The commits on `head` that `base` doesn't have, each with the rendered files it touches: [{ sha, subject, rendered }].
+ * The commits on `head` that `base` doesn't have, each with the rendered files it touches: [{ sha, subject, rendered }]
+ * (rendered: board/ less its capture scripts, or what `drawn` says).
  * A commit with the same patch as one on base's side (a rebase) isn't listed; merges aren't, their commits are. null when
  * base or head isn't a commit here.
  */
-export function commitsSince(root, base, head) {
+export function commitsSince(root, base, head, drawn = f => RENDERED.test(f)) {
   const git = (...a) => gitIn(root, ...a);
   if (!git("rev-parse", "--verify", "--quiet", `${base}^{commit}`) || !git("rev-parse", "--verify", "--quiet", `${head}^{commit}`)) return null;
   const out = git("log", "--cherry-pick", "--right-only", "--no-merges", "--format=%x00%h %s", "--name-only", `${base}...${head}`);
   return out.split("\0").filter(x => x.trim()).map(block => {
     const [line, ...files] = block.split("\n").filter(Boolean);
     const [sha, ...subject] = line.split(" ");
-    return { sha, subject: subject.join(" "), rendered: files.filter(f => RENDERED.test(f)) };
+    return { sha, subject: subject.join(" "), rendered: files.filter(drawn) };
   });
 }
 /** Capture scripts (T245): a commit touching only these after the screenshot (the script that took it, committed after)
@@ -109,10 +121,106 @@ function captureOnlySince(root, head, ms) {
 }
 /** Why a re-look's commits since its base rule it out (a commit touched a rendered file), or "". */
 function relookProblem(look, head, root) {
-  const commits = commitsSince(root, look.relook.base, head);
+  const commits = commitsSince(root, look.relook.base, head, drawnIn(root, head));
   if (!commits) return `re-look of ${look.relook.of}: its base ${look.relook.base} isn't a commit here`;
   const r = commits.find(c => c.rendered.length);
-  return r ? `re-look of ${look.relook.of}: ${r.sha} (${r.subject}) touches ${r.rendered.slice(0, 3).join(", ")}${r.rendered.length > 3 ? ` and ${r.rendered.length - 3} more` : ""}, after the screenshot` : "";
+  return r ? `re-look of ${look.relook.of}: ${r.sha} (${r.subject}) touches ${listed(r.rendered)}, after the screenshot` : "";
+}
+const listed = files => `${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""}`;
+
+/** The page's entry outside board/ (T366): the board server, whose modules make the data the page draws. Its presence
+ *  marks ringmaster's own tree, the one tree whose page the gate knows. */
+const SERVER = "core/board/server.mjs";
+/** Files the board server reads at run time and shows from (T366 review 1): the project's config (paths.mjs) and the
+ *  root package.json (server.mjs's ownVersion, the version on the page). */
+const RUNTIME = [".ringmaster/config.json", "package.json"];
+const CODE = /\.(?:[cm]?js|jsx?|tsx?|html)$/;
+/** The specifiers of a file's relative imports: import … from, export … from, a bare import, import(). */
+const IMPORT = /\b(?:import|export)\s*(?:[^'"`;()]*?\sfrom\s*)?["'](\.{1,2}\/[^"']+)["']|\bimport\s*\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g;
+const pageCache = new Map();
+/**
+ * The files that can change what the board page draws at commit `head` (T366), or null when `head` isn't ringmaster's
+ * tree (no core/board/server.mjs): every code file in board/ but its capture scripts, the server, the files it reads at
+ * run time (.ringmaster/config.json, the root package.json), and every file they
+ * import, followed import by import (relative imports only; a type-only .d.ts never ships, so it isn't followed). Kept per
+ * root and head, since the board checks every look on every poll.
+ */
+export function pageFiles(root, head) {
+  const key = `${root}\0${head}`;
+  if (pageCache.has(key)) return pageCache.get(key);
+  const tree = new Set(gitIn(root, "ls-tree", "-r", "--name-only", head).split("\n").filter(Boolean));
+  let page = null;
+  if (tree.has(SERVER)) {
+    page = new Set();
+    let wave = [SERVER, ...RUNTIME.filter(f => tree.has(f)), ...[...tree].filter(f => RENDERED.test(f) && CODE.test(f))];
+    while (wave.length) {
+      for (const f of wave) page.add(f);
+      const next = new Set();
+      for (const [f, src] of blobs(root, head, wave)) {
+        for (const m of src.matchAll(IMPORT)) {
+          const to = resolveIn(tree, f, m[1] ?? m[2]);
+          if (to && !page.has(to)) next.add(to);
+        }
+      }
+      wave = [...next];
+    }
+  }
+  if (pageCache.size >= 64) pageCache.delete(pageCache.keys().next().value);
+  pageCache.set(key, page);
+  return page;
+}
+/** Each file's text at commit `head`, read in one git call: [[file, text]]. */
+function blobs(root, head, files) {
+  let out;
+  try { out = execFileSync("git", ["-C", root, "cat-file", "--batch"], { input: files.map(f => `${head}:${f}\n`).join(""), maxBuffer: 1 << 28, stdio: ["pipe", "pipe", "ignore"] }); } catch { return []; }
+  const texts = [];
+  let at = 0;
+  for (const f of files) {
+    const nl = out.indexOf(10, at);
+    if (nl < 0) break;
+    const [, type, size] = out.subarray(at, nl).toString().split(" ");
+    if (type === undefined || size === undefined) { at = nl + 1; continue; } // "<name> missing"
+    texts.push([f, out.subarray(nl + 1, nl + 1 + Number(size)).toString()]);
+    at = nl + 1 + Number(size) + 1;
+  }
+  return texts;
+}
+/** The tree file a relative import in `from` names, or null: as written, then with each code extension or index file
+ *  (and a TypeScript `./x.js` that names x.ts). */
+function resolveIn(tree, from, spec) {
+  const p = path.posix.normalize(path.posix.join(path.posix.dirname(from), spec.split("?")[0]));
+  if (p.startsWith("..")) return null;
+  const stem = p.replace(/\.[cm]?js$/, "");
+  const tries = [p, ...[".ts", ".tsx", ".mjs", ".js", ".jsx"].flatMap(e => [p + e, `${p}/index${e}`]), stem + ".ts", stem + ".tsx"];
+  return tries.find(t => tree.has(t)) ?? null;
+}
+/** Whether a file can change what a look in `root` shows at `head`: board/ less its capture scripts, and in ringmaster's
+ *  tree every file the page loads (T366). */
+function drawnIn(root, head) {
+  const page = pageFiles(root, head);
+  return f => RENDERED.test(f) || !!page?.has(f);
+}
+/**
+ * What a screenshot taken at `ms` misses at `head` (T366, review 1): null when it still shows the head, else { sha,
+ * subject, touched }. Its base is the newest first-parent ancestor of head no newer than the screenshot (the tree it
+ * could show); the page files the base-to-head diff changes are what it misses, so a merge that brings in main's
+ * commits (made before the capture or after) and a conflict fix inside a merge both count, as does a restack. The
+ * commit named is the newest in base..head touching one of them (a merge by its combined diff), else the head.
+ */
+export function drawnSince(root, head, ms, page) {
+  const base = gitIn(root, "rev-list", "--first-parent", "-1", `--before=${Math.floor(ms / 1000)}`, head, "--");
+  const subjectOf = c => gitIn(root, "log", "-1", "--format=%s", c);
+  if (!base) return { sha: head.slice(0, 8), subject: subjectOf(head), touched: [], noBase: true };
+  const touched = gitIn(root, "diff", "--name-only", base, head).split("\n").filter(f => f && (RENDERED.test(f) || page.has(f)));
+  if (!touched.length) return null;
+  const out = gitIn(root, "log", "--cc", "--format=%x00%h %s", "--name-only", `${base}..${head}`);
+  for (const block of out.split("\0").filter(x => x.trim())) {
+    const [line, ...files] = block.split("\n").filter(Boolean);
+    const [sha, ...subject] = line.split(" ");
+    const hit = files.filter(f => touched.includes(f));
+    if (hit.length) return { sha, subject: subject.join(" "), touched: hit };
+  }
+  return { sha: head.slice(0, 8), subject: subjectOf(head), touched };
 }
 
 /** Why a look fails the gate, or "" if it passes. `others` are the queue's other looks; `at` the project (the board
@@ -129,10 +237,18 @@ export function lookProblem(look, others = [], at = { root: REPO, seen: SEEN }) 
   const committed = Number(git("log", "-1", "--format=%ct", head)) * 1000;
   // a re-look (T152) may reuse its earlier look's screenshot, or an older one, while nothing rendered changed since
   const re = look.relook?.base ? look.relook : null;
-  if (fs.statSync(shot).mtimeMs < committed && !captureOnlySince(at.root, head, fs.statSync(shot).mtimeMs)) {
-    if (!re) return `screenshot is older than ${look.branch}'s head commit`;
-    const why = relookProblem(look, head, at.root);
-    if (why) return why;
+  const taken = fs.statSync(shot).mtimeMs;
+  if (taken < committed) {
+    // T366: in ringmaster's tree it still shows the head while nothing since its base touches a file the page loads
+    const page = re ? null : pageFiles(at.root, head);
+    if (re) {
+      const why = relookProblem(look, head, at.root);
+      if (why) return why;
+    } else if (page) {
+      const c = drawnSince(at.root, head, taken, page);
+      if (c?.noBase) return `screenshot is older than every commit on ${look.branch}`;
+      if (c) return `screenshot is older than ${c.sha} (${c.subject}), which touches ${listed(c.touched)}, a file the page loads`;
+    } else if (!captureOnlySince(at.root, head, taken)) return `screenshot is older than ${look.branch}'s head commit`;
   }
   if (others.some(o => o.id !== look.id && o.id !== re?.of && o.screenshot && abs(o.screenshot) === shot)) return "screenshot used by another look";
   const seen = readJson(at.seen, {})[digest(shot)];
@@ -397,7 +513,7 @@ export function prepareLook(json, { capture, relook, sizesDiffer, q = readJson(Q
   if (relook) {
     const { base, from } = relookBase(look, relook, q);
     look.relook = { of: relook, base };
-    since = commitsSince(REPO, base, look.verifiedAt) ?? [];
+    since = commitsSince(REPO, base, look.verifiedAt, drawnIn(REPO, look.verifiedAt)) ?? [];
     console.log(`re-look of ${relook}: from ${base} (${from}) to ${look.verifiedAt}, ${since.length ? `${since.length} commit${since.length === 1 ? "" : "s"}` : "no commits"}`);
   }
   const share = look.screenshot ? oneColourShare(abs(look.screenshot)) : null;

@@ -16,6 +16,22 @@ export function tail(file, bytes = 2_000_000) {
   } catch { return []; }
 }
 
+/** A transcript's lines back to `since` (ms): its tail, doubled from `bytes` until the first timestamp it holds is at or
+ *  before `since`, or it is the whole file, or `max` (T362: the Stop guard's 2 MB tail missed a member's message that came
+ *  in before a turn of captures, so `heard` lacked it and the check-in rang its done; 9 of 122 check-ins). */
+export function tailSince(file, since, bytes = 2_000_000, max = 64_000_000) {
+  let size = 0;
+  try { size = fs.statSync(file).size; } catch { return []; }
+  for (let n = bytes; ; n *= 2) {
+    const lines = tail(file, n);
+    if (n >= size || n >= max) return lines;
+    for (const l of lines) {
+      const t = Date.parse(/"timestamp":"([^"]+)"/.exec(l)?.[1]);
+      if (t) { if (t <= since) return lines; break; }
+    }
+  }
+}
+
 /** The context of the newest reply in a transcript, in tokens (input + cache read + cache creation); 0 if it can't be
  *  read. Reads only the file's tail. */
 export function lastContext(file, bytes) {
@@ -52,16 +68,24 @@ export function lastText(file) {
 
 /** The transcript's current turn's prompt entry: its newest user entry that is not only tool results; null if none.
  *  Claude Code's own notes in user entries (isMeta: an image's size after a Read, "Stop hook feedback: …") are not a
- *  prompt (T202: an image note on a fresh session's first /ask turn hid the frame, and the Stop guard sent the turn back). */
-function promptEntry(file) {
-  for (const line of tail(file).reverse()) {
-    let j;
-    try { j = JSON.parse(line); } catch { continue; }
-    if (j?.isSidechain || j?.isMeta || j?.message?.role !== "user") continue;
-    const c = j.message.content;
-    if (typeof c === "string" || (Array.isArray(c) && c.some(b => b.type !== "tool_result"))) return j;
+ *  prompt (T202: an image note on a fresh session's first /ask turn hid the frame, and the Stop guard sent the turn back).
+ *  Nor is a copy of a request Claude Code keeps beside the turn (`"type": "api-request-blob"`, a user message with no
+ *  time, T362): taken for the prompt, the turn had no start, so the Stop guard stamped nothing and the check-in rang for
+ *  items the PM had just handled (8 of 122 check-ins, 11-25 to 11-30). */
+function promptEntry(file, bytes = 2_000_000, max = 64_000_000) {
+  // a turn that read captures can put more than 2 MB after its prompt: the tail doubles until it holds one (T362)
+  let size = 0;
+  try { size = fs.statSync(file).size; } catch { return null; }
+  for (let n = bytes; ; n *= 2) {
+    for (const line of tail(file, n).reverse()) {
+      let j;
+      try { j = JSON.parse(line); } catch { continue; }
+      if ((j?.type && j.type !== "user") || j?.isSidechain || j?.isMeta || j?.message?.role !== "user") continue;
+      const c = j.message.content;
+      if (typeof c === "string" || (Array.isArray(c) && c.some(b => b.type !== "tool_result"))) return j;
+    }
+    if (n >= size || n >= max) return null;
   }
-  return null;
 }
 
 /** The text of the transcript's current turn's prompt; "" if none. */
@@ -77,7 +101,8 @@ export function turnStart(file) {
 }
 
 /** The tool calls ({ name, input }) of the transcript's current turn: those after its newest prompt (a user entry that is
- *  not only tool results nor a note, as turnPrompt), oldest first. [] if it can't be read. */
+ *  not only tool results nor a note, and typed user or untyped, as promptEntry: an api-request-blob mid-turn is skipped,
+ *  T362), oldest first. [] if it can't be read. */
 export function turnCalls(file) {
   const calls = [];
   for (const line of tail(file).reverse()) {
@@ -86,6 +111,7 @@ export function turnCalls(file) {
     if (j?.isSidechain || j?.isMeta) continue;
     const c = j?.message?.content;
     if (j?.message?.role === "user") {
+      if (j.type && j.type !== "user") continue;
       const prompt = typeof c === "string" || (Array.isArray(c) && c.some(b => b.type !== "tool_result"));
       if (prompt) break;
       continue;
