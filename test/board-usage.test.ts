@@ -54,14 +54,15 @@ describe("readUsage", () => {
         limits: [{ title: "Session", percent: 0.93, resetsAt: "2026-11-25T21:15:45.000Z" }, { title: "Weekly", percent: 0.2, resetsAt: "2026-12-02T14:42:34.000Z" }],
         days: [{ date: "2026-11-25", tokens: 900 }],
       },
+      gemini: null,
     });
   });
 
   it("gives null for a missing, unreadable or non-record file, never an error", () => {
-    expect(readUsage(usage, NOW)).toEqual({ claude: null, codex: null });
+    expect(readUsage(usage, NOW)).toEqual({ claude: null, codex: null, gemini: null });
     put(usage + "/claude.json", "{ not json");
     put(usage + "/codex.json", "[1, 2]");
-    expect(readUsage(usage, NOW)).toEqual({ claude: null, codex: null });
+    expect(readUsage(usage, NOW)).toEqual({ claude: null, codex: null, gemini: null });
     put(usage + "/codex.json", codex);
     expect(readUsage(usage, NOW).claude).toBeNull();
     expect(readUsage(usage, NOW).codex?.name).toBe("Codex");
@@ -83,11 +84,11 @@ describe("readUsage", () => {
 
 describe("servedUsage", () => {
   it("trims the collector's records, null for an agent it has none for yet", () => {
-    expect(servedUsage({ claude, codex: null }, NOW)).toEqual({ claude: readUsageOf(claude), codex: null });
-    expect(servedUsage(undefined, NOW)).toEqual({ claude: null, codex: null });
+    expect(servedUsage({ claude, codex: null }, NOW)).toEqual({ claude: readUsageOf(claude), codex: null, gemini: null });
+    expect(servedUsage(undefined, NOW)).toEqual({ claude: null, codex: null, gemini: null });
   });
   it("never reads Omarchy's folder: no fixture folder set means no files read", () => {
-    expect(readUsage("", NOW)).toEqual({ claude: null, codex: null });
+    expect(readUsage("", NOW)).toEqual({ claude: null, codex: null, gemini: null });
   });
 });
 const readUsageOf = (rec: unknown) => trim(rec, { now: NOW });

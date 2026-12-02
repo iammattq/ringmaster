@@ -57,23 +57,23 @@ describe("desktop: Ideas' rail (T268)", () => {
     expect(r).toMatch(new RegExp(`data-count-badge=""[^>]*>${ideasCount}<`));
     expect(h).not.toContain('aria-label="Ideas" data-column');
     expect(h).not.toMatch(/role="list" aria-label="Ideas"/);
-    expect(h).not.toContain('aria-label="Questions"');
+    expect(h).not.toContain('aria-label="Ask" data-questions');
   });
   it("closed, the rail's track takes no share of the width: Queued and In progress lead", () => {
     expect(grid(draw())).toBe("minmax(2.5rem, 0fr) 1fr 1.2fr");
     expect(draw()).toContain('aria-label="Queued" data-column');
     expect(draw()).toContain('aria-label="In progress" data-column');
   });
-  it("open (kept in this browser), it's today's column: its cards, chevron, Questions, and a fold button", () => {
+  it("open (kept in this browser), it's the column: Ask, Later (folded, its chevron; T406 step 3), and a fold button", () => {
     stored.set(RAIL_KEY, "1");
     const h = draw(), r = rail(h);
     expect(r).toMatch(/data-ideas-rail="open"/);
     expect(r).toContain('aria-label="Ideas" data-column');
-    expect(r).toMatch(/aria-label="Collapse Ideas"/);
+    expect(r).toMatch(/aria-label="Expand Later"/);
     expect(r).toMatch(/<button[^>]*aria-expanded="true" aria-controls="ideas-rail" aria-label="Fold Ideas"/);
     expect(r).toContain("lucide-panel-left-close");
-    expect(r).toMatch(/role="list" aria-label="Ideas"/);
-    expect(r).toContain('aria-label="Questions"');
+    expect(r).toContain('aria-label="Later"');
+    expect(r).toContain('aria-label="Ask"');
     expect(r).not.toContain("lucide-panel-left-open");
     expect(grid(h)).toBe("minmax(2.5rem, 1fr) 1fr 1.2fr");
   });
@@ -117,7 +117,7 @@ describe("desktop: Questions on the closed strip (T285)", () => {
   });
   it("its button opens the rail, named with the count and the late; the expand button names both columns", () => {
     const h = draw(false, withQuestions());
-    expect(questionsButton(h)).toMatch(/aria-expanded="false" aria-controls="ideas-rail" aria-label="Open Questions, 2 questions, 1 late"/);
+    expect(questionsButton(h)).toMatch(/aria-expanded="false" aria-controls="ideas-rail" aria-label="Open Ask, 2 questions, 1 late"/);
     expect(strip(h)).toContain(`aria-label="Open Ideas, ${ideasCount} ideas, 2 questions, 1 late"`);
     expect(strip(draw(false, { ...fixture, questions: [asked[0]] }))).toContain(`aria-label="Open Ideas, ${ideasCount} ideas, 1 question"`);
   });

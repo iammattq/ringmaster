@@ -51,25 +51,25 @@ for (const phone of [false, true]) {
       expect(m).toMatch(/data-glyph="plus"/);
       expect(m).toMatch(/role="dialog" aria-label="Add" aria-hidden="true" inert=""/);
     });
-    it("its list: New task, New idea, New question, in that order, each with the board's own icon", () => {
+    it("its list (T406 step 3): Ask, New task, Save for later, in that order, each with the board's own icon", () => {
       const m = menu(draw(phone));
       const rows = [...m.matchAll(/data-fab-item="(\w+)"/g)].map(x => x[1]);
-      expect(rows).toEqual(["task", "idea", "question", "brainstorm"]);
-      expect(m.indexOf(">New question<")).toBeLessThan(m.indexOf(">New brainstorm<"));
-      expect(m.indexOf(">New task<")).toBeLessThan(m.indexOf(">New idea<"));
-      expect(m.indexOf(">New idea<")).toBeLessThan(m.indexOf(">New question<"));
+      expect(rows).toEqual(["question", "task", "idea"]);
+      expect(m.indexOf(">Ask<")).toBeLessThan(m.indexOf(">New task<"));
+      expect(m.indexOf(">New task<")).toBeLessThan(m.indexOf(">Save for later<"));
+      expect(m).not.toMatch(/New brainstorm|New idea|New question/);
       expect(m).toMatch(/lucide-list-ordered/);
     });
-    it("each level is that form, as its dialog had it: Queue, Add, Ask; the task's and the question's line on where it goes", () => {
+    it("each level is that form: Queue, Save, Ask; each one's line on where it goes", () => {
       const m = menu(draw(phone));
       const level = (id: string) => { const i = m.indexOf(`data-fab-level="${id}"`); expect(i).toBeGreaterThan(-1); return m.slice(i, m.indexOf("</section>", i)); };
       expect(level("task")).toMatch(/id="add-task-text"[\s\S]*>Queue</);
       expect(level("task")).toContain("It goes straight to Queued, for the PM to brief.");
-      expect(level("idea")).toMatch(/id="add-todo-text"[\s\S]*>Add</);
+      expect(level("idea")).toMatch(/id="add-todo-text"[\s\S]*>Save</);
+      expect(level("idea")).toContain("It waits in Later, under the column.");
       expect(level("question")).toMatch(/id="add-question-text"[\s\S]*>Ask</);
-      expect(level("question")).toContain("Answered in Your work, without acting on it.");
-      expect(level("brainstorm")).toMatch(/id="add-brainstorm-text"[\s\S]*>Start</);
-      expect(level("brainstorm")).toContain("A thread on the Brainstorms list");
+      expect(level("question")).toContain("Answered in Your work, without acting on it. Past two turns, the thread moves to Brainstorms.");
+      expect(m).not.toContain('data-fab-level="brainstorm"');
     });
     it("the columns keep room under their last card for it", () => {
       expect((draw(phone).match(/class="fab-room /g) ?? []).length).toBeGreaterThan(0);

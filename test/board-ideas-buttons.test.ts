@@ -41,9 +41,10 @@ const draw = (s: unknown, phone = false) => {
 const ideas = (h: string) => { const i = h.indexOf('aria-label="Ideas" data-column'), j = h.indexOf('aria-label="Queued" data-column'); expect(i).toBeGreaterThan(-1); return h.slice(i, j > i ? j : undefined); };
 const head = (h: string) => ideas(h).match(/<header data-column-head[\s\S]*?<\/header>/)![0];
 const qHead = (h: string) => ideas(h).match(/<header [^>]*data-questions-head[\s\S]*?<\/header>/)![0];
-/** The Ideas cards' part: from the head to the Questions section. */
-const ideasCards = (h: string) => { const c = ideas(h); return c.slice(c.indexOf("</header>"), c.indexOf("data-questions")); };
-const questionsCards = (h: string) => { const c = ideas(h); return c.slice(c.indexOf("</header>", c.indexOf("data-questions-head"))); };
+/** T406 step 3: Ideas' cards are Later, the column's last section (its own head); Ask (Questions' list) leads. */
+const lHead = (h: string) => ideas(h).match(/<header [^>]*data-later-head[\s\S]*?<\/header>/)![0];
+const ideasCards = (h: string) => { const c = ideas(h); return c.slice(c.indexOf("</header>", c.indexOf("data-later-head"))); };
+const questionsCards = (h: string) => { const c = ideas(h); const i = c.indexOf("</header>", c.indexOf("data-questions-head")); return c.slice(i, c.indexOf("data-brainstorms", i)); };
 
 for (const phone of [false, true]) {
   describe(`${phone ? "the phone" : "desktop"}: New idea and New question (T136 1, 2)`, () => {
@@ -58,28 +59,31 @@ for (const phone of [false, true]) {
         expect(ideas(h)).not.toMatch(/No ideas yet|No questions\./);
       }
     });
-    it("the heads carry a chevron, open: it points down and says it collapses", () => {
+    it("the sections carry a chevron: Ask's open, pointing down; Later's folded to start with (T406 step 3); none on the column's head", () => {
       const h = draw(state(), phone);
-      expect(head(h)).toMatch(/<button[^>]*aria-expanded="true"[^>]*aria-label="Collapse Ideas"/);
-      expect(qHead(h)).toMatch(/<button[^>]*aria-expanded="true"[^>]*aria-label="Collapse Questions"/);
-      expect(head(h)).toContain("lucide-chevron-down");
+      expect(head(h)).not.toMatch(/aria-label="(Collapse|Expand) Ideas"/);
+      expect(qHead(h)).toMatch(/<button[^>]*aria-expanded="true"[^>]*aria-label="Collapse Ask"/);
+      expect(qHead(h)).toContain("lucide-chevron-down");
+      expect(lHead(h)).toMatch(/<button[^>]*aria-expanded="false"[^>]*aria-label="Expand Later"/);
     });
-    it("collapsed Ideas: its head and count stay, its cards go; Questions stays open", () => {
-      stored.set("ringmaster:collapsed:ideas", "1");
+    it("Later folded: its head and count stay, its cards go; Ask stays open", () => {
       const h = draw(state(), phone);
-      expect(head(h)).toMatch(/<button[^>]*aria-expanded="false"[^>]*aria-label="Expand Ideas"/);
-      expect(head(h)).toMatch(/>Ideas<\/h2>/);
-      expect(head(h)).toMatch(/>2<\/span>/);
+      expect(lHead(h)).toMatch(/>Later<\/h2>[\s\S]*>2<\/span>/);
       expect(ideasCards(h)).not.toMatch(/data-id="T4"|data-id="T5"/);
       expect(questionsCards(h)).toContain('data-id="Q1"');
     });
-    it("collapsed Questions: its head and count stay, its cards go; Ideas stays open", () => {
+    it("Later opened (kept as \"0\"): its cards show", () => {
+      stored.set("ringmaster:collapsed:ideas", "0");
+      const h = draw(state(), phone);
+      expect(lHead(h)).toMatch(/<button[^>]*aria-expanded="true"[^>]*aria-label="Collapse Later"/);
+      expect(ideasCards(h)).toContain('data-id="T4"');
+    });
+    it("collapsed Ask: its head and count stay, its box and threads go", () => {
       stored.set("ringmaster:collapsed:questions", "1");
       const h = draw(state(), phone);
-      expect(qHead(h)).toMatch(/<button[^>]*aria-expanded="false"[^>]*aria-label="Expand Questions"/);
-      expect(qHead(h)).toMatch(/>Questions<\/h2>[\s\S]*>2<\/span>/);
-      expect(questionsCards(h)).not.toMatch(/data-id="Q1"/);
-      expect(ideasCards(h)).toContain('data-id="T4"');
+      expect(qHead(h)).toMatch(/<button[^>]*aria-expanded="false"[^>]*aria-label="Expand Ask"/);
+      expect(qHead(h)).toMatch(/>Ask<\/h2>[\s\S]*>2<\/span>/);
+      expect(questionsCards(h)).not.toMatch(/data-id="Q1"|data-ask-box/);
     });
   });
 }

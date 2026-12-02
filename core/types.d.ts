@@ -3,6 +3,7 @@
 //
 //   decisions.json          Queue    the designer's to-act-on list (written by the PM's scripts: ask, looks, answer)
 //   decisions-answers.json  Answers  the designer's answers, by item id, until the PM acts and clears them
+//   decisions-answer-images.json  { id: string[] }  the images sent with an answer (T396), absolute paths, beside its words
 //   team-status.json        Work     the board: who is on what, their queues, what landed
 //   todo.json               Todo[]   lines the designer parked (written only by the board)
 //   next.json               Todo[]   approved work the designer queued for the PM
@@ -40,12 +41,21 @@ export type Answers = Record<string, string>
 export type Person = { who: string; now?: string; next?: string[]; tree?: string; /** For a helper that is a program, not a worktree: a pattern of its command line; it is active while such a process runs. */ proc?: string; /** When the task in hand was started, as a date the PM writes ("2026-11-12T22:35:00-05:00"). */ since?: string; /** Parked on purpose by the PM (ringmaster status --park, T101): why. No silence alarm while set. */ park?: string; /** The project a park waits on (`--park … --on <project>`, T187): its card's Waiting box names it; alerts repeat hourly. */ parkOn?: string }
 export type Work = { updated?: string; people: Person[]; done?: string[]; error?: string }
 
+/** Effort level for a task card (T408): Claude offers all five; Gemini (agy) offers low through xhigh (no max). */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
 /** A line the designer parked (todo.json) or queued (next.json): `at` is an ISO date. */
 export type Todo = { at: string; text: string; /** Its category for the metrics (T213: core/categories.mjs), set by the PM or from the card's label; none on an older card. */ category?: string; /** Its card number, "T3", given once by the board server and kept as the line moves between To do and Queued. */ id?: string; /** Its images (D257), up to 4: paths from the data folder ("attachments/<name>.png"; .jpg, .webp or .svg, T200), the files kept by the board server. */ images?: string[];
   /** A Queued line the PM can't start yet, and why (`ringmaster next hold`); the board shows "Waiting: <reason>". `after`:
    *  the cards it waits for (`--after`, T116), shown above the reason with each one's state; `auto`: a hold the harness
    *  wrote itself (T104), after one running card. */ hold?: { reason: string; at: string; after?: string[]; auto?: { after: string; why: string } }
-  /** The board question (Q#) this idea, or queued task (T251), was made from (T69): its answer is in question-answers.json. */ question?: string }
+  /** The board question (Q#) this idea, or queued task (T251), was made from (T69): its answer is in question-answers.json. */ question?: string
+  /** The agent a New task card asks for (T407): 'agy' = Gemini, on Antigravity's CLI; left out, Claude. `ringmaster next
+   *  take` copies it to taken.json, where `ringmaster team` reads it; Unqueue drops it (To do doesn't show one). */ agent?: 'agy'
+  /** The model a New task card asks for (T408): e.g. 'opus', 'sonnet' on Claude, or 'gemini-4-neon', 'gemini-4-carbon'
+   *  on agy; omitted for default. Copied to taken.json by `next take`, dropped by Unqueue. */ model?: string
+  /** The effort level a New task card asks for (T408): omitted for default; 'max' is Claude-only. Copied to taken.json
+   *  by `next take`, dropped by Unqueue. */ effort?: Effort }
 /** The board's card numbers: the last handed out of each kind (T: to-dos and Queued lines, which keep theirs in todo.json
  * and next.json; Q: lines in people's own `next` in team-status.json; F: done lines), and Q and F numbers by their text. */
 export type Ids = { last: { T: number; Q: number; F: number }; queued: Record<string, string>; done: Record<string, string> }
@@ -59,33 +69,42 @@ export type Question = { id: string; at: string; text: string; done?: string
   /** The task (a Queued card's T#) it was made into (T251, Make a task); a question takes one idea and one task. */ task?: string
   /** Dismissed (T69): removed from the board, no archive; kept in questions.json. */ dismissed?: string
   /** Unarchived (T69): back in the Questions list, its answer read (not in Your work again). */ unarchived?: string
+  /** Read (T406 step 3): its last answer opened; out of Your work, a line in Ask; cleared by a response. */ read?: string
   /** Assess (T99): the To do idea (T#) this question asks a feasibility read on; its text was built by the server. */ about?: string
   /** Respond (T105): a response in the thread of this question (always the thread's first); it shows under it. */ followUp?: string
   /** Make an idea (T105): a turn asking the PM for an idea from this thread's last answer (the thread's first question);
    *  never shown; its reply becomes the idea (`idea` set on both), or `failed` when it can't. */ makeIdea?: string; failed?: string
   /** Make a task (T251): as `makeIdea`, its reply queued as a card in Queued (`task` set on both). */ makeTask?: string
+  /** Make a study (T406): as `makeTask`, its reply queued as a research card that says it is a study (`study` set on both). */ makeStudy?: string; study?: string
   /** A brainstorm (T339, D-T339): a thread on its own list, answered on Opus, kept until dismissed or archived; making an
    *  idea or a task from it never archives it. */ brainstorm?: boolean
   /** The ideas and tasks made from this answer of a brainstorm (T339; on the thread's question it answers, the first
-   *  question for its own; a brainstorm sets no `idea` or `task`). */ ideas?: string[]; tasks?: string[]
-  /** A brainstorm's Make turn (T339): the answered question in the thread it makes the card from. */ from?: string }
+   *  question for its own; a brainstorm sets no `idea` or `task`; T406: `studies` the same). */ ideas?: string[]; tasks?: string[]; studies?: string[]
+  /** A brainstorm's Make turn (T339): the answered question in the thread it makes the card from. */ from?: string
+  /** A brainstorm's conclusion line (T406 step 2): the option the designer's last pick named (and their notes), or their
+   *  own response marked as the pick (`from`: the response), or what Close with conclusion wrote. */ conclusion?: { text: string; at: string; from?: string }
+  /** Closed with its conclusion (T406 step 2): out of the open list (archived too), its decided.md line B-<id>. */ closed?: string }
 /** The answers to board questions, by question id: the /ask turn's final reply, saved by the doorbell at turn end. */
 export type QuestionAnswers = Record<string, { at: string; text: string; /** the Claude session that answered (the asker's or the PM's) */ session?: string }>
 /** A question as the board shows it: with its answer once there is one. */
 export type BoardQuestion = Question & { answer?: { at: string; text: string }
   /** The thread's responses (T105), oldest first, each with its answer once there is one. */ thread?: BoardQuestion[]
   /** A Make an idea turn on it is being written (T105): when it was asked. */ writing?: string
-  /** A Make a task turn on it is being written (T251): when it was asked. */ writingTask?: string }
+  /** A Make a task turn on it is being written (T251): when it was asked. */ writingTask?: string
+  /** A Make a study turn on it is being written (T406): when it was asked. */ writingStudy?: string }
 
 /** One thing the designer did on the board that the PM must hear of (parking or dropping a to-do is not). The board appends it to bell.jsonl as one JSON line (with its newline, in one
  * write) after it has written the file the change belongs in; the doorbell (doorbell/) wakes the PM with it, once.
  * `text` is the item's or the line's text as the designer sees it; `whose` the person whose queue it is ("PM", "eng1"). */
 export type Bell = { /** The format's version (1); fields are only added, a removal or rename bumps it. */ v?: number; at: string } & (
-  /** answered a decide, look or run item (the answer itself is in decisions-answers.json); an empty `text` withdrew the answer */
-  | { kind: 'answer'; id: string; text: string; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string }
+  /** answered a decide, look or run item (the answer itself is in decisions-answers.json); an empty `text` withdrew the answer.
+   *  `images` (T396): the images sent with it, absolute paths (also in decisions-answer-images.json); an answer from
+   *  before T396 (T382, a look's Needs work) has them in `text`, its last line "Images: <absolute paths>" */
+  | { kind: 'answer'; id: string; text: string; images?: string[]; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string }
   /** queued approved work for the PM (added to next.json); `id` is the card's number: the to-do's when it was queued from
    *  one, a New task's (T251), or a Make a task reply's (T251, with `question`) */
-  | { kind: 'next'; text: string; id?: string; /** the line's images, as absolute paths, when it has any */ images?: string[]; /** the board question it was made from (T69) */ question?: string }
+  | { kind: 'next'; text: string; id?: string; /** the line's images, as absolute paths, when it has any */ images?: string[]; /** the board question it was made from (T69) */ question?: string; /** worker agent chosen on the board ('agy' = Gemini) */ agent?: 'agy'; /** worker model chosen on the board (T408) */ model?: string; /** worker effort chosen on the board (T408) */ effort?: Effort
+    /** a Make a study reply's card (T406): queued with the research category, so the doorbell still rings it */ study?: boolean }
   /** pressed Start on a to-do (taken off todo.json; this line carries it) */
   | { kind: 'start'; text: string; id?: string; images?: string[]; question?: string }
   /** took a queued line off someone's queue and back onto the to-do list */
@@ -107,7 +126,8 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
     /** a response in this question's thread (T105): `text` carries the thread before it */ followUp?: string
     /** a Make an idea turn on this question's thread (T105): `text` asks for the idea */ makeIdea?: string
     /** a New brainstorm (T339) */ brainstorm?: boolean
-    /** a Make a task turn on this question's thread (T251): `text` asks for the task */ makeTask?: string }
+    /** a Make a task turn on this question's thread (T251): `text` asks for the task */ makeTask?: string
+    /** a Make a study turn on this question's thread (T406): `text` asks for the study */ makeStudy?: string }
   /** pressed "Prep next release" on the release warning `id` (T61): plan and ready `version` (`count` lines), or say why
    *  not; `text` is the warning's title */
   | { kind: 'release-prep'; id: string; text: string; version: string; count: number }
@@ -121,6 +141,10 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   /** a merge held for green (T156) ran when the suite on main passed and refused (core/suite.mjs runHeld): `text` says
    *  what stopped it and what to do, as a refused routine merge's ring does */
   | { kind: 'held-merge'; id: string; text: string }
+  /** Needs work on a study card in Studies (T406): `text` is the designer's words; `round` the round it goes back for
+   *  (from the board's study record), `card` the card that made it when publish recorded one; `images` (T396) absolute
+   *  paths. Nothing is on the queue for it, so nothing is cleared. */
+  | { kind: 'study'; name: string; title: string; text: string; url: string; round: number; card?: string; source?: string; images?: string[] }
 )
 
 /** One line of a member's inbox (core/report.sh). `hash` comes with `done`. `answer` is the PM's reply (core/reply.mjs):
@@ -356,6 +380,23 @@ export type Origin = { code: string; text: string; at?: string; images?: string[
 export type PmLogKind = 'reviewing' | 'back' | 'merged' | 'waiting' | 'started' | 'released' | 'answered' | 'other'
 export type PmLogLine = { at: string; text: string; kind: PmLogKind }
 
+/** A study (T399): a page in the previews folder. `title` is a study look's, else the page's <title>, else its name;
+ *  `project` and `card` are what `previews publish` recorded (absent on a page published before that); `at` is when
+ *  publish recorded it, else index.html's modified time, ISO; `path` its index.html on disk; `url` its address. */
+export type Study = {
+  name: string; title: string; project?: string; card?: string; at: string; path: string; url: string
+  /** What it found, one line (T400: `previews publish --note`, `previews note`). */
+  note?: string
+  /** A project study (T400): the folder inside its project; `url` is the board's link that copies it into the previews folder. */
+  source?: string
+  /** When this board archived it (T400), in studiesArchived only (T406: and a dropped one, in studiesDecided). */
+  archived?: string
+  /** The round it is in once Needs work sent one back (T406): 2 after the first. */
+  round?: number
+  /** Go ahead ("go") or Drop ("drop") on it (T406), when, and the designer's words (Drop's reason); in studiesDecided only. */
+  decided?: { how: 'go' | 'drop'; at: string; words?: string }
+}
+
 /** The whole board for one project. */
 export type BoardState = {
   project: Project
@@ -376,6 +417,13 @@ export type BoardState = {
   /** The designer's questions (T49), oldest first, the archived ones too (marked); a done one only for a day after, a
    *  dismissed one never. */
   questions: BoardQuestion[]
+  /** The studies (T399, core/previews.mjs studiesIndex): every project's pages in the previews folder, newest first, the
+   *  built apps left out unless publish recorded them or a study look links them. Absent from a server before it. */
+  studies?: Study[]
+  /** The studies this project's board archived (T400, <data>/studies-archived.json), newest first. */
+  studiesArchived?: Study[]
+  /** The studies Go ahead or Drop decided (T406, <data>/studies-outcomes.json), newest first; a dropped one is archived too. */
+  studiesDecided?: Study[]
   ids: Ids
   /** Each person's latest inbox line, by name. */
   inbox: Record<string, InboxLine>
@@ -485,8 +533,10 @@ export type LiveMessage = { type: 'state'; state: BoardState } | { type: 'pulse'
  *   desktop-notify  the laptop's desktop notifications on or off: <data>/settings.json `desktopNotify` (T108)   no bell
  *   question a new question on questions.json, numbered Q# (T49); with `about` (T99, Assess) on To do idea `about`, its text built by the server   bell: question (rung as an /ask turn)
  *   question-done  question `id`'s answer dismissed (Done)               no bell
+ *   question-read  Ask thread `id`'s answer opened (T406 step 3)         no bell
  *   question-archive / question-unarchive  answered question `id` into or out of the archive (T69)   no bell
  *   question-dismiss  answered question `id` removed, no archive (T69)  no bell
+ *   study-archive / study-unarchive  study `name` into or out of <data>/studies-archived.json (T400)   no bell
  *   question-idea  a new to-do from `text`, linked to answered question `id`; the question archived, linked to it (T69)   no bell
  *   release-prep   "Prep next release" on the release warning `id`: <state>/release-prep.json, once while it stands   bell: release-prep
  *   restart  Restart PM (T50): <state>/pm-restart.json `asked`, for the doorbell to carry out; refused while a member's
@@ -507,15 +557,17 @@ export type LiveMessage = { type: 'state'; state: BoardState } | { type: 'pulse'
  * Lines are named by id, never by position: the PM may take one off Queued in the same second the designer drags.
  */
 export type BoardAction =
-  | { kind: 'answer'; id: string; text: string; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string }
-  | { kind: 'answers'; answers: { id: string; text: string }[] }
+  /** `images` (T396, after T382): paths UploadReply gave, up to 4, images only, on any answer but a permission prompt's;
+   *  the server keeps them in decisions-answer-images.json, beside the words (never in them), and rings them */
+  | { kind: 'answer'; id: string; text: string; images?: string[]; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string }
+  | { kind: 'answers'; answers: { id: string; text: string; images?: string[] }[] }
   /** `images`: paths UploadReply gave, up to 4 */
   | { kind: 'todo'; text: string; images?: string[] }
   | { kind: 'drop'; id: string }
   | { kind: 'start'; id: string }
   | { kind: 'queue'; id: string; before?: string | null }
   /** New task (T251): straight to the end of Queued, numbered; never in To do. Bell: next */
-  | { kind: 'task'; text: string; images?: string[] }
+  | { kind: 'task'; text: string; images?: string[]; agent?: 'agy'; model?: string; effort?: Effort }
   | { kind: 'unqueue'; id: string }
   | { kind: 'move'; id: string; before: string | null }
   /** a To do line's new text; it keeps its time, number and place */
@@ -553,10 +605,25 @@ export type BoardAction =
   | { kind: 'question'; makeIdea: string }
   /** Make a task (T251): as Make an idea, its reply queued (the end of Queued), linked */
   | { kind: 'question'; makeTask: string }
+  /** Make a study (T406): as Make a task, its reply queued as a research card that says it is a study */
+  | { kind: 'question'; makeStudy: string }
   /** Done on an answer: the question is marked done */
   | { kind: 'question-done'; id: string }
+  | { kind: 'question-read'; id: string }
   /** an answered question into or out of the archive, or removed (T69) */
   | { kind: 'question-archive' | 'question-unarchive' | 'question-dismiss'; id: string }
+  /** a brainstorm's own response `from` marked as its pick (T406 step 2): the conclusion line */
+  | { kind: 'brainstorm-pick'; id: string; from: string }
+  /** Close with conclusion (T406 step 2): the line goes to decided.md (B-<id>), the brainstorm out of the open list */
+  | { kind: 'brainstorm-close'; id: string; text: string }
+  /** a study into or out of this board's archive (T400) */
+  | { kind: 'study-archive' | 'study-unarchive'; name: string }
+  /** Needs work on an open study (T406): the designer's words (and images, T396) ring the PM as a `study` bell line */
+  | { kind: 'study-needs-work'; name: string; text: string; images?: string[] }
+  /** Go ahead on an open study (T406): decided, a decided.md line with the words if any; no bell */
+  | { kind: 'study-go'; name: string; text?: string }
+  /** Drop an open study (T406): decided and archived, with its one-line reason; no bell */
+  | { kind: 'study-drop'; name: string; text: string }
   /** Make an idea from an answered question (T69, D356): the idea is `text`, as the designer typed it */
   | { kind: 'question-idea'; id: string; text: string }
   /** Restart PM (T50): the doorbell brings the handoff up to date and clears the PM (<state>/pm-restart.json); no bell */

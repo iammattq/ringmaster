@@ -6,8 +6,9 @@
 //
 // One answer is one `claude -p` call in the project's checkout:
 //   --settings core/settings/asker-settings.json   read-only: Read, Grep and Glob, no Bash; the tool guard keeps them
-//                                                  to the project and its data folder (RINGMASTER_ASKER=1,
-//                                                  core/tool-guard.mjs askerDenies); git's history comes in the prompt
+//                                                  to the project, its data folder and the previews folder
+//                                                  (RINGMASTER_ASKER=1, core/tool-guard.mjs askerDenies); git's history
+//                                                  and the studies index (T399) come in the prompt
 //   --append-system-prompt-file playbook/ASKER.md  who it is and how it answers
 //   --model sonnet                                 opus for a brainstorm
 //   --session-id <new> | --resume <thread's>       one conversation per thread, kept in <data>/asker-sessions.json
@@ -30,7 +31,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { projectPaths, stateFor } from "./paths.mjs";
+import { previewsDir, studiesIndex, studyLine } from "./previews.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { append } from "./metrics-events.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SETTINGS = path.join(HERE, "settings", "asker-settings.json");
@@ -63,14 +66,23 @@ const jobsDir = (p) => path.join(stateFor(p.name), "asker");
 export const askerOn = (p, env = process.env) => p.config?.asker !== false && env.RINGMASTER_ASKER !== "off";
 
 /** The claude arguments for one answer: a fresh thread (`session` new) or a resumed one (`resume`). The call runs in
- *  the asker's own folder (askerCwd), the project and its data folder added (--add-dir); a fresh thread is told where
- *  they are. `git` (gitContext) leads every turn's prompt, so a Respond sees what landed since. */
-export function claudeArgs({ session, resume, model, prompt, project = "", data = "", git = "" }) {
-  const dirs = [...new Set([project, data].filter(Boolean))];
-  const where = project && !resume ? `The project is at ${project}${data && data !== project ? `; its data folder is ${data}` : ""}. Read them there, giving Read, Grep and Glob a full path.\n\n` : "";
+ *  the asker's own folder (askerCwd), the project, its data folder and the previews folder added (--add-dir); a fresh
+ *  thread is told where they are. `git` (gitContext) and `studies` (studiesContext, T399) lead every turn's prompt, so a
+ *  Respond sees what landed and what was published since. */
+export function claudeArgs({ session, resume, model, prompt, project = "", data = "", previews = "", git = "", studies = "" }) {
+  const dirs = [...new Set([project, data, previews].filter(Boolean))];
+  const where = project && !resume ? `The project is at ${project}${data && data !== project ? `; its data folder is ${data}` : ""}. Read them there, giving Read, Grep and Glob a full path.${previews ? ` The studies' pages are in ${previews}, each as <name>/index.html.` : ""}\n\n` : "";
   return ["-p", ...(resume ? ["--resume", resume] : ["--session-id", session]), "--model", model,
     "--settings", SETTINGS, "--append-system-prompt-file", PROMPT_FILE, "--tools", TOOLS, "--strict-mcp-config",
-    ...dirs.flatMap(d => ["--add-dir", d]), "--output-format", "json", "--", where + (git ? git + "\n\n" : "") + prompt];
+    ...dirs.flatMap(d => ["--add-dir", d]), "--output-format", "json", "--", where + (git ? git + "\n\n" : "") + (studies ? studies + "\n\n" : "") + prompt];
+}
+/** The studies index for the prompt (T399): every project's study pages (previews.mjs studiesIndex, titled by the
+ *  project's study looks where they link one), newest first, one line each: title · project · date · its index.html.
+ *  "" with none. */
+export function studiesContext(p, { dir = previewsDir(), list = studiesIndex({ dir, looks: readJson(p.queue ?? "", {})?.look ?? [] }) } = {}) {
+  if (!list.length) return "";
+  const lines = list.map(studyLine);
+  return `Studies, read just now (the pages published with \`ringmaster previews publish\`, every project's, newest first: title (and what it found, when noted) · project · date · the page on disk; read a page when the question touches it):\n${lines.join("\n")}`;
 }
 /** What the asker used git for, read by the harness before each call (it has no Bash): the default branch's last 30
  *  commits and the branches, newest first, with their last commit. "" outside a repo. */
@@ -100,18 +112,18 @@ export function findClaude(env = process.env, home = os.homedir()) {
 const ENV_KEEP = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|TMPDIR|XDG_(CONFIG|DATA|STATE|CACHE|RUNTIME)_(HOME|DIR)|ANTHROPIC_\w+|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_(BEDROCK|VERTEX)|RINGMASTER_\w+)$/;
 /** The environment a call runs in: only ENV_KEEP's, the asker's mark for the guard and the folders it may read
  *  (RINGMASTER_ASKER_ROOTS), never the PM's mark. */
-export function askerEnv(p, env = process.env) {
+export function askerEnv(p, env = process.env, previews = previewsDir()) {
   const kept = Object.fromEntries(Object.entries(env).filter(([k]) => ENV_KEEP.test(k) && k !== "RINGMASTER_PM"));
-  return { ...kept, RINGMASTER_ASKER: "1", RINGMASTER_PROJECT: p.project, RINGMASTER_ASKER_ROOTS: [p.project, p.data].filter(Boolean).join("\n") };
+  return { ...kept, RINGMASTER_ASKER: "1", RINGMASTER_PROJECT: p.project, RINGMASTER_ASKER_ROOTS: [p.project, p.data, previews].filter(Boolean).join("\n") };
 }
 
 /** One claude call: resolves { ok, text, session, error }. `spawn` is node's (the tests stub it). */
-export function callClaude(p, a, { spawn = nodeSpawn, env = process.env, bin = findClaude(env), timeoutMs = CALL_MS } = {}) {
+export function callClaude(p, a, { spawn = nodeSpawn, env = process.env, bin = findClaude(env), timeoutMs = CALL_MS, previews = previewsDir() } = {}) {
   return new Promise(resolve => {
     let out = "", err = "", done = false;
     const end = (r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
     let child;
-    try { fs.mkdirSync(askerCwd(p), { recursive: true }); child = spawn(bin, claudeArgs({ ...a, project: p.project, data: p.data, git: gitContext(p.project) }), { cwd: askerCwd(p), env: askerEnv(p, env), stdio: ["ignore", "pipe", "pipe"] }); }
+    try { fs.mkdirSync(askerCwd(p), { recursive: true }); child = spawn(bin, claudeArgs({ ...a, project: p.project, data: p.data, previews, git: gitContext(p.project), studies: studiesContext(p, { dir: previews }) }), { cwd: askerCwd(p), env: askerEnv(p, env, previews), stdio: ["ignore", "pipe", "pipe"] }); }
     catch (e) { return resolve({ ok: false, text: "", error: String(e.message ?? e) }); }
     const timer = setTimeout(() => { try { child.kill("SIGTERM"); } catch {} end({ ok: false, text: "", error: "timed out" }); }, timeoutMs);
     child.stdout?.on("data", d => { out += d; });
@@ -148,8 +160,8 @@ export const threadSession = (p, id) => record(sessionsFile(p))[id] ?? null;
 function keepSession(p, id, session, model, at) {
   withLock(p, () => writeJson(sessionsFile(p), { ...record(sessionsFile(p)), [id]: { session, model, at } }));
 }
-function saveAnswer(p, id, text, session, at) {
-  withLock(p, () => writeJson(p.questionAnswers, { ...record(p.questionAnswers), [id]: { at, text, ...(session ? { session } : {}) } }));
+function saveAnswer(p, id, text, session, at, kind = "") {
+  withLock(p, () => writeJson(p.questionAnswers, { ...record(p.questionAnswers), [id]: { at, text, ...(session ? { session } : {}), ...(kind ? { kind } : {}) } }));
 }
 
 /** The asks file's lines. */
@@ -173,6 +185,24 @@ export function replyAsk(p, text, id = "", at = new Date().toISOString()) {
   appendAsk(p, { at, kind: "reply", id: one.id, text });
   return "";
 }
+// Status questions (T376, D-T375b, T375's row 4): each designer question is tagged as it's answered, `status` (what's
+// happening, did it land, where did it go) or `other`. The asker is asked to end its reply with one `Kind:` line; the
+// line is taken off before the answer is read for an ask or saved, the kind kept on the answer (question-answers.json,
+// this script's file: questions.json is the board server's) and logged as {kind: "question", status}. A Make an idea, a
+// Make a task and an Assess aren't the designer's questions: none is tagged.
+export const KIND_ASK = "\n\n(For the record, not shown to the designer: unless your reply is an `Ask the PM:` line, end it with one last line, `Kind: status` if the designer's question is about what's happening, whether something landed or where it went, else `Kind: other`.)";
+const KIND_LINE = /\n?[ \t]*\**kind\**[ \t]*:[ \t]*\**[ \t]*(status|other)[ \t*.]*\s*$/i;
+/** A reply's `Kind:` line taken off: { text, kind } (kind "" when it has none). */
+export function kindOf(text) {
+  const s = String(text ?? ""), m = KIND_LINE.exec(s);
+  return m ? { text: s.slice(0, m.index).trimEnd(), kind: m[1].toLowerCase() } : { text: s, kind: "" };
+}
+/** Whether question `id` is one the designer asked (not a Make an idea, a Make a task or an Assess). */
+function designers(p, id) {
+  const all = readJson(p.questions, []), q = Array.isArray(all) ? all.find(x => x?.id === id) : null;
+  return !(q && (q.makeIdea !== undefined || q.makeTask !== undefined || q.makeStudy !== undefined || q.about !== undefined));
+}
+
 /** An ask in a reply: the question after `Ask the PM:`, or "". */
 export const askOf = (text) => ASK_LINE.exec(String(text ?? ""))?.[1] ?? "";
 
@@ -208,8 +238,11 @@ export async function answer(p, job, deps = {}) {
     }
     return "";
   };
-  let text = await turn(job.text + images, (job.full ?? job.text) + images);
+  const tag = designers(p, job.id), ask = tag ? KIND_ASK : "";
+  let text = await turn(job.text + images + ask, (job.full ?? job.text) + images + ask);
   if (!text) return "";
+  let kind = "";
+  if (tag) ({ text, kind } = kindOf(text));
   const asked = askOf(text);
   if (asked) {
     const at = now();
@@ -223,12 +256,14 @@ export async function answer(p, job, deps = {}) {
     const then = reply
       ? `The PM answers your question ("${asked}"): ${reply.text}\n\nNow answer the designer. Don't ask the PM again.`
       : `The PM didn't answer your question ("${asked}") in ${ASK_WAIT_MS / 60_000} minutes. Answer the designer now with what you have, saying what you couldn't check. Don't ask the PM again.`;
-    const second = await turn(then);
+    let second = await turn(then + ask);
     if (!second) return "";
+    if (tag) { const k = kindOf(second); second = k.text; kind = k.kind || kind; }
     // one round only: a second ask is answered as it stands, the ask line said plainly
     text = askOf(second) ? second.replace(ASK_LINE, (_, q) => `I couldn't check this with the PM: ${q}`) : second;
   }
-  saveAnswer(p, job.id, text, kept?.session ?? "", now());
+  saveAnswer(p, job.id, text, kept?.session ?? "", now(), kind);
+  if (kind) append(p.data, { kind: "question", id: job.id, thread: job.thread, status: kind === "status" });
   return text;
 }
 

@@ -1,4 +1,4 @@
-// T184: the designer's Claude and Codex usage against their limits, an icon beside the bell (the designer's card: "the
+// T184: the designer's Claude and Codex usage against their limits (T409: and Gemini's, from agy, a third ring), an icon beside the bell (the designer's card: "the
 // same stats as the tool in OmArchy in the bar at the top"). The icon is a small ring (levain's ProgressRing) filled to
 // the fullest limit across both agents, the urgent colour at 90% and over, as Omarchy's is; it isn't there at all when
 // neither record is (a machine without Omarchy). It opens the bell's popover (HeadPopover.tsx) with a section per
@@ -15,7 +15,8 @@ import { HeadPopover } from './HeadPopover';
 // each line's colour goes inline (as levain's ProgressBar does for its value text)
 const ink = (token: string) => ({ color: `var(${token})` });
 
-function Agent({ rec, now }: { rec: UsageRecord; now: number }) {
+/** One agent's section of the popover (exported for the markup tests). */
+export function Agent({ rec, now }: { rec: UsageRecord; now: number }) {
   const limits = limitsAt(rec, now);
   const peak = Math.max(1, ...rec.days.map(d => d.tokens));
   const updated = updatedText(rec.updatedAt, now);
@@ -29,19 +30,25 @@ function Agent({ rec, now }: { rec: UsageRecord; now: number }) {
       {rec.note && <p className="type-caption m-0" style={ink('--color-text-muted')}>{rec.note}</p>}
       {age && <p data-usage-limits-stale className="type-caption m-0" style={ink('--rm-amber')}>{age}</p>}
       {rec.help && <p data-usage-help className="type-caption m-0" style={ink('--color-text-faint')}>{rec.help}</p>}
-      {limits.map((l, i) => {
-        const urgent = l.percent >= URGENT, reset = resetText(l.resetsAt, now);
-        return (
-          <div key={l.title + i} data-usage-limit={l.title} data-urgent={urgent || undefined} className="flex flex-col gap-3xs">
-            <div className="flex items-baseline justify-between gap-xs">
-              <span className="type-caption min-w-0 truncate" style={ink('--color-text-default')}>{l.title}</span>
-              <span data-usage-percent className="type-caption tabular-nums" style={ink(urgent ? '--color-error-fg' : '--color-text-default')}>{percentText(l.percent)}</span>
-            </div>
-            <ProgressBar size="xs" value={l.percent * 100} tone={urgent ? 'danger' : 'default'} label={`${rec.name}, ${l.title}`} aria-valuetext={percentText(l.percent) + ' used'} />
-            {reset && <span className="type-caption" style={ink('--color-text-faint')}>{reset}</span>}
-          </div>
-        );
-      })}
+      {limits.length > 0 && (
+        // T409: two columns, so an agent's Session bar sits beside its Weekly one (both come first in every record);
+        // a model's own limit (Claude's Fable Weekly) starts the next row
+        <div data-usage-limits className="grid grid-cols-2 gap-x-sm gap-y-xs">
+          {limits.map((l, i) => {
+            const urgent = l.percent >= URGENT, reset = resetText(l.resetsAt, now);
+            return (
+              <div key={l.title + i} data-usage-limit={l.title} data-urgent={urgent || undefined} className="flex min-w-0 flex-col gap-3xs">
+                <div className="flex items-baseline justify-between gap-xs">
+                  <span className="type-caption min-w-0 truncate" style={ink('--color-text-default')}>{l.title}</span>
+                  <span data-usage-percent className="type-caption tabular-nums" style={ink(urgent ? '--color-error-fg' : '--color-text-default')}>{percentText(l.percent)}</span>
+                </div>
+                <ProgressBar size="xs" value={l.percent * 100} tone={urgent ? 'danger' : 'default'} label={`${rec.name}, ${l.title}`} aria-valuetext={percentText(l.percent) + ' used'} />
+                {reset && <span className="type-caption truncate" style={ink('--color-text-faint')}>{reset}</span>}
+              </div>
+            );
+          })}
+        </div>
+      )}
       {rec.days.length > 0 && (
         <Accordion type="single">
           <AccordionItem value="days" data-usage-days className="border-b-0">

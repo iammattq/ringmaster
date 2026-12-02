@@ -22,16 +22,18 @@ const body = createElement("div", null,
   createElement("section", { "aria-label": "Questions" },
     createElement("header", { "data-questions-head": "" }, createElement("h2", null, "Questions"), createElement("button", { type: "button", "aria-label": "Collapse Questions" }))),
   createElement("section", { "aria-label": "Brainstorms" },
-    createElement("header", { "data-brainstorms-head": "" }, createElement("h2", null, "Brainstorms"), createElement("button", { type: "button", "aria-label": "Collapse Brainstorms" }))));
-let brainstorms = 2;
+    createElement("header", { "data-brainstorms-head": "" }, createElement("h2", null, "Brainstorms"), createElement("button", { type: "button", "aria-label": "Collapse Brainstorms" }))),
+  createElement("section", { "aria-label": "Studies" },
+    createElement("header", { "data-studies-head": "" }, createElement("h2", null, "Studies"), createElement("button", { type: "button", "aria-label": "Collapse Studies" }))));
+let brainstorms = 2, studies = 3;
 function Rail() {
   const [open, setOpen] = useState(false);
-  return createElement(IdeasRail, { spec: { title: "Ideas", glyph: "todo", count: 2 }, body, open, onToggle: () => setOpen(o => !o), questions: { count: 1, late: 1 }, brainstorms });
+  return createElement(IdeasRail, { spec: { title: "Ideas", glyph: "todo", count: 2 }, body, open, onToggle: () => setOpen(o => !o), questions: { count: 1, late: 1 }, brainstorms, studies });
 }
 
 beforeEach(async () => {
   scrolled.length = 0;
-  brainstorms = 2;
+  brainstorms = 2; studies = 3;
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} })) as never;
   (Element.prototype as unknown as { getAnimations: () => [] }).getAnimations = () => [];
   Element.prototype.scrollIntoView = function (o?: boolean | ScrollIntoViewOptions) { scrolled.push(o as ScrollIntoViewOptions); };
@@ -95,6 +97,31 @@ describe("the closed strip's Brainstorms button (T339)", () => {
     await act(async () => { root.render(createElement(Rail)); });
     expect(host.querySelector("[data-rail-brainstorms]")).toBeNull();
     expect(host.querySelector("[data-rail-questions]")).not.toBeNull();
+  });
+});
+
+describe("the closed strip's Studies button (T399)", () => {
+  it("under Brainstorms', with the count; it opens the rail and brings Studies' head into view, focus on its chevron", async () => {
+    const b = host.querySelector<HTMLElement>("[data-rail-studies]")!;
+    expect(b.getAttribute("aria-label")).toBe("Open Studies, 3 studies");
+    expect(b.previousElementSibling?.hasAttribute("data-rail-brainstorms")).toBe(true);
+    await press("[data-rail-studies]");
+    expect(rail()).toBe("open");
+    await later(300);
+    expect(scrolled).toEqual([{ block: "start", behavior: "smooth" }]);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Collapse Studies");
+  });
+  it("no button while there are no studies; one says study", async () => {
+    studies = 0;
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    await act(async () => { root.render(createElement(Rail)); });
+    expect(host.querySelector("[data-rail-studies]")).toBeNull();
+    studies = 1;
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    await act(async () => { root.render(createElement(Rail)); });
+    expect(host.querySelector("[data-rail-studies]")!.getAttribute("aria-label")).toBe("Open Studies, 1 study");
   });
 });
 

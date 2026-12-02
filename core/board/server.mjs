@@ -7,7 +7,7 @@
 //   GET  /api/file?project=&path=     an image or video a queue item names (a look's screenshot or target, an item's
 //                                     link): only those paths, only those types (checked by their bytes), with range
 //                                     requests so a video can seek
-//   POST /api/upload?project=         a to-do's image (D257), its bytes as the body (image/png, image/jpeg, image/webp or
+//   POST /api/upload?project=         a to-do's image (D257; a question's, any answer's in Your work, T382, T396), its bytes as the body (image/png, image/jpeg, image/webp or
 //                                     image/svg+xml): 5 MB at most, PNG, JPEG, WebP or SVG (T200) by its bytes; or a screen
 //                                     recording (T229: video/mp4, video/quicktime or video/webm), 30 MB at most, MP4, MOV or
 //                                     WebM by its bytes; kept in <data>/attachments/; replies
@@ -52,6 +52,7 @@ import { check as notifyCheck, checkRepeats, silence, silenceUntil } from "./not
 import { desktopOn, desktopSender } from "./desktop.mjs";
 import { pushChannel, pushDir, subjectFor, subscribe, unsubscribe } from "./push.mjs";
 import { projects, readState } from "./state.mjs";
+import { openProjectStudy, previewsDir, previewUrl, published } from "../previews.mjs";
 import { accept } from "./ws.mjs";
 import { clientOf, harmless, journalText, MOST_BYTES, rateLimitBy } from "./client-error.mjs";
 import { countHandover, incident, sourceData } from "../metrics-events.mjs";
@@ -177,6 +178,9 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     const ws = [];
     for (const d of [p.data, p.inbox]) { try { if (!readOnly) fs.mkdirSync(d, { recursive: true }); ws.push(fs.watch(d, soon)); } catch {} }
     try { ws.push(fs.watch(HARNESS, (_e, f) => { if (f === "sync.json") soon(); })); } catch {}
+    // a study published (T399): its folder renamed into the previews folder, or the manifest written
+    // made first (even read-only: it is ours, not the project's) so a missing folder doesn't drop the watch for good
+    try { fs.mkdirSync(previewsDir(), { recursive: true }); ws.push(fs.watch(previewsDir(), soon)); } catch {}
     const beat = setInterval(() => {
       const set = clients.get(root);
       if (!set?.size) return;
@@ -241,6 +245,18 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       const proj = pick(url);
       if (!proj) return json(res, 404, { ok: false, error: "no such project" });
       if (url.pathname === "/api/state" && req.method === "GET") return json(res, 200, read(proj.root));
+      // a project study's card (T400): its folder copied into the previews folder (when newer than the copy there), then
+      // the page there; no project folder is served. A link from another site never copies anything. Only this board's
+      // project's studies open (T403).
+      if (url.pathname === "/api/study" && req.method === "GET") {
+        if (String(req.headers["sec-fetch-site"] ?? "") === "cross-site") return json(res, 403, { ok: false, error: "not from the board" });
+        const name = url.searchParams.get("name") ?? "";
+        let to;
+        try { to = readOnly ? (published(name) ? previewUrl(name) : "") : openProjectStudy(name, { projects: projects().filter(x => x.name === proj.name) }); }
+        catch (e) { return json(res, 404, { ok: false, error: e.message }); }
+        if (!to) return json(res, 403, { ok: false, error: "the board is read-only" });
+        res.writeHead(302, { location: to, "cache-control": "no-store" }); res.end(); return;
+      }
       if (url.pathname === "/api/file" && (req.method === "GET" || req.method === "HEAD")) {
         const file = itemFile(proj.root, url.searchParams.get("path") ?? "");
         if (!file) return json(res, 404, { ok: false, error: "not an image or video a queue item names" });

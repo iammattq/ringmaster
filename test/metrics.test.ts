@@ -156,7 +156,7 @@ describe("merged cards", () => {
   it("counts merged, feature (breaking included) and fix", () => {
     const s = snapshot(windows(rel)[0], src());
     expect(s.cards).toMatchObject({ merged: 3, feature: 2, fix: 1 });
-    expect(s).toMatchObject({ v: 1, version: "v0.1.0", from: null, to: H(10) });
+    expect(s).toMatchObject({ v: 2, version: "v0.1.0", from: null, to: H(10) });
   });
 
   it("leaves out a card closed without a merge (next close); before closes were kept, merged is partial", () => {
@@ -181,7 +181,7 @@ describe("first-pass rate", () => {
   it("is the share of merged cards never sent back; inbox lines before the events log, then its back events", () => {
     const events = [{ kind: "answered", at: H(15), id: "D-x" }, { kind: "back", at: H(16), code: "T3" }, { kind: "back", at: H(21), code: "T5" }];
     const s = src({ inbox, events, releases: [...rel.slice(0, 1), { ...rel[1] }] });
-    expect(sendBacks(s)).toEqual([{ at: H(12), code: "T4" }, { at: H(12, 6), code: "T6" }, { at: H(16), code: "T3" }, { at: H(21), code: "T5" }]);
+    expect(sendBacks(s)).toEqual([{ at: H(12), code: "T4" }, { at: H(12, 6), code: "T6" }, { at: H(16), code: "T3", why: null }, { at: H(21), code: "T5", why: null }]);
     // T3, T4, T6 sent back by 20:00; T5 only after the window
     const w = { version: "v0.2.0", from: "2026-11-23T23:00:00.000Z", to: H(20), items: ["T3", "T4", "V0", "T6"] };
     expect(snapshot(w, s).cards.firstPass).toBe(0.25);
@@ -337,14 +337,14 @@ describe("breakages", () => {
     const ev = events.map(e => (e.kind === "incident" ? { ...e, at: e.at.replace("11-24", "11-26") } : e));
     const s = snapshot(w, src({ events: ev }));
     expect(s.breakages).toEqual({
-      harness: { repairs: 0, incidents: 1, items: ["main red after T6"] },
-      board: { repairs: 1, incidents: 1, items: ["T4 fixes T2", "ringmaster-board.service restarted once"] },
+      harness: { repairs: 0, breaks: 0, oldFixes: 0, incidents: 1, items: ["main red after T6"] },
+      board: { repairs: 1, breaks: 1, oldFixes: 0, incidents: 1, items: ["T4 fixes T2", "ringmaster-board.service restarted once"] },
     });
     expect(s.perCard.breakages).toBe(0.75);
   });
   it("leaves incidents partial before they were kept, and repairs partial while a fix line has no repair event", () => {
     const s = snapshot(windows(rel)[1], src({ events }));
-    expect(s.breakages.board).toEqual({ repairs: 1, incidents: null, items: ["T4 fixes T2"] });
+    expect(s.breakages.board).toEqual({ repairs: 1, breaks: 1, oldFixes: 0, incidents: null, items: ["T4 fixes T2"] });
     expect(s.partial).toEqual(expect.arrayContaining(["breakages.harness.incidents", "breakages.board.incidents", "perCard.breakages"]));
     const a = snapshot(windows(rel)[0], src({ events: events.slice(0, 1) }));
     expect(a.breakages.harness.repairs).toBeNull();

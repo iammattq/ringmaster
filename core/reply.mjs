@@ -18,15 +18,18 @@
 // SendMessage needed, and its hook doesn't show the line a second time. With no conversation recorded for that branch
 // (it has taken other tasks since, past the last 20, or the done names no branch) it refuses, the line recorded.
 //
-//   ringmaster reply --back [--branch <branch>] <member> "<what to fix>"
+//   ringmaster reply --back [--branch <branch>] [--why <why>] <member> "<what to fix>"
+//
+// --why (T376) says why the work goes round again: review (a review finding, the default), conflict (main moved),
+// pictures (captures to redo), designer (the designer's Needs work) or checks (tests red). It goes on the back event.
 //
 // An agy member (T235, core/agy-member.mjs) runs one headless turn at a time and has no mailbox, so any reply to one
 // whose run has ended resumes its recorded conversation the same way (AGENT=agy, on the model it ran): a send-back on
 // the card's branch, a plain answer on the branch it was last on.
 //
-// A send-back goes on the metrics events log (T179, core/metrics-events.mjs) as {kind: "back", code, member, branch}: the
+// A send-back goes on the metrics events log (T179, core/metrics-events.mjs) as {kind: "back", code, member, branch, why}: the
 // card's branch (--branch, else its latest done's) and its first code (else the done line's leading one). A plain reply
-// logs nothing, and nor do the harness's rebase notices (core/notices.mjs writes those itself).
+// logs nothing; the harness's rebase notices log their own, why conflict (core/notices.mjs, T376).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -38,13 +41,19 @@ import { entries, lastAll, liveSessions, recordedFor } from "./sessions.mjs";
 import { slotClaude } from "./slots.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
 import { logPm } from "./pm-log.mjs";
-import { append } from "./metrics-events.mjs";
+import { BACK_WHY, append } from "./metrics-events.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { leadingCodes } from "./board/progress.mjs";
 
 needProject();
-const args = process.argv.slice(2);
+const argv = process.argv.slice(2);
+// --why (T376): why the work goes round again, on the back event; review when not given
+const wi = argv.indexOf("--why");
+const whyArg = wi >= 0 ? argv[wi + 1] : undefined;
+if (wi >= 0 && !BACK_WHY.includes(whyArg ?? "")) { console.error(`ringmaster reply: --why is one of ${BACK_WHY.join(", ")}${whyArg ? `, not "${whyArg}"` : ""}`); process.exit(2); }
+const args = wi >= 0 ? argv.filter((_, i) => i !== wi && i !== wi + 1) : argv;
 const back = args.includes("--back");
+if (wi >= 0 && !back) { console.error("ringmaster reply: --why goes with --back (why the work is sent back)"); process.exit(2); }
 const bi = args.indexOf("--branch");
 const brArg = bi >= 0 ? args[bi + 1] : "";
 const [who, ...words] = args.filter((a, i) => a !== "--back" && (bi < 0 || (i !== bi && i !== bi + 1)));
@@ -73,7 +82,8 @@ if (back) logPm(`Sent ${who}'s work back: ${text.split("\n")[0]}`, "back");
 // the card's branch: named, else its latest done's
 const lastDone = lines.findLast(l => l.kind === "done");
 const branch = brArg || lastDone?.branch;
-if (back) append(DATA, { kind: "back", code: branchCodes(branch)[0] ?? leadingCodes(lastDone?.text)[0] ?? null, member: who, branch: branch ?? null });
+if (back) append(DATA, { kind: "back", code: branchCodes(branch)[0] ?? leadingCodes(lastDone?.text)[0] ?? null, member: who, branch: branch ?? null, why: whyArg ?? "review" });
+if (back && !whyArg) console.log(`No --why given, so it's logged as review (--why ${BACK_WHY.join("|")}).`);
 // a slot member with no Claude running: the send-back resumes its conversation in the slot
 // (one opened before slots, or with no recorded conversation, is left to the PM as before)
 const slotted = entries().some(e => e.name === who && e.slot);

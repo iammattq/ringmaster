@@ -16,6 +16,7 @@ import { NEEDS_WORDS, WRITE_FIRST, PAIR_STEPS, lookEnds, lookOnly, needsWords, p
 import { useDraft } from './update';
 import { PrLine } from './pr';
 import { LetterButtons, OptionList, recOf } from './options';
+import { ImageField } from './ly1/TodoDialog';
 
 /** `origins`: the designer's cards a decide or look answers (T73, core/board/origins.mjs), from the state. */
 export type Item = (
@@ -156,23 +157,38 @@ function Links({ links }: { links: Link[] }) {
 }
 
 type Draft = [string, (v: string) => void, () => void];
+type Images = [string[], (v: string[]) => void, () => void];
+
+/** An answer's images (T396, after T382's Needs work), kept in the browser until sent as its words are (a draft, one
+ *  path a line). */
+function useImages(project: string, id: string): Images {
+  const [v, set, clear] = useDraft(project, id + '#images');
+  return [v ? v.split('\n') : [], l => set(l.join('\n')), clear];
+}
+/** The images part under an answer's notes (T396): To do's ImageField (pick, paste or drop; the photo picker on the
+ *  phone), images only, as a question's. They go with whichever answer is sent. */
+const AnswerImages = ({ images: [list, set], onBusy }: { images: Images; onBusy: (b: boolean) => void }) =>
+  <ImageField images={list} onImages={set} onBusy={onBusy} holds="An answer" />;
+/** The line while an image is still on its way: every answer waits for it. */
+const WAITING = 'Waiting for the images';
 
 /** The comment box and Send, which becomes "Sent" in place. With no `onSend`, the box alone: its caller's Send sends it
  *  (the paired decide step, T78). `hint`: a line under the box (T113's "Say what needs work"); `box`: the box itself,
- *  for its caller to focus. */
-function Comment({ label, onSend, draft: [text, setText, clear], hint, box }: { label: string; onSend?: (text: string) => Promise<boolean>; draft: Draft; hint?: string; box?: Ref<HTMLTextAreaElement> }) {
+ *  for its caller to focus; `children`: the answer's images (T396), between the box and Send; `busy`: one is uploading. */
+function Comment({ label, onSend, draft: [text, setText, clear], hint, box, busy, children }: { label: string; onSend?: (text: string) => Promise<boolean>; draft: Draft; hint?: string; box?: Ref<HTMLTextAreaElement>; busy?: boolean; children?: ReactNode }) {
   const reduce = useReducedMotion();
   const [sent, setSent] = useState(false);
   return (
     <div className="space-y-2xs">
       <TextArea ref={box} id="comment" label={label} rows={2} value={text} onChange={e => setText(e.target.value)} helperText={hint} />
+      {children}
       {onSend && <motion.div layout transition={motionFor('shift', reduce)} className="inline-flex">
         <AnimatePresence mode="popLayout" initial={false}>
           {sent ? (
             <motion.span key="sent" initial={{ opacity: 0 }} animate={{ opacity: 1, transition: motionFor('contentIn', reduce) }} className={'type-label inline-flex items-center gap-3xs ' + muted}><Check size={14} /> Sent</motion.span>
           ) : (
             <motion.span key="send" exit={{ opacity: 0, transition: motionFor('contentOut', reduce) }}>
-              <Button size="sm" variant="outline" disabled={!text.trim()} onClick={async () => { if (await onSend(text.trim())) { clear(); setSent(true); } }}>Send</Button>
+              <Button size="sm" variant="outline" disabled={!text.trim() || busy} onClick={async () => { if (await onSend(text.trim())) { clear(); setSent(true); } }}>Send</Button>
             </motion.span>
           )}
         </AnimatePresence>
@@ -325,7 +341,7 @@ function Pick({ options, value, onPick, label, off, caption }: { options: string
 }
 
 type PairSlot = Extract<Slot, { kind: 'pair' }>;
-type Send = (answers: { id: string; text: string }[]) => Promise<boolean>;
+type Send = (answers: { id: string; text: string; images?: string[] }[]) => Promise<boolean>;
 
 /**
  * A visual decision's dialogs (T46, D304): the look's, then its decide's, two steps. Step 1 picks the look's verdict
@@ -343,6 +359,7 @@ export function PairDialog({ pair, open, onClose, send, project, gone }: { pair:
   const { look, decide } = pair;
   const held = useDraft(project, look.id + '#verdict');
   const lookNotes = useDraft(project, look.id), decideNotes = useDraft(project, decide.id);
+  const lookImages = useImages(project, look.id), decideImages = useImages(project, decide.id);
   const [step, setStep] = useState(() => pairStart(held[0]));
   // each opening starts at the first step not yet answered
   const [wasOpen, setWasOpen] = useState(open);
@@ -355,16 +372,18 @@ export function PairDialog({ pair, open, onClose, send, project, gone }: { pair:
     kind: { label: <StatusLabel status={it.kind === 'decide' && it.d.blocks ? 'stack-blocks' : 'stack'}>{KIND[it.kind].label}</StatusLabel> },
   });
   const steps = [
-    dialog(ids.look, look, 0, <LookStep look={look} held={held} notes={lookNotes} label={of(0)} gone={gone} onNext={v => { held[1](v); setStep(1); }}
+    dialog(ids.look, look, 0, <LookStep look={look} held={held} notes={lookNotes} images={lookImages} label={of(0)} gone={gone} onNext={v => { held[1](v); setStep(1); }}
       onSend={async verdict => {
-        const ok = await send(lookOnly(look.id, verdict, lookNotes[0]));
-        if (ok) { held[2](); lookNotes[2](); }
+        // Needs work's images (T382) go with it
+        const ok = await send(lookOnly(look.id, verdict, lookNotes[0], lookImages[0]));
+        if (ok) { held[2](); lookNotes[2](); lookImages[2](); }
         return ok;
       }} />),
-    dialog(ids.decide, decide, 1, <DecideStep decide={decide} gone={gone} notes={decideNotes} label={of(1)} onBack={() => setStep(0)}
+    dialog(ids.decide, decide, 1, <DecideStep decide={decide} gone={gone} notes={decideNotes} images={decideImages} label={of(1)} onBack={() => setStep(0)}
       onSend={async (option, words) => {
-        const ok = await send(pairAnswers({ look: look.id, decide: decide.id }, { verdict: held[0], notes: lookNotes[0] }, { option, notes: words }));
-        if (ok) { held[2](); lookNotes[2](); decideNotes[2](); }
+        // each half carries its own images (T396): the look's, held from step 1, and the decide's
+        const ok = await send(pairAnswers({ look: look.id, decide: decide.id }, { verdict: held[0], notes: lookNotes[0], images: lookImages[0] }, { option, notes: words, images: decideImages[0] }));
+        if (ok) { held[2](); lookNotes[2](); decideNotes[2](); lookImages[2](); decideImages[2](); }
         return ok;
       }} />),
   ];
@@ -385,20 +404,24 @@ function Step({ name, children, actions }: { name: string; children: ReactNode; 
   );
 }
 
-/** Step 1: the look's verdict. Good goes on to the decide (Next); Needs work, with its words, sends from here (T315). */
-function LookStep({ look, held, notes, label, onNext, onSend, gone }: { look: LookItem; held: Draft; notes: Draft; label: string; onNext: (verdict: string) => void; onSend: (verdict: string) => Promise<boolean>; gone?: ReactNode }) {
+/** Step 1: the look's verdict. Good goes on to the decide (Next); Needs work, with its words, sends from here (T315).
+ *  Images under the notes (T382, T396: Add image, a paste or a drop) go with the verdict either way: Needs work's Send
+ *  takes them now, Good's at step 2's Send. Send and Next wait while one is still uploading. */
+function LookStep({ look, held, notes, images, label, onNext, onSend, gone }: { look: LookItem; held: Draft; notes: Draft; images: Images; label: string; onNext: (verdict: string) => void; onSend: (verdict: string) => Promise<boolean>; gone?: ReactNode }) {
   const [verdict, setVerdict] = useState<string | null>(held[0] || null);
-  const can = !!verdict && !needsWords(verdict, notes[0]);
+  const [busy, setBusy] = useState(false);
   const ends = lookEnds(verdict);
+  const can = !!verdict && !needsWords(verdict, notes[0]) && !busy;
   return (
     <Step name={`Step ${label}: Look ${look.id}`} actions={gone ?? <>
       <Pick label="The look" options={['Good', 'Needs work']} value={verdict} onPick={setVerdict} off={notes[0].trim() ? undefined : 'Needs work'} caption={WRITE_FIRST} />
       <TextArea id="look-notes" label="Notes (they go with the verdict)" rows={2} value={notes[0]} onChange={e => notes[1](e.target.value)} />
+      <AnswerImages images={images} onBusy={setBusy} />
       <div className="flex items-center gap-sm">
         {ends
           ? <Button size="sm" disabled={!can} onClick={() => verdict && can && void onSend(verdict)}>Send</Button>
           : <Button size="sm" disabled={!can} onClick={() => verdict && can && onNext(verdict)}>Next</Button>}
-        <span className={'type-caption ' + faint}>{!verdict ? 'Pick a verdict on the look' : !can ? NEEDS_WORDS : ends ? 'Sends the look; the decision goes with it' : 'Then the decision'}</span>
+        <span className={'type-caption ' + faint}>{!verdict ? 'Pick a verdict on the look' : needsWords(verdict, notes[0]) ? NEEDS_WORDS : busy ? WAITING : ends ? 'Sends the look; the decision goes with it' : 'Then the decision'}</span>
       </div>
     </>}>
       <LookContent item={look} />
@@ -408,22 +431,23 @@ function LookStep({ look, held, notes, label, onNext, onSend, gone }: { look: Lo
 
 /**
  * Step 2: the decide's options and the lone decide's own-words box (T78, D-pairwords). Its words are the option's notes
- * when one is picked; with none, they're the decide's answer. The step's Send, the only one (the box's own is hidden),
- * sends the one paired batch with the look's held verdict.
+ * when one is picked; with none, they're the decide's answer; its images (T396) go with it. The step's Send, the only
+ * one (the box's own is hidden), sends the one paired batch with the look's held verdict.
  */
-function DecideStep({ decide, notes, label, onBack, onSend, gone }: { decide: DecideItem; notes: Draft; label: string; onBack: () => void; onSend: (option: string | null, words: string) => Promise<boolean>; gone?: ReactNode }) {
+function DecideStep({ decide, notes, images, label, onBack, onSend, gone }: { decide: DecideItem; notes: Draft; images: Images; label: string; onBack: () => void; onSend: (option: string | null, words: string) => Promise<boolean>; gone?: ReactNode }) {
   const [option, setOption] = useState<string | null>(null);
-  const can = pairCanSend(option, notes[0]);
+  const [busy, setBusy] = useState(false);
+  const can = pairCanSend(option, notes[0]) && !busy;
   return (
     <Step name={`Step ${label}: Decide ${decide.id}`} actions={gone ?? <>
       {decide.d.options?.length
         ? <LetterButtons label="The decision" options={decide.d.options} rec={decide.d.rec} picked={option} onPick={setOption} />
         : <Pick label="The decision" options={optionsOf(decide.d)} value={option} onPick={setOption} />}
-      <Comment label="Or answer in your own words" draft={notes} />
+      <Comment label="Or answer in your own words" draft={notes}><AnswerImages images={images} onBusy={setBusy} /></Comment>
       <div className="flex items-center gap-sm">
         <Button size="sm" variant="ghost" onClick={onBack}>Back</Button>
         <Button size="sm" disabled={!can} onClick={() => can && void onSend(option, notes[0])}>Send</Button>
-        {!can && <span className={'type-caption ' + faint}>{needsWords(option, notes[0]) ? NEEDS_WORDS : 'Pick an option or answer in your own words to send both'}</span>}
+        {!can && <span className={'type-caption ' + faint}>{busy ? WAITING : needsWords(option, notes[0]) ? NEEDS_WORDS : 'Pick an option or answer in your own words to send both'}</span>}
       </div>
     </>}>
       <DecideContent item={decide} picked={option} onPick={setOption} />
@@ -431,21 +455,34 @@ function DecideStep({ decide, notes, label, onBack, onSend, gone }: { decide: De
   );
 }
 
-/** An item's whole content in its dialog, with its answers. `answer` posts and reports success. */
+/** An item's whole content in its dialog, with its answers. `answer` posts and reports success. Every answer (a button,
+ *  an option, the box's Send) carries the images under the notes (T396), and waits while one is still uploading. */
 /** With `gone` (T292: the item left the queue while open), its words stay and the note takes the answers' place. */
-export function ItemBody({ item, answer, project, gone }: { item: Item; answer: (text: string) => Promise<boolean>; project: string; gone?: ReactNode }) {
+export function ItemBody({ item, answer, project, gone }: { item: Item; answer: (text: string, images?: string[]) => Promise<boolean>; project: string; gone?: ReactNode }) {
   // kept in the browser until sent, so a reload onto a new version doesn't lose it; an answer button sends it too
   const draft = useDraft(project, item.id);
+  // the answer's images (T396), and whether one is still uploading (every answer waits for it)
+  const images = useImages(project, item.id);
+  const [busy, setBusy] = useState(false);
   // "Needs work" with an empty box sends nothing: it asks for the words, in the box (T113)
   const box = useRef<HTMLTextAreaElement>(null);
   const [asked, setAsked] = useState(false);
   const hint = asked && !draft[0].trim() ? NEEDS_WORDS : undefined;
   const pick = gone ? undefined : (o: string) => void press(o);
   const actions = (node: ReactNode) => <div className="space-y-sm" data-dialog-actions>{gone ?? node}</div>;
+  /** Sends `text` with the images; the words' draft and the images clear on success. */
+  const send = async (text: string) => {
+    if (busy) return false;
+    const ok = await answer(text, images[0]);
+    if (ok) images[2]();
+    return ok;
+  };
   const press = async (word: string) => {
     if (needsWords(word, draft[0])) { setAsked(true); box.current?.focus(); return; }
-    if (await answer(withNotes(word, draft[0]))) draft[2]();
+    if (await send(withNotes(word, draft[0]))) draft[2]();
   };
+  const field = <AnswerImages images={images} onBusy={setBusy} />;
+  const waiting = busy && <span className={'type-caption self-center ' + faint}>{WAITING}</span>;
   if (item.kind === 'decide') {
     const d = item.d;
     return (
@@ -453,11 +490,15 @@ export function ItemBody({ item, answer, project, gone }: { item: Item; answer: 
         <DialogBody><DecideContent item={item} onPick={pick} /></DialogBody>
         {actions(<>
           {d.options?.length
-            ? <LetterButtons label="The decision" options={d.options} rec={d.rec} onPick={o => void press(o)} />
+            ? <>
+                <LetterButtons label="The decision" options={d.options} rec={d.rec} onPick={o => void press(o)} />
+                {busy && <p className={'type-caption ' + faint}>{WAITING}</p>}
+              </>
             : <div className="flex flex-wrap gap-2xs">
-                {optionsOf(d).map(o => <Button key={o} size="sm" variant={o === d.rec ? 'primary' : 'outline'} onClick={() => void press(o)}>{o}</Button>)}
+                {optionsOf(d).map(o => <Button key={o} size="sm" variant={o === d.rec ? 'primary' : 'outline'} disabled={busy} onClick={() => void press(o)}>{o}</Button>)}
+                {waiting}
               </div>}
-          <Comment label="Or answer in your own words" onSend={answer} draft={draft} hint={hint} box={box} />
+          <Comment label="Or answer in your own words" onSend={send} draft={draft} hint={hint} box={box} busy={busy}>{field}</Comment>
         </>)}
       </>
     );
@@ -471,11 +512,11 @@ export function ItemBody({ item, answer, project, gone }: { item: Item; answer: 
             {/* a look's own choices (T239) by their letters (T238): the rec's answers Good, another its own words */}
             {item.l.options?.length
               ? <LetterButtons label="The look" options={item.l.options} rec={item.l.rec} onPick={o => void press(lookAnswer(item.l, o))} />
-              : <Button size="sm" variant="outline" onClick={() => void press('Good')}>Good</Button>}
-            <Button size="sm" variant="outline" disabled={!draft[0].trim()} onClick={() => void press('Needs work')}>Needs work</Button>
-            {!draft[0].trim() && <span className={'type-caption self-center ' + faint}>{WRITE_FIRST}</span>}
+              : <Button size="sm" variant="outline" disabled={busy} onClick={() => void press('Good')}>Good</Button>}
+            <Button size="sm" variant="outline" disabled={!draft[0].trim() || busy} onClick={() => void press('Needs work')}>Needs work</Button>
+            {!draft[0].trim() ? <span className={'type-caption self-center ' + faint}>{WRITE_FIRST}</span> : waiting}
           </div>
-          <Comment label="Or say what you see" onSend={answer} draft={draft} hint={hint} box={box} />
+          <Comment label="Or say what you see" onSend={send} draft={draft} hint={hint} box={box} busy={busy}>{field}</Comment>
         </>)}
       </>
     );
@@ -502,10 +543,14 @@ export function ItemBody({ item, answer, project, gone }: { item: Item; answer: 
     {actions(<>
       <div className="flex flex-wrap gap-2xs">
         {/* a permission prompt answers with its own words (Allow / Deny, HF6), else the run is Done */}
-        {(r.options?.length ? r.options : ['Done']).map(o => <Button key={o} size="sm" variant="outline" onClick={() => void press(o)}>{o}</Button>)}
+        {(r.options?.length ? r.options : ['Done']).map(o => <Button key={o} size="sm" variant="outline" disabled={busy} onClick={() => void press(o)}>{o}</Button>)}
         {r.commands.length > 1 && <Button size="sm" variant="ghost" Icon={Copy} onClick={() => void navigator.clipboard?.writeText(r.commands.join('\n'))}>Copy all</Button>}
+        {waiting}
       </div>
-      <Comment label={r.options?.length ? 'Notes, or deny in your own words: ' + (r.member ?? 'the member') + ' is told why' : 'Or say what happened'} onSend={answer} draft={draft} hint={hint} box={box} />
+      {/* a member's permission prompt is answered by its own hook, words only: no images there (T396) */}
+      <Comment label={r.options?.length ? 'Notes, or deny in your own words: ' + (r.member ?? 'the member') + ' is told why' : 'Or say what happened'} onSend={send} draft={draft} hint={hint} box={box} busy={busy}>
+        {r.auto !== 'permission' && field}
+      </Comment>
     </>)}
     </>
   );

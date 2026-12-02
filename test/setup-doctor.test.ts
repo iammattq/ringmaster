@@ -260,7 +260,8 @@ describe('the doctor screen', () => {
     // a Mac whose Homebrew can't list the cask's install: a fail with the command, and enter goes on as a skip
     const mac: Record<string, Res> = { 'sw_vers -productVersion': { code: 0, out: '15.1' }, 'brew --version': { code: 0, out: 'Homebrew 4.4.30' }, 'brew --prefix': { code: 0, out: '/opt/homebrew' } };
     const m = harness([...Array(20).fill('enter')]);
-    const rm = await doctor(m.ui, { exec: machine(mac), platform: 'darwin', home: '/Users/a', env: { PATH: '/opt/homebrew/bin:/usr/bin' }, sleep, read: () => null, spawn, versions: versions([]), running: [] });
+    // a stand-in machine config (T393): the doctor reads memberWindows, never this machine's
+    const rm = await doctor(m.ui, { exec: machine(mac), platform: 'darwin', home: '/Users/a', env: { PATH: '/opt/homebrew/bin:/usr/bin' }, sleep, read: () => null, spawn, machine: { get: () => undefined, set: () => { throw new Error('wrote the config'); } }, versions: versions([]), running: [] });
     expect(rm.failed).not.toContain('Codex (optional, for images)');
     expect(m.pageAt.at(-1)).toMatch(/– Codex \(optional, for images\)/);
   });

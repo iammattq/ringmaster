@@ -6,43 +6,16 @@
 // buttons and the Recommended tag are levain's.
 import { Button, Tag } from '@levain/ui-react';
 import { recOption } from '../../core/board/rec.mjs';
+import { letterOf, parseOptions } from '../../core/board/options.mjs';
 
-/** An option's letter: a, b, c… */
-export const letterOf = (i: number) => String.fromCharCode(97 + i);
+export { letterOf };
 /** An answer's letter as its follow-up: "b. Drop it". */
 export const optionReply = (options: string[], i: number) => `${letterOf(i)}. ${options[i]}`;
 /** The option the rec names (the ledger's rule, so the board marks the one the ledger counts as "with"), or null. */
 export const recOf = (rec: string | undefined, options: string[]): string | null => (rec ? recOption(rec, options) : null);
 
-/** The head of the block: "Options:" on a line of its own, bold or not. */
-const HEAD = /^\s*(?:\*\*|__)?options:(?:\*\*|__)?\s*$/i;
-const LINE = /^\s*([a-d])[.)]\s+(\S.*?)\s*$/i;
-const MAX = 4;
-
-/**
- * A PM answer's `Options:` block: the last "Options:" line, then up to four lines lettered in order (`a. <text>`, `b.
- * <text>`; `a)` and capitals read too; blank lines skipped). `body` is the text above the head; `after` what follows the
- * lettered lines from the first one that isn't the next letter (it stays as text). No lettered line under the head, or
- * no head: no options, and `body` is the whole answer.
- */
-export function parseOptions(text: string): { body: string; options: string[]; after: string } {
-  const lines = text.split('\n');
-  let at = -1;
-  for (let i = lines.length - 1; i >= 0; i--) if (HEAD.test(lines[i]!)) { at = i; break; }
-  const none = { body: text, options: [], after: '' };
-  if (at < 0) return none;
-  const options: string[] = [];
-  let i = at + 1;
-  for (; i < lines.length && options.length < MAX; i++) {
-    const l = lines[i]!;
-    if (!l.trim()) continue;
-    const m = LINE.exec(l);
-    if (!m || m[1]!.toLowerCase() !== letterOf(options.length)) break;
-    options.push(m[2]!);
-  }
-  if (!options.length) return none;
-  return { body: lines.slice(0, at).join('\n').trimEnd(), options, after: lines.slice(i).join('\n').trim() };
-}
+/** A PM answer's `Options:` block (core/board/options.mjs, shared with the server's brainstorm pick, T406). */
+export { parseOptions };
 
 /**
  * The options as rows: the letter in a round badge, the whole text beside it (it wraps, never cut off), the rec's row

@@ -116,6 +116,15 @@ export function writeLedger(sections, file = LEDGER) {
   fs.writeFileSync(file, `${HEAD}\n${body}`);
 }
 
+/** The feature of the newest line (the last in the file) for any of `cards` (codes, cardCode's), else `fallback` (T406:
+ *  a study's Go ahead and a brainstorm's Close go under the feature their cards' decisions went under). */
+export function featureOf(cards, file = LEDGER, fallback = "General") {
+  const want = new Set([].concat(cards ?? []).map(cardCode).filter(Boolean));
+  let feature = fallback;
+  if (want.size) for (const s of readLedger(file)) for (const e of s.entries) if (want.has(cardCode(e.id))) feature = s.feature;
+  return feature;
+}
+
 /** Adds an answered item under its feature (a new heading if needed), marking what it supersedes. */
 export function record(entry, feature, supersedes, file = LEDGER) {
   const sections = readLedger(file);

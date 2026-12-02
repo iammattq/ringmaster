@@ -5,7 +5,7 @@ import { motion as motionFor } from '@levain/tokens';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ChevronDown, Lightbulb, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { progressCount } from '../counts';
-import { BrainstormIcon, StatusIcon, type Status } from './status';
+import { BrainstormIcon, StatusIcon, StudiesIcon, type Status } from './status';
 
 /**
  * A column's glyph, on its head and its phone pill (the heads are the legend): its status glyph, decorative. Ideas' is
@@ -81,18 +81,20 @@ export function pill(c: ColumnSpec): { label: ReactNode; count: ReactNode } {
   };
 }
 
-/** A flag the viewer turns on and off, kept in this browser under `key` ("1" when on); off to start with, and when storage is out of reach. */
-function useStoredFlag(key: string): [boolean, () => void] {
-  const [on, set] = useState(() => { try { return localStorage.getItem(key) === '1'; } catch { return false; } });
+/** A flag the viewer turns on and off, kept in this browser under `key` ("1" when on); `initial` to start with, and when
+ *  storage is out of reach. One that starts on (T406 step 3) keeps "0" when turned off. */
+function useStoredFlag(key: string, initial = false): [boolean, () => void] {
+  const [on, set] = useState(() => { try { const v = localStorage.getItem(key); return v === '1' ? true : v === '0' ? false : initial; } catch { return initial; } });
   const toggle = () => set(c => {
-    try { if (c) localStorage.removeItem(key); else localStorage.setItem(key, '1'); } catch { /* kept for this page only */ }
+    try { if (!c === initial) localStorage.removeItem(key); else localStorage.setItem(key, c ? '0' : '1'); } catch { /* kept for this page only */ }
     return !c;
   });
   return [on, toggle];
 }
 
-/** Whether a section is collapsed (T136): the viewer's own, kept in this browser; open to start with, and when storage is out of reach. */
-export const useCollapsed = (name: string) => useStoredFlag('ringmaster:collapsed:' + name);
+/** Whether a section is collapsed (T136): the viewer's own, kept in this browser; open to start with (or `shut`, T406
+ *  step 3's Later), and so when storage is out of reach. */
+export const useCollapsed = (name: string, shut = false) => useStoredFlag('ringmaster:collapsed:' + name, shut);
 
 /** Whether Ideas is open from its rail (T268): the viewer's own, kept in this browser; closed to start with, and when storage is out of reach. */
 export const RAIL_KEY = 'ringmaster:rail:ideas';
@@ -109,6 +111,9 @@ const railButton = 'block rounded-full p-3xs text-[var(--color-text-muted)] hove
 /** "1 question", "2 ideas": a count and its noun, for a name read aloud. */
 const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
+/** The lists under Ideas a rail button opens to (T285, T339, T399). */
+export type RailList = 'questions' | 'brainstorms' | 'studies';
+
 /** Questions' share of the closed strip (T285): how many there are, and how many have waited on the PM past 15 minutes. */
 export interface RailQuestions { count: number; late: number }
 
@@ -116,7 +121,7 @@ export interface RailQuestions { count: number; late: number }
  * Brings Questions' head into view (T285), from the closed strip's Questions button: the head at the top of the window,
  * under the bar (its scroll margin), and focus on its chevron, the first thing in it, without a second scroll.
  */
-export function showQuestions(root: ParentNode, smooth: boolean, which: 'questions' | 'brainstorms' = 'questions') {
+export function showQuestions(root: ParentNode, smooth: boolean, which: RailList = 'questions') {
   const head = root.querySelector<HTMLElement>(`[data-${which}-head]`);
   if (!head) return;
   head.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
@@ -131,15 +136,16 @@ export function showQuestions(root: ParentNode, smooth: boolean, which: 'questio
  * track (levain's contentIn; none under reduced motion); the grid's own motion is Board's. Focus follows the button
  * pressed: to the fold button on open, back to the expand button on close. Questions' button opens it too, and once the
  * tracks have shifted (the cards' heights settle with the width) scrolls Questions' head into view, focus on its
- * chevron. Brainstorms' button (T339), under it while there are brainstorms, does the same for Brainstorms' head. Closed,
+ * chevron. Brainstorms' button (T339), under it while there are brainstorms, does the same for Brainstorms' head, and
+ * Studies' (T399), under that while there are studies, for Studies' head. Closed,
  * there's no Ideas list, so nothing drags into it.
  */
-export function IdeasRail({ spec, body, open, onToggle, questions, brainstorms = 0 }: {
-  spec: ColumnSpec; body: ReactNode; open: boolean; onToggle: () => void; questions: RailQuestions; brainstorms?: number;
+export function IdeasRail({ spec, body, open, onToggle, questions, brainstorms = 0, studies = 0 }: {
+  spec: ColumnSpec; body: ReactNode; open: boolean; onToggle: () => void; questions: RailQuestions; brainstorms?: number; studies?: number;
 }) {
   const reduce = useReducedMotion();
   const expand = useRef<HTMLButtonElement>(null), fold = useRef<HTMLButtonElement>(null);
-  const pressed = useRef<'rail' | 'questions' | 'brainstorms' | null>(null);
+  const pressed = useRef<'rail' | RailList | null>(null);
   useEffect(() => {
     const from = pressed.current;
     if (!from) return;
@@ -149,7 +155,7 @@ export function IdeasRail({ spec, body, open, onToggle, questions, brainstorms =
     const t = setTimeout(() => showQuestions(document, !reduce, from), reduce ? 0 : motionFor('shift', false).duration * 1000);
     return () => clearTimeout(t);
   }, [open]);
-  const toggle = (from: 'rail' | 'questions' | 'brainstorms') => { pressed.current = from; onToggle(); };
+  const toggle = (from: 'rail' | RailList) => { pressed.current = from; onToggle(); };
   const qs = counted(questions.count, 'question') + (questions.late > 0 ? `, ${questions.late} late` : '');
   return (
     <div id="ideas-rail" data-ideas-rail={open ? 'open' : 'closed'} className="min-w-0">
@@ -167,7 +173,7 @@ export function IdeasRail({ spec, body, open, onToggle, questions, brainstorms =
               </span>
               <ColumnGlyph status={spec.glyph} title={spec.title} />
               <span aria-hidden><Count n={spec.count} /></span>
-              <button type="button" data-rail-questions="" aria-expanded={false} aria-controls="ideas-rail" aria-label={`Open Questions, ${qs}`} title="Open Questions" onClick={() => toggle('questions')}
+              <button type="button" data-rail-questions="" aria-expanded={false} aria-controls="ideas-rail" aria-label={`Open Ask, ${qs}`} title="Open Ask" onClick={() => toggle('questions')}
                 className="mt-2xs flex flex-col items-center gap-xs rounded-full px-3xs py-2xs hover:bg-[var(--color-state-hover)]">
                 <StatusIcon status="ask" decorative />
                 <span aria-hidden><Count n={questions.count} className={questions.late > 0 ? 'you' : ''} /></span>
@@ -178,6 +184,14 @@ export function IdeasRail({ spec, body, open, onToggle, questions, brainstorms =
                   className="flex flex-col items-center gap-xs rounded-full px-3xs py-2xs hover:bg-[var(--color-state-hover)]">
                   <BrainstormIcon />
                   <span aria-hidden><Count n={brainstorms} /></span>
+                </button>
+              )}
+              {/* Studies' (T399), under Brainstorms', as its list is: only while there are some */}
+              {studies > 0 && (
+                <button type="button" data-rail-studies="" aria-expanded={false} aria-controls="ideas-rail" aria-label={`Open Studies, ${studies} ${studies === 1 ? 'study' : 'studies'}`} title="Open Studies" onClick={() => toggle('studies')}
+                  className="flex flex-col items-center gap-xs rounded-full px-3xs py-2xs hover:bg-[var(--color-state-hover)]">
+                  <StudiesIcon />
+                  <span aria-hidden><Count n={studies} /></span>
                 </button>
               )}
             </section>

@@ -11,11 +11,23 @@
 //
 // Queue items keep their card number as the task ID: if <ID> is no card's code, queued (next.json) or taken (taken.json),
 // and a card taken from the queue has no brief yet, a warning names it. It only warns.
+//
+// T371: a project with no typecheck (no `typecheck` script in package.json, no tsconfig) gets "Typecheck: none in this
+// repo" above `Settled:`. A brief whose Touches names a check file and doesn't ask for the D-dryall dry run (or say
+// "Dry run: not needed: <why>") is written with a warning naming the line to add: `ringmaster team` refuses it as it is
+// (core/brief-checks.mjs).
+//
+// T374: a harness brief (its Touches names a harness path) or a logic one (its card's tier L or H, or category harness)
+// with no `Watch: <signal>` line gets a warning naming the signals (core/metrics-events.mjs, WATCH_SIGNALS); so does a
+// Watch line with a word that names none. It only warns.
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { LEDGER, NEXT, PROJECT, TAKEN, TASKS, needProject, rel } from "./paths.mjs";
 import { readJson } from "./queue-lib.mjs";
 import { formatEntry, isUnknown, nearest, settledFor } from "./ledger.mjs";
+import { NO_TYPECHECK, dryallProblem, hasTypecheck } from "./brief-checks.mjs";
+import { isHarness, parseTouches } from "./tiers.mjs";
+import { readWatch, signalNames } from "./metrics-events.mjs";
 
 needProject();
 const args = process.argv.slice(2);
@@ -54,13 +66,25 @@ for (const n of nearest(title, 5, undefined, e => !e.supersededBy && !isUnknown(
   if (!lines.includes(l)) lines.push(l);
 }
 const settled = lines.length ? "\n" + lines.map(l => `- ${l}`).join("\n") : ` nothing in ${rel(LEDGER)} touches this yet.`;
-const body = given !== null ? `${given}\n\nSettled:${settled}\n` : template
+const filled = given !== null ? `${given}\n\nSettled:${settled}\n` : template
   .replace(/<!--[\s\S]*?-->\n\n/, "")
   .replace("<ID>: <title>", `${id}: ${title}`)
   .replace(/^Settled: .*$/m, "Settled:" + settled);
+const body = hasTypecheck() ? filled : filled.replace(/^Settled:/m, `${NO_TYPECHECK}\n\nSettled:`);
 fs.mkdirSync(TASKS, { recursive: true });
 fs.writeFileSync(out, body);
 console.log(out);
+const dryall = dryallProblem(body);
+if (dryall) console.error(`warning: ringmaster team will refuse ${out} as it is: ${dryall}`);
+
+// T374 (D-T374): a harness or logic brief names the number its change should lower; new-task warns, never refuses
+const queued0 = readJson(NEXT, []), card = [...readJson(TAKEN, []), ...(Array.isArray(queued0) ? queued0 : [])].find(t => t?.id === id);
+const watch = readWatch(body);
+// the template's own Touches placeholder names example paths: no Touches yet
+const touched = /^(?:\*\*)?Touches:(?:\*\*)?\s*</m.test(body) ? [] : parseTouches(body);
+if (watch?.bad.length) console.error(`warning: ${out}'s Watch line names no signal in ${watch.bad.map(w => `"${w}"`).join(", ")}: the signals are ${signalNames()}`);
+else if (!watch?.signals.length && (touched.some(isHarness) || ["L", "H"].includes(card?.tier) || card?.category === "harness"))
+  console.error(`warning: ${out} is a harness or logic brief with no Watch line: add "Watch: <signal>" above Settled: (one or two of ${signalNames()}), so a week after the merge its number is compared before and after (D-T374)`);
 
 const briefed = code => fs.existsSync(TASKS) && fs.readdirSync(TASKS).some(f => f.startsWith(code + "-") && f.endsWith(".md"));
 const taken = readJson(TAKEN, []);

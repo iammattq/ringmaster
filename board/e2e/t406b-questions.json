@@ -1,0 +1,114 @@
+{
+  "questions": [
+    {
+      "id": "Q40",
+      "at": "2026-01-15T14:20:00.000Z",
+      "text": "Is the search page waiting on anything from me?",
+      "answer": {
+        "at": "2026-01-15T14:21:00.000Z",
+        "text": "No. eng2 has the search index on its branch and is running the large fixture now; nothing in Decisions waits on you for it.\n\nThe next thing you'll see is a look at the results page, likely this afternoon.",
+        "session": "a-q40"
+      }
+    },
+    {
+      "id": "Q41",
+      "at": "2026-01-15T13:05:00.000Z",
+      "text": "Why is the billing page still on the old empty state?",
+      "answer": {
+        "at": "2026-01-15T13:06:00.000Z",
+        "text": "Its task (T12) is queued, not taken: the new illustration landed after T12's brief was written, so the brief still points at the old one.",
+        "session": "a-q41"
+      },
+      "thread": [
+        {
+          "id": "Q42",
+          "at": "2026-01-15T13:10:00.000Z",
+          "followUp": "Q41",
+          "text": "Can the brief just point at the new one?",
+          "answer": {
+            "at": "2026-01-15T13:11:00.000Z",
+            "text": "Yes. It's one line in the brief (the illustration's path); the rest of T12 stands. Make a task from this answer and the PM folds it into T12 when it's taken.",
+            "session": "a-q41"
+          }
+        }
+      ]
+    },
+    {
+      "id": "Q45",
+      "brainstorm": true,
+      "at": "2026-01-15T11:30:00.000Z",
+      "text": "How should a first-time visitor meet the board?",
+      "answer": {
+        "at": "2026-01-15T11:32:00.000Z",
+        "text": "Three angles, from lightest to heaviest:\n\n- **A quiet first card**: one idea already in To do that says what the board is and how to add your own. No tour, nothing to dismiss.\n- **Empty states that teach**: each column's empty state says what goes there and offers its one action.\n- **A short guided tour**: three steps over the columns on first open. Clearest, but it's the one people skip.\n\nThe first two cost little and stay useful; the tour is worth it only if people get lost in the first minute.",
+        "session": "a-q45"
+      },
+      "ideas": [
+        "T4"
+      ],
+      "thread": [
+        {
+          "id": "Q46",
+          "followUp": "Q45",
+          "at": "2026-01-15T11:40:00.000Z",
+          "text": "I like the empty states. What would Queued's say?",
+          "answer": {
+            "at": "2026-01-15T11:42:00.000Z",
+            "text": "Something like: \"Queued is the work the team takes next. Drag an idea here, or make a task.\" One line, the column's own action under it.\n\nIt pairs with To do's: \"Ideas wait here until you queue them.\"",
+            "session": "a-q45"
+          },
+          "tasks": [
+            "T7"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Q48",
+      "brainstorm": true,
+      "at": "2026-01-15T14:40:00.000Z",
+      "text": "What could the release notes look like for designers rather than engineers?"
+    },
+    {
+      "id": "Q49",
+      "brainstorm": true,
+      "at": "2026-01-14T09:00:00.000Z",
+      "archived": "2026-01-14T17:00:00.000Z",
+      "text": "Should the board have a dark mode schedule?",
+      "answer": {
+        "at": "2026-01-14T09:02:00.000Z",
+        "text": "The board follows the system's mode already; a schedule of its own would fight it. I'd leave it.",
+        "session": "a-q49"
+      }
+    },
+    {
+      "id": "Q50",
+      "brainstorm": true,
+      "at": "2026-01-15T15:10:00.000Z",
+      "text": "Where should a release's notes live for the designer?",
+      "answer": {
+        "at": "2026-01-15T15:12:00.000Z",
+        "session": "a-q50",
+        "text": "Three places they could sit, from closest to the work to furthest:\n\nOptions:\na. On the release's card\nb. A Notes page per release\nc. In the weekly email"
+      },
+      "thread": [
+        {
+          "id": "Q51",
+          "followUp": "Q50",
+          "at": "2026-01-15T15:20:00.000Z",
+          "text": "b, with the screenshots side by side",
+          "answer": {
+            "at": "2026-01-15T15:22:00.000Z",
+            "session": "a-q50",
+            "text": "A page per release, its before/after pairs side by side under each change. I'll keep it to the changes the designer would see."
+          }
+        }
+      ],
+      "conclusion": {
+        "text": "A Notes page per release: with the screenshots side by side",
+        "at": "2026-01-15T15:20:00.000Z",
+        "from": "Q51"
+      }
+    }
+  ]
+}

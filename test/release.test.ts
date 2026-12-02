@@ -350,7 +350,7 @@ describe("ringmaster release", () => {
     expect(read(data("decisions.json")).run).toEqual([]);
     // its metrics snapshot (T181), in the plan's shape; the PM's cost banked (no transcripts here: partial)
     const snap = read(data("metrics/v0.1.0.json"));
-    expect(snap).toMatchObject({ v: 1, version: "v0.1.0", from: null, cards: { merged: 2, feature: 1, fix: 1 } });
+    expect(snap).toMatchObject({ v: 2, version: "v0.1.0", from: null, cards: { merged: 2, feature: 1, fix: 1 } });
     expect(snap.partial).toContain("cost.pm");
     expect(read(data("metrics/pm-cost.json")).windows["v0.1.0"]).toMatchObject({ partial: true, replies: 0 });
     // its release line sits above its newest line; T3 stays unreleased

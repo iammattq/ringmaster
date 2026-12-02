@@ -22,7 +22,7 @@ You start the PM in your project and open the board. The designer's attention is
 
 ## What it needs
 
-Linux with systemd user units, or macOS 12.3 or newer with Homebrew; [Claude Code](https://claude.com/claude-code), node, pnpm, git (2.54 or newer is best), and a terminal such as ghostty (Ghostty on a Mac). A Hyprland desktop, a second machine over SSH and Tailscale are optional. The full list, with why, is in [Install](docs/install.md).
+Linux with systemd user units, or macOS 12.3 or newer with Homebrew; [Claude Code](https://claude.com/claude-code), node, pnpm, git (2.54 or newer is best), and a terminal such as ghostty; a Mac uses tmux or Ghostty for its members, picked in the setup. A Hyprland desktop, a second machine over SSH and Tailscale are optional. The full list, with why, is in [Install](docs/install.md).
 
 ## Quick start
 

@@ -1,0 +1,19 @@
+# T388: what `vercel deploy` (site/deploy.sh) may upload from the repo root, and nothing else. Vercel builds the site
+# from these alone (vercel.json: pnpm install --dir site, site/build.sh): site/ for the Next.js export, install.sh for
+# the export's /install.sh. The rest of the repo (private/, .ringmaster/, .claude/, board/, test/, docs/ …) never
+# leaves the laptop. Everything is ignored, then the few build inputs are let back in.
+/*
+!/vercel.json
+!/install.sh
+!/site
+# site/'s own build output, installs and dev tools (screen capture and storyboard scripts) stay behind too
+/site/node_modules
+/site/out
+/site/.next
+/site/next-env.d.ts
+/site/tsconfig.tsbuildinfo
+/site/capture.mjs
+/site/storyboard.mjs
+/site/deploy.sh
+# no dotfile anywhere in site/ (.env, .env.local …): none is a build input
+/site/**/.*

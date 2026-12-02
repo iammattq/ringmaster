@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { removeScratch } from "./helpers/scratch-leftovers";
 
 const ROOT = path.resolve(__dirname, "..");
 const CORE = ROOT + "/core";
@@ -85,7 +86,7 @@ beforeEach(() => {
   execFileSync("git", ["init", "-q", "-b", "main", repo]);
   write(dir + "/machine.json", {});
 });
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+afterEach(() => removeScratch(dir), 45_000);
 
 describe.each([["a decide merge", decideMerge], ["an S merge", sMerge]])("the tracked data folder in %s (T167)", (_, setup) => {
   it("merges with the board's own files changed in the main checkout, saying it ignored them", () => {

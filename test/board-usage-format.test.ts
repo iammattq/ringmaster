@@ -99,8 +99,8 @@ describe("limits and the icon's ring", () => {
 describe("parseUsage", () => {
   it("keeps records, nulls anything else", () => {
     const r = rec();
-    expect(parseUsage({ claude: r, codex: { limits: "x" } })).toEqual({ claude: r, codex: null });
+    expect(parseUsage({ claude: r, codex: { limits: "x" } })).toEqual({ claude: r, codex: null, gemini: null });
     expect(parseUsage(null)).toBeNull();
-    expect(parseUsage({ ok: false, error: "no such endpoint" })).toEqual({ claude: null, codex: null });
+    expect(parseUsage({ ok: false, error: "no such endpoint" })).toEqual({ claude: null, codex: null, gemini: null });
   });
 });

@@ -25,7 +25,9 @@
 //     node with playwright or puppeteer in the line.
 // Refused, PC up or down: a browser script (any of the above) through `ringmaster heavy` as `--kind suite` or with no
 // --kind (T336): it goes as `--kind capture`, the captures line, so short test runs don't queue behind it in the suites
-// line. A member's `ringmaster heavy … --on pc` part is taken out whole before the rest is judged (heavyRuns), so the
+// line. Likewise a repeat check (T359: a `for … in $(seq N)`, `{1..N}` or `1 2 3 …` loop around a test run, not a --shard loop) booked as a suite or
+// with no --kind: it goes as `--kind repeat`, its own line of one, so it never holds a suite place a merge check needs.
+// (A loop written another way, `while`, `until` or a script file, isn't spotted, nor one booked as a build or capture.) A member's `ringmaster heavy … --on pc` part is taken out whole before the rest is judged (heavyRuns), so the
 // lines of a quoted script it runs aren't read as the laptop's.
 // Refused unless it runs in the laptop's one slot (`ringmaster laptop <command>`, core/laptop.mjs, or inside any heavy
 // wrapper, which takes the same slot on the laptop), so every session and project takes its turn (T298): typechecks and
@@ -79,12 +81,14 @@
 // briefs start from `ringmaster new-task`, which fills Settled from the ledger and catches a duplicate. Editing a brief
 // new-task made is fine.
 //
-// PreToolUse on Bash, PM only (T221): `ringmaster looks add` or `ringmaster ask` piped into `tail` or `head` is refused
-// (gatePipedToTail): the pipeline's exit is tail's, so a refusal (exit 1, on stderr) reads as success. Three looks
-// (L-T201b, L-T203, L-T208) were refused unseen that way in v0.14.0.
+// PreToolUse on Bash, PM only (T221, T364): `ringmaster looks add`, `ask`, `withdraw` or `merge` piped into `tail` or `head`
+// runs with the pipe cut off (fixInPlace, Claude Code's `updatedInput`): the pipeline's exit is tail's, so a refusal (exit 1,
+// on stderr) read as success. Three looks (L-T201b, L-T203, L-T208) were refused unseen that way in v0.14.0. Inside a
+// `$(…)` it is still refused (gatePipedToTail).
 //
-// PreToolUse on Bash, PM only (T245, finding 7): `ringmaster ask`, `withdraw` or `merge` chained with another command
-// (`&&`, `;`, `||`, a new line) is refused (chainedGate): one per call, so a refusal is seen.
+// PreToolUse on Bash, PM only (T245 finding 7, T364): `ringmaster ask`, `withdraw` or `merge` runs chained only as the last
+// command of its line, one per line (`cd /x && ringmaster ask …`), so its refusal is the call's. A command after it, or a
+// second one, is refused with the calls to send instead, one per call.
 //
 // PreToolUse on Bash, every session (T245): a `git push` onto main or master in another project's repository is refused
 // (pushesOtherMain): that main is its own PM's to merge after review.
@@ -97,12 +101,13 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BOARD, CONFIG, DATA, PROJECT, STATE, TASKS } from "./paths.mjs";
+import { BOARD, CONFIG, DATA, PROJECT, STATE, TASKS, TEAM } from "./paths.mjs";
 import { isMain } from "./queue-lib.mjs";
 import { pcDown } from "./heavy.mjs";
 import { recordedHead } from "./merge-heads.mjs";
 import { turnPrompt } from "./transcript.mjs";
 import { ASK_FRAME } from "./pm-asks.mjs";
+import { refused } from "./metrics-events.mjs";
 
 /** Kinds the PM may start: read-only. `reviewer` (.claude/agents/reviewer.md) takes a model override for design reviews. */
 export const READ_ONLY = ["Explore", "Plan", "claude-code-guide", "reviewer"];
@@ -145,7 +150,7 @@ const KINDS = {
   test: ["test runs, touched files included,", "suite"],
   build: ["builds", "build"],
   browser: ["headless browsers", "capture"],
-  config: ["heavy runs", "suite|capture|bench|build"],
+  config: ["heavy runs", "suite|repeat|capture|bench|build"],
 };
 
 /** A shell's name, and a shell's flags before `-c` (short, long, `-o pipefail`). */
@@ -303,7 +308,7 @@ function topParts(s) {
   return parts;
 }
 
-/** Each `ringmaster heavy <label> [--kind k] [--on m] [--out dir] <command…>` in a line, read from its raw text so a
+/** Each `ringmaster heavy <label> [--kind k] [--on m] [--out dir] [--limit min] <command…>` in a line, read from its raw text so a
  *  quoted script stays its command (`… --on pc sh -c "cd board && node e2e/x.mjs"`): { start, end } of its part, its
  *  kind and machine (null when not given) and the command it runs. Not one inside `ringmaster laptop` (that's refused
  *  as nested), nor one with a heredoc (its body is on the lines after: T336 doesn't read it). */
@@ -315,16 +320,24 @@ export function heavyRuns(command) {
     const toks = [...part.matchAll(/"(\\.|[^"\\])*"|'[^']*'|\S+/g)];
     const r = toks.findIndex((t, i) => /(^|\/)ringmaster$/.test(t[0]) && toks[i + 1]?.[0] === "heavy");
     if (r < 0 || toks.slice(0, r).some((t, i) => /(^|\/)ringmaster$/.test(t[0]) && toks[i + 1]?.[0] === "laptop")) continue;
-    const o = { kind: null, on: null, out: null };
+    const o = { kind: null, on: null, out: null, limit: null };
     let i = r + 3;
-    while (["--kind", "--on", "--out"].includes(toks[i]?.[0])) { o[toks[i][0].slice(2)] = toks[i + 1]?.[0] ?? null; i += 2; }
+    while (["--kind", "--on", "--out", "--limit"].includes(toks[i]?.[0])) { o[toks[i][0].slice(2)] = toks[i + 1]?.[0] ?? null; i += 2; }
     const bare = (v) => v?.replace(/^["']|["']$/g, "") ?? null;
     // `head`: the line up to the label, as typed (`HEAVY_COMMIT=main bin/ringmaster heavy t58`); `out` as typed
     const label = toks[r + 2];
-    if (toks[i] && label) runs.push({ start, end, kind: bare(o.kind), on: bare(o.on), out: o.out, head: part.slice(0, label.index + label[0].length).trim(), cmd: part.slice(toks[i].index).trim() });
+    if (toks[i] && label) runs.push({ start, end, kind: bare(o.kind), on: bare(o.on), out: o.out, limit: o.limit, head: part.slice(0, label.index + label[0].length).trim(), cmd: part.slice(toks[i].index).trim() });
   }
   return runs;
 }
+
+/** A repeat check (T359): a `for <v> in $(seq [a] N)`, `for <v> in {a..N}` or `for <v> in 1 2 3 …` (three numbers or more) loop, read from the raw text (it's usually
+ *  inside `sh -c '…'`), whose text runs a test (vitest, jest, node --test, a package script named for tests). Not a
+ *  shard loop (`for s in {1..3}; do vitest run --shard=$s/3; done`): that's one whole suite in parts. Loops written
+ *  another way (`while`, `until`, a script file) aren't spotted, nor one booked as a build or capture. */
+const REPEAT_LOOP = /\bfor\s+\w+\s+in\s+(\\?\$\(\s*seq\s+(\d+\s+){0,2}\d+\s*\)|\{\d+\.\.\d+\}|\d+(\s+\d+){2,}\s*;)/;
+const RUNS_TEST = /\b(vitest|jest)\b|\bnode\s+--test\b|\b(pnpm|npm|yarn|bun)\s+(run\s+)?test(:\S*)?\b|\bbun\s+test\b/;
+export const repeatCheck = (cmd = "") => REPEAT_LOOP.test(cmd) && RUNS_TEST.test(cmd) && !/--shard\b/.test(cmd);
 
 /** A package script's or turbo task's name read as what it runs (T298): a test run when a `:`/`-` part of it is test,
  *  tests or spec (`test`, `test:all`, `check:test`); a typecheck or lint when one is typecheck, types, tsc or lint
@@ -344,7 +357,7 @@ const PLUGIN_TEST = /(^|[\s;&|(])claude\s+plugin\s+test\b/;
 export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}, isPm = false, pcUp = !pcDown()) {
   // `ringmaster heavy … --on pc` runs it on the designer's PC (D219): always allowed; without --on pc, the command it
   // runs is judged
-  rules = { ...rules, wrappers: { ...(rules.wrappers ?? {}), heavy: { args: 1, flags: ["--kind", "--on", "--out"] } }, allowPart: [...(rules.allowPart ?? []), "\\bringmaster\\s+heavy\\b.*\\s--on\\s+pc\\b"] };
+  rules = { ...rules, wrappers: { ...(rules.wrappers ?? {}), heavy: { args: 1, flags: ["--kind", "--on", "--out", "--limit"] } }, allowPart: [...(rules.allowPart ?? []), "\\bringmaster\\s+heavy\\b.*\\s--on\\s+pc\\b"] };
   const re = list => (list ?? []).map(r => new RegExp(r));
   // the config's allow and allowCwd loosen everything but the PM's rules (D261: no release exception)
   const allowed = (rules.allowCwd ?? []).some(d => cwd === d || cwd.startsWith(d.replace(/\/$/, "") + "/")) || re(rules.allow).some(r => r.test(command));
@@ -360,8 +373,16 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
     if (!inner) continue;
     // the same line booked as a capture; with the PC down no --on pc (heavy refuses it: "asked for the pc, but …")
     const on = h.on === "laptop" ? " --on laptop" : pcUp ? " --on pc" : "";
-    const fix = `${h.head} --kind capture${on}${h.out ? ` --out ${h.out}` : ""} ${h.cmd}`;
+    const fix = `${h.head} --kind capture${on}${h.out ? ` --out ${h.out}` : ""}${h.limit ? ` --limit ${h.limit}` : ""} ${h.cmd}`;
     return { kind: "booking", why: inner.why, fix, booked: h.kind ?? "", pcUp };
+  }
+  // a repeat check through ringmaster heavy is booked as a repeat, never a suite or no kind (T359): on Nov 30 the
+  // 20-times loops held suite places and 5 merge checks in a row went red (T356)
+  if (!isPm) for (const h of runs) {
+    if ((h.kind && h.kind !== "suite") || !repeatCheck(h.cmd)) continue;
+    const on = h.on === "laptop" ? " --on laptop" : pcUp ? " --on pc" : "";
+    const fix = `${h.head} --kind repeat${on}${h.out ? ` --out ${h.out}` : ""}${h.limit ? ` --limit ${h.limit}` : ""} ${h.cmd}`;
+    return { kind: "repeat", fix, booked: h.kind ?? "", pcUp };
   }
   // a member's `ringmaster heavy … --on pc` runs on the PC: take it out whole, so a quoted script's lines aren't judged
   // as the laptop's (`sh -c "cd board && node e2e/x.mjs"` was refused as a browser on the laptop)
@@ -675,8 +696,168 @@ const ONE_PER_CALL = /(^|\s)(\S*ringmaster\s+(ask|withdraw|merge)|node\s+\S*\b(a
 export function chainedGate(command) {
   const parts = commandText(String(command ?? ""), false).split(/&&|\|\||;|\n/).map(p => p.trim()).filter(Boolean);
   if (parts.length < 2) return "";
-  const gate = parts.find(p => ONE_PER_CALL.test(p) && !/(^|\s)(--help|-h)(\s|$)/.test(p));
+  const gate = parts.find(p => ONE_PER_CALL.test(p) && !HELP.test(p));
   return gate ? gate.match(ONE_PER_CALL)[3] ?? gate.match(ONE_PER_CALL)[4] : "";
+}
+const HELP = /(^|\s)(--help|-h)(\s|$)/;
+
+/**
+ * T364: a line's top-level commands, read from its raw text, as { start, end, stages: [[start, end], …], bg (ended by a
+ * lone `&`), sep (what ended it: "&&", "||", ";", "\n", "&", or "" for the last) }. Split at `&&`, `||`, `;`, a lone `&` and new lines outside quotes, `$(…)`, backquotes and `( … )`; a
+ * heredoc's body stays with its command; the stages split at `|` and `|&`. Positions index `s`, so a command can be cut
+ * out of the line as typed.
+ */
+export function lineCommands(s) {
+  const parts = [], docs = [];
+  let a = 0, sa = 0, stages = [];
+  const endPart = (i, n, bg = false) => { stages.push([sa, i]); parts.push({ start: a, end: i, stages, bg, sep: s.slice(i, i + n) }); a = sa = i + n; stages = []; };
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\\") { i++; continue; }
+    if (c === "'") { const e = s.indexOf("'", i + 1); i = e < 0 ? s.length : e; continue; }
+    if (c === '"') {
+      let k = i + 1;
+      while (k < s.length && s[k] !== '"') {
+        if (s[k] === "\\") k += 2;
+        else if (s.startsWith("$(", k)) k = closing(s, k + 1);
+        else if (s[k] === "`") { const e = s.indexOf("`", k + 1); k = e < 0 ? s.length : e + 1; }
+        else k++;
+      }
+      i = k;
+      continue;
+    }
+    if (s.startsWith("$(", i)) { i = closing(s, i + 1) - 1; continue; }
+    if (c === "(") { i = closing(s, i) - 1; continue; }
+    if (c === "`") { const e = s.indexOf("`", i + 1); i = e < 0 ? s.length : e; continue; }
+    if (c === "#" && (i === 0 || /[\s;&|(]/.test(s[i - 1]))) { while (i + 1 < s.length && s[i + 1] !== "\n") i++; continue; }
+    if (c === "<" && s[i + 1] === "<" && s[i + 2] !== "<") {
+      const m = /^<<(-?)\s*(?:'([^']*)'|"([^"]*)"|\\?([A-Za-z_][\w.-]*))/.exec(s.slice(i));
+      if (m) { docs.push({ strip: !!m[1], tag: m[2] ?? m[3] ?? m[4] }); i += m[0].length - 1; }
+      continue;
+    }
+    if (c === "\n" && docs.length) {
+      // the bodies follow this line: the command ends after the last one's closing tag
+      let k = i + 1;
+      for (const d of docs) {
+        while (k < s.length) {
+          let e = s.indexOf("\n", k);
+          if (e < 0) e = s.length;
+          const line = s.slice(k, e);
+          k = e + 1;
+          if ((d.strip ? line.replace(/^\t+/, "") : line) === d.tag) break;
+        }
+      }
+      docs.length = 0;
+      const end = Math.min(k - 1, s.length);
+      endPart(end, 1);
+      i = end;
+      continue;
+    }
+    if (s.startsWith("&&", i) || s.startsWith("||", i)) { endPart(i, 2); i++; continue; }
+    if (c === ";" || c === "\n") { endPart(i, 1); continue; }
+    if (c === "|") { const n = s[i + 1] === "&" ? 2 : 1; stages.push([sa, i]); sa = i + n; i += n - 1; continue; }
+    if (c === "&" && !/[<>]/.test(s[i - 1] ?? "") && s[i + 1] !== ">") { endPart(i, 1, true); continue; }
+  }
+  endPart(s.length, 0);
+  return parts.filter(p => commandText(s.slice(p.start, p.end), false).trim());
+}
+
+/** What a pipeline stage pipes into may only read and trim the output (T364): these, as a stage's first word. */
+const TRIMS = new Set(["tail", "head", "grep", "cat"]);
+/** The gate a command runs, as its ringmaster word ("ask", "merge", "looks add"), or "". */
+const gateWord = (t) => { const m = t.match(ONE_PER_CALL); if (m) return m[3] ?? m[4]; const g = t.match(GATE); return g ? (/looks/.test(g[0]) ? "looks add" : "ask") : ""; };
+
+/**
+ * T364 (T356's count over four days: `ask` chained 32 times, `ask`/`looks add` piped into tail or head 16, `merge` chained
+ * 9, withdraw chained 2): the PM's line as it can run, in place of a refusal over its form. Returns {} when there is nothing
+ * to fix, { command, note } to run instead (Claude Code's PreToolUse `updatedInput`: the call goes on with the new command,
+ * and auto mode still judges it), or { deny } when it can't run as sent.
+ * - `ask`, `looks add`, `withdraw` or `merge` piped into tail or head (and grep or cat): the pipe is cut, so the command's
+ *   own exit, and a refusal, is the call's. One inside a `$(…)` or backquote is still refused (gatePipedToTail): its output
+ *   is the point there.
+ * - A chain whose one gate is its last command runs, the gate's exit and output being the call's (T364 review 1):
+ *   before `ask`, any command, each joined by && (a heredoc's closing new line counts); before `merge`
+ *   or `withdraw`, only setup (a cd, a plain variable, a heredoc written to a file), each joined by &&.
+ * - Still refused, with the calls to send instead (each joined by &&, each passing as sent): a chain that breaks those
+ *   rules, a gate with a command after it (`… && ringmaster next hold …`: that command's output follows a refusal and `;`
+ *   or `||` hides it), or two gates in one line (each refusal must be seen before the next runs; auto mode denies a
+ *   chained withdraw and merge as destructive). A gate in a line with a { …; } group or an if/for/while/case body, in
+ *   the background, or inside a script or subshell chain is refused plainly.
+ */
+export function fixInPlace(command) {
+  const s = String(command ?? "");
+  if (!/ringmaster|\.mjs/.test(s)) return {};
+  let line = s;
+  const cut = [];
+  for (const p of lineCommands(s).reverse()) {
+    const words = p.stages.map(([a, b]) => commandText(s.slice(a, b), false).trim());
+    const g = words.findIndex(w => (GATE.test(w) || ONE_PER_CALL.test(w)) && !HELP.test(w));
+    if (g < 0 || g === words.length - 1) continue;
+    const into = words.slice(g + 1).map(w => w.replace(/^&/, "").trim().split(/\s+/)[0]?.split("/").pop() ?? "");
+    if (!into.every(w => TRIMS.has(w)) || !into.some(w => w === "tail" || w === "head")) continue;
+    const [from, to] = [p.stages[g][1], p.stages.at(-1)[1]];
+    cut.unshift(s.slice(from, to).trim());
+    line = line.slice(0, from).trimEnd() + line.slice(to);
+  }
+  const piped = gatePipedToTail(line);
+  // what is left can't be cut off: a pipe inside a `$(…)` or backquote, or through a stage that does more than trim (tee)
+  if (piped) return { deny: `Don't pipe ringmaster looks add or ringmaster ask into ${piped}: the pipeline's exit code is ${piped}'s, so a refusal (exit 1, its reason on stderr) reads as success. L-T201b, L-T203 and L-T208 were refused unseen that way. The guard cuts a plain pipe into ${piped} off itself, but not this one (inside a $(…) or backquote, or through another command). Run it bare, in a call of its own: its output is short.` };
+
+  const parts = lineCommands(line);
+  const texts = parts.map(p => line.slice(p.start, p.end));
+  // a gate a part runs inside a script (`bash -c "ringmaster ask …; ls"`) can't be cut out of the line: refused as before
+  const inner = texts.map(chainedGate).find(Boolean);
+  if (inner) return { deny: `Run ringmaster ${inner} on its own, one per call, not chained with another command inside a script (bash -c, eval): a refusal inside a chain goes unseen ("harness card" in D-T183run). Send it as a call of its own.` };
+  const gates = texts.map((t, i) => { const c = commandText(t, false); const m = !HELP.test(c) && c.match(ONE_PER_CALL); return m ? [m[3] ?? m[4], i] : null; }).filter(Boolean);
+  // a gate inside a `{ …; }` group or an if/for/while body: the split above can't name calls that run, so refuse it plainly
+  const compound = gates.length && texts.find(t => /^\s*(\{|\}|if|then|else|elif|fi|for|while|until|do|done|case|esac)(\s|$)/.test(t));
+  if (compound) return { deny: `Run ringmaster ${gates[0][0]} in a call without a { …; } group or an if, for, while or case body: a refusal in one goes unseen ("harness card" in D-T183run). Send it as a plain call of its own (a cd and variables before it, joined by &&, are fine).` };
+  const bg = gates.find(([, i]) => parts[i].bg);
+  if (bg) return { deny: `Run ringmaster ${bg[0]} in the foreground, without the &: in the background its refusal (exit 1, on stderr) is never seen.` };
+  const fixed = () => line === s ? {} : { command: line.trim(), note: `The tool guard ran this without ${cut.map(c => `"${c}"`).join(" and ")} (T364): a pipe after ringmaster ${gateWord(commandText(line, false)) || "ask"} makes the pipeline's exit the last stage's, so a refusal would read as success. Its output is short; run it bare next time.` };
+  // setup: a `cd`, a plain assignment (`S=/tmp/x`, no `$(…)`), or (heredoc) a cat that writes a heredoc to a file
+  const setup = (i) => { const c = commandText(texts[i], false).trim(); return /^cd(\s+\S+)?$/.test(c) || (/^(export\s+)?[A-Za-z_]\w*=\S*$/.test(c) && !/\$\(|`/.test(texts[i])); };
+  const heredoc = (i) => /^\s*cat\s+(>\s*\S+\s+<<-?\s*\S+|<<-?\s*\S+\s+>\s*\S+)\s*\n/.test(texts[i]);
+  if (!gates.length) return fixed();
+  const prep = (i) => setup(i) || heredoc(i);
+  // a heredoc's closing line can only end in a new line, and that counts as &&
+  const joined = (i) => parts[i].sep === "&&" || (heredoc(i) && parts[i].sep === "\n");
+  const join = (ix) => ix.map((i, k) => texts[i].trim() + (k === ix.length - 1 ? "" : heredoc(i) ? "\n" : " && ")).join("");
+  const wordAt = new Map(gates.map(([w, i]) => [i, w]));
+  // the calls to send instead, each joined by && so each passes as sent: every call ends at a gate, and what follows the
+  // last gate is a call of its own. A later call starts with the line's earlier `cd`s and plain assignments (`S=/tmp/x`): a
+  // shell variable doesn't outlive its call. Before a merge or withdraw, what isn't setup goes first, in a call of its own.
+  const calls = [];
+  let from = 0;
+  const call = (to) => {
+    const carried = [...Array(from).keys()].filter(setup), seg = [...Array(to + 1 - from).keys()].map(k => from + k);
+    const pre = seg.slice(0, -1);
+    if (["merge", "withdraw"].includes(wordAt.get(to)) && pre.some(i => !prep(i))) calls.push(join([...carried, ...pre]), join([...carried, ...pre.filter(prep), to]));
+    else calls.push(join([...carried, ...seg]));
+    from = to + 1;
+  };
+  for (const [, i] of gates) call(i);
+  if (from < parts.length) call(parts.length - 1);
+  const list = calls.length === 1 ? `this call instead:\n\n${calls[0]}` : `these ${calls.length} calls instead, in order, each once the one before it worked:\n\n${calls.map((c, k) => `Call ${k + 1}:\n${c}`).join("\n\n")}`;
+  if (gates.length === 1 && gates[0][1] === parts.length - 1) {
+    const [word, at] = gates[0];
+    const before = [...Array(at).keys()];
+    // ask: anything may come before it, each joined by &&, so the ask is posted only once it worked: a `git push; ringmaster
+    // ask` was posted after a failed push, and a failed `cd /x;` posts it on the wrong project's board (T364 reviews 1, 2).
+    // ask only posts an item for the designer, which can be withdrawn, and its output and exit are the call's, so its own
+    // refusal is seen. merge and withdraw change what can't be taken back: before them only setup, each joined by &&, so
+    // a failed cd never merges from the wrong tree and nothing that changes state runs ahead of them unseen.
+    if (word === "ask") {
+      if (before.every(joined)) return fixed();
+      return { deny: `Join each command before ringmaster ask to the next with && (T364): with ; or a new line the ask is posted even when the command before it failed (a failed cd posts it on the wrong project's board). Send ${list}` };
+    }
+    if (before.every(i => prep(i) && joined(i))) return fixed();
+    return { deny: `Before ringmaster ${word}, only a cd, variables or a heredoc written to a file, each joined by && (T364): with ; a failed cd still runs it, and a command that changes something must be seen working first. Send ${list}` };
+  }
+  const names = [...new Set(gates.map(([w]) => `ringmaster ${w}`))].join(" and ");
+  const why = gates.length > 1 ? "two in one call: each refusal must be seen before the next runs, and auto mode denies a chained withdraw and merge as destructive"
+    : "a command after it hides its refusal (D-T183run): with ; or || it runs anyway, and its output comes last";
+  return { deny: `${names} must be the last command of its call, one per call (${why}). Send ${list}` };
 }
 
 /** The git options before a subcommand that take the next word. */
@@ -879,7 +1060,8 @@ export function realPath(p, cwd = process.cwd()) {
     at = up;
   }
 }
-/** The folders the asker may read: RINGMASTER_ASKER_ROOTS (asker.mjs askerEnv: the project and its data folder),
+/** The folders the asker may read: RINGMASTER_ASKER_ROOTS (asker.mjs askerEnv: the project, its data folder and the
+ *  previews folder, T399),
  *  real paths. None set, none allowed. */
 export const askerRoots = (env = process.env) => String(env.RINGMASTER_ASKER_ROOTS ?? "").split("\n").filter(Boolean).map(r => realPath(r));
 /** The paths a Read, Grep or Glob call reaches: its file_path or path, and a Glob pattern's folder part (up to its first
@@ -905,18 +1087,31 @@ export function askerDenies(tool, input = {}, { env = process.env, cwd = process
   for (const p of askerPaths(tool, input)) {
     if (p === undefined || p === null || p === "") return ASKER_DENY(`${tool} needs a path under the project or its data folder`);
     const real = realPath(String(p).replace(/^~(?=\/|$)/, os.homedir()), cwd);
-    if (!roots.some(r => real === r || real.startsWith(r + path.sep))) return ASKER_DENY(`${p} is outside the project and its data folder`);
+    if (!roots.some(r => real === r || real.startsWith(r + path.sep))) return ASKER_DENY(`${p} is outside the project, its data folder and the studies' folder`);
     if (ASKER_SECRETS.test(real)) return ASKER_DENY(`${p}: a secret, never read`);
   }
   return null;
+}
+
+/** Whose session a member's tool call is (T376, the refused event's `who`): the asker; an agy member or a slot by name;
+ *  else the team folder its cwd is in (<team>/<name>/…); else its folder's name. */
+export function whoseSession(cwd = "", env = process.env, team = TEAM) {
+  if (env.RINGMASTER_ASKER === "1") return "asker";
+  if (env.RINGMASTER_AGY_NAME) return env.RINGMASTER_AGY_NAME;
+  if (env.RINGMASTER_SLOT) return env.RINGMASTER_SLOT;
+  const c = path.resolve(cwd || process.cwd());
+  if (team && c.startsWith(path.resolve(team) + "/")) return c.slice(path.resolve(team).length + 1).split("/")[0];
+  return path.basename(c) || null;
 }
 
 async function main() {
   let input = {};
   try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
   const isPm = process.env.RINGMASTER_PM === "1";
-  const deny = (reason) => {
+  // each refusal names its rule (T376, REFUSAL_RULES): one refused event on the metrics log, after the refusal is out
+  const deny = (rule, reason) => {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }));
+    refused(DATA, isPm ? "pm" : "member", isPm ? "pm" : whoseSession(input.cwd), rule);
   };
 
   if (input.hook_event_name === "SubagentStop") {
@@ -927,90 +1122,97 @@ async function main() {
   // the asker (T339): reads only, before every other check
   if (process.env.RINGMASTER_ASKER === "1" && input.hook_event_name !== "SubagentStop") {
     const why = askerDenies(String(input.tool_name ?? ""), t, { cwd: input.cwd || process.cwd() });
-    if (why) return deny(why);
+    if (why) return deny("asker-tools", why);
   }
   if (input.tool_name === "Agent" && isPm) {
     const type = t.subagent_type || "general-purpose";
     if (t.run_in_background && turnPrompt(input.transcript_path).includes(ASK_FRAME))
-      return deny(ASK_FOREGROUND);
-    if (!READ_ONLY.includes(type)) return deny(`The PM starts only read-only sub-agents (${READ_ONLY.join(", ")}). Build, study and review work that edits files goes to a visible team session: ringmaster team <name> <branch> <brief>.`);
+      return deny("ask-background", ASK_FOREGROUND);
+    if (!READ_ONLY.includes(type)) return deny("agent-not-read-only", `The PM starts only read-only sub-agents (${READ_ONLY.join(", ")}). Build, study and review work that edits files goes to a visible team session: ringmaster team <name> <branch> <brief>.`);
     const now = running();
-    if (now.length >= MAX_RUNNING) return deny(`${now.length} sub-agents are running already (${now.map(r => r.description).join("; ")}); the PM runs at most ${MAX_RUNNING}. Wait for one to finish.`);
+    if (now.length >= MAX_RUNNING) return deny("agents-max", `${now.length} sub-agents are running already (${now.map(r => r.description).join("; ")}); the PM runs at most ${MAX_RUNNING}. Wait for one to finish.`);
     log({ event: "start", type, description: t.description ?? "" });
     return;
   }
-  if (input.tool_name === "AskUserQuestion" && isPm) return deny(ASK_ON_BOARD);
+  if (input.tool_name === "AskUserQuestion" && isPm) return deny("ask-in-terminal", ASK_ON_BOARD);
   if (input.tool_name === "SendMessage" && isPm && t.notify_when_idle) {
-    return deny("No idle notices for the PM: members report done, blocked and questions themselves (core/report.sh), and the watchdog flags anyone silent. Send it again without notify_when_idle.");
+    return deny("idle-notice", "No idle notices for the PM: members report done, blocked and questions themselves (core/report.sh), and the watchdog flags anyone silent. Send it again without notify_when_idle.");
   }
   // Inside a reviewer sub-agent (when the hook input names it): Bash only to look.
   if (input.tool_name === "Bash" && input.agent_type === "reviewer" && WRITES.test(String(t.command ?? ""))) {
-    return deny("The reviewer is read-only: Bash only to look (git log/diff/show, ls, cat). Put what you'd change in your findings.");
+    return deny("reviewer-writes", "The reviewer is read-only: Bash only to look (git log/diff/show, ls, cat). Put what you'd change in your findings.");
   }
   if (input.tool_name === "Write" && isPm && handBrief(String(t.file_path ?? ""), input.cwd ?? "")) {
-    return deny(`A new brief starts from ringmaster new-task <ID> <slug> "<title>" [feature…] (it fills Settled from the ledger and refuses a duplicate), not a Write. Run it, then edit the file it prints.`);
+    return deny("brief-by-hand", `A new brief starts from ringmaster new-task <ID> <slug> "<title>" [feature…] (it fills Settled from the ledger and refuses a duplicate), not a Write. Run it, then edit the file it prints.`);
   }
-  if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""))) return deny(BOARD_BY_HAND);
-  if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""), "releases.json")) return deny(RELEASES_BY_HAND);
+  if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""))) return deny("board-by-hand", BOARD_BY_HAND);
+  if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""), "releases.json")) return deny("releases-by-hand", RELEASES_BY_HAND);
   if (isPm) {
     const which = editsBoardFile(input.tool_name, String(t.file_path ?? ""), input.cwd ?? "");
-    if (which) return deny(`${which === "board" ? BOARD_BY_HAND : RELEASES_BY_HAND}\n${REPAIR}`);
+    if (which) return deny(which === "board" ? "board-by-hand" : "releases-by-hand", `${which === "board" ? BOARD_BY_HAND : RELEASES_BY_HAND}\n${REPAIR}`);
   }
+  // T364: the PM's line as it can run (a pipe into tail cut off), else refused with the calls to send instead
+  let fixed = null;
   if (input.tool_name === "Bash" && isPm) {
-    const into = gatePipedToTail(String(t.command ?? ""));
-    if (into) return deny(`Don't pipe ringmaster looks add or ringmaster ask into ${into}: the pipeline's exit code is ${into}'s, so a refusal (exit 1, its reason on stderr) reads as success. L-T201b, L-T203 and L-T208 were refused unseen that way. Run it bare: its output is short.`);
-  }
-  if (input.tool_name === "Bash" && isPm) {
-    const one = chainedGate(String(t.command ?? ""));
-    if (one) return deny(`Run ringmaster ${one} on its own, one per call, not chained with another command (&&, ; or ||): a refusal inside a chain goes unseen ("harness card" in D-T183run), and auto mode denies a chained withdraw and merge as destructive. Send the other command in its own call.`);
+    const f = fixInPlace(String(t.command ?? ""));
+    if (f.deny) return deny("gate-chain", f.deny);
+    if (f.command) { fixed = f; t.command = f.command; }
   }
   if (input.tool_name === "Bash") {
     const other = pushesOtherMain(String(t.command ?? ""), input.cwd ?? "");
-    if (other) return deny(`Don't push onto main in another project's repository (${other}): its main is its own PM's to merge, after its review (T201's Cobalt Warm went straight onto levain's main). Push your own branch there if you need to, never main, and send it to that project's PM (SendMessage to pm-<project>) to review and merge.`);
+    if (other) return deny("push-other-main", `Don't push onto main in another project's repository (${other}): its main is its own PM's to merge, after its review (T201's Cobalt Warm went straight onto levain's main). Push your own branch there if you need to, never main, and send it to that project's PM (SendMessage to pm-<project>) to review and merge.`);
   }
   if (input.tool_name === "Bash") {
     // T306: every push's private-data check, before git runs (git's pre-push hook runs it again)
     const found = await pushPrivateHits(String(t.command ?? ""), input.cwd ?? "");
     if (found.length) {
       const { report } = await import("./pre-push.mjs");
-      return deny(found.map(f => f.hits ? report(f.hits, 20).join("\n") : `Push refused (T306): ${f.refuse}; nothing was pushed.`).join("\n") + "\nDon't push with --no-verify to get past it.");
+      return deny("push-private", found.map(f => f.hits ? report(f.hits, 20).join("\n") : `Push refused (T306): ${f.refuse}; nothing was pushed.`).join("\n") + "\nDon't push with --no-verify to get past it.");
     }
   }
   if (input.tool_name === "Bash" && isPm) {
     const m = mergeCheck(String(t.command ?? ""), input.cwd ?? "");
-    if (m?.deny) return deny(m.deny);
+    if (m?.deny) return deny("merge-moved", m.deny);
     if (m?.note) console.error(m.note);
   }
   if (input.tool_name === "Bash" && bareCodex(String(t.command ?? ""))) {
-    return deny(`Codex runs only through the harness, on the card's budget (3 runs at medium unless its brief says; the second waits for the designer's pick): ringmaster codex <card> -- <codex exec args>, e.g. ringmaster codex T195 -- "explore three layouts for the card". ringmaster codex status <card> shows what's left.`);
+    return deny("bare-codex", `Codex runs only through the harness, on the card's budget (3 runs at medium unless its brief says; the second waits for the designer's pick): ringmaster codex <card> -- <codex exec args>, e.g. ringmaster codex T195 -- "explore three layouts for the card". ringmaster codex status <card> shows what's left.`);
   }
   // an agy member only (its hooks set RINGMASTER_AGY_NAME): a Claude member's .agents/ is no one's business here
   if (!isPm && process.env.RINGMASTER_AGY_NAME && writesAgents(input.tool_name, t)) {
-    return deny("The .agents/ folder holds the harness's hooks for this session (the guard, the PM's notes, the context cap): a member doesn't change it. Read it if you need to; ask the PM (report.sh question) if a hook is in your way.");
+    return deny("agents-folder", "The .agents/ folder holds the harness's hooks for this session (the guard, the PM's notes, the context cap): a member doesn't change it. Read it if you need to; ask the PM (report.sh question) if a hook is in your way.");
   }
   if (input.tool_name === "Bash" && !isPm && setsPmEnv(String(t.command ?? ""))) {
-    return deny("RINGMASTER_PM marks the PM's session; only the PM's own session has it. A member doesn't set it: what it gates (ringmaster codex go, ringmaster reviewed) is the PM's to run. Ask the PM (report.sh question).");
+    return deny("sets-pm-env", "RINGMASTER_PM marks the PM's session; only the PM's own session has it. A member doesn't set it: what it gates (ringmaster codex go, ringmaster reviewed) is the PM's to run. Ask the PM (report.sh question).");
   }
   if (input.tool_name === "Bash" && !isPm) {
     const w = unboundedWait(String(t.command ?? ""));
-    if (w) return deny(`An unbounded wait (${w}) never ends if what it waits for never comes: T87 left two such loops waiting for hours on a run that had ended. Give it a deadline: timeout 900 bash -c 'until …; do sleep 10; done' (or tail -f under timeout). For a heavy job, run ringmaster heavy itself: its own wait returns when the job ends.`);
+    if (w) return deny("unbounded-wait", `An unbounded wait (${w}) never ends if what it waits for never comes: T87 left two such loops waiting for hours on a run that had ended. Give it a deadline: timeout 900 bash -c 'until …; do sleep 10; done' (or tail -f under timeout). For a heavy job, run ringmaster heavy itself: its own wait returns when the job ends.`);
   }
   if (input.tool_name === "Bash") {
     const no = laptopRefusal(String(t.command ?? ""), input.cwd ?? "", undefined, isPm);
-    if (no?.kind === "pm") return deny(`The PM runs no tests and no typecheck (${no.why}): the member runs it on the PC and reports (D261). Read the member's report.`);
-    if (no?.kind === "nested") return deny(`ringmaster laptop already holds the laptop's one slot, so a ${no.why} inside it waits for that slot behind itself, up to 30 minutes (T298): run the ${no.why} line on its own.`);
+    if (no?.kind === "pm") return deny("pm-runs-checks", `The PM runs no tests and no typecheck (${no.why}): the member runs it on the PC and reports (D261). Read the member's report.`);
+    if (no?.kind === "nested") return deny("laptop-nested", `ringmaster laptop already holds the laptop's one slot, so a ${no.why} inside it waits for that slot behind itself, up to 30 minutes (T298): run the ${no.why} line on its own.`);
     if (no?.kind === "booking") {
       const was = no.booked === "suite" ? "As --kind suite it holds one of the PC's suite places, and short test runs queue behind it for 5 to 30 minutes."
         : "With no --kind it runs as a plain job, outside the captures line (cap 4) where browser work waits its turn.";
       const down = no.pcUp ? "" : " The PC is down, so it runs on the laptop now; the kind still books it as a capture.";
-      return deny(`A browser script (${no.why}) goes to the PC's captures line (T336): run ${no.fix} instead. ${was}${down}`);
+      return deny("browser-as-suite", `A browser script (${no.why}) goes to the PC's captures line (T336): run ${no.fix} instead. ${was}${down}`);
     }
-    if (no?.kind === "slot") return deny(`The laptop runs this one at a time, in its one slot shared by every session and project (${no.why}; T298): run it as ringmaster laptop <the same command>. It waits its turn and says so.`);
+    if (no?.kind === "repeat") {
+      const was = no.booked === "suite" ? "As --kind suite it holds one of the PC's suite places for its whole run, and the merge checks queue or time out behind it (T356)."
+        : "With no --kind it runs as a plain job, outside the repeat line where repeat checks wait their turn.";
+      const down = no.pcUp ? "" : " The PC is down, so it runs on the laptop now; the kind still books it as a repeat.";
+      return deny("repeat-as-suite", `A repeat check (a loop running a test again and again) goes to the PC's repeat line, one at a time (T359): run ${no.fix} instead. ${was}${down}`);
+    }
+    if (no?.kind === "slot") return deny("laptop-slot", `The laptop runs this one at a time, in its one slot shared by every session and project (${no.why}; T298): run it as ringmaster laptop <the same command>. It waits its turn and says so.`);
     if (no) {
       const [what, kind] = KINDS[no.kind];
-      return deny(`No ${what} on the laptop while the PC is up (${no.why}): run it on the designer's PC with ringmaster heavy <label> --kind ${kind} --on pc <command>, the same command, your uncommitted changes included.`);
+      return deny(no.kind === "config" ? "config-deny" : `${no.kind}-on-laptop`, `No ${what} on the laptop while the PC is up (${no.why}): run it on the designer's PC with ringmaster heavy <label> --kind ${kind} --on pc <command>, the same command, your uncommitted changes included.`);
     }
   }
+  // every check passed on the fixed line: run it in place of the one sent (no permissionDecision, so auto mode still judges it)
+  if (fixed) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { ...t }, additionalContext: fixed.note } }));
 }
 
 if (isMain(import.meta.url)) main();

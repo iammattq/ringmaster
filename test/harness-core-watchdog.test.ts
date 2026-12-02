@@ -513,6 +513,17 @@ if (fs.existsSync(process.env.RINGMASTER_STATE + "/pc-down.json")) console.log(J
       expect(fs.readdirSync(dir + "/locks/heavy-jobs")).toEqual([]);
     });
 
+    it("a job stopped at its limit (T360) covers nothing: its words on the entry, the alarm saying it ran long, not lost", async () => {
+      const t = await member();
+      card({ tree: t, state: "limit", limit: "stopped at its 20 min limit" }, 5, 999999999);
+      const w = tick();
+      expect(w.people.eng1).toMatchObject({ job: "stopped at its 20 min limit", lost: true });
+      expect(w.people.eng1.busy).toBeUndefined();
+      expect(w.runs.map((r: { title: string }) => r.title)).toEqual(["eng1 silent 40 min: its job t96-suite stopped at its 20 min limit"]);
+      expect(w.runs[0].what).toContain("its suite job t96-suite was stopped at its 20 min limit (ringmaster heavy exited 124), so it ran far longer than usual");
+      expect(w.runs[0].what).not.toContain("check the PC answers");
+    });
+
     it("never hides a closed window", () => {
       const t = tree("eng1", 40);
       write(data("team-status.json"), { people: [{ who: "eng1", tree: t, now: "T96: a task" }] });
@@ -615,7 +626,9 @@ describe("watchdog: the PM at a prompt (T171)", () => {
     tick();
     hookState(pid, "waiting", 7);
     tick();
-    expect(ev()).toHaveLength(2);
+    // T376: the cleared alarm logged its end between the two raises
+    expect(ev().filter(e => e.kind === "incident")).toHaveLength(2);
+    expect(ev().filter(e => e.kind === "alarm-end")).toEqual([expect.objectContaining({ id: "W-pm-prompt", type: "pm-prompt", outcome: "cleared" })]);
   });
 
   it("names the command at a permission prompt; a stale hook file from another process doesn't count", async () => {

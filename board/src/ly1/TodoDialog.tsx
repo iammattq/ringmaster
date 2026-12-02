@@ -4,10 +4,11 @@
 // an ×, each opening in a new tab. Up to 4, 5 MB each, PNG, JPEG, WebP or SVG (T200: shown only through <img>, never
 // inline, so its script never runs); the server keeps them (POST /api/upload) and checks again. T229: an idea's dialog
 // takes screen recordings too (Add image or video; MP4, MOV or WebM, 30 MB), within the same 4, shown as a thumbnail of
-// the first frame with a play mark and its length (VideoThumb); a question's takes images only. The actions are the caller's (Add), or an idea's own (IdeaActions: Queue, Assess, Start, Drop).
+// the first frame with a play mark and its length (VideoThumb); a question's takes images only. Its images part
+// (ImageField) is every answer's in Your work too (T382, T396), and takes a drop of files as well as a paste (T396). The actions are the caller's (Add), or an idea's own (IdeaActions: Queue, Assess, Start, Drop).
 import { Button, TextArea } from '@levain/ui-react';
 import { ImagePlus, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { attachmentSrc, IMAGE, isRecording, RECORDING, upload } from '../api';
 import { ImageThumb } from '../ImageViewer';
 import { VideoThumb } from '../VideoThumb';
@@ -59,38 +60,60 @@ export function imagesWord(n: number | string[]) {
 }
 
 /**
- * The fields: the idea's (or question's, `noun`) text area and the images. `onSubmit` is Ctrl+Enter / Cmd+Enter (Add, in the Add dialog);
- * `onBusy` says while an image is on its way (Add waits for it). A paste anywhere on the page is the fields' while
- * they're live: mounted in an open dialog, and not inert (T259: the add menu keeps all three forms mounted, the ones
- * not on screen, and all of them when it's closed, inert, so a paste goes to the form in view only).
+ * The fields: the idea's (or question's, `noun`) text area and the images (ImageField). `onSubmit` is Ctrl+Enter /
+ * Cmd+Enter (Add, in the Add dialog); `onBusy` says while an image is on its way (Add waits for it).
  */
 export function TodoFields({ id, text, onText, onBlur, onSubmit, autoFocus, images, onImages, onBusy, noun = 'idea' }: {
   id: string; text: string; onText: (t: string) => void; onBlur?: () => void; onSubmit?: () => void; autoFocus?: boolean
   images: string[]; onImages: (images: string[]) => void; onBusy?: (busy: boolean) => void; noun?: Noun
 }) {
   const field = FIELD[noun];
-  // an idea (and a task, T251) takes recordings too (T229); a question, images only
-  const recordings = noun !== 'question' && noun !== 'brainstorm';
   const error = capError(text, noun);
   const box = useRef<HTMLTextAreaElement>(null);
+  // the dialog focuses its panel as it opens (after this mounts): the text area takes it back a frame later
+  useEffect(() => { if (!autoFocus) return; const f = requestAnimationFrame(() => box.current?.focus()); return () => cancelAnimationFrame(f); }, [autoFocus]);
+
+  return (
+    <div className="flex flex-col gap-sm">
+      <TextArea ref={box} id={id} label={field.label} rows={field.rows} value={text} placeholder={field.placeholder}
+        onChange={e => onText(e.target.value)} onBlur={onBlur}
+        onKeyDown={e => { if (onSubmit && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); onSubmit(); } }}
+        error={error || undefined} helperText={capCount(text) || undefined} textareaClassName="type-body-sm" />
+      {/* an idea (and a task, T251) takes recordings too (T229); a question, images only */}
+      <ImageField images={images} onImages={onImages} onBusy={onBusy} holds={field.holds} recordings={noun !== 'question' && noun !== 'brainstorm'} />
+    </div>
+  );
+}
+
+/**
+ * The images part (TodoFields', and a look's Needs work's, T382): thumbnails with an ×, Add image (the photo library on
+ * the phone, a file picker on desktop) and a paste. `onBusy` says while an image is on its way (its caller's Send waits
+ * for it). A paste anywhere on the page is the field's while it's live: mounted in an open dialog, and not inert (T259:
+ * the add menu keeps all three forms mounted, the ones not on screen, and all of them when it's closed, inert, so a paste
+ * goes to the form in view only). Files dropped on it attach too (T396), the field outlined while they're over it.
+ * `holds`: what the cap's line names ("A question holds 4 images at most").
+ */
+export function ImageField({ images, onImages, onBusy, holds, recordings = false }: {
+  images: string[]; onImages: (images: string[]) => void; onBusy?: (busy: boolean) => void; holds: string; recordings?: boolean
+}) {
+  const root = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(0);
+  const [over, setOver] = useState(false);
   // the latest images and count in flight, for uploads that land one after another
   const current = useRef(images), inFlight = useRef(0);
   current.current = images;
   useEffect(() => { onBusy?.(sending > 0); }, [sending]); // eslint-disable-line react-hooks/exhaustive-deps
-  // the dialog focuses its panel as it opens (after this mounts): the text area takes it back a frame later
-  useEffect(() => { if (!autoFocus) return; const f = requestAnimationFrame(() => box.current?.focus()); return () => cancelAnimationFrame(f); }, [autoFocus]);
 
   /** Attaches files in order while there's room; the first one refused says why. */
   const attach = async (files: File[]) => {
     if (!files.length) return;
     setNote('');
     const room = IMAGE.most - current.current.length - inFlight.current;
-    if (room <= 0) { setNote(`${field.holds} holds ${IMAGE.most} images at most`); return; }
+    if (room <= 0) { setNote(`${holds} holds ${IMAGE.most} images at most`); return; }
     const take = files.slice(0, room);
-    let why = files.length > room ? `${field.holds} holds ${IMAGE.most} images at most` : '';
+    let why = files.length > room ? `${holds} holds ${IMAGE.most} images at most` : '';
     inFlight.current += take.length; setSending(inFlight.current);
     for (const f of take) {
       const r = await upload(f, recordings);
@@ -106,7 +129,10 @@ export function TodoFields({ id, text, onText, onBlur, onSubmit, autoFocus, imag
     const paste = (e: ClipboardEvent) => {
       const files = [...(e.clipboardData?.items ?? [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter((f): f is File => !!f);
       if (!files.length) return; // text pastes as text
-      if (box.current?.closest('[inert]')) return; // a form out of view (T259)
+      if (root.current?.closest('[inert]')) return; // a form out of view (T259)
+      // a box always on the page (T406 step 3: Ask's, in the column) takes a paste only while focus is in it
+      const scope = root.current?.closest('[data-paste-focused]');
+      if (scope && !scope.contains(document.activeElement)) return;
       e.preventDefault();
       void attachRef.current(files);
     };
@@ -115,13 +141,14 @@ export function TodoFields({ id, text, onText, onBlur, onSubmit, autoFocus, imag
   }, []);
   const remove = (image: string) => { setNote(''); current.current = current.current.filter(i => i !== image); onImages(current.current); };
   const full = images.length + sending >= IMAGE.most;
+  const carriesFiles = (e: DragEvent) => [...e.dataTransfer.types].includes('Files');
 
   return (
-    <div className="flex flex-col gap-sm">
-      <TextArea ref={box} id={id} label={field.label} rows={field.rows} value={text} placeholder={field.placeholder}
-        onChange={e => onText(e.target.value)} onBlur={onBlur}
-        onKeyDown={e => { if (onSubmit && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); onSubmit(); } }}
-        error={error || undefined} helperText={capCount(text) || undefined} textareaClassName="type-body-sm" />
+    <div ref={root} data-image-field data-drop-over={over || undefined}
+      className={'flex flex-col gap-sm rounded-[var(--radius-md)]' + (over ? ' outline-dashed outline-2 outline-offset-4 outline-[var(--color-text-muted)]' : '')}
+      onDragOver={e => { if (!carriesFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; setOver(true); }}
+      onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
+      onDrop={e => { if (!carriesFiles(e)) return; e.preventDefault(); setOver(false); void attach([...e.dataTransfer.files]); }}>
       {(images.length > 0 || sending > 0) && (
         <ul aria-label="Images" className="flex flex-wrap gap-xs">
           {images.map((im, i) => <Thumb key={im} src={attachmentSrc(im)} label={labelOf(images, i)} onRemove={() => remove(im)} />)}

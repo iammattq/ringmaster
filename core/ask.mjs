@@ -15,6 +15,9 @@
 // A decide with `branch` needs `kind` (T163, D-T163kind): "fix", "feature" or "breaking", the kind of the done line its
 // merge writes (the release planner bumps by it), so the doorbell's merge on "Merge" carries it with no PM step. A
 // decide a look pairs with (its `for`) may carry it too: the look takes its decide's.
+// A decide with `branch` is refused when the branch is stacked on one (T125) that isn't in main and has no approved merge
+// on the queue (T373): `ringmaster merge` would stop there (core/stack.mjs, the rule its guard applies), naming the base
+// and its state: unmerged, sent back, or no merge on the queue.
 //
 // A decide with a `feature` also prints that feature's open Needs-work notes from looks (T195).
 // When a settled decision it prints is on the same feature and the designer answered it against the PM's rec (another
@@ -44,13 +47,13 @@
 // A merge decide (with `branch`) whose words claim reviews passed ("two reviews passed") is read against the send-backs
 // logged for its branch (T239, finding 6): a warning when they claim more passes than the log allows, else the logged
 // rounds ("2 reviews: back, pass") to copy.
-import fs from "node:fs";
 import { DATA, LEDGER, PROJECT, QUEUE, WATCH, needProject, rel, tidyLooks } from "./paths.mjs";
 import { headOf } from "./merge-heads.mjs";
 import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { addRun, fileLink, readJson, writeJson } from "./queue-lib.mjs";
 import { KINDS } from "./done.mjs";
-import { AREAS, eventsFile } from "./metrics-events.mjs";
+import { AREAS, sendBacks } from "./metrics-events.mjs";
+import { stackRefusal } from "./stack.mjs";
 import { logPm } from "./pm-log.mjs";
 import { commitsSince, prepareLook, saveLook } from "./looks.mjs";
 
@@ -158,7 +161,7 @@ if (meets && !String(item.q).includes(meets)) item.q = `${String(item.q).trimEnd
 if (item.link !== undefined) item.link = fileLink(item.link, PROJECT);
 if (item.link !== undefined && !/^(file:\/\/|https?:\/\/)/.test(String(item.link))) { console.error(`link should be a file:// path or a localhost URL, not ${item.link}`); process.exit(1); }
 if (item.branch !== undefined) {
-  const claim = reviewClaim(`${item.title}\n${item.q}\n${item.rec ?? ""}`, sendBacks(item.branch));
+  const claim = reviewClaim(`${item.title}\n${item.q}\n${item.rec ?? ""}`, sendBacks(DATA, item.branch));
   if (claim) console.log(claim);
   const head = headOf(PROJECT, item.branch);
   if (!head) { console.error(`branch ${item.branch} not found: ${item.id} not added`); process.exit(1); }
@@ -169,6 +172,9 @@ if (!item.link && looks) console.log(`Warning: ${item.id} names ${[...new Set(lo
 const q = readJson(QUEUE, null);
 if (!q) { console.error(`can't read ${QUEUE}`); process.exit(1); }
 if (onQueue(q, item.id)) { console.error(`${item.id} is already on the queue`); process.exit(1); }
+// T373: a merge decide's branch stacked on one that isn't in main, with no approved merge for it on the queue: its merge would stop
+const stacked = item.branch !== undefined ? stackRefusal(item.id, item.branch, { q }) : "";
+if (stacked) { console.error(stacked); process.exit(1); }
 item.asked = new Date().toISOString(); // when it was asked, for the metrics log's time to answer (T179)
 const withDecide = { ...q, decide: [...(q.decide ?? []), item] };
 if (flags.look) {
@@ -205,13 +211,6 @@ function boardWarning(d) {
   if (!rendered.length) return "";
   const files = [...new Set(rendered)];
   return `Warning: ${d.branch} changes what the board shows (${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""}) and ${d.id} has no look: its merge will want one. Put both up in one step next time: ringmaster ask '<decide json>' --look '<look json>' --capture <after.png> (the look takes this decide as its "for" and its branch).`;
-}
-
-/** The send-backs logged for `branch` (T179's metrics events, {kind: "back", branch}), oldest first. */
-function sendBacks(branch) {
-  let lines = [];
-  try { lines = fs.readFileSync(eventsFile(DATA), "utf8").split("\n"); } catch {}
-  return lines.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(e => e?.kind === "back" && e.branch === branch);
 }
 
 /**

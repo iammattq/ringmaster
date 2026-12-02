@@ -51,6 +51,7 @@ function what(a: BoardAction): { it: string; typed: boolean } {
       if ('about' in a) return { it: `Assess on ${a.about}`, typed: false };
       if ('makeIdea' in a) return { it: `Make an idea from ${a.makeIdea}`, typed: false };
       if ('makeTask' in a) return { it: `Make a task from ${a.makeTask}`, typed: false };
+      if ('makeStudy' in a) return { it: `Make a study from ${a.makeStudy}`, typed: false };
       return { it: 'Your question', typed: true };
     default: return { it: 'That change', typed: false };
   }

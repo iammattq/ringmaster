@@ -111,9 +111,87 @@ describe("ringmaster previews publish", () => {
     expect(fs.existsSync(dir + "/p/again/old.txt")).toBe(false);
     expect(fs.existsSync(dir + "/p/again/.env")).toBe(false);
     expect(fs.existsSync(dir + "/p/again/link.txt")).toBe(false);
-    expect(fs.readdirSync(dir + "/p").filter(f => f.startsWith("."))).toEqual([]);
+    expect(fs.readdirSync(dir + "/p").filter(f => f.startsWith(".") && f !== ".studies.json")).toEqual([]);
     expect(published("again", dir + "/p")).toBe(true);
     expect(published("empty", dir + "/p")).toBe(false); // a folder without index.html
     expect(published("nothing-here", dir + "/p")).toBe(false);
+  });
+});
+
+// T399: the studies index (the Studies list and the asker's prompt) and the publish manifest it reads.
+describe("the studies index", () => {
+  const page = (root: string, name: string, files: Record<string, string>, mtime?: Date) => {
+    for (const [k, v] of Object.entries(files)) put(`${root}/${name}/${k}`, v);
+    if (mtime) fs.utimesSync(`${root}/${name}/index.html`, mtime, mtime);
+  };
+
+  it("lists the pages newest first, titled from <title> or the name, and leaves out built apps and folders without index.html", async () => {
+    const { studiesIndex } = await import("../core/previews.mjs");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "studies-"));
+    page(root, "old-study", { "index.html": "<html><head><title> Old &amp; plain\n study </title></head>" }, new Date("2026-11-01T10:00:00Z"));
+    page(root, "new-study", { "index.html": "<h1>no title</h1>" }, new Date("2026-11-20T10:00:00Z"));
+    page(root, "board-build", { "index.html": "<title>Board</title>", "manifest.webmanifest": "{}" }, new Date("2026-11-25T10:00:00Z"));
+    page(root, "site-build", { "index.html": "<title>Site</title>", "_next/x.js": "1" }, new Date("2026-11-26T10:00:00Z"));
+    page(root, "pictures", { "a.png": "png" });
+    put(root + "/.studies.json", "{}");
+    const list = studiesIndex({ dir: root, remoteHost: TS, port: 4790 });
+    expect(list.map(s => [s.name, s.title])).toEqual([["new-study", "new-study"], ["old-study", "Old & plain study"]]);
+    expect(list[1]).toEqual({ name: "old-study", title: "Old & plain study", at: "2026-11-01T10:00:00.000Z", path: `${root}/old-study/index.html`, url: `https://${TS}/preview/old-study/` });
+  });
+
+  it("a page publish recorded lists with its project, card and date; a built app stays out even recorded (merge publishes site); a study look brings one back", async () => {
+    const { studiesIndex, recordPublish } = await import("../core/previews.mjs");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "studies-"));
+    page(root, "recorded-app", { "index.html": "<title>Board</title>", "manifest.webmanifest": "{}" }, new Date("2026-11-02T10:00:00Z"));
+    page(root, "site", { "index.html": "<title>Site</title>", "_next/x.js": "1" }, new Date("2026-11-05T10:00:00Z"));
+    page(root, "looked-app", { "index.html": "<title>Board</title>", "_next/x": "1" }, new Date("2026-11-03T10:00:00Z"));
+    page(root, "plain", { "index.html": "<title>Plain</title>" }, new Date("2026-11-04T10:00:00Z"));
+    page(root, "recorded-study", { "index.html": "<title>Compared</title>" }, new Date("2026-11-01T10:00:00Z"));
+    recordPublish("recorded-app", { project: "ringmaster", card: "T399", at: "2026-11-30T09:00:00.000Z", dir: root });
+    recordPublish("site", { project: "ringmaster", at: "2026-11-30T10:00:00.000Z", dir: root });
+    recordPublish("recorded-study", { project: "ringmaster", card: "T399", at: "2026-11-29T09:00:00.000Z", dir: root });
+    const looks = [{ id: "L1", title: "The plan, compared", study: true, link: `https://${TS}/preview/looked-app/` }, { id: "L2", title: "not a study", link: `https://${TS}/preview/plain/` }];
+    const list = studiesIndex({ dir: root, looks, remoteHost: TS, port: 4790 });
+    expect(list.map(s => s.name)).toEqual(["recorded-study", "plain", "looked-app"]);
+    expect(list[0]).toMatchObject({ title: "Compared", project: "ringmaster", card: "T399", at: "2026-11-29T09:00:00.000Z" });
+    expect(list[1].title).toBe("Plain");
+    expect(list[2].title).toBe("The plan, compared");
+    expect(list[2].project).toBeUndefined();
+  });
+
+  it("is empty with no folder, and a broken manifest is read as none", async () => {
+    const { studiesIndex } = await import("../core/previews.mjs");
+    expect(studiesIndex({ dir: path.join(os.tmpdir(), "no-such-previews-folder") })).toEqual([]);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "studies-"));
+    page(root, "a", { "index.html": "<title>A</title>" });
+    put(root + "/.studies.json", "not json");
+    expect(studiesIndex({ dir: root }).map(s => s.title)).toEqual(["A"]);
+  });
+
+  it("the server never serves the manifest", async () => {
+    const { recordPublish } = await import("../core/previews.mjs");
+    recordPublish("phone", { project: "x", dir: dir + "/p" });
+    expect((await get("/.studies.json")).status).toBe(404);
+  });
+
+  it("`previews publish` records the project it ran in and the card given as --card", async () => {
+    const f = fs.mkdtempSync(path.join(os.tmpdir(), "study-"));
+    put(f + "/index.html", "<title>T</title>");
+    const proj = fs.mkdtempSync(path.join(os.tmpdir(), "proj-"));
+    put(proj + "/.ringmaster/config.json", JSON.stringify({ name: "sample-game" }));
+    fs.writeFileSync(dir + "/machine.json", JSON.stringify({ previewsDir: dir + "/p", remoteHost: TS }));
+    const cli = (...args: string[]) => spawnSync("node", [path.resolve(__dirname, "../core/previews.mjs"), "publish", ...args],
+      { encoding: "utf8", env: { ...process.env, RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_PROJECT: proj } });
+    const r = cli("t399-card", f, "--card", "T12");
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe(`https://${TS}/preview/t399-card/`);
+    const r2 = cli("--card", "T13", "t399-front", f);
+    expect(r2.status).toBe(0);
+    const m = JSON.parse(fs.readFileSync(dir + "/p/.studies.json", "utf8"));
+    expect(m["t399-card"]).toMatchObject({ project: "sample-game", card: "T12" });
+    expect(m["t399-front"]).toMatchObject({ project: "sample-game", card: "T13" });
+    expect(Number.isNaN(Date.parse(m["t399-card"].at))).toBe(false);
+    expect(cli("t399-bad", f, "--card").status).toBe(2);
+    expect(cli("t399-bad", f, "--card", "../x").status).toBe(2);
   });
 });

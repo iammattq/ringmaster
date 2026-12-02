@@ -25,6 +25,7 @@ import { bellFile } from "./board/actions.mjs";
 import { ASK_FRAME, askPhrase, filedThisTurn, offTopic } from "./pm-asks.mjs";
 import { refreshPmLine } from "./board/pm-line.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
+import { refused } from "./metrics-events.mjs";
 let input = {};
 try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
 // Only the PM: `ringmaster pm` sets RINGMASTER_PM=1 (and RINGMASTER_PROJECT, the data's root), whatever folder the session is in.
@@ -48,10 +49,16 @@ if (input.stop_hook_active) process.exit(0);
 // ("Separately, …") is sent back once to answer only the question.
 if (askTurn) {
   const turn = offTopic(input.last_assistant_message ?? lastText(input.transcript_path));
-  if (turn) process.stdout.write(JSON.stringify({ decision: "block", reason: `PM guard: Your answer brings in "${turn}", which the question didn't ask about. Answer only the question; that news goes in its own update on your next turn.` }));
+  if (turn) {
+    process.stdout.write(JSON.stringify({ decision: "block", reason: `PM guard: Your answer brings in "${turn}", which the question didn't ask about. Answer only the question; that news goes in its own update on your next turn.` }));
+    refused(DATA, "pm", "pm", ["ask-off-topic"]);
+  }
   process.exit(0);
 }
 const why = [];
+// each refusal's rule (T376): one refused event per rule on the metrics log when the PM is sent back (REFUSAL_RULES)
+const rules = [];
+const refuse = (rule, text) => { why.push(text); rules.push(rule); };
 {
   // a member's permission prompt (HF6) is its own hook's to act on, not the PM's
   // an answer the doorbell rang (with this text), or holds to act on itself (a routine answer, T85), is the PM's already
@@ -78,7 +85,7 @@ const why = [];
   const late = Object.entries(given).filter(([id, t]) => !asks.has(id) && parkedOn(id, String(t ?? "").trim()) && !parked[id].raised && !(Date.now() - Date.parse(parked[id].at) < 2 * 3600_000));
   if (late.length) {
     const ago = at => { const m = Math.round((Date.now() - Date.parse(at)) / 60_000); return `${Math.floor(m / 60)}h ${m % 60}m`; };
-    why.push(`Answers you parked over 2 hours ago: ${late.map(([id, t]) => `${id} "${String(t).trim()}", parked ${ago(parked[id].at)} ago for "${parked[id].why}"`).join("; ")}. Act on each now (ringmaster merge <branch> <id>), or park it again with ringmaster answer --hold <id> "<why>".`);
+    refuse("answer-parked-late", `Answers you parked over 2 hours ago: ${late.map(([id, t]) => `${id} "${String(t).trim()}", parked ${ago(parked[id].at)} ago for "${parked[id].why}"`).join("; ")}. Act on each now (ringmaster merge <branch> <id>), or park it again with ringmaster answer --hold <id> "<why>".`);
     for (const [id] of late) parked[id] = { ...parked[id], raised: new Date().toISOString() };
     writeJson(parkFile, parked);
   }
@@ -86,10 +93,10 @@ const why = [];
   // a release-go answer (on a "Cut <v>" run item, R-cut-<v>) names that item's tag command and then `release tagged`,
   // which takes the item and its answer off Your work (T168: the generic line sent the PM digging in decisions.json)
   const cuts = left.filter(([id]) => /^R-cut-/.test(id)), rest = left.filter(([id]) => !/^R-cut-/.test(id));
-  if (rest.length) why.push(`The designer answered on the board: ${rest.map(([id, t]) => `${id} "${cut(t)}"`).join("; ")}. Act on each, then clear it with ringmaster answer <id>.`);
+  if (rest.length) refuse("answer-waiting", `The designer answered on the board: ${rest.map(([id, t]) => `${id} "${cut(t)}"`).join("; ")}. Act on each, then clear it with ringmaster answer <id>.`);
   for (const [id, t] of cuts) {
     const v = id.slice("R-cut-".length), command = (readJson(QUEUE, {}).run ?? []).find(r => r?.id === id)?.commands?.[0];
-    why.push(`The designer answered ${id} (Cut ${v}): "${cut(t)}". If it's a go, run its tag command${command ? `:\n${command}\nthen` : ` (${id} isn't on the queue any more to read it from), then`} ringmaster release tagged ${v}, which takes Cut ${v} and its answer off Your work.`);
+    refuse("release-answer", `The designer answered ${id} (Cut ${v}): "${cut(t)}". If it's a go, run its tag command${command ? `:\n${command}\nthen` : ` (${id} isn't on the queue any more to read it from), then`} ringmaster release tagged ${v}, which takes Cut ${v} and its answer off Your work.`);
   }
 }
 // Members' questions and blockers with no answer yet (core/open-asks.mjs). One the doorbell hasn't rung yet (its bell
@@ -104,7 +111,7 @@ const why = [];
   const asks = openAsks({ inbox: INBOX, board: BOARD }).filter(a => !ringing.has(`${a.who}\t${a.text}`) && !settled(a));
   const open = asks.map(a => a.kind === "blocked" ? `${a.who} is blocked (${a.age}m ago): "${a.text}"` : `${a.who} asked ${a.age}m ago: "${a.text}"`);
   // an agy member has no SendMessage: ringmaster reply resumes its run (T239)
-  if (open.length) why.push(`${open.join("; ")}. Answer each with ringmaster reply <member> "<answer>"${asks.every(a => agy.has(a.who)) ? "." : `, and send it with SendMessage too${asks.some(a => agy.has(a.who)) ? ` (not to ${[...new Set(asks.filter(a => agy.has(a.who)).map(a => a.who))].join(", ")}: on Antigravity, the reply alone resumes it)` : ""}.`}`);
+  if (open.length) refuse("member-ask", `${open.join("; ")}. Answer each with ringmaster reply <member> "<answer>"${asks.every(a => agy.has(a.who)) ? "." : `, and send it with SendMessage too${asks.some(a => agy.has(a.who)) ? ` (not to ${[...new Set(asks.filter(a => agy.has(a.who)).map(a => a.who))].join(", ")}: on Antigravity, the reply alone resumes it)` : ""}.`}`);
 }
 /**
  * The board's age (T293, PM review v0.21.0: it fired at 313 min after a quiet night). Time when nothing was running
@@ -131,7 +138,7 @@ function staleBoard(unheld) {
   // no park) is something the harness can't word: that still sends the PM back, naming it.
   const unworded = silentMembers(b);
   if (unworded.length) {
-    why.push(`The board (${rel(BOARD)}) was last updated ${real} min ago${counted}, and ${unworded.join(", ")} ${unworded.length === 1 ? "has" : "have"} a Claude running with no now on it: set ${unworded.length === 1 ? "its" : "each one's"} now from its real files and commits (ringmaster status '{"<name>":"<now>"}'), or park it.`);
+    refuse("board-stale", `The board (${rel(BOARD)}) was last updated ${real} min ago${counted}, and ${unworded.join(", ")} ${unworded.length === 1 ? "has" : "have"} a Claude running with no now on it: set ${unworded.length === 1 ? "its" : "each one's"} now from its real files and commits (ringmaster status '{"<name>":"<now>"}'), or park it.`);
     return;
   }
   refreshBoard();
@@ -169,20 +176,20 @@ function liveMember() {
   const waiting = (Array.isArray(list) ? list : []).filter(x => !x.hold);
   // every queued card gets its category for the metrics (T213): the PM classifies it, the board can't
   const unclassed = (Array.isArray(list) ? list : []).filter(x => !x.category);
-  if (unclassed.length) why.push(`${unclassed.length} queued card${unclassed.length === 1 ? " has" : "s have"} no category: ${unclassed.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Classify each: ringmaster next category <id> <${namesOf(readCategories(DATA))}>.`);
-  if (waiting.length) why.push(`${waiting.length} queued card${waiting.length === 1 ? " is" : "s are"} waiting with no reason: ${waiting.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Start each one that doesn't conflict with running work (ringmaster next take <id>), or hold it: ringmaster next hold <id> "<reason>".`);
+  if (unclassed.length) refuse("no-category", `${unclassed.length} queued card${unclassed.length === 1 ? " has" : "s have"} no category: ${unclassed.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Classify each: ringmaster next category <id> <${namesOf(readCategories(DATA))}>.`);
+  if (waiting.length) refuse("queued-no-reason", `${waiting.length} queued card${waiting.length === 1 ? " is" : "s are"} waiting with no reason: ${waiting.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Start each one that doesn't conflict with running work (ringmaster next take <id>), or hold it: ringmaster next hold <id> "<reason>".`);
   // a hold's links match its words (T116): a known card its reason names that --after doesn't list
   const held = (Array.isArray(list) ? list : []).filter(x => x.hold && !x.hold.auto);
   const known = held.length ? knownCodes({ list }) : new Set();
   const drift = held.map(x => ({ x, codes: holdDrift(x.hold, known, x.id) })).filter(d => d.codes.length);
-  if (drift.length) why.push(`A hold's reason names cards its --after doesn't list: ${drift.map(({ x, codes }) => `${x.id ?? JSON.stringify(x.text)} names ${codes.join(", ")}`).join("; ")}. Re-hold each with them linked, so the board shows their state: ringmaster next hold <id> "<reason>" --after <ids>.`);
+  if (drift.length) refuse("hold-drift", `A hold's reason names cards its --after doesn't list: ${drift.map(({ x, codes }) => `${x.id ?? JSON.stringify(x.text)} names ${codes.join(", ")}`).join("; ")}. Re-hold each with them linked, so the board shows their state: ringmaster next hold <id> "<reason>" --after <ids>.`);
   staleBoard(waiting.length > 0);
 }
 // The look gate: no look on the board that wasn't checked against its target at its branch's head.
 {
   const { bad } = checkLooks(readJson(QUEUE, {}));
   const ids = Object.keys(bad);
-  if (ids.length) why.push(`Looks that fail the gate (the board hides them): ${ids.map(id => `${id} (${bad[id]})`).join("; ")}. Open each link, compare it with its target, take a fresh screenshot and re-add it with ringmaster looks add, or remove it.`);
+  if (ids.length) refuse("look-gate", `Looks that fail the gate (the board hides them): ${ids.map(id => `${id} (${bad[id]})`).join("; ")}. Open each link, compare it with its target, take a fresh screenshot and re-add it with ringmaster looks add, or remove it.`);
 }
 
 // The doorbell (a mod, loaded once per session) runs an older harness version: said once per session, at a turn end,
@@ -196,15 +203,15 @@ function liveMember() {
   const told = Array.isArray(was.told) ? was.told : [];
   if (d.behind && !told.includes(key)) {
     writeJson(latch, { told: [...told, key].slice(-20) });
-    why.push(`Your doorbell runs an older harness version (${d.version}; current is ${d.current}): restart the PM when convenient (ringmaster pm --continue) so the board's wake-ups and compaction are the current ones. Nothing is broken meanwhile.`);
+    refuse("doorbell-behind", `Your doorbell runs an older harness version (${d.version}; current is ${d.current}): restart the PM when convenient (ringmaster pm --continue) so the board's wake-ups and compaction are the current ones. Nothing is broken meanwhile.`);
   }
 }
 
 // The project's own checks (config `extraGuards`).
 for (const g of CONFIG.extraGuards ?? []) {
   const r = spawnSync("node", [path.resolve(PROJECT, g)], { cwd: PROJECT, input: JSON.stringify(input), encoding: "utf8", timeout: 30_000 });
-  if (r.status !== 0 && !r.stdout) { why.push(`The project's guard ${g} failed: ${(r.stderr || r.error?.message || "no output").trim().split("\n")[0]}`); continue; }
-  for (const line of (r.stdout ?? "").split("\n").map(l => l.trim()).filter(Boolean)) why.push(line);
+  if (r.status !== 0 && !r.stdout) { refuse("project-guard", `The project's guard ${g} failed: ${(r.stderr || r.error?.message || "no output").trim().split("\n")[0]}`); continue; }
+  for (const line of (r.stdout ?? "").split("\n").map(l => l.trim()).filter(Boolean)) refuse("project-guard", line);
 }
 
 // The watchdog's alarms: each run item in watch.json is raised to the PM once, so it hears of a stalled
@@ -215,7 +222,7 @@ for (const g of CONFIG.extraGuards ?? []) {
   const latch = `${STATE}/watch-told.json`;
   const told = readJson(latch, []);
   const fresh = runs.filter(r => !told.includes(r.id));
-  if (fresh.length) why.push(`The watchdog flags: ${fresh.map(r => r.title).join("; ")}. Check each now and say what you found on the board; the designer sees it there too.`);
+  if (fresh.length) refuse("watch-alarm", `The watchdog flags: ${fresh.map(r => r.title).join("; ")}. Check each now and say what you found on the board; the designer sees it there too.`);
   const ids = runs.map(r => r.id);
   if (fresh.length || told.some(id => !ids.includes(id))) writeJson(latch, ids);
 }
@@ -245,7 +252,7 @@ if (crossed.length && input.session_id) {
   if (!told.includes(cap) || stale) {
     if (!told.includes(cap)) writeJson(latch, [...told, cap]);
     // D255: the harness never suggests /clear, to the PM or on the board; the designer restarts it from the board (T50)
-    why.push(`Context over ${cap / 1000}k (${Math.round(used / 1000)}k): bring ${rel(HANDOFF)} up to date now. ${red ? "The board offers the designer Restart PM" : `From ${RED / 1000}k the board offers the designer Restart PM`}, which starts you fresh from it.${red ? " Do it in this turn: no merge or other work waits for it, and you're sent back at every stop until it's done." : ""}`);
+    refuse("context-cap", `Context over ${cap / 1000}k (${Math.round(used / 1000)}k): bring ${rel(HANDOFF)} up to date now. ${red ? "The board offers the designer Restart PM" : `From ${RED / 1000}k the board offers the designer Restart PM`}, which starts you fresh from it.${red ? " Do it in this turn: no merge or other work waits for it, and you're sent back at every stop until it's done." : ""}`);
   }
   if (!told.includes(cap) || red) {
     setContextWarning(STATE, input.session_id, {
@@ -269,15 +276,18 @@ if (crossed.length && input.session_id) {
 {
   const said = input.last_assistant_message ?? lastText(input.transcript_path);
   const m = /\b(from now on|going forward|i should have)\b/i.exec(said);
-  if (m) why.push(`You wrote "${m[1]}". A promise isn't kept by remembering it: turn it into a hook or script, or a line in the project's rules, in this turn; or say plainly that you're dropping it.`);
+  if (m) refuse("promise", `You wrote "${m[1]}". A promise isn't kept by remembering it: turn it into a hook or script, or a line in the project's rules, in this turn; or say plainly that you're dropping it.`);
   // The ask check (T101): a question for the designer left in chat is lost there; it goes on the queue. A last message
   // with an ask phrase in its own words (not quoted), in a turn that added no decide or run item, is sent back once to
   // file it or drop it. (An /ask turn never gets here: nothing can be filed there, and the frame asks for a one-line offer.)
   const ask = askPhrase(said);
-  if (ask && !filedThisTurn(turnCalls(input.transcript_path))) why.push(`You wrote "${ask}": an ask left in chat is lost there. Put it on the queue in this turn (ringmaster ask '<json>' for a decide, a run item for something the designer runs), or drop the ask from your message.`);
+  if (ask && !filedThisTurn(turnCalls(input.transcript_path))) refuse("ask-in-chat", `You wrote "${ask}": an ask left in chat is lost there. Put it on the queue in this turn (ringmaster ask '<json>' for a decide, a run item for something the designer runs), or drop the ask from your message.`);
 }
 
-if (why.length) process.stdout.write(JSON.stringify({ decision: "block", reason: "PM guard: " + why.join(" ") }));
+if (why.length) {
+  process.stdout.write(JSON.stringify({ decision: "block", reason: "PM guard: " + why.join(" ") }));
+  refused(DATA, "pm", "pm", rules);
+}
 
 /** The members whose last run is on Antigravity (sessions.json's `last`, T235): read here, not through sessions.mjs, which this hook needn't load. */
 function agyMembers() {
