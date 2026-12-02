@@ -70,15 +70,18 @@ jobs:
           cache-dependency-path: |
             pnpm-lock.yaml
             board/pnpm-lock.yaml
+            site/pnpm-lock.yaml
 
       # the tools the harness drives (sessions in tmux, frames with ffmpeg, the PC's copies with rsync)
       - name: The harness's tools
         run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux ffmpeg rsync
 
-      - name: Install (the harness, then the board page the board tests load)
+      # site/ too (T412): the site tests build it with next and load its react
+      - name: Install (the harness, then the board page and the site the tests load)
         run: |
           pnpm install --frozen-lockfile
           pnpm --dir board install --frozen-lockfile
+          pnpm --dir site install --frozen-lockfile
 
       # the tests make their own repos; some commit with the machine's identity
       - name: A git identity for the tests

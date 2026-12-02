@@ -34,7 +34,7 @@ describe("one ask, withdraw or merge per call (finding 7)", () => {
   it("the PM's hook denies it, naming one per call; a member's doesn't", () => {
     const out = hook(`ringmaster withdraw D1 'x' && ringmaster merge feature/x L1`);
     expect(out?.permissionDecision).toBe("deny");
-    expect(out?.permissionDecisionReason).toMatch(/ringmaster withdraw on its own, one per call/);
+    expect(out?.permissionDecisionReason).toMatch(/ringmaster withdraw and ringmaster merge must be the last command of its call, one per call/);
     expect(hook(`ringmaster withdraw D1 'x' && ringmaster merge feature/x L1`, {})).toBeNull();
   });
 });

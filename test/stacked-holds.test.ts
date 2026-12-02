@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { removeScratch } from "./helpers/scratch-leftovers";
 
 const CORE = path.resolve(__dirname, "..", "core");
 let dir: string, repo: string, state: string, team: string;
@@ -69,7 +70,7 @@ beforeEach(() => {
   write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] });
   write(dir + "/machine.json", {});
 });
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+afterEach(() => removeScratch(dir), 45_000);
 
 describe("the check-in says when a held card can start (T125 1)", () => {
   /** T105 taken and carried by eng1 on its branch; T116 queued, held after it. */

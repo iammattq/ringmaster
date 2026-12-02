@@ -156,7 +156,7 @@ export async function doctor(ui, io = {}) {
   const versions = io.versions ?? Promise.resolve([]);
   versions.catch(() => {});
   const groups = [
-    { head: 'this machine', list: machineChecks({ ...io, env, home }) },
+    { head: 'this machine', list: machineChecks({ ...io, env, home, doctor: true }) },
     { head: 'versions', list: null, wait: 'finding them' },
     { head: 'running', list: io.running ?? [] },
   ];
@@ -197,10 +197,20 @@ export async function doctor(ui, io = {}) {
  * first (its change, with its undo, goes in `changes`), a failure shows what only you can run and waits for r. The
  * doctor (T277) goes on past what isn't put right (enter), so one run shows everything; the setup waits until it is.
  * A check's `run(tries)` hears how many times it has run before. An `optional` one (Codex) is never waited on or
- * failed for: a no, or going on past it, is its `skip`. Resolves false when a final failure was quit at.
+ * failed for: a no, or going on past it, is its `skip`. A question (where members run, T393) shows its options and
+ * waits for one. A skip whose `then()` names a check runs the list again from that check (the other choice's tool).
+ * Resolves false when a final failure was quit at.
  */
 async function runChecks(ui, list, rows, { env, changes, sleep, spawn, doctor = false }) {
   const goOn = doctor ? ['enter go on'] : [];
+  // a skip: its env, then its `then()`; a check it names runs again, and the ones after it, from their rows' todo
+  const skipped = (row, r, i) => {
+    Object.assign(env, r.skip.env); row.state = 'skip'; row.found = r.skip.note; row.at = ui.now();
+    const back = list.findIndex(c => c.id === r.skip.then?.());
+    if (back >= 0) for (let j = back; j <= i; j++) Object.assign(rows[j], { state: 'todo', found: '' });
+    ui.update();
+    return back >= 0 ? back - 1 : i;
+  };
   for (let i = 0; i < list.length; i++) {
     const row = rows[i];
     for (let tries = 0; ; tries++) {
@@ -211,6 +221,16 @@ async function runChecks(ui, list, rows, { env, changes, sleep, spawn, doctor = 
       if (left > 0) await sleep(left);
       row.found = r.found; row.at = ui.now();
       if (r.state === 'ok' || r.state === 'warn' || r.state === 'skip') { row.state = r.state; ui.update(); break; }
+      if (r.state === 'ask') {
+        row.state = 'need';
+        Object.assign(ui.page, { body: [{ text: r.why }, { kind: 'gap' }, ...r.options.map(o => ({ text: `${o.key}. ${o.text}` }))], keys: [...r.options.map(o => `${o.key} ${o.short}`), 'q quit'].join(' · ') });
+        ui.update();
+        const k = await ui.key(r.options.map(o => o.key));
+        Object.assign(ui.page, { body: [], keys: 'q quit' });
+        const a = r.answer(k);
+        row.state = a.state; row.found = a.found; row.at = ui.now(); ui.update();
+        break;
+      }
       if (r.state === 'fix') {
         row.state = 'need';
         // what it would do, when the command doesn't ask itself (Homebrew's dry run), before the question
@@ -230,12 +250,12 @@ async function runChecks(ui, list, rows, { env, changes, sleep, spawn, doctor = 
           Object.assign(ui.page, { log: tail, logRows: 6 });
         } else if (r.optional) { row.state = 'skip'; row.found = r.skip.note; row.at = ui.now(); ui.update(); break; } // an optional no is a skip
         else { row.state = 'fail'; row.found = 'not fixed'; row.at = ui.now(); }
-        // a fix that can be gone without (an old git, no Ghostty on a Mac) offers that too
+        // a fix that can be gone without (an old git) or that has another way (tmux or Ghostty on a Mac) offers that too
         Object.assign(ui.page, { body: [{ text: 'Run it yourself, in another terminal, then check again:' }, { kind: 'gap' }, { kind: 'cmd', text: r.cmd }], keys: ['r check again', ...goOn, r.skip ? `s ${r.skip.label} (${r.skip.note})` : '', 'q quit'].filter(Boolean).join(' · ') });
         ui.update();
         const again = await ui.key([...(doctor ? ['enter'] : []), 'r', ...(r.skip ? ['s'] : [])]);
         Object.assign(ui.page, { body: [], log: undefined, keys: 'q quit' });
-        if (again === 's' || (again === 'enter' && r.optional)) { Object.assign(env, r.skip.env); row.state = 'skip'; row.found = r.skip.note; row.at = ui.now(); ui.update(); break; }
+        if (again === 's' || (again === 'enter' && r.optional)) { i = skipped(row, r, i); break; }
         if (again === 'enter') { ui.update(); break; }
         continue;
       }
@@ -251,7 +271,7 @@ async function runChecks(ui, list, rows, { env, changes, sleep, spawn, doctor = 
       Object.assign(ui.page, { body: [], keys: 'q quit' });
       if (k === 'q') return false;
       if (k === 'enter' && !r.optional) { ui.update(); break; }
-      if (k === 's' || k === 'enter') { Object.assign(env, r.skip.env); row.state = 'skip'; row.found = r.skip.note; row.at = ui.now(); ui.update(); break; }
+      if (k === 's' || k === 'enter') { i = skipped(row, r, i); break; }
     }
   }
   return true;

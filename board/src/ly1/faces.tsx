@@ -3,13 +3,13 @@
 // where needed. Normal states are silent (an active agent's ring turns, nothing more); an exception's glyph carries
 // its colour (amber: waiting on you; red: blocked) and its supporting line says what's needed.
 // No expand-in-place (D236): a tap opens the card in its dialog, and an agent's details live there (AgentDetails).
-import { Button, formatSpan, Menu, RelativeTime } from '@levain/ui-react';
+import { Button, formatSpan, Menu, RelativeTime, TextArea } from '@levain/ui-react';
 import { recipe } from '@levain/tokens';
-import { Eye } from 'lucide-react';
+import { Ellipsis, Eye } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { BoardQuestion, BoardState, Category, Live, Person, Run, Todo, Wait, Watch } from '../../../core/types';
+import type { BoardQuestion, BoardState, Category, Live, Person, Run, Study, Todo, Wait, Watch } from '../../../core/types';
 import { askOf } from '../../../core/board/asks.mjs';
 import { imagesOf, isSample, type Item, type Slot } from '../items';
 import { originLine } from '../origins';
@@ -17,14 +17,15 @@ import { tag } from '../model';
 import { silencedWord } from './SilenceActions';
 import { firstLine } from '../markdown';
 import { olderThan, secondsSince } from '../time';
-import { BrainstormCardIcon, StatusIcon, type Status } from './status';
+import { BrainstormCardIcon, StatusIcon, StudyCardIcon, type Status } from './status';
 import { PmContextBar } from './context';
 import { onItSince, placeTip, STAGE_MEANS, STAGE_WORD, STAGES, tipRows, type StageOf } from './stageTip';
-import { imagesWord } from './TodoDialog';
+import { ImageField, imagesWord } from './TodoDialog';
 import { allMerged, waitingFor, waitWord, type Waiting } from './waitingFor';
 import { lastOf } from '../apply.mjs';
 import { ThinkingMark } from './ThinkingMark';
 import { PrMark } from '../pr';
+import { pickTag } from './AddMenu';
 
 /* ---------------- icons: the mark; the status glyphs are status.tsx ---------------- */
 
@@ -94,7 +95,7 @@ export function NoteFace({ t, onQueue, assessment, onAssessed }: { t: Todo; onQu
 /** An unanswered question waits on the PM; past 15 minutes it shows amber, as a member's waiting question does. */
 export const questionLate = (q: BoardQuestion) => { const l = lastOf(q); return !l.answer && olderThan(l.at, 0.25); };
 /**
- * A question in the Ideas column: its glyph, Question · Q3, its age; the question; Waiting until the PM answers it
+ * A question in the left column's Ask: its glyph, Question · Q3, its age; the question; Waiting until the PM answers it
  * (amber past 15 minutes), then Answered; "2 images" when it has some (T80), as an idea's card says. A done one (its answer dismissed) is muted. In the archive (T69): Archived,
  * or Made into idea T80.
  */
@@ -108,9 +109,155 @@ export function QuestionFace({ q }: { q: BoardQuestion }) {
     <>
       <Meta left={<>{q.brainstorm ? <BrainstormCardIcon label={last.answer ? 'Brainstorm, answered' : 'Brainstorm'} /> : <StatusIcon status={late ? 'you' : q.done || q.archived ? 'done' : 'ask'} label={late ? 'Waiting on the PM' : last.answer ? 'Answered' : 'Question'} />}<Lead>{q.brainstorm ? 'Brainstorm' : 'Question'}</Lead> · {q.id}</>} right={<span><RelativeTime at={q.at} /></span>} />
       <h3 className="title" data-card-title>{q.text}</h3>
-      <p className="line" data-question-state={state}>{q.archived ? (q.idea ? `Made into idea ${q.idea}` : 'Archived') : q.writing ? <><ThinkingMark />Writing an idea…</> : last.answer ? 'Answered' : late ? <span className="flag you"><ThinkingMark />Waiting <RelativeTime at={last.at} /></span> : <><ThinkingMark />Waiting</>}{replies > 0 && <> · {replies} {replies === 1 ? 'response' : 'responses'}</>}{made > 0 && <> · {made} made</>}</p>
+      <p className="line" data-question-state={state}>{q.archived ? (q.closed ? 'Closed' : q.idea ? `Saved for later as ${q.idea}` : 'Archived') : q.writing ? <><ThinkingMark />Saving for later…</> : last.answer ? 'Answered' : late ? <span className="flag you"><ThinkingMark />Waiting <RelativeTime at={last.at} /></span> : <><ThinkingMark />Waiting</>}{replies > 0 && <> · {replies} {replies === 1 ? 'response' : 'responses'}</>}{made > 0 && <> · {made} made</>}</p>
       {!!q.images?.length && <p className="line" data-question-images>{imagesWord(q.images.length)}</p>}
+      {q.brainstorm && <ConclusionLine q={q} />}
     </>
+  );
+}
+
+/**
+ * Whether an Ask thread folds to one line (T406 step 3): its last answer read (`read`, set as its dialog closed), or a
+ * response sent after an answer and still waiting (the answer before it was read). A question with no answer yet, or
+ * an answer not opened, shows whole.
+ */
+export const askFolded = (q: BoardQuestion) => !q.brainstorm && (lastOf(q).answer ? !!q.read : (q.thread?.length ?? 0) > 0);
+
+/** An Ask thread folded to one line (T406 step 3): its glyph, the question's first line, and where it stands. */
+export function AskLine({ q }: { q: BoardQuestion }) {
+  const last = lastOf(q), late = questionLate(q);
+  return (
+    <span className="ask-line flex min-w-0 items-center gap-2xs" data-ask-line="">
+      <StatusIcon status={late ? 'you' : last.answer ? 'done' : 'ask'} label={late ? 'Waiting on the PM' : last.answer ? 'Read' : 'Waiting'} />
+      <span className="min-w-0 flex-1 truncate">{q.text.split('\n')[0]}</span>
+      <span className="shrink-0 text-[var(--color-text-faint)]">{last.answer ? 'Read' : <><ThinkingMark />Waiting</>}</span>
+    </span>
+  );
+}
+
+/** A brainstorm's conclusion line (T406 step 2): the option the designer picked (and their notes), their own response
+ *  marked as the pick, or what Close with conclusion wrote; a quiet "No conclusion yet" until there is one. */
+export function ConclusionLine({ q }: { q: BoardQuestion }) {
+  const c = q.conclusion?.text;
+  return c
+    ? <p className="body" data-conclusion="set"><span className="text-[var(--color-text-default)]">Conclusion:</span> {c}</p>
+    : <p className="body conclusion-none" data-conclusion="none">No conclusion yet</p>;
+}
+
+/** A study's card (T399): Study · its card when publish recorded one (no project: a board lists only its own, T403), its age; its title, and under it
+ *  what it found (T400, its note) when noted. `menu`: the card's actions, at the top line's right; `link`: the title is
+ *  the page's link (StudyCard). */
+export function StudyFace({ s, menu, link }: { s: Study; menu?: ReactNode; link?: ReactNode }) {
+  return (
+    <>
+      <Meta left={<><StudyCardIcon /><Lead>Study</Lead>{s.card && <> · <span data-study-card>{s.card}</span></>}</>} right={<><span><RelativeTime at={s.at} /></span>{menu}</>} />
+      <h3 className="title" data-card-title>{link ?? s.title}</h3>
+      {s.note && <p className="body" data-study-note>{s.note}</p>}
+      {(s.round || s.decided) && <p className="line" data-study-state>{studyState(s)}</p>}
+    </>
+  );
+}
+
+/** A study's state line (T406): "Round n" once Needs work has sent one back; decided, "Went ahead" (with the designer's
+ *  words) or "Dropped: <reason>". */
+export function studyState(s: Pick<Study, 'round' | 'decided'>) {
+  const round = s.round ? `Round ${s.round}` : '';
+  if (!s.decided) return round;
+  const how = s.decided.how === 'go' ? `Went ahead${s.decided.words ? `: ${s.decided.words}` : ''}` : `Dropped: ${s.decided.words ?? ''}`;
+  return round ? `${how} · ${round}` : how;
+}
+
+/** A study's outcome (T406): what each button sends. Needs work's words go to the PM with its images; Go ahead's are
+ *  optional (they go in decided.md); Drop's is a one-line reason. */
+export type StudyOutcome = 'needs-work' | 'go' | 'drop';
+const OUTCOMES: { value: StudyOutcome; label: string; box: string; send: string }[] = [
+  { value: 'needs-work', label: 'Needs work', box: 'What needs work (it goes to the team; the page is redone at the same address)', send: 'Send' },
+  { value: 'go', label: 'Go ahead', box: 'Your words, if any (they go in decided.md)', send: 'Go ahead' },
+  { value: 'drop', label: 'Drop', box: 'Why it’s dropped, in a line', send: 'Drop' },
+];
+/** A Drop reason's length at most (core/board/actions.mjs's REASON_MAX). */
+export const REASON_MAX = 200;
+
+/** What a study's menu makes (T400): the add menu's forms, prefilled with the study named and linked. */
+export type StudyMake = 'task' | 'brainstorm' | 'idea';
+const MAKES: { value: StudyMake; label: string }[] = [{ value: 'task', label: 'New task' }, { value: 'brainstorm', label: 'New brainstorm' }, { value: 'idea', label: 'New idea' }];
+
+/**
+ * A study's card (T399, T400): its page's link (the title, stretched over the card, so a press anywhere opens the page in
+ * a new tab) and its menu (levain Menu, a quiet ⋯ at the top line's right, after the time: the time's width never moves it): New task, New brainstorm, New idea, then
+ * Archive, or Restore on an archived one.
+ */
+export function StudyCard({ s, i, onMake, onArchive, onRestore, onOutcome }: { s: Study; i: number; onMake: (make: StudyMake, s: Study) => void; onArchive: (name: string) => void; onRestore: (name: string) => void; onOutcome?: (how: StudyOutcome, s: Study, text: string, images: string[]) => Promise<boolean> }) {
+  // a decided study (T406) keeps its makes; Archive and Restore aren't its: Drop archived it, Go ahead keeps it readable
+  const items = [...MAKES, ...(s.decided ? [] : [s.archived ? { value: 'restore', label: 'Restore' } : { value: 'archive', label: 'Archive' }])];
+  const pick = (v: string) => {
+    if (v === 'archive') onArchive(s.name);
+    else if (v === 'restore') onRestore(s.name);
+    else onMake(v as StudyMake, s);
+  };
+  const menu = (
+    <Menu label={`${s.title}: actions`} items={items} onSelect={pick} placement="bottom" align="end"
+      trigger={p => (
+        <button type="button" {...p} className="study-menu reveal" data-study-menu={s.name} aria-label={`Actions for ${s.title}`} title="Actions">
+          <Ellipsis size={16} strokeWidth={1.75} aria-hidden />
+        </button>
+      )} />
+  );
+  return (
+    <div className={'card study-card' + (s.archived && !s.decided ? ' dim' : '')} data-study={s.name} style={{ '--i': i } as React.CSSProperties}>
+      <StudyFace s={s} menu={menu} link={(
+        <a href={s.url} target="_blank" rel="noreferrer" className="study-link" data-study-link={s.name}
+          aria-label={`${s.title}${s.archived ? ', archived' : ''}, opens in a new tab`}>{s.title}</a>
+      )} />
+      {onOutcome && !s.decided && !s.archived && <StudyOutcomes s={s} onOutcome={onOutcome} />}
+    </div>
+  );
+}
+
+/**
+ * An open study's three buttons (T406): Needs work, Go ahead, Drop. A press opens its box under them (above the card's
+ * stretched link): Needs work's notes with images (T396's ImageField, as on an answer), Go ahead's optional words, Drop's
+ * one-line reason; its Send sends it. Pressed again, or Cancel, the box closes, its words kept until sent.
+ */
+function StudyOutcomes({ s, onOutcome }: { s: Study; onOutcome: (how: StudyOutcome, s: Study, text: string, images: string[]) => Promise<boolean> }) {
+  const [open, setOpen] = useState<StudyOutcome | null>(null);
+  const [words, setWords] = useState<Record<StudyOutcome, string>>({ 'needs-work': '', go: '', drop: '' });
+  const [images, setImages] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false), [sending, setSending] = useState(false);
+  const o = OUTCOMES.find(x => x.value === open);
+  const text = open ? words[open] : '';
+  const line = open === 'drop' ? text.replace(/\s+/g, ' ').trim() : text.trim();
+  const tooLong = open === 'drop' && line.length > REASON_MAX;
+  const can = !!open && (open === 'go' || !!line) && !tooLong && !busy && !sending;
+  const send = async () => {
+    if (!open || !can) return;
+    setSending(true);
+    const ok = await onOutcome(open, s, line, open === 'needs-work' ? images : []);
+    setSending(false);
+    if (ok) { setWords(w => ({ ...w, [open]: '' })); if (open === 'needs-work') setImages([]); setOpen(null); }
+  };
+  return (
+    <div className="study-outcomes" data-study-outcomes={s.name}>
+      <div className="flex flex-wrap gap-3xs" role="group" aria-label={`${s.title}: outcome`}>
+        {OUTCOMES.map(b => (
+          <Button key={b.value} size="sm" variant={open === b.value ? 'primary' : 'outline'} aria-expanded={open === b.value}
+            data-study-outcome={b.value} onClick={() => setOpen(v => v === b.value ? null : b.value)}>{b.label}</Button>
+        ))}
+      </div>
+      {o && (
+        <div className="space-y-2xs pt-xs" data-study-box={o.value}>
+          <TextArea id={`study-${o.value}-${s.name}`} label={o.box} rows={2} value={text}
+            onChange={e => setWords(w => ({ ...w, [o.value]: e.target.value }))}
+            onKeyDown={e => { if (e.key === 'Enter' && (o.value === 'drop' || e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } }}
+            error={tooLong ? `A reason is one line of at most ${REASON_MAX} characters (this one is ${line.length})` : undefined} />
+          {o.value === 'needs-work' && <ImageField images={images} onImages={setImages} onBusy={setBusy} holds="An answer" />}
+          <div className="flex flex-wrap items-center gap-3xs">
+            <Button size="sm" variant="primary" disabled={!can} onClick={() => void send()} data-study-send={o.value}>{o.send}</Button>
+            <Button size="sm" variant="ghost" onClick={() => setOpen(null)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -234,14 +381,23 @@ export function CategoryLabel({ value, list, onPick }: { value?: string; list: C
 /** A card's category label and its change, as a card face takes it (T213). */
 export type CategoryPick = { list: Category[]; onPick?: (name: string) => void };
 
-export const TicketFace = ({ t, stage, version, waits, onOpenCard, category }: { t: Todo; stage?: StageOf; version?: string; waits?: Waiting[]; onOpenCard?: (id: string) => (() => void) | undefined; category?: CategoryPick }) => (
-  <>
-    <Meta left={<><StatusIcon status="queued" /><Lead>PM</Lead> · {t.id}{isSample(t) ? ' · sample' : ''}</>} right={<>{category && <CategoryLabel value={t.category} {...category} />}<Version v={version} /><span><RelativeTime at={t.at} /></span></>} />
-    <h3 className="title" data-card-title>{t.text}</h3>
-    {stage && <Strip s={stage} />}
-    {t.hold ? <Held reason={t.hold.reason} waits={waits} onOpenCard={onOpenCard} /> : <p className="line">Next up</p>}
-  </>
-);
+/** A Queued card's number as its ticket dialog shows it (T407, T408): "· <pick>" after it when non-default. */
+export const ticketNumber = (t: Todo) => {
+  const pick = pickTag(t);
+  return pick ? `${t.id} · ${pick}` : t.id;
+};
+
+export const TicketFace = ({ t, stage, version, waits, onOpenCard, category }: { t: Todo; stage?: StageOf; version?: string; waits?: Waiting[]; onOpenCard?: (id: string) => (() => void) | undefined; category?: CategoryPick }) => {
+  const pick = pickTag(t);
+  return (
+    <>
+      <Meta left={<><StatusIcon status="queued" /><Lead>PM</Lead> · {t.id}{pick ? (t.agent === 'agy' ? <span data-card-agent="agy"> · {pick}</span> : <span data-card-pick=""> · {pick}</span>) : null}{isSample(t) ? ' · sample' : ''}</>} right={<>{category && <CategoryLabel value={t.category} {...category} />}<Version v={version} /><span><RelativeTime at={t.at} /></span></>} />
+      <h3 className="title" data-card-title>{t.text}</h3>
+      {stage && <Strip s={stage} />}
+      {t.hold ? <Held reason={t.hold.reason} waits={waits} onOpenCard={onOpenCard} /> : <p className="line">Next up</p>}
+    </>
+  );
+};
 
 /**
  * A held card's footer (T147): one inset box under the strip, so the stage, what the card waits for and why read as

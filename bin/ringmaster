@@ -28,7 +28,7 @@
 #                                 look at every registered project's team (the timer runs it every 5 minutes); --dry
 #                                 writes and closes nothing, --project looks at that project alone, --config <file>
 #                                 reads its config from elsewhere
-#   ringmaster heavy <label> [--kind suite|capture|bench|build] [--on pc|laptop] [--out <dir>] <command…>
+#   ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir>] [--limit <min>|none] <command…>
 #                                 a heavy job (a whole suite, a capture, a benchmark) on the designer's PC (core/heavy.mjs)
 #   ringmaster laptop <command…>  a typecheck or lint (while the PC is down, any test run or heavy job) in the laptop's
 #                                 one slot, shared by every session and project, one at a time (core/laptop.mjs, T298)
@@ -46,8 +46,9 @@
 #                                 --config applies to it alone)
 #   ringmaster previews           built previews for the phone: ~/.local/share/ringmaster-previews on 127.0.0.1:4790
 #                                 (machine config previewsDir, previewsPort), behind tailscale serve --set-path /preview
-#   ringmaster previews publish <name> <folder>   a study page (the folder holds index.html) into the previews folder as
-#                                 <name>, replacing it; prints its address on the tailnet (T297)
+#   ringmaster previews publish <name> <folder> [--card <id>] [--note "<what it found>"]   a study page (the folder holds index.html) into the previews folder as
+#                                 <name>, replacing it; prints its address on the tailnet (T297); records the project and card (T399) and the note (T400)
+#   ringmaster previews note <name> "<what it found>"   adds or changes a study's one-line note (T400; "" removes it)
 #   ringmaster page [--json]      which board page is served: its commit and build time, and whether it is main's head (core/page.mjs)
 #   ringmaster doctor [--plain]   which version the harness, the board, its open pages and each PM's doorbell run; on a
 #                                 terminal with no flags it opens `ringmaster setup --doctor`, --plain (or a pipe) the text

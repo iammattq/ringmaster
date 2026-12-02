@@ -40,10 +40,11 @@ export function heavyE2E() {
     const c = spawn("flock", [`${dir}/locks/${name}.lock`, "sleep", "30"], { stdio: "ignore", detached: true });
     return { kill: () => { try { process.kill(-c.pid!); } catch {} } }; // the group: sleep holds the lock too
   };
-  /** Runs `ringmaster heavy` in the laptop repo; returns its output and exit code. */
+  /** Runs `ringmaster heavy` in the laptop repo; returns its output and exit code. Killed after 2 min, so a job that
+   *  never ends fails its test (a null code) rather than hanging the suite: spawnSync blocks vitest's own timeout. */
   const heavy = (args: string[], extra: Record<string, string> = {}) => {
     const e: NodeJS.ProcessEnv = env(extra); if (!extra.TEST_WORKERS) delete e.TEST_WORKERS;
-    const r = spawnSync(BIN, ["heavy", ...args], { cwd: laptop, env: e, encoding: "utf8" });
+    const r = spawnSync(BIN, ["heavy", ...args], { cwd: laptop, env: e, encoding: "utf8", timeout: 120_000, killSignal: "SIGINT" });
     return { out: r.stdout, err: r.stderr, code: r.status };
   };
 

@@ -11,7 +11,7 @@ import { NoteFace, QuestionFace } from "../board/src/ly1/faces";
 import { QuestionActions } from "../board/src/ly1/QuestionActions";
 import { ReleaseActions } from "../board/src/Release";
 import { VersionHeading } from "../board/src/Completed";
-import { releaseView } from "../board/src/release";
+import { releaseView } from "../board/src/release-lists";
 import fx from "../board/e2e/fixture/releases.json";
 
 const read = (p: string) => fs.readFileSync(new URL("../board/src/" + p, import.meta.url), "utf8");
@@ -72,7 +72,7 @@ describe("where the board waits on the PM (T140)", () => {
   it("a question's card while it waits, and Writing an idea…; none once answered or archived", () => {
     const face = (o: object) => render(QuestionFace, { q: { ...q, ...o } });
     expect(face({})).toMatch(/data-question-state="waiting"><svg class="ic think"[\s\S]*?<\/svg>Waiting<\/p>/);
-    expect(face({ writing: "t", answer: { at: "t", text: "a" } })).toMatch(/data-question-state="writing"><svg class="ic think"[\s\S]*?<\/svg>Writing an idea…<\/p>/);
+    expect(face({ writing: "t", answer: { at: "t", text: "a" } })).toMatch(/data-question-state="writing"><svg class="ic think"[\s\S]*?<\/svg>Saving for later…<\/p>/);
     expect(marks(face({ answer: { at: "t", text: "a" } }))).toBe(0);
     expect(marks(face({ archived: "t" }))).toBe(0);
   });

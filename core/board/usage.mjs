@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const AGENTS = ["claude", "codex"];
+export const AGENTS = ["claude", "codex", "gemini"];
 
 /** The fixture folder, or "" when the collector serves. */
 export const usageDir = () => process.env.RINGMASTER_USAGE_DIR || "";
@@ -62,7 +62,7 @@ export function trim(rec, { now = Date.now(), mtime } = {}) {
   };
 }
 
-/** Each agent's trimmed record from the collector's cache (`records`, { claude, codex }), null for one with none. */
+/** Each agent's trimmed record from the collector's cache (`records`, { claude, codex, gemini }), null for one with none. */
 export function servedUsage(records, now = Date.now()) {
   const out = {};
   for (const id of AGENTS) out[id] = trim(records?.[id] ?? null, { now });
@@ -72,7 +72,7 @@ export function servedUsage(records, now = Date.now()) {
 /** Each agent's trimmed record from `dir`, or null for one whose file is missing, unreadable or not a record. */
 export function readUsage(dir = usageDir(), now = Date.now()) {
   const out = {};
-  if (!dir) return { claude: null, codex: null };
+  if (!dir) return Object.fromEntries(AGENTS.map(id => [id, null]));
   for (const id of AGENTS) {
     const file = path.join(dir, `${id}.json`);
     try {

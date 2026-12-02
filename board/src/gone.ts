@@ -4,6 +4,7 @@
 // dialog keeps the last thing it showed and says where it went; a slot that only changed its id (a pair forming or
 // splitting) is followed. Pure, so the tests reach it.
 import type { BoardState, Todo } from '../../core/types';
+import { answerWords } from './decisionText';
 import { slotIds } from './viewed';
 
 /** An open dialog's item (T292): whether it's open, and whether its item has gone from the list. `shown` is the last
@@ -45,18 +46,18 @@ export function slotGone(shown: SlotLike, state: Pick<BoardState, 'answers' | 'q
   const answered = ids.find(id => id in (state.answers ?? {}));
   const hidden = ids.find(id => state.queue.hidden?.[id]);
   const line = (state.pmLog ?? []).map(l => /^Withdrew (\S+)(?: \(.*?\))?: (.*)$/.exec(l.text)).find(m => m && ids.includes(m[1]!));
-  const why = answered ? `Answered: ${state.answers[answered]}`
+  const why = answered ? `Answered: ${answerWords(state.answers[answered]!)}`
     : hidden ? `Hidden until the PM checks it again: ${state.queue.hidden![hidden]}`
     : line ? `The PM took this off: ${line[2]}`
     : 'The PM took this off.';
   return { why, ...(next ? { next: { id: next.id, title: titleOf(next) } } : {}) };
 }
 
-/** Where a Queued card went (T292): started (In progress), back in Ideas, or off the board. */
+/** Where a Queued card went (T292): started (In progress), back in Later, or off the board. */
 export function ticketGone(t: Todo, state: Pick<BoardState, 'todo' | 'progress'>): string {
   const id = t.id ?? '';
   const st = state.progress?.stages?.[id];
-  if (state.todo.some(x => x.id === id)) return 'Moved back to Ideas.';
+  if (state.todo.some(x => x.id === id)) return 'Moved back to Later.';
   if (st?.stage === 'merged') return 'Done: it has merged.';
   if (st && st.stage !== 'queued') return `Started${st.who ? ` by ${st.who}` : ''}: it's in In progress now.`;
   return 'The PM took this off Queued.';
@@ -68,5 +69,5 @@ export function ideaGone(t: Todo, state: Pick<BoardState, 'next' | 'progress'>):
   const st = state.progress?.stages?.[id];
   if (state.next.some(x => x.id === id)) return "Queued: it's in Queued now.";
   if (st && st.stage !== 'queued') return `Started${st.who ? ` by ${st.who}` : ''}: it's in In progress now.`;
-  return 'Taken off Ideas.';
+  return 'Taken off Later.';
 }

@@ -64,7 +64,7 @@ const fs = require("fs"), { spawnSync } = require("child_process");
 const a = process.argv.slice(2), D = process.env.FAKE_DIR;
 fs.appendFileSync(D + "/agy-args.jsonl", JSON.stringify({ args: a, cwd: process.cwd(), compact: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE ?? null, pid: process.pid }) + "\\n");
 if (a[0] === "-p" && a[1] === "/usage") { process.stdout.write(fs.existsSync(D + "/usage.txt") ? fs.readFileSync(D + "/usage.txt", "utf8") : "error\\n"); process.exit(0); }
-if (a[0] === "models") { console.log("Fetching available models...\\ngemini-4-hydrogen-high\\tH\\ngemini-4-hydrogen-xhigh\\tX\\ngemini-3.8-flash-low\\tL\\nclaude-opus-4-6-thinking\\tO"); process.exit(0); }
+if (a[0] === "models") { console.log(fs.existsSync(D + "/models.txt") ? fs.readFileSync(D + "/models.txt", "utf8") : "Fetching available models...\\ngemini-4-hydrogen-high\\tH\\ngemini-4-hydrogen-xhigh\\tX\\ngemini-3.8-flash-low\\tL\\nclaude-opus-4-6-thinking\\tO"); process.exit(0); }
 const mode = process.env.FAKE_MODE || "ok";
 // a command agy left running in the background: same process group, holding agy's stdout
 if (process.env.FAKE_BG) { const bg = require("child_process").spawn("sleep", ["60"], { stdio: ["ignore", "inherit", "ignore"] }); fs.writeFileSync(D + "/bg.pid", String(bg.pid)); bg.unref(); }

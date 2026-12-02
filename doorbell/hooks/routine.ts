@@ -13,6 +13,7 @@ import type { Paths } from './paths'
 //
 // Exact words only (the board's buttons): notes ("Good: tighter rim"), Needs work, any other option, own words, a withdrawn
 // answer, an id not on the queue, a paired look without its decide and a run item not marked routine all ring as before.
+// So does an answer that carries images (T396): a bare "Good" with a screenshot says something the words don't.
 //
 // - An act waits in STATE/bell-pending.json until the PM is idle (no main-loop turn running), then runs; a restart runs
 //   what was left there. Its answers are marked rung only once it has finished or rung.
@@ -42,7 +43,8 @@ export async function readRec<T>($: EngineInterface, f: string, empty: T): Promi
 /** The routine answers among a poll's bell lines, and the lines left to ring. */
 export function routines(bells: Bell[], q: Queue): { acts: Act[]; rest: Bell[] } {
   const said = new Map<string, string>()
-  for (const b of bells) if (b.kind === 'answer') said.set(b.id, b.text.trim())
+  // an answer with images (T396) is never routine: it stands as no word here, so it (and a pair it's in) rings
+  for (const b of bells) if (b.kind === 'answer') said.set(b.id, b.images?.length ? '' : b.text.trim())
   const decides = list(q, 'decide'), looks = list(q, 'look'), runs = list(q, 'run')
   const acts: Act[] = [], done = new Set<string>()
   const wake = (...items: (Item | undefined)[]) => {

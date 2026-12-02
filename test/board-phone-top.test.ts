@@ -25,7 +25,9 @@ describe("the phone's column heads (T109, folding in T83's Ideas head)", () => {
     expect(phone).toContain("<Column {...c}>{body}</Column>");
     // desktop: Ideas is its rail (T268), open into the same Column; the others as they were
     expect(board).toContain("{columns.slice(1).map(({ body, ...c }) => <Column key={c.title} {...c}>{body}</Column>)}");
-    expect(board).toMatch(/\{ title: 'Ideas', [^}]*action: <Chevron name="Ideas" /);
+    // T406 step 3: the left column's head is LEFT_TITLE ('Ideas'), no chevron (its sections have their own)
+    expect(board).toContain("export const LEFT_TITLE = 'Ideas';");
+    expect(board).toMatch(/\{ title: LEFT_TITLE, glyph: glyphs\[0\]!, count: counts\[0\]!, body: /);
     expect(board).toMatch(/\{ title: 'In progress', [^}]*action: poolButton,/);
   });
   it("T83's Ideas-only head is gone; New idea isn't in the column at all (T259: the add menu)", () => {

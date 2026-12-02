@@ -58,7 +58,8 @@ function Bubble({ m, respond, makes }: { m: Message; respond?: (text: string) =>
         <p className="type-body m-0 whitespace-pre-wrap text-[var(--color-text-default)]">{m.text}</p>
         <Thumbs images={m.images} />
       </div>
-      <Time at={m.at} className="pr-2xs" />
+      {/* a brainstorm's response (T406 step 2): its pick mark beside its time */}
+      <span className="flex items-baseline gap-xs pr-2xs">{makes?.(m)}<Time at={m.at} /></span>
     </div>
   );
   return (
@@ -86,7 +87,8 @@ export function follows(atNewest: boolean, messages: Message[]) {
  * messages arrive or images load, until the designer scrolls up to read.
  */
 export function QuestionThread({ q, respond, makes, ...data }: { q: BoardQuestion; respond?: (text: string) => unknown
-  /** under each answer (a brainstorm's, T339): its Make an idea and Make a task, and the cards made from it */ makes?: (m: Message) => ReactNode } & Record<`data-${string}`, unknown>) {
+  /** under each answer (a brainstorm's, T339): its Make an idea and Make a task, and the cards made from it; under each of
+   *  the designer's responses, its pick mark (T406 step 2) */ makes?: (m: Message) => ReactNode } & Record<`data-${string}`, unknown>) {
   const messages = messagesOf(q);
   const list = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -134,7 +136,7 @@ const keyboardInset = () => {
  * Shift+Enter is a new line). Off while the thread waits on the PM or an idea is being written. On the phone, the sheet's
  * bottom inset (--rm-bottom, board.css) takes the keyboard's height while it's up, so the box sits above it.
  */
-export function ReplyBox({ id, respond, waiting, writing, turns = 0 }: { id: string; respond: (text: string) => Promise<boolean>; waiting?: boolean; writing?: 'idea' | 'task'; turns?: number }) {
+export function ReplyBox({ id, respond, waiting, writing, turns = 0 }: { id: string; respond: (text: string) => Promise<boolean>; waiting?: boolean; writing?: 'idea' | 'task' | 'study'; turns?: number }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   // the response is on the board (waiting, or already answered when the PM was quick): the board's state rules from here

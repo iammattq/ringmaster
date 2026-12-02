@@ -1,0 +1,80 @@
+{
+ "studies": [
+  {
+   "name": "t370-compare",
+   "title": "T370: the site on levain tokens",
+   "project": "ringmaster",
+   "card": "T370",
+   "at": "2026-01-15T12:40:00.000Z",
+   "path": "/home/designer/.local/share/ringmaster-previews/t370-compare/index.html",
+   "url": "https://studio.example-tail.ts.net/preview/t370-compare/",
+   "note": "Tokens hold up; the hero needs its own scale"
+  },
+  {
+   "name": "t229-fun-study",
+   "title": "T229: fun study, the first part played",
+   "project": "sample-site",
+   "card": "T229",
+   "at": "2026-01-14T16:05:00.000Z",
+   "path": "/home/designer/.local/share/ringmaster-previews/t229-fun-study/index.html",
+   "url": "https://studio.example-tail.ts.net/preview/t229-fun-study/",
+   "note": "The first minute lands; the second drags",
+   "round": 2
+  },
+  {
+   "name": "sample-game--pages-intro-study",
+   "title": "Intro study: three openings",
+   "project": "sample-game",
+   "note": "The slow reveal wins on the phone",
+   "at": "2026-01-13T08:15:00.000Z",
+   "path": "/home/designer/Projects/sample-game/pages/intro-study/index.html",
+   "source": "/home/designer/Projects/sample-game/pages/intro-study",
+   "url": "/api/study?name=sample-game--pages-intro-study"
+  },
+  {
+   "name": "t368-site-study",
+   "title": "T368 · ringmasterai.dev, three directions",
+   "at": "2026-01-12T09:30:00.000Z",
+   "path": "/home/designer/.local/share/ringmaster-previews/t368-site-study/index.html",
+   "url": "https://studio.example-tail.ts.net/preview/t368-site-study/"
+  }
+ ],
+ "studiesDecided": [
+  {
+   "name": "t188-game-lengths",
+   "title": "Game lengths: quick, standard, hard, nightmare",
+   "at": "2026-01-08T10:00:00.000Z",
+   "path": "/home/designer/.local/share/ringmaster-previews/t188-game-lengths/index.html",
+   "url": "https://studio.example-tail.ts.net/preview/t188-game-lengths/",
+   "note": "Standard at 12 minutes reads best",
+   "decided": {
+    "how": "go",
+    "at": "2026-01-16T10:00:00.000Z",
+    "words": "Ship the 12-minute cut"
+   }
+  },
+  {
+   "name": "load-review",
+   "title": "Four Days Under Load",
+   "at": "2026-01-05T18:20:00.000Z",
+   "path": "/home/designer/.local/share/ringmaster-previews/load-review/index.html",
+   "url": "https://studio.example-tail.ts.net/preview/load-review/",
+   "archived": "2026-01-16T09:00:00.000Z",
+   "decided": {
+    "how": "drop",
+    "at": "2026-01-16T09:00:00.000Z",
+    "words": "The load work moved to T390"
+   }
+  }
+ ],
+ "studiesArchived": [
+  {
+   "name": "t68",
+   "title": "T68 · App icon",
+   "at": "2025-12-20T11:00:00.000Z",
+   "path": "/home/designer/.local/share/ringmaster-previews/t68/index.html",
+   "url": "https://studio.example-tail.ts.net/preview/t68/",
+   "archived": "2026-01-15T13:00:00.000Z"
+  }
+ ]
+}

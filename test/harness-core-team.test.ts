@@ -30,7 +30,7 @@ describe("task briefs and the team", () => {
     const run = (input: string | undefined, ...a: string[]) => spawnSync("node", [CORE + "/new-task.mjs", ...a], { env: env(), encoding: "utf8", input });
     const r = run(undefined, "T1", "glass", "Mixer glass rim", "Mixer", "--body", path.join(dir, "body.md"));
     expect([r.status, r.stderr]).toEqual([0, ""]);
-    expect(fs.readFileSync(data("tasks/T1-glass.md"), "utf8")).toBe("# T1: Mixer glass rim\n\nTarget: the test\n\nDone = it passes\n\n## Steps\n1. do it\n\nStop if: it doesn't\n\nSettled:\n- [Mixer] D1 · 2026-11-20 · Mixer glass: frosted or clear? — clear, with a faint rim\n");
+    expect(fs.readFileSync(data("tasks/T1-glass.md"), "utf8")).toBe("# T1: Mixer glass rim\n\nTarget: the test\n\nDone = it passes\n\n## Steps\n1. do it\n\nStop if: it doesn't\n\nTypecheck: none in this repo (no typecheck script in package.json, no tsconfig): don't look for one.\n\nSettled:\n- [Mixer] D1 · 2026-11-20 · Mixer glass: frosted or clear? — clear, with a faint rim\n");
     // stdin, with its own heading kept
     expect(run("# T2: Own heading\n\n" + body, "T2", "own", "Own heading", "--body", "-").status).toBe(0);
     const t2 = fs.readFileSync(data("tasks/T2-own.md"), "utf8");
@@ -156,6 +156,32 @@ describe("task briefs and the team", () => {
       const r = team("docs/T5.md");
       expect(r.status, r.stderr).toBe(0);
       expect(await prompt()).toContain("then docs/T5.md (your task).");
+    });
+
+    it("a study's prompt carries the studies index, its archived ones left out; another card's doesn't (T400)", { timeout: 30_000 }, async () => {
+      const prev = dir + "/previews";
+      write(prev + "/s-old/index.html", "<title>The first look</title>");
+      write(prev + "/s-gone/index.html", "<title>Put away</title>");
+      write(prev + "/.studies.json", { "s-old": { project: "proj", card: "T2", note: "B reads best", at: "2026-11-20T10:00:00.000Z" } });
+      write(repo + "/notes/studies-archived.json", { "s-gone": "2026-11-30T10:00:00.000Z" });
+      write(dir + "/machine.json", { terminal: dir + "/term", previewsDir: prev });
+      write(repo + "/notes/tasks/T7-s.md", GOOD.replace("# T4", "# T7: Intro, a study of three openings"));
+      const r = team(repo + "/notes/tasks/T7-s.md");
+      expect(r.status, r.stderr).toBe(0);
+      const text = await prompt();
+      expect(text).toContain("This is a study. Before you start, read the earlier studies related to it");
+      expect(text).toContain(`- The first look (found: B reads best) · proj T2 · 2026-11-20 · ${prev}/s-old/index.html`);
+      expect(text).not.toContain("Put away");
+      fs.rmSync(rec); spawnSync(BIN, ["close", "lev", "--force"], { env: env(PM) });
+      // a card whose words say study (next.json), its brief's title not
+      write(repo + "/notes/next.json", [{ id: "T8", at: "t", text: "Study the intro's pacing" }]);
+      write(repo + "/notes/tasks/T8-p.md", GOOD.replace("# T4", "# T8: Intro pacing"));
+      expect(team(repo + "/notes/tasks/T8-p.md").status).toBe(0);
+      expect(await prompt()).toContain("This is a study.");
+      fs.rmSync(rec); spawnSync(BIN, ["close", "lev", "--force"], { env: env(PM) });
+      write(repo + "/notes/tasks/T9-q.md", GOOD.replace("# T4", "# T9: Intro pacing"));
+      expect(team(repo + "/notes/tasks/T9-q.md").status).toBe(0);
+      expect(await prompt()).not.toContain("This is a study.");
     });
 
     it("refuses a missing brief and an incomplete one on disk, as before", () => {
@@ -428,7 +454,7 @@ describe("main guards", () => {
   it("every script's main guard compares real paths through isMain", () => {
     const raw = scripts.filter(([f, src]) => f !== "queue-lib.mjs" && /process\.argv\[1\][^\n]*import\.meta|import\.meta[^\n]*process\.argv\[1\]|import\.meta\.main/.test(src));
     expect(raw.map(([f]) => f)).toEqual([]);
-    expect(scripts.filter(([, src]) => /isMain\(import\.meta\.url\)/.test(src)).map(([f]) => f)).toEqual(["agy-member.mjs", "asker.mjs", "checkin.mjs", "codex.mjs", "commit-hook.mjs", "decisions.mjs", "doctor.mjs", "done.mjs", "frames.mjs", "heavy.mjs", "laptop.mjs", "launchd.mjs", "looks.mjs", "machine.mjs", "merge.mjs", "metrics.mjs", "page.mjs", "permission.mjs", "pm-restart.mjs", "pool.mjs", "pr.mjs", "pre-push.mjs", "previews.mjs", "proc.mjs", "release-scan.mjs", "release.mjs", "reviewed.mjs", "sessions.mjs", "show.mjs", "slots.mjs", "stats.mjs", "status.mjs", "suite.mjs", "tiers.mjs", "tool-guard.mjs", "withdraw.mjs"]);
+    expect(scripts.filter(([, src]) => /isMain\(import\.meta\.url\)/.test(src)).map(([f]) => f)).toEqual(["agy-member.mjs", "asker.mjs", "brief-checks.mjs", "checkin.mjs", "codex.mjs", "commit-hook.mjs", "decisions.mjs", "doctor.mjs", "done.mjs", "frames.mjs", "heavy.mjs", "laptop.mjs", "launchd.mjs", "looks.mjs", "machine.mjs", "merge.mjs", "metrics.mjs", "page.mjs", "permission.mjs", "pm-restart.mjs", "pool.mjs", "pr.mjs", "pre-push.mjs", "previews.mjs", "proc.mjs", "release-scan.mjs", "release.mjs", "reviewed.mjs", "sessions.mjs", "show.mjs", "slots.mjs", "stats.mjs", "status.mjs", "suite.mjs", "tiers.mjs", "tool-guard.mjs", "withdraw.mjs"]);
   });
 
   it("guarded scripts run through a linked copy, as from HARNESS/current", () => {

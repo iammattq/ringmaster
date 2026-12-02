@@ -246,7 +246,7 @@ describe("the collector", () => {
     let release = () => {};
     const fetch = vi.fn(() => new Promise<Response>(r => { release = () => r(answer(usagePayload)); }));
     const c = collector({ ...base, readFile: async () => login(), fetch, find: () => "/bin/codex", spawn: fakeCodex(healthy).spawn as never });
-    expect(c.records()).toEqual({ claude: null, codex: null });
+    expect(c.records()).toEqual({ claude: null, codex: null, gemini: null });
     await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
     release();
     await c.ready();

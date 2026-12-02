@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { answer, askerOn, askOf, ASK_WAIT_MS, CALL_MS, JOB_MS, LOCK_STALE_MS, RERING_MS, callClaude, claudeArgs, gitContext, openAsks, PROMPT_FILE, replyAsk, SETTINGS, sessionsFile, asksFile, threadSession } from "../core/asker.mjs";
+import { answer, KIND_ASK, askerOn, askOf, ASK_WAIT_MS, CALL_MS, JOB_MS, LOCK_STALE_MS, RERING_MS, callClaude, claudeArgs, gitContext, studiesContext, openAsks, PROMPT_FILE, replyAsk, SETTINGS, sessionsFile, asksFile, threadSession } from "../core/asker.mjs";
 import { askerDenies } from "../core/tool-guard.mjs";
 
 let dir: string;
@@ -38,7 +38,7 @@ describe("the asker's answer", () => {
   it("answers a question in a new session on Sonnet, saved with that session; no PM turn", async () => {
     const s = stub("Because.");
     expect(await answer(p, { id: "Q1", thread: "Q1", text: "Q1, the designer asks: why?" }, s.deps)).toBe("Because.");
-    expect(s.calls).toEqual([{ session: "s1", model: "sonnet", prompt: "Q1, the designer asks: why?" }]);
+    expect(s.calls).toEqual([{ session: "s1", model: "sonnet", prompt: "Q1, the designer asks: why?" + KIND_ASK }]);
     expect(read(p.questionAnswers)).toEqual({ Q1: { at: NOW, text: "Because.", session: "s1" } });
     expect(threadSession(p, "Q1")).toEqual({ session: "s1", model: "sonnet", at: NOW });
   });
@@ -46,13 +46,13 @@ describe("the asker's answer", () => {
     await answer(p, { id: "Q1", thread: "Q1", text: "why?" }, stub("Because.").deps);
     const s = stub("Then this.");
     await answer(p, { id: "Q2", thread: "Q1", text: "The designer responds on Q1: and then?", full: "the whole thread" }, s.deps);
-    expect(s.calls).toEqual([{ resume: "s1", model: "sonnet", prompt: "The designer responds on Q1: and then?" }]);
+    expect(s.calls).toEqual([{ resume: "s1", model: "sonnet", prompt: "The designer responds on Q1: and then?" + KIND_ASK }]);
     expect(read(p.questionAnswers).Q2).toMatchObject({ text: "Then this.", session: "s1" });
   });
   it("a thread with no session (answered by the PM before the asker) starts one, sent the whole thread", async () => {
     const s = stub("ok");
     await answer(p, { id: "Q2", thread: "Q1", text: "and then?", full: "the whole thread" }, s.deps);
-    expect(s.calls[0]).toEqual({ session: "s1", model: "sonnet", prompt: "the whole thread" });
+    expect(s.calls[0]).toEqual({ session: "s1", model: "sonnet", prompt: "the whole thread" + KIND_ASK });
   });
   it("a brainstorm runs on Opus, and its Responds stay on Opus", async () => {
     const s = stub("Ideas.", "More.");
@@ -63,7 +63,7 @@ describe("the asker's answer", () => {
   it("its images are named after the question", async () => {
     const s = stub("A rim.");
     await answer(p, { id: "Q1", thread: "Q1", text: "this?", images: ["/d/a.png", "/d/b.png"] }, s.deps);
-    expect(s.calls[0].prompt).toBe("this?\n\nImages: /d/a.png, /d/b.png");
+    expect(s.calls[0].prompt).toBe("this?\n\nImages: /d/a.png, /d/b.png" + KIND_ASK);
   });
   it("a failed or empty answer is tried once more; two failures leave it waiting", async () => {
     const s = stub(null, "Second time.");
@@ -148,18 +148,20 @@ describe("the claude call", () => {
   it("runs the claude binary in the asker's own folder (not the project's, where the PM's sessions are), the project added, as the asker, never as the PM, and reads its JSON reply", async () => {
     const bin = path.join(dir, "claude"), log = path.join(dir, "args.json");
     fs.writeFileSync(bin, `#!/usr/bin/env node\nrequire("fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), asker: process.env.RINGMASTER_ASKER, pm: process.env.RINGMASTER_PM ?? null, env: Object.keys(process.env), roots: process.env.RINGMASTER_ASKER_ROOTS }));\nconsole.log(JSON.stringify({ result: " Because. ", session_id: "u1", is_error: false }));\n`, { mode: 0o755 });
-    const r = await callClaude(p, { session: "u1", model: "sonnet", prompt: "why?" }, { env: { ...process.env, RINGMASTER_PM: "1", GH_TOKEN: "gho_x", GITHUB_TOKEN: "x", AWS_SECRET_ACCESS_KEY: "x", ANTHROPIC_API_KEY: "sk" }, bin });
+    const previews = path.join(dir, "previews");
+    const r = await callClaude(p, { session: "u1", model: "sonnet", prompt: "why?" }, { env: { ...process.env, RINGMASTER_PM: "1", GH_TOKEN: "gho_x", GITHUB_TOKEN: "x", AWS_SECRET_ACCESS_KEY: "x", ANTHROPIC_API_KEY: "sk" }, bin, previews });
     expect(r).toEqual({ ok: true, text: "Because.", session: "u1", error: "" });
     const seen = read(log);
     expect(seen).toMatchObject({ cwd: fs.realpathSync(path.join(dir, "state/t339-test/asker/work")), asker: "1", pm: null });
     expect(seen.args.slice(seen.args.indexOf("--add-dir"), seen.args.indexOf("--add-dir") + 2)).toEqual(["--add-dir", dir]);
-    expect(seen.args.at(-1)).toBe(`The project is at ${dir}; its data folder is ${p.data}. Read them there, giving Read, Grep and Glob a full path.\n\nwhy?`);
+    expect(seen.args.at(-1)).toBe(`The project is at ${dir}; its data folder is ${p.data}. Read them there, giving Read, Grep and Glob a full path. The studies' pages are in ${previews}, each as <name>/index.html.\n\nwhy?`);
+    expect(seen.args.join(" ")).toContain(`--add-dir ${previews}`);
     // only what claude needs to run and sign in: no token of the PM's (review 2)
     for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "RINGMASTER_PM"]) expect(seen.env, k).not.toContain(k);
     for (const k of ["PATH", "HOME", "ANTHROPIC_API_KEY", "RINGMASTER_ASKER", "RINGMASTER_PROJECT"]) expect(seen.env, k).toContain(k);
-    expect(seen.roots).toBe(`${dir}\n${p.data}`);
+    expect(seen.roots).toBe(`${dir}\n${p.data}\n${previews}`);
     // a resumed thread knows where it is already
-    await callClaude(p, { resume: "u1", model: "sonnet", prompt: "and?" }, { bin });
+    await callClaude(p, { resume: "u1", model: "sonnet", prompt: "and?" }, { bin, previews });
     expect(read(log).args.at(-1)).toBe("and?");
     fs.writeFileSync(bin, `#!/bin/sh\necho '{"result":"overloaded","is_error":true}'\n`, { mode: 0o755 });
     expect(await callClaude(p, { session: "u2", model: "sonnet", prompt: "x" }, { bin })).toMatchObject({ ok: false, error: "overloaded" });
@@ -185,6 +187,44 @@ describe("the git history in the prompt (review 2: the asker has no shell)", () 
     expect(text).not.toMatch(/ c2\n/);
     expect(text).toMatch(/Branches, newest first:\n(feature\/t5-x|main) \(.*\): c32/);
     expect(claudeArgs({ resume: "u1", model: "sonnet", prompt: "and?", git: text }).at(-1)).toBe(`${text}\n\nand?`);
+  });
+});
+
+// T399: the asker's prompt carries the studies index, and it may read a study's page (the guard still refuses writes).
+describe("the studies in the prompt (T399)", () => {
+  const page = (root: string, name: string, html: string, at: string, extra: Record<string, string> = {}) => {
+    for (const [f, v] of Object.entries({ "index.html": html, ...extra })) { fs.mkdirSync(path.dirname(path.join(root, name, f)), { recursive: true }); fs.writeFileSync(path.join(root, name, f), v); }
+    fs.utimesSync(path.join(root, name, "index.html"), new Date(at), new Date(at));
+  };
+  it("one line per study, newest first: title, project, date, its page on disk; the project's study look titles it; nothing with none", async () => {
+    const previews = path.join(dir, "previews");
+    expect(studiesContext(p, { dir: previews })).toBe("");
+    page(previews, "t1-compare", "<title>Three directions</title>", "2026-11-10T10:00:00Z");
+    page(previews, "t2-plan", "<title>Plan</title>", "2026-11-12T10:00:00Z");
+    page(previews, "board-build", "<title>Board</title>", "2026-11-13T10:00:00Z", { "manifest.webmanifest": "{}" });
+    const { recordPublish, previewUrl } = await import("../core/previews.mjs");
+    recordPublish("t1-compare", { project: "sample-game", card: "T1", at: "2026-11-11T10:00:00.000Z", dir: previews });
+    p.queue = path.join(p.data, "decisions.json");
+    fs.writeFileSync(p.queue, JSON.stringify({ look: [{ id: "L9", title: "The plan, laid out", study: true, link: previewUrl("t2-plan") }] }));
+    expect(studiesContext(p, { dir: previews })).toBe("Studies, read just now (the pages published with `ringmaster previews publish`, every project's, newest first: title (and what it found, when noted) · project · date · the page on disk; read a page when the question touches it):\n"
+      + `- The plan, laid out · project not recorded · 2026-11-12 · ${previews}/t2-plan/index.html\n`
+      + `- Three directions · sample-game T1 · 2026-11-11 · ${previews}/t1-compare/index.html`);
+    expect(claudeArgs({ resume: "u1", model: "sonnet", prompt: "and?", git: "G", studies: "S" }).at(-1)).toBe("G\n\nS\n\nand?");
+  });
+  it("the guard lets it read a study's page, and still refuses writes there and reads beside the folder", () => {
+    const proj = path.join(dir, "proj"), previews = path.join(dir, "previews");
+    page(previews, "t1-compare", "<title>T</title>", "2026-11-10T10:00:00Z");
+    fs.mkdirSync(proj, { recursive: true });
+    fs.writeFileSync(path.join(dir, "beside.txt"), "x");
+    const env = { RINGMASTER_ASKER_ROOTS: `${proj}\n${p.data}\n${previews}` };
+    const denied = (tool: string, input: Record<string, unknown>) => askerDenies(tool, input, { env }) !== null;
+    expect(denied("Read", { file_path: path.join(previews, "t1-compare/index.html") })).toBe(false);
+    expect(denied("Grep", { pattern: "x", path: previews, glob: "**/*.html" })).toBe(false);
+    for (const tool of ["Write", "Edit", "Bash"]) expect(denied(tool, { file_path: path.join(previews, "t1-compare/index.html"), command: `rm -r ${previews}` }), tool).toBe(true);
+    expect(denied("Read", { file_path: path.join(dir, "beside.txt") })).toBe(true);
+    expect(denied("Read", { file_path: `${previews}/../beside.txt` })).toBe(true);
+    // without the folder in its roots (an asker before T399), the page is refused
+    expect(askerDenies("Read", { file_path: path.join(previews, "t1-compare/index.html") }, { env: { RINGMASTER_ASKER_ROOTS: `${proj}\n${p.data}` } })).not.toBeNull();
   });
 });
 

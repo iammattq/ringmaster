@@ -7,7 +7,8 @@
 //   opens a window running its arguments in the current folder (xdg-terminal-exec; the eval's tmux opener).
 //   `memberWindows` (T289): "hidden" (the default) runs each member in a detached tmux session, no window on the screen
 //   (core/open-window --tmux; the board's Watch shows it); "windows" opens a terminal window per member, as before. With
-//   no tmux installed, members open in windows whatever it says (`ringmaster doctor` offers to install tmux).
+//   no tmux installed, members open in windows whatever it says (`ringmaster doctor` offers to install tmux). On a Mac
+//   `ringmaster setup` asks which once and writes it (T393), then checks only that one's tool: tmux or Ghostty.
 //
 //   node core/machine.mjs get <key>              print a value ("" if unset)
 //   node core/machine.mjs set-default <key> <v>  set a value unless it is set already
@@ -20,6 +21,8 @@ import { MACHINE_FILE } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 
 export const read = () => readJson(MACHINE_FILE, {});
+/** Sets one value in the machine's settings, keeping the rest. */
+export const set = (key, value) => writeJson(MACHINE_FILE, { ...read(), [key]: value });
 /** How members run (T289): "windows" only when the config says so, else "hidden". */
 // MACHINE_MEMBER_WINDOWS overrides the machine's (the test config sets "windows": the older tests are of windows)
 export const memberWindows = (m = read()) => ((process.env.MACHINE_MEMBER_WINDOWS || m.memberWindows) === "windows" ? "windows" : "hidden");

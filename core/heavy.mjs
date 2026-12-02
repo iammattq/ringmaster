@@ -2,7 +2,7 @@
 // `ringmaster heavy`: runs a heavy job (a whole test suite, a capture, a benchmark, a build) on the designer's PC when it
 // answers, else on the laptop, under that machine's slot locks, for any project. See playbook/PM.md, "Machine time".
 //
-//   ringmaster heavy <label> [--kind suite|capture|bench|build] [--on pc|laptop] [--out <dir>] <command…>
+//   ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir>] [--limit <min>|none] <command…>
 //
 // - The PC is an SSH host: the project config's `heavy.pc`, else the machine config's `pc` (RINGMASTER_PC overrides).
 //   No host, no PC: the job runs on the laptop. It counts as on when it answers within 2 s. Its info file there (the
@@ -24,8 +24,10 @@
 //   tickets still works, it just isn't ordered). A bench takes every slot of its machine. On the PC the job also takes
 //   a slot there, any free <pcLockDir>/<i>.lock (machine config, from the PC's home, default .heavy-slots), held until
 //   the command ends, so other tools on the PC (a project's CI) share its slots; and there each kind has a cap
-//   (machine config pcLimits, default suite 5, capture 4, build 4; CI counts as a suite) and a bench takes the PC's
-//   gate.lock as it starts waiting, so nothing new starts there, then every slot. See slotLockLines.
+//   (machine config pcLimits, default suite 5, repeat 1, capture 4, build 4; CI counts as a suite) and a bench takes the PC's
+//   gate.lock as it starts waiting, so nothing new starts there, then every slot. See slotLockLines. A repeat (T359: one
+//   test file run 20 times to prove it steady) waits in a line of its own, one at a time, so it never holds a suite place
+//   a merge check needs; it gets a suite's TEST_WORKERS (pcShare).
 // - Nothing a PC job starts outlives it (T117): the command runs in its own process group and session there, stopped
 //   whole when it ends, fails, or the ssh drops (the PC script watches its stdin, a pipe the laptop holds open), servers
 //   it started included; and a PC slot held by a job whose laptop side is gone is freed by the next job that wants one,
@@ -40,8 +42,17 @@
 //   prints nothing for an hour is answered by the PC's sshd all along); an ssh config's own keepalive is kept. A link that drops ends the job on the laptop with exit LOST_PC (76) and "lost the PC after N min"; its
 //   card stays, marked lost, so the board says so (jobs(), until the same tree starts another job or LOST_KEEP_H pass).
 //   The PC side stops itself when its sshd sees the channel close, or the next job reaps its slot (reapLines).
+// - Every PC job has a time limit (T360): 3 times its longest recent run, at least 20 minutes, 60 with no runs to go by
+//   (limitFor; machine config pcJobLimit); `--limit <min>` sets it, `--limit none` drops it. It counts from when the
+//   command starts on the PC, so a wait for a slot or an install there never uses it up. At the limit the PC side stops
+//   the command's whole group, frees its slot and exits LIMIT (124); heavy says so, exits 124 too, and the job's card
+//   stays, marked "limit", so the board says it was stopped at its limit, not that it failed. Laptop jobs have none.
 // - Each job finds HEAVY_MACHINE (pc|laptop) in its environment; a bench with --out leaves <out>/machine.json.
 // - Each run's time goes in <state>/heavy-times.jsonl; the last line of output gives the other machine's last time.
+//   A line (T376): {at, machine, kind, label, cmd, secs, code, card, branch, commit, dirty, tree, waitSecs, runSecs}.
+//   secs runs from the laptop slot to the end, as before; waitSecs is the wait for the laptop slot plus the PC slot,
+//   runSecs the rest (the PC side says when it has its slot: PC_SLOT_MARK). card is the branch's card, commit its HEAD,
+//   tree the content run (HEAD's plus the uncommitted changes), so a rerun of the same content is told (rerunPasses).
 // - PC set up but not answering: the job falls back to the laptop and the project's watch.json gets one run item until
 //   a probe gets an answer.
 // HEAVY_COMMIT=<ref> runs that commit instead of the working tree.
@@ -55,26 +66,33 @@ import { isMain, readJson, writeJson, localIso } from "./queue-lib.mjs";
 import { proc } from "./proc.mjs";
 import { PC_PUSH } from "./pre-push.mjs";
 import { ordinal } from "./board/waiting.mjs";
+import { branchCodes } from "./board/origins.mjs";
 
-export const KINDS = ["suite", "capture", "bench", "build"];
+export const KINDS = ["suite", "repeat", "capture", "bench", "build"];
 const GPU_KINDS = ["capture", "bench"];
 const FORWARD = ["TEST_ALL", "TEST_WORKERS", "CAPDIR"];
 
-/** `<label> [--kind k] [--on m] [--out dir] <command…>`; flags stop at the first word that isn't one. */
+/** `<label> [--kind k] [--on m] [--out dir] [--limit min|none] <command…>`; flags stop at the first word that isn't one.
+ *  `limit`: null (by the job's history), "none", or minutes. */
 export function parseArgs(argv) {
   const [label, ...rest] = argv;
-  if (!label) throw new Error("usage: ringmaster heavy <label> [--kind suite|capture|bench|build] [--on pc|laptop] [--out <dir>] <command…>");
-  const o = { label, kind: null, on: null, out: null, cmd: [] };
+  if (!label) throw new Error("usage: ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir>] [--limit <min>|none] <command…>");
+  const o = { label, kind: null, on: null, out: null, limit: null, cmd: [] };
   let i = 0;
   for (; i < rest.length; i += 2) {
     const flag = rest[i], value = rest[i + 1];
-    if (!["--kind", "--on", "--out"].includes(flag)) break;
+    if (!["--kind", "--on", "--out", "--limit"].includes(flag)) break;
     if (value === undefined) throw new Error(`ringmaster heavy: ${flag} needs a value`);
     o[flag.slice(2)] = value;
   }
   o.cmd = rest.slice(i);
   if (o.kind && !KINDS.includes(o.kind)) throw new Error(`ringmaster heavy: --kind is one of ${KINDS.join(", ")}`);
   if (o.on && !["pc", "laptop"].includes(o.on)) throw new Error("ringmaster heavy: --on is pc or laptop");
+  if (o.limit !== null && o.limit !== "none") {
+    const m = Number(o.limit);
+    if (!(m > 0) || !Number.isFinite(m)) throw new Error("ringmaster heavy: --limit is a number of minutes, or none");
+    o.limit = m;
+  }
   if (!o.cmd.length) throw new Error("ringmaster heavy: no command");
   return o;
 }
@@ -118,8 +136,13 @@ export function linkOpts(sshG = "") {
 /** heavy's exit when the PC's link dropped mid-job (T284): sysexits' EX_PROTOCOL, unused by heavy's other exits
  *  (2 usage, 75 couldn't start, 127 no such program) and by test runners. */
 export const LOST_PC = 76;
-/** How long a lost job's card stays on the board when nothing replaces it. */
+/** How long a lost job's card stays on the board when nothing replaces it (a limit's card too). */
 export const LOST_KEEP_H = 12;
+/** heavy's exit when the job ran past its limit and was stopped (T360): timeout(1)'s code. */
+export const LIMIT = 124;
+/** A card kept after its job ended, for the board: its link to the PC dropped ("lost", T284) or it was stopped at its
+ *  limit ("limit", T360). Its words are under the state's own key. */
+export const endedCard = (j) => j?.state === "lost" || j?.state === "limit";
 
 /** Looks at the PC over SSH: whether a host is set up at all, answers within 2 s, and what pc-provision recorded. */
 export function probePc() {
@@ -271,7 +294,8 @@ export function noteJob(fields, pid = process.pid) {
   fs.writeFileSync(f, JSON.stringify({ ...readJson(f, {}), ...fields, since: localIso(new Date()) }) + "\n");
   return f;
 }
-/** The live jobs' cards, each with its pid, and the lost ones' (T284: state "lost", its pid gone), kept LOST_KEEP_H. */
+/** The live jobs' cards, each with its pid, and the ended ones' (endedCard: lost or stopped at its limit, its pid
+ *  gone), kept LOST_KEEP_H. */
 export function jobs(now = Date.now()) {
   let names = [];
   try { names = fs.readdirSync(jobsDir()); } catch { return []; }
@@ -279,7 +303,7 @@ export function jobs(now = Date.now()) {
     const pid = Number(/^(\d+)\.json$/.exec(n)?.[1]);
     if (!pid) return [];
     const f = path.join(jobsDir(), n), j = readJson(f, null);
-    if (j?.state === "lost") {
+    if (endedCard(j)) {
       if (now - Date.parse(j.since) < LOST_KEEP_H * 3600_000 && j.tree) return [{ ...j, pid }];
       rm(f); return [];
     }
@@ -287,9 +311,9 @@ export function jobs(now = Date.now()) {
     return j?.tree ? [{ ...j, pid }] : [];
   });
 }
-/** A new job in `tree` takes down that tree's lost cards: its member has restarted it, or moved on. */
+/** A new job in `tree` takes down that tree's ended cards: its member has restarted it, or moved on. */
 export function clearLost(tree) {
-  for (const j of jobs()) if (j.state === "lost" && j.tree === tree) rm(path.join(jobsDir(), `${j.pid}.json`));
+  for (const j of jobs()) if (endedCard(j) && j.tree === tree) rm(path.join(jobsDir(), `${j.pid}.json`));
 }
 /** The line and the card's mark for a job whose link to the PC dropped after `secs`. */
 export const lostWords = (secs) => `lost the PC after ${Math.max(1, Math.round(secs / 60))} min`;
@@ -373,7 +397,8 @@ export function longSlots(list, memberOf = () => undefined, now = Date.now()) {
 const git = (args, opts = {}) => execFileSync("git", args, { encoding: "utf8", ...opts }).trim();
 const q = (s) => /^[\w@%+=:,./-]+$/.test(s) ? s : "'" + String(s).replace(/'/g, "'\\''") + "'";
 
-/** HEAD, or a commit of HEAD plus the uncommitted changes (untracked files too) that moves no ref and no index. */
+/** HEAD, or a commit of HEAD plus the uncommitted changes (untracked files too) that moves no ref and no index. `tree`
+ *  is that content's tree (T376: a rerun of the same content has the same tree). */
 export function snapshot(top) {
   const head = git(["rev-parse", "HEAD"], { cwd: top });
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "heavy-idx-"));
@@ -383,8 +408,8 @@ export function snapshot(top) {
     const env = { ...process.env, GIT_INDEX_FILE: idx };
     git(["add", "-A"], { cwd: top, env });
     const tree = git(["write-tree"], { cwd: top, env });
-    if (tree === git(["rev-parse", "HEAD^{tree}"], { cwd: top })) return { commit: head, dirty: false };
-    return { commit: git(["commit-tree", tree, "-p", head, "-m", "ringmaster heavy snapshot"], { cwd: top }), dirty: true };
+    if (tree === git(["rev-parse", "HEAD^{tree}"], { cwd: top })) return { commit: head, head, tree, dirty: false };
+    return { commit: git(["commit-tree", tree, "-p", head, "-m", "ringmaster heavy snapshot"], { cwd: top }), head, tree, dirty: true };
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
@@ -417,9 +442,20 @@ export const slotDir = (slot, r = repo()) => (slot ? `${r}-${slot}` : r);
 const slotRef = (slot) => (slot ? `run-${slot}` : "run");
 
 /** The kinds' caps on the PC (machine config `pcLimits`): how many of a kind run there at once. CI counts as a suite;
- *  a kind without a cap is bound only by the PC's slots; a bench always has the PC to itself. */
-export const DEFAULT_LIMITS = { suite: 5, capture: 4, build: 4 };
+ *  a kind without a cap is bound only by the PC's slots; a bench always has the PC to itself. A repeat check (T359)
+ *  has a line of its own, one at a time, counted in the PC's slots but never in the suite places. */
+export const DEFAULT_LIMITS = { suite: 5, repeat: 1, capture: 4, build: 4 };
 export const pcLimits = (m = MACHINE) => ({ ...DEFAULT_LIMITS, ...(m.pcLimits ?? {}) });
+
+/** A PC job's slot-lock options (slotLockLines) and its `shareThreads` (remoteScript): its kind's cap, at most the PC's
+ *  slots; a suite's or a repeat's workers (T357, T359) are the PC's threads over the suite cap, unless the caller set
+ *  TEST_WORKERS, so a repeat check doesn't go back to every thread. */
+export function pcShare({ kind, slots, project, env = {}, limits = pcLimits() }) {
+  const capOf = (k) => Math.max(1, Math.min(slots, Number(limits[k]) || slots));
+  const locks = { kind, slots, cap: capOf(kind), project };
+  const shareThreads = (kind === "suite" || kind === "repeat") && env.TEST_WORKERS === undefined ? capOf("suite") : 0;
+  return { locks, shareThreads };
+}
 
 /**
  * The PC-side locks a job takes before anything else, kept by the script's shell until the command ends. The laptop's
@@ -574,12 +610,12 @@ export function reapLines({ slots = 1, job = "", live = [] } = {}) {
  * locks, is never in that group.
  */
 export const guardLines = () => [
-  "job=; me=$$; watch=; tag=rmh-$$-$RANDOM$RANDOM",
+  "job=; me=$$; watch=; timer=; tag=rmh-$$-$RANDOM$RANDOM",
   // what carries the job's tag in its environment: what left the group and session (setsid, a daemon's double fork)
   "marked() { grep -lzsx \"RINGMASTER_HEAVY_TAG=$tag\" /proc/[0-9]*/environ 2>/dev/null | sed -n 's#^/proc/\\([0-9]*\\)/environ$#\\1#p' || :; }",
   // every kill may find nothing to kill: `|| :` keeps set -e from ending the script there
   'stopjob() { [ -n "$job" ] && [ "$job" != "$me" ] || return 0; kill -TERM -- "-$job" 2>/dev/null || :; pkill -TERM -s "$job" 2>/dev/null || :; kill -TERM $(marked) 2>/dev/null || :; local k; for ((k = 0; k < 50; k++)); do { pgrep -s "$job" >/dev/null || [ -n "$(marked)" ]; } || break; sleep 0.1; done; kill -KILL -- "-$job" 2>/dev/null || :; pkill -KILL -s "$job" 2>/dev/null || :; kill -KILL $(marked) 2>/dev/null || :; job=; }',
-  `trap 's=$?; stopjob; if [ -n "$watch" ]; then pkill -P "$watch" 2>/dev/null || :; kill "$watch" 2>/dev/null || :; fi; exit $s' EXIT`,
+  `trap 's=$?; stopjob; for w in $watch $timer; do pkill -P "$w" 2>/dev/null || :; kill "$w" 2>/dev/null || :; done; exit $s' EXIT`,
   "trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM",
   "exec {hin}<&0",
   '( cat <&$hin >/dev/null 2>&1; kill -TERM "$me" 2>/dev/null; sleep 10; kill -KILL "$me" 2>/dev/null ) >/dev/null 2>&1 & watch=$!',
@@ -588,20 +624,33 @@ export const guardLines = () => [
 /** The end of a PC job: the command in its own session and process group (setsid: a subshell started with & is never a
  *  group leader, so setsid doesn't fork and the group is $job), with the lock fds ($locks) and the ssh's stdin closed,
  *  so nothing it leaves behind can hold a slot. Each slot it marked gets the group in its .job. The script's shell keeps
- *  the locks, waits, stops whatever the command left in its group, and exits with the command's code. */
-export const runLines = (cmd) => [
+ *  the locks, waits, stops whatever the command left in its group, and exits with the command's code.
+ *  `limit` (seconds, T360): a timer, started with the command and holding no lock or stdin, sends the script USR1 at
+ *  the limit, only while the script is still its parent (a script killed outright leaves it orphaned: its pid may be
+ *  another process's by then); its trap says so and exits LIMIT, so the EXIT trap stops the command's group (and the timer, on any end)
+ *  and the slot's lock goes with the script. */
+export const runLines = (cmd, limit = 0) => [
   `( for n in $locks \${hin:-}; do eval "exec $n>&-"; done; export RINGMASTER_HEAVY_TAG="$tag"; exec setsid ${cmd.map(q).join(" ")} ) </dev/null & job=$!`,
   'for i in ${mine:-}; do echo "$jobid $$ ${mest:-} $job" > "$d/$i.job"; done',
+  ...(limit > 0 ? [
+    `trap 'echo "ringmaster heavy: the job ran past its limit (${minWords(limit)}); stopping it" >&2; exit ${LIMIT}' USR1`,
+    `( for n in $locks \${hin:-}; do eval "exec $n>&-"; done; t=$BASHPID; sleep ${Math.max(1, Math.round(limit))}; [ "$(ps -o ppid= -p "$t" | tr -d " ")" = "$me" ] && kill -USR1 "$me" ) </dev/null >/dev/null 2>&1 & timer=$!`,
+  ] : []),
   'rc=0; wait "$job" || rc=$?',
+  // the command ended by itself: a USR1 from here on is ignored, not taken for the limit
+  ...(limit > 0 ? ["trap '' USR1"] : []),
   "stopjob",
   'exit "$rc"',
 ];
+
+/** The line the PC side writes once it has its slot (T376), so the laptop tells the wait for it from the run. */
+export const PC_SLOT_MARK = "ringmaster heavy: got a pc slot; running";
 
 /** The script the PC runs: take a PC-side slot (`locks`, slotLockLines' options: a bench every slot), check out the
  *  pushed commit in the laptop slot's checkout, install if the lockfile changed, run the command. `shareThreads` (T357):
  *  the suite cap; the command gets TEST_WORKERS = the PC's threads (nproc) over it, at least 1, so the suites the cap
  *  lets run at once never ask for more threads than the PC has. */
-export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, label, job = "", live = [], r = repo(), install = CONFIG.heavy?.install, shareThreads = 0 }) {
+export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, label, job = "", live = [], r = repo(), install = CONFIG.heavy?.install, shareThreads = 0, limit = 0 }) {
   const dir = slotDir(slot, r);
   // the dependencies: the config's command (at the root), else by the lockfile there is, in the root and in each folder
   // one level down that has its own (ringmaster's board/, T331); run when any of those lockfiles changed
@@ -611,6 +660,7 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
     "set -e",
     ...guardLines(),
     ...slotLockLines({ label, job, live, ...locks }),
+    `echo ${q(PC_SLOT_MARK)} >&2`,
     'export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" >/dev/null',
     // ~/.local/bin, where Claude Code installs itself (plugin tests, T298): a plain ssh command's PATH lacks it
     // appended, so nvm's node and pnpm still come first
@@ -636,7 +686,7 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
   lines.push(`cd ${q(cwdRel || ".")}`);
   lines.push("export " + Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" "));
   if (shareThreads) lines.push(`w=$(( $(nproc) / ${shareThreads} )); export TEST_WORKERS=$(( w > 0 ? w : 1 ))`);
-  lines.push(...runLines(cmd));
+  lines.push(...runLines(cmd, limit));
   return lines.join("\n");
 }
 
@@ -659,20 +709,41 @@ function stopRunning(sig) {
   setTimeout(() => { if (running === c) try { c.kill("SIGKILL"); } catch {} }, STOP_GRACE_MS).unref();
 }
 
-/** Runs a program with the terminal's output, resolving with its exit code (Ctrl-C reaches the job too). */
-function run(bin, args, opts = {}) {
+/** Runs a program with the terminal's output, resolving with its exit code (Ctrl-C reaches the job too). `onMark`
+ *  (T376): stderr is piped and passed on unchanged, and onMark is called once when PC_SLOT_MARK first shows in it. */
+function run(bin, args, { onMark, ...opts } = {}) {
   return new Promise((resolve) => {
     if (stopped) return resolve(stopped);
     const c = spawn(bin, args, { stdio: "inherit", ...opts });
     running = c;
+    if (onMark && c.stderr) {
+      let tail = "", seen = false;
+      c.stderr.on("data", (b) => {
+        process.stderr.write(b);
+        if (seen) return;
+        tail = (tail + b.toString("utf8")).slice(-(PC_SLOT_MARK.length * 2));
+        if (tail.includes(PC_SLOT_MARK)) { seen = true; onMark(); }
+      });
+    }
     c.on("error", (e) => { if (running === c) running = null; console.error(`ringmaster heavy: ${bin}: ${e.message}`); resolve(127); });
     c.on("exit", (code, sig) => { if (running === c) running = null; resolve(code ?? (sig ? 128 + (os.constants.signals[sig] ?? 0) : 1)); });
   });
 }
 
-async function runPc(o, pc, top, slot, lostCard) {
-  // HEAVY_COMMIT: run that commit, not the working tree (ringmaster sync builds the board page of a given ref)
-  const snap = process.env.HEAVY_COMMIT ? { commit: git(["rev-parse", `${process.env.HEAVY_COMMIT}^{commit}`], { cwd: top }), dirty: false } : snapshot(top);
+/** What a job runs (snapshot): HEAVY_COMMIT's commit if set (ringmaster sync builds the board page of a given ref),
+ *  else the working tree. */
+function contentOf(top) {
+  if (!process.env.HEAVY_COMMIT) return snapshot(top);
+  const commit = git(["rev-parse", `${process.env.HEAVY_COMMIT}^{commit}`], { cwd: top });
+  return { commit, head: commit, tree: git(["rev-parse", `${commit}^{tree}`], { cwd: top }), dirty: false };
+}
+
+/** When the PC side said it had its slot (PC_SLOT_MARK), in ms; null until then (T376). */
+let pcSlotAt = null;
+/** When the ssh that waits for the PC slot started, after the snapshot, the push and the ssh setup, in ms (T376 review 1). */
+let pcLinkAt = null;
+
+async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(top)) {
   // the project's bare repo on the PC, made on first use
   const r = repo(), url = `${host()}:${r}.git`;
   // the push check passes this push, to this URL only, when its host is the machine config's pc (T310)
@@ -685,19 +756,18 @@ async function runPc(o, pc, top, slot, lostCard) {
   for (const k of names) if (process.env[k] !== undefined) env[k] = process.env[k];
   const out = o.out ? outPaths(top, o.out, slotDir(slot)) : null;
   const slots = Math.max(1, Number(pc.slots) || 1), kind = o.kind || "job";
-  const locks = { kind, slots, cap: Math.max(1, Math.min(slots, Number(pcLimits()[kind]) || slots)), project: r };
-  // a suite's workers (T357): the PC's threads over the suite cap, worked out there, unless the caller set TEST_WORKERS
-  const shareThreads = o.kind === "suite" && env.TEST_WORKERS === undefined ? locks.cap : 0;
+  const { locks, shareThreads } = pcShare({ kind, slots, project: r, env });
   // this job and the laptop's other live jobs, by "<host>:<pid>", so the PC can free a slot whose job is gone (T117)
-  const me = `${os.hostname()}:${process.pid}`, live = jobs().filter((j) => j.pid !== process.pid && j.state !== "lost").map((j) => `${os.hostname()}:${j.pid}`);
-  const script = remoteScript({ cwdRel: path.relative(top, process.cwd()), cmd: o.cmd, env, out, slot, locks, label: o.label, job: me, live, shareThreads });
+  const me = `${os.hostname()}:${process.pid}`, live = jobs().filter((j) => j.pid !== process.pid && !endedCard(j)).map((j) => `${os.hostname()}:${j.pid}`);
+  const script = remoteScript({ cwdRel: path.relative(top, process.cwd()), cmd: o.cmd, env, out, slot, locks, label: o.label, job: me, live, shareThreads, limit: limit?.secs ?? 0 });
   // ssh's stdin: a pipe kept open and never written, so the PC sees it end when this process or its ssh does (guardLines);
   // ssh's own messages go to a log (-E), so a dropped link (T284) is told from a command that exits 255, then shown
   const sshLog = path.join(lockDir(), `heavy-ssh-${process.pid}.log`);
   rm(sshLog);
   const t0 = Date.now();
   const link = linkOpts(spawnSync(sshBin(), ["-G", host()], { encoding: "utf8" }).stdout ?? "");
-  let code = await run(sshBin(), [...SSH_OPTS, ...link, "-E", sshLog, host(), "bash -c " + q(script)], { stdio: ["pipe", "inherit", "inherit"] });
+  pcLinkAt = Date.now();
+  let code = await run(sshBin(), [...SSH_OPTS, ...link, "-E", sshLog, host(), "bash -c " + q(script)], { stdio: ["pipe", "inherit", "pipe"], onMark: () => { pcSlotAt = Date.now(); } });
   let said = "";
   try { said = fs.readFileSync(sshLog, "utf8"); } catch {}
   rm(sshLog);
@@ -706,8 +776,15 @@ async function runPc(o, pc, top, slot, lostCard) {
   if (linkLost(code, said)) {
     const words = lostWords((Date.now() - t0) / 1000);
     console.error(`ringmaster heavy: ${words}: the link dropped, so the job's state there is unknown. Check the PC answers (ssh ${host()} uptime), then run it again. Exit ${LOST_PC}.`);
-    lostCard?.(words);
+    endCard?.("lost", words);
     return LOST_PC;
+  }
+  // stopped at its limit on the PC (T360): the PC side said so and has stopped it and freed its slot. Its own exit 124
+  // before the limit could have passed (this side's time includes the PC's slot wait and install) keeps its code.
+  if (limit && code === LIMIT && Date.now() - t0 >= limit.secs * 1000) {
+    console.error(`ringmaster heavy: stopped at its limit of ${limit.words}. The PC side is stopped and its slot free. See why it ran long; if it needs longer, run it again with --limit <min> (or --limit none). Exit ${LIMIT}.`);
+    endCard?.("limit", `stopped at its ${minWords(limit.secs)} limit`);
+    return LIMIT;
   }
   if (out) {
     fs.mkdirSync(out.local, { recursive: true });
@@ -724,6 +801,55 @@ export function pastRuns() {
   try { return fs.readFileSync(timesFile(), "utf8").trim().split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }); } catch { return []; }
 }
 export const fmt = (s) => s >= 60 ? `${Math.floor(s / 60)}m${String(Math.round(s % 60)).padStart(2, "0")}s` : `${s.toFixed(1)}s`;
+
+/** The PC job limit's settings (T360; machine config `pcJobLimit` overrides each): `times` its longest recent run, at
+ *  least `floorMin`, `defaultMin` with no runs to go by. */
+export const JOB_LIMIT = { times: 3, floorMin: 20, defaultMin: 60 };
+const minWords = (secs) => (secs < 60 ? `${Math.round(secs)} s` : `${Math.round(secs / 60)} min`);
+/**
+ * A PC job's time limit (T360), from its project's past runs (pastRuns: oldest first): `times` the longest of the last
+ * 5 PC runs with its label and kind, else with its command and kind, else the longest of its kind's last 20 (a kind
+ * mixes one-file runs with whole suites, so its longest, not its middle), at least `floorMin`; `defaultMin` with none
+ * (a job with no kind, or a new one). A run counts when it ran to its end: not lost (255, 76), stopped (124, 128 and up)
+ * or unrun (126, 127). The longest, not the median: under load the same suite runs 3 to 5 times its quiet length, and a
+ * limit from its quiet runs would stop good ones (the T360 report). `--limit` (`limit`): minutes, or "none".
+ * Returns { secs, words } or null for none.
+ */
+export function limitFor(runs, { label, kind = null, cmd = "" }, limit = null, cfg = { ...JOB_LIMIT, ...(MACHINE.pcJobLimit ?? {}) }) {
+  if (limit === "none") return null;
+  if (typeof limit === "number") return { secs: limit * 60, words: `${minWords(limit * 60)}, from --limit` };
+  const done = (runs ?? []).filter((r) => r?.machine === "pc" && Number.isFinite(r.secs) && Number.isInteger(r.code) && r.code < LIMIT && r.code !== LOST_PC);
+  const sameKind = (r) => (r.kind ?? null) === (kind ?? null);
+  const pools = [
+    [done.filter((r) => r.label === label && sameKind(r)).slice(-5), "its label's last"],
+    [done.filter((r) => r.cmd === cmd && sameKind(r)).slice(-5), "its command's last"],
+    [kind ? done.filter(sameKind).slice(-20) : [], `the last`],
+  ];
+  const [pool, whose] = pools.find(([p]) => p.length) ?? [[], ""];
+  if (!pool.length) return { secs: cfg.defaultMin * 60, words: `${cfg.defaultMin} min, the default: no ${kind ?? "kindless"} runs to go by` };
+  const longest = Math.max(...pool.map((r) => r.secs)), secs = Math.max(cfg.floorMin * 60, cfg.times * longest);
+  const of = `${whose} ${pool.length}${whose === "the last" ? ` ${kind}` : ""} run${pool.length > 1 ? "s" : ""}`;
+  return { secs, words: `${minWords(secs)}: ${cfg.times}× the longest of ${of} (${minWords(longest)})${secs > cfg.times * longest ? `, raised to the ${cfg.floorMin} min floor` : ""}` };
+}
+
+/** A times line's T376 fields: the card (from the branch), the commit run (HEAD; `dirty` when the tree had uncommitted
+ *  changes) and its tree, and the seconds waited (the laptop slot from `asked` to `t0`, then the PC slot from `linkAt`,
+ *  the ssh's start, until `slotAt` when the PC side said so) apart from the seconds running. The snapshot, the push and
+ *  the ssh setup before `linkAt` count as running (review 1), as does the whole of t0..end with no PC mark. */
+export function timesFields({ branch = "", snap = null, asked, t0, linkAt = null, slotAt = null, end }) {
+  const from = linkAt && linkAt >= t0 ? linkAt : t0;
+  const pcWait = slotAt && slotAt >= from && slotAt <= end ? slotAt - from : 0;
+  const r = (ms) => Math.round(ms / 100) / 10;
+  return {
+    card: branch ? branchCodes(branch)[0] ?? null : null,
+    branch: branch || null,
+    commit: snap?.head ?? null,
+    dirty: snap?.dirty ?? null,
+    tree: snap?.tree ?? null,
+    waitSecs: r(Math.max(0, t0 - asked) + pcWait),
+    runSecs: r(end - t0 - pcWait),
+  };
+}
 
 /** Records the run and returns the closing line: this time, beside the other machine's last time for the same command. */
 export function recordTime(entry) {
@@ -810,22 +936,31 @@ async function main() {
   // a lost card (T284) outlives the process, for the board; this job's start takes down the tree's earlier lost ones
   let lost = false;
   try { clearLost(top || process.cwd()); const card = noteJob({ tree: top || process.cwd(), label: o.label, kind: o.kind, machine: machines[0], state: "waiting", ...(branch ? { branch } : {}), ...(head ? { head } : {}) }); process.on("exit", () => { if (!lost) rm(card); }); } catch {}
-  const lostCard = (words) => { try { noteJob({ state: "lost", lost: words }); lost = true; } catch {} };
+  // a card kept after the job ends (endedCard): "lost" (T284) or "limit" (T360), its words under that key
+  const endCard = (state, words) => { try { noteJob({ state, [state]: words }); lost = true; } catch {} };
+  const asked = Date.now();
   const got = await acquire(machines, slotsOf, o.label, o.kind === "bench").catch((e) => { if (e.gaveUp) giveUp(); throw e; });
   console.log(`on ${got.machine}: ${got.machine === c.machine ? c.reason : "pc busy" + (o.kind ? `, ${o.kind}` : "")}`);
   if (got.machine === "pc" && !o.out) console.error("ringmaster heavy: no --out, so only the output and exit code come back; files the job writes stay on the pc");
+  // its limit on the PC (T360), from this project's past runs, said once so a member knows before it bites
+  const limit = got.machine === "pc" ? limitFor(pastRuns(), { label: o.label, kind: o.kind, cmd: o.cmd.join(" ") }, o.limit) : null;
+  if (got.machine === "pc") console.error(limit ? `ringmaster heavy: limit ${limit.words} (--limit <min> or --limit none to change it)` : "ringmaster heavy: no limit (--limit none)");
   for (const sig of Object.keys(STOP_CODES)) process.on(sig, () => stopRunning(sig));
   const release = got.release;
   c.machine = got.machine;
   try { noteJob({ machine: got.machine, state: "running" }); } catch {}
   const t0 = Date.now();
+  // what runs (T376: its card, commit and tree go on the times line); a failure here leaves them off, never the run
+  let snap = null;
+  try { if (top) snap = contentOf(top); } catch {}
   let code;
   try {
-    code = c.machine === "pc" ? await runPc(o, pc, top, got.slot, lostCard) : await run(o.cmd[0], o.cmd.slice(1), { env: { ...process.env, HEAVY_MACHINE: "laptop" } });
+    code = c.machine === "pc" ? await runPc(o, pc, top, got.slot, endCard, limit, snap ?? undefined) : await run(o.cmd[0], o.cmd.slice(1), { env: { ...process.env, HEAVY_MACHINE: "laptop" } });
     if (stopped) code = stopped;
     if (o.kind === "bench" && o.out && !stopped) tagBench(path.resolve(o.out), c.machine, { ...(top ? { commit: git(["rev-parse", "HEAD"], { cwd: top }) } : {}), ...(c.machine === "pc" && pc.renderer ? { renderer: pc.renderer } : {}) });
   } finally { release(); }
-  console.log(recordTime({ at: new Date().toISOString(), machine: c.machine, kind: o.kind, label: o.label, cmd: o.cmd.join(" "), secs: (Date.now() - t0) / 1000, code }));
+  const end = Date.now();
+  console.log(recordTime({ at: new Date().toISOString(), machine: c.machine, kind: o.kind, label: o.label, cmd: o.cmd.join(" "), secs: (end - t0) / 1000, code, ...timesFields({ branch, snap, asked, t0, linkAt: pcLinkAt, slotAt: pcSlotAt, end }) }));
   process.exit(code);
 }
 

@@ -4,19 +4,28 @@
 // core/reply.mjs). Nothing reads it yet; the release snapshot (M4) will.
 //
 //   {at, kind: "answered", id, code, asked, answered, merge, rec, tag, approved}
-//   {at, kind: "back", code, member, branch}
+//   {at, kind: "back", code, member, branch, why}     why (T376): BACK_WHY, `--why` on `ringmaster reply --back`
+//   {at, kind: "back", code, member, branch, why: "conflict", notice: "rebase"}   the harness's own "main moved, rebase"
+//                                                     notice (core/notices.mjs): a round, but not the PM's send-back
+//
+// Refusals (T376): each time the PM's stop check (core/pm-guard.mjs) or the tool check (core/tool-guard.mjs) refuses,
+// one line per rule that refused, `rule` a fixed name from REFUSAL_RULES, never the message.
+//
+//   {at, kind: "refused", role: "pm" | "member", who, rule}
 //
 // Breakages (T180, M3): a merged fix's area and what it fixes (`ringmaster done` and `ringmaster merge`, which refuse a
 // fix without --area), and each incident as it's raised (core/suite.mjs: main red; core/watchdog.mjs: a stuck PM, a
 // member alarm, board restarts; core/board/server.mjs: a page's error report).
 //
 //   {at, kind: "repair", code, area, fixes, line}     fixes: the code it repairs, "old", or null
-//   {at, kind: "incident", area, what}
+//   {at, kind: "incident", area, what, type?}        type (T376): INCIDENT_TYPES; one logged before it is read from
+//                                                     its words (incidentType)
 //
 // Pull requests (T321): each merge PR on the dev repository opened, merged and closed (core/pr.mjs); the board counts
 // them per day, week and month (core/board/prs.mjs).
 //
 //   {at, kind: "pr", action: "opened" | "merged" | "closed", branch, number, url, codes}
+// Each mirrors a merge already counted, so the release snapshot (core/metrics.mjs) leaves them out (T375, T376).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -40,6 +49,88 @@ export function append(dataDir, event) {
   }
 }
 
+
+/** The PM's send-backs logged in `dataDir` for `branch` (T179: {kind: "back", branch}), oldest first; the harness's
+ *  rebase notices (T376, `notice`) aren't the PM's. */
+export function sendBacks(dataDir, branch) {
+  let lines = [];
+  try { lines = fs.readFileSync(eventsFile(dataDir), "utf8").split("\n"); } catch {}
+  return lines.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(e => e?.kind === "back" && e.branch === branch && !e.notice);
+}
+
+/** Why work went round again (T376, T375's metric 2): `ringmaster reply --back --why <one>`; review when none is given. */
+export const BACK_WHY = ["review", "conflict", "pictures", "designer", "checks"];
+
+/**
+ * Every rule that refuses (T376, T375's metric 1): its fixed name, and what it stops. The one list: pm-guard.mjs and
+ * tool-guard.mjs name each refusal from it, and the tests hold each name they use to it. A rule's own count is the
+ * number that says whether a change to it worked.
+ */
+export const REFUSAL_RULES = {
+  // the PM's stop check (core/pm-guard.mjs): role pm
+  "answer-waiting": "the designer answered on the board and the PM hasn't acted on it",
+  "answer-parked-late": "an answer the PM parked over 2 hours ago",
+  "release-answer": "the designer answered a Cut <v> run item",
+  "member-ask": "a member's question or blocker with no answer",
+  "board-stale": "the board is stale and a member runs with no now",
+  "no-category": "a queued card with no category",
+  "queued-no-reason": "a queued card waiting with no hold",
+  "hold-drift": "a hold's reason names cards its --after doesn't list",
+  "look-gate": "a look on the board fails its gate",
+  "doorbell-behind": "the doorbell runs an older harness version",
+  "project-guard": "a project's own stop check (config extraGuards)",
+  "watch-alarm": "a watchdog alarm not yet raised to the PM",
+  "context-cap": "the PM's context is over a cap",
+  "promise": "a promise in chat (from now on, going forward, I should have)",
+  "ask-in-chat": "an ask left in chat, not on the queue",
+  "ask-off-topic": "an /ask answer that turns to other news",
+  // the tool check (core/tool-guard.mjs): role pm or member, by whose session
+  "asker-tools": "the asker reaching past its read-only tools",
+  "ask-background": "a background sub-agent on an /ask turn",
+  "agent-not-read-only": "the PM starting a sub-agent that edits",
+  "agents-max": "the PM over its running sub-agents",
+  "ask-in-terminal": "the PM's AskUserQuestion",
+  "idle-notice": "the PM asking for idle notices",
+  "reviewer-writes": "the reviewer writing",
+  "brief-by-hand": "a new brief written by hand, not ringmaster new-task",
+  "board-by-hand": "team-status.json written by hand",
+  "releases-by-hand": "releases.json written by hand",
+  "gate-chain": "ringmaster ask, looks add, merge or withdraw piped or chained",
+  "push-other-main": "a push onto another project's main",
+  "push-private": "a push the private-data check refuses",
+  "merge-moved": "a git merge of a branch moved since its recorded head",
+  "bare-codex": "codex exec outside ringmaster codex",
+  "agents-folder": "an agy member writing its .agents/ folder",
+  "sets-pm-env": "a member setting RINGMASTER_PM",
+  "unbounded-wait": "a wait with no end",
+  "pm-runs-checks": "the PM running tests or a typecheck",
+  "laptop-nested": "a laptop-slot run inside ringmaster laptop",
+  "browser-as-suite": "a browser script booked as a suite or with no kind",
+  "repeat-as-suite": "a repeat check booked as a suite or with no kind",
+  "laptop-slot": "a typecheck or lint outside ringmaster laptop",
+  "suite-on-laptop": "a whole suite on the laptop",
+  "test-on-laptop": "a test run on the laptop",
+  "build-on-laptop": "a build on the laptop",
+  "browser-on-laptop": "a headless browser on the laptop",
+  "config-deny": "a run the project's wholeSuite.deny names",
+};
+
+/**
+ * Appends one refused event per rule in `rules` (T376): {kind: "refused", role, who, rule}. Never throws and never
+ * prints: it runs inside the refusal, which goes out whatever happens here. A name not in REFUSAL_RULES is skipped.
+ * Returns how many were written.
+ */
+export function refused(dataDir, role, who, rules) {
+  try {
+    if (!dataDir) return 0;
+    const names = [...new Set([].concat(rules))].filter(r => Object.hasOwn(REFUSAL_RULES, r));
+    if (!names.length) return 0;
+    const at = new Date().toISOString();
+    fs.mkdirSync(`${dataDir}/metrics`, { recursive: true });
+    fs.appendFileSync(eventsFile(dataDir), names.map(rule => JSON.stringify({ at, kind: "refused", role, who: who || null, rule }) + "\n").join(""));
+    return names.length;
+  } catch { return 0; }
+}
 
 /** True when the log in `dataDir` already has a repair event for card `code` (T180: `done --edit` logs one once). */
 export function hasRepair(dataDir, code) {
@@ -87,8 +178,23 @@ const decideCode = (line) => /\(([^()]*)\)[\s.]*$/.exec(String(line ?? ""))?.[1]
  *  D-pmdoc's was logged as null), else null. */
 export const repairEvent = (line, code, { area, fixes, category }) => ({ kind: "repair", code: code ?? decideCode(line), area, fixes: fixes ?? null, line, ...(category ? { category } : {}) });
 
-/** Appends an incident (T180) in `area` saying `what`. Never throws, as append. */
-export const incident = (dataDir, area, what) => append(dataDir, { kind: "incident", area, what });
+/** Appends an incident (T180) in `area` saying `what`, of `type` (T376: INCIDENT_TYPES) when the caller knows it. Never
+ *  throws, as append. */
+export const incident = (dataDir, area, what, type) => append(dataDir, { kind: "incident", area, what, ...(type ? { type } : {}) });
+
+/** An incident's kinds (T376, T375: one sum said nothing): they mean different things and move for different reasons. */
+export const INCIDENT_TYPES = ["main-red", "board-restart", "page-error", "member-alarm", "pm-stuck", "other"];
+/** Incident `e`'s type: its own, else read from its words (the ones logged before types were). */
+export function incidentType(e) {
+  if (INCIDENT_TYPES.includes(e?.type)) return e.type;
+  const w = String(e?.what ?? "");
+  if (/^main red\b/.test(w)) return "main-red";
+  if (/\brestarted (once|\d+ times)\b/.test(w)) return "board-restart";
+  if (/^client (error|render)\b/.test(w)) return "page-error";
+  if (/^W-pm-/.test(w)) return "pm-stuck";
+  if (/^W-[\w.-]+: /.test(w)) return "member-alarm";
+  return "other";
+}
 
 /** The data folder of the machine's Ringmaster checkout (`source` in the machine config), whose log takes the incidents
  *  of what the whole machine shares (the board server and its service), or "" when none is set. */
@@ -122,12 +228,12 @@ export function countHandover() {
  * the next tick. A lower count (a reboot resets it) starts again.
  * The first tick (no `prev.raised`, as after a deploy) only seeds what's already raised: those aren't new raises.
  * `board` names the service and its count in the line (a Mac's launchd agent and its runs, T272).
- * Returns { incidents: [{area, what}], keep } with `keep` the next tick's `prev`.
+ * Returns { incidents: [{area, what, type}], keep } with `keep` the next tick's `prev`.
  */
 export function watchIncidents(prev, raised, restarts, handovers = null, board = { name: "ringmaster-board.service", count: "NRestarts" }) {
   const first = !Array.isArray(prev?.raised);
   const was = new Set(first ? raised.map(r => r.id) : prev.raised);
-  const incidents = raised.filter(r => !was.has(r.id)).map(r => ({ area: "harness", what: `${r.id}: ${r.title}` }));
+  const incidents = raised.filter(r => !was.has(r.id)).map(r => ({ area: "harness", what: `${r.id}: ${r.title}`, type: /^W-pm-/.test(r.id) ? "pm-stuck" : "member-alarm" }));
   const last = Number.isInteger(prev?.restarts) ? prev.restarts : null;
   const lastH = Number.isInteger(prev?.handovers) ? prev.handovers : null;
   const nowH = Number.isInteger(handovers) ? handovers : lastH;
@@ -138,7 +244,124 @@ export function watchIncidents(prev, raised, restarts, handovers = null, board =
     const handed = lastH !== null && nowH > lastH ? Math.min(nowH - lastH, rise) : 0;
     if (usedH !== null) usedH += handed;
     const n = rise - handed;
-    if (n > 0) incidents.push({ area: "board", what: `${board.name} restarted ${n === 1 ? "once" : `${n} times`} (${board.count} ${last} → ${restarts}${handed ? `, less ${handed} handover${handed === 1 ? "" : "s"} to a new version` : ""})` });
+    if (n > 0) incidents.push({ area: "board", what: `${board.name} restarted ${n === 1 ? "once" : `${n} times`} (${board.count} ${last} → ${restarts}${handed ? `, less ${handed} handover${handed === 1 ? "" : "s"} to a new version` : ""})`, type: "board-restart" });
   } else if (Number.isInteger(restarts) && last !== null && restarts < last) usedH = nowH;
   return { incidents, keep: { raised: raised.map(r => r.id), restarts: Number.isInteger(restarts) ? restarts : last, ...(usedH !== null ? { handovers: usedH } : {}) } };
+}
+
+/* ---------------- what happened to each alarm (T376, D-T375b, T375's row 5) ---------------- */
+
+/** An alarm's type from its id: a member's alarm (W-<name>) is `member`, the rest their id less `W-` and a trailing
+ *  number (W-pm-prompt → pm-prompt, W-release → release, W-slot-123 → slot). */
+export const alarmType = (id, member = false) => (member ? "member" : String(id).replace(/^W-/, "").replace(/-\d+$/, ""));
+
+/**
+ * The alarms that ended since the last tick, and what to keep for the next. `prev` is the last keep ({ open: { id:
+ * { since, type } } }), `active` the alarms on now ([{ id, type }]), `bell` the bell's lines. An alarm ends when its id
+ * leaves `active` (`bell` may be a function returning them, read only when one ended): `acted` when a board action named it while it was up (a bell line with its id other than a dismiss;
+ * a release cut for the release warning), else `not-now` when the designer dismissed it, else `cleared`. The first
+ * reading (no `open` kept) only seeds: alarms already up have no known start. Returns { ends: [{ id, type, outcome,
+ * since }], keep }.
+ */
+export function alarmEnds(prev, active, bell, now = new Date().toISOString()) {
+  const first = !prev?.open || typeof prev.open !== "object";
+  const open = first ? {} : prev.open;
+  const on = new Map(active.map(a => [a.id, a]));
+  const ends = [];
+  let lines = null;
+  for (const [id, o] of Object.entries(open)) {
+    // an alarm already up at the seeding reading has no known start: it ends with no event
+    if (on.has(id) || !o?.since) continue;
+    lines ??= (typeof bell === "function" ? bell() : bell) ?? [];
+    const during = lines.filter(b => b?.at && b.at >= o.since && b.at <= now);
+    const acted = during.some(b => (b.id === id && b.kind !== "dismiss") || (id === "W-release" && b.kind === "release-go"));
+    const waved = during.some(b => b.id === id && b.kind === "dismiss");
+    ends.push({ id, type: o.type, outcome: acted ? "acted" : waved ? "not-now" : "cleared", since: o.since });
+  }
+  const keep = { open: Object.fromEntries(active.map(a => [a.id, open[a.id] ?? { since: first ? null : now, type: a.type }])) };
+  return { ends, keep };
+}
+
+/* ---------------- watching whether each change helps (T374, D-T374) ---------------- */
+//
+// A brief names the number its change should lower on a line of its own above Settled:, `Watch: <signal>` (one or two,
+// comma-separated). `ringmaster merge` keeps it with the change, and a week after the merge the comparison
+// (core/metrics.mjs, watchResult) sets that number per merged card for the week before against the week after:
+//
+//   {at, kind: "watch", code, signals: ["back conflict"], merged, merge}       at the merge (core/merge.mjs)
+//   {at, kind: "watch-result", code, signal, result, before, after, cardHours, pmReplies}   once, when its week is up
+//                                                     (the check-in, core/checkin.mjs); result: WATCH_RESULTS
+
+/**
+ * Every signal a change can watch (T374): its name, what it counts, and the word it takes after it (none, or one of a
+ * list). The one list: the brief's Watch line, the merge and the comparison all read it, and PM.md names it. Each
+ * counts a problem, so lower is better. `perCard: false` is a median already (the designer's answer time), not a rate.
+ */
+export const WATCH_SIGNALS = {
+  refused: { what: "refusals (refused events); refused <rule>: that rule's own, the best signal for a rule change", args: () => Object.keys(REFUSAL_RULES) },
+  back: { what: "rounds: send-backs and rebase notices (back events); back <why>: that why's", args: () => BACK_WHY },
+  "check minutes": { what: "minutes of checks run (heavy's suite and repeat runs)" },
+  "rerun-pass": { what: "checks that went green on a rerun of the same tree (unsteady tests)" },
+  repair: { what: "fixes merged (repair events); repair <area>: that area's", args: () => AREAS },
+  incident: { what: "alarms: main red, board restarts, page errors, silent members, a stuck PM (incident events); incident <type>: that type's", args: () => INCIDENT_TYPES },
+  "answered minutes": { what: "the designer's answer time: the median minutes from asked to answered", perCard: false },
+};
+/** A change's result once its week is up; "waiting" until then. */
+export const WATCH_RESULTS = ["better", "same", "worse", "too few"];
+/** Days in each week of the comparison. */
+export const WATCH_DAYS = 7;
+
+/** Signal `text` in its plain form ("back conflict"), or null when it isn't one of WATCH_SIGNALS (with its word). */
+export function parseSignal(text) {
+  const t = String(text ?? "").replace(/[`*]/g, "").trim().toLowerCase().replace(/\s+/g, " ");
+  if (Object.hasOwn(WATCH_SIGNALS, t)) return t;
+  const m = /^(\S+) (\S+)$/.exec(t);
+  const s = m && Object.hasOwn(WATCH_SIGNALS, m[1]) ? WATCH_SIGNALS[m[1]] : null;
+  return s?.args && s.args().includes(m[2]) ? t : null;
+}
+
+/** A brief's fields, where a one-paragraph brief's `Watch:` ends (its Done = ends at Watch: too, brief-checks.mjs). */
+const FIELD_AFTER = /\s(?:\*\*)?(?:Target|Touches|Not this|Steps|Stop if|Settled|Report|Codex|Typecheck|Dry run)(?:\*\*)?\s?:|\s(?:\*\*)?Done =/;
+
+/** The brief's `Watch:` field, above its Settled:: { signals, bad } (bad: the words that name no signal; a placeholder
+ *  "<…>" is neither), or null when it has none. On a line of its own, or after any space in a one-paragraph S brief
+ *  ("Fix x. Watch: back conflict. Touches: …"), where it ends at the next field. */
+export function readWatch(text) {
+  // Settled: is its own line (new-task writes it), never cut at a mention of it in a sentence
+  const top = String(text ?? "").split(/^(?:\*\*)?Settled:/m)[0];
+  const m = /(?:^|\s)(?:\*\*)?Watch:(?:\*\*)?[ \t]*(.*)$/m.exec(top);
+  if (!m) return null;
+  // the template's placeholder line ("<the number …>") isn't filled in yet
+  if (/^</.test(m[1].trim())) return { signals: [], bad: [] };
+  const end = FIELD_AFTER.exec(m[1]);
+  const value = (end ? m[1].slice(0, end.index) : m[1]).trim().replace(/\.$/, "");
+  const words = value.split(/[,;]/).map(w => w.trim()).filter(Boolean);
+  const signals = [], bad = [];
+  // the template's placeholder ("<signal>") is no signal and no mistake: the line isn't filled in yet
+  for (const w of words.filter(x => !/^<[^>]*>$/.test(x))) { const s = parseSignal(w); if (s) { if (!signals.includes(s)) signals.push(s); } else bad.push(w); }
+  return { signals, bad };
+}
+
+/** The signal list in words, for a warning or the playbook: "refused <rule>, back <why>, check minutes, …". */
+export const signalNames = () => Object.entries(WATCH_SIGNALS).map(([k, s]) => (s.args ? `${k} [${k === "refused" ? "rule" : k === "back" ? "why" : k === "repair" ? "area" : "type"}]` : k)).join(", ");
+
+/** The watched changes whose week is up at `now` (ms) with a signal not yet compared: [{ code, signal, merged, merge }],
+ *  from the log's `events`. */
+export function dueWatches(events, now = Date.now()) {
+  const done = new Set(events.filter(e => e?.kind === "watch-result").map(e => `${e.code}\u0000${e.signal}`));
+  const out = [];
+  for (const e of events) {
+    if (e?.kind !== "watch" || !Array.isArray(e.signals)) continue;
+    const t = Date.parse(e.merged ?? e.at);
+    if (!Number.isFinite(t) || t + WATCH_DAYS * 86_400_000 > now) continue;
+    for (const signal of e.signals) if (!done.has(`${e.code}\u0000${signal}`)) out.push({ code: e.code, signal, merged: e.merged ?? e.at, merge: e.merge ?? null });
+  }
+  return out;
+}
+
+/** The log's events in `dataDir`, parsed; [] when it can't be read. */
+export function readEvents(dataDir) {
+  let text = "";
+  try { text = fs.readFileSync(eventsFile(dataDir), "utf8"); } catch { return []; }
+  return text.split("\n").map(l => { try { return l ? JSON.parse(l) : null; } catch { return null; } }).filter(Boolean);
 }

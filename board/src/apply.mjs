@@ -1,6 +1,9 @@
 // The board's actions applied to a BoardState in memory: the way core/board/actions.mjs applies them to the data files.
 // Shared by the demo build (a preview with no server) and the e2e fixture server. Pure: returns a new state, or an error.
 //   apply(state, action, now?) → { state } | { error }
+import { parseOptions, pickOf } from '../../core/board/options.mjs';
+/** The turn at which an Ask thread becomes a brainstorm (T406 step 3): as core/board/questions.mjs BRAINSTORM_TURN. */
+export const BRAINSTORM_TURN = 3;
 /** A thread's last question (T105): its last response, or the question itself. */
 export const lastOf = (q) => q.thread?.at(-1) ?? q;
 
@@ -23,12 +26,15 @@ export function pmAnswer(state, id, text, now = new Date().toISOString()) {
     s.todo.push({ at: now, text, id: 'T' + s.ids.last.T, question: root.id, ...(root.images?.length ? { images: root.images } : {}) });
     return { ...s, at: now };
   }
-  if (root.writingTask) {
-    delete root.writingTask;
+  // a Make a study (T406) as a Make a task: queued as research, saying it is a study
+  for (const [flag, made] of [['writingTask', 'task'], ['writingStudy', 'study']]) {
+    if (!root[flag]) continue;
+    delete root[flag];
     s.ids.last.T++;
-    if (root.brainstorm) listOn('tasks', 'T' + s.ids.last.T);
-    else { root.task = 'T' + s.ids.last.T; root.archived ??= now; }
-    s.next.push({ at: now, text, id: 'T' + s.ids.last.T, question: root.id, ...(root.images?.length ? { images: root.images } : {}) });
+    if (root.brainstorm) listOn(made === 'task' ? 'tasks' : 'studies', 'T' + s.ids.last.T);
+    else { root[made] = 'T' + s.ids.last.T; root.archived ??= now; }
+    const said = made === 'study' && !/\bstud(y|ies)\b/i.test(text) ? `Study: ${text}` : text;
+    s.next.push({ at: now, text: said, id: 'T' + s.ids.last.T, question: root.id, ...(made === 'study' ? { category: 'research' } : {}), ...(root.images?.length ? { images: root.images } : {}) });
     return { ...s, at: now };
   }
   const last = lastOf(root);
@@ -65,19 +71,30 @@ export function apply(state, a, now = new Date().toISOString()) {
       break;
     }
     case 'task': {
-      // New task (T251): straight to the end of Queued, numbered as any card
+      // New task (T251, T408): straight to the end of Queued, numbered as any card
       const text = String(a.text ?? '').trim();
       if (!text) return { error: 'an empty task' };
       if (text.length > 2000) return { error: 'This task is too long (2,000 characters at most)' };
       if ((a.images ?? []).length > 4) return { error: 'A to-do holds 4 images at most' };
+      const agent = a.agent === undefined || a.agent === '' || a.agent === 'claude' ? undefined : a.agent === 'agy' ? 'agy' : null;
+      if (agent === null) return { error: `unknown agent ${JSON.stringify(a.agent)}` };
+      const rawModel = typeof a.model === 'string' ? a.model.trim().toLowerCase() : '';
+      const model = rawModel && rawModel !== 'default' ? rawModel : undefined;
+      if (model && !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(model)) return { error: `invalid model ${JSON.stringify(a.model)}` };
+      if (agent === 'agy' && model && /^(opus|sonnet|haiku|fable|claude-)/i.test(model)) return { error: `model "${model}" is a Claude model, not a Gemini/agy model` };
+      if (agent !== 'agy' && model && /^gemini-/i.test(model)) return { error: `model "${model}" is a Gemini model (pass agent "agy")` };
+      const rawEffort = typeof a.effort === 'string' ? a.effort.trim().toLowerCase() : '';
+      const effort = rawEffort && rawEffort !== 'default' ? rawEffort : undefined;
+      if (effort && !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) return { error: `unknown effort ${JSON.stringify(a.effort)}` };
+      if (agent === 'agy' && effort === 'max') return { error: 'effort "max" isn\'t offered for Gemini (expected low, medium, high, xhigh)' };
       s.ids.last.T++;
-      s.next.push({ at: now, text, id: 'T' + s.ids.last.T, ...(a.images?.length ? { images: a.images } : {}) });
+      s.next.push({ at: now, text, id: 'T' + s.ids.last.T, ...(a.images?.length ? { images: a.images } : {}), ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
       break;
     }
     case 'drop': if (!take(s.todo, a.id)) return { error: 'no such to-do' }; break;
     case 'start': if (!take(s.todo, a.id)) return { error: 'no such to-do' }; break; // the PM takes it from here
     case 'queue': { const t = take(s.todo, a.id); if (!t) return { error: 'no such to-do' }; place(s.next, t, a.before); break; }
-    case 'unqueue': { const t = take(s.next, a.id); if (!t) return { error: 'no such queued line' }; delete t.hold; s.todo.push(t); break; }
+    case 'unqueue': { const t = take(s.next, a.id); if (!t) return { error: 'no such queued line' }; delete t.hold; delete t.agent; delete t.model; delete t.effort; s.todo.push(t); break; }
     case 'nudge': { const t = take(s.next, a.id); if (!t) return { error: 'no such queued line' }; delete t.hold; s.next.unshift(t); break; }
     case 'category': {
       // a Queued card's category, or an In progress one's (kept in `of`, T213)
@@ -198,29 +215,37 @@ export function apply(state, a, now = new Date().toISOString()) {
       // Respond, Make an idea and Make a task (T105, T251): on an answered thread, shown under its first question; the
       // preview has no PM, so they wait (pmAnswer above stands in for its reply). One idea and one task per question:
       // a Make may follow the other kind's (which archived it); a response, neither
-      if (a.makeIdea !== undefined || a.makeTask !== undefined || a.followUp !== undefined) {
-        const id = a.makeIdea ?? a.makeTask ?? a.followUp;
-        const make = a.makeIdea !== undefined ? 'idea' : a.makeTask !== undefined ? 'task' : '';
+      // Make a study (T406) as Make a task
+      if (a.makeIdea !== undefined || a.makeTask !== undefined || a.makeStudy !== undefined || a.followUp !== undefined) {
+        const id = a.makeIdea ?? a.makeTask ?? a.makeStudy ?? a.followUp;
+        const make = a.makeIdea !== undefined ? 'idea' : a.makeTask !== undefined ? 'task' : a.makeStudy !== undefined ? 'study' : '';
         const root = (s.questions ?? []).find(q => q.id === id || (q.thread ?? []).some(x => x.id === id));
         if (!root) return { error: `no question ${id}` };
         // a brainstorm (T339) makes any number of cards, from any answer in it, and stays open for Respond
-        const made = root.brainstorm ? '' : make ? (root[make] ? make : '') : root.idea ? 'idea' : root.task ? 'task' : '';
+        const made = root.brainstorm ? '' : make ? (root[make] ? make : '') : ['idea', 'task', 'study'].find(k => root[k]) ?? '';
         if (made) return { error: `${root.id} is already ${made} ${root[made]}` };
-        if (root.archived && (root.brainstorm || !(make && (root.idea || root.task)))) return { error: `${root.id} is archived: unarchive it first` };
+        if (root.archived && (root.brainstorm || !(make && (root.idea || root.task || root.study)))) return { error: `${root.id} is archived: unarchive it first` };
         if (!lastOf(root).answer) return { error: `${root.id} is waiting on its answer` };
-        if (make === 'task' ? root.writingTask : make === 'idea' ? root.writing : root.writing || root.writingTask) return { error: `${root.id}'s ${make || (root.writing ? 'idea' : 'task')} is being written` };
+        const flag = { idea: 'writing', task: 'writingTask', study: 'writingStudy' };
+        const busy = make ? (root[flag[make]] ? make : '') : ['idea', 'task', 'study'].find(k => root[flag[k]]) ?? '';
+        if (busy) return { error: `${root.id}'s ${busy} is being written` };
         if (make) {
           s.ids.last.Q++;
-          root[make === 'idea' ? 'writing' : 'writingTask'] = now;
+          root[flag[make]] = now;
           if (root.brainstorm && id !== root.id && (root.thread ?? []).some(x => x.id === id && x.answer)) root.from = id;
           break;
         }
         const text = String(a.text ?? '').trim();
         if (!text) return { error: 'an empty question' };
         if (text.length > 2000) return { error: 'This question is too long (2,000 characters at most)' };
+        // an Ask thread's third turn makes it a brainstorm (T406 step 3), as questions.mjs addFollowUp
+        if (!root.brainstorm && 1 + (root.thread ?? []).length + 1 >= BRAINSTORM_TURN) root.brainstorm = true;
+        // a brainstorm's pick (T406 step 2), as questions.mjs addFollowUp: a response picking an option is its conclusion
+        const picked = root.brainstorm ? pickOf(parseOptions(lastOf(root).answer.text).options, text) : null;
         s.ids.last.Q++;
         root.thread = [...(root.thread ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, followUp: root.id }];
-        delete root.done; delete root.unarchived;
+        if (picked) root.conclusion = { text: picked, at: now, from: 'Q' + s.ids.last.Q };
+        delete root.done; delete root.unarchived; delete root.read;
         break;
       }
       const text = String(a.text ?? '').trim();
@@ -233,11 +258,61 @@ export function apply(state, a, now = new Date().toISOString()) {
       s.questions = [...(s.questions ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, ...(images.length ? { images } : {}), ...(a.brainstorm === true ? { brainstorm: true } : {}) }];
       break;
     }
+    case 'question-read': {
+      // an Ask answer opened (T406 step 3), as questions.mjs questionRead
+      // a follow-up's id reads its thread (its first question), as on the server
+      const q = (s.questions ?? []).find(x => x.id === a.id || (x.thread ?? []).some(f => f.id === a.id));
+      if (!q) return { error: 'no such question' };
+      if (q.brainstorm) return { error: `${q.id} is a brainstorm` };
+      if (!lastOf(q).answer) return { error: `${q.id}'s thread is waiting on its answer` };
+      q.read ??= now;
+      break;
+    }
     case 'question-done': {
       const q = (s.questions ?? []).find(x => x.id === a.id);
       if (!q) return { error: 'no such question' };
       if (!q.answer) return { error: 'no answer yet' };
       q.done ??= now;
+      break;
+    }
+    // a study's outcome (T406), as core/board/actions.mjs studyOutcome: on an open study only; Needs work counts a round,
+    // Go ahead and Drop move it to the decided (a dropped one archived too)
+    case 'study-needs-work': case 'study-go': case 'study-drop': {
+      const st = (s.studies ?? []).find(x => x.name === a.name);
+      if (!st) return { error: (s.studiesDecided ?? []).some(x => x.name === a.name) ? `${a.name} is decided already` : `no study ${a.name} on this board` };
+      const words = String(a.text ?? '').replace(a.kind === 'study-drop' ? /\s+/g : /$^/, ' ').trim();
+      if (a.kind === 'study-needs-work') {
+        if (!words) return { error: 'Say what needs work' };
+        st.round = (st.round ?? 1) + 1;
+        break;
+      }
+      if (a.kind === 'study-drop' && !words) return { error: "Say why it's dropped, in a line" };
+      if (a.kind === 'study-drop' && words.length > 200) return { error: `A reason is one line of at most 200 characters (this one is ${words.length})` };
+      s.studies = s.studies.filter(x => x !== st);
+      const how = a.kind === 'study-go' ? 'go' : 'drop';
+      s.studiesDecided = [{ ...st, ...(how === 'drop' ? { archived: now } : {}), decided: { how, at: now, ...(words ? { words } : {}) } }, ...(s.studiesDecided ?? [])];
+      break;
+    }
+    // a brainstorm's conclusion (T406 step 2), as questions.mjs brainstormPick / brainstormClose (the decided.md line is
+    // the server's): on an open brainstorm only
+    case 'brainstorm-pick': case 'brainstorm-close': {
+      const q = (s.questions ?? []).find(x => x.id === a.id && x.brainstorm);
+      if (!q) return { error: `no brainstorm ${a.id} on this board` };
+      if (q.closed) return { error: `${q.id} is closed already` };
+      if (q.archived) return { error: `${q.id} is archived: unarchive it first` };
+      if (a.kind === 'brainstorm-pick') {
+        const r = (q.thread ?? []).find(x => x.id === a.from);
+        if (!r) return { error: `${a.from} isn't a response in ${q.id}` };
+        q.conclusion = { text: r.text.replace(/\s+/g, ' ').trim(), at: now, from: r.id };
+        break;
+      }
+      const line = String(a.text ?? '').replace(/\s+/g, ' ').trim();
+      if (!line) return { error: 'Say the conclusion, in a line' };
+      if (line.length > 2000) return { error: `A conclusion is at most 2,000 characters (this one is ${line.length.toLocaleString('en-CA')})` };
+      if (q.writing || q.writingTask || q.writingStudy) return { error: `${q.id}'s card is being written: close it once it's made` };
+      q.conclusion = { text: line, at: now };
+      q.closed = now;
+      q.archived ??= now;
       break;
     }
     case 'question-archive': case 'question-unarchive': case 'question-dismiss': case 'question-idea': {
@@ -246,6 +321,7 @@ export function apply(state, a, now = new Date().toISOString()) {
       if (!q) return { error: 'no such question' };
       if (!q.answer) return { error: 'no answer yet' };
       if (a.kind === 'question-dismiss') { s.questions = s.questions.filter(x => x !== q); break; }
+      if (a.kind === 'question-unarchive' && q.closed) return { error: `${q.id} is closed: its conclusion is in decided.md` };
       if (a.kind === 'question-unarchive') { delete q.archived; q.unarchived = now; break; }
       if (a.kind === 'question-idea') {
         const text = String(a.text ?? '').trim();

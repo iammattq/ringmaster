@@ -235,7 +235,9 @@ describe("on a Mac: Ghostty through open -na (T272)", () => {
   // in the --working-directory, from a bare environment (launchd's, not the caller's), in a session of its own, as a child
   // of that session's shell (Ghostty's /usr/bin/login and bash -c): so the command doesn't lead a process group unless it
   // makes itself one
-  const MAC = () => ({ RINGMASTER_OS: "darwin", OPEN_WINDOW_OPEN: dir + "/open", OPEN_WINDOW_SYSTEMD_RUN: dir + "/systemd-run", SESSIONS_PROBE: "" });
+  // Ghostty.app installed, in a stand-in Applications folder (without it, a Terminal.app window: T393, below)
+  const MAC = () => ({ RINGMASTER_OS: "darwin", OPEN_WINDOW_OPEN: dir + "/open", OPEN_WINDOW_SYSTEMD_RUN: dir + "/systemd-run", SESSIONS_PROBE: "", OPEN_WINDOW_APPS: dir + "/Applications" });
+  beforeEach(() => fs.mkdirSync(dir + "/Applications/Ghostty.app", { recursive: true }));
   beforeEach(() => put(dir + "/open", `#!/bin/sh
 printf '%s\\n' "$@" > ${dir}/open-args
 wd=""; while [ $# -gt 0 ]; do case "$1" in --working-directory=*) wd="\${1#*=}" ;; -e) shift; break ;; esac; shift; done
@@ -307,6 +309,38 @@ cd "$wd" && exec env -i HOME="$HOME" PATH=/usr/bin:/bin ${process.execPath} ${CO
     expect(a.slice(-4)).toEqual(["-e", "env", "PATH=/usr/bin:/bin", "/h/bin/ringmaster", "pm"].slice(-4));
     expect(a).not.toContain("--title=");
     expect(sdCalls()).toEqual([]);
+  });
+
+  it("with no Ghostty.app and no terminal set, Terminal.app runs the command from a .command script: its folder, PATH, --env and title (T393)", () => {
+    // `open -a Terminal <script>`, a stand-in: records its arguments, then runs the script as Terminal.app would, from a
+    // bare environment in a session of its own, its output kept (the title's escape)
+    put(dir + "/open", `#!/bin/sh
+printf '%s\\n' "$@" > ${dir}/open-args
+cp "$3" ${dir}/script-copy
+exec env -i HOME="$HOME" PATH=/usr/bin:/bin ${process.execPath} ${CORE}/detach.mjs sh -c 'bash "$0" > ${dir}/term-out 2>&1; :' "$3"
+`, 0o755);
+    const f = state + "/windows/u3.pid";
+    const noGhostty = { ...MAC(), OPEN_WINDOW_APPS: dir + "/none" };
+    const r = open(["--title", "proj-eng1 · b", "--cwd", repo, "--unit", "u3", "--pid-file", f, "--env", "K=v w", "--", "sh", "-c", `echo "$K|$PATH" > ${dir}/ran; sleep 30`], noGhostty);
+    expect([r.status, r.stdout, r.stderr]).toEqual([0, `pid ${f}\n`, ""]);
+    expect(sdCalls()).toEqual([]);
+    const a = lines(dir + "/open-args");
+    expect(a.slice(0, 2)).toEqual(["-a", "Terminal"]);
+    expect(a[2]).toMatch(/\/open-window\.[^/]+\/window\.command$/);
+    expect(fs.readFileSync(dir + "/script-copy", "utf8")).toContain("perl -e"); // the group leader, as with Ghostty
+    until(() => fs.existsSync(dir + "/ran") && fs.existsSync(f) && /^\d+ \d+$/.test(fs.readFileSync(f, "utf8").trim()), "the window's command");
+    expect(fs.readFileSync(dir + "/ran", "utf8")).toBe(`v w|${env().PATH}\n`);
+    const pid = Number(fs.readFileSync(f, "utf8").split(" ")[0]);
+    expect(fs.realpathSync(fs.readlinkSync(`/proc/${pid}/cwd`))).toBe(repo);
+    expect(fs.readFileSync(dir + "/term-out", "utf8")).toContain("\x1b]0;proj-eng1 · b\x07");
+    // the script removed itself (and its folder) as it started
+    expect(fs.existsSync(path.dirname(a[2]))).toBe(false);
+    process.kill(-pid, "SIGKILL");
+    // Ghostty.app in ~/Applications is found too; a terminal set (--terminal ghostty) is kept, installed or not
+    open(["--", "x"], { ...MAC(), OPEN_WINDOW_APPS: dir + "/none " + dir + "/Applications" });
+    expect(lines(dir + "/open-args").slice(0, 2)).toEqual(["-na", "Ghostty.app"]);
+    open(["--terminal", "ghostty", "--", "x"], noGhostty);
+    expect(lines(dir + "/open-args").slice(0, 2)).toEqual(["-na", "Ghostty.app"]);
   });
 
   it("open's refusal comes back on stderr with its exit", () => {

@@ -37,17 +37,22 @@ const images = (b: { images?: unknown }) => {
 const whose = (w: string) => (w === 'PM' ? 'you (your queue)' : w)
 
 /** What the PM needs to act on an answer without opening the files: the item's title and the PM's rec (decisions.json). */
-export type ItemInfo = { title?: string; rec?: string }
+export type ItemInfo = { title?: string; rec?: string; look?: boolean }
 /** The longest an answer's line may run (its text, title and rec) before it is cut and the files are named. */
 export const ANSWER_MAX = 400
 const flat = (t: unknown) => (typeof t === 'string' ? t.replace(/\s+/g, ' ').trim() : '')
 
 /** The answer line: the designer's words (their notes ride in the text, "Merge: after the switcher"), the item's title and
- *  the PM's rec, so the PM acts without reading decisions-answers.json and decisions.json; cut past ANSWER_MAX. */
-function answerLine(id: string, text: string, info?: ItemInfo, withdrew?: string): string {
+ *  the PM's rec, so the PM acts without reading decisions-answers.json and decisions.json; cut past ANSWER_MAX. The images
+ *  sent with it (T396: the bell's `images`, absolute paths) follow on a line of their own, "Images: <path>, …", whole. */
+function answerLine(id: string, text: string, info?: ItemInfo, withdrew?: string, sent?: unknown): string {
   const title = flat(info?.title), rec = flat(info?.rec)
   const about = [title && `"${title}"`, rec && `your rec: ${rec}`].filter(Boolean).join('; ')
-  let said = text.trim(), what = about
+  // an answer from before T396 (T382: a look's Needs work) has them as its text's last line: read the same. Only a look's
+  // answer carried them: on any other, a last line reading "Images:" is the designer's own words
+  const pics = info?.look ? /\nImages: ([^\n]+)$/.exec(text.trim()) : null
+  const shots = images({ images: Array.isArray(sent) && sent.length ? sent : pics ? pics[1].split(', ') : [] })
+  let said = (pics ? text.trim().slice(0, pics.index) : text).trim(), what = about
   const cut = said.length + what.length > ANSWER_MAX
   if (cut) {
     // the answer keeps the larger share; the title and rec what's left (at least 80 characters)
@@ -57,7 +62,8 @@ function answerLine(id: string, text: string, info?: ItemInfo, withdrew?: string
   const more = cut ? ` (cut: the whole answer is in decisions-answers.json, the item in decisions.json)` : ''
   // Needs work on a paired look ended the pair (T325): its decide came off the queue with it, so the PM doesn't ask it
   const ended = withdrew ? ` Its decide ${withdrew} was withdrawn with it (Needs work ends the pair): don't ask it again.` : ''
-  return `The designer answered ${id}${what ? ` (${what})` : ''} on the board: "${said}"${more}.${ended} Act on it, then clear it with ringmaster answer ${id}.`
+  const seen = shots ? ' Open the images below before acting on it.' + shots : ''
+  return `The designer answered ${id}${what ? ` (${what})` : ''} on the board: "${said}"${more}.${ended} Act on it, then clear it with ringmaster answer ${id}.${seen}`
 }
 
 /** The digest phrase for an alarm the designer answered "Not now" (T221): it doesn't wake the PM, it rides in the next
@@ -66,15 +72,61 @@ export function dismissPhrase(id: string, text: string): string {
   return `the designer answered "Not now" to the alarm ${id} (${short(text)}), hidden until it clears and comes back: don't raise it till then`
 }
 
+/** Needs work on a study (T406): the study, its card and address, the round it goes back for, the designer's words, what
+ *  to do, and the images on T396's "Images:" line. Nothing is on the queue for it, so nothing is cleared. */
+function studyLine(b: Extract<Bell, { kind: 'study' }>): string {
+  const card = b.card ? `${b.card}, ` : ''
+  const redo = b.card ? `Resume ${b.card}'s member with --back if its conversation is recorded, else re-brief ${b.card}` : 'Brief the study\'s next round'
+  // a project study (T400) lives in its project's folder: the board copies it to the same address when opened, so
+  // publishing it by hand would make a second copy
+  const where = b.source
+    ? `, and redo it in ${b.source} (the board republishes it at the same address when it's opened: don't run ringmaster previews publish)`
+    : `, and republish it at the same address (ringmaster previews publish ${b.name} <folder>)`
+  const shots = images(b)
+  const seen = shots ? ' Open the images below before acting on it.' + shots : ''
+  return `The designer sent the study "${b.title || b.name}" (${card}${b.url}) back for round ${b.round} on the board: "${b.text.trim()}". ${redo}${where}. Nothing to clear: it isn't on the queue.${seen}`
+}
+
+/** Formats a queued card's non-default agent/model/effort pick for the PM's bell line (T407, T408). */
+function nextPickNote(b: { agent?: 'agy'; model?: string; effort?: string }): string {
+  const EFF: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max' }
+  const eff = b.effort ? (EFF[b.effort] ?? b.effort) : ''
+  if (b.agent === 'agy') {
+    const label = !b.model || b.model === 'gemini-4-neon'
+      ? 'Gemini'
+      : b.model === 'gemini-pro-orchestrator-neon' ? 'Orchestrator (Neon)'
+      : b.model === 'gemini-pro-orchestrator' ? 'Orchestrator (Carbon)'
+      : b.model === 'gemini-pro-orchestrator-argon' ? 'Orchestrator (Argon)'
+      : b.model.split('-').map(w => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(' ')
+    const desc = eff ? `${label} · ${eff}` : label
+    const env = [
+      'AGENT=agy',
+      ...(b.model ? [`MODEL=${b.model}`] : []),
+      ...(b.effort ? [`EFFORT=${b.effort}`] : []),
+    ].join(' ')
+    return ` (${desc} / ${env})`
+  }
+  if (!b.model && !b.effort) return ''
+  const label = b.model
+    ? (/^(opus|sonnet|haiku|fable)$/i.test(b.model) ? b.model[0].toUpperCase() + b.model.slice(1).toLowerCase() : b.model)
+    : 'Claude'
+  const desc = eff ? `${label} · ${eff}` : label
+  const env = [
+    ...(b.model ? [`MODEL=${b.model}`] : []),
+    ...(b.effort ? [`EFFORT=${b.effort}`] : []),
+  ].join(' ')
+  return ` (${desc} / ${env})`
+}
+
 /** What the PM reads for one bell line. Never starts with an item id ("D12: …" would read as an answer typed in the box). */
 export function lineFor(b: Bell, items: Record<string, ItemInfo> = {}, agy: Set<string> = new Set()): string {
   const k = b as { kind: string; text?: unknown; id?: unknown }
   switch (b.kind) {
     case 'answer':
       return b.text.trim()
-        ? answerLine(b.id, b.text, items[b.id], typeof b.withdrew === 'string' ? b.withdrew : undefined)
+        ? answerLine(b.id, b.text, items[b.id], typeof b.withdrew === 'string' ? b.withdrew : undefined, b.images)
         : `The designer withdrew their answer to ${b.id} on the board.`
-    case 'next': return 'Queued by the designer: ' + b.text + images(b)
+    case 'next': return 'Queued by the designer' + nextPickNote(b) + ': ' + b.text + images(b)
     case 'start': return 'Start todo: ' + b.text + images(b)
     case 'cancel': return `Designer cancelled ${short(b.text)} for ${whose(b.whose)}: it is back on their to-do list.`
     case 'move': return b.list === 'todo'
@@ -93,6 +145,7 @@ export function lineFor(b: Bell, items: Record<string, ItemInfo> = {}, agy: Set<
     case 'release-go': return `The designer said go on ${b.version} from the board's release dialog (Release, confirmed): ${b.count} ${b.count === 1 ? 'feature or fix' : 'features and fixes'}${b.planned ? ` (planned as ${b.planned})` : ''}.${b.moved?.length ? ` ${b.moved.join(', ')} hadn't landed and moved on to ${b.to ?? 'the next version'}.` : ''} It is ready in the plan: run its tag command, then ringmaster release tagged ${b.version}; the dialog says Releasing until then.\n${b.command}`
     case 'deploy-go': return `The designer said deploy ${b.version} from the board (confirmed). Run its command (below): it deploys the tag from a worktree and marks ${b.version} deployed or deploy-failed itself. If it fails, tell the designer why.\n${b.command}`
     case 'held-merge': return b.text.trim()
+    case 'study': return studyLine(b)
     case 'dismiss': return `The designer answered "Not now" to the board's alarm ${b.id} (${short(b.text)}): it stays hidden for this down spell and shows again only if it clears and comes back. Don't raise it again until then.`
   }
   // a kind a newer board writes and this doorbell doesn't know: said plainly, never dropped
@@ -117,7 +170,8 @@ export async function handled($: EngineInterface, p: Paths, bells: Bell[]): Prom
     if (b.kind === 'release-go' && tagged.has(b.version)) { phrases.push(`the designer said go on ${b.version} again, already tagged: nothing to do`); continue }
     if (b.kind === 'next' && b.id) {
       const card = next.find(x => x?.id === b.id)
-      const how = taken.has(b.id) ? 'taken' : card?.hold ? 'held' : card?.category ? 'classified' : ''
+      // a Make a study card (T406) is queued with its category (research): only the PM's own category says it saw it
+      const how = taken.has(b.id) ? 'taken' : card?.hold ? 'held' : card?.category && !(b.study && card.category === 'research') ? 'classified' : ''
       if (how) { phrases.push(`the designer queued ${b.id} (${short(b.text)}), already ${how}`); continue }
     }
     rest.push(b)
@@ -142,8 +196,9 @@ export function parse(chunk: string): Bell[] {
     if (!line.trim()) continue
     try {
       const b = JSON.parse(line) as Bell
-      const known = ['answer', 'next', 'start', 'cancel', 'move', 'edit', 'dismiss', 'member', 'nudge', 'question', 'release-prep', 'release-go', 'deploy-go', 'held-merge'].includes(b?.kind)
+      const known = ['answer', 'next', 'start', 'cancel', 'move', 'edit', 'dismiss', 'member', 'nudge', 'question', 'release-prep', 'release-go', 'deploy-go', 'held-merge', 'study'].includes(b?.kind)
       const ok = b?.kind === 'member' ? typeof b.who === 'string' && typeof b.text === 'string'
+        : b?.kind === 'study' ? typeof b.name === 'string' && typeof b.text === 'string' && typeof b.url === 'string'
         : (!['answer', 'edit', 'dismiss', 'nudge', 'question', 'release-prep'].includes(b?.kind) || typeof (b as { id?: unknown }).id === 'string') && typeof (b as { text?: unknown }).text === 'string'
       if (b && typeof b.kind === 'string' && (!known || ok)) out.push(b)
     } catch { /* a broken line: skipped, never rung */ }
@@ -189,14 +244,14 @@ export async function freshAnswers($: EngineInterface, p: Paths, bells: Bell[]):
     return !(cleared.has(b.id) || rung[b.id] === text || pending.get(b.id) === text)
   })
 }
-/** The title and rec of each queue item an answer names, from decisions.json (`q`). */
+/** The title and rec of each queue item an answer names, and whether it's a look, from decisions.json (`q`). */
 function itemsFor(q: Record<string, unknown>, bells: Bell[]): Record<string, ItemInfo> {
   const ids = new Set(bells.filter(b => b.kind === 'answer').map(b => (b as { id: string }).id))
   if (!ids.size) return {}
   const out: Record<string, ItemInfo> = {}
   for (const list of ['decide', 'look', 'run']) {
     for (const it of Array.isArray(q[list]) ? (q[list] as Record<string, unknown>[]) : []) {
-      if (typeof it?.id === 'string' && ids.has(it.id)) out[it.id] = { title: flat(it.title) || flat(it.q) || flat(it.what), rec: flat(it.rec) }
+      if (typeof it?.id === 'string' && ids.has(it.id)) out[it.id] = { title: flat(it.title) || flat(it.q) || flat(it.what), rec: flat(it.rec), look: list === 'look' }
     }
   }
   return out

@@ -1,0 +1,10 @@
+{
+ "studies": [
+  { "name": "t370-compare", "title": "T370: the site on levain tokens", "project": "ringmaster", "card": "T370", "at": "2026-01-15T12:40:00.000Z", "path": "/home/designer/.local/share/ringmaster-previews/t370-compare/index.html", "url": "https://studio.example-tail.ts.net/preview/t370-compare/" },
+  { "name": "t229-fun-study", "title": "T229: fun study, the first part played", "project": "sample-game", "card": "T229", "at": "2026-01-14T16:05:00.000Z", "path": "/home/designer/.local/share/ringmaster-previews/t229-fun-study/index.html", "url": "https://studio.example-tail.ts.net/preview/t229-fun-study/" },
+  { "name": "t368-site-study", "title": "T368 · ringmasterai.dev, three directions", "at": "2026-01-12T09:30:00.000Z", "path": "/home/designer/.local/share/ringmaster-previews/t368-site-study/index.html", "url": "https://studio.example-tail.ts.net/preview/t368-site-study/" },
+  { "name": "t188-game-lengths", "title": "Game lengths: quick, standard, hard, nightmare", "at": "2026-01-08T10:00:00.000Z", "path": "/home/designer/.local/share/ringmaster-previews/t188-game-lengths/index.html", "url": "https://studio.example-tail.ts.net/preview/t188-game-lengths/" },
+  { "name": "load-review", "title": "Four Days Under Load", "at": "2026-01-05T18:20:00.000Z", "path": "/home/designer/.local/share/ringmaster-previews/load-review/index.html", "url": "https://studio.example-tail.ts.net/preview/load-review/" },
+  { "name": "t68", "title": "T68 · App icon", "at": "2025-12-20T11:00:00.000Z", "path": "/home/designer/.local/share/ringmaster-previews/t68/index.html", "url": "https://studio.example-tail.ts.net/preview/t68/" }
+ ]
+}

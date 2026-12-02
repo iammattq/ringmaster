@@ -66,7 +66,7 @@ describe("the waiting and archived states (T230)", () => {
   });
   it("answered: Make an idea, Make a task, Archive, Dismiss, and the reply box under them, ready", () => {
     const f = foot(byId("Q32"));
-    expect(buttons(f)).toEqual(["Make an idea", "Make a task", "Archive", "Dismiss", ""]);
+    expect(buttons(f)).toEqual(["Save for later", "Make a task", "Make a study", "Archive", "Dismiss", ""]);
     expect(f).toMatch(/data-question-actions="answered"[^]*<textarea/);
     expect(box(f)).not.toContain("disabled");
     expect(f).toContain('aria-label="Send"');

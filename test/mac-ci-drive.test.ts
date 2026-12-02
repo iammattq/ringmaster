@@ -12,7 +12,7 @@ const DRIVE = path.resolve(__dirname, "mac-ci/drive.py");
 let dir: string;
 const script = (body: string) => { const f = path.join(dir, `s${fs.readdirSync(dir).length}.sh`); fs.writeFileSync(f, "set -u\n" + body); return f; };
 const drive = (args: string[]) => spawnSync("python3", [DRIVE, ...args], { encoding: "utf8", timeout: 30_000 });
-const setup = (body: string) => drive(["setup", "--log", path.join(dir, "log"), "--folder", "/tmp/ci-folder", "--timeout", "20", "--", "bash", script(body)]);
+const setup = (body: string, idle = "300") => drive(["setup", "--log", path.join(dir, "log"), "--folder", "/tmp/ci-folder", "--timeout", "20", "--idle", idle, "--", "bash", script(body)]);
 
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "mac-ci-drive-")); });
 afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
@@ -47,6 +47,38 @@ describe("drive.py setup", () => {
     const r = setup(`read -r -p "[sudo] password for newuser: " a; exit 1`);
     expect(r.stdout).toContain("FAILED: asked for a password");
     expect(r.status).toBe(1);
+  });
+
+  it("answers where members run with a, the first choice (hidden, in tmux: T393)", () => {
+    const r = setup(`
+      printf '        a hidden · b Ghostty windows · q quit: '; read -r a; echo "got:$a"
+      echo "done  (4 of 4 · done)"`);
+    expect(r.stdout).toContain("got:a");
+    expect(r.stdout).toContain("answered a to: a hidden · b Ghostty windows · q quit");
+    expect(r.status).toBe(0);
+  });
+
+  // T398: the three Mac runs of v0.28.0 (46295027135, 46331648824, 46418300292) sat 20 minutes at Homebrew's own ask,
+  // after install.sh's yes; their last lines, as Homebrew printed them (it reads one key, on a line of its own)
+  it("fails at once on Homebrew's own [y/n] ask, as the Mac runs recorded it", () => {
+    const t = Date.now();
+    const r = setup(`
+      printf 'Run it? [y/N] '; read -r a
+      printf 'Warning: \x60$HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK\x60 is set: not checking for outdated\ndependents or dependents with broken linkage!\n'
+      printf '==> Would install 5 formulae:\nnode   26.13.1_4  (21.3MB)\n==> Do you want to proceed with the installation? [y/n]\n'
+      read -r -n 1 k; echo "got:[$k]"; read -r -n 1 k; exit 1`, "60");
+    expect(r.stdout).toContain("FAILED: asked a question the install shouldn't ask: ==> Do you want to proceed with the installation? [y/n]");
+    expect(r.status).toBe(1);
+    expect(Date.now() - t).toBeLessThan(15_000);
+  });
+
+  it("fails a stall after --idle seconds, naming the setup's page it stalled on and its last line", () => {
+    const r = setup(`
+      printf '\nmembers  (2 of 4 · members)\n  ok    node      v22\n  ..    tmux\n'; read -r -t 30 a; exit 1`, "1");
+    expect(r.stdout).toContain("FAILED: no output for 1 s, on the setup's page members (2 of 4 · members), at: ..    tmux");
+    expect(r.status).toBe(1);
+    const early = setup(`printf 'Ringmaster needs node\n\n'; read -r -t 30 a; exit 1`, "1");
+    expect(early.stdout).toContain("FAILED: no output for 1 s, on install.sh, before the setup, at: Ringmaster needs node");
   });
 
   it("fails when the command fails, or ends without the setup's last line", () => {
@@ -85,5 +117,13 @@ describe("drive.py tui", () => {
     const r = drive(["tui", "--log", path.join(dir, "log"), "--timeout", "1", "--", "bash", script(`echo "Error: no node"; exit 1`)]);
     expect(r.stdout).toContain("before drawing its first page");
     expect(r.status).toBe(1);
+  });
+});
+
+describe("check.sh", () => {
+  it("knows the board's page by the title board/index.html has (T398: T301 renamed it, and the check failed a working board)", () => {
+    const mark = /^board_mark='([^']+)'$/m.exec(fs.readFileSync(path.resolve(__dirname, "mac-ci/check.sh"), "utf8"))?.[1];
+    expect(mark).toBeTruthy();
+    expect(fs.readFileSync(path.resolve(__dirname, "../board/index.html"), "utf8")).toContain(mark);
   });
 });

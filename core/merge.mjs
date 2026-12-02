@@ -56,6 +56,12 @@
 //   8. rebase     each other member whose branch now conflicts with main gets a notice (core/notices.mjs), and so does each
 //                 one stacked on this branch (T125), conflict or not; an idle one is named with the SendMessage line to
 //                 send, as no hook runs in an idle session
+//      site       (T379) a merge whose diff touches site/ (in a project with site/build.sh) rebuilds the site's tailnet
+//                 preview in the background: built on the PC at the merged commit (SITE_BASE_PATH=/preview/site,
+//                 `ringmaster heavy --kind build --on pc`), then `ringmaster previews publish site`, its log in
+//                 STATE/site-preview.log; one line says it started. Its failure never fails the merge. Others: no line
+//      watch      (T374) each merged card whose brief has a `Watch: <signal>` line: the signal kept with the change (a
+//                 `watch` event, core/metrics-events.mjs) for the check-in's comparison a week on; no line without one
 //   9. close      the member's window, when its worktree is clean (D-close2; `ringmaster close`, never --force)
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -66,16 +72,16 @@ import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { headOf, recordedHead, stampOf } from "./merge-heads.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { finalCodes, leadingCodes } from "./board/progress.mjs";
-import { recOption } from "./ledger.mjs";
 import { personOf, readBoardFile, setNow, writeBoardFile } from "./status.mjs";
 import { logPm } from "./pm-log.mjs";
 import { KINDS, addDone, finishTaken, takeKind, withKind } from "./done.mjs";
-import { baseOf, inMain, memberBranches, rebaseNotices } from "./notices.mjs";
+import { inMain, memberBranches, rebaseNotices } from "./notices.mjs";
+import { approves, lookApproves, stackOf } from "./stack.mjs";
 import { gate, landed } from "./pr.mjs";
-import { branchTier, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
+import { branchTier, briefOf, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
 import { holdMerge, redRun, startSuite } from "./suite.mjs";
-import { AREAS, append, areaWrong, repairEvent, takeArea } from "./metrics-events.mjs";
+import { AREAS, WATCH_DAYS, append, areaWrong, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
 /** Card `code`'s category (T213) from taken.json, for its repair event; undefined for none. */
 const categoryOf = (code) => (readJson(TAKEN, []).find(t => t?.id === code)?.category) || undefined;
 
@@ -166,37 +172,7 @@ function prGate(branch, sha) {
   try { return gate(branch, sha); } catch (e) { throw new Stop(`guard: ${e.message}`); }
 }
 
-/** Whether the designer's answer approves the merge: it starts with "Merge" or "Yes", or with the option the decide's
- *  rec names (unless that option is itself a refusal: "Not yet", "Hold", "No"). */
-export function approves(answer, item) {
-  const words = s => String(s ?? "").toLowerCase().replace(/[^a-z0-9']+/g, " ").trim();
-  const a = words(answer);
-  const named = item.rec ? recOption(item.rec, item.options?.length ? item.options : ["Yes", "No"]) : null;
-  const ok = ["merge", "yes", ...(named && !/^(no|not|don't|hold|wait|later)\b/.test(words(named)) ? [words(named)] : [])].filter(Boolean);
-  return ok.some(o => a === o || a.startsWith(o + " "));
-}
-
-/** Whether the designer's verdict on a look alone approves its merge (D-T84merge): a bare "Good" (notes with it are
- *  the PM's to read first). */
-export function lookApproves(answer) {
-  return /^good$/i.test(String(answer ?? "").trim());
-}
-
-/**
- * The approved decide or look that merges `base` (T245): an item on the queue whose branch is `base` (its own, or a
- * paired look's), answered with an approval (a decide's Merge, Yes or rec option; a look alone's bare Good), as
- * { id, answer }; null for none. A decide comes before a look.
- */
-export function baseApproval(base, q = readJson(QUEUE, {}), given = readJson(ANSWERS, {})) {
-  for (const item of [...(q.decide ?? []), ...(q.look ?? []).filter(l => !l.for)]) {
-    if (stampOf(item, q)?.branch !== base) continue;
-    const answer = String(given[item.id] ?? "").trim();
-    if (!answer) continue;
-    const isLook = (q.look ?? []).includes(item);
-    if (isLook ? lookApproves(answer) : approves(answer, item)) return { id: item.id, answer };
-  }
-  return null;
-}
+export { approves, baseApproval, lookApproves } from "./stack.mjs";
 
 /** Whether `branch` is a release branch (release/*): a version bump, not a feature or a fix (T129). */
 export const isBumpBranch = (branch) => /^release\//.test(String(branch ?? ""));
@@ -324,11 +300,13 @@ export function merge(argv, say = console.log) {
   }
   // stacked (T125): the base goes in first, and the branch is rebased onto main after it
   // a base whose branch is gone (deleted after its merge) stacks nothing any more
-  const base = baseOf(branch);
-  if (base && !tryGit("rev-parse", "--verify", "--quiet", `refs/heads/${base}`)) say(`guard: ${branch} was stacked on ${base}, which is no longer a branch: merged as not stacked`);
-  else if (base && !inMain(base)) {
+  // (core/stack.mjs, the rule `ask` and `looks add` refuse by too, T373)
+  const stack = stackOf(branch);
+  const base = stack?.base;
+  if (stack?.gone) say(`guard: ${branch} was stacked on ${base}, which is no longer a branch: merged as not stacked`);
+  else if (stack) {
     // T245 (PM review v0.17.0, finding 6): the base's approved decide or look merges it first; with none, this waits
-    const ok = baseApproval(base);
+    const ok = stack.approval;
     if (!ok) throw new Stop(`guard: ${branch} is stacked on ${base}, which isn't in main yet: merge ${base} first, then the member rebases ${branch} onto main. ${branch} waits for that card's merge: no approved decide or look for ${base} is on the queue. ${NO_KIND}`);
     say(`guard: ${branch} is stacked on ${base}, not in main yet: merging ${base} first, on ${ok.id} ("${ok.answer.slice(0, 60)}")`);
     try { merge([base, ok.id], say); }
@@ -391,6 +369,7 @@ export function merge(argv, say = console.log) {
   // the fix's repair on the metrics log (T180), keyed by its first card code, else the decide it merged on (T202)
   const logged = line && repair.area && append(DATA, () => repairEvent(line, finalCodes(line)[0] ?? id, { ...repair, category: categoryOf(finalCodes(line)[0]) }));
   say(line ? `done: ${line}${marked.length ? `; finished: ${marked.join(", ")}` : ""}${logged ? `; repair logged (${repair.area}${repair.fixes ? `, fixes ${repair.fixes}` : ""})` : ""}` : `done: none for a version bump (${branch})`);
+  if (line) watchChange(finalCodes(line), merged, say);
   logPm(line ? mergedWords(line) : `Merged ${branch}`, "merged");
   say(member ? `now: ${member}'s now cleared` : "now: no member's worktree is on this branch (name one with --member)");
 
@@ -460,6 +439,7 @@ function small(branch, { memberArg, words, fixRed, red, say, flagKind, tags }) {
   // each fix's repair on the metrics log (T180)
   const logged = repair.area ? fixes.filter((f, i) => append(DATA, () => repairEvent(lines[i], f.code, { ...repair, category: categoryOf(f.code) }))).length : 0;
   say(`done: ${lines.join(" | ")}${marked.length ? `; finished: ${marked.join(", ")}` : ""}${logged ? `; ${logged === 1 ? "repair" : `${logged} repairs`} logged (${repair.area})` : ""}`);
+  watchChange(codes, merged, say);
   logPm(fixes.map(f => `Merged ${f.code}: ${f.line}`).join("; "), "merged");
   say(member ? `now: ${member}'s now cleared` : "now: no member's worktree is on this branch (name one with --member)");
   const reviews = readJson(`${STATE}/reviewed.json`, {});
@@ -469,6 +449,25 @@ function small(branch, { memberArg, words, fixRed, red, say, flagKind, tags }) {
   // every S merge gets the whole suite after it (T104 review): the member ran only the touched tests
   suiteAfter(merged, branch, say, red);
   return after({ branch, member, board, merged, id: codes.join(", "), say });
+}
+
+/**
+ * T374: each merged card's `Watch:` line (its brief's) kept with the change, a `watch` event at the merge commit's
+ * time, so the check-in compares its signal a week on. One line says what; a card with no Watch line says nothing, and a
+ * word that names no signal is left out, said, never refused. Never throws: the merge stands.
+ */
+function watchChange(codes, merged, say) {
+  try {
+    const at = tryGit("show", "-s", "--format=%aI", "HEAD"), said = [];
+    const when = new Date(Date.parse(at) || Date.now());
+    for (const code of codes) {
+      const w = readWatch(briefOf(code));
+      if (!w) continue;
+      if (w.signals.length && append(DATA, { kind: "watch", code, signals: w.signals, merged: when.toISOString(), merge: merged })) said.push(`${code} watches ${w.signals.join(", ")}`);
+      if (w.bad.length) said.push(`${code}'s Watch line names no signal in ${w.bad.map(b => `"${b}"`).join(", ")} (left out)`);
+    }
+    if (said.length) say(`watch: ${said.join("; ")}; compared on ${new Date(when.getTime() + WATCH_DAYS * 86_400_000).toISOString().slice(0, 10)}`);
+  } catch (e) { say(`watch: not kept (${e instanceof Error ? e.message : e})`); }
 }
 
 /** Whether the project's config asks for the suite after every merge (T342): `"suiteAfter": "every"`; unset is false,
@@ -484,6 +483,42 @@ function suiteEvery() {
 function suiteAfter(merged, branch, say, red) {
   const r = startSuite({ commit: merged, after: branch });
   say(`suite: started on main at ${merged}, after the merge (${r.label}; ${red ? `main is red since run ${red.id}: green clears it` : "a red result holds every further merge"})`);
+}
+
+/** Whether merge commit `merged` changed anything under site/ (against its first parent, main before the merge) and
+ *  the project builds a site there (site/build.sh at that commit). T379. */
+export function touchesSite(merged, project = PROJECT) {
+  const diff = spawnSync("git", ["-C", project, "diff", "--name-only", `${merged}^1`, merged, "--", "site/"], { encoding: "utf8" });
+  if (diff.status !== 0 || !diff.stdout.trim()) return false;
+  return spawnSync("git", ["-C", project, "cat-file", "-e", `${merged}:site/build.sh`]).status === 0;
+}
+
+/** The shell line that rebuilds the site's preview (T379): the build on the PC at the merged commit (HEAVY_COMMIT, set
+ *  by the caller), its out dir back on the laptop, then published as preview `site` only if the build came back whole
+ *  (the laptop's copy is emptied first, so a failed bring-back leaves no index.html and the publish refuses). The copy
+ *  is removed afterwards either way (publish keeps its own); the line exits with the build's or the publish's code. */
+export function sitePreviewScript(rm, out, branch) {
+  const q = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
+  return `rm -rf ${q(out)} && ${q(rm)} heavy ${q(`site preview after ${branch}`)} --kind build --on pc --out ${q(out)} sh -c ${q(`SITE_BASE_PATH=/preview/site site/build.sh ${q(out)}`)} && ${q(rm)} previews publish site ${q(out)}; s=$?; rm -rf ${q(out)}; exit $s`;
+}
+
+/** Starts the site preview's rebuild in the background when the merge touched site/ (T379); says one line then, none
+ *  otherwise. Never throws: the merge has landed whatever happens here. */
+function sitePreview(merged, branch, say) {
+  try {
+    if (!touchesSite(merged)) return;
+    fs.mkdirSync(STATE, { recursive: true });
+    // a dir per job (the merge's sha), so two site merges close together never empty each other's build
+    const log = `${STATE}/site-preview.log`, out = `/tmp/ringmaster/${path.basename(PROJECT)}/site-preview-${merged}`;
+    const rm = process.env.RINGMASTER_SITE_PREVIEW_RM || `${here}/../bin/ringmaster`;
+    const fd = fs.openSync(log, "w");
+    const env = { ...process.env, HEAVY_COMMIT: merged };
+    delete env.RINGMASTER_PM;
+    spawn("sh", ["-c", sitePreviewScript(rm, out, branch)], { detached: true, stdio: ["ignore", fd, fd], env, cwd: PROJECT }).unref();
+    say(`site: the site touched, so its tailnet preview is rebuilding on the PC at ${merged} and publishing in the background (its result in ${log})`);
+  } catch (e) {
+    say(`site: couldn't start the site preview's rebuild (${e.message}); the merge stands`);
+  }
 }
 
 /** The steps after the board is written: the release plan, sync, the automatic holds, rebase notices, close. */
@@ -504,6 +539,9 @@ function after({ branch, member, board, merged, id, say }) {
     spawn(`${here}/../bin/ringmaster`, ["sync"], { detached: true, stdio: ["ignore", out, out], env: { ...process.env, RINGMASTER_SYNC_AFTER_MERGE: "1" } }).unref();
     say(`sync: started in the background (its result in ${log} and sync.json)`);
   } else say("sync: skipped (this project isn't the harness's source)");
+
+  // T379: the site's tailnet preview, rebuilt when this merge touched site/
+  sitePreview(merged, branch, say);
 
   // the automatic holds (T104): a card held only for this branch's files or its H card is free now
   refreshNext(writeJson);

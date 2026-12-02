@@ -1,0 +1,131 @@
+// T377: the board's Claude Code skill (skills/ringmaster-board/SKILL.md) and install.sh copying it to
+// ~/.claude/skills/ringmaster-board once: a first install adds it, a rerun changes nothing, a changed copy is left alone.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const ROOT = path.resolve(__dirname, "..");
+const SKILL = `${ROOT}/skills/ringmaster-board/SKILL.md`;
+const which = (c: string) => spawnSync("sh", ["-c", `command -v ${c}`], { encoding: "utf8" }).stdout.trim();
+const BASH = which("bash"), GIT = which("git");
+
+describe("the board's skill (T377)", () => {
+  const text = fs.readFileSync(SKILL, "utf8");
+
+  it("has a name and a description that says when to load it", () => {
+    const front = text.match(/^---\n([\s\S]*?)\n---\n/);
+    expect(front).not.toBeNull();
+    expect(front![1]).toMatch(/^name: ringmaster-board$/m);
+    const desc = front![1].match(/^description: (.+)$/m)?.[1] ?? "";
+    expect(desc).toMatch(/how the board works/);
+    expect(desc).toMatch(/decide/);
+  });
+
+  it("stays a short map: under 150 lines", () => {
+    expect(text.split("\n").length).toBeLessThan(150);
+  });
+
+  it("ends each section with a link to a docs/ page on the public repo, and every page it links is there", () => {
+    const sections = text.split(/^## /m).slice(1);
+    expect(sections.length).toBeGreaterThan(3);
+    for (const s of sections) {
+      const more = s.trim().split(/^More: /m);
+      expect(more.length, s.split("\n")[0]).toBe(2);
+      expect(more[1], s.split("\n")[0]).toMatch(/^\[[^\]]+\]\(https:\/\/github\.com\/iammattq\/ringmaster\/blob\/main\/docs\//);
+    }
+    const links = [...text.matchAll(/https:\/\/github\.com\/iammattq\/ringmaster\/blob\/main\/([^)\s]+)/g)].map(m => m[1]!);
+    expect(links.length).toBeGreaterThan(0);
+    for (const l of links) expect(fs.existsSync(`${ROOT}/${l}`), l).toBe(true);
+  });
+
+  it("names the board's columns, tabs and the add menu's items as the board does", () => {
+    const board = fs.readFileSync(`${ROOT}/board/src/ly1/Board.tsx`, "utf8");
+    // T406 step 3: the left column's head is LEFT_TITLE
+    expect(board).toContain("export const LEFT_TITLE = 'Ideas';");
+    for (const c of ["Ideas", "Queued", "In progress"]) {
+      if (c !== "Ideas") expect(board).toContain(`title: '${c}'`);
+      expect(text).toContain(`**${c}**`);
+    }
+    const tabs = fs.readFileSync(`${ROOT}/board/src/ly1/pageTitle.ts`, "utf8");
+    for (const t of ["Work board", "Releases", "Metrics"]) { expect(tabs).toContain(`'${t}'`); expect(text).toContain(`**${t}**`); }
+    const add = fs.readFileSync(`${ROOT}/board/src/ly1/AddMenu.tsx`, "utf8");
+    for (const a of ["Ask", "New task", "Save for later"]) { expect(add).toContain(`'${a}'`); expect(text).toContain(`**${a}**`); }
+  });
+});
+
+describe("the site links the skill where install is described (T377)", () => {
+  it("has one link to it on GitHub, in Get started", () => {
+    const page = fs.readFileSync(`${ROOT}/site/app/page.tsx`, "utf8");
+    const start = page.slice(page.indexOf('id="start"'), page.indexOf("</section>", page.indexOf('id="start"')));
+    expect(start).toContain("REPO + '/blob/main/skills/ringmaster-board/SKILL.md'");
+    expect(page.match(/skills\/ringmaster-board/g)).toHaveLength(1);
+  });
+});
+
+describe("install.sh copies the skill once (T377)", () => {
+  let dir: string, checkout: string, home: string, fake: string;
+  const target = () => `${home}/.claude/skills/ringmaster-board/SKILL.md`;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "t377-skill-"));
+    home = `${dir}/home`; fs.mkdirSync(home);
+    // a checkout to run from, with the skill in it; its setup is a stand-in that says it ran
+    checkout = `${dir}/ringmaster`;
+    fs.mkdirSync(`${checkout}/bin`, { recursive: true });
+    fs.mkdirSync(`${checkout}/skills/ringmaster-board`, { recursive: true });
+    fs.copyFileSync(`${ROOT}/install.sh`, `${checkout}/install.sh`);
+    fs.copyFileSync(SKILL, `${checkout}/skills/ringmaster-board/SKILL.md`);
+    fs.writeFileSync(`${checkout}/bin/ringmaster`, "#!/bin/sh\necho \"SETUP $*\"\n", { mode: 0o755 });
+    spawnSync(GIT, ["init", "-q", checkout]);
+    // Linux's path, whatever this machine is: node and git are this machine's own
+    fake = `${dir}/fake`; fs.mkdirSync(fake);
+    fs.writeFileSync(`${fake}/uname`, "#!/bin/sh\necho Linux\n", { mode: 0o755 });
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const install = () => {
+    const r = spawnSync(BASH, [`${checkout}/install.sh`], {
+      encoding: "utf8",
+      env: { PATH: `${fake}:${process.env.PATH}`, HOME: home, INSTALL_TTY: `${dir}/no-tty`, NO_COLOR: "1" },
+    });
+    return { ...r, out: r.stdout + r.stderr };
+  };
+
+  it("adds it on the first install, then hands over to the setup", () => {
+    const r = install();
+    expect(r.status, r.out).toBe(0);
+    expect(fs.readFileSync(target(), "utf8")).toBe(fs.readFileSync(SKILL, "utf8"));
+    expect(r.out).toContain("Added the board's skill for Claude Code");
+    expect(r.out.trim().split("\n").at(-1)).toBe("SETUP setup");
+  });
+
+  it("changes nothing on a rerun, and says nothing about it", () => {
+    install();
+    const before = fs.statSync(target()).mtimeMs;
+    const r = install();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).not.toContain("skill");
+    expect(fs.statSync(target()).mtimeMs).toBe(before);
+  });
+
+  it("leaves a copy the person changed as it is", () => {
+    install();
+    fs.appendFileSync(target(), "\nMy own note.\n");
+    const mine = fs.readFileSync(target(), "utf8");
+    const r = install();
+    expect(r.status, r.out).toBe(0);
+    expect(fs.readFileSync(target(), "utf8")).toBe(mine);
+    expect(r.out).toContain("Left");
+    expect(r.out).toContain("as it is");
+  });
+
+  it("goes on to the setup when the checkout has no skill", () => {
+    fs.rmSync(`${checkout}/skills`, { recursive: true });
+    const r = install();
+    expect(r.status, r.out).toBe(0);
+    expect(fs.existsSync(target())).toBe(false);
+    expect(r.out.trim().split("\n").at(-1)).toBe("SETUP setup");
+  });
+});

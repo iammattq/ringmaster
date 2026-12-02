@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { countLine, ReleaseActions } from "../board/src/Release";
-import { kindOf, opensRelease, releaseLine, releaseView, sameLines, shownCut } from "../board/src/release";
+import { kindOf, opensRelease, releaseLine, releaseView, sameLines, shownCut } from "../board/src/release-lists";
 import fx from "../board/e2e/fixture/releases.json";
 
 describe("a done line in the release dialog's words (T87)", () => {

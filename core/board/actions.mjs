@@ -3,10 +3,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { HARNESS, MACHINE_FILE, projectPaths, stateFor } from "../paths.mjs";
-import { readJson, runKey, writeJson } from "../queue-lib.mjs";
+import { localIso, readJson, runKey, writeJson } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
 import { categoryNamed, readCategories } from "../categories.mjs";
-import { addFollowUp, addMake, addQuestion, byId, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionUnarchive } from "./questions.mjs";
+import { addFollowUp, addMake, addQuestion, brainstormClose, brainstormPick, byId, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionRead, questionUnarchive } from "./questions.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { openAsks } from "../open-asks.mjs";
@@ -17,6 +17,9 @@ import { askedFor, askPrep, deployOf, dismissWarning, goPlan, hasTag, holdPlan, 
 import { completedFor, gitFor } from "./completed.mjs";
 import { recordWithdrawal, withdraw } from "../withdraw.mjs";
 import { askerOn, startAsker } from "../asker.mjs";
+import { archiveStudy, noteOf, previewUrl, studyDecided, studyRound } from "../previews.mjs";
+import { studiesOf } from "./state.mjs";
+import { featureOf, record } from "../ledger.mjs";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -36,6 +39,60 @@ export function bell(p, ...lines) {
   fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.appendFileSync(f, lines.map(line => JSON.stringify({ v: BELL_VERSION, at, ...line }) + "\n").join(""));
 }
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+export const AGY_EFFORTS = ["low", "medium", "high", "xhigh"];
+const CLAUDE_MODEL_RE = /^(opus|sonnet|haiku|fable|claude-)/i;
+const MODEL_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/i;
+
+/** Validates and normalizes an optional { agent, model, effort } pick (T408).
+ *  Returns `{ agent?, model?, effort? }` (default values omitted) or `{ error }`. */
+export function parsePick({ agent: rawAgent, model: rawModel, effort: rawEffort } = {}) {
+  const agent = rawAgent === undefined || rawAgent === "" || rawAgent === "claude" ? undefined : rawAgent === "agy" ? "agy" : null;
+  if (agent === null) return { error: `unknown agent ${JSON.stringify(rawAgent)}` };
+  let model;
+  if (rawModel !== undefined && rawModel !== "") {
+    if (typeof rawModel !== "string") return { error: `invalid model ${JSON.stringify(rawModel)}` };
+    const m = rawModel.trim().toLowerCase();
+    if (m && m !== "default") {
+      if (!MODEL_RE.test(m)) return { error: `invalid model ${JSON.stringify(rawModel)}` };
+      if (agent === "agy" && CLAUDE_MODEL_RE.test(m)) return { error: `model "${m}" is a Claude model, not a Gemini/agy model` };
+      if (agent !== "agy" && /^gemini-/i.test(m)) return { error: `model "${m}" is a Gemini model (pass agent "agy")` };
+      model = m;
+    }
+  }
+  let effort;
+  if (rawEffort !== undefined && rawEffort !== "") {
+    if (typeof rawEffort !== "string") return { error: `unknown effort ${JSON.stringify(rawEffort)}` };
+    const e = rawEffort.trim().toLowerCase();
+    if (e && e !== "default") {
+      if (!EFFORTS.includes(e)) return { error: `unknown effort ${JSON.stringify(rawEffort)} (expected ${EFFORTS.join(", ")})` };
+      if (agent === "agy" && !AGY_EFFORTS.includes(e)) return { error: `effort "${e}" isn't offered for Gemini (expected ${AGY_EFFORTS.join(", ")})` };
+      effort = e;
+    }
+  }
+  return { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+}
+
+/** Formats a card's non-default pick for CLI / bell / board ("Gemini · Medium", "Opus · High", etc.), or "" for default. */
+export function formatPick({ agent, model, effort } = {}) {
+  const EFF = { low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max" };
+  const eff = effort ? (EFF[effort] ?? effort) : "";
+  if (!agent && !model && !effort) return "";
+  let who;
+  if (agent === "agy") {
+    if (!model || model === "gemini-4-neon") who = "Gemini";
+    else if (model === "gemini-pro-orchestrator-neon") who = "Orchestrator (Neon)";
+    else if (model === "gemini-pro-orchestrator") who = "Orchestrator (Carbon)";
+    else if (model === "gemini-pro-orchestrator-argon") who = "Orchestrator (Argon)";
+    else who = model.split("-").map(w => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(" ");
+  } else if (model) {
+    who = /^(opus|sonnet|haiku|fable)$/i.test(model) ? model[0].toUpperCase() + model.slice(1).toLowerCase() : model;
+  } else {
+    who = "Claude";
+  }
+  return eff ? `${who} · ${eff}` : who;
+}
+
 const list = (f) => { const l = readJson(f, []); return Array.isArray(l) ? l : []; };
 
 /** Starts the asker on a job (T339; the tests swap it with setAskerStarter). */
@@ -305,6 +362,85 @@ export function pairEnd(q, answers, given) {
   return null;
 }
 
+/** Typed words whose last line reads "Images: ..." (T382): the line is dropped, so nothing reads it as images. */
+const noImagesLine = (text) => text.replace(/(?:\n[ \t]*Images:[^\n]*)+$/, "").trim();
+
+/**
+ * The images sent with an answer (T396, after T382's Needs work): any decide, look or run answer takes them, as a
+ * question does (images only, up to 4, our own attachments still on disk); a member's permission prompt doesn't (its
+ * hook reads the words alone, nothing rings). Returns { images: absolute paths } (none: []) or { error }.
+ */
+export function answerImages(root, q, id, given) {
+  if (given === undefined || (Array.isArray(given) && !given.length)) return { images: [] };
+  if ((q.run ?? []).some(r => r.id === id && r.auto === "permission")) return { error: `A permission prompt takes no images (${id})` };
+  const im = imagesFrom(root, given, "An answer");
+  if (im.error) return { error: im.error };
+  return { images: im.images.map(i => path.join(projectPaths(root).data, i)) };
+}
+
+/**
+ * Writes the answers' images to decisions-answer-images.json (T396), beside the words, never in them, so `approves()`,
+ * the merge guard and every other reader of decisions-answers.json read the words unchanged. `sent`: [id, images] for
+ * the ids answered now (no images, or a withdrawal, drops the id's); an id whose answer has gone (cleared by
+ * `ringmaster answer`, withdrawn, a release) is pruned at each write. Pruning is lazy: it runs only on a board answer, so
+ * an entry whose answer was cleared elsewhere stays in the file until the board's next answer (readers go by the id).
+ */
+export function writeAnswerImages(p, answers, sent) {
+  const was = readJson(p.answerImages, {});
+  const kept = Object.fromEntries(Object.entries(was && typeof was === "object" ? was : {}).filter(([id, l]) => id in answers && Array.isArray(l)));
+  for (const [id, images] of sent) { if (images.length && id in answers) kept[id] = images; else delete kept[id]; }
+  if (Object.keys(kept).length || fs.existsSync(p.answerImages)) writeJson(p.answerImages, kept);
+}
+
+/** The longest Drop's reason may be (T406): one line, as a study's note. */
+export const REASON_MAX = 200;
+/** The feature a study's decision goes under in decided.md (T406): the one its card's newest line is under, else "Studies". */
+export const studyFeature = (card, file) => featureOf(card ? [card] : [], file, "Studies");
+
+/**
+ * A study's outcome on the board (T406), on an open study in this board's list (not decided, not archived):
+ * - Needs work: the designer's words (and images, T396, as an answer's) ring the PM as a `study` bell line, the round it
+ *   goes back for counted in the board's outcomes (previews studyRound); the page is redone at the same address.
+ * - Go ahead: decided, with a decided.md line under the study's feature (studyFeature), the designer's words if any; the
+ *   board then offers New task with the study linked. No bell: the task, if made, rings as any.
+ * - Drop: decided, with a one-line reason (required), and archived (T400's archive) so a study member's index leaves it out.
+ */
+function studyOutcome(root, p, a) {
+  const name = String(a.name ?? "");
+  const { studies, studiesArchived, studiesDecided } = studiesOf(p);
+  const st = studies.find(x => x.name === name);
+  if (!st) return studiesDecided.some(x => x.name === name) ? `${name} is decided already` : studiesArchived.some(x => x.name === name) ? `${name} is archived: restore it first` : `no study ${name} on this board`;
+  const words = String(a.text ?? "").trim();
+  if (a.kind === "study-needs-work") {
+    const long = tooLong("This answer", words, MAX.answer);
+    if (long) return long;
+    const im = imagesFrom(root, a.images, "An answer");
+    if (im.error) return im.error;
+    if (!words) return im.images.length ? "Images go with an answer: say what you see" : "Say what needs work";
+    const round = studyRound(p.data, name);
+    // a project study (T400: `source`, its folder in the project) is redone in that folder: the board copies it on open, so
+    // its address is the copy's (a full one, not the board's relative /api/study link) and the PM publishes nothing by hand
+    const url = st.source ? previewUrl(name) : st.url;
+    bell(p, { kind: "study", name, title: st.title, text: words, url, round, ...(st.card ? { card: st.card } : {}), ...(st.source ? { source: st.source } : {}), ...(im.images.length ? { images: im.images.map(i => path.join(p.data, i)) } : {}) });
+    return "";
+  }
+  if (a.kind === "study-drop") {
+    const reason = noteOf(words);
+    if (!reason) return "Say why it's dropped, in a line";
+    if (reason.length > REASON_MAX) return `A reason is one line of at most ${REASON_MAX} characters (this one is ${reason.length})`;
+    const no = archiveStudy(p.data, name, true);
+    if (no) return no;
+    studyDecided(p.data, name, "drop", reason);
+    return "";
+  }
+  const long = tooLong("This answer", words, MAX.answer);
+  if (long) return long;
+  // the ledger's id: S- and the study's name (a card's code reads none from it, so no look's notes are matched by it)
+  record({ id: `S-${name}`, date: localIso().slice(0, 10), title: `Study: ${st.title.replace(/\s+/g, " ").replace(/ — /g, " - ")}`, answer: words ? `Go ahead: ${words.replace(/\s+/g, " ")}` : "Go ahead" }, studyFeature(st.card, p.ledger), undefined, p.ledger);
+  studyDecided(p.data, name, "go", words);
+  return "";
+}
+
 /** Applies one action to the project at `root`. Returns "" when done, or why it couldn't be. */
 export function apply(root, a) {
   const p = projectPaths(root);
@@ -314,26 +450,39 @@ export function apply(root, a) {
     case "answer": {
       const q = readJson(p.queue, {});
       if (!onQueue(q, a.id)) return `${a.id} isn't on the queue`;
-      const text = String(a.text ?? "").trim();
-      const long = tooLong("This answer", text, MAX.answer);
+      const words = String(a.text ?? "").trim();
+      const long = tooLong("This answer", words, MAX.answer);
       if (long) return long;
+      const im = answerImages(root, q, a.id, a.images);
+      if (im.error) return im.error;
+      const text = noImagesLine(words);
+      if (!text && im.images.length) return "Images go with an answer: say what you see, or pick one";
       const answers = readJson(p.answers, {});
       if (text) answers[a.id] = text; else delete answers[a.id];
       writeJson(p.answers, answers);
+      writeAnswerImages(p, answers, [[a.id, im.images]]);
       // a member's permission prompt is answered by its own hook (core/permission.mjs), not the PM: no ring
-      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text });
+      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}) });
       return "";
     }
     case "answers": {
       // a look and the decide it's `for`, answered together: one write of decisions-answers.json, one ring
-      const given = Array.isArray(a.answers) ? a.answers.map(x => ({ id: String(x?.id ?? ""), text: String(x?.text ?? "").trim() })) : [];
-      if (!given.length) return "no answers";
+      const raw = Array.isArray(a.answers) ? a.answers : [];
+      if (!raw.length) return "no answers";
       const q = readJson(p.queue, {});
-      for (const { id, text } of given) {
+      const given = [];
+      for (const x of raw) {
+        const id = String(x?.id ?? ""), words = String(x?.text ?? "").trim();
         if (!onQueue(q, id)) return `${id} isn't on the queue`;
-        if (!text) return `an empty answer for ${id}`;
-        const long = tooLong(`The answer for ${id}`, text, MAX.answer);
+        if (!words) return `an empty answer for ${id}`;
+        const long = tooLong(`The answer for ${id}`, words, MAX.answer);
         if (long) return long;
+        // each answer carries its own images (T396)
+        const im = answerImages(root, q, id, x?.images);
+        if (im.error) return im.error;
+        const text = noImagesLine(words);
+        if (!text) return `an empty answer for ${id}`;
+        given.push({ id, text, images: im.images });
       }
       if (new Set(given.map(x => x.id)).size < given.length) return "an item answered twice";
       const answers = readJson(p.answers, {});
@@ -346,7 +495,8 @@ export function apply(root, a) {
       }
       for (const { id, text } of given) answers[id] = text;
       writeJson(p.answers, answers);
-      bell(p, ...given.map(({ id, text }) => ({ kind: "answer", id, text, ...(end?.look === id ? { withdrew: end.id } : {}) })));
+      writeAnswerImages(p, answers, given.map(x => [x.id, x.images]));
+      bell(p, ...given.map(({ id, text, images }) => ({ kind: "answer", id, text, ...(images.length ? { images } : {}), ...(end?.look === id ? { withdrew: end.id } : {}) })));
       return "";
     }
     case "todo": {
@@ -367,12 +517,14 @@ export function apply(root, a) {
       if (!text) return "an empty task";
       const long = tooLong("This task", text, MAX.todo);
       if (long) return long;
+      const pick = parsePick({ agent: a.agent, model: a.model, effort: a.effort });
+      if (pick.error) return pick.error;
       const im = imagesFrom(root, a.images);
       if (im.error) return im.error;
       const at = new Date().toISOString();
-      writeJson(p.next, [...list(p.next), withImages({ at, text }, im.images)]);
+      writeJson(p.next, [...list(p.next), withImages({ at, text, ...pick }, im.images)]);
       const item = numberAll(p).next.findLast(x => x.at === at && x.text === text);
-      bell(p, { kind: "next", text, ...(item?.id ? { id: item.id } : {}), ...ring(p, { images: im.images }) });
+      bell(p, { kind: "next", text, ...(item?.id ? { id: item.id } : {}), ...pick, ...ring(p, { images: im.images }) });
       return "";
     }
     case "drop": case "start": case "queue": {
@@ -409,8 +561,9 @@ export function apply(root, a) {
       const next = list(p.next), item = next.find(x => x.id === a.id);
       if (!item) return `no Queued line ${a.id}`;
       // back in To do it loses its category too (T223): a category on a Queued card tells the doorbell the PM has seen it,
-      // so a card queued again must arrive without one, or its "queued" line wouldn't wake the PM
-      const { category, ...rest } = unhold(item);
+      // so a card queued again must arrive without one, or its "queued" line wouldn't wake the PM. Its agent, model and
+      // effort go too (T407, T408): To do doesn't show one, so a card queued again is default unless picked again on New task
+      const { category, agent, model, effort, ...rest } = unhold(item);
       writeJson(p.todo, [...list(p.todo), rest]);
       writeJson(p.next, next.filter(x => x !== item));
       bell(p, { kind: "cancel", text: item.text, whose: "PM", id: item.id });
@@ -596,11 +749,12 @@ export function apply(root, a) {
       // Make an idea (T105, D-T105): the PM writes the idea from the thread's last answer; its reply becomes the idea
       // (questions.mjs settleIdeas), never an answer
       // Make a task (T251), the same way: its reply is queued, linked to the question
-      if (a.makeIdea !== undefined || a.makeTask !== undefined) {
-        const make = a.makeIdea !== undefined ? "idea" : "task";
-        const r = addMake(p, ids, String(a.makeIdea ?? a.makeTask), make);
+      // Make a study (T406), the same way again: its reply is queued as research, saying it is a study
+      if (a.makeIdea !== undefined || a.makeTask !== undefined || a.makeStudy !== undefined) {
+        const make = a.makeIdea !== undefined ? "idea" : a.makeTask !== undefined ? "task" : "study";
+        const r = addMake(p, ids, String(a.makeIdea ?? a.makeTask ?? a.makeStudy), make);
         if (r.error) return r.error;
-        const on = make === "idea" ? { makeIdea: r.q.makeIdea } : { makeTask: r.q.makeTask };
+        const on = make === "idea" ? { makeIdea: r.q.makeIdea } : make === "task" ? { makeTask: r.q.makeTask } : { makeStudy: r.q.makeStudy };
         const line = { kind: "question", id: r.q.id, text: r.ring, ...on, ...ring(p, { images: r.root.images }) };
         toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, full: r.ring, brainstorm: !!r.root.brainstorm });
         return "";
@@ -628,10 +782,20 @@ export function apply(root, a) {
       return "";
     }
     case "question-done": return questionDone(p, String(a.id ?? ""));
+    // an Ask answer opened (T406 step 3): it leaves Your work and folds to a line; no bell
+    case "question-read": return questionRead(p, String(a.id ?? ""));
     // an answered question (T69): archived, back from the archive, or dismissed (removed, no archive); no bell
     case "question-archive": return questionArchive(p, String(a.id ?? ""));
     case "question-unarchive": return questionUnarchive(p, String(a.id ?? ""));
     case "question-dismiss": return questionDismiss(p, String(a.id ?? ""));
+    // a brainstorm's conclusion (T406 step 2): the designer's own response marked as the pick, or Close with conclusion
+    // (a decided.md line, B-<id>; the brainstorm leaves the open list). No bell
+    case "brainstorm-pick": return brainstormPick(p, String(a.id ?? ""), String(a.from ?? ""));
+    case "brainstorm-close": return brainstormClose(p, String(a.id ?? ""), String(a.text ?? ""));
+    // a study into or out of this board's archive (T400): kept in the data folder, the page left where it is
+    case "study-archive": case "study-unarchive": return archiveStudy(p.data, String(a.name ?? ""), a.kind === "study-archive");
+    // a study's outcome (T406): Needs work sends it back for another round, Go ahead and Drop decide it
+    case "study-needs-work": case "study-go": case "study-drop": return studyOutcome(root, p, a);
     case "question-idea": {
       // Make an idea (T69, D356): a new idea from what the designer typed, linked back to the question (and so its
       // answer); the question is archived with a link to the idea, and the idea carries the question's images (T80).

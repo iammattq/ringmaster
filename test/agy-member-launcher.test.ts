@@ -7,7 +7,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
-import { AGY_NOTE, GO_HOW, UNREPORTED_PROMPT, allowanceRefusal, command, parseUsage, strongest } from "../core/agy-member.mjs";
+import { AGY_NOTE, GO_HOW, UNREPORTED_PROMPT, allowanceRefusal, command, parseUsage, resolveAgyModel, strongest } from "../core/agy-member.mjs";
 import { CORE, dir, env, data, write, read, lines, inbox, run, agyRuns, repo, state, tree } from "./helpers/agy-member";
 
 describe("the launcher (need 4: start headless in the worktree, exit when done, resume by id)", () => {
@@ -17,16 +17,46 @@ describe("the launcher (need 4: start headless in the worktree, exit when done, 
       expect(command({ prompt: "go", model: "m" })).toEqual(["agy", "-p", "go", "--output-format", "json", "--model", "m"]);
       expect(command({ prompt: "go", model: "m", conversation: "c9" })).toEqual(["agy", "-p", "go", "--output-format", "json", "--model", "m", "--conversation", "c9"]);
     } finally { delete process.env.AGY_BIN; }
-    expect(strongest("gemini-4-hydrogen-high\tH\ngemini-4-hydrogen-xhigh\tX\ngemini-3.8-flash-high\tF\nclaude-opus-4-6-thinking\tO")).toBe("gemini-4-hydrogen-xhigh");
+    // T408: default Gemini effort is medium on the newest version (preferring Neon among same-version variants); when missing, next effort up
+    expect(strongest("Fetching available models...\ngemini-4-neon-high\tH\ngemini-4-neon-xhigh\tX\ngemini-4-neon-medium\tM\ngemini-4-neon-low\tL\ngemini-4-carbon-medium\tCM\nclaude-opus-5-5-high\tO")).toBe("gemini-4-neon-medium");
+    // Carbon listed first still resolves to Neon at medium (version 4 tie-break prefers Neon, not listing order)
+    const carbonFirst = "Fetching available models...\ngemini-4-carbon-medium\tCM\ngemini-4-carbon-high\tCH\ngemini-4-hydrogen-medium\tHM\ngemini-4-neon-high\tNH\ngemini-4-neon-medium\tNM\nclaude-opus-5-5-high\tO";
+    expect(strongest(carbonFirst)).toBe("gemini-4-neon-medium");
+    expect(resolveAgyModel(carbonFirst, {})).toEqual({ model: "gemini-4-neon-medium" });
+    expect(resolveAgyModel(carbonFirst, { effort: "high" })).toEqual({ model: "gemini-4-neon-high" });
+    expect(strongest("gemini-4-hydrogen-high\tH\ngemini-4-hydrogen-xhigh\tX\ngemini-3.8-flash-medium\tF\nclaude-opus-4-6-thinking\tO")).toBe("gemini-4-hydrogen-high");
+    expect(strongest("gemini-4-hydrogen-xhigh\tX\ngemini-4-hydrogen-low\tL\ngemini-3.8-flash-medium\tF")).toBe("gemini-4-hydrogen-xhigh");
+    expect(strongest("gemini-4-hydrogen-low\tL\ngemini-3.8-flash-medium\tF")).toBe("gemini-4-hydrogen-low");
     expect(strongest("claude-sonnet-4-6\tS")).toBe("");
+    const live = [
+      "Fetching available models...",
+      "gemini-4-neon-high             Gemini 4 Neon (High)",
+      "gemini-4-neon-xhigh            Gemini 4 Neon (XHigh)",
+      "gemini-4-neon-medium           Gemini 4 Neon (Medium)",
+      "gemini-4-neon-low              Gemini 4 Neon (Low)",
+      "gemini-4-carbon-medium         Gemini 4 Carbon (Medium)",
+      "gemini-4-carbon-high           Gemini 4 Carbon (High)",
+      "gemini-4-carbon-low            Gemini 4 Carbon (Low)",
+      "gemini-pro-orchestrator-neon   Orchestrator (Neon)",
+    ].join("\n");
+    expect(resolveAgyModel(live, {})).toEqual({ model: "gemini-4-neon-medium" });
+    expect(resolveAgyModel(live, { effort: "high" })).toEqual({ model: "gemini-4-neon-high" });
+    expect(resolveAgyModel(live, { model: "gemini-4-carbon" })).toEqual({ model: "gemini-4-carbon-medium" });
+    expect(resolveAgyModel(live, { model: "gemini-4-carbon", effort: "high" })).toEqual({ model: "gemini-4-carbon-high" });
+    expect(resolveAgyModel(live, { model: "gemini-4-neon-high", effort: "xhigh" })).toEqual({ model: "gemini-4-neon-xhigh" });
+    expect(resolveAgyModel(live, { model: "gemini-4-neon-high" })).toEqual({ model: "gemini-4-neon-high" });
+    expect(resolveAgyModel(live, { model: "gemini-pro-orchestrator-neon" })).toEqual({ model: "gemini-pro-orchestrator-neon" });
+    expect(resolveAgyModel(live, { model: "gemini-4-carbon", effort: "xhigh" }).why).toMatch(/no gemini-4-carbon-xhigh/i);
+    expect(resolveAgyModel(live, { effort: "max" }).why).toMatch(/Max/);
   });
 
-  it("a new task: installs the hooks, runs agy in the worktree on the strongest Gemini, records the conversation, ends at done", () => {
+  it("a new task: installs the hooks, runs agy in the worktree on the default Gemini, records the conversation, ends at done", () => {
     const r = run(["--", "Read your brief."], { FAKE_MODE: "done", FAKE_INBOX: data("inbox/eng2.jsonl") });
     expect(r.status, r.stderr + r.stdout).toBe(0);
     const turn = agyRuns().find(x => x.args[0] === "-p" && x.args[1] !== "/usage");
     expect(turn.cwd).toBe(fs.realpathSync(tree));
-    expect(turn.args).toEqual(["-p", `Read your brief.\n\n${AGY_NOTE}`, "--output-format", "json", "--model", "gemini-4-hydrogen-xhigh"]);
+    // the default fake listing has high and xhigh (no medium) for Gemini 4, so the next effort up (high) wins
+    expect(turn.args).toEqual(["-p", `Read your brief.\n\n${AGY_NOTE}`, "--output-format", "json", "--model", "gemini-4-hydrogen-high"]);
     // need 6: agy compacts at the members' cap
     expect(turn.compact).toBe(String(read(CORE + "/settings/context-limits.json").members.compactAt));
     // the hooks: written into the worktree, kept out of git
@@ -34,7 +64,7 @@ describe("the launcher (need 4: start headless in the worktree, exit when done, 
     expect(fs.readFileSync(repo + "/.git/info/exclude", "utf8")).toMatch(/^\/\.agents\/$/m);
     expect(execFileSync("git", ["-C", tree, "status", "--porcelain"], { encoding: "utf8" })).toBe("");
     // the conversation agy picked, where Claude's session id goes, marked agy
-    expect(read(state + "/sessions.json").last.eng2).toMatchObject({ session: "conv-new", branch: "feature/t235-x", task: "tasks/T235-x.md", agent: "agy", model: "gemini-4-hydrogen-xhigh" });
+    expect(read(state + "/sessions.json").last.eng2).toMatchObject({ session: "conv-new", branch: "feature/t235-x", task: "tasks/T235-x.md", agent: "agy", model: "gemini-4-hydrogen-high" });
     // done reported: no blocked line from the launcher, and the Stop hook let the turn end at once
     expect(inbox().map(l => l.kind)).toEqual(["done"]);
     expect(lines(dir + "/hooks.jsonl").filter(h => h.ev === "Stop")).toHaveLength(1);

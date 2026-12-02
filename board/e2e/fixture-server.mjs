@@ -55,10 +55,23 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 function act(name, a) {
   for (const im of a.images ?? []) if (!imageFile(scratch, im)) return `no image ${im}`;
   const item = states[name].todo.find(t => t.id === a.id);
+  // a study's Archive and Restore (T400): the real server keeps them in the data folder's studies-archived.json
+  if (a.kind === 'study-archive' || a.kind === 'study-unarchive') {
+    const s = states[name], on = a.kind === 'study-archive';
+    const st = (on ? s.studies : s.studiesArchived)?.find(x => x.name === a.name);
+    if (!st) return `no study ${a.name}`;
+    const { archived: _, ...back } = st;
+    const studies = on ? s.studies.filter(x => x.name !== a.name) : [...s.studies, back].sort((x, y) => (x.at < y.at ? 1 : -1));
+    const studiesArchived = on ? [{ ...st, archived: new Date().toISOString() }, ...(s.studiesArchived ?? [])] : s.studiesArchived.filter(x => x.name !== a.name);
+    states[name] = { ...s, studies, studiesArchived };
+    return null;
+  }
   const r = apply(states[name], a);
   if (r.error) return r.error;
   states[name] = r.state;
   // what core/board/actions.mjs rings: start and queue carry the images as absolute paths; adding rings nothing
+  // Needs work on a study (T406) rings the PM: its round from the study, as the server's comes from its record
+  if (a.kind === 'study-needs-work') { const st = states[name].studies.find(x => x.name === a.name); bells.push({ kind: 'study', name: a.name, title: st.title, text: a.text, url: st.url, round: st.round, ...(st.card ? { card: st.card } : {}) }); }
   if (item && (a.kind === 'start' || a.kind === 'queue')) bells.push({ kind: a.kind === 'start' ? 'start' : 'next', id: item.id, text: item.text, ...(item.images?.length ? { images: item.images.map(i => path.join(scratch, '.ringmaster', i)) } : {}) });
   return null;
 }

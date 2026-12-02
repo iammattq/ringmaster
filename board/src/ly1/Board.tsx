@@ -15,7 +15,7 @@ import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
 import { Clock, Moon, Sun } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { BoardQuestion, BoardState, Live, Releases, Todo } from '../../../core/types';
+import type { BoardQuestion, BoardState, Live, Releases, Study, Todo } from '../../../core/types';
 import { DEMO, type Board as BoardApi } from '../api';
 import { reloadIfReady } from '../update';
 import { useOpenRequests } from '../notifications';
@@ -32,8 +32,8 @@ import { slotIds, useViewed } from '../viewed';
 import { olderThan, secondsSince } from '../time';
 import './board.css';
 import { PM_WATCH, WatchPanel } from './WatchPanel';
-import { AgentDetails, AgentFace, agentOf, agentStatus, agentWord, AlarmFace, WaitBox, AnswerFace, Logo, NoteFace, QuestionFace, questionLate, rank, SlotFace, AloneCard, TheirFace, TicketFace, type Agent } from './faces';
-import { BrainstormIcon, StatusIcon, StatusLabel, type Status } from './status';
+import { AskLine, askFolded, AgentDetails, AgentFace, agentOf, agentStatus, agentWord, AlarmFace, WaitBox, AnswerFace, Logo, NoteFace, QuestionFace, StudyCard, questionLate, type StudyMake, type StudyOutcome, rank, SlotFace, AloneCard, TheirFace, TicketFace, ticketNumber, type Agent } from './faces';
+import { BrainstormIcon, StatusIcon, StatusLabel, StudiesIcon, type Status } from './status';
 import { Chevron, Collapse, Column, gridColumns, IdeasRail, overQueued, QueuedSections, WorkBox, pill, useCollapsed, useRailOpen, type ColumnSpec } from './columns';
 import { Switcher } from './Switcher';
 import { ProjectWipe, useProjectWipe } from './ProjectWipe';
@@ -45,7 +45,7 @@ import { UsageButton } from './UsageButton';
 import { noticesFor } from '../notices';
 import { fits, IdeaActions, Thumbs, TodoFields } from './TodoDialog';
 import { DialogBody } from '../dialog';
-import { BrainstormMakes, FromQuestion, QuestionActions } from './QuestionActions';
+import { BrainstormMakes, FromQuestion, PickMark, QuestionActions } from './QuestionActions';
 import { QuestionThread } from './QuestionThread';
 import { lastOf } from '../apply.mjs';
 import { PmStrip } from './PmLog';
@@ -54,7 +54,8 @@ import { PmContextBar } from './context';
 import { SilenceActions } from './SilenceActions';
 import { pmOf } from '../vitals';
 import { Wordmark } from './Wordmark';
-import { AddMenu } from './AddMenu';
+import { AddMenu, studyText, type Preset } from './AddMenu';
+import { useDraft } from '../update';
 import { Guard, maybeThrow } from '../boundary';
 
 const narrowQuery = () => window.matchMedia('(max-width: 767px)');
@@ -325,29 +326,33 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const queuedRef = useRef<HTMLDivElement>(null);
   const fromIdeas = useRef(false);
   const pressed = (e: React.PointerEvent) => {
-    const item = (e.target as Element).closest('[role="list"][aria-label="Ideas"] > [role="listitem"]');
+    const item = (e.target as Element).closest(`[role="list"][aria-label="${LATER}"] > [role="listitem"]`);
     fromIdeas.current = !!item;
     if (item) setDropHeight(item.getBoundingClientRect().height);
   };
   const dragAt = (x: number, y: number) => {
     if (!fromIdeas.current) return;
-    const ideas = document.querySelector('[role="list"][aria-label="Ideas"]');
+    const ideas = document.querySelector(`[role="list"][aria-label="${LATER}"]`);
     setOverQ(was => overQueued(was, x, y, queuedRef.current?.closest('section')?.getBoundingClientRect() ?? null, ideas?.getBoundingClientRect() ?? null));
   };
   const dragChange = (on: boolean) => { if (!on) { fromIdeas.current = false; setOverQ(false); } };
   const lateCount = m.questions.filter(questionLate).length;
   const [showArchive, setShowArchive] = useState(false);
   // each head's chevron collapses its cards, the head and its count kept (T136): the viewer's own, open to start with
-  const [ideasShut, toggleIdeas] = useCollapsed('ideas');
+  // Later (T406 step 3): Ideas' cards under their screen name, folded to start with (the stored key stays `ideas`)
+  const [laterShut, toggleLater] = useCollapsed('ideas', true);
   const [questionsShut, toggleQuestions] = useCollapsed('questions');
   // on a computer, Ideas (its questions too) folds into a rail at the kanban's left, closed to start with (T268)
   const [railOpen, toggleRail] = useRailOpen();
   const [brainstormsShut, toggleBrainstorms] = useCollapsed('brainstorms');
   const [showBrainstormArchive, setShowBrainstormArchive] = useState(false);
+  const [studiesShut, toggleStudies] = useCollapsed('studies');
   // Questions and Brainstorms (T339): one shape, each list its own head, cards and archive link
-  const threadList = ({ name, key, icon, items, archived: away, late, shut, toggle, showAway, setShowAway }: {
-    name: 'Questions' | 'Brainstorms'; key: string; icon: ReactNode; items: BoardQuestion[]; archived: BoardQuestion[]; late: number
+  // Ask (T406 step 3) is Questions' list under a new name, its box (`top`) above the threads and a read one (`fold`) one line
+  const threadList = ({ name, key, icon, items, archived: away, late, shut, toggle, showAway, setShowAway, top, fold }: {
+    name: 'Ask' | 'Brainstorms'; key: string; icon: ReactNode; items: BoardQuestion[]; archived: BoardQuestion[]; late: number
     shut: boolean; toggle: () => void; showAway: boolean; setShowAway: (f: (v: boolean) => boolean) => void
+    top?: ReactNode; fold?: (q: BoardQuestion) => boolean
   }) => (
     // spaced as the column is (D336): above the head, a column's end and top padding (as if a box ended and the next
     // began); from the head to the first card, the column's own room; below the last card, the column's end padding
@@ -361,12 +366,15 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       <Collapse id={`${key}-cards`} collapsed={shut}>
       <div className="pt-[calc(var(--spacing-3xs)+4px)]">
       <div className="space-y-md">
+      {top}
       {items.length > 0 && (
         <div className="space-y-md" role="list" aria-label={name}>
           {items.map((q, i) => (
             <div key={q.id} role="listitem">
-              {/* a waiting one opens too (T80): read only, the question and its images */}
-              <TapCard id={q.id} i={i} open={false} onOpen={() => setOpenAnswer(q.id)} label={`${q.id}: ${q.text}, ${q.writing ? 'writing an idea' : lastOf(q).answer ? 'answered' : 'waiting'}`} dim={!!q.done}><QuestionFace q={q} /></TapCard>
+              {/* a read one (T406 step 3): one line, opening its dialog as the card does */}
+              {fold?.(q) ? <button type="button" className="ask-row" data-id={q.id} aria-label={`${q.id}: ${q.text}, ${lastOf(q).answer ? 'read' : 'waiting'}`} onClick={() => setOpenAnswer(q.id)}><AskLine q={q} /></button> : (
+              /* a waiting one opens too (T80): read only, the question and its images */
+              <TapCard id={q.id} i={i} open={false} onOpen={() => setOpenAnswer(q.id)} label={`${q.id}: ${q.text}, ${q.writing ? 'writing an idea' : lastOf(q).answer ? 'answered' : 'waiting'}`} dim={!!q.done}><QuestionFace q={q} /></TapCard>)}
             </div>
           ))}
         </div>
@@ -379,10 +387,10 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
             {showAway ? 'Hide archived' : 'Archived'} · {away.length}
           </button>
           {showAway && (
-            <div id={`${key}-archive`} className="space-y-md pt-xs" role="list" aria-label={`Archived ${name.toLowerCase()}`}>
+            <div id={`${key}-archive`} className="space-y-md pt-xs" role="list" aria-label={name === 'Ask' ? 'Archived questions' : `Archived ${name.toLowerCase()}`}>
               {away.map((q, i) => (
                 <div key={q.id} role="listitem">
-                  <TapCard id={q.id} i={i} open={false} onOpen={() => setOpenAnswer(q.id)} label={`${q.id}: ${q.text}, archived`} dim><QuestionFace q={q} /></TapCard>
+                  <TapCard id={q.id} i={i} open={false} onOpen={() => setOpenAnswer(q.id)} label={`${q.id}: ${q.text}, ${q.closed ? 'closed' : 'archived'}`} dim><QuestionFace q={q} /></TapCard>
                 </div>
               ))}
             </div>
@@ -393,22 +401,104 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       </Collapse>
     </section>
   );
-  const questionsBody = threadList({ name: 'Questions', key: 'questions', icon: <StatusIcon status="ask" decorative />, items: m.questions, archived: m.archived, late: lateCount,
-    shut: questionsShut, toggle: toggleQuestions, showAway: showArchive, setShowAway: setShowArchive });
+  // Ask (T406 step 3, Q602): the box New question was, its threads under it; a read answer folds to a line; at its third
+  // turn a thread is a brainstorm (the server's addFollowUp) and moves to Brainstorms. Its stored fold key stays `questions`
+  const askBody = threadList({ name: 'Ask', key: 'questions', icon: <StatusIcon status="ask" decorative />, items: m.questions, archived: m.archived, late: lateCount,
+    shut: questionsShut, toggle: toggleQuestions, showAway: showArchive, setShowAway: setShowArchive,
+    top: <AskBox project={state.project.name} ask={m.ask} />, fold: askFolded });
   // Brainstorms (T339, D-T339): under Questions, each kept until dismissed or archived (a Make never archives one)
   const brainstormsBody = threadList({ name: 'Brainstorms', key: 'brainstorms', icon: <BrainstormIcon />, items: m.brainstorms, archived: m.brainstormsArchived, late: 0,
     shut: brainstormsShut, toggle: toggleBrainstorms, showAway: showBrainstormArchive, setShowAway: setShowBrainstormArchive });
-  // Ideas' cards (T136); the head's chevron collapses them. New idea, New task and New question aren't here (T259: the
-  // board's add menu, AddMenu)
-  const todoBody = (
-    <div>
-      <Collapse id="ideas-cards" collapsed={ideasShut}>
-        <div className={'flex flex-col' + (m.todo.length ? ' gap-md' : '')}>
-          {cards('todo', 0, 'Ideas', m.todo, t => <NoteFace t={t} onQueue={() => {}} />, t => noteCard(t, m.todo.indexOf(t)), 'gap-md!')}
+  // Studies (T399): under Brainstorms, every project's study pages (T400: and the studies kept inside the projects),
+  // newest first, each card's title opening its page in a new tab. The same head as Brainstorms' (spaced as it is); while
+  // there are some, or some archived. Each card's menu (T400): New task, New brainstorm, New idea (the add menu's form,
+  // the study named and linked in it), and Archive; the archived ones under "Archived · n" at the foot, each with Restore
+  const [showStudyArchive, setShowStudyArchive] = useState(false);
+  const [preset, setPreset] = useState<Preset | undefined>(undefined);
+  const makeFrom = (make: StudyMake, s: Study) => setPreset(p => ({ noun: make, text: studyText(s.title, s.url), n: (p?.n ?? 0) + 1 }));
+  // an open study's outcome (T406): Needs work and Drop send; Go ahead sends, then offers New task with the study linked
+  // (the menu's form, prefilled: closing it makes nothing)
+  const outcome = async (how: StudyOutcome, s: Study, text: string, images: string[]) => {
+    if (how === 'needs-work') return m.studyNeedsWork(s.name, text, images);
+    if (how === 'drop') return m.studyDrop(s.name, text);
+    const ok = await m.studyGo(s.name, text);
+    if (ok) makeFrom('task', s);
+    return ok;
+  };
+  const studyCard = (s: Study, i: number) => (
+    <div key={s.name} role="listitem"><StudyCard s={s} i={i} onMake={makeFrom} onArchive={n => void m.archiveStudy(n)} onRestore={n => void m.restoreStudy(n)} onOutcome={outcome} /></div>
+  );
+  // the decided ones (T406, Go ahead and Drop) under "Decided · n" below the open ones, collapsed; each still opens its page
+  const [showDecided, setShowDecided] = useState(false);
+  const studiesBody = (m.studies.length > 0 || m.studiesArchived.length > 0 || m.studiesDecided.length > 0) && (
+    <section aria-label="Studies" data-studies="" className="pt-[calc(var(--spacing-xs)+var(--spacing-2xs))]">
+      <header className="col-head flex h-8 shrink-0 items-center!" data-studies-head="">
+        <StudiesIcon />
+        <h2 className="m-0 font-medium">Studies</h2>
+        <CountBadge count={m.studies.length} className="count" />
+        <span className="ml-auto"><Chevron name="Studies" collapsed={studiesShut} onToggle={toggleStudies} controls="studies-cards" /></span>
+      </header>
+      <Collapse id="studies-cards" collapsed={studiesShut}>
+        <div className="pt-[calc(var(--spacing-3xs)+4px)]">
+          {m.studies.length > 0 && (
+            <div className="space-y-md" role="list" aria-label="Studies">
+              {m.studies.map(studyCard)}
+            </div>
+          )}
+          {m.studiesDecided.length > 0 && (
+            <div className="pt-xs" data-decided="studies">
+              <button type="button" className="archive-link type-caption" aria-expanded={showDecided} aria-controls="studies-decided" onClick={() => setShowDecided(v => !v)}>
+                {showDecided ? 'Hide decided' : 'Decided'} · {m.studiesDecided.length}
+              </button>
+              {showDecided && (
+                <div id="studies-decided" className="space-y-md pt-xs" role="list" aria-label="Decided studies">
+                  {m.studiesDecided.map(studyCard)}
+                </div>
+              )}
+            </div>
+          )}
+          {m.studiesArchived.length > 0 && (
+            <div className="pt-xs" data-archive="studies">
+              <button type="button" className="archive-link type-caption" aria-expanded={showStudyArchive} aria-controls="studies-archive" onClick={() => setShowStudyArchive(v => !v)}>
+                {showStudyArchive ? 'Hide archived' : 'Archived'} · {m.studiesArchived.length}
+              </button>
+              {showStudyArchive && (
+                <div id="studies-archive" className="space-y-md pt-xs" role="list" aria-label="Archived studies">
+                  {m.studiesArchived.map(studyCard)}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </Collapse>
-      {questionsBody}
+    </section>
+  );
+  // Later (T406 step 3): Ideas' cards (T136) under their screen name, the last section, folded to its count to start
+  // with; its chevron opens them as Ideas' head's did
+  const laterBody = (
+    <section aria-label={LATER} data-later="" className="pt-[calc(var(--spacing-xs)+var(--spacing-2xs))]">
+      <header className="col-head flex h-8 shrink-0 items-center!" data-later-head="">
+        <StatusIcon status="todo" decorative />
+        <h2 className="m-0 font-medium">{LATER}</h2>
+        <CountBadge count={m.todo.length} className="count" />
+        <span className="ml-auto"><Chevron name={LATER} collapsed={laterShut} onToggle={toggleLater} controls="ideas-cards" /></span>
+      </header>
+      <Collapse id="ideas-cards" collapsed={laterShut}>
+        <div className={'flex flex-col pt-[calc(var(--spacing-3xs)+4px)]' + (m.todo.length ? ' gap-md' : '')}>
+          {cards('todo', 0, LATER, m.todo, t => <NoteFace t={t} onQueue={() => {}} />, t => noteCard(t, m.todo.indexOf(t)), 'gap-md!')}
+        </div>
+      </Collapse>
+    </section>
+  );
+  // the left column (T406 step 3, Q602): the open count, Ask, Brainstorms, Studies, then Later. New task and Save for
+  // later are the board's add menu's (T259, AddMenu)
+  const todoBody = (
+    <div>
+      <OpenCount brainstorms={m.brainstorms.length} studies={m.studies.length} />
+      {askBody}
       {brainstormsBody}
+      {studiesBody}
+      {laterBody}
     </div>
   );
   // Queued holds only cards nobody has taken (T127, D-startedCard); a started card is In progress's (its member's card, or
@@ -421,7 +511,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     <div className="flex flex-col" ref={queuedRef}>
       <QueuedSections fresh={m.fresh.length} briefed={m.ready.length + m.waiting.length} over={overQ} dropHeight={dropHeight}
         newList={empty => cards('queued', 1, 'New', m.fresh, ticketFace, t => ticket(t, m.queued.indexOf(t)), 'gap-md!', empty)}
-        emptyLine={<p className="type-caption py-xs text-[var(--color-text-muted)]">{narrow ? 'Nothing queued. Queue an idea from Ideas.' : 'Nothing queued. Drag a note here.'}</p>}
+        emptyLine={<p className="type-caption py-xs text-[var(--color-text-muted)]">{narrow ? `Nothing queued. Queue an idea from ${LATER}.` : 'Nothing queued. Drag a note here.'}</p>}
         briefedLists={(
           <div className="flex flex-col gap-md">
             {m.ready.length > 0 && cards('briefed', 1, 'Briefed', m.ready, ticketFace, t => ticket(t, m.queued.indexOf(t)), 'gap-md!')}
@@ -556,7 +646,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // kept out of the alarm's dialog so it stays mounted as that dialog closes on success
   const forceConfirm = <RestartConfirm open={forcing && !!(stuckAlarm ?? pm?.stuck)} onClose={() => setForcing(false)} onConfirm={forceFromAlarm} stuck={stuckAlarm ?? pm?.stuck ?? undefined} />;
   const ticketDialog = shownTicket && (
-    <StatusCardDialog id={'ticket-' + shownTicket.id} open={ticketHeld.open} onClose={() => setOpenTicket(null)} number={shownTicket.id} kind={{ label: <StatusLabel status="queued" /> }}
+    <StatusCardDialog id={'ticket-' + shownTicket.id} open={ticketHeld.open} onClose={() => setOpenTicket(null)} number={ticketNumber(shownTicket)} kind={{ label: <StatusLabel status="queued" /> }}
       title={shownTicket.text.split('\n')[0]} markers={[{ icon: Clock, label: <RelativeTime at={shownTicket.at} />, title: 'queued ' + formatSpan(secondsSince(shownTicket.at)) + ' ago' }]}>
       <DialogBody>
       {shownTicket.hold && <p className="type-body text-[var(--color-text-secondary)]" data-hold><span className="flag waiting">Waiting</span>: {shownTicket.hold.reason}</p>}
@@ -567,13 +657,13 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       {ticketHeld.gone ? <div data-dialog-actions><GoneNote why={ticketGone(shownTicket, state)} /></div> : (
       <div className="flex flex-wrap gap-3xs" data-dialog-actions>
         <Button size="sm" variant="primary" onClick={() => { setOpenTicket(null); void m.nudge(shownTicket.id!); }}>Nudge</Button>
-        <Button size="sm" variant="outline" onClick={() => { setOpenTicket(null); void m.unqueue(shownTicket.id!); }}>Back to Ideas</Button>
+        <Button size="sm" variant="outline" onClick={() => { setOpenTicket(null); void m.unqueue(shownTicket.id!); }}>Back to {LATER}</Button>
       </div>)}
     </StatusCardDialog>
   );
   // New task, New idea and New question (T259, D-T259menu): the add menu at the board's bottom-right (AddMenu.tsx)
   const addMenu = (
-    <AddMenu project={state.project.name} addTask={m.addTask} ask={m.ask} brainstorm={m.brainstorm}
+    <AddMenu project={state.project.name} addTask={m.addTask} ask={m.ask} brainstorm={m.brainstorm} preset={preset}
       addIdea={(text, images) => board.act({ kind: 'todo', text, ...(images.length ? { images } : {}) })} />
   );
   // the worker count (MP1): ends the In progress head, on the phone too (T109)
@@ -581,9 +671,16 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const poolButton = <PoolSettings pool={state.pool ?? 4} onSave={savePool} />;
   const answerOpen = m.allQuestions.find(q => q.id === openAnswer) ?? null;
   const shownAnswer = m.allQuestions.find(q => q.id === shownAnswerId) ?? null;
+  // an Ask answer closed (T406 step 3): read, so it leaves Your work and folds to a line in Ask, on every screen (the
+  // server's `read`); not a brainstorm's, not one still waiting, not one archived
+  const closeAnswer = () => {
+    const q = answerOpen;
+    if (q && !q.brainstorm && !q.archived && !q.read && lastOf(q).answer) void m.markRead(q.id);
+    setOpenAnswer(null);
+  };
   // a question still waiting on the PM (T80): read only, the thread's chat (T230) with "Waiting for the PM", no actions
   const waitingDialog = shownAnswer && !shownAnswer.answer && (
-    <StatusCardDialog id={'answer-' + shownAnswer.id} open={!!answerOpen} onClose={() => setOpenAnswer(null)} number={shownAnswer.id}
+    <StatusCardDialog id={'answer-' + shownAnswer.id} open={!!answerOpen} onClose={closeAnswer} number={shownAnswer.id}
       kind={{ label: <StatusLabel status="ask">Question</StatusLabel> }} title={shownAnswer.text.split('\n')[0]}
       markers={[{ icon: Clock, label: <RelativeTime at={shownAnswer.at} />, title: 'asked ' + formatSpan(secondsSince(shownAnswer.at)) + ' ago' }]}>
       <QuestionThread q={shownAnswer} data-question-waiting />
@@ -593,21 +690,25 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const shownLast = shownAnswer ? lastOf(shownAnswer) : null;
   const lastAt = shownLast?.answer?.at ?? shownLast?.at ?? '';
   const answerDialog = shownAnswer?.answer ? (
-    <StatusCardDialog id={'answer-' + shownAnswer.id} open={!!answerOpen} onClose={() => setOpenAnswer(null)} number={shownAnswer.id}
-      kind={{ label: shownAnswer.archived ? <StatusLabel status="done">Archived</StatusLabel> : <StatusLabel status={shownAnswer.done ? 'done' : 'stack'}>{shownAnswer.done ? 'Answered' : 'Answer'}</StatusLabel> }} title={shownAnswer.text.split('\n')[0]}
+    <StatusCardDialog id={'answer-' + shownAnswer.id} open={!!answerOpen} onClose={closeAnswer} number={shownAnswer.id}
+      kind={{ label: shownAnswer.archived ? <StatusLabel status="done">{shownAnswer.closed ? 'Closed' : 'Archived'}</StatusLabel> : <StatusLabel status={shownAnswer.done ? 'done' : 'stack'}>{shownAnswer.done ? 'Answered' : 'Answer'}</StatusLabel> }} title={shownAnswer.text.split('\n')[0]}
       markers={[{ icon: Clock, label: <RelativeTime at={lastAt} />, title: (shownLast?.answer ? 'answered ' : 'responded ') + formatSpan(secondsSince(lastAt)) + ' ago' }]}>
       {/* the thread as a chat (T230), scrolling inside; the header, the actions and the reply box stay on screen (T69) */}
       <QuestionThread key={'thread-' + shownAnswer.id} q={shownAnswer} data-answer data-answer-scroll
-        respond={shownAnswer.archived || shownAnswer.idea || shownAnswer.task ? undefined : text => m.respond(shownAnswer.id, text)}
-        makes={shownAnswer.brainstorm ? msg => <BrainstormMakes m={msg} q={shownAnswer} cardOf={ideaOf} onOpenIdea={openIdea}
-          makeIdea={from => void m.makeIdea(shownAnswer.id, from)} makeTask={from => void m.makeTask(shownAnswer.id, from)} /> : undefined} />
-      <QuestionActions key={shownAnswer.id} q={shownAnswer} idea={ideaOf(shownAnswer.idea)} task={ideaOf(shownAnswer.task)} onOpenIdea={openIdea}
+        respond={shownAnswer.archived || shownAnswer.idea || shownAnswer.task || shownAnswer.study ? undefined : text => m.respond(shownAnswer.id, text)}
+        makes={shownAnswer.brainstorm ? msg => msg.from === 'you'
+          ? <PickMark m={msg} q={shownAnswer} pick={from => void m.pickConclusion(shownAnswer.id, from)} />
+          : <BrainstormMakes m={msg} q={shownAnswer} cardOf={ideaOf} onOpenIdea={openIdea}
+          makeIdea={from => void m.makeIdea(shownAnswer.id, from)} makeTask={from => void m.makeTask(shownAnswer.id, from)} makeStudy={from => void m.makeStudy(shownAnswer.id, from)} /> : undefined} />
+      <QuestionActions key={shownAnswer.id} q={shownAnswer} idea={ideaOf(shownAnswer.idea)} task={ideaOf(shownAnswer.task)} study={ideaOf(shownAnswer.study)} onOpenIdea={openIdea}
         archive={() => { setOpenAnswer(null); void m.archive(shownAnswer.id); }}
         unarchive={() => { setOpenAnswer(null); void m.unarchive(shownAnswer.id); }}
         dismiss={() => { setOpenAnswer(null); void m.dismissQuestion(shownAnswer.id); }}
         makeIdea={() => void m.makeIdea(shownAnswer.id)}
         makeTask={() => void m.makeTask(shownAnswer.id)}
-        respond={text => m.respond(shownAnswer.id, text)} />
+        makeStudy={() => void m.makeStudy(shownAnswer.id)}
+        respond={text => m.respond(shownAnswer.id, text)}
+        close={async text => { const ok = await m.closeBrainstorm(shownAnswer.id, text); if (ok) setOpenAnswer(null); return ok; }} />
     </StatusCardDialog>
   ) : waitingDialog;
   const overlays = <>{g('dialog', m.dialog, true)}{tab === 'work' && g('Add', addMenu, true)}{g('Answer', answerDialog, true)}{g('Idea', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('Watch', <WatchPanel member={watching} onClose={() => setWatching(null)} />, true)}{DEBUG && <DebugOverlay />}</>;
@@ -621,7 +722,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const glyphs: Status[] = ['todo', 'queued', agents.some(a => a.ring === 'active') ? 'active' : 'idle'];
   // the three columns' heads, the same on desktop and the phone (T109); each with its cards
   const columns: (ColumnSpec & { body: ReactNode })[] = [
-    { title: 'Ideas', glyph: glyphs[0]!, count: counts[0]!, action: <Chevron name="Ideas" collapsed={ideasShut} onToggle={toggleIdeas} controls="ideas-cards" />, body: g('Ideas', todoBody) },
+    { title: LEFT_TITLE, glyph: glyphs[0]!, count: counts[0]!, body: g('Ideas', todoBody) },
     { title: 'Queued', glyph: glyphs[1]!, count: counts[1]!, body: g('Queued', queuedBody) },
     { title: 'In progress', glyph: glyphs[2]!, count: counts[2]!, pool: state.pool ?? 4, marks, action: poolButton, body: g('In progress', progressBody) },
   ];
@@ -676,7 +777,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
                 tracks move with levain's shift (none under reduced motion) */}
             <motion.main className="fab-room relative grid items-start gap-sm px-lg pb-lg pt-md" initial={false}
               style={{ gridTemplateColumns: gridColumns(railOpen) }} animate={{ gridTemplateColumns: gridColumns(railOpen) }} transition={motionFor('shift', reduce)}>
-              <IdeasRail spec={columns[0]!} body={columns[0]!.body} open={railOpen} onToggle={toggleRail} questions={{ count: m.questions.length, late: lateCount }} brainstorms={m.brainstorms.length} />
+              <IdeasRail spec={columns[0]!} body={columns[0]!.body} open={railOpen} onToggle={toggleRail} questions={{ count: m.questions.length, late: lateCount }} brainstorms={m.brainstorms.length} studies={m.studies.length} />
               {columns.slice(1).map(({ body, ...c }) => <Column key={c.title} {...c}>{body}</Column>)}
             </motion.main>
           </div>
@@ -705,6 +806,46 @@ function PlainList({ label, items, card, className, empty }: { label: string; it
     <div className={`flex flex-col gap-2xs ${className}`} role="list" aria-label={label}>
       {items.map(t => <div key={t.id} role="listitem">{card(t)}</div>)}
       {items.length === 0 && empty}
+    </div>
+  );
+}
+
+/** The left column's head, rail and phone pill (T406 step 3, D-T406name): Ideas, with Later as its last section. */
+export const LEFT_TITLE = 'Ideas';
+/** Ideas' cards' screen name (T406 step 3, Q602); the code and data keep `todo` and `ideas`. */
+export const LATER = 'Later';
+
+/** "Open: 2 brainstorms, 1 study" (T406 step 3): at the top of the left column, none while both are 0. */
+export function OpenCount({ brainstorms, studies }: { brainstorms: number; studies: number }) {
+  if (!brainstorms && !studies) return null;
+  return <p className="type-caption m-0 pt-xs text-[var(--color-text-muted)]" data-open-count="">Open: {brainstorms} {brainstorms === 1 ? 'brainstorm' : 'brainstorms'}, {studies} {studies === 1 ? 'study' : 'studies'}</p>;
+}
+
+/**
+ * Ask's box (T406 step 3, Q602): what New question sent, in the column, its draft (and images) kept per project as the
+ * add menu's are (its own key, `ask`: the menu's Ask form keeps `add-question`, and two boxes on one key would drift).
+ */
+function AskBox({ project, ask }: { project: string; ask: (text: string, images: string[]) => Promise<boolean> }) {
+  const [text, setText, clearText] = useDraft(project, 'ask');
+  const [imagesRaw, setImagesRaw, clearImages] = useDraft(project, 'ask-images');
+  let images: string[] = [];
+  try { const l = JSON.parse(imagesRaw || '[]'); if (Array.isArray(l)) images = l; } catch {}
+  const [busy, setBusy] = useState(false);
+  const ok = !!text.trim() && fits(text) && !busy;
+  const submit = () => {
+    if (!ok) return;
+    const sent = text.trim(), with_ = images;
+    clearText(); clearImages();
+    // lost (T173): the words come back to the box
+    void ask(sent, with_).then(done => { if (!done) { setText(sent); if (with_.length) setImagesRaw(JSON.stringify(with_)); } });
+  };
+  return (
+    <div className="space-y-sm" data-ask-box="" data-paste-focused="">
+      <TodoFields noun="question" id="ask-text" text={text} onText={setText} onSubmit={submit}
+        images={images} onImages={im => setImagesRaw(im.length ? JSON.stringify(im) : '')} onBusy={setBusy} />
+      <div className="flex items-center" data-dialog-actions>
+        <Button size="sm" variant="primary" disabled={!ok} onClick={submit}>Ask</Button>
+      </div>
     </div>
   );
 }

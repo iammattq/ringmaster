@@ -92,6 +92,7 @@ describe("heavyRuns", () => {
   it("reads the kind, the machine and the command from the raw line, quotes kept", () => {
     expect(heavyRuns('cd /x && ringmaster heavy "a b" --kind capture --on pc --out o sh -c "x && y" | tail')).toMatchObject([{ kind: "capture", on: "pc", cmd: 'sh -c "x && y"', head: 'ringmaster heavy "a b"', out: "o" }]);
     expect(heavyRuns("bin/ringmaster heavy t pnpm test")).toMatchObject([{ kind: null, on: null, cmd: "pnpm test" }]);
+    expect(heavyRuns("ringmaster heavy t --kind suite --limit 30 --on pc pnpm test")).toMatchObject([{ kind: "suite", on: "pc", limit: "30", cmd: "pnpm test" }]);
   });
   it("skips one inside ringmaster laptop, one with a heredoc and other commands", () => {
     expect(heavyRuns("ringmaster laptop ringmaster heavy t sh board/e2e/x.sh")).toEqual([]);
