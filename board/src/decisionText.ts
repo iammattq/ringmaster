@@ -10,3 +10,7 @@ export function decisionsLine(c: DecisionCounts) {
 
 /** A decision's quiet word: "with the PM", "against the PM", "your own"; no rec on record: "". */
 export const bucketWords = (b?: Bucket) => (b === 'with' ? 'with the PM' : b === 'against' ? 'against the PM' : b === 'own' ? 'your own' : '');
+
+/** An answer as the designer reads it (T382): without its images' line, the absolute paths the PM opens. The answers file
+ *  has it as the text's last line ("\nImages: ..."), decided.md's line as its end (" · Images: ..."). */
+export const answerWords = (a: string) => a.replace(/(?:\n| · )Images: [^\n]*$/, '');

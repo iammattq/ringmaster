@@ -14,7 +14,7 @@ import { faint, muted } from './items';
 import { StatusLabel } from './ly1/status';
 import { ThinkingMark } from './ly1/ThinkingMark';
 import type { DeployState, Releases } from '../../core/types';
-import type { ReleaseView } from './release';
+import type { ReleaseView } from './release-lists';
 import { day } from './time';
 
 /** Where a release stands for the dialog: waiting on the go, given and being tagged, or tagged. */

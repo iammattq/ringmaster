@@ -3,7 +3,8 @@
 <!-- Make a brief with: ringmaster new-task <ID> <slug> "<title>" [feature…]. It copies this file and fills "Settled:"
      from the decisions ledger. `ringmaster team` refuses a brief without the Target:, Done =, Stop if: and Settled: lines.
      Work that uses Codex adds a line `Codex: <runs>, <effort>` (e.g. `Codex: 3 runs, medium`, the default) above the steps:
-     members run it through `ringmaster codex <card>`, and its second run waits for the designer's pick (`ringmaster codex go`). -->
+     members run it through `ringmaster codex <card>`, and its second run waits for the designer's pick (`ringmaster codex go`).
+     A project with no typecheck gets "Typecheck: none in this repo" above Settled: from new-task (T371). -->
 
 Target: <the image path or URL the result is compared against; for non-visual work, the command or test that shows it working>
 
@@ -12,11 +13,15 @@ Touches: <the files or folders this task will change, comma-separated (board/src
 
 Not this: <what a wrong result looks like: the near-miss to avoid, the scope not to touch>
 
-Done = <the check that says it's finished, in one or two lines the PM can verify; for visual work, before/after pairs of the same frames (main, then the branch's head: same size, theme, state and scroll); for a new check that can refuse work (push, merge, tool), a dry run on every project the board knows, each hit listed per project in the report (D-dryall)>
+Watch: <the number this change should lower, one or two signals from core/metrics-events.mjs WATCH_SIGNALS (refused <rule>, back <why>, check minutes, rerun-pass, repair harness, incident <type>, answered minutes); a harness or logic brief has one (D-T374), and a week after the merge Ringmaster compares it per merged card, the week before against the week after>
+
+Done = <the check that says it's finished, in one or two lines the PM can verify; for visual work, before/after pairs of the same frames (main, then the branch's head: same size, theme, state and scroll); for a new check that can refuse work (push, merge, tool), a dry run on every project the board knows, with a table per project in the report: checked, would refuse, false refusals (D-dryall). `ringmaster team` refuses a brief whose Touches names a check file (core/merge.mjs, core/tool-guard.mjs, core/pm-guard.mjs, core/heavy.mjs, core/pre-push.mjs, core/private-check.mjs, core/settings/, or the config's `checkFiles`) without that, unless it has a line `Dry run: not needed: <why>` (the change adds no refusal)>
 
 ## Steps (20 minutes or less each; commit and `report.sh progress` after each)
 1. <step>
 2. <step>
+
+Report: `<tasks folder>/reports/<ID>.md`, committed in the repo that holds the tasks folder (ringmaster: `private/tasks/reports/<ID>.md`, on the private repo's main), the `.md` only; the `reports/<ID>/` media folder is git-ignored.
 
 Stop if: <when to stop and ask instead of going on, e.g. the target can't be met with this technique, or a step runs past 40 minutes>
 

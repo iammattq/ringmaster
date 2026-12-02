@@ -9,6 +9,9 @@
 //   ringmaster looks add '{"id":"L206","title":"…","what":"…","link":"…","branch":"feat/x","screenshot":"…","target":"…"}'
 //        checks the look, stamps verifiedAt with the branch head, and appends it to decisions.json. A visual decision's
 //        look adds `"for":"D288"`, a decide on the queue: the board pins the look over it and they're answered together
+//   A look whose branch (or, with `for`, its decide's) is stacked on one (T125) that isn't in main and has no approved
+//        merge on the queue is refused (T373): its merge would stop there (core/stack.mjs, the rule `ringmaster merge`'s
+//        guard applies), naming the base and its state: unmerged, sent back, or no merge on the queue
 //   ringmaster looks add '<json>' --capture <path>   the same, with the capture as its screenshot (T65): verifiedAt is
 //        always the branch's head, so the look needs only id, what, branch and target besides. With no target, the
 //        capture's `-before.png` beside it is the target when it exists (T142: x.png or x-after.png → x-before.png)
@@ -76,6 +79,7 @@ import { fileLink, isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { KINDS } from "./done.mjs";
 import { AREAS } from "./metrics-events.mjs";
 import { previewOf, published } from "./previews.mjs";
+import { stackRefusal } from "./stack.mjs";
 
 const SEEN = STATE + "/look-screenshots.json";
 /** Each look's branch and verified head as it was added (T152): a later --relook counts commits from there. */
@@ -494,6 +498,10 @@ export function prepareLook(json, { capture, relook, sizesDiffer, q = readJson(Q
     const taken = looks.find(l => l.for === look.for);
     if (taken) throw new Error(`${taken.id} is already the look for ${look.for}`);
   }
+  // T373: its branch (or its decide's) stacked on one that isn't in main, with no approved merge for it on the queue: its merge would stop
+  const branch = look.branch ?? forDecide?.branch;
+  const stacked = branch ? stackRefusal(look.id, branch, { q }) : "";
+  if (stacked) throw new Error(stacked);
   // its merge's done line needs a kind (T163): the look's own, or (a look with `for`) its decide's
   const decideKind = look.for !== undefined ? (q.decide ?? []).find(d => d.id === look.for)?.kind : undefined;
   if (look.kind !== undefined && !KINDS.includes(look.kind)) throw new Error(`${look.id}'s kind is "fix", "feature" or "breaking", not ${JSON.stringify(look.kind)}`);

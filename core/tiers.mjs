@@ -268,6 +268,20 @@ export function teamTier(branch, tasks, taken = readJson(TAKEN, [])) {
   return tiers[0] ?? "";
 }
 
+/** The card's { agent, model, effort } pick `ringmaster team` opens a member with (T407, T408).
+ *  Throws when batched tasks mix agents, models, or efforts. */
+export function teamPick(branch, tasks, taken = readJson(TAKEN, [])) {
+  const codes = tasks.flatMap(t => { const r = readTask(t); return r.codes.length ? r.codes : branchCodes(branch); });
+  const cards = codes.map(c => ({ c, t: takenCard(c, taken) }));
+  const agents = [...new Set(cards.map(({ t }) => t?.agent ?? ""))];
+  if (agents.length > 1) throw new Error(`the tasks' cards have different agents (${cards.map(({ c, t }) => `${c} ${t?.agent || "claude"}`).join(", ")}); only cards on the same agent go together`);
+  const models = [...new Set(cards.map(({ t }) => t?.model ?? ""))];
+  if (models.length > 1) throw new Error(`the tasks' cards have different models (${cards.map(({ c, t }) => `${c} ${t?.model || "default"}`).join(", ")}); only cards on the same model go together`);
+  const efforts = [...new Set(cards.map(({ t }) => t?.effort ?? ""))];
+  if (efforts.length > 1) throw new Error(`the tasks' cards have different efforts (${cards.map(({ c, t }) => `${c} ${t?.effort || "default"}`).join(", ")}); only cards on the same effort go together`);
+  return { agent: agents[0] ?? "", model: models[0] ?? "", effort: efforts[0] ?? "" };
+}
+
 /**
  * An S card's brief (T104): no template, a paragraph or a short file saying what, where, `Done =` and `Touches:`. A
  * paragraph is kept as tasks/<ID>-small.md (its ID: the code it starts with, else the branch's) so the member reads a
@@ -293,13 +307,15 @@ export function smallBriefs(branch, tasks) {
 }
 
 //   node core/tiers.mjs tier <branch> <task…>    the tier team opens the member with ("" for none)
+//   node core/tiers.mjs pick <branch> <task…>    three lines: agent, model, effort ("" for default)
 //   node core/tiers.mjs small <branch> <task…>   an S card's brief files, one a line (paragraphs written to tasks/)
 if (isMain(import.meta.url)) {
   const [cmd, branch, ...tasks] = process.argv.slice(2);
   try {
     if (cmd === "tier" && branch && tasks.length) console.log(teamTier(branch, tasks));
+    else if (cmd === "pick" && branch && tasks.length) { const p = teamPick(branch, tasks); console.log(`${p.agent}\n${p.model}\n${p.effort}`); }
     else if (cmd === "small" && branch && tasks.length) console.log(smallBriefs(branch, tasks).join("\n"));
-    else { console.error("usage: node core/tiers.mjs tier|small <branch> <task…>"); process.exit(2); }
+    else { console.error("usage: node core/tiers.mjs tier|pick|small <branch> <task…>"); process.exit(2); }
   } catch (e) { console.error(`ringmaster team: ${e.message}`); process.exit(1); }
 }
 

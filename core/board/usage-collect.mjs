@@ -1,4 +1,5 @@
-// T188: the usage ring's numbers, collected by the board server itself from Claude Code and the Codex CLI, on Linux,
+// T188: the usage ring's numbers, collected by the board server itself from Claude Code and the Codex CLI (and, T409,
+// Gemini's from Antigravity's `agy -p /usage` and its transcripts), on Linux,
 // macOS and Windows, with no Omarchy. Each agent's record keeps the shape Omarchy's collectors print (core/board/
 // usage.mjs `trim` reads it): { id, name, updatedAt, tierLabel, usageStatusText, authHelpText, limits, recentDays }.
 // Where each number comes from mirrors /usr/share/omarchy/bin/omarchy-agent-usage-{claude,codex} (the T188 report
@@ -32,11 +33,13 @@ export function machine({ platform = process.platform, env = process.env, home }
 }
 export const claudeDir = (m) => m.env.CLAUDE_CONFIG_DIR || m.path.join(m.home, ".claude");
 export const codexHome = (m) => m.env.CODEX_HOME || m.path.join(m.home, ".codex");
+/** Where agy keeps its conversations (T409). */
+export const agyBrain = (m) => m.path.join(m.home, ".gemini", "antigravity-cli", "brain");
 
 // ---------------------------------------------------------------- Claude's limits
 
-const run = (cmd, args) => new Promise((resolve, reject) =>
-  execFile(cmd, args, { timeout: 5000, windowsHide: true }, (e, out) => (e ? reject(e) : resolve(String(out)))));
+const run = (cmd, args, timeout = 5000) => new Promise((resolve, reject) =>
+  execFile(cmd, args, { timeout, windowsHide: true }, (e, out) => (e ? reject(e) : resolve(String(out)))));
 const readText = (file) => fs.promises.readFile(file, "utf8");
 
 /** "Max 20x" from the tier, else the subscription capitalised ("Pro"), else "". */
@@ -142,17 +145,19 @@ export async function claudeLimits(login, { fetch = globalThis.fetch, timeoutMs 
 
 // ---------------------------------------------------------------- Codex's limits
 
-/** The codex command on PATH (plus where npm and mise put it), or null: codex.cmd or codex.exe on Windows. */
-export function findCodex(m = machine(), exists = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) {
+/** A command on PATH (plus where npm and mise put it), or null: `<name>.cmd` or `<name>.exe` on Windows. */
+export function findCommand(name, m = machine(), exists = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) {
   const win = m.platform === "win32";
   const dirs = String(m.env.PATH ?? m.env.Path ?? "").split(win ? ";" : ":").filter(Boolean);
   if (!win) dirs.push(...[".local/bin", ".npm-global/bin", ".local/share/mise/shims"].map(d => m.path.join(m.home, d)));
-  for (const dir of dirs) for (const name of win ? ["codex.cmd", "codex.exe"] : ["codex"]) {
-    const f = m.path.join(dir, name);
+  for (const dir of dirs) for (const file of win ? [`${name}.cmd`, `${name}.exe`] : [name]) {
+    const f = m.path.join(dir, file);
     if (exists(f)) return f;
   }
   return null;
 }
+/** The codex command (findCommand), or null. */
+export const findCodex = (m = machine(), exists) => findCommand("codex", m, exists);
 
 const windowLabel = (mins) => (mins === 10080 ? "Weekly (7-day)" : mins && mins % 60 === 0 ? `${mins / 60}h window` : mins ? `${mins}m window` : "Limit");
 /** A rateLimits window as a limit, or null. */
@@ -212,6 +217,34 @@ export async function codexLimits(m = machine(), { spawn = nodeSpawn, find = fin
   }
 }
 
+// ---------------------------------------------------------------- Gemini's limits (T409)
+
+/** The agy command: AGY_BIN when set (as core/agy-member.mjs runs it), else findCommand's, else null. */
+export const findAgy = (m = machine(), exists) => m.env.AGY_BIN || findCommand("agy", m, exists);
+
+/** `agy -p /usage`'s Gemini Models lines as limits (Five Hour → Session, Weekly → Weekly; used = 100 - remaining), the
+ *  other models' lines ignored. Piped, agy prints them tab-separated with an ISO reset ("…\t91%\t2026-12-09T01:36:17Z");
+ *  in a terminal, space-aligned with a local time and its zone ("…  91%   2026-12-08 20:36 EST"): both read. */
+export function parseAgyUsage(text) {
+  const out = {};
+  for (const m of String(text ?? "").matchAll(/^Gemini Models\s+(Weekly|Five Hour) Limit Remaining\s+(\d+(?:\.\d+)?)%\s+(.+?)\s*$/gm)) {
+    const left = Number(m[2]);
+    out[m[1]] = { label: m[1] === "Weekly" ? "Weekly (7-day)" : "Session (5-hour)", percent: Math.min(1, Math.max(0, (100 - left) / 100)), resetsAt: resetIso(m[3]) };
+  }
+  return [out["Five Hour"], out.Weekly].filter(Boolean);
+}
+
+/** Gemini's limits from `agy -p /usage` (a quota read, no model call): { ok, limits } or { ok: false, help }; null when
+ *  agy isn't installed (no record, so no ring). */
+export async function agyLimits(m = machine(), { exec = run, find = findAgy } = {}) {
+  const cmd = find(m);
+  if (!cmd) return null;
+  let out;
+  try { out = await exec(cmd, ["-p", "/usage"], 20_000); } catch (e) { return { ok: false, help: `agy -p /usage failed: ${e?.message ?? e}` }; }
+  const limits = parseAgyUsage(out);
+  return limits.length ? { ok: true, limits } : { ok: false, help: "agy -p /usage printed no Gemini Models lines." };
+}
+
 // ---------------------------------------------------------------- tokens by day
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -257,10 +290,20 @@ export function codexLine(line, mtime) {
   return total > 0 ? [dayOf(e.timestamp, mtime), total] : null;
 }
 
-async function jsonlFiles(root) {
+/** An agy transcript line's model reply (PLANNER_RESPONSE): [day, tokens], or null. Its input_tokens leave out the
+ *  cache reads (cache_read_tokens is often the larger), so the three add up as Claude's do. */
+export function geminiLine(line, mtime) {
+  if (!line.includes('"PLANNER_RESPONSE"')) return null;
+  let e; try { e = JSON.parse(line); } catch { return null; }
+  if (e?.type !== "PLANNER_RESPONSE") return null;
+  const total = n(e.input_tokens) + n(e.cache_read_tokens) + n(e.output_tokens);
+  return total > 0 ? [dayOf(e.created_at, mtime), total] : null;
+}
+
+async function jsonlFiles(root, only) {
   let entries;
   try { entries = await fs.promises.readdir(root, { recursive: true, withFileTypes: true }); } catch { return []; }
-  return entries.filter(d => d.isFile() && d.name.endsWith(".jsonl")).map(d => path.join(d.parentPath ?? d.path, d.name));
+  return entries.filter(d => d.isFile() && (only ? d.name === only : d.name.endsWith(".jsonl"))).map(d => path.join(d.parentPath ?? d.path, d.name));
 }
 
 /** Read `file` from byte `from` to its last newline, calling `each(line)`; resolves to the offset reached. */
@@ -287,9 +330,12 @@ async function readLines(file, from, each) {
  * Tokens by day for one agent's transcript folders, kept between scans. scan() reads what changed since the last one
  * (a file that only grew, from where it stopped; a shrunk or replaced one again) and skips files untouched since before
  * the 7-day window. `kind` "claude" counts each reply once across all files (Claude Code writes a line per content
- * block, all with the reply's usage); "codex" counts every token_count.
+ * block, all with the reply's usage); "codex" counts every token_count; "gemini" every PLANNER_RESPONSE, in agy's
+ * transcript_full.jsonl files alone (agy keeps the same lines again in transcript.jsonl and in chunks/).
  */
 export function dayScanner(kind, roots) {
+  const only = kind === "gemini" ? "transcript_full.jsonl" : null;
+  const line = kind === "gemini" ? geminiLine : codexLine;
   const files = new Map(); // file → { size, mtime, offset, items: Map(key → [day, tokens]) | Map(day → tokens) }
   return {
     async scan(now = Date.now()) {
@@ -297,7 +343,7 @@ export function dayScanner(kind, roots) {
       const [y, mo, d] = dates[0].split("-").map(Number);
       const cutoff = new Date(y, mo - 1, d).getTime();
       const live = new Set();
-      for (const root of roots) for (const file of await jsonlFiles(root)) {
+      for (const root of roots) for (const file of await jsonlFiles(root, only)) {
         let st; try { st = await fs.promises.stat(file); } catch { continue; }
         if (st.mtimeMs < cutoff) continue;
         live.add(file);
@@ -307,7 +353,7 @@ export function dayScanner(kind, roots) {
         try {
           f.offset = await readLines(file, f.offset, kind === "claude"
             ? (l) => { const r = claudeLine(l, file, now); if (r && !f.items.has(r[0])) f.items.set(r[0], [r[1], r[2]]); }
-            : (l) => { const r = codexLine(l, st.mtimeMs); if (r) f.items.set(r[0], (f.items.get(r[0]) ?? 0) + r[1]); });
+            : (l) => { const r = line(l, st.mtimeMs); if (r) f.items.set(r[0], (f.items.get(r[0]) ?? 0) + r[1]); });
           f.size = st.size; f.mtime = st.mtimeMs;
         } catch { files.delete(file); live.delete(file); }
       }
@@ -332,6 +378,7 @@ export function dayScanner(kind, roots) {
 
 const CLAUDE_HELP = "Run `claude auth login` to restore authoritative usage.";
 const CODEX_HELP = "Run `codex login` to authenticate.";
+const GEMINI_HELP = "Run `agy` and sign in to restore Gemini's limits.";
 export const RETRY_MS = 60_000;
 
 /** The machine-wide file that keeps Claude's last good limits across board restarts (T203). */
@@ -360,7 +407,7 @@ function writeClaudeCache(file, c, log) {
 }
 
 /**
- * Both agents' records, refreshed on timers: Codex's limits every `limitsMs`, tokens by day every `daysMs`, Claude's
+ * The agents' records, refreshed on timers: Codex's and Gemini's limits every `limitsMs`, tokens by day every `daysMs`, Claude's
  * limits every `limitsMs` after a good probe and sooner after a failed one (`retryMs`, 60 s, doubling to `limitsMs`, never
  * before the endpoint's Retry-After). records() is the cache: an agent is null until its first limits or days have
  * come in. Limits that fail keep the last good ones (an elapsed window reads 0% in `trim`), as Omarchy's do; with none,
@@ -369,18 +416,21 @@ function writeClaudeCache(file, c, log) {
  * so a burst of hand-overs doesn't probe once per start. A failed probe's reason is the record's `probeError`, and
  * is logged once each time it changes.
  */
-export function collector({ m = machine(), fetch = globalThis.fetch, spawn = nodeSpawn, readFile = readText, exec = run, find = findCodex,
+export function collector({ m = machine(), fetch = globalThis.fetch, spawn = nodeSpawn, readFile = readText, exec = run, find = findCodex, findGemini = findAgy,
   limitsMs = LIMITS_MS, daysMs = DAYS_MS, retryMs = RETRY_MS, cacheFile = null, now = () => Date.now(), log = (s) => console.error(s) } = {}) {
-  const recs = { claude: null, codex: null };
-  const base = { claude: { id: "claude", name: "Claude Code", authHelpText: CLAUDE_HELP }, codex: { id: "codex", name: "Codex", authHelpText: CODEX_HELP } };
+  const recs = { claude: null, codex: null, gemini: null };
+  const base = { claude: { id: "claude", name: "Claude Code", authHelpText: CLAUDE_HELP }, codex: { id: "codex", name: "Codex", authHelpText: CODEX_HELP },
+    gemini: { id: "gemini", name: "Gemini", authHelpText: GEMINI_HELP } };
   const put = (id, fields) => {
     recs[id] = { ...base[id], tierLabel: "", usageStatusText: "", limits: [], recentDays: [], ...recs[id], ...fields, updatedAt: new Date(now()).toISOString() };
   };
   const scanners = {
     claude: dayScanner("claude", [m.path.join(claudeDir(m), "projects")]),
     codex: dayScanner("codex", [m.path.join(codexHome(m), "sessions"), m.path.join(codexHome(m), "archived_sessions")]),
+    gemini: dayScanner("gemini", [agyBrain(m)]),
   };
-  const last = { claude: [], codex: [] };
+  const last = { claude: [], codex: [], gemini: [] };
+  let geminiDays = [];
   let claudeAt = 0, fails = 0, logged = "";
 
   const cached = readClaudeCache(cacheFile, now());
@@ -421,12 +471,24 @@ export function collector({ m = machine(), fetch = globalThis.fetch, spawn = nod
     if (r.ok) { last.codex = r.limits; return put("codex", { limits: r.limits, tierLabel: r.plan, usageStatusText: "", authHelpText: CODEX_HELP }); }
     put("codex", last.codex.length && r.note !== "Codex unavailable" ? { limits: last.codex, usageStatusText: "" } : { limits: [], usageStatusText: r.note, authHelpText: r.help });
   }
+  // Gemini (T409): no agy, no record (and no ring); its days wait for its first limits read
+  async function geminiNow() {
+    const r = await agyLimits(m, { exec, find: findGemini });
+    if (!r) { recs.gemini = null; return; }
+    const days = recs.gemini ? {} : { recentDays: geminiDays };
+    if (r.ok) { last.gemini = r.limits; return put("gemini", { ...days, limits: r.limits, usageStatusText: "", authHelpText: GEMINI_HELP, probeError: "" }); }
+    put("gemini", last.gemini.length ? { ...days, limits: last.gemini, usageStatusText: "", probeError: r.help }
+      : { ...days, limits: [], usageStatusText: "Gemini limits unavailable", authHelpText: r.help });
+  }
 
-  let codexBusy = null, daysBusy = null, claudeTimer = null, stopped = false;
+  let codexBusy = null, geminiBusy = null, daysBusy = null, claudeTimer = null, stopped = false;
   const guard = (what, f) => f().catch(e => log(`board: usage ${what} failed: ${e?.message ?? e}`));
   const codex = () => (codexBusy ??= guard("codex limits", codexNow).finally(() => { codexBusy = null; }));
-  const days = () => (daysBusy ??= Promise.all(["claude", "codex"].map(id => guard(`${id} days`, async () => put(id, { recentDays: await scanners[id].scan(now()) }))))
-    .finally(() => { daysBusy = null; }));
+  const gemini = () => (geminiBusy ??= guard("gemini limits", geminiNow).finally(() => { geminiBusy = null; }));
+  const days = () => (daysBusy ??= Promise.all([
+    ...["claude", "codex"].map(id => guard(`${id} days`, async () => put(id, { recentDays: await scanners[id].scan(now()) }))),
+    guard("gemini days", async () => { geminiDays = await scanners.gemini.scan(now()); if (recs.gemini) put("gemini", { recentDays: geminiDays }); }),
+  ]).finally(() => { daysBusy = null; }));
   // Claude's limits on their own chain of timers: each go sets when the next is
   const claude = async () => {
     let next = limitsMs;
@@ -436,18 +498,18 @@ export function collector({ m = machine(), fetch = globalThis.fetch, spawn = nod
     claudeTimer.unref?.();
   };
 
-  const timers = [setInterval(codex, limitsMs), setInterval(days, daysMs)];
+  const timers = [setInterval(codex, limitsMs), setInterval(gemini, limitsMs), setInterval(days, daysMs)];
   for (const t of timers) t.unref?.();
   const wait = claudeAt ? Math.min(limitsMs, claudeAt + limitsMs - now()) : 0;
   let first;
   if (wait > 0) {
     claudeTimer = setTimeout(claude, wait);
     claudeTimer.unref?.();
-    first = Promise.all([codex(), days()]);
-  } else first = Promise.all([claude(), codex(), days()]);
+    first = Promise.all([codex(), gemini(), days()]);
+  } else first = Promise.all([claude(), codex(), gemini(), days()]);
   return {
     /** The cached records, as they stand: never waits. */
-    records: () => ({ claude: recs.claude, codex: recs.codex }),
+    records: () => ({ claude: recs.claude, codex: recs.codex, gemini: recs.gemini }),
     /** Resolves when the first round (both limits and both days) is in: for the tests and the Target comparison. A
      *  Claude probe deferred by fresh cached limits isn't waited for. */
     ready: () => first,

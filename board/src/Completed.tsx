@@ -14,7 +14,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button, m
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Completed as Data, Decided, DecisionCounts, DoneLine, Release, ReleaseKind, Releases, StatsTotals, TaskStats } from '../../core/types';
-import { bucketWords, decisionsLine } from './decisionText';
+import { answerWords, bucketWords, decisionsLine } from './decisionText';
 import { DialogBody } from './dialog';
 import { faint, muted } from './items';
 import { DeployActions, GREEN } from './Release';
@@ -139,7 +139,7 @@ function Decisions({ c, list }: { c?: DecisionCounts; list: Decided[] }) {
               <li key={d.id} className="type-body-sm flex gap-xs text-[var(--color-text-default)]">
                 <span className={'type-caption w-8 shrink-0 pt-[2px] tabular-nums ' + faint}>{d.id}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block">{d.title} — {d.answer}</span>
+                  <span className="block">{d.title} — {answerWords(d.answer)}</span>
                   {d.bucket && <span className={'type-caption block ' + muted}>{bucketWords(d.bucket)}{d.bucket !== 'with' && d.rec ? ` · PM: ${d.rec}` : ''}</span>}
                 </span>
               </li>

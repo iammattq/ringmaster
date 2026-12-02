@@ -88,7 +88,7 @@ describe("incidents", () => {
   it("watchIncidents: an alarm once per raise, the first tick only a seed; restarts by their rise, a lower count a new baseline", () => {
     const a = { id: "W-eng1", title: "eng1 silent 20 min" }, p = { id: "W-pm-prompt", title: "pm stuck" };
     let r = watchIncidents({ raised: [] }, [a], null);
-    expect(r.incidents).toEqual([{ area: "harness", what: "W-eng1: eng1 silent 20 min" }]);
+    expect(r.incidents).toEqual([{ area: "harness", what: "W-eng1: eng1 silent 20 min", type: "member-alarm" }]);
     r = watchIncidents(r.keep, [a, p], null);
     expect(r.incidents.map(i => i.what)).toEqual(["W-pm-prompt: pm stuck"]);
     r = watchIncidents(r.keep, [p], null);
@@ -103,7 +103,7 @@ describe("incidents", () => {
     r = watchIncidents({}, [], 5);
     expect(r).toEqual({ incidents: [], keep: { raised: [], restarts: 5 } });
     r = watchIncidents(r.keep, [], 7);
-    expect(r.incidents).toEqual([{ area: "board", what: "ringmaster-board.service restarted 2 times (NRestarts 5 → 7)" }]);
+    expect(r.incidents).toEqual([{ area: "board", what: "ringmaster-board.service restarted 2 times (NRestarts 5 → 7)", type: "board-restart" }]);
     // not read this tick: the count kept
     expect(watchIncidents(r.keep, [], null).keep.restarts).toBe(7);
     expect(watchIncidents(r.keep, [], 0)).toEqual({ incidents: [], keep: { raised: [], restarts: 0 } });
@@ -123,7 +123,7 @@ describe("incidents", () => {
     expect(r.incidents).toEqual([]);
     // a crash among handovers is logged alone
     r = watchIncidents(r.keep, [], 149, 7);
-    expect(r.incidents).toEqual([{ area: "board", what: "ringmaster-board.service restarted once (NRestarts 147 → 149, less 1 handover to a new version)" }]);
+    expect(r.incidents).toEqual([{ area: "board", what: "ringmaster-board.service restarted once (NRestarts 147 → 149, less 1 handover to a new version)", type: "board-restart" }]);
     expect(r.keep.handovers).toBe(7);
     // a reboot: a new baseline for both
     expect(watchIncidents(r.keep, [], 0, 7)).toEqual({ incidents: [], keep: { raised: [], restarts: 0, handovers: 7 } });

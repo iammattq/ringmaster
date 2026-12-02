@@ -227,6 +227,35 @@ describe('routine answers', () => {
     for (const id of ['D1', 'L1', 'L2', 'D3', 'D2', 'R-cut-v0.4.0', 'R-token', 'R-login', 'D9']) expect(w.out.prompts[0]).toContain(`ringmaster answer ${id}.`)
   })
 
+  test('a bare Merge, Good or Done that carries images (T396) is not routine: it rings, with them, and nothing runs; a pair whose look has them rings too', async ($, on) => {
+    const w = world(on, QUEUE, argv => merged(argv[7]!))
+    await start($)
+    await w.tick()
+    const pic = ['/p/proj/.ringmaster/attachments/a-1.png']
+    w.append({ ...ans('L1', 'Good'), images: pic }, { ...ans('D1', 'Merge'), images: pic }, { ...ans('L2', 'Good'), images: pic },
+      { ...ans('R-login', 'Done'), images: pic }, { ...ans('L3', 'Good'), images: pic }, ans('D4', 'Merge'))
+    await w.tick(3)
+    expect(w.out.runs).toEqual([])
+    expect(JSON.parse(w.files[PENDING] ?? '[]')).toEqual([])
+    expect(w.out.prompts.length).toBe(1)
+    for (const id of ['L1', 'D1', 'L2', 'R-login', 'L3', 'D4']) expect(w.out.prompts[0]).toContain(`ringmaster answer ${id}.`)
+    expect(w.out.prompts[0]).toContain(`Images: ${pic[0]}`)
+  })
+
+  test('a study sent back (T406, the study bell) is never routine: it rings with its images, nothing runs, nothing waits pending', async ($, on) => {
+    const w = world(on, QUEUE, argv => merged(argv[7]!))
+    await start($)
+    await w.tick()
+    const pic = ['/p/proj/.ringmaster/attachments/a-1.png']
+    w.append({ at: 't', kind: 'study', name: 'rim', title: 'Rim', text: 'Good', url: '/preview/rim/', round: 2, card: 'L1', images: pic })
+    await w.tick(3)
+    expect(w.out.runs).toEqual([])
+    expect(JSON.parse(w.files[PENDING] ?? '[]')).toEqual([])
+    expect(w.out.prompts).toHaveLength(1)
+    expect(w.out.prompts[0]).toContain('The designer sent the study "Rim" (L1, /preview/rim/) back for round 2 on the board: "Good".')
+    expect(w.out.prompts[0]).toContain(`Images: ${pic[0]}`)
+  })
+
   test('a merge held for green (main is red, exit 4) goes in the digest, unrung (T156)', async ($, on) => {
     const w = world(on, QUEUE, () => ({ exitCode: 4, stdout: '', stderr: 'ringmaster merge stopped at guard: main is red: run r1 (…). Held for green: feature/t76-x (D1) merges by itself, once, when the suite on main passes (1 held). Nothing was merged now\n' }))
     await start($)

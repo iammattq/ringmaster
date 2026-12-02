@@ -177,6 +177,38 @@ describe("New task and Make a task, in memory (the preview, T251)", () => {
   });
 });
 
+describe("the stand-in's Make a study and a study's outcome (T406)", () => {
+  const at = "2026-12-01T12:00:00Z";
+  it("Make a study: Writing… until the reply is queued as a research card that says it's a study", () => {
+    let s = apply(base(), { kind: "question", makeStudy: "Q1" }, at).state;
+    expect(s.questions[0].writingStudy).toBe(at);
+    expect(apply(s, { kind: "question", makeStudy: "Q1" }).error).toBe("Q1's study is being written");
+    s = pmAnswer(s, "Q1", "Compare three rims.", at);
+    expect(s.next.at(-1)).toEqual({ at, text: "Study: Compare three rims.", id: "T2", question: "Q1", category: "research" });
+    expect(s.questions[0]).toMatchObject({ study: "T2", archived: at });
+    expect(apply(s, { kind: "question", makeStudy: "Q1" }).error).toBe("Q1 is already study T2");
+  });
+  const st = () => ({ ...base(), studies: [{ name: "rim", title: "Rim", at, path: "/p", url: "/u" }, { name: "sky", title: "Sky", at, path: "/p", url: "/u" }], studiesDecided: [] });
+  it("Needs work counts the round and keeps it open; Go ahead and Drop move it to the decided, Drop with its reason", () => {
+    expect(apply(st(), { kind: "study-needs-work", name: "rim", text: " " }).error).toBe("Say what needs work");
+    let s = apply(st(), { kind: "study-needs-work", name: "rim", text: "darker" }, at).state;
+    expect(s.studies[0]).toMatchObject({ name: "rim", round: 2 });
+    s = apply(s, { kind: "study-needs-work", name: "rim", text: "again" }, at).state;
+    expect(s.studies[0].round).toBe(3);
+    s = apply(s, { kind: "study-go", name: "rim" }, at).state;
+    expect(s.studies.map((x: { name: string }) => x.name)).toEqual(["sky"]);
+    expect(s.studiesDecided[0]).toMatchObject({ name: "rim", round: 3, decided: { how: "go", at } });
+    expect(apply(s, { kind: "study-drop", name: "sky", text: "" }).error).toBe("Say why it's dropped, in a line");
+    expect(apply(s, { kind: "study-drop", name: "sky", text: "x".repeat(201) }).error).toMatch(/at most 200 characters/);
+    s = apply(s, { kind: "study-drop", name: "sky", text: " not\n needed " }, at).state;
+    expect(s.studies).toEqual([]);
+    expect(s.studiesDecided.map((x: { name: string }) => x.name)).toEqual(["sky", "rim"]);
+    expect(s.studiesDecided[0]).toMatchObject({ archived: at, decided: { how: "drop", words: "not needed" } });
+    expect(apply(s, { kind: "study-go", name: "sky" }).error).toBe("sky is decided already");
+    expect(apply(s, { kind: "study-go", name: "nope" }).error).toBe("no study nope on this board");
+  });
+});
+
 describe("a thread's card and its answer in Your work (T105)", () => {
   const face = (q: object) => renderToStaticMarkup(createElement(QuestionFace, { q: { id: "Q3", at: new Date().toISOString(), text: "why?", answer: { at: "t", text: "because" }, ...q } as any }));
   it("reads as its last question: waiting on a response, answered once it is, with the responses counted", () => {

@@ -4,8 +4,10 @@
 // project, through a close and a reload, until it's sent. The fill is the designer's, passed here, not a levain token:
 // dark, the word mark's cream with a dark brown mark; light, a soft blue with black. Open, the panel keeps it (levain
 // v0.14.0's openFill, round 4), its list and forms in light mode's colours (openScheme: the cream is light in a dark page).
-import { Button, FabMenu, type FabMenuColor, type FabMenuItem } from '@levain/ui-react';
+import { Button, FabMenu, Popover, type FabMenuColor, type FabMenuItem } from '@levain/ui-react';
+import { Check, ChevronDown } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import type { Effort, Todo } from '../../../core/types';
 import { useDraft } from '../update';
 import { BrainstormIcon, StatusIcon } from './status';
 export { BrainstormIcon };
@@ -14,20 +16,284 @@ import { fits, TodoFields, type Noun } from './TodoDialog';
 export const FILL: FabMenuColor = { dark: '#f5e9cf', light: '#dce5f6' };
 export const FILL_TEXT: FabMenuColor = { dark: '#2b2418', light: '#000000' };
 
-type Send = (text: string, images: string[]) => Promise<boolean>;
+export type TaskPick = { agent?: 'agy'; model?: string; effort?: Effort };
+
+const CLAUDE_MODELS = [
+  { id: '', label: 'Default' },
+  { id: 'opus', label: 'Opus' },
+  { id: 'sonnet', label: 'Sonnet' },
+] as const;
+
+const GEMINI_MODELS = [
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: ['low', 'medium', 'high', 'xhigh'] as readonly Effort[] },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', efforts: ['low', 'medium', 'high'] as readonly Effort[] },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'] as readonly Effort[] },
+] as const;
+
+const CLAUDE_EFFORTS: readonly { id: Effort; label: string }[] = [
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
+  { id: 'xhigh', label: 'XHigh' },
+  { id: 'max', label: 'Max' },
+];
+
+const GEMINI_EFFORTS: readonly { id: Effort; label: string }[] = [
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
+  { id: 'xhigh', label: 'XHigh' },
+];
+
+const EFFORT_LABEL: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max' };
+const EFFORT_SET = new Set<string>(Object.keys(EFFORT_LABEL));
+const MODEL_LABEL: Record<string, string> = {
+  opus: 'Opus',
+  sonnet: 'Sonnet',
+  haiku: 'Haiku',
+  'gemini-4-neon': 'Gemini',
+  'gemini-4-carbon': 'Gemini 4 Carbon',
+  'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+};
+
+/** Quiet label for a non-default model / effort pick (T408): "" on a default Claude card, else e.g. "Gemini · Medium" or "Opus · High". */
+export function pickTag(t: Pick<Todo, 'agent' | 'model' | 'effort'>): string {
+  const isAgy = t.agent === 'agy';
+  const model = t.model?.trim() || '';
+  const effort = t.effort;
+  if (!isAgy && !model && !effort) return '';
+  const modelText = isAgy
+    ? (model ? (MODEL_LABEL[model] ?? model) : 'Gemini')
+    : (model ? (MODEL_LABEL[model.toLowerCase()] ?? model) : 'Claude');
+  const effortText = effort ? (EFFORT_LABEL[effort] ?? effort) : '';
+  return effortText ? `${modelText} · ${effortText}` : modelText;
+}
+
+function parsePickDraft(raw: string): TaskPick {
+  if (!raw) return {};
+  try {
+    const o = JSON.parse(raw);
+    if (!o || typeof o !== 'object') return {};
+    const out: TaskPick = {};
+    if (o.agent === 'agy') out.agent = 'agy';
+    if (typeof o.model === 'string' && o.model.trim()) out.model = o.model.trim();
+    if (typeof o.effort === 'string' && EFFORT_SET.has(o.effort)) {
+      if (!(out.agent === 'agy' && o.effort === 'max')) out.effort = o.effort as Effort;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function serializePickDraft(p: TaskPick): string {
+  const out: TaskPick = {};
+  if (p.agent === 'agy') out.agent = 'agy';
+  if (p.model) out.model = p.model;
+  if (p.effort) out.effort = p.effort;
+  return Object.keys(out).length ? JSON.stringify(out) : '';
+}
+
+function hasPick(p: TaskPick): boolean {
+  return !!(p.agent || p.model || p.effort);
+}
+
+/** Compact trigger button + popover for New task's model and effort pick (T408). */
+function ModelEffortPicker({
+  id,
+  pick,
+  onChange,
+  menuOpen,
+}: {
+  id: string;
+  pick: TaskPick;
+  onChange: (next: TaskPick) => void;
+  menuOpen: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => { if (!menuOpen) setOpen(false); }, [menuOpen]);
+
+  const isAgy = pick.agent === 'agy';
+  const activeModel = isAgy ? (pick.model || 'gemini-4-neon') : (pick.model || '');
+  const activeGemini = GEMINI_MODELS.find(m => m.id === activeModel) ?? GEMINI_MODELS[0];
+  const efforts = isAgy ? GEMINI_EFFORTS : CLAUDE_EFFORTS;
+  const label = pickTag(pick) || 'Claude · Default';
+
+  const pickClaude = (modelId: string) => {
+    if (isAgy && !modelId) { onChange({}); return; }
+    const next: TaskPick = {};
+    if (modelId) next.model = modelId;
+    if (pick.effort) next.effort = pick.effort;
+    onChange(next);
+  };
+
+  const pickGemini = (model: (typeof GEMINI_MODELS)[number]) => {
+    let effort: Effort = 'medium';
+    if (pick.effort && model.efforts.includes(pick.effort)) effort = pick.effort;
+    else if (isAgy && pick.effort === 'xhigh' && !model.efforts.includes('xhigh')) effort = 'high';
+    onChange({ agent: 'agy', model: model.id, effort });
+  };
+
+  const pickEffort = (effort: Effort) => {
+    if (isAgy) {
+      if (!activeGemini.efforts.includes(effort)) return;
+      onChange({ agent: 'agy', model: activeGemini.id, effort });
+      return;
+    }
+    const next: TaskPick = {};
+    if (pick.model) next.model = pick.model;
+    if (pick.effort !== effort) next.effort = effort;
+    onChange(next);
+  };
+
+  return (
+    <div data-task-pick="">
+      <Popover
+        label="Model and effort"
+        open={open}
+        onOpenChange={setOpen}
+        placement="top"
+        align="end"
+        sideOffset={6}
+        className="w-[17rem] p-3"
+        data-task-pick-popover=""
+        trigger={({ ref, onClick, ...props }) => (
+          <Button
+            ref={ref}
+            id={id}
+            type="button"
+            size="sm"
+            variant="outline"
+            Icon={ChevronDown}
+            iconPosition="right"
+            data-task-pick-trigger=""
+            aria-label={`Model and effort: ${label}`}
+            {...props}
+            onClick={e => { e.currentTarget.focus(); onClick(); }}
+          >
+            {label}
+          </Button>
+        )}
+      >
+        <div className="space-y-3">
+          <div className="space-y-2" role="group" aria-label="Model">
+            <div className="type-caption font-medium text-[var(--color-text-muted)]">Model</div>
+            <div className="space-y-1">
+              <div className="type-caption text-[var(--color-text-faint)]">Claude</div>
+              <div className="flex flex-col gap-0.5">
+                {CLAUDE_MODELS.map(m => {
+                  const selected = !isAgy && activeModel === m.id;
+                  return (
+                    <button
+                      key={m.id || 'default'}
+                      type="button"
+                      aria-pressed={selected}
+                      data-pick-model={m.id || 'default'}
+                      onClick={() => pickClaude(m.id)}
+                      className={
+                        'type-label-sm flex w-full cursor-pointer items-center justify-between rounded-[var(--radius-md)] px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ' +
+                        (selected
+                          ? 'bg-[var(--color-state-active)] font-semibold text-[var(--color-text-default)]'
+                          : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-state-hover)] hover:text-[var(--color-text-default)]')
+                      }
+                    >
+                      <span>{m.label}</span>
+                      {selected && <Check size={14} aria-hidden className="shrink-0 text-[var(--color-text-default)]" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="space-y-1">
+              <div className="type-caption text-[var(--color-text-faint)]">Gemini</div>
+              <div className="flex flex-col gap-0.5">
+                {GEMINI_MODELS.map(m => {
+                  const selected = isAgy && activeModel === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      aria-pressed={selected}
+                      data-pick-model={m.id}
+                      onClick={() => pickGemini(m)}
+                      className={
+                        'type-label-sm flex w-full cursor-pointer items-center justify-between rounded-[var(--radius-md)] px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ' +
+                        (selected
+                          ? 'bg-[var(--color-state-active)] font-semibold text-[var(--color-text-default)]'
+                          : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-state-hover)] hover:text-[var(--color-text-default)]')
+                      }
+                    >
+                      <span>{m.label}</span>
+                      {selected && <Check size={14} aria-hidden className="shrink-0 text-[var(--color-text-default)]" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+          <div className="space-y-1.5 border-t border-[var(--color-border-subtle)] pt-2.5" role="group" aria-label="Effort">
+            <div className="flex items-center justify-between">
+              <span className="type-caption font-medium text-[var(--color-text-muted)]">Effort</span>
+              {!isAgy && !pick.effort && <span className="type-caption text-[var(--color-text-faint)]">Default</span>}
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {efforts.map(e => {
+                const disabled = isAgy && !activeGemini.efforts.includes(e.id);
+                const selected = !disabled && (isAgy ? (pick.effort ?? 'medium') === e.id : pick.effort === e.id);
+                return (
+                  <button
+                    key={e.id}
+                    type="button"
+                    disabled={disabled}
+                    aria-pressed={selected}
+                    data-pick-effort={e.id}
+                    title={disabled ? `Not available on ${activeGemini.label}` : undefined}
+                    onClick={() => pickEffort(e.id)}
+                    className={
+                      'type-label-sm h-7 rounded-[var(--radius-md)] px-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ' +
+                      (disabled
+                        ? 'cursor-not-allowed border border-[var(--color-border-subtle)] text-[var(--color-text-disabled)] opacity-50'
+                        : selected
+                          ? 'cursor-pointer bg-[var(--color-primary)] font-medium text-[var(--color-text-on-primary)]'
+                          : 'cursor-pointer border border-[var(--color-border-subtle)] bg-[var(--color-surface-canvas)] text-[var(--color-text-muted)] hover:bg-[var(--color-state-hover)] hover:text-[var(--color-text-default)]')
+                    }
+                  >
+                    {e.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </Popover>
+    </div>
+  );
+}
+
+type Send = (text: string, images: string[], pick?: TaskPick) => Promise<boolean>;
 const imagesOf = (raw: string) => { try { const l = JSON.parse(raw || '[]'); return Array.isArray(l) ? (l as string[]) : []; } catch { return []; } };
 
 /** One form: its fields with their draft, a line on where it goes, and its send button. Sent, the draft goes once it's in
  *  (a lost one stays, T173) and the menu closes. */
-function Form({ project, id, noun, note, verb, send, done }: { project: string; id: string; noun: Noun; note?: string; verb: string; send: Send; done: () => void }) {
+function Form({ project, id, noun, note, verb, send, done, menuOpen, preset, taken }: { project: string; id: string; noun: Noun; note?: string; verb: string; send: Send; done: () => void; menuOpen: boolean; preset?: Preset; taken?: (n: number) => void }) {
   const [text, setText, clearText] = useDraft(project, id);
+  // a study's New task, New brainstorm or New idea (T400): its line goes into the draft, after what's there, once (the
+  // menu keeps which it has given: this form unmounts when it closes)
+  useEffect(() => {
+    if (!preset || preset.noun !== noun) return;
+    taken?.(preset.n);
+    if (!text.includes(preset.text)) setText(text.trim() ? `${text.trimEnd()}\n\n${preset.text}` : preset.text);
+  }, [preset, noun, text, setText, taken]);
   const [imagesRaw, setImagesRaw, clearImages] = useDraft(project, id + '-images');
   const images = imagesOf(imagesRaw);
+  const [pickRaw, setPickRaw, clearPick] = useDraft(project, id + '-pick');
+  const pick = parsePickDraft(pickRaw);
   const [busy, setBusy] = useState(false);
   const ok = !!text.trim() && fits(text) && !busy;
   const submit = () => {
     if (!ok) return;
-    void send(text.trim(), images).then(sent => { if (sent) { clearText(); clearImages(); } });
+    const sentPick = noun === 'task' && hasPick(pick) ? pick : undefined;
+    void send(text.trim(), images, sentPick).then(sent => { if (sent) { clearText(); clearImages(); if (noun === 'task') clearPick(); } });
     done();
   };
   return (
@@ -35,8 +301,11 @@ function Form({ project, id, noun, note, verb, send, done }: { project: string; 
       {note && <p className="type-body-sm text-[var(--color-text-muted)]">{note}</p>}
       <TodoFields noun={noun} id={id + '-text'} text={text} onText={setText} onSubmit={submit}
         images={images} onImages={im => setImagesRaw(im.length ? JSON.stringify(im) : '')} onBusy={setBusy} />
-      <div className="flex flex-wrap gap-3xs" data-dialog-actions>
+      <div className="flex flex-wrap items-center justify-between gap-2xs" data-dialog-actions>
         <Button size="sm" variant="primary" disabled={!ok} onClick={submit}>{verb}</Button>
+        {noun === 'task' && (
+          <ModelEffortPicker id={id + '-pick'} pick={pick} onChange={p => setPickRaw(serializePickDraft(p))} menuOpen={menuOpen} />
+        )}
       </div>
     </div>
   );
@@ -47,16 +316,40 @@ const IdeaIcon = () => <StatusIcon status="todo" decorative />;
 const QuestionIcon = () => <StatusIcon status="ask" decorative />;
 /** A brainstorm's (T339): the board's status rings have none, so lucide's, at their size. */
 
-/** The menu. `project` keys the drafts (another project's board closes it; its drafts are its own). */
-export function AddMenu({ project, addTask, addIdea, ask, brainstorm }: { project: string; addTask: Send; addIdea: Send; ask: Send; brainstorm: Send }) {
+/** A form opened with text in it (T400: a study's New task, New brainstorm or New idea); `n` tells one press from the next. */
+export type Preset = { noun: 'task' | 'idea' | 'brainstorm'; text: string; n: number };
+/** The menu's item for each preset noun. */
+const ITEM_OF: Record<Preset['noun'], string> = { task: 'task', idea: 'idea', brainstorm: 'brainstorm' };
+
+/** The menu. `project` keys the drafts (another project's board closes it; its drafts are its own). `preset` (T400) opens
+ *  it on that form with the text added to its draft: levain's FabMenu opens on its list (it has no prop for a level), so
+ *  the form's row is pressed once the panel is up. */
+export function AddMenu({ project, addTask, addIdea, ask, brainstorm, preset }: { project: string; addTask: Send; addIdea: Send; ask: Send; brainstorm: Send; preset?: Preset }) {
   const [open, setOpen] = useState(false);
   useEffect(() => { setOpen(false); }, [project]);
+  // the last preset a form took: a later open of that form (a draft sent, a new one started) starts without it
+  const [given, setGiven] = useState(0);
+  const live = preset && preset.n !== given ? preset : undefined;
+  useEffect(() => {
+    if (!preset) return;
+    setOpen(true);
+    const f = requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-fab-menu] [data-fab-item="${ITEM_OF[preset.noun]}"]`)?.click());
+    return () => cancelAnimationFrame(f);
+  }, [preset]);
   const done = () => setOpen(false);
   const items: FabMenuItem[] = [
-    { id: 'task', label: 'New task', icon: TaskIcon, content: <Form key={project} project={project} id="add-task" noun="task" note="It goes straight to Queued, for the PM to brief." verb="Queue" send={addTask} done={done} /> },
-    { id: 'idea', label: 'New idea', icon: IdeaIcon, content: <Form key={project} project={project} id="add-todo" noun="idea" verb="Add" send={addIdea} done={done} /> },
-    { id: 'question', label: 'New question', icon: QuestionIcon, content: <Form key={project} project={project} id="add-question" noun="question" note="Answered in Your work, without acting on it." verb="Ask" send={ask} done={done} /> },
-    { id: 'brainstorm', label: 'New brainstorm', icon: BrainstormIcon, content: <Form key={project} project={project} id="add-brainstorm" noun="brainstorm" note="A thread on the Brainstorms list: keep it going with replies, make ideas and tasks from any answer." verb="Start" send={brainstorm} done={done} /> },
+    { id: 'task', label: 'New task', icon: TaskIcon, content: <Form key={project} project={project} id="add-task" noun="task" note="It goes straight to Queued, for the PM to brief." verb="Queue" send={addTask} done={done} menuOpen={open} preset={live} taken={setGiven} /> },
+    { id: 'idea', label: 'New idea', icon: IdeaIcon, content: <Form key={project} project={project} id="add-todo" noun="idea" verb="Add" send={addIdea} done={done} menuOpen={open} preset={live} taken={setGiven} /> },
+    { id: 'question', label: 'New question', icon: QuestionIcon, content: <Form key={project} project={project} id="add-question" noun="question" note="Answered in Your work, without acting on it." verb="Ask" send={ask} done={done} menuOpen={open} /> },
+    { id: 'brainstorm', label: 'New brainstorm', icon: BrainstormIcon, content: <Form key={project} project={project} id="add-brainstorm" noun="brainstorm" note="A thread on the Brainstorms list: keep it going with replies, make ideas and tasks from any answer." verb="Start" send={brainstorm} done={done} menuOpen={open} preset={live} taken={setGiven} /> },
   ];
   return <FabMenu items={items} label="Add" glyph="plus" width="28rem" fill={FILL} fillText={FILL_TEXT} openFill openScheme="light" open={open} onOpenChange={setOpen} />;
+}
+
+/** A study's line in a new task, brainstorm or idea (T400): named and linked (its address in full, so the PM and members
+ *  can open it). */
+export function studyText(title: string, url: string, base = typeof location === 'undefined' ? 'http://localhost/' : location.href) {
+  let href = url;
+  try { href = new URL(url, base).href; } catch {}
+  return `From the study “${title}” (${href}): `;
 }

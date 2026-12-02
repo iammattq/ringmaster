@@ -73,27 +73,27 @@ mac() {
   [ "$bash_v" -ge 5 ] || missing+=(bash)
   command -v pnpm >/dev/null || missing+=(pnpm)
   if [ "${#missing[@]}" -gt 0 ]; then
-    # auto-update off, as in the dry run below, so it installs what the list shows
-    # (no upgrade of installed packages that depend on these, and no clean-up after: neither is in the dry run's list)
-    local hb_env="HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_CLEANUP=1"
-    local cmd="$hb_env brew install ${missing[*]}" list
+    # the plain command, as Homebrew's and the tools' guides give it (D-T394); Homebrew may update itself first
+    local cmd="brew install ${missing[*]}" list
     if command -v node >/dev/null && ! node_ok; then say "node $(node --version) is too old: Ringmaster needs node 20 or newer."; fi
     if [ -n "$git_v" ] && [[ " ${missing[*]} " == *" git "* ]]; then say "$(git --version) is too old: Ringmaster needs git 2.54 or newer (Apple's is older)."; fi
     if [ "$bash_v" -lt 5 ]; then say "This Mac's bash is ${bash_v}.x (Apple's is 3.2): Homebrew's bash 5 goes first on PATH."; fi
-    say "Ringmaster needs ${missing[*]}, and this Mac doesn't have $(them ${#missing[@]}). Homebrew installs $(them ${#missing[@]}), no sudo:"
+    say "Ringmaster needs ${missing[*]}, and this Mac doesn't have $(them ${#missing[@]}). Homebrew installs $(them ${#missing[@]}), no sudo; it may update itself first:"
     say ""
     say "    $cmd"
     say ""
-    # what it would install, its dependencies with it: brew doesn't ask itself, so this is the list before the yes. No
-    # list (an older Homebrew without --dry-run), no offer: it isn't run unseen
-    # shellcheck disable=SC2086
-    list="$(env $hb_env "$brew" install --dry-run "${missing[@]}" 2>&1 || true)"
+    # what it would install, its dependencies with it: the list before the yes. No list (an older Homebrew without
+    # --dry-run), no offer: it isn't run unseen
+    list="$("$brew" install --dry-run "${missing[@]}" 2>&1 || true)"
     [[ "$list" == *"Would install"* ]] || [[ "$list" == *"Would upgrade"* ]] || fail "Homebrew can't list what it would install (an older Homebrew?), so this won't run it unseen. Run it yourself, where you see what it does, then run this again."
     say "Homebrew would install (or upgrade) these, with what they need:"
     printf '%s\n' "$list" | sed 's/^/    /'
     say ""
     ask "Run it?" || fail "Run it yourself, then run this again."
-    bash -c "$cmd" <"$tty" || fail "brew install didn't finish. Run it yourself, then run this again."
+    # with no terminal on its stdin, as the setup runs it: Homebrew asks again itself at a terminal ("Do you want to
+    # proceed? [y/n]", its default now, T398), after the yes above. It needs no answer (no sudo), and under
+    # `curl | bash` stdin is this script, so it reads nothing
+    bash -c "$cmd" </dev/null || fail "brew install didn't finish. Run it yourself, then run this again."
     hash -r
     node_ok || fail "node 20 or newer still isn't on PATH (found: $(node --version 2>/dev/null || echo none))."
     git_v="$(git --version 2>/dev/null | sed -n 's/^git version \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')"
@@ -187,10 +187,23 @@ else
   if [ -x "$dest/bin/ringmaster" ]; then
     dim "Using the checkout in $dest"
   else
-    [ -n "${RINGMASTER_REPO:-}" ] || fail "Set RINGMASTER_REPO to the repo to clone (or run install.sh from a checkout)."
+    # curl … | bash has no checkout to run from: clone the public repo unless RINGMASTER_REPO names another
+    RINGMASTER_REPO="${RINGMASTER_REPO:-https://github.com/iammattq/ringmaster}"
     say "Cloning Ringmaster into $dest"
     mkdir -p "$(dirname "$dest")"
     git clone --quiet "$RINGMASTER_REPO" "$dest"
+  fi
+fi
+
+# the board's Claude Code skill (T377), so your own Claude can explain the board: copied once. A copy already there is
+# left as it is, yours or an earlier one, so a rerun changes nothing and your edits stay
+skill_src="$dest/skills/ringmaster-board/SKILL.md" skill_dir="$HOME/.claude/skills/ringmaster-board"
+if [ -f "$skill_src" ]; then
+  if [ ! -e "$skill_dir/SKILL.md" ]; then
+    mkdir -p "$skill_dir" && cp "$skill_src" "$skill_dir/SKILL.md" && say "Added the board's skill for Claude Code: $skill_dir" \
+      || say "Couldn't add the board's skill to $skill_dir (the setup goes on without it)"
+  elif ! cmp -s "$skill_src" "$skill_dir/SKILL.md"; then
+    dim "Left $skill_dir/SKILL.md as it is (it differs from this checkout's)"
   fi
 fi
 

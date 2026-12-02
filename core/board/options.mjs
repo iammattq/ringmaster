@@ -1,0 +1,77 @@
+// A PM answer's `Options:` block (T238), read the same way by the board (board/src/options.tsx) and the server (a
+// brainstorm's pick, T406 step 2): the lettered options, and which one a follow-up picks.
+
+/** An option's letter: a, b, c… */
+export const letterOf = (i) => String.fromCharCode(97 + i);
+
+/** The head of the block: "Options:" on a line of its own, bold or not. */
+const HEAD = /^\s*(?:\*\*|__)?options:(?:\*\*|__)?\s*$/i;
+const LINE = /^\s*([a-d])[.)]\s+(\S.*?)\s*$/i;
+const MAX = 4;
+
+/**
+ * A PM answer's `Options:` block: the last "Options:" line, then up to four lines lettered in order (`a. <text>`, `b.
+ * <text>`; `a)` and capitals read too; blank lines skipped). `body` is the text above the head; `after` what follows the
+ * lettered lines from the first one that isn't the next letter (it stays as text). No lettered line under the head, or
+ * no head: no options, and `body` is the whole answer.
+ * @param {string} text
+ * @returns {{ body: string, options: string[], after: string }}
+ */
+export function parseOptions(text) {
+  const lines = String(text ?? "").split("\n");
+  let at = -1;
+  for (let i = lines.length - 1; i >= 0; i--) if (HEAD.test(lines[i])) { at = i; break; }
+  const none = { body: text, options: [], after: "" };
+  if (at < 0) return none;
+  const options = [];
+  let i = at + 1;
+  for (; i < lines.length && options.length < MAX; i++) {
+    const l = lines[i];
+    if (!l.trim()) continue;
+    const m = LINE.exec(l);
+    if (!m || m[1].toLowerCase() !== letterOf(options.length)) break;
+    options.push(m[2]);
+  }
+  if (!options.length) return none;
+  return { body: lines.slice(0, at).join("\n").trimEnd(), options, after: lines.slice(i).join("\n").trim() };
+}
+
+/** One line: whitespace folded. */
+const fold = (t) => String(t ?? "").replace(/\s+/g, " ").trim();
+const norm = (t) => fold(t).toLowerCase().replace(/[.!]+$/, "");
+
+/**
+ * The option a brainstorm follow-up picks (T406 step 2), from the options of the answer it responds to, as one line:
+ * the option's words, then ": " and the designer's notes when there are any. null when it picks none.
+ *
+ * A pick is a follow-up that starts with one of the options' letters marked as a letter: "b", "b.", "b)", "b:" or "b,"
+ * (any case) and then nothing or a space; what the board's letter buttons send ("b. <the option>") is one. A follow-up
+ * that starts with an option's whole words is one too, when the option is two words or more (a one-word option picks
+ * only as the whole follow-up). A bare letter followed by a word ("A sounds right", "a better way…") is not: it reads
+ * as ordinary words; nor is a letter in a list of letters ("a, b and c all feel heavy", "a or b?"). The option's words are dropped from the notes when they're repeated.
+ * @param {string[]} options
+ * @param {string} text
+ * @returns {string | null}
+ */
+export function pickOf(options, text) {
+  const t = fold(text);
+  if (!options.length || !t) return null;
+  let i = -1, rest = "";
+  // a letter in a list of letters ("a, b and c all feel heavy", "a or b?") names several: no pick
+  const several = /^[a-d]\s*(?:[,/&]|\bor\b|\band\b)\s*[a-d](?![a-z])/i.test(t);
+  const m = several ? null : /^([a-d])(?:[.):,]\s*|$)(.*)$/i.exec(t);
+  if (m && letterOf(options.length - 1) >= m[1].toLowerCase()) { i = m[1].toLowerCase().charCodeAt(0) - 97; rest = m[2]; }
+  else {
+    // the option's words, whole, then nothing or a break (the longest that fits, so "Go" doesn't take "Go ahead"); a
+    // one-word option only as the whole follow-up ("No, I meant the other card" doesn't pick "No")
+    const by = options.map((o, k) => ({ k, n: norm(o) })).filter(x => x.n && (norm(t) === x.n || x.n.includes(" ") && ( norm(t).startsWith(x.n + ":") || norm(t).startsWith(x.n + ",") || norm(t).startsWith(x.n + " -") || norm(t).startsWith(x.n + " (")))).sort((a, b) => b.n.length - a.n.length)[0];
+    if (!by) return null;
+    i = by.k; rest = t;
+  }
+  const option = fold(options[i]);
+  // the notes: what follows the option's words when they're repeated, else all that follows the letter
+  let notes = fold(rest);
+  if (norm(notes).startsWith(norm(option))) notes = notes.slice(option.replace(/[.!]+$/, "").length);
+  notes = notes.replace(/^[\s.!:,;—–-]+/, "").trim();
+  return notes ? `${option}: ${notes}` : option;
+}

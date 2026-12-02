@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The new user's whole path, checked on a throwaway machine (T279): GitHub's Macs run it on every push to the public
-# copy's main (.github/workflows/mac-install.yml), and a Linux container stands in for one (linux-container.sh).
+# copy's main and every PR to it (.github/workflows/mac-install.yml), and a Linux container stands in for one (linux-container.sh).
 #
 #   bash test/mac-ci/check.sh <step>…|all      from a Ringmaster checkout whose main is the commit to check
 #
@@ -141,6 +141,10 @@ step_tui() {
 
 port() { fresh_env "$(user_path)" node -e 'try { console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).port || 4777) } catch { console.log(4777) }' "$HOME/.config/ringmaster/config.json"; }
 
+# the board's page, by its title in board/index.html (test/mac-ci-drive.test.ts holds them together: T301 renamed it,
+# and the check failed on a board that worked, T398)
+board_mark='<title>Ringmaster</title>'
+
 step_board() {
   begin "The board answers on its port with its page"
   local url page state i
@@ -153,10 +157,10 @@ step_board() {
   fi
   for i in $(seq 1 60); do
     page="$(curl -fsS --max-time 5 "$url/" 2>/dev/null || true)"
-    [[ "$page" == *"<title>Board</title>"* ]] && break
+    [[ "$page" == *"$board_mark"* ]] && break
     sleep 2
   done
-  [[ "$page" == *"<title>Board</title>"* ]] || fail "$url/ didn't serve the board's page in 2 minutes (got: ${page:0:200})"
+  [[ "$page" == *"$board_mark"* ]] || fail "$url/ didn't serve the board's page in 2 minutes (got: ${page:0:200})"
   [[ "$page" == *"/assets/"* ]] || fail "$url/ is a page with no built assets (the board page didn't build?)"
   say "$url/ serves the board's page"
   state="$(curl -fsS --max-time 10 "$url/api/state?project=$name" 2>&1)" || fail "$url/api/state?project=$name failed: $state"

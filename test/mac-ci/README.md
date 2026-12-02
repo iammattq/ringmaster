@@ -1,12 +1,16 @@
 # The new Mac user's install, checked (T279)
 
-`.github/workflows/mac-install.yml` runs on every push to the public copy's main, and by hand (Actions → Mac install
-→ Run workflow), on GitHub's free `macos-latest` runner. It walks a new user's whole path:
+`.github/workflows/mac-install.yml` runs on every push to the public copy's main, on every PR to it (a release's PR
+merges only once it passed, T398: `release publish --finish` waits for it beside "Test suite" and "Private-data scan"),
+and by hand (Actions → Mac install → Run workflow), on GitHub's free `macos-latest` runner. Its check is named
+"A new Mac user installs Ringmaster". It walks a new user's whole path:
 
 1. **fresh**: Homebrew removed with its own uninstaller; then nothing Ringmaster needs is on the clean PATH
    (`/usr/bin:/bin:/usr/sbin:/sbin`). A stand-in `claude` goes in `~/.local/bin`.
-2. **install**: `bash install.sh` under a pseudo-terminal, in plain mode, every question answered yes. It installs
-   Homebrew, node, git, flock, bash, pnpm, Ghostty, then Ringmaster, and makes a scratch project.
+2. **install**: `bash install.sh` under a pseudo-terminal, in plain mode, every question answered yes (and where
+   members run, the first choice: hidden, in tmux). It installs Homebrew, node, git, flock, bash, pnpm, tmux, then
+   Ringmaster, and makes a scratch project. A question it doesn't know (Homebrew asking again itself), a password
+   prompt, or 5 minutes with no output fails the step at once, naming the screen it was on and its last line.
 3. **tui**: `ringmaster setup` at 100 x 30 draws its first page and quits cleanly on q.
 4. **board**: the board answers on its port with its page and the scratch project's state.
 5. **member**: `ringmaster team auto` starts a member (the stand-in claude, in a stand-in terminal) in its own

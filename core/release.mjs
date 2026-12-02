@@ -740,12 +740,13 @@ async function main() {
       throw new Error(`${v} not published: ${r.hits.length} mention${r.hits.length === 1 ? "" : "s"} of a private project or other private data (above: a name, or what every push's check finds, T306); nothing was pushed. Only levain and ringmaster may be named in public`);
     }
     for (const d of r.did) console.log(d);
-    // the open release PRs the check-in watches (T309): { <v>: { repo, pr, url, at } }
+    // the open release PRs the check-in watches (T309): { <v>: { repo, pr, url, at, required } }; `required`, the checks
+    // publish waits for (T398: the Mac install's too), so the check-in never rings "passed" before publish would merge
     if (!dry) {
       const watch = `${STATE}/publishing.json`, open = readJson(watch, {}) ?? {};
       // a failed PR leaves the watch: its outcome is told here, and the check-in never rings it again (the next version's
       // publish closes it)
-      if (r.stage === "published" || r.stage === "failed") delete open[v]; else if (r.pr?.number) open[v] = { repo, pr: r.pr.number, url: r.pr.url, at: open[v]?.at ?? new Date().toISOString() };
+      if (r.stage === "published" || r.stage === "failed") delete open[v]; else if (r.pr?.number) open[v] = { repo, pr: r.pr.number, url: r.pr.url, at: open[v]?.at ?? new Date().toISOString(), required: pub.releaseRequired(p.project, v) };
       for (const d of r.did) { const m = /^closed (v\S+)'s release PR/.exec(d); if (m) delete open[m[1]]; }
       if (Object.keys(open).length) writeJson(watch, open); else fs.rmSync(watch, { force: true });
     }

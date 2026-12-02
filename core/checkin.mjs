@@ -15,17 +15,22 @@
 // the asker's open asks to the PM (T339, asker-asks.jsonl: a line, which rings, per new ask),
 // and the open release PRs' checks (T309, `publishing`): a line, which rings, when they pass or fail; the same for the
 // open merge PRs on the dev repo (T321, `pulls`).
+// A watched change (T374, D-T374) whose week is up is compared here (core/metrics.mjs, loaded only then), its result kept
+// as a `watch-result` event so it's shown once: a worse one is a line that rings ("watch: T374 back conflict: worse,
+// …"); better, same and too few go to the log only.
 // It is saved only when something changed, so "since" is the time of the last change. Exits 0 either way.
+// Each --ring run is tallied by the hour (T389, tallyRun), so an hour that woke no one shows whether the timer ran.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { ANSWERS, BOARD, DATA, INBOX, NEXT, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
+import { ANSWERS, BOARD, DATA, INBOX, NEXT, PROJECT, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { leadingCodes } from "./board/progress.mjs";
 import { finishedCodes } from "./tiers.mjs";
 import { prChecks } from "./publish.mjs";
 import { pollChecks } from "./pr.mjs";
 import { openAsks } from "./asker.mjs";
+import { dueWatches, readEvents } from "./metrics-events.mjs";
 
 const FILE = () => `${STATE}/checkin.json`;
 const STALE_MIN = 15;
@@ -74,7 +79,8 @@ export function publishing(gh = process.env.RINGMASTER_GH || "gh") {
   const out = {};
   for (const [v, r] of Object.entries(readJson(`${STATE}/publishing.json`, {}) ?? {})) {
     let c = { state: "unknown", failed: [] };
-    try { c = prChecks(gh, r.repo, r.pr); } catch {}
+    // the checks its publish waits for (T398, stored by release publish); a record from before has none: the two
+    try { c = prChecks(gh, r.repo, r.pr, Array.isArray(r.required) ? r.required : undefined); } catch {}
     out[v] = { pr: r.pr, url: r.url, state: c.state, failed: c.failed.map(f => f.name) };
   }
   return out;
@@ -185,9 +191,11 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
     if (x.state === "pass") out.push(`release ${v}: PR #${x.pr}'s checks passed: run \`ringmaster release publish ${v} --finish\` to merge, tag and release it`);
     if (x.state === "fail") out.push(`release ${v}: PR #${x.pr}'s checks failed (${x.failed.join(", ")}; ${x.url}): nothing merged or tagged; tell the designer`);
   }
-  // a merge PR's checks finished (T321): once per outcome
+  // a merge PR's checks finished (T321): once per outcome on each head (T387: review fixes pushed after a pass, passing
+  // again, rang nothing); a snapshot from before T387 has no head, and only its state counts
   for (const [br, x] of Object.entries(b.pulls ?? {})) {
-    if (a.pulls?.[br]?.state === x.state) continue;
+    const was = a.pulls?.[br];
+    if (was?.state === x.state && (!was.head || !x.head || was.head === x.head)) continue;
     if (x.state === "pass") out.push(`pr ${br}: PR #${x.pr}'s checks passed (${x.url}): it merges on the designer's answer`);
     if (x.state === "fail") out.push(`pr ${br}: PR #${x.pr}'s checks failed (${x.failed.join(", ")}; ${x.url}): back to its member`);
   }
@@ -198,9 +206,9 @@ const hhmm = iso => { const d = new Date(iso); return `${String(d.getHours()).pa
 
 /** Whether a delta wakes the PM (T85): a member's done, question, blocker or rebase, a new alarm (a silent member, the
  *  watchdog's others), an answer the doorbell didn't ring, a held card that can start (T125), or a release PR's checks
- *  finishing (T309). Commits, progress,
+ *  finishing (T309), or a watched change that got worse (T374). Commits, progress,
  *  `now` changes, PC jobs don't. */
-export const RINGS = /^(?:\S+ (?:done|question|blocked|rebased): |\S+ can start: |alarm: |answered |release \S+: PR |pr \S+: PR )/;
+export const RINGS = /^(?:\S+ (?:done|question|blocked|rebased): |\S+ can start: |alarm: |answered |release \S+: PR |pr \S+: PR |watch: )/;
 export const rings = lines => lines.some(l => RINGS.test(l));
 
 /** Whether a delta rings for something newer than the PM's last turn (T202, T221). A question or blocker from before
@@ -268,16 +276,18 @@ export function turnBegan(stamp) {
 
 /** The check-in: the lines to print, and the snapshot saved when anything changed. With `ring` (the doorbell's timer,
  *  T85) it prints nothing unless the delta rings for something newer than the PM's last turn (T202), and keeps the old
- *  snapshot meanwhile, so the quiet changes come with the next ring; when it rings, a first line names what's new (T362). */
-export function checkin(now = Date.now(), { ring = false } = {}) {
+ *  snapshot meanwhile, so the quiet changes come with the next ring; when it rings, a first line names what's new (T362).
+ *  `watch`: the worse watched changes' lines (T374, watchLines), first. */
+export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
   const b = snapshot(now), a = readJson(FILE(), null);
   // gh failing (unknown) says nothing new about a release PR: it keeps the state it had, so the same result never rings
   // twice (T309)
   for (const [v, x] of Object.entries(b.publishing ?? {})) if (x.state === "unknown" && a?.publishing?.[v]) b.publishing[v] = a.publishing[v];
   for (const [br, x] of Object.entries(b.pulls ?? {})) if (x.state === "unknown" && a?.pulls?.[br]) b.pulls[br] = a.pulls[br];
-  if (!a) { writeJson(FILE(), b); return ring ? [] : [`first check-in: snapshot saved at ${hhmm(b.at)}; the next one shows what changed`]; }
+  // a worse result (T374) is kept already, so its line is new once: it comes first, untimed, so it rings
+  if (!a) { writeJson(FILE(), b); return ring ? (watch.length ? [newLine(watch), ...watch] : []) : [...watch, `first check-in: snapshot saved at ${hhmm(b.at)}; the next one shows what changed`]; }
   const stamps = new Map();
-  const out = delta(a, b, { rung: readJson(`${STATE}/bell-rung.json`, {}) ?? {}, cleared: [].concat(readJson(`${STATE}/bell-cleared.json`, []) ?? []) }, stamps);
+  const out = [...watch, ...delta(a, b, { rung: readJson(`${STATE}/bell-rung.json`, {}) ?? {}, cleared: [].concat(readJson(`${STATE}/bell-cleared.json`, []) ?? []) }, stamps)];
   const turn = readJson(`${STATE}/pm-turn.json`, {});
   const fresh = ring ? newSince(out, stamps, lastTurn(turn), turnBegan(turn), turn?.heard) : [];
   if (ring && !fresh.length) return [];
@@ -293,9 +303,36 @@ export function checkin(now = Date.now(), { ring = false } = {}) {
   return ring ? [newLine(fresh), ...out] : out;
 }
 
+/** T374: the watched changes whose week is up compared and kept (core/metrics.mjs, imported only when one is due: the
+ *  Stop guard imports this file); the worse ones' lines, "watch: <words>". [] when none is due, after one read of the
+ *  log. */
+export async function watchLines(dataDir, project, now = Date.now()) {
+  if (!dueWatches(readEvents(dataDir), now).length) return [];
+  const { runDueWatches, watchWords } = await import("./metrics.mjs");
+  const { projectPaths } = await import("./paths.mjs");
+  return (await runDueWatches(projectPaths(project), now)).filter(r => r.result === "worse").map(r => `watch: ${watchWords(r)}`);
+}
+
+/** T389: the doorbell's timer runs, tallied by UTC hour in `file` (STATE/checkin-runs.json: { "<YYYY-MM-DDTHH>": [runs,
+ *  rang] }, the newest TALLY_HOURS kept). The PM's transcripts show each check-in that woke it; this shows the ones that
+ *  didn't, so a quiet hour reads as "ran 6 times, rang none" rather than nothing at all (the timer down looks the same
+ *  there). Never throws: the check-in has done its work. */
+export const TALLY_HOURS = 14 * 24;
+export function tallyRun(file, rang, now = Date.now()) {
+  try {
+    const t = readJson(file, {}) ?? {}, h = new Date(now).toISOString().slice(0, 13);
+    const [n = 0, r = 0] = Array.isArray(t[h]) ? t[h] : [];
+    t[h] = [n + 1, r + (rang ? 1 : 0)];
+    const keys = Object.keys(t).sort();
+    for (const k of keys.slice(0, Math.max(0, keys.length - TALLY_HOURS))) delete t[k];
+    writeJson(file, t);
+  } catch {}
+}
+
 if (isMain(import.meta.url)) {
   needProject();
   const ring = process.argv.includes("--ring");
-  const out = checkin(Date.now(), { ring });
+  const out = checkin(Date.now(), { ring, watch: await watchLines(DATA, PROJECT) });
+  if (ring) tallyRun(`${STATE}/checkin-runs.json`, out.length > 0);
   if (out.length) console.log(out.join("\n"));
 }

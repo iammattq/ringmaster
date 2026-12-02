@@ -15,9 +15,24 @@
 //   heavy's times (<state>/heavy-times.jsonl, kept since 2026-11-22): the config's suite or the package's test script,
 //   run bare (isWholeSuite); null, and partial, with none.
 //
+// - v 2 (T376, T375's metrics 1 to 3 and its "Free" list): refusals by rule and role (`refused` events), send-backs by
+//   why, check time per merged card (heavy's times: red runs, rerun-passes, minutes running and waiting), run items in
+//   "you", card time (first slot-task in <state>/agents.jsonl to the merge), PM replies and sessions ended with no done
+//   (slot-exit-undone) per merged card. Breakages count a repair only when its `fixes` names a card merged in the
+//   BREAK_DAYS before it (older ones, `old` and none are shown apart), and incidents are split by type. `pr` events stay
+//   out. Each new number is partial for a window that starts before its recording's first line. D-T375b adds status
+//   questions (the asker's `question` events: tagged and status, status per merged card) and alarms (the watchdog's
+//   `alarm-end` events by type: ended, not-now, cleared, acted, and the waved-off share).
+// - Changes (T374, D-T374): a change watches a signal (its brief's `Watch:` line, kept by the merge as a `watch` event);
+//   a week after its merge, watchResult compares it per merged card for the week before against the week after, with
+//   card time and PM replies per card beside it, and the check-in keeps each result once (`watch-result`). `metrics
+//   show` lists each release's changes with theirs.
+//
 //   ringmaster metrics bank                  bank the PM's cost per tagged window into <data>/metrics/pm-cost.json
 //   ringmaster metrics show <v>              <v>'s snapshot (computed now if it isn't written) and its deltas against
-//                                            the previous release and the first comparable one (3+ merged cards)
+//                                            the previous release and the first comparable one (3+ merged cards), and
+//                                            its Changes (T374): each card merged in it with its Watch signal and
+//                                            better / same / worse / too few / still waiting
 //   ringmaster metrics backfill [--dry] [--force]   bank the PM's cost, then write each tagged release's snapshot not
 //                                            yet written (--force: every one, again); one already written gets
 //                                            only its `suite` filled again (T340)
@@ -28,7 +43,8 @@ import fs from "node:fs";
 import os from "node:os";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { PRICES_AT, doneCode, leadingId, measure, taskIds, transcriptDir } from "./stats.mjs";
-import { AREAS, append, eventsFile, repairEvent } from "./metrics-events.mjs";
+import { AREAS, INCIDENT_TYPES, WATCH_DAYS, WATCH_SIGNALS, append, dueWatches, eventsFile, incidentType, readEvents, repairEvent } from "./metrics-events.mjs";
+import { branchCodes } from "./board/origins.mjs";
 import { approves, lookApproves } from "./merge.mjs";
 import { finalCodes } from "./board/progress.mjs";
 import { CATEGORIES, UNCATEGORISED, readCategories } from "./categories.mjs";
@@ -266,7 +282,8 @@ const eventsFrom = (src) => src.events.find(e => e.kind === "answered" || e.kind
 /**
  * The send-backs as [{ at, code }]: before the events log, the inbox's `back: true` lines (since RECORDED_SINCE.back),
  * leaving out "main moved" rebase notices, each matched to its card by the member's last done line before it, else
- * the first code its text names (the plan's heuristic); from the log's start, its `back` events.
+ * the first code its text names (the plan's heuristic); from the log's start, its `back` events, with their `why` (T376;
+ * null before it) and `notice` (the harness's rebase notice: a conflict round, not the PM's send-back).
  */
 export function sendBacks(src) {
   const from = eventsFrom(src), out = [];
@@ -277,7 +294,7 @@ export function sendBacks(src) {
     const code = (done && leadingId(done.text)) ?? taskIds(undash(l.text)).find(isCode) ?? null;
     out.push({ at: l.at, code });
   }
-  for (const e of src.events) if (e.kind === "back" && e.at >= from) out.push({ at: e.at, code: e.code ?? null });
+  for (const e of src.events) if (e.kind === "back" && e.at >= from) out.push({ at: e.at, code: e.code ?? null, why: e.why ?? null, ...(e.notice ? { notice: e.notice } : {}) });
   return out;
 }
 
@@ -314,8 +331,57 @@ export function ledgerEntries(sections, bell) {
   return out;
 }
 
+/** A repair counts as a breakage when the card its `fixes` names merged at most this many days before it (T375). */
+export const BREAK_DAYS = 14;
+
+/** When card `code` merged (ms): its merge on main, else (an upper bound) the tag of the release that lists it; null if
+ *  neither is known. */
+function mergedAt(code, src) {
+  const m = src.merges.find(x => x.codes.includes(code));
+  if (m) return Date.parse(m.at);
+  const r = windows(src.releases).find(w => w.items.includes(code));
+  return r ? Date.parse(r.to) : null;
+}
+
+/** Whether repair event `r` is a breakage (T375): its `fixes` names a card merged within BREAK_DAYS before the repair (its
+ *  own merge, else its `at`). "old", none, a card not found or merged earlier: false, an old fix shown apart. */
+export function isBreak(r, src) {
+  if (!r.fixes || r.fixes === "old") return false;
+  const fixed = mergedAt(r.fixes, src), own = (r.code && src.merges.find(x => x.codes.includes(r.code))?.at) || r.at;
+  const at = Date.parse(own ?? "");
+  return fixed !== null && Number.isFinite(at) && fixed <= at && at - fixed <= BREAK_DAYS * 86_400_000;
+}
+
+/** A heavy run's exit that ran the check and failed (T376): not 0, nor lost or not run (75, 76, 126, 127), stopped at its
+ *  limit (124) or stopped (128 and up). */
+export const isRed = (code) => Number.isInteger(code) && code !== 0 && ![75, 76, 124, 126, 127].includes(code) && code < 128;
+
+/** heavy's `runs` (T376 lines, with a tree), each marked `rerunPass` when it went green on the same content and command
+ *  right after a red. Oldest first. */
+export function markRerunPasses(runs) {
+  const last = new Map();
+  return [...(runs ?? [])].filter(r => r?.at).sort((a, b) => String(a.at).localeCompare(String(b.at))).map(r => {
+    if (!r.tree || !Number.isInteger(r.code)) return r;
+    const key = `${r.tree}\u0000${r.cmd}`, before = last.get(key);
+    if (r.code === 0 || isRed(r.code)) last.set(key, r.code === 0 ? "green" : "red");
+    return r.code === 0 && before === "red" ? { ...r, rerunPass: true } : r;
+  });
+}
+
+/** Window `w`'s check time for its merged cards `codes` (T376) from heavy's `runs`: { runs, red, rerunPasses, runMin,
+ *  waitMin }, from the runs whose `card` is one of them, up to the window's end (a card's checks run before its merge). */
+export function checksOf(w, runs, codes) {
+  const mine = markRerunPasses(runs).filter(r => r.card && codes.has(r.card) && Date.parse(r.at) <= Date.parse(w.to));
+  const min = (k) => round(mine.reduce((n, r) => n + (Number.isFinite(r[k]) ? r[k] : 0), 0) / 60, 1);
+  return { runs: mine.length, red: mine.filter(r => isRed(r.code)).length, rerunPasses: mine.filter(r => r.rerunPass).length,
+    runMin: min("runSecs"), waitMin: min("waitSecs") };
+}
+
+/** The first `at` among `xs` matching `ok`, or null: when a recording began. */
+const firstAt = (xs, ok) => (xs ?? []).filter(x => x?.at && ok(x)).map(x => x.at).sort()[0] ?? null;
+
 /**
- * Window `w`'s snapshot (the plan's shape, v 1) from the sources `src`:
+ * Window `w`'s snapshot (the plan's shape, v 2) from the sources `src`:
  *   { releases, lines, bell, ledger, inbox, events, stats, merges, pmCost, start, bellStart, runs, suite, testScript }
  * (sourcesFor reads them for a project). `partial` names each field left null because the data can't fill it.
  */
@@ -337,7 +403,7 @@ export function snapshot(w, src) {
   const fix = fill("cards.fix", kinds, cards.filter(c => c.kind === "fix").length);
   const backs = sendBacks(src).filter(b => b.code && Date.parse(b.at) <= Date.parse(w.to));
   const firstPass = fill("cards.firstPass", known && n > 0 && covers(w, RECORDED_SINCE.back, src) && cards.every(c => c.code),
-    round(cards.filter(c => !backs.some(b => b.code === c.code)).length / n));
+    round(cards.filter(c => !backs.some(b => b.code === c.code && !b.notice)).length / n));
   const mergeOf = (code) => src.merges.find(m => m.codes.includes(code) && Date.parse(m.at) <= Date.parse(w.to));
   const ms = cards.map(c => c.code && mergeOf(c.code));
   const sizes = [...new Map(ms.filter(Boolean).map(m => [m.hash, m.size])).values()];
@@ -368,6 +434,9 @@ export function snapshot(w, src) {
     if (isMergeEntry(e) && !approves(a.text, { rec: e.rec })) needs++;
   }
   const needsWork = fill("you.needsWork", bellOk && !unknown, needs);
+  const runAnswers = new Map();
+  for (const b of src.bell) if (b.kind === "answer" && /^R-/.test(b.id ?? "") && inWindow(w, b.at)) runAnswers.set(b.id, b);
+  const runItems = fill("you.runItems", bellOk, runAnswers.size);
   const minutes = fill("you.minutes", bellOk, activeMinutes(src.bell.filter(b => ACTIVE_KINDS.includes(b.kind) && inWindow(w, b.at)).map(b => Date.parse(b.at))));
   const asked = src.events.filter(e => e.kind === "answered" && answerKind(e.id ?? "") && inWindow(w, e.answered ?? e.at));
   const waits = asked.map(e => (Date.parse(e.answered ?? e.at) - Date.parse(e.asked ?? "")) / 60_000);
@@ -391,15 +460,65 @@ export function snapshot(w, src) {
   const unlogged = cards.filter(c => c.kind === "fix" && !repairs.some(r => r.code === c.code));
   const incidentsOk = covers(w, RECORDED_SINCE.incidents, src);
   const incidents = src.events.filter(e => e.kind === "incident" && inWindow(w, e.at));
+  // a repair is a breakage only when it fixes a card merged in the BREAK_DAYS before (T375); the rest are old fixes
   const breakages = {};
   for (const area of ["harness", "board"]) {
     const rs = repairs.filter(r => r.area === area), is = incidents.filter(i => i.area === area);
+    const breaks = rs.filter(r => isBreak(r, src));
     breakages[area] = {
       repairs: fill(`breakages.${area}.repairs`, !unlogged.length, rs.length),
+      breaks: fill(`breakages.${area}.breaks`, !unlogged.length, breaks.length),
+      oldFixes: fill(`breakages.${area}.oldFixes`, !unlogged.length, rs.length - breaks.length),
       incidents: fill(`breakages.${area}.incidents`, incidentsOk, is.length),
-      items: [...rs.map(r => (r.fixes ? `${r.code} fixes ${r.fixes}` : String(r.code))), ...(incidentsOk ? is.map(i => i.what) : [])],
+      items: [...rs.map(r => (!r.fixes ? String(r.code) : `${r.code} fixes ${r.fixes}${breaks.includes(r) || r.fixes === "old" ? "" : " (old)"}`)), ...(incidentsOk ? is.map(i => i.what) : [])],
     };
   }
+  const incidentsByType = fill("incidents", incidentsOk, Object.fromEntries(INCIDENT_TYPES.map(t => [t, incidents.filter(i => incidentType(i) === t).length])));
+
+  // refusals (T376): the stop check's and the tool check's, by role and rule, from the first one logged
+  const refusalsOk = covers(w, firstAt(src.events, e => e.kind === "refused"), src);
+  const byRole = (role) => {
+    const es = src.events.filter(e => e.kind === "refused" && e.role === role && inWindow(w, e.at)), byRule = {};
+    for (const e of es) byRule[e.rule] = (byRule[e.rule] ?? 0) + 1;
+    return { total: es.length, byRule };
+  };
+  const refusals = { pm: fill("refusals.pm", refusalsOk, byRole("pm")), member: fill("refusals.member", refusalsOk, byRole("member")) };
+
+  // send-backs by why (T376) for the window's merged cards: a back before --why (or on the inbox) is unknown
+  // rounds, not only the PM's send-backs: the harness's rebase notices (`notice`, why conflict) count here too, so
+  // perCard.sendBacks is rounds per merged card (firstPass still leaves the notices out)
+  const sendBacksByWhy = {};
+  for (const b of backs) if (codes.has(b.code)) sendBacksByWhy[b.why ?? "unknown"] = (sendBacksByWhy[b.why ?? "unknown"] ?? 0) + 1;
+  const backCount = fill("sendBacks", known && covers(w, RECORDED_SINCE.back, src), Object.values(sendBacksByWhy).reduce((a, b) => a + b, 0));
+
+  // check time (T376): heavy's runs carrying their card, from the first such line
+  const checksOk = known && covers(w, firstAt(src.runs, r => "card" in r), src);
+  const checks = fill("checks", checksOk, checksOf(w, src.runs, codes));
+
+  // card time and sessions (T376): agents.jsonl's slot-task (a card's start) and slot-exit-undone, from its first slot-task
+  const agents = src.agents ?? [];
+  const agentsOk = covers(w, firstAt(agents, a => a.event === "slot-task"), src);
+  const hours = [];
+  for (const c of cards) {
+    const m = c.code && mergeOf(c.code), t = c.code && firstAt(agents, a => a.event === "slot-task" && branchCodes(a.branch)[0] === c.code);
+    if (m && t && Date.parse(t) <= Date.parse(m.at)) hours.push((Date.parse(m.at) - Date.parse(t)) / 3_600_000);
+  }
+  const cardTime = fill("cardTime", known && agentsOk && hours.length > 0, { medianHours: round(median(hours), 1), of: hours.length });
+  const undone = fill("sessions.undone", agentsOk, agents.filter(a => a.event === "slot-exit-undone" && inWindow(w, a.at)).length);
+
+  // status questions (T376, D-T375b): the asker's question events, from the first one
+  const qs = src.events.filter(e => e.kind === "question" && inWindow(w, e.at));
+  const questionsOk = covers(w, firstAt(src.events, e => e.kind === "question"), src);
+  const questions = fill("questions", questionsOk, { tagged: qs.length, status: qs.filter(e => e.status === true).length });
+  // what happened to each alarm (T376, D-T375b): the watchdog's alarm-end events, from the first one, by type, with the
+  // waved-off (not-now) share
+  const ae = src.events.filter(e => e.kind === "alarm-end" && inWindow(w, e.at));
+  const alarmsOk = covers(w, firstAt(src.events, e => e.kind === "alarm-end"), src);
+  const alarmTypes = [...new Set(ae.map(e => e.type ?? "unknown"))].sort();
+  const alarms = fill("alarms", alarmsOk, Object.fromEntries(alarmTypes.map(t => {
+    const of = ae.filter(e => (e.type ?? "unknown") === t), count = (o) => of.filter(e => e.outcome === o).length;
+    return [t, { ended: of.length, notNow: count("not-now"), cleared: count("cleared"), acted: count("acted"), wavedOff: round(count("not-now") / of.length) }];
+  })));
 
   // cost
   const bank = src.pmCost?.windows?.[w.version];
@@ -414,8 +533,17 @@ export function snapshot(w, src) {
   const perCard = {
     usd: per("usd", pm?.usd ?? null, members?.usd ?? null),
     minutes: per("minutes", minutes),
-    breakages: per("breakages", b.harness.repairs, b.harness.incidents, b.board.repairs, b.board.incidents),
+    // v 2: a repair counts only as a breakage (isBreak), incidents as before
+    breakages: per("breakages", b.harness.breaks, b.harness.incidents, b.board.breaks, b.board.incidents),
     answered: per("answered", answered),
+    refusals: per("refusals", refusals.pm?.total ?? null, refusals.member?.total ?? null),
+    sendBacks: per("sendBacks", backCount),
+    checkMin: per("checkMin", checks?.runMin ?? null),
+    redRuns: per("redRuns", checks?.red ?? null),
+    rerunPasses: per("rerunPasses", checks?.rerunPasses ?? null),
+    pmReplies: per("pmReplies", bank && !bank.partial ? bank.replies ?? null : null),
+    undone: per("undone", undone),
+    statusQuestions: per("statusQuestions", questions?.status ?? null),
   };
 
   // per category (T213): each card's from taken.json (a repair's own first), counted as the fields above are, and left
@@ -436,10 +564,12 @@ export function snapshot(w, src) {
   }]));
 
   return withSuite({
-    v: 1, version: w.version, from: w.from, to: w.to, partial,
+    v: 2, version: w.version, from: w.from, to: w.to, partial,
     cards: { merged, feature, fix, firstPass, sizeMedian },
-    you: { answered, decides, looks, needsWork, minutes, answerMedianMin },
-    ledger, breakages,
+    you: { answered, decides, looks, needsWork, minutes, answerMedianMin, runItems },
+    ledger, breakages, incidents: incidentsByType,
+    refusals, sendBacks: backCount === null ? null : sendBacksByWhy, checks, cardTime, sessions: { undone },
+    questions, alarms,
     cost: { pm, members },
     perCard,
     categories,
@@ -506,6 +636,26 @@ export function categoryRows(s) {
     .map(([name, c]) => `${name}: ${n(c.merged)} merged, ${n(c.answered)} answers, ${n(c.minutes)} min, ${n(c.repairs)} repairs`);
 }
 
+/** A v 2 snapshot's T376 rows for `metrics show`: refusals, send-backs by why, check time, card time, sessions,
+ *  breakages and incidents by type. None from an older one. */
+export function t376Rows(s) {
+  if ((s.v ?? 1) < 2) return [];
+  const n = (x) => (x === null || x === undefined ? "n/a" : x);
+  const rules = (r) => (r ? `${r.total}${r.total ? ` (${Object.entries(r.byRule).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(", ")})` : ""}` : "n/a");
+  const pc = s.perCard ?? {}, c = s.checks, b = s.breakages;
+  return [
+    `refusals: PM ${rules(s.refusals?.pm)}; members ${rules(s.refusals?.member)}; ${n(pc.refusals)}/card`,
+    `send-backs: ${s.sendBacks ? Object.entries(s.sendBacks).map(([k, v]) => `${k} ${v}`).join(", ") || "none" : "n/a"}; ${n(pc.sendBacks)}/card`,
+    `checks: ${c ? `${c.runs} runs, ${c.red} red, ${c.rerunPasses} rerun-passes, ${c.runMin} min running, ${c.waitMin} min waiting` : "n/a"}; ${n(pc.checkMin)} min/card`,
+    `card time: ${s.cardTime ? `median ${s.cardTime.medianHours} h over ${s.cardTime.of} cards` : "n/a"}`,
+    `run items: ${n(s.you?.runItems)}; PM replies ${n(pc.pmReplies)}/card; sessions ended with no done ${n(s.sessions?.undone)}`,
+    `breakages: harness ${n(b?.harness?.breaks)}, board ${n(b?.board?.breaks)}; old fixes apart: harness ${n(b?.harness?.oldFixes)}, board ${n(b?.board?.oldFixes)}`,
+    `incidents: ${s.incidents ? Object.entries(s.incidents).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(", ") || "none" : "n/a"}`,
+    `status questions: ${s.questions ? `${s.questions.status} of ${s.questions.tagged}` : "n/a"}; ${n(pc.statusQuestions)}/card`,
+    `alarms waved off: ${s.alarms ? Object.entries(s.alarms).map(([k, a]) => `${k} ${Math.round(a.wavedOff * 100)}% of ${a.ended}`).join(", ") || "none ended" : "n/a"}`,
+  ];
+}
+
 /* ---------------- the past fix lines' repair events ---------------- */
 
 /** A merge's files on the board side (board/, core/board/) and the harness side (the rest, tests left out). */
@@ -549,11 +699,13 @@ const lines = (file) => {
 const NOT_SIZE = /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|[^/]+\.lock)$|\.(png|jpe?g|gif|webp|avif|ico|svg)$|(^|\/)captures?\/|-snapshots\//i;
 
 /** Main's merges, newest first: [{ hash, at, codes, size, files: [{ path, lines }] }]; `codes` its subject's final
- *  parenthetical's, `size` its added + removed lines against its first parent, without NOT_SIZE files or binaries. */
-export function mergesOf(root) {
+ *  parenthetical's, `size` its added + removed lines against its first parent, without NOT_SIZE files or binaries.
+ *  `files: false` (T374) skips the diffs: { hash, at, codes } only, one git call. */
+export function mergesOf(root, { files: sized = true } = {}) {
   const git = (...a) => { try { return execFileSync("git", ["-C", root, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 << 20 }); } catch { return ""; } };
   return git("log", "--first-parent", "--merges", "--format=%H%x09%aI%x09%s", "main").split("\n").filter(Boolean).map(l => {
     const [hash, at, subject] = l.split("\t");
+    if (!sized) return { hash, at: new Date(at).toISOString(), codes: finalCodes(undash(subject)) };
     const files = [];
     for (const r of git("diff", "--numstat", "--no-renames", `${hash}^1`, hash).split("\n").filter(Boolean)) {
       const [a, d, p] = r.split("\t");
@@ -596,6 +748,8 @@ export async function sourcesFor(p) {
     start,
     // heavy's times (T340): every run this project booked, and the command that's its whole suite
     runs: lines(`${stateFor(p.name)}/heavy-times.jsonl`), suite: p.config.suite || "pnpm test",
+    // the sessions' log (T376): slot-task (a card's start) and slot-exit-undone
+    agents: lines(`${stateFor(p.name)}/agents.jsonl`),
     testScript: readJson(p.project + "/package.json", {})?.scripts?.test ?? null,
   };
 }
@@ -655,6 +809,176 @@ export async function rebuildWindows(p, versions) {
   });
 }
 
+/* ---------------- watching whether each change helps (T374, D-T374) ---------------- */
+
+const DAY = 86_400_000;
+/** Under this many events in either week, a result is "too few to tell" (the designer: "anything under 10 a week"). */
+export const WATCH_MIN_EVENTS = 10;
+/** Within this share either way, "same". */
+export const WATCH_SAME = 0.2;
+/** heavy's kinds that are checks (a line with no kind is an old suite); captures, builds and benches aren't. */
+const isCheck = (r) => r.kind === undefined || r.kind === "suite" || r.kind === "repeat";
+
+/** A signal's name in WATCH_SIGNALS and its word: "back conflict" → ["back", "conflict"]. */
+const signalParts = (signal) => {
+  const s = String(signal);
+  if (Object.hasOwn(WATCH_SIGNALS, s)) return [s, null];
+  const i = s.lastIndexOf(" ");
+  return [s.slice(0, i), s.slice(i + 1)];
+};
+
+/**
+ * Signal `signal`'s count in the time `inside` (a test on an ISO time), from `src` ({ events, runs }): { events, value,
+ * since }. `events` is how many things it counted (what "too few" is judged on), `value` the number compared (a count,
+ * minutes, or for the answer time the median), `since` when its recording began (a week before that can't be read).
+ */
+export function signalIn(signal, src, inside) {
+  const [name, arg] = signalParts(signal);
+  const ev = (kind, ok = () => true) => (src.events ?? []).filter(e => e?.kind === kind && ok(e));
+  const count = (xs, since) => ({ events: xs.filter(e => inside(e.at)).length, value: xs.filter(e => inside(e.at)).length, since });
+  const runs = (src.runs ?? []).filter(r => r?.at);
+  if (name === "refused") return count(ev("refused", e => !arg || e.rule === arg), firstAt(ev("refused"), () => true));
+  if (name === "back") return count(ev("back", e => !arg || e.why === arg), firstAt(ev("back"), e => !arg || !!e.why) ?? RECORDED_SINCE.answered);
+  if (name === "repair") return count(ev("repair", e => !arg || e.area === arg), firstAt(ev("repair"), () => true));
+  if (name === "incident") return count(ev("incident", e => !arg || incidentType(e) === arg), firstAt(ev("incident"), () => true) ?? RECORDED_SINCE.incidents);
+  if (name === "rerun-pass") return count(markRerunPasses(runs).filter(r => r.rerunPass), firstAt(runs, r => !!r.tree));
+  if (name === "check minutes") {
+    const mine = runs.filter(r => isCheck(r) && inside(r.at));
+    return { events: mine.length, value: round(mine.reduce((n, r) => n + (Number.isFinite(r.runSecs) ? r.runSecs : Number.isFinite(r.secs) ? r.secs : 0), 0) / 60, 1), since: firstAt(runs, () => true) };
+  }
+  if (name === "answered minutes") {
+    const all = ev("answered", e => !!e.asked);
+    const mine = all.filter(e => inside(e.answered ?? e.at));
+    const waits = mine.map(e => (Date.parse(e.answered ?? e.at) - Date.parse(e.asked)) / 60_000).filter(Number.isFinite);
+    return { events: waits.length, value: waits.length ? round(median(waits), 1) : null, since: firstAt(all, () => true) };
+  }
+  throw new Error(`${signal} isn't a signal`);
+}
+
+/**
+ * The week before and after change `w` ({ code, signal, merged }) at `now` (ms), from `src` ({ events, runs, merges,
+ * agents, pmLines? }): { code, signal, merged, result, why?, before, after, cardHours, pmReplies }. The week before is
+ * the WATCH_DAYS before the merge, the week after the WATCH_DAYS after it (the merge itself in neither). Each week: {
+ * events, cards, value, rate }, `cards` the cards merged on main in it and `rate` the value per card (the answer
+ * time's median is its own rate). `result` is "waiting" until the week after is over; then, of the rates: "too few"
+ * when the week before starts before the signal was recorded, a week has no merged card, or either week holds fewer
+ * than WATCH_MIN_EVENTS; "same" within WATCH_SAME either way (or none in both); else "better" or "worse" (each signal
+ * counts a problem: lower is better). Beside it, the check that fewer rounds didn't cost more time: the median card
+ * time (first slot-task to merge, hours) and PM replies per card (null without `pmLines`), each week.
+ */
+export function watchResult(w, src, now = Date.now()) {
+  const m = Date.parse(w.merged), span = WATCH_DAYS * DAY;
+  const head = { code: w.code, signal: w.signal, merged: w.merged };
+  if (!Number.isFinite(m)) return { ...head, result: "too few", why: "no merge time" };
+  if (now < m + span) return { ...head, result: "waiting", due: new Date(m + span).toISOString() };
+  const perCard = WATCH_SIGNALS[signalParts(w.signal)[0]]?.perCard !== false;
+  const weeks = { before: [m - span, m], after: [m, m + span] };
+  const inWeek = ([a, b], before) => (at) => { const t = Date.parse(at ?? ""); return before ? t >= a && t < b : t > a && t <= b; };
+  const merges = (src.merges ?? []).filter(x => x.codes?.length);
+  const side = (k) => {
+    const inside = inWeek(weeks[k], k === "before");
+    const s = signalIn(w.signal, src, inside);
+    const ms = merges.filter(x => inside(x.at));
+    const codes = [...new Set(ms.flatMap(x => x.codes))];
+    const rate = s.value === null ? null : perCard ? (codes.length ? round(s.value / codes.length) : null) : s.value;
+    // card time: each card's first slot-task to its merge
+    const hours = [];
+    for (const x of ms) for (const c of x.codes) {
+      const t = firstAt(src.agents, a => a.event === "slot-task" && branchCodes(a.branch)[0] === c);
+      if (t && Date.parse(t) <= Date.parse(x.at)) hours.push((Date.parse(x.at) - Date.parse(t)) / 3_600_000);
+    }
+    const replies = src.pmLines ? replyIds(src.pmLines.filter(l => inside(l.timestamp))).size : null;
+    return { week: { events: s.events, cards: codes.length, value: s.value, rate }, since: s.since, hours: hours.length ? round(median(hours), 1) : null,
+      replies: replies === null || !codes.length ? null : round(replies / codes.length, 1) };
+  };
+  const b = side("before"), a = side("after");
+  const out = { ...head, before: b.week, after: a.week, cardHours: { before: b.hours, after: a.hours }, pmReplies: { before: b.replies, after: a.replies } };
+  const few = (why) => ({ ...out, result: "too few", why });
+  if (!b.since || Date.parse(b.since) > weeks.before[0]) return few(b.since ? `not recorded before ${b.since.slice(0, 10)}` : "never recorded");
+  if (perCard && (!b.week.cards || !a.week.cards)) return few("no card merged in a week");
+  const least = Math.min(b.week.events, a.week.events);
+  if (least < WATCH_MIN_EVENTS) return few(`${least} events in the week ${b.week.events <= a.week.events ? "before" : "after"}, under ${WATCH_MIN_EVENTS}`);
+  if (b.week.rate === null || a.week.rate === null) return few("none in a week");
+  const was = b.week.rate, is = a.week.rate;
+  const result = was === 0 ? (is === 0 ? "same" : "worse") : Math.abs(is - was) / was <= WATCH_SAME ? "same" : is > was ? "worse" : "better";
+  return { ...out, result };
+}
+
+/** A result in words: "T374 back conflict: worse, 0.5/card before (6 in 12 cards), 1.1/card after (11 in 10 cards);
+ *  card time 3.1 h → 4 h; PM replies 40 → 38 per card". */
+export function watchWords(r) {
+  if (r.result === "waiting") return `${r.code} ${r.signal}: still waiting (its week is up ${String(r.due).slice(0, 10)})`;
+  const perCard = WATCH_SIGNALS[signalParts(r.signal)[0]]?.perCard !== false;
+  const unit = r.signal === "check minutes" ? " min" : r.signal === "answered minutes" ? " min" : "";
+  const week = (x, k) => !x ? `n/a ${k}` : perCard
+    ? `${x.rate ?? "n/a"}${unit}/card ${k} (${r.signal === "check minutes" ? `${x.value} min, ${x.events} runs` : x.events} in ${x.cards} card${x.cards === 1 ? "" : "s"})`
+    : `${x.value ?? "n/a"}${unit} median ${k} (${x.events} answers)`;
+  const n = (x) => (x === null || x === undefined ? "n/a" : x);
+  const hours = (x) => (x === null || x === undefined ? "not known" : `${x} h`);
+  const time = !r.cardHours || (hours(r.cardHours.before) === "not known" && hours(r.cardHours.after) === "not known") ? "card time not known" : `card time ${hours(r.cardHours.before)} → ${hours(r.cardHours.after)}`;
+  const beside = r.cardHours ? `; ${time}; PM replies ${n(r.pmReplies?.before)} → ${n(r.pmReplies?.after)} per card` : "";
+  return `${r.code} ${r.signal}: ${r.result}${r.why ? ` (${r.why})` : ""}, ${week(r.before, "before")}, ${week(r.after, "after")}${beside}`;
+}
+
+/** What the comparison reads for project paths `p`, the PM's transcripts left out (watchPmLines adds them): { events,
+ *  runs, merges, agents }. One git call, no diffs. */
+export async function watchSources(p) {
+  const { stateFor } = await import("./paths.mjs");
+  return { events: readEvents(p.data), runs: lines(`${stateFor(p.name)}/heavy-times.jsonl`), merges: mergesOf(p.project, { files: false }), agents: lines(`${stateFor(p.name)}/agents.jsonl`) };
+}
+/** `src` with the PM's transcript replies since `since` (ms) as `pmLines`. */
+export async function watchPmLines(src, p, since) {
+  const { lines: l } = await pmLines(pmDir(p.project), { since });
+  return { ...src, pmLines: l };
+}
+
+/**
+ * The check-in's step (T374): every watched change whose week is up and whose result isn't kept yet is compared, each
+ * result kept as a `watch-result` event, so each is shown once. Returns the results; [] at once when none is due (a read
+ * of the log only). Never throws: the check-in goes on, and one line says why.
+ */
+export async function runDueWatches(p, now = Date.now()) {
+  try {
+    const due = dueWatches(readEvents(p.data), now);
+    if (!due.length) return [];
+    let src = await watchSources(p);
+    src = await watchPmLines(src, p, Math.min(...due.map(d => Date.parse(d.merged))) - WATCH_DAYS * DAY);
+    const out = [];
+    for (const d of due) {
+      const r = watchResult(d, src, now);
+      // another check-in may have kept it meanwhile: shown once
+      if (dueWatches(readEvents(p.data), now).some(x => x.code === d.code && x.signal === d.signal) && append(p.data, { kind: "watch-result", ...r })) out.push(r);
+    }
+    return out;
+  } catch (e) {
+    console.error(`metrics: watched changes not compared (${e instanceof Error ? e.message : e})`);
+    return [];
+  }
+}
+
+/**
+ * The Changes block of `metrics show` (T374): each card merged in window `w` with its watched signal and its result,
+ * the kept one, else worked out now (not kept: the check-in keeps them). [{ code, rows: [result] }] for the watched
+ * cards, and `unwatched`: the codes with no Watch line.
+ */
+export function changesOf(w, src, now = Date.now()) {
+  const codes = [...new Set(cardsOf(w, src.lines).map(c => c.code).filter(Boolean))];
+  const events = src.events ?? [];
+  const watched = [], unwatched = [];
+  for (const code of codes) {
+    const e = events.filter(x => x.kind === "watch" && x.code === code).at(-1);
+    if (!e?.signals?.length) { unwatched.push(code); continue; }
+    watched.push({ code, rows: e.signals.map(signal => events.filter(x => x.kind === "watch-result" && x.code === code && x.signal === signal).at(-1)
+      ?? watchResult({ code, signal, merged: e.merged ?? e.at }, src, now)) });
+  }
+  return { watched, unwatched };
+}
+
+/** The Changes block's lines (T374). */
+export function changeRows({ watched, unwatched }) {
+  return [...watched.flatMap(c => c.rows.map(watchWords)), ...(unwatched.length ? [`no Watch line: ${unwatched.join(", ")}`] : [])];
+}
+
 /* ---------------- deltas, for the PM's review ---------------- */
 
 /** The headline numbers: [label, path, down-is-good]. */
@@ -672,7 +996,9 @@ export function deltas(s, prev, first) {
   const d = (now, then) => (now === null || then === null || then === undefined ? "n/a" : `${now - then >= 0 ? "+" : ""}${round(now - then)}`);
   return HEADLINE.map(([label, path]) => {
     const now = at(s, path), p = cmp(prev), f = cmp(first);
-    const parts = [p && `${p.version} ${d(now, at(p, path))}`, f && f !== p && `${f.version} ${d(now, at(f, path))}`].filter(Boolean);
+    // breakages are counted differently from v 2 (T376): a v 1 snapshot's aren't compared with them
+    const then = (o) => (path === "perCard.breakages" && ((o.v ?? 1) < 2) !== ((s.v ?? 1) < 2) ? null : at(o, path));
+    const parts = [p && `${p.version} ${d(now, then(p))}`, f && f !== p && `${f.version} ${d(now, then(f))}`].filter(Boolean);
     return `${label}: ${now ?? "n/a"}${parts.length ? ` (vs ${parts.join(", ")})` : ""}`;
   });
 }
@@ -686,9 +1012,12 @@ const line = (s) => {
   const n = (x) => (x === null || x === undefined ? "null" : x);
   return `${s.version}: ${s.cards.merged} merged (${n(s.cards.feature)} feature, ${n(s.cards.fix)} fix), first pass ${n(s.cards.firstPass)}, size ${n(s.cards.sizeMedian)}`
     + ` · you ${n(s.you.answered)} answers (${n(s.you.needsWork)} Needs work), ${n(s.you.minutes)} min`
-    + ` · repairs ${n(s.breakages.harness.repairs)} harness, ${n(s.breakages.board.repairs)} board · incidents ${n(s.breakages.harness.incidents)}, ${n(s.breakages.board.incidents)}`
+    + ` · repairs ${n(s.breakages.harness.repairs)} harness, ${n(s.breakages.board.repairs)} board`
+    + (s.v >= 2 ? ` (breakages ${n(s.breakages.harness.breaks)}, ${n(s.breakages.board.breaks)})` : "")
+    + ` · incidents ${n(s.breakages.harness.incidents)}, ${n(s.breakages.board.incidents)}`
     + ` · PM ${money(s.cost.pm?.usd)}, members ${money(s.cost.members?.usd)}, ${money(s.perCard.usd)}/card`
     + ` · suite ${s.suite?.avgSecs == null ? "null" : `${s.suite.avgSecs}s (${s.suite.runs} runs)`}`
+    + (s.v >= 2 ? ` · refusals ${n(s.perCard.refusals)}/card, send-backs ${n(s.perCard.sendBacks)}/card, checks ${n(s.perCard.checkMin)} min/card, card time ${n(s.cardTime?.medianHours)} h` : "")
     + (s.partial.length ? `\n    partial: ${s.partial.join(", ")}` : "");
 };
 
@@ -717,7 +1046,14 @@ async function main() {
     if (!written) console.log(`(not written: computed now; ringmaster metrics backfill writes it)`);
     const rows = categoryRows(s);
     console.log(`\n${suiteLine(s)}`);
+    const more = t376Rows(s);
+    if (more.length) console.log(`\n${more.join("\n")}`);
     if (rows.length) console.log(`\nBy category:\n${rows.map(r => `  ${r}`).join("\n")}`);
+    // T374: each change merged in it, with its watched signal and result; a due one not kept yet reads the PM's replies
+    let ch = changesOf(wins[i], src);
+    const unkept = ch.watched.flatMap(c => c.rows).filter(r => r.result !== "waiting" && !r.at);
+    if (unkept.length) ch = changesOf(wins[i], await watchPmLines(src, p, Math.min(...unkept.map(r => Date.parse(r.merged))) - WATCH_DAYS * 86_400_000));
+    console.log(`\nChanges (the week before each merge against the week after, per merged card):\n${changeRows(ch).map(r => `  ${r}`).join("\n") || "  none merged"}`);
     // "the first" is the first release that can be compared (3+ merged cards, merged known), not v0.1.0 as such
     const first = wins.slice(0, i).map(get).find(x => x.cards?.merged >= 3) ?? null;
     console.log(`\nAgainst the previous release and the first comparable one${first ? ` (${first.version})` : ""}:`);

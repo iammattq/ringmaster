@@ -10,9 +10,11 @@
 //                                is <ID>-…), with its screenshots (`images`), so a merge decide can show the card it came from (T73),
 //                                and its tier (T104, core/tiers.mjs: set once, here; `team` and `merge` read it). An H card is refused
 //                                while two run, or one whose Touches overlap its own, naming them, and held after it
-//   ringmaster next add '<text>' [--category <name>] [--hold "<reason>" [--after <ids>]]   a queued card from the PM (T65),
-//                                numbered at once like the board's; --hold holds it with its reason (the PM guard wants one
-//                                on every unstarted card); --category gives its category (T213)
+//   ringmaster next add '<text>' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--hold "<reason>" [--after <ids>]]   a queued
+//                                card from the PM (T65), numbered at once like the board's; --hold holds it with its reason
+//                                (the PM guard wants one on every unstarted card); --category gives its category (T213);
+//                                --agent agy asks for Gemini, as New task's pick does (T407; claude, the default, records none);
+//                                --model and --effort set the model and effort (T408; max is Claude-only)
 //   ringmaster next category                 the categories, each with its meaning (T213, core/categories.mjs)
 //   ringmaster next category <n|id> <name>   a queued card's category (the PM classifies every card queued, by the designer
 //                                or by `next add`; take refuses a card with none), or a taken card's
@@ -46,12 +48,12 @@ import { BOARD, DATA, NEXT, PROJECT, STATE, TAKEN, needProject, projectPaths } f
 import { addCategory, categoryNamed, namesOf, readCategories } from "./categories.mjs";
 import { numberAll } from "./board/ids.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
-import { unhold } from "./board/actions.mjs";
+import { formatPick, parsePick, unhold } from "./board/actions.mjs";
 import { H_MAX, TIERS, briefOf, harnessBlock, mainMerges, harnessHold, holdDrift, knownCodes, parseAfter, refreshHolds } from "./tiers.mjs";
 import { finalCodes, markFinished, progression } from "./board/progress.mjs";
 import { logPm } from "./pm-log.mjs";
 
-const USAGE = 'usage: ringmaster next [sweep [--dry] | add \'<text>\' [--category <name>] [--hold "<reason>" [--after <ids>]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids>] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>"]';
+const USAGE = 'usage: ringmaster next [sweep [--dry] | add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--hold "<reason>" [--after <ids>]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids>] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>"]';
 needProject();
 /** Cards taken off the queue unstarted, each with {unqueued: {why, at}} (T239). */
 const UNQUEUED = `${DATA}/unqueued.json`;
@@ -65,6 +67,17 @@ const as = asAt >= 0 ? args.splice(asAt, 2)[1] : undefined;
 const catAt = args.indexOf("--category");
 const catGiven = catAt >= 0 ? args.splice(catAt, 2)[1] : undefined;
 const categories = readCategories(DATA);
+const agentAt = args.indexOf("--agent");
+const agentGiven = agentAt >= 0 ? String(args.splice(agentAt, 2)[1] ?? "") : undefined;
+if (agentGiven !== undefined && agentGiven !== "agy" && agentGiven !== "claude") { console.error(`ringmaster next: --agent is agy (Gemini) or claude, not ${JSON.stringify(agentGiven)}`); process.exit(2); }
+const modelAt = args.indexOf("--model");
+const modelGiven = modelAt >= 0 ? String(args.splice(modelAt, 2)[1] ?? "") : undefined;
+if (modelAt >= 0 && !modelGiven?.trim()) { console.error("ringmaster next: --model needs a model id (e.g. opus, sonnet, gemini-4-neon)"); process.exit(2); }
+const effortAt = args.indexOf("--effort");
+const effortGiven = effortAt >= 0 ? String(args.splice(effortAt, 2)[1] ?? "") : undefined;
+if (effortAt >= 0 && !effortGiven?.trim()) { console.error("ringmaster next: --effort needs a level (low, medium, high, xhigh, max)"); process.exit(2); }
+const pick = parsePick({ agent: agentGiven, model: modelGiven, effort: effortGiven });
+if (pick.error) { console.error(`ringmaster next: ${pick.error}`); process.exit(2); }
 const holdAt = args.indexOf("--hold");
 const holdWhy = holdAt >= 0 ? args.splice(holdAt, 2)[1] : undefined;
 const afterAt = args.indexOf("--after");
@@ -104,18 +117,19 @@ const afterWords = (h) => (h.after?.length ? ` (after ${h.after.join(", ")})` : 
 const notCategory = (name) => { console.error(`ringmaster next: ${JSON.stringify(name ?? "")} isn't a category (${categories.map(c => c.name).join(", ")}; a new one: ringmaster next category --new <name> "<meaning>")`); process.exit(2); };
 const category = catAt >= 0 ? categoryNamed(categories, catGiven) ?? notCategory(catGiven) : undefined;
 const catWord = (x) => (x.category ? `[${x.category}] ` : "");
+const pickWord = (x) => { const w = formatPick(x); return w ? `[${w}] ` : ""; };
 if (!cmd) {
-  console.log(list.length ? list.map((x, i) => `${i + 1}. ${x.id ? x.id + " " : ""}${catWord(x)}${x.text}  (queued ${x.at})${x.hold ? `\n   held: ${x.hold.reason}${afterWords(x.hold)}${x.hold.auto ? " (automatic)" : ""}` : ""}`).join("\n") : "Nothing queued.");
+  console.log(list.length ? list.map((x, i) => `${i + 1}. ${x.id ? x.id + " " : ""}${catWord(x)}${pickWord(x)}${x.text}  (queued ${x.at})${x.hold ? `\n   held: ${x.hold.reason}${afterWords(x.hold)}${x.hold.auto ? " (automatic)" : ""}` : ""}`).join("\n") : "Nothing queued.");
 } else if (cmd === "add") {
   const text = args.slice(1).join(" ").replace(/\s+/g, " ").trim();
-  if (!text || (holdAt >= 0 && !holdWhy?.trim()) || (afterAt >= 0 && holdAt < 0)) { console.error('usage: ringmaster next add \'<text>\' [--hold "<reason>" [--after <ids>]]'); process.exit(2); }
+  if (!text || (holdAt >= 0 && !holdWhy?.trim()) || (afterAt >= 0 && holdAt < 0)) { console.error('usage: ringmaster next add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--hold "<reason>" [--after <ids>]]'); process.exit(2); }
   const links = holdWhy?.trim() ? linksFor(holdWhy) : checkAfter();
   const at = new Date().toISOString();
-  writeJson(NEXT, [...list, { text, at, ...(category ? { category } : {}), ...(holdWhy?.trim() ? { hold: { reason: holdWhy.trim(), at, ...links } } : {}) }]);
+  writeJson(NEXT, [...list, { text, at, ...(category ? { category } : {}), ...pick, ...(holdWhy?.trim() ? { hold: { reason: holdWhy.trim(), at, ...links } } : {}) }]);
   // its card number now, as the board gives one (core/board/ids.mjs)
   const added = numberAll(projectPaths(PROJECT)).next.at(-1);
   const id = added?.id ?? "<id>";
-  console.log(`Queued: ${added?.id ? added.id + " " : ""}${category ? `[${category}] ` : ""}${text}${holdWhy?.trim() ? ` (held: ${holdWhy.trim()}${afterWords(links)})${harnessHint(holdWhy, id)}` : ""}${category ? "" : `\nNo category yet: ringmaster next category ${id} <${namesOf(categories)}>`}`);
+  console.log(`Queued: ${added?.id ? added.id + " " : ""}${category ? `[${category}] ` : ""}${pickWord(pick)}${text}${holdWhy?.trim() ? ` (held: ${holdWhy.trim()}${afterWords(links)})${harnessHint(holdWhy, id)}` : ""}${category ? "" : `\nNo category yet: ringmaster next category ${id} <${namesOf(categories)}>`}`);
 } else if (cmd === "category" && n === "--new") {
   try { addCategory(DATA, reason, args.slice(3).join(" ")); }
   catch (e) { console.error(`ringmaster next category: ${e.message}`); process.exit(2); }
@@ -178,7 +192,7 @@ if (!cmd) {
   const [item] = list.splice(index, 1);
   writeJson(NEXT, list);
   const id = as || item.id;
-  if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(tier ? { tier } : {}), ...(item.images?.length ? { images: item.images } : {}) }]);
+  if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(tier ? { tier } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.model ? { model: item.model } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}) }]);
   logPm(`Started ${id ? id + ": " : ""}${item.text.split("\n")[0]}`, "started");
   console.log(item.text);
 } else if (cmd === "hold" && index >= 0 && after?.includes("HARNESS")) {

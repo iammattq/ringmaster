@@ -16,9 +16,13 @@
 // an append racing with it is never lost): the member's hook, its mailbox and the board then read past it. The member's
 // hook checks git itself before it shows one (member-notes.mjs); the mailbox can't run git, so every merge and watchdog
 // tick drops the stale ones first (dropStale). Each drop is a `rebase-notice-dropped` line in STATE/agents.jsonl.
+//
+// A notice for a conflict also goes on the metrics events log (T376) as {kind: "back", why: "conflict", notice: "rebase"}.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { BOARD, INBOX, NAME, PROJECT, STATE, TEAM, WATCH, treeAt } from "./paths.mjs";
+import { BOARD, DATA, INBOX, NAME, PROJECT, STATE, TEAM, WATCH, treeAt } from "./paths.mjs";
+import { append } from "./metrics-events.mjs";
+import { branchCodes } from "./board/origins.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
 
 const TOLD = () => `${STATE}/rebase-told.json`;
@@ -159,6 +163,7 @@ export function rebaseNotices(what, { skip = "", main = "main" } = {}) {
       const key = `${m.branch}:${base}`;
       const text = `your base ${base} merged: rebase onto main (${what}); your branch ${m.branch}${files.length ? ` conflicts in ${shown}` : " was built on it"}; ${then}`;
       notify(m.name, text, "rebase", { branch: m.branch, base });
+      if (files.length) conflictRound(m);
       told[`${m.name}:base`] = key;
       told[m.name] = `${mainHead}:${m.head}`;
       out.push({ ...m, files, base, idle: isIdle(m.name, watch), session: `${NAME}-${m.name}`, text });
@@ -169,12 +174,17 @@ export function rebaseNotices(what, { skip = "", main = "main" } = {}) {
     if (told[m.name] === key) continue;
     const text = `main moved: ${what}; your branch ${m.branch} conflicts in ${shown}; rebase onto main, ${then}`;
     notify(m.name, text, "rebase", { branch: m.branch });
+    conflictRound(m);
     told[m.name] = key;
     out.push({ ...m, files, idle: isIdle(m.name, watch), session: `${NAME}-${m.name}`, text });
   }
   if (out.length) writeJson(TOLD(), told);
   return out;
 }
+
+/** A rebase notice for a conflict is a round of the card's work (T376, T375's metric 2): a back-like event with why
+ *  conflict on the metrics log, marked `notice` so it isn't taken for the PM's send-back (first pass, the review claim). */
+const conflictRound = (m) => append(DATA, { kind: "back", code: branchCodes(m.branch)[0] ?? null, member: m.name, branch: m.branch, why: "conflict", notice: "rebase" });
 
 /** The watchdog's part: when main has moved since its last tick (STATE/main-seen.json), the same notices. Each tick
  *  first drops unseen notices that no longer hold (T121), for the idle members' mailboxes. */

@@ -13,8 +13,8 @@
 //        2. the hooks: <worktree>/.agents/hooks.json, from core/settings/agy-hooks.json, written fresh each turn (the
 //           member could have edited it) and kept out of git through the repo's info/exclude;
 //        3. `agy -p <prompt> --output-format json --model <m> [--conversation <id>]` in the worktree, with
-//           AGY_CLI_AUTO_COMPACT_OVERRIDE at the members' compactAt; the model, left out, is the strongest Gemini model
-//           `agy models` lists;
+//           AGY_CLI_AUTO_COMPACT_OVERRIDE at the members' compactAt; the model, left out, is the newest Gemini version
+//           at medium (or the next effort up) from `agy models`;
 //        4. the heartbeat: a hook of this run must answer within HEARTBEAT_S seconds (SessionStart on a new
 //           conversation, PreInvocation on a resume, which fires no SessionStart), else the checks didn't load: the run
 //           is stopped and reported blocked;
@@ -37,6 +37,7 @@
 //          SessionStart    the heartbeat only (every event writes it)
 //   node core/agy-member.mjs usage         the allowance, as the board reads it
 //   node core/agy-member.mjs go <id>       whether <id> can be a go past the floor (`ringmaster team` asks before it assigns)
+//   node core/agy-member.mjs resolve [--model <m>] [--effort <e>]   resolves a Gemini model + effort against `agy models`
 //
 // State: STATE/agy/<name>.json { run, conversation, transcript, event, at, checkpoint } (the heartbeat, and the last
 // compaction seen), STATE/agy/usage.json { left, resets, at } (the last /usage read), STATE/agy/<name>.log (one line per run),
@@ -59,7 +60,7 @@ export const agyBin = () => process.env.AGY_BIN || "agy";
 export const MIN_LEFT = 30;
 export const HEARTBEAT_S = () => Number(process.env.AGY_HEARTBEAT_S ?? 60);
 /** When `agy models` can't be read. */
-export const FALLBACK_MODEL = "gemini-3.8-flash-high";
+export const FALLBACK_MODEL = "gemini-4-neon-medium";
 /** Sent back at most this many times in one run for ending with nothing reported. */
 const UNREPORTED_MAX = 2;
 const DIR = () => `${STATE}/agy`;
@@ -250,13 +251,69 @@ export function installHooks(tree, core) {
 
 // ---- the launcher ----
 
-/** `agy models`' strongest Gemini model: the newest version, then the highest effort. "" if none is listed. */
+const AGY_EFFORTS = ["low", "medium", "high", "xhigh"];
+const EFFORT_PREF = ["medium", "high", "xhigh", "max", "low"];
+const EFFORT_RE = /-(low|medium|high|xhigh|max)$/;
+const PREFERRED_VARIANT = "neon";
+const verOf = (id) => (/^gemini-(\d+(?:\.\d+)?)/.exec(id)?.[1] ?? "0").split(".").map(Number);
+const variantRank = (id) => (new RegExp(`^gemini-\\d+(?:\\.\\d+)?-${PREFERRED_VARIANT}(?:-|$)`).test(id) ? 0 : 1);
+const effortRank = (id) => { const i = EFFORT_PREF.indexOf(id.split("-").at(-1)); return i < 0 ? EFFORT_PREF.length : i; };
+
+/** Model IDs listed by `agy models` (first column of each model line, skipping headers like "Fetching available models..."). */
+export function parseModels(listing) {
+  return String(listing ?? "").split("\n").map(l => l.trim().split(/\s+/)[0]).filter(id => /^[a-z][a-z0-9._-]*-[a-z0-9._-]+$/i.test(id));
+}
+
+/** `agy models`' default Gemini model (T408): the newest version (preferring Neon among same-version variants) at medium
+ *  (e.g. gemini-4-neon-medium), or the next effort up when that variant has no medium. "" if none is listed. */
 export function strongest(listing) {
-  const EFF = ["low", "medium", "high", "xhigh", "max"];
-  const ids = String(listing ?? "").split("\n").map(l => l.split(/\s/)[0]).filter(id => /^gemini-/.test(id));
-  const ver = (id) => (/^gemini-(\d+(?:\.\d+)?)/.exec(id)?.[1] ?? "0").split(".").map(Number);
-  const eff = (id) => EFF.indexOf(id.split("-").at(-1));
-  return [...ids].sort((a, b) => { const [x, y] = [ver(a), ver(b)]; return (y[0] - x[0]) || ((y[1] ?? 0) - (x[1] ?? 0)) || (eff(b) - eff(a)); })[0] ?? "";
+  const ids = parseModels(listing).filter(id => /^gemini-/.test(id));
+  return [...ids].sort((a, b) => {
+    const [x, y] = [verOf(a), verOf(b)];
+    return (y[0] - x[0]) || ((y[1] ?? 0) - (x[1] ?? 0)) || (variantRank(a) - variantRank(b)) || (effortRank(a) - effortRank(b));
+  })[0] ?? "";
+}
+
+/** Resolves an optional agy `model` (full id or base id like "gemini-4-neon") and `effort` ("low"|"medium"|"high"|"xhigh")
+ *  against `agy models`' output. Returns `{ model }` or `{ why }` on an unsupported effort or unknown model. */
+export function resolveAgyModel(listing, { model = "", effort = "" } = {}) {
+  const m = String(model ?? "").trim();
+  const e = String(effort ?? "").trim().toLowerCase();
+  if (e && !AGY_EFFORTS.includes(e)) {
+    return { why: e === "max" ? "agy doesn't offer Max effort (available: low, medium, high, xhigh)" : `unknown effort "${effort}" (expected low, medium, high, or xhigh)` };
+  }
+  const ids = parseModels(listing);
+  const geminis = ids.filter(id => /^gemini-/.test(id));
+  const variantsOf = (base) => ids.filter(id => id.startsWith(`${base}-`) && EFFORT_RE.test(id) && !id.slice(base.length + 1).includes("-"));
+  if (!m && !e) return { model: strongest(listing) || FALLBACK_MODEL };
+  if (m && !e) {
+    if (!ids.length) return { model: m };
+    if (ids.includes(m)) return { model: m };
+    const variants = variantsOf(m).sort((a, b) => effortRank(a) - effortRank(b));
+    if (variants.length) return { model: variants[0] };
+    return { why: `agy models doesn't list "${m}"` };
+  }
+  if (!m && e) {
+    if (!ids.length) return { model: `${FALLBACK_MODEL.replace(EFFORT_RE, "")}-${e}` };
+    const def = strongest(listing);
+    if (!def) return { why: "agy models lists no Gemini models" };
+    const base = def.replace(EFFORT_RE, "");
+    const exact = `${base}-${e}`;
+    if (ids.includes(exact)) return { model: exact };
+    const [maj, min = 0] = verOf(def);
+    const sameVer = geminis
+      .filter(id => { const v = verOf(id); return v[0] === maj && (v[1] ?? 0) === min && id.endsWith(`-${e}`); })
+      .sort((a, b) => variantRank(a) - variantRank(b))[0];
+    if (sameVer) return { model: sameVer };
+    const avail = variantsOf(base).map(id => id.split("-").at(-1));
+    return { why: avail.length ? `agy models has no ${exact} (available for ${base}: ${avail.join(", ")})` : `agy models has no ${exact}` };
+  }
+  const base = m.replace(EFFORT_RE, "");
+  const exact = `${base}-${e}`;
+  if (!ids.length) return { model: exact };
+  if (ids.includes(exact)) return { model: exact };
+  const avail = variantsOf(base).map(id => id.split("-").at(-1));
+  return { why: avail.length ? `agy models has no ${exact} (available for ${base}: ${avail.join(", ")})` : `agy models doesn't list "${exact}"` };
 }
 
 /** The agy command for one turn. */
@@ -557,5 +614,11 @@ if (isMain(import.meta.url)) {
     const u = readUsage();
     const no = u ? goRefusal(a[0], u) : "agy's /usage couldn't be read, so the allowance week is unknown";
     if (no) { console.error(`AGY_PAST_FLOOR=${a[0] ?? ""} is no go: ${no}.`); process.exit(1); }
-  } else { console.error("usage: agy-member.mjs run … | hook <Event> | usage | go <id>"); process.exit(2); }
+  } else if (cmd === "resolve") {
+    const o = flags(a);
+    const r = spawnSync(agyBin(), ["models"], { encoding: "utf8", timeout: 60_000 });
+    const res = resolveAgyModel(r.status === 0 ? r.stdout : "", { model: o.model || "", effort: o.effort || "" });
+    if (res.why) { console.error(res.why); process.exit(2); }
+    console.log(res.model);
+  } else { console.error("usage: agy-member.mjs run … | hook <Event> | usage | go <id> | resolve [--model <m>] [--effort <e>]"); process.exit(2); }
 }

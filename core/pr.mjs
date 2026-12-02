@@ -21,7 +21,9 @@
 // The check-in (core/checkin.mjs) reads each open PR's checks into the record, which the board shows.
 //
 // Record: STATE/prs.json { <branch>: { number, url, head, codes, title, opened, state: open | merged | closed,
-// suite?: { head, state: running | green | red | unrun, at, log }, checks?: { state, failed, pending, at } } }.
+// suite?: { head, state: running | green | red | unrun, at, log }, checks?: { state, failed, pending, at, head, passedAt? } } }.
+// `checks.head` is the head they were read on; `passedAt`, when they were first read passed on it (T387, checksRecord):
+// the watchdog's passed-PR alarm counts its 30 minutes from there (stuckPrItems).
 // Metrics: a `pr` event per PR opened, merged and closed (core/metrics-events.mjs).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -66,6 +68,13 @@ export function setPr(branch, patch) {
     writeJson(FILE(), all);
     return all[branch];
   } finally { try { fs.rmdirSync(lock); } catch {} }
+}
+
+/** The checks as recorded (T387): GitHub's read `c`, when it was read, the head they ran on, and `passedAt`, when they
+ *  were first read passed on that head (kept while they stay passed there): the watchdog's 30 minutes count from it. */
+export function checksRecord(prev, c, head, now = new Date().toISOString()) {
+  const passedAt = c.state !== "pass" ? undefined : prev?.state === "pass" && prev.head === head && prev.passedAt ? prev.passedAt : now;
+  return { ...c, at: now, ...(head ? { head } : {}), ...(passedAt ? { passedAt } : {}) };
 }
 
 /** The dev repository (config `devRemote`) and the local remote that pushes to it: { url, repo: "owner/name", remote }.
@@ -240,7 +249,7 @@ function runSuite(branch, sha) {
     else postStatus(rec.repo, sha, "pending", "not run: the PC was down; rerun ringmaster pr open");
   } catch (e) { console.error(`pr suite: the status wasn't posted (${e.message})`); }
   // the checks as GitHub has them now, for the board
-  try { setPr(branch, { checks: { ...prChecks(gh(), rec.repo, rec.number), at: new Date().toISOString() } }); } catch {}
+  try { const c = prChecks(gh(), rec.repo, rec.number); setPr(branch, x => ({ checks: checksRecord(x?.checks, c, x?.head) })); } catch {}
   console.log(`pr suite: ${branch} at ${sha.slice(0, 10)}: ${state}`);
 }
 
@@ -262,15 +271,48 @@ export function close(branch, why = "", log = console.log) {
   log(`pr: #${rec.number} closed (${rec.url})`);
 }
 
-/** The check-in's read of each open PR's checks (T321): written into the record; { <branch>: { pr, url, state, failed } }.
+/** The check-in's read of each open PR's checks (T321): written into the record; { <branch>: { pr, url, head, state, failed } }.
  *  gh is asked only while a PR is open. */
 export function pollChecks(ghBin = gh()) {
   const out = {};
   for (const [b, r] of Object.entries(readPrs())) {
     if (r.state !== "open" || !r.number) continue;
     let c = { state: "unknown", failed: [], pending: [] };
-    try { c = prChecks(ghBin, r.repo, r.number); setPr(b, { checks: { ...c, at: new Date().toISOString() } }); } catch {}
-    out[b] = { pr: r.number, url: r.url, state: c.state, failed: c.failed.map(f => f.name) };
+    try { const got = prChecks(ghBin, r.repo, r.number); c = got; setPr(b, x => ({ checks: checksRecord(x?.checks, got, x?.head) })); } catch {}
+    // the head the checks ran on (T387): a new head passing after an earlier one passed is a new result
+    out[b] = { pr: r.number, url: r.url, head: r.head, state: c.state, failed: c.failed.map(f => f.name) };
+  }
+  return out;
+}
+
+/** How long a merge PR may sit passed with nothing on the designer's board before the watchdog says so (T387). */
+export const STUCK_MIN = 30;
+/** The watchdog's alarms for finished work nobody was shown (T387): an open PR whose checks passed on its current head
+ *  STUCK_MIN minutes ago or more, with no decide or look on the queue naming its branch. One per branch, W-pr-<branch>;
+ *  gone once an item names it, or the PR is merged, closed or moves to a new head. On 2026-11-30 PR #42 sat passed for
+ *  55 minutes with nothing asked, until the designer noticed. */
+export function stuckPrItems(prs, queue, now = Date.now()) {
+  const asks = [...(Array.isArray(queue?.decide) ? queue.decide : []), ...(Array.isArray(queue?.look) ? queue.look : [])].map(i => JSON.stringify(i ?? {}));
+  const out = [];
+  for (const [branch, r] of Object.entries(prs ?? {})) {
+    const c = r?.checks;
+    if (r?.state !== "open" || c?.state !== "pass" || !c.head || c.head !== r.head) continue;
+    const since = Date.parse(c.passedAt);
+    if (!Number.isFinite(since) || now - since < STUCK_MIN * 60_000) continue;
+    const named = new RegExp(`(^|[^\\w/.-])${branch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\w/-])`);
+    if (asks.some(t => named.test(t))) continue;
+    const card = (Array.isArray(r.codes) && r.codes[0]) || branch;
+    const mins = Math.floor((now - since) / 60_000);
+    out.push({
+      id: `W-pr-${branch}`,
+      // fixed words (review 1): the check-in rings an alarm whenever its title changes, so the minutes go in `what`
+      title: `${card}: checks passed over ${STUCK_MIN} min ago, nothing on the designer's board`,
+      what: `${card}'s PR #${r.number} (${branch}) passed its checks ${mins} minutes ago, and no decide or look on the designer's board names its branch, so the finished work is waiting on nobody. PM: post its merge decide or look, or close the PR if it isn't going in.`,
+      commands: [],
+      // one Not now holds while this PR stays passed and unasked
+      snooze: `${branch} passed, nothing asked`,
+      auto: "watchdog",
+    });
   }
   return out;
 }
@@ -297,7 +339,7 @@ export function gate(branch, sha, config = CONFIG) {
   let c;
   try { c = prChecks(gh(), rec.repo, rec.number); }
   catch (e) { throw new Error(`${branch}'s PR #${rec.number}: its checks couldn't be read (${e.message})`); }
-  setPr(branch, { checks: { ...c, at: new Date().toISOString() } });
+  setPr(branch, x => ({ checks: checksRecord(x?.checks, c, x?.head) }));
   if (c.state === "fail") throw new Error(`${branch}'s PR #${rec.number} failed ${c.failed.map(f => f.name).join(", ")} (${rec.url}): fix it, ringmaster pr open ${branch} again`);
   if (c.state !== "pass") throw new Error(`${branch}'s PR #${rec.number} has checks still to pass: ${c.pending.join(", ")} (${rec.url})`);
   return rec;

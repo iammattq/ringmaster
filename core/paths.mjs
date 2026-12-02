@@ -45,6 +45,8 @@ export function projectPaths(root) {
     pmName: config.pmName ?? `pm-${name}`,
     queue: data + "/decisions.json",
     answers: data + "/decisions-answers.json",
+    /** The images sent with an answer (T396): { id: [absolute paths] }, beside decisions-answers.json's words, never in them. */
+    answerImages: data + "/decisions-answer-images.json",
     board: data + "/team-status.json",
     ledger: data + "/decided.md",
     inbox: data + "/inbox",
@@ -74,6 +76,7 @@ export const PM_NAME = P.pmName;
 export const DATA = P.data;
 export const QUEUE = P.queue;
 export const ANSWERS = P.answers;
+export const ANSWER_IMAGES = P.answerImages;
 export const BOARD = P.board;
 export const LEDGER = P.ledger;
 export const INBOX = P.inbox;

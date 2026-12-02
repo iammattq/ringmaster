@@ -9,7 +9,7 @@ import path from "node:path";
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AddMenu } from "../board/src/ly1/AddMenu";
+import { AddMenu, type TaskPick } from "../board/src/ly1/AddMenu";
 import { busy } from "../board/src/update";
 
 // T312 (D-T312A): the open menu's softer focused edge, its selector as board.css has it
@@ -19,9 +19,13 @@ const FOCUS_EDGE = /^(\.rmb \[data-fab-content\] textarea[^{]*) \{ border-color:
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement, root: Root;
-const sent: { kind: string; text: string; images: string[] }[] = [];
-const send = (kind: string) => async (text: string, images: string[]) => { sent.push({ kind, text, images }); return true; };
-const draw = (project: string) => root.render(createElement(AddMenu, { project, addTask: send("task"), addIdea: send("idea"), ask: send("question") }));
+const sent: { kind: string; text: string; images: string[]; agent?: "agy"; model?: string; effort?: string }[] = [];
+const send = (kind: string) => async (text: string, images: string[], pick?: TaskPick) => {
+  sent.push({ kind, text, images, ...(pick?.agent ? { agent: pick.agent } : {}), ...(pick?.model ? { model: pick.model } : {}), ...(pick?.effort ? { effort: pick.effort } : {}) });
+  return true;
+};
+const draw = (project: string, preset?: { noun: "task" | "idea" | "brainstorm"; text: string; n: number }) =>
+  root.render(createElement(AddMenu, { project, addTask: send("task"), addIdea: send("idea"), ask: send("question"), brainstorm: send("brainstorm"), preset }));
 
 const menu = () => host.querySelector<HTMLElement>("[data-fab-menu]")!;
 const trigger = () => host.querySelector<HTMLButtonElement>("[data-fab-trigger]")!;
@@ -184,5 +188,128 @@ describe("the board's add menu in a DOM", () => {
     expect(box("add-todo").value).toBe("");
     await act(async () => { draw("sample-app"); });
     expect(box("add-todo").value).toBe("for sample-app");
+  });
+});
+
+describe("a study's New task, New brainstorm and New idea (T400)", () => {
+  const line = "From the study “Compared” (https://x.ts.net/preview/c/): ";
+  const frame = () => act(async () => { await new Promise(r => requestAnimationFrame(() => r(null))); });
+
+  for (const [noun, id] of [["task", "add-task"], ["brainstorm", "add-brainstorm"], ["idea", "add-todo"]] as const) {
+    it(`opens on the ${noun} form, the study named and linked in its draft`, async () => {
+      await act(async () => { draw("sample-app", { noun, text: line, n: 1 }); });
+      await frame();
+      expect(menu().dataset.open).toBe("true");
+      expect(box(id).value).toBe(line);
+    });
+  }
+
+  it("after what's in the draft, once; sent, the next open of that form starts empty", async () => {
+    await press(trigger()); await press(row("task"));
+    await type(box("add-task"), "look at this");
+    await escape(); await escape();
+    await act(async () => { draw("sample-app", { noun: "task", text: line, n: 1 }); });
+    await frame();
+    expect(box("add-task").value).toBe(`look at this\n\n${line}`);
+    await press(button("task", "Queue"));
+    expect(sent.at(-1)).toMatchObject({ kind: "task", text: `look at this\n\n${line.trim()}` });
+    await press(trigger()); await press(row("task"));
+    expect(box("add-task").value).toBe("");
+  });
+});
+
+describe("New task model and effort popover (T408)", () => {
+  const pickTrigger = () => host.querySelector<HTMLButtonElement>('[data-add-form="task"] [data-task-pick-trigger]')!;
+  const popover = () => document.querySelector<HTMLElement>("[data-task-pick-popover]");
+  const modelBtn = (id: string) => document.querySelector<HTMLButtonElement>(`[data-task-pick-popover] [data-pick-model="${id}"]`)!;
+  const effortBtn = (id: string) => document.querySelector<HTMLButtonElement>(`[data-task-pick-popover] [data-pick-effort="${id}"]`);
+
+  it("shows only on New task, picks Gemini 4 Neon (Medium by default), persists in draft, sends pick, and resets after submit", async () => {
+    await press(trigger());
+    await press(row("idea"));
+    expect(host.querySelector('[data-add-form="idea"] [data-task-pick]')).toBeNull();
+    await escape();
+    await press(row("task"));
+
+    expect(pickTrigger()).not.toBeNull();
+    expect(pickTrigger().textContent).toBe("Claude · Default");
+    expect(popover()).toBeNull();
+
+    await press(pickTrigger());
+    expect(popover()).not.toBeNull();
+    expect([...document.querySelectorAll("[data-task-pick-popover] [data-pick-model]")].map(b => b.textContent)).toEqual([
+      "Default", "Opus", "Sonnet", "Gemini 4 Neon", "Gemini 4 Carbon", "Gemini 4 Hydrogen",
+    ]);
+    expect([...document.querySelectorAll("[data-task-pick-popover] [data-pick-effort]")].map(b => b.textContent)).toEqual([
+      "Low", "Medium", "High", "XHigh", "Max",
+    ]);
+
+    await press(modelBtn("gemini-4-neon"));
+    expect(effortBtn("max")).toBeNull();
+    expect(effortBtn("medium")!.getAttribute("aria-pressed")).toBe("true");
+    expect(pickTrigger().textContent).toBe("Gemini · Medium");
+
+    await escape();
+    expect(pickTrigger().getAttribute("aria-expanded")).toBe("false");
+    expect(menu().dataset.level).toBe("task");
+    expect(document.activeElement).toBe(pickTrigger());
+
+    await type(box("add-task"), "Run this on Gemini");
+    // survives close & reopen
+    await escape(); await escape();
+    await press(trigger()); await press(row("task"));
+    expect(pickTrigger().textContent).toBe("Gemini · Medium");
+    await press(button("task", "Queue"));
+    expect(sent.at(-1)).toEqual({
+      kind: "task",
+      text: "Run this on Gemini",
+      images: [],
+      agent: "agy",
+      model: "gemini-4-neon",
+      effort: "medium",
+    });
+
+    // resets back to Claude default for the next task
+    await press(trigger()); await press(row("task"));
+    expect(pickTrigger().textContent).toBe("Claude · Default");
+    await type(box("add-task"), "Default Claude task");
+    await press(button("task", "Queue"));
+    expect(sent.at(-1)).toEqual({ kind: "task", text: "Default Claude task", images: [] });
+  });
+
+  it("picks Claude Opus · High, drops Max when switching to Gemini, and disables XHigh on Gemini 4 Carbon", async () => {
+    await press(trigger());
+    await press(row("task"));
+    await press(pickTrigger());
+
+    await press(modelBtn("opus"));
+    await press(effortBtn("max")!);
+    expect(pickTrigger().textContent).toBe("Opus · Max");
+
+    // switching to Gemini drops Max and defaults to Medium
+    await press(modelBtn("gemini-4-hydrogen"));
+    expect(effortBtn("max")).toBeNull();
+    expect(pickTrigger().textContent).toBe("Gemini 4 Hydrogen · Medium");
+
+    // XHigh on Hydrogen clamps to High on Carbon (where XHigh is disabled)
+    await press(effortBtn("xhigh")!);
+    expect(pickTrigger().textContent).toBe("Gemini 4 Hydrogen · XHigh");
+    await press(modelBtn("gemini-4-carbon"));
+    expect(effortBtn("xhigh")!.disabled).toBe(true);
+    expect(pickTrigger().textContent).toBe("Gemini 4 Carbon · High");
+
+    // switch back to Claude Opus · High and submit
+    await press(modelBtn("opus"));
+    expect(pickTrigger().textContent).toBe("Opus · High");
+    await escape();
+    await type(box("add-task"), "Run on Opus High");
+    await press(button("task", "Queue"));
+    expect(sent.at(-1)).toEqual({
+      kind: "task",
+      text: "Run on Opus High",
+      images: [],
+      model: "opus",
+      effort: "high",
+    });
   });
 });

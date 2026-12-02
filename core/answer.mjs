@@ -23,8 +23,11 @@
 // A look answered with anything but a bare "Good" (T195: "Needs work: <notes>", "Good: <notes>") goes in the ledger too,
 // under the look's feature (else --feature, else "General"), so new-task's Settled, the PM's session start, ask and
 // looks add carry the designer's words. A look approved (Good) that answered earlier Needs-work lines (its `answering`,
-// set by looks add) marks them superseded by it.
-import { ANSWERS, DATA, LEDGER, QUEUE, STATE, needProject, rel, tidyLooks } from "./paths.mjs";
+// set by looks add) marks them superseded by it. Images sent with an answer on the board (T396) are in
+// decisions-answer-images.json, beside its words: the ledger line names them after a " · " ("· Images: <absolute paths>"),
+// so a brief's Settled points at them, and a look's Good with images isn't bare, so it gets its line too. They leave that
+// file with the answer. An answer from before T396 (T382: a Needs work's last line "Images: <paths>") reads the same.
+import { ANSWERS, ANSWER_IMAGES, DATA, LEDGER, QUEUE, STATE, needProject, rel, tidyLooks } from "./paths.mjs";
 import { bucketOf, record, recText, supersede } from "./ledger.mjs";
 import { keep } from "./merge-heads.mjs";
 import { approves, lookApproves } from "./merge.mjs";
@@ -75,19 +78,25 @@ if (!kind) { console.error(`${id} is not on the queue`); process.exit(1); }
 const item = q[kind].find(x => x.id === id);
 if (expected !== undefined && String(given[id] ?? "").trim() !== expected) { console.error(`${id}: the designer's answer is now "${String(given[id] ?? "").trim()}", not "${expected}": not cleared`); process.exit(3); }
 const answer = (typed ?? given[id] ?? "").trim();
+// the images sent with it (T396), else a T382 answer's own last line; on the ledger line after the words
+const shots = [].concat((readJson(ANSWER_IMAGES, {}) ?? {})[id] ?? []).filter(x => typeof x === "string");
+const legacy = /\n(?:Images: ([^\n]+))$/.exec(answer);
+const words = legacy ? answer.slice(0, legacy.index).trim() : answer;
+const pics = shots.length ? shots.join(", ") : legacy?.[1] ?? "";
+const ledgerAnswer = (words.replace(/\s+/g, " ") + (pics ? ` · Images: ${pics}` : "")).trim();
 let bucket = null;
 if (kind === "decide") {
   if (!answer) { console.error(`${id}: no answer given and none on the board`); process.exit(1); }
   const title = String(item.title ?? item.q).replace(/\s+/g, " ").replace(/ — /g, " - ");
   bucket = bucketOf(item.rec, item.options, answer);
-  record({ id, date: localIso().slice(0, 10), title, answer: answer.replace(/\s+/g, " "), ...(bucket ? { rec: recText(item.rec), bucket } : {}) }, item.feature ?? featureArg ?? "General", item.supersedes);
+  record({ id, date: localIso().slice(0, 10), title, answer: ledgerAnswer, ...(bucket ? { rec: recText(item.rec), bucket } : {}) }, item.feature ?? featureArg ?? "General", item.supersedes);
 }
 // a look's notes (T195): its line, and the Needs-work lines a Good look answered are closed
 let noted = false, closed = [];
 if (kind === "look" && answer) {
-  if (!/^good$/i.test(answer)) {
+  if (!/^good$/i.test(answer) || pics) {
     const title = String(item.title ?? item.what).replace(/\s+/g, " ").replace(/ — /g, " - ");
-    record({ id, date: localIso().slice(0, 10), title, answer: answer.replace(/\s+/g, " "), look: true }, item.feature ?? featureArg ?? "General");
+    record({ id, date: localIso().slice(0, 10), title, answer: ledgerAnswer, look: true }, item.feature ?? featureArg ?? "General");
     noted = true;
   }
   if (/^good\b/i.test(answer) && Array.isArray(item.answering)) closed = supersede(item.answering, id);
@@ -107,6 +116,9 @@ q[kind] = q[kind].filter(x => x.id !== id);
 writeJson(QUEUE, tidyLooks(q));
 delete given[id];
 writeJson(ANSWERS, given);
+// its images (T396) go with it
+const imgs = readJson(ANSWER_IMAGES, null);
+if (imgs && typeof imgs === "object" && id in imgs) { delete imgs[id]; writeJson(ANSWER_IMAGES, imgs); }
 // its park, if any (T286), goes with it
 const parked = readJson(PARKED, {}) ?? {};
 if (parked[id]) { delete parked[id]; writeJson(PARKED, parked); }

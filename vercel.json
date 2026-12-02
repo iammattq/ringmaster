@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npx --yes pnpm@10.27.0 install --dir site --frozen-lockfile",
+  "buildCommand": "site/build.sh dist",
+  "outputDirectory": "dist",
+  "headers": [
+    { "source": "/install.sh", "headers": [{ "key": "Content-Type", "value": "text/plain; charset=utf-8" }, { "key": "Cache-Control", "value": "public, max-age=300" }] }
+  ]
+}

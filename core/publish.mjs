@@ -6,7 +6,8 @@
 // public main; the commit's tree is checked to be the tag's own), authored and committed as the config's `publicAuthor`.
 // It never goes to main directly (T309): it is pushed to the branch `release/<v>` and a PR to main is opened with the
 // notes as its body; GitHub Actions runs the suite and a private-data scan on it (.github/workflows/release-check.yml),
-// and main takes changes only through a PR whose checks passed. Each run does the next stage:
+// and, when the version holds it, a new Mac user's install (.github/workflows/mac-install.yml, T398); main takes
+// changes only through a PR whose checks passed. Each run does the next stage:
 //
 //   no PR yet          the snapshot, checked, pushed to release/<v>; the PR opened; an older version's PR still open
 //                      (its checks failed) closed, naming this version
@@ -58,13 +59,20 @@ export const branchOf = (tag) => `release/${tag}`;
 
 /**
  * A PR's checks as gh reports them (`gh pr checks <n> --json name,bucket,link`): { state: "pass" | "fail" | "pending",
- * failed: [{ name, link }], pending: string[] }. "pass" needs both required checks (REQUIRED, the workflow's job names
- * and main's protection) reported and passed: one missing (not reported yet, or no checks at all: gh says so and exits
- * 1) or not passed yet is pending, and named in `pending`. Any check failed or cancelled fails; a skipped one that
- * isn't required passes.
+ * failed: [{ name, link }], pending: string[] }. "pass" needs every one of `required` (default REQUIRED, the
+ * workflow's job names and main's protection) reported and passed: one missing (not reported yet, or no checks at all:
+ * gh says so and exits 1) or not passed yet is pending, and named in `pending`. Any check failed or cancelled fails; a
+ * skipped one that isn't required passes.
  */
 export const REQUIRED = ["Test suite", "Private-data scan"];
-export function prChecks(gh, repo, pr) {
+/** A release PR's third required check (T398, D-T398): mac-install.yml's job, a new Mac user's whole install on
+ *  GitHub's Mac. Only a release's: the job runs on a public repository only, so a private repo's PR (core/pr.mjs, the
+ *  dev repo) has it skipped, and only when the version holds the workflow. */
+export const MAC_CHECK = "A new Mac user installs Ringmaster";
+export const MAC_WORKFLOW = ".github/workflows/mac-install.yml";
+/** A version's release PR's required checks: REQUIRED, and MAC_CHECK when tag `tag` of repo `root` holds MAC_WORKFLOW. */
+export const releaseRequired = (root, tag) => (spawnSync("git", ["-C", root, "cat-file", "-e", `refs/tags/${tag}:${MAC_WORKFLOW}`]).status === 0 ? [...REQUIRED, MAC_CHECK] : REQUIRED);
+export function prChecks(gh, repo, pr, required = REQUIRED) {
   const r = spawnSync(gh, ["pr", "checks", String(pr), "--repo", ghRepo(repo), "--json", "name,bucket,link"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
   if (r.error) throw new Error(`gh pr checks ${pr} failed (${r.error.message})`);
   let list = null;
@@ -75,7 +83,7 @@ export function prChecks(gh, repo, pr) {
   }
   const failed = list.filter(c => c.bucket === "fail" || c.bucket === "cancel").map(c => ({ name: c.name, link: c.link ?? "" }));
   const pending = list.filter(c => c.bucket === "pending").map(c => c.name);
-  for (const n of REQUIRED) if (!pending.includes(n) && !list.some(c => c.name === n && c.bucket === "pass")) pending.push(n);
+  for (const n of required) if (!pending.includes(n) && !list.some(c => c.name === n && c.bucket === "pass")) pending.push(n);
   return { state: failed.length ? "fail" : pending.length ? "pending" : "pass", failed, pending };
 }
 
@@ -124,6 +132,8 @@ export function publish(o) {
   }
   let tree;
   try { tree = git(root, "rev-parse", "--verify", "-q", `refs/tags/${tag}^{tree}`); } catch { throw new Error(`there's no tag ${tag} here: only a tagged version publishes`); }
+  // the release PR's required checks: the Mac install's too when the version has its workflow (T398)
+  const required = releaseRequired(root, tag);
 
   const remoteTag = git(root, "ls-remote", "--tags", repo, `refs/tags/${tag}`) !== "";
   const hasRelease = () => ghRun("release", "view", tag, "--repo", R).status === 0;
@@ -174,7 +184,7 @@ export function publish(o) {
   if (pr?.state === "MERGED") return tagAt(pr.mergeCommit?.oid, `tagged ${tag} on the public main at PR #${pr.number}'s merge`);
   if (pr?.state === "CLOSED") throw new Error(`${tag}'s release PR #${pr.number} was closed without merging (${pr.url}): ${tag} isn't published; its fix goes out in the next version`);
   if (pr?.state === "OPEN") {
-    const checks = prChecks(gh, repo, pr.number);
+    const checks = prChecks(gh, repo, pr.number, required);
     if (checks.state === "pending") { log(`${tag}: PR #${pr.number}'s checks are still running (${pr.url})`); return done("pending", { pr, checks }); }
     if (checks.state === "fail") return done("failed", { pr, checks });
     // only the version's own tree is merged: the branch's head (the one the checks passed on) holds the tag's tree

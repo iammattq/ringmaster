@@ -7,7 +7,8 @@
 //   red     a watch.json alarm (it rings the PM, the board shows it) and every further `ringmaster merge` is refused,
 //           naming the run, until a run is green again: the fix merges with `ringmaster merge … --fix-red`, whose own
 //           suite after it clears the red when green
-//   unrun   the PC didn't take it (down or not set up): nothing changes; a red stays red
+//   unrun   the PC didn't take it (down or not set up), or heavy stopped it at its time limit (T360, exit 124 with
+//           heavy's stop line): nothing changes; a red stays red
 // Main going red (green or unrun before it, not a red rerun) is an incident on the metrics log (T180, area harness:
 // core/metrics-events.mjs).
 // Its state is STATE/main-suite.json ({ id, label, commit, after, state, at, log, ended? }); each run's output is in
@@ -33,6 +34,7 @@ import { branchCodes } from "./board/origins.mjs";
 import { bellFile } from "./board/actions.mjs";
 import { projectPaths } from "./paths.mjs";
 import { incident } from "./metrics-events.mjs";
+import { LIMIT } from "./heavy.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const FILE = () => `${STATE}/main-suite.json`;
@@ -125,8 +127,8 @@ function runIt(id) {
   const cmd = CONFIG.suite || "pnpm test";
   const res = spawnSync("node", [`${here}/heavy.mjs`, r.label, "--kind", "suite", "--on", on, "sh", "-c", cmd], { cwd: PROJECT, env: { ...process.env, HEAVY_COMMIT: r.commit }, encoding: "utf8", maxBuffer: 256 << 20 });
   process.stdout.write(res.stdout ?? ""); process.stdout.write(res.stderr ?? "");
-  const unrun = /ringmaster heavy: asked for the pc, but/.test(res.stderr ?? "");
-  const state = res.status === 0 ? "green" : unrun ? "unrun" : "red";
+  const { state, why } = suiteState(res.status, res.stderr);
+  if (why) console.log(`ringmaster suite: ${r.label} at ${r.commit} ${why}: unrun, not red; main keeps its state`);
   const done = { ...r, state, ended: new Date().toISOString(), code: res.status };
   let wasRed = false;
   record(id, (now) => {
@@ -143,6 +145,16 @@ function runIt(id) {
   // green is written: the merges held for it go, once each (T156)
   const now = lastRun();
   if (state === "green" && now?.id === id && now.state === "green") runHeld();
+}
+
+/** A run's state from heavy's exit and stderr: unrun when the PC didn't take it, or when heavy stopped it at its time
+ *  limit (T360: exit LIMIT with heavy's own stop line; a command's own 124 is still red). `why` names a limit stop. */
+export function suiteState(code, stderr = "") {
+  if (code === 0) return { state: "green" };
+  if (/ringmaster heavy: asked for the pc, but/.test(stderr ?? "")) return { state: "unrun" };
+  const limit = code === LIMIT && (stderr ?? "").match(/ringmaster heavy: stopped at its limit of (\d+(?:\.\d+)? (?:s|min))/);
+  if (limit) return { state: "unrun", why: `was stopped at its limit of ${limit[1]}` };
+  return { state: "red" };
 }
 
 /** Whether run `id` turned main red (T180): it's the run of record now, red, and the record before it wasn't. */

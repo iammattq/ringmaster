@@ -38,6 +38,10 @@
 # of it, `open -na Ghostty.app --args --title=<t> --working-directory=<dir> … -e <command…>`, ending with its window.
 # LaunchServices starts it from launchd's environment, not this one, so the command is run through `env` with this
 # PATH and the --env variables. There is no systemd-run there: a window is found by its pid file (--pid-file).
+# A Mac with no Ghostty.app (setup lets one pick hidden members in tmux instead, T393) and no terminal set opens Apple's
+# Terminal.app, which is always there: the command goes in a one-off .command script (its folder, this PATH, the --env
+# variables, the title) that `open -a Terminal` runs in a new window; the script removes itself as it starts.
+# OPEN_WINDOW_APPS, for tests: the folders Ghostty.app is looked for in (default /Applications and ~/Applications).
 # OPEN_WINDOW_SYSTEMD_RUN, for tests: the systemd-run to use ("none": there is none). OPEN_WINDOW_OPEN: macOS's open
 # (tests). RINGMASTER_OS: linux or darwin in place of uname's (tests). OPEN_WINDOW_TMUX: the tmux to use ("none": there is
 # none); OPEN_WINDOW_SYSTEMCTL: the systemctl --tmux asks whether its scope is up (tests).
@@ -123,7 +127,11 @@ if [ -n "$tserver" ]; then
   exit 0
 fi
 [ -n "$terminal" ] || terminal="$(node "$here/machine.mjs" get terminal 2>/dev/null || true)"
-[ -n "$terminal" ] || { [ "$os" = darwin ] || command -v ghostty >/dev/null && terminal=ghostty || terminal=xdg-terminal-exec; }
+if [ -z "$terminal" ] && [ "$os" = darwin ]; then
+  terminal=Terminal.app
+  for d in ${OPEN_WINDOW_APPS:-/Applications $HOME/Applications}; do [ -d "$d/Ghostty.app" ] && { terminal=ghostty; break; }; done
+fi
+[ -n "$terminal" ] || { command -v ghostty >/dev/null && terminal=ghostty || terminal=xdg-terminal-exec; }
 
 # how it is launched: under a unit, or detached (core/detach.mjs: a session of its own, so it outlives this caller)
 name=""
@@ -158,6 +166,19 @@ if [ "$os" = darwin ] && [ "$terminal" = ghostty ]; then
   win=("${OPEN_WINDOW_OPEN:-open}" -na Ghostty.app --args); [ -z "$title" ] || win+=("--title=$title")
   win+=("--working-directory=$cwd" --quit-after-last-window-closed=true --window-save-state=never
     -e env "PATH=$PATH" ${envs[@]+"${envs[@]}"} "${cmd[@]}")
+elif [ "$os" = darwin ] && [ "$terminal" = Terminal.app ]; then
+  # Terminal.app takes no command: a .command script does, in a folder of its own, removed as the script starts
+  sd="$(mktemp -d "${TMPDIR:-/tmp}/open-window.XXXXXX")"
+  script="$sd/window.command"
+  {
+    echo '#!/bin/bash'
+    echo 'rm -rf "$(dirname "$0")"'
+    [ -z "$title" ] || printf 'printf %q %q\n' '\033]0;%s\007' "$title"
+    printf 'cd %q || exit 1\n' "$cwd"
+    printf 'exec env'; printf ' %q' "PATH=$PATH" ${envs[@]+"${envs[@]}"} "${cmd[@]}"; echo
+  } >"$script"
+  chmod +x "$script"
+  win=("${OPEN_WINDOW_OPEN:-open}" -a Terminal "$script")
 elif [ "$terminal" = ghostty ]; then
   win=(ghostty); [ -z "$title" ] || win+=("--title=$title")
   win+=("--working-directory=$cwd" -e "${cmd[@]}")
@@ -171,9 +192,10 @@ if [ -n "$name" ]; then
   # (its errors, a unit name already taken say, go to stderr: the caller shows them)
   "$sdrun" --user --quiet --collect --unit "$name" --working-directory="$cwd" ${sets[@]+"${sets[@]}"} "${win[@]}" >/dev/null </dev/null
   handle="unit $name"
-elif [ "$os" = darwin ] && [ "$terminal" = ghostty ]; then
-  # open returns once LaunchServices has started it, in no session of this caller's; its errors go to stderr
-  "${win[@]}" >/dev/null </dev/null
+elif [ "$os" = darwin ] && { [ "$terminal" = ghostty ] || [ "$terminal" = Terminal.app ]; }; then
+  # open returns once LaunchServices has started it, in no session of this caller's; its errors go to stderr (and a
+  # Terminal.app script it never ran is removed)
+  "${win[@]}" >/dev/null </dev/null || { c=$?; [ -z "${sd:-}" ] || rm -rf "$sd"; exit "$c"; }
 else
   (cd "$cwd" && env ${envs[@]+"${envs[@]}"} node "$here/detach.mjs" "${win[@]}" >/dev/null </dev/null)
 fi
