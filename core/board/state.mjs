@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { HARNESS, MACHINE_FILE, lookAt, projectPaths, stateFor } from "../paths.mjs";
 import { checkLooks } from "../looks.mjs";
+import { readArchived, readOutcomes, splitArchived, studiesIndex } from "../previews.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { notDismissed, readJson } from "../queue-lib.mjs";
 import { completedFor, gitFor } from "./completed.mjs";
@@ -61,6 +62,13 @@ export function releaseOf(commit, source = machine().source) {
   catch (e) { v = typeof e?.status === "number" ? null : had?.v ?? null; }
   releases.set(key, { v, at: Date.now() });
   return v;
+}
+
+/** The board's studies (T400): { studies, studiesArchived, studiesDecided }, split by the project's archive and (T406) its
+ *  outcomes: the open ones, the archived, and the ones Go ahead or Drop decided; only this project's (T403). */
+export function studiesOf(p, looks = { decide: [], look: [], run: [], ...readJson(p.queue, {}) }.look) {
+  const { studies, archived, decided } = splitArchived(studiesIndex({ looks, projects: projects(), project: p.name }), readArchived(p.data), readOutcomes(p.data));
+  return { studies, studiesArchived: archived, studiesDecided: decided };
 }
 
 /** The registered projects that have a config, as { name, root }. */
@@ -295,6 +303,9 @@ export function readState(root, { readOnly = false } = {}) {
     todo,
     next,
     questions: questionsFor(p),
+    // this project's studies (T399, T403): the previews folder's pages recorded as its (or a study look on its queue
+    // links), the built apps left out, and the studies kept inside it (T400); the ones this board archived apart
+    ...studiesOf(p, queue.look),
     ids,
     inbox: lines,
     watch: warning ? { ...watch, runs: [warning, ...(watch?.runs ?? [])] } : watch,

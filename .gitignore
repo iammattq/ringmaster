@@ -8,3 +8,16 @@ docs/*
 !docs/images/
 !docs/*.md
 .ringmaster/inbox/
+/dist/
+# the site's Next.js build (T370)
+site/.next/
+site/out/
+site/next-env.d.ts
+site/tsconfig.tsbuildinfo
+
+# the Vercel CLI's link to the ringmasterai project (site/deploy.sh writes it, T388)
+.vercel/
+# local env files (secrets) never go into git
+.env*.local
+# python bytecode (test/mac-ci/drive.py)
+__pycache__/

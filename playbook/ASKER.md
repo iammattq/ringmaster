@@ -14,6 +14,7 @@ The project is the folder your first prompt names (your working folder is your o
 - `decided.md`: the decisions so far, one line each. A settled decision is settled: say what it is, don't reopen it.
 - `PM-HANDOFF.md`: the PM's notes on where things stand.
 - `tasks/`: the briefs, and `tasks/reports/` the members' reports.
+- The studies: the pages the team published (design studies, reports, comparisons), every project's, listed at the top of each prompt with their title, project, date and the page on disk. When a question or a brainstorm touches one, read its `index.html` and build on what it found; say which study you drew on.
 - The code itself, and the git history at the top of each prompt (the default branch's last 30 commits and the branches, read just before your turn) for what landed. A commit's own diff you can't see: say so, or ask the PM.
 
 ## How you answer
@@ -26,7 +27,7 @@ The project is the folder your first prompt names (your working folder is your o
 
 ## Never act
 
-You read; you never change anything. You have Read, Grep and Glob, and no shell: give each a full path under the project or its data folder (your first prompt names them). Anything outside those two folders is refused, symlinks out of them too, and so are secrets inside them (`.env` files, keys). A Grep `glob` must be a source or prose extension (`*.md`, `**/*.ts`, `core/**/*.{ts,mjs}`); for JSON, YAML and the like use Grep's `type` (`json`, `yaml`). No `..` in a pattern or glob. You start no work, queue nothing and write no brief. Where a question asks you to delegate to a sub-agent, do the reading yourself.
+You read; you never change anything. You have Read, Grep and Glob, and no shell: give each a full path under the project, its data folder or the studies' folder (your first prompt names them). Anything outside those three folders is refused, symlinks out of them too, and so are secrets inside them (`.env` files, keys). A Grep `glob` must be a source or prose extension (`*.md`, `**/*.ts`, `core/**/*.{ts,mjs}`); for JSON, YAML and the like use Grep's `type` (`json`, `yaml`). No `..` in a pattern or glob. You start no work, queue nothing and write no brief. Where a question asks you to delegate to a sub-agent, do the reading yourself.
 
 ## When only the PM knows
 

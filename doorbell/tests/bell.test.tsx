@@ -81,6 +81,9 @@ describe('doorbell', () => {
     const kinds = [
       ans('L4', ''),
       { at: 't', kind: 'next', text: 'fix the rim', id: 'T3' },
+      { at: 't', kind: 'next', text: 'use gemini', id: 'T4', agent: 'agy' },
+      { at: 't', kind: 'next', text: 'gemini medium', id: 'T4a', agent: 'agy', model: 'gemini-4-neon', effort: 'medium' },
+      { at: 't', kind: 'next', text: 'opus high', id: 'T4b', model: 'opus', effort: 'high' },
       { at: 't', kind: 'start', text: 'tune audio' },
       { at: 't', kind: 'cancel', text: 'tune audio', whose: 'PM' },
       { at: 't', kind: 'move', text: 'a', other: 'b', how: 'up', whose: 'eng1' },
@@ -96,6 +99,9 @@ describe('doorbell', () => {
     expect(w.out.prompts).toEqual([
       'The designer withdrew their answer to L4 on the board.',
       'Queued by the designer: fix the rim',
+      'Queued by the designer (Gemini / AGENT=agy): use gemini',
+      'Queued by the designer (Gemini · Medium / AGENT=agy MODEL=gemini-4-neon EFFORT=medium): gemini medium',
+      'Queued by the designer (Opus · High / MODEL=opus EFFORT=high): opus high',
       'Start todo: tune audio',
       'Designer cancelled "tune audio" for you (your queue): it is back on their to-do list.',
       'Designer moved "a" above "b" for eng1.',
@@ -172,6 +178,49 @@ describe('doorbell', () => {
     await w.tick()
     expect(w.out.prompts).toHaveLength(1)
     expect(w.out.prompts[0]).toMatch(/^The designer, on the board:\n- Queued by the designer: fresh one\n- Queued by the designer: no number\n\nThe harness, since your last turn: /)
+  })
+
+  test('a study made on a thread (T406) wakes the PM though the board queued it as research: its line says study:true', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'next.json'] = JSON.stringify([
+      { at: 't', id: 'T6', text: 'Study: three rims', category: 'research', question: 'Q3' },
+      { at: 't', id: 'T7', text: 'classified one', category: 'research' },
+    ])
+    await start($)
+    await w.tick()
+    w.append({ at: 't', kind: 'next', text: 'Study: three rims', id: 'T6', question: 'Q3', study: true })
+    await w.tick(3)
+    expect(w.out.prompts).toEqual(['Queued by the designer: Study: three rims'])
+    // without study:true, a research card the PM classified is still quiet
+    w.append({ at: 't', kind: 'next', text: 'classified one', id: 'T7' })
+    await w.tick(3)
+    expect(w.out.prompts).toHaveLength(1)
+  })
+
+  test('a study sent back (T406) rings: its title, card, page, round and words, what to do, nothing to clear, and its images', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    w.append({ at: 't', kind: 'study', name: 'rim', title: 'Rim — three ways', text: ' The third is too dark. ', url: 'https://x/preview/rim/', round: 2, card: 'T9', images: ['/d/attachments/a-1.png'] })
+    await w.tick(2)
+    w.append({ at: 't', kind: 'study', name: 'sky', title: 'Sky', text: 'Bluer.', url: '/api/study?name=sky', round: 3 })
+    await w.tick(2)
+    // a study line missing its words is a broken line: skipped, never rung
+    w.append({ at: 't', kind: 'study', name: 'x', url: 'u' })
+    await w.tick(2)
+    expect(w.out.prompts[0]).toBe('The designer sent the study "Rim — three ways" (T9, https://x/preview/rim/) back for round 2 on the board: "The third is too dark.". Resume T9\'s member with --back if its conversation is recorded, else re-brief T9, and republish it at the same address (ringmaster previews publish rim <folder>). Nothing to clear: it isn\'t on the queue. Open the images below before acting on it.\nImages: /d/attachments/a-1.png')
+    expect(w.out.prompts[1]).toBe('The designer sent the study "Sky" (/api/study?name=sky) back for round 3 on the board: "Bluer.". Brief the study\'s next round, and republish it at the same address (ringmaster previews publish sky <folder>). Nothing to clear: it isn\'t on the queue.')
+    expect(w.out.prompts).toHaveLength(2)
+  })
+
+  test('a project study sent back (T406 review 1) says to redo it in its folder, with its full address, and never to publish it by hand', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    w.append({ at: 't', kind: 'study', name: 'proj--pages-intro-study', title: 'Intro study', text: 'Shorter.', url: 'https://x/preview/proj--pages-intro-study/', round: 2, source: '/p/pages/intro-study' })
+    await w.tick(2)
+    expect(w.out.prompts[0]).toBe('The designer sent the study "Intro study" (https://x/preview/proj--pages-intro-study/) back for round 2 on the board: "Shorter.". Brief the study\'s next round, and redo it in /p/pages/intro-study (the board republishes it at the same address when it\'s opened: don\'t run ringmaster previews publish). Nothing to clear: it isn\'t on the queue.')
+    expect(w.out.prompts[0]).not.toContain('previews publish proj')
   })
 
   test('a card queued, classified, sent back and queued again still wakes (T223): back in To do it lost its category', async ($, on) => {
@@ -292,6 +341,52 @@ describe('doorbell', () => {
     expect(w.out.prompts).toEqual([
       'The designer answered L1 on the board: "Needs work: the gap is off". Its decide D288 was withdrawn with it (Needs work ends the pair): don\'t ask it again. Act on it, then clear it with ringmaster answer L1.',
     ])
+  })
+
+  test('an answer from before T396 (T382: a Needs work with its images as the text\'s last line) still names their paths on a line after the answer\'s, whole even when the words are cut', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'decisions.json'] = JSON.stringify({ look: [{ id: 'L1' }, { id: 'L2' }] })
+    await start($)
+    await w.tick()
+    const pics = ['/d/attachments/a-1.png', '/d/attachments/b-2.jpg']
+    w.append(ans('L1', 'Needs work: the gap is off\nImages: ' + pics.join(', ')))
+    await w.tick(2)
+    w.append(ans('L2', 'Needs work: ' + 'x'.repeat(500) + '\nImages: ' + pics[0]))
+    await w.tick(2)
+    expect(w.out.prompts[0]).toBe(`The designer answered L1 on the board: "Needs work: the gap is off". Act on it, then clear it with ringmaster answer L1. Open the images below before acting on it.\nImages: ${pics.join(', ')}`)
+    expect(w.out.prompts[1]).toContain('(cut: the whole answer is in decisions-answers.json')
+    expect(w.out.prompts[1]).toMatch(/\nImages: \/d\/attachments\/a-1\.png$/)
+  })
+
+  test('the images sent with any answer (T396: the bell\'s images) follow on a line of their own, "Images: <path>, …", whole even when the words are cut', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'decisions.json'] = JSON.stringify({ decide: [{ id: 'D1', title: 'Which header?', rec: 'Blue' }], look: [{ id: 'L1' }], run: [{ id: 'R1', commands: ['x'] }] })
+    await start($)
+    await w.tick()
+    const pics = ['/d/attachments/a-1.png', '/d/attachments/b-2.jpg']
+    w.append({ ...ans('D1', 'Blue: like this one'), images: pics })
+    await w.tick(2)
+    w.append({ ...ans('L1', 'Good'), images: [pics[0]] })
+    await w.tick(2)
+    w.append({ ...ans('R1', 'Done: ' + 'x'.repeat(500)), images: [pics[1]] })
+    await w.tick(2)
+    expect(w.out.prompts[0]).toBe(`The designer answered D1 ("Which header?"; your rec: Blue) on the board: "Blue: like this one". Act on it, then clear it with ringmaster answer D1. Open the images below before acting on it.\nImages: ${pics.join(', ')}`)
+    expect(w.out.prompts[1]).toBe(`The designer answered L1 on the board: "Good". Act on it, then clear it with ringmaster answer L1. Open the images below before acting on it.\nImages: ${pics[0]}`)
+    expect(w.out.prompts[2]).toContain('(cut: the whole answer is in decisions-answers.json')
+    expect(w.out.prompts[2]).toMatch(/\nImages: \/d\/attachments\/b-2\.jpg$/)
+  })
+
+  test('only a look\'s answer has its "Images:" line lifted (T382): on a decide, or an item no longer listed, it stays the designer\'s words', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'decisions.json'] = JSON.stringify({ decide: [{ id: 'D1' }] })
+    await start($)
+    await w.tick()
+    w.append(ans('D1', 'Merge\nImages: /d/attachments/a-1.png'))
+    await w.tick(2)
+    w.append(ans('L9', 'Needs work: x\nImages: /d/attachments/a-1.png'))
+    await w.tick(2)
+    expect(w.out.prompts[0]).toBe('The designer answered D1 on the board: "Merge\nImages: /d/attachments/a-1.png". Act on it, then clear it with ringmaster answer D1.')
+    expect(w.out.prompts[1]).not.toContain('Open the images')
   })
 
   test('an answer carries the item\'s title and the PM\'s rec, so the PM needn\'t open the files; a long one is cut and names them (T65)', async ($, on) => {

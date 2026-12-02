@@ -37,7 +37,7 @@ add(".ringmaster/config.json", json({ name, dataDir }));
 const config = JSON.parse(fs.readFileSync(path.join(project, ".ringmaster/config.json"), "utf8"));
 const data = config.dataDir || ".ringmaster";
 if (path.normalize(data) === ".ringmaster") {
-  add(".ringmaster/.gitignore", ["# volatile: the board writes these all day (D211)", "decisions.json", "decisions-answers.json", "team-status.json",
+  add(".ringmaster/.gitignore", ["# volatile: the board writes these all day (D211)", "decisions.json", "decisions-answers.json", "decisions-answer-images.json", "team-status.json",
     "todo.json", "next.json", "taken.json", "board-ids.json", "watch.json", "bell.jsonl", "questions.json", "question-answers.json", "inbox/", ""].join("\n"));
 }
 const { writeLedger } = await import("./ledger.mjs");

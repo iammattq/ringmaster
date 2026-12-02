@@ -54,6 +54,9 @@
 //
 // The designer's answers left unrung 5 minutes (T124): one alarm, W-unrung, until each rings or is answered.
 //
+// A merge PR whose checks passed 30 minutes ago with no decide or look on the queue naming its branch (T387): one alarm
+// per branch, W-pr-<branch>, "<card>: checks passed over 30 min ago, nothing on the designer's board".
+//
 // A member's Bash-tool shell waiting over an hour (until-loops, tail -f) is named once under its card (T117,
 // sessions.mjs flagShells).
 // Incidents (T180, M3 of the metrics plan, core/metrics-events.mjs): W-pm-prompt and each member's alarm (W-<name>)
@@ -73,7 +76,7 @@ import os from "node:os";
 import path from "node:path";
 import { ANSWERS, BOARD, CLAUDE_PROJECTS, CONFIG, DISMISSED, INBOX, MACHINE, PM_NAME, PROJECT, QUEUE, STATE, WATCH, needProject, projectPaths, treeAt } from "./paths.mjs";
 import { notDismissed, readJson, runKey, writeJson, localIso } from "./queue-lib.mjs";
-import { freeMerged, heldSlots, jobs, line as pcLine, longSlots, notePc, pastRuns, pcDownItem, probePc } from "./heavy.mjs";
+import { endedCard, freeMerged, heldSlots, jobs, line as pcLine, longSlots, notePc, pastRuns, pcDownItem, probePc } from "./heavy.mjs";
 import { estimateSecs } from "./board/waiting.mjs";
 import { busyLabels } from "./busy.mjs";
 import { proc } from "./proc.mjs";
@@ -86,7 +89,9 @@ import { watchMain } from "./notices.mjs";
 import { redItem, redRun } from "./suite.mjs";
 import { briefCodes, leadingCodes } from "./board/progress.mjs";
 import { unrungAnswers, unrungItem } from "./doorbell-check.mjs";
-import { boardHandovers, incident, watchIncidents } from "./metrics-events.mjs";
+import { readPrs, stuckPrItems } from "./pr.mjs";
+import { alarmEnds, alarmType, append, boardHandovers, incident, watchIncidents } from "./metrics-events.mjs";
+import { releasesFor, warningRun, WARNING_ID } from "./release.mjs";
 import { laptopLoad, pinnedItem, topProcs, twoInARow } from "./load.mjs";
 import { DATA } from "./paths.mjs";
 import { summary as codexSummary } from "./codex.mjs";
@@ -133,8 +138,8 @@ function jobOf(tree) {
   const j = heavyJobs.filter(x => { const r = real(x.tree); return r === t || r.startsWith(t + "/"); }).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))[0];
   if (!j) return null;
   const where = j.machine === "pc" ? "the PC" : "the laptop";
-  // a job whose link to the PC dropped (T284): its card says so, and it no longer covers silence
-  if (j.state === "lost") return { ...j, mins: Math.max(0, Math.round((now - Date.parse(j.since)) / 60000)), words: j.lost || "lost the PC" };
+  // a job whose link to the PC dropped (T284), or stopped at its limit (T360): its card says so, and it no longer covers silence
+  if (endedCard(j)) return { ...j, mins: Math.max(0, Math.round((now - Date.parse(j.since)) / 60000)), words: j[j.state] || (j.state === "lost" ? "lost the PC" : "stopped at its limit") };
   // on the PC (T329): "working on the PC" or (the designer's words) "waiting for PC", and what the board's box needs for its line (its kind, label, start, and its
   // estimate or its place in the PC's line); on the laptop (the PC down), the words as before
   const words = j.machine === "pc" ? (j.state === "running" ? "working on the PC" : "waiting for PC")
@@ -146,9 +151,9 @@ function jobOf(tree) {
 let pastCache = null;
 const runsSoFar = () => (pastCache ??= pastRuns());
 /** A running job's usual length in seconds (T365): the median of its label's last 5 runs on its machine, any exit but a
- *  lost link (255, 76), so a capture that checked and failed still counts; null when the label has none. */
+ *  lost link (255, 76) or a stop at its limit (124, T360), so a capture that checked and failed still counts; null when the label has none. */
 function usualSecs(runs, { label, machine }) {
-  const s = (runs ?? []).filter(r => r?.label === label && r.machine === machine && Number.isFinite(r.secs) && r.code !== 255 && r.code !== 76)
+  const s = (runs ?? []).filter(r => r?.label === label && r.machine === machine && Number.isFinite(r.secs) && r.code !== 255 && r.code !== 76 && r.code !== 124)
     .slice(-5).map(r => r.secs).sort((a, b) => a - b), mid = s.length >> 1;
   return !s.length ? null : s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
@@ -283,9 +288,9 @@ for (const p of board.people ?? []) {
   const state = !p.now ? "idle" : done ? "done" : !alive ? "stopped" : prompt ? "at a prompt" : parked ? "parked" : quiet < 5 ? "active" : quiet < SILENT_MIN ? "quiet" : "silent";
   const job = jobOf(p.tree);
   // it covers silence only: a member whose Claude exited, or at a permission prompt, still raises that alarm
-  const limit = job && job.state !== "lost" ? jobLimit(job) : null;
+  const limit = job && !endedCard(job) ? jobLimit(job) : null;
   const jobOk = !!limit && job.mins < limit.mins && alive && !prompt;
-  const lostJob = job?.state === "lost" ? job : null;
+  const lostJob = endedCard(job) ? job : null;
   const isBusy = jobOk || busy.some((h) => h.toLowerCase().startsWith(name.toLowerCase()));
   // a shell of its Claude's waiting over an hour (T117): one line under its card, each shell once; not after its done
   if (alive && !done) for (const c of procs.filter(c => c.cwd === p.tree)) {
@@ -300,6 +305,7 @@ for (const p of board.people ?? []) {
     const look = tmux ? "Watch it on the board" : "check its window";
     const why = !alive ? (agy ? "its agy run has ended without a done (each agy run is one headless turn)" : `its Claude process isn't running (${tmux ? "its tmux session was closed" : "the window was closed"} or crashed)`)
       : prompt ? `it is waiting at a permission prompt${asked ? ` to run: ${asked}` : ""}${ask ? ` (Allow or Deny it on the board, ${ask.id}, or ${tmux ? "in its tmux session" : "in its window"})` : ""}`
+      : lostJob?.state === "limit" ? `its ${job.kind || "heavy"} job ${job.label} was ${job.words} (ringmaster heavy exited 124), so it ran far longer than usual: see why before running it again`
       : lostJob ? `its ${job.kind || "heavy"} job ${job.label} ${job.words} (ringmaster heavy exited 76): check the PC answers, then run it again`
       : job ? `its ${job.kind || "heavy"} job ${job.label} has been ${job.state} ${job.mins} minutes, ${limit?.words}: it may be hung (ringmaster heavy, pid ${job.pid})`
       : "it may be at a usage limit, waiting for an answer, or stuck";
@@ -352,6 +358,10 @@ if (pcDownItem()) {
 // answered. It catches a doorbell gone deaf (a sync removed its folder at 11:05 on 2026-11-24) or a PM that isn't running.
 { const item = unrungItem(unrungAnswers({ answers: ANSWERS, queue: QUEUE, bell: projectPaths(PROJECT).bell, state: STATE, now }), now); if (item) runs.push(item); }
 
+// Finished work nobody was shown (T387, pr.mjs stuckPrItems): a merge PR passed 30 minutes ago and no decide or look on
+// the queue names its branch. One alarm per branch, rung by the check-in like the others.
+try { runs.push(...stuckPrItems(readPrs(), readJson(QUEUE, {}), now)); } catch (e) { console.error("watchdog: passed PRs not read:", e); }
+
 // The project's own watches (config `extraWatch`): scripts run each tick from the project's root, each printing run items
 // for the board, one JSON object a line ({ id, title, what, commands }), nothing when all is well. A script that fails
 // is reported on stderr (the timer's log) and adds nothing.
@@ -395,8 +405,24 @@ if (!dry) {
   const raised = all.filter(r => r.id === "W-pm-prompt" || memberAlarms.has(r.id)).map(r => ({ id: r.id, title: r.title }));
   const restarts = boardRestarts();
   const { incidents, keep } = watchIncidents(readJson(file, {}), raised, restarts, restarts === null ? null : boardHandovers(), MAC ? BOARD_AGENT : undefined);
-  for (const i of incidents) incident(DATA, i.area, i.what);
+  for (const i of incidents) incident(DATA, i.area, i.what, i.type);
   try { fs.mkdirSync(STATE, { recursive: true }); writeJson(file, keep); } catch (e) { console.error("watchdog: incidents.json not written:", e); }
+}
+
+// What happened to each alarm (T376, D-T375b): the alarms up now (this tick's items, the context warnings and the
+// release warning, which the board works out itself); each one gone since the last tick logs one alarm-end event with
+// its outcome, from the bell's dismisses and actions on it. Kept in alarms.json; never in the way of the tick.
+if (!dry) {
+  try {
+    const file = `${STATE}/alarms.json`, p = projectPaths(PROJECT);
+    const active = [...all, ...contextRuns(STATE)].map(r => ({ id: r.id, type: alarmType(r.id, memberAlarms.has(r.id)) }));
+    try { if (warningRun(releasesFor(p), null)) active.push({ id: WARNING_ID, type: alarmType(WARNING_ID) }); } catch { /* no release state: no warning */ }
+    const bellLines = () => [p.bell, `${STATE}/bell.jsonl`].flatMap(f => { try { return fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } });
+    const { ends, keep } = alarmEnds(readJson(file, {}), active, bellLines, new Date(now).toISOString());
+    for (const e of ends) append(DATA, { kind: "alarm-end", id: e.id, type: e.type, outcome: e.outcome, since: e.since });
+    fs.mkdirSync(STATE, { recursive: true });
+    writeJson(file, keep);
+  } catch (e) { console.error("watchdog: alarm ends not logged:", e); }
 }
 
 // the slots held now, each with its job's label and since (T121): the board shows them on the PM's card

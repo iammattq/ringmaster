@@ -27,10 +27,17 @@ export function pairUp<T extends Base & ({ kind: 'decide'; d: Decision } | { kin
 /** An answer word with the designer's notes after it ("Merge: after the switcher"), or the word alone (T28). */
 export const withNotes = (word: string, notes: string) => (notes.trim() ? word + ': ' + notes.trim() : word);
 
+/** An answer with its images (T396), or without the key when there are none. */
+export const withImages = <T extends { id: string; text: string }>(a: T, images?: readonly string[]) => (images?.length ? { ...a, images: [...images] } : a);
+
 /** What step 2's Send writes (T46): the look's held verdict with its own notes, the decide's option with its own; with no
- *  option, the decide's answer is the designer's own words (T78), as a lone decide's own-words answer is. */
-export function pairAnswers(p: { look: string; decide: string }, look: { verdict: string; notes: string }, decide: { option: string | null; notes: string }) {
-  return [{ id: p.look, text: withNotes(look.verdict, look.notes) }, { id: p.decide, text: decide.option ? withNotes(decide.option, decide.notes) : decide.notes.trim() }];
+ *  option, the decide's answer is the designer's own words (T78), as a lone decide's own-words answer is. Each half
+ *  carries its own images (T396). */
+export function pairAnswers(p: { look: string; decide: string }, look: { verdict: string; notes: string; images?: readonly string[] }, decide: { option: string | null; notes: string; images?: readonly string[] }): { id: string; text: string; images?: string[] }[] {
+  return [
+    withImages({ id: p.look, text: withNotes(look.verdict, look.notes) }, look.images),
+    withImages({ id: p.decide, text: decide.option ? withNotes(decide.option, decide.notes) : decide.notes.trim() }, decide.images),
+  ];
 }
 
 /** Needs work on a paired look is the whole answer (T315): it sends from step 1, the look's verdict and notes alone, and
@@ -46,8 +53,8 @@ export function pairEnded(queue: { decide: readonly Decision[]; look: readonly L
     return d && !sent.some(y => y.id === d) && !answers[d] && queue.decide.some(it => it.id === d) ? [d] : [];
   });
 }
-/** What step 1's Send writes (T315): the look's answer only. */
-export const lookOnly = (look: string, verdict: string, notes: string) => [{ id: look, text: withNotes(verdict, notes) }];
+/** What step 1's Send writes (T315): the look's answer only, with its images (T382, T396). */
+export const lookOnly = (look: string, verdict: string, notes: string, images?: readonly string[]): { id: string; text: string; images?: string[] }[] => [withImages({ id: look, text: withNotes(verdict, notes) }, images)];
 
 /** "Needs work" (a look's verdict, or a decide's option that reads so) never goes without words saying what (T113):
  *  true when `option` is that and `words` are empty or only spaces. */

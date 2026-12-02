@@ -129,7 +129,7 @@ describe("ringmaster release redate", () => {
     expect(bank.windows["v0.2.0"]).toMatchObject({ from: "2026-11-20T10:00:00.000Z", to: "2026-11-21T10:00:00.000Z", replies: 1 });
     expect(bank.windows["v0.1.0"]).toEqual(bank0.windows["v0.1.0"]);
     expect(bank.windows["v0.3.0"]).toEqual(bank0.windows["v0.3.0"]);
-    expect(read(data("metrics/v0.2.0.json"))).toMatchObject({ v: 1, version: "v0.2.0", from: "2026-11-20T10:00:00.000Z", to: "2026-11-21T10:00:00.000Z" });
+    expect(read(data("metrics/v0.2.0.json"))).toMatchObject({ v: 2, version: "v0.2.0", from: "2026-11-20T10:00:00.000Z", to: "2026-11-21T10:00:00.000Z" });
     expect(read(data("metrics/v0.1.0.json"))).toEqual(snap(...SNAPS[0]));
     expect(read(data("metrics/v0.3.0.json"))).toEqual(snap(...SNAPS[2]));
   });

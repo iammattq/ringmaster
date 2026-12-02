@@ -54,7 +54,7 @@ export function workItems(p) {
     const qs = arr(readJson(p.questions, [])), byId = new Map(qs.map(q => [q?.id, q]));
     for (const q of qs) {
       const first = q?.followUp ? byId.get(q.followUp) : q;
-      if (q && !q.makeIdea && !q.makeTask && first && answerOpen(first) && answerOpen(q) && typeof qa[q.id]?.text === "string") add("Answer", q.id, q.text);
+      if (q && !q.makeIdea && !q.makeTask && !q.makeStudy && first && answerOpen(first) && answerOpen(q) && typeof qa[q.id]?.text === "string") add("Answer", q.id, q.text);
     }
   }
   return out;

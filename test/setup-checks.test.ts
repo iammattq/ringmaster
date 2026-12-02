@@ -8,7 +8,7 @@ import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { plainPages } from '../core/setup/plain.mjs';
 import { checks, installCommand, packageManager, run } from '../core/setup/checks.mjs';
-import { checkMachine, completeFolder, firstProject, folderState, handOff, installRingmaster, pages, runCommand, shPath, undoInstall } from '../core/setup/flow.mjs';
+import { checkMachine, completeFolder, doctor, firstProject, folderState, handOff, installRingmaster, pages, runCommand, shPath, undoInstall } from '../core/setup/flow.mjs';
 import { cmdLines, render } from '../core/setup/ui.mjs';
 
 type Res = { code: number; out: string };
@@ -150,10 +150,14 @@ const MAC: Record<string, Res> = {
   'codex --version': { code: 0, out: 'codex-cli 0.169.0' },
   'codex login status': { code: 0, out: 'Logged in using ChatGPT' },
 };
-const mac = (has = MAC, over: Record<string, unknown> = {}) => io(has, { platform: 'darwin', home: '/Users/a', env: { PATH: '/opt/homebrew/bin:/usr/bin:/bin' }, read: () => null, ...over });
-/** Homebrew's dry run for `pkg`, as the checks ask it (auto-update off): `brew <verb> --dry-run <pkg>` lists `deps`. */
+/** The machine config, in memory (T393): `c` is what it holds. */
+const config = (init: Record<string, string> = {}) => { const c = { ...init }; return { c, get: (k: string) => c[k], set: (k: string, v: string) => { c[k] = v; } }; };
+/** A Mac; its config says members run hidden unless `machine` says otherwise. */
+const mac = (has = MAC, over: Record<string, unknown> = {}) => io(has, { platform: 'darwin', home: '/Users/a', env: { PATH: '/opt/homebrew/bin:/usr/bin:/bin' }, read: () => null, machine: config({ memberWindows: 'hidden' }), ...over });
+const windows = () => ({ machine: config({ memberWindows: 'windows' }) });
+/** Homebrew's dry run for `pkg`, as the checks ask it (the plain command, D-T394): `brew <verb> --dry-run <pkg>` lists `deps`. */
 const dry = (verb: string, pkg: string, ...deps: string[]): Record<string, Res> => ({
-  [`env HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew ${verb} --dry-run ${pkg}`]: { code: 0, out: `==> Would ${verb} ${deps.length + 1} formulae:\n${[...deps, pkg.split(' ').at(-1)].join(' ')}` },
+  [`brew ${verb} --dry-run ${pkg}`]: { code: 0, out: `==> Would ${verb} ${deps.length + 1} formulae:\n${[...deps, pkg.split(' ').at(-1)].join(' ')}` },
 });
 const DRY = { ...dry('install', 'git', 'gettext', 'pcre2'), ...dry('install', 'flock'), ...dry('install', 'pnpm'), ...dry('install', '--cask ghostty') };
 const macWithout = (...keys: string[]) => Object.fromEntries(Object.entries(MAC).filter(([k]) => !keys.some(x => k.startsWith(x))));
@@ -161,13 +165,13 @@ const macWithout = (...keys: string[]) => Object.fromEntries(Object.entries(MAC)
 describe('the checks on a Mac (T273)', () => {
   it('pass on a Mac with everything: macOS and Homebrew first, no python3, signed in by the Keychain', async () => {
     const list = checks(mac());
-    expect(list.map(c => c.id)).toEqual(['macos', 'brew', 'node', 'claude', 'signin', 'pnpm', 'git', 'flock', 'terminal', 'tmux', 'codex']);
+    expect(list.map(c => c.id)).toEqual(['macos', 'brew', 'node', 'claude', 'signin', 'pnpm', 'git', 'flock', 'members', 'terminal', 'tmux', 'codex']);
     const r = await results(mac());
-    for (const v of Object.values(r)) expect(v.state).toBe('ok');
+    for (const [id, v] of Object.entries(r)) expect(v.state).toBe(id === 'terminal' ? 'skip' : 'ok');
     expect(r.macos.found).toBe('macOS 15.1');
     expect(r.brew.found).toBe('4.4.30');
     expect(r.signin.found).toBe('signed in (in the Keychain)');
-    expect(r.terminal.found).toBe('Ghostty');
+    expect((await results(mac(MAC, windows()))).terminal).toEqual({ state: 'ok', found: 'Ghostty' });
   });
 
   it('read the Keychain item\'s attributes only, never its secret (-w), so no access prompt', async () => {
@@ -184,25 +188,36 @@ describe('the checks on a Mac (T273)', () => {
     expect((await results(mac(off))).signin).toMatchObject({ state: 'fail', steps: [{ cmd: 'claude' }, { cmd: '/login' }] });
   });
 
-  it('offer Homebrew for git, flock, pnpm and Ghostty, with their undo; Apple\'s old git and no Ghostty may be gone without', async () => {
-    const r = await results(mac({ ...macWithout('flock', 'pnpm', 'sh -c test -d'), ...DRY, 'git --version': { code: 0, out: 'git version 2.39.5 (Apple Git-154)' } }));
-    expect(r.git).toMatchObject({ state: 'fix', cmd: 'HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install git', undo: 'brew uninstall git', found: '2.39.5', skip: { label: 'go on with git 2.39.5' } });
+  it('offer Homebrew for git, flock, pnpm and Ghostty, with their undo; Apple\'s old git may be gone without, no Ghostty run hidden instead', async () => {
+    const r = await results(mac({ ...macWithout('flock', 'pnpm', 'sh -c test -d'), ...DRY, 'git --version': { code: 0, out: 'git version 2.39.5 (Apple Git-154)' } }, windows()));
+    expect(r.git).toMatchObject({ state: 'fix', cmd: 'brew install git', undo: 'brew uninstall git', found: '2.39.5', skip: { label: 'go on with git 2.39.5' } });
     expect(r.git.list).toEqual(['==> Would install 3 formulae:', 'gettext pcre2 git']);
     expect(r.git.why).toContain("This is git 2.39.5, Apple's, and members' progress lines need 2.54.");
-    expect(r.flock).toMatchObject({ state: 'fix', cmd: 'HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install flock', did: 'Installed flock with Homebrew' });
+    expect(r.flock).toMatchObject({ state: 'fix', cmd: 'brew install flock', did: 'Installed flock with Homebrew' });
     expect(r.flock.skip).toBeUndefined();
-    expect(r.pnpm).toMatchObject({ state: 'fix', cmd: 'HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install pnpm', undo: 'brew uninstall pnpm' });
-    expect(r.terminal).toMatchObject({ state: 'fix', cmd: 'HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --cask ghostty', did: 'Installed ghostty with Homebrew', undo: 'brew uninstall --cask ghostty', skip: { label: 'go on without it' } });
+    expect(r.pnpm).toMatchObject({ state: 'fix', cmd: 'brew install pnpm', undo: 'brew uninstall pnpm' });
+    expect(r.terminal).toMatchObject({ state: 'fix', cmd: 'brew install --cask ghostty', did: 'Installed ghostty with Homebrew', undo: 'brew uninstall --cask ghostty', skip: { label: 'run them hidden instead' } });
   });
 
-  it('offer Homebrew\'s tmux, with its undo, and windows as the skip (T289)', async () => {
+  it('show the plain command from the guides, with the update note in the line above it (D-T394)', async () => {
+    const has = { ...macWithout('sh -c test -d', 'tmux'), ...DRY, ...dry('install', 'tmux') };
+    const r = { terminal: (await results(mac(has, windows()))).terminal, tmux: (await results(mac(has))).tmux };
+    expect(r.terminal.cmd).toBe('brew install --cask ghostty');
+    expect(r.terminal.why).toBe("Ghostty isn't installed. Members open in their own Ghostty windows. Homebrew installs it, no sudo; it may update itself first:");
+    expect(r.tmux.cmd).toBe('brew install tmux');
+    expect(r.tmux.why).toMatch(/ Homebrew installs it, no sudo; it may update itself first:$/);
+    // the screen as setup prints it (the report quotes these lines)
+    for (const id of ['terminal', 'tmux']) console.log(`${r[id].why}\n\n    ${r[id].cmd}\n\nIt would do this:\n${r[id].list.map((l: string) => `  ${l}`).join('\n')}`);
+  });
+
+  it('offer Homebrew\'s tmux, with its undo, and Ghostty windows as the skip (T289, T393)', async () => {
     const r = await results(mac({ ...macWithout('tmux'), ...dry('install', 'tmux') }));
-    expect(r.tmux).toMatchObject({ state: 'fix', found: 'not found', cmd: 'HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install tmux', did: 'Installed tmux with Homebrew', undo: 'brew uninstall tmux', skip: { label: 'go on with windows' } });
+    expect(r.tmux).toMatchObject({ state: 'fix', found: 'not found', cmd: 'brew install tmux', did: 'Installed tmux with Homebrew', undo: 'brew uninstall tmux', skip: { label: 'use Ghostty windows instead' } });
   });
 
   it('offer Codex (optional) as Homebrew\'s cask, with its undo, and a skip', async () => {
     const r = await results(mac({ ...macWithout('codex'), ...dry('install', '--cask codex') }));
-    expect(r.codex).toMatchObject({ state: 'fix', optional: true, cmd: 'HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --cask codex', undo: 'brew uninstall --cask codex', skip: { label: 'skip it' } });
+    expect(r.codex).toMatchObject({ state: 'fix', optional: true, cmd: 'brew install --cask codex', undo: 'brew uninstall --cask codex', skip: { label: 'skip it' } });
   });
 
   it('give Homebrew\'s own installer when there\'s no Homebrew, and put one found off PATH on it', async () => {
@@ -217,13 +232,13 @@ describe('the checks on a Mac (T273)', () => {
 
   it('upgrade a git Homebrew already has, with no undo (it was yours before)', async () => {
     const r = await results(mac({ ...MAC, 'git --version': { code: 0, out: 'git version 2.50.0' }, 'brew list --versions git': { code: 0, out: 'git 2.50.0' }, ...dry('upgrade', 'git') }));
-    expect(r.git).toMatchObject({ state: 'fix', cmd: 'HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew upgrade git', did: 'Upgraded git with Homebrew' });
+    expect(r.git).toMatchObject({ state: 'fix', cmd: 'brew upgrade git', did: 'Upgraded git with Homebrew' });
     expect(r.git.undo).toBeUndefined();
     expect(r.git.list).toEqual(['==> Would upgrade 1 formulae:', 'git']);
   });
 
   it('offer no fix Homebrew can\'t list first: the command for you to run, and still the skip', async () => {
-    const r = await results(mac({ ...macWithout('flock'), 'git --version': { code: 0, out: 'git version 2.39.5 (Apple Git-154)' }, 'env HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --dry-run git': { code: 1, out: 'Error: invalid option: --dry-run' } }));
+    const r = await results(mac({ ...macWithout('flock'), 'git --version': { code: 0, out: 'git version 2.39.5 (Apple Git-154)' }, 'brew install --dry-run git': { code: 1, out: 'Error: invalid option: --dry-run' } }));
     expect(r.git).toMatchObject({ state: 'fail', steps: [{ cmd: 'brew install git' }], skip: { label: 'go on with git 2.39.5' } });
     expect(r.git.why).toContain("won't run it unseen");
     expect(r.flock).toMatchObject({ state: 'fail', steps: [{ cmd: 'brew install flock' }] });
@@ -237,12 +252,12 @@ describe('the checks on a Mac (T273)', () => {
     const calls: string[] = [];
     const has = { ...macWithout('flock', 'pnpm', 'sh -c test -d'), ...DRY, 'brew list --versions pnpm': { code: 0, out: 'pnpm 10.4.0' }, 'brew list --versions flock': { code: 0, out: 'flock 0.4.0' }, 'brew list --versions --cask ghostty': { code: 0, out: 'ghostty 1.2.0' } };
     const exec = async (cmd: string, args: string[] = []) => { calls.push([cmd, ...args].join(' ')); return machine(has)(cmd, args); };
-    const r = await results(mac(has, { exec }));
+    const r = await results(mac(has, { exec, ...windows() }));
     expect(r.pnpm).toMatchObject({ state: 'fail', steps: [{ cmd: 'brew link pnpm' }] });
     expect(r.pnpm.steps[0].note).toContain("Homebrew's bin folder on your PATH");
     expect(r.pnpm.why).toContain("Homebrew has pnpm, but it isn't where the setup looks");
     expect(r.flock).toMatchObject({ state: 'fail', steps: [{ cmd: 'brew link flock' }] });
-    expect(r.terminal).toMatchObject({ state: 'fail', steps: [{ cmd: 'brew reinstall --cask ghostty' }], skip: { label: 'go on without it' } });
+    expect(r.terminal).toMatchObject({ state: 'fail', steps: [{ cmd: 'brew reinstall --cask ghostty' }], skip: { label: 'run them hidden instead' } });
     for (const c of ['pnpm', 'flock', 'terminal']) { expect(r[c].cmd).toBeUndefined(); expect(r[c].undo).toBeUndefined(); }
     expect(calls.filter(c => /brew (install|upgrade)/.test(c))).toEqual([]);
   });
@@ -354,7 +369,7 @@ describe('the checks page', () => {
     const r = await checkMachine(h.ui, { ...mac({ ...MAC, ...DRY, 'git --version': { code: 0, out: 'git version 2.39.5 (Apple Git-154)' } }), sleep, spawn: () => { throw new Error('ran a fix without a yes'); } });
     expect(h.pageAt[0]).toContain('macOS, Homebrew, Claude Code, git …');
     // Homebrew's list is on the page that asks, above the question
-    expect(h.pageAt[1]).toMatch(/HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 \\\s+HOMEBREW_NO_INSTALL_CLEANUP=1 brew install git[\s\S]*It would do this:[\s\S]*Would install 3 formulae:[\s\S]*gettext pcre2 git[\s\S]*Run it\?/);
+    expect(h.pageAt[1]).toMatch(/no\s+sudo;\s+it\s+may\s+update\s+itself\s+first:\s+brew install git\s[\s\S]*It would do this:[\s\S]*Would install 3 formulae:[\s\S]*gettext pcre2 git[\s\S]*Run it\?/);
     expect(h.asked.slice(1)).toEqual([['y', 'n'], ['r', 's']]);
     expect(h.pageAt[2]).toContain('s go on with git 2.39.5');
     expect(r).toMatchObject({ ok: true, changes: [] });
@@ -734,5 +749,157 @@ describe('run', () => {
     };
     expect(await run('pnpm', ['--version'], { spawnFn: spawnFn as never })).toEqual({ code: 0, out: '10.4.0' });
     expect(calls).toEqual(['pnpm --version', 'sh -c "$0" "$@" pnpm --version']);
+  });
+});
+
+describe('where members run, on a Mac (T393)', () => {
+  /** The Mac's exec, keeping each command it was asked. */
+  const recording = (has = MAC) => {
+    const seen: string[] = [];
+    return { seen, exec: async (cmd: string, args: string[] = []) => { seen.push([cmd, ...args].join(' ')); return machine(has)(cmd, args); } };
+  };
+  const ghostty = (c: string) => c.includes('Ghostty.app') || c.includes('ghostty');
+  const tmux = (c: string) => c.includes('tmux');
+  /** A fix's command that fails (exit 1), as a failed `brew install` would. */
+  const failing = () => ({ stdout: { on: () => {} }, stderr: { on: () => {} }, on: (e: string, f: (c: number) => void) => { if (e === 'close') setTimeout(() => f(1)); } });
+  const QUESTION = "Where should your team's sessions run?";
+
+  it('checks only the picked one\'s tool: tmux for hidden, Ghostty for windows', async () => {
+    const h = recording();
+    const hidden = await results(mac(MAC, { exec: h.exec }));
+    expect(hidden.members).toEqual({ state: 'ok', found: 'hidden, watched from the board (tmux)' });
+    expect(hidden.terminal).toEqual({ state: 'skip', found: 'not needed: members run hidden, in tmux' });
+    expect(hidden.tmux).toEqual({ state: 'ok', found: '3.5a' });
+    expect(h.seen.filter(ghostty)).toEqual([]);
+    const w = recording();
+    const win = await results(mac(MAC, { exec: w.exec, ...windows() }));
+    expect(win.members).toEqual({ state: 'ok', found: 'each in its own Ghostty window' });
+    expect(win.terminal).toEqual({ state: 'ok', found: 'Ghostty' });
+    expect(win.tmux).toEqual({ state: 'skip', found: 'not needed: members open in Ghostty windows' });
+    expect(w.seen.filter(tmux)).toEqual([]);
+  });
+
+  it('asks when the machine config doesn\'t say, and the answer is what it writes', async () => {
+    const m = config();
+    const members = checks(mac(MAC, { machine: m })).find(c => c.id === 'members')!;
+    const r = await members.run();
+    expect(r).toMatchObject({ state: 'ask', why: QUESTION, options: [{ key: 'a', text: 'Hidden, watched from the board (needs tmux)' }, { key: 'b', text: 'Each in its own Ghostty window' }] });
+    expect(m.c).toEqual({}); // asking writes nothing
+    expect(r.answer('b')).toEqual({ state: 'ok', found: 'each in its own Ghostty window' });
+    expect(m.c).toEqual({ memberWindows: 'windows' });
+    // Linux has no question
+    expect(checks(io()).map(c => c.id)).not.toContain('members');
+  });
+
+  it('setup asks after flock, before the terminal and tmux checks, and each answer checks only its tool and writes the config', async () => {
+    for (const [key, want, used, unused] of [['a', 'hidden', tmux, ghostty], ['b', 'windows', ghostty, tmux]] as const) {
+      const m = config(), e = recording();
+      const h = harness(['enter', key]);
+      const r = await checkMachine(h.ui, { ...mac(MAC, { machine: m, exec: e.exec }), sleep });
+      expect(r).toMatchObject({ ok: true, changes: [] });
+      expect(h.asked[1]).toEqual(['a', 'b']);
+      expect(h.pageAt[1]).toContain(QUESTION);
+      expect(h.pageAt[1]).toContain('a. Hidden, watched from the board (needs tmux)');
+      expect(h.pageAt[1]).toContain('b. Each in its own Ghostty window');
+      expect(h.pageAt[1]).toContain('a hidden · b Ghostty windows · q quit');
+      expect(h.pageAt[1]).toMatch(/✓ flock/);
+      expect(m.c).toEqual({ memberWindows: want });
+      expect(e.seen.filter(used).length).toBeGreaterThan(0);
+      expect(e.seen.filter(unused)).toEqual([]);
+      expect(text(h.ui.page)).toMatch(want === 'hidden' ? /– a terminal \(Ghostty\) +not needed: members run hidden, in tmux/ : /– tmux \(members run hidden\) +not needed: members open in Ghostty windows/);
+    }
+  });
+
+  it('a machine config with memberWindows already skips the question', async () => {
+    const m = config({ memberWindows: 'windows' });
+    const h = harness(['enter']);
+    const r = await checkMachine(h.ui, { ...mac(MAC, { machine: m }), sleep });
+    expect(r.ok).toBe(true);
+    expect(h.asked).toEqual([['enter']]);
+    expect(text(h.ui.page)).toMatch(/✓ where members run +each in its own Ghostty window/);
+    expect(m.c).toEqual({ memberWindows: 'windows' });
+  });
+
+  it('a failed Ghostty install offers tmux instead: s switches, writes hidden and checks tmux', async () => {
+    const m = config(), e = recording({ ...macWithout('sh -c test -d'), ...dry('install', '--cask ghostty') });
+    const h = harness(['enter', 'b', 'y', 's']);
+    const r = await checkMachine(h.ui, { ...mac(MAC, { machine: m, exec: e.exec }), sleep, spawn: failing });
+    expect(h.pageAt[3]).toContain('s run them hidden instead (watched from the board, needs tmux)');
+    expect(r).toMatchObject({ ok: true, changes: [] });
+    expect(m.c).toEqual({ memberWindows: 'hidden' });
+    expect(e.seen).toContain('tmux -V');
+    const shown = text(h.ui.page);
+    expect(shown).toMatch(/✓ where members run +hidden, watched from the board \(tmux\)/);
+    expect(shown).toMatch(/– a terminal \(Ghostty\) +not needed: members run hidden, in tmux/);
+    expect(shown).toMatch(/✓ tmux \(members run hidden\) +3\.5a/);
+  });
+
+  it('a failed tmux install offers Ghostty instead: s switches, writes windows and goes back to check Ghostty', async () => {
+    const m = config(), e = recording({ ...macWithout('tmux'), ...dry('install', 'tmux') });
+    const h = harness(['enter', 'a', 'y', 's']);
+    const r = await checkMachine(h.ui, { ...mac(MAC, { machine: m, exec: e.exec }), sleep, spawn: failing });
+    expect(h.pageAt[3]).toContain('s use Ghostty windows instead (each member in its own window)');
+    expect(r).toMatchObject({ ok: true, changes: [] });
+    expect(m.c).toEqual({ memberWindows: 'windows' });
+    // Ghostty was checked only after the switch
+    expect(e.seen.findIndex(ghostty)).toBeGreaterThan(e.seen.indexOf('brew install --dry-run tmux'));
+    const shown = text(h.ui.page);
+    expect(shown).toMatch(/✓ where members run +each in its own Ghostty window/);
+    expect(shown).toMatch(/✓ a terminal \(Ghostty\) +Ghostty/);
+    expect(shown).toMatch(/– tmux \(members run hidden\) +not needed: members open in Ghostty windows/);
+  });
+
+  it('the doctor never asks, and writes nothing', async () => {
+    const m = config();
+    const h = harness(['enter']);
+    const r = await doctor(h.ui, { ...mac(MAC, { machine: m }), sleep, versions: Promise.resolve([]), running: [] });
+    expect(r.ok).toBe(true);
+    expect(h.asked).toEqual([['enter']]);
+    expect(h.pageAt[0]).toMatch(/✓ where members run +not set: hidden in tmux, the default/);
+    expect(m.c).toEqual({});
+  });
+
+  it('the doctor offers no switch (no s) on a missing tmux or Ghostty, and the config stays as it was (review 1)', async () => {
+    for (const [init, has] of [[{}, { ...macWithout('tmux'), ...dry('install', 'tmux') }], [{ memberWindows: 'windows' }, { ...macWithout('sh -c test -d'), ...dry('install', '--cask ghostty') }]] as const) {
+      const m = config(init);
+      // a no to the fix: the keys then are enter and r only (no s to switch with); enter goes on, enter closes
+      const h = harness(['n', 'enter', 'enter']);
+      const r = await doctor(h.ui, { ...mac(has, { machine: m }), sleep, spawn: () => { throw new Error('ran a fix without a yes'); }, versions: Promise.resolve([]), running: [] });
+      expect(h.asked[1]).toEqual(['enter', 'r']);
+      expect(h.pageAt[1]).not.toMatch(/instead/);
+      expect(m.c).toEqual(init);
+      expect(r.ok).toBe(false);
+      // the check itself, as the doctor makes it: no skip to switch with
+      const id = init.memberWindows ? 'terminal' : 'tmux';
+      expect((await results(mac(has, { machine: config(init), doctor: true })))[id].skip).toBeUndefined();
+    }
+  });
+
+  it('in plain lines: the question, then only the picked one\'s tool', async () => {
+    for (const answer of ['a', 'b']) {
+      const input = new PassThrough(), output = new PassThrough();
+      let printed = '';
+      output.on('data', b => { printed += b; });
+      const ui = plainPages({ input, output, now: () => 0 });
+      const m = config();
+      const done = checkMachine(ui, { ...mac(MAC, { machine: m }), sleep });
+      input.write('\n');
+      await vi.waitFor(() => expect(printed).toContain('a hidden · b Ghostty windows · q quit:'));
+      input.write(`${answer}\n`);
+      await done;
+      ui.stop();
+      expect(printed).toMatch(/need {2}where members run +not set\n {8}Where should your team's sessions run\?\n {8}a\. Hidden, watched from the board \(needs tmux\)\n {8}b\. Each in its own Ghostty window\n/);
+      if (answer === 'a') {
+        expect(printed).toMatch(/ok {4}where members run +hidden, watched from the board \(tmux\)/);
+        expect(printed).toMatch(/skip {2}a terminal \(Ghostty\) +not needed: members run hidden, in tmux/);
+        expect(printed).toMatch(/ok {4}tmux \(members run hidden\) +3\.5a/);
+      } else {
+        expect(printed).toMatch(/ok {4}where members run +each in its own Ghostty window/);
+        expect(printed).toMatch(/ok {4}a terminal \(Ghostty\) +Ghostty/);
+        expect(printed).toMatch(/skip {2}tmux \(members run hidden\) +not needed: members open in Ghostty windows/);
+      }
+      // as setup prints it (the report quotes these lines)
+      console.log(`--- answer ${answer} ---\n${printed.slice(printed.indexOf('  ok    flock'), printed.indexOf('  ok    Codex'))}`);
+    }
   });
 });

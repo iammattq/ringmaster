@@ -11,7 +11,7 @@ const on = { configured: true, reachable: true, provisioned: true, gpu: "hardwar
 
 describe("parseArgs", () => {
   it("reads the flags up to the command, and keeps the command's own flags", () => {
-    expect(parseArgs(["l", "--kind", "suite", "--out", "o", "pnpm", "vitest", "--on", "x"])).toEqual({ label: "l", kind: "suite", on: null, out: "o", cmd: ["pnpm", "vitest", "--on", "x"] });
+    expect(parseArgs(["l", "--kind", "suite", "--out", "o", "pnpm", "vitest", "--on", "x"])).toEqual({ label: "l", kind: "suite", on: null, out: "o", limit: null, cmd: ["pnpm", "vitest", "--on", "x"] });
     expect(() => parseArgs(["l", "--kind", "fast", "x"])).toThrow(/--kind/);
     expect(() => parseArgs(["l", "--on", "mars", "x"])).toThrow(/--on/);
     expect(() => parseArgs(["l", "--kind", "suite"])).toThrow(/no command/);
@@ -109,8 +109,8 @@ describe("the PC's script", () => {
     expect(slotLockLines({ dir: "my slots" })[0]).toBe(`d=~/'my slots'; mkdir -p "$d"`);
   });
   it("reads the kinds' caps from the machine config's pcLimits", () => {
-    expect(pcLimits({})).toEqual({ suite: 5, capture: 4, build: 4 });
-    expect(pcLimits({ pcLimits: { suite: 3 } })).toEqual({ suite: 3, capture: 4, build: 4 });
+    expect(pcLimits({})).toEqual({ suite: 5, repeat: 1, capture: 4, build: 4 });
+    expect(pcLimits({ pcLimits: { suite: 3 } })).toEqual({ suite: 3, repeat: 1, capture: 4, build: 4 });
   });
 });
 

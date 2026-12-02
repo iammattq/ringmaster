@@ -1,0 +1,31 @@
+{
+  "name": "@ringmaster/site",
+  "private": true,
+  "description": "ringmasterai.dev (T370): a Next.js static export on levain DS. site/build.sh builds it; vercel.json runs that.",
+  "packageManager": "pnpm@10.27.0",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build"
+  },
+  "dependencies": {
+    "@fontsource/inter": "5.2.5",
+    "@levain/tokens": "git+https://github.com/iammattq/levain-ds.git#2d4064bee8f0bd30e4a6beef6cfd47d674d88976&path:packages/tokens",
+    "@levain/ui-react": "git+https://github.com/iammattq/levain-ds.git#2d4064bee8f0bd30e4a6beef6cfd47d674d88976&path:packages/ui-react",
+    "@tanstack/react-table": "^8.21.3",
+    "framer-motion": "^12.4.1",
+    "lucide-react": "^0.475.0",
+    "next": "16.4.6",
+    "react": "~19.2.8",
+    "react-dom": "~19.2.8",
+    "react-dropzone": "^14.3.8",
+    "sonner": "^2.0.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.9.3"
+  }
+}

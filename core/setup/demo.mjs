@@ -1,7 +1,8 @@
 // The setup's steps on a scripted machine (T256), for recordings only (record.sh steps): the real intro, pages and
 // flow, but the checks answer from the script below, so the fix and the failure screens can be shown on a machine
 // that has everything. Nothing on the machine is checked or changed: the fix's command is a stand-in that prints.
-// With --mac (T273), a Mac's checks: macOS and Homebrew first, Apple's git (offered Homebrew's), the Keychain's sign-in.
+// With --mac (T273), a Mac's checks: macOS and Homebrew first, Apple's git (offered Homebrew's), the Keychain's sign-in,
+// and where members run, asked (T393): the answer goes in a stand-in config, never the machine's.
 // With --doctor (T277), `ringmaster setup --doctor` twice: a healthy machine, then one with the board's unit failed (so
 // the board doesn't answer), the watchdog's timer stopped and Codex missing: Codex's install (optional) and the
 // timer's fix get a no, the board's a yes.
@@ -28,9 +29,9 @@ const answers = {
     'sw_vers -productVersion': [60, 0, '15.1'], 'brew --version': [240, 0, 'Homebrew 4.4.30'],
     'git --version': [140, 0, 'git version 2.39.5 (Apple Git-154)'], 'flock --version': [90, 0, 'flock 0.4.0'],
     'sh -c test -d /Applications/Ghostty.app || test -d \'/Users/you/Applications/Ghostty.app\'': [90, 0, ''],
-    'brew --prefix': [40, 0, '/opt/homebrew'],
-    'env HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --dry-run git': [600, 0, '==> Would install 4 formulae:\ngettext libunistring pcre2 git'],
-    'env HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --dry-run pnpm': [500, 0, '==> Would install 1 formula:\npnpm'],
+    'brew --prefix': [40, 0, '/opt/homebrew'], 'tmux -V': [60, 0, 'tmux 3.5a'],
+    'brew install --dry-run git': [600, 0, '==> Would install 4 formulae:\ngettext libunistring pcre2 git'],
+    'brew install --dry-run pnpm': [500, 0, '==> Would install 1 formula:\npnpm'],
   },
 };
 const exec = async (cmd, args = []) => {
@@ -53,9 +54,8 @@ const brew = f => [`==> Fetching downloads for: ${f}`, `==> Pouring ${f}--1.0.ar
 const spawnFn = (bash, args, opts) => {
   const cmd = args[1] ?? '';
   if (cmd.includes('pnpm')) pnpm = true;
-  const brewed = cmd.replace(/^(HOMEBREW_\w+=1 )+/, '');
-  if (brewed === 'brew install git') answers['git --version'] = [140, 0, 'git version 2.54.1'];
-  return spawn(bash, ['-c', lines(brewed.startsWith('brew install ') ? brew(brewed.slice(13)) : COREPACK)], opts);
+  if (cmd === 'brew install git') answers['git --version'] = [140, 0, 'git version 2.54.1'];
+  return spawn(bash, ['-c', lines(cmd.startsWith('brew install ') ? brew(cmd.slice(13)) : COREPACK)], opts);
 };
 
 const sick = { units: {}, board: true };
@@ -108,7 +108,9 @@ const ui = pages(term, { ...capabilities(), reduced });
 const quit = code => { ui.stop(); term.restore(); process.exit(code); };
 ui.onQuit(() => quit(0));
 process.stdout.on('resize', () => ui.redraw());
-await checkMachine(ui, { exec, read, spawn: spawnFn, env: { ...process.env, ANTHROPIC_API_KEY: '' }, platform: mac ? 'darwin' : 'linux', home: mac ? '/Users/you' : '/home/you' });
+const config = {};
+const machine = { get: k => config[k], set: (k, v) => { config[k] = v; } };
+await checkMachine(ui, { exec, read, spawn: spawnFn, machine, env: { ...process.env, ANTHROPIC_API_KEY: '' }, platform: mac ? 'darwin' : 'linux', home: mac ? '/Users/you' : '/home/you' });
 Object.assign(ui.page, { keys: 'enter close' });
 ui.update();
 await ui.key(['enter']);

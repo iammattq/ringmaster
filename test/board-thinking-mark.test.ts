@@ -11,7 +11,7 @@ import { NoteFace, QuestionFace } from "../board/src/ly1/faces";
 import { QuestionActions } from "../board/src/ly1/QuestionActions";
 import { ReleaseActions } from "../board/src/Release";
 import { VersionHeading } from "../board/src/Completed";
-import { releaseView } from "../board/src/release";
+import { releaseView } from "../board/src/release-lists";
 import fx from "../board/e2e/fixture/releases.json";
 
 const read = (p: string) => fs.readFileSync(new URL("../board/src/" + p, import.meta.url), "utf8");

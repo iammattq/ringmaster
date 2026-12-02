@@ -17,7 +17,9 @@ export type UsageRecord = {
   limits: UsageLimit[]
   days: { date: string; tokens: number }[]
 };
-export type Usage = { claude: UsageRecord | null; codex: UsageRecord | null };
+export type Usage = { claude: UsageRecord | null; codex: UsageRecord | null; gemini?: UsageRecord | null };
+/** The agents, in the popover's and the rings' order (T409: Gemini third). */
+export const AGENT_KEYS = ['claude', 'codex', 'gemini'] as const;
 
 /** At or past this a limit (and the icon) turns the urgent colour, as Omarchy's does. */
 export const URGENT = 0.9;
@@ -29,12 +31,12 @@ const record = (v: unknown): v is UsageRecord => !!v && typeof v === 'object' &&
 /** The reply, or null when it isn't one. */
 export function parseUsage(v: unknown): Usage | null {
   if (!v || typeof v !== 'object') return null;
-  const { claude, codex } = v as Record<string, unknown>;
-  return { claude: record(claude) ? claude : null, codex: record(codex) ? codex : null };
+  const { claude, codex, gemini } = v as Record<string, unknown>;
+  return { claude: record(claude) ? claude : null, codex: record(codex) ? codex : null, gemini: record(gemini) ? gemini : null };
 }
 
 /** The records' agents, in order, with their key. */
-export const agentsOf = (u: Usage | null) => (u ? (['claude', 'codex'] as const).flatMap(k => (u[k] ? [{ key: k, rec: u[k]! }] : [])) : []);
+export const agentsOf = (u: Usage | null) => (u ? AGENT_KEYS.flatMap(k => (u[k] ? [{ key: k, rec: u[k]! }] : [])) : []);
 
 /** A record's limits as of `now`: a window whose reset has passed since the record was read reads 0%, no reset. */
 export const limitsAt = (rec: UsageRecord, now: number): UsageLimit[] =>

@@ -4,13 +4,17 @@
 //   warn  found but short of the best (old git), or missing and optional (a terminal): the setup goes on;
 //   fix   missing, and the setup can fix it without sudo: the exact command and why, run only after a yes (`did`
 //         names the change for the list at the end, with its `undo`);
-//   fail  missing, and only you can fix it (sudo, a sign-in): the exact commands and why; `r` checks it again.
-// A fail may offer `skip`: going on without it, and what that means.
+//   fail  missing, and only you can fix it (sudo, a sign-in): the exact commands and why; `r` checks it again;
+//   ask   a question with lettered `options` (where members run, T393): `answer(key)` takes the pick and says the
+//         row's result.
+// A fail may offer `skip`: going on without it, and what that means. A skip's `then()` does what the skip means (the
+// other choice of where members run) and may name a check to run again from.
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { KEYCHAIN_SERVICE } from '../board/usage-collect.mjs';
+import { read as readMachine, set as setMachine } from '../machine.mjs';
 
 /** Runs `cmd args`, no stdin; resolves `{ code, out }` (stdout and stderr), never rejects: missing is 127, too slow 124.
  *  A script with no #! line (npm's pnpm is one) is ENOEXEC to node, as it isn't to a shell: it runs through sh. */
@@ -45,9 +49,6 @@ const PACKAGES = { tmux: { pacman: 'tmux', apt: 'tmux', dnf: 'tmux' }, git: { pa
 
 /** Homebrew's own installer (it lists what it installs and asks, and sudo asks for a password). */
 export const HOMEBREW_INSTALL = '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"';
-/** Homebrew as the setup runs it, the dry run and the real run alike, so the run does what the dry run listed: no
- *  update of Homebrew first, no upgrade of installed packages that depend on it, no clean-up after. */
-export const BREW_ENV = ['HOMEBREW_NO_AUTO_UPDATE=1', 'HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1', 'HOMEBREW_NO_INSTALL_CLEANUP=1'];
 /** Where Homebrew is when it isn't on PATH: Apple silicon, then Intel. */
 const BREW_BINS = ['/opt/homebrew/bin', '/usr/local/bin'];
 
@@ -69,10 +70,18 @@ const atLeast = (v, min) => {
   return true;
 };
 
+/** Where members run (T393), as the members row says it once picked. */
+const WHERE = { hidden: 'hidden, watched from the board (tmux)', windows: 'each in its own Ghostty window' };
+
 /**
  * The checks, in order: `{ id, label, run() }`. `io`: `exec(cmd, args)` as `run` above, `read(path)` (a file's
- * text or null), `env`, `platform`, `home`. On a Mac (T273) the first two are macOS and Homebrew, which installs what
- * the rest need; there's no python3 (only the Hyprland launcher used it); the sign-in is in the Keychain. The Homebrew
+ * text or null), `env`, `platform`, `home`, `machine` (`{ get(key), set(key, value) }`, the machine config: tests stand
+ * in for it), `doctor` (check only: nothing is asked). On a Mac (T273) the first two are macOS and Homebrew, which installs what
+ * the rest need; there's no python3 (only the Hyprland launcher used it); the sign-in is in the Keychain. Before the
+ * terminal, a Mac asks where members run (T393), once: hidden in tmux (the default) or each in a Ghostty window; the
+ * answer goes in the machine config's memberWindows, and only the picked one's tool is checked, the other skipped. A
+ * picked tool that can't be put in offers the other as its skip, which asks nothing again and runs the checks again
+ * from the question's row. The Homebrew
  * check puts Homebrew's folder on `env`'s PATH when it finds it off PATH, so the checks after it (and the install) see
  * its git.
  */
@@ -84,10 +93,17 @@ export function checks(io = {}) {
   const read = io.read ?? (p => { try { return readFileSync(p, 'utf8'); } catch { return null; } });
   const pm = mac ? 'brew' : packageManager(read('/etc/os-release') ?? '');
   const has = async cmd => (await exec('sh', ['-c', `command -v ${cmd}`])).code === 0;
+  const machine = io.machine ?? { get: k => readMachine()[k], set: setMachine };
+  // the machine config's choice (raw: MACHINE_MEMBER_WINDOWS is the tests' stand-in for members, not this), read when
+  // the question's row runs; until then (the checks run one at a time, in order) unpicked, taken as the default
+  let where = null;
+  const pick = v => { where = v; machine.set('memberWindows', v); };
+  // the other choice, as a picked tool's skip; the doctor (check only) offers none, so it never writes the config
+  const switchTo = (v, label, note) => (io.doctor ? {} : { skip: { label, note, then() { pick(v); return 'members'; } } });
   /**
-   * A Homebrew package as a fix (no sudo: the setup runs it after a yes). brew doesn't ask itself, so what it would do
-   * is listed first, from a dry run, and the fix runs with auto-update off as the dry run did, so it does what was
-   * shown (BREW_ENV). Not installed: `brew install`, undone by `brew uninstall`. Installed: with `upgrade` (git, there
+   * A Homebrew package as a fix (no sudo: the setup runs it after a yes). What it would do is listed first, from a dry run:
+   * brew runs with no terminal (runCommand), so it doesn't ask again itself (T398). Both are the plain command, as the tools' guides give it (D-T394), so the line
+   * above it says Homebrew may update itself first. Not installed: `brew install`, undone by `brew uninstall`. Installed: with `upgrade` (git, there
    * but too old) `brew upgrade`, with no undo, since the package was yours before; otherwise it was missing from PATH,
    * not old (unlinked, or Homebrew's folder off PATH, or an app outside /Applications), so no fix, only `unseen`'s
    * command for you. No list from the dry run (an older Homebrew, or nothing to upgrade): no fix to run unseen, only
@@ -98,15 +114,15 @@ export function checks(io = {}) {
     const had = (await exec('brew', ['list', '--versions', ...args])).code === 0;
     if (had && !upgrade) return { state: 'fail', why: `${why} Homebrew has ${name}, but it isn't where the setup looks:`, steps: [unseen ?? { cmd: `brew link ${pkg}`, note: `or put Homebrew's bin folder on your PATH; then r` }], ...extra };
     const verb = had ? 'upgrade' : 'install';
-    const cmd = `${BREW_ENV.join(' ')} brew ${verb} ${pkg}`;
-    const dry = await exec('env', [...BREW_ENV, 'brew', verb, '--dry-run', ...args]);
+    const cmd = `brew ${verb} ${pkg}`;
+    const dry = await exec('brew', [verb, '--dry-run', ...args]);
     const list = dry.code === 0 && /Would (install|upgrade)/.test(dry.out) ? dry.out.split('\n').filter(l => l.trim()) : null;
     if (!list) {
       const said = had ? `Homebrew's ${name} is installed, and Homebrew has nothing newer to upgrade it to (or can't list what it would do).` : "Homebrew can't list what it would install (an older Homebrew?), so the setup won't run it unseen.";
       return { state: 'fail', why: `${why} ${said} Run it yourself in another terminal, where you see what it does:`, steps: [{ cmd: had ? `brew update && brew upgrade ${pkg}` : `brew install ${pkg}`, note: 'then r' }], ...extra };
     }
     return {
-      state: 'fix', why: had ? `${why} Homebrew has an older ${name}; it upgrades it, no sudo:` : `${why} Homebrew installs it, no sudo:`, cmd, list,
+      state: 'fix', why: had ? `${why} Homebrew has an older ${name}; it upgrades it, no sudo; it may update itself first:` : `${why} Homebrew installs it, no sudo; it may update itself first:`, cmd, list,
       did: had ? `Upgraded ${name} with Homebrew` : `Installed ${name} with Homebrew`, ...had ? {} : { undo: `brew uninstall ${pkg}` }, ...extra,
     };
   };
@@ -238,13 +254,29 @@ export function checks(io = {}) {
         return { state: 'fail', found: 'not found', why: "python3 isn't installed. The launcher uses it to place members' windows:", steps: [{ cmd: installCommand(pm, 'python3'), note: '' }] };
       },
     }],
+    ...mac ? [{
+      // asked once (T393): a machine config that says already isn't asked; the doctor never asks
+      id: 'members', label: 'where members run',
+      async run() {
+        const had = machine.get('memberWindows');
+        if (had === 'hidden' || had === 'windows') { where = had; return { state: 'ok', found: WHERE[had] }; }
+        if (io.doctor) return { state: 'ok', found: 'not set: hidden in tmux, the default' };
+        return {
+          state: 'ask', found: 'not set',
+          why: "Where should your team's sessions run?",
+          options: [{ key: 'a', text: 'Hidden, watched from the board (needs tmux)', short: 'hidden' }, { key: 'b', text: 'Each in its own Ghostty window', short: 'Ghostty windows' }],
+          answer(k) { pick(k === 'b' ? 'windows' : 'hidden'); return { state: 'ok', found: WHERE[where] }; },
+        };
+      },
+    }] : [],
     mac ? {
-      // on a Mac Ghostty is an app, opened with `open -na Ghostty.app` (core/open-window)
+      // on a Mac Ghostty is an app, opened with `open -na Ghostty.app` (core/open-window); needed only for windows
       id: 'terminal', label: 'a terminal (Ghostty)',
       async run() {
+        if (where !== 'windows') return { state: 'skip', found: 'not needed: members run hidden, in tmux' };
         const app = await exec('sh', ['-c', `test -d /Applications/Ghostty.app || test -d '${home}/Applications/Ghostty.app'`]);
         if (app.code === 0) return { state: 'ok', found: 'Ghostty' };
-        return { ...(await brewFix('--cask ghostty', "Ghostty isn't installed. Members open in their own Ghostty windows.", { unseen: { cmd: 'brew reinstall --cask ghostty', note: 'it puts Ghostty.app back in /Applications; then r' } })), found: 'not found', skip: { label: 'go on without it', note: "set `terminal` in the machine config to open members' windows" } };
+        return { ...(await brewFix('--cask ghostty', "Ghostty isn't installed. Members open in their own Ghostty windows.", { unseen: { cmd: 'brew reinstall --cask ghostty', note: 'it puts Ghostty.app back in /Applications; then r' } })), found: 'not found', ...switchTo('hidden', 'run them hidden instead', 'watched from the board, needs tmux') };
       },
     } : {
       id: 'terminal', label: 'a terminal (ghostty or xdg-terminal-exec)',
@@ -257,11 +289,12 @@ export function checks(io = {}) {
       // members run hidden in tmux (T289); without it they open in windows, so a skip goes on as before
       id: 'tmux', label: 'tmux (members run hidden)',
       async run() {
+        if (mac && where === 'windows') return { state: 'skip', found: 'not needed: members open in Ghostty windows' };
         const r = await exec('tmux', ['-V']);
         if (r.code === 0) return { state: 'ok', found: version(r.out, /(\d+\.\d+[a-z]?)/) || 'found' };
         const why = "tmux isn't installed. Members run hidden in it, watched from the board; without it each member opens a window on your screen.";
         const skip = { label: 'go on with windows', note: 'members open in windows' };
-        if (mac) return { ...(await brewFix('tmux', why, { skip })), found: 'not found' };
+        if (mac) return { ...(await brewFix('tmux', "tmux isn't installed. Members run hidden in it, watched from the board.", switchTo('windows', 'use Ghostty windows instead', 'each member in its own window'))), found: 'not found' };
         return { state: 'fail', found: 'not found', why: `${why} Install it:`, steps: [{ cmd: installCommand(pm, 'tmux'), note: 'then r' }], skip };
       },
     },

@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-ignore
-import { ghRepo, parseAuthor, publish, REQUIRED } from "../core/publish.mjs";
+import { ghRepo, MAC_CHECK, MAC_WORKFLOW, parseAuthor, publish, REQUIRED } from "../core/publish.mjs";
 // @ts-ignore
 import { findNames, namesRegex, privateNames } from "../core/private-check.mjs";
 // @ts-ignore
@@ -144,6 +144,35 @@ describe("release publish (T304)", () => {
     expect(pub("for-each-ref")).toBe(refs);
     expect(prs()[0].state).toBe("OPEN");
     expect(ghLog()).not.toMatch(/pr merge|release create/);
+  });
+
+  it("waits for the Mac install check too when the version holds its workflow, and a failed one stops the merge (T398)", () => {
+    // v0.2.0 again, with .github/workflows/mac-install.yml in its tree
+    at(src, "tag", "-d", "v0.2.0");
+    put(src + "/" + MAC_WORKFLOW, "name: Mac install\n");
+    at(src, "add", "-A"); at(src, "commit", "-q", "-m", "the Mac check");
+    at(src, "tag", "-a", "v0.2.0", "-m", `v0.2.0\n\n${NOTES}`);
+    run();
+    const refs = pub("for-each-ref");
+    let r = run({ finish: true });
+    expect(r).toMatchObject({ stage: "pending", checks: { pending: ["Test suite", "Private-data scan", MAC_CHECK] } });
+    // the other two green isn't enough: the Mac's still to come (not reported yet, or running)
+    checks(1, GREEN);
+    expect(run({ finish: true })).toMatchObject({ stage: "pending", did: [], checks: { state: "pending", pending: [MAC_CHECK] } });
+    checks(1, [...GREEN, { name: MAC_CHECK, bucket: "pending", link: "https://x/mac/1" }]);
+    expect(run({ finish: true })).toMatchObject({ stage: "pending", checks: { pending: [MAC_CHECK] } });
+    // failed: nothing merged or tagged, the check named with its link
+    checks(1, [...GREEN, { name: MAC_CHECK, bucket: "fail", link: "https://x/mac/1" }]);
+    r = run({ finish: true });
+    expect(r).toMatchObject({ stage: "failed", did: [], checks: { state: "fail", failed: [{ name: MAC_CHECK, link: "https://x/mac/1" }] } });
+    // skipped (a private repo's run) isn't passed either
+    checks(1, [...GREEN, { name: MAC_CHECK, bucket: "skipping" }]);
+    expect(run({ finish: true })).toMatchObject({ stage: "pending", checks: { pending: [MAC_CHECK] } });
+    expect(pub("for-each-ref")).toBe(refs);
+    expect(ghLog()).not.toMatch(/pr merge|release create/);
+    // all three green: merged, tagged, released
+    checks(1, [...GREEN, { name: MAC_CHECK, bucket: "pass", link: "https://x/mac/1" }]);
+    expect(run({ finish: true }).stage).toBe("published");
   });
 
   it("finish with no PR yet opens nothing; a PR closed unmerged refuses the version", () => {
@@ -365,7 +394,8 @@ describe("release publish (T304)", () => {
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain("pushed v0.3.0's snapshot to release/v0.3.0 on the public repo");
     expect(r.stdout).toContain("the check-in tells you when they finish, then `ringmaster release publish v0.3.0 --finish` merges, tags and releases it");
-    expect(watch()).toEqual({ "v0.3.0": { repo: bare, pr: 1, url: "https://github.com/o/n/pull/1", at: expect.any(String) } });
+    // with the checks publish waits for (T398): this tag has no Mac workflow, so the two
+    expect(watch()).toEqual({ "v0.3.0": { repo: bare, pr: 1, url: "https://github.com/o/n/pull/1", at: expect.any(String), required: REQUIRED } });
     // pending: exit 0, says so
     r = cli("v0.3.0", "--finish");
     expect(r.status, r.stderr).toBe(0);
@@ -462,6 +492,13 @@ describe("the release PR's checks in CI (T309, .github/workflows/release-check.y
     for (const n of REQUIRED) expect(WF).toContain(`    name: ${n}\n`);
   });
 
+  it("the Mac install runs on a PR to main too, under the job name a release requires (T398)", () => {
+    const MAC = fs.readFileSync(ROOT + "/" + MAC_WORKFLOW, "utf8");
+    expect(MAC).toMatch(/^on:\n  push:\n    branches: \[main\]\n  pull_request:\n    branches: \[main\]\n  workflow_dispatch:\n/m);
+    expect(MAC).toContain(`    name: ${MAC_CHECK}\n`);
+    expect(MAC_CHECK).toBe("A new Mac user installs Ringmaster");
+  });
+
   it("pins every action to a full commit, its version in a comment", () => {
     const uses = WF.split("\n").filter(l => /^\s*(- )?uses:/.test(l));
     expect(uses.length).toBe(5);
@@ -534,5 +571,23 @@ describe("the check-in on a release PR (T309)", () => {
     expect(checkin("--ring")).toBe("");
     checks(2, GREEN);
     expect(checkin("--ring")).toBe("");
+    // a failed Mac install (T398) is named the same way, with the PR's link (its page links the run)
+    put(state + "/publishing.json", JSON.stringify({ "v0.4.0": { repo: bare, pr: 3, url: "https://github.com/o/n/pull/3", at: "2026-12-01T00:00:00Z" } }));
+    checks(3, [...GREEN, { name: MAC_CHECK, bucket: "fail", link: "https://x/mac/3" }]);
+    expect(checkin("--ring")).toBe(`release v0.4.0: PR #3's checks failed (${MAC_CHECK}; https://github.com/o/n/pull/3): nothing merged or tagged; tell the designer`);
+    // a release whose publish waits for the Mac check (its stored `required`) doesn't ring "passed" on the two alone:
+    // the Mac job not listed yet is pending, so the ring waits for it (else it rings once, early, and never again)
+    put(state + "/publishing.json", JSON.stringify({ "v0.5.0": { repo: bare, pr: 4, url: "https://github.com/o/n/pull/4", at: "2026-12-01T00:00:00Z", required: [...REQUIRED, MAC_CHECK] } }));
+    checks(4, GREEN);
+    expect(checkin("--ring")).toBe("");
+    checks(4, [...GREEN, { name: MAC_CHECK, bucket: "pending" }]);
+    expect(checkin("--ring")).toBe("");
+    checks(4, [...GREEN, { name: MAC_CHECK, bucket: "pass" }]);
+    expect(checkin("--ring")).toBe("release v0.5.0: PR #4's checks passed: run `ringmaster release publish v0.5.0 --finish` to merge, tag and release it");
+    expect(checkin("--ring")).toBe("");
+    // and one stored before T398 (no `required`) keeps the two
+    put(state + "/publishing.json", JSON.stringify({ "v0.6.0": { repo: bare, pr: 5, url: "https://github.com/o/n/pull/5", at: "2026-12-01T00:00:00Z" } }));
+    checks(5, GREEN);
+    expect(checkin("--ring")).toBe("release v0.6.0: PR #5's checks passed: run `ringmaster release publish v0.6.0 --finish` to merge, tag and release it");
   });
 });

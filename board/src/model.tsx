@@ -2,15 +2,15 @@
 // moves between To do and Queued, and the item dialog. Layouts only arrange these; the cards are ly1/faces.tsx.
 import { StatusCardDialog, type SortableMove } from '@levain/ui-react';
 import { useMemo, useState } from 'react';
-import type { BoardQuestion, BoardState, Decision, Live, Person, Todo } from '../../core/types';
+import type { BoardAction, BoardQuestion, BoardState, Decision, Effort, Live, Person, Todo } from '../../core/types';
 import { DEMO, type Board } from './api';
 import { GoneNote, ItemBody, itemMarkers, KIND, LOOK_WIDTH, PairDialog, type Item, type Slot } from './items';
 import { followSlot, held, slotGone } from './gone';
 import { slotIds } from './viewed';
 import { pairEnded, pairUp } from './pairs';
-import { lastOf } from './apply.mjs';
+import { apply as applyTo, lastOf } from './apply.mjs';
 import { ReleaseDialog, type ReleasePhase } from './Release';
-import { opensRelease, releaseView, shownCut as pickCut, type ReleaseView } from './release';
+import { opensRelease, releaseView, shownCut as pickCut, type ReleaseView } from './release-lists';
 import { StatusLabel } from './ly1/status';
 
 export const tag = (p: Person) => p.who.split(' ')[0] ?? p.who;
@@ -156,12 +156,19 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const archived = allQuestions.filter(q => q.archived && !q.brainstorm).sort(putAway);
   const brainstorms = allQuestions.filter(q => !q.archived && q.brainstorm);
   const brainstormsArchived = allQuestions.filter(q => q.archived && q.brainstorm).sort(putAway);
+  /** The studies (T399), newest first; an older server has none. */
+  const studies = state.studies ?? [];
+  /** The studies this board archived (T400), newest first; they sit under "Archived" at the list's foot. */
+  const studiesArchived = state.studiesArchived ?? [];
+  /** The studies Go ahead or Drop decided (T406), newest first; they fold under "Decided" below the open ones. */
+  const studiesDecided = state.studiesDecided ?? [];
   /** The answers in Your work: answered, not yet put away or back from the archive (core/board/questions.mjs answerOpen). */
   const answered = questions.filter(q => lastOf(q).answer && !q.done && !q.unarchived);
 
-  const answer = (id: string, text: string) => { const w = withAnswers([{ id, text }]); return act({ kind: 'answer', id, text }, w.optimistic, w.revert); };
+  /** `images` (T396): the answer's, which the server keeps beside its words (decisions-answer-images.json) and rings */
+  const answer = (id: string, text: string, images: string[] = []) => { const w = withAnswers([{ id, text }]); return act({ kind: 'answer', id, text, ...(images.length ? { images } : {}) }, w.optimistic, w.revert); };
   /** A pair's one Send (T36): both answers in one action, one ring. */
-  const answerAll = (list: { id: string; text: string }[]) => { const w = withAnswers(list, true); return act({ kind: 'answers', answers: list }, w.optimistic, w.revert); };
+  const answerAll = (list: { id: string; text: string; images?: string[] }[]) => { const w = withAnswers(list, true); return act({ kind: 'answers', answers: list }, w.optimistic, w.revert); };
   const queue = (id: string, before: string | null) => act({ kind: 'queue', id, before }, s => moves.queue(s, id, before));
   const unqueue = (id: string) => act({ kind: 'unqueue', id }, s => moves.unqueue(s, id));
   /** Nudge on a Queued line: to the top, hold cleared, the PM woken */
@@ -200,8 +207,39 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const makeIdea = (id: string, from = id) => act({ kind: 'question', makeIdea: from }, setQ(id, q => ({ ...q, writing: q.writing ?? new Date().toISOString() })));
   // Make a task (T251): the same, its reply queued in Queued, linked; "Writing…" on its own button meanwhile
   const makeTask = (id: string, from = id) => act({ kind: 'question', makeTask: from }, setQ(id, q => ({ ...q, writingTask: q.writingTask ?? new Date().toISOString() })));
-  /** New task (T251): straight to Queued's New, numbered; never in Ideas. */
-  const addTask = (text: string, images: string[] = []) => act({ kind: 'task', text, ...(images.length ? { images } : {}) });
+  /** Make a study (T406): as Make a task, the card queued as research, saying it is a study. */
+  const makeStudy = (id: string, from = id) => act({ kind: 'question', makeStudy: from }, setQ(id, q => ({ ...q, writingStudy: q.writingStudy ?? new Date().toISOString() })));
+  /** Archive and Restore on a study (T400): the page stays where it is; this board's list moves it. */
+  const archiveStudy = (name: string) => act({ kind: 'study-archive', name }, s => {
+    const st = (s.studies ?? []).find(x => x.name === name);
+    return st ? { ...s, studies: (s.studies ?? []).filter(x => x.name !== name), studiesArchived: [{ ...st, archived: new Date().toISOString() }, ...(s.studiesArchived ?? [])] } : s;
+  });
+  const restoreStudy = (name: string) => act({ kind: 'study-unarchive', name }, s => {
+    const st = (s.studiesArchived ?? []).find(x => x.name === name);
+    if (!st) return s;
+    const { archived: _, ...back } = st;
+    return { ...s, studiesArchived: (s.studiesArchived ?? []).filter(x => x.name !== name), studies: [...(s.studies ?? []), back].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)) };
+  });
+  // a study's outcome (T406): Needs work (the words and images ring the PM, the card's round goes up), Go ahead (a
+  // decided.md line; the board then offers New task) and Drop (with its reason, archived); each shown at once, as the
+  // server will have it (the shared apply)
+  const outcome = (a: BoardAction) => act(a, s => (applyTo(s, a) as { state?: BoardState }).state ?? s);
+  const studyNeedsWork = (name: string, text: string, images: string[] = []) => outcome({ kind: 'study-needs-work', name, text, ...(images.length ? { images } : {}) });
+  const studyGo = (name: string, text = '') => outcome({ kind: 'study-go', name, ...(text.trim() ? { text: text.trim() } : {}) });
+  const studyDrop = (name: string, text: string) => outcome({ kind: 'study-drop', name, text });
+  // a brainstorm's conclusion (T406 step 2): the designer's own response marked as the pick, and Close with conclusion
+  // (the line to decided.md, the brainstorm into the archive, closed); shown at once, as the server will have it
+  const pickConclusion = (id: string, from: string) => outcome({ kind: 'brainstorm-pick', id, from });
+  const closeBrainstorm = (id: string, text: string) => outcome({ kind: 'brainstorm-close', id, text });
+  /** New task (T251, T408): straight to Queued's New, numbered; never in Ideas. */
+  const addTask = (text: string, images: string[] = [], pick?: { agent?: 'agy'; model?: string; effort?: Effort }) => act({
+    kind: 'task',
+    text,
+    ...(images.length ? { images } : {}),
+    ...(pick?.agent ? { agent: pick.agent } : {}),
+    ...(pick?.model ? { model: pick.model } : {}),
+    ...(pick?.effort ? { effort: pick.effort } : {}),
+  });
   /** Respond (T105): a response under the thread's last answer, waiting on the PM; the server numbers it. */
   const respond = (id: string, text: string) => act({ kind: 'question', text, followUp: id });
 
@@ -249,9 +287,9 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   ) : (
     <StatusCardDialog id={shown.id} open={dialogOpen} onClose={() => setOpen(null)} number={shown.id} title={shown.title} width={shown.kind === 'look' ? LOOK_WIDTH : undefined}
       kind={{ label: <StatusLabel status={shown.kind === 'decide' && shown.d.blocks ? 'stack-blocks' : 'stack'}>{KIND[shown.kind].label}</StatusLabel> }} markers={itemMarkers(shown)}>
-      <ItemBody key={state.project.name + ' ' + shown.id} item={shown} project={state.project.name} gone={goneNote} answer={async text => { setOpen(null); return answer(shown.id, text); }} />
+      <ItemBody key={state.project.name + ' ' + shown.id} item={shown} project={state.project.name} gone={goneNote} answer={async (text, images) => { setOpen(null); return answer(shown.id, text, images); }} />
     </StatusCardDialog>
   ));
 
-  return { items, slots, todo, queued, fresh, ready, waiting, theirs, working, questions, allQuestions, archived, brainstorms, brainstormsArchived, answered, ask, brainstorm, assess, assessmentOf, questionDone, archive, unarchive, dismissQuestion, makeIdea, makeTask, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, prep, rerun, answer, answerAll, dialog };
+  return { items, slots, todo, queued, fresh, ready, waiting, theirs, working, questions, allQuestions, archived, brainstorms, brainstormsArchived, studies, studiesArchived, studiesDecided, archiveStudy, restoreStudy, studyNeedsWork, studyGo, studyDrop, pickConclusion, closeBrainstorm, answered, ask, brainstorm, assess, assessmentOf, questionDone, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, prep, rerun, answer, answerAll, dialog };
 }

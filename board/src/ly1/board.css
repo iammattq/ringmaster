@@ -203,6 +203,19 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 @media (hover: hover) { .rmb .card:hover { background-image: linear-gradient(var(--rm-hover), var(--rm-hover)); } }
 .rmb .card.is-target { background-color: var(--rm-card-target); box-shadow: var(--rm-edge-target); }
 .rmb .card.dim { opacity: 0.6; }
+/* a study's card (T399, T400): its title is its page's link, stretched over the card so a press anywhere opens it, in a
+   card's text, not a link's colour or underline; its ⋯ (the card's menu) sits above the stretch, shown on hover or focus
+   (always on touch, as .reveal is) */
+.rmb .study-card { position: relative; }
+.rmb .study-card .study-link { color: inherit; text-decoration: none; outline: none; }
+.rmb .study-card .study-link::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.rmb .study-card:has(.study-link:focus-visible) { box-shadow: var(--rm-edge), 0 0 0 2px var(--color-border-focus); }
+.rmb .meta .study-menu { position: relative; z-index: 1; align-self: center; display: inline-flex; padding: 0.125rem; margin: -0.125rem 0; border: 0; border-radius: var(--radius-sm, 0.25rem); background: none; color: var(--color-text-muted); cursor: pointer; }
+.rmb .meta .study-menu:hover { color: var(--color-text-default); background-color: var(--rm-hover); }
+.rmb .meta .study-menu:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; opacity: 1; }
+.rmb .meta .study-menu[aria-expanded="true"] { opacity: 1; }
+/* a study's outcome buttons and their box (T406): above the stretched link, so a press there isn't the page's */
+.rmb .study-card .study-outcomes { position: relative; z-index: 1; padding-top: var(--spacing-xs); }
 
 .rmb .meta { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; font-size: var(--rm-2xs); line-height: 1.5; color: var(--color-text-faint); white-space: nowrap; }
 .rmb .meta > span { overflow: hidden; text-overflow: ellipsis; }
@@ -229,6 +242,8 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 /* a column card shows its title and its line in full, never cut (D241); only a stack card clamps (below) */
 .rmb .title { margin: 0.25rem 0 0; font-size: var(--rm-sm); line-height: 1.5; font-weight: 500; color: var(--color-text-default); overflow-wrap: anywhere; }
 .rmb .body { margin: 0.5rem 0 0; color: var(--color-text-muted); overflow-wrap: anywhere; }
+/* a brainstorm with no conclusion yet (T406 step 2): its line says so quietly */
+.rmb .body.conclusion-none { color: var(--color-text-faint); }
 /* a line that just changed stands at full strength for a moment, then settles back: once, never looped */
 .rmb .body.is-fresh { animation: rm-fade var(--rm-content-in) var(--rm-ease-out) both, rm-settle calc(var(--rm-arrival) * 4) var(--rm-ease-out) both; }
 @keyframes rm-settle { 0%, 40% { color: var(--color-text-default); } 100% { color: var(--color-text-muted); } }
@@ -681,6 +696,8 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 html.dark .rmb [data-fab-content][data-levain-scheme] { --color-surface-canvas: #faf4e7; --rm-add-focus: #716857; }
 html:not(.dark) .rmb [data-fab-content][data-levain-scheme] { --color-surface-canvas: #eef2fa; --rm-add-focus: #62666d; }
 .rmb [data-fab-content] textarea:focus:not([aria-invalid="true"]) { border-color: var(--rm-add-focus); --tw-ring-color: var(--rm-add-focus); }
+.rmb [data-fab-content] [data-task-pick-trigger]:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; box-shadow: none; }
+[data-task-pick-popover] button:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 
 /* Queued's drop box (T134): while an Ideas card in the hand is over Queued with New empty, New holds a box a card's
    height, dashed as the empty Your work is (the board's empty-state style) */

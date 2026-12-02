@@ -1,10 +1,15 @@
 # A new Mac user's whole install path, on GitHub's free macOS runner (T279): Homebrew removed, then install.sh from
 # nothing, the setup's screen, the board, and a member started and stopped. The steps are test/mac-ci/check.sh's; it
 # runs the same in a Linux container (test/mac-ci/linux-container.sh). Nothing here signs in to Claude or needs a secret.
+# It runs on every PR to main too (T398): a release's PR merges only once it passed, beside "Test suite" and
+# "Private-data scan" (core/publish.mjs's required checks, and main's protection). A step that stops printing for 5
+# minutes fails there and then, naming the screen it stalled on (test/mac-ci/drive.py).
 name: Mac install
 
 on:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
   workflow_dispatch:
 

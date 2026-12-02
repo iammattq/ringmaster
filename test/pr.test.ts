@@ -207,4 +207,36 @@ describe("the check-in on a merge PR (T321)", () => {
     checks([{ name: "Test suite", bucket: "pass" }, { name: "Private-data scan", bucket: "pass" }]);
     expect(checkin("--ring")).toBe("");
   });
+
+  it("rings again when a new head's checks pass after an earlier head passed (T387: PR #42's review-3 head never rang)", () => {
+    put(repo + "/.ringmaster/team-status.json", { updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] });
+    put(repo + "/.ringmaster/decisions-answers.json", {});
+    const rec = (head: string) => put(state + "/prs.json", { "feature/t50-dock": { ...(fs.existsSync(state + "/prs.json") ? record()["feature/t50-dock"] : {}), number: 1, url: "https://github.com/o/n/pull/1", repo: "o/proj-dev", head, state: "open" } });
+    rec("abc");
+    put(dir + "/prs.json", [{ number: 1, state: "OPEN", url: "https://github.com/o/n/pull/1", headRefName: "feature/t50-dock", baseRefName: "main" }]);
+    const checkin = (...a: string[]) => spawnSync("node", [CORE + "/checkin.mjs", ...a], { cwd: repo, encoding: "utf8", env: env() }).stdout.trim();
+    const pass = () => put(dir + "/checks/1.json", [{ name: "Test suite", bucket: "pass" }, { name: "Private-data scan", bucket: "pass" }]);
+    const line = "pr feature/t50-dock: PR #1's checks passed (https://github.com/o/n/pull/1): it merges on the designer's answer";
+    checkin();
+    pass();
+    expect(checkin("--ring")).toContain(line);
+    // the member pushes review fixes: a new head, whose checks pass before any check-in sees them pending
+    rec("def");
+    expect(checkin("--ring")).toContain(line);
+    expect(checkin("--ring")).toBe("");
+  });
+
+  it("a snapshot from before T387 (no head) doesn't ring an old pass again", () => {
+    put(repo + "/.ringmaster/team-status.json", { updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] });
+    put(repo + "/.ringmaster/decisions-answers.json", {});
+    put(state + "/prs.json", { "feature/t50-dock": { number: 1, url: "https://github.com/o/n/pull/1", repo: "o/proj-dev", head: "abc", state: "open" } });
+    put(dir + "/prs.json", [{ number: 1, state: "OPEN", url: "https://github.com/o/n/pull/1", headRefName: "feature/t50-dock", baseRefName: "main" }]);
+    put(dir + "/checks/1.json", [{ name: "Test suite", bucket: "pass" }, { name: "Private-data scan", bucket: "pass" }]);
+    const checkin = (...a: string[]) => spawnSync("node", [CORE + "/checkin.mjs", ...a], { cwd: repo, encoding: "utf8", env: env() }).stdout.trim();
+    checkin();
+    const snap = read(state + "/checkin.json");
+    delete snap.pulls["feature/t50-dock"].head;
+    put(state + "/checkin.json", snap);
+    expect(checkin("--ring")).toBe("");
+  });
 });

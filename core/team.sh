@@ -29,11 +29,14 @@
 # WAIT=1 opens the session without starting task work.
 # REPLACE=1 closes the member's open window first (`ringmaster close --force`); without it, team refuses to open a second
 # session in a worktree that has one.
-# MODEL=<id> opens the session on that model; left out, Claude Code's default.
+# MODEL=<id> opens the session on that model; left out, the card's pick (if any) or Claude Code's default.
+# EFFORT=<level> sets the session's effort (low, medium, high, xhigh, max on Claude; low, medium, high, xhigh on agy),
+# overriding the card's pick (T408).
 # PROMPT=<text> replaces the opening prompt (`ringmaster reply --back` resumes a member with the reply as its prompt).
 # AGENT=agy runs the member on Google's Antigravity CLI instead of Claude Code (T235, core/agy-member.mjs): in a slot
-# only, one headless `agy -p` turn per start or resume, with MODEL picking the agy model (default: the strongest Gemini
-# model `agy models` lists). The conversation id is agy's own, recorded by the launcher once its hooks answer. No WAIT.
+# only, one headless `agy -p` turn per start or resume, with MODEL/EFFORT resolved against `agy models` (default: newest
+# Gemini version at medium, or the next effort up). The conversation id is agy's own, recorded by the launcher once its
+# hooks answer. No WAIT.
 # AGY_PAST_FLOOR=<decide id> (T294, D-agyfloor) is the designer's one-off go for this start to run under the 30% allowance
 # floor: the id must be a decide they answered (decided.md, or on the board) and not used before; it's checked here and
 # again by the launcher, which marks it used only when the allowance is under the floor. The run's resumes need no go.
@@ -95,6 +98,11 @@ if ! git -C "$repo" rev-parse --verify -q "refs/heads/main^{commit}" >/dev/null;
 fi
 agent="${AGENT:-claude}"
 case "$agent" in claude|agy) ;; *) echo "ringmaster team: AGENT=$agent isn't an agent here (claude or agy)" >&2; exit 2 ;; esac
+# where the agent/model/effort came from: env (AGENT=/MODEL=/EFFORT=), card (taken.json, T407/T408), or recorded (resume)
+agent_from=""; [ -z "${AGENT:-}" ] || agent_from=env
+model_from=""; [ -z "${MODEL:-}" ] || model_from=env
+effort="${EFFORT:-}"
+effort_from=""; [ -z "${EFFORT:-}" ] || effort_from=env
 dir="$team/$member"
 # A stacked card (T125): its base must be a branch here; an existing branch must already hold it
 from=main
@@ -107,6 +115,69 @@ if [ -n "$base" ]; then
   from="$base"
 fi
 
+# The agent, model and effort with no overrides (T407, T408): a resume (CONTINUE=1, RESUME=<id>) carries on in the
+# agent its conversation was recorded with, on its model unless MODEL says otherwise (as core/reply.mjs does), so a
+# Gemini card's conversation never goes to claude --resume; anything else takes the card's pick from taken.json.
+# AGENT=, MODEL= and EFFORT= override the card; changing the agent via AGENT= drops the card's incompatible model/effort.
+# A Claude model (MODEL=opus…) with no AGENT on a Gemini card or conversation is refused: agy would read it as its own.
+card_agent=""; card_model=""; card_effort=""
+if [ -z "${RESUME:-}" ] && [ "${CONTINUE:-}" != 1 ] && [ "$task" != - ]; then
+  card_pick="$(node "$here/tiers.mjs" pick "$branch" "${given[@]}")" || exit 1
+  { IFS= read -r card_agent || true; IFS= read -r card_model || true; IFS= read -r card_effort || true; } <<<"$card_pick"
+fi
+if [ -z "$agent_from" ]; then
+  if [ -n "${RESUME:-}" ] || [ "${CONTINUE:-}" = 1 ]; then
+    rsid="${RESUME:-}"
+    [ -n "$rsid" ] || rsid="$(node "$here/sessions.mjs" resume "$member" "$branch" "$task")" || exit 1
+    # (its arguments by env: a module path in argv[1] would read as sessions.mjs run as the command)
+    rec="$(TEAM_MOD="$here/sessions.mjs" TEAM_NAME="$member" TEAM_BRANCH="$branch" TEAM_SID="$rsid" node --input-type=module -e '
+      const { TEAM_MOD: mod, TEAM_NAME: name, TEAM_BRANCH: branch, TEAM_SID: sid } = process.env;
+      const { lastAll, recordedFor } = await import(mod);
+      const r = [recordedFor(name, branch), lastAll()[name]].find(x => x?.session === sid);
+      console.log(r?.agent === "agy" ? "agy\t" + (r.model ?? "") : "");')" || exit 1
+    if [ "${rec%%$'\t'*}" = agy ]; then agent=agy; agent_from=recorded; rec_model="${rec#*$'\t'}"; fi
+    what="the conversation $rsid ran on Gemini (agy)"
+  else
+    if [ "$card_agent" = agy ]; then agent=agy; agent_from=card; fi
+    what="the card asks for Gemini"
+  fi
+  if [ "$agent" = agy ] && [ -n "${MODEL:-}" ]; then
+    case "$(printf %s "$MODEL" | tr '[:upper:]' '[:lower:]')" in
+      claude*|opus*|sonnet*|haiku*|fable*|default|best)
+        echo "ringmaster team: MODEL=$MODEL is a Claude model, but $what: AGENT=claude MODEL=$MODEL opens $member on Claude (or leave MODEL out for agy's default Gemini)" >&2; exit 2 ;;
+    esac
+  fi
+  [ "$agent_from" != recorded ] || [ -n "${MODEL:-}" ] || [ -z "$rec_model" ] || MODEL="$rec_model"
+fi
+# Apply the card's model and effort when they belong to the chosen agent and weren't overridden by env
+if [ -z "${RESUME:-}" ] && [ "${CONTINUE:-}" != 1 ] && [ "$task" != - ]; then
+  card_eff_agent="${card_agent:-claude}"
+  if [ "$card_eff_agent" = "$agent" ]; then
+    if [ -z "$model_from" ] && [ -n "$card_model" ]; then MODEL="$card_model"; model_from=card; fi
+    if [ -z "$effort_from" ] && [ -n "$card_effort" ]; then effort="$card_effort"; effort_from=card; fi
+  fi
+fi
+# Validate effort (T408): Claude accepts low/medium/high/xhigh/max; Gemini (agy) refuses max
+if [ -n "$effort" ]; then
+  effort="$(printf %s "$effort" | tr '[:upper:]' '[:lower:]')"
+  case "$effort" in
+    default) effort="" ;;
+    low|medium|high|xhigh) ;;
+    max)
+      if [ "$agent" = agy ]; then
+        if [ "$effort_from" = card ]; then
+          echo "ringmaster team: the card asks for Max effort on Gemini, which agy doesn't offer (available: low, medium, high, xhigh): AGENT=claude EFFORT=max opens $member on Claude, or EFFORT=xhigh overrides it on Gemini" >&2
+        else
+          echo "ringmaster team: EFFORT=max isn't offered for Gemini (agy offers low, medium, high, xhigh): AGENT=claude EFFORT=max opens $member on Claude, or use EFFORT=xhigh" >&2
+        fi
+        exit 2
+      fi
+      ;;
+    *)
+      echo "ringmaster team: EFFORT=$effort isn't a valid effort (expected low, medium, high, xhigh, max)" >&2; exit 2 ;;
+  esac
+fi
+
 # The card's tier (T104): an S card's brief is a paragraph or a short file (core/tiers.mjs small), several make a batch.
 tier=""
 if [ "$task" != - ] && [ -z "${CONTINUE:-}${RESUME:-}${WAIT:-}" ]; then
@@ -114,6 +185,14 @@ if [ "$task" != - ] && [ -z "${CONTINUE:-}${RESUME:-}${WAIT:-}" ]; then
   if [ "$tier" = S ]; then
     smalls="$(node "$here/tiers.mjs" small "$branch" "${given[@]}")" || exit 1
     small_files=(); while IFS= read -r l; do small_files+=("$l"); done <<<"$smalls"
+    # an S brief can't ask for what the S tier skips: a whole test suite (T372, core/brief-checks.mjs small)
+    for f in "${small_files[@]}"; do
+      if ! why="$(node "$here/brief-checks.mjs" small "$f")"; then
+        [ -n "$why" ] || { echo "ringmaster team: the brief check failed on $f" >&2; exit 1; }
+        echo "ringmaster team: $f: $why" >&2
+        exit 1
+      fi
+    done
     task="${small_files[0]}"; task_ref="$(printf '%s, then ' "${small_files[@]}")"; task_ref="${task_ref%, then }"
     [ -n "${MODEL:-}" ] || [ "$agent" = agy ] || MODEL=sonnet
   elif [ ${#given[@]} -gt 1 ]; then
@@ -140,6 +219,13 @@ if [ "$task" != - ] && [ -z "${CONTINUE:-}${RESUME:-}${WAIT:-}" ] && [ "$tier" !
     echo "ringmaster team: $task is missing ${missing[*]}. Start briefs with ringmaster new-task." >&2
     exit 1
   fi
+  # A brief whose Touches names a check file asks for the dry run on every project, or says why it needs none
+  # (D-dryall, T371; core/brief-checks.mjs)
+  if ! why="$(node "$here/brief-checks.mjs" dryall - <<<"$brief")"; then
+    [ -n "$why" ] || { echo "ringmaster team: the brief check failed on $task" >&2; exit 1; }
+    echo "ringmaster team: $task: $why" >&2
+    exit 1
+  fi
 fi
 # One window per member: refuse while a session is open in this worktree, the one the registry started or any other.
 # REPLACE=1 closes the registered one first, busy or not (core/sessions.mjs).
@@ -148,8 +234,19 @@ sessions="$here/sessions.mjs"
 slot=""; if [ "${SLOT:-}" = 1 ] || node "$here/pool.mjs" slot-keep "$member" 2>/dev/null; then slot=1; fi
 # an agy member (T235) runs one headless turn at a time, which only a slot runs; it has no window to wait in
 if [ "$agent" = agy ]; then
-  [ -n "$slot" ] || { echo "ringmaster team: AGENT=agy runs only in a slot (a pool member, or SLOT=1): $member has none" >&2; exit 2; }
-  [ "${WAIT:-}" != 1 ] || { echo "ringmaster team: AGENT=agy has no WAIT: an agy member runs only with a task" >&2; exit 2; }
+  if [ -z "$slot" ]; then
+    case "$agent_from" in
+      card) echo "ringmaster team: the card asks for Gemini, which runs only on a pool member (ringmaster team auto …), and $member isn't one: AGENT=claude opens $member on Claude" >&2 ;;
+      recorded) echo "ringmaster team: $what, which runs only on a pool member, and $member isn't one: AGENT=claude opens $member on Claude, in a new conversation" >&2 ;;
+      *) echo "ringmaster team: AGENT=agy runs only in a slot (a pool member, or SLOT=1): $member has none" >&2 ;;
+    esac
+    exit 2
+  fi
+  if [ "${WAIT:-}" = 1 ]; then
+    if [ "$agent_from" = env ]; then echo "ringmaster team: AGENT=agy has no WAIT: an agy member runs only with a task" >&2
+    else echo "ringmaster team: $what, and an agy member has no WAIT (it runs only with a task): AGENT=claude WAIT=1 opens $member on Claude to wait" >&2; fi
+    exit 2
+  fi
   if [ -n "${AGY_PAST_FLOOR:-}" ]; then node "$here/agy-member.mjs" go "$AGY_PAST_FLOOR" || exit 1; fi
 elif [ -n "${AGY_PAST_FLOOR:-}" ]; then
   echo "ringmaster team: AGY_PAST_FLOOR is a go for a Gemini member's allowance floor: it needs AGENT=agy" >&2; exit 2
@@ -221,10 +318,19 @@ report="$harness/current/core/report.sh"
 first=""; [ ${#read_first[@]} -gt 0 ] && first="$(printf '%s, then ' "${read_first[@]}")"
 full="$project_name-$member"
 prompt="You are $full ($member on the board) on the $project_name team. You are in your own git worktree on branch $branch. Read ${first}$role (your role), then $task_ref (your task). Do the task completely, following your role's rules. Log each finished step with $report progress \"<what>\"; message the PM (session $pm_name) only when done, blocked or with a question."
+# a study (T400): its brief's title or its card says study, so its prompt carries the studies index (every project's,
+# this board's archived ones left out) and the line to read the related ones first; a study-less card's prompt is as it was
+if [ -n "$fresh" ] && [ "$tier" != S ] && [ -n "${brief:-}" ]; then
+  sid_card="$(basename "$task" .md)"; sid_card="${sid_card%%-*}"
+  related="$(node "$here/previews.mjs" related "$data" "$sid_card" <<<"$brief" 2>/dev/null || true)"
+  [ -z "$related" ] || prompt="$prompt
+
+$related"
+fi
 # a small fix (T104): the light path
 if [ "$tier" = S ]; then
   n=${#small_files[@]}; what="your small fix"; [ "$n" -gt 1 ] && what="your $n small fixes, a batch"
-  prompt="You are $full ($member on the board) on the $project_name team. You are in your own git worktree on branch $branch. Read ${first}$role (your role), then $task_ref ($what). This is a small fix (tier S): stay inside each fix's Touches, one commit per fix with its code first (\"T110: …\"), run only the touched tests (on the PC through ringmaster heavy) and the typecheck (through ringmaster laptop), no whole suite, and write a short report (what changed, the files, the check results) as your role says. The PM's reviewer reads the diff against each fix's Done = line. Message the PM (session $pm_name) only when done, blocked or with a question."
+  prompt="You are $full ($member on the board) on the $project_name team. You are in your own git worktree on branch $branch. Read ${first}$role (your role), then $task_ref ($what). This is a small fix (tier S): stay inside each fix's Touches, one commit per fix with its code first (\"T110: …\"), run only the touched tests (on the PC through ringmaster heavy) and the typecheck (through ringmaster laptop), no whole suite, and write a short report (what changed, the files, the check results) as your role says. The PM's reviewer reads the diff against each fix's Done = line. Log each finished step with $report progress \"<what>\"; message the PM (session $pm_name) only when done, blocked or with a question (run $report done, blocked or question first)."
 fi
 
 tools=(
@@ -254,15 +360,33 @@ fi
 # The window runs claude through a small wrapper so an early exit shows its error instead of the
 # window vanishing.
 model=(); [ -n "${MODEL:-}" ] && model=(--model "$MODEL")
+effort_flag=(); [ -n "${effort:-}" ] && effort_flag=(--effort "$effort")
 # The team's hooks (core/settings/team-settings.json), from the harness copy so a merge to main reaches them.
 settings=(); hs="$harness/current/core/settings/team-settings.json"
 [ -f "$hs" ] && settings=(--settings "$hs")
 # The mailbox (T101): a mod that puts the PM's replies in as the member's next prompt while it sits idle between turns.
 mailbox=(); [ -d "$harness/current/mailbox" ] && mailbox=(--plugin-dir "$harness/current/mailbox")
-cmd=(claude "${cont[@]}" "${model[@]}" "${settings[@]}" "${mailbox[@]}" --name "$full" --permission-mode auto --allowedTools "${tools[@]}" -- "$prompt")
-# an agy member (T235): its launcher runs the turn (the allowance, the hooks, agy, the heartbeat, the conversation id),
-# from the harness copy as Claude's hooks are; a resume names agy's conversation
+cmd=(claude "${cont[@]}" "${model[@]}" "${effort_flag[@]}" "${settings[@]}" "${mailbox[@]}" --name "$full" --permission-mode auto --allowedTools "${tools[@]}" -- "$prompt")
+# an agy member (T235, T408): its launcher runs the turn (the allowance, the hooks, agy, the heartbeat, the conversation
+# id), from the harness copy as Claude's hooks are; a resume names agy's conversation. When a card or env specifies a
+# base model or effort, resolve <model>-<effort> against `agy models` first.
 if [ "$agent" = agy ]; then
+  need_resolve=""
+  if [ -n "${effort:-}" ]; then
+    need_resolve=1
+  elif [ -n "${MODEL:-}" ]; then
+    case "$(printf %s "$MODEL" | tr '[:upper:]' '[:lower:]')" in
+      *-low|*-medium|*-high|*-xhigh|*-max) ;;
+      *) need_resolve=1 ;;
+    esac
+  fi
+  if [ -n "$need_resolve" ]; then
+    res_args=()
+    [ -n "${MODEL:-}" ] && res_args+=(--model "$MODEL")
+    [ -n "${effort:-}" ] && res_args+=(--effort "$effort")
+    resolved="$(node "$here/agy-member.mjs" resolve "${res_args[@]}")" || exit 2
+    model=(--model "$resolved")
+  fi
   acore="$harness/current/core"; [ -f "$acore/agy-member.mjs" ] || acore="$here"
   conv=(); [ "${CONTINUE:-}" = 1 ] && conv=(--conversation "$sid")
   go=(); [ -z "${AGY_PAST_FLOOR:-}" ] || go=(--past-floor "$AGY_PAST_FLOOR")

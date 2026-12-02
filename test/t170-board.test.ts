@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it } from "vitest";
 import { apply as typed } from "../board/src/apply.mjs";
 import { DeployActions, deployWords, ReleaseActions } from "../board/src/Release";
-import { releaseView } from "../board/src/release";
+import { releaseView } from "../board/src/release-lists";
 import { day } from "../board/src/time";
 import fx from "../board/e2e/fixture/releases.json";
 
