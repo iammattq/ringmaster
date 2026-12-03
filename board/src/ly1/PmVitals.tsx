@@ -17,10 +17,11 @@
 // hidden member's card has it (faces.tsx WatchButton): it opens WatchPanel on the PM's screen.
 import { formatSpan } from '@levain/ui-react';
 import { useEffect, useState } from 'react';
-import type { PmVitals as Vitals } from '../../../core/types';
+import type { Harnesses, PmConfig, PmVitals as Vitals } from '../../../core/types';
 import { dollars, PM_STATE, restartView } from '../vitals';
 import { contextOf, PmContextRing } from './context';
 import { WatchButton } from './faces';
+import { PmHarnessPicker, type OnSwitchPm } from './PmHarnessPicker';
 import { RestartPm, type OnRestart, type Refused } from './RestartPm';
 import { StatusIcon } from './status';
 
@@ -38,7 +39,9 @@ function sentence(pm: Vitals, time: string) {
 }
 
 /** The strip's head: "PM" and its vitals, the button opening the PM's dialog; Restart PM at the right end when it shows. */
-export function PmHead({ pm, onOpen, onRestart, onForce, onWatch }: { pm: Vitals | null; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart; onWatch?: () => void }) {
+export function PmHead({ pm, pmConfig, harnesses, onOpen, onRestart, onForce, onWatch, onSwitchHarness }: {
+  pm: Vitals | null; pmConfig?: PmConfig; harnesses?: Harnesses; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart; onWatch?: () => void; onSwitchHarness?: OnSwitchPm
+}) {
   const now = useNow();
   const [refused, onRefused] = useState<Refused>(null);
   const dot = <span aria-hidden className="text-[var(--color-text-faint)]">·</span>;
@@ -48,6 +51,7 @@ export function PmHead({ pm, onOpen, onRestart, onForce, onWatch }: { pm: Vitals
         <button type="button" className="pm-open" onClick={onOpen} aria-haspopup="dialog" aria-label="The PM">
           <StatusIcon status="idle" decorative /><span className="pm-name">PM</span>
         </button>
+        {onSwitchHarness && <PmHarnessPicker pm={null} pmConfig={pmConfig} harnesses={harnesses} onSwitch={onSwitchHarness} />}
         {onWatch && <WatchButton who="the PM" onWatch={onWatch} />}
       </div>
     );
@@ -67,6 +71,7 @@ export function PmHead({ pm, onOpen, onRestart, onForce, onWatch }: { pm: Vitals
         {pm.tokens ? <>{dot}<PmContextRing n={pm.tokens} /></> : null}
         {pm.cost != null && !restartShows ? <>{dot}<span data-pm-cost className="tabular-nums">{dollars(pm.cost)}</span></> : null}
       </span>
+      {onSwitchHarness && <PmHarnessPicker pm={pm} pmConfig={pmConfig} harnesses={harnesses} onSwitch={onSwitchHarness} />}
       {onWatch && <WatchButton who="the PM" onWatch={onWatch} />}
       <span className="pm-head-end"><RestartPm pm={pm} now={now} short onRestart={onRestart} onForce={onForce} refused={refused} onRefused={onRefused} /></span>
     </div>

@@ -15,8 +15,8 @@ import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
 import { Clock, Moon, Sun } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { BoardQuestion, BoardState, Live, Releases, Study, Todo } from '../../../core/types';
-import { DEMO, type Board as BoardApi } from '../api';
+import type { BoardQuestion, BoardState, Live, Releases, Study, Todo, WorkerHarness } from '../../../core/types';
+import { DEMO, pastCards, type Board as BoardApi } from '../api';
 import { reloadIfReady } from '../update';
 import { useOpenRequests } from '../notifications';
 import { Completed } from '../Completed';
@@ -533,7 +533,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const progressBody = (
     <>
       {/* the PM's strip (T137): its vitals and its last 5 status lines, no card shape */}
-      <PmStrip log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce}
+      <PmStrip log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses}
+        onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} onSwitchHarness={board.switchPmHarness}
         onWatch={state.hidden?.includes(PM_WATCH) ? () => setWatching(PM_WATCH) : undefined} />
       {agents.map((a, i) => (
         <TapCard key={a.who} id={a.ticket ?? a.who} i={i} morph={morphId('agent-' + a.who)} open={openAgent === a.who} onOpen={() => setOpenAgent(a.who)} label={`${a.who}: ${a.title}`}>
@@ -664,11 +665,17 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // New task, New idea and New question (T259, D-T259menu): the add menu at the board's bottom-right (AddMenu.tsx)
   const addMenu = (
     <AddMenu project={state.project.name} addTask={m.addTask} ask={m.ask} brainstorm={m.brainstorm} preset={preset}
+      pm={pm} pmConfig={state.pmConfig}
       addIdea={(text, images) => board.act({ kind: 'todo', text, ...(images.length ? { images } : {}) })} />
   );
-  // the worker count (MP1): ends the In progress head, on the phone too (T109)
+  // the worker count (MP1) and default worker harness (T414): ends the In progress head, on the phone too (T109)
   const savePool = (size: number) => void board.act({ kind: 'pool', size }, s => ({ ...s, pool: size }));
-  const poolButton = <PoolSettings pool={state.pool ?? 4} onSave={savePool} />;
+  const saveWorkerHarness = (harness: WorkerHarness) => void board.act({ kind: 'worker-harness', harness }, s => ({ ...s, workerHarness: harness }));
+  const poolButton = (
+    <PoolSettings pool={state.pool ?? 4} onSave={savePool}
+      workerHarness={state.workerHarness ?? 'pm'} onSaveHarness={saveWorkerHarness}
+      harnesses={state.harnesses} pmHarness={pm?.harness ?? state.pmConfig?.harness ?? 'claude'} />
+  );
   const answerOpen = m.allQuestions.find(q => q.id === openAnswer) ?? null;
   const shownAnswer = m.allQuestions.find(q => q.id === shownAnswerId) ?? null;
   // an Ask answer closed (T406 step 3): read, so it leaves Your work and folds to a line in Ask, on every screen (the
@@ -722,7 +729,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const glyphs: Status[] = ['todo', 'queued', agents.some(a => a.ring === 'active') ? 'active' : 'idle'];
   // the three columns' heads, the same on desktop and the phone (T109); each with its cards
   const columns: (ColumnSpec & { body: ReactNode })[] = [
-    { title: LEFT_TITLE, glyph: glyphs[0]!, count: counts[0]!, body: g('Ideas', todoBody) },
+    { title: LEFT_TITLE, glyph: glyphs[0]!, count: counts[0]!, body: g('Ideas', todoBody), hideCount: true },
     { title: 'Queued', glyph: glyphs[1]!, count: counts[1]!, body: g('Queued', queuedBody) },
     { title: 'In progress', glyph: glyphs[2]!, count: counts[2]!, pool: state.pool ?? 4, marks, action: poolButton, body: g('In progress', progressBody) },
   ];
@@ -785,7 +792,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       ) : tab === 'metrics' ? (
         <main className="px-lg py-md"><div className="mx-auto max-w-5xl"><Guard where="Metrics" reset={state}><Metrics list={state.metrics ?? []} lines={state.completed.lines} /></Guard></div></main>
       ) : (
-        <main className="px-lg py-md"><div className="mx-auto max-w-5xl"><Guard where="Releases" reset={state}><Completed data={state.completed} releases={state.releases} onRelease={m.openRelease} onDeploy={m.deployGo} /></Guard></div></main>
+        <main className="px-lg py-md"><div className="mx-auto max-w-5xl"><Guard where="Releases" reset={state}><Completed data={state.completed} releases={state.releases} onRelease={m.openRelease} onDeploy={m.deployGo} loadPast={pastCards} /></Guard></div></main>
       )}
       </ProjectWipe>
       {overlays}
@@ -943,7 +950,7 @@ function Phone({ state, picker, bell, themeButton, overlays, columns, tab, setTa
           <button type="button" onClick={() => setTab('work')} className="type-caption pb-xs text-[var(--color-text-muted)]">← Work board</button>
           {tab === 'metrics'
             ? <Guard where="Metrics" reset={state}><Metrics list={state.metrics ?? []} lines={state.completed.lines} /></Guard>
-            : <Guard where="Releases" reset={state}><Completed data={state.completed} releases={state.releases} onRelease={onRelease} onDeploy={onDeploy} /></Guard>}
+            : <Guard where="Releases" reset={state}><Completed data={state.completed} releases={state.releases} onRelease={onRelease} onDeploy={onDeploy} loadPast={pastCards} /></Guard>}
         </main>
       )}
       </ProjectWipe>

@@ -17,6 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { HARNESS } from "./paths.mjs";
 import { proc } from "./proc.mjs";
 
 const file = (state) => `${state}/pm-restart.json`;
@@ -70,11 +71,17 @@ export function stuckOf(prompt, r, now = Date.now()) {
  *  PATH without reading another process's environment (macOS has no /proc/<pid>/environ); and, when it runs in its tmux
  *  session (T346), `tmux: { server, session }`, for the board's Watch (core/board/screen.mjs). */
 export const pmFile = (state) => `${state}/pm.json`;
-/** Records the PM's Claude-to-be: `pid` (ringmaster pm's shell, which execs claude in place), its start time and PATH,
- *  and its tmux session when it has one. */
-export function recordPm(state, pid, pathVar, p = proc, tmux = null) {
+/** Records the PM's process: `pid` (ringmaster pm's shell, which execs claude or pm-agy in place), its start time and PATH,
+ *  its harness ("claude" | "agy"), and its tmux session when it has one. */
+export function recordPm(state, pid, pathVar, p = proc, tmux = null, extra = {}) {
   fs.mkdirSync(state, { recursive: true });
-  writeJson(pmFile(state), { pid, start: p.start(pid), path: pathVar, ...(tmux ? { tmux } : {}), at: new Date().toISOString() });
+  const harness = extra?.harness || "claude";
+  writeJson(pmFile(state), {
+    pid, start: p.start(pid), path: pathVar, harness,
+    ...(extra?.model ? { model: extra.model } : {}),
+    ...(tmux ? { tmux } : {}),
+    at: new Date().toISOString(),
+  });
 }
 /** T346: the PM's tmux session from `ringmaster pm`'s environment: RINGMASTER_PM_TMUX "<server> <session>" (set as it
  *  re-ran itself in tmux), and only inside tmux (TMUX set): else null. */
@@ -94,6 +101,30 @@ export function pmProcess(pid, project, pmName, state, p = proc) {
   const info = p.info(pid);
   if (!info) return `The PM's Claude (pid ${pid}) is gone`;
   const cwd = p.cwd(pid);
+  const rec = readJson(pmFile(state), null);
+  const recMatches = rec?.pid === Number(pid) && rec.start === info.start;
+  // Non-Claude PM (e.g. agy via core/pm-agy.mjs): verified by pm.json pid+start+harness, argv, and project cwd
+  if (recMatches && rec.harness && rec.harness !== "claude") {
+    if (rec.harness === "codex") {
+      const name = "pm-codex.mjs";
+      const local = path.join(path.dirname(fileURLToPath(import.meta.url)), name);
+      const releases = path.join(HARNESS, "releases") + path.sep;
+      const target = `(?:${escRe(local)}|${escRe(releases)}[^/ ]+/core/${escRe(name)})`;
+      const argv = info.argv;
+      const verified = Array.isArray(argv) && argv.length
+        ? path.basename(argv[0]) === "node" && new RegExp(`^${target}$`).test(argv[1]) && argv[2] === "run"
+        : new RegExp(`^(?:[^ ]*/)?node ${target} run(?: |$)`).test(info.args ?? "");
+      if (verified && cwd && path.resolve(cwd) === path.resolve(project)) return { path: "" };
+      return `pid ${pid} does not match the installed Codex PM launcher in ${project}`;
+    }
+    const script = "pm-agy.mjs";
+    const matches = Array.isArray(info.argv) && info.argv.length
+      ? info.argv.some(a => path.basename(a) === script)
+      : new RegExp(`(^|[ /])${escRe(script)}( |$)`).test(info.args ?? "");
+    if (!matches || path.resolve(cwd || "/nowhere") !== path.resolve(project))
+      return `pid ${pid} doesn't look like the PM (${rec.harness} in ${project}), so the board won't end it: end it in its window`;
+    return { path: typeof rec.path === "string" ? rec.path : "" };
+  }
   // the arguments themselves where the system gives them (Linux, T271), so the text inside another argument never
   // counts; macOS's ps gives one line, matched by words
   const argv = info.argv;
@@ -102,8 +133,7 @@ export function pmProcess(pid, project, pmName, state, p = proc) {
     : new RegExp(`(^| )--name(=| )${escRe(pmName)}( |$)`).test(info.args);
   if (!p.isClaude(pid) || path.resolve(cwd || "/nowhere") !== path.resolve(project) || !named)
     return `pid ${pid} doesn't look like the PM's Claude (claude --name ${pmName} in ${project}), so the board won't end it: end it in its window`;
-  const rec = readJson(pmFile(state), null);
-  return { path: rec?.pid === Number(pid) && rec.start === info.start && typeof rec.path === "string" ? rec.path : "" };
+  return { path: recMatches && typeof rec.path === "string" ? rec.path : "" };
 }
 
 /** The window opener (T271). */
@@ -184,8 +214,11 @@ async function steps(o, w, rec) {
 }
 
 if (isMain(import.meta.url)) {
-  // ringmaster pm, just before it execs claude: node core/pm-restart.mjs record <state> <pid>
+  // ringmaster pm, just before it execs claude or pm-agy: node core/pm-restart.mjs record <state> <pid>
   const [cmd, state, pid] = process.argv.slice(2);
   if (cmd !== "record" || !state || !Number(pid)) { console.error("usage: pm-restart.mjs record <state> <pid>"); process.exit(2); }
-  recordPm(state, Number(pid), process.env.PATH ?? "", proc, pmTmuxOf(process.env));
+  recordPm(state, Number(pid), process.env.PATH ?? "", proc, pmTmuxOf(process.env), {
+    harness: process.env.RINGMASTER_PM_HARNESS || "claude",
+    model: process.env.RINGMASTER_PM_MODEL || undefined,
+  });
 }

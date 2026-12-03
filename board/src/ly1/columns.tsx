@@ -28,7 +28,8 @@ export function Count({ n, pool, className = '', inherit }: { n: number; pool?: 
 }
 
 export interface ColumnSpec {
-  title: string; glyph: Status; count: number; pool?: number; you?: boolean; marks?: ReactNode; action?: ReactNode
+  /** `hideCount`: no number on the head (D-T406count: Ideas' Open line gives its counts); its phone pill and closed rail keep it */
+  title: string; glyph: Status; count: number; pool?: number; you?: boolean; marks?: ReactNode; action?: ReactNode; hideCount?: boolean
 }
 
 /**
@@ -41,10 +42,10 @@ export interface ColumnSpec {
  * section for board.css and the checks. The phone's columns have the same head (T109): its pill is only an icon and a
  * count.
  */
-export function Column({ title, glyph, count, pool, you, marks, action, children }: ColumnSpec & { children: ReactNode }) {
+export function Column({ title, glyph, count, pool, you, marks, action, hideCount, children }: ColumnSpec & { children: ReactNode }) {
   return (
     <LevainColumn className="column" title={title} icon={<ColumnGlyph status={glyph} title={title} />}
-      count={<Count n={count} pool={pool} className={you && count > 0 ? 'you' : ''} />} marks={marks} action={action}>
+      count={hideCount ? undefined : <Count n={count} pool={pool} className={you && count > 0 ? 'you' : ''} />} marks={marks} action={action}>
       {children}
     </LevainColumn>
   );

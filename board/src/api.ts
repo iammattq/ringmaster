@@ -2,7 +2,7 @@
 // The page never writes files; every change is an action the server applies, rings the doorbell for, and answers with
 // the new state.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActionReply, BoardAction, BoardState, DoneLine, Live, LiveMessage, PmVitals, Releases, Run, UploadReply } from '../../core/types';
+import type { ActionReply, BoardAction, BoardState, DoneLine, Live, LiveMessage, PastCard, PmVitals, Releases, Run, UploadReply } from '../../core/types';
 /** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan, its run items. */
 type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases; runs: Run[] };
 import { apply, pmAnswer } from './apply.mjs';
@@ -285,6 +285,8 @@ export type Board = {
   restartPm: () => Promise<string>;
   /** Restart anyway (T172): "" when the board took it, else why not. */
   restartPmForce: () => Promise<string>;
+  /** Switch PM harness/model/effort (`pm-harness` action): "" when the board took it, else why not. */
+  switchPmHarness: (pick: { harness: 'claude' | 'agy' | 'codex'; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; restart?: boolean }) => Promise<string>;
   /** Silence (T187): `key`'s repeat alerts stop for an hour, four, until 08:00, or start again (off); the item stays.
    *  "" when the board took it, else why not. */
   silence: (key: string, choice: Silence) => Promise<string>;
@@ -473,6 +475,23 @@ export function useBoard(): Board {
   }, []);
   const restartPm = useCallback(() => restartAction('restart'), [restartAction]);
   const restartPmForce = useCallback(() => restartAction('pm-restart-force'), [restartAction]);
+  const switchPmHarness = useCallback(async (pick: { harness: 'claude' | 'agy' | 'codex'; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; restart?: boolean }): Promise<string> => {
+    const body = { kind: 'pm-harness', ...pick } satisfies BoardAction;
+    if (DEMO) {
+      if (!current.current) return 'no board state';
+      const r = apply(current.current, body) as { state?: BoardState; error?: string };
+      if (!r.state) return r.error ?? 'refused';
+      current.current = r.state;
+      setState(r.state);
+      return '';
+    }
+    try {
+      const r = await fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const reply = (await r.json()) as ActionReply;
+      if (isState(reply.state)) setState(reply.state);
+      return reply.ok ? '' : reply.error;
+    } catch (e) { return String(e); }
+  }, []);
 
   const dismissLost = useCallback(() => setLost(null), []);
   const silence = useCallback(async (key: string, choice: Silence): Promise<string> => {
@@ -497,7 +516,7 @@ export function useBoard(): Board {
     void fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'viewed', ids } satisfies BoardAction), signal: timeout(ACTION_TIMEOUT_MS) }).catch(() => {});
   }, []);
 
-  return { state, live, connected, loaded, error, lost, dismissLost, act, restartPm, restartPmForce, silence, view, switching: target };
+  return { state, live, connected, loaded, error, lost, dismissLost, act, restartPm, restartPmForce, switchPmHarness, silence, view, switching: target };
 }
 
 /** The preview's Restart PM (no server, no PM): `?restartrefuse` refuses as a member's open question would; else the
@@ -611,3 +630,18 @@ export async function openTerminal(member: string): Promise<{ ok: boolean; error
 /** The board is open on the laptop itself (not the phone through tailscale serve): Open terminal shows. Not [::1]: the
  *  server listens on 127.0.0.1 only. */
 export const onLaptop = () => ['localhost', '127.0.0.1'].includes(location.hostname);
+
+/** Every past card with its outcome and why (T406 step 4, GET /api/past): the Releases page's search. Asked once a page
+ *  load for each project, at the search's first letter, not with the board state (~92 KB on ringmaster's data); a
+ *  failed ask is asked again at the next letter. The preview build has none. */
+const pasts = new Map<string, Promise<PastCard[]>>();
+export function pastCards(): Promise<PastCard[]> {
+  const key = project();
+  const had = pasts.get(key);
+  if (had) return had;
+  const asked: Promise<PastCard[]> = DEMO ? Promise.resolve([])
+    : fetch('/api/past' + q(), { signal: timeout(LOAD_TIMEOUT_MS) }).then(r => r.json()).then((r: { past?: PastCard[] }) => (Array.isArray(r.past) ? r.past : []));
+  asked.catch(() => pasts.delete(key));
+  pasts.set(key, asked);
+  return asked;
+}

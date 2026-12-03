@@ -1,7 +1,7 @@
 {
   "disableClaudeAiConnectors": true,
   "permissions": {
-    "allow": ["Bash(ringmaster checkin)", "Bash(ringmaster merge *)", "Bash(ringmaster done *)", "Bash(ringmaster next *)", "Bash(ringmaster looks *)", "Bash(ringmaster status *)", "Bash(ringmaster answer *)", "Bash(ringmaster reply *)", "Bash(git merge --no-ff feature/*)"]
+    "allow": ["Bash(ringmaster checkin)", "Bash(ringmaster guide *)", "Bash(ringmaster merge *)", "Bash(ringmaster done *)", "Bash(ringmaster next *)", "Bash(ringmaster looks *)", "Bash(ringmaster status *)", "Bash(ringmaster answer *)", "Bash(ringmaster reply *)", "Bash(git merge --no-ff feature/*)"]
   },
   "hooks": {
     "Stop": [

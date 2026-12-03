@@ -319,6 +319,11 @@ try {
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         if (overflow > 0) errors.push(`${width} ${theme}: page is ${overflow}px wider than the viewport`);
         const tag = motion === 'reduce' ? '-still' : '';
+        if (!heroOnly && motion !== 'reduce') {
+          const view = path.join(out, `view-${width}-${theme}.png`);
+          await page.screenshot({ path: view });
+          console.log(view);
+        }
         const hero = path.join(out, `hero-${width}-${theme}${tag}.png`);
         await page.locator('header.hero').screenshot({ path: hero });
         console.log(hero);

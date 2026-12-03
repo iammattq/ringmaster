@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { imageKind } from "../core/board/actions.mjs";
+import { augmentedPath } from "../core/pm-config.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
 let dir: string, repo: string, child: ChildProcess | null, port: number;
@@ -1251,7 +1252,7 @@ describe("the PM's vitals for the header (T31)", () => {
   it("working: since the turn began, with the newest reply's context (a sub-agent's reply doesn't count)", async () => {
     session();
     transcript([usage(90_000), usage(142_000), usage(400_000, { isSidechain: true }), { type: "user" }]);
-    expect(await state()).toEqual({ state: "working", since: 1_700_000_000_000, tokens: 142_000, cost: 0, compactions: 0, restart: null });
+    expect(await state()).toEqual({ state: "working", since: 1_700_000_000_000, harness: "claude", tokens: 142_000, cost: 0, compactions: 0, restart: null });
   });
   it("idle, and since when; the pulse carries the change with no data file touched", async () => {
     session();
@@ -1264,7 +1265,7 @@ describe("the PM's vitals for the header (T31)", () => {
     session({ status: "idle", statusUpdatedAt: 1_700_000_600_000 });
     transcript([usage(142_000), usage(260_000)]);
     await until(() => got.some(m => m.type === "pulse" && m.live.pm?.state === "idle"));
-    expect(got.filter(m => m.type === "pulse").at(-1).live.pm).toEqual({ state: "idle", since: 1_700_000_600_000, tokens: 260_000, cost: 0, compactions: 0, restart: null });
+    expect(got.filter(m => m.type === "pulse").at(-1).live.pm).toEqual({ state: "idle", since: 1_700_000_600_000, harness: "claude", tokens: 260_000, cost: 0, compactions: 0, restart: null });
     ws.close();
   });
   it("waiting on you: only the PM's own session at a permission prompt, since the prompt", async () => {
@@ -1273,7 +1274,7 @@ describe("the PM's vitals for the header (T31)", () => {
     expect((await state()).state).toBe("working");
     put(prompts() + "/claude-s1.json", { pid: sleeper.pid, state: "waiting", since: 1_700_000_100 });
     // at it for over 5 minutes, so stuck too (T172), waiting on nothing the transcript names
-    expect(await state()).toEqual({ state: "waiting", since: 1_700_000_100_000, tokens: null, cost: null, compactions: 0, restart: null, stuck: { why: "prompt", since: 1_700_000_100_000, what: "", dialog: false, handoffAt: null } });
+    expect(await state()).toEqual({ state: "waiting", since: 1_700_000_100_000, harness: "claude", tokens: null, cost: null, compactions: 0, restart: null, stuck: { why: "prompt", since: 1_700_000_100_000, what: "", dialog: false, handoffAt: null } });
     put(prompts() + "/claude-s1.json", { pid: sleeper.pid, state: "working", since: 1_700_000_200 });
     expect((await state()).state).toBe("working");
   });
@@ -1288,7 +1289,7 @@ describe("the PM's vitals for the header (T31)", () => {
     session({ statusUpdatedAt: undefined });
     expect(await state()).toBeNull();
     session();
-    expect(await state()).toEqual({ state: "working", since: 1_700_000_000_000, tokens: null, cost: null, compactions: 0, restart: null });
+    expect(await state()).toEqual({ state: "working", since: 1_700_000_000_000, harness: "claude", tokens: null, cost: null, compactions: 0, restart: null });
     transcript([{ type: "user" }]);
     expect((await state()).tokens).toBeNull();
   });
@@ -1390,13 +1391,13 @@ describe("the PM's vitals for the header (T31)", () => {
       // pressed again while it runs: refused
       expect((await act({ kind: "pm-restart-force" })).json.error).toBe("A restart is already running");
       await until(() => !alive());
-      // the window (core/open-window, T271): systemd-run --user outside the board, in the project, with the PM's own
-      // PATH, the terminal running ringmaster pm
+      // the window (core/open-window, T271): systemd-run --user outside the board, in the project, with the board's
+      // augmented PATH (not pm.json's untrusted path), the terminal running ringmaster pm
       await until(() => fs.existsSync(dir + "/systemd-run.args"));
       const args = fs.readFileSync(dir + "/systemd-run.args", "utf8").trim().split("\n");
       expect(args.slice(0, 4)).toEqual(["--user", "--quiet", "--collect", "--unit"]);
       expect(args[4]).toMatch(/^proj-pm-\d+$/);
-      expect(args.slice(5)).toEqual([`--working-directory=${repo}`, "--setenv=PATH=/pm/bin:/usr/bin:/bin", "ghostty", `--working-directory=${repo}`, "-e", dir + "/h/current/bin/ringmaster", "pm"]);
+      expect(args.slice(5)).toEqual([`--working-directory=${repo}`, `--setenv=PATH=${augmentedPath()}`, "ghostty", `--working-directory=${repo}`, "-e", dir + "/h/current/bin/ringmaster", "pm"]);
       // no PM session until the fresh one is live: the vitals say down, with the step
       await until(async () => (await state())?.restart?.step === "opening");
       expect(await state()).toMatchObject({ state: "down", tokens: null, cost: null, restart: { step: "opening", forced: true } });

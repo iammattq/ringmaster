@@ -233,8 +233,8 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   // (the line to decided.md, the brainstorm into the archive, closed); shown at once, as the server will have it
   const pickConclusion = (id: string, from: string) => outcome({ kind: 'brainstorm-pick', id, from });
   const closeBrainstorm = (id: string, text: string) => outcome({ kind: 'brainstorm-close', id, text });
-  /** New task (T251, T408): straight to Queued's New, numbered; never in Ideas. */
-  const addTask = (text: string, images: string[] = [], pick?: { agent?: 'agy'; model?: string; effort?: Effort }) => act({
+  /** New task (T251, T408, T414): straight to Queued's New, numbered; never in Ideas. */
+  const addTask = (text: string, images: string[] = [], pick?: { agent?: 'claude' | 'agy'; model?: string; effort?: Effort }) => act({
     kind: 'task',
     text,
     ...(images.length ? { images } : {}),

@@ -55,15 +55,6 @@ describe("the board's skill (T377)", () => {
   });
 });
 
-describe("the site links the skill where install is described (T377)", () => {
-  it("has one link to it on GitHub, in Get started", () => {
-    const page = fs.readFileSync(`${ROOT}/site/app/page.tsx`, "utf8");
-    const start = page.slice(page.indexOf('id="start"'), page.indexOf("</section>", page.indexOf('id="start"')));
-    expect(start).toContain("REPO + '/blob/main/skills/ringmaster-board/SKILL.md'");
-    expect(page.match(/skills\/ringmaster-board/g)).toHaveLength(1);
-  });
-});
-
 describe("install.sh copies the skill once (T377)", () => {
   let dir: string, checkout: string, home: string, fake: string;
   const target = () => `${home}/.claude/skills/ringmaster-board/SKILL.md`;

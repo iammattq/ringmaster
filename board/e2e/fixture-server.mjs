@@ -76,6 +76,7 @@ function act(name, a) {
   return null;
 }
 
+let pastAsked = 0;
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost'), name = nameOf(url);
   const asked = url.searchParams.get('project');
@@ -89,6 +90,9 @@ const server = http.createServer((req, res) => {
   }
   if (assetsBroken && url.pathname.startsWith('/assets/')) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('no such asset'); }
   if (url.pathname === '/api/state') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(states[name])); }
+  // T406 step 4: the past cards (FIXTURE_PAST, a JSON file of { past }; else none), and how many times they were asked
+  if (url.pathname === '/api/past') { pastAsked++; res.writeHead(200, { 'content-type': 'application/json' }); return res.end(process.env.FIXTURE_PAST ? fs.readFileSync(process.env.FIXTURE_PAST, 'utf8') : '{"past":[]}'); }
+  if (url.pathname === '/__fixture/past-asked') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ asked: pastAsked })); }
   if (url.pathname === '/api/file') {
     const f = path.join(here, 'fixture', path.basename(url.searchParams.get('path') ?? ''));
     if (!fs.existsSync(f)) { res.writeHead(404); return res.end(); }

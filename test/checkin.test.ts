@@ -46,9 +46,9 @@ describe("the check-in's PC jobs (T119, D-checkinNoise)", () => {
     expect(jobLines(run("checkin"))).toEqual(["b", "c", "d", "e", "f"].map(l => `pc job ${l} (suite) on the pc: exit 0, 10 s`));
     // no new line, but an alarm rings: the old jobs don't come back (they did: slice(-0) is every line)
     write(data("watch.json"), { runs: [{ id: "W-eng3", title: "eng3 silent 20 min: check its window" }] });
-    expect(run("checkin", ["--ring"]).split("\n")).toEqual(["new: alarm: eng3 silent 20 min: check its window", "alarm: eng3 silent 20 min: check its window"]);
+    expect(run("checkin", ["--ring"]).split("\n")).toEqual(["new: alarm: eng3 silent 20 min: check its window", "alarm: eng3 silent 20 min: check its window", "ringmaster guide recovery"]);
     write(data("watch.json"), { runs: [{ id: "W-eng3", title: "eng3 silent 30 min: check its window" }] });
-    expect(run("checkin", ["--ring"]).split("\n")).toEqual(["new: alarm: eng3 silent 30 min: check its window", "alarm: eng3 silent 30 min: check its window"]);
+    expect(run("checkin", ["--ring"]).split("\n")).toEqual(["new: alarm: eng3 silent 30 min: check its window", "alarm: eng3 silent 30 min: check its window", "ringmaster guide recovery"]);
     expect(run("checkin")).toMatch(/^no change since/);
     // a new job shows once
     job("g", "2026-11-24T07:00:00Z");
@@ -61,7 +61,7 @@ describe("the check-in's PC jobs (T119, D-checkinNoise)", () => {
     job("h", "2026-11-24T08:00:00Z");
     expect(run("checkin", ["--ring"])).toBe("");
     write(data("watch.json"), { runs: [{ id: "W-eng3", title: "eng3 silent 20 min: check its window" }] });
-    expect(run("checkin", ["--ring"]).split("\n")).toEqual(["new: alarm: eng3 silent 20 min: check its window", "alarm: eng3 silent 20 min: check its window", "pc job h (suite) on the pc: exit 0, 10 s"]);
+    expect(run("checkin", ["--ring"]).split("\n")).toEqual(["new: alarm: eng3 silent 20 min: check its window", "alarm: eng3 silent 20 min: check its window", "pc job h (suite) on the pc: exit 0, 10 s", "ringmaster guide recovery"]);
     write(data("watch.json"), { runs: [{ id: "W-eng3", title: "eng3 silent 30 min: check its window" }] });
     expect(jobLines(run("checkin", ["--ring"]))).toEqual([]);
   });

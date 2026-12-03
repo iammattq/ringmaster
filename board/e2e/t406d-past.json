@@ -1,0 +1,57 @@
+{
+ "past": [
+  {
+   "code": "T412",
+   "title": "Fix the public test run",
+   "outcome": "merged",
+   "at": "2026-12-02T05:08:31.412Z",
+   "decision": {
+    "id": "D-T412m",
+    "title": "Merge: fix the public test run (T412)"
+   },
+   "release": "v0.31.0"
+  },
+  {
+   "code": "T411",
+   "title": "if t408 needs more work, have opus do it",
+   "outcome": "closed",
+   "at": "2026-12-02T03:42:49.494Z",
+   "why": "standing rule for T408: any further round runs on Opus"
+  },
+  {
+   "code": "T410",
+   "title": "make sure it's in the same popover as the usage",
+   "outcome": "unqueued",
+   "at": "2026-12-02T03:13:48.581Z",
+   "why": "a note on T409: added to T409's brief"
+  },
+  {
+   "code": "T409",
+   "title": "The usage popover shows the week's limits",
+   "outcome": "merged",
+   "at": "2026-12-02T02:10:00.000Z",
+   "decision": {
+    "id": "L-T409"
+   }
+  },
+  {
+   "code": "T402",
+   "title": "A private project name is gone from the studies tests",
+   "outcome": "merged",
+   "at": "2026-12-01T10:00:00.000Z"
+  },
+  {
+   "code": "T401",
+   "title": "Studies open in a new tab on the phone",
+   "outcome": "closed",
+   "at": "2026-12-01T08:00:00.000Z"
+  },
+  {
+   "code": "T41",
+   "title": "the rim glows",
+   "outcome": "closed",
+   "at": "2026-11-20T10:00:00.000Z",
+   "why": "shipped inside T40's merge"
+  }
+ ]
+}

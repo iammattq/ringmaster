@@ -61,22 +61,25 @@ beforeEach(() => {
 });
 
 describe("task agent selector data flow", () => {
-  it("persists agent: agy on task action, rings bell with agent, rejects unknown agents", () => {
+  it("persists explicit agent (agy or claude) on task action, omits when unspecified, rings bell with agent, rejects unknown agents", () => {
     const p = projectPaths(repo);
     const bf = bellFile(p);
     expect(apply(repo, { kind: "task", text: "Build on Gemini", agent: "agy" })).toBe("");
     expect(apply(repo, { kind: "task", text: "Build on Claude", agent: "claude" })).toBe("");
+    expect(apply(repo, { kind: "task", text: "Build on default" })).toBe("");
     expect(apply(repo, { kind: "task", text: "Bad agent", agent: "bogus" })).toMatch(/unknown agent/);
 
     const next = read(data("next.json"));
-    expect(next).toHaveLength(2);
+    expect(next).toHaveLength(3);
     expect(next[0]).toMatchObject({ id: "T1", text: "Build on Gemini", agent: "agy" });
-    expect(next[1]).toMatchObject({ id: "T2", text: "Build on Claude" });
-    expect(next[1].agent).toBeUndefined();
+    expect(next[1]).toMatchObject({ id: "T2", text: "Build on Claude", agent: "claude" });
+    expect(next[2]).toMatchObject({ id: "T3", text: "Build on default" });
+    expect(next[2].agent).toBeUndefined();
 
     const bells = fs.readFileSync(bf, "utf8").trim().split("\n").map(l => JSON.parse(l));
     expect(bells[0]).toMatchObject({ kind: "next", id: "T1", agent: "agy" });
-    expect(bells[1].agent).toBeUndefined();
+    expect(bells[1]).toMatchObject({ kind: "next", id: "T2", agent: "claude" });
+    expect(bells[2].agent).toBeUndefined();
   });
 
   it("next list shows [Gemini], next take copies agent to taken.json, and tiers.mjs pick resolves it", () => {
@@ -113,18 +116,22 @@ describe("task agent selector data flow", () => {
 
   const next = (...a: string[]) => spawnSync("node", [`${CORE}/next.mjs`, ...a], { env: env(), encoding: "utf8", cwd: repo });
 
-  it("next add --agent agy queues a Gemini card; --agent claude records none; anything else is refused", () => {
+  it("next add --agent agy or claude preserves explicit agent; omitted records none; anything else is refused", () => {
     const g = next("add", "Gemini by the PM", "--agent", "agy", "--category", "feature");
     expect(g.status, g.stderr).toBe(0);
     expect(g.stdout).toContain("Queued: T1 [feature] [Gemini] Gemini by the PM");
-    expect(next("add", "Claude by the PM", "--agent", "claude").status).toBe(0);
+    const c = next("add", "Claude by the PM", "--agent", "claude");
+    expect(c.status, c.stderr).toBe(0);
+    expect(c.stdout).toContain("Queued: T2 [Claude] Claude by the PM");
+    expect(next("add", "Default by the PM").status).toBe(0);
     const bad = next("add", "x", "--agent", "codex");
     expect(bad.status).toBe(2);
     expect(bad.stderr).toMatch(/--agent is agy \(Gemini\) or claude, not "codex"/);
     const q = read(data("next.json"));
-    expect(q).toHaveLength(2);
+    expect(q).toHaveLength(3);
     expect(q[0]).toMatchObject({ id: "T1", agent: "agy" });
-    expect(q[1].agent).toBeUndefined();
+    expect(q[1]).toMatchObject({ id: "T2", agent: "claude" });
+    expect(q[2].agent).toBeUndefined();
   });
 
   it("a held card keeps its agent, and take --as carries it to taken.json under the new ID", () => {

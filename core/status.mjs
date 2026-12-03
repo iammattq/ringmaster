@@ -138,6 +138,16 @@ if (isMain(import.meta.url)) {
   }
   if (!process.argv[2]) { console.error(`usage: ringmaster status '{"<name>":"<now>"|null, ...}' [time]   or   ringmaster status --park <name> "<why>" [--on <project>]`); process.exit(2); }
   const u = JSON.parse(process.argv[2]);
+  if (!u || typeof u !== "object" || Array.isArray(u)) {
+    console.error(`ringmaster status: expected a JSON object '{"<name>":"<now>"|null, ...}'`);
+    process.exit(2);
+  }
+  for (const [k, v] of Object.entries(u)) {
+    if (v !== null && typeof v !== "string") {
+      console.error(`ringmaster status: value for "${k}" must be a string or null, not ${Array.isArray(v) ? "array" : typeof v} (usage: ringmaster status '{"<name>":"<now>"|null}')`);
+      process.exit(2);
+    }
+  }
   const t = process.argv[3] ?? new Date().toISOString();
   for (const [k, v] of Object.entries(u)) if (!setNow(s, k, v, t)) { console.error("NO UNIQUE MATCH for " + k); process.exit(1); }
   writeBoardFile(s, t);

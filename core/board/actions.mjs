@@ -11,6 +11,7 @@ import { contextRuns } from "../context-warning.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { openAsks } from "../open-asks.mjs";
 import { askRestart, forceRestart, forceStopped, pmProcess, readRestart, restartRunning } from "../pm-restart.mjs";
+import { augmentedPath, detectHarnesses, savePmConfig, saveWorkerHarness } from "../pm-config.mjs";
 import { pmSession, pmVitals } from "./pm.mjs";
 import { POOL_MAX, POOL_MIN } from "../pool.mjs";
 import { askedFor, askPrep, deployOf, dismissWarning, goPlan, hasTag, holdPlan, markDeploy, planFile, readAsked, readPlan, releaseState, releasesFor, vname, warningRun, WARNING_ID } from "../release.mjs";
@@ -44,10 +45,10 @@ export const AGY_EFFORTS = ["low", "medium", "high", "xhigh"];
 const CLAUDE_MODEL_RE = /^(opus|sonnet|haiku|fable|claude-)/i;
 const MODEL_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/i;
 
-/** Validates and normalizes an optional { agent, model, effort } pick (T408).
- *  Returns `{ agent?, model?, effort? }` (default values omitted) or `{ error }`. */
+/** Validates and normalizes an optional { agent, model, effort } pick (T408, T414).
+ *  Returns `{ agent?, model?, effort? }` (explicit `claude` and `agy` preserved; omitted = default) or `{ error }`. */
 export function parsePick({ agent: rawAgent, model: rawModel, effort: rawEffort } = {}) {
-  const agent = rawAgent === undefined || rawAgent === "" || rawAgent === "claude" ? undefined : rawAgent === "agy" ? "agy" : null;
+  const agent = rawAgent === undefined || rawAgent === "" ? undefined : rawAgent === "claude" ? "claude" : rawAgent === "agy" ? "agy" : null;
   if (agent === null) return { error: `unknown agent ${JSON.stringify(rawAgent)}` };
   let model;
   if (rawModel !== undefined && rawModel !== "") {
@@ -280,7 +281,7 @@ export function forceRefusal(p) {
   if (!terminal) return { why: "The machine config has no terminal, so the board can't open the fresh PM's window: end the PM in its window and start ringmaster pm" };
   const proc = pmProcess(s.pid, p.project, p.pmName, stateFor(p.name));
   if (typeof proc === "string") return { why: proc };
-  return { go: { state: stateFor(p.name), project: p.project, name: p.name, pid: s.pid, start: String(s.procStart ?? ""), path: proc.path || process.env.PATH || "", terminal, ringmaster: `${HARNESS}/current/bin/ringmaster`, fresh: () => { const n = pmSession(p); return !!n && n.pid !== s.pid; } } };
+  return { go: { state: stateFor(p.name), project: p.project, name: p.name, pid: s.pid, start: String(s.procStart ?? ""), path: augmentedPath(), terminal, ringmaster: `${HARNESS}/current/bin/ringmaster`, fresh: () => { const n = pmSession(p); return !!n && n.pid !== s.pid; } } };
 }
 
 /** What an Assess question (T99) asks of the PM, after "Assess T<n>: <the idea>." */
@@ -724,6 +725,12 @@ export function apply(root, a) {
       writeJson(file, { ...(prev && typeof prev === "object" && !Array.isArray(prev) ? prev : {}), pool: n });
       return "";
     }
+    case "worker-harness": {
+      // the default worker harness (T414): `workerHarness` in the data folder's settings.json (`pm` | `claude` | `agy`); no bell
+      const saved = saveWorkerHarness(p.data, a.harness);
+      if (saved.error) return saved.error;
+      return "";
+    }
     // a Your work card was face up a second, or opened (T252): no bell, the PM isn't told
     case "viewed": return markViewed(p, a.ids);
     case "desktop-notify": {
@@ -830,6 +837,37 @@ export function apply(root, a) {
       if (r.why) return r.why;
       // it ends its record itself; should even that throw, the board still shows why
       void forceRestart(r.go).catch(e => { try { forceStopped(r.go.state, e); } catch { /* nothing more to write to */ } });
+      return "";
+    }
+    case "pm-harness": {
+      // Switch the PM's harness/model/effort (`pm` in <data>/settings.json); when `restart` is true and a PM runs,
+      // ends the running PM and opens a fresh `ringmaster pm` window on the new harness.
+      const saved = savePmConfig(p.data, { harness: a.harness, model: a.model, effort: a.effort });
+      if (saved.error) return saved.error;
+      if (a.restart === true) {
+        const installed = detectHarnesses();
+        if (!installed[saved.harness]) return `${saved.harness} isn't installed on this machine, so the board won't restart the PM onto it`;
+        const s = pmSession(p), v = pmVitals(p);
+        if (v?.restart && restartRunning(v.restart)) return "A restart is already running";
+        if (s && v && v.state !== "down") {
+          const terminal = readJson(MACHINE_FILE, {}).terminal;
+          if (!terminal) return "Saved the PM harness, but the machine config has no terminal to reopen it: restart with ringmaster pm in its window";
+          const procInfo = pmProcess(s.pid, p.project, p.pmName, stateFor(p.name));
+          if (typeof procInfo === "string") return procInfo;
+          const go = {
+            state: stateFor(p.name),
+            project: p.project,
+            name: p.name,
+            pid: s.pid,
+            start: String(s.procStart ?? ""),
+            path: augmentedPath(),
+            terminal,
+            ringmaster: `${HARNESS}/current/bin/ringmaster`,
+            fresh: () => { const n = pmSession(p); return !!n && n.pid !== s.pid; },
+          };
+          void forceRestart(go).catch(e => { try { forceStopped(go.state, e); } catch {} });
+        }
+      }
       return "";
     }
     default: return `unknown action ${a?.kind}`;

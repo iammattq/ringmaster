@@ -13,7 +13,7 @@
 //   ringmaster next add '<text>' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--hold "<reason>" [--after <ids>]]   a queued
 //                                card from the PM (T65), numbered at once like the board's; --hold holds it with its reason
 //                                (the PM guard wants one on every unstarted card); --category gives its category (T213);
-//                                --agent agy asks for Gemini, as New task's pick does (T407; claude, the default, records none);
+//                                --agent agy|claude sets the worker harness, as New task's pick does (T407, T414; omitted uses the project/PM default);
 //                                --model and --effort set the model and effort (T408; max is Claude-only)
 //   ringmaster next category                 the categories, each with its meaning (T213, core/categories.mjs)
 //   ringmaster next category <n|id> <name>   a queued card's category (the PM classifies every card queued, by the designer
@@ -195,6 +195,7 @@ if (!cmd) {
   if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(tier ? { tier } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.model ? { model: item.model } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}) }]);
   logPm(`Started ${id ? id + ": " : ""}${item.text.split("\n")[0]}`, "started");
   console.log(item.text);
+  if (tier === "V" && process.env.RINGMASTER_PM === "1") console.error("For the visual brief and final preview: ringmaster guide looks");
 } else if (cmd === "hold" && index >= 0 && after?.includes("HARNESS")) {
   // the harness line (T132): the automatic H hold, checked again on every run
   const item = list[index];

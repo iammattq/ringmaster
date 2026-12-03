@@ -1,0 +1,8 @@
+{
+  "ringmaster-pm": {
+    "SessionStart": [{ "command": "node {{core}}/pm-agy.mjs hook SessionStart" }],
+    "PreToolUse": [{ "matcher": "*", "hooks": [{ "command": "node {{core}}/pm-agy.mjs hook PreToolUse" }] }],
+    "PreInvocation": [{ "command": "node {{core}}/pm-agy.mjs hook PreInvocation" }],
+    "Stop": [{ "command": "node {{core}}/pm-agy.mjs hook Stop" }]
+  }
+}

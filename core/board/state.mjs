@@ -19,6 +19,7 @@ import { oneCard } from "./onecard.mjs";
 import { readBoard } from "./normalize.mjs";
 import { liveSessions } from "../sessions.mjs";
 import { pmVitals } from "./pm.mjs";
+import { detectHarnesses, pmConfigOf, workerHarnessOf } from "../pm-config.mjs";
 import { pmLogFile, readPmLog } from "../pm-log.mjs";
 import { questionsFor, settleIdeas } from "./questions.mjs";
 import { bell, isViewed, pruneViewed, viewedFile } from "./actions.mjs";
@@ -27,6 +28,8 @@ import { askedFor, readAsked, readDismissed, releasesFor, warningRun } from "../
 import { prsFor, withPrs } from "./prs.mjs";
 import { waitsOf } from "./waiting.mjs";
 import { readRepeat } from "./notify.mjs";
+import { taskIds } from "../stats.mjs";
+import { readLedger } from "../ledger.mjs";
 
 /**
  * The team as the board has it (MP1): the board file's people, with every pool member (eng1…eng<pool>) in it, and the
@@ -243,6 +246,99 @@ export function readMetrics(dataDir) {
   return list;
 }
 
+/** A line's final parenthetical, its words split ("(T406, D-T406s3, eng4)" → ["T406", "D-T406s3", "eng4"]). */
+const finalWords = (line) => /\(([^()]*)\)[\s.]*$/.exec(String(line ?? ""))?.[1].split(/[\s,+&]+/).filter(Boolean) ?? [];
+/** The card codes a line's final parenthetical names, each a whole word there ("(T406, D-T406s3)" → [T406], never the
+ *  T406s3 inside a decision's id). */
+const cardCodes = (line) => finalWords(line).filter(w => { const c = taskIds(w); return c.length === 1 && c[0] === w; });
+/** The decision ids a line's final parenthetical names: a decide's (D358, D-T406s3, D-boardTidy) or a look's that merged
+ *  it on Good (L-T251), decides first. */
+const decisionIds = (line) => { const w = finalWords(line), is = (k) => (x) => new RegExp(`^${k}(\\d+[a-z]?|-[A-Za-z0-9][\\w-]*)$`).test(x); return [...w.filter(is("D")), ...w.filter(is("L"))]; };
+/** A card's words, cut to a bound (the Releases page's search lists them): the first `n` characters on one line. */
+const cut = (text, n) => { const t = String(text ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t; };
+export const PAST_TITLE = 160, PAST_WHY = 300;
+
+/**
+ * Every past card (T406 step 4), newest first: the cards that merged, were closed or left the queue unstarted, and why,
+ * from what is already written (no field of its own):
+ *   closed    taken.json's `closed: {why, at}` (`ringmaster next close`)
+ *   merged    taken.json's `finished` (`ringmaster merge` / `ringmaster done`), or a merge on main naming the code in its
+ *             final parenthetical (cards merged before `finished` existed), or a done line naming it there (a taken card
+ *             with neither, and a card older than taken.json). Its decision is the D-id in its done line's final parenthetical (else its merge's),
+ *             titled from decided.md; its release, the done line's (completed.lines); its time, `finished.at`, else
+ *             the merge commit's
+ *   unqueued  unqueued.json's `unqueued: {why, at}` (`ringmaster next unqueue`), unless the card was later taken or is
+ *             queued again (next.json)
+ *   unknown   a taken card marked finished that no merge or done line names
+ * A taken card none of these finish is still in progress and isn't listed. Titles and whys are cut to PAST_TITLE and
+ * PAST_WHY characters, so the list stays bounded.
+ * @param {{ taken?: any[], unqueued?: any[], next?: any[], done?: string[], merges?: {subject: string, at?: string}[], lines?: {text: string, release: string|null}[], decisions?: {id: string, title: string}[] }} f
+ * @returns {import("../types").PastCard[]}
+ */
+export function pastCards({ taken = [], unqueued = [], next = [], done = [], merges = [], lines = [], decisions = [] }) {
+  const doneOf = new Map(), mergeOf = new Map();
+  for (const l of done) for (const c of cardCodes(l)) if (!doneOf.has(c)) doneOf.set(c, l);
+  for (const m of merges) for (const c of cardCodes(m.subject)) if (!mergeOf.has(c)) mergeOf.set(c, m);
+  const releaseOf = new Map(lines.map(l => [l.text, l.release]));
+  const titled = new Map(decisions.map(d => [d.id, d.title]));
+  // a merge decide names its card in its title's final parenthetical ("Merge: … (T400)"): the newest one for a code
+  const mergeDecision = new Map();
+  for (const d of decisions) if (/^Merge\b/i.test(d.title)) for (const c of cardCodes(d.title)) mergeDecision.set(c, d.id);
+  const plain = (line) => String(line).replace(/\s*\([^()]*\)[\s.]*$/, "");
+  const merged = (code, title, finishedAt) => {
+    const line = doneOf.get(code), merge = mergeOf.get(code);
+    const id = [...decisionIds(line), ...decisionIds(merge?.subject)][0] ?? mergeDecision.get(code);
+    const release = line ? releaseOf.get(line) : null;
+    return {
+      code, title: cut(line ? plain(line) : title, PAST_TITLE), outcome: "merged", at: finishedAt ?? merge?.at ?? null,
+      ...(id ? { decision: { id, ...(titled.has(id) ? { title: cut(titled.get(id), PAST_TITLE) } : {}) } } : {}),
+      ...(release ? { release } : {}),
+    };
+  };
+  const out = new Map();
+  for (const t of Array.isArray(taken) ? taken : []) {
+    if (!t?.id) continue;
+    if (t.closed) out.set(t.id, { code: t.id, title: cut(t.text, PAST_TITLE), outcome: "closed", at: t.closed.at ?? null, ...(t.closed.why ? { why: cut(t.closed.why, PAST_WHY) } : {}) });
+    else if (t.finished || mergeOf.has(t.id) || doneOf.has(t.id)) {
+      out.set(t.id, !mergeOf.has(t.id) && !doneOf.has(t.id)
+        ? { code: t.id, title: cut(t.text, PAST_TITLE), outcome: "unknown", at: t.finished.at ?? null }
+        : merged(t.id, t.text, t.finished?.at));
+    }
+  }
+  const started = new Set((Array.isArray(taken) ? taken : []).map(t => t?.id));
+  const queued = new Set((Array.isArray(next) ? next : []).map(n => n?.id).filter(Boolean));
+  for (const u of Array.isArray(unqueued) ? unqueued : []) {
+    if (!u?.id || started.has(u.id) || queued.has(u.id)) continue;
+    out.set(u.id, { code: u.id, title: cut(u.text, PAST_TITLE), outcome: "unqueued", at: u.unqueued?.at ?? null, ...(u.unqueued?.why ? { why: cut(u.unqueued.why, PAST_WHY) } : {}) });
+  }
+  // cards older than taken.json: their done line is all there is
+  for (const [code, line] of doneOf) if (!out.has(code) && !started.has(code)) out.set(code, merged(code, plain(line)));
+  return [...out.values()].sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
+}
+
+const mergeLogs = new Map();
+/** Main's merges with their times, newest first ([{subject, at}]), for the past cards; cached a minute per project. */
+function mergeLog(root, now = Date.now()) {
+  const had = mergeLogs.get(root);
+  if (had && now - had.at < 60_000) return had.v;
+  let text = "";
+  try { text = execFileSync("git", ["-C", root, "log", "--merges", "--format=%cI%x09%s", "-n", "2000", "main"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000 }); } catch {}
+  const v = text.split("\n").filter(Boolean).map(l => { const i = l.indexOf("\t"); return { at: l.slice(0, i), subject: l.slice(i + 1) }; });
+  mergeLogs.set(root, { v, at: now });
+  return v;
+}
+
+/** The past cards for the project at `root` (pastCards), from its files, its merges and its Completed lines. Not in the
+ *  board state (T406 step 4: ~390 cards on ringmaster's data, ~92 KB, on every push it would ride): the Releases page's search
+ *  asks /api/past for them once, at its first letter. */
+export function pastFor(root) {
+  const p = projectPaths(root);
+  if (!gits.has(root)) gits.set(root, gitFor(root));
+  const done = readBoard(p.board).done ?? [];
+  const decisions = readLedger(p.ledger).flatMap(s => s.entries).map(e => ({ id: e.id, title: e.title }));
+  return pastCards({ taken: readJson(p.taken, []), unqueued: readJson(p.data + "/unqueued.json", []), next: readJson(p.next, []), done, merges: mergeLog(p.project), lines: completedFor(p, gits.get(root)).lines, decisions });
+}
+
 const gits = new Map();
 /** The categories (T213) and each Queued or In progress card's, by its code: the label's menu and its value. */
 function categoriesOf(p, next, taken) {
@@ -297,6 +393,7 @@ export function readState(root, { readOnly = false } = {}) {
     boardTheme: machine().boardTheme ?? null,
     environments: Array.isArray(p.config.environments) ? p.config.environments : [],
     pool: poolSize(poolSource(p.data, p.config), () => {}),
+    workerHarness: workerHarnessOf(p.data),
     queue,
     answers,
     work,
@@ -315,6 +412,8 @@ export function readState(root, { readOnly = false } = {}) {
     completed,
     releases,
     pm: pmVitals(p),
+    pmConfig: pmConfigOf(p.data, machine()),
+    harnesses: detectHarnesses(),
     pmLog: readPmLog(pmLogFile(p.data)),
     progress,
     // the members running hidden in tmux (T289): their In progress cards get Watch
