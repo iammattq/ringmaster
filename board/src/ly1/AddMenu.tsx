@@ -8,7 +8,7 @@
 import { Button, FabMenu, Popover, type FabMenuColor, type FabMenuItem } from '@levain/ui-react';
 import { Check, ChevronDown } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { Effort, Todo } from '../../../core/types';
+import type { Effort, PmConfig, PmVitals, Todo } from '../../../core/types';
 import { useDraft } from '../update';
 import { BrainstormIcon, StatusIcon } from './status';
 export { BrainstormIcon };
@@ -17,7 +17,7 @@ import { fits, TodoFields, type Noun } from './TodoDialog';
 export const FILL: FabMenuColor = { dark: '#f5e9cf', light: '#dce5f6' };
 export const FILL_TEXT: FabMenuColor = { dark: '#2b2418', light: '#000000' };
 
-export type TaskPick = { agent?: 'agy'; model?: string; effort?: Effort };
+export type TaskPick = { agent?: 'claude' | 'agy'; model?: string; effort?: Effort };
 
 const CLAUDE_MODELS = [
   { id: '', label: 'Default' },
@@ -57,17 +57,75 @@ const MODEL_LABEL: Record<string, string> = {
   'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
 };
 
-/** Quiet label for a non-default model / effort pick (T408): "" on a default Claude card, else e.g. "Gemini · Medium" or "Opus · High". */
+/** Quiet label for a non-default model / effort pick (T408, T414): "" on a default card, else e.g. "Gemini · Medium", "Opus · High", or "Claude". */
 export function pickTag(t: Pick<Todo, 'agent' | 'model' | 'effort'>): string {
   const isAgy = t.agent === 'agy';
   const model = t.model?.trim() || '';
   const effort = t.effort;
-  if (!isAgy && !model && !effort) return '';
+  if (!t.agent && !model && !effort) return '';
   const modelText = isAgy
     ? (model ? (MODEL_LABEL[model] ?? model) : 'Gemini')
     : (model ? (MODEL_LABEL[model.toLowerCase()] ?? model) : 'Claude');
   const effortText = effort ? (EFFORT_LABEL[effort] ?? effort) : '';
   return effortText ? `${modelText} · ${effortText}` : modelText;
+}
+
+/** Normalize a Claude model string (e.g. "opus", "claude-opus-4-6") to its picker id, or "" for default. */
+function normalizeClaudeModel(raw: string): string {
+  const s = raw.trim().toLowerCase();
+  if (!s) return '';
+  if (s === 'opus' || s.includes('opus')) return 'opus';
+  if (s === 'sonnet' || s.includes('sonnet')) return 'sonnet';
+  if (s === 'haiku' || s.includes('haiku')) return 'haiku';
+  return raw.trim();
+}
+
+/** Default New task pick derived from the PM's active/configured harness, model, and effort (T414).
+ *  Falls back to `{}` (Claude · Default) when PM is Claude default or Codex. */
+export function defaultTaskPick(pm?: PmVitals | null, pmConfig?: PmConfig): TaskPick {
+  const harness = pm?.harness ?? pmConfig?.harness ?? 'claude';
+  if (harness === 'codex') return {};
+  const cfgMatches = !pm?.harness || !pmConfig?.harness || pm.harness === pmConfig.harness;
+  if (harness === 'agy') {
+    const rawModel = (pm?.model || (cfgMatches ? pmConfig?.model : '') || '').trim();
+    let model = 'gemini-4-neon';
+    let parsedEffort: Effort | undefined;
+    if (rawModel) {
+      let matched = false;
+      for (const gm of GEMINI_MODELS) {
+        if (rawModel === gm.id) {
+          model = gm.id;
+          matched = true;
+          break;
+        }
+        if (rawModel.startsWith(gm.id + '-')) {
+          const suffix = rawModel.slice(gm.id.length + 1);
+          if (gm.efforts.includes(suffix as Effort)) {
+            model = gm.id;
+            parsedEffort = suffix as Effort;
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (!matched) model = rawModel;
+    }
+    const gm = GEMINI_MODELS.find(m => m.id === model);
+    const candidateEffort = parsedEffort ?? (cfgMatches ? pmConfig?.effort : undefined);
+    const effort: Effort =
+      candidateEffort && EFFORT_SET.has(candidateEffort) && candidateEffort !== 'max' && (!gm || gm.efforts.includes(candidateEffort))
+        ? candidateEffort
+        : 'medium';
+    return { agent: 'agy', model, effort };
+  }
+  const rawModel = ((cfgMatches ? pmConfig?.model : '') || pm?.model || '').trim();
+  const model = normalizeClaudeModel(rawModel);
+  const candidateEffort = cfgMatches ? pmConfig?.effort : undefined;
+  const effort = candidateEffort && EFFORT_SET.has(candidateEffort) ? candidateEffort : undefined;
+  const out: TaskPick = {};
+  if (model) out.model = model;
+  if (effort) out.effort = effort;
+  return out;
 }
 
 function parsePickDraft(raw: string): TaskPick {
@@ -76,7 +134,7 @@ function parsePickDraft(raw: string): TaskPick {
     const o = JSON.parse(raw);
     if (!o || typeof o !== 'object') return {};
     const out: TaskPick = {};
-    if (o.agent === 'agy') out.agent = 'agy';
+    if (o.agent === 'agy' || o.agent === 'claude') out.agent = o.agent;
     if (typeof o.model === 'string' && o.model.trim()) out.model = o.model.trim();
     if (typeof o.effort === 'string' && EFFORT_SET.has(o.effort)) {
       if (!(out.agent === 'agy' && o.effort === 'max')) out.effort = o.effort as Effort;
@@ -89,25 +147,27 @@ function parsePickDraft(raw: string): TaskPick {
 
 function serializePickDraft(p: TaskPick): string {
   const out: TaskPick = {};
-  if (p.agent === 'agy') out.agent = 'agy';
+  if (p.agent === 'agy' || p.agent === 'claude') out.agent = p.agent;
   if (p.model) out.model = p.model;
   if (p.effort) out.effort = p.effort;
-  return Object.keys(out).length ? JSON.stringify(out) : '';
+  return JSON.stringify(out);
 }
 
 function hasPick(p: TaskPick): boolean {
   return !!(p.agent || p.model || p.effort);
 }
 
-/** Compact trigger button + popover for New task's model and effort pick (T408). */
+/** Compact trigger button + popover for New task's model and effort pick (T408, T414). */
 function ModelEffortPicker({
   id,
   pick,
+  defaultAgent,
   onChange,
   menuOpen,
 }: {
   id: string;
   pick: TaskPick;
+  defaultAgent?: 'claude' | 'agy';
   onChange: (next: TaskPick) => void;
   menuOpen: boolean;
 }) {
@@ -118,11 +178,13 @@ function ModelEffortPicker({
   const activeModel = isAgy ? (pick.model || 'gemini-4-neon') : (pick.model || '');
   const activeGemini = GEMINI_MODELS.find(m => m.id === activeModel) ?? GEMINI_MODELS[0];
   const efforts = isAgy ? GEMINI_EFFORTS : CLAUDE_EFFORTS;
-  const label = pickTag(pick) || 'Claude · Default';
+  const label = (!isAgy && !pick.model && !pick.effort) ? 'Claude · Default' : (pickTag(pick) || 'Claude · Default');
 
   const pickClaude = (modelId: string) => {
-    if (isAgy && !modelId) { onChange({}); return; }
+    const explicitClaude = defaultAgent === 'agy';
+    if (isAgy && !modelId) { onChange(explicitClaude ? { agent: 'claude' } : {}); return; }
     const next: TaskPick = {};
+    if (explicitClaude) next.agent = 'claude';
     if (modelId) next.model = modelId;
     if (pick.effort) next.effort = pick.effort;
     onChange(next);
@@ -142,6 +204,7 @@ function ModelEffortPicker({
       return;
     }
     const next: TaskPick = {};
+    if (pick.agent === 'claude') next.agent = 'claude';
     if (pick.model) next.model = pick.model;
     if (pick.effort !== effort) next.effort = effort;
     onChange(next);
@@ -276,7 +339,7 @@ const imagesOf = (raw: string) => { try { const l = JSON.parse(raw || '[]'); ret
 
 /** One form: its fields with their draft, a line on where it goes, and its send button. Sent, the draft goes once it's in
  *  (a lost one stays, T173) and the menu closes. */
-function Form({ project, id, noun, note, verb, send, done, menuOpen, preset, taken, onText }: { project: string; id: string; noun: Noun; note?: string; verb: string; send: Send; done: () => void; menuOpen: boolean; preset?: Preset; taken?: (n: number) => void; onText?: (text: string) => void }) {
+function Form({ project, id, noun, note, verb, send, done, menuOpen, preset, taken, onText, pm, pmConfig }: { project: string; id: string; noun: Noun; note?: string; verb: string; send: Send; done: () => void; menuOpen: boolean; preset?: Preset; taken?: (n: number) => void; onText?: (text: string) => void; pm?: PmVitals | null; pmConfig?: PmConfig }) {
   const [text, setText, clearText] = useDraft(project, id);
   // the draft as it stands, told to the caller (Ask drops a study's brainstorm mark once its text is gone)
   useEffect(() => { onText?.(text); }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -290,7 +353,8 @@ function Form({ project, id, noun, note, verb, send, done, menuOpen, preset, tak
   const [imagesRaw, setImagesRaw, clearImages] = useDraft(project, id + '-images');
   const images = imagesOf(imagesRaw);
   const [pickRaw, setPickRaw, clearPick] = useDraft(project, id + '-pick');
-  const pick = parsePickDraft(pickRaw);
+  const defaultPick = noun === 'task' ? defaultTaskPick(pm, pmConfig) : {};
+  const pick = pickRaw ? parsePickDraft(pickRaw) : defaultPick;
   const [busy, setBusy] = useState(false);
   const ok = !!text.trim() && fits(text) && !busy;
   const submit = () => {
@@ -307,7 +371,7 @@ function Form({ project, id, noun, note, verb, send, done, menuOpen, preset, tak
       <div className="flex flex-wrap items-center justify-between gap-2xs" data-dialog-actions>
         <Button size="sm" variant="primary" disabled={!ok} onClick={submit}>{verb}</Button>
         {noun === 'task' && (
-          <ModelEffortPicker id={id + '-pick'} pick={pick} onChange={p => setPickRaw(serializePickDraft(p))} menuOpen={menuOpen} />
+          <ModelEffortPicker id={id + '-pick'} pick={pick} defaultAgent={defaultPick.agent} onChange={p => setPickRaw(serializePickDraft(p))} menuOpen={menuOpen} />
         )}
       </div>
     </div>
@@ -344,7 +408,7 @@ function AskForm({ project, ask, brainstorm, done, menuOpen, preset, taken }: { 
 /** The menu. `project` keys the drafts (another project's board closes it; its drafts are its own). `preset` (T400) opens
  *  it on that form with the text added to its draft: levain's FabMenu opens on its list (it has no prop for a level), so
  *  the form's row is pressed once the panel is up. */
-export function AddMenu({ project, addTask, addIdea, ask, brainstorm, preset }: { project: string; addTask: Send; addIdea: Send; ask: Send; brainstorm: Send; preset?: Preset }) {
+export function AddMenu({ project, addTask, addIdea, ask, brainstorm, preset, pm, pmConfig }: { project: string; addTask: Send; addIdea: Send; ask: Send; brainstorm: Send; preset?: Preset; pm?: PmVitals | null; pmConfig?: PmConfig }) {
   const [open, setOpenRaw] = useState(false);
   useEffect(() => { setOpenRaw(false); }, [project]);
   // T406 step 3 (Q602): the menu opens on Ask, its box focused, so a quick ask is one tap; its back arrow shows the list
@@ -373,7 +437,7 @@ export function AddMenu({ project, addTask, addIdea, ask, brainstorm, preset }: 
   // one starts as a brainstorm
   const items: FabMenuItem[] = [
     { id: 'question', label: 'Ask', icon: QuestionIcon, content: <AskForm key={project} project={project} ask={ask} brainstorm={brainstorm} done={done} menuOpen={open} preset={live} taken={setGiven} /> },
-    { id: 'task', label: 'New task', icon: TaskIcon, content: <Form key={project} project={project} id="add-task" noun="task" note="It goes straight to Queued, for the PM to brief." verb="Queue" send={addTask} done={done} menuOpen={open} preset={live} taken={setGiven} /> },
+    { id: 'task', label: 'New task', icon: TaskIcon, content: <Form key={project} project={project} id="add-task" noun="task" note="It goes straight to Queued, for the PM to brief." verb="Queue" send={addTask} done={done} menuOpen={open} preset={live} taken={setGiven} pm={pm} pmConfig={pmConfig} /> },
     { id: 'idea', label: 'Save for later', icon: IdeaIcon, content: <Form key={project} project={project} id="add-todo" noun="idea" note="It waits in Later, under the column." verb="Save" send={addIdea} done={done} menuOpen={open} preset={live} taken={setGiven} /> },
   ];
   return <FabMenu items={items} label="Add" glyph="plus" width="28rem" fill={FILL} fillText={FILL_TEXT} openFill openScheme="light" open={open} onOpenChange={setOpen} />;

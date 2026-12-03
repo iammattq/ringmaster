@@ -9,6 +9,7 @@
 // input on stdin, each printing one reason per line to send the PM back for (nothing when all is well).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ANSWERS, BOARD, CONFIG, DATA, HANDOFF, INBOX, NAME, NEXT, PROJECT, QUEUE, STATE, TAKEN, WATCH, projectPaths, rel } from "./paths.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
@@ -209,8 +210,17 @@ function liveMember() {
 
 // The project's own checks (config `extraGuards`).
 for (const g of CONFIG.extraGuards ?? []) {
-  const r = spawnSync("node", [path.resolve(PROJECT, g)], { cwd: PROJECT, input: JSON.stringify(input), encoding: "utf8", timeout: 30_000 });
-  if (r.status !== 0 && !r.stdout) { refuse("project-guard", `The project's guard ${g} failed: ${(r.stderr || r.error?.message || "no output").trim().split("\n")[0]}`); continue; }
+  const script = path.resolve(PROJECT, g);
+  const options = { cwd: PROJECT, input: JSON.stringify(input), encoding: "utf8", timeout: 30_000 };
+  // Codex hooks run on the host. Resolve the sandbox policy from the installed
+  // harness, then enter the project only inside the read-only sandbox.
+  const r = process.env.RINGMASTER_CODEX_STOP === "1"
+    ? spawnSync(process.env.CODEX_BIN || "codex", [
+      "sandbox", "-P", ":read-only", "-C", path.dirname(fileURLToPath(import.meta.url)),
+      "--", "/bin/sh", "-c", 'cd "$1" && shift && exec "$@"', "guard", PROJECT, process.execPath, script,
+    ], { ...options, cwd: path.dirname(fileURLToPath(import.meta.url)), timeout: 10_000, killSignal: "SIGKILL" })
+    : spawnSync(process.execPath, [script], options);
+  if (r.status !== 0 && (process.env.RINGMASTER_CODEX_STOP === "1" || !r.stdout)) { refuse("project-guard", `The project's guard ${g} failed: ${(r.stderr || r.error?.message || "no output").trim().split("\n")[0]}`); continue; }
   for (const line of (r.stdout ?? "").split("\n").map(l => l.trim()).filter(Boolean)) refuse("project-guard", line);
 }
 

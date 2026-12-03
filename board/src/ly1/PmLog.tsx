@@ -8,7 +8,8 @@
 // its kind's way; the older lines stay still. An empty log shows the PM's current `now` alone (a plain dot), or nothing when there is none.
 import { RelativeTime } from '@levain/ui-react';
 import { Dot, Eye, GitMerge, Hourglass, Play, Reply, Tag, Undo2, type LucideIcon } from 'lucide-react';
-import type { PmLogKind, PmLogLine, PmVitals } from '../../../core/types';
+import type { Harnesses, PmConfig, PmLogKind, PmLogLine, PmVitals } from '../../../core/types';
+import type { OnSwitchPm } from './PmHarnessPicker';
 import { PmHead } from './PmVitals';
 import type { OnRestart } from './RestartPm';
 
@@ -30,13 +31,13 @@ export function pmLines(log: PmLogLine[] | undefined, now?: string, since?: stri
   return now ? [{ at: since ?? '', text: now, kind: 'other' }] : [];
 }
 
-export function PmStrip({ log, now, since, pm, onOpen, onRestart, onForce, onWatch }: {
-  log?: PmLogLine[]; now?: string; since?: string; pm: PmVitals | null; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart; onWatch?: () => void
+export function PmStrip({ log, now, since, pm, pmConfig, harnesses, onOpen, onRestart, onForce, onWatch, onSwitchHarness }: {
+  log?: PmLogLine[]; now?: string; since?: string; pm: PmVitals | null; pmConfig?: PmConfig; harnesses?: Harnesses; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart; onWatch?: () => void; onSwitchHarness?: OnSwitchPm
 }) {
   const lines = pmLines(log, now, since);
   return (
     <section className="pm-log" aria-label="PM statuses" data-pm-log>
-      <PmHead pm={pm} onOpen={onOpen} onRestart={onRestart} onForce={onForce} onWatch={onWatch} />
+      <PmHead pm={pm} pmConfig={pmConfig} harnesses={harnesses} onOpen={onOpen} onRestart={onRestart} onForce={onForce} onWatch={onWatch} onSwitchHarness={onSwitchHarness} />
       {lines.length > 0 && (
         <ol className="pm-lines">
           {lines.map(l => {

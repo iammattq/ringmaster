@@ -21,7 +21,8 @@ import fs from "node:fs";
 import { CLAUDE_PROJECTS, MACHINE, stateFor } from "../paths.mjs";
 import { compactionsOf } from "../pm-compactions.mjs";
 import { callText, pendingUse } from "../permission.mjs";
-import { readRestart, restartRunning, stuckOf } from "../pm-restart.mjs";
+import { pmFile, readRestart, restartRunning, stuckOf } from "../pm-restart.mjs";
+import { proc } from "../proc.mjs";
 import { readJson } from "../queue-lib.mjs";
 import { liveSessions } from "../sessions.mjs";
 import { replyCost } from "../stats.mjs";
@@ -127,9 +128,29 @@ const mtime = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return nul
 /** How long a forced restart's end shows with no PM (the board's RECENT_MS, board/src/vitals.ts). */
 const DOWN_MS = 2 * 60_000;
 
-/** The PM's live Claude session (the newest named pmName), or undefined. */
+/** A live non-Claude PM recorded in `<state>/pm.json` (e.g. `agy` via `core/pm-agy.mjs`), or undefined. */
+function pmRecordSession(p) {
+  const rec = readJson(pmFile(stateFor(p.name)), null);
+  if (!rec || !rec.harness || rec.harness === "claude" || !rec.pid) return undefined;
+  if (!proc.alive(rec.pid, rec.start)) return undefined;
+  return {
+    harness: rec.harness,
+    pid: Number(rec.pid),
+    procStart: rec.start ?? "",
+    sessionId: rec.conversationId ?? "",
+    cwd: p.project ?? "",
+    model: rec.model ?? "",
+    status: rec.state ?? "idle",
+    statusUpdatedAt: Number(rec.since) || Date.parse(rec.at) || Date.now(),
+    transcriptPath: rec.transcriptPath ?? "",
+  };
+}
+
+/** The PM's live session (Claude session named pmName, else a live non-Claude PM in `<state>/pm.json`), or undefined. */
 export function pmSession(p) {
-  return liveSessions().filter(x => x.name === p.pmName).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
+  const claude = liveSessions().filter(x => x.name === p.pmName).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
+  if (claude) return { ...claude, harness: "claude" };
+  return pmRecordSession(p);
 }
 
 /**
@@ -143,13 +164,28 @@ export function pmVitals(p) {
     if (!restart?.forced || !(restartRunning(restart, now) || now - Date.parse(restart.updated) < DOWN_MS)) return null;
     return { state: "down", since: Date.parse(restart.at), tokens: null, cost: null, restart };
   }
+  if (s.harness && s.harness !== "claude") {
+    const state = s.status === "working" ? "working" : "idle";
+    const since = Number(s.statusUpdatedAt) || now;
+    const stuck = stuckOf(null, restart, now);
+    return {
+      state, since,
+      harness: s.harness,
+      ...(s.model ? { model: s.model } : {}),
+      tokens: s.transcriptPath ? tokens(s.transcriptPath) : null,
+      cost: null,
+      compactions: compactionsOf(stateFor(p.name), s.sessionId),
+      restart,
+      ...(stuck ? { stuck: { ...stuck, handoffAt: mtime(p.handoff) } } : {}),
+    };
+  }
   const file = s.sessionId ? `${CLAUDE_PROJECTS}/${s.cwd.replace(/[^A-Za-z0-9]/g, "-")}/${s.sessionId}.jsonl` : "";
   const waitingSince = prompt(s);
   const state = waitingSince ? "waiting" : STATES[s.status], since = waitingSince ?? Number(s.statusUpdatedAt);
   if (!state || !(since > 0)) return null;
   const stuck = stuckOf(promptOf(s, file, waitingSince), restart, now);
   return {
-    state, since, tokens: file ? tokens(file) : null, cost: file ? conversationCost(transcripts(file)) : null, compactions: compactionsOf(stateFor(p.name), s.sessionId), restart,
+    state, since, harness: "claude", tokens: file ? tokens(file) : null, cost: file ? conversationCost(transcripts(file)) : null, compactions: compactionsOf(stateFor(p.name), s.sessionId), restart,
     ...(stuck ? { stuck: { ...stuck, handoffAt: mtime(p.handoff) } } : {}),
   };
 }

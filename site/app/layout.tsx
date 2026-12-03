@@ -5,7 +5,6 @@
 // OPENING_SCRIPT. The themes link carries the base path (T379: the tailnet preview's /preview/site; empty for the real site).
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
-import '@fontsource/inter/600.css'; // the before's headings (D-T370back)
 import '@fontsource/inter/700.css';
 import './globals.css';
 import type { Metadata, Viewport } from 'next';
@@ -14,8 +13,8 @@ import { typeCss } from './levain';
 import { OPENING_SCRIPT } from './ringIntro';
 
 export const metadata: Metadata = {
-  title: 'Ringmaster · Stop losing your ideas in a sea of agent text',
-  description: 'Ringmaster puts every Claude Code session on your projects behind one board. A PM hands out the work, and the board shows only what needs you. Beta.',
+  title: 'Ringmaster · Run a team of coding agents, not a wall of terminals',
+  description: 'Ringmaster puts parallel Claude Code, Gemini, and Codex sessions behind one local board. A PM briefs and reviews in separate worktrees; you only step in for decisions, visual diffs, and merges.',
 };
 export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover' };
 

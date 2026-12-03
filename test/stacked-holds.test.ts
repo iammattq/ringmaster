@@ -127,7 +127,7 @@ describe("the check-in says when a held card can start (T125 1)", () => {
     member("eng1", "feature/t105-answer-respond");
     run("checkin");
     inbox("eng1", { kind: "done", text: "T105 answers" });
-    expect(ring()).toBe("new: eng1 done T105\neng1 done: T105 answers");
+    expect(ring()).toBe("new: eng1 done T105\neng1 done: T105 answers\nringmaster guide review");
   });
 });
 

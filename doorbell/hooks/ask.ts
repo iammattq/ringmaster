@@ -37,6 +37,7 @@ function writes(seg: string): string | null {
   }
   if (cmd === 'ringmaster') {
     const [a, b] = words.slice(1)
+    if (a === 'guide') return null
     return a === 'sessions' && b === 'list' ? null : `ringmaster ${a ?? ''}`.trim()
   }
   if (cmd === 'sed' && words.some(w => /^-[A-Za-z]*i/.test(w) || w.startsWith('--in-place'))) return 'sed -i'

@@ -9,11 +9,14 @@
 // with their kind (feature, fix, breaking), the work it still waits on, then the lines no version holds yet.
 // Earlier releases carry each version's deploy (T170): Deploy on the newest tag when the project names a deploy command.
 // Under the stats, with a dev repository (T321): PRs opened and merged, and releases, today, this week and this month.
+// At the top (T406 step 4), a search of every past card: merged, closed or unqueued, by its code or its words, each row
+// with its outcome, when, and why (the decision that merged it and its release; a close's or an unqueue's why). The
+// cards come from /api/past at the first letter (once a page load); an empty search leaves the page as it was.
 import { motion as motionFor } from '@levain/tokens';
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button, morphId, SegmentedControl, StatusCardDialog } from '@levain/ui-react';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button, morphId, SegmentedControl, StatusCardDialog, TextInput } from '@levain/ui-react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { useLayoutEffect, useRef, useState } from 'react';
-import type { Completed as Data, Decided, DecisionCounts, DoneLine, Release, ReleaseKind, Releases, StatsTotals, TaskStats } from '../../core/types';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Completed as Data, Decided, DecisionCounts, DoneLine, PastCard, Release, ReleaseKind, Releases, StatsTotals, TaskStats } from '../../core/types';
 import { answerWords, bucketWords, decisionsLine } from './decisionText';
 import { DialogBody } from './dialog';
 import { faint, muted } from './items';
@@ -207,7 +210,97 @@ function Planned({ lines, releases, open, onOpen, onRelease }: { lines: DoneLine
   );
 }
 
-export function Completed({ data, releases, onRelease, onDeploy }: { data: Data; releases?: Releases; onRelease?: () => void; onDeploy?: (version: string, command: string) => Promise<boolean> }) {
+export const OUTCOME_WORD: Record<PastCard['outcome'], string> = { merged: 'Merged', closed: 'Closed', unqueued: 'Unqueued', unknown: 'Unknown' };
+/** The most rows a search shows: the newest matches. */
+export const PAST_SHOWN = 50;
+
+/** A past card's why, in words: the decision that merged it, or the recorded why; saying so when there is none. */
+export function pastReason(c: PastCard): string {
+  if (c.outcome === 'merged') return c.decision ? `${c.decision.id}${c.decision.title ? ': ' + c.decision.title : ''}` : 'No decision recorded';
+  if (c.outcome === 'unknown') return 'Outcome unknown: no merge, close or unqueue names it';
+  return c.why ?? 'No reason recorded';
+}
+
+/**
+ * The past cards a search finds, newest first: every word in the query in the card's code, title, why, decision or
+ * release (any case); a card whose code is the query itself comes first. An empty query finds nothing.
+ */
+export function searchPast(list: PastCard[], query: string): PastCard[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const text = (c: PastCard) => [c.code, c.title, c.why, c.decision?.id, c.decision?.title, c.release, OUTCOME_WORD[c.outcome]].filter(Boolean).join(' ').toLowerCase();
+  const found = list.filter(c => { const t = text(c); return words.every(w => t.includes(w)); });
+  const exact = words.length === 1 ? found.filter(c => c.code.toLowerCase() === words[0]) : [];
+  return [...exact, ...found.filter(c => !exact.includes(c))];
+}
+
+function PastRow({ c }: { c: PastCard }) {
+  const none = c.outcome === 'merged' ? !c.decision : !c.why;
+  return (
+    <li data-past={c.code} data-outcome={c.outcome} className="type-body-sm flex gap-xs">
+      <span className={'type-caption w-12 shrink-0 pt-[2px] tabular-nums ' + faint}>{c.code}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block">{c.title}</span>
+        <span className={'type-caption block ' + muted}>
+          <span className="font-medium text-[var(--color-text-default)]">{OUTCOME_WORD[c.outcome]}</span>
+          {c.at && <> · {day(c.at)}</>}
+          {c.outcome === 'merged' && <> · {c.release ? `in ${c.release}` : 'not released yet'}</>}
+        </span>
+        <span data-past-reason="" className={'type-caption block ' + (none ? faint : muted)}>{pastReason(c)}</span>
+      </span>
+    </li>
+  );
+}
+
+/**
+ * The search of past cards (T406 step 4): a box, and under it, while it has words, the cards it finds. The cards are
+ * asked for at the first letter (`load`, once: api.ts keeps the answer for the page load); Escape empties the box.
+ */
+function PastSearch({ load, query, setQuery }: { load: () => Promise<PastCard[]>; query: string; setQuery: (q: string) => void }) {
+  const [list, setList] = useState<PastCard[] | null>(null);
+  // the query a load failed at: the next letter asks again, not the same one
+  const [failedAt, setFailedAt] = useState<string | null>(null);
+  const failed = failedAt !== null;
+  const asking = query.trim() !== '' && list === null;
+  useEffect(() => {
+    if (!asking || failedAt === query) return;
+    let live = true;
+    load().then(l => { if (live) { setList(l); setFailedAt(null); } }, () => { if (live) setFailedAt(query); });
+    return () => { live = false; };
+  }, [asking, failed ? query : '']);
+  const found = list ? searchPast(list, query) : [];
+  return (
+    <div data-past-search="" className="space-y-xs">
+      <TextInput size="sm" aria-label="Search past cards" placeholder="Search past cards: a code or words" value={query} autoComplete="off" spellCheck={false}
+        onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Escape' && query) { e.preventDefault(); setQuery(''); } }} />
+      {query.trim() !== '' && (
+        <section aria-label="Past cards found" className="space-y-xs">
+          {failed ? <p className={'type-body-sm ' + muted}>The past cards didn't load. Type again to retry.</p>
+            : !list ? <p className={'type-body-sm ' + muted}>Looking…</p>
+            : !found.length ? <p className={'type-body-sm ' + muted}>No past card matches “{query.trim()}”.</p>
+            : <>
+                <p className={'type-caption tabular-nums ' + faint}>{found.length === 1 ? '1 past card' : `${found.length} past cards`}{found.length > PAST_SHOWN ? `, the newest ${PAST_SHOWN} shown` : ''}</p>
+                <ul className="space-y-xs">{found.slice(0, PAST_SHOWN).map(c => <PastRow key={c.code} c={c} />)}</ul>
+              </>}
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function Completed({ data, releases, onRelease, onDeploy, loadPast }: { data: Data; releases?: Releases; onRelease?: () => void; onDeploy?: (version: string, command: string) => Promise<boolean>; loadPast?: () => Promise<PastCard[]> }) {
+  const [query, setQuery] = useState('');
+  if (!loadPast) return <CompletedPage {...{ data, releases, onRelease, onDeploy }} />;
+  // while the search has words, its results are the page (the rest kept, hidden, as it was); empty, the page is as it was
+  return (
+    <div className="space-y-md">
+      <PastSearch load={loadPast} query={query} setQuery={setQuery} />
+      <div hidden={query.trim() !== ''}><CompletedPage {...{ data, releases, onRelease, onDeploy }} /></div>
+    </div>
+  );
+}
+
+function CompletedPage({ data, releases, onRelease, onDeploy }: { data: Data; releases?: Releases; onRelease?: () => void; onDeploy?: (version: string, command: string) => Promise<boolean> }) {
   const reduce = useReducedMotion();
   const [view, setView] = useState<'upcoming' | 'all'>('upcoming');
   const unreleased = data.lines.filter(l => l.release === null);

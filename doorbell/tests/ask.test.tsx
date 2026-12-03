@@ -159,7 +159,7 @@ describe('/ask', () => {
   })
 })
 
-const READS = ['ls -la', 'cat a.md', 'grep -rn foo core', 'git status', 'git diff HEAD~1', 'git show abc', 'git branch', 'ringmaster sessions list', 'ls 2>&1 | head', 'echo x > /dev/null', 'sed -n 1,5p a']
+const READS = ['ls -la', 'cat a.md', 'grep -rn foo core', 'git status', 'git diff HEAD~1', 'git show abc', 'git branch', 'ringmaster sessions list', 'ringmaster guide board', 'ls 2>&1 | head', 'echo x > /dev/null', 'sed -n 1,5p a']
 const WRITES = [
   'git commit -m x', 'git push', 'git merge a', 'git checkout b', 'git rebase main', 'git branch -D a',
   'ringmaster team eng1', 'ringmaster close eng1', 'ringmaster answer D1 a', 'ringmaster reply x', 'ringmaster new-task X',

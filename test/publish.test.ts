@@ -555,7 +555,7 @@ describe("the check-in on a release PR (T309)", () => {
     checks(1, [{ name: "Test suite", bucket: "pending" }]);
     expect(checkin("--ring")).toBe("");
     checks(1, GREEN);
-    expect(checkin("--ring")).toBe("release v0.2.0: PR #1's checks passed: run `ringmaster release publish v0.2.0 --finish` to merge, tag and release it");
+    expect(checkin("--ring")).toBe("release v0.2.0: PR #1's checks passed: run `ringmaster release publish v0.2.0 --finish` to merge, tag and release it\nringmaster guide release");
     expect(checkin("--ring")).toBe("");
     // gh failing says nothing new: the passed state stands, and gh back again doesn't ring it twice
     put(dir + "/checks/1.json", "broken");
@@ -565,7 +565,7 @@ describe("the check-in on a release PR (T309)", () => {
     // a failed one rings once, then leaves the watch: it never rings again, whatever gh says next
     put(state + "/publishing.json", JSON.stringify({ "v0.3.0": { repo: bare, pr: 2, url: "https://github.com/o/n/pull/2", at: "2026-11-28T00:00:00Z" } }));
     checks(2, [{ name: "Test suite", bucket: "fail" }, { name: "Private-data scan", bucket: "pass" }]);
-    expect(checkin("--ring")).toBe("release v0.3.0: PR #2's checks failed (Test suite; https://github.com/o/n/pull/2): nothing merged or tagged; tell the designer");
+    expect(checkin("--ring")).toBe("release v0.3.0: PR #2's checks failed (Test suite; https://github.com/o/n/pull/2): nothing merged or tagged; tell the designer\nringmaster guide release");
     expect(fs.existsSync(state + "/publishing.json")).toBe(false);
     put(dir + "/checks/2.json", "broken");
     expect(checkin("--ring")).toBe("");
@@ -574,7 +574,7 @@ describe("the check-in on a release PR (T309)", () => {
     // a failed Mac install (T398) is named the same way, with the PR's link (its page links the run)
     put(state + "/publishing.json", JSON.stringify({ "v0.4.0": { repo: bare, pr: 3, url: "https://github.com/o/n/pull/3", at: "2026-12-01T00:00:00Z" } }));
     checks(3, [...GREEN, { name: MAC_CHECK, bucket: "fail", link: "https://x/mac/3" }]);
-    expect(checkin("--ring")).toBe(`release v0.4.0: PR #3's checks failed (${MAC_CHECK}; https://github.com/o/n/pull/3): nothing merged or tagged; tell the designer`);
+    expect(checkin("--ring")).toBe(`release v0.4.0: PR #3's checks failed (${MAC_CHECK}; https://github.com/o/n/pull/3): nothing merged or tagged; tell the designer\nringmaster guide release`);
     // a release whose publish waits for the Mac check (its stored `required`) doesn't ring "passed" on the two alone:
     // the Mac job not listed yet is pending, so the ring waits for it (else it rings once, early, and never again)
     put(state + "/publishing.json", JSON.stringify({ "v0.5.0": { repo: bare, pr: 4, url: "https://github.com/o/n/pull/4", at: "2026-12-01T00:00:00Z", required: [...REQUIRED, MAC_CHECK] } }));
@@ -583,11 +583,11 @@ describe("the check-in on a release PR (T309)", () => {
     checks(4, [...GREEN, { name: MAC_CHECK, bucket: "pending" }]);
     expect(checkin("--ring")).toBe("");
     checks(4, [...GREEN, { name: MAC_CHECK, bucket: "pass" }]);
-    expect(checkin("--ring")).toBe("release v0.5.0: PR #4's checks passed: run `ringmaster release publish v0.5.0 --finish` to merge, tag and release it");
+    expect(checkin("--ring")).toBe("release v0.5.0: PR #4's checks passed: run `ringmaster release publish v0.5.0 --finish` to merge, tag and release it\nringmaster guide release");
     expect(checkin("--ring")).toBe("");
     // and one stored before T398 (no `required`) keeps the two
     put(state + "/publishing.json", JSON.stringify({ "v0.6.0": { repo: bare, pr: 5, url: "https://github.com/o/n/pull/5", at: "2026-12-01T00:00:00Z" } }));
     checks(5, GREEN);
-    expect(checkin("--ring")).toBe("release v0.6.0: PR #5's checks passed: run `ringmaster release publish v0.6.0 --finish` to merge, tag and release it");
+    expect(checkin("--ring")).toBe("release v0.6.0: PR #5's checks passed: run `ringmaster release publish v0.6.0 --finish` to merge, tag and release it\nringmaster guide release");
   });
 });

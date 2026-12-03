@@ -51,7 +51,7 @@ import { pulse } from "./pulse.mjs";
 import { check as notifyCheck, checkRepeats, silence, silenceUntil } from "./notify.mjs";
 import { desktopOn, desktopSender } from "./desktop.mjs";
 import { pushChannel, pushDir, subjectFor, subscribe, unsubscribe } from "./push.mjs";
-import { projects, readState } from "./state.mjs";
+import { pastFor, projects, readState } from "./state.mjs";
 import { openProjectStudy, previewsDir, previewUrl, published } from "../previews.mjs";
 import { accept } from "./ws.mjs";
 import { clientOf, harmless, journalText, MOST_BYTES, rateLimitBy } from "./client-error.mjs";
@@ -245,6 +245,8 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       const proj = pick(url);
       if (!proj) return json(res, 404, { ok: false, error: "no such project" });
       if (url.pathname === "/api/state" && req.method === "GET") return json(res, 200, read(proj.root));
+      // every past card with its outcome and why (T406 step 4): the Releases page's search, asked once a page load
+      if (url.pathname === "/api/past" && req.method === "GET") return json(res, 200, { past: pastFor(proj.root) });
       // a project study's card (T400): its folder copied into the previews folder (when newer than the copy there), then
       // the page there; no project folder is served. A link from another site never copies anything. Only this board's
       // project's studies open (T403).

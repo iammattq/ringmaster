@@ -138,8 +138,28 @@ if [ -z "$agent_from" ]; then
     if [ "${rec%%$'\t'*}" = agy ]; then agent=agy; agent_from=recorded; rec_model="${rec#*$'\t'}"; fi
     what="the conversation $rsid ran on Gemini (agy)"
   else
-    if [ "$card_agent" = agy ]; then agent=agy; agent_from=card; fi
-    what="the card asks for Gemini"
+    if [ "$card_agent" = agy ]; then
+      agent=agy; agent_from=card
+      what="the card asks for Gemini"
+    elif [ "$card_agent" = claude ]; then
+      agent=claude; agent_from=card
+    else
+      wh_res="$(node "$here/pm-config.mjs" worker-harness --data "$data" --pm "${RINGMASTER_PM_HARNESS:-}" --tsv)" || exit 1
+      wh_agent="${wh_res%%$'\t'*}"
+      wh_src="${wh_res#*$'\t'}"
+      if [ "$wh_agent" = agy ]; then
+        agent=agy; agent_from="$wh_src"
+        if [ "$wh_src" = setting ]; then
+          what="the project default worker harness is Gemini (agy)"
+          echo "ringmaster team: defaulting to AGENT=agy (project workerHarness setting; pass AGENT=claude to force Claude)" >&2
+        else
+          what="the PM harness is Gemini (agy)"
+          echo "ringmaster team: defaulting to AGENT=agy (matching PM harness; pass AGENT=claude to force Claude)" >&2
+        fi
+      else
+        agent=claude; agent_from="$wh_src"
+      fi
+    fi
   fi
   if [ "$agent" = agy ] && [ -n "${MODEL:-}" ]; then
     case "$(printf %s "$MODEL" | tr '[:upper:]' '[:lower:]')" in
@@ -238,6 +258,7 @@ if [ "$agent" = agy ]; then
     case "$agent_from" in
       card) echo "ringmaster team: the card asks for Gemini, which runs only on a pool member (ringmaster team auto …), and $member isn't one: AGENT=claude opens $member on Claude" >&2 ;;
       recorded) echo "ringmaster team: $what, which runs only on a pool member, and $member isn't one: AGENT=claude opens $member on Claude, in a new conversation" >&2 ;;
+      setting|pm) echo "ringmaster team: $what, which runs only on a pool member (ringmaster team auto …), and $member isn't one: AGENT=claude opens $member on Claude" >&2 ;;
       *) echo "ringmaster team: AGENT=agy runs only in a slot (a pool member, or SLOT=1): $member has none" >&2 ;;
     esac
     exit 2

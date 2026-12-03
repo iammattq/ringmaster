@@ -42,6 +42,14 @@ export function lastContext(file, bytes) {
       try { const j = JSON.parse(lines[i]); if (j.type === "PLANNER_RESPONSE" && Number.isFinite(j.input_tokens)) return j.input_tokens + (j.cache_read_tokens ?? 0); } catch {}
       continue;
     }
+    // codex: token_count event carrying last_token_usage (input + cached_input)
+    if (lines[i].includes('"token_count"')) {
+      try {
+        const j = JSON.parse(lines[i]), u = j?.payload?.info?.last_token_usage ?? j?.info?.last_token_usage;
+        if (u && Number.isFinite(u.input_tokens)) return u.input_tokens + (u.cached_input_tokens ?? 0);
+      } catch {}
+      continue;
+    }
     if (!lines[i].includes('"usage"')) continue;
     try {
       const j = JSON.parse(lines[i]), u = j?.message?.usage;

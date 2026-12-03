@@ -9,7 +9,8 @@
 #                                 --doctor checks an installed Ringmaster on one screen and changes nothing without a yes
 #   ringmaster init [--data <dir>] [--name <name>]
 #                                 set up the project here (adds missing files only; never touches the project's own)
-#   ringmaster pm [claude args]   start the PM for the project here, with its hooks, from the latest harness
+#   ringmaster pm [--harness claude|agy|codex] [CLI args]   start the PM for the project here, with its hooks, from the latest harness
+#   ringmaster guide [topic]     read PM instructions for board, looks, team, review, release, or recovery
 #   ringmaster team <name> <branch> <brief>
 #                                 open a team member in its own worktree, in a new conversation (REPLACE=1 ends its
 #                                 open one first; CONTINUE=1 resumes its recorded conversation for that task); a pool
@@ -268,7 +269,7 @@ sync() {
              core/sessions.mjs core/pool.mjs core/busy.mjs core/checkin.mjs core/merge.mjs core/done.mjs core/notices.mjs core/member-notes.mjs core/member.mjs core/member-cap.mjs core/commit-hook.mjs core/pre-push.mjs core/private-check.mjs core/status.mjs core/heavy.mjs core/laptop.mjs core/codex.mjs core/stats.mjs core/metrics.mjs core/release.mjs core/version.mjs core/doorbell-check.mjs core/board/server.mjs core/board/state.mjs core/board/actions.mjs core/board/completed.mjs \
              core/board/ids.mjs core/board/ws.mjs core/board/pulse.mjs core/board/asks.mjs core/board/pm.mjs core/board/notify.mjs core/board/desktop.mjs core/board/push.mjs core/transcript.mjs \
              core/settings/pm-settings.json core/settings/team-settings.json core/settings/context-limits.json core/agents.mjs \
-             playbook/PM.md playbook/MEMBER.md playbook/reviewer.md playbook/brief-template.md; do
+             playbook/PM.md playbook/MEMBER.md playbook/reviewer.md playbook/brief-template.md playbook/pm/{board,looks,team,review,release,recovery}.md; do
       [ -s "$tmp/$f" ] || bad+=("$f missing")
     done
     # one node parses every .mjs as a module without running it (T245: a node --check per file, ~220 of them, took 4 s of
@@ -458,6 +459,14 @@ case "$cmd" in
     mkdir -p "$HOME/.local/bin"
     ln -sfn "$harness/current/bin/ringmaster" "$HOME/.local/bin/ringmaster"
     echo "Installed: the harness in $harness/current, ${RINGMASTER_NO_TIMER:+no }watchdog timer, board and previews services, and ringmaster in ~/.local/bin." ;;
+  guide)
+    case "${1:-}" in
+      ""|-h|--help) echo "Usage: ringmaster guide <board|looks|team|review|release|recovery>" ;;
+      board|looks|team|review|release|recovery)
+        [ "$#" -eq 1 ] || die "guide takes one topic (ringmaster guide --help)"
+        cat "$root/playbook/pm/$1.md" ;;
+      *) die "unknown guide topic $1 (ringmaster guide --help)" ;;
+    esac ;;
   init) exec node "$core/init.mjs" "$@" ;;
   # The watchdog timer's (RINGMASTER_SYNC_TIMER, set in its unit) doesn't need the page: it takes the detached path, like
   # the PM's start, and keeps page_due's spacing. By hand it waits for the page and forces a retry of a failed one.
@@ -469,7 +478,7 @@ case "$cmd" in
   __prune) prune_releases ;;
   __live) live_doorbell "${1:?usage: ringmaster __live <hash>}" ;;
   pm)
-    case "${1:-}" in -h|--help) echo "ringmaster pm: starts the PM in the project's main checkout, in auto mode, with its hooks; extra arguments go to claude (e.g. ringmaster pm --continue)."; exit 0 ;; esac
+    case "${1:-}" in -h|--help) echo "ringmaster pm: starts the PM in the project's main checkout, with its hooks; --harness claude|agy|codex selects the CLI for this session."; exit 0 ;; esac
     vars="$(node "$core/env.mjs")" || die "no project here: run it in a project set up with ringmaster init, or set RINGMASTER_PROJECT"
     eval "$vars"
     # T346: the PM's Claude runs in a tmux session, so the board can Watch it, on a server of its own (ringmaster-<pmName>,
@@ -522,17 +531,47 @@ case "$cmd" in
     # `ringmaster` on the PM's PATH for its helpers (ask, answer, next…): through the `current` link, never the release
     # folder, so after a sync the PM runs the new release's helpers, not the one it started with (T132)
     export PATH="$harness/current/bin:$PATH"
+    # Resolve configured PM harness/model/effort (<data>/settings.json -> machine config -> claude), overridable via --harness / RINGMASTER_PM_HARNESS
+    pm_harness="${RINGMASTER_PM_HARNESS:-}"
+    pm_args=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --harness) pm_harness="${2:?usage: ringmaster pm [--harness claude|agy|codex] ...}"; shift 2 ;;
+        --harness=*) pm_harness="${1#--harness=}"; shift ;;
+        *) pm_args+=("$1"); shift ;;
+      esac
+    done
+    pm_cfg="$(node "$cur/core/pm-config.mjs" get --data "$data" 2>/dev/null || echo '{"harness":"claude"}')"
+    [ -n "$pm_harness" ] || pm_harness="$(node -e 'const c=JSON.parse(process.argv[1]); console.log(c.harness||"claude")' "$pm_cfg")"
+    case "$pm_harness" in claude|agy|codex) ;; *) die "ringmaster pm: unknown harness '$pm_harness' (expected claude, agy or codex)" ;; esac
+    pm_model="$(node -e 'const c=JSON.parse(process.argv[1]); console.log(c.harness===process.argv[2] ? c.model||"" : "")' "$pm_cfg" "$pm_harness")"
+    pm_effort="$(node -e 'const c=JSON.parse(process.argv[1]); console.log(c.harness===process.argv[2] ? c.effort||"" : "")' "$pm_cfg" "$pm_harness")"
+    if [ "$pm_harness" = codex ]; then
+      node "$cur/core/pm-codex.mjs" validate-roots || exit 1
+    fi
+    # The PM's process is this shell's pid (exec keeps it): its pid, start time, harness and PATH go in <state>/pm.json, so the
+    # board's Restart anyway opens the fresh PM with the same PATH without reading another process's environment (T270)
+    RINGMASTER_PM_TMUX="$pm_tmux" RINGMASTER_PM_HARNESS="$pm_harness" RINGMASTER_PM_MODEL="$pm_model" \
+      node "$cur/core/pm-restart.mjs" record "$state" "$$" || echo "ringmaster pm: couldn't record the PM's PATH (Restart anyway will use the board's)" >&2
+    if [ "$pm_harness" = codex ]; then
+      exec node "$cur/core/pm-codex.mjs" run "$pm_model" "$pm_effort" "${pm_args[@]}"
+    fi
+    if [ "$pm_harness" = agy ]; then
+      agy_args=()
+      [ -n "$pm_model" ] && agy_args+=(--model "$pm_model")
+      [ -n "$pm_effort" ] && agy_args+=(--effort "$pm_effort")
+      exec node "$cur/core/pm-agy.mjs" run "${agy_args[@]}" -- "${pm_args[@]}"
+    fi
     # the PM's rules (playbook/PM.md) and its read-only reviewer; the doorbell when there is one: from the live folder
     # each sync refreshes, so a new doorbell reloads in this session (T146), or the release's own when sync hasn't made it
     extra=(--append-system-prompt-file "$cur/playbook/PM.md" --agents "$(node "$cur/core/agents.mjs" "$cur/playbook/reviewer.md")")
     if [ -f "$harness/doorbell-live/hooks/hooks.json" ]; then extra+=(--plugin-dir "$harness/doorbell-live")
     elif [ -d "$cur/doorbell" ]; then extra+=(--plugin-dir "$cur/doorbell"); fi
-    # The PM's Claude is this shell's pid (exec keeps it): its pid, start time and PATH go in <state>/pm.json, so the
-    # board's Restart anyway opens the fresh PM with the same PATH without reading another process's environment (T270)
-    RINGMASTER_PM_TMUX="$pm_tmux" node "$cur/core/pm-restart.mjs" record "$state" "$$" || echo "ringmaster pm: couldn't record the PM's PATH (Restart anyway will use the board's)" >&2
+    [ -n "$pm_model" ] && extra+=(--model "$pm_model")
+    [ -n "$pm_effort" ] && extra+=(--effort "$pm_effort")
     # The PM's session name, pm-<project> unless the config's pmName says otherwise (D252); members are told it (team.sh).
     exec claude --name "$pm_name" \
-      --permission-mode auto "${extra[@]}" --settings "$cur/core/settings/pm-settings.json" "$@" ;;
+      --permission-mode auto "${extra[@]}" --settings "$cur/core/settings/pm-settings.json" "${pm_args[@]}" ;;
   team) exec "$core/team.sh" "$@" ;;
   watchdog)
     # --project <dir>: that project alone, registered or not (with --dry: print what it sees, write and close nothing)

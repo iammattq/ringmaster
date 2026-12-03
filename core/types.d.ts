@@ -50,8 +50,8 @@ export type Todo = { at: string; text: string; /** Its category for the metrics 
    *  the cards it waits for (`--after`, T116), shown above the reason with each one's state; `auto`: a hold the harness
    *  wrote itself (T104), after one running card. */ hold?: { reason: string; at: string; after?: string[]; auto?: { after: string; why: string } }
   /** The board question (Q#) this idea, or queued task (T251), was made from (T69): its answer is in question-answers.json. */ question?: string
-  /** The agent a New task card asks for (T407): 'agy' = Gemini, on Antigravity's CLI; left out, Claude. `ringmaster next
-   *  take` copies it to taken.json, where `ringmaster team` reads it; Unqueue drops it (To do doesn't show one). */ agent?: 'agy'
+  /** The agent a New task card asks for (T407, T414): 'agy' = Gemini, 'claude' = Claude; omitted = project/PM default.
+   *  `ringmaster next take` copies it to taken.json, where `ringmaster team` reads it; Unqueue drops it (To do doesn't show one). */ agent?: 'claude' | 'agy'
   /** The model a New task card asks for (T408): e.g. 'opus', 'sonnet' on Claude, or 'gemini-4-neon', 'gemini-4-carbon'
    *  on agy; omitted for default. Copied to taken.json by `next take`, dropped by Unqueue. */ model?: string
   /** The effort level a New task card asks for (T408): omitted for default; 'max' is Claude-only. Copied to taken.json
@@ -103,7 +103,7 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   | { kind: 'answer'; id: string; text: string; images?: string[]; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string }
   /** queued approved work for the PM (added to next.json); `id` is the card's number: the to-do's when it was queued from
    *  one, a New task's (T251), or a Make a task reply's (T251, with `question`) */
-  | { kind: 'next'; text: string; id?: string; /** the line's images, as absolute paths, when it has any */ images?: string[]; /** the board question it was made from (T69) */ question?: string; /** worker agent chosen on the board ('agy' = Gemini) */ agent?: 'agy'; /** worker model chosen on the board (T408) */ model?: string; /** worker effort chosen on the board (T408) */ effort?: Effort
+  | { kind: 'next'; text: string; id?: string; /** the line's images, as absolute paths, when it has any */ images?: string[]; /** the board question it was made from (T69) */ question?: string; /** worker agent chosen on the board ('agy' = Gemini, 'claude' = Claude) */ agent?: 'claude' | 'agy'; /** worker model chosen on the board (T408) */ model?: string; /** worker effort chosen on the board (T408) */ effort?: Effort
     /** a Make a study reply's card (T406): queued with the research category, so the doorbell still rings it */ study?: boolean }
   /** pressed Start on a to-do (taken off todo.json; this line carries it) */
   | { kind: 'start'; text: string; id?: string; images?: string[]; question?: string }
@@ -169,6 +169,10 @@ export type Live = { at: number; trees: Record<string, Pulse>; /** By a person's
 export type PmVitals = {
   /** `down` (T172): no PM session while a forced restart runs or has just ended (its `since` is the press) */
   state: 'working' | 'idle' | 'waiting' | 'down'; since: number; tokens: number | null; cost: number | null
+  /** Which harness runs the live PM ("claude" | "agy"); absent from older servers. */
+  harness?: PmHarness
+  /** The resolved model the live PM runs on, when known. */
+  model?: string
   /** T50: how many times this session has been compacted (core/pm-compactions.mjs), still counted and sent with the vitals; T150: it no longer offers Restart, which is red only */
   compactions?: number
   /** T50: the newest restart from the board and how far it got (core/pm-restart.mjs); null when none was pressed */
@@ -176,6 +180,14 @@ export type PmVitals = {
   /** T172: the PM is stuck, so the board offers Restart anyway (core/pm-restart.mjs, stuckOf); absent when it isn't */
   stuck?: PmStuck
 }
+/** A PM-capable harness (core/pm-config.mjs). */
+export type PmHarness = 'claude' | 'agy' | 'codex'
+/** Default worker harness setting (T414, core/pm-config.mjs): 'pm' = match PM, 'claude', or 'agy'. */
+export type WorkerHarness = 'pm' | 'claude' | 'agy'
+/** The configured PM harness, model, and effort (<data>/settings.json `pm`, else machine config `pm`, else claude). */
+export type PmConfig = { harness: PmHarness; model?: string; effort?: Effort }
+/** Which PM-capable harnesses are installed on this machine (core/pm-config.mjs). */
+export type Harnesses = { claude: boolean; agy: boolean; codex?: boolean }
 /** Why the PM is stuck (T172): at a prompt or dialog 5 minutes (`since` it began, ms; `what` it waits on, "" when unknown;
  *  `dialog`: an AskUserQuestion), or an `asked` restart no doorbell picked up (`since` the press). `handoffAt`: when
  *  PM-HANDOFF.md was last written (ms; null when there is none): what the PM did after it is lost in a restart. */
@@ -290,6 +302,22 @@ export type Decided = {
 export type PullRequest = { branch: string; number: number; url: string; state: 'open' | 'merged' | 'closed'; checks: 'pass' | 'fail' | 'pending'; title?: string }
 /** Releases' PR block (T321): PRs opened and merged, and releases, for today, this week and this month; the last few PRs. */
 export type PrCounts = { counts: { label: string; opened: number; merged: number; releases: number }[]; recent: PullRequest[] }
+
+/** A past card (T406 step 4, core/board/state.mjs pastCards; GET /api/past): one that merged, was closed or left the queue unstarted, and
+ *  why, read from taken.json, the merges on main, the done lines, decided.md and unqueued.json. */
+export type PastCard = {
+  code: string
+  title: string
+  outcome: 'merged' | 'closed' | 'unqueued' | 'unknown'
+  /** When it merged, closed or left the queue (ISO); null when no file gives a time. */
+  at: string | null
+  /** The recorded why (a close's or an unqueue's); absent when none was recorded. */
+  why?: string
+  /** The decision that merged it: its id and title (decided.md), when its done line or merge names one. */
+  decision?: { id: string; title?: string }
+  /** The release its done line shipped in, when tagged. */
+  release?: string
+}
 
 export type Completed = {
   /** PRs and releases per day, week and month (T321); absent for a project with no dev repository and no PR. */
@@ -409,6 +437,8 @@ export type BoardState = {
   environments: Link[]
   /** The worker count (the data folder's settings.json `pool`, else config `pool`, else 4; 1–10): the pool members eng1…eng<pool> (core/pool.mjs, MP1). */
   pool: number
+  /** The default worker harness (<data>/settings.json `workerHarness`, else 'pm' to match the PM; T414). */
+  workerHarness?: WorkerHarness
   queue: Queue
   answers: Answers
   work: Work
@@ -439,6 +469,10 @@ export type BoardState = {
   releases?: Releases
   /** The PM's vitals when the state was read (the pulse keeps them fresh); null when there is no PM to read. */
   pm: PmVitals | null
+  /** The configured PM harness/model/effort (core/pm-config.mjs); absent from older servers. */
+  pmConfig?: PmConfig
+  /** Which PM-capable harnesses are installed on this machine (core/pm-config.mjs); absent from older servers. */
+  harnesses?: Harnesses
   /** The PM's last status lines (T137, core/pm-log.mjs), newest first, at most 5: the strip at the top of In progress.
    *  Absent from a server before it. */
   pmLog?: PmLogLine[]
@@ -530,6 +564,7 @@ export type LiveMessage = { type: 'state'; state: BoardState } | { type: 'pulse'
  *   nudge    Queued line `id` moves to the top of next.json, its hold cleared   bell: nudge
  *   category card `id`'s category (T213): next.json, else taken.json      no bell
  *   pool     the worker count `size` (1–10) into <data>/settings.json as `pool`   no bell
+ *   worker-harness  the default worker harness (`pm` | `claude` | `agy`) into <data>/settings.json as `workerHarness` (T414)   no bell
  *   desktop-notify  the laptop's desktop notifications on or off: <data>/settings.json `desktopNotify` (T108)   no bell
  *   question a new question on questions.json, numbered Q# (T49); with `about` (T99, Assess) on To do idea `about`, its text built by the server   bell: question (rung as an /ask turn)
  *   question-done  question `id`'s answer dismissed (Done)               no bell
@@ -567,7 +602,7 @@ export type BoardAction =
   | { kind: 'start'; id: string }
   | { kind: 'queue'; id: string; before?: string | null }
   /** New task (T251): straight to the end of Queued, numbered; never in To do. Bell: next */
-  | { kind: 'task'; text: string; images?: string[]; agent?: 'agy'; model?: string; effort?: Effort }
+  | { kind: 'task'; text: string; images?: string[]; agent?: 'claude' | 'agy'; model?: string; effort?: Effort }
   | { kind: 'unqueue'; id: string }
   | { kind: 'move'; id: string; before: string | null }
   /** a To do line's new text; it keeps its time, number and place */
@@ -590,6 +625,8 @@ export type BoardAction =
   | { kind: 'deploy-go'; version: string; command: string }
   /** the worker count, 1–10: `pool` in <data>/settings.json (MP1); no bell */
   | { kind: 'pool'; size: number }
+  /** the default worker harness (`pm` | `claude` | `agy`): `workerHarness` in <data>/settings.json (T414); no bell */
+  | { kind: 'worker-harness'; harness: WorkerHarness }
   /** the laptop's Notifications switch (T108): `desktopNotify` in <data>/settings.json; no bell */
   | { kind: 'desktop-notify'; on: boolean }
   /** Your work items the designer has viewed (T252): face up a second, or opened; the switcher's blue mark skips them */
@@ -631,5 +668,7 @@ export type BoardAction =
   /** Restart anyway (T172): only for a stuck PM (PmVitals.stuck); the board ends its Claude and opens a fresh `ringmaster pm`
    *  window (<state>/pm-restart.json, forced); no bell */
   | { kind: 'pm-restart-force' }
+  /** Switch the PM's harness/model/effort (`pm` in <data>/settings.json); when `restart` is true and a PM runs, hands off / restarts onto it. */
+  | { kind: 'pm-harness'; harness: PmHarness; model?: string; effort?: Effort; restart?: boolean }
 export type UploadReply = { ok: true; image: string } | { ok: false; error: string }
 export type ActionReply = { ok: true; state: BoardState } | { ok: false; error: string; state: BoardState }

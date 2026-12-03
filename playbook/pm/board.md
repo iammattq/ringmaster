@@ -1,0 +1,33 @@
+# Board items and answers
+
+## Before posting
+
+Read the current queue and settled decisions. Use a few words for the title and only the detail the designer needs in the body. Explain a new feature's purpose in their terms. Give actual expected spend from comparable runs if asking about cost. When the options compare models, name each model and setting. Have a reviewer read a non-merge decide's question before posting.
+
+| Item | Command and fields |
+| --- | --- |
+| Decide | `ringmaster ask '<json>'` takes `id`, `title`, `q`, `rec`, `options` and a `link` when there's something to open. Start the recommendation with its option. Read the nearest decisions it prints. Identify a decision it supersedes with `supersedes`, or explain the new question with `newBecause`. |
+| Merge decide | Include `branch`, `kind` (fix, feature or breaking), and for a fix its `area` (harness or board) and `fixes` (card ID or old). Pick the area by what broke. A visual merge decide and its look go up together with `ringmaster ask '<decide>' --look '<look>' --capture <after>`. Check both at the same head. |
+| Look | Use `ringmaster looks add '<json>'`. Give it an ID, title, what to inspect and a link. For a branch or paired look, see `ringmaster guide looks` for the evidence and fields to supply. |
+| Run | Use `ringmaster ask '<json>'` with `"kind": "run"`, `id`, `title`, `what`, `commands` and `checked`, one line on what's already set up and how you verified the step. Reserve it for an action only the designer can take. |
+
+Use `ringmaster show <id>` to read an item, including a Cut item's tag command. `ringmaster looks edit <id> --title <t> --what <w>` rewords a look. Use `ringmaster withdraw <id> "<why>"` on an unanswered, superseded item and say why you removed it. An answered one goes through `ringmaster answer` after you act.
+
+## When the designer answers
+
+The bell includes their answer, the title and your recommendation. Read the named source files when the line says it was cut. Open attached images. Process each answer to a paired item. Clear outstanding answers with `ringmaster answer <id>`. A decide answer enters the ledger in the designer's words.
+
+| Answer | What happens |
+| --- | --- |
+| Plain Merge on a decide with a recorded branch, including one paired with a simultaneous Good | The idle doorbell runs the guarded merge. |
+| Plain Good on a standalone look | The doorbell merges if the look has a branch, or clears the look if it has none. |
+| Plain Done on a run marked `routine: true` | The doorbell clears it. Mark a run routine only when nothing follows Done. A Cut is never routine. |
+| Notes, attachments, Needs work, a different option, or another nonroutine answer | It rings you. Read the words and images before acting. Good with notes on a look needs your attention. |
+
+The digest names work already performed. Mark an item `wake: true` when its completion unblocks you. Routine completions can also ring during a release at go. Commands that stop report their last step. If the merge stands, finish outstanding steps. If nothing merged, fix the cause before retrying. When a check is pending after approval, `ringmaster answer --hold <id> "<why>"` removes any pending automatic action. Run the merge or clear manually when ready. A changed answer rings again and a two-hour hold resurfaces.
+
+## Board questions
+
+An /ask turn is read-only. For Assess, send a foreground Explore, Plan or reviewer agent to read the code and supplied images. Answer on feasibility, affected work, risks and decisions. For Follow-up, use the named thread. After compaction the board may send the history; if needed read questions.json and question-answers.json in the data folder.
+
+Offer up to four whole choices at the very end under `Options:`, one lettered choice per line. The board uses the final reply verbatim for Make an idea, Make a task and Make a study. Give one to three sentences in the designer's voice; prefix a study with `Study:`. The board creates the card. A study's result is a page published with its card ID. A study sent back for another round stays at its original address. Follow the event for a project-owned study that the board republishes itself. Go ahead, Drop, and a brainstorm's Close with conclusion are recorded by the board. A ledger entry beginning `B-` is a settled conclusion.

@@ -105,4 +105,17 @@ describe("the build", () => {
     const css = fs.readdirSync(`${out}/_next/static`, { recursive: true }).map(String).filter(f => f.endsWith(".css")).map(f => fs.readFileSync(`${out}/_next/static/${f}`, "utf8")).join("\n");
     for (const v of ["--space-md:", "--type-size-8xl:", "--radius-xl:", "--duration-shift:", "--container-page:"]) expect(css, v).toContain(v);
   });
+
+  it("renders the simplified homepage with approved developer copy, Levain layout, and nothing below the demo (T413)", () => {
+    expect(html).toContain("Run a team of coding agents,");
+    expect(html).toContain("not a wall of terminals.");
+    expect(html).toContain("Ringmaster puts parallel Claude Code, Gemini, and Codex sessions behind one local board.");
+    expect(html).toContain("Pre-1.0 beta · Linux &amp; macOS · Needs Claude Code, git, Node &amp; pnpm · ");
+    expect(html).toContain("Try it.");
+    expect(html).toContain("data-stack=");
+    expect(html).toContain("data-cluster=");
+    expect(html).not.toContain('id="how"');
+    expect(html).not.toContain('id="start"');
+    expect(html).not.toContain("<footer");
+  });
 });

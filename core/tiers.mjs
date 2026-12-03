@@ -274,7 +274,7 @@ export function teamPick(branch, tasks, taken = readJson(TAKEN, [])) {
   const codes = tasks.flatMap(t => { const r = readTask(t); return r.codes.length ? r.codes : branchCodes(branch); });
   const cards = codes.map(c => ({ c, t: takenCard(c, taken) }));
   const agents = [...new Set(cards.map(({ t }) => t?.agent ?? ""))];
-  if (agents.length > 1) throw new Error(`the tasks' cards have different agents (${cards.map(({ c, t }) => `${c} ${t?.agent || "claude"}`).join(", ")}); only cards on the same agent go together`);
+  if (agents.length > 1) throw new Error(`the tasks' cards have different agents (${cards.map(({ c, t }) => `${c} ${t?.agent || "default"}`).join(", ")}); only cards on the same agent go together`);
   const models = [...new Set(cards.map(({ t }) => t?.model ?? ""))];
   if (models.length > 1) throw new Error(`the tasks' cards have different models (${cards.map(({ c, t }) => `${c} ${t?.model || "default"}`).join(", ")}); only cards on the same model go together`);
   const efforts = [...new Set(cards.map(({ t }) => t?.effort ?? ""))];

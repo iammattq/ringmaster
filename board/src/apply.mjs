@@ -76,7 +76,7 @@ export function apply(state, a, now = new Date().toISOString()) {
       if (!text) return { error: 'an empty task' };
       if (text.length > 2000) return { error: 'This task is too long (2,000 characters at most)' };
       if ((a.images ?? []).length > 4) return { error: 'A to-do holds 4 images at most' };
-      const agent = a.agent === undefined || a.agent === '' || a.agent === 'claude' ? undefined : a.agent === 'agy' ? 'agy' : null;
+      const agent = a.agent === undefined || a.agent === '' ? undefined : a.agent === 'claude' ? 'claude' : a.agent === 'agy' ? 'agy' : null;
       if (agent === null) return { error: `unknown agent ${JSON.stringify(a.agent)}` };
       const rawModel = typeof a.model === 'string' ? a.model.trim().toLowerCase() : '';
       const model = rawModel && rawModel !== 'default' ? rawModel : undefined;
@@ -195,6 +195,12 @@ export function apply(state, a, now = new Date().toISOString()) {
     case 'pool': {
       if (!Number.isInteger(a.size) || a.size < 1 || a.size > 10) return { error: 'the worker count is a whole number from 1 to 10' };
       s.pool = a.size;
+      break;
+    }
+    case 'worker-harness': {
+      const h = a.harness === undefined || a.harness === '' || a.harness === 'pm' ? 'pm' : a.harness === 'claude' || a.harness === 'agy' ? a.harness : null;
+      if (!h) return { error: `unknown worker harness ${JSON.stringify(a.harness)}` };
+      s.workerHarness = h;
       break;
     }
     case 'question': {
@@ -333,6 +339,17 @@ export function apply(state, a, now = new Date().toISOString()) {
         s.todo.push({ at: now, text, id: q.idea, question: q.id, ...(q.images?.length ? { images: q.images } : {}) });
       }
       q.archived ??= now;
+      break;
+    }
+    case 'pm-harness': {
+      const h = ['codex', 'agy', 'claude'].includes(a.harness) ? a.harness : null;
+      if (!h) return { error: `unknown PM harness ${JSON.stringify(a.harness)}` };
+      const rawModel = typeof a.model === 'string' ? a.model.trim().toLowerCase() : '';
+      const model = rawModel && rawModel !== 'default' ? rawModel : undefined;
+      const rawEffort = typeof a.effort === 'string' ? a.effort.trim().toLowerCase() : '';
+      const effort = rawEffort && rawEffort !== 'default' ? rawEffort : undefined;
+      s.pmConfig = { harness: h, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+      if (s.pm && a.restart) s.pm = { ...s.pm, harness: h, ...(model ? { model } : {}) };
       break;
     }
     default: return { error: 'unknown action' };

@@ -8,7 +8,29 @@
 import { Slider } from '@levain/ui-react';
 import { Settings2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import type { Harnesses, PmHarness, WorkerHarness } from '../../../core/types';
 import { HeadPopover } from './HeadPopover';
+
+const HARNESS_OPTIONS: readonly { id: WorkerHarness; label: string }[] = [
+  { id: 'pm', label: 'Match PM' },
+  { id: 'claude', label: 'Claude' },
+  { id: 'agy', label: 'Gemini' },
+];
+
+function harnessNote(workerHarness: WorkerHarness, pmHarness?: PmHarness): string {
+  if (workerHarness === 'claude') return 'New workers use Claude unless a card picks another.';
+  if (workerHarness === 'agy') return 'New workers use Gemini unless a card picks another.';
+  if (pmHarness === 'agy') return 'New workers use Gemini (matches PM).';
+  if (pmHarness === 'codex') return 'New workers use Claude (Codex PM falls back to Claude).';
+  return 'New workers use Claude (matches PM).';
+}
+
+export interface PoolHarnessProps {
+  workerHarness?: WorkerHarness;
+  onSaveHarness?: (h: WorkerHarness) => void;
+  harnesses?: Harnesses;
+  pmHarness?: PmHarness;
+}
 
 /** How long the slider rests before its value is saved (a drag passes through every number on the way). */
 const SAVE_MS = 400;
@@ -37,30 +59,63 @@ function usePool(pool: number, onSave: (n: number) => void) {
   return { value, change, flush };
 }
 
-/** The slider and what it means. */
-function PoolFields({ value, change }: { value: number; change: (n: number) => void }) {
+/** The slider, default worker harness (T414), and what they mean. */
+function PoolFields({ value, change, workerHarness = 'pm', onSaveHarness, harnesses, pmHarness }: { value: number; change: (n: number) => void } & PoolHarnessProps) {
   const names = value === 1 ? 'eng1' : `eng1–eng${value}`;
   return (
     <>
       <Slider label="Workers" size="sm" value={value} min={1} max={10} step={1} onChange={n => change(Math.round(n))} showValue showMinMax />
       <p className="type-caption m-0 text-[var(--color-text-muted)]">{names} take new tasks, a fresh conversation each.</p>
+      {onSaveHarness && (
+        <div className="mt-xs space-y-2xs border-t border-[var(--color-border-subtle)] pt-xs" role="group" aria-label="Default harness" data-worker-harness-group="">
+          <div className="type-caption font-medium text-[var(--color-text-muted)]">Default harness</div>
+          <div className="grid grid-cols-3 gap-1">
+            {HARNESS_OPTIONS.map(o => {
+              const selected = workerHarness === o.id;
+              const disabled = o.id !== 'pm' && !!harnesses && !harnesses[o.id];
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={selected}
+                  data-worker-harness={o.id}
+                  title={disabled ? `${o.label} is not installed` : undefined}
+                  onClick={() => { if (!selected && !disabled) onSaveHarness(o.id); }}
+                  className={
+                    'type-caption h-7 rounded-[var(--radius-md)] px-1.5 text-center whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ' +
+                    (disabled
+                      ? 'cursor-not-allowed border border-[var(--color-border-subtle)] text-[var(--color-text-disabled)] opacity-50'
+                      : selected
+                        ? 'cursor-pointer bg-[var(--color-text-emphasis)] font-medium text-[var(--color-surface-canvas)]!'
+                        : 'cursor-pointer border border-[var(--color-border-subtle)] bg-[var(--color-surface-canvas)] text-[var(--color-text-muted)] hover:bg-[var(--color-state-hover)] hover:text-[var(--color-text-default)]')
+                  }
+                >
+                  {o.label}
+                </button>
+              );
+            })}
+          </div>
+          <p className="type-caption m-0 text-[var(--color-text-muted)]">{harnessNote(workerHarness, pmHarness)}</p>
+        </div>
+      )}
     </>
   );
 }
 
 /** The phone's: the same fields, in place in the More menu (the pill row has no room for another button beside
  *  In progress's marks); a pending value is saved when the menu closes. */
-export function PoolInline({ pool, onSave }: { pool: number; onSave: (n: number) => void }) {
+export function PoolInline({ pool, onSave, ...harnessProps }: { pool: number; onSave: (n: number) => void } & PoolHarnessProps) {
   const { value, change, flush } = usePool(pool, onSave);
   useEffect(() => flush, []);
-  return <div data-pool-inline className="flex flex-col gap-2xs"><PoolFields value={value} change={change} /></div>;
+  return <div data-pool-inline className="flex flex-col gap-2xs"><PoolFields value={value} change={change} {...harnessProps} /></div>;
 }
 
-export function PoolSettings({ pool, onSave }: { pool: number; onSave: (n: number) => void }) {
+export function PoolSettings({ pool, onSave, ...harnessProps }: { pool: number; onSave: (n: number) => void } & PoolHarnessProps) {
   const { value, change, flush } = usePool(pool, onSave);
   return (
     <HeadPopover icon={<Settings2 aria-hidden size={16} />} label="Workers" title="Workers" onClose={flush}>
-      <PoolFields value={value} change={change} />
+      <PoolFields value={value} change={change} {...harnessProps} />
     </HeadPopover>
   );
 }

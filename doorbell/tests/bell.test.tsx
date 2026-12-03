@@ -108,9 +108,9 @@ describe('doorbell', () => {
       'Designer reordered their to-do list: "c" now sits below "d".',
       'Designer edited their to-do T5: "tune the audio, then the rim".',
       "The designer nudged T30: start it next, as soon as a member is free, and post when it starts or why it can't yet.",
-      'The designer asked you to prep the next release from the board\'s warning ("43 features and fixes since v0.3.1"): v0.4.0, 10 features and fixes. Run ringmaster release plan, then ringmaster release ready <v> for the version, so "Cut <v>" lands in Your work with its notes; if it can\'t be readied yet, tell the designer why.',
-      "The designer said go on v0.4.0 from the board's release dialog (Release, confirmed): 15 features and fixes. T88 hadn't landed and moved on to v0.5.0. It is ready in the plan: run its tag command, then ringmaster release tagged v0.4.0; the dialog says Releasing until then.\ngit tag -a v0.4.0 main -m 'v0.4.0'",
-      'The designer said deploy v0.11.0 from the board (confirmed). Run its command (below): it deploys the tag from a worktree and marks v0.11.0 deployed or deploy-failed itself. If it fails, tell the designer why.\nringmaster release deploy v0.11.0',
+      'The designer asked you to prep the next release from the board\'s warning ("43 features and fixes since v0.3.1"): v0.4.0, 10 features and fixes. See ringmaster guide release. Run ringmaster release plan, then if needed ringmaster release ready <v> for the version, so "Cut <v>" lands in Your work with its notes; if it can\'t be readied yet, tell the designer why.',
+      "The designer said go on v0.4.0 from the board's release dialog (Release, confirmed): 15 features and fixes. T88 hadn't landed and moved on to v0.5.0. See ringmaster guide release. It is ready in the plan: run its tag command, then ringmaster release tagged v0.4.0; the dialog says Releasing until then.\ngit tag -a v0.4.0 main -m 'v0.4.0'",
+      'The designer said deploy v0.11.0 from the board (confirmed). See ringmaster guide release. Run its command (below): it deploys the tag from a worktree and marks v0.11.0 deployed or deploy-failed itself. If it fails, tell the designer why.\nringmaster release deploy v0.11.0',
       'The designer answered L9 Good; main was red, so the harness held the merge, and on green it stopped: x. Nothing was merged.',
     ])
     for (const p of w.out.prompts) expect(/^[A-Za-z][\w-]*:/.test(p) && !/^(Queued by the designer|Start todo):/.test(p)).toBe(false)

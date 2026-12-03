@@ -59,7 +59,7 @@ describe("the check-in rings only for what's newer than the PM's last turn (T202
     ring();
     inbox("eng2", { at: ago(5), kind: "done", text: "T1 landed" });
     inbox("eng3", { at: ago(0.5), kind: "done", text: "T2 landed" });
-    expect(ring().split("\n")).toEqual(["new: eng3 done T2", "eng2 done: T1 landed", "eng3 done: T2 landed"]);
+    expect(ring().split("\n")).toEqual(["new: eng3 done T2", "eng2 done: T1 landed", "eng3 done: T2 landed", "ringmaster guide review"]);
   });
 
   it("a request copy Claude Code keeps in the transcript (api-request-blob, no time) doesn't hide the turn's prompt (T362)", () => {

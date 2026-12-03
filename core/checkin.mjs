@@ -300,7 +300,12 @@ export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
     for (const v of failed) delete open[v];
     if (Object.keys(open).length) writeJson(watch, open); else fs.rmSync(watch, { force: true });
   }
-  return ring ? [newLine(fresh), ...out] : out;
+  if (!ring) return out;
+  const hints = [];
+  if (fresh.some(l => /^\S+ (done|rebased): |^pr \S+: PR /.test(l))) hints.push("ringmaster guide review");
+  if (fresh.some(l => /^release \S+: PR /.test(l))) hints.push("ringmaster guide release");
+  if (fresh.some(l => /^alarm: (?:PC down|PC set up but unreachable|Laptop pinned|\S+ silent\b)/i.test(l))) hints.push("ringmaster guide recovery");
+  return [newLine(fresh), ...out, ...hints];
 }
 
 /** T374: the watched changes whose week is up compared and kept (core/metrics.mjs, imported only when one is due: the

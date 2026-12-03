@@ -71,6 +71,15 @@ if (who === "asker") {
   process.exit(0);
 }
 if (!/^[A-Za-z0-9][\w.-]*$/.test(who)) { console.error(`ringmaster reply: "${who}" is not a member's name`); process.exit(2); }
+// Fail loudly if Ringmaster's state dir isn't readable/writable (e.g. inside an OS sandbox):
+// otherwise entries() and lastAll() silently return []/{}, skipping slot/agy resume while exiting 0.
+try {
+  fs.mkdirSync(STATE, { recursive: true });
+  fs.accessSync(STATE, fs.constants.R_OK | fs.constants.W_OK);
+} catch (err) {
+  console.error(`ringmaster reply: cannot access Ringmaster state (${STATE}): ${err?.code || err?.message} — re-run outside the sandbox so ${who} can be woken/resumed.`);
+  process.exit(1);
+}
 const file = `${INBOX}/${who}.jsonl`;
 const lines = (() => { try { return fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } })();
 // a harness notice (a rebase notice) answers nothing the member asked
