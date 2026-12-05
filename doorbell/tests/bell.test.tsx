@@ -94,6 +94,7 @@ describe('doorbell', () => {
       { at: 't', kind: 'release-go', version: 'v0.4.0', count: 15, text: 'Release v0.4.0', command: "git tag -a v0.4.0 main -m 'v0.4.0'", moved: ['T88'], to: 'v0.5.0' },
       { at: 't', kind: 'deploy-go', version: 'v0.11.0', text: 'Deploy v0.11.0', command: 'ringmaster release deploy v0.11.0' },
       { at: 't', kind: 'held-merge', id: 'L9', text: 'The designer answered L9 Good; main was red, so the harness held the merge, and on green it stopped: x. Nothing was merged.' },
+      { at: 't', kind: 'run-verify-failed', id: 'R-pub', text: 'R-pub answered Done, but its check failed: game.js is older than the bundle', verify: 'test study/game.js -nt bundle.js' },
     ]
     for (const k of kinds) { w.append(k); await w.tick() }
     expect(w.out.prompts).toEqual([
@@ -112,6 +113,7 @@ describe('doorbell', () => {
       "The designer said go on v0.4.0 from the board's release dialog (Release, confirmed): 15 features and fixes. T88 hadn't landed and moved on to v0.5.0. See ringmaster guide release. It is ready in the plan: run its tag command, then ringmaster release tagged v0.4.0; the dialog says Releasing until then.\ngit tag -a v0.4.0 main -m 'v0.4.0'",
       'The designer said deploy v0.11.0 from the board (confirmed). See ringmaster guide release. Run its command (below): it deploys the tag from a worktree and marks v0.11.0 deployed or deploy-failed itself. If it fails, tell the designer why.\nringmaster release deploy v0.11.0',
       'The designer answered L9 Good; main was red, so the harness held the merge, and on green it stopped: x. Nothing was merged.',
+      "The designer's Done on a run item didn't check out: R-pub answered Done, but its check failed: game.js is older than the bundle. The step most likely didn't happen: look, then ask again or do it another way.",
     ])
     for (const p of w.out.prompts) expect(/^[A-Za-z][\w-]*:/.test(p) && !/^(Queued by the designer|Start todo):/.test(p)).toBe(false)
   })
@@ -132,6 +134,27 @@ describe('doorbell', () => {
     expect(w.out.prompts).toEqual(['Queued by the designer: fix the rim\n\nThe harness, since your last turn: the designer answered "Not now" to the alarm W-tmp ("/tmp is 82% full: clear some space"), hidden until it clears and comes back: don\'t raise it till then.'])
     await w.tick()
     expect(JSON.parse(w.files['/state/bell-digest.json']!)).toEqual([])
+  })
+
+  test('a plain card-chat note wakes no one (T452): a digest phrase; a scope change and a note to the PM ring', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    const note = (o: object) => ({ at: 't', kind: 'card-note', id: 'T7', member: 'eng2', text: 'make the rim thicker', scope: false, delivered: 'sent', ...o })
+    w.append(note({}), note({ delivered: 'held', text: 'and cream, not white' }))
+    await w.tick(3)
+    expect(w.out.prompts).toEqual([])
+    expect(JSON.parse(w.files['/state/bell-digest.json']!).map((x: { text: string }) => x.text)).toEqual([
+      'the designer sent a note in T7\'s card chat (sent it to eng2): "make the rim thicker"',
+      'the designer sent a note in T7\'s card chat (it is held for eng2 (the designer\'s Wake, or your next send-back on its branch, delivers it)): "and cream, not white"',
+    ])
+    w.append(note({ scope: true, text: 'drop the glow; only the rim' }))
+    await w.tick()
+    expect(w.out.prompts).toHaveLength(1)
+    expect(w.out.prompts[0]).toMatch(/^The designer changed T7's scope in its card chat and sent it to eng2: "drop the glow; only the rim". Update the brief\.\n\nThe harness, since your last turn: the designer sent a note in T7's card chat/)
+    w.append(note({ delivered: 'pm', text: 'the rim flickers on load' }))
+    await w.tick(2)
+    expect(w.out.prompts[1]).toBe('Needs work from the card chat: the designer sent a note on T7, whose done (eng2\'s) is in your review: "the rim flickers on load". Fold it into the review: send it back with ringmaster reply --back eng2 "<what to fix>", or say why not.')
   })
 
   test('a release go for a version already tagged wakes no one (T223): a digest phrase only; a fresh go still wakes', async ($, on) => {
@@ -178,6 +201,25 @@ describe('doorbell', () => {
     await w.tick()
     expect(w.out.prompts).toHaveLength(1)
     expect(w.out.prompts[0]).toMatch(/^The designer, on the board:\n- Queued by the designer: fresh one\n- Queued by the designer: no number\n\nThe harness, since your last turn: /)
+  })
+
+  test('a card the board queued with its own guess (T465, categoryBy: board) wakes the PM; the PM\'s or designer\'s category stays quiet', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'next.json'] = JSON.stringify([
+      { at: 't', id: 'T6', text: 'the rim crashes', category: 'fix', categoryBy: 'board' },
+      { at: 't', id: 'T7', text: 'classified one', category: 'fix' },
+    ])
+    await start($)
+    await w.tick()
+    w.append({ at: 't', kind: 'next', text: 'the rim crashes', id: 'T6' })
+    await w.tick(3)
+    expect(w.out.prompts).toEqual(['Queued by the designer: the rim crashes'])
+    w.append({ at: 't', kind: 'next', text: 'classified one', id: 'T7' })
+    await w.tick(3)
+    expect(w.out.prompts).toHaveLength(1)
+    expect(JSON.parse(w.files['/state/bell-digest.json']!).map((x: { text: string }) => x.text)).toEqual([
+      'the designer queued T7 ("classified one"), already classified',
+    ])
   })
 
   test('a study made on a thread (T406) wakes the PM though the board queued it as research: its line says study:true', async ($, on) => {
@@ -237,7 +279,81 @@ describe('doorbell', () => {
     w.append({ at: 't', kind: 'cancel', text: 'tune audio', whose: 'PM', id: 'T5' }, { at: 't', kind: 'next', text: 'tune audio', id: 'T5' })
     await w.tick()
     expect(w.out.prompts).toHaveLength(1)
-    expect(w.out.prompts[0]).toContain('- Queued by the designer: tune audio')
+    expect(w.out.prompts[0]).toContain('- The designer queued T5 again after cancelling it: their last press is Queue.')
+  })
+
+  test('a card queued again within 10 minutes of its cancel wakes the PM even when taken (T441), saying the last press is Queue', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'next.json'] = JSON.stringify([])
+    w.files[DATA + 'taken.json'] = JSON.stringify([])
+    // the check-in (every 10 minutes) finds nothing new: only the bell lines ring
+    on('process.run', (async () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })) as never)
+    await start($)
+    await w.tick()
+    w.append({ at: 't', kind: 'cancel', text: 'tune audio', whose: 'PM', id: 'T5' })
+    await w.tick(2)
+    expect(w.out.prompts).toEqual(['Designer cancelled "tune audio" for you (your queue): it is back on their to-do list.'])
+    // the PM took it before the cancel reached it; the designer queues it again
+    w.files[DATA + 'taken.json'] = JSON.stringify([{ id: 'T5' }])
+    await w.clock.advance(5 * 60_000)
+    w.append({ at: 't', kind: 'next', text: 'tune audio', id: 'T5', model: 'opus' })
+    await w.tick(2)
+    expect(w.out.prompts[1]).toBe("The designer queued T5 again after cancelling it: their last press is Queue. If you already took it, it stays taken; don't act on the earlier cancel. Queued (Opus / MODEL=opus): tune audio")
+    expect(w.files['/state/bell-digest.json'] ?? '').not.toContain('T5')
+  })
+
+  test('a card queued again more than 10 minutes after its cancel, already taken, goes to the digest as before (T441)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'next.json'] = JSON.stringify([])
+    // the check-in (every 10 minutes) finds nothing new: only the bell lines ring
+    on('process.run', (async () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })) as never)
+    await start($)
+    await w.tick()
+    w.append({ at: 't', kind: 'cancel', text: 'tune audio', whose: 'PM', id: 'T5' })
+    await w.tick(2)
+    expect(w.out.prompts).toHaveLength(1)
+    w.files[DATA + 'taken.json'] = JSON.stringify([{ id: 'T5' }])
+    await w.clock.advance(10 * 60_000)
+    w.append({ at: 't', kind: 'next', text: 'tune audio', id: 'T5' })
+    await w.tick(3)
+    expect(w.out.prompts).toHaveLength(1)
+    // the next prompt carries it in the digest
+    w.append({ at: 't', kind: 'next', text: 'other', id: 'T6' })
+    await w.tick(2)
+    expect(w.out.prompts[1]).toContain('the designer queued T5 ("tune audio"), already taken')
+  })
+
+  test('a cancel whose card is back in next.json or taken.json by the time it rings reads as undone; one still in To do reads as before (T441)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'next.json'] = JSON.stringify([{ at: 't', id: 'T5', text: 'tune audio' }])
+    w.files[DATA + 'taken.json'] = JSON.stringify([{ id: 'T7' }])
+    await start($)
+    await w.tick()
+    w.append({ at: 't', kind: 'cancel', text: 'tune audio', whose: 'PM', id: 'T5' })
+    await w.tick(2)
+    w.append({ at: 't', kind: 'cancel', text: 'fix rim', whose: 'eng1', id: 'T7' })
+    await w.tick(2)
+    w.append({ at: 't', kind: 'cancel', text: 'hub', whose: 'PM', id: 'T8' })
+    await w.tick(2)
+    expect(w.out.prompts).toEqual([
+      'The designer cancelled T5 ("tune audio") for you (your queue) and then queued it again: it stands queued. Don\'t act on the cancel.',
+      'The designer cancelled T7 ("fix rim") for eng1 and then queued it again: it stands queued (you have taken it: it stays taken). Don\'t act on the cancel.',
+      'Designer cancelled "hub" for you (your queue): it is back on their to-do list.',
+    ])
+  })
+
+  test('a cancel and its re-queue in one poll (T441): the cancel reads as undone, the queued line says it was queued again', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'next.json'] = JSON.stringify([{ at: 't', id: 'T5', text: 'tune audio' }])
+    await start($)
+    await w.tick()
+    w.append({ at: 't', kind: 'cancel', text: 'tune audio', whose: 'PM', id: 'T5' }, { at: 't', kind: 'next', text: 'tune audio', id: 'T5' })
+    await w.tick(2)
+    expect(w.out.prompts).toEqual([[
+      'The designer, on the board:',
+      '- The designer cancelled T5 ("tune audio") for you (your queue) and then queued it again: it stands queued. Don\'t act on the cancel.',
+      "- The designer queued T5 again after cancelling it: their last press is Queue. If you already took it, it stays taken; don't act on the earlier cancel. Queued: tune audio",
+    ].join('\n')])
   })
 
   test('a started, queued or edited to-do with images names their paths, so the PM opens them (D257)', async ($, on) => {

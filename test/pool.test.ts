@@ -312,12 +312,12 @@ describe("ringmaster team auto: a fixed pool, a new conversation per task (MP1 t
     expect(resumed).not.toContain("--continue");
     put(state + "/sessions.json", { ...json(state + "/sessions.json"), members: [] });
     const other = team1("eng1", "feature/b", "-", { CONTINUE: "1" });
-    expect([other.status, other.stderr]).toEqual([1, expect.stringContaining("eng1's last conversation was on feature/a (tasks/T1-a.md), not feature/b")]);
+    expect([other.status, other.stderr]).toEqual([1, expect.stringContaining("eng1's last conversation was on feature/a (tasks/T1-a.md), and none is recorded on feature/b")]);
     const brief = team1("eng1", "feature/a", "tasks/T2-b.md", { CONTINUE: "1" });
     expect([brief.status, brief.stderr]).toEqual([1, expect.stringContaining("eng1's last conversation was for tasks/T1-a.md, not tasks/T2-b.md")]);
-    // resumed with the same brief by another path: fine; PROMPT replaces the opening prompt
+    // resumed with the same brief by another path: fine; PROMPT comes after the opening prompt (T428: never in its place)
     expect(team1("eng1", "feature/a", `${repo}/docs/tasks/T1-a.md`, { CONTINUE: "1", PROMPT: "The PM sends your work back: fix x" }).status).toBe(0);
-    expect(take("eng1").cmd.at(-1)).toBe("The PM sends your work back: fix x");
+    expect(take("eng1").cmd.at(-1)).toMatch(/^Your session was restarted[\s\S]*report it with[\s\S]*\n\nThe PM sends your work back: fix x$/);
     // nothing recorded (opened before MP1): refused, not --continue
     put(state + "/sessions.json", { members: [] });
     const none = team1("eng2", "feature/b", "-", { CONTINUE: "1" });

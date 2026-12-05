@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "id": "T344",
+  "tier": "L",
+  "what": "a release marked late reads as empty",
+  "idea": "A release marked late reads as empty: v0.24.0 was marked tagged a day after its tag, and its line went on top of the done list, above 10 later changes, reading \"0 features and fixes\". Marking a release should use its tag's date and place.",
+  "images": [],
+  "base": "cd5ae40ec1a44a1aaed82550a2b974e36cc9a82e",
+  "merge": "714dd8de48e89637c85bc209d21e1e4681ed89ae",
+  "hidden": {
+    "file": "hidden.test.ts",
+    "from": "test/t344-release-late.test.ts",
+    "coupling": "the CLI block only (`ringmaster release tagged` in a scratch repo); the unit tests of the fix's new functions left out, and the stderr wording and exit code when nothing can be placed. Its third case (T461 send-back) wants T2 kept on top and no line counting it, not the done list unchanged. The L slot (T461, PM's call): logic with no look, in core/release.mjs (tier H by path when it ran); no past board-logic card replays without the PC or another project's data. The idea is the decide the designer answered (D-lateTag, \"Fix it\"), in its words"
+  }
+}

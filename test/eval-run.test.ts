@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { doneFor, evaluate, loadCards, runCard } from "../core/eval/run.mjs";
+import { capOf, closedFor, doneFor, evaluate, loadCards, runCard } from "../core/eval/run.mjs";
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-run-")); });
@@ -19,8 +19,8 @@ const fake = (script: Record<string, object[]>) => {
 };
 
 describe("ringmaster eval", () => {
-  it("loads the three frozen cards, or the ones asked for", () => {
-    expect(loadCards().map(c => c.id)).toEqual(["T154", "T164", "T165"]);
+  it("loads the five frozen cards, or the ones asked for", () => {
+    expect(loadCards().map(c => c.id)).toEqual(["T154", "T164", "T165", "T267", "T344"]);
     expect(loadCards(["T165"])[0]).toMatchObject({ id: "T165", tier: "H" });
     expect(() => loadCards(["T999"])).toThrow(/no frozen card T999/);
   });
@@ -28,6 +28,9 @@ describe("ringmaster eval", () => {
   it("knows the card is merged when a done line names it", () => {
     expect(doneFor({ done: ["Fix: the stack keeps its card (T154, D3, eng1)"] }, "T154")).toBe(true);
     expect(doneFor({ done: ["Fix: other (T155, D-T154, eng1)"] }, "T154")).toBe(false);
+    expect(closedFor([{ id: "T267", at: "x", closed: { at: "y", why: "report in" } }], "T267")).toBe(true);
+    expect(closedFor([{ id: "T267", at: "x" }], "T267")).toBe(false);
+    expect(closedFor(null, "T267")).toBe(false);
     expect(doneFor({}, "T154")).toBe(false);
   });
 
@@ -40,7 +43,7 @@ describe("ringmaster eval", () => {
     expect(a.file).toBe(path.join(dir, "eval-v0.17.0.json"));
     const written = JSON.parse(fs.readFileSync(a.file, "utf8"));
     expect(written).toMatchObject({ version: "v0.17.0", harness: "abc", baseline: true, against: null, regressions: [] });
-    expect(written.cards.T154.median).toEqual({ backs: 0.5, refusals: 0, interventions: 1, usd: 10, minutes: 30 });
+    expect(written.cards.T154.median).toMatchObject({ backs: 0.5, refusals: 0, interventions: 1, usd: 10, minutes: 30 });
     expect(written.cards.T165.median).toMatchObject({ usd: 5, minutes: 40 });
     expect(lines.some(l => l.includes("T154 run 2: hidden test passed, $12, 30 min, PC off, heavy jobs not counted"))).toBe(true);
 
@@ -49,6 +52,27 @@ describe("ringmaster eval", () => {
     expect(b.record).toMatchObject({ baseline: false, against: "v0.17.0" });
     expect(b.record.regressions.map((r: { card: string; what: string }) => `${r.card} ${r.what}`)).toEqual(["T154 interventions", "T154 cost", "T165 hidden test"]);
     expect(fs.existsSync(path.join(dir, "eval-v0.18.0.json"))).toBe(true);
+  });
+
+  it("--into reruns some cards into the eval already written: the others keep their runs, a baseline stays one (T461)", async () => {
+    const cards = loadCards(["T154", "T267"]);
+    await evaluate({ cards, runs: 1, version: "v0.34.0-main", metricsDir: dir, runCard: fake({ T154: [{ usd: 1 }], T267: [{ pass: false, usd: 8 }] }).runCard, harness: "abc", baseline: true });
+    const again = fake({ T267: [{ usd: 12 }] });
+    const b = await evaluate({ cards: loadCards(["T267"]), runs: 1, version: "v0.34.0-main", metricsDir: dir, runCard: again.runCard, harness: "def", into: true });
+    expect(again.calls).toEqual(["T267#1"]);
+    const written = JSON.parse(fs.readFileSync(b.file, "utf8"));
+    expect(written).toMatchObject({ version: "v0.34.0-main", harness: "abc", baseline: true });
+    expect(Object.keys(written.cards).sort()).toEqual(["T154", "T267"]);
+    expect(written.cards.T154).toMatchObject({ pass: true, median: { usd: 1 } });
+    expect(written.cards.T267).toMatchObject({ pass: true, median: { usd: 12 } });
+    expect(written.cards.T267.runs[0].harness).toBe("def");
+    expect(written.cards.T154.runs[0].harness).toBeUndefined();
+    await expect(evaluate({ cards, runs: 1, version: "v9.9.9", metricsDir: dir, runCard: again.runCard, into: true })).rejects.toThrow(/no eval written for v9.9.9/);
+  });
+
+  it("a card's own cap beats --cap: the study's is $8 (T461, D-T267c)", () => {
+    expect(capOf(loadCards(["T267"])[0], 25)).toBe(8);
+    expect(capOf(loadCards(["T154"])[0], 25)).toBe(25);
   });
 
   describe("records whether the run's team had the PC, from the probe before set-up", () => {

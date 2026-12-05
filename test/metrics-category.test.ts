@@ -39,7 +39,7 @@ const src = (over: Record<string, unknown> = {}) => ({
 describe("the snapshot's categories (T213)", () => {
   it("counts merged cards, answers, minutes and repairs per category; a card or answer with none is uncategorised", () => {
     const s = snapshot(windows(rel)[1], src());
-    expect(s.v).toBe(2);
+    expect(s.v).toBe(3);
     expect(s.categories).toEqual({
       feature: { merged: 1, answered: 1, minutes: 1, repairs: 0 },
       fix: { merged: 1, answered: 1, minutes: 1, repairs: 1 },

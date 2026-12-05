@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { choose, parseArgs, outPaths, impliedOut, remoteScript, slotLockLines, guardLines, runLines, pcLimits, acquire, trySlot, takeTicket, line, linkOpts, linkLost, lostWords, KEEPALIVE } from "../core/heavy.mjs";
 const on = { configured: true, reachable: true, provisioned: true, gpu: "hardware" };
 
@@ -151,6 +151,17 @@ describe("the waiting line (HF7)", () => {
     expect(line("laptop")).toEqual([mine]);
     expect(fs.readdirSync(path.join(dir, "heavy.queue"))).toEqual([mine]);
     expect(trySlot("laptop", 1, "x", mine)).toBeTruthy();
+  });
+
+  it("orders tickets by a clock that never steps back: a wall clock set back doesn't put a later ticket first", () => {
+    const now = vi.spyOn(Date, "now");
+    try {
+      now.mockReturnValue(2_000_000_000_000);
+      const first = takeTicket("laptop");
+      now.mockReturnValue(1_999_999_999_000);
+      const second = takeTicket("laptop");
+      expect(line("laptop")).toEqual([first, second]);
+    } finally { now.mockRestore(); }
   });
 
   it("holds a slot back from a job that isn't oldest, even when one is free", () => {

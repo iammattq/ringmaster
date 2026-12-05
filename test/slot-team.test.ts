@@ -79,6 +79,9 @@ describe("ringmaster team gives a pool member's tasks to its one slot window (T1
     await until(() => runs().length === 2, "the stub to resume");
     expect(runs()[1].args).toContain(`--resume ${sid}`);
     expect(runs()[1].args).toContain("The PM sends your work back (ringmaster reply --back):\n\nthe test for x fails");
+    // T428: the reply comes after the resume prompt, which still says how to report done
+    expect(runs()[1].args).toContain("report it with");
+    expect(runs()[1].args.indexOf("Your session was restarted")).toBeLessThan(runs()[1].args.indexOf("The PM sends your work back"));
     expect(opens()).toHaveLength(1);
     const lines = inboxLines();
     // the send-back, then the slot start's own line: the last done is no longer the latest line
@@ -110,7 +113,9 @@ describe("ringmaster team gives a pool member's tasks to its one slot window (T1
     await until(() => json(`${slots}/eng1.state.json`)?.state === "free", "the slot to read free");
     // a branch with no conversation recorded, and a done that names none: refused, nothing resumed, the line kept
     const no = reply("--branch", "feature/zzz", "eng1", "fix zzz");
-    expect([no.status, no.stderr]).toEqual([1, expect.stringContaining("not resumed: no conversation of eng1's is recorded for feature/zzz")]);
+    expect([no.status, no.stderr]).toEqual([1, expect.stringContaining("not resumed: eng1's Claude has exited, and no conversation of eng1's is recorded for feature/zzz")]);
+    // the exact line that resumes it by hand (T428)
+    expect(no.stderr).toContain("RESUME=<session id> ringmaster team eng1 feature/zzz -");
     done(null, "an old-style done");
     const none = reply("eng1", "fix it");
     expect([none.status, none.stderr]).toEqual([1, expect.stringContaining("eng1's latest done names no branch. Name it with --branch <branch>")]);
@@ -118,6 +123,56 @@ describe("ringmaster team gives a pool member's tasks to its one slot window (T1
     expect(runs()).toHaveLength(4);
     expect(inboxLines().filter(l => l.back).map(l => l.text)).toEqual(["fix A", "and once more", "fix zzz", "fix it"]);
   }, 60_000);
+
+  it("T428: PROMPT is added after the opening prompt, never in place of it", async () => {
+    const t = spawnSync(ROOT + "/bin/ringmaster", ["team", "eng1", "feature/a", "tasks/T1-a.md"], { env: env({ SLOT_CHECK_S: "1", PROMPT: "Also: mind the x." }), encoding: "utf8" });
+    expect(t.status, t.stderr).toBe(0);
+    await until(() => runs().length === 1, "the stub to start");
+    const args = runs()[0].args;
+    expect(args).toContain("T1-a.md");
+    expect(args).toContain("Also: mind the x.");
+    expect(args.indexOf("T1-a.md")).toBeLessThan(args.indexOf("Also: mind the x."));
+    put(`${dir}/release-${runs()[0].pid}`, "");
+  }, 30_000);
+
+  it("T428: a slot the registry lost is registered again by the next ringmaster team, and its start recorded", async () => {
+    const sidA = await task("feature/a", "tasks/T1-a.md", 1);
+    // a sweep that couldn't see the loop dropped it (2026-12-03)
+    put(state + "/sessions.json", { ...json(state + "/sessions.json"), members: [] });
+    const b = team("feature/b", "tasks/T2-b.md");
+    expect(b.status, b.stderr).toBe(0);
+    expect(b.stderr).toContain("registered again");
+    await until(() => runs().length === 2, "B to start");
+    const reg = json(state + "/sessions.json");
+    expect(reg.members).toEqual([expect.objectContaining({ name: "eng1", slot: true, branch: "feature/b", task: "tasks/T2-b.md" })]);
+    expect(reg.last.eng1).toMatchObject({ branch: "feature/b", task: "tasks/T2-b.md" });
+    expect(reg.last.eng1.session).not.toBe(sidA);
+    expect(opens()).toHaveLength(1);
+    put(`${dir}/release-${runs()[1].pid}`, "");
+  }, 30_000);
+
+  it("T428: reply reads liveness from the slot: a running Claude is not resumed; an exited one never reads as working", async () => {
+    const t = team("feature/a", "tasks/T1-a.md");
+    expect(t.status, t.stderr).toBe(0);
+    await until(() => runs().length === 1, "A to start");
+    await until(() => fs.existsSync(`${slots}/eng1.pid`), "the slot's pid file");
+    const sid = json(state + "/sessions.json").last.eng1.session;
+    // alive: recorded for its hook, nothing resumed
+    const r = reply("eng1", "look at y too");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain("had exited");
+    await new Promise(res => setTimeout(res, 1000));
+    expect(runs()).toHaveLength(1);
+    // exited: a plain reply says so and prints the line that resumes it
+    done("feature/a", "T1 landed");
+    put(`${dir}/release-${runs()[0].pid}`, "");
+    await until(() => json(`${slots}/eng1.state.json`)?.state === "free", "the slot to read free");
+    const p = spawnSync(ROOT + "/bin/ringmaster", ["reply", "eng1", "a note"], { env: env(), encoding: "utf8" });
+    expect(p.status, p.stderr).toBe(0);
+    expect(p.stdout).toContain("eng1's Claude has exited");
+    expect(p.stdout).toContain(`RESUME=${sid} ringmaster team eng1 feature/a tasks/T1-a.md`);
+    expect(p.stdout).not.toContain("is working");
+  }, 30_000);
 
   it("two ringmaster team calls for one member at once: one task lands, the other is refused, never overwritten", async () => {
     const both = await Promise.all(["feature/a", "feature/b"].map((b, i) => new Promise<{ code: number | null; err: string }>(res => {

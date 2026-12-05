@@ -20,13 +20,18 @@
 // …"); better, same and too few go to the log only.
 // It is saved only when something changed, so "since" is the time of the last change. Exits 0 either way.
 // Each --ring run is tallied by the hour (T389, tallyRun), so an hour that woke no one shows whether the timer ran.
+// A sent-back card nobody is on (T463, D-stallwatch, `stalls`): a send-back (an inbox line with `back`) 20 minutes old
+// with no live member on its branch (watch.json people) and no commit, progress or done on the card since rings once
+// per send-back, "alarm: <card> sent back <n>m ago and nobody is on it: resume its member (<member>, <branch>)".
+// A parked member, a card waiting on the designer (an open decide, look or run naming it) or a finished card doesn't.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { ANSWERS, BOARD, DATA, INBOX, NEXT, PROJECT, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
-import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { ANSWERS, BOARD, DATA, INBOX, NEXT, PROJECT, QUEUE, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
+import { branchCodes } from "./board/origins.mjs";
 import { leadingCodes } from "./board/progress.mjs";
-import { finishedCodes } from "./tiers.mjs";
+import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { blockerDone, finishedCodes } from "./tiers.mjs";
 import { prChecks } from "./publish.mjs";
 import { pollChecks } from "./pr.mjs";
 import { openAsks } from "./asker.mjs";
@@ -63,14 +68,19 @@ export function snapshot(now = Date.now()) {
   }
   const list = readJson(NEXT, []);
   const taken = readJson(TAKEN, []);
-  const held = canStart({ list: Array.isArray(list) ? list : [], taken, finished: finishedCodes(taken), inbox: boxes, branchOf: who => heads[who]?.branch || "" });
+  const finished = finishedCodes(taken);
+  const held = canStart({ list: Array.isArray(list) ? list : [], taken, finished, inbox: boxes, branchOf: who => heads[who]?.branch || "" });
   const age = (now - Date.parse(board.updated)) / 60000;
   const runs = Object.fromEntries((readJson(WATCH, {}).runs ?? []).map(r => [r.id, r.title ?? r.what ?? r.id]));
   const answers = readJson(ANSWERS, {}) ?? {};
   const times = lines(`${process.env.HEAVY_STATE || STATE}/heavy-times.jsonl`);
   const down = readJson(`${process.env.HEAVY_STATE || STATE}/pc-down.json`, {}).since ?? null;
   const asks = Object.fromEntries(openAsks({ data: DATA }).map(x => [`${x.id} ${x.at}`, x.text]));
-  return { at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, publishing: publishing(), pulls: pollChecks() };
+  const queue = readJson(QUEUE, {}) ?? {};
+  const designer = ["decide", "look", "run"].flatMap(k => Array.isArray(queue[k]) ? queue[k] : []).filter(it => it?.id && !(it.id in answers));
+  const parked = (board.people ?? []).filter(p => typeof p.park === "string" && p.park).map(p => short(p.who));
+  const stalled = stalls({ inboxes: boxes, now, people: readJson(WATCH, {})?.people ?? {}, parked, designer, finished, commitAt: b => Number(git(PROJECT, "log", "-1", "--format=%ct", b, "--")) * 1000 || 0 });
+  return { at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, publishing: publishing(), pulls: pollChecks(), stalls: stalled };
 }
 
 /** The open release PRs' checks (T309): { <v>: { pr, url, state: pass | fail | pending | unknown, failed } } for each
@@ -94,21 +104,12 @@ export function publishing(gh = process.env.RINGMASTER_GH || "gh") {
  *                                   (an answer with `back`: `reply --back` or a rebase notice) after it. The branch is the
  *                                   done line's own (report.sh records it), else the member's worktree's
  */
-export function blockerState(code, { taken = [], finished = new Set(), inbox = {}, branchOf = () => "" }) {
-  const card = taken.find(t => t.id === code);
-  if (card?.closed) return `${code} closed`;
-  if (card?.finished || finished.has(code)) return `${code} merged`;
-  let best = null;
-  for (const [who, box] of Object.entries(inbox)) {
-    const led = (l) => leadingCodes(l.text).includes(code);
-    const at = box.findLastIndex(l => (l.kind === "done" || l.kind === "rebased") && led(l));
-    if (at < 0 || box.slice(at + 1).some(l => l.kind === "answer" && l.back === true)) continue;
-    const when = Date.parse(box[at].at) || 0;
-    if (best && best.when >= when) continue;
-    const branch = box.slice(0, at + 1).findLast(l => l.kind === "done" && l.branch && led(l))?.branch || branchOf(who);
-    best = { when, words: `${code} is done (${branch ? `stack on ${branch}` : who})` };
-  }
-  return best?.words ?? null;
+export function blockerState(code, facts, { merged = false } = {}) {
+  // the one reading of "done" (core/tiers.mjs blockerDone, T435): the PM guard's ready holds use it too. A --merged hold
+  // waits for the merge or close, so a done that isn't merged yet isn't its blocker cleared
+  const b = blockerDone(code, facts);
+  if (!b || (merged && b.state === "done")) return null;
+  return b.state === "done" ? `${code} is done (${b.branch ? `stack on ${b.branch}` : b.who})` : `${code} ${b.state}`;
 }
 
 /** The held cards whose `--after` blockers (T116) are all done or finished (T125): { <card>: "<card> can start: …" }.
@@ -118,8 +119,55 @@ export function canStart({ list = [], ...facts }) {
   for (const item of list) {
     const after = item.hold?.after ?? [];
     if (!item.id || !after.length) continue;
-    const words = after.map(c => blockerState(c, facts));
+    const words = after.map(c => blockerState(c, facts, { merged: !!item.hold.merged }));
     if (words.every(Boolean)) out[item.id] = `${item.id} can start: ${words.join("; ")}`;
+  }
+  return out;
+}
+
+/** How long a sent-back card may sit with nobody on it before it rings (T463). */
+export const STALL_MIN = 20;
+const ACTS = new Set(["progress", "done", "question", "blocked", "rebased"]);
+/** An open decide, look or run naming a code (as the watchdog's forDesigner reads them): the card waits on the designer. */
+const names = (it, c) => new RegExp(String.raw`(^|[^A-Za-z0-9])${c}(?![A-Za-z0-9])`).test([it.title, it.q, it.what, it.blocks].filter(Boolean).join(" "))
+  || new RegExp(String.raw`(^|[^A-Za-z0-9])${c}(?![A-Z0-9])`).test(it.id)
+  || (it.branch && String(it.branch).toLowerCase().split(/[/_-]/).includes(c.toLowerCase()));
+/**
+ * The sent-back cards nobody is on (T463, D-stallwatch): { "<branch> <back's at>": "alarm: <card> sent back <n>m ago and
+ * nobody is on it: resume its member (<member>, <branch>)" }, keyed by the send-back so each rings once.
+ * A branch's latest send-back (`inboxes`' answer lines with `back` and a `branch`) counts while no done on that branch
+ * came after it, it is STALL_MIN minutes old, no member is alive on the branch (`people`: watch.json's, { alive, branch
+ * }), and nothing happened on the card for STALL_MIN minutes: a commit on the branch (`commitAt(branch)`, ms) or an
+ * inbox line (progress, done, question, blocker, rebase) carrying the branch, leading with the card's code or naming the
+ * branch. Not when the member it went to (or one on the branch) is parked, an open designer item (`designer`) names the
+ * card, or the card is finished (`finished` codes).
+ */
+export function stalls({ inboxes = {}, now = Date.now(), people = {}, parked = [], designer = [], finished = new Set(), commitAt = () => 0 } = {}) {
+  const backs = new Map();
+  for (const [who, lines] of Object.entries(inboxes)) for (const l of lines ?? []) {
+    if (l?.kind !== "answer" || l.back !== true || !l.branch) continue;
+    const at = Date.parse(l.at);
+    if (Number.isFinite(at) && !(backs.get(l.branch)?.at >= at)) backs.set(l.branch, { at, who });
+  }
+  const out = {};
+  for (const [branch, back] of backs) {
+    const code = branchCodes(branch)[0] ?? null;
+    if (now - back.at < STALL_MIN * 60_000) continue;
+    if (code && (finished.has(code) || designer.some(it => names(it, code)))) continue;
+    const on = Object.entries(people ?? {}).filter(([, p]) => p?.branch === branch);
+    if (on.some(([, p]) => p.alive)) continue;
+    if (parked.includes(back.who) || on.some(([n]) => parked.includes(n))) continue;
+    let last = Math.max(back.at, commitAt(branch) || 0), done = false;
+    for (const lines of Object.values(inboxes)) for (const l of lines ?? []) {
+      const at = Date.parse(l?.at);
+      if (!ACTS.has(l?.kind) || !(at > back.at)) continue;
+      const mine = l.branch ? l.branch === branch : (code && leadingCodes(l.text).includes(code)) || String(l.text ?? "").includes(branch);
+      if (!mine) continue;
+      if (l.kind === "done") done = true;
+      last = Math.max(last, at);
+    }
+    if (done || now - last < STALL_MIN * 60_000) continue;
+    out[`${branch} ${new Date(back.at).toISOString()}`] = `alarm: ${code ?? branch} sent back ${Math.floor((now - back.at) / 60_000)}m ago and nobody is on it: resume its member (${back.who}, ${branch})`;
   }
   return out;
 }
@@ -176,6 +224,8 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
     out.push(`asker question: ${id}: ${cut(text)} (answer: ringmaster reply asker ${id} "<answer>")`);
   }
   for (const [id, title] of Object.entries(b.runs)) if (a.runs?.[id] !== title) out.push(`alarm: ${cut(title)}`);
+  // a sent-back card nobody is on (T463): once per send-back
+  for (const [key, line] of Object.entries(b.stalls ?? {})) if (!(key in (a.stalls ?? {}))) out.push(line);
   for (const id of Object.keys(a.runs ?? {})) if (!(id in b.runs)) out.push(`alarm cleared: ${cut(a.runs[id])}`);
   // a job is its line (label and start time, T119): only those the last snapshot's lines don't hold are new. (A count
   // of lines once did this, and with none new, slice(-0) showed every old line again: D-checkinNoise.)

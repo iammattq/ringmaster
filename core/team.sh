@@ -32,7 +32,9 @@
 # MODEL=<id> opens the session on that model; left out, the card's pick (if any) or Claude Code's default.
 # EFFORT=<level> sets the session's effort (low, medium, high, xhigh, max on Claude; low, medium, high, xhigh on agy),
 # overriding the card's pick (T408).
-# PROMPT=<text> replaces the opening prompt (`ringmaster reply --back` resumes a member with the reply as its prompt).
+# PROMPT=<text> is added after the opening prompt, never in place of it (T428: the opening prompt carries "report done";
+# a PROMPT that replaced it left two members idle with finished work): `ringmaster reply --back` resumes a member with
+# the reply this way.
 # AGENT=agy runs the member on Google's Antigravity CLI instead of Claude Code (T235, core/agy-member.mjs): in a slot
 # only, one headless `agy -p` turn per start or resume, with MODEL/EFFORT resolved against `agy models` (default: newest
 # Gemini version at medium, or the next effort up). The conversation id is agy's own, recorded by the launcher once its
@@ -247,6 +249,16 @@ if [ "$task" != - ] && [ -z "${CONTINUE:-}${RESUME:-}${WAIT:-}" ] && [ "$tier" !
     exit 1
   fi
 fi
+# A brief judged by ear or eye whose Done = sets a number the designer never gave: a warning, never a refusal (T437,
+# D-T262fixes; core/brief-checks.mjs judged). An S batch checks each of its briefs.
+if [ "$task" != - ] && [ -z "${CONTINUE:-}${RESUME:-}${WAIT:-}" ]; then
+  if [ "$tier" = S ]; then judged_in=("${small_files[@]}"); else judged_in=(-); fi
+  for f in "${judged_in[@]}"; do
+    if [ "$f" = - ]; then why="$(node "$here/brief-checks.mjs" judged - <<<"$brief")" && continue; name="$task"
+    else why="$(node "$here/brief-checks.mjs" judged "$f")" && continue; name="$f"; fi
+    [ -n "$why" ] && echo "ringmaster team: warning: $name: $why" >&2
+  done
+fi
 # One window per member: refuse while a session is open in this worktree, the one the registry started or any other.
 # REPLACE=1 closes the registered one first, busy or not (core/sessions.mjs).
 sessions="$here/sessions.mjs"
@@ -323,7 +335,8 @@ fi
 if [ -n "$fresh" ]; then
   tid="$(basename "$task" .md)"; tid="${tid%%-*}"
   mkdir -p "$inbox"
-  node -e 'const [f,text]=process.argv.slice(1); require("fs").appendFileSync(f, JSON.stringify({at:new Date().toISOString(),kind:"progress",text})+"\n")' "$inbox/$member.jsonl" "$tid started"
+  # its branch too (T433): a designer's stop on that branch before this fresh start no longer holds (core/stop-relay.mjs)
+  node -e 'const [f,text,branch]=process.argv.slice(1); require("fs").appendFileSync(f, JSON.stringify({at:new Date().toISOString(),kind:"progress",text,branch})+"\n")' "$inbox/$member.jsonl" "$tid started" "$branch"
 fi
 
 # Builds at once: Claude sessions already running in other team worktrees (core/proc.mjs claudes: "<pid>\t<cwd>"). A
@@ -370,13 +383,15 @@ export RINGMASTER_PROJECT="$project" PATH="$harness/current/bin:$PATH"
 cont=(--session-id "$sid")
 if [ "${CONTINUE:-}" = 1 ]; then
   cont=(--resume "$sid")
-  prompt="Your session was restarted and this is the same conversation. Carry on with your task from where you left off; check git status first, since a tool call may have been cut off."
+  prompt="Your session was restarted and this is the same conversation. Carry on with your task from where you left off; check git status first, since a tool call may have been cut off. When the task is finished, report it with $report done and message the PM (session $pm_name), as your role says."
 fi
 # WAIT=1: open the session but take no task until the designer or pm gives one.
 if [ "${WAIT:-}" = 1 ]; then
   prompt="Your session was (re)opened. Read ${first}$role. Then stop and wait: do no task work until the designer or the PM (session $pm_name) tells you to."
 fi
-[ -z "${PROMPT:-}" ] || prompt="$PROMPT"
+[ -z "${PROMPT:-}" ] || prompt="$prompt
+
+$PROMPT"
 
 # The window runs claude through a small wrapper so an early exit shows its error instead of the
 # window vanishing.
@@ -459,6 +474,10 @@ if [ -n "$slot" ]; then
     case "$h" in "unit "*) unit="${h#unit }" ;; *) unit="slot-$member" ;; esac
     node "$sessions" slot "$member" "$unit" "$dir" ${hide[@]+"${hide[@]}"}
     opened=1
+  else
+    # its loop runs but the registry may have lost it (T428: a sweep that couldn't see the loop dropped every slot):
+    # registered again under its loop's unit, so the assign and remember below land
+    node "$sessions" ensure-slot "$member" "$dir" ${hide[@]+"${hide[@]}"}
   fi
   # every start in a slot gets an inbox line (a fresh one has "<ID> started"), so the last task's done never ends this
   # Claude at its first Stop (core/member-notes.mjs)
@@ -467,10 +486,12 @@ if [ -n "$slot" ]; then
     node -e 'const [f,text]=process.argv.slice(1); require("fs").appendFileSync(f, JSON.stringify({at:new Date().toISOString(),kind:"progress",text})+"\n")' "$inbox/$member.jsonl" "resumed in its slot on $branch"
   fi
   node "$here/slots.mjs" assign "$member" "$dir" "$branch" "$task" "$sid" "${MODEL:-}" -- "${cmd[@]}" || exit 1
-  node "$sessions" assign "$member" "$branch" "$task"
+  # the conversation first, whatever fails after (T428: a failed assign under set -e skipped it for a day); an agy
+  # member's launcher records its own (agy picks the id, the run's heartbeat brings it); a Claude's SessionStart hook
+  # records it again as it starts (sessions.mjs started)
+  [ "$agent" = agy ] || node "$sessions" remember "$member" "$sid" "$branch" "$task" || echo "ringmaster team: WARNING: $member's conversation $sid wasn't recorded; its SessionStart hook records it as it starts" >&2
+  node "$sessions" assign "$member" "$branch" "$task" || echo "ringmaster team: WARNING: $member's slot wasn't given $branch in the registry (sessions assign failed); the task went to its slot all the same" >&2
   [ -z "${opened:-}" ] || [ -n "$hidden" ] || to_workspace "$full · *" "$prev"
-  # an agy member's launcher records its conversation itself: agy picks the id, and the run's heartbeat brings it
-  [ "$agent" = agy ] || node "$sessions" remember "$member" "$sid" "$branch" "$task"
   if [ -n "${opened:-}" ]; then if [ -n "$hidden" ]; then echo "Opened $member in $dir on $branch (its slot, opened now$where)"; else echo "Opened $member in $dir on $branch (its slot window, opened now)"; fi
   elif [ -n "$hidden" ]; then echo "Opened $member in $dir on $branch (in its slot)"
   else echo "Opened $member in $dir on $branch (in its slot window)"; fi

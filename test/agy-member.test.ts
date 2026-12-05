@@ -119,6 +119,14 @@ describe("the translation layer: agy's hooks in, Claude's hooks out", () => {
     expect(hook("Stop", { executionNum: 0 }, since)).toEqual({});
   });
 
+  it("a report counts by the inbox lines since the run began, not by their clock: a wall clock stepped back doesn't hide it", () => {
+    const since = { RINGMASTER_AGY_SINCE: new Date(Date.now() + 60_000).toISOString() }; // the run "began" after the line's `at`
+    hook("PreInvocation", { invocationNum: 0 }, since);
+    say("question", "Which flag name?");
+    expect(hook("Stop", { executionNum: 0 }, { ...since, RINGMASTER_AGY_SEEN: "0" })).toEqual({});
+    expect(hook("Stop", { executionNum: 0 }, { ...since, RINGMASTER_AGY_SEEN: "1" }).decision).toBe("continue");
+  });
+
   it("need 3, a note on the next step: the PM's line goes in at PreInvocation as a system message", () => {
     expect(hook("PreInvocation", { invocationNum: 0 })).toEqual({});
     say("answer", "Use the board's colours.");

@@ -4,7 +4,9 @@
 // designer (stub.mjs), scored (score.mjs) and compared with the last eval. Never automatic: the release's Cut item
 // offers it when core/ or playbook/ changed since the last eval.
 //
-//   ringmaster eval --version v0.17.0 [--cards T154,T164] [--runs 2] [--cap 25] [--timeout 120] [--keep]
+//   ringmaster eval --version v0.17.0 [--cards T154,T164] [--runs 2] [--cap 25] [--timeout 120] [--keep] [--baseline]
+//   (--baseline: this eval is the new baseline, compared with none; T461)
+//   (--into, T461: the cards run replace theirs in the eval already written for that version; a card's own `cap` beats --cap)
 //
 // One card's run, on the laptop, one at a time:
 //   1. the scratch project at the card's base, with the harness at HEAD of this checkout, and the PC when it answers
@@ -12,7 +14,8 @@
 //   2. the PM (`ringmaster pm`) in the run's own tmux server; a pane watcher accepts Claude's folder-trust dialog for
 //      the PM and each member window team.sh opens there
 //   3. once the PM's doorbell reads the bell (its offset file), the idea is queued under the card's number
-//   4. the stub designer answers the queue until a done line names the card, the run's $ passes --cap, or --timeout
+//   4. the stub designer answers the queue until a done line names the card (or the PM closes it: a study), the run's
+//      $ passes --cap, or --timeout
 //      minutes pass
 //   5. the hidden test on the scratch project's main; the send-backs, refusals, interventions, $ and minutes, and where
 //      its heavy jobs ran
@@ -24,9 +27,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { EVAL_ROOT, heavyJobs, queueIdea, scratchEnv, scratchPaths, setup, teardown } from "./scratch.mjs";
 import { hiddenTest } from "./stub.mjs";
-import { backs, dirsUnder, interventions, transcriptMeasures } from "./measure.mjs";
-import { evalRecord, lastEval, summaryText, whereText, writeEval } from "./score.mjs";
-import { doneCode } from "../stats.mjs";
+import { backs, dirsUnder, interventions, pmMeasures, teamMeasures, transcriptMeasures } from "./measure.mjs";
+import { evalFile, evalRecord, lastEval, summaryText, whereText, writeEval } from "./score.mjs";
+import { doneCode, transcriptDir } from "../stats.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const CARDS = path.resolve(HERE, "../../eval/cards");
@@ -44,21 +47,33 @@ export function loadCards(ids = [], dir = CARDS) {
 /** Whether the board's done lines name `code` (the merge's done line, "… (T154, D3, eng1)"). */
 export const doneFor = (board, code) => (board?.done ?? []).some(l => doneCode(l) === code);
 
+/** Whether the PM closed `code` (`next close`, taken.json): how a study ends, with its report and no merge (T461). */
+/** The run's cap in $: the card's own (T461: a study reads more than a fix), else --cap. */
+export const capOf = (card, cap) => card.cap ?? cap;
+
+export const closedFor = (taken, code) => (Array.isArray(taken) ? taken : []).some(t => t?.id === code && t.closed);
+
 /**
  * The whole eval: every card `runs` times through `runCard` (the real one below, a fake in tests), one at a time, then
  * the record against the last eval, written to `metricsDir`. Returns { record, file }.
  */
-export async function evaluate({ cards, runs = 2, version, metricsDir, runCard, harness = null, say = () => {} }) {
+export async function evaluate({ cards, runs = 2, version, metricsDir, runCard, harness = null, baseline = false, into = false, say = () => {} }) {
   const results = [];
+  // `into` (T461): the eval already written for `version` keeps every other card's runs; the cards run now replace
+  // theirs (each run carrying its own harness when it differs from the record's), and a baseline stays one
+  const had = into ? readJson(evalFile(metricsDir, version), null) : null;
+  if (into && !had) throw new Error(`--into: no eval written for ${version} yet`);
+  const ids = new Set(cards.map(c => c.id));
+  if (had) for (const [id, c] of Object.entries(had.cards ?? {})) if (!ids.has(id)) for (const r of c.runs ?? []) results.push({ card: id, ...r });
   for (const card of cards) {
     for (let n = 1; n <= runs; n++) {
       say(`eval: ${card.id} run ${n} of ${runs}`);
       const r = await runCard(card, n);
       say(`eval: ${card.id} run ${n}: hidden test ${r.pass ? "passed" : "failed"}, $${r.usd ?? "?"}, ${r.minutes} min, ${whereText(r)}${r.ended && r.ended !== "done" ? ` (stopped: ${r.ended})` : ""}`);
-      results.push({ card: card.id, ...r });
+      results.push({ card: card.id, ...(had && harness !== had.harness ? { harness } : {}), ...r });
     }
   }
-  const record = evalRecord({ version, harness, runs: results, last: lastEval(metricsDir, version) });
+  const record = evalRecord({ version, harness: had?.harness ?? harness, runs: results, last: lastEval(metricsDir, version), baseline: baseline || !!had?.baseline });
   return { record, file: writeEval(metricsDir, record) };
 }
 
@@ -118,12 +133,12 @@ export async function runCard(card, n, { source, harnessSource = source, realMac
     stub = spawn(process.execPath, [`${HERE}/stub.mjs`, run, card.file], { env, stdio: ["ignore", out, out] });
     for (let i = 0; ; i++) {
       screens = watchPanes(s.sock);
-      if (doneFor(readJson(`${s.data}/team-status.json`, {}), card.id)) break;
+      if (doneFor(readJson(`${s.data}/team-status.json`, {}), card.id) || closedFor(readJson(`${s.data}/taken.json`, []), card.id)) break;
       if (Date.now() - t0 > timeout * 60_000) { ended = "timeout"; break; }
       if (i % 6 === 0) {
         // a session with no known price counts nothing, so the cap still holds on the sessions priced
         const { known } = transcriptMeasures([], { from, to: new Date().toISOString(), dirs: dirsUnder(run) });
-        if (known > cap) { ended = `cap: $${known} past $${cap}`; break; }
+        if (known > capOf(card, cap)) { ended = `cap: $${known} past $${capOf(card, cap)}`; break; }
       }
       await sleep(5000);
     }
@@ -140,9 +155,11 @@ export async function runCard(card, n, { source, harnessSource = source, realMac
     const to = new Date().toISOString();
     const hidden = ended === "done" ? hiddenTest(s.proj, "main", card) : { pass: false, out: `not run: ${ended}` };
     const m = transcriptMeasures([], { from, to, dirs: dirsUnder(run) });
-    result = { pass: hidden.pass, backs: backs(s.data, card.id), refusals: m.refusals, interventions: interventions(s.stubLog), usd: m.usd, minutes: wall, ended, pc, heavy: heavyJobs(run), logs };
+    const pmDir = transcriptDir(s.proj), dirs = dirsUnder(run);
+    const pm = pmMeasures(pmDir, { from, to }), members = teamMeasures(dirs.filter(d => d !== pmDir), { from, to });
+    result = { pass: hidden.pass, backs: backs(s.data, card.id), refusals: m.refusals, interventions: interventions(s.stubLog), usd: m.usd, minutes: wall, ended, pc, heavy: heavyJobs(run), pm, members, logs };
     // what to look at afterwards: the stub's answers, the hidden test, the last screens, the scratch board's files
-    for (const f of [s.stubLog, `${s.data}/team-status.json`, `${s.data}/decisions.json`, `${s.data}/decided.md`, `${s.data}/metrics/events.jsonl`, `${s.state}/heavy-times.jsonl`]) if (fs.existsSync(f)) fs.copyFileSync(f, `${logs}/${path.basename(f)}`);
+    for (const f of [s.stubLog, `${s.data}/team-status.json`, `${s.data}/taken.json`, `${s.data}/decisions.json`, `${s.data}/decided.md`, `${s.data}/metrics/events.jsonl`, `${s.state}/heavy-times.jsonl`]) if (fs.existsSync(f)) fs.copyFileSync(f, `${logs}/${path.basename(f)}`);
     fs.writeFileSync(`${logs}/hidden.txt`, hidden.out);
     fs.writeFileSync(`${logs}/screens.txt`, Object.entries(screens).map(([k, v]) => `== ${k}\n${v}`).join("\n"));
     fs.writeFileSync(`${logs}/result.json`, JSON.stringify(result, null, 2) + "\n");
@@ -156,7 +173,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const args = process.argv.slice(2);
   const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
   if (args.includes("-h") || args.includes("--help")) {
-    console.log("ringmaster eval --version <v> [--cards T154,T164] [--runs 2] [--cap 25] [--timeout 120] [--keep]: runs the frozen cards with scratch teams and writes <data>/metrics/eval-<version>.json");
+    console.log("ringmaster eval --version <v> [--cards T154,T164] [--runs 2] [--cap 25] [--timeout 120] [--keep] [--baseline]: runs the frozen cards with scratch teams and writes <data>/metrics/eval-<version>.json");
     process.exit(0);
   }
   const { findProject, MACHINE_FILE, projectPaths } = await import("../paths.mjs");
@@ -170,7 +187,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const { probePc } = await import("../heavy.mjs");
   const pcOn = () => { const pc = probePc(); return !!(pc.reachable && pc.provisioned); };
   const o = { source, realMachine: readJson(MACHINE_FILE, {}), realData: p.data, pcOn, cap: Number(opt("--cap", 25)), timeout: Number(opt("--timeout", 120)), keep: args.includes("--keep"), say: console.log };
-  const { record, file } = await evaluate({ cards, runs: Number(opt("--runs", 2)), version, harness, metricsDir: `${p.data}/metrics`, runCard: (c, n) => runCard(c, n, o), say: console.log });
+  const { record, file } = await evaluate({ cards, runs: Number(opt("--runs", 2)), version, harness, baseline: args.includes("--baseline"), into: args.includes("--into"), metricsDir: `${p.data}/metrics`, runCard: (c, n) => runCard(c, n, o), say: console.log });
   console.log(summaryText(record));
   console.log(`ringmaster eval: ${file}`);
 }

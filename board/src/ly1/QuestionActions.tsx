@@ -4,8 +4,8 @@ import { Button, TextArea } from '@levain/ui-react';
 import { useState } from 'react';
 import type { BoardQuestion, Todo } from '../../../core/types';
 import { lastOf } from '../apply.mjs';
-import { AnswerLetters, parseOptions } from '../options';
-import { ReplyBox, type Message } from './QuestionThread';
+import { AnswerLetters, parseOptions, type TaskOption } from '../options';
+import { ReplyBox, taskOptionOf, type Message } from './QuestionThread';
 import { ThinkingMark } from './ThinkingMark';
 
 /** An idea's link back to the question it was made from (T69): a tap opens the question and its answer. */
@@ -41,7 +41,8 @@ export function BrainstormMakes({ m, q, cardOf, onOpenIdea, makeIdea, makeTask, 
   const made = [...(of.ideas ?? []).map(id => ['idea', id] as const), ...(of.tasks ?? []).map(id => ['task', id] as const), ...(of.studies ?? []).map(id => ['study', id] as const)];
   const busy = !!(q.writing || q.writingTask || q.writingStudy);
   return (
-    <div className="flex flex-wrap items-center gap-3xs pt-3xs" data-brainstorm-makes={of.id}>
+    // ruled off from the answer above it (T429): the board's own actions, apart from the answer's options (replies)
+    <div className="mt-2xs flex flex-wrap items-center gap-3xs border-t border-[var(--color-border-default)] pt-xs" data-brainstorm-makes={of.id}>
       {!q.archived && <>
         <Button size="sm" variant="outline" disabled={busy} onClick={() => makeIdea(of.id)} data-make-idea={q.writing ? 'writing' : undefined}>Save for later</Button>
         <Button size="sm" variant="outline" disabled={busy} onClick={() => makeTask(of.id)} data-make-task={q.writingTask ? 'writing' : undefined}>Make a task</Button>
@@ -66,9 +67,9 @@ export const CONCLUSION_MAX = 2000;
  * writes it to decided.md and the brainstorm leaves the open list. Pressed again, or Cancel, the box closes, its words
  * kept. Off while a card is being written from it.
  */
-function BrainstormFoot({ q, archive, dismiss, respond, close, writing }: {
+function BrainstormFoot({ q, archive, dismiss, respond, close, writing, task }: {
   q: BoardQuestion; archive: () => void; dismiss: () => void; respond: (text: string) => Promise<boolean>
-  close: (text: string) => Promise<boolean>; writing?: 'idea' | 'task' | 'study'
+  close: (text: string) => Promise<boolean>; writing?: 'idea' | 'task' | 'study'; task?: TaskOption
 }) {
   const [closing, setClosing] = useState(false);
   const [text, setText] = useState<string | null>(null);
@@ -92,7 +93,7 @@ function BrainstormFoot({ q, archive, dismiss, respond, close, writing }: {
       <p className={'type-body-sm m-0 ' + (q.conclusion ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-text-faint)]')} data-conclusion={q.conclusion ? 'set' : 'none'}>
         {q.conclusion ? <><span className="font-medium text-[var(--color-text-default)]">Conclusion:</span> {q.conclusion.text}</> : 'No conclusion yet: pick an option, or mark a response of yours as the pick'}
       </p>
-      {options.length > 0 && <AnswerLetters options={options} respond={respond} />}
+      {options.length > 0 && <AnswerLetters options={options} respond={respond} task={task} />}
       {closing && (
         <div className="space-y-2xs mt-sm!" data-close-box>
           <TextArea id={`conclusion-${q.id}`} label="The conclusion (it goes in decided.md, and the brainstorm closes)" rows={3} value={words}
@@ -128,7 +129,8 @@ export function PickMark({ m, q, pick }: { m: Message; q: BoardQuestion; pick: (
 
 export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, unarchive, dismiss, makeIdea, makeTask, makeStudy, respond, close = async () => false }: {
   q: BoardQuestion; idea?: Todo; task?: Todo; study?: Todo; onOpenIdea: (id: string) => void
-  archive: () => void; unarchive: () => void; dismiss: () => void; makeIdea: () => void; makeTask: () => void; makeStudy: () => void; respond: (text: string) => Promise<boolean>
+  archive: () => void; unarchive: () => void; dismiss: () => void; makeIdea: () => void
+  /** Make a task; a brainstorm's live-answer task option (T429) passes the answer's question */ makeTask: (from?: string) => void; makeStudy: () => void; respond: (text: string) => Promise<boolean>
   /** Close with conclusion on a brainstorm (T406 step 2) */ close?: (text: string) => Promise<boolean>
 }) {
   // made into an idea, a task or a study (T406) already: the link to each, never its Make again; `card` is it while it's on the board
@@ -140,7 +142,7 @@ export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, una
   const madeInto = <>{link('idea', q.idea, idea)}{link('task', q.task, task)}{link('study', q.study, study)}</>;
   const made = !!(q.idea || q.task || q.study);
   const ideaButton = !q.idea && <Button size="sm" variant="primary" disabled={!!q.writing} onClick={makeIdea} data-make-idea={q.writing ? 'writing' : undefined}>{q.writing ? <><ThinkingMark />Writing…</> : 'Save for later'}</Button>;
-  const taskButton = !q.task && <Button size="sm" variant={q.idea ? 'primary' : 'outline'} disabled={!!q.writingTask} onClick={makeTask} data-make-task={q.writingTask ? 'writing' : undefined}>{q.writingTask ? <><ThinkingMark />Writing…</> : 'Make a task'}</Button>;
+  const taskButton = !q.task && <Button size="sm" variant={q.idea ? 'primary' : 'outline'} disabled={!!q.writingTask} onClick={() => makeTask()} data-make-task={q.writingTask ? 'writing' : undefined}>{q.writingTask ? <><ThinkingMark />Writing…</> : 'Make a task'}</Button>;
   // Make a study (T406), beside Make a task: a research card that publishes a page
   const studyButton = !q.study && <Button size="sm" variant="outline" disabled={!!q.writingStudy} onClick={makeStudy} data-make-study={q.writingStudy ? 'writing' : undefined}>{q.writingStudy ? <><ThinkingMark />Writing…</> : 'Make a study'}</Button>;
   const writingWhat = q.writing ? 'idea' : q.writingTask ? 'task' : q.writingStudy ? 'study' : undefined;
@@ -156,7 +158,7 @@ export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, una
         </div>}
       </div>
     );
-    return <BrainstormFoot q={q} archive={archive} dismiss={dismiss} respond={respond} close={close} writing={writingWhat} />;
+    return <BrainstormFoot q={q} archive={archive} dismiss={dismiss} respond={respond} close={close} writing={writingWhat} task={taskOptionOf(q, makeTask)} />;
   }
   // archived: Unarchive; the other Makes while one was made (a plain Archive offers neither: unarchive first)
   if (q.archived) return (
@@ -172,7 +174,7 @@ export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, una
   const options = !waiting && !made ? parseOptions(last.answer!.text).options : [];
   return (
     <div className="space-y-xs" data-question-foot>
-      {options.length > 0 && <AnswerLetters options={options} respond={respond} />}
+      {options.length > 0 && <AnswerLetters options={options} respond={respond} task={taskOptionOf(q, () => makeTask())} />}
       {waiting ? (
         <div className="flex flex-wrap items-center gap-3xs" data-question-actions="waiting">
           <Button size="sm" variant="outline" onClick={archive}>Archive</Button>

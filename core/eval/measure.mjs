@@ -1,9 +1,12 @@
 // What one eval run measured, from the scratch project's own files (T183): its transcripts (the PM's and its member's:
-// $ and guard refusals), its metrics events (send-backs) and the stub designer's log (interventions).
+// $ and guard refusals), its metrics events (send-backs) and the stub designer's log (interventions). T461: the PM's own
+// work apart (pmMeasures: its turns, its wakes by trigger, its tokens and $) and the members' tokens and $ (teamMeasures).
+// The transcripts stay in Claude's folder after the scratch project is removed (~/.claude/projects/<the run's trees>).
 import fs from "node:fs";
 import path from "node:path";
 import { measure, sessions, transcriptDir } from "../stats.mjs";
 import { eventsFile } from "../metrics-events.mjs";
+import { WAKES, wakeOf } from "../metrics.mjs";
 
 /** A tool result or prompt that is a guard's refusal: a PreToolUse hook's denial (the tool guard, pm-guard's tool
  *  checks) or a Stop hook's block (pm-guard's turn checks, the member's Stop hook). */
@@ -48,6 +51,47 @@ export function transcriptMeasures(trees, { from, to, root, dirs } = {}) {
   }
   const known = Math.round(usd * 100) / 100;
   return { usd: unknown ? null : known, known, refusals: refused };
+}
+
+/** Tokens as the eval counts them: `in` every prompt token read (input, cache write and cache read), `out` the output. */
+export const tokensOf = (t) => ({ in: (t.input ?? 0) + (t.cacheWrite ?? 0) + (t.cacheRead ?? 0), out: t.output ?? 0 });
+
+/**
+ * The PM's work in its transcript folder `dir` (the scratch project's) between `from` and `to`: { turns, wakes, in, out,
+ * usd }. `turns` its own replies (assistant calls, each message id once; its sub-agents' left out), `wakes` the prompts
+ * that started its turns by trigger (metrics.mjs WAKES), `in`/`out` and `usd` everything it spent, its sub-agents (the
+ * reviewer) included. `usd` null when a reply's model isn't priced.
+ */
+export function pmMeasures(dir, { from, to }) {
+  const a = Date.parse(from), b = Date.parse(to);
+  const turns = new Set(), wakes = Object.fromEntries(WAKES.map(k => [k, 0]));
+  let usd = 0, tin = 0, tout = 0;
+  for (const s of sessions(dir)) {
+    const m = measure(s.lines, { from: a, to: b });
+    usd = m.cost === null || usd === null ? null : usd + m.cost;
+    const t = tokensOf(m.tokens);
+    tin += t.in; tout += t.out;
+    for (const l of s.lines) {
+      const at = Date.parse(l.timestamp ?? "");
+      if (!(at >= a && at <= b) || l.isSidechain) continue;
+      if (l.type === "assistant" && l.message?.usage && l.message.model && l.message.model !== "<synthetic>") turns.add(l.message.id ?? l.uuid);
+      const w = wakeOf(l);
+      if (w) wakes[w]++;
+    }
+  }
+  return { turns: turns.size, wakes, in: tin, out: tout, usd: usd === null ? null : Math.round(usd * 100) / 100 };
+}
+
+/** The members' tokens and $ over the transcript folders `dirs` (the run's trees but the PM's): { in, out, usd }. */
+export function teamMeasures(dirs, { from, to }) {
+  let usd = 0, tin = 0, tout = 0;
+  for (const d of dirs) for (const s of sessions(d)) {
+    const m = measure(s.lines, { from: Date.parse(from), to: Date.parse(to) });
+    usd = m.cost === null || usd === null ? null : usd + m.cost;
+    const t = tokensOf(m.tokens);
+    tin += t.in; tout += t.out;
+  }
+  return { in: tin, out: tout, usd: usd === null ? null : Math.round(usd * 100) / 100 };
 }
 
 const lines = (f) => {

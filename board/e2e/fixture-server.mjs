@@ -15,6 +15,10 @@
 //   POST /__fixture/withdraw {"id", "why", "repost"?: {"id", "title"}}   the PM withdraws a decide (its pm-log line, as
 //                                              `ringmaster withdraw` writes it), and re-posts it under a new id (T292)
 //   POST /__fixture/reset                      sample-app's state as it loaded, the actions undone (T213: a check that changes it, then frames)
+//   POST /__fixture/card-chat-delta {"id", "text"}   a card host's reply so far, to the open pages as the server's
+//                                              card-chat-delta (T453)
+// GET /api/card-chat?id= answers a card's thread from fixture/card-chats.json's `lines` (T453); its card-chat, card-note,
+// card-wake and card-stop actions change those threads and sample-app's cardChats in memory, as T451/T452's would.
 // A project it doesn't know answers /api/state with 404 { ok: false, error }, as the real server does (T62).
 // A to-do's images (T23) go through the real server's rules (core/board/actions.mjs saveImage): POST /api/upload keeps
 // them in a scratch folder, GET /api/attachment serves them. A screen recording (T229: MP4, MOV or WebM, 30 MB) too,
@@ -34,7 +38,9 @@ const dist = process.env.FIXTURE_DIST ? path.resolve(process.env.FIXTURE_DIST) :
 const port = Number(process.argv[2] || 0);
 const load = f => JSON.parse(fs.readFileSync(path.join(here, 'fixture', f), 'utf8'));
 const raw = process.env.FIXTURE_STATE ? JSON.parse(fs.readFileSync(process.env.FIXTURE_STATE, 'utf8')) : load('state.json');
-const shift = Date.now() - Date.parse(raw.recordedAt);
+// FIXTURE_NOW (ISO): the clock the times are shifted to, for captures whose pairs must read alike (the page's clock
+// pinned to it too)
+const shift = (process.env.FIXTURE_NOW ? Date.parse(process.env.FIXTURE_NOW) : Date.now()) - Date.parse(raw.recordedAt);
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const moved = v => (typeof v === 'string' && ISO.test(v) ? new Date(Date.parse(v) + shift).toISOString() : typeof v === 'string' && DAY.test(v) ? new Date(Date.parse(v + 'T12:00:00Z') + shift).toISOString().slice(0, 10) : Array.isArray(v) ? v.map(moved) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'pricesAt' ? x : moved(x)])) : v);
@@ -52,7 +58,25 @@ const clients = new Map(); // socket -> project name
 const push = name => { for (const [c, n] of clients) if (n === name) c.send(JSON.stringify({ type: 'state', state: states[name] })); };
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg', '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml' };
 
+// the card chats' threads (T453), in memory
+const chatLines = load('card-chats.json').lines;
+function cardAct(name, a) {
+  const s = states[name], id = String(a.id ?? ''), b = s.cardChats?.[id] ?? { n: 0, lastAt: '', waiting: false };
+  const lines = chatLines[id] ??= [], at = new Date().toISOString();
+  if (a.kind === 'card-chat') { lines.push({ at, from: 'you', text: a.text }); states[name] = { ...s, cardChats: { ...s.cardChats, [id]: { ...b, n: lines.length, lastAt: at, waiting: true } } }; return null; }
+  if (a.kind === 'card-note') {
+    // as core/card-note.mjs sendNote: in review to the PM; no builder on the card; working on it sent; else held
+    const status = b.reviewing ? 'pm' : !b.state || b.state === 'none' ? 'card' : b.state === 'working' && b.onCard ? 'sent' : 'held';
+    lines.push({ at, from: 'note', text: a.text, status, ...(b.member ? { member: b.member } : {}), ...(a.scope ? { scope: true } : {}) });
+    states[name] = { ...s, cardChats: { ...s.cardChats, [id]: { ...b, n: lines.length, held: (b.held ?? 0) + (status === 'held' ? 1 : 0) } } };
+    return null;
+  }
+  if (a.kind === 'card-wake') { for (const l of lines) if (l.status === 'held') Object.assign(l, { status: 'sent', deliveredAt: at, via: 'wake' }); states[name] = { ...s, cardChats: { ...s.cardChats, [id]: { ...b, state: 'working', held: 0, price: null } } }; return null; }
+  if (a.kind === 'card-stop') { bells.push({ kind: 'card-stop', id, words: a.words }); return null; }
+  return 'unknown action';
+}
 function act(name, a) {
+  if (String(a.kind).startsWith('card-')) return cardAct(name, a);
   for (const im of a.images ?? []) if (!imageFile(scratch, im)) return `no image ${im}`;
   const item = states[name].todo.find(t => t.id === a.id);
   // a study's Archive and Restore (T400): the real server keeps them in the data folder's studies-archived.json
@@ -89,6 +113,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (assetsBroken && url.pathname.startsWith('/assets/')) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('no such asset'); }
+  if (url.pathname === '/api/card-chat') { res.writeHead(200, { 'content-type': 'application/json' }); const id = url.searchParams.get('id') ?? ''; return res.end(JSON.stringify({ ok: true, id, lines: chatLines[id] ?? [] })); }
   if (url.pathname === '/api/state') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(states[name])); }
   // T406 step 4: the past cards (FIXTURE_PAST, a JSON file of { past }; else none), and how many times they were asked
   if (url.pathname === '/api/past') { pastAsked++; res.writeHead(200, { 'content-type': 'application/json' }); return res.end(process.env.FIXTURE_PAST ? fs.readFileSync(process.env.FIXTURE_PAST, 'utf8') : '{"past":[]}'); }
@@ -141,6 +166,7 @@ const server = http.createServer((req, res) => {
         states['sample-app'] = { ...st, queue: { ...q, decide }, pmLog: [{ at: new Date().toISOString(), text: `Withdrew ${id} (${old?.title ?? ''}): ${why}`, kind: 'other' }, ...(st.pmLog ?? [])].slice(0, 5) };
         push('sample-app');
       }
+      if (url.pathname === '/__fixture/card-chat-delta') { const d = JSON.parse(body || '{}'); for (const [c] of clients) c.send(JSON.stringify({ type: 'card-chat-delta', id: d.id, text: d.text })); }
       if (url.pathname === '/__fixture/reset') { states['sample-app'] = moved(raw); push('sample-app'); }
       if (url.pathname === '/__fixture/solo') for (const n of Object.keys(states)) { states[n] = { ...states[n], projects: states[n].projects.filter(p => p.name === n) }; push(n); }
       res.writeHead(204); res.end();

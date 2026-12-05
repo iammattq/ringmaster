@@ -611,8 +611,10 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
    below --rm-top (levain caps it below its own --safe-top; --rm-top is the same inset since T232, kept as the board's one name for it), its
    actions above --rm-bottom, and only the dialog's body (data-dialog-scroll) gives way and scrolls, not the whole sheet
    (levain gap: the sheet scrolls its whole body; it has no slot for the part that should). */
-.rmb [data-sheet] { max-height: calc(100dvh - var(--rm-top, env(safe-area-inset-top, 0px)) - 2rem); }
-.rmb [data-sheet-body] { padding-bottom: calc(var(--rm-bottom, env(safe-area-inset-bottom, 0px)) + var(--spacing-md)); }
+/* T448: while the phone's keyboard is up (dialog.tsx's useKeyboardLift), its height is the body's bottom inset and the
+   cap comes down by however far iOS panned the page, so the actions and the box being typed in sit above it */
+.rmb [data-sheet] { max-height: calc(100dvh - var(--rm-top, env(safe-area-inset-top, 0px)) - 2rem - var(--rm-keyboard-top, 0px)); }
+.rmb [data-sheet-body] { padding-bottom: calc(var(--rm-bottom, max(var(--rm-keyboard, 0px), env(safe-area-inset-bottom, 0px))) + var(--spacing-md)); }
 .rmb [data-sheet-body] > *, .rmb [data-sheet-body] > [data-dialog-step] > * { flex-shrink: 0; }
 .rmb [data-sheet-body] > [data-dialog-scroll], .rmb [data-sheet-body] > [data-dialog-step] > [data-dialog-scroll] {
   flex-shrink: 1; min-height: min(5rem, 20dvh); overflow-y: auto; overscroll-behavior: contain;

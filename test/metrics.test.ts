@@ -48,7 +48,7 @@ describe("the PM's cost", () => {
       reply("2026-11-23T11:00:00.000Z", "m2", u(0, 100_000, 200_000, 9_000_000)),
     ]);
     // a sub-agent's reply, and a resumed session that repeats m2
-    write(`${dir}/s1/subagents/agent-a.jsonl`, [reply("2026-11-23T11:30:00.000Z", "m3", u(10, 1_000_000), "claude-sonnet-5-5")]);
+    write(`${dir}/s1/subagents/agent-a.jsonl`, [{ ...reply("2026-11-23T11:30:00.000Z", "m3", u(10, 1_000_000), "claude-sonnet-5-5"), isSidechain: true }]);
     write(`${dir}/s2.jsonl`, [reply("2026-11-23T11:00:00.000Z", "m2", u(0, 100_000, 200_000, 9_000_000))]);
   });
 
@@ -57,10 +57,12 @@ describe("the PM's cost", () => {
     const [a, b] = windows(releases);
     const opts = { oldest: "2026-11-23T09:00:00.000Z", start: "2026-11-23T08:00:00.000Z" };
     // the project began before the oldest line left: the first window may have lost some
-    expect(pmCostIn(a, lines, opts)).toEqual({ usd: 4, out: 0, fresh: 1_000_000, replies: 1, sessions: 1, partial: true, why: "the oldest PM transcript line left is 2026-11-23T09:00:00.000Z, after the window's start" });
+    // T461: "go" woke it (other); its own turns leave the sub-agent's reply out; `in` counts cache reads too
+    const none = { member: 0, checkin: 0, board: 0, guard: 0, reviewer: 0, other: 0 };
+    expect(pmCostIn(a, lines, opts)).toEqual({ usd: 4, out: 0, fresh: 1_000_000, in: 1_000_000, replies: 1, turns: 1, wakes: { ...none, other: 1 }, sessions: 1, partial: true, why: "the oldest PM transcript line left is 2026-11-23T09:00:00.000Z, after the window's start" });
     // m2: 100k out × $20 + 200k write × $5 + 9M read × $0.2 = 2 + 1 + 1.8; m3: 10 × $2 + 1M × $10
     const c = pmCostIn(b, lines, opts);
-    expect(c).toEqual({ usd: 14.80002, out: 1_100_000, fresh: 200_010, replies: 2, sessions: 2, partial: false });
+    expect(c).toEqual({ usd: 14.80002, out: 1_100_000, fresh: 200_010, in: 9_200_010, replies: 2, turns: 1, wakes: none, sessions: 2, partial: false });
     expect(pmCostIn(a, lines, { ...opts, start: "2026-11-23T09:00:00.000Z" }).partial).toBe(false);
   });
 
@@ -82,26 +84,43 @@ describe("the PM's cost", () => {
     expect(bankPmCost(null, wins, [], { start }).bank.windows["v0.1.0"]).toMatchObject({ usd: 0, replies: 0, partial: true, why: "no PM transcripts left" });
   });
 
+  it("works out again a window banked before turns were counted (T461) while its replies are all there, else leaves its turns null", async () => {
+    const wins = windows(releases), start = "2026-11-23T09:00:00.000Z";
+    const { lines } = await pmLines(dir);
+    const older = { windows: { "v0.1.0": { from: null, to: wins[0].to, usd: 4, replies: 1 }, "v0.2.0": { from: wins[0].to, to: wins[1].to, usd: 99, replies: 5 } } };
+    const b = bankPmCost(older, wins, lines, { start });
+    expect(b.changed).toEqual(["v0.1.0", "v0.2.0"]);
+    expect(b.bank.windows["v0.1.0"]).toMatchObject({ usd: 4, replies: 1, turns: 1, in: 1_000_000 });
+    expect(b.bank.windows["v0.1.0"].wakes.other).toBe(1);
+    // fewer replies than banked: the old sums stay, turns can't be known
+    expect(b.bank.windows["v0.2.0"]).toEqual({ ...older.windows["v0.2.0"], turns: null, wakes: null, in: null });
+    expect(bankPmCost(b.bank, wins, lines, { start }).changed).toEqual([]);
+  });
+
   it("streams each file, keeping only replies' usage, one per reply; a line it can't parse or a file it can't read is skipped", async () => {
     // a long tool-output line (8 MB) and a broken one, beside the replies
-    fs.appendFileSync(`${dir}/s1.jsonl`, JSON.stringify({ type: "user", timestamp: "2026-11-23T11:40:00.000Z", message: { content: "x".repeat(8 << 20) } }) + "\n{not json\n");
+    fs.appendFileSync(`${dir}/s1.jsonl`, JSON.stringify({ type: "user", timestamp: "2026-11-23T11:40:00.000Z", message: { content: [{ type: "tool_result", content: "x".repeat(8 << 20) }] } }) + "\n{not json\n");
     fs.mkdirSync(`${dir}/broken.jsonl`); // a folder named like a transcript
     const { lines, oldest } = await pmLines(dir);
-    expect(lines).toHaveLength(4); // m1 once, m2 per session (s1, s2), m3
+    expect(lines).toHaveLength(5); // the "go" prompt (a wake), m1 once, m2 per session (s1, s2), m3
     expect(lines.find((l: { message: { id: string } }) => l.message.id === "m1")).toEqual({ type: "assistant", timestamp: "2026-11-23T09:01:01.000Z", session: "s1", message: { id: "m1", model: "claude-opus-5-5", usage: u(1_000_000, 0) } });
-    expect(oldest).toBe("2026-11-23T09:01:01.000Z");
+    expect(lines.find((l: { type: string }) => l.type === "wake")).toEqual({ type: "wake", timestamp: "2026-11-23T09:00:00.000Z", session: "s1", wake: "other", message: { id: "wake:2026-11-23T09:00:00.000Z" } });
+    expect(lines.find((l: { message: { id: string } }) => l.message.id === "m3").sidechain).toBe(true);
+    expect(oldest).toBe("2026-11-23T09:00:00.000Z");
   });
 
   it("skips a file last written before the earliest window not yet banked; its time stands in for the oldest line", async () => {
     const old = new Date("2026-11-23T08:30:00.000Z");
     fs.utimesSync(`${dir}/s2.jsonl`, old, old);
-    const since = unbankedSince({ windows: { "v0.1.0": {} } }, windows(releases));
+    const since = unbankedSince({ windows: { "v0.1.0": { turns: 1 } } }, windows(releases));
     expect(since).toBe(Date.parse("2026-11-23T10:00:00.000Z"));
     const kept = await pmLines(dir, { since: Date.parse("2026-11-23T09:00:00.000Z") });
-    expect(kept.lines.map((l: { session: string }) => l.session).sort()).toEqual(["s1", "s1", "s1"]);
+    expect(kept.lines.map((l: { session: string }) => l.session).sort()).toEqual(["s1", "s1", "s1", "s1"]);
     expect(kept.oldest).toBe(old.toISOString());
     expect(unbankedSince(null, windows(releases))).toBe(-Infinity);
-    expect(unbankedSince({ windows: { "v0.1.0": {}, "v0.2.0": {} } }, windows(releases))).toBe(Infinity);
+    expect(unbankedSince({ windows: { "v0.1.0": { turns: 1 }, "v0.2.0": { turns: 1 } } }, windows(releases))).toBe(Infinity);
+    // a window banked before T461 (no turns) is read again
+    expect(unbankedSince({ windows: { "v0.1.0": { turns: 1 }, "v0.2.0": {} } }, windows(releases))).toBe(Date.parse("2026-11-23T10:00:00.000Z"));
     // bankPmCost takes the oldest it's given when that's older than the lines'
     const b = bankPmCost(null, windows(releases), kept.lines, { start: "2026-11-23T08:00:00.000Z", oldest: kept.oldest });
     expect(b.bank.windows["v0.2.0"].partial).toBe(false);
@@ -156,7 +175,7 @@ describe("merged cards", () => {
   it("counts merged, feature (breaking included) and fix", () => {
     const s = snapshot(windows(rel)[0], src());
     expect(s.cards).toMatchObject({ merged: 3, feature: 2, fix: 1 });
-    expect(s).toMatchObject({ v: 2, version: "v0.1.0", from: null, to: H(10) });
+    expect(s).toMatchObject({ v: 3, version: "v0.1.0", from: null, to: H(10) });
   });
 
   it("leaves out a card closed without a merge (next close); before closes were kept, merged is partial", () => {
@@ -374,6 +393,46 @@ describe("cost", () => {
     const s = snapshot(windows(rel)[1], src({ stats: { T3: { cost: 1, tokens: {} } }, pmCost: { windows: { "v0.2.0": { usd: 1, out: 1, fresh: 1, partial: true } } } }));
     expect(s.cost).toEqual({ pm: null, members: null });
     expect(s.partial).toEqual(expect.arrayContaining(["cost.pm", "cost.members", "perCard.usd"]));
+  });
+
+  it("v3 (T461): PM turns, tokens (PM and members, in and out) and wakes per merged card, from the bank and the stats", () => {
+    const tok = (i: number, o: number) => ({ input: i, output: o, cacheWrite: i, cacheRead: 2 * i, fresh: 2 * i });
+    const stats = { T3: { cost: 1, tokens: tok(10, 1) }, T4: { cost: 1, tokens: tok(10, 1) }, T5: { cost: 1, tokens: tok(10, 1) }, T6: { cost: 1, tokens: tok(10, 1) } };
+    const wakes = { member: 8, checkin: 4, board: 2, guard: 0, reviewer: 1, other: 1 };
+    const pmCost = { windows: { "v0.2.0": { usd: 4, out: 40, fresh: 8, in: 400, replies: 50, turns: 30, wakes, partial: false } } };
+    const s = snapshot(windows(rel)[1], src({ stats, pmCost }));
+    expect(s.perCard.pmTurns).toBe(7.5);
+    // PM 400 in + 40 out, members 4 × (40 in + 1 out): 604 over 4 cards
+    expect(s.perCard.tokens).toEqual({ total: 151, pm: { in: 100, out: 10 }, members: { in: 40, out: 1 } });
+    expect(s.perCard.wakes).toEqual({ member: 2, checkin: 1, board: 0.5, guard: 0, reviewer: 0.25, other: 0.25 });
+    expect(s.partial).not.toEqual(expect.arrayContaining(["perCard.pmTurns"]));
+  });
+  it("v3: a window banked before T461 (no turns) leaves PM turns, tokens and wakes partial", () => {
+    const stats = { T3: { cost: 1, tokens: {} }, T4: { cost: 1, tokens: {} }, T5: { cost: 1, tokens: {} }, T6: { cost: 1, tokens: {} } };
+    const s = snapshot(windows(rel)[1], src({ stats, pmCost: { windows: { "v0.2.0": { usd: 4, out: 4, fresh: 4, replies: 9, turns: null, wakes: null, in: null, partial: false } } } }));
+    expect(s.perCard).toMatchObject({ pmTurns: null, tokens: null, wakes: null });
+    expect(s.partial).toEqual(expect.arrayContaining(["perCard.pmTurns", "perCard.tokens", "perCard.wakes"]));
+  });
+  it("v3: cards per day are the cards merged in the 7 days up to the window's end, over those days (T461 send-back)", () => {
+    const D = (d: number, h = 12) => new Date(Date.UTC(2026, 10, 24 + d, h)).toISOString();
+    const merges = [
+      { hash: "a", at: D(-8), codes: ["T1"] }, // before the 7 days
+      { hash: "b", at: D(-6), codes: ["T2", "T3"] },
+      { hash: "c", at: D(-1), codes: ["T4"] },
+      { hash: "d", at: D(-1, 13), codes: [] }, // no card
+      { hash: "e", at: D(0, 19), codes: ["T6"] },
+      { hash: "f", at: D(0, 21), codes: ["T7"] }, // after the tag
+      { hash: "g", at: D(-2), codes: ["T8"] }, // closed, not merged
+    ];
+    const taken = [{ id: "T8", closed: { at: D(-2), why: "x" } }];
+    // v0.2.0 ends at 20:00 on the 24th: T2, T3, T4, T6 over 7 days, whatever the window's own length (10 hours)
+    expect(snapshot(windows(rel)[1], src({ merges, taken, start: D(-30) })).cardsPerDay).toBe(0.57);
+    // a project younger than 7 days: over its days, a day at least
+    expect(snapshot(windows(rel)[1], src({ merges, taken, start: D(-2, 20) })).cardsPerDay).toBe(1); // T4, T6 in 2 days
+    expect(snapshot(windows(rel)[1], src({ merges, taken, start: D(0, 10) })).cardsPerDay).toBe(1); // T6 in 10 hours: a day
+    expect(snapshot(windows(rel)[1], src({ merges: [], start: D(-30) })).cardsPerDay).toBe(0);
+    // no project start known: the 7 days
+    expect(snapshot(windows(rel)[1], src({ merges, taken, start: null })).cardsPerDay).toBe(0.57);
   });
 });
 

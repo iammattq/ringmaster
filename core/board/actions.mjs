@@ -5,7 +5,7 @@ import path from "node:path";
 import { HARNESS, MACHINE_FILE, projectPaths, stateFor } from "../paths.mjs";
 import { localIso, readJson, runKey, writeJson } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
-import { categoryNamed, readCategories } from "../categories.mjs";
+import { categoryNamed, guessCategory, readCategories } from "../categories.mjs";
 import { addFollowUp, addMake, addQuestion, brainstormClose, brainstormPick, byId, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionRead, questionUnarchive } from "./questions.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
@@ -18,11 +18,14 @@ import { askedFor, askPrep, deployOf, dismissWarning, goPlan, hasTag, holdPlan, 
 import { completedFor, gitFor } from "./completed.mjs";
 import { recordWithdrawal, withdraw } from "../withdraw.mjs";
 import { askerOn, startAsker } from "../asker.mjs";
+import { CARD_ID, MAX_MESSAGE, cardJob, onBoard, send } from "../card-chat.mjs";
+import { sendNote, stopMember, wakeNotes } from "../card-note.mjs";
 import { archiveStudy, noteOf, previewUrl, studyDecided, studyRound } from "../previews.mjs";
 import { studiesOf } from "./state.mjs";
 import { featureOf, record } from "../ledger.mjs";
 import crypto from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { incident } from "../metrics-events.mjs";
 import { fileURLToPath } from "node:url";
 
 /** The bell lines' format version (core/types.d.ts, Bell). Fields are only ever added; a removal or rename bumps it. */
@@ -113,6 +116,19 @@ const asks = (q) => `${q.id}, the designer ${q.brainstorm ? "starts a brainstorm
 function insert(l, item, before) {
   const at = before ? l.findIndex(x => x.id === before) : -1;
   return at < 0 ? [...l, item] : [...l.slice(0, at), item, ...l.slice(at)];
+}
+
+/** A card's category as the board queues it (T465): the one the designer picked (`a.category`, when it is one), else the
+ *  board's guess from its words; either way marked `categoryBy: "board"`, so the doorbell still rings its queue line
+ *  (doorbell/hooks/bell.ts reads any other category as the PM's, a card it has seen) and the PM's no-category check
+ *  doesn't fire. A later pick (the board's, or `ringmaster next category`) drops the mark. */
+function boardCategory(p, a, text) {
+  return { category: categoryNamed(readCategories(p.data), a.category) ?? guessCategory(text), categoryBy: "board" };
+}
+/** The card without the board's mark: its category is now someone's pick. */
+function dropGuess(x) {
+  const { categoryBy, ...rest } = x;
+  return rest;
 }
 
 /** Clears a Queued line's hold (next.json `hold: {reason, at}`, set by `ringmaster next hold`). The one place a hold is
@@ -442,6 +458,61 @@ function studyOutcome(root, p, a) {
   return "";
 }
 
+/** How long a run item's `verify` may take (T434), in seconds. */
+export const VERIFY_SECS = 30;
+/** The most of a failed check's output line that goes into its bell line and incident (T434 review 1). */
+const LINE_MAX = 200;
+/** The verifies running now (T434), so a test (or a caller) can wait for them. */
+const verifying = new Set();
+export const verifiesSettled = () => Promise.all([...verifying]);
+/** A run answer that says the step was done (T434): Done, bare or with notes ("Done: ran it twice"). */
+const saysDone = (text) => /^done\b/i.test(String(text ?? "").trim());
+/**
+ * Runs run item `item`'s `verify` (T434, set by `ringmaster ask`) in the project folder, off the request path: the
+ * answer is already recorded and the board's reply doesn't wait. Exit 0 says the step happened, and nothing more is
+ * written. A failure or a timeout (VERIFY_SECS; the whole process group is killed) rings the PM at once
+ * (`run-verify-failed`, its first line of output) and logs a `run-verify-failed` incident, so a change watching it counts
+ * it. Resolves to { ok, line }; never rejects.
+ */
+export function verifyRun(p, item, secs = VERIFY_SECS) {
+  const run = new Promise(resolve => {
+    let out = "", timedOut = false, settled = false, child;
+    // a missing folder raises "error" and then "close": the PM hears once
+    const fail = (raw) => {
+      if (settled) return;
+      settled = true;
+      const line = raw.length > LINE_MAX ? `${raw.slice(0, LINE_MAX - 1)}…` : raw;
+      const text = `${item.id} answered Done, but its check failed: ${line}`;
+      try { bell(p, { kind: "run-verify-failed", id: item.id, text, verify: item.verify }); } catch {}
+      incident(p.data, "harness", text, "run-verify-failed");
+      resolve({ ok: false, line });
+    };
+    try { child = spawn("sh", ["-c", `exec 2>&1\n${item.verify}`], { cwd: p.project, stdio: ["ignore", "pipe", "ignore"], detached: true }); }
+    catch (e) { fail(`couldn't start it (${e instanceof Error ? e.message : e})`); return; }
+    const take = (b) => { if (out.length < 4096) out += b; };
+    child.stdout.on("data", take); // stderr joined to it, in order
+    const timer = setTimeout(() => { timedOut = true; try { process.kill(-child.pid, "SIGKILL"); } catch {} }, secs * 1000);
+    child.on("error", (e) => { clearTimeout(timer); fail(`couldn't start it (${e.message})`); });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      if (settled) return;
+      if (code === 0 && !timedOut) { settled = true; resolve({ ok: true, line: "" }); return; }
+      const first = out.split("\n").map(l => l.trim()).find(Boolean) ?? "";
+      fail(timedOut ? `timed out after ${secs} s${first ? ` (${first})` : ""}` : first || (signal ? `killed by ${signal}` : `exit ${code}`));
+    });
+  });
+  verifying.add(run);
+  run.finally(() => verifying.delete(run));
+  return run;
+}
+/** Starts the verify of each run item answered Done among `given` ([id, text]) that has one (T434). */
+function verifyDone(p, q, given) {
+  for (const [id, text] of given) {
+    const r = (q.run ?? []).find(x => x.id === id);
+    if (r && typeof r.verify === "string" && r.verify.trim() && saysDone(text)) verifyRun(p, r);
+  }
+}
+
 /** Applies one action to the project at `root`. Returns "" when done, or why it couldn't be. */
 export function apply(root, a) {
   const p = projectPaths(root);
@@ -464,6 +535,7 @@ export function apply(root, a) {
       writeAnswerImages(p, answers, [[a.id, im.images]]);
       // a member's permission prompt is answered by its own hook (core/permission.mjs), not the PM: no ring
       if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}) });
+      verifyDone(p, q, [[a.id, text]]);
       return "";
     }
     case "answers": {
@@ -498,6 +570,7 @@ export function apply(root, a) {
       writeJson(p.answers, answers);
       writeAnswerImages(p, answers, given.map(x => [x.id, x.images]));
       bell(p, ...given.map(({ id, text, images }) => ({ kind: "answer", id, text, ...(images.length ? { images } : {}), ...(end?.look === id ? { withdrew: end.id } : {}) })));
+      verifyDone(p, q, given.map(x => [x.id, x.text]));
       return "";
     }
     case "todo": {
@@ -523,7 +596,7 @@ export function apply(root, a) {
       const im = imagesFrom(root, a.images);
       if (im.error) return im.error;
       const at = new Date().toISOString();
-      writeJson(p.next, [...list(p.next), withImages({ at, text, ...pick }, im.images)]);
+      writeJson(p.next, [...list(p.next), withImages({ at, text, ...boardCategory(p, a, text), ...pick }, im.images)]);
       const item = numberAll(p).next.findLast(x => x.at === at && x.text === text);
       bell(p, { kind: "next", text, ...(item?.id ? { id: item.id } : {}), ...pick, ...ring(p, { images: im.images }) });
       return "";
@@ -536,7 +609,7 @@ export function apply(root, a) {
       if (a.kind === "start") { writeJson(p.todo, todo.filter(x => x !== item)); bell(p, { kind: "start", text: item.text, id: item.id, ...ring(p, item) }); return ""; }
       const next = list(p.next);
       if (a.before && !next.some(x => x.id === a.before)) return `no Queued line ${a.before}`;
-      writeJson(p.next, insert(next, item, a.before));
+      writeJson(p.next, insert(next, { ...item, ...boardCategory(p, a, item.text) }, a.before));
       writeJson(p.todo, todo.filter(x => x !== item));
       bell(p, { kind: "next", text: item.text, id: item.id, ...ring(p, item) });
       return "";
@@ -564,7 +637,7 @@ export function apply(root, a) {
       // back in To do it loses its category too (T223): a category on a Queued card tells the doorbell the PM has seen it,
       // so a card queued again must arrive without one, or its "queued" line wouldn't wake the PM. Its agent, model and
       // effort go too (T407, T408): To do doesn't show one, so a card queued again is default unless picked again on New task
-      const { category, agent, model, effort, ...rest } = unhold(item);
+      const { category, categoryBy, agent, model, effort, ...rest } = unhold(item);
       writeJson(p.todo, [...list(p.todo), rest]);
       writeJson(p.next, next.filter(x => x !== item));
       bell(p, { kind: "cancel", text: item.text, whose: "PM", id: item.id });
@@ -585,7 +658,8 @@ export function apply(root, a) {
       const cats = readCategories(p.data), name = categoryNamed(cats, a.category);
       if (!name) return `${String(a.category ?? "")} isn't a category (${cats.map(c => c.name).join(", ")})`;
       const next = list(p.next), item = next.find(x => x.id === a.id);
-      if (item) { writeJson(p.next, next.map(x => (x === item ? { ...x, category: name } : x))); return ""; }
+      // the designer's pick replaces the board's guess (T465): no longer the board's, so it reads as seen
+      if (item) { writeJson(p.next, next.map(x => (x === item ? { ...dropGuess(x), category: name } : x))); return ""; }
       const taken = list(p.taken), card = taken.find(t => t.id === a.id && !t.closed && !t.finished);
       if (!card) return `no Queued or In progress card ${a.id}`;
       writeJson(p.taken, taken.map(t => (t === card ? { ...t, category: name } : t)));
@@ -788,6 +862,33 @@ export function apply(root, a) {
       toAnswer(p, line, { id: q.id, thread: q.id, text: asks(q), images: line.images ?? [], brainstorm: !!q.brainstorm });
       return "";
     }
+    // a message in a card's chat (T451): kept on the card's thread, answered by its host (the asker on a card job), the
+    // reply streamed to the page; no bell, and nothing reaches the member
+    case "card-chat": {
+      const id = String(a.id ?? "");
+      if (!CARD_ID.test(id) || !onBoard(p, id)) return `${id || "That"} isn't a card on the board`;
+      const text = String(a.text ?? "").trim();
+      if (!text) return "an empty message";
+      const long = tooLong("This message", text, MAX_MESSAGE);
+      if (long) return long;
+      if (!askerOn(p)) return "The card chat needs the asker, and this project has it off (asker: false)";
+      // one message at a time (round 2): refused while the host is still on the last one
+      const sent = send(p, id, { at: new Date().toISOString(), from: "you", text });
+      if (sent.error) return sent.error;
+      starter(p, cardJob(id, text, sent.before));
+      return "";
+    }
+    // the card chat's line to the builder (T452, core/card-note.mjs): Send note delivers by the builder's state (sent to a
+    // working one, held for an idle or exited one, kept on the card with none, to the PM while its review runs), the PM
+    // copied with a card-note bell line; Wake sends the held notes; Stop relays the designer's words with reply --stop
+    case "card-note": {
+      const text = String(a.text ?? "").trim();
+      const long = tooLong("This note", text, MAX_MESSAGE);
+      if (long) return long;
+      return sendNote(p, String(a.id ?? ""), text, { ...(typeof a.scope === "boolean" ? { scope: a.scope } : {}), ring: (line) => bell(p, line) });
+    }
+    case "card-wake": return wakeNotes(p, String(a.id ?? ""));
+    case "card-stop": return stopMember(p, String(a.id ?? ""), typeof a.words === "string" ? a.words : "");
     case "question-done": return questionDone(p, String(a.id ?? ""));
     // an Ask answer opened (T406 step 3): it leaves Your work and folds to a line; no bell
     case "question-read": return questionRead(p, String(a.id ?? ""));

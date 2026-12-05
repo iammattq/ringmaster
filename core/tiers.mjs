@@ -13,7 +13,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { BOARD, DATA, NEXT, PROJECT, TAKEN, TASKS } from "./paths.mjs";
+import { BOARD, DATA, INBOX, NEXT, PROJECT, TAKEN, TASKS } from "./paths.mjs";
 import { isMain, readJson } from "./queue-lib.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { briefCodes, finalCodes, leadingCodes } from "./board/progress.mjs";
@@ -235,6 +235,108 @@ export function holdDrift(hold, known, id) {
   const after = new Set(hold.after ?? []);
   const words = String(hold.reason ?? "").replace(/[A-Za-z0-9]-[A-Z]{1,4}\d+[a-z]?\b/g, " ");
   return [...new Set(taskIds(words))].filter(c => c !== id && known.has(c) && !after.has(c));
+}
+
+/* ---------------- ready holds (T435) ---------------- */
+
+/** Every member's inbox in folder `dir`: { <who>: [lines, oldest first] }; a line that isn't JSON is left out. */
+export function readInboxes(dir = INBOX) {
+  const out = {};
+  let files = [];
+  try { files = fs.readdirSync(dir).filter(f => f.endsWith(".jsonl")); } catch {}
+  for (const f of files) {
+    let text = "";
+    try { text = fs.readFileSync(path.join(dir, f), "utf8"); } catch {}
+    out[f.slice(0, -6)] = text.split("\n").map(l => { try { return l ? JSON.parse(l) : null; } catch { return null; } }).filter(Boolean);
+  }
+  return out;
+}
+
+/** When main's merges were made, by each code their final parenthetical names: { <code>: ISO } (the newest merge). */
+export function mainMergeTimes() {
+  const out = {};
+  for (const l of git("log", "--merges", "--format=%cI\t%s", "-n", "2000", "main").split("\n")) {
+    const [at, ...s] = l.split("\t");
+    if (at) for (const c of finalCodes(s.join("\t"))) out[c] ??= at;
+  }
+  return out;
+}
+
+/**
+ * Whether card `code`, which a hold waits for, is done (T125, T435), or null while it isn't:
+ *   { code, state: "closed" | "merged" | "done", at (ms, or NaN when not known), end?, branch, who }
+ * "closed" and "merged": its taken card is closed or finished, or a merge on main names it (`finished`, T131). "done":
+ * its member reported it done, a done or rebased line in their inbox led by its code (or led by none, on its branch), with no send-back after it (an
+ * answer with `back`: `reply --back`, or a rebase notice) and not older than the card's take (a reused code's old line
+ * isn't this card's). That line, not the PM's `ringmaster done` (which marks the taken card finished), is the member's
+ * done. `at` is the done line's time when there is one, else when it was finished, closed or merged; `branch` is the
+ * done line's own (report.sh records it), else the member's worktree's (`branchOf(who)`). `end` (merged or closed only):
+ * when it was finished, closed or merged, which a `--merged` hold counts from.
+ */
+export function blockerDone(code, { taken = [], finished = new Set(), inbox = {}, branchOf = () => "", mergedAt = {} } = {}) {
+  const card = taken.find(t => t.id === code);
+  const since = Date.parse(card?.at ?? "") || 0;
+  let line = null;
+  for (const [who, box] of Object.entries(inbox)) {
+    // led by its code; or led by none, on a branch named for it (report.sh records the branch: another project's T250 round 4
+    // done read "Round 4: …" on feature/t250-ending-music). A line led by another code is that card's, whatever its branch
+    const led = (l) => { const lead = leadingCodes(l.text); return lead.length ? lead.includes(code) : !!l.branch && branchCodes(l.branch).includes(code); };
+    const i = box.findLastIndex(l => (l.kind === "done" || l.kind === "rebased") && led(l));
+    if (i < 0 || box.slice(i + 1).some(l => l.kind === "answer" && l.back === true)) continue;
+    const at = Date.parse(box[i].at) || 0;
+    if (at < since || (line && line.at >= at)) continue;
+    const branch = box.slice(0, i + 1).findLast(l => l.kind === "done" && l.branch && led(l))?.branch || branchOf(who) || "";
+    line = { at, branch, who };
+  }
+  if (card?.closed) { const end = Date.parse(card.closed.at); return { code, state: "closed", at: line?.at ?? end, end, branch: "", who: "" }; }
+  if (card?.finished || finished.has(code)) { const end = Date.parse(card?.finished?.at ?? mergedAt[code] ?? ""); return { code, state: "merged", at: line?.at ?? end, end, branch: "", who: "" }; }
+  return line && { code, state: "done", ...line };
+}
+
+/** A time as the designer's clock reads it: "18:36". */
+const clock = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}`; };
+
+/**
+ * The held cards that are ready (T435): a hold the PM wrote (never an automatic one) whose every `--after` card is done
+ * (blockerDone), or merged or closed for a `merged` hold (`--merged`). [{ id, item, blockers, at, reheld }]: `at` (ms) when the last of them got done, NaN when one's time isn't
+ * known; `reheld` when the hold was written after that (a re-hold with new words: one with the same words keeps its
+ * time, core/next.mjs). Show only (D-T116): nothing here lifts or starts a card.
+ */
+export function readyHolds(list, facts = {}) {
+  const out = [];
+  for (const item of Array.isArray(list) ? list : []) {
+    const after = item?.hold && !item.hold.auto ? item.hold.after ?? [] : [];
+    if (!after.length) continue;
+    const blockers = after.map(c => blockerDone(c, facts));
+    // a --merged hold (core/next.mjs) waits for the merge: a done that isn't merged yet doesn't make it ready
+    if (!blockers.every(b => b && (!item.hold.merged || b.state !== "done"))) continue;
+    const at = Math.max(...blockers.map(b => (item.hold.merged ? b.end : b.at)));
+    out.push({ id: item.id, item, blockers, at, reheld: !(Date.parse(item.hold.at) <= at) });
+  }
+  return out;
+}
+
+/** blockerDone's and readyHolds' facts as they stand now: taken.json, the finished codes, the members' inboxes, main's
+ *  merge times, and each member's worktree branch. */
+export function holdFacts({ taken = readJson(TAKEN, []), board = readJson(BOARD, { people: [] }) } = {}) {
+  const branches = memberBranches(board);
+  return { taken, finished: finishedCodes(taken), inbox: readInboxes(), mergedAt: mainMergeTimes(), branchOf: (who) => branches.find(b => b.name === who)?.branch ?? "" };
+}
+
+/** A blocker's words: "T250 done at 18:36 (stack on t250-x)", "T250 merged at 19:15", "T250 closed". */
+export function blockerWords(b) {
+  const t = b.state === "done" ? b.at : b.end ?? b.at; // merged or closed: when that happened, not the member's done
+  const when = Number.isFinite(t) && t > 0 ? ` at ${clock(t)}` : "";
+  return `${b.code} ${b.state}${when}${b.state === "done" && b.branch ? ` (stack on ${b.branch})` : ""}`;
+}
+
+/** How to start a ready card: stacked on its done blockers' branches (`team … --base`), else plainly from main. */
+export function startWords(r) {
+  const bases = [...new Set(r.blockers.filter(b => b.state === "done" && b.branch).map(b => b.branch))];
+  const take = `ringmaster next take ${r.id}`;
+  return bases.length
+    ? `start it stacked: ${take}, then ringmaster team … --base ${bases.join(" (or ")}${bases.length > 1 ? ")" : ""}`
+    : `start it: ${take}, then ringmaster team …`;
 }
 
 /** next.json with its automatic holds brought up to date (written back when they changed). */

@@ -51,6 +51,7 @@ export function formatBellLine(b, items = {}) {
     case "release-go": return `The designer said go on ${b.version}. See ringmaster guide release. Run its tag command, then ringmaster release tagged ${b.version}.\n${b.command ?? ""}`;
     case "deploy-go": return `The designer said deploy ${b.version}. See ringmaster guide release. Run:\n${b.command ?? ""}`;
     case "held-merge": return String(b.text ?? "").trim();
+    case "run-verify-failed": return `The designer's Done on a run item didn't check out: ${String(b.text ?? "").trim()}.`;
     case "study": return `The designer sent the study "${b.title || b.name}" back for round ${b.round}: "${String(b.text ?? "").trim()}".`;
     case "question": return `Board question ${b.id}: ${String(b.text ?? "").trim()}`;
     case "dismiss": return "";

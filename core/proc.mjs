@@ -22,6 +22,11 @@ export const STARTED_SLACK_MS = 60_000;
 
 // ---- Linux: /proc ----
 
+/** A process's cgroup lines (/proc/<pid>/cgroup), or "" (gone, or not Linux): T428's slotUnit reads its unit from them. */
+export function cgroupOf(pid, root = "/proc") {
+  try { return fs.readFileSync(`${root}/${pid}/cgroup`, "utf8"); } catch { return ""; }
+}
+
 /** The /proc backend, reading under `root` (a scratch folder in tests). */
 export function linuxBackend(root = "/proc") {
   /** /proc/<pid>/stat: the name sits in parentheses (it may hold spaces and parentheses), the fields after it. */

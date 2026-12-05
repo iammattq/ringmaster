@@ -12,7 +12,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 export const POLL_MS = 3000
 
-type Paths = { inbox: string; mark: string; beat: string; rel: string }
+type Paths = { inbox: string; mark: string; beat: string; rel: string; cwd: string; who: string; registry: string }
 
 const join = (...parts: string[]) => parts.join('/').replace(/\/+/g, '/')
 const trim = (p: string) => p.replace(/\/+$/, '')
@@ -48,10 +48,34 @@ export async function findPaths($: EngineInterface): Promise<Paths | null> {
     mark: join(state, 'member-notes', `${who}.json`),
     beat: join(state, 'mailbox', `${who}.json`),
     rel: join(dataDir, 'inbox', `${who}.jsonl`),
+    cwd, who,
+    registry: join(state, 'sessions.json'),
   }
 }
 
-type Line = { kind?: string; text?: unknown; notice?: string; back?: boolean }
+type Line = { at?: string; kind?: string; text?: unknown; notice?: string; back?: boolean; stop?: boolean; supersedes?: unknown; branch?: string; cardNote?: boolean }
+
+/** The branch the session is on, read from its worktree's HEAD (a mod runs no git): a worktree's .git is a file naming
+ *  its git dir. On a detached HEAD (mid-rebase), the branch ringmaster team last opened the member on (the registry, as
+ *  core/member-notes.mjs falls back to). '' when neither says. */
+export async function branchOf($: EngineInterface, p: Paths): Promise<string> {
+  try {
+    let gitDir = join(p.cwd, '.git')
+    try { const f = (await $.fs.read(gitDir)).trim(); if (f.startsWith('gitdir: ')) gitDir = resolve(p.cwd, f.slice(8).trim()) } catch { /* a folder */ }
+    const head = (await $.fs.read(join(gitDir, 'HEAD'))).trim()
+    if (head.startsWith('ref: refs/heads/')) return head.slice(16)
+  } catch { /* not a checkout */ }
+  try { return (JSON.parse(await $.fs.read(p.registry)) as { last?: Record<string, { branch?: string }> }).last?.[p.who]?.branch ?? '' } catch { return '' }
+}
+
+const freshStart = (l: Line | null) => l?.kind === 'progress' && typeof l.text === 'string' && /^\S+ started$/.test(l.text)
+/** Whether the stop at `i` is on the card on `branch` (core/stop-relay.mjs onCardAt, for a tagged stop: every stop
+ *  since T433 has its branch): on that branch, with no fresh start of it (or an untagged one) after it. */
+function stopOnCard(all: (Line | null)[], i: number, branch: string): boolean {
+  const s = all[i]!
+  if (!branch || !s.branch) return true
+  return s.branch === branch && !all.slice(i + 1).some(l => freshStart(l) && (!l!.branch || l!.branch === branch))
+}
 
 /** The prompt for the answer lines the member hasn't been shown, and the count to record; null when there are none. */
 export async function unseen($: EngineInterface, p: Paths, session: string): Promise<{ text: string; n: number } | null> {
@@ -61,11 +85,24 @@ export async function unseen($: EngineInterface, p: Paths, session: string): Pro
   let lines: string[] = []
   try { lines = (await $.fs.read(p.inbox)).split('\n').filter(Boolean) } catch { return null }
   if (lines.length <= mark.n) return null
-  const fresh = lines.slice(mark.n).map(l => { try { return JSON.parse(l) as Line } catch { return null } })
-    .filter((l): l is Line => l?.kind === 'answer' && typeof l.text === 'string')
+  const all = lines.map(l => { try { return JSON.parse(l) as Line } catch { return null } })
+  // a stop shows only in a session on its card (T433), as member-notes.mjs does: one for another card waits for that
+  // card's next session start, whose note gives it. Other lines show wherever the member is.
+  const n0 = mark.n
+  const branch = all.some((l, i) => i >= n0 && l?.stop) ? await branchOf($, p) : ''
+  const fresh = all.slice(mark.n).filter((l, k): l is Line => l?.kind === 'answer' && typeof l.text === 'string' && (!l.stop || stopOnCard(all, n0 + k, branch)))
   if (!fresh.length) return { text: '', n: lines.length }
-  const said = fresh.map(l => `- ${l.notice === 'rebase' ? 'From the harness' : l.back ? 'The PM sends your work back' : 'The PM answers'}: ${l.text}`).join('\n')
-  return { text: `From the PM (ringmaster reply), new in your inbox (${p.rel}):\n${said}\nAct on it.`, n: lines.length }
+  // T433: the labels core/member-notes.mjs gives (core/stop-relay.mjs label; a mod imports nothing). The void set is
+  // every stop's supersedes across the whole inbox, every branch, unlike member-notes' (its session's branch only): a
+  // mod runs no git to learn the branch, and needs none, since a stop's list names only its own card's lines
+  // (core/reply.mjs), each by its time. A line another card's stop voided is void wherever it shows.
+  const voided = new Set(all.flatMap(l => (l?.stop && Array.isArray(l.supersedes) ? l.supersedes : [])))
+  const label = (l: Line) => (l.at && voided.has(l.at)) ? "Void, superseded by the designer's stop"
+    : l.stop ? 'The designer stops you (their words, relayed unchanged)' : l.notice === 'rebase' ? 'From the harness' : l.back ? 'The PM sends your work back' : l.cardNote ? 'From the designer\'s card chat' : 'The PM answers'
+  const said = fresh.map(l => `- ${label(l)}: ${l.text}`).join('\n')
+  // a card-chat note or Wake (T452) is the designer's, not the PM's: the header says so when one is among them
+  const from = fresh.every(l => l.cardNote) ? "From the designer's card chat (ringmaster reply)" : fresh.some(l => l.cardNote) ? 'From the PM and the designer\'s card chat (ringmaster reply)' : 'From the PM (ringmaster reply)'
+  return { text: `${from}, new in your inbox (${p.rel}):\n${said}\nAct on it.`, n: lines.length }
 }
 
 type Idle = { running: boolean; out: boolean; busy: boolean }

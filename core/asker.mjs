@@ -22,6 +22,12 @@
 // answers with `ringmaster reply asker [<Qn>] "<answer>"` ({at, kind: "reply", id, text}), and this run resumes the thread
 // with it. One round: past ASK_WAIT_MS with no reply, or a second ask, it answers with what it has.
 //
+// A card chat (T451, core/card-chat.mjs): a job with `card` set is the card's host, not a question's answer. Each call
+// leads its prompt with the card's sheet (built by script just before it), appends playbook/CARD-HOST.md in place of
+// ASKER.md, runs on Sonnet with no `Kind:` tag, and streams (stream-json with partial messages): its text so far goes to
+// <state>/asker/stream/<ID>.json at most every STREAM_MS, which the board pushes to the card's page. Its reply goes to
+// <data>/card-chats/<ID>.jsonl with its cost, time and time to first words; its session is kept under the card's id.
+//
 // The asker session itself writes nothing; this script writes the sessions file, the asks file and the answer, each
 // under one lock (a folder made exclusively), since several threads can be answered at once.
 import { execFileSync, spawn as nodeSpawn } from "node:child_process";
@@ -34,10 +40,15 @@ import { projectPaths, stateFor } from "./paths.mjs";
 import { previewsDir, studiesIndex, studyLine } from "./previews.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { append } from "./metrics-events.mjs";
+import { appendLine, cardSheet, changedParts, keepSent, sentParts, settle, sheetParts, streamFile } from "./card-chat.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SETTINGS = path.join(HERE, "settings", "asker-settings.json");
 export const PROMPT_FILE = path.join(path.dirname(HERE), "playbook", "ASKER.md");
+/** A card chat's host (T451): who it is, appended in place of ASKER.md. */
+export const CARD_PROMPT_FILE = path.join(path.dirname(HERE), "playbook", "CARD-HOST.md");
+/** A card reply's stream file is written at most this often. */
+export const STREAM_MS = 150;
 /** The tools the asker has at all (no Bash, T339 review 2: git's reads come in its prompt, gitContext); the guard keeps
  *  them to the project and its data folder. */
 export const TOOLS = "Read,Grep,Glob";
@@ -69,12 +80,15 @@ export const askerOn = (p, env = process.env) => p.config?.asker !== false && en
  *  the asker's own folder (askerCwd), the project, its data folder and the previews folder added (--add-dir); a fresh
  *  thread is told where they are. `git` (gitContext) and `studies` (studiesContext, T399) lead every turn's prompt, so a
  *  Respond sees what landed and what was published since. */
-export function claudeArgs({ session, resume, model, prompt, project = "", data = "", previews = "", git = "", studies = "" }) {
+/** A card call (T451, `card` set): CARD-HOST.md in place of ASKER.md, the card's sheet (`sheet`) first in the prompt, and
+ *  the reply streamed (stream-json with its partial messages). */
+export function claudeArgs({ session, resume, model, prompt, project = "", data = "", previews = "", git = "", studies = "", card = "", sheet = "" }) {
   const dirs = [...new Set([project, data, previews].filter(Boolean))];
   const where = project && !resume ? `The project is at ${project}${data && data !== project ? `; its data folder is ${data}` : ""}. Read them there, giving Read, Grep and Glob a full path.${previews ? ` The studies' pages are in ${previews}, each as <name>/index.html.` : ""}\n\n` : "";
   return ["-p", ...(resume ? ["--resume", resume] : ["--session-id", session]), "--model", model,
-    "--settings", SETTINGS, "--append-system-prompt-file", PROMPT_FILE, "--tools", TOOLS, "--strict-mcp-config",
-    ...dirs.flatMap(d => ["--add-dir", d]), "--output-format", "json", "--", where + (git ? git + "\n\n" : "") + (studies ? studies + "\n\n" : "") + prompt];
+    "--settings", SETTINGS, "--append-system-prompt-file", card ? CARD_PROMPT_FILE : PROMPT_FILE, "--tools", TOOLS, "--strict-mcp-config",
+    ...dirs.flatMap(d => ["--add-dir", d]), ...(card ? ["--output-format", "stream-json", "--verbose", "--include-partial-messages"] : ["--output-format", "json"]),
+    "--", where + (sheet ? sheet + "\n\n" : "") + (git ? git + "\n\n" : "") + (studies ? studies + "\n\n" : "") + prompt];
 }
 /** The studies index for the prompt (T399): every project's study pages (previews.mjs studiesIndex, titled by the
  *  project's study looks where they link one), newest first, one line each: title · project · date · its index.html.
@@ -117,24 +131,83 @@ export function askerEnv(p, env = process.env, previews = previewsDir()) {
   return { ...kept, RINGMASTER_ASKER: "1", RINGMASTER_PROJECT: p.project, RINGMASTER_ASKER_ROOTS: [p.project, p.data, previews].filter(Boolean).join("\n") };
 }
 
-/** One claude call: resolves { ok, text, session, error }. `spawn` is node's (the tests stub it). */
-export function callClaude(p, a, { spawn = nodeSpawn, env = process.env, bin = findClaude(env), timeoutMs = CALL_MS, previews = previewsDir() } = {}) {
+/** Reads claude's stream-json output (T451) as it comes: `push` each chunk, `end` once it closes. Lines are split on
+ *  newlines, so a chunk may end mid-line; a line that isn't JSON (one cut off as the call ended) is skipped. Each text
+ *  delta calls `onText` with the reply so far (a later message's text after a blank line). `end` gives { text, result,
+ *  session }: `result` the result event ({ result, session_id, total_cost_usd, duration_ms, is_error }), or null. */
+export function streamParser({ onText = (_t) => {} } = {}) {
+  let buf = "", text = "", result = null, session = "", fresh = false;
+  const line = (l) => {
+    if (!l.trim()) return;
+    let j; try { j = JSON.parse(l); } catch { return; }
+    if (typeof j?.session_id === "string" && j.session_id) session = j.session_id;
+    if (j?.type === "result") { result = j; return; }
+    if (j?.type !== "stream_event") return;
+    const e = j.event;
+    if (e?.type === "message_start") fresh = !!text;
+    else if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && typeof e.delta.text === "string") {
+      if (fresh) { text += "\n\n"; fresh = false; }
+      text += e.delta.text;
+      onText(text);
+    }
+  };
+  return {
+    push(chunk) { buf += chunk; const parts = buf.split("\n"); buf = parts.pop() ?? ""; for (const l of parts) line(l); },
+    end() { line(buf); buf = ""; return { text, result, session }; },
+  };
+}
+
+/** `fn` called at most every `ms`, its latest argument kept for the trailing call; `cancel` drops a pending one. */
+function throttle(fn, ms) {
+  let last = 0, timer = null, arg;
+  const run = () => { timer = null; last = Date.now(); fn(arg); };
+  const f = (x) => { arg = x; if (timer) return; const wait = last + ms - Date.now(); if (wait <= 0) run(); else timer = setTimeout(run, wait); };
+  f.cancel = () => { clearTimeout(timer); timer = null; };
+  return f;
+}
+
+/** One claude call: resolves { ok, text, session, error }; a card call (`a.card`, T451) streams its reply into the card's
+ *  stream file and also resolves { cost, ms, first }: total_cost_usd (on a resumed session the session's running
+ *  total: answer takes the call's own from it), the whole call and the time to its first words. A card call's prompt
+ *  leads with the sheet and the git context in full on a fresh session, and on a resumed one with only the parts that
+ *  changed since the session was last sent them (nothing when none did); `a.bare` (the Ask the PM round) sends none.
+ *  `spawn` is node's (the tests stub it). */
+export function callClaude(p, a, { spawn = nodeSpawn, env = process.env, bin = findClaude(env), timeoutMs = CALL_MS, previews = previewsDir(), sheet = cardSheet, streamMs = STREAM_MS } = {}) {
   return new Promise(resolve => {
-    let out = "", err = "", done = false;
-    const end = (r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
-    let child;
-    try { fs.mkdirSync(askerCwd(p), { recursive: true }); child = spawn(bin, claudeArgs({ ...a, project: p.project, data: p.data, previews, git: gitContext(p.project), studies: studiesContext(p, { dir: previews }) }), { cwd: askerCwd(p), env: askerEnv(p, env, previews), stdio: ["ignore", "pipe", "pipe"] }); }
+    let out = "", err = "", done = false, first = 0;
+    const card = a.card ? String(a.card) : "", t0 = Date.now();
+    // nothing written once the call has ended: late output after a timeout would bring back a stream file saveHost took
+    const write = card ? throttle((text) => { if (done) return; try { fs.mkdirSync(path.dirname(streamFile(p, card)), { recursive: true }); writeJson(streamFile(p, card), { id: card, text, at: new Date().toISOString() }); } catch {} }, streamMs) : null;
+    const parser = card ? streamParser({ onText: (t) => { if (!first) first = Date.now() - t0; write(t); } }) : null;
+    const end = (r) => { if (!done) { done = true; clearTimeout(timer); write?.cancel(); resolve(card ? { ...r, cost: r.cost ?? 0, ms: Date.now() - t0, first } : r); } };
+    let child, parts = null;
+    try {
+      fs.mkdirSync(askerCwd(p), { recursive: true });
+      let extra;
+      if (!card) extra = { git: gitContext(p.project), studies: studiesContext(p, { dir: previews }) };
+      else if (a.bare) extra = {};
+      else {
+        const s = sheet(p, card), git = gitContext(p.project), before = a.resume ? sentParts(p, card, a.resume) : null;
+        parts = sheetParts(s, git);
+        extra = { sheet: before ? changedParts(before, parts) : [s, git].filter(Boolean).join("\n\n") };
+      }
+      child = spawn(bin, claudeArgs({ ...a, project: p.project, data: p.data, previews, ...extra }), { cwd: askerCwd(p), env: askerEnv(p, env, previews), stdio: ["ignore", "pipe", "pipe"] });
+    }
     catch (e) { return resolve({ ok: false, text: "", error: String(e.message ?? e) }); }
     const timer = setTimeout(() => { try { child.kill("SIGTERM"); } catch {} end({ ok: false, text: "", error: "timed out" }); }, timeoutMs);
-    child.stdout?.on("data", d => { out += d; });
+    child.stdout?.on("data", d => { if (done) return; if (parser) parser.push(String(d)); else out += d; });
     child.stderr?.on("data", d => { err += d; });
     child.on("error", e => end({ ok: false, text: "", error: String(e.message ?? e) }));
     child.on("close", code => {
-      let r = null;
-      try { r = JSON.parse(out); } catch {}
+      let r = null, streamed = "";
+      if (parser) ({ result: r, session: streamed } = parser.end());
+      else try { r = JSON.parse(out); } catch {}
       const text = typeof r?.result === "string" ? r.result.trim() : "";
       const ok = code === 0 && !!r && !r.is_error && !!text;
-      end({ ok, text, session: typeof r?.session_id === "string" ? r.session_id : "", error: ok ? "" : (r?.is_error ? String(r.result ?? r.subtype ?? "error") : err.trim().split("\n").at(-1) || `exit ${code}`) });
+      const session = typeof r?.session_id === "string" ? r.session_id : streamed;
+      if (ok && parts) keepSent(p, card, session || a.resume || a.session, parts);
+      end({ ok, text, session, error: ok ? "" : (r?.is_error ? String(r.result ?? r.subtype ?? "error") : err.trim().split("\n").at(-1) || (parser && code === 0 ? "no result in the stream" : `exit ${code}`)),
+        ...(card ? { cost: Number(r?.total_cost_usd) || 0 } : {}) });
     });
   });
 }
@@ -157,11 +230,19 @@ export function withLock(p, fn) {
 const record = (f) => { const v = readJson(f, {}); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; };
 /** Thread `id`'s session ({ session, model, at }), or null. */
 export const threadSession = (p, id) => record(sessionsFile(p))[id] ?? null;
-function keepSession(p, id, session, model, at) {
-  withLock(p, () => writeJson(sessionsFile(p), { ...record(sessionsFile(p)), [id]: { session, model, at } }));
+function keepSession(p, id, session, model, at, extra = {}) {
+  withLock(p, () => writeJson(sessionsFile(p), { ...record(sessionsFile(p)), [id]: { session, model, at, ...extra } }));
 }
 function saveAnswer(p, id, text, session, at, kind = "") {
   withLock(p, () => writeJson(p.questionAnswers, { ...record(p.questionAnswers), [id]: { at, text, ...(session ? { session } : {}), ...(kind ? { kind } : {}) } }));
+}
+
+/** A card turn's spend for its thread line: cost in dollars (to a hundredth of a cent), ms, first, fresh. */
+const money = (s) => ({ cost: Math.round(s.cost * 10_000) / 10_000, ms: s.ms, first: s.first, ...(s.fresh ? { fresh: true } : {}) });
+/** The host's line on a card's thread, its stream file gone with it. */
+function saveHost(p, card, line) {
+  appendLine(p, card, line);
+  try { fs.rmSync(streamFile(p, card), { force: true }); } catch {}
 }
 
 /** The asks file's lines. */
@@ -181,7 +262,7 @@ export function replyAsk(p, text, id = "", at = new Date().toISOString()) {
   const open = openAsks(p);
   if (!open.length) return "the asker has nothing open";
   const one = id ? open.find(a => a.id === id) : open.length === 1 ? open[0] : null;
-  if (!one) return id ? `the asker has no open ask on ${id} (open: ${open.map(a => a.id).join(", ")})` : `the asker has ${open.length} open asks (${open.map(a => a.id).join(", ")}): name one, ringmaster reply asker <Qn> "<answer>"`;
+  if (!one) return id ? `the asker has no open ask on ${id} (open: ${open.map(a => a.id).join(", ")})` : `the asker has ${open.length} open asks (${open.map(a => a.id).join(", ")}): name one, ringmaster reply asker <Qn or card id> "<answer>"`;
   appendAsk(p, { at, kind: "reply", id: one.id, text });
   return "";
 }
@@ -210,6 +291,11 @@ export const askOf = (text) => ASK_LINE.exec(String(text ?? ""))?.[1] ?? "";
  * One job, start to end: `job` is { id: the question the answer is for, thread: its thread's first question, text: what
  * a resumed thread is sent, full: what a fresh one is (the thread so far; else text), images, brainstorm }. Resolves the
  * answer saved, or "" when none could be had. `deps` stubs the call, the clock and the waits for the tests.
+ *
+ * A card's job (T451: `card` set, its id; `id` and `thread` the same id) is the card chat's: each call is built with the
+ * card's sheet first and CARD-HOST.md (callClaude), always on Sonnet, with no `Kind:` tag; the reply goes to the card's
+ * thread (card-chat.mjs), never question-answers.json, with its cost, time and time to first words; the Ask the PM
+ * round is kept. A job that gets no answer leaves a host line saying so (`failed`), so the chat doesn't wait for good.
  */
 export async function answer(p, job, deps = {}) {
   const call = deps.call ?? ((a) => callClaude(p, a));
@@ -221,16 +307,32 @@ export async function answer(p, job, deps = {}) {
   const touch = deps.touch ?? (() => {});
   const images = Array.isArray(job.images) && job.images.length ? `\n\nImages: ${job.images.join(", ")}` : "";
   let kept = threadSession(p, job.thread);
-  const model = kept?.model ?? (job.brainstorm ? MODEL.brainstorm : MODEL.question);
-  // one turn on the thread: resumed when it has a session, else a fresh one sent the whole thread; once more on a failure
-  const turn = async (prompt, fresh) => {
+  const card = job.card ? String(job.card) : "";
+  const model = card ? MODEL.question : kept?.model ?? (job.brainstorm ? MODEL.brainstorm : MODEL.question);
+  // a card's turns, summed: cost, time, the first words of the first call, and whether it began the session
+  const spent = { cost: 0, ms: 0, first: 0, fresh: false };
+  // a resumed session's total_cost_usd is its running total: a call's own cost is what it adds to the last one kept
+  let total = card && kept ? Number(kept.total) || 0 : 0;
+  // one turn on the thread: resumed when it has a session, else a fresh one sent the whole thread; once more on a failure.
+  // `bare`: a card call sent no sheet (the Ask the PM round)
+  const turn = async (prompt, fresh, bare = false) => {
     for (let t = 1; t <= 2; t++) {
-      const a = kept ? { resume: kept.session, model, prompt } : { session: uuid(), model, prompt: fresh ?? prompt };
+      const a = { ...(kept ? { resume: kept.session, model, prompt } : { session: uuid(), model, prompt: fresh ?? prompt }), ...(card ? { card } : {}), ...(card && bare && kept ? { bare: true } : {}) };
       touch();
       const r = await call(a);
+      if (card) {
+        const sum = Number(r.cost) || 0, base = a.resume ? total : 0;
+        if (sum > 0) {
+          spent.cost += sum >= base ? sum - base : sum; total = sum;
+          // a failed paid call on the kept session: its total kept now, so the next job doesn't count it again
+          if (a.resume && !(r.ok && r.text)) { kept = { ...kept, total }; keepSession(p, job.thread, kept.session, model, kept.at, { total }); }
+        }
+        spent.ms += Number(r.ms) || 0; if (!spent.first && r.first) spent.first = spent.ms - r.ms + r.first;
+      }
+      if (card && r.ok && r.text && !kept) spent.fresh = true;
       if (r.ok && r.text) {
         const session = r.session || a.resume || a.session;
-        if (!kept || kept.session !== session) { kept = { session, model, at: now() }; keepSession(p, job.thread, session, model, kept.at); }
+        if (!kept || kept.session !== session || card) { kept = { session, model, at: now(), ...(card ? { total } : {}) }; keepSession(p, job.thread, session, model, kept.at, card ? { total } : {}); }
         return r.text;
       }
       log(`${job.id}: try ${t} failed: ${r.error || "an empty reply"}`);
@@ -238,9 +340,10 @@ export async function answer(p, job, deps = {}) {
     }
     return "";
   };
-  const tag = designers(p, job.id), ask = tag ? KIND_ASK : "";
+  const tag = !card && designers(p, job.id), ask = tag ? KIND_ASK : "";
+  const failed = () => { if (card) settle(p, card, { model, ...money(spent) }, now()); return ""; };
   let text = await turn(job.text + images + ask, (job.full ?? job.text) + images + ask);
-  if (!text) return "";
+  if (!text) return failed();
   let kind = "";
   if (tag) ({ text, kind } = kindOf(text));
   const asked = askOf(text);
@@ -256,12 +359,13 @@ export async function answer(p, job, deps = {}) {
     const then = reply
       ? `The PM answers your question ("${asked}"): ${reply.text}\n\nNow answer the designer. Don't ask the PM again.`
       : `The PM didn't answer your question ("${asked}") in ${ASK_WAIT_MS / 60_000} minutes. Answer the designer now with what you have, saying what you couldn't check. Don't ask the PM again.`;
-    let second = await turn(then + ask);
-    if (!second) return "";
+    let second = await turn(then + ask, undefined, true);
+    if (!second) return failed();
     if (tag) { const k = kindOf(second); second = k.text; kind = k.kind || kind; }
     // one round only: a second ask is answered as it stands, the ask line said plainly
     text = askOf(second) ? second.replace(ASK_LINE, (_, q) => `I couldn't check this with the PM: ${q}`) : second;
   }
+  if (card) { saveHost(p, card, { at: now(), from: "host", text, model, ...money(spent) }); return text; }
   saveAnswer(p, job.id, text, kept?.session ?? "", now(), kind);
   if (kind) append(p.data, { kind: "question", id: job.id, thread: job.thread, status: kind === "status" });
   return text;
@@ -290,20 +394,27 @@ async function main() {
   const log = (l) => { try { fs.appendFileSync(logFile, `${new Date().toISOString()} ${l}\n`); } catch {} };
   // one call at a time on a thread (a Make an idea and a Make a task pressed together): its own lock, waited for
   const lock = path.join(jobsDir(p), `${job.thread ?? job.id}.lock`);
-  for (const until = Date.now() + JOB_MS; ;) {
-    try { fs.mkdirSync(lock); break; } catch (e) {
-      if (e.code !== "EEXIST") throw e;
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) { fs.rmdirSync(lock); continue; } } catch {}
-      if (Date.now() > until) { log(`${job.id}: its thread stayed busy; given up`); return; }
-      await new Promise(r => setTimeout(r, 2000));
-    }
-  }
+  let held = false, answered = false;
   try {
+    for (const until = Date.now() + JOB_MS; !held;) {
+      try { fs.mkdirSync(lock); held = true; } catch (e) {
+        if (e.code !== "EEXIST") throw e;
+        try { if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) { fs.rmdirSync(lock); continue; } } catch {}
+        if (Date.now() > until) { log(`${job.id}: its thread stayed busy; given up`); return; }
+        await new Promise(r => setTimeout(r, 2000));
+      }
+    }
     const touch = () => { try { const t = new Date(); fs.utimesSync(lock, t, t); } catch {} };
     const text = await answer(p, job, { log, touch });
+    answered = true;
     log(text ? `${job.id}: answered` : `${job.id}: no answer after two tries; it waits`);
   } catch (e) { log(`${job.id}: ${e.stack ?? e}`); }
-  finally { try { fs.rmSync(file); } catch {} try { fs.rmdirSync(lock); } catch {} }
+  finally {
+    // a card job that ends with no host line (a throw, a give-up) says so, so the chat never waits for good
+    // (only when answer didn't end: it settles a failure itself, and once it has, the last line may be a newer message's)
+    if (job.card && !answered) try { if (settle(p, String(job.card), { model: MODEL.question })) log(`${job.id}: no answer; a failed host line left`); } catch (e) { log(`${job.id}: ${e.stack ?? e}`); }
+    try { fs.rmSync(file); } catch {} if (held) try { fs.rmdirSync(lock); } catch {}
+  }
 }
 
 if (isMain(import.meta.url)) main();

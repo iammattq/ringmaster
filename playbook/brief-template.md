@@ -4,6 +4,17 @@
      from the decisions ledger. `ringmaster team` refuses a brief without the Target:, Done =, Stop if: and Settled: lines.
      Work that uses Codex adds a line `Codex: <runs>, <effort>` (e.g. `Codex: 3 runs, medium`, the default) above the steps:
      members run it through `ringmaster codex <card>`, and its second run waits for the designer's pick (`ringmaster codex go`).
+     Image work (T420, D-imgproc) adds one line per reference the designer gave, naming what it controls:
+       Image reference: <path> — controls <roles>      (e.g. "— controls brushwork, flowing edges, how light follows form")
+     ringmaster codex then attaches it to every run, and the card's looks show it beside the result. Only the designer
+     drops one: `Image dropped: <path> — <their decision id>`. Pilot one representative asset to the designer's Good
+     before the rest of a set: make step 1 that one picture. Put the designer's words in the brief as they wrote them,
+     not a checklist that rewrites them.
+     Work the designer judges by ear or by eye (a sound, a look, a feel; T437) adds a line `Judged: by ear` or
+     `Judged: by eye`, and its Done = is "the page is published, the PM opened it, and every option plays (or shows)",
+     not an instrument bar: the designer is the instrument, so a tolerance they never gave ("within 50 ms") buys review
+     rounds that never reach their ears. A number in that Done = comes from the designer's own words, quoted in Target:
+     or on a `Designer:` line; `ringmaster team` warns about any other.
      A project with no typecheck gets "Typecheck: none in this repo" above Settled: from new-task (T371). -->
 
 Target: <the image path or URL the result is compared against; for non-visual work, the command or test that shows it working>

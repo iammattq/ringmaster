@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { CORE, PM, data, env, guard, read, write } from "./helpers/harness";
-import { CATEGORIES, UNCATEGORISED, addCategory, categoryNamed, readCategories } from "../core/categories.mjs";
+import { CATEGORIES, UNCATEGORISED, addCategory, categoryNamed, guessCategory, readCategories } from "../core/categories.mjs";
 
 const next = (...a: string[]) => {
   const r = spawnSync("node", [CORE + "/next.mjs", ...a], { env: env(PM), encoding: "utf8" });
@@ -35,6 +35,28 @@ describe("the categories (T213)", () => {
     expect(categoryNamed(list, "Polish")).toBe("polish");
     expect(categoryNamed(list, "bogus")).toBeNull();
     expect(categoryNamed(list, undefined)).toBeNull();
+  });
+});
+
+describe("the board's guess (T465)", () => {
+  it("guessCategory reads the card's words: research, harness, fix, polish, else feature", () => {
+    expect(guessCategory("Study: three rims")).toBe("research");
+    expect(guessCategory("compare the two layouts")).toBe("research");
+    expect(guessCategory("the doorbell rings twice")).toBe("harness");
+    expect(guessCategory("the menu crashes on open")).toBe("fix");
+    expect(guessCategory("login isn't working")).toBe("fix");
+    expect(guessCategory("tighten the spacing on the card")).toBe("polish");
+    expect(guessCategory("a dark mode")).toBe("feature");
+    expect(guessCategory("")).toBe("feature");
+  });
+
+  it("next category replaces the board's guess and drops its mark; the list names a guess", () => {
+    write(data("next.json"), [{ at: "t", text: "a", id: "T1", category: "fix", categoryBy: "board" }]);
+    expect(next().out).toContain("[fix, the board's guess]");
+    const r = next("category", "T1", "polish");
+    expect(r.code, r.err).toBe(0);
+    expect(read(data("next.json"))[0]).toEqual({ at: "t", text: "a", id: "T1", category: "polish" });
+    expect(next().out).toContain("[polish] a");
   });
 });
 

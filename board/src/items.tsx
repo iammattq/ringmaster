@@ -6,7 +6,7 @@ import { Check, Copy, ExternalLink, Image as ImageIcon, Link2, Pause, Play } fro
 import { Fragment, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { Decision, Link, Look, Origin, Run } from '../../core/types';
 import { attachmentSrc, imageSrc, isImage, isRecording } from './api';
-import { DialogBody } from './dialog';
+import { DialogBody, useKeyboardLift } from './dialog';
 import { ImageThumb } from './ImageViewer';
 import { VideoThumb } from './VideoThumb';
 import { originHead } from './origins';
@@ -52,12 +52,19 @@ export function imagesOf(it: Item): { label: string; src: string }[] {
   const paired = lookPair(it, s => s);
   if (it.kind === 'look') {
     if (it.l.screenshot) out.push({ label: 'After', src: it.l.screenshot });
+    // T420: an image card's look also shows the picture in the real card at phone size, and a still of a page link
+    if (it.l.phone && isImage(it.l.phone)) out.push({ label: 'Phone', src: it.l.phone });
+    if (it.l.still && isImage(it.l.still)) out.push({ label: 'Still', src: it.l.still });
     if (it.l.target && isImage(it.l.target) && !paired) out.push({ label: targetLabel(it.l), src: it.l.target });
   }
   const rec = recordingOf(it);
   for (const l of linksOf(it)) if (isImage(l.url) && !sameFile(l.url, rec) && !paired?.srcs.some(p => sameFile(p, l.url)) && !out.some(o => o.src.replace(/^file:\/\//, '') === l.url.replace(/^file:\/\//, ''))) out.push({ label: l.name || 'Image', src: l.url });
   return out;
 }
+
+/** T420 review 2: an image card's phone capture and still are shown whole (a portrait phone cropped to the landscape
+ *  thumbnail hid what it is for: the text and the crop at phone size), at the thumbnail's width and their own height. */
+export const wholeImage = (it: Item, src: string) => it.kind === 'look' && (src === it.l.phone || src === it.l.still);
 
 const sameFile = (a?: string, b?: string) => !!a && !!b && a.replace(/^file:\/\//, '') === b.replace(/^file:\/\//, '');
 /** A motion look's recording (T221): its `recording` (looks add sets it, from the field or a .webm/.mp4/.gif its what
@@ -120,9 +127,10 @@ export const LOOK_WIDTH = 'var(--rm-look-width, 40rem)';
  * An image in a dialog (BOARD.md, "Opening"): a small thumbnail of one fixed size with its label; a tap opens the
  * full image in a new tab, or in the Home Screen app and at phone widths in the board's viewer (T111, ImageViewer).
  * If the server can't give it, its path as text. `compare`: the viewer opens this pair instead (lookPair). `large`: a
- * look's, which grows from xl up (T302).
+ * look's, which grows from xl up (T302). `whole`: the thumbnail's width at the image's own height, never cropped and
+ * never grown (wholeImage), so at 1440 it sits in the After's row and the row is no taller.
  */
-function Picture({ label, src, from = imageSrc, compare, caption = true, large }: { label: string; src: string; from?: (src: string) => string; compare?: [ImageCompareImage, ImageCompareImage]; caption?: boolean; large?: boolean }) {
+function Picture({ label, src, from = imageSrc, compare, caption = true, large, whole }: { label: string; src: string; from?: (src: string) => string; compare?: [ImageCompareImage, ImageCompareImage]; caption?: boolean; large?: boolean; whole?: boolean }) {
   const [broken, setBroken] = useState(false);
   if (broken) return <p className={'type-caption break-all ' + muted}>{label}: {src}</p>;
   // a to-do's screen recording (T229): its first frame with a play mark and length
@@ -135,7 +143,7 @@ function Picture({ label, src, from = imageSrc, compare, caption = true, large }
   return (
     <ImageThumb src={from(src)} label={label} title={`Open "${label}" in a new tab`} compare={compare} className={'block w-32 shrink-0 space-y-3xs' + (large ? LARGE_THUMB : '')}>
       <img src={from(src)} alt={label} onError={() => setBroken(true)}
-        className={'h-24 w-32 rounded-[var(--radius-md)] border border-[var(--color-border-subtle)] bg-[var(--color-surface-section)] object-cover object-top' + (large ? LARGE_IMAGE : '')} />
+        className={(whole ? 'h-auto' : 'h-24') + ' w-32 rounded-[var(--radius-md)] border border-[var(--color-border-subtle)] bg-[var(--color-surface-section)]' + (whole ? '' : ' object-cover object-top' + (large ? LARGE_IMAGE : ''))} />
       {caption && <span className={'type-caption block truncate ' + muted}>{label}</span>}
     </ImageThumb>
   );
@@ -251,7 +259,8 @@ function Media({ item, children }: { item: Item; children?: ReactNode }) {
         <div className="flex flex-wrap items-start gap-sm">
           {/* D-T242label: a look's screenshot (its After) has no word under it; its alt and the slider still name it */}
           {imgs.map(i => <Picture key={i.src} {...i} compare={pair?.srcs.includes(i.src) ? pair.compare : undefined}
-            caption={!(item.kind === 'look' && i.src === item.l.screenshot)} large={item.kind === 'look' && !rec} />)}
+            caption={!(item.kind === 'look' && i.src === item.l.screenshot)} whole={wholeImage(item, i.src)}
+            large={item.kind === 'look' && !rec && !wholeImage(item, i.src)} />)}
         </div>
       )}
       {children}
@@ -393,6 +402,7 @@ export function PairDialog({ pair, open, onClose, send, project, gone }: { pair:
 /** A step's content, named for assistive technology ("Step 1 of 2: Look L8"), scrolling between the header and its
  *  actions (T87). Focus is the stack's: its front takes it. */
 function Step({ name, children, actions }: { name: string; children: ReactNode; actions: ReactNode }) {
+  useKeyboardLift();
   return (
     // the region holds both; it draws no box (contents), so its body and actions sit in the dialog's column (T87)
     <section aria-label={name} data-dialog-step className="contents">

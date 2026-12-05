@@ -6,6 +6,8 @@ import { CORE, config, data, dir, env, guard, repo, write } from "./helpers/harn
 // @ts-ignore
 import { autoPlan, placeByMerge, readyPlan, releaseState } from "../core/release.mjs";
 import { pmPcSetup, pc, page, pm, sync, sj } from "./helpers/pm-pc";
+// @ts-ignore
+import { BRIEF_CAP, briefSettled } from "../core/ledger.mjs";
 
 describe("(1) the PM's PATH follows the current release", () => {
   pmPcSetup();
@@ -239,5 +241,71 @@ describe("(7) the harness line's hold follows whichever H cards run", () => {
     close("T87");
     expect(next().status).toBe(0);
     expect(holdOf("T33")).toBeUndefined();
+  });
+});
+
+describe("(T422) a new brief's Settled block: no General dump, no Merge: lines unless cited, a cap", () => {
+  const line = (id: string, title: string, answer = "Yes") => `- ${id} · 2026-12-01 · ${title} — ${answer}`;
+  const general = Array.from({ length: 40 }, (_, i) => line(`D${100 + i}`, `General thing ${i}`));
+  const ledger = (extra = "") => {
+    write(data("decided.md"), ["# Decided", "", "## Mixer", line("D1", "Mixer glass: frosted or clear?", "clear"), line("D-T9m", "Merge: the mixer rim (T9)", "Merge"),
+      line("D267", "Merge the laptop guard (MT1)", "Merge"),
+      "", "## General", ...general, line("D-T8m", "Merge: the glass shelf (T8)", "Merge"), extra].join("\n") + "\n");
+    return data("decided.md");
+  };
+  const ids = (r: { lines: any[] }) => r.lines.map(x => x.entry.id);
+
+  it("a feature named General adds no section dump; nearest still finds a General line by title", () => {
+    const r = briefSettled({ title: "Shelf height", features: ["General"], file: ledger(line("D200", "Glass shelf height", "low")) });
+    expect(r.omitted).toEqual([]);
+    expect(ids(r)).toEqual(["D200"]);
+  });
+
+  it("Merge: lines enter from neither a feature match nor the nearest titles", () => {
+    const r = briefSettled({ title: "Merge the glass shelf and mixer rim", features: ["Mixer"], file: ledger() });
+    expect(ids(r)).toContain("D1");
+    expect(ids(r)).not.toContain("D-T9m");
+    expect(ids(r)).not.toContain("D-T8m");
+    // a merge approval with no colon ("Merge the laptop guard") is one too
+    expect(ids(r)).not.toContain("D267");
+    expect(ids(briefSettled({ title: "Mixer glass", features: ["Mixer"], text: "after D267", file: ledger() }))).toContain("D267");
+  });
+
+  it("the cap cuts by date across sections: a newer line in an earlier section outlives older ones in a later one", () => {
+    const old = Array.from({ length: 30 }, (_, i) => `- D${600 + i} · 2026-11-${String(i % 28 + 1).padStart(2, "0")} · Bee item ${i} — Yes`);
+    write(data("decided.md"), ["# Decided", "", "## Aa", "- D500 · 2026-12-03 · Ant thing — Yes", "", "## Bb", ...old].join("\n") + "\n");
+    const r = briefSettled({ title: "Zebra crossing", features: ["Aa", "Bb"], file: data("decided.md") });
+    expect(ids(r)).toContain("D500");
+    expect(r.omitted.length).toBe(31 - BRIEF_CAP);
+    expect(r.omitted.every((x: any) => x.entry.date <= "2026-11-28")).toBe(true);
+  });
+
+  it("past the cap the oldest feature lines go, counted; nearest lines stay", () => {
+    const r = briefSettled({ title: "Mixer glass", features: ["Mixer", "Big"], file: ledger("\n## Big\n" + Array.from({ length: 30 }, (_, i) => line(`D${300 + i}`, `Big item ${i}`)).join("\n")) });
+    expect(r.lines.length).toBe(BRIEF_CAP);
+    // D1 is near the title, so it stays; 30 Big lines share the other 24 places
+    expect(r.omitted.map((x: any) => x.entry.id)).toEqual(["D300", "D301", "D302", "D303", "D304", "D305"]);
+    expect(ids(r)).toContain("D1");
+    expect(ids(r)).toContain("D329");
+    expect(ids(r)).not.toContain("D300");
+  });
+
+  it("a cited ID survives the cap and the Merge: filter, whatever its section", () => {
+    const r = briefSettled({ title: "Mixer glass", features: ["Big"], text: "Builds on D-T8m and D139.", cap: 3,
+      file: ledger("\n## Big\n" + Array.from({ length: 10 }, (_, i) => line(`D${300 + i}`, `Big item ${i}`)).join("\n")) });
+    expect(ids(r).slice(0, 2)).toEqual(["D139", "D-T8m"]);
+    expect(r.lines.length).toBe(2 + 3);
+  });
+
+  it("new-task with General names no General dump, cites by ID through --body, and says what the cap left out", () => {
+    ledger("\n## Big\n" + Array.from({ length: 30 }, (_, i) => line(`D${300 + i}`, `Big item ${i}`)).join("\n"));
+    fs.writeFileSync(data("body.md"), "Target: x (see D-T9m)\n\nDone = y\n\nStop if: z\n");
+    const r = spawnSync("node", [CORE + "/new-task.mjs", "T5", "x", "Mixer glass", "General", "Big", "--body", data("body.md")], { env: env(), encoding: "utf8" });
+    expect(r.status, r.stderr).toBe(0);
+    const settled = fs.readFileSync(data("tasks/T5-x.md"), "utf8").split("Settled:\n")[1];
+    expect(settled).toContain("- [Mixer] D-T9m · ");
+    expect(settled).not.toContain("D-T8m");
+    expect(settled).not.toContain("General thing 3 ");
+    expect(settled).toMatch(/\(6 older lines left out: the block keeps 25 besides any cited by ID; read them in .*decided\.md under ## Big\)/);
   });
 });

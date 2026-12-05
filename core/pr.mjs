@@ -290,8 +290,11 @@ export const STUCK_MIN = 30;
 /** The watchdog's alarms for finished work nobody was shown (T387): an open PR whose checks passed on its current head
  *  STUCK_MIN minutes ago or more, with no decide or look on the queue naming its branch. One per branch, W-pr-<branch>;
  *  gone once an item names it, or the PR is merged, closed or moves to a new head. On 2026-11-30 PR #42 sat passed for
- *  55 minutes with nothing asked, until the designer noticed. */
-export function stuckPrItems(prs, queue, now = Date.now()) {
+ *  55 minutes with nothing asked, until the designer noticed.
+ *  Not while the work is back with its member (T428; two false alarms on 2026-12-04): a branch whose card reads Building
+ *  (`building`, sentBackBranches), or one sent back (`backAt`: the branch's latest send-back, ms) at or after its passed
+ *  head was made (`headAt(sha)`: the commit's time in ms, or null when unknown). */
+export function stuckPrItems(prs, queue, now = Date.now(), { building = new Set(), backAt = {}, headAt = () => null } = {}) {
   const asks = [...(Array.isArray(queue?.decide) ? queue.decide : []), ...(Array.isArray(queue?.look) ? queue.look : [])].map(i => JSON.stringify(i ?? {}));
   const out = [];
   for (const [branch, r] of Object.entries(prs ?? {})) {
@@ -301,6 +304,9 @@ export function stuckPrItems(prs, queue, now = Date.now()) {
     if (!Number.isFinite(since) || now - since < STUCK_MIN * 60_000) continue;
     const named = new RegExp(`(^|[^\\w/.-])${branch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\w/-])`);
     if (asks.some(t => named.test(t))) continue;
+    if (building.has(branch)) continue;
+    const made = headAt(c.head);
+    if (Number.isFinite(backAt[branch]) && Number.isFinite(made) && backAt[branch] >= made) continue;
     const card = (Array.isArray(r.codes) && r.codes[0]) || branch;
     const mins = Math.floor((now - since) / 60_000);
     out.push({
@@ -316,6 +322,32 @@ export function stuckPrItems(prs, queue, now = Date.now()) {
   }
   return out;
 }
+
+/** The branches whose cards read Building again after a send-back (T428; the board's rule, core/board/progress.mjs): in
+ *  some member's inbox, a send-back (an answer with back: true) after its latest done naming the branch, and no done
+ *  or rebased since. `inbox`: { <member>: lines[] }. */
+export function sentBackBranches(inbox) {
+  const out = new Set();
+  for (const lines of Object.values(inbox ?? {})) {
+    let branch = "", back = false;
+    for (const l of Array.isArray(lines) ? lines : []) {
+      if (l?.kind === "done" || l?.kind === "rebased") { branch = l.kind === "done" ? (l.branch ?? "") : branch; back = false; }
+      else if (l?.kind === "answer" && l.back === true && branch) back = true;
+    }
+    if (back && branch) out.add(branch);
+  }
+  return out;
+}
+
+/** Each branch's latest send-back from the metrics events (T179's {kind: "back", branch, at}), in ms. */
+export function backTimes(events) {
+  const out = {};
+  for (const e of events ?? []) if (e?.kind === "back" && e.branch && !e.notice) { const t = Date.parse(e.at); if (Number.isFinite(t) && !(out[e.branch] >= t)) out[e.branch] = t; }
+  return out;
+}
+
+/** A commit's time in ms, or null (T428: when a passed head was made). */
+export const commitTime = (sha) => { const t = Number(tryGit("log", "-1", "--format=%ct", sha, "--")); return t ? t * 1000 : null; };
 
 /** A record's checks in one word for the board: "pass", "fail", or "pending" (running, or not read yet). */
 export const checksWord = (r) => (r?.checks?.state === "pass" || r?.checks?.state === "fail" ? r.checks.state : r?.suite?.state === "red" && r.suite.head === r.head ? "fail" : "pending");

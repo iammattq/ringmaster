@@ -6,7 +6,7 @@
 2. Have the member capture a matched pair for each changed frame. Use the same viewport size, theme, app state, scroll and settled screen. The before shows main today, or the reference being copied. The after shows the reviewed branch. Browser scripts run on the PC as captures.
 3. Send all capture paths, the branch, base and report to the reviewer. Read its per-pair findings. On a retake or second round send the new paths. Personally open a review frame when its words leave a specific doubt.
 4. Before posting, open the real running preview and the exact final pair yourself, side by side or on the slider. Zoom in. Play motion and check each motion step from the brief against the frame strip. Describe what the strip shows. A screen still loading needs a fresh capture. Fix visible defects before asking, subject to the three-send-back decision.
-5. For a few-pixel position or size change, put three to five choices side by side on one look. For a study whose deliverable is a page, open the published page and post a study look with its URL.
+5. For a few-pixel position or size change, put three to five choices side by side on one look. For a study whose deliverable is a page, open the published page and post a study look with its URL at the member's first done, without waiting on review rounds: the look has no `branch`, so Good doesn't merge, and the reviewer runs beside it; the merge decide waits for its pass (T436). Before the designer answers, only a defect that stops the page being seen or heard goes back (a crash, a page that doesn't load, a broken merge); the rest goes in the look's `what` or the next round. `ringmaster reply --back --why review` refuses otherwise (playbook/pm/review.md).
 
 ## Posting
 
@@ -14,7 +14,18 @@
 - For a merge decide with a look, use `ringmaster ask '<decide json>' --look '<look json>' --capture <after.png>`. Checks on the look run before either item is added. The look inherits the branch and kind from the decide and its `for` is the decide ID. For a non-merge visual decision, post its decide first and attach one look with `for`. The designer answers both as one card.
 - A target is a PNG, JPEG or WebP. Use `reference: true` for a design being copied. A genuinely new screen takes `noBefore: "<why>"`. Retake mismatched sizes unless the difference is essential and can be explained with `--sizes-differ "<why>"`. A blank or near-solid PNG or a screenshot already used by another look can be refused.
 - On a standalone look offering choices, use `options` and a `rec` exactly matching one option. Good chooses the recommendation and can merge when the look has a branch. Another choice wakes you. Give the look a `feature` so notes enter its decision ledger. If the feature has open Needs work notes, explain how you addressed them in `answers`. Good supersedes those notes.
-- A study uses `study: true` and the published address as `link`. Use `ringmaster previews publish <name> <folder> --card <ID>` for a new study. For another round keep its address and follow the bell's source/republish instruction.
+- A study uses `study: true` and the published address as `link`. Use `ringmaster previews publish <name> <folder> --card <ID> --study` for a new study (`--study` marks it: its look goes first, T436). A site or game preview for a non-study card goes without `--study`. For another round keep its address and follow the bell's source/republish instruction.
+
+## Image cards (T420, D-imgproc)
+
+A card whose brief has `Image reference: <path> — controls <roles>` is an image card. Its looks follow four rules, and `looks add` checks the factual ones:
+
+- The picture goes up beside the designer's reference: the target is the reference (filled in when you give none, marked `reference`). Pass the generated picture as `--capture`.
+- `phone`: a capture of the picture in the real card at phone size: portrait and 1290 px wide or less (a desktop capture fails). The pair catches style drift; the phone capture catches legibility and cropping.
+- `still`: when the look's link is a page (a WebGL preview, a demo), a static image of it as a phone shows it. A live page can render black on the designer's phone (L-T116-boombox2). Open the page yourself before posting.
+- No study looks on an image card: only a capture look shows the reference beside the result.
+
+Before posting, compare the picture with the reference yourself and ask the reviewer to as well. Check it against what the brief says the reference controls, not against the previous round. Don't paraphrase the designer's notes into a new style. When their note says "too literal" or "restrained", the next round is still an edit of the closest picture with the reference attached, unless the designer drops the reference (`Image dropped: <path> — <decision id>` in the brief).
 
 ## A moved head
 

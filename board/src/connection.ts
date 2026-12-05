@@ -39,6 +39,14 @@ export type Lost = 'offline' | 'timeout';
 
 /** What the designer was doing, for the line that says it didn't go through; `typed`: there's text the page kept. */
 function what(a: BoardAction): { it: string; typed: boolean } {
+  // a card chat's actions (T451, T453; T452's note, wake and stop): not in BoardAction's union before them
+  const c = a as unknown as { kind: string; id?: string };
+  switch (c.kind) {
+    case 'card-chat': return { it: `Your message on ${c.id}`, typed: true };
+    case 'card-note': return { it: `Your note to ${c.id}'s builder`, typed: true };
+    case 'card-wake': return { it: `Wake on ${c.id}`, typed: false };
+    case 'card-stop': return { it: `Stop on ${c.id}`, typed: true };
+  }
   switch (a.kind) {
     case 'answer': return { it: `Your answer to ${a.id}`, typed: true };
     case 'answers': return { it: `Your answers to ${a.answers.map(x => x.id).join(' and ')}`, typed: true };
@@ -64,6 +72,24 @@ export function lostLine(a: BoardAction, why: Lost): string {
     return `${it} may not have gone through: the board didn't answer.` + (typed ? ' What you typed is kept; check the board before sending it again.' : ' Check the board before trying again.');
   }
   return `${it} didn't go through: the board can't be reached.` + (typed ? ' What you typed is kept; send it again once the board is back.' : ' Try again once the board is back.');
+}
+
+/** A card host's reply so far (T451's `card-chat-delta`), passed on to the open card chat (T453) as a window event of this
+ *  name, its detail { id, text }. */
+export const CARD_DELTA = 'rm-card-chat-delta';
+export type CardDelta = { id: string; text: string };
+
+/** A live message that is a card chat's delta, as { id, text }; anything else null. */
+export function cardDeltaOf(m: unknown): CardDelta | null {
+  const d = m as { type?: unknown; id?: unknown; text?: unknown } | null;
+  return d && d.type === 'card-chat-delta' && typeof d.id === 'string' && typeof d.text === 'string' ? { id: d.id, text: d.text } : null;
+}
+
+/** Passes a card chat's delta on to the page (`to`: the window); true when it was one. */
+export function passDelta(m: unknown, to: EventTarget): boolean {
+  const d = cardDeltaOf(m);
+  if (d) to.dispatchEvent(new CustomEvent<CardDelta>(CARD_DELTA, { detail: d }));
+  return !!d;
 }
 
 /** On `online` or coming back into view, a socket not heard from in this long (more than one pulse) is asked again now. */

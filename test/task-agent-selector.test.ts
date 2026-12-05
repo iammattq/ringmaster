@@ -88,7 +88,8 @@ describe("task agent selector data flow", () => {
 
     const listed = spawnSync("node", [`${CORE}/next.mjs`], { env: env(), encoding: "utf8", cwd: repo });
     expect(listed.status).toBe(0);
-    expect(listed.stdout).toContain("T1 [Gemini] Gemini card");
+    // a New task card carries the board's category guess (T465)
+    expect(listed.stdout).toContain("T1 [feature, the board's guess] [Gemini] Gemini card");
     expect(listed.stdout).not.toContain("T2 [Gemini]");
 
     spawnSync("node", [`${CORE}/next.mjs`, "category", "T1", "feature"], { env: env(), encoding: "utf8", cwd: repo });

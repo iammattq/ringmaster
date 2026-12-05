@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { asLink, ImageThumb, opensInBoard, PHONE, STANDALONE, viewerStore } from "../board/src/ImageViewer";
 import { Thumbs } from "../board/src/ly1/TodoDialog";
 import { imageSrc } from "../board/src/api";
-import { imagesOf, linksOf, lookPair, type Item } from "../board/src/items";
+import { imagesOf, linksOf, lookPair, wholeImage, type Item } from "../board/src/items";
 
 const media = (on: string[]) => (q: string) => on.includes(q);
 
@@ -122,6 +122,15 @@ describe("a look's Before and After open as a pair (T175, D-T175compare; T242: o
   });
   it("a noBefore look with an image target shows it beside the After, as its target (it isn't a before)", () => {
     expect(imagesOf(look({ screenshot: "a.png", target: "b.png", noBefore: "new" }))).toEqual([{ label: "After", src: "a.png" }, { label: "Target", src: "b.png" }]);
+  });
+  it("an image card's look (T420) shows its phone capture and still after the After, the reference still paired with it", () => {
+    const l = look({ screenshot: "a.png", target: "ref.png", reference: true, phone: "phone.png", still: "still.png" });
+    expect(imagesOf(l)).toEqual([{ label: "After", src: "a.png" }, { label: "Phone", src: "phone.png" }, { label: "Still", src: "still.png" }]);
+    expect(lookPair(l)?.srcs).toEqual(["ref.png", "a.png"]);
+  });
+  it("its phone capture and still are shown whole, never cropped or grown; the After and other images keep the thumbnail (T420 review 2)", () => {
+    const l = look({ screenshot: "a.png", target: "ref.png", reference: true, phone: "phone.png", still: "still.png", links: [{ name: "Menu", url: "c.png" }] });
+    expect(["a.png", "phone.png", "still.png", "c.png"].map(src => wholeImage(l, src))).toEqual([false, true, true, false]);
   });
   it("other images the look links are unchanged, after the After", () => {
     expect(imagesOf(look({ screenshot: "a.png", target: "b.png", links: [{ name: "Menu", url: "c.png" }] }))).toEqual([{ label: "After", src: "a.png" }, { label: "Menu", src: "c.png" }]);

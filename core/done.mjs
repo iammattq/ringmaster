@@ -22,8 +22,18 @@
 //                                            (or takes the new words' prefix), and with a flag the words may be left out.
 //                                            A line made a fix by --edit needs --area too, and logs its repair then.
 //
-// --help (or -h) prints the usage and writes nothing; a line starting with "-" is refused, as a mistyped flag (T129).
-import { DATA, PROJECT, QUEUE, TAKEN, needProject, projectPaths, tidyLooks } from "./paths.mjs";
+//   ringmaster done --drop [<n>|'<text>']    removes one done line (T428): with no argument it lists them numbered (1 =
+//                                            newest); a number drops that line, a text the one line equal to it, else
+//                                            the one line containing it (none or several refuse, naming them). Its card
+//                                            number (board-ids.json) goes with it. For a line written by mistake.
+//
+// The PM's command (T428, D-donefix 4): from a member's session (RINGMASTER_SLOT or RINGMASTER_AGY_NAME set) or a team
+// worktree it refuses, pointing to report.sh done, unless RINGMASTER_PM=1 says it is the PM's. Two members told to
+// run it on 2026-12-04 wrote stray Done lines; the tool guard refuses it in a member's Bash too (memberDone).
+//
+// --help (or -h) anywhere prints the usage and runs nothing, for anyone (T428 round 1); a line starting with "-" is refused, as a mistyped flag (T129).
+import path from "node:path";
+import { DATA, PROJECT, QUEUE, TAKEN, TEAM, needProject, projectPaths, tidyLooks } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { finalCodes, markFinished } from "./board/progress.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
@@ -54,6 +64,41 @@ export function withKind(text, kind) {
   if (has && kind && has !== kind) throw new Error(`"${t}" starts "${PREFIXED.exec(t)[1]}:", which says ${has}, but the kind given is ${kind}`);
   const k = kind ?? has ?? "feature";
   return PREFIX[k] + t.replace(PREFIXED, "");
+}
+
+/** Why a member may not run `ringmaster done` here (T428), or "" when it may: the PM's session (RINGMASTER_PM=1) always
+ *  may; a member's session (its slot or agy name in the environment) or a shell in a team worktree may not. */
+export function memberRefusal(env = process.env, cwd = process.cwd(), team = TEAM) {
+  if (env.RINGMASTER_PM === "1") return "";
+  const c = path.resolve(cwd), t = team ? path.resolve(team) : "";
+  const who = env.RINGMASTER_SLOT || env.RINGMASTER_AGY_NAME || (t && c.startsWith(t + "/") ? c.slice(t.length + 1).split("/")[0] : "");
+  if (!who) return "";
+  const report = `${env.RINGMASTER_HARNESS || "~/.local/share/ringmaster"}/current/core/report.sh`;
+  return `ringmaster done is the PM's: it writes a line on the board's Done list. ${who} is a member: report your work with ${report} done "<what landed>", then send the PM the one line it prints. Nothing written.`;
+}
+
+/**
+ * Drops one done line (T428): `which` a 1-based number (1 = the newest), the line's exact text, or a text only one line
+ * contains. Returns the line dropped, or throws naming why (none, several). Pure on `board` and `ids` (board-ids.json's
+ * `done`, by text): the line's card number goes with it.
+ */
+export function dropDone(board, which, ids = {}) {
+  const done = Array.isArray(board.done) ? board.done : [];
+  const w = String(which ?? "").trim();
+  if (!w) throw new Error("name the line: its number (ringmaster done --drop lists them) or its text");
+  let i = -1;
+  if (/^\d+$/.test(w)) { i = Number(w) - 1; if (i < 0 || i >= done.length) throw new Error(`there is no done line ${w} (${done.length} lines)`); }
+  else {
+    const exact = done.map((t, k) => (textOf(t) === w ? k : -1)).filter(k => k >= 0);
+    const part = exact.length ? exact : done.map((t, k) => (textOf(t).includes(w) ? k : -1)).filter(k => k >= 0);
+    if (!part.length) throw new Error(`no done line reads or contains "${w}"`);
+    if (part.length > 1) throw new Error(`${part.length} done lines contain "${w}": ${part.map(k => `${k + 1}. "${textOf(done[k])}"`).join("; ")}: name its number`);
+    i = part[0];
+  }
+  const text = textOf(done[i]);
+  done.splice(i, 1);
+  if (ids[text] !== undefined) delete ids[text];
+  return text;
 }
 
 /** Adds `text` to the board's done lines (once); returns false when it was already the newest. */
@@ -122,10 +167,31 @@ export function rewordCut(q, from, to) {
 }
 
 if (isMain(import.meta.url)) {
-  const USAGE = "usage: ringmaster done --fix|--feature|--breaking '<text>' [--area harness|board] [--fixes <code>|old] | ringmaster done --edit <code> [--fix|--feature|--breaking] [--area …] [--fixes …] '<words>'";
+  const USAGE = "usage: ringmaster done --fix|--feature|--breaking '<text>' [--area harness|board] [--fixes <code>|old] | ringmaster done --edit <code> [--fix|--feature|--breaking] [--area …] [--fixes …] '<words>' | ringmaster done --drop [<n>|'<text>']";
+  // help anywhere prints the usage and runs nothing (T428 round 1: `--drop -h` or `--fix x --help` used to skip the
+  // member check and still run)
+  if (process.argv.slice(2).some(a => a === "--help" || a === "-h")) { console.log(USAGE); process.exit(0); }
+  const refusal = memberRefusal();
+  if (refusal) { console.error(refusal); process.exit(1); }
   let kind, argv, tags;
   try { ({ kind, rest: argv } = takeKind(process.argv.slice(2))); const { rest, ...t } = takeArea(argv); argv = rest; tags = t; }
   catch (e) { console.error(`ringmaster done: ${e.message}\n${USAGE}`); process.exit(2); }
+  if (argv[0] === "--drop") {
+    needProject();
+    const IDS = projectPaths(PROJECT).ids, b = readBoardFile(), idFile = readJson(IDS, null);
+    const which = argv.slice(1).join(" ");
+    if (!which.trim()) {
+      (Array.isArray(b.done) ? b.done : []).forEach((t, k) => console.log(`${k + 1}. ${textOf(t)}`));
+      process.exit(0);
+    }
+    let text;
+    try { text = dropDone(b, which, idFile?.done ?? {}); }
+    catch (e) { console.error(`ringmaster done --drop: ${e.message} (nothing removed)`); process.exit(1); }
+    writeBoardFile(b);
+    if (idFile?.done) writeJson(IDS, idFile);
+    console.log(`Dropped: ${text}`);
+    process.exit(0);
+  }
   if (argv[0] === "--edit") {
     const [code, ...rest] = argv.slice(1);
     const words = rest.join(" ");

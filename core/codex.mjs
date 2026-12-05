@@ -23,11 +23,15 @@
 // summary() in watch.json (`codex`), the card's face shows it (board/src/ly1/faces.tsx).
 // CODEX_BIN names the codex program (tests use a stand-in). Nothing here retries or waits out a limit.
 import { execFileSync, spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { DATA, TASKS, needProject } from "./paths.mjs";
+import { DATA, LEDGER, TASKS, needProject } from "./paths.mjs";
 import { isMain, localIso, readJson, writeJson } from "./queue-lib.mjs";
 import { branchCodes } from "./board/origins.mjs";
+import { imageSize } from "./looks.mjs";
+import { readLedger } from "./ledger.mjs";
+import { acceptedLooks, answerToCarry, briefPath, carries, imageBrief, repeatedAnswers } from "./image-card.mjs";
 
 export const EFFORTS = ["low", "medium", "high", "xhigh"];
 export const DEFAULT = { runs: 3, effort: "medium" };
@@ -35,6 +39,7 @@ const CARD = /^[A-Z]+\d[A-Za-z0-9]*$/;
 const dirOf = (data = DATA) => path.join(data, "codex");
 const runsFile = (data) => path.join(dirOf(data), "runs.jsonl");
 const goFile = (data) => path.join(dirOf(data), "go.json");
+const promptsDir = (data) => path.join(dirOf(data), "prompts");
 
 /** The card's budget: its brief's `Codex:` line, else DEFAULT. { runs, effort, from: "brief" | "default" }. */
 export function budgetOf(card, tasks = TASKS) {
@@ -55,7 +60,7 @@ export function readRuns(data = DATA) {
   // by a later line ({run, finished, exit, limitHit, resetsAt}); one never finished (killed) still counts as used
   const out = [], byId = new Map();
   for (const l of lines) {
-    if (l.finished && byId.has(l.run)) { const r = byId.get(l.run); delete r.state; Object.assign(r, { exit: l.exit, limitHit: l.limitHit, resetsAt: l.resetsAt }); continue; }
+    if (l.finished && byId.has(l.run)) { const r = byId.get(l.run); delete r.state; Object.assign(r, { exit: l.exit, limitHit: l.limitHit, resetsAt: l.resetsAt }, l.outcome ? { outcome: l.outcome } : {}); continue; }
     if (l.finished) continue;
     const r = { ...l };
     if (r.run) byId.set(r.run, r);
@@ -170,6 +175,105 @@ export function summary({ runs = readRuns(), gates = readGates(), tasks = TASKS,
   return { cards, ...(hold ? { limit: { resetsAt: hold.resetsAt, card: hold.card } } : {}) };
 }
 
+// ---- Image cards (T420, D-imgproc). A card whose brief has `Image reference: <path> — controls <roles>` lines
+// (core/image-card.mjs) runs as
+//   ringmaster codex <card> [--effort …] --out <new image> --prompt-file <txt> [--edit <image> | --fresh "<why>"] [-- <codex exec flags>]
+// ringmaster codex attaches each reference (and the edit target) itself, labelled with its role in a header put before
+// the prompt, so the reference can't leave the loop. Before the budget is taken it refuses: a brief line out of form, a
+// reference or edit target missing or not a png/jpg/webp it can read, a dropped reference whose decision isn't in the
+// ledger, a missing or empty prompt file, an --out that exists or whose folder doesn't, a run after the card's first
+// with neither --edit nor --fresh "<why>", a prompt without the designer's newest answer word for word
+// (image-card.mjs answerToCarry), and any codex exec arg after -- that isn't a flag it knows (or is -i/--image, or a
+// prompt: the prompt is the file). Its stdin is closed (T116's hang: stdin on an open socket). The started line carries
+// `image`: { inputs: [{ path, role, sha }], prompt (its copy under codex/prompts/), out, edit | fresh, answer (the ledger
+// id carried) }; the finished line `outcome`: "image" (--out is a readable image written by the run) or "no image".
+
+/** codex exec's flags (0.17x), as a member may pass them after --; -i/--image is ringmaster codex's own on an image card. */
+export const EXEC_FLAGS = {
+  value: new Set(["-c", "--config", "-m", "--model", "-s", "--sandbox", "-p", "--profile", "-C", "--cd", "--add-dir", "--output-schema", "--color", "-o", "--output-last-message", "--local-provider", "--enable", "--disable"]),
+  bare: new Set(["--full-auto", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--json", "--oss", "--ephemeral", "--ignore-user-config"]),
+};
+/** Why an image run's codex exec args (after --) are refused, or null. */
+export function badExecArgs(args) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i], [name, eq] = a.startsWith("--") && a.includes("=") ? [a.slice(0, a.indexOf("=")), true] : [a, false];
+    if (name === "-i" || name === "--image" || /^-i./.test(name)) return "the reference and edit target are attached by ringmaster codex itself, each labelled with its role: take -i/--image out (a reference goes in the brief's Image reference: line, the edit target in --edit)";
+    if (!a.startsWith("-")) return `"${a.length > 40 ? a.slice(0, 40) + "…" : a}" after --: on an image card the prompt goes in --prompt-file, and only codex exec flags follow --`;
+    if (EXEC_FLAGS.value.has(name)) {
+      if (eq) continue;
+      if (i + 1 >= args.length || args[i + 1].startsWith("-")) return `${name} needs a value`;
+      i++;
+      continue;
+    }
+    if (EXEC_FLAGS.bare.has(name) && !eq) continue;
+    return `${a} isn't a codex exec flag ringmaster codex knows (${[...EXEC_FLAGS.value, ...EXEC_FLAGS.bare].join(", ")}): a bad flag spends a run (T116). Take it out, or ask the PM`;
+  }
+  return null;
+}
+
+const IMAGE_FILE = /\.(png|jpe?g|webp)$/i;
+const sha = f => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex").slice(0, 16);
+/** A file that is a png/jpg/webp this can read the size of, or the sentence why not. */
+function readableImage(file, what) {
+  if (!fs.existsSync(file)) return `${what} ${file} not found`;
+  try { fs.accessSync(file, fs.constants.R_OK); } catch { return `${what} ${file} isn't readable`; }
+  if (!imageSize(file)) return `${what} ${file} isn't a png, jpg or webp ringmaster can read`;
+  return null;
+}
+
+/**
+ * The image run's plan, or why it's refused, writing nothing: { error } or { inputs, prompt, out, edit?, fresh?, answer? }.
+ * `opts` are the CLI's --out, --prompt-file, --edit, --fresh; `args` the codex exec args after --.
+ */
+export function imagePlan(card, brief, opts, args, { runs = readRuns(), ledger = LEDGER, cwd = process.cwd(), root } = {}) {
+  const no = error => ({ error });
+  if (brief.problems.length) return no(`${card}'s brief: ${brief.problems.join("; ")}`);
+  const where = p => briefPath(p, { cwd, ...(root ? { root } : {}) });
+  const decided = new Set(readLedger(ledger).flatMap(s => s.entries.map(e => e.id)));
+  for (const d of brief.dropped) if (!decided.has(d.by)) return no(`${card}'s brief drops ${d.path} on ${d.by}, which isn't in the ledger: a reference leaves the loop only when the designer drops it (name their decision's id)`);
+  const inputs = [];
+  for (const r of brief.refs) {
+    const file = where(r.path), bad = readableImage(file, "the reference");
+    if (bad) return no(`${bad}. It goes with every run on ${card} (its brief's Image reference: line): fix the path, or the designer drops it (Image dropped: <path> — <decision id>)`);
+    inputs.push({ path: file, role: `the designer's reference: it controls ${r.roles}` });
+  }
+  if (!opts.prompt) return no("an image run needs --prompt-file <txt>: the request, with the designer's words in it");
+  const promptFile = path.resolve(cwd, opts.prompt);
+  let prompt = "";
+  try { prompt = fs.readFileSync(promptFile, "utf8"); } catch { return no(`the prompt file ${opts.prompt} can't be read`); }
+  if (!prompt.trim()) return no(`the prompt file ${opts.prompt} is empty`);
+  if (!opts.out) return no("an image run needs --out <new image path>: where the picture goes, so the record can tell whether one came back");
+  const out = path.resolve(cwd, opts.out);
+  if (!IMAGE_FILE.test(out)) return no(`--out ${opts.out} isn't a .png, .jpg or .webp`);
+  if (!fs.existsSync(path.dirname(out))) return no(`--out's folder ${path.dirname(out)} doesn't exist`);
+  if (fs.existsSync(out)) return no(`--out ${opts.out} exists already: name a new file, so each round's picture stays on record`);
+  if (opts.edit !== undefined && opts.fresh !== undefined) return no("--edit and --fresh together: a run edits the closest picture, or (with a reason) starts fresh, not both");
+  if (opts.fresh !== undefined && !String(opts.fresh).trim()) return no('--fresh needs its reason: --fresh "<why the composition can\'t take the edit, or the designer\'s new direction>"');
+  const earlier = runs.filter(r => r.card === card && !r.limitHit);
+  let edit;
+  if (opts.edit !== undefined) {
+    edit = path.resolve(cwd, opts.edit);
+    const bad = readableImage(edit, "the edit target");
+    if (bad) return no(bad);
+    inputs.push({ path: edit, role: "the edit target, the closest picture so far: edit this picture; change what the request asks and keep the rest" });
+  } else if (earlier.length && opts.fresh === undefined) {
+    const last = [...earlier].reverse().find(r => r.image?.out && r.outcome === "image");
+    return no(`${card} has had ${earlier.length} run${earlier.length === 1 ? "" : "s"}: after the first, a run edits the closest picture (--edit <image>${last ? `; the last picture made is ${last.image.out}` : ""}), or says why it starts fresh (--fresh "<why>": the designer picked a new direction, or the composition can't take the edit)`);
+  }
+  const carried = earlier.map(r => r.image?.answer).filter(Boolean);
+  const answer = answerToCarry(card, carried, ledger);
+  if (answer && !carries(prompt, answer.words)) return no(`the prompt doesn't carry the designer's answer ${answer.id} word for word. Put their words in the request as they wrote them (typos kept), then a short note of how to apply them:\n  ${answer.words}`);
+  const bad = badExecArgs(args);
+  if (bad) return no(bad);
+  return { inputs: inputs.map(i => ({ ...i, sha: sha(i.path) })), prompt, out, ...(edit ? { edit } : {}), ...(opts.fresh !== undefined ? { fresh: String(opts.fresh).trim() } : {}), ...(answer ? { answer: answer.id } : {}) };
+}
+
+/** The header put before an image run's prompt: each attached image, in order, with its role. */
+export function imageHeader(plan) {
+  const lines = plan.inputs.map((i, n) => `Image ${n + 1} (${path.basename(i.path)}): ${i.role}.`);
+  return [lines.length ? "Attached images, in order:" : "No images attached (the designer dropped the reference).", ...lines, `Make exactly one image and save it as ${plan.out}.`, ""].join("\n");
+}
+
 /** The member running it: its worktree's folder name, as report.sh names it (REPORT_NAME overrides). */
 function member() {
   if (process.env.REPORT_NAME) return process.env.REPORT_NAME;
@@ -178,10 +282,10 @@ function member() {
 
 /** Runs codex exec, its output streamed through; the last 64 KB of its stderr is kept for the limit check (Codex prints
  *  its errors there; stdout carries the model's answer, which may say anything). */
-function runCodex(effort, args) {
+function runCodex(effort, args, { stdin = "inherit" } = {}) {
   return new Promise((resolve) => {
     const bin = process.env.CODEX_BIN || "codex";
-    const child = spawn(bin, ["exec", "-c", `model_reasoning_effort=${effort}`, ...args], { stdio: ["inherit", "pipe", "pipe"] });
+    const child = spawn(bin, ["exec", "-c", `model_reasoning_effort=${effort}`, ...args], { stdio: [stdin, "pipe", "pipe"] });
     let stderr = "";
     child.stdout.on("data", (chunk) => process.stdout.write(chunk));
     child.stderr.on("data", (chunk) => { process.stderr.write(chunk); stderr = (stderr + chunk.toString()).slice(-65536); });
@@ -191,6 +295,37 @@ function runCodex(effort, args) {
 }
 
 const USAGE = "usage: ringmaster codex <card> [--effort low|medium|high|xhigh] -- <codex exec args> | go <card> | status [card]";
+const IMAGE_USAGE = "usage on an image card: ringmaster codex <card> [--effort …] --out <new image> --prompt-file <txt> [--edit <image> | --fresh \"<why>\"] [-- <codex exec flags>]";
+
+/**
+ * An image card's numbers (T420, D-imgproc's efficiency rule), from the run record and the ledger: image calls (runs
+ * that used budget), runs that made no image (and runs from before T420, or killed, whose outcome isn't known),
+ * accepted assets (its looks answered Good), the rough count of answers repeating an earlier one, and where to resume:
+ * the newest picture a run made, with its inputs.
+ */
+export function imageMetrics(card, { runs = readRuns(), ledger = LEDGER, data = DATA } = {}) {
+  const mine = runs.filter(r => r.card === card && !r.limitHit);
+  const accepted = acceptedLooks(card, { data, file: ledger });
+  const last = [...mine].reverse().find(r => r.image?.out && r.outcome === "image") ?? null;
+  return {
+    calls: mine.length,
+    noImage: mine.filter(r => r.outcome === "no image").length,
+    unknown: mine.filter(r => !r.outcome).length,
+    accepted,
+    repeats: repeatedAnswers(card, ledger),
+    resume: last ? { run: last.run, out: last.image.out, inputs: last.image.inputs, prompt: last.image.prompt } : null,
+  };
+}
+/** imageMetrics as `codex status` prints it. */
+export function imageLines(m) {
+  const per = m.accepted.length ? `${Math.round((m.calls / m.accepted.length) * 10) / 10} image calls per accepted asset` : "no asset accepted yet";
+  return [
+    `image calls: ${m.calls}; accepted assets: ${m.accepted.length}${m.accepted.length ? ` (${m.accepted.join(", ")})` : ""}; ${per}`,
+    `runs with no image: ${m.noImage}${m.unknown ? ` (and ${m.unknown} whose outcome isn't recorded: before T420, killed or still running)` : ""}`,
+    `rough: ${m.repeats.length} designer answer${m.repeats.length === 1 ? "" : "s"} repeating an earlier one's words${m.repeats.length ? ` (${m.repeats.join(", ")})` : ""}, a stand-in for rounds re-correcting settled feedback; it can't tell a repeat from reused words`,
+    m.resume ? `resume from: ${m.resume.out} (run ${m.resume.run}; prompt ${m.resume.prompt}; inputs ${m.resume.inputs.map(i => path.basename(i.path)).join(", ")})` : "resume from: no picture on record yet",
+  ];
+}
 
 function status(card) {
   const runs = readRuns(), gates = readGates(), hold = limitHolds(runs);
@@ -201,6 +336,7 @@ function status(card) {
     const gate = s.gate === "none" ? "first run not yet made" : s.gate === "open" ? `open (codex go ${String(gates[c]).slice(0, 16)})` : `closed: waits for ringmaster codex go ${c}`;
     const limit = s.lastLimit ? `; last limit hit ${String(s.lastLimit.at).slice(0, 16)}${s.lastLimit.resetsAt ? `, resets ${resetWords(s.lastLimit.resetsAt)}` : ""}` : "";
     console.log(`${c}: ${s.used} of ${s.budget} runs at ${s.effort} (${s.from === "brief" ? "brief" : "default"}); gate ${gate}${limit}`);
+    if (imageBrief(c)) for (const l of imageLines(imageMetrics(c, { runs }))) console.log(`  ${l}`);
   }
   if (hold) console.log(`Codex's limit holds until ${resetWords(hold.resetsAt)} (hit on ${hold.card}).`);
 }
@@ -221,42 +357,70 @@ async function main(argv) {
   }
   const card = first;
   if (!CARD.test(card)) { console.error(`ringmaster codex: "${card}" isn't a card's code (T195).\n${USAGE}`); return 2; }
+  // an image card (T420): its own flags before --, and the prompt comes from --prompt-file; any other card is as before
+  const brief = imageBrief(card);
+  const IMAGE_OPTS = { "--out": "out", "--prompt-file": "prompt", "--edit": "edit", "--fresh": "fresh" };
   let effort = null, args = rest;
+  const opts = {};
   while (args.length && args[0] !== "--") {
     if (args[0] === "--effort" && EFFORTS.includes(args[1])) { effort = args[1]; args = args.slice(2); continue; }
-    console.error(`ringmaster codex: unexpected ${args[0]} before --.\n${USAGE}`);
+    if (brief && IMAGE_OPTS[args[0]] && args[1] !== undefined) { opts[IMAGE_OPTS[args[0]]] = args[1]; args = args.slice(2); continue; }
+    console.error(`ringmaster codex: unexpected ${args[0]} before --.\n${brief ? IMAGE_USAGE : USAGE}`);
     return 2;
   }
   args = args.slice(1);
-  if (!args.length) { console.error(`ringmaster codex: nothing for codex exec after --.\n${USAGE}`); return 2; }
+  if (!args.length && !brief) { console.error(`ringmaster codex: nothing for codex exec after --.\n${USAGE}`); return 2; }
   if (args.some(a => /model_reasoning_effort/.test(a))) { console.error("ringmaster codex: the reasoning effort is set with --effort, within the card's budget; take model_reasoning_effort out of the codex args."); return 2; }
   const notYours = cardRefusal(card);
   if (notYours) { console.error(`ringmaster codex: refused. ${notYours}`); return 3; }
   effort ??= budgetOf(card).effort;
+  // an image run's checks, all before the budget is taken: a refused run uses none
+  const plan = brief ? imagePlan(card, brief, opts, args) : null;
+  if (plan?.error) { console.error(`ringmaster codex: refused (image card ${card}, no run used). ${plan.error}`); return 3; }
   // the check and the started line under one lock: runs started at once can't all pass it
   const run = `${Date.now().toString(36)}-${process.pid}`;
+  let image;
+  if (plan) {
+    fs.mkdirSync(promptsDir(DATA), { recursive: true });
+    const copy = path.join(promptsDir(DATA), `${run}.txt`);
+    fs.writeFileSync(copy, imageHeader(plan) + "\n" + plan.prompt);
+    image = { inputs: plan.inputs, prompt: path.relative(DATA, copy), out: plan.out, ...(plan.edit ? { edit: plan.edit } : {}), ...(plan.fresh ? { fresh: plan.fresh } : {}), ...(plan.answer ? { answer: plan.answer } : {}) };
+  }
   const started = withLock(() => {
     const no = refusal(card, effort);
     if (no) return no;
-    fs.appendFileSync(runsFile(), JSON.stringify({ run, card, member: member(), at: localIso(), effort, state: "started" }) + "\n");
+    fs.appendFileSync(runsFile(), JSON.stringify({ run, card, member: member(), at: localIso(), effort, state: "started", ...(image ? { image } : {}) }) + "\n");
     return null;
   });
-  if (started) { console.error(`ringmaster codex: refused. ${started}`); return 3; }
+  if (started) {
+    if (image) fs.rmSync(path.join(DATA, image.prompt), { force: true });
+    console.error(`ringmaster codex: refused. ${started}`);
+    return 3;
+  }
 
   const s = cardState(card);
   console.error(`ringmaster codex: ${card} run ${s.used} of ${s.budget}, at ${effort} reasoning.`);
-  const { exit, stderr } = await runCodex(effort, args);
+  const t0 = Date.now();
+  const execArgs = plan ? [...args, ...plan.inputs.flatMap(i => ["--image", i.path]), "--", fs.readFileSync(path.join(DATA, image.prompt), "utf8")] : args;
+  const { exit, stderr } = await runCodex(effort, execArgs, plan ? { stdin: "ignore" } : {});
   // a limit hit is Codex failing with its message on stderr; a run that exits 0 did its work, whatever it printed
   const { limitHit, resetsAt } = exit !== 0 ? limitOf(stderr) : { limitHit: false, resetsAt: null };
-  fs.appendFileSync(runsFile(), JSON.stringify({ run, finished: localIso(), exit, limitHit, resetsAt }) + "\n");
+  const outcome = plan ? imageOutcome(plan.out, t0) : null;
+  fs.appendFileSync(runsFile(), JSON.stringify({ run, finished: localIso(), exit, limitHit, resetsAt, ...(outcome ? { outcome } : {}) }) + "\n");
   if (limitHit) {
     console.error(`Codex limit hit: resets ${resetsAt ? resetWords(resetsAt) : "at a time Codex didn't give"}. Stop and report.sh question with what you have.`);
     return exit || 3;
   }
+  if (outcome) console.error(outcome === "image" ? `ringmaster codex: the picture is ${plan.out} (on record: the next run edits it with --edit).` : `ringmaster codex: no image at ${plan.out}: this run made no picture (on record as "no image").`);
   const after = cardState(card);
   const next = after.used >= after.budget ? "That was the last run of its budget." : after.gate === "closed" ? `Stop for the designer's pick: report what it explored (report.sh question); the PM runs ringmaster codex go ${card} after the pick.` : `${after.budget - after.used} run${after.budget - after.used === 1 ? "" : "s"} left.`;
   console.error(`ringmaster codex: ${card} has used ${after.used} of ${after.budget} Codex runs. ${next}`);
   return exit;
+}
+
+/** Whether an image run made its picture: --out a readable image written since the run began. */
+export function imageOutcome(out, since) {
+  try { return fs.statSync(out).mtimeMs >= since - 1000 && imageSize(out) ? "image" : "no image"; } catch { return "no image"; }
 }
 
 if (isMain(import.meta.url)) main(process.argv.slice(2)).then(code => process.exit(code), (e) => { console.error(e); process.exit(1); });

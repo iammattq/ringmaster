@@ -67,13 +67,19 @@
 //        publish <name> <folder>` prints; the page must be up (its index.html in the previews folder). It has no
 //        screenshot, target, branch, noBefore, recording or reference, and no --capture or --relook; the board's card
 //        opens its link. The gate fails it once its page is gone
+//   An image card's look (T420, D-imgproc: its id's, for-decide's or branch's card has an `Image reference:` brief line,
+//        core/image-card.mjs) puts the picture beside the designer's reference: its target is the reference (filled in
+//        when it has none; `reference` true; before and after may differ in size), `phone` is a capture of the picture
+//        in the real card at phone size (portrait, PHONE_MAX px wide or less, not blank), and a look whose link is a page has
+//        `still`, a static image of it. A study look on an image card is refused: the board shows the pair only on a capture look
 //   ringmaster looks check     prints {"ok":[ids],"bad":{id: reason}} for the looks on the queue
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import { LEDGER, PROJECT as REPO, QUEUE, STATE, lookAt, needProject, rel, tidyLooks } from "./paths.mjs";
+import { LEDGER, PROJECT as REPO, QUEUE, STATE, lookAt, lookRow, needProject, rel, tidyLooks } from "./paths.mjs";
+import { briefPath, imageCardOf } from "./image-card.mjs";
 import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { fileLink, isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { KINDS } from "./done.mjs";
@@ -471,6 +477,10 @@ export function prepareLook(json, { capture, relook, sizesDiffer, q = readJson(Q
   const met = meetLook(look, forDecide);
   if (met.down.length) console.log(`Turned down before, on ${look.feature}:\n${met.down.map(n => `  ${formatEntry(n.entry).slice(2)}`).join("\n")}`);
   Object.assign(look, met.look);
+  // an image card's look (T420, D-imgproc): the picture beside the designer's reference, plus the picture in the card at
+  // phone size, plus a still when the link is a page (a WebGL page can render black on a phone, L-T116-boombox2)
+  const img = imageCardOf(look);
+  if (img) imageLook(look, img, { study });
   if (!study && !look.target && capture) {
     const before = beforeOf(capture);
     if (before) { look.target = before; console.log(`target: ${before} (the capture's -before.png)`); }
@@ -533,13 +543,57 @@ export function prepareLook(json, { capture, relook, sizesDiffer, q = readJson(Q
   if (study) return { look, since };
   const after = imageSize(abs(look.screenshot)), before = IMAGE.test(local(look.target)) && !/^https?:\/\//.test(look.target) ? imageSize(abs(look.target)) : null;
   // T245 (finding 5): a pair of different sizes is refused unless the PM says why (it goes on the look's what)
-  if (after && before && (after.width !== before.width || after.height !== before.height)) {
+  if (!img && after && before && (after.width !== before.width || after.height !== before.height)) {
     const sizes = `the target ${look.target} is ${before.width}×${before.height}, the screenshot ${look.screenshot} ${after.width}×${after.height}`;
     if (!sizesDiffer) throw new Error(`${look.id} not added: its before and after differ in size (${sizes}); the slider lines them up only when they match. Take both at the same viewport, scroll and device scale, or give --sizes-differ "<why>" (shown on the look).`);
     look.what = `${String(look.what).trimEnd()} (Sizes differ: ${sizesDiffer})`;
     console.log(`note: ${look.id}'s before and after differ in size (${sizes}); the why is on its what`);
   }
   return { look, since };
+}
+
+/** The widest a phone-size capture is (T420): a retina phone's 430 CSS px at 3x. A phone capture is portrait too
+ *  (taller than wide), so a desktop capture 1280 px wide fails though it is under this. */
+export const PHONE_MAX = 1290;
+/** Why a look's image file (its phone capture or still) won't do, or "": a png/jpg/webp that isn't blank. */
+function lookImageProblem(file, what) {
+  if (typeof file !== "string" || !file.trim()) return `no ${what}`;
+  const f = abs(local(file));
+  if (!fs.existsSync(f)) return `${what} ${file} not found`;
+  if (!IMAGE.test(f) || !imageSize(f)) return `${what} ${file} isn't a png, jpg or webp image`;
+  const share = oneColourShare(f);
+  if (share !== null && share >= BLANK_SHARE) return `${what} ${file} is ${Math.floor(share * 1000) / 10}% one colour, a blank or black frame`;
+  return "";
+}
+/**
+ * The image-card rules on a look (T420, D-imgproc rule 4), in place: its target is the brief's reference (filled in when
+ * it has none) and marked `reference`; `phone` is a capture of the picture in the real card at phone size (no wider
+ * than PHONE_MAX px); a look whose link is a page, not an image, has `still`, a static image of that page. A study page
+ * doesn't put the reference beside the result, so an image card's look is a capture look. Throws naming what's missing.
+ */
+export function imageLook(look, { card, brief }, { study = false } = {}) {
+  const no = why => { throw new Error(`${look.id} not added: ${card} is an image card (its brief's Image reference: line). ${why}`); };
+  if (study) no("Its look shows the picture beside the designer's reference on the board, so it is a capture look (screenshot the picture, target the reference, phone, still), not a study page.");
+  const refs = brief.refs.map(r => ({ given: r.path, at: briefPath(r.path, { root: REPO }) }));
+  if (refs.length) {
+    const real = p => { try { return fs.realpathSync(p); } catch { return p; } };
+    if (!look.target) { look.target = refs[0].given; console.log(`target: ${refs[0].given} (${card}'s reference)`); }
+    else if (!refs.some(r => real(r.at) === real(abs(local(look.target)))))
+      no(`Its target is the designer's reference, so the board shows it beside the result: ${refs.map(r => r.given).join(" or ")}, not ${look.target}.`);
+    if (look.reference === false) no('Its target is the designer\'s reference: "reference" is true (or left off).');
+    look.reference = true;
+  }
+  const phone = lookImageProblem(look.phone, "phone capture");
+  if (phone) no(`It needs "phone": a capture of the picture in the real card at phone size (portrait, ${PHONE_MAX}px wide or less), to catch legibility and cropping: ${phone}.`);
+  const size = imageSize(abs(local(look.phone)));
+  if (size && (size.width > PHONE_MAX || size.height <= size.width)) no(`Its phone capture ${look.phone} is ${size.width}x${size.height}px: take it at phone size, portrait (taller than wide) and ${PHONE_MAX}px wide or less.`);
+  look.phone = lookRow(abs(local(look.phone)), REPO);
+  const page = look.link && !IMAGE.test(local(String(look.link)).split(/[?#]/)[0]);
+  if (page || look.still !== undefined) {
+    const still = lookImageProblem(look.still, "still");
+    if (still) no(`Its link ${look.link ?? ""} is a page: it needs "still", a static image of it as the designer's phone shows it (a WebGL page can render black, L-T116-boombox2): ${still}.`);
+    look.still = lookRow(abs(local(look.still)), REPO);
+  }
 }
 
 /** Puts a look `prepareLook` passed on queue `q` and writes it (with whatever else `q` carries: ask's new decide),

@@ -24,6 +24,11 @@
 // <command>", the command from that item, else the call its transcript has no result for. A permission item whose hook
 // was killed outright is taken down here.
 //
+// A member compacting its conversation (T446) is "compacting", not at a prompt, and raises no alarm: its PreCompact hook
+// (core/member-cap.mjs) stamps when it began on its latch, and it lasts until its transcript has a line stamped after
+// that (15 minutes at most). One read as at a prompt before (another project's eng3, 2026-12-04); a call with no result still reads as
+// a prompt.
+//
 // A person the PM parked (`ringmaster status --park <name> "<why>"`, the board's `park`, T101) is held or waiting on
 // purpose: "parked", never silent; its Claude exiting or a permission prompt still raises its alarm.
 //
@@ -68,6 +73,16 @@
 // Each tick also runs the session clean-up and the /tmp clean-up (core/sessions.mjs), and when main has moved, the rebase
 // notices to members whose branches now conflict (core/notices.mjs, T65).
 //
+// A run that can't see the machine's processes (T432, sessions.mjs seesProcesses: a sandbox; agy's PM ran one on
+// 2026-12-03) skips every check that reads them, since each would read every member as gone: the members' and the PM's
+// (alive, at a prompt, silent, shells), the permission items' clean-up, the heavy jobs (whose cards it would delete),
+// the session sweep, the /tmp clean-up and the laptop alarm's top processes. Its watch.json keeps the last tick's
+// people, slots and those checks' alarms as they were; it logs no incident or alarm end and forgets no Not now, so the
+// next tick that sees picks up where the last one left off. It says so once on stderr. The rest runs as always.
+// Every tick blind leaves that view stale, so (T440) watch.json keeps when the blindness began, `blindSince`, across
+// blind ticks; once it is 10 minutes old, one alarm, W-blind, says the members' status may be out of date since then.
+// A Not now holds while it stays blind (keyed by the start, `snooze`); the first tick that sees drops both.
+//
 //   node core/watchdog.mjs          look and write watch.json
 //   node core/watchdog.mjs --dry    print what it would write, and close or delete nothing
 import { execFileSync, spawnSync } from "node:child_process";
@@ -82,18 +97,19 @@ import { busyLabels } from "./busy.mjs";
 import { proc } from "./proc.mjs";
 import { contextRuns } from "./context-warning.mjs";
 import { isFinished } from "./pool.mjs";
-import { entries as registry, flagShells, lastAll, liveSessions, longShells, resumable, sweep, tmpClean } from "./sessions.mjs";
+import { entries as registry, flagShells, inTree, lastAll, liveSessions, longShells, recordedFor, resumable, seesProcesses, sweep, tmpClean } from "./sessions.mjs";
 import { running } from "./tool-guard.mjs";
 import { asks, callText, cut, pendingCall, pendingUse, pruneDead } from "./permission.mjs";
 import { watchMain } from "./notices.mjs";
 import { redItem, redRun } from "./suite.mjs";
 import { briefCodes, leadingCodes } from "./board/progress.mjs";
 import { unrungAnswers, unrungItem } from "./doorbell-check.mjs";
-import { readPrs, stuckPrItems } from "./pr.mjs";
-import { alarmEnds, alarmType, append, boardHandovers, incident, watchIncidents } from "./metrics-events.mjs";
+import { backTimes, commitTime, readPrs, sentBackBranches, stuckPrItems } from "./pr.mjs";
+import { alarmEnds, alarmType, append, boardHandovers, incident, readEvents, watchIncidents } from "./metrics-events.mjs";
 import { releasesFor, warningRun, WARNING_ID } from "./release.mjs";
 import { laptopLoad, pinnedItem, topProcs, twoInARow } from "./load.mjs";
 import { DATA } from "./paths.mjs";
+import { tail } from "./transcript.mjs";
 import { summary as codexSummary } from "./codex.mjs";
 import { agyOf, allowanceWords } from "./agy-member.mjs";
 import { slotClaude } from "./slots.mjs";
@@ -112,6 +128,8 @@ const JOB_MIN_MIN = 10;
 const WAIT_MAX_MIN = 180;
 // the PM at a prompt this long is flagged (T171)
 const PM_PROMPT_MIN = 5;
+// a compaction stamped longer ago than this is taken as over (T446): its end went unseen
+const COMPACT_MAX_MIN = 15;
 const now = Date.now();
 const board = readJson(BOARD, { people: [] });
 // each row's worktree as a full path (T311: rows hold it relative to the project; older ones in full); never written back
@@ -120,6 +138,29 @@ for (const p of board.people ?? []) if (p.tree) p.tree = treeAt(p.tree);
 const busy = busyLabels();
 const sessionsDir = MACHINE.promptStates ?? "";
 const real = (f) => { try { return fs.realpathSync(f); } catch { return path.resolve(f); } };
+// Blind (T432, above): the last tick's watch.json stands in for what this run can't see
+const SEES = seesProcesses();
+const last = SEES ? null : readJson(WATCH, {}) ?? {};
+if (!SEES) console.error("watchdog: can't see the machine's processes (a sandbox?): skipped the members', the PM's, heavy jobs', permission items', session and /tmp checks; kept the last tick's view of them");
+/** An alarm from a check a blind run skips: a member's, the PM's prompt, a slot held long, /tmp full. */
+// T440: blind this long raises W-blind
+const BLIND_MIN = 10;
+const blindSince = SEES ? null : Number.isFinite(Date.parse(last.blindSince)) ? last.blindSince : localIso(new Date(now));
+const blindId = (id) => /^W-(pm-prompt$|slot-|tmp$)/.test(id) || (board.people ?? []).some(p => id === `W-${p.who.split(" ")[0]}`);
+/** W-blind (T440): the watchdog blind since `since` (its local ISO time), named by its local time, with its day when not today's. */
+function blindItem(since) {
+  const at = localIso(new Date(Date.parse(since))), today = localIso(new Date(now)).slice(0, 10);
+  const when = at.slice(0, 10) === today ? at.slice(11, 16) : `${at.slice(0, 10)} ${at.slice(11, 16)}`;
+  return {
+    id: "W-blind",
+    title: `Watchdog blind since ${when}: members' status may be out of date`,
+    what: `Every watchdog run since ${when} has run where it can't see the machine's processes (a sandbox?), so it kept its last view of the members, the PM, the heavy jobs' slots and /tmp. A member whose Claude stopped since then still reads active, with no alarm. It clears itself the first time the watchdog runs where it can see them (the ringmaster-watchdog timer).`,
+    commands: [],
+    // the Not now key (queue-lib runKey): the start, not the title, which gains the day at midnight
+    snooze: `blind ${since}`,
+    auto: "watchdog",
+  };
+}
 /** The board's member whose worktree a folder is (or is below), by its short name. */
 const memberOf = (tree) => {
   const t = real(tree), p = (board.people ?? []).find(x => x.tree && (real(x.tree) === t || t.startsWith(real(x.tree) + "/")));
@@ -127,7 +168,7 @@ const memberOf = (tree) => {
 };
 // `ringmaster heavy` jobs, waiting or running, by the folder each started from; first, a job holding a slot for a branch
 // that has merged into main is stopped, freeing its slot, and logged (T121, heavy.mjs freeMerged); --dry only names it
-const allJobs = jobs();
+const allJobs = SEES ? jobs() : [];
 const freed = freeMerged(allJobs, PROJECT, { dry: process.argv.includes("--dry"), memberOf });
 for (const j of freed) console.error(`watchdog: ${process.argv.includes("--dry") ? "would free" : "freed"} the ${j.machine === "pc" ? "PC" : "laptop"} slot of ${j.label} (pid ${j.pid}): ${j.branch} has merged into main`);
 const heavyJobs = allJobs.filter(j => !freed.includes(j));
@@ -180,6 +221,34 @@ function hookStates(tree) {
     return fs.readdirSync(sessionsDir).filter(f => f.endsWith(".json")).map(f => readJson(`${sessionsDir}/${f}`, {})).filter(s => s.cwd === tree);
   } catch { return []; }
 }
+/** Since when (ms) a member's Claude has been compacting its conversation, or 0 (T446). Its PreCompact hook
+ *  (core/member-cap.mjs) stamps `compacting` on its latch; the compaction is over once its transcript holds a line
+ *  stamped after that (the compact boundary, or anything after a failed one), and never counts past COMPACT_MAX_MIN.
+ *  A call with no result yet is a real prompt, not a compaction; a stamp from a session that isn't the tree's live one
+ *  (a killed compaction, the member reopened) counts for nothing. */
+function compactingSince(name, tree) {
+  const latch = readJson(`${STATE}/member-cap/${name}.json`, null) ?? {};
+  const at = Number(latch.compacting) || 0, session = latch.session;
+  if (!at || !session || now - at > COMPACT_MAX_MIN * 60000) return 0;
+  const dir = `${CLAUDE_PROJECTS}/${tree.replace(/[^A-Za-z0-9]/g, "-")}`, file = `${dir}/${session}.jsonl`;
+  if (liveSession(tree, dir) !== session) return 0;
+  if (tail(file, 256 * 1024).some(l => Date.parse(/"timestamp":"([^"]+)"/.exec(l)?.[1]) > at)) return 0;
+  return pendingUse(file) ? 0 : at;
+}
+/** The session id running in a tree now (T446): its live hook record's, else its newest transcript's; "" if neither. */
+function liveSession(tree, dir) {
+  const live = hookStates(tree).filter(s => s.id && procs.some(c => c.pid === s.pid));
+  if (live.length) return live.sort((a, b) => (Number(b.started) || 0) - (Number(a.started) || 0))[0].id;
+  let best = "", at = 0;
+  try {
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith(".jsonl")) continue;
+      const m = fs.statSync(`${dir}/${f}`).mtimeMs;
+      if (m > at) { at = m; best = f.slice(0, -6); }
+    }
+  } catch {}
+  return best;
+}
 /** Newest mtime (ms) of the session transcripts Claude Code keeps for a folder, sub-agents' included. */
 function transcriptAt(tree) {
   const dir = os.homedir() + "/.claude/projects/" + tree.replace(/[^A-Za-z0-9]/g, "-");
@@ -230,7 +299,7 @@ function boardRestarts() {
   } catch { return null; }
 }
 
-const procs = claudes();
+const procs = SEES ? claudes() : [];
 const people = {};
 const runs = [];
 // the members' alarm ids raised this tick: each raise is an incident (T180)
@@ -261,20 +330,23 @@ function pmPrompt() {
 
 // Members' permission prompts on the board (core/permission.mjs, HF6): an item whose hook was killed outright comes down;
 // the rest name what each member is waiting on.
-if (!process.argv.includes("--dry")) pruneDead();
+if (!process.argv.includes("--dry") && SEES) pruneDead();
 const pending = asks();
 for (const p of board.people ?? []) {
   if (!p.tree) continue;
   const name = p.who.split(" ")[0];
+  if (!SEES) { if (last.people?.[name]) people[name] = last.people[name]; continue; }
   const g = gitAt(p.tree);
   // a member on agy (T235): its transcript lives under ~/.gemini, and its run is the slot's process, not a Claude
   const agy = agyOf(name);
   const agyAt = agy ? (() => { try { return fs.statSync(agy.transcript).mtimeMs; } catch { return 0; } })() : 0;
   const lastSeen = Math.max(transcriptAt(p.tree), agyAt, g.commit, g.edited);
-  const alive = procs.some(c => c.cwd === p.tree) || (!!agy && !!slotClaude(name));
+  const alive = procs.some(c => inTree(c.cwd, p.tree)) || (!!agy && !!slotClaude(name));
   const waiting = hookStates(p.tree).filter(s => s.state === "waiting" && procs.some(c => c.pid === s.pid));
   const ask = pending.find(a => a.member === name);
-  const prompt = alive && (waiting.length > 0 || !!ask);
+  // compacting (T446): its Claude is summarising its conversation, which read as a prompt on its card; not a prompt
+  const compacting = alive && !!p.now && !isFinished(name) && compactingSince(name, p.tree) > 0;
+  const prompt = alive && !compacting && (waiting.length > 0 || !!ask);
   // what it's waiting to run: its board item's command, else the last call its session's transcript has no result for
   const asked = !prompt ? "" : ask?.command || waiting.map(s => pendingCall(`${CLAUDE_PROJECTS}/${p.tree.replace(/[^A-Za-z0-9]/g, "-")}/${s.id}.jsonl`)).find(Boolean) || "";
   const quiet = (now - lastSeen) / 60000;
@@ -285,7 +357,7 @@ for (const p of board.people ?? []) {
   const theirs = p.now && !done && !park ? forDesigner([...new Set([...briefCodes(lastAll()[name]?.task ?? "", ""), ...leadingCodes(p.now)])]) : undefined;
   const parkWhy = park || (theirs ? `waiting on the designer: ${theirs.id}` : "");
   const parked = !!p.now && !done && !!parkWhy;
-  const state = !p.now ? "idle" : done ? "done" : !alive ? "stopped" : prompt ? "at a prompt" : parked ? "parked" : quiet < 5 ? "active" : quiet < SILENT_MIN ? "quiet" : "silent";
+  const state = !p.now ? "idle" : done ? "done" : !alive ? "stopped" : compacting ? "compacting" : prompt ? "at a prompt" : parked ? "parked" : quiet < 5 ? "active" : quiet < SILENT_MIN ? "quiet" : "silent";
   const job = jobOf(p.tree);
   // it covers silence only: a member whose Claude exited, or at a permission prompt, still raises that alarm
   const limit = job && !endedCard(job) ? jobLimit(job) : null;
@@ -293,12 +365,13 @@ for (const p of board.people ?? []) {
   const lostJob = endedCard(job) ? job : null;
   const isBusy = jobOk || busy.some((h) => h.toLowerCase().startsWith(name.toLowerCase()));
   // a shell of its Claude's waiting over an hour (T117): one line under its card, each shell once; not after its done
-  if (alive && !done) for (const c of procs.filter(c => c.cwd === p.tree)) {
+  if (alive && !done) for (const c of procs.filter(c => inTree(c.cwd, p.tree))) {
     try { flagShells(name, longShells(c.pid), { now, dry: process.argv.includes("--dry") }); } catch (e) { console.error("watchdog: shell check failed:", e); }
   }
   people[name] = { state, lastSeen: lastSeen ? localIso(new Date(lastSeen)) : null, alive, branch: g.branch, ...(isBusy ? { busy: true } : {}), ...(jobOk ? { job: job.words, ...(job.pcJob ? { pcJob: job.pcJob } : {}) } : lostJob ? { job: lostJob.words, lost: true } : {}), ...(parked ? { parked: parkWhy } : {}), ...(agy ? { agent: "agy", allowance: allowanceWords() } : {}) };
   // a parked member's Claude exiting or sitting at a prompt still raises that alarm; silence doesn't
-  if (p.now && !done && !isBusy && quiet >= SILENT_MIN && !(parked && alive && !prompt)) {
+  // nor while it compacts (T446): no prompt to answer, and its transcript is still until the compaction lands
+  if (p.now && !done && !isBusy && !compacting && quiet >= SILENT_MIN && !(parked && alive && !prompt)) {
     const mins = lastSeen ? Math.round(quiet) : null;
     // a hidden member (T289) has no window: its screen is Watch on its board card, or its tmux session
     const tmux = registry().find(e => e.name === name)?.tmux;
@@ -316,7 +389,7 @@ for (const p of board.people ?? []) {
         : `${name} silent ${mins === null ? "" : mins + " min"}: ${lostJob ? `its job ${job.label} ${job.words}` : alive && job ? `its job ${job.label} has been ${job.state} ${job.mins} min` : look}`.replace("  ", " "),
       what: `${name} has a task (${p.now}) but hasn't done anything for ${mins === null ? "a long time" : mins + " minutes"}: ${why}. ${tmux ? `It runs hidden: Watch on its card, or tmux -L ${tmux.server} attach -t ${tmux.session}` : `Its window is "${name} · ${g.branch}"`}.`,
       // resume only this task's own conversation (its recorded id, MP1): none recorded for this branch, no command
-      commands: alive || !resumable(name, g.branch, "-").session ? [] : [`${agy ? "AGENT=agy " : ""}CONTINUE=1 ringmaster team ${name} ${g.branch} ${lastAll()[name].task}`],
+      commands: alive || !resumable(name, g.branch, "-").session ? [] : [`${agy ? "AGENT=agy " : ""}CONTINUE=1 ringmaster team ${name} ${g.branch} ${recordedFor(name, g.branch).task}`],
       // the Not now key (queue-lib runKey, T101): one per member and kind, whatever the minutes say, so a Not now on a
       // silence holds until the alarm clears; a permission prompt keeps its own title (each command is a new ask)
       ...(prompt ? {} : { snooze: `${name} ${alive ? "silent" : "stopped"}` }),
@@ -326,7 +399,11 @@ for (const p of board.people ?? []) {
 }
 
 // The PM at a prompt 5 minutes (T171, above).
-{ const item = pmPrompt(); if (item) runs.push(item); }
+if (SEES) { const item = pmPrompt(); if (item) runs.push(item); }
+// blind: the alarms of the checks skipped, as the last tick left them
+else runs.push(...(Array.isArray(last.runs) ? last.runs : []).filter(r => r?.id && blindId(r.id)));
+// blind 10 minutes or more (T440, above)
+if (blindSince && now - Date.parse(blindSince) >= BLIND_MIN * 60000) runs.push(blindItem(blindSince));
 
 // A heavy job holding a slot over 2 hours (T117, heavy.mjs longSlots): one alarm per job, naming it and its member.
 runs.push(...longSlots(heavyJobs, memberOf, now));
@@ -338,7 +415,7 @@ if (MACHINE.source && real(MACHINE.source) === real(PROJECT)) {
     const load = laptopLoad(), file = `${STATE}/laptop-load.json`;
     const pinned = twoInARow(readJson(file, null), load, now);
     if (!process.argv.includes("--dry")) { fs.mkdirSync(STATE, { recursive: true }); writeJson(file, { at: now, ...load }); }
-    const item = pinned ? pinnedItem(load, topProcs(MACHINE.projects ?? [])) : null;
+    const item = pinned ? pinnedItem(load, SEES ? topProcs(MACHINE.projects ?? []) : []) : null;
     if (item) runs.push(item);
   }
   catch (e) { console.error("watchdog: the laptop's load not read:", e); }
@@ -359,8 +436,16 @@ if (pcDownItem()) {
 { const item = unrungItem(unrungAnswers({ answers: ANSWERS, queue: QUEUE, bell: projectPaths(PROJECT).bell, state: STATE, now }), now); if (item) runs.push(item); }
 
 // Finished work nobody was shown (T387, pr.mjs stuckPrItems): a merge PR passed 30 minutes ago and no decide or look on
-// the queue names its branch. One alarm per branch, rung by the check-in like the others.
-try { runs.push(...stuckPrItems(readPrs(), readJson(QUEUE, {}), now)); } catch (e) { console.error("watchdog: passed PRs not read:", e); }
+// the queue names its branch. One alarm per branch, rung by the check-in like the others. Not for work back with its
+// member (T428): a card in Building, or a head sent back after it was made.
+try {
+  const inboxes = {};
+  for (const f of (() => { try { return fs.readdirSync(INBOX); } catch { return []; } })()) {
+    if (!f.endsWith(".jsonl")) continue;
+    inboxes[f.slice(0, -6)] = fs.readFileSync(`${INBOX}/${f}`, "utf8").split("\n").map(l => { try { return l ? JSON.parse(l) : null; } catch { return null; } }).filter(Boolean);
+  }
+  runs.push(...stuckPrItems(readPrs(), readJson(QUEUE, {}), now, { building: sentBackBranches(inboxes), backAt: backTimes(readEvents(DATA)), headAt: commitTime }));
+} catch (e) { console.error("watchdog: passed PRs not read:", e); }
 
 // The project's own watches (config `extraWatch`): scripts run each tick from the project's root, each printing run items
 // for the board, one JSON object a line ({ id, title, what, commands }), nothing when all is well. A script that fails
@@ -387,20 +472,23 @@ const builds = Object.values(people).filter(p => p.alive && p.state !== "idle" &
 // Close the members the registry started whose work is finished and who have sat idle (each close is a board `done`
 // line), and keep /tmp under its quota; only a /tmp that stays full reaches the board.
 const dry = process.argv.includes("--dry");
-try { sweep({ now, dry }); } catch (e) { console.error("watchdog: session sweep failed:", e); }
-try { const t = tmpClean({ now, dry }); if (t?.run) runs.push(t.run); } catch (e) { console.error("watchdog: /tmp clean-up failed:", e); }
+if (SEES) {
+  try { sweep({ now, dry }); } catch (e) { console.error("watchdog: session sweep failed:", e); }
+  try { const t = tmpClean({ now, dry }); if (t?.run) runs.push(t.run); } catch (e) { console.error("watchdog: /tmp clean-up failed:", e); }
+}
 
 // One item per id (a project's own watch may print the PC-down item too). Then the designer's "Not now"s (the board's
 // dismiss): a dismissed item stays hidden while it is the same; one that cleared is forgotten, so it shows when it comes back.
 const ids = new Set();
 const all = runs.filter(r => !ids.has(r.id) && ids.add(r.id));
 const dismissed = readJson(DISMISSED, []);
-const still = dismissed.filter(d => [...all, ...contextRuns(STATE)].some(r => r.id === d.id && runKey(r).title === d.title));
+// blind: a Not now on an alarm it carried without showing (dismissed) stays, so none is forgotten
+const still = !SEES ? dismissed : dismissed.filter(d => [...all, ...contextRuns(STATE)].some(r => r.id === d.id && runKey(r).title === d.title));
 if (still.length !== dismissed.length && !dry) writeJson(DISMISSED, still);
 
 // Incidents (T180, above): the stuck PM's and the members' alarms, each once per raise, and the board's restarts
-// (less its handovers to a new version, T202)
-if (!dry) {
+// (less its handovers to a new version, T202). Not blind (T432): its member alarms aren't this run's to raise or end.
+if (!dry && SEES) {
   const file = `${STATE}/incidents.json`;
   const raised = all.filter(r => r.id === "W-pm-prompt" || memberAlarms.has(r.id)).map(r => ({ id: r.id, title: r.title }));
   const restarts = boardRestarts();
@@ -411,8 +499,9 @@ if (!dry) {
 
 // What happened to each alarm (T376, D-T375b): the alarms up now (this tick's items, the context warnings and the
 // release warning, which the board works out itself); each one gone since the last tick logs one alarm-end event with
-// its outcome, from the bell's dismisses and actions on it. Kept in alarms.json; never in the way of the tick.
-if (!dry) {
+// its outcome, from the bell's dismisses and actions on it. Kept in alarms.json; never in the way of the tick. Not blind
+// (T432): an alarm it carried without showing would read as ended.
+if (!dry && SEES) {
   try {
     const file = `${STATE}/alarms.json`, p = projectPaths(PROJECT);
     const active = [...all, ...contextRuns(STATE)].map(r => ({ id: r.id, type: alarmType(r.id, memberAlarms.has(r.id)) }));
@@ -429,7 +518,7 @@ if (!dry) {
 // each card's Codex runs and the usage limit while it holds (T195): the card reads "Codex 1 of 3" or the limit's reset
 let codex;
 try { codex = codexSummary({ now }); } catch (e) { console.error("watchdog: codex runs not read:", e); }
-const watch = { at: localIso(new Date(now)), people, runs: notDismissed(all, still), agents, builds, slots: heldSlots(heavyJobs, memberOf), ...(codex && (Object.keys(codex.cards).length || codex.limit) ? { codex } : {}) };
+const watch = { at: localIso(new Date(now)), people, runs: notDismissed(all, still), agents, builds, slots: SEES ? heldSlots(heavyJobs, memberOf) : Array.isArray(last.slots) ? last.slots : [], ...(codex && (Object.keys(codex.cards).length || codex.limit) ? { codex } : {}), ...(blindSince ? { blindSince } : {}) };
 if (dry) console.log(JSON.stringify(watch, null, 2));
 else writeJson(WATCH, watch);
 

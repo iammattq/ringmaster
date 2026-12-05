@@ -119,6 +119,9 @@ describe("each command adds its line, with its kind", () => {
   });
 
   it("reply --back: back; a plain reply adds nothing", () => {
+    // eng1's Claude runs (T428: one that has exited is resumed): a live session in its worktree
+    const start = fs.readFileSync(`/proc/${process.pid}/stat`, "utf8").split(") ")[1].split(" ")[19];
+    write(dir + "/sessions/9000000.json", { pid: process.pid, cwd: repo + "-team/eng1", procStart: start });
     expect(run("reply", ["eng1", "yes, go on"]).code).toBe(0);
     expect(fs.existsSync(data("pm-log.json"))).toBe(false);
     const r = run("reply", ["--back", "eng1", "the rim is grey in light\nand more"]);

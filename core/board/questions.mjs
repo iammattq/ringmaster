@@ -15,6 +15,7 @@ import { numberAll } from "./ids.mjs";
 import { unbrokenSince } from "../pm-compactions.mjs";
 import { featureOf, record } from "../ledger.mjs";
 import { parseOptions, pickOf } from "./options.mjs";
+import { JOB_MS } from "../asker.mjs";
 
 /** A dismissed question stays in the list, muted, this long; then it leaves the board (it stays in questions.json). */
 export const KEEP_DONE_MS = 24 * 60 * 60 * 1000;
@@ -79,8 +80,18 @@ export const questionRead = (p, given, at = new Date().toISOString()) => {
   if (q && last && !answersOf(p.questionAnswers)[last.id]) return `${id}'s thread is waiting on its answer`;
   return mark(p, id, x => ({ ...x, read: x.read ?? at }));
 };
-/** Dismiss (T69): the answered question is removed from the board, no archive (it stays in questions.json, marked). */
-export const questionDismiss = (p, id, at = new Date().toISOString()) => mark(p, id, q => ({ ...q, dismissed: q.dismissed ?? at }));
+/** Dismiss (T69): the answered question is removed from the board, no archive (it stays in questions.json, marked).
+ *  T455: an unanswered one too, once no asker job can still be running for it (the asker keeps no list of live jobs, so:
+ *  asked longer ago than JOB_MS, the longest a job lives). A late answer for it stays hidden: a dismissed question never shows. */
+export function questionDismiss(p, id, at = new Date().toISOString()) {
+  const qs = list(p.questions), q = byId(qs, id);
+  if (q && !q.dismissed && !answersOf(p.questionAnswers)[id]) {
+    if (Date.parse(at) - Date.parse(q.at) < JOB_MS) return `${id} has no answer yet`;
+    writeJson(p.questions, qs.map(x => (x === q ? { ...x, dismissed: at } : x)));
+    return "";
+  }
+  return mark(p, id, x => ({ ...x, dismissed: x.dismissed ?? at }));
+}
 
 /** Why question `id` can't be made into an idea, or "": it must be answered, not dismissed, and not made into one yet. */
 export function ideaRefusal(p, id) {

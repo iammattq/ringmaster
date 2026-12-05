@@ -96,17 +96,36 @@ describe("the members' context cap", () => {
     expect(pre).toContain("You are eng2, a team member on feature/t86-cap");
     expect(pre).toContain("T86");
     expect(pre).toContain(handoff());
+    // T446: it stamps the compaction's start on the latch (the watchdog's "compacting"), keeping the ask's state
+    const latch = read(state + "/member-cap/eng2.json");
+    expect(latch).toMatchObject({ session: "s1", asked: true });
+    expect(Date.now() - latch.compacting).toBeLessThan(60_000);
     // the member wrote its handoff; the compacted session is shown it
     write(handoff(), "T86 step 2: the cap; next the hook");
     const after = JSON.parse(hook({ hook_event_name: "SessionStart", source: "compact" })).hookSpecificOutput.additionalContext;
     expect(after).toContain("compacted at the members' 200k cap");
     expect(after).toContain("T86 step 2: the cap; next the hook");
+    expect(read(state + "/member-cap/eng2.json").compacting).toBeUndefined(); // over
     // back under the line: nothing; a second crossing asks again, once
     at(40_000);
     expect(post()).toBeNull();
     at(188_000);
     expect(post()).toContain("Your context is at 188k");
     expect(post()).toBeNull();
+  });
+
+  it("a compaction in a new session leaves the last session's latch behind: its handoff isn't pasted in (T446)", () => {
+    // the job before this one asked for a handoff and wrote it; this session (s2) compacts with no ask of its own
+    write(state + "/member-cap/eng2.json", { session: "s0", asked: true, at: Date.now() - 60_000 });
+    write(handoff(), "the last job's handoff");
+    hook({ hook_event_name: "PreCompact", trigger: "manual", session_id: "s2" });
+    const latch = read(state + "/member-cap/eng2.json");
+    expect(latch.session).toBe("s2");
+    expect(latch.asked).toBeUndefined();
+    expect(Date.now() - latch.compacting).toBeLessThan(60_000);
+    const after = JSON.parse(hook({ hook_event_name: "SessionStart", source: "compact", session_id: "s2" })).hookSpecificOutput.additionalContext;
+    expect(after).not.toContain("the last job's handoff");
+    expect(after).toContain("check git status");
   });
 
   it("a handoff from before the ask isn't shown as this one's", () => {

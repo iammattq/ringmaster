@@ -5,7 +5,9 @@
 // testTimeout 20 s (T354): tests timed out at vitest's 5 s default when the PC was busy.
 // MACHINE_MEMBER_WINDOWS (T289): members open in windows in the tests, as they were written for; hidden members are
 // test/hidden-members.test.ts's, which drops it.
+// HEAVY_LOADAVG (T479): a load file that doesn't exist reads as load 0, so the PC job script's wait for a quiet PC
+// (T478, loadWaitLines) never waits in the tests that run it through a stub ssh; test/heavy-load-wait.test.ts sets its own.
 // TEST_WORKERS (T357): a whole number is the run's maxWorkers (`ringmaster heavy` sets it for a PC suite: the PC's
 // threads over its suite cap); unset or not a number, vitest's default. vitest 5 has no minWorkers to keep below it.
 const workers = Math.floor(Number(process.env.TEST_WORKERS));
-export default { test: { include: ["test/**/*.test.ts"], fsModuleCache: false, testTimeout: 20_000, env: { MACHINE_MEMBER_WINDOWS: "windows", RINGMASTER_ASKER: "off" }, ...(workers >= 1 ? { maxWorkers: workers } : {}) } };
+export default { test: { include: ["test/**/*.test.ts"], fsModuleCache: false, testTimeout: 20_000, env: { MACHINE_MEMBER_WINDOWS: "windows", RINGMASTER_ASKER: "off", HEAVY_LOADAVG: "/nonexistent/ringmaster-test-loadavg" }, ...(workers >= 1 ? { maxWorkers: workers } : {}) } };

@@ -11,7 +11,8 @@
 //                 the ask is armed again for the next crossing
 //
 // Never the PM's (RINGMASTER_PM=1), a sub-agent's calls, the main checkout or a folder outside the team folder.
-// The ask's latch is per member in STATE/member-cap/<name>.json ({ session, asked }).
+// The ask's latch is per member in STATE/member-cap/<name>.json ({ session, asked, compacting }): `compacting` is when
+// PreCompact ran (T446), for the watchdog's "compacting" state; SessionStart(compact) drops it.
 import fs from "node:fs";
 import { PROJECT, SCRATCH, STATE } from "./paths.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
@@ -46,6 +47,11 @@ if (event === "PostToolUse") {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext:
     `Your context is at ${k(used)}; the harness compacts your session at ${k(compactAt)} (the members' cap). Before your next step, write your handoff to ${handoff} (overwrite it): your task (${task}), the branch and your commits so far, the step you're on and what's done in it, what's next, and anything you'd lose (a failing test, a decision, a half-made edit). Short: a page at most. Then carry on with the task; after the compaction you'll be shown it.` } }));
 } else if (event === "PreCompact") {
+  // the compaction starts now (T446): the watchdog reads this to say Compacting, not a prompt, until the compaction's
+  // own lines land in the transcript (SessionStart below rewrites the latch without it)
+  // another session's latch (a job before this one) is left behind: its ask and its handoff aren't this session's
+  const latch = readJson(latchFile, null);
+  writeJson(latchFile, latch?.session === session ? { ...latch, compacting: Date.now() } : { session, compacting: Date.now() });
   process.stdout.write([
     `You are ${m.name}, a team member on ${m.branch || "your branch"} in ${m.top}, mid-task on ${task}. Keep, exactly:`,
     "1. The task: its brief's path and ID, and the step you are on.",

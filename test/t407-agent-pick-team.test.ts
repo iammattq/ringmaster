@@ -25,6 +25,19 @@ const cmd = (name = "eng1"): string[] => read(`${state}/slots/${name}.json`).cmd
 /** eng1's recorded conversation on T236's branch. */
 const recorded = (more: Record<string, unknown>) => write(state + "/sessions.json", { members: [], last: { eng1: { session: "conv-9", branch: "feature/t236-y", task: "tasks/T236-y.md", at: 1, ...more } } });
 
+describe("a fresh start's inbox line (T433)", () => {
+  it("names the card's branch, so a designer's stop on that branch before it no longer holds; CONTINUE writes none", () => {
+    card();
+    const r = team("eng1");
+    expect(r.status, r.stderr).toBe(0);
+    const lines = () => fs.readFileSync(data("inbox/eng1.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+    expect(lines().filter(l => l.text === "T236 started")).toEqual([expect.objectContaining({ kind: "progress", branch: "feature/t236-y" })]);
+    recorded({});
+    expect(team("eng1", { CONTINUE: "1" }).status).toBe(0);
+    expect(lines().filter(l => / started$/.test(l.text))).toHaveLength(1);
+  });
+});
+
 describe("a card's agent in ringmaster team (T407)", () => {
   it("a Gemini card opens on agy with no AGENT=; AGENT=claude overrides it, a stale entry included", () => {
     card("agy");

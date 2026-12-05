@@ -6,11 +6,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
-import type { DoneLine, MetricsSnapshot, TaskStats } from "../core/types";
+import type { DoneLine, EvalSum, MetricsSnapshot, TaskStats } from "../core/types";
 import { Metrics } from "../board/src/metrics/Metrics";
 import { CardStats } from "../board/src/Completed";
-import { readMetrics } from "../core/board/state.mjs";
-import { areasOf, changeOf, changeWords, codeOf, isPartial, ledgerOf, sparkline, tilesOf, TILES, valueAt } from "../board/src/metrics/model";
+import { readEvals, readMetrics } from "../core/board/state.mjs";
+import { areasOf, changeOf, changeWords, codeOf, isPartial, kTok, ledgerOf, replayLine, sparkline, tilesOf, TILES, valueAt } from "../board/src/metrics/model";
 
 const snap = (version: string, o: { merged?: number | null; minutes?: number | null; usd?: number | null; breakages?: number | null; partial?: string[]; suite?: MetricsSnapshot['suite'] } = {}): MetricsSnapshot => ({
   v: 1, version, from: null, to: "2026-11-25T00:00:00.000Z", partial: o.partial ?? [],
@@ -38,9 +38,26 @@ describe("readMetrics", () => {
     const d = dataDir({ "v0.10.0.json": snap("v0.10.0"), "v0.9.0.json": snap("v0.9.0"), "v0.1.0.json": snap("v0.1.0"), "pm-cost.json": { banked: {} }, "events.jsonl": "{}\n" });
     expect(readMetrics(d).map((s: MetricsSnapshot) => s.version)).toEqual(["v0.1.0", "v0.9.0", "v0.10.0"]);
   });
-  it("leaves out a file that doesn't parse or isn't a v 1 snapshot", () => {
+  it("leaves out a file that doesn't parse or isn't a whole snapshot", () => {
     const d = dataDir({ "v0.1.0.json": "{not json", "v0.2.0.json": { v: 2, version: "v0.2.0" }, "v0.3.0.json": snap("v0.3.0") });
     expect(readMetrics(d).map((s: MetricsSnapshot) => s.version)).toEqual(["v0.3.0"]);
+  });
+  it("reads v1 and v2 (T376's added fields) snapshots in version order, and drops an unknown version (T459)", () => {
+    const v2 = (version: string) => {
+      const s = snap(version, { usd: null, partial: ["cost.members"] }) as unknown as Record<string, any>;
+      return { ...s, v: 2, cost: { pm: null, members: null },
+        you: { ...s.you, runItems: 0 },
+        breakages: { board: { ...s.breakages.board, breaks: 1, oldFixes: 0 }, harness: { ...s.breakages.harness, breaks: 0, oldFixes: 1 } },
+        perCard: { ...s.perCard, refusals: 1, sendBacks: 0, checkMin: 3, statusQuestions: 0 },
+        refusals: { pm: { total: 1, byRule: { promise: 1 } }, member: { total: 0, byRule: {} } },
+        sendBacks: { review: 1, pictures: 0, checks: 0, designer: 0 }, checks: { runs: 4, red: 1, rerunPasses: 0, runMin: 12, waitMin: 2 } };
+    };
+    const d = dataDir({ "v0.30.0.json": v2("v0.30.0"), "v0.28.0.json": snap("v0.28.0"), "v0.29.0.json": v2("v0.29.0"), "v0.35.0.json": { ...v2("v0.35.0"), v: 9 }, "v0.31.0.json": { ...v2("v0.31.0"), v: 3, cardsPerDay: 4 } });
+    const got = readMetrics(d) as MetricsSnapshot[];
+    expect(got.map(s => s.version)).toEqual(["v0.28.0", "v0.29.0", "v0.30.0", "v0.31.0"]);
+    expect(got.map(s => s.v)).toEqual([1, 2, 2, 3]);
+    expect(got[2]!.breakages.board!.repairs).toBe(2);
+    expect(got[2]!.perCard.usd).toBeNull();
   });
   it("is empty with no metrics folder", () => {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), "rm-metrics-")); dirs.push(d);
@@ -60,14 +77,74 @@ describe("readMetrics", () => {
   });
 });
 
+describe("the replay test's line (T461)", () => {
+  const sum = (o: Partial<EvalSum> = {}): EvalSum => ({ version: "v0.34.0", at: null, cards: ["T154", "T164", "T165", "T344", "T267"], passed: 4, usd: 12.5, pmTurns: 104, minutes: 66, ...o });
+  it("is the latest eval with each change against the baseline", () => {
+    expect(replayLine({ latest: sum({ version: "v0.35.0", passed: 5, usd: 11.4, pmTurns: 96, minutes: 70.25 }), baseline: sum() }))
+      .toBe("Replay test v0.35.0 against the baseline v0.34.0: 5/5 pass (+1), $11.40 (−$1.10), 96 PM turns (−8), 70.3 min (+4.3)");
+    expect(replayLine({ latest: sum({ version: "v0.35.0" }), baseline: sum() })).toBe("Replay test v0.35.0 against the baseline v0.34.0: 4/5 pass (±0), $12.50 (±0), 104 PM turns (±0), 66 min (±0)");
+  });
+  it("is the baseline alone with no later eval; a sum either lacks has no change; null with no eval", () => {
+    expect(replayLine({ latest: sum(), baseline: sum() })).toBe("Replay test v0.34.0 (the baseline): 4/5 pass, $12.50, 104 PM turns, 66 min");
+    expect(replayLine({ latest: sum({ version: "v0.35.0" }), baseline: sum({ version: "v0.17.0", pmTurns: null }) })).toContain("104 PM turns, 66 min (±0)");
+    expect(replayLine({ latest: sum({ version: "v0.35.0", pmTurns: null }), baseline: sum() })).toContain("PM turns not recorded, 66 min");
+    expect(replayLine({ latest: sum({ version: "v0.35.0", usd: null }), baseline: sum() })).toContain("4/5 pass (±0), $ not recorded, 104 PM turns (±0)");
+    expect(replayLine(null)).toBeNull();
+    expect(replayLine(undefined)).toBeNull();
+  });
+});
+
+describe("readEvals (T461)", () => {
+  const card = (pass: boolean, usd: number | null, pmTurns: number | null, minutes: number) => ({ pass, median: { usd, pmTurns, minutes } });
+  it("is the newest eval by when it ran against the newest baseline, summed over the cards both ran", () => {
+    const d = dataDir({
+      "eval-v0.9.0.json": { version: "v0.9.0", baseline: true, at: "2026-11-01T00:00:00Z", cards: { T1: card(true, 1, null, 2) } },
+      "eval-v0.20.0.json": { version: "v0.20.0", baseline: true, at: "2026-11-20T00:00:00Z", cards: { T1: card(true, 2, 20, 10), T2: card(false, 3, 30, 20) } },
+      "eval-v0.21.0.json": { version: "v0.21.0", baseline: false, at: "2026-11-21T00:00:00Z", cards: { T1: card(true, 1.5, 15, 8), T2: card(true, 2, 25, 10), T3: card(true, 9, 9, 9) } },
+      "eval-v0.22.0.json": "{not json", "v0.21.0.json": snap("v0.21.0"),
+    });
+    expect(readEvals(d)).toEqual({
+      latest: { version: "v0.21.0", at: "2026-11-21T00:00:00Z", cards: ["T1", "T2"], passed: 2, usd: 3.5, pmTurns: 40, minutes: 18 },
+      baseline: { version: "v0.20.0", at: "2026-11-20T00:00:00Z", cards: ["T1", "T2"], passed: 1, usd: 5, pmTurns: 50, minutes: 30 },
+    });
+  });
+  it("goes by when an eval ran, not its version: v0.34.0-cost ran after the v0.34.0-main baseline", () => {
+    const d = dataDir({
+      "eval-v0.34.0-main.json": { version: "v0.34.0-main", baseline: true, at: "2026-12-05T17:14:00Z", cards: { T1: card(true, 2, 20, 10) } },
+      "eval-v0.34.0-cost.json": { version: "v0.34.0-cost", baseline: false, at: "2026-12-06T09:00:00Z", cards: { T1: card(true, 1, 12, 8) } },
+      "eval-v0.33.0.json": { version: "v0.33.0", baseline: false, cards: { T1: card(false, 9, 90, 90) } },
+    });
+    expect(readEvals(d)).toMatchObject({ latest: { version: "v0.34.0-cost", usd: 1 }, baseline: { version: "v0.34.0-main", usd: 2 } });
+  });
+  it("leaves a sum null when a card lacks it (an eval before PM turns were counted), and is null with no eval", () => {
+    const d = dataDir({ "eval-v0.1.0.json": { version: "v0.1.0", baseline: true, cards: { T1: card(true, 1, null, 2) } } });
+    expect(readEvals(d)).toEqual({ latest: expect.objectContaining({ version: "v0.1.0", pmTurns: null, at: null }), baseline: expect.objectContaining({ version: "v0.1.0" }) });
+    expect(readEvals(dataDir({ "v0.1.0.json": snap("v0.1.0") }))).toBeNull();
+  });
+});
+
 describe("the tiles", () => {
-  it("show the latest release's numbers in the plan's order, the suite's time fifth (T340)", () => {
+  it("show the latest release's numbers in the plan's order, T461's three before the suite's time (T340), last", () => {
     const t = tilesOf([snap("v0.1.0"), snap("v0.2.0", { minutes: 1.5, usd: 4.74, merged: 12, suite: { avgSecs: 252, runs: 4 } })]);
-    expect(t.map(x => x.key)).toEqual(["minutes", "breakages", "usd", "merged", "suite"]);
-    expect(t.map(x => x.value)).toEqual([1.5, null, 4.74, 12, 252]);
+    expect(t.map(x => x.key)).toEqual(["minutes", "breakages", "usd", "merged", "cardsPerDay", "pmTurns", "tokens", "suite"]);
+    // a snapshot before v 3 has none of T461's fields: not recorded
+    expect(t.map(x => x.value)).toEqual([1.5, null, 4.74, 12, null, null, null, 252]);
+  });
+  it("T461's tiles: cards per day (up is good), PM turns and tokens per card (down is good), tokens in k and M", () => {
+    const v3 = (version: string, day: number, turns: number, total: number) => ({ ...snap(version), v: 3 as const, cardsPerDay: day, perCard: { ...snap(version).perCard, pmTurns: turns, tokens: { total, pm: { in: 1, out: 1 }, members: { in: 1, out: 1 } } } });
+    const t = tilesOf([v3("v0.1.0", 4, 50, 14_000_000), v3("v0.2.0", 5, 40.25, 12_345_678)]);
+    const [day, turns, tok] = ["cardsPerDay", "pmTurns", "tokens"].map(k => t.find(x => x.key === k)!);
+    expect([day!.label, turns!.label, tok!.label]).toEqual(["cards per day", "PM turns per card", "tokens per card"]);
+    expect(changeWords(day!.change, day!.format)).toBe("+1 since v0.1.0");
+    expect(day!.change).toMatchObject({ better: true });
+    expect(turns!.format(turns!.value!)).toBe("40.3");
+    expect(turns!.change).toMatchObject({ by: -9.75, better: true });
+    expect(tok!.format(tok!.value!)).toBe("12.3M");
+    expect(changeWords(tok!.change, tok!.format)).toBe("−1.7M since v0.1.0");
+    expect([kTok(340_400), kTok(900)]).toEqual(["340k", "900"]);
   });
   it("the suite's tile: secs shown as minutes to one place, down is good, null (or a snapshot before it) not recorded", () => {
-    const [suite] = tilesOf([snap("v0.1.0", { suite: { avgSecs: 300, runs: 2 } }), snap("v0.2.0", { suite: { avgSecs: 252, runs: 4 } })]).slice(4);
+    const [suite] = tilesOf([snap("v0.1.0", { suite: { avgSecs: 300, runs: 2 } }), snap("v0.2.0", { suite: { avgSecs: 252, runs: 4 } })]).filter(t => t.key === "suite");
     expect(suite!.label).toBe("average test run (min)");
     expect(suite!.format(suite!.value!)).toBe("4.2");
     expect(suite!.format(60)).toBe("1.0");
@@ -76,7 +153,7 @@ describe("the tiles", () => {
     expect(suite!.say!(252)).toBe("4.2 min");
     // a change under the tile's shown places is no change, not "−0.0"
     expect(changeWords({ by: -0.7, better: true, against: "v0.21.0" }, suite!.format)).toBe("no change since v0.21.0");
-    const [none] = tilesOf([snap("v0.1.0"), snap("v0.2.0", { suite: { avgSecs: null, runs: 0 }, partial: ["suite.avgSecs"] })]).slice(4);
+    const [none] = tilesOf([snap("v0.1.0"), snap("v0.2.0", { suite: { avgSecs: null, runs: 0 }, partial: ["suite.avgSecs"] })]).filter(t => t.key === "suite");
     expect(none!.value).toBeNull();
     expect(none!.change).toEqual({ none: "partial", against: "v0.1.0", mine: true });
     expect(none!.points.map(p => p.value)).toEqual([null, null]);
@@ -174,11 +251,13 @@ describe("the view, on the real snapshots", () => {
   const html = renderToStaticMarkup(createElement(Metrics, { list: real, lines }));
   it("shows v0.11.0's tiles, breakages per card and the suite's time (before T340's snapshots) not recorded yet", () => {
     expect(html).toContain('data-metrics="v0.11.0"');
-    const tiles = [...html.matchAll(/data-tile="([a-z]+)"[^>]*><p[^>]*>(.*?)<\/p>/g)].map(m => [m[1], m[2]!.replace(/<[^>]+>/g, "")]);
-    expect(tiles).toEqual([["minutes", "2"], ["breakages", "not recorded yet"], ["usd", "$4.74"], ["merged", "10"], ["suite", "not recorded yet"]]);
+    const tiles = [...html.matchAll(/data-tile="([a-zA-Z]+)"[^>]*><p[^>]*>(.*?)<\/p>/g)].map(m => [m[1], m[2]!.replace(/<[^>]+>/g, "")]);
+    const none = "not recorded yet";
+    expect(tiles).toEqual([["minutes", "2"], ["breakages", none], ["usd", "$4.74"], ["merged", "10"], ["cardsPerDay", none], ["pmTurns", none], ["tokens", none], ["suite", none]]);
     expect(html).toContain("+$0.98 since v0.10.0");
     expect(html).toMatch(/data-tile="breakages"[\s\S]*?<p data-change[^>]*>\u00a0<\/p>/);
-    expect(html.match(/not recorded yet/g)).toHaveLength(4); // the two tiles once each, each area's incidents once
+    expect(html.match(/not recorded yet/g)).toHaveLength(7); // the five tiles once each, each area's incidents once
+    expect(html).not.toContain("data-replay"); // no eval
     expect(html).not.toContain("— since");
   });
   it("draws the sparklines: v0.6.0 (2 cards) hollow, v0.1.0–v0.2.0 (partial) a dashed lead-in, breakages per card one dashed line", () => {
@@ -204,6 +283,11 @@ describe("the view, on the real snapshots", () => {
       expect(s.cost).toBeNull();
       expect(s.partial.filter(p => !/^(cards\.merged|perCard|ledger|breakages)(\.|$)/.test(p))).toEqual([]);
     }
+  });
+  it("shows the replay test's line under the tiles (T461)", () => {
+    const sum = { version: "v0.34.0", at: null, cards: ["T1", "T2"], passed: 2, usd: 10, pmTurns: 50, minutes: 30 };
+    const withEval = renderToStaticMarkup(createElement(Metrics, { list: real, lines, evals: { latest: sum, baseline: sum } }));
+    expect(withEval).toMatch(/data-tile="suite"[\s\S]*<p data-replay[^>]*>Replay test v0\.34\.0 \(the baseline\): 2\/2 pass, \$10\.00, 50 PM turns, 30 min<\/p>/);
   });
   it("says so with no snapshot yet", () => {
     expect(renderToStaticMarkup(createElement(Metrics, { list: [], lines: [] }))).toContain("No release has metrics yet");

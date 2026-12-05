@@ -21,6 +21,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 
 /** $ per million tokens, from the claude-api skill (Claude Code 2.1.330; its model table cached 2026-11-03). Cache
@@ -57,12 +58,36 @@ export function briefId(text) {
 /** Claude Code's folder for a worktree's transcripts. */
 export const transcriptDir = (tree, root = os.homedir() + "/.claude/projects") => `${root}/${tree.replace(/[^A-Za-z0-9]/g, "-")}`;
 
-const parse = (file) => {
-  let text = "";
-  try { text = fs.readFileSync(file, "utf8"); } catch { return []; }
-  const out = [];
-  for (const l of text.split("\n")) { if (!l) continue; try { out.push(JSON.parse(l)); } catch {} }
-  return out;
+/** Each line of a file, read a megabyte at a time so a transcript is never held whole (T430: the members' transcripts
+ *  run to gigabytes, and reading them whole ran node out of memory). `each` returning false stops the reading. A file
+ *  that can't be read (a folder named *.jsonl) gives no lines, as before. */
+function eachLine(file, each) {
+  let fd;
+  try { fd = fs.openSync(file, "r"); } catch { return; }
+  try {
+    const buf = Buffer.alloc(1 << 20), dec = new StringDecoder("utf8");
+    let part = [], n;
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      const text = dec.write(buf.subarray(0, n));
+      let i = 0, j;
+      while ((j = text.indexOf("\n", i)) !== -1) {
+        part.push(text.slice(i, j)); i = j + 1;
+        const l = part.join(""); part = [];
+        if (l && each(l) === false) return;
+      }
+      if (i < text.length) part.push(text.slice(i));
+    }
+    const l = part.join("") + dec.end();
+    if (l) each(l);
+  } catch { return; } finally { fs.closeSync(fd); }
+}
+/** The fields stats reads from a transcript line, the rest dropped (T430): type, timestamp, isSidechain, and for a
+ *  reply its uuid and message.id, .model and .usage. A user line's text is read for the handover as it streams by,
+ *  never kept. */
+const slim = (l) => {
+  const o = { type: l.type, timestamp: l.timestamp, isSidechain: l.isSidechain };
+  if (l.type === "assistant") { o.uuid = l.uuid; const m = l.message; if (m) o.message = { id: m.id, model: m.model, usage: m.usage }; }
+  return o;
 };
 const userText = (l) => {
   const c = l?.message?.content;
@@ -78,18 +103,34 @@ const HANDOVER = /<cross-session-message|Another Claude session sent a message|^
  * The sessions in a transcript folder: { file, id, lines, handed, task, taskAt }. `handed`: a handover was found (its
  * brief may still be no card's, a review's "T177R-…"). `task` is the ID in the first message that
  * hands a task over (HANDOVER), `taskAt` that message's time; both null when there is none. Sub-agents' lines join their
- * session's.
+ * session's. Read a line at a time; `lean` keeps only the fields stats reads (slim), and `task` stops reading a session
+ * at a handover that names another card, its lines left empty.
  */
-export function sessions(dir) {
+export function sessions(dir, { lean = false, task: want = null } = {}) {
   let files = [];
   try { files = fs.readdirSync(dir).filter(f => f.endsWith(".jsonl")); } catch { return []; }
   return files.map(f => {
-    const id = f.slice(0, -6), lines = parse(`${dir}/${f}`);
+    const id = f.slice(0, -6), lines = [];
+    let first = null, other = false;
+    const read = (file) => eachLine(file, (text) => {
+      let l;
+      try { l = JSON.parse(text); } catch { return; }
+      if (!l || typeof l !== "object") return;
+      if (!first && l.type === "user" && !l.isSidechain) {
+        const t = userText(l);
+        if (HANDOVER.test(t)) {
+          first = { task: briefId(t), at: l.timestamp ?? null };
+          // a handover naming no card (a review's brief) reads on: the registry may still give the session its task
+          if (want && first.task && first.task !== want) { other = true; return false; }
+        }
+      }
+      lines.push(lean ? slim(l) : l);
+    });
+    read(`${dir}/${f}`);
     const sub = `${dir}/${id}/subagents`;
-    try { for (const s of fs.readdirSync(sub)) if (s.endsWith(".jsonl")) lines.push(...parse(`${sub}/${s}`)); } catch {}
-    const first = lines.find(l => l.type === "user" && !l.isSidechain && HANDOVER.test(userText(l)));
-    const task = first ? briefId(userText(first)) : null;
-    return { file: `${dir}/${f}`, id, lines, handed: !!first, task, taskAt: task ? first.timestamp ?? null : null };
+    if (!other) try { for (const s of fs.readdirSync(sub)) if (!other && s.endsWith(".jsonl")) read(`${sub}/${s}`); } catch {}
+    const task = first?.task ?? null;
+    return { file: `${dir}/${f}`, id, lines: other ? [] : lines, handed: !!first, task, taskAt: task ? first.at : null };
   });
 }
 
@@ -165,8 +206,13 @@ const briefPathId = (t) => /(?:^|\/)([A-Z]{1,4}\d+[a-z]?)-[^/]*\.md$/.exec(Strin
  * with no handover in its transcript (an opening prompt replaced with PROMPT=) takes its task from the registry
  * (core/sessions.mjs): the conversation recorded for it in `history`, else, for a session with no handover at all, the
  * live member whose worktree it's in, opened before the session's first line.
+ *
+ * Only what stats reads is kept, a session at a time (T430): `task` (report.sh's done) keeps that task's sessions'
+ * lines and stops reading a session at a handover naming another; `keep(session)` (the backfill's) says whose lines to
+ * keep once a session is read. A session not kept is still listed, with its task and no lines; one read through also
+ * keeps its `span` (first and last times), one `task` cut off at its handover has none.
  */
-export function teamSessions({ team, trees = [], root = os.homedir() + "/.claude/projects", registry = [], history = {} }) {
+export function teamSessions({ team, trees = [], root = os.homedir() + "/.claude/projects", registry = [], history = {}, task = null, keep = null }) {
   const dirs = new Map(); // transcript folder -> who
   const prefix = team ? transcriptDir(team, root) + "-" : null;
   let names = [];
@@ -175,7 +221,7 @@ export function teamSessions({ team, trees = [], root = os.homedir() + "/.claude
   for (const t of trees) dirs.set(transcriptDir(t, root), path.basename(t));
   const recorded = new Map(Object.values(history).flat().filter(h => h?.session).map(h => [h.session, h.task]));
   const out = [];
-  for (const [dir, who] of dirs) for (const s of sessions(dir)) {
+  for (const [dir, who] of dirs) for (const s of sessions(dir, { lean: true, task })) {
     if (!s.task) {
       // Claude Code's first lines (custom-title, agent-name, mode) carry no time: the session starts at its first timed line
       const start = s.lines.find(l => l.timestamp)?.timestamp ?? null;
@@ -185,7 +231,14 @@ export function teamSessions({ team, trees = [], root = os.homedir() + "/.claude
       const id = briefPathId(recorded.get(s.id)) ?? (e ? briefPathId(e.task) : null);
       if (id) { s.task = id; s.taskAt = start; }
     }
-    out.push({ ...s, who });
+    const one = { ...s, who };
+    if ((task && one.task !== task) || (keep && !keep(one))) {
+      // its first and last times stay, so the backfill still sees whose done lines fall inside it (byDoneLines)
+      const ts = one.lines.map(l => l.timestamp).filter(Boolean).sort();
+      if (ts.length) one.span = [ts[0], ts.at(-1)];
+      one.lines = [];
+    }
+    out.push(one);
   }
   return out;
 }
@@ -227,7 +280,7 @@ export function byDoneLines(all, inbox) {
   const moved = [];
   const out = all.map(s => {
     if (!s.task) return s;
-    const ts = s.lines.map(l => l.timestamp).filter(Boolean).sort();
+    const ts = s.span ?? s.lines.map(l => l.timestamp).filter(Boolean).sort();
     const ids = new Set(inbox.filter(l => l.who === s.who && l.kind === "done" && l.at >= ts[0] && l.at <= ts.at(-1)).map(l => leadingId(l.text)).filter(Boolean));
     const [to] = ids;
     if (ids.size !== 1 || to === s.task) return s;
@@ -263,6 +316,14 @@ export function backfill({ codes, statsDir, inboxDir, all: given, recorded = new
   return { wrote, kept, missed, moved };
 }
 
+/** The backfill's `keep` for teamSessions: a session whose lines a card it will write needs (a card without stats, every
+ *  card with `force`), its task taken as its done lines say (byDoneLines), so the rest are dropped as they're read. */
+export function backfillKeep({ codes, statsDir, inboxDir, force = false }) {
+  const need = new Set(codes.filter(id => force || !fs.existsSync(`${statsDir}/${id}.json`)));
+  const inbox = readInbox(inboxDir).filter(l => l.kind === "done");
+  return (s) => !!s.task && need.has(byDoneLines([s], inbox).all[0].task);
+}
+
 /** "2h 10m", "35m", "40s". */
 export function duration(ms) {
   if (ms < 59_500) return `${Math.round(ms / 1000)}s`;
@@ -282,14 +343,14 @@ async function main() {
   const trees = (board.people ?? []).map(p => P.treeAt(p.tree)).filter(Boolean);
   const root = process.env.RINGMASTER_CLAUDE_PROJECTS || os.homedir() + "/.claude/projects";
   const reg = readJson(P.STATE + "/sessions.json", {});
-  const all = () => teamSessions({ team: P.TEAM, trees, root, registry: reg.members ?? [], history: reg.history ?? {} });
+  const all = (o) => teamSessions({ team: P.TEAM, trees, root, registry: reg.members ?? [], history: reg.history ?? {}, ...o });
   if (cmd === "done") {
     // report.sh's done: a card that keeps no stats says so on stdout and exits 3, so report.sh prints it as a failure
     const [name, text] = args;
     const now = board.people?.find(p => String(p.who).split(" ")[0] === name)?.now ?? "";
     const id = leadingId(text) ?? taskIds(text)[0] ?? leadingId(now) ?? taskIds(now)[0];
     if (!id) { console.log("no task ID in the done line or your `now`"); process.exit(3); }
-    const s = taskStats(id, all(), { until: new Date().toISOString() });
+    const s = taskStats(id, all({ task: id }), { until: new Date().toISOString() });
     if (!s) { console.log(`no session of yours was handed ${id} (none of your transcripts names its brief)`); process.exit(3); }
     writeJson(`${statsDir}/${id}.json`, s);
     console.log(`stats: ${id} ${duration(s.wallMs)} (${duration(s.activeMs)} active) · ${tokensShort(sum(s.tokens))} tokens · ${s.cost === null ? "cost unknown" : "$" + s.cost.toFixed(2)}`);
@@ -297,7 +358,7 @@ async function main() {
     const dry = args.includes("--dry"), force = args.includes("--force");
     const codes = mergedCodes({ releases: readJson(P.DATA + "/releases.json", []), done: board.done ?? [] });
     const recorded = new Set(Object.values(reg.history ?? {}).flat().map(h => briefPathId(h?.task)).filter(Boolean));
-    const r = backfill({ codes, statsDir, inboxDir: P.INBOX, all: all(), recorded, force, dry });
+    const r = backfill({ codes, statsDir, inboxDir: P.INBOX, all: all({ keep: backfillKeep({ codes, statsDir, inboxDir: P.INBOX, force }) }), recorded, force, dry });
     console.log(`${codes.length} merged cards. ${dry ? "Would write" : "Wrote"} ${r.wrote.length}${dry ? "" : " to " + P.rel(statsDir)}, ${r.kept.length} already had stats${force ? "" : " (--force writes them again)"}, ${r.missed.length} can't be:`);
     for (const w of r.wrote) console.log(`  ${w.id} (${w.stats.members.join(", ")}): ${duration(w.stats.wallMs)}, ${duration(w.stats.activeMs)} active, ${tokensShort(w.stats.tokens.output)} out, ${tokensShort(w.stats.tokens.fresh)} fresh in, ${w.stats.cost === null ? "cost unknown" : "$" + w.stats.cost.toFixed(2)}${w.stats.note ? " — " + w.stats.note : ""}`);
     for (const m of r.moved) console.log(`  (${m.who}'s session was handed ${m.from}'s brief, but its done lines are ${m.to}'s: counted for ${m.to})`);

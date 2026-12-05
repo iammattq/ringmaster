@@ -577,7 +577,9 @@ export function agentOf(p: Person, state: BoardState, live: Live | null) {
   const done = !blocked && !waiting && !asked && line?.kind === 'done';
   // parked by the PM on purpose (T101): held or waiting, idle, never silent
   const parked = !blocked && !waiting && !asked && !done && word === 'parked' ? w?.parked ?? p.park ?? 'held' : '';
-  const ring: RingState = done || parked ? 'idle' : word === 'silent' || word === 'stopped' ? 'silent' : (turn ?? (moving || word === 'active')) || !!w?.busy || (proc?.n ?? 0) > 0 ? 'active' : 'idle';
+  // compacting its conversation (T446): working, one plain line, never waiting on anyone
+  const compacting = !blocked && !waiting && !asked && !done && word === 'compacting';
+  const ring: RingState = done || parked ? 'idle' : word === 'silent' || word === 'stopped' ? 'silent' : compacting || (turn ?? (moving || word === 'active')) || !!w?.busy || (proc?.n ?? 0) > 0 ? 'active' : 'idle';
   // the task: "B3: the settings page" → B3 and its title; "T23 · T29: …" → both codes. The codes themselves are the
   // server's (progress.members: the member's brief, then the run its line starts with), not the PM's wording
   const m = /^((?:[A-Z]{1,4}\d+[a-z]?\s*(?:[·,+&/]|and)?\s*)+):\s*(.*)$/.exec(p.now ?? '');
@@ -589,7 +591,7 @@ export function agentOf(p: Person, state: BoardState, live: Live | null) {
   const since = onItSince(pm ? [] : codes, state.progress?.started, p.since, stages.map(x => x.s));
   // what it waits on (T187): the server's reading (core/board/waiting.mjs), for its box
   const wait = state.waiting?.[who];
-  return { who, p, since, codes, stages, line, w, s, nowS, wait, tree, proc, pm, moving, turn, lastChange, word, blocked, waiting, asked, done, parked, ring, ticket, title, version, agents: pm ? state.watch?.agents ?? [] : [], slots: (state.watch?.slots ?? []).filter(x => pm || x.member === who), codex: codexLine(codes, state.watch?.codex), allowance: w?.allowance || null, next: p.next?.length ?? 0 };
+  return { who, p, since, codes, stages, line, w, s, nowS, wait, tree, proc, pm, moving, turn, lastChange, word, blocked, waiting, asked, done, parked, compacting, ring, ticket, title, version, agents: pm ? state.watch?.agents ?? [] : [], slots: (state.watch?.slots ?? []).filter(x => pm || x.member === who), codex: codexLine(codes, state.watch?.codex), allowance: w?.allowance || null, next: p.next?.length ?? 0 };
 }
 export type Agent = ReturnType<typeof agentOf>;
 
@@ -610,11 +612,13 @@ export function codexLine(codes: string[], codex: Watch['codex'], now = Date.now
 /** Exceptions first (waiting on you, then blocked, then silent), then the rest in the PM's order. */
 export const rank = (a: Agent) => (a.waiting ? 0 : a.blocked ? 1 : a.ring === 'silent' ? 2 : 3);
 
+/** A compacting member's line (T446), on its card and in its dialog. */
+const COMPACTING = 'Compacting its conversation';
 /** An agent's status: an exception first (waiting on you, blocked), else its ring. */
 export const agentStatus = (a: Agent): Status => (a.waiting ? 'you' : a.blocked ? 'blocked' : a.ring);
 /** …and its word, for the glyph's name and the dialog's head. */
 export const agentWord = (a: Agent) =>
-  a.waiting ? 'Waiting on you' : a.blocked ? 'Blocked' : a.done ? 'Done, waiting on review' : a.parked ? `Parked: ${a.parked}` : a.ring === 'silent' ? `Silent${a.w?.lastSeen ? ' ' + formatSpan(secondsSince(a.w.lastSeen)) : ''}` : a.ring === 'active' ? (a.w?.job ? a.w.job[0]!.toUpperCase() + a.w.job.slice(1) : 'Active') : 'Idle';
+  a.waiting ? 'Waiting on you' : a.blocked ? 'Blocked' : a.done ? 'Done, waiting on review' : a.parked ? `Parked: ${a.parked}` : a.compacting ? COMPACTING : a.ring === 'silent' ? `Silent${a.w?.lastSeen ? ' ' + formatSpan(secondsSince(a.w.lastSeen)) : ''}` : a.ring === 'active' ? (a.w?.job ? a.w.job[0]!.toUpperCase() + a.w.job.slice(1) : 'Active') : 'Idle';
 
 /**
  * Watch (T289: a member running hidden, in tmux, shows its screen, read-only), in the top row right after the codes
@@ -641,7 +645,8 @@ export function AgentFace({ a, state, onOpenCard, category, onWatch }: { a: Agen
         after={onWatch && <WatchButton who={a.who} onWatch={onWatch} />} right={a.since || a.version || category ? <>{category && <CategoryLabel {...category} />}<Version v={a.version} />{a.since && <span><RelativeTime at={a.since} /></span>}</> : null} />
       <h3 className="title" data-card-title>{a.title}</h3>
       {a.stages.map(x => <Strip key={x.code} s={x.s} code={a.stages.length > 1 ? x.code : undefined} />)}
-      {!a.waiting && !a.blocked && !a.asked && a.line && a.line.kind !== 'done' && a.line.kind !== 'answer' && <Line text={a.line.text.replace(/^[A-Z]+\d+ /, '')} />}
+      {a.compacting ? <p className="body" data-compacting="">{COMPACTING}</p>
+        : !a.waiting && !a.blocked && !a.asked && a.line && a.line.kind !== 'done' && a.line.kind !== 'answer' && <Line text={a.line.text.replace(/^[A-Z]+\d+ /, '')} />}
       {a.codex && <p className="type-caption text-[var(--color-text-muted)]" data-codex="">{a.codex}</p>}
       {a.allowance && <p className="type-caption text-[var(--color-text-muted)]" data-allowance="">{a.allowance}</p>}
       {a.wait ? <WaitBox wait={a.wait} state={state} silenced={a.wait.key ? state.silences?.[a.wait.key] : undefined} onOpenCard={onOpenCard} /> : <>
@@ -665,6 +670,7 @@ export function AgentDetails({ a }: { a: Agent }) {
     : a.word === 'at a prompt' ? 'At a permission prompt'
     : a.waiting ? <>Waiting on you · asked <N><RelativeTime at={a.line!.at} /></N> ago</>
     : a.asked ? <>Asked the PM <N><RelativeTime at={a.line!.at} /></N> ago</>
+    : a.compacting ? COMPACTING
     : a.pm && (a.turn ?? a.moving) ? 'Active, mid-turn'
     : a.word[0]!.toUpperCase() + a.word.slice(1);
   const rows: [string, ReactNode][] = [

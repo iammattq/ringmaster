@@ -15,11 +15,17 @@
 //
 // Breakages (T180, M3): a merged fix's area and what it fixes (`ringmaster done` and `ringmaster merge`, which refuse a
 // fix without --area), and each incident as it's raised (core/suite.mjs: main red; core/watchdog.mjs: a stuck PM, a
-// member alarm, board restarts; core/board/server.mjs: a page's error report).
+// member alarm, board restarts; core/board/server.mjs: a page's error report; core/board/actions.mjs: a run item answered
+// Done whose verify failed, T434).
 //
 //   {at, kind: "repair", code, area, fixes, line}     fixes: the code it repairs, "old", or null
 //   {at, kind: "incident", area, what, type?}        type (T376): INCIDENT_TYPES; one logged before it is read from
 //                                                     its words (incidentType)
+//
+// Starts (T435): each card taken off the queue (`ringmaster next take`); a card held --after others that were all done
+// carries the minutes from the last one's done to its take, and those cards.
+//
+//   {at, kind: "started", code, holdMins?, after?}
 //
 // Pull requests (T321): each merge PR on the dev repository opened, merged and closed (core/pr.mjs); the board counts
 // them per day, week and month (core/board/prs.mjs).
@@ -76,6 +82,7 @@ export const REFUSAL_RULES = {
   "no-category": "a queued card with no category",
   "queued-no-reason": "a queued card waiting with no hold",
   "hold-drift": "a hold's reason names cards its --after doesn't list",
+  "hold-ready": "a held card whose --after cards are all done, neither started nor held again since",
   "look-gate": "a look on the board fails its gate",
   "doorbell-behind": "the doorbell runs an older harness version",
   "project-guard": "a project's own stop check (config extraGuards)",
@@ -102,6 +109,7 @@ export const REFUSAL_RULES = {
   "bare-codex": "codex exec outside ringmaster codex",
   "agents-folder": "an agy member writing its .agents/ folder",
   "sets-pm-env": "a member setting RINGMASTER_PM",
+  "member-done": "a member running ringmaster done, the PM's",
   "unbounded-wait": "a wait with no end",
   "pm-runs-checks": "the PM running tests or a typecheck",
   "laptop-nested": "a laptop-slot run inside ringmaster laptop",
@@ -183,7 +191,7 @@ export const repairEvent = (line, code, { area, fixes, category }) => ({ kind: "
 export const incident = (dataDir, area, what, type) => append(dataDir, { kind: "incident", area, what, ...(type ? { type } : {}) });
 
 /** An incident's kinds (T376, T375: one sum said nothing): they mean different things and move for different reasons. */
-export const INCIDENT_TYPES = ["main-red", "board-restart", "page-error", "member-alarm", "pm-stuck", "other"];
+export const INCIDENT_TYPES = ["main-red", "board-restart", "page-error", "member-alarm", "pm-stuck", "run-verify-failed", "other"];
 /** Incident `e`'s type: its own, else read from its words (the ones logged before types were). */
 export function incidentType(e) {
   if (INCIDENT_TYPES.includes(e?.type)) return e.type;
@@ -303,7 +311,7 @@ export const WATCH_SIGNALS = {
   "check minutes": { what: "minutes of checks run (heavy's suite and repeat runs)" },
   "rerun-pass": { what: "checks that went green on a rerun of the same tree (unsteady tests)" },
   repair: { what: "fixes merged (repair events); repair <area>: that area's", args: () => AREAS },
-  incident: { what: "alarms: main red, board restarts, page errors, silent members, a stuck PM (incident events); incident <type>: that type's", args: () => INCIDENT_TYPES },
+  incident: { what: "alarms: main red, board restarts, page errors, silent members, a stuck PM, a run item's failed check (incident events); incident <type>: that type's", args: () => INCIDENT_TYPES },
   "answered minutes": { what: "the designer's answer time: the median minutes from asked to answered", perCard: false },
 };
 /** A change's result once its week is up; "waiting" until then. */
@@ -313,7 +321,8 @@ export const WATCH_DAYS = 7;
 
 /** Signal `text` in its plain form ("back conflict"), or null when it isn't one of WATCH_SIGNALS (with its word). */
 export function parseSignal(text) {
-  const t = String(text ?? "").replace(/[`*]/g, "").trim().toLowerCase().replace(/\s+/g, " ");
+  // a bracketed word is the word (T438): "back [designer]" is "back designer", copied from an old signal list
+  const t = String(text ?? "").replace(/[`*]/g, "").replace(/\[([^\]]*)\]/g, "$1").trim().toLowerCase().replace(/\s+/g, " ");
   if (Object.hasOwn(WATCH_SIGNALS, t)) return t;
   const m = /^(\S+) (\S+)$/.exec(t);
   const s = m && Object.hasOwn(WATCH_SIGNALS, m[1]) ? WATCH_SIGNALS[m[1]] : null;
@@ -335,15 +344,34 @@ export function readWatch(text) {
   if (/^</.test(m[1].trim())) return { signals: [], bad: [] };
   const end = FIELD_AFTER.exec(m[1]);
   const value = (end ? m[1].slice(0, end.index) : m[1]).trim().replace(/\.$/, "");
-  const words = value.split(/[,;]/).map(w => w.trim()).filter(Boolean);
+  // T438: a note after a signal isn't part of it: "(aim: none, …)" goes whole (an unclosed one to the end), then each
+  // word ends at an "aim:", a dash or an ellipsis ("back designer — aim: none", "back [designer] … aim: none")
+  const notes = [];
+  const pieces = value.replace(/\([^)]*(?:\)|$)/g, n => `\u0001${notes.push(n) - 1}\u0002`).split(/[,;]/);
   const signals = [], bad = [];
-  // the template's placeholder ("<signal>") is no signal and no mistake: the line isn't filled in yet
-  for (const w of words.filter(x => !/^<[^>]*>$/.test(x))) { const s = parseSignal(w); if (s) { if (!signals.includes(s)) signals.push(s); } else bad.push(w); }
+  for (const piece of pieces) {
+    const said = piece.replace(/\u0001(\d+)\u0002/g, (_, i) => notes[i]).trim().replace(/\.$/, "");
+    const w = piece.replace(/\u0001\d+\u0002/g, " ").split(/\baim:|\s[-–—]+\s|…|\.\.\./i)[0].trim().replace(/\.$/, "").trim();
+    if (!w) continue;
+    // a placeholder ("<signal>", "back <why>") is no signal and no mistake: the line isn't filled in yet; any other
+    // "<word>" is the word ("back <designer>")
+    const angled = [...w.matchAll(/<([^>]*)>/g)].map(a => a[1].trim().toLowerCase());
+    if (angled.length && angled.every(a => PLACEHOLDERS.includes(a))) continue;
+    const s = parseSignal(w.replace(/<([^>]*)>/g, "$1"));
+    // a note that held the signal's word ("back (designer)") leaves a bare signal that counts more than was meant:
+    // said, never kept
+    const bare = s && w !== said && WATCH_SIGNALS[s]?.args;
+    if (s && !bare) { if (!signals.includes(s)) signals.push(s); } else bad.push(said);
+  }
   return { signals, bad };
 }
 
-/** The signal list in words, for a warning or the playbook: "refused <rule>, back <why>, check minutes, …". */
-export const signalNames = () => Object.entries(WATCH_SIGNALS).map(([k, s]) => (s.args ? `${k} [${k === "refused" ? "rule" : k === "back" ? "why" : k === "repair" ? "area" : "type"}]` : k)).join(", ");
+/** The placeholder names in the signal list and the template ("back <why>"): a "<…>" holding one isn't filled in. */
+const PLACEHOLDERS = ["why", "rule", "area", "type", "signal"];
+
+/** The signal list in words, for a warning or the playbook: "refused <rule>, back <why>, check minutes, …"; the
+ *  placeholders in the template's "<…>", so a copy left as it is reads as unfilled, never as a signal (T438). */
+export const signalNames = () => Object.entries(WATCH_SIGNALS).map(([k, s]) => (s.args ? `${k} <${k === "refused" ? "rule" : k === "back" ? "why" : k === "repair" ? "area" : "type"}>` : k)).join(", ");
 
 /** The watched changes whose week is up at `now` (ms) with a signal not yet compared: [{ code, signal, merged, merge }],
  *  from the log's `events`. */

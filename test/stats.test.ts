@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs
-import { backfill, briefId, doneCode, measure, mergedCodes, PRICES, replyCost, taskIds, taskStats, teamSessions, transcriptDir } from "../core/stats.mjs";
+import { backfill, backfillKeep, briefId, doneCode, measure, mergedCodes, PRICES, replyCost, sessions, taskIds, taskStats, teamSessions, transcriptDir } from "../core/stats.mjs";
 
 const T0 = Date.parse("2026-11-23T05:00:00.000Z");
 const at = (s: number) => new Date(T0 + s * 1000).toISOString();
@@ -181,6 +181,76 @@ describe("sessions on disk", () => {
     const r = backfill({ codes: ["MP1", "T46"], statsDir: dir + "/stats", inboxDir: dir + "/inbox", all: teamSessions({ team: "/p/team", root: dir + "/projects" }), dry: true });
     expect(r.moved).toEqual([{ who: "eng1", from: "T46", to: "MP1" }]);
     expect(r.wrote.map((w: { id: string; stats: { members: string[]; tokens: { output: number } } }) => [w.id, w.stats.members, w.stats.tokens.output])).toEqual([["MP1", ["eng1"], 10], ["T46", ["eng2"], 20]]);
+  });
+
+  it("done keeps only its task's sessions, a session handed another task read no further than its handover (T430)", () => {
+    put("/p/team/eng1", "a", session());
+    // eng2's session was handed T8: its later lines (one a handover naming T9) are never read
+    put("/p/team/eng2", "b", [pm(100, "Your task is T8: other"), reply(160, "o1", "claude-opus-5-5", { input_tokens: 999, output_tokens: 999 }), pm(200, "Your task is T9: no")]);
+    put("/p/team/eng3", "c", [{ type: "user", timestamp: at(5), message: { role: "user", content: "hello" } }, reply(10, "q1", "claude-opus-5-5", { input_tokens: 1, output_tokens: 1 })]);
+    const full = teamSessions({ team: "/p/team", root: dir + "/projects" });
+    const only = teamSessions({ team: "/p/team", root: dir + "/projects", task: "T9" });
+    const shape = (all: { who: string; task: string; lines: unknown[] }[]) => all.map(s => `${s.who}:${s.task}:${s.lines.length}`).sort();
+    expect(shape(only)).toEqual(["eng1:T9:8", "eng2:T8:0", "eng3:null:0"]);
+    // a handover naming no card (a review's brief) is read through: the registry's history may give it the task
+    put("/p/team/eng4", "e", [...opened(300, "T9R-review.md"), reply(360, "v1", "claude-opus-5-5", { input_tokens: 1, output_tokens: 1 })]);
+    const history = { eng4: [{ session: "e", task: "private/tasks/T9-thing.md" }] };
+    const e = teamSessions({ team: "/p/team", root: dir + "/projects", task: "T9", history }).find((s: { who: string }) => s.who === "eng4");
+    expect([e.task, e.taskAt, e.lines.length]).toEqual(["T9", at(300), 4]);
+    fs.rmSync(transcriptDir("/p/team/eng4", dir + "/projects"), { recursive: true });
+    expect(taskStats("T9", only, { until: at(3600), now: new Date(0) })).toEqual(taskStats("T9", full, { until: at(3600), now: new Date(0) }));
+    // the lines kept are the fields stats reads, nothing else
+    const r = only.find((s: { who: string }) => s.who === "eng1").lines.find((l: { type: string }) => l.type === "assistant");
+    expect(Object.keys(r).sort()).toEqual(["isSidechain", "message", "timestamp", "type", "uuid"]);
+    expect(Object.keys(r.message).sort()).toEqual(["id", "model", "usage"]);
+  });
+
+  it("reads a transcript a line at a time: long lines across reads, a last line with no newline, multi-byte text (T430)", () => {
+    const d = transcriptDir("/p/team/eng1", dir + "/projects");
+    fs.mkdirSync(d, { recursive: true });
+    const big = { type: "user", timestamp: at(30), message: { role: "user", content: "é😀".repeat(700_000) } };
+    fs.writeFileSync(`${d}/a.jsonl`, [pm(0, "Your task is T9: x"), big, reply(60, "m1", "claude-opus-5-5", { input_tokens: 1, output_tokens: 2 })].map(l => JSON.stringify(l)).join("\n"));
+    const [s] = sessions(d);
+    expect(s.task).toBe("T9");
+    expect(s.lines.map((l: { timestamp: string }) => l.timestamp)).toEqual([at(0), at(30), at(60)]);
+    expect(s.lines[1].message.content).toBe(big.message.content);
+  });
+
+  it("reads a CRLF transcript, gives an empty file no lines, and skips a folder named *.jsonl (T430)", () => {
+    const d = transcriptDir("/p/team/eng1", dir + "/projects");
+    fs.mkdirSync(`${d}/dir.jsonl`, { recursive: true });
+    fs.writeFileSync(`${d}/crlf.jsonl`, [pm(0, "Your task is T9: x"), reply(60, "m1", "claude-opus-5-5", { input_tokens: 1, output_tokens: 2 })].map(l => JSON.stringify(l)).join("\r\n") + "\r\n");
+    fs.writeFileSync(`${d}/empty.jsonl`, "");
+    const got = Object.fromEntries(sessions(d).map((s: { id: string; task: string; lines: unknown[] }) => [s.id, [s.task, s.lines.length]]));
+    expect(got).toEqual({ crlf: ["T9", 2], dir: [null, 0], empty: [null, 0] });
+    expect(taskStats("T9", teamSessions({ team: "/p/team", root: dir + "/projects" }), {}).tokens.output).toBe(2);
+  });
+
+  it("the backfill keeps only the sessions of the cards it will write, with the same results as reading them all (T430)", () => {
+    put("/p/team/eng1", "a", [...opened(0, "T46-member-pool.md"), reply(60, "r1", "claude-opus-5-5", { input_tokens: 1, output_tokens: 10 }), user(900)]);
+    put("/p/team/eng2", "b", [...opened(0, "T46-stacked.md"), reply(60, "r2", "claude-opus-5-5", { input_tokens: 1, output_tokens: 20 }), user(900)]);
+    put("/p/team/eng3", "c", session());
+    put("/p/team/eng4", "d", [...opened(0, "T7-done.md"), reply(60, "r4", "claude-opus-5-5", { input_tokens: 1, output_tokens: 5 })]);
+    fs.mkdirSync(dir + "/inbox");
+    fs.writeFileSync(dir + "/inbox/eng1.jsonl", JSON.stringify({ at: at(500), kind: "done", text: "MP1 member pool: done" }) + "\n");
+    fs.writeFileSync(dir + "/inbox/eng2.jsonl", JSON.stringify({ at: at(600), kind: "done", text: "T46: stacked" }) + "\n");
+    fs.mkdirSync(dir + "/stats");
+    fs.writeFileSync(dir + "/stats/T9.json", "{}");
+    for (const force of [false, true]) {
+      const args = { codes: ["MP1", "T46", "T9", "T7", "T5"], statsDir: dir + "/stats", inboxDir: dir + "/inbox", force, dry: true, now: new Date(0) };
+      const keep = backfillKeep(args);
+      const lean = teamSessions({ team: "/p/team", root: dir + "/projects", keep });
+      // T9 has stats: its session's lines go, unless forced
+      expect(lean.find((s: { who: string }) => s.who === "eng3").lines.length).toBe(force ? 8 : 0);
+      expect(backfill({ ...args, all: lean })).toEqual(backfill({ ...args, all: teamSessions({ team: "/p/team", root: dir + "/projects" }) }));
+    }
+    // a session not kept still moves to the card its done lines name: MP1 has stats, so eng1's session is dropped, and T46
+    // stays eng2's alone
+    fs.writeFileSync(dir + "/stats/MP1.json", "{}");
+    const args = { codes: ["MP1", "T46"], statsDir: dir + "/stats", inboxDir: dir + "/inbox", dry: true, now: new Date(0) };
+    const r = backfill({ ...args, all: teamSessions({ team: "/p/team", root: dir + "/projects", keep: backfillKeep(args) }) });
+    expect(r.moved).toEqual([{ who: "eng1", from: "T46", to: "MP1" }]);
+    expect(r.wrote.map((w: { id: string; stats: { members: string[] } }) => [w.id, w.stats.members])).toEqual([["T46", ["eng2"]]]);
   });
 
   it("report.sh done keeps the task's stats in <data>/stats/<ID>.json", () => {

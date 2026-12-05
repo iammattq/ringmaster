@@ -27,7 +27,8 @@ describe("team-settings.json allow list", () => {
     }
     expect(allow).not.toContain("Bash(ringmaster *)");
     // ringmaster codex is the one other ringmaster subcommand allowed (T313): its own gate and budget refuse it
-    expect(allow.filter((r) => r.startsWith("Bash(ringmaster ")).sort()).toEqual(["Bash(ringmaster codex *)", "Bash(ringmaster report *)"]);
+    // and ringmaster previews publish alone of previews (T433): a member publishes its own card's study page
+    expect(allow.filter((r) => r.startsWith("Bash(ringmaster ")).sort()).toEqual(["Bash(ringmaster codex *)", "Bash(ringmaster previews publish *)", "Bash(ringmaster report *)"]);
     expect(allow.some((r) => /^Bash\(ringmaster:?\*?\)?$/.test(r))).toBe(false);
   });
 
@@ -35,8 +36,19 @@ describe("team-settings.json allow list", () => {
     expect(allow).toContain("Bash(ringmaster codex *)");
   });
 
-  it("is exactly the 17 rules, and keeps the hooks", () => {
-    expect(allow).toHaveLength(17);
+  it("lets members publish their own study page without a prompt (T433, D-T262fixes)", () => {
+    expect(allow).toContain("Bash(ringmaster previews publish *)");
+    expect(allow).not.toContain("Bash(ringmaster previews *)");
+  });
+
+  it("tells a member about its card's stop as every session starts (T433): member-notes on SessionStart", () => {
+    const at = (m: string) => JSON.stringify(settings.hooks.SessionStart.find((h: { matcher: string }) => h.matcher === m));
+    expect(at("compact")).toContain("core/member-notes.mjs");
+    expect(at("startup|resume|clear")).toContain("core/member-notes.mjs");
+  });
+
+  it("is exactly the 18 rules, and keeps the hooks", () => {
+    expect(allow).toHaveLength(18);
     expect(settings.hooks.PermissionRequest).toBeDefined();
   });
 });

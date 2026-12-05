@@ -194,6 +194,69 @@ cat ${dir}/print
       expect(tick({ RINGMASTER_CLAUDE_PROJECTS: dir + "/cp" }).runs[0].title).toBe("eng1 waiting for permission: check its window");
     });
 
+    it("a member compacting (T446): compacting, not at a prompt, and no alarm; a pending call is still a prompt; over once the compaction lands", async () => {
+      const t = tree("eng1", 40);
+      write(data("team-status.json"), { people: [{ who: "eng1", tree: t, now: "T446 step 2: the watchdog" }] });
+      const pid = session(t);
+      write(dir + "/machine.json", { promptStates: dir + "/states" });
+      // the desktop hook's record reads waiting, as on another project's eng3 (2026-12-04)
+      write(dir + "/states/claude-s1.json", { id: "s1", cwd: t, pid, state: "waiting" });
+      const file = `${dir}/cp/${t.replace(/[^A-Za-z0-9]/g, "-")}/s1.jsonl`;
+      const ts = (ago: number) => new Date(Date.now() - ago * 1000).toISOString();
+      const line = (o: object, ago: number) => JSON.stringify({ ...o, timestamp: ts(ago) });
+      const use = (id: string, command: string, ago: number) => line({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command } }] } }, ago);
+      const result = (id: string, ago: number) => line({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id }] } }, ago);
+      // its last call answered, then PreCompact stamped the latch (core/member-cap.mjs); a line with no stamp may follow
+      write(file, [use("a", "ls", 90), result("a", 85), JSON.stringify({ type: "last-prompt" })].join("\n") + "\n");
+      write(state + "/member-cap/eng1.json", { session: "s1", asked: true, at: Date.now() - 100_000, compacting: Date.now() - 80_000 });
+      await new Promise(r => setTimeout(r, 100));
+      const cp = { RINGMASTER_CLAUDE_PROJECTS: dir + "/cp" };
+      let w = tick(cp);
+      expect(w.people.eng1).toMatchObject({ state: "compacting", alive: true });
+      expect(w.runs).toEqual([]);
+      // silent past 15 minutes while compacting: still no alarm
+      write(state + "/member-cap/eng1.json", { session: "s1", compacting: Date.now() - 10 * 60_000 });
+      write(file, [use("a", "ls", 25 * 60), result("a", 25 * 60)].join("\n") + "\n");
+      w = tick(cp);
+      expect(w.people.eng1.state).toBe("compacting");
+      expect(w.runs).toEqual([]);
+      // a call with no result is a real prompt, latch or no latch
+      write(state + "/member-cap/eng1.json", { session: "s1", compacting: Date.now() - 80_000 });
+      fs.appendFileSync(file, use("b", "git push", 85) + "\n");
+      w = tick(cp);
+      expect(w.people.eng1.state).toBe("at a prompt");
+      expect(w.runs[0].title).toBe("eng1 waiting for permission: git push");
+      // the compaction landed (its boundary stamped after the start): back to the normal reading, here the hook's prompt
+      write(file, [use("a", "ls", 90), result("a", 85), line({ type: "system", subtype: "compact_boundary" }, 2)].join("\n") + "\n");
+      expect(tick(cp).people.eng1.state).toBe("at a prompt");
+      // a stamp past 30 minutes is taken as over
+      write(file, [use("a", "ls", 40 * 60), result("a", 40 * 60)].join("\n") + "\n");
+      write(state + "/member-cap/eng1.json", { session: "s1", compacting: Date.now() - 31 * 60_000 });
+      expect(tick(cp).people.eng1.state).toBe("at a prompt");
+      // the hook done waiting, a compaction under way: compacting all the same
+      write(dir + "/states/claude-s1.json", { id: "s1", cwd: t, pid, state: "working" });
+      write(state + "/member-cap/eng1.json", { session: "s1", compacting: Date.now() - 30_000 });
+      expect(tick(cp).people.eng1.state).toBe("compacting");
+      // a stamp past 15 minutes is taken as over
+      write(state + "/member-cap/eng1.json", { session: "s1", compacting: Date.now() - 16 * 60_000 });
+      expect(tick(cp).people.eng1.state).not.toBe("compacting");
+      // a killed compaction, the member reopened 5 minutes later as s2 and at a real prompt: s1's stamp counts for nothing
+      write(state + "/member-cap/eng1.json", { session: "s1", compacting: Date.now() - 5 * 60_000 });
+      fs.rmSync(dir + "/states/claude-s1.json");
+      write(dir + "/states/claude-s2.json", { id: "s2", cwd: t, pid, state: "waiting", started: Math.floor(Date.now() / 1000) });
+      const file2 = `${dir}/cp/${t.replace(/[^A-Za-z0-9]/g, "-")}/s2.jsonl`;
+      write(file2, [use("c", "pnpm test", 30)].join("\n") + "\n");
+      w = tick(cp);
+      expect(w.people.eng1.state).toBe("at a prompt");
+      expect(w.runs[0].title).toBe("eng1 waiting for permission: pnpm test");
+      // with no hook record, the newest transcript names the live session: s2's, so s1's stamp still counts for nothing
+      // and s2's permission item reads as the prompt it is
+      fs.rmSync(dir + "/states/claude-s2.json");
+      fs.utimesSync(file, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+      write(data("decisions.json"), { decide: [], look: [], run: [{ id: `P-eng1-${process.pid}`, what: "w", commands: ["pnpm test"], member: "eng1", auto: "permission" }] });
+      expect(tick(cp).people.eng1.state).toBe("at a prompt");
+    });
+
     it("takes down a permission item whose hook is gone", () => {
       write(data("decisions.json"), { decide: [], look: [], run: [{ id: "P-eng1-999999999", what: "w", commands: ["x"], member: "eng1", auto: "permission" }, { id: "R1", what: "w", commands: ["y"] }] });
       write(data("decisions-answers.json"), { "P-eng1-999999999": "Allow" });
@@ -531,6 +594,98 @@ if (fs.existsSync(process.env.RINGMASTER_STATE + "/pc-down.json")) console.log(J
       const w = tick();
       expect(w.runs[0].what).toContain("isn't running");
       expect(w.runs[0].title).toBe("eng1 silent 40 min: check its window");
+    });
+  });
+
+  describe("a run that can't see the machine's processes (T432)", () => {
+    const blind = (extra: Record<string, string> = {}) => spawnSync("node", [CORE + "/watchdog.mjs"], { env: env({ SESSIONS_SEES: "0", HEAVY_LOCK_DIR: dir + "/locks", ...extra }), encoding: "utf8" });
+    const events = () => { try { return fs.readFileSync(data("metrics/events.jsonl"), "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
+
+    it("raises no member alarm, keeps permission items and heavy job cards, says so once, and keeps the other checks", () => {
+      write(data("team-status.json"), { people: [{ who: "eng1", tree: tree("eng1", 40), now: "T1: a task" }, { who: "eng2", tree: tree("eng2", 40) }] });
+      // a hook pid nobody can see, and a job card whose pid is gone: a seeing run takes both down
+      const ask = { id: "P-eng1-999999999", what: "w", commands: ["x"], member: "eng1", auto: "permission" };
+      write(data("decisions.json"), { decide: [], look: [], run: [ask] });
+      write(`${dir}/locks/heavy-jobs/999999999.json`, { label: "t1-suite", kind: "suite", machine: "pc", state: "running", since: new Date(Date.now() - 180 * 60000).toISOString(), tree: path.join(dir, "eng1") });
+      // a check that reads no process: still raised
+      write(path.join(repo, "watch/x.mjs"), `console.log(JSON.stringify({ id: "R-x", title: "kept" }))`);
+      config({ extraWatch: ["watch/x.mjs"] });
+      const r = blind();
+      expect(r.status).toBe(0);
+      expect(r.stderr.match(/can't see the machine's processes/g)).toHaveLength(1);
+      const w = read(data("watch.json"));
+      expect(w.runs.map((x: { id: string }) => x.id)).toEqual(["R-x"]);
+      // no tick before it: nothing to say of the members
+      expect(w.people).toEqual({});
+      expect(w.slots).toEqual([]);
+      expect(read(data("decisions.json")).run).toEqual([ask]);
+      expect(fs.readdirSync(dir + "/locks/heavy-jobs")).toEqual(["999999999.json"]);
+      expect(events()).toEqual([]);
+      // a seeing run is as before: the alarm, the item and the card come down
+      const s = spawnSync("node", [CORE + "/watchdog.mjs"], { env: env({ HEAVY_LOCK_DIR: dir + "/locks" }), encoding: "utf8" });
+      expect(s.stderr).not.toContain("can't see the machine's processes");
+      expect(read(data("watch.json")).runs.map((x: { id: string }) => x.id)).toEqual(["W-eng1", "R-x"]);
+      expect(read(data("decisions.json")).run).toEqual([]);
+      expect(fs.readdirSync(dir + "/locks/heavy-jobs")).toEqual([]);
+    });
+
+    it("carries the PM's prompt, a held slot's and /tmp's alarms, and the slots, and runs no /tmp clean-up", () => {
+      write(data("team-status.json"), { people: [] });
+      const item = (id: string) => ({ id, title: `${id} as the last tick left it`, what: "w", commands: [], auto: "watchdog" });
+      const slot = { pid: 4242, label: "t1-suite", kind: "suite", machine: "pc", since: "2026-12-04T10:00:00Z", member: "eng1" };
+      write(data("watch.json"), { at: "x", people: {}, runs: [item("W-pm-prompt"), item("W-slot-4242"), item("W-tmp"), item("R-old")], slots: [slot] });
+      // /tmp over its quota: a seeing run's clean-up would raise its own W-tmp ("/tmp is 99% full")
+      const w = (() => { expect(blind({ RINGMASTER_TMP_USAGE: "99,100" }).status).toBe(0); return read(data("watch.json")); })();
+      // R-old is a check this run makes itself (none now): not carried
+      expect(w.runs).toEqual([item("W-pm-prompt"), item("W-slot-4242"), item("W-tmp")]);
+      expect(w.slots).toEqual([slot]);
+      expect(fs.existsSync(state + "/agents.jsonl") ? fs.readFileSync(state + "/agents.jsonl", "utf8") : "").not.toContain("tmp-clean");
+      // a seeing run does clean up, and its W-tmp is its own
+      execFileSync("node", [CORE + "/watchdog.mjs"], { env: env({ RINGMASTER_TMP_USAGE: "99,100" }) });
+      const seen = read(data("watch.json"));
+      expect(seen.runs.map((r: { id: string; title: string }) => `${r.id} ${r.title}`)).toEqual([expect.stringMatching(/^W-tmp \/tmp is 99% full/)]);
+      expect(seen.slots).toEqual([]);
+    });
+
+    it("a last watch.json whose runs or slots aren't lists carries nothing and doesn't stop the tick", () => {
+      write(data("team-status.json"), { people: [] });
+      write(data("watch.json"), { at: "x", people: {}, runs: "garbled", slots: 5 });
+      expect(blind().status).toBe(0);
+      expect(read(data("watch.json"))).toMatchObject({ runs: [], slots: [] });
+    });
+
+    it("keeps the last tick's members and their alarms as they were: no incident, no alarm end, no Not now forgotten", async () => {
+      const tick = () => execFileSync("node", [CORE + "/watchdog.mjs"], { env: env() });
+      // a seeding tick with nothing up (T180, T376), then the alarms raised with a known start
+      write(data("team-status.json"), { people: [{ who: "eng1", tree: tree("eng1", 40) }, { who: "eng2", tree: tree("eng2", 40) }] });
+      tick();
+      write(data("team-status.json"), { people: [{ who: "eng1", tree: path.join(dir, "eng1"), now: "T1: a task" }, { who: "eng2", tree: path.join(dir, "eng2"), now: "T2: a task" }] });
+      tick();
+      const raised = events();
+      expect(raised.map(e => e.kind)).toEqual(["incident", "incident"]);
+      const seen = read(data("watch.json"));
+      expect(seen.runs.map((x: { id: string }) => x.id)).toEqual(["W-eng1", "W-eng2"]);
+      const { runKey } = await import(CORE + "/queue-lib.mjs");
+      write(data("watch-dismissed.json"), [runKey(seen.runs[1])]);
+      tick();
+      const before = read(data("watch.json"));
+      expect(before.runs.map((x: { id: string }) => x.id)).toEqual(["W-eng1"]);
+      const alarms = read(state + "/alarms.json"), incidentsFile = read(state + "/incidents.json");
+      // eng1 moves on to no task: a blind run doesn't take its alarm down, nor add eng2's
+      write(data("team-status.json"), { people: [{ who: "eng1", tree: path.join(dir, "eng1") }, { who: "eng2", tree: path.join(dir, "eng2"), now: "T2: a task" }] });
+      expect(blind().status).toBe(0);
+      const w = read(data("watch.json"));
+      expect(w.runs).toEqual(before.runs);
+      expect(w.people).toEqual(before.people);
+      expect(read(data("watch-dismissed.json"))).toHaveLength(1);
+      expect(read(state + "/alarms.json")).toEqual(alarms);
+      expect(read(state + "/incidents.json")).toEqual(incidentsFile);
+      expect(events()).toEqual(raised);
+      // the next seeing tick: eng1's alarm ends there, once; eng2's Not now still holds
+      tick();
+      expect(read(data("watch.json")).runs).toEqual([]);
+      expect(events().filter(e => e.kind === "alarm-end").map(e => e.id)).toEqual(["W-eng1"]);
+      expect(read(data("watch-dismissed.json"))).toHaveLength(1);
     });
   });
 

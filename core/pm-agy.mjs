@@ -29,15 +29,17 @@ import { spawnSync } from "node:child_process";
 import { patchPmState, runInteractivePm } from "./pm-interactive.mjs";
 export { patchPmState, startDoorbell, formatBellLine, sendToTmux, sanitizeTmuxPrompt } from "./pm-interactive.mjs";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agyBin, lastCheckpoint, resolveAgyModel, runClaudeHook, runGuard, transcriptOf } from "./agy-member.mjs";
-import { PROJECT, STATE } from "./paths.mjs";
+import { DATA, HARNESS, MACHINE_FILE, PROJECT, STATE, TEAM } from "./paths.mjs";
 import { pmFile } from "./pm-restart.mjs";
 import { isMain, readJson } from "./queue-lib.mjs";
 
 const CORE = path.dirname(fileURLToPath(import.meta.url));
 const PLAYBOOK = path.resolve(CORE, "..", "playbook", "PM.md");
+export const PM_SETTINGS_FILE = path.join(CORE, "settings", "agy-pm-settings.json");
 const HOOK_KEY = "ringmaster-pm";
 
 /** Extra guidance appended to PM.md when running on agy instead of Claude Code. */
@@ -50,7 +52,7 @@ You are running as Ringmaster's PM on **Antigravity CLI (\`agy\`)**, not Claude 
 - **No \`/clear\` or \`CronCreate\`**: Compaction is automatic (controlled by \`AGY_CLI_AUTO_COMPACT_OVERRIDE\`), and the 10-minute check-in runs automatically via Ringmaster's external doorbell. For a fresh restart, update \`PM-HANDOFF.md\` when asked and let the doorbell restart the session.
 - **Never edit \`.agents/hooks.json\`**: Ringmaster manages the \`ringmaster-pm\` hook entry automatically.
 - **Keep context lean**: Always \`tail -n 10\` on \`private/inbox/<member>.jsonl\` and PC suite logs instead of reading whole files.
-- **CLI quick reference** (commands touching \`~/.local/state/ringmaster\`, \`tmux\`, or GitHub network need \`BypassSandbox: true\` if blocked by the terminal sandbox):
+- **CLI quick reference** (state, harness, and team dirs are added to the sandbox automatically; only network commands like \`gh\`/\`ringmaster pr\` or \`tmux\` need \`BypassSandbox: true\` if blocked by the terminal sandbox):
   - \`ringmaster status '{"pm":"<text>","eng1":"<text>"|null}'\` (values must be strings or \`null\`)
   - \`ringmaster ask '<json>'\` (single JSON argument, not stdin)
   - \`ringmaster answer <id>\` · \`ringmaster pr open <branch>\` · \`ringmaster pr status <branch>\`
@@ -282,6 +284,86 @@ export function pmHook(event, input = {}, env = process.env) {
   return {};
 }
 
+function isInside(root, target) {
+  if (!root || !target) return false;
+  const rel = path.relative(path.resolve(root), path.resolve(target));
+  return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
+}
+
+/** Directories to add to agy's workspace sandbox via `--add-dir` for an interactive PM session:
+ *  state (`dirname(STATE)` when under `.../ringmaster/<project>`, else `STATE`), harness (`RINGMASTER_HARNESS`),
+ *  machine config dir (`dirname(MACHINE_FILE)`), and `DATA`/`TEAM` when outside `project`. */
+export function pmAddDirs({
+  project = PROJECT,
+  state = STATE,
+  harness = HARNESS,
+  data = DATA,
+  team = TEAM,
+  machineFile = MACHINE_FILE,
+  exists = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } },
+} = {}) {
+  const home = path.resolve(os.homedir());
+  const tmp = path.resolve(os.tmpdir());
+  const stateDir = state && path.basename(path.dirname(path.resolve(state))) === "ringmaster"
+    ? path.dirname(path.resolve(state))
+    : state;
+  const configDir = machineFile ? path.dirname(path.resolve(machineFile)) : "";
+  const candidates = [stateDir, harness, configDir, data, team];
+  const out = [];
+  const seen = new Set();
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const abs = path.resolve(raw);
+    if (abs === "/" || abs === home || abs === tmp || abs === "/tmp") continue;
+    if (project && (isInside(project, abs) || isInside(abs, project))) continue;
+    if (seen.has(abs)) continue;
+    if (!exists(abs)) continue;
+    seen.add(abs);
+    out.push(abs);
+  }
+  return out;
+}
+
+const hasFlag = (args, name) => args.some(a => a === name || a.startsWith(`${name}=`));
+const existingAddDirs = (args) => {
+  const dirs = new Set();
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--add-dir" && args[i + 1]) dirs.add(path.resolve(args[++i]));
+    else if (args[i].startsWith("--add-dir=")) dirs.add(path.resolve(args[i].slice("--add-dir=".length)));
+  }
+  return dirs;
+};
+
+/** Builds the `agy` CLI argument list for an interactive PM session, preserving any user overrides in `extraArgs`. */
+export function pmAgyArgs({
+  model = "",
+  extraArgs = [],
+  settingsFile = PM_SETTINGS_FILE,
+  addDirs = [],
+  hasSettings = (f) => Boolean(f) && fs.existsSync(f),
+} = {}) {
+  const args = [];
+  if (!hasFlag(extraArgs, "--mode")) args.push("--mode", "auto");
+  if (!hasFlag(extraArgs, "--settings") && hasSettings(settingsFile)) args.push("--settings", settingsFile);
+  if (model && !hasFlag(extraArgs, "--model")) args.push("--model", model);
+  const already = existingAddDirs(extraArgs);
+  for (const d of addDirs) {
+    if (!already.has(path.resolve(d))) args.push("--add-dir", d);
+  }
+  args.push(...extraArgs);
+  return args;
+}
+
+/** Resolves the PM's agy model + effort against `agy models`. */
+export function resolvePmAgyModel({ model = "", effort = "", listing = null } = {}) {
+  const rawListing = listing ?? (() => {
+    const r = spawnSync(agyBin(), ["models"], { encoding: "utf8", timeout: 60_000 });
+    return r.status === 0 ? r.stdout : "";
+  })();
+  const res = resolveAgyModel(rawListing, { model, effort });
+  return res.model || model || "";
+}
+
 export function runPm({ model = "", effort = "", extraArgs = [] } = {}) {
   const state = STATE;
   const project = PROJECT;
@@ -289,20 +371,15 @@ export function runPm({ model = "", effort = "", extraArgs = [] } = {}) {
   const compactAt = Number(limits?.compactAt) || 120_000;
 
   let resolvedModel = "";
-  if (model || effort) {
-    try { resolvedModel = resolveAgyModel({ model, effort }).model; } catch { resolvedModel = model; }
-  } else {
-    try { resolvedModel = resolveAgyModel({}).model; } catch {}
-  }
+  try { resolvedModel = resolvePmAgyModel({ model, effort }); } catch { resolvedModel = model; }
 
   installPmHooks(project, CORE);
   const pmRec = readJson(pmFile(state), {});
   const tmux = pmRec?.tmux ?? null;
   patchPmState(state, { harness: "agy", ...(resolvedModel ? { model: resolvedModel } : {}), state: "idle", since: Date.now() });
 
-  const args = [];
-  if (resolvedModel && !extraArgs.includes("--model")) args.push("--model", resolvedModel);
-  args.push(...extraArgs);
+  const addDirs = pmAddDirs({ project, state });
+  const args = pmAgyArgs({ model: resolvedModel, extraArgs, addDirs });
 
   runInteractivePm({ bin: agyBin(), args, harness: "agy", state, project, tmux,
     extraEnv: { AGY_CLI_AUTO_COMPACT_OVERRIDE: String(compactAt) }, onCleanup: () => removePmHooks(project) });

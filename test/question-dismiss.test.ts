@@ -91,3 +91,26 @@ describe("Dismiss on a question whose id another already has (another project's 
     expect(read(p.questions)[2].archived).toBeTruthy();
   });
 });
+
+describe("Dismiss on a question that never got an answer (T455)", () => {
+  const shown = () => questionsFor(p).map((q: any) => q.id);
+  it("one asked long ago with no answer can be dismissed, and a late answer doesn't bring it back", () => {
+    write(p.questions, [{ id: "Q614", at: "2026-12-02T10:00:00.000Z", text: "testing 123" }]);
+    write(p.questionAnswers, {});
+    expect(questionDismiss(p, "Q614", "2026-12-05T10:00:00.000Z")).toBe("");
+    expect(shown()).toEqual([]);
+    write(p.questionAnswers, { Q614: { at: "2026-12-05T11:00:00.000Z", text: "late" } });
+    expect(shown()).toEqual([]);
+  });
+  it("one a job may still be answering can't be dismissed", () => {
+    write(p.questions, [{ id: "Q615", at: "2026-12-05T10:00:00.000Z", text: "now" }]);
+    write(p.questionAnswers, {});
+    expect(questionDismiss(p, "Q615", "2026-12-05T10:05:00.000Z")).toBe("Q615 has no answer yet");
+    expect(shown()).toEqual(["Q615"]);
+  });
+  it("archive and read still refuse an unanswered question", () => {
+    write(p.questions, [{ id: "Q616", at: "2026-12-01T10:00:00.000Z", text: "old" }]);
+    write(p.questionAnswers, {});
+    expect(questionArchive(p, "Q616")).toBe("Q616 has no answer yet");
+  });
+});

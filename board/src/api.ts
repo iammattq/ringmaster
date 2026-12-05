@@ -2,13 +2,13 @@
 // The page never writes files; every change is an action the server applies, rings the doorbell for, and answers with
 // the new state.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActionReply, BoardAction, BoardState, DoneLine, Live, LiveMessage, PastCard, PmVitals, Releases, Run, UploadReply } from '../../core/types';
+import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, DoneLine, Live, LiveMessage, PastCard, PmVitals, Releases, Run, UploadReply } from '../../core/types';
 /** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan, its run items. */
 type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases; runs: Run[] };
 import { apply, pmAnswer } from './apply.mjs';
 import { shiftToNow } from './shift';
 import { oneCard } from '../../core/board/onecard.mjs';
-import { ACTION_TIMEOUT_MS, keepLive, LOAD_TIMEOUT_MS, lostLine, type Lost } from './connection';
+import { ACTION_TIMEOUT_MS, keepLive, LOAD_TIMEOUT_MS, lostLine, passDelta, type Lost } from './connection';
 import { silenceUntil } from '../../core/board/silence.mjs';
 
 /** The preview build (`pnpm build:demo`): a frozen snapshot, no server, actions applied in memory and lost on reload. */
@@ -66,6 +66,10 @@ async function sampleState(name: string): Promise<BoardState> {
       s.watch = { ...s.watch, runs: [warning!, ...(s.watch?.runs ?? [])] };
       s.queue = { ...s.queue, run: [...cut, ...(s.queue.run ?? [])] };
     }
+  }
+  // ?chats: the card chats (T453; e2e/fixture/card-chats.json): their briefs on the state, their threads from cardChat
+  if (name !== 'sample-site' && new URLSearchParams(location.search).has('chats')) {
+    s.cardChats = (await import('../e2e/fixture/card-chats.json')).default.briefs as unknown as BoardState['cardChats'];
   }
   // ?permission: a member's permission prompt (HF6; e2e/fixture/permission.json) first among the run items
   if (name !== 'sample-site' && new URLSearchParams(location.search).has('permission')) {
@@ -381,6 +385,8 @@ export function useBoard(): Board {
         if (refused.current) { const note = refused.current; refused.current = null; setError(e => (e === note ? null : e)); }
       }
       if (m.type === 'pulse') setLive(m.live);
+      // a card host's reply as it streams (T453): to the open card chat, never into the state
+      passDelta(m, window);
     };
     /** The first board: kept, and the socket can start; false for a reply that isn't one (the error says why). */
     const first = (s: unknown) => {
@@ -644,4 +650,18 @@ export function pastCards(): Promise<PastCard[]> {
   asked.catch(() => pasts.delete(key));
   pasts.set(key, asked);
   return asked;
+}
+
+/** A card's chat (T453, GET /api/card-chat, T451): its lines, oldest first. Rejects on a refusal or a lost link (the
+ *  chat says so and keeps what it had). The preview has the sample's (e2e/fixture/card-chats.json). */
+export async function cardChat(id: string): Promise<CardChatLine[]> {
+  if (DEMO) {
+    const all = (await import('../e2e/fixture/card-chats.json')).default as unknown as { lines: Record<string, CardChatLine[]> };
+    return all.lines[id] ?? [];
+  }
+  const p = project();
+  const r = await fetch(`/api/card-chat?${p ? `project=${encodeURIComponent(p)}&` : ''}id=${encodeURIComponent(id)}`, { signal: timeout(LOAD_TIMEOUT_MS) });
+  const reply = (await r.json()) as CardChatReply;
+  if (!reply.ok) throw new Error(reply.error);
+  return Array.isArray(reply.lines) ? reply.lines : [];
 }
