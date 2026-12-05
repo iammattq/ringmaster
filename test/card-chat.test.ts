@@ -1,0 +1,495 @@
+// T451: the card chat engine. Each card has a chat with its host (core/card-chat.mjs): a read-only Sonnet that answers
+// from a card sheet built by script just before each turn (the asker on a job with `card` set, core/asker.mjs), its
+// reply streamed (stream-json) to <state>/asker/stream/<ID>.json and saved on the card's thread. Claude is stubbed
+// throughout: a stubbed call, or a fake binary that prints a stream.
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { answer, callClaude, claudeArgs, CARD_PROMPT_FILE, JOB_MS, KIND_ASK, PROMPT_FILE, replyAsk, sessionsFile, streamParser, threadSession } from "../core/asker.mjs";
+import { CAPS, FAILED_TEXT, SHEET_MAX, WAIT_MS, appendLine, cap, cardChats, cardJob, cardSheet, changedParts, chatFile, keepSent, memberOf, send, sentFile, sentParts, settle, sheetParts, streamFile, thread } from "../core/card-chat.mjs";
+import { projectPaths } from "../core/paths.mjs";
+
+let dir: string, root: string;
+let p: ReturnType<typeof projectPaths>;
+const NOW = "2026-12-05T15:00:00.000Z";
+const put = (f: string, v: unknown) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof v === "string" ? v : JSON.stringify(v)); };
+const lines = (f: string, l: unknown[]) => put(f, l.map(x => JSON.stringify(x)).join("\n") + "\n");
+const data = (rel: string) => path.join(p.data, rel);
+const g = (...a: string[]) => execFileSync("git", ["-C", root, ...a], { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "t451-"));
+  root = path.join(dir, "proj");
+  put(path.join(root, ".ringmaster/config.json"), { name: "t451-proj" });
+  vi.stubEnv("RINGMASTER_STATE_ROOT", path.join(dir, "state"));
+  p = projectPaths(root);
+});
+afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+/** A building card: T7 taken, briefed, eng2 on t7-rim with two commits, its inbox, a transcript, a decide naming it. */
+function building() {
+  g("init", "-q", "-b", "main");
+  g("commit", "-q", "--allow-empty", "-m", "start");
+  g("checkout", "-q", "-b", "t7-rim");
+  put(path.join(root, "rim.css"), ".rim { color: white }\n");
+  g("add", "rim.css"); g("commit", "-q", "-m", "T7 step 1: the rim");
+  g("checkout", "-q", "main");
+  put(data("taken.json"), [{ id: "T7", text: "the rim should glow", at: "2026-12-05T10:00:00.000Z", category: "feature" }]);
+  put(data("tasks/T7-rim.md"), "# T7: The rim glows\n\nTarget: a white rim.\n");
+  lines(data("inbox/eng2.jsonl"), [
+    { at: "2026-12-04T09:00:00.000Z", kind: "progress", text: "T3 step 1: an older card" },
+    { at: "2026-12-05T10:01:00.000Z", kind: "progress", text: "T7 started", branch: "t7-rim" },
+    ...[1, 2, 3, 4, 5, 6].map(n => ({ at: `2026-12-05T10:0${n + 1}:00.000Z`, kind: "progress", text: `T7 step ${n}: part ${n}`, commit: "abc" })),
+    { at: "2026-12-05T10:09:00.000Z", kind: "question", text: "T7: white or cream?" },
+    { at: "2026-12-05T10:10:00.000Z", kind: "done", text: "T7: the rim glows", branch: "t7-rim" },
+    { at: "2026-12-05T10:11:00.000Z", kind: "answer", text: "T7 review round 1: thicker", back: true, branch: "t7-rim" },
+  ]);
+  lines(data("inbox/eng3.jsonl"), [{ at: "2026-12-05T10:05:00.000Z", kind: "progress", text: "T8 step 1: not ours" }]);
+  put(data("decided.md"), "# Decided\n\n- D-T7 · 2026-12-05 · The rim: white? — White\n- D-T70 · 2026-12-05 · Another card — no\n");
+  put(data("decisions.json"), { decide: [{ id: "D-T7b", title: "Cream for T7?", q: "Cream?" }, { id: "D-T8", title: "T8's", q: "x" }], look: [], run: [] });
+  const tree = path.join(dir, "proj-team/eng2");
+  put(path.join(dir, "state/t451-proj/sessions.json"), {
+    members: [{ name: "eng2", tree, slot: true }],
+    history: { eng2: [{ session: "old", branch: "t3-old", task: "private/tasks/T3-old.md", at: Date.parse("2026-12-04T09:00:00Z") },
+      { session: "s-7", branch: "t7-rim", task: "private/tasks/T7-rim.md", at: Date.parse("2026-12-05T10:11:00Z") }] },
+  });
+  const projects = path.join(dir, "claude-projects");
+  lines(path.join(projects, tree.replace(/[^A-Za-z0-9]/g, "-"), "s-7.jsonl"), [
+    { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Making the rim thicker." }, { type: "tool_use", name: "Bash", input: { command: "x", description: "Run the rim tests" } }] } },
+    { type: "assistant", isSidechain: true, message: { role: "assistant", content: [{ type: "text", text: "a sub-agent's words" }] } },
+  ]);
+  return { projects };
+}
+
+describe("the card sheet (step 2)", () => {
+  it("an idea: the card and its images, every other part none yet", () => {
+    put(data("todo.json"), [{ id: "T5", text: "the ask is useless", at: "2026-12-05T03:24:00.000Z", images: ["attachments/a.png"] }]);
+    const s = cardSheet(p, "T5");
+    expect(s).toContain("## The card\nT5 · To do (an idea)\nthe ask is useless\nimages: " + data("attachments/a.png"));
+    expect(s).toContain("## The brief\nnone yet");
+    expect(s).toContain("## Timeline\n2026-12-05 03:24 made as an idea in To do");
+    expect(s).toContain("## The builder: none yet. Its last 5 progress lines\nnone yet");
+    expect(s).toMatch(/transcript[^\n]*\nnone yet/);
+    expect(s).toMatch(/git diff --stat main\.\.\.<branch>\)\nnone yet/);
+    expect(s).toContain("## Open decides and looks\nnone yet");
+  });
+  it("a queued card: Queued, its hold in the timeline, its brief", () => {
+    put(data("next.json"), [{ id: "T6", text: "a queued card", at: "2026-12-05T11:00:00.000Z", hold: { reason: "after T5", at: NOW } }]);
+    put(data("tasks/T6-queued.md"), "# T6: Queued\n");
+    const s = cardSheet(p, "T6");
+    expect(s).toContain("T6 · Queued");
+    expect(s).toContain("## The brief (tasks/T6-queued.md)\n# T6: Queued");
+    expect(s).toContain("queued (held: after T5)");
+  });
+  it("a building card: timeline, the member's last 5 progress lines, its transcript's end, the diff stat, its open decide", () => {
+    const { projects } = building();
+    const s = cardSheet(p, "T7", { projects });
+    expect(s).toContain("T7 · taken into work");
+    expect(s).toContain("# T7: The rim glows");
+    const tl = s.slice(s.indexOf("## Timeline"), s.indexOf("## The builder"));
+    expect(tl).toContain("taken into work by the PM");
+    expect(tl).toContain("eng2 T7 started");
+    expect(tl).toContain("eng2 question: T7: white or cream?");
+    expect(tl).toContain("eng2 done: T7: the rim glows");
+    expect(tl).toContain("eng2 sent back: T7 review round 1: thicker");
+    expect(tl).toContain("decided: D-T7 · 2026-12-05 · The rim: white? — White");
+    expect(tl).not.toContain("D-T70");
+    expect(tl).not.toContain("T8");
+    // the member is found from the registry; its progress since the card was taken, the last 5
+    expect(s).toContain("## The builder: eng2 on t7-rim, since 2026-12-05 10:00");
+    const prog = s.slice(s.indexOf("Its last 5 progress lines"), s.indexOf("## The end"));
+    expect(prog).toContain("T7 step 6: part 6");
+    expect(prog).toContain("T7 step 2: part 2");
+    expect(prog).not.toContain("T7 step 1:");
+    expect(prog).not.toContain("an older card");
+    expect(s).toContain("said: Making the rim thicker.\nran Bash: Run the rim tests");
+    expect(s).not.toContain("a sub-agent's words");
+    expect(s).toMatch(/git diff --stat main\.\.\.t7-rim\)\n rim\.css \| 1 \+/);
+    expect(s).toContain("## Open decides and looks\ndecide D-T7b: Cream for T7?");
+    expect(s).not.toContain("D-T8");
+  });
+  it("a merged branch's card says its branch is gone", () => {
+    building();
+    g("branch", "-q", "-D", "t7-rim");
+    expect(cardSheet(p, "T7")).toContain("none: the branch t7-rim is gone");
+  });
+  it("stays under 20K characters with a huge brief, the brief's head kept, every part still there", () => {
+    const { projects } = building();
+    put(data("tasks/T7-rim.md"), "# T7: The rim glows\n" + "a long line of brief text\n".repeat(5000));
+    lines(data("inbox/eng2.jsonl"), Array.from({ length: 500 }, (_, i) => ({ at: new Date(Date.parse("2026-12-05T10:01:00Z") + i * 1000).toISOString(), kind: "progress", text: `T7 step ${i}: ` + "x".repeat(300) })));
+    const s = cardSheet(p, "T7", { projects });
+    expect(s.length).toBeLessThanOrEqual(SHEET_MAX);
+    expect(s).toContain("# T7: The rim glows");
+    expect(s).toContain("characters cut]");
+    for (const h of ["## The card", "## The brief", "## Timeline", "## The builder", "## The end of the builder's transcript", "## What its branch changed", "## Open decides and looks"]) expect(s).toContain(h);
+    // the timeline keeps its newest lines
+    expect(s).toContain("T7 step 499:");
+    expect(Object.values(CAPS).reduce((a, b) => a + b, 0)).toBeLessThan(SHEET_MAX);
+  });
+  it("cap keeps the head, or the end", () => {
+    expect(cap("abcdef", 10)).toBe("abcdef");
+    const head = cap("x".repeat(100) + "END", 60), end = cap("START" + "x".repeat(100), 60, true);
+    expect(head.length).toBeLessThanOrEqual(60);
+    expect(head.startsWith("xxx")).toBe(true);
+    expect(end.endsWith("xxx")).toBe(true);
+    expect(end.length).toBeLessThanOrEqual(60);
+  });
+  it("a card with no registry record has no member", () => {
+    put(data("taken.json"), [{ id: "T9", text: "x", at: NOW }]);
+    expect(memberOf(p, "T9")).toBeNull();
+  });
+});
+
+describe("the thread store (step 1)", () => {
+  it("lines appended to <data>/card-chats/<ID>.jsonl; the state's brief counts and says whether it waits", () => {
+    appendLine(p, "T7", { at: "a", from: "you", text: "how far?" });
+    expect(cardChats(p)).toEqual({ T7: { n: 1, lastAt: "a", waiting: true } });
+    appendLine(p, "T7", { at: "b", from: "host", text: "step 3 of 5", model: "sonnet", cost: 0.09, ms: 9000, first: 2000 });
+    expect(thread(p, "T7").map(l => l.from)).toEqual(["you", "host"]);
+    expect(fs.existsSync(chatFile(p, "T7"))).toBe(true);
+    expect(cardChats(p)).toEqual({ T7: { n: 2, lastAt: "b", waiting: false } });
+  });
+  it("a fresh session's job carries the chat so far, its failed lines left out", () => {
+    expect(cardJob("T7", "and now?")).toEqual({ id: "T7", thread: "T7", card: "T7", text: "The designer says: and now?" });
+    const j = cardJob("T7", "and now?", [{ at: "a", from: "you", text: "how far?" }, { at: "b", from: "host", text: "oops", failed: true }, { at: "c", from: "host", text: "step 3" }]);
+    expect(j.full).toBe("The chat on T7 so far:\n\nThe designer: how far?\n\nYou: step 3\n\nThe designer says: and now?");
+  });
+});
+
+/** A stubbed call: replies in turn, with a card call's spend: 3¢ a call, reported as claude does, the session's
+ *  running total. */
+function stub(...replies: (string | null)[]) {
+  const calls: any[] = [];
+  const totals: Record<string, number> = {};
+  let n = 0, ids = 0;
+  const call = async (a: any) => {
+    calls.push(a);
+    const t = replies[Math.min(n++, replies.length - 1)];
+    if (t === null) return { ok: false, text: "", error: "boom", cost: 0.01, ms: 1000, first: 0 };
+    const session = a.resume ?? a.session;
+    totals[session] = Math.round(((totals[session] ?? 0) + 0.03) * 100) / 100;
+    return { ok: true, text: t, session, cost: totals[session], ms: 6000, first: 2000 };
+  };
+  return { calls, deps: { call, sleep: async () => {}, uuid: () => `s${++ids}`, now: () => NOW } };
+}
+
+describe("a card job in the asker (step 3)", () => {
+  beforeEach(() => { p = { ...p, questionAnswers: data("question-answers.json") } as typeof p; });
+  it("turn 1 starts the card's session on Sonnet, no Kind tag; turn 2 resumes it; lines saved with their spend; never question-answers.json", async () => {
+    const s = stub("It's on step 3.", "Then the review.");
+    expect(await answer(p, cardJob("T7", "how far?"), s.deps)).toBe("It's on step 3.");
+    expect(s.calls[0]).toEqual({ session: "s1", model: "sonnet", prompt: "The designer says: how far?", card: "T7" });
+    expect(threadSession(p, "T7")).toEqual({ session: "s1", model: "sonnet", at: NOW, total: 0.03 });
+    await answer(p, cardJob("T7", "and then?", thread(p, "T7")), s.deps);
+    expect(s.calls[1]).toEqual({ resume: "s1", model: "sonnet", prompt: "The designer says: and then?", card: "T7" });
+    // the resumed call reports the session's running total (6¢): its line keeps its own 3¢
+    expect(thread(p, "T7")).toEqual([
+      { at: NOW, from: "host", text: "It's on step 3.", model: "sonnet", cost: 0.03, ms: 6000, first: 2000, fresh: true },
+      { at: NOW, from: "host", text: "Then the review.", model: "sonnet", cost: 0.03, ms: 6000, first: 2000 },
+    ]);
+    expect(threadSession(p, "T7")).toMatchObject({ total: 0.06 });
+    expect(fs.existsSync(p.questionAnswers)).toBe(false);
+    expect(s.calls.some(c => c.prompt.includes(KIND_ASK))).toBe(false);
+  });
+  it("a failed paid call on the kept session has its running total kept, so the next job's line isn't charged for it", async () => {
+    put(sessionsFile(p), { T7: { session: "s1", model: "sonnet", at: NOW, total: 0.03 } });
+    const totals = [0.05, 0, 0.08];
+    let n = 0;
+    const call = async (a: any) => { const t = totals[n++]; return t === 0.08 ? { ok: true, text: "ok", session: a.resume, cost: t, ms: 1000, first: 500 } : { ok: false, text: "", error: "boom", cost: t, ms: 1000, first: 0 }; };
+    const deps = { call, sleep: async () => {}, uuid: () => "x", now: () => NOW };
+    appendLine(p, "T7", { at: NOW, from: "you", text: "hi" });
+    await answer(p, cardJob("T7", "hi"), deps);
+    expect(thread(p, "T7").at(-1)).toMatchObject({ failed: true, cost: 0.02 });
+    expect(threadSession(p, "T7")).toMatchObject({ session: "s1", total: 0.05 });
+    await answer(p, cardJob("T7", "again"), deps);
+    expect(thread(p, "T7").at(-1)).toMatchObject({ text: "ok", cost: 0.03 });
+  });
+  it("stays on Sonnet even when the job says brainstorm or the kept session says Opus", async () => {
+    put(sessionsFile(p), { T7: { session: "x", model: "opus", at: NOW } });
+    const s = stub("ok");
+    await answer(p, { ...cardJob("T7", "hm"), brainstorm: true }, s.deps);
+    expect(s.calls[0]).toMatchObject({ resume: "x", model: "sonnet" });
+  });
+  it("no answer after two tries: a failed host line, so the chat doesn't wait for good", async () => {
+    const s = stub(null, null);
+    appendLine(p, "T7", { at: NOW, from: "you", text: "how far?" });
+    expect(await answer(p, cardJob("T7", "how far?"), s.deps)).toBe("");
+    expect(thread(p, "T7")[1]).toEqual({ at: NOW, from: "host", text: FAILED_TEXT, model: "sonnet", cost: 0.02, ms: 2000, first: 0, failed: true });
+    expect(fs.existsSync(p.questionAnswers)).toBe(false);
+  });
+  it("keeps the Ask the PM round: the PM's reply resumes it; both calls' spend on the line", async () => {
+    // the ask is filed at the stub's NOW, and an ask past ASK_WAIT_MS is closed: the clock reads NOW too (T452 round 2:
+    // on the real clock this failed from 30 minutes past NOW on)
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(NOW));
+    const s = stub("Ask the PM: is T7 still on?", "Yes, still on.");
+    let replied = false;
+    const sleep = async () => { if (!replied) { replied = true; expect(replyAsk(p, "Yes.", "T7")).toBe(""); } };
+    expect(await answer(p, cardJob("T7", "still on?"), { ...s.deps, sleep })).toBe("Yes, still on.");
+    // the PM round is sent no sheet (bare)
+    expect(s.calls[1]).toMatchObject({ resume: "s1", card: "T7", bare: true });
+    expect(s.calls[0].bare).toBeUndefined();
+    expect(thread(p, "T7")[0]).toMatchObject({ text: "Yes, still on.", cost: 0.06, ms: 12000, first: 2000 });
+    vi.useRealTimers();
+  });
+});
+
+/** A fake claude that prints a stream (its chunks with pauses), recording its arguments; `deaf` ignores SIGTERM. */
+function fakeClaude(events: string[], { exit = 0, pauseMs = 0, deaf = false } = {}) {
+  const bin = path.join(dir, "claude"), log = path.join(dir, "args.json");
+  fs.writeFileSync(bin, `#!/usr/bin/env node
+${deaf ? 'process.on("SIGTERM", () => {});' : ""}
+require("fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));
+const chunks = ${JSON.stringify(events)};
+let i = 0;
+const next = () => { if (i < chunks.length) { process.stdout.write(chunks[i++]); setTimeout(next, ${pauseMs}); } else process.exitCode = ${exit}; };
+next();
+`, { mode: 0o755 });
+  return { bin, args: () => JSON.parse(fs.readFileSync(log, "utf8")) as string[] };
+}
+const ev = (o: unknown) => JSON.stringify(o) + "\n";
+const delta = (text: string) => ev({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } }, session_id: "u1" });
+const RESULT = ev({ type: "result", subtype: "success", is_error: false, result: "Hello there.", session_id: "u1", total_cost_usd: 0.0912, duration_ms: 8000 });
+
+describe("streaming (step 4)", () => {
+  it("parses text deltas across chunk boundaries, a later message after a blank line, and skips a cut-off line", () => {
+    const seen: string[] = [];
+    const s = streamParser({ onText: t => seen.push(t) });
+    const all = ev({ type: "system", subtype: "init", session_id: "u1" }) + ev({ type: "stream_event", event: { type: "message_start" } }) + delta("Hel") + delta("lo.")
+      + ev({ type: "assistant", message: {} }) + ev({ type: "stream_event", event: { type: "message_start" } }) + delta("More.") + RESULT + '{"type":"stream_event","event":{"type":"content_block_del';
+    for (let i = 0; i < all.length; i += 37) s.push(all.slice(i, i + 37));
+    const r = s.end();
+    expect(seen).toEqual(["Hel", "Hello.", "Hello.\n\nMore."]);
+    expect(r.text).toBe("Hello.\n\nMore.");
+    expect(r.session).toBe("u1");
+    expect(r.result).toMatchObject({ result: "Hello there.", total_cost_usd: 0.0912 });
+  });
+  it("a stream cut off before its result is no answer", () => {
+    const s = streamParser();
+    s.push(delta("Hel") + '{"type":"result","result":"Hel');
+    expect(s.end().result).toBeNull();
+  });
+  it("a card call: stream-json, CARD-HOST.md, the sheet first; the text so far written to the stream file; cost, time and first words read", async () => {
+    const f = fakeClaude([ev({ type: "system", subtype: "init", session_id: "u1" }), delta("Hello"), delta(" there."), RESULT], { pauseMs: 30 });
+    const writes: string[] = [];
+    const watcher = setInterval(() => { try { const t = JSON.parse(fs.readFileSync(streamFile(p, "T7"), "utf8")).text; if (writes.at(-1) !== t) writes.push(t); } catch {} }, 5);
+    const r = await callClaude(p, { session: "u1", model: "sonnet", prompt: "The designer says: hi", card: "T7" }, { bin: f.bin, previews: path.join(dir, "previews"), sheet: () => "THE SHEET", streamMs: 0 });
+    clearInterval(watcher);
+    expect(r).toMatchObject({ ok: true, text: "Hello there.", session: "u1", cost: 0.0912, error: "" });
+    expect(r.first).toBeGreaterThan(0);
+    expect(r.ms).toBeGreaterThanOrEqual(r.first);
+    const args = f.args();
+    expect(args.join(" ")).toContain("--output-format stream-json --verbose --include-partial-messages");
+    expect(args[args.indexOf("--append-system-prompt-file") + 1]).toBe(CARD_PROMPT_FILE);
+    expect(args.at(-1)).toMatch(/^The project is at [^\n]+\n\nTHE SHEET\n\n(Git[\s\S]*\n\n)?The designer says: hi$/);
+    expect(args.at(-1)).not.toContain("Studies, read just now");
+    expect(writes).toContain("Hello there.");
+    expect(JSON.parse(fs.readFileSync(streamFile(p, "T7"), "utf8"))).toMatchObject({ id: "T7", text: "Hello there." });
+  });
+  it("question calls don't change: JSON out, ASKER.md", () => {
+    const a = claudeArgs({ session: "u1", model: "sonnet", prompt: "why?" });
+    expect(a.join(" ")).toContain("--output-format json");
+    expect(a).toContain(PROMPT_FILE);
+    expect(a).not.toContain("stream-json");
+  });
+  it("a stream with no result is a failure", async () => {
+    const f = fakeClaude([delta("Hel")]);
+    const r = await callClaude(p, { session: "u1", model: "sonnet", prompt: "x", card: "T7" }, { bin: f.bin, previews: path.join(dir, "previews"), sheet: () => "S" });
+    expect(r).toMatchObject({ ok: false, error: "no result in the stream" });
+  });
+  it("the host's line saved takes the stream file away", async () => {
+    put(streamFile(p, "T7"), { id: "T7", text: "Hel" });
+    await answer({ ...p, questionAnswers: data("question-answers.json") } as typeof p, cardJob("T7", "hi"), stub("Hello.").deps);
+    expect(fs.existsSync(streamFile(p, "T7"))).toBe(false);
+  });
+  it("a timeout mid-stream: late output never brings back the stream file once the host's line took it", async () => {
+    const f = fakeClaude([delta("Hel"), delta("lo"), delta(" late"), delta(" later"), RESULT], { pauseMs: 150, deaf: true });
+    const r = await callClaude(p, { session: "u1", model: "sonnet", prompt: "x", card: "T7" }, { bin: f.bin, previews: path.join(dir, "previews"), sheet: () => "S", streamMs: 0, timeoutMs: 200 });
+    expect(r).toMatchObject({ ok: false, error: "timed out" });
+    fs.rmSync(streamFile(p, "T7"), { force: true });
+    await new Promise(res => setTimeout(res, 700));
+    expect(fs.existsSync(streamFile(p, "T7"))).toBe(false);
+  });
+  it("a resumed call is sent only the sheet's parts that changed since its session's last turn; nothing when none did", async () => {
+    const SHEET = (b: string) => `The card sheet for T7, built by the harness just now:\n\n## The card\nT7\n\n## Progress\n${b}`;
+    const run = (a: object, s: string) => callClaude(p, { model: "sonnet", prompt: "The designer says: hi", card: "T7", ...a }, { bin: fakeClaude([RESULT]).bin, previews: path.join(dir, "previews"), sheet: () => s });
+    const prompt = () => JSON.parse(fs.readFileSync(path.join(dir, "args.json"), "utf8")).at(-1) as string;
+    expect((await run({ session: "u1" }, SHEET("step 1"))).ok).toBe(true);
+    expect(prompt()).toContain(SHEET("step 1"));
+    expect(sentParts(p, "T7", "u1")).toEqual({ card: "## The card\nT7", "## Progress": "## Progress\nstep 1" });
+    await run({ resume: "u1" }, SHEET("step 1"));
+    expect(prompt()).toBe("The designer says: hi");
+    await run({ resume: "u1" }, SHEET("step 2"));
+    expect(prompt()).toBe("The card's sheet, read just now: only the parts that changed since your last turn (the rest is as you were sent it):\n\n## Progress\nstep 2\n\nThe designer says: hi");
+    // the Ask the PM round: none; another session's record: the whole sheet
+    await run({ resume: "u1", bare: true }, SHEET("step 3"));
+    expect(prompt()).toBe("The designer says: hi");
+    await run({ resume: "other" }, SHEET("step 3"));
+    expect(prompt()).toContain(SHEET("step 3"));
+  });
+  it("sheetParts keys the parts by fixed names: a heading that changes (a time, a branch) replaces its part, never adds one", () => {
+    const a = sheetParts("head\n\n## The card\nT7\n\n## The builder: eng2 on t7-a, since 10:00. Its last 5 progress lines\nx\n\n## What its branch changed (git diff --stat main...t7-a)\nd");
+    const b = sheetParts("head\n\n## The card\nT7\n\n## The builder: eng3 on t7-b, since 11:00. Its last 5 progress lines\ny\n\n## What its branch changed (git diff --stat main...t7-b)\nd");
+    expect(Object.keys(a)).toEqual(["card", "builder", "diff"]);
+    expect(Object.keys({ ...a, ...b })).toEqual(["card", "builder", "diff"]);
+    expect(changedParts(a, b)).not.toContain("## The card");
+  });
+  it("WAIT_MS is the asker's whole job and a minute", () => {
+    expect(WAIT_MS).toBe(JOB_MS + 60_000);
+  });
+  it("sheetParts and changedParts: the git context is a part of its own", () => {
+    const a = sheetParts("head\n\n## A\na", "Git, read just now: x"), b = sheetParts("head\n\n## A\na", "Git, read just now: y");
+    expect(a).toEqual({ "## A": "## A\na", git: "Git, read just now: x" });
+    expect(changedParts(a, a)).toBe("");
+    expect(changedParts(a, b)).toMatch(/\n\nGit, read just now: y$/);
+    keepSent(p, "T7", "s1", a);
+    expect(sentParts(p, "T7", "s2")).toBeNull();
+    expect(fs.existsSync(sentFile(p, "T7"))).toBe(true);
+  });
+  it("CARD-HOST.md: the card's host, sheet first, can't see the builder's reasoning, never acts", () => {
+    const t = fs.readFileSync(CARD_PROMPT_FILE, "utf8");
+    expect(t).toMatch(/not the PM and not the builder/);
+    expect(t).toMatch(/## Read the sheet first/);
+    expect(t).toMatch(/can't see that/);
+    expect(t).toMatch(/## Never act/);
+    expect(t).toMatch(/Ask the PM: <your question, one line>/);
+  });
+});
+
+describe("the board's card-chat action (step 5)", () => {
+  type Job = { id: string; thread: string; card: string; text: string; full?: string };
+  let jobs: Job[];
+  let mod: typeof import("../core/board/actions.mjs");
+  beforeEach(async () => {
+    vi.stubEnv("RINGMASTER_CONFIG", path.join(dir, "machine.json"));
+    vi.stubEnv("RINGMASTER_ASKER", "");
+    mod = await import("../core/board/actions.mjs");
+    jobs = [];
+    mod.setAskerStarter((_p: unknown, job: Job) => { jobs.push(job); });
+    put(data("taken.json"), [{ id: "T7", text: "the rim", at: NOW }]);
+  });
+  afterEach(() => mod.setAskerStarter(null));
+  it("keeps the designer's line and starts a card job; no bell", () => {
+    expect(mod.apply(root, { kind: "card-chat", id: "T7", text: "  how far?  " })).toBe("");
+    expect(thread(p, "T7")).toEqual([{ at: expect.any(String), from: "you", text: "how far?" }]);
+    expect(jobs).toEqual([{ id: "T7", thread: "T7", card: "T7", text: "The designer says: how far?" }]);
+    expect(fs.existsSync(path.join(dir, "state/t451-proj/bell.jsonl")) || fs.existsSync(data("bell.jsonl"))).toBe(false);
+    expect(cardChats(p).T7).toMatchObject({ n: 1, waiting: true });
+    appendLine(p, "T7", { at: NOW, from: "host", text: "step 3" });
+    mod.apply(root, { kind: "card-chat", id: "T7", text: "and then?" });
+    expect(jobs[1]!.full).toContain("The designer: how far?\n\nYou: step 3\n\nThe designer says: and then?");
+  });
+  it("one message at a time: a second quick send is refused while the first waits, its line not kept; a dead job's old line doesn't block", () => {
+    expect(mod.apply(root, { kind: "card-chat", id: "T7", text: "one" })).toBe("");
+    expect(mod.apply(root, { kind: "card-chat", id: "T7", text: "two" })).toMatch(/still answering your last message on T7/);
+    expect(thread(p, "T7").map(l => l.text)).toEqual(["one"]);
+    expect(jobs).toHaveLength(1);
+    expect(cardChats(p).T7).toMatchObject({ n: 1, waiting: true });
+    appendLine(p, "T7", { at: NOW, from: "host", text: "ok" });
+    expect(mod.apply(root, { kind: "card-chat", id: "T7", text: "two" })).toBe("");
+    // a "you" line older than the asker's whole job is a dead job's: not waiting, and a send goes through
+    lines(chatFile(p, "T8"), [{ at: new Date(Date.now() - WAIT_MS - 1000).toISOString(), from: "you", text: "lost" }]);
+    expect(cardChats(p).T8.waiting).toBe(false);
+    expect(send(p, "T8", { at: NOW, from: "you", text: "again" })).toMatchObject({ before: [{ text: "lost" }] });
+  });
+  it("T452: a note sent while the host answers lets no second message through, and settle still leaves the failed line", () => {
+    expect(mod.apply(root, { kind: "card-chat", id: "T7", text: "one" })).toBe("");
+    expect(mod.apply(root, { kind: "card-note", id: "T7", text: "for the builder" })).toBe("");
+    expect(thread(p, "T7").at(-1)).toMatchObject({ from: "note", text: "for the builder", status: "card" });
+    expect(cardChats(p).T7.waiting).toBe(true);
+    expect(mod.apply(root, { kind: "card-chat", id: "T7", text: "two" })).toMatch(/still answering your last message on T7/);
+    expect(jobs).toHaveLength(1);
+    expect(settle(p, "T7", {}, NOW)).toBe(true);
+    expect(thread(p, "T7").at(-1)).toMatchObject({ from: "host", failed: true });
+    expect(settle(p, "T7")).toBe(false);
+    expect(mod.apply(root, { kind: "card-chat", id: "T7", text: "two" })).toBe("");
+  });
+  it("T452: the card-note, card-wake and card-stop actions, with no builder on the card", () => {
+    expect(mod.apply(root, { kind: "card-note", id: "T7", text: "  later: cream " })).toBe("");
+    expect(thread(p, "T7")).toEqual([{ at: expect.any(String), from: "note", text: "later: cream", status: "card" }]);
+    const bells = fs.readFileSync(path.join(dir, "state/t451-proj/bell.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+    expect(bells.at(-1)).toMatchObject({ kind: "card-note", id: "T7", member: null, text: "later: cream", scope: false, delivered: "card" });
+    expect(mod.apply(root, { kind: "card-note", id: "T7", text: "x".repeat(4001) })).toMatch(/the most is 4,000/);
+    expect(mod.apply(root, { kind: "card-note", id: "../x", text: "hi" })).toMatch(/isn't a card on the board/);
+    expect(mod.apply(root, { kind: "card-wake", id: "T7" })).toMatch(/T7 has no builder to wake/);
+    expect(mod.apply(root, { kind: "card-stop", id: "T7", words: "stop" })).toMatch(/nothing to stop on T7: no one is building it/);
+    expect(mod.apply(root, { kind: "card-stop", id: "T7" })).toBe("a stop needs your words");
+    expect(thread(p, "T7")).toHaveLength(1);
+  });
+  it("settle: a job that ends with the designer's line unanswered leaves a failed host line and takes the stream file; else nothing", () => {
+    put(streamFile(p, "T7"), { id: "T7", text: "Hel" });
+    appendLine(p, "T7", { at: NOW, from: "you", text: "hi" });
+    expect(settle(p, "T7", { model: "sonnet" }, NOW)).toBe(true);
+    expect(thread(p, "T7").at(-1)).toEqual({ at: NOW, from: "host", text: FAILED_TEXT, model: "sonnet", failed: true });
+    expect(fs.existsSync(streamFile(p, "T7"))).toBe(false);
+    expect(settle(p, "T7")).toBe(false);
+    expect(cardChats(p).T7.waiting).toBe(false);
+  });
+  it("refuses an empty message, one over 4,000 characters, a card not on the board, and a project without the asker", () => {
+    expect(mod.apply(root, { kind: "card-chat", id: "T7", text: "  " })).toBe("an empty message");
+    expect(mod.apply(root, { kind: "card-chat", id: "T7", text: "x".repeat(4001) })).toMatch(/4,001 characters; the most is 4,000/);
+    expect(mod.apply(root, { kind: "card-chat", id: "T7", text: "x".repeat(4000) })).toBe("");
+    expect(mod.apply(root, { kind: "card-chat", id: "T99", text: "hi" })).toMatch(/T99 isn't a card on the board/);
+    expect(mod.apply(root, { kind: "card-chat", id: "../x", text: "hi" })).toMatch(/isn't a card on the board/);
+    vi.stubEnv("RINGMASTER_ASKER", "off");
+    expect(mod.apply(root, { kind: "card-chat", id: "T7", text: "hi" })).toMatch(/needs the asker/);
+    expect(jobs).toHaveLength(1);
+  });
+});
+
+describe("the board server (step 5)", () => {
+  const ROOT = path.resolve(__dirname, "..");
+  let sdir: string, repo: string, child: ChildProcess | null = null, port = 0;
+  const get = (url: string) => new Promise<{ status: number; json: any }>((resolve, reject) => {
+    http.get({ host: "127.0.0.1", port, path: url, headers: { host: `localhost:${port}` } }, res => {
+      let t = ""; res.on("data", d => (t += d)); res.on("end", () => resolve({ status: res.statusCode!, json: JSON.parse(t) }));
+    }).on("error", reject);
+  });
+  beforeAll(async () => {
+    sdir = fs.mkdtempSync(path.join(os.tmpdir(), "t451-server-"));
+    repo = sdir + "/proj";
+    put(repo + "/.ringmaster/config.json", { name: "t451srv" });
+    put(repo + "/.ringmaster/team-status.json", { updated: "x", people: [{ who: "PM" }], done: [] });
+    put(repo + "/.ringmaster/taken.json", [{ id: "T7", text: "the rim", at: NOW }]);
+    put(sdir + "/machine.json", { projects: [repo] });
+    const e: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_")) e[k] = v;
+    await new Promise<void>((resolve, reject) => {
+      child = spawn("node", [ROOT + "/core/board/server.mjs"], { stdio: ["ignore", "pipe", "inherit"], env: { ...e, RINGMASTER_CONFIG: sdir + "/machine.json", RINGMASTER_HARNESS: sdir + "/h", RINGMASTER_STATE: sdir + "/state/t451srv", RINGMASTER_STATE_ROOT: sdir + "/state", RINGMASTER_BOARD_PORT: "0", RINGMASTER_BOARD_DIST: sdir + "/dist", RINGMASTER_NOTIFY: "off", RINGMASTER_ASKER: "off" } });
+      let out = "";
+      child.stdout!.on("data", d => { out += d; const m = /localhost:(\d+)/.exec(out); if (m) { port = Number(m[1]); resolve(); } });
+      child.on("exit", code => reject(new Error("board exited " + code + ": " + out)));
+    });
+  });
+  afterAll(() => { child?.kill(); fs.rmSync(sdir, { recursive: true, force: true }); });
+  it("GET /api/card-chat returns a card's thread; a bad id is refused", async () => {
+    lines(repo + "/.ringmaster/card-chats/T7.jsonl", [{ at: NOW, from: "you", text: "how far?" }]);
+    expect((await get("/api/card-chat?id=T7")).json).toEqual({ ok: true, id: "T7", lines: [{ at: NOW, from: "you", text: "how far?" }] });
+    expect((await get("/api/card-chat?id=T8")).json).toEqual({ ok: true, id: "T8", lines: [] });
+    expect((await get("/api/card-chat?id=..%2Fx")).status).toBe(400);
+  });
+  it("the state carries only each chat's brief; a streamed reply goes out as card-chat-delta; a saved line pushes a state", async () => {
+    // the server reads the real clock: a "you" line at the fixed NOW reads as a dead job's once WAIT_MS has passed
+    // since (waits), so the line is stamped now
+    const at = new Date().toISOString();
+    lines(repo + "/.ringmaster/card-chats/T7.jsonl", [{ at, from: "you", text: "how far?" }]);
+    const ws = new WebSocket(`ws://localhost:${port}/api/live`);
+    const got: any[] = [];
+    ws.onmessage = e => got.push(JSON.parse(String(e.data)));
+    const until = async (f: () => boolean) => { for (let i = 0; i < 50 && !f(); i++) await new Promise(r => setTimeout(r, 100)); expect(f()).toBe(true); };
+    await until(() => got.some(m => m.type === "state"));
+    expect(got.find(m => m.type === "state").state.cardChats.T7).toEqual({ n: 1, lastAt: at, waiting: true, member: null, state: "none", onCard: false, price: null, held: 0 }); // T452: the builder
+    const stream = sdir + "/state/t451srv/asker/stream";
+    const tmp = stream + "/T7.json.1.tmp";
+    put(tmp, { id: "T7", text: "Step 3 of", at: NOW });
+    fs.renameSync(tmp, stream + "/T7.json");
+    await until(() => got.some(m => m.type === "card-chat-delta" && m.id === "T7" && m.text === "Step 3 of"));
+    const n = got.length;
+    fs.appendFileSync(repo + "/.ringmaster/card-chats/T7.jsonl", JSON.stringify({ at: "2026-12-05T15:01:00.000Z", from: "host", text: "Step 3 of 5." }) + "\n");
+    await until(() => got.slice(n).some(m => m.type === "state" && m.state.cardChats.T7?.waiting === false));
+    ws.close();
+  });
+});

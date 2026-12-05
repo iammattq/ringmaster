@@ -19,6 +19,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Completed as Data, Decided, DecisionCounts, DoneLine, PastCard, Release, ReleaseKind, Releases, StatsTotals, TaskStats } from '../../core/types';
 import { answerWords, bucketWords, decisionsLine } from './decisionText';
 import { DialogBody } from './dialog';
+import { CardChat, type CardAct, type ChatBrief } from './ly1/CardChat';
 import { faint, muted } from './items';
 import { DeployActions, GREEN } from './Release';
 import { PrStats } from './pr';
@@ -288,19 +289,22 @@ function PastSearch({ load, query, setQuery }: { load: () => Promise<PastCard[]>
   );
 }
 
-export function Completed({ data, releases, onRelease, onDeploy, loadPast }: { data: Data; releases?: Releases; onRelease?: () => void; onDeploy?: (version: string, command: string) => Promise<boolean>; loadPast?: () => Promise<PastCard[]> }) {
+/** A done line's card chat (T453): the chats' briefs, the board's act, and whether it's the phone. */
+export type CompletedChat = { chats?: Record<string, ChatBrief>; act: CardAct; narrow?: boolean };
+
+export function Completed({ data, releases, onRelease, onDeploy, loadPast, chat }: { data: Data; releases?: Releases; onRelease?: () => void; onDeploy?: (version: string, command: string) => Promise<boolean>; loadPast?: () => Promise<PastCard[]>; chat?: CompletedChat }) {
   const [query, setQuery] = useState('');
-  if (!loadPast) return <CompletedPage {...{ data, releases, onRelease, onDeploy }} />;
+  if (!loadPast) return <CompletedPage {...{ data, releases, onRelease, onDeploy, chat }} />;
   // while the search has words, its results are the page (the rest kept, hidden, as it was); empty, the page is as it was
   return (
     <div className="space-y-md">
       <PastSearch load={loadPast} query={query} setQuery={setQuery} />
-      <div hidden={query.trim() !== ''}><CompletedPage {...{ data, releases, onRelease, onDeploy }} /></div>
+      <div hidden={query.trim() !== ''}><CompletedPage {...{ data, releases, onRelease, onDeploy, chat }} /></div>
     </div>
   );
 }
 
-function CompletedPage({ data, releases, onRelease, onDeploy }: { data: Data; releases?: Releases; onRelease?: () => void; onDeploy?: (version: string, command: string) => Promise<boolean> }) {
+function CompletedPage({ data, releases, onRelease, onDeploy, chat }: { data: Data; releases?: Releases; onRelease?: () => void; onDeploy?: (version: string, command: string) => Promise<boolean>; chat?: CompletedChat }) {
   const reduce = useReducedMotion();
   const [view, setView] = useState<'upcoming' | 'all'>('upcoming');
   const unreleased = data.lines.filter(l => l.release === null);
@@ -349,7 +353,10 @@ function CompletedPage({ data, releases, onRelease, onDeploy }: { data: Data; re
       {line?.stats && (
         <StatusCardDialog id={lineKey(line)} open={open === shown} onClose={() => setOpen(null)} number={[line.id, line.stats.id].filter(Boolean).join(' · ')}
           kind={{ label: <StatusLabel status="done" /> }} title={line.text}>
-          <DialogBody><StatsBody s={line.stats} /></DialogBody>
+          {/* its card's chat (T453), when the board gives one: the record of the card from idea to done */}
+          {chat && line.stats.id
+            ? <CardChat key={'chat-' + line.stats.id} ids={[line.stats.id]} chats={chat.chats} act={chat.act} narrow={chat.narrow}><StatsBody s={line.stats} /></CardChat>
+            : <DialogBody><StatsBody s={line.stats} /></DialogBody>}
         </StatusCardDialog>
       )}
     </div>

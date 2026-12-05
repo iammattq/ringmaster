@@ -190,3 +190,36 @@ export function settledFor(text, newest = 10, file = LEDGER) {
   const recent = all.slice(-newest).filter(x => !picked.some(p => p.entries.includes(x.e)));
   return { picked, recent };
 }
+
+/** A merge approval's line ("Merge: model and effort on New task (T408)", "Merge the laptop guard (MT1)"): a brief gets
+ *  it only by citing its ID (T422). */
+export const isMergeLine = e => /^merge(:|\s)/i.test(String(e.title ?? "").trim());
+/** The most incidental lines (feature and nearest-title matches) a brief's Settled block carries (T422); cited ones are on top. */
+export const BRIEF_CAP = 25;
+/**
+ * The Settled lines for a new brief (T422): the decisions `text` (the title and body) cites by ID, whatever they are;
+ * then those that still hold for the named `features` and the `near` nearest `title`, leaving out `Merge:` approvals
+ * and never the whole catch-all General section (a feature named General adds nothing; nearest still ranks its lines).
+ * Past `cap` incidental lines, the oldest feature matches by date go first. Returns { lines: [{ feature, entry }] in order
+ * (cited, feature matches in ledger order, nearest), omitted: [{ feature, entry }] }.
+ */
+export function briefSettled({ title = "", features = [], text = "", near = 5, cap = BRIEF_CAP, file = LEDGER } = {}) {
+  const sections = readLedger(file);
+  const live = e => !e.supersededBy && !isUnknown(e);
+  const tokens = new Set(String(`${title}\n${text}`).match(/[A-Za-z0-9][\w-]*/g) ?? []);
+  const cited = sections.flatMap(s => s.entries.filter(e => tokens.has(e.id)).map(entry => ({ feature: s.feature, entry })));
+  // by feature and ID: nearest() reads the ledger again, so its entries are other objects
+  const key = x => `${x.feature}\n${x.entry.id}`;
+  const seen = new Set(cited.map(key));
+  const take = x => !seen.has(key(x)) && !isMergeLine(x.entry) && (seen.add(key(x)), true);
+  const named = String(features.join("\n")).toLowerCase();
+  // the nearest first, so a line both near the title and on a named feature is never the one the cap cuts
+  const nearby = nearest(title, near, file, e => live(e) && !isMergeLine(e)).map(n => ({ feature: n.feature, entry: n.entry })).filter(take);
+  const byFeature = sections.filter(s => !isGeneral(s.feature) && named.includes(s.feature.toLowerCase()))
+    .flatMap(s => s.entries.filter(live).map(entry => ({ feature: s.feature, entry }))).filter(take);
+  const room = Math.max(0, cap - nearby.length);
+  // the oldest by date go, whatever their section (a stable sort: ledger order for one date)
+  const omitted = [...byFeature].sort((a, b) => a.entry.date.localeCompare(b.entry.date)).slice(0, Math.max(0, byFeature.length - room));
+  const cut = new Set(omitted);
+  return { lines: [...cited, ...byFeature.filter(x => !cut.has(x)), ...nearby.slice(0, cap)], omitted };
+}

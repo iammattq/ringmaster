@@ -26,6 +26,13 @@ export function env(extra: Record<string, string> = {}) {
   return { ...e, ...safe, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: state, RINGMASTER_HARNESS: dir + "/h", RINGMASTER_CONFIG: dir + "/machine.json", ...extra };
 }
 export const PM = { RINGMASTER_PM: "1" };
+let fakeSession = 9_000_000;
+/** A member's Claude running (T428: reply reads whether it runs from its process, not watch.json): a live Claude Code
+ *  session file (this test's own process, by its start time) whose folder is the member's worktree. Linux /proc only. */
+export function claudeRuns(member: string) {
+  const start = fs.readFileSync(`/proc/${process.pid}/stat`, "utf8").split(") ")[1].split(" ")[19];
+  write(`${dir}/sessions/${fakeSession++}.json`, { pid: process.pid, cwd: `${repo}-team/${member}`, procStart: start });
+}
 /** A file in the project's data folder (.ringmaster/). */
 export const data = (rel: string) => path.join(repo, ".ringmaster", rel);
 export function write(file: string, value: unknown) {

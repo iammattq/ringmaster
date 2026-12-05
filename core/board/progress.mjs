@@ -125,36 +125,49 @@ export function progression(f) {
     owners[who] = codes;
     if (p.now) members[who] = codes;
   }
-  const lines = Object.entries(f.inbox ?? {}).flatMap(([who, l]) => l.map(x => ({ ...x, who })));
+  // every inbox line's leading codes, read once for this call (T421): code → its lines [{l, who, i}] in file order, then
+  // each inbox's own order (i is the line's position there); a line leading with a code twice is listed once
+  const index = new Map(), backs = {};
+  for (const [who, ls] of Object.entries(f.inbox ?? {})) {
+    ls.forEach((l, i) => {
+      if (!l) return;
+      for (const c of new Set(leadingCodes(l.text))) {
+        if (!index.has(c)) index.set(c, []);
+        index.get(c).push({ l, who, i });
+      }
+      if (l.kind === "answer" && l.back === true) (backs[who] ??= []).push(i);
+    });
+  }
+  const ledBy = (code) => index.get(code) ?? [];
+  // a rebase after a merge's notice (report.sh rebased, T85) hands the work back as a done does
+  const isDone = (l) => l.kind === "done" || l.kind === "rebased";
   const items = [...(f.queue?.decide ?? []), ...(f.queue?.look ?? [])];
   const codes = new Set([...(f.next ?? []).map(x => x.id), ...(f.taken ?? []).map(x => x.id), ...Object.values(members).flat()].filter(Boolean));
   const stages = {};
   for (const code of codes) {
-    const led = lines.filter(l => leadingCodes(l.text).includes(code));
+    const led = ledBy(code);
     let stage = "queued";
     const brief = briefOf(code);
     if (brief !== null) stage = "briefed";
     const by = Object.entries(members).find(([, c]) => c.includes(code))?.[0] ?? Object.entries(owners).find(([, c]) => c.includes(code))?.[0]
-      ?? (f.registry ?? []).find(r => r.started && (f.inbox?.[r.name] ?? []).some(l => l.at && Date.parse(l.at) >= r.started && leadingCodes(l.text).includes(code)))?.name;
+      ?? (f.registry ?? []).find(r => r.started && led.some(e => e.who === r.name && e.l.at && Date.parse(e.l.at) >= r.started))?.name;
     if (by && members[by]) stage = "building";
     // a member's codes are one piece of work: its done led by any of them ("T57 review fix: …") covers them all
     const own = by ? f.inbox?.[by] ?? [] : [];
     const bundle = [...new Set([...(by ? owners[by] ?? [] : []), code])];
-    // a rebase after a merge's notice (report.sh rebased, T85) hands the work back as a done does
-    const isDone = (l) => l.kind === "done" || l.kind === "rebased";
-    const doneFor = (l) => isDone(l) && leadingCodes(l.text).some(c => bundle.includes(c));
-    if (led.some(isDone) || own.some(doneFor)) stage = "review";
+    // the member's last done (or rebased) led by any bundle code, by its position in the member's inbox
+    const lastDone = by ? Math.max(-1, ...bundle.flatMap(c => ledBy(c).filter(e => e.who === by && isDone(e.l)).map(e => e.i))) : -1;
+    if (led.some(e => isDone(e.l)) || lastDone >= 0) stage = "review";
     // sent back: a PM send-back (reply --back) in its member's inbox after the member's last done for it
-    const lastDone = own.findLastIndex(doneFor);
-    const back = lastDone < 0 ? -1 : own.findIndex((l, i) => i > lastDone && l.kind === "answer" && l.back === true);
+    const back = lastDone < 0 ? -1 : (backs[by] ?? []).find(i => i > lastDone) ?? -1;
     if (back >= 0) stage = "building";
     if (items.some(it => namesCode(it, code))) stage = "you";
     if ((f.merges ?? []).some(s => finalCodes(s).includes(code))) stage = "merged";
     const s = { stage };
     if (by) s.who = by;
     if (stage === "building") {
-      const counted = back >= 0 ? own.slice(back + 1).filter(l => leadingCodes(l.text).includes(code)) : led;
-      const steps = stepCount(brief), n = Math.max(0, ...counted.filter(l => l.kind === "progress").map(l => stepOf(l.text) ?? 0));
+      const counted = back >= 0 ? led.filter(e => e.who === by && e.i > back) : led;
+      const steps = stepCount(brief), n = Math.max(0, ...counted.filter(e => e.l.kind === "progress").map(e => stepOf(e.l.text) ?? 0));
       if (steps) s.steps = steps;
       if (n) s.step = steps ? Math.min(n, steps) : n;
       if (back >= 0 && own[back].at) s.since = own[back].at;

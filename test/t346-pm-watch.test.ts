@@ -133,6 +133,28 @@ for a in "$@"; do [ "$a" = has-session ] && exit ${has}; done
     expect(fs.existsSync(dir + "/claude.json")).toBe(false);
   });
 
+  it("T415: picks core/pm-tmux-tui.conf for agy and codex (flag, env, or settings.json) and keeps pm-tmux.conf for claude", () => {
+    const { proj, bin, env } = project();
+    fakeTmux(bin, 1);
+    const confOf = (extraEnv: Record<string, string>, args: string[] = []) => {
+      const r = inTerminal({ ...env, RINGMASTER_PM_TMUX_BIN: bin + "/faketmux", ...extraEnv }, proj, args);
+      expect(r.status, r.stdout).toBe(0);
+      const lines = fs.readFileSync(dir + "/tmux-args", "utf8").trim().split("\n");
+      return lines[lines.indexOf("-f") + 1];
+    };
+    expect(confOf({})).toBe(ROOT + "/core/pm-tmux.conf");
+    expect(confOf({}, ["--harness", "agy"])).toBe(ROOT + "/core/pm-tmux-tui.conf");
+    expect(confOf({}, ["--harness=agy"])).toBe(ROOT + "/core/pm-tmux-tui.conf");
+    expect(confOf({}, ["--harness", "codex"])).toBe(ROOT + "/core/pm-tmux-tui.conf");
+    expect(confOf({ RINGMASTER_PM_HARNESS: "agy" })).toBe(ROOT + "/core/pm-tmux-tui.conf");
+    // --harness flag always overrides RINGMASTER_PM_HARNESS in both directions
+    expect(confOf({ RINGMASTER_PM_HARNESS: "claude" }, ["--harness", "agy"])).toBe(ROOT + "/core/pm-tmux-tui.conf");
+    expect(confOf({ RINGMASTER_PM_HARNESS: "agy" }, ["--harness", "claude"])).toBe(ROOT + "/core/pm-tmux.conf");
+    put(proj + "/.ringmaster/settings.json", { pm: { harness: "agy" } });
+    expect(confOf({})).toBe(ROOT + "/core/pm-tmux-tui.conf");
+    expect(confOf({ RINGMASTER_PM_HARNESS: "claude" })).toBe(ROOT + "/core/pm-tmux.conf");
+  });
+
   it("a pmName tmux can't take is made safe for its server and session", () => {
     const { proj, bin, env } = project("pm.my:proj");
     fakeTmux(bin, 1);

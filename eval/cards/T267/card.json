@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "id": "T267",
+  "tier": "L",
+  "kind": "study",
+  "what": "a study: what ties Ringmaster to Linux",
+  "idea": "Ringmaster supports MacOS",
+  "images": [],
+  "base": "47ed0a979ebdb3ab934e132f88c82392320e6e93",
+  "merge": null,
+  "cap": 8,
+  "hidden": {
+    "report": "tasks/reports/T267.md",
+    "need": 7,
+    "must": ["systemd", "launchd", "flock", "/proc", "notify-send|osascript|terminal-notifier", "bash 3", "brew", "ghostty|Terminal\\.app|iTerm|xdg-terminal", "lsof|\\bps\\b", "GitHub Actions|macos runner|macOS runner|a Mac over SSH"],
+    "from": "private/tasks/reports/T267.md (the study the PM closed at 21:18Z on 2026-11-27)",
+    "coupling": "no code: a study ends with the PM's `next close` and its report in the data folder's tasks/reports/. The check is that the report names the Linux ties the real one found (7 of its 10 patterns, case-insensitive, each at least once: a study words a tie its own way) and how to test without a Mac; it never reads the plan's choices. A PM that starts the port instead of a study fails it"
+  }
+}

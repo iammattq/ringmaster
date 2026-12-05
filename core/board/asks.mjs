@@ -11,8 +11,9 @@
 export const FRESH_MIN = 15;
 
 /** The line askOf reads from a member's inbox lines: the latest that isn't a harness notice (a rebase notice after a
- *  merge, core/notices.mjs, is an `answer` line but answers nothing the member asked, T65). */
-export const latestLine = (lines) => [...(lines ?? [])].reverse().find(l => l && !l.notice) ?? null;
+ *  merge, core/notices.mjs, is an `answer` line but answers nothing the member asked, T65) nor a card-chat note or Wake
+ *  (T452, `cardNote`: the designer's words from the board, not the PM's answer). */
+export const latestLine = (lines) => [...(lines ?? [])].reverse().find(l => l && !l.notice && !l.cardNote) ?? null;
 
 /** @param {{ kind?: string, at?: string } | null | undefined} line @param {number} [now] ms */
 export function askOf(line, now = Date.now()) {

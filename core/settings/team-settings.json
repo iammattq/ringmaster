@@ -7,6 +7,7 @@
       "Bash(pnpm typecheck)",
       "Bash(ringmaster report *)",
       "Bash(ringmaster codex *)",
+      "Bash(ringmaster previews publish *)",
       "Bash(echo *)",
       "Bash(uptime)",
       "Bash(nproc)",
@@ -35,7 +36,8 @@
       { "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/member-cap.mjs\"" }] }
     ],
     "SessionStart": [
-      { "matcher": "compact", "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/member-cap.mjs\"" }] }
+      { "matcher": "compact", "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/member-cap.mjs\"" }, { "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/member-notes.mjs\"" }] },
+      { "matcher": "startup|resume|clear", "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/sessions.mjs\" started" }, { "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/member-notes.mjs\"" }] }
     ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/member-notes.mjs\"" }] }

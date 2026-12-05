@@ -13,6 +13,10 @@
 // A rebase notice is checked again before it shows (T121, core/notices.mjs staleWhy): one whose branch is in main or no
 // longer conflicts is dropped (voided in the inbox and logged), not shown.
 //
+// SessionStart (T433: compact, startup, resume): when the member's card holds a designer's stop (`ringmaster reply
+// --stop`), it is told again: the stop's words, the instructions it voided, and what came after (core/stop-relay.mjs).
+// It marks nothing shown; a fresh card (its "<ID> started" after the stop) says nothing.
+//
 // Exit at done (T103): in a pool member's slot (RINGMASTER_SLOT, set by its assignment), a Stop that lets the turn end
 // while the member's latest inbox line is its `done` ends that Claude a moment later (SIGTERM, from a detached process,
 // once the turn has ended), so the slot window goes free. Never while this hook sends the member back.
@@ -24,6 +28,7 @@ import { readJson, writeJson } from "./queue-lib.mjs";
 import { logDrop, staleWhy, voidLine } from "./notices.mjs";
 import { pidFile } from "./slots.mjs";
 import { proc } from "./proc.mjs";
+import { label, onCardAt, stopNote, supersededAts } from "./stop-relay.mjs";
 
 let input = {};
 try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
@@ -67,12 +72,31 @@ const file = `${INBOX}/${name}.jsonl`;
 let lines = [];
 try { lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean); } catch {}
 
+const parsed = () => lines.map(l => { try { return JSON.parse(l); } catch { return null; } });
+// the card this session is on (T433 round 1): a stop is shown, and voids lines, only on its own branch
+// on a detached HEAD (mid-rebase) it is the branch ringmaster team last opened the member on (its registry, as
+// core/sessions.mjs lastAll reads it)
+const onBranch = () => {
+  try { return execFileSync("git", ["-C", cwd, "symbolic-ref", "-q", "--short", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch {}
+  return readJson(`${STATE}/sessions.json`, {})?.last?.[name]?.branch ?? "";
+};
+if (input.hook_event_name === "SessionStart") {
+  const note = stopNote(parsed(), onBranch());
+  if (note) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: note } }));
+  process.exit(0);
+}
+
 const markFile = `${STATE}/member-notes/${name}.json`;
 const mark = readJson(markFile, null);
 const session = input.session_id ?? "";
 if (!mark || mark.session !== session) { writeJson(markFile, { session, n: lines.length }); finish(); }
-const fresh = lines.slice(mark.n).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter((l, k) => {
+// a stop shows only in a session on its card (T433 round 3), as at SessionStart: one for another card waits for that
+// card's next session start, whose note gives it. Other lines show wherever the member is (hiding one would lose it).
+// With no branch to go by, every stop shows.
+const all = parsed(), here = onBranch(), onCard = here ? onCardAt(all, here) : () => true;
+const fresh = all.slice(mark.n).filter((l, k) => {
   if (l?.kind !== "answer" || typeof l.text !== "string") return false;
+  if (l.stop && !onCard(l, mark.n + k)) return false;
   const why = staleWhy(l);
   if (why && voidLine(file, mark.n + k)) logDrop(name, l, why);
   return !why;
@@ -80,7 +104,9 @@ const fresh = lines.slice(mark.n).map(l => { try { return JSON.parse(l); } catch
 if (lines.length !== mark.n) writeJson(markFile, { session, n: lines.length });
 if (!fresh.length) finish();
 
-const said = fresh.map(l => `- ${l.notice === "rebase" ? "From the harness" : l.back ? "The PM sends your work back" : "The PM answers"}: ${l.text}`).join("\n");
+// an instruction a later stop voided shows as void, never as one to act on (T433)
+const void_ = supersededAts(all, here);
+const said = fresh.map(l => `- ${label(l, void_)}: ${l.text}`).join("\n");
 const text = `New in your inbox (${path.relative(PROJECT, file) || file}):\n${said}`;
 if (input.hook_event_name === "Stop") {
   process.stdout.write(JSON.stringify({ decision: "block", reason: `${text}\nAct on it before you finish.` }));

@@ -65,7 +65,7 @@ const w = () => windows(rel)[1];
 describe("breakages vs old fixes", () => {
   it("counts a repair as a breakage only when it fixes a card merged in the 14 days before; old, none and older apart", () => {
     const s = snapshot(w(), src());
-    expect(s.v).toBe(2);
+    expect(s.v).toBe(3);
     expect(s.breakages.board).toMatchObject({ repairs: 1, breaks: 1, oldFixes: 0, incidents: 2 });
     expect(s.breakages.harness).toMatchObject({ repairs: 2, breaks: 0, oldFixes: 2, incidents: 2 });
     expect(s.breakages.harness.items).toEqual(expect.arrayContaining(["T3 fixes T1 (old)", "T6 fixes old"]));
@@ -97,7 +97,7 @@ describe("breakages vs old fixes", () => {
 describe("incidents by type", () => {
   it("splits the window's incidents by type, the old ones' read from their words", () => {
     const s = snapshot(w(), src());
-    expect(s.incidents).toEqual({ "main-red": 1, "board-restart": 1, "page-error": 1, "member-alarm": 1, "pm-stuck": 0, other: 0 });
+    expect(s.incidents).toEqual({ "main-red": 1, "board-restart": 1, "page-error": 1, "member-alarm": 1, "pm-stuck": 0, "run-verify-failed": 0, other: 0 });
     expect(Object.keys(s.incidents)).toEqual(INCIDENT_TYPES);
     expect(incidentType({ what: "W-pm-prompt: pm stuck" })).toBe("pm-stuck");
     expect(incidentType({ what: "W-eng3: eng3 silent 20 min" })).toBe("member-alarm");

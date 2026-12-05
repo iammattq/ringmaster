@@ -610,7 +610,29 @@ describe("actions", () => {
     await act({ kind: "unqueue", id: "T3" });
     expect(read(data("todo.json")).find((x: { id: string }) => x.id === "T3").category).toBeUndefined();
     await act({ kind: "queue", id: "T3" });
-    expect(read(data("next.json"))[0]).not.toHaveProperty("category");
+    // queued again it carries only the board's guess (T465), marked so the doorbell still rings it
+    expect(read(data("next.json"))[0]).toMatchObject({ category: "feature", categoryBy: "board" });
+  });
+
+  it("a card the designer queues gets the board's category, marked as the board's; a pick drops the mark (T465)", async () => {
+    put(data("todo.json"), [{ at: "t", text: "the rim crashes on load", id: "T3" }, { at: "t", text: "a dark mode", id: "T4" }, { at: "t", text: "x", id: "T5" }]);
+    put(data("next.json"), []);
+    await act({ kind: "queue", id: "T3" });
+    await act({ kind: "queue", id: "T4", category: "Polish" });
+    await act({ kind: "queue", id: "T5", category: "bogus" });
+    await act({ kind: "task", text: "Study: three rims" });
+    expect(read(data("next.json")).map((x: any) => [x.id, x.category, x.categoryBy])).toEqual([
+      ["T3", "fix", "board"], ["T4", "polish", "board"], ["T5", "feature", "board"], ["T6", "research", "board"],
+    ]);
+    // the designer's pick on the card replaces the guess: no longer the board's
+    await act({ kind: "category", id: "T3", category: "polish" });
+    expect(read(data("next.json"))[0]).toEqual(expect.not.objectContaining({ categoryBy: expect.anything() }));
+    expect(read(data("next.json"))[0].category).toBe("polish");
+    // back to To do, both go
+    await act({ kind: "unqueue", id: "T4" });
+    const back = read(data("todo.json")).find((x: { id: string }) => x.id === "T4");
+    expect(back.category).toBeUndefined();
+    expect(back.categoryBy).toBeUndefined();
   });
 });
 

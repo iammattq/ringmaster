@@ -1,0 +1,66 @@
+{
+  "alone": {
+    "latest": {
+      "version": "v0.34.0-main",
+      "at": "2026-12-05T19:34:40.106Z",
+      "cards": [
+        "T154",
+        "T164",
+        "T165",
+        "T267",
+        "T344"
+      ],
+      "passed": 3,
+      "usd": 35.19,
+      "pmTurns": 210,
+      "minutes": 110.9
+    },
+    "baseline": {
+      "version": "v0.34.0-main",
+      "at": "2026-12-05T19:34:40.106Z",
+      "cards": [
+        "T154",
+        "T164",
+        "T165",
+        "T267",
+        "T344"
+      ],
+      "passed": 3,
+      "usd": 35.19,
+      "pmTurns": 210,
+      "minutes": 110.9
+    }
+  },
+  "against": {
+    "latest": {
+      "version": "v0.35.0",
+      "at": null,
+      "cards": [
+        "T154",
+        "T164",
+        "T165",
+        "T267",
+        "T344"
+      ],
+      "passed": 4,
+      "usd": 30.4,
+      "pmTurns": 186,
+      "minutes": 98.5
+    },
+    "baseline": {
+      "version": "v0.34.0-main",
+      "at": "2026-12-05T19:34:40.106Z",
+      "cards": [
+        "T154",
+        "T164",
+        "T165",
+        "T267",
+        "T344"
+      ],
+      "passed": 3,
+      "usd": 35.19,
+      "pmTurns": 210,
+      "minutes": 110.9
+    }
+  }
+}

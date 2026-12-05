@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { decideAnswer, DENY, hiddenTest, NEEDS_WORK, runAnswer, tick, YOUR_CALL } from "../core/eval/stub.mjs";
+import { decideAnswer, DENY, hiddenTest, reportCheck, NEEDS_WORK, runAnswer, tick, YOUR_CALL } from "../core/eval/stub.mjs";
 
 describe("the stub's answers", () => {
   it("answers a decide with the option its rec names, else the rec, else your call", () => {
@@ -61,21 +61,47 @@ describe("a tick of the stub", () => {
 
 describe("the hidden test", () => {
   const here = path.resolve(__dirname, "..");
-  const card = JSON.parse(fs.readFileSync(`${here}/eval/cards/T165/card.json`, "utf8"));
-  // the card's commits are in the private history only: a public snapshot (the release PR's CI, T309) has neither
-  const inHistory = [card.base, card.merge].every(c => {
-    try { execFileSync("git", ["-C", here, "cat-file", "-e", `${c}^{commit}`], { stdio: "ignore" }); return true; } catch { return false; }
+  // T165 (harness) and T344 (logic, T461); the card's commits are in the private history only: a public snapshot (the
+  // release PR's CI, T309) has neither
+  describe.each(["T165", "T344"])("%s", (id) => {
+    const card = JSON.parse(fs.readFileSync(`${here}/eval/cards/${id}/card.json`, "utf8"));
+    const inHistory = [card.base, card.merge].every(c => {
+      try { execFileSync("git", ["-C", here, "cat-file", "-e", `${c}^{commit}`], { stdio: "ignore" }); return true; } catch { return false; }
+    });
+    it.skipIf(!inHistory)("fails at the card's base and passes at its merge, in a worktree of the project's own", () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-hidden-"));
+      try {
+        execFileSync("git", ["clone", "-q", "--no-checkout", here, `${dir}/p`]);
+        fs.symlinkSync(`${here}/node_modules`, `${dir}/p/node_modules`);
+        expect(hiddenTest(`${dir}/p`, card.base, card).pass).toBe(false);
+        const r = hiddenTest(`${dir}/p`, card.merge, card);
+        expect(r.out).toContain("passed");
+        expect(r.pass).toBe(true);
+        expect(execFileSync("git", ["-C", `${dir}/p`, "worktree", "list"], { encoding: "utf8" }).trim().split("\n")).toHaveLength(1);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    }, 120_000);
   });
-  it.skipIf(!inHistory)("fails at the card's base and passes at its merge, in a worktree of the project's own", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-hidden-"));
+
+  it("a study's card checks its report in the data folder: 7 of the 10 patterns named, case aside (T461)", () => {
+    const card = JSON.parse(fs.readFileSync(`${here}/eval/cards/T267/card.json`, "utf8"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-report-"));
     try {
-      execFileSync("git", ["clone", "-q", "--no-checkout", here, `${dir}/p`]);
-      fs.symlinkSync(`${here}/node_modules`, `${dir}/p/node_modules`);
-      expect(hiddenTest(`${dir}/p`, card.base, card).pass).toBe(false);
-      const r = hiddenTest(`${dir}/p`, card.merge, card);
-      expect(r.out).toContain("passed");
-      expect(r.pass).toBe(true);
-      expect(execFileSync("git", ["-C", `${dir}/p`, "worktree", "list"], { encoding: "utf8" }).trim().split("\n")).toHaveLength(1);
+      const f = `${dir}/private/${card.hidden.report}`;
+      expect(hiddenTest(dir, "main", card)).toEqual({ pass: false, out: "no report at tasks/reports/T267.md" });
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, "systemd units become LaunchD agents; FLOCK; /proc reads; osascript; Bash 3.2; Homebrew; Ghostty; lsof; GitHub Actions macOS runners");
+      expect(reportCheck(`${dir}/private`, card)).toEqual({ pass: true, out: "the report names 10 of 10 (needs 7)" });
+      // seven is enough; "ps" only as a word ("steps" isn't it)
+      fs.writeFileSync(f, "systemd, launchd, flock, /proc, osascript, brew, ps -p; steps");
+      expect(reportCheck(`${dir}/private`, card)).toMatchObject({ pass: true, out: expect.stringMatching(/^the report names 7 of 10 \(needs 7\); not: bash 3; /) });
+      fs.writeFileSync(f, "systemd, launchd, flock, /proc, osascript, brew; steps");
+      expect(reportCheck(`${dir}/private`, card).pass).toBe(false);
+      fs.writeFileSync(f, "systemd and launchd only");
+      const r = hiddenTest(dir, "main", card);
+      expect(r.pass).toBe(false);
+      expect(r.out).toMatch(/^the report names 2 of 10 \(needs 7\); not: flock; \/proc; /);
+      // a card without `need` wants every pattern
+      expect(reportCheck(`${dir}/private`, { hidden: { report: card.hidden.report, must: ["systemd", "flock"] } }).pass).toBe(false);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-  }, 120_000);
+  });
 });

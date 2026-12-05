@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reviews on the dev repo's PRs: advisory only, never part of the merge gate.
+language: en-US
+reviews:
+  profile: chill
+  # `ringmaster merge` reads every check on the PR (core/publish.mjs prChecks): a CodeRabbit status would hold
+  # merges while it reviews, or block one on a review error. Off, so it never touches the gate.
+  commit_status: false
+  # `ringmaster pr open` rewrites the PR body on each run; the summary lives in the walkthrough comment instead.
+  high_level_summary_in_walkthrough: true
+  poem: false
+  path_filters:
+    - "!**/pnpm-lock.yaml"
+    - "!board/dist/**"
+    - "!**/node_modules/**"
+    - "!docs/images/**"
+  auto_review:
+    enabled: true
+    drafts: false
+    # one review per PR, when it opens: send-backs and `pr open` reruns would each spend a review against the
+    # account's hourly limit. Ask for another on the PR with `@coderabbitai review`.
+    auto_incremental_review: false
+chat:
+  auto_reply: true

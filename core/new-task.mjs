@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Starts a task brief from the template (the project's tasks/_template.md, else the playbook's brief-template.md), with
-// "Settled:" filled from the decisions ledger: the lines that still hold for the named features, and the ones nearest
-// the title. Writes tasks/<ID>-<slug>.md in the data folder and prints its path; the PM fills in the rest.
+// "Settled:" filled from the decisions ledger: the lines the title or body cites by ID, the lines that still hold for the
+// named features, and the ones nearest the title (T422: never all of General, no Merge: approvals unless cited, capped at
+// BRIEF_CAP with the count left out; core/ledger.mjs briefSettled). Writes tasks/<ID>-<slug>.md in the data folder and prints its path; the PM fills in the rest.
 //
 //   ringmaster new-task <ID> <slug> "<title>" [feature…]
 //   ringmaster new-task <ID> <slug> "<title>" [feature…] --body <file|->   the brief's body (everything above
@@ -24,7 +25,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { LEDGER, NEXT, PROJECT, TAKEN, TASKS, needProject, rel } from "./paths.mjs";
 import { readJson } from "./queue-lib.mjs";
-import { formatEntry, isUnknown, nearest, settledFor } from "./ledger.mjs";
+import { BRIEF_CAP, briefSettled, formatEntry } from "./ledger.mjs";
 import { NO_TYPECHECK, dryallProblem, hasTypecheck } from "./brief-checks.mjs";
 import { isHarness, parseTouches } from "./tiers.mjs";
 import { readWatch, signalNames } from "./metrics-events.mjs";
@@ -59,11 +60,12 @@ catch {
   catch { template = fs.readFileSync(new URL("../playbook/brief-template.md", import.meta.url), "utf8"); }
 }
 
-const { picked } = settledFor(features.join("\n"));
-const lines = picked.flatMap(s => s.entries.map(e => `[${s.feature}] ${formatEntry(e).slice(2)}`));
-for (const n of nearest(title, 5, undefined, e => !e.supersededBy && !isUnknown(e))) {
-  const l = `[${n.feature}] ${formatEntry(n.entry).slice(2)}`;
-  if (!lines.includes(l)) lines.push(l);
+// T422: cited IDs always; no General dump, no Merge: lines, at most BRIEF_CAP incidental lines, the cut ones counted
+const { lines: chosen, omitted } = briefSettled({ title, features, text: given ?? "" });
+const lines = chosen.map(x => `[${x.feature}] ${formatEntry(x.entry).slice(2)}`);
+if (omitted.length) {
+  const where = [...new Set(omitted.map(x => x.feature))].map(f => `## ${f}`).join(", ");
+  lines.push(`(${omitted.length} older line${omitted.length === 1 ? "" : "s"} left out: the block keeps ${BRIEF_CAP} besides any cited by ID; read them in ${rel(LEDGER)} under ${where})`);
 }
 const settled = lines.length ? "\n" + lines.map(l => `- ${l}`).join("\n") : ` nothing in ${rel(LEDGER)} touches this yet.`;
 const filled = given !== null ? `${given}\n\nSettled:${settled}\n` : template
@@ -82,7 +84,7 @@ const queued0 = readJson(NEXT, []), card = [...readJson(TAKEN, []), ...(Array.is
 const watch = readWatch(body);
 // the template's own Touches placeholder names example paths: no Touches yet
 const touched = /^(?:\*\*)?Touches:(?:\*\*)?\s*</m.test(body) ? [] : parseTouches(body);
-if (watch?.bad.length) console.error(`warning: ${out}'s Watch line names no signal in ${watch.bad.map(w => `"${w}"`).join(", ")}: the signals are ${signalNames()}`);
+if (watch?.bad.length) console.error(`warning: ${out}'s Watch line names no signal in ${watch.bad.map(w => `"${w}"`).join(", ")}, left out by ringmaster merge, which keeps ${watch.signals.length ? `only ${watch.signals.join(", ")}` : "no signal, so nothing is compared"}: the signals are ${signalNames()}`);
 else if (!watch?.signals.length && (touched.some(isHarness) || ["L", "H"].includes(card?.tier) || card?.category === "harness"))
   console.error(`warning: ${out} is a harness or logic brief with no Watch line: add "Watch: <signal>" above Settled: (one or two of ${signalNames()}), so a week after the merge its number is compared before and after (D-T374)`);
 

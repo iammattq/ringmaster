@@ -67,7 +67,7 @@ import path from "node:path";
 import { BOARD, CLAUDE_SESSIONS, CLAUDE_TMP, CONFIG, INBOX, MACHINE, PROJECT, SCRATCH, STATE, TEAM, TMP, needProject } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { busyFor, busyLabels } from "./busy.mjs";
-import { assignFile as slotAssignFile, pending, slotClaude, slotLoop, slotPid } from "./slots.mjs";
+import { assignFile as slotAssignFile, pending, slotClaude, slotLoop, slotPid, slotUnit } from "./slots.mjs";
 import { proc } from "./proc.mjs";
 
 export const REGISTRY = STATE + "/sessions.json";
@@ -119,14 +119,45 @@ export function recordedFor(name, branch) {
   const l = reg.last?.[name];
   return l?.branch === branch ? l : null;
 }
+/**
+ * A member's Claude started (T428, D-donefix 2): Claude Code's SessionStart hook (core/settings/team-settings.json)
+ * records its conversation as `remember` does, so every start is recorded even when a later step of `ringmaster team`
+ * fails, and a conversation resumed or begun by hand (claude --resume in the worktree, /clear) is the one CONTINUE=1 and
+ * reply --back find. The member: its slot (RINGMASTER_SLOT), else the team folder its cwd is in; the branch: its
+ * worktree's; the brief: the slot's running assignment's, else its registry entry's on that branch, else the one already
+ * recorded there. A compaction keeps the conversation, so it records nothing. Returns the record written, or null.
+ * @param {{ session_id?: string, source?: string, cwd?: string }} input
+ */
+export function started(input, env = process.env) {
+  const sid = input?.session_id;
+  if (!sid || input.source === "compact" || !TEAM) return null;
+  const cwd = path.resolve(input.cwd || process.cwd());
+  const name = env.RINGMASTER_SLOT || (cwd.startsWith(TEAM + "/") ? cwd.slice(TEAM.length + 1).split("/")[0] : "");
+  if (!name || !/^[A-Za-z0-9][\w.-]*$/.test(name)) return null;
+  const tree = `${TEAM}/${name}`;
+  let branch = "";
+  try { branch = execFileSync("git", ["-C", tree, "branch", "--show-current"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch {}
+  if (!branch) return null;
+  const run = readJson(slotAssignFile(name).replace(/\.json$/, ".run.json"), null);
+  const entry = entries().find(e => e.name === name && e.branch === branch);
+  const task = (run?.branch === branch && run.brief) || entry?.task || "-";
+  // already recorded (team.sh's remember ran before the launch): write nothing, so this unlocked write can't race the
+  // slot entry team.sh's assign is writing (T428 round 1)
+  const had = recordedFor(name, branch);
+  if (had?.session === sid) return had;
+  remember(name, sid, branch, task);
+  return recordedFor(name, branch);
+}
 /** A brief's name without its folder and .md: "MP1-member-pool". */
 const briefName = (t) => path.basename(String(t)).replace(/\.md$/, "");
-/** The conversation CONTINUE=1 resumes for a member on a branch and brief ("-": whichever it had):
- *  { session } or { why } when there is none or it belongs to another task. */
+/** The conversation CONTINUE=1 resumes for a member on a branch and brief ("-": whichever it had): its latest on that
+ *  branch (T428: never an older one on another branch that `last` still holds), as { session } or { why } when there is
+ *  none or it belongs to another task. */
 export function resumable(name, branch, task) {
-  const l = lastAll()[name];
+  const l = recordedFor(name, branch);
+  const other = lastAll()[name];
+  if (!l?.session && other?.session && other.branch !== branch) return { why: `${name}'s last conversation was on ${other.branch} (${other.task}), and none is recorded on ${branch}: CONTINUE would carry another task's context. Open it fresh without CONTINUE, or RESUME=<session id> names one (claude --resume in its worktree lists them).` };
   if (!l?.session) return { why: `no conversation is recorded for ${name} (opened before MP1, or never): open it fresh without CONTINUE, or RESUME=<session id> names one (claude --resume in its worktree lists them)` };
-  if (l.branch !== branch) return { why: `${name}'s last conversation was on ${l.branch} (${l.task}), not ${branch}: CONTINUE would carry another task's context. Open it fresh without CONTINUE.` };
   if (task !== "-" && l.task !== "-" && briefName(task) !== briefName(l.task)) return { why: `${name}'s last conversation was for ${l.task}, not ${task}: CONTINUE would carry another task's context. Open it fresh without CONTINUE.` };
   return { session: l.session };
 }
@@ -146,6 +177,15 @@ export function addSlot(name, unit, tree, tmux = undefined) {
   const now = Date.now();
   save([...entries().filter(x => x.name !== name), { name, unit, tree, slot: true, opened: now, started: now, ...(tmux ? { tmux } : {}) }]);
   log({ event: "slot-open", name, unit, tree });
+  return true;
+}
+/** A slot whose loop runs but which the registry has lost (T428: a sweep that couldn't see the loop dropped it):
+ *  registered again under the unit its loop runs in. Returns true when it registered one, false when one was there
+ *  (or the tree isn't ours). */
+export function ensureSlot(name, tree, tmux = undefined, unit = slotUnit(name)) {
+  if (entries().some(x => x.name === name && x.slot)) return false;
+  if (!addSlot(name, unit, tree, tmux)) return false;
+  log({ event: "slot-reregistered", name, unit });
   return true;
 }
 /** A task given to a member's slot: its branch, brief and start (what reportedDone counts from). */
@@ -169,6 +209,8 @@ const comm = (pid) => proc.info(pid)?.comm ?? "";
 const cmdline = (pid) => proc.info(pid)?.args ?? "";
 
 /** Claude Code's live sessions (its <pid>.json whose process still runs, checked by start time against pid reuse). */
+/** Whether a cwd is the tree or a folder in it (T428 round 1: a Claude in a worktree subfolder is that worktree's). */
+export const inTree = (cwd, tree) => { if (!cwd || !tree) return false; const c = path.resolve(cwd), t = path.resolve(tree); return c === t || c.startsWith(t + "/"); };
 export function liveSessions() {
   let files = [];
   try { files = fs.readdirSync(CLAUDE_SESSIONS).filter(f => /^\d+\.json$/.test(f)); } catch {}
@@ -178,6 +220,38 @@ export function liveSessions() {
 function systemctl(...a) {
   const r = spawnSync(process.env.SESSIONS_SYSTEMCTL || "systemctl", ["--user", ...a], { encoding: "utf8" });
   return { ok: r.status === 0, out: (r.stdout ?? "").trim() };
+}
+/** A systemd unit's ActiveState: "active", "inactive"…, or null when systemctl can't be asked (none here, or a
+ *  sandbox that can't reach the user's manager): the sweep then can't tell, and drops nothing on its word (T428). */
+export function unitState(unit) {
+  const r = spawnSync(process.env.SESSIONS_SYSTEMCTL || "systemctl", ["--user", "show", "-p", "ActiveState", "--value", unit], { encoding: "utf8" });
+  if (r.error || r.status !== 0) return null;
+  return (r.stdout ?? "").trim() || "inactive";
+}
+const ACTIVE = ["active", "activating", "reloading", "deactivating"];
+/** A registered unit that systemd runs (a window's or a slot's scope), not a pid-file window's name or a slot with no
+ *  unit of its own (slot-<name>). */
+const systemdUnit = (e) => !e.pidfile && !/^slot-/.test(e.unit ?? "");
+/**
+ * Whether this process sees the machine's processes (T428): false in a sandbox with a process namespace of its own
+ * (agy's, 2026-12-03: its sweep couldn't see the slot loops, called all five gone and dropped them). Asked of the
+ * user's systemd manager: its own process, found from its cgroup, must be visible here. Off Linux (a Mac) it's taken
+ * as seen; on Linux, no systemctl or one that fails (a sandbox that can't reach the manager) is blind, and so is a
+ * PID namespace, where the manager's pid reads as 0.
+ * SESSIONS_SEES ("0" / "1") answers for tests; processes faked through SESSIONS_PROBE are seen.
+ */
+export function seesProcesses({ run = spawnSync, cgroups = "/sys/fs/cgroup", info = (p) => proc.info(p) } = {}) {
+  if (process.env.SESSIONS_SEES) return process.env.SESSIONS_SEES !== "0";
+  if (process.env.SESSIONS_PROBE) return true;
+  if (process.platform !== "linux") return true;
+  const r = run(process.env.SESSIONS_SYSTEMCTL || "systemctl", ["--user", "show", "-p", "ControlGroup", "--value"], { encoding: "utf8" });
+  // no systemctl on Linux: nothing to ask, so blind (T428 round 1): a sweep that can't tell drops nothing
+  if (r.error?.code === "ENOENT") return false;
+  const cg = r.status === 0 ? String(r.stdout ?? "").trim() : "";
+  if (!cg) return false;
+  let pids = [];
+  try { pids = fs.readFileSync(`${cgroups}${cg}/init.scope/cgroup.procs`, "utf8").split("\n").filter(Boolean).map(Number); } catch { return false; }
+  return pids.some(p => p > 0 && info(p));
 }
 function unitPids(unit) {
   const cg = systemctl("show", "-p", "ControlGroup", "--value", unit).out;
@@ -375,7 +449,7 @@ export function openIn(name, tree) {
   // a slot's window being open is no session: only its running (or about to run) task is
   const reg = entries().filter(e => e.name === name && path.resolve(e.tree) === path.resolve(tree)).map(e => ({ e, s: probe(e) })).filter(x => x.s.unit && (!x.e.slot || x.s.claude || x.s.pending));
   const known = new Set(reg.map(x => x.s.claude));
-  const other = liveSessions().filter(s => path.resolve(s.cwd) === path.resolve(tree) && !known.has(s.pid));
+  const other = liveSessions().filter(s => inTree(s.cwd, tree) && !known.has(s.pid));
   return { reg, other };
 }
 
@@ -431,6 +505,8 @@ export function close(name, { force = false, why = "closed by hand" } = {}) {
   const msgs = [];
   for (const e of mine) {
     const s = probe(e);
+    // a unit that reads closed from a sandbox that can't see the machine's processes may be running (T428 round 1)
+    if (!s.unit && !seesProcesses()) { msgs.push(`${e.unit} reads closed, but this process can't see the machine's processes: left in the registry`); continue; }
     if (!s.unit) { drop(e.unit); if (e.pidfile) try { fs.rmSync(e.pidfile); } catch {} msgs.push(`${e.unit} was already closed`); continue; }
     const b = busy(s) || (s.dirty ? `keeping ${s.dirty} uncommitted file${s.dirty === 1 ? "" : "s"} in ${e.tree}` : "");
     // a slot (T103): its Claude ends, its window stays and reads free
@@ -496,13 +572,23 @@ export function decide(e, s, { now = Date.now(), board = { people: [] }, done = 
 }
 
 /** The idle rule over the registry, once (the watchdog's tick). Returns what it did. */
-export function sweep({ now = Date.now(), dry = false } = {}) {
+export function sweep({ now = Date.now(), dry = false, sees = seesProcesses } = {}) {
   const board = readJson(BOARD, { people: [] });
   const out = [];
+  // T428: a sweep that can't see the machine's processes (a sandbox) reads every session as gone: it touches nothing
+  if (!sees()) {
+    return entries().filter(e => ours(e.name, e.tree)).map(e => ({ name: e.name, act: "keep", why: "this sweep can't see the machine's processes (a sandbox?): nothing swept" }));
+  }
   for (const e of entries()) {
     if (!ours(e.name, e.tree)) continue;
     const s = probe(e);
-    const d = decide(e, s, { now, board, done: reportedDone(e.name, e.started) });
+    let d = decide(e, s, { now, board, done: reportedDone(e.name, e.started) });
+    // T428: gone only on systemd's word when it runs the unit: a scope still active (its loop unseen from here), or
+    // systemctl that can't answer, keeps the entry
+    if (d.act === "gone" && systemdUnit(e)) {
+      const st = unitState(e.unit);
+      if (st === null || ACTIVE.includes(st)) d = { act: "keep", why: st === null ? `its unit ${e.unit} can't be asked from here: kept` : `its unit ${e.unit} is still ${st}: kept` };
+    }
     out.push({ name: e.name, ...d });
     if (dry || d.act === "keep") continue;
     if (d.act === "gone") { drop(e.unit); if (e.pidfile) try { fs.rmSync(e.pidfile); } catch {} log({ event: "session-gone", name: e.name, unit: e.unit }); continue; }
@@ -711,8 +797,9 @@ export function tmpClean({ now = Date.now(), dry = false } = {}) {
 
 if (isMain(import.meta.url)) {
   const [cmd, ...a] = process.argv.slice(2);
-  const usage = () => { console.error("usage: ringmaster sessions list | check <name> <worktree> | add <name> <unit> <worktree> <branch> <task> [--pid-file <file>] [--tmux <server> <session>] | slot <name> <unit> <worktree> [--tmux <server> <session>] | assign <name> <branch> <task> | remember <name> <session> <branch> <task> | resume <name> <branch> [<task>] | close <name> [--force] | shells <name> [--why <why>] [--claude <pid>] | sweep [--dry]"); process.exit(2); };
-  if (cmd) needProject();
+  const usage = () => { console.error("usage: ringmaster sessions list | check <name> <worktree> | add <name> <unit> <worktree> <branch> <task> [--pid-file <file>] [--tmux <server> <session>] | slot <name> <unit> <worktree> [--tmux <server> <session>] | ensure-slot <name> <worktree> [--tmux <server> <session>] | started (a SessionStart hook's input on stdin) | assign <name> <branch> <task> | remember <name> <session> <branch> <task> | resume <name> <branch> [<task>] | close <name> [--force] | shells <name> [--why <why>] [--claude <pid>] | sweep [--dry]"); process.exit(2); };
+  // the SessionStart hook (T428) never stops a session: outside a project it records nothing
+  if (cmd && cmd !== "started") needProject();
   // --tmux <server> <session> (T289): a hidden member's session
   const ti = a.indexOf("--tmux"), tmux = ti >= 0 ? { server: a[ti + 1], session: a[ti + 2] } : undefined;
   if (tmux && (!tmux.server || !tmux.session)) usage();
@@ -748,6 +835,12 @@ if (isMain(import.meta.url)) {
   } else if (cmd === "slot") {
     const [name, unit, tree] = a; if (!tree) usage();
     if (!addSlot(name, unit, tree, tmux)) console.error(`sessions: ${name} in ${tree} isn't in this project's team folder: not registered`);
+  } else if (cmd === "ensure-slot") {
+    const [name, tree] = a; if (!tree) usage();
+    if (ensureSlot(name, tree, tmux)) console.error(`sessions: ${name}'s slot runs but wasn't in the registry: registered again`);
+  } else if (cmd === "started") {
+    // Claude Code's SessionStart hook in a member's session (T428, core/settings/team-settings.json): never fails it
+    try { started(JSON.parse(fs.readFileSync(0, "utf8") || "{}")); } catch {}
   } else if (cmd === "assign") {
     const [name, branch, task] = a; if (!task) usage();
     if (!assignSlot(name, branch, task)) { console.error(`sessions: ${name} has no slot in the registry`); process.exit(1); }

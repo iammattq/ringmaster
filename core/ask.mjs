@@ -43,6 +43,11 @@
 //        to copy. Added through addRun (core/queue-lib.mjs); no ledger read, since it asks nothing to decide.
 //        It needs `checked` too (T239, PM review v0.16.0 finding 2): one line, what is already installed or set up and how
 //        the step was checked to work; it goes on the end of its `what` ("Checked: …"), which the designer reads.
+//        `verify` (optional, T434): one shell command line, run in the project folder when the designer answers Done
+//        (core/board/actions.mjs): exit 0 means the step happened; a failure or a 30 s timeout rings the PM at once.
+//        A run item whose commands name a session's scratch path (/tmp/claude-*, /tmp/ringmaster/…, a scratchpad) is
+//        refused: only the laptop can reach it, and the designer may be remote (another project's T262, R-T261-publish). Give
+//        `notCheckable: "<why>"` to post it anyway.
 //
 // A merge decide (with `branch`) whose words claim reviews passed ("two reviews passed") is read against the send-backs
 // logged for its branch (T239, finding 6): a warning when they claim more passes than the log allows, else the logged
@@ -84,6 +89,19 @@ function repeatsAlarm(run, alarms) {
   return alarms.find(a => (norm(a.title) && norm(a.title) === norm(run.title))
     || TOPICS.some(t => t.alarm.test(`${a.id}\n${a.title ?? ""}`) && t.item.test(said))) ?? null;
 }
+/** The first path in `command` under a session's scratch folder (T434), or "": Claude's /tmp/claude-<uid>/… (a session's
+ *  scratchpad), a member's /tmp/ringmaster/<project>/<name>/, or any path with a `scratchpad` folder in it. A glob is read
+ *  up to its first *, ? or [: `ls -d /tmp/claude-*` (run on the designer's own Mac: R-macq) names no session's folder
+ *  and passes, but a glob after the uid (/tmp/claude-1000/ then a star) has named its folder already and is refused. */
+function scratchPath(command) {
+  const m = /(?:^|[\s'"=:(<>|;&])((?:~|\$HOME|\/)[^\s'"]*)/g;
+  for (const [, p] of String(command ?? "").matchAll(m)) {
+    const cut = p.search(/[*?[]/);
+    if (cut < 0 ? /^\/tmp\/claude-|^\/tmp\/ringmaster\/|\/scratchpad(?:\/|$)/.test(p)
+      : /^\/tmp\/claude-[^/]+\/|^\/tmp\/ringmaster\/[^/]|\/scratchpad\//.test(p.slice(0, cut))) return p;
+  }
+  return "";
+}
 const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
 if (item?.kind === "run") {
   if (flags.look) { console.error("a run item has no look: --look goes with a decide"); process.exit(2); }
@@ -95,6 +113,12 @@ if (item?.kind === "run") {
   run.what = `${String(run.what).trimEnd()} Checked: ${run.checked}`;
   if (run.commands === undefined) run.commands = [];
   if (!Array.isArray(run.commands) || run.commands.some(c => typeof c !== "string" || !c.trim())) { console.error("a run item's commands are a list of command lines"); process.exit(1); }
+  // T434: an optional check run on Done, and no step only the laptop's own session folders can take
+  if (run.verify !== undefined && (typeof run.verify !== "string" || !run.verify.trim() || /\n/.test(run.verify.trim()))) { console.error(`${run.id} not added: "verify" is one shell command line, run in the project folder when the designer answers Done; exit 0 means the step happened`); process.exit(1); }
+  if (run.verify !== undefined) run.verify = run.verify.trim();
+  if (run.notCheckable !== undefined && (typeof run.notCheckable !== "string" || !run.notCheckable.trim())) { console.error(`${run.id} not added: "notCheckable" is one line saying why the step can't be checked`); process.exit(1); }
+  const scratch = run.notCheckable === undefined ? run.commands.map(scratchPath).find(Boolean) : "";
+  if (scratch) { console.error(`${run.id} not added: its commands name ${scratch}, a session's scratch folder on the laptop. The designer may be remote and can't reach it, and the folder is cleared without notice. Move what it needs into the project (or publish it yourself), or add "notCheckable": "<why>" if the designer is at the laptop and the step is theirs alone`); process.exit(1); }
   const q = readJson(QUEUE, null);
   if (!q) { console.error(`can't read ${QUEUE}`); process.exit(1); }
   if (onQueue(q, run.id)) { console.error(`${run.id} is already on the queue`); process.exit(1); }

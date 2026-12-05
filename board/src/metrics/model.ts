@@ -1,23 +1,30 @@
 // The Metrics screen's numbers (T182, the T177 plan's "The screen (M6)"), read only from the release snapshots the
 // state carries (core/metrics.mjs writes them; core/board/state.mjs readMetrics). Nothing here guesses: a field the
 // snapshot left null (it names it in `partial`) stays null, and the screen says "not recorded yet".
-import type { LedgerSplit, MetricsSnapshot } from '../../../core/types';
+import type { EvalSum, LedgerSplit, MetricsSnapshot } from '../../../core/types';
 
 /** A release with fewer merged cards than this isn't compared, and its sparkline point is hollow (as the CLI's deltas). */
 export const SMALL = 3;
 
-export type TileKey = 'minutes' | 'breakages' | 'usd' | 'merged' | 'suite';
+export type TileKey = 'minutes' | 'breakages' | 'usd' | 'merged' | 'cardsPerDay' | 'pmTurns' | 'tokens' | 'suite';
 /** `say`: a sparkline point's value in its tooltip, where the snapshot's unit isn't the tile's (the suite's secs). */
 export type TileSpec = { key: TileKey; label: string; path: string; downIsGood: boolean; format: (n: number) => string; say?: (n: number) => string };
 
 const trim = (n: number, places: number) => String(Number(n.toFixed(places)));
-/** The tiles, in the plan's order: your minutes per card, breakages per card, $ per card, merged cards; then the whole
- *  suite's average time on the PC (T340), kept in secs, shown in minutes to one place. */
+/** Tokens as "1.2M" / "340k" / "900". */
+export const kTok = (n: number) => (n >= 1e6 ? `${trim(n / 1e6, 1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(Math.round(n)));
+/** The tiles, in the plan's order: your minutes per card, breakages per card, $ per card, merged cards; T461's cards per
+ *  day, the PM's own turns per card and tokens per card (PM and members, every prompt token read and output); then the
+ *  whole suite's average time on the PC (T340), kept in secs, shown in minutes to one place. A snapshot before v 3 has
+ *  no T461 field: its tile reads "not recorded yet". */
 export const TILES: TileSpec[] = [
   { key: 'minutes', label: 'your minutes per card', path: 'perCard.minutes', downIsGood: true, format: n => trim(n, 1) },
   { key: 'breakages', label: 'breakages per card', path: 'perCard.breakages', downIsGood: true, format: n => trim(n, 2) },
   { key: 'usd', label: '$ per card', path: 'perCard.usd', downIsGood: true, format: n => '$' + n.toFixed(2) },
   { key: 'merged', label: 'merged cards', path: 'cards.merged', downIsGood: false, format: n => String(n) },
+  { key: 'cardsPerDay', label: 'cards per day', path: 'cardsPerDay', downIsGood: false, format: n => trim(n, 1) },
+  { key: 'pmTurns', label: 'PM turns per card', path: 'perCard.pmTurns', downIsGood: true, format: n => trim(n, 1) },
+  { key: 'tokens', label: 'tokens per card', path: 'perCard.tokens.total', downIsGood: true, format: kTok },
   { key: 'suite', label: 'average test run (min)', path: 'suite.avgSecs', downIsGood: true, format: n => (n / 60).toFixed(1), say: n => `${(n / 60).toFixed(1)} min` },
 ];
 
@@ -82,6 +89,33 @@ export function changeWords(c: Change, format: (n: number) => string): string {
   const shown = format(Math.abs(c.by));
   if (c.by === 0 || shown === format(0)) return `no change since ${c.against}`;
   return `${c.by > 0 ? '+' : '−'}${shown} since ${c.against}`;
+}
+
+/* ---------------- the replay test (T461) ---------------- */
+
+const signed = (by: number, f: (n: number) => string) => (f(Math.abs(by)) === f(0) ? '±0' : `${by > 0 ? '+' : '−'}${f(Math.abs(by))}`);
+const usd = (n: number) => '$' + n.toFixed(2);
+const one = (n: number) => trim(n, 1);
+
+/**
+ * The replay test's line: the newest eval's passes, $, PM turns and minutes (over the cards both evals ran), each with
+ * its change against the baseline: "Replay test v0.35.0 against the baseline v0.34.0: 4/5 pass (+1), $12.40 (−$1.10),
+ * 96 PM turns (−8), 70 min (+4)". The baseline alone: "Replay test v0.34.0 (the baseline): 4/5 pass, …". A sum either
+ * eval lacks reads "<its label> not recorded" ("$ not recorded") with no change. Null with no eval.
+ */
+export function replayLine(evals: { latest: EvalSum; baseline: EvalSum } | null | undefined): string | null {
+  if (!evals) return null;
+  const { latest: a, baseline: b } = evals, alone = a.version === b.version;
+  // a sum not recorded keeps its label: "$ not recorded", "PM turns not recorded"
+  const part = (x: number | null, y: number | null, f: (n: number) => string, unit: string, label = unit.trim()) =>
+    x === null ? `${label} not recorded` : `${f(x)}${unit}${alone || y === null ? '' : ` (${signed(Number((x - y).toFixed(4)), f)})`}`;
+  const parts = [
+    `${a.passed}/${a.cards.length} pass${alone ? '' : ` (${signed(a.passed - b.passed, String)})`}`,
+    part(a.usd, b.usd, usd, '', '$'),
+    part(a.pmTurns, b.pmTurns, one, ' PM turns'),
+    part(a.minutes, b.minutes, one, ' min'),
+  ];
+  return `Replay test ${a.version}${alone ? ' (the baseline)' : ` against the baseline ${b.version}`}: ${parts.join(', ')}`;
 }
 
 /* ---------------- the sparkline's geometry ---------------- */

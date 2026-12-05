@@ -19,6 +19,11 @@ import { addDigest, checkinDue, claimDigest, holdActs, markRung, readRec, routin
 // - An alarm's "Not now" (dismiss, T221) never wakes the PM: it goes in the digest, which the PM's next turn carries.
 // - Nor does a line the PM has already dealt with (T223, handled): a release go for a version releases.json has tagged,
 //   or a "queued" line for a card the PM has taken, held or classified by the time it would ring. Each goes in the digest.
+// - Except a card queued again soon after a cancel (T441): the designer's last press is Queue, so it rings, saying so,
+//   and a cancel already undone by the time it rings reads as undone.
+// - A plain card-chat note (T452, card-note) is the PM's copy of what went to the builder: a digest phrase, no wake. A
+//   scope change rings (the PM updates the brief), and so does a note on a card whose done is in the PM's review (the
+//   note came to the PM: Needs work from the card chat).
 // - A question line (T49) never joins the others' prompt: each rings alone, as an /ask turn (ask.ts, askBoard), after
 //   the poll's other lines, one at a time like every prompt here.
 
@@ -72,6 +77,23 @@ export function dismissPhrase(id: string, text: string): string {
   return `the designer answered "Not now" to the alarm ${id} (${short(text)}), hidden until it clears and comes back: don't raise it till then`
 }
 
+type CardNote = Extract<Bell, { kind: 'card-note' }>
+const went = (b: CardNote) => {
+  const who = b.member ?? 'its builder'
+  return b.delivered === 'sent' ? `sent it to ${who}` : b.delivered === 'held' ? `it is held for ${who} (the designer's Wake, or your next send-back on its branch, delivers it)` : b.delivered === 'card' ? 'it is kept on the card (no builder yet): put it in the brief' : 'it came to you'
+}
+/** Whether a card-chat note rings (T452): a scope change, or one sent to the PM; a plain note goes in the digest. */
+export const cardNoteRings = (b: CardNote) => b.scope === true || b.delivered === 'pm'
+/** The digest phrase for a plain card-chat note (T452). */
+export function cardNotePhrase(b: CardNote): string {
+  return `the designer sent a note in ${b.id}'s card chat (${went(b)}): ${short(b.text)}`
+}
+/** The ringing line for a card-chat note (T452): a scope change, or a note on work in the PM's review. */
+function cardNoteLine(b: CardNote): string {
+  if (b.delivered === 'pm') return `Needs work from the card chat: the designer sent a note on ${b.id}, whose done ${b.member ? `(${b.member}'s) ` : ''}is in your review: "${b.text.trim()}".${b.scope ? ' It changes the brief: update it.' : ''} Fold it into the review: send it back with ringmaster reply --back${b.member ? ` ${b.member}` : ''} "<what to fix>", or say why not.`
+  return `The designer changed ${b.id}'s scope in its card chat and ${went(b)}: "${b.text.trim()}". Update the brief.`
+}
+
 /** Needs work on a study (T406): the study, its card and address, the round it goes back for, the designer's words, what
  *  to do, and the images on T396's "Images:" line. Nothing is on the queue for it, so nothing is cleared. */
 function studyLine(b: Extract<Bell, { kind: 'study' }>): string {
@@ -118,17 +140,25 @@ function nextPickNote(b: { agent?: 'agy'; model?: string; effort?: string }): st
   return ` (${desc} / ${env})`
 }
 
+/** A bell line as handled() leaves it (T441): `again` on a cancel the designer has undone by the time it rings (its card
+ *  queued again), and on a queued line for a card cancelled within CANCEL_MS; `took` when that card is taken. */
+export type Line = Bell & { again?: boolean; took?: boolean }
+
 /** What the PM reads for one bell line. Never starts with an item id ("D12: …" would read as an answer typed in the box). */
-export function lineFor(b: Bell, items: Record<string, ItemInfo> = {}, agy: Set<string> = new Set()): string {
+export function lineFor(b: Line, items: Record<string, ItemInfo> = {}, agy: Set<string> = new Set()): string {
   const k = b as { kind: string; text?: unknown; id?: unknown }
   switch (b.kind) {
     case 'answer':
       return b.text.trim()
         ? answerLine(b.id, b.text, items[b.id], typeof b.withdrew === 'string' ? b.withdrew : undefined, b.images)
         : `The designer withdrew their answer to ${b.id} on the board.`
-    case 'next': return 'Queued by the designer' + nextPickNote(b) + ': ' + b.text + images(b)
+    case 'next': return b.again && b.id
+      ? `The designer queued ${b.id} again after cancelling it: their last press is Queue. If you already took it, it stays taken; don't act on the earlier cancel. Queued${nextPickNote(b)}: ${b.text}${images(b)}`
+      : 'Queued by the designer' + nextPickNote(b) + ': ' + b.text + images(b)
     case 'start': return 'Start todo: ' + b.text + images(b)
-    case 'cancel': return `Designer cancelled ${short(b.text)} for ${whose(b.whose)}: it is back on their to-do list.`
+    case 'cancel': return b.again && b.id
+      ? `The designer cancelled ${b.id} (${short(b.text)}) for ${whose(b.whose)} and then queued it again: it stands queued${b.took ? ' (you have taken it: it stays taken)' : ''}. Don't act on the cancel.`
+      : `Designer cancelled ${short(b.text)} for ${whose(b.whose)}: it is back on their to-do list.`
     case 'move': return b.list === 'todo'
       ? `Designer reordered their to-do list: ${short(b.text)} now sits ${b.how === 'up' ? 'above' : 'below'} ${short(b.other)}.`
       : `Designer moved ${short(b.text)} ${b.how === 'up' ? 'above' : 'below'} ${short(b.other)} for ${whose(b.whose)}.`
@@ -145,7 +175,9 @@ export function lineFor(b: Bell, items: Record<string, ItemInfo> = {}, agy: Set<
     case 'release-go': return `The designer said go on ${b.version} from the board's release dialog (Release, confirmed): ${b.count} ${b.count === 1 ? 'feature or fix' : 'features and fixes'}${b.planned ? ` (planned as ${b.planned})` : ''}.${b.moved?.length ? ` ${b.moved.join(', ')} hadn't landed and moved on to ${b.to ?? 'the next version'}.` : ''} See ringmaster guide release. It is ready in the plan: run its tag command, then ringmaster release tagged ${b.version}; the dialog says Releasing until then.\n${b.command}`
     case 'deploy-go': return `The designer said deploy ${b.version} from the board (confirmed). See ringmaster guide release. Run its command (below): it deploys the tag from a worktree and marks ${b.version} deployed or deploy-failed itself. If it fails, tell the designer why.\n${b.command}`
     case 'held-merge': return b.text.trim()
+    case 'run-verify-failed': return `The designer's Done on a run item didn't check out: ${b.text.trim()}. The step most likely didn't happen: look, then ask again or do it another way.`
     case 'study': return studyLine(b)
+    case 'card-note': return cardNoteLine(b)
     case 'dismiss': return `The designer answered "Not now" to the board's alarm ${b.id} (${short(b.text)}): it stays hidden for this down spell and shows again only if it clears and comes back. Don't raise it again until then.`
   }
   // a kind a newer board writes and this doorbell doesn't know: said plainly, never dropped
@@ -153,25 +185,42 @@ export function lineFor(b: Bell, items: Record<string, ItemInfo> = {}, agy: Set<
   return `The designer did something on the board (${String(k.kind)}${what ? ': ' + what : ''}).`
 }
 
+/** How long a rung cancel makes its card's next "queued" line ring rather than go to the digest (T441). */
+export const CANCEL_MS = 10 * 60_000
+// The cards whose cancel this doorbell has rung, with when (T441). Module state only: a reload (a fresh load of the
+// module) forgets them, and a re-queue after one then reads as it did before T441.
+const cancelled = new Map<string, number>()
+
 /** The lines among `bells` the PM has already dealt with by the time they would ring (T223: 4 of v0.15.0's 25 PM turns
  *  were empty wakes), each with its digest phrase: a release go for a version releases.json says is tagged (a second
  *  press), and a "queued" line for a card that is taken (taken.json), or held or given a category in next.json. The
  *  board queues a card with neither, so either means the PM got to it first (a category set on the board meanwhile
- *  reads the same; the phrase still tells the PM). A line with no card number rings as before. */
-export async function handled($: EngineInterface, p: Paths, bells: Bell[]): Promise<{ rest: Bell[]; phrases: string[] }> {
-  const goes = bells.some(b => b.kind === 'release-go'), queued = bells.some(b => b.kind === 'next' && b.id)
+ *  reads the same; the phrase still tells the PM). A line with no card number rings as before.
+ *  T441: a card cancelled (a cancel line rung) within CANCEL_MS and queued again rings, marked `again`, whatever the PM
+ *  did with it; a cancel whose card is back in next.json or taken.json by now rings marked `again` (undone). */
+export async function handled($: EngineInterface, p: Paths, bells: Bell[]): Promise<{ rest: Line[]; phrases: string[] }> {
+  const goes = bells.some(b => b.kind === 'release-go'), queued = bells.some(b => (b.kind === 'next' || b.kind === 'cancel') && b.id)
   if (!goes && !queued) return { rest: bells, phrases: [] }
+  const now = await $.clock.now()
+  for (const [id, t] of cancelled) if (now - t >= CANCEL_MS) cancelled.delete(id)
   const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
   const tagged = new Set(goes ? list<{ version?: unknown; status?: unknown }>(await readRec($, p.releases, [])).filter(v => v?.status === 'tagged').map(v => v.version) : [])
-  const next = queued ? list<{ id?: unknown; hold?: unknown; category?: unknown }>(await readRec($, p.next, [])) : []
+  const next = queued ? list<{ id?: unknown; hold?: unknown; category?: unknown; categoryBy?: unknown }>(await readRec($, p.next, [])) : []
   const taken = new Set(queued ? list<{ id?: unknown }>(await readRec($, p.taken, [])).map(t => t?.id) : [])
-  const rest: Bell[] = [], phrases: string[] = []
+  const rest: Line[] = [], phrases: string[] = []
   for (const b of bells) {
     if (b.kind === 'release-go' && tagged.has(b.version)) { phrases.push(`the designer said go on ${b.version} again, already tagged: nothing to do`); continue }
+    if (b.kind === 'cancel' && b.id) {
+      cancelled.set(b.id, now)
+      const took = taken.has(b.id)
+      if (took || next.some(x => x?.id === b.id)) { rest.push({ ...b, again: true, took }); continue }
+    }
+    if (b.kind === 'next' && b.id && cancelled.has(b.id)) { rest.push({ ...b, again: true }); continue }
     if (b.kind === 'next' && b.id) {
       const card = next.find(x => x?.id === b.id)
-      // a Make a study card (T406) is queued with its category (research): only the PM's own category says it saw it
-      const how = taken.has(b.id) ? 'taken' : card?.hold ? 'held' : card?.category && !(b.study && card.category === 'research') ? 'classified' : ''
+      // a Make a study card (T406) is queued with its category (research), and a card the board queues (T465) with its
+      // guess (categoryBy: 'board'): only the PM's own category, or the designer's later pick, says it saw it
+      const how = taken.has(b.id) ? 'taken' : card?.hold ? 'held' : card?.category && card.categoryBy !== 'board' && !(b.study && card.category === 'research') ? 'classified' : ''
       if (how) { phrases.push(`the designer queued ${b.id} (${short(b.text)}), already ${how}`); continue }
     }
     rest.push(b)
@@ -181,7 +230,7 @@ export async function handled($: EngineInterface, p: Paths, bells: Bell[]): Prom
 
 /** The prompt for the lines read in one poll: one line as it is, several as a list. `extra`: lines of the harness's own
  *  (a routine answer's command that stopped, T85), after the bells'. */
-export function promptFor(bells: Bell[], items: Record<string, ItemInfo> = {}, extra: string[] = [], agy: Set<string> = new Set()): string {
+export function promptFor(bells: Line[], items: Record<string, ItemInfo> = {}, extra: string[] = [], agy: Set<string> = new Set()): string {
   const lines = [...bells.map(b => lineFor(b, items, agy)), ...extra]
   if (lines.length <= 1) return lines[0] ?? ''
   const head = bells.some(b => b.kind === 'member') ? 'New for you:' : 'The designer, on the board:'
@@ -196,10 +245,10 @@ export function parse(chunk: string): Bell[] {
     if (!line.trim()) continue
     try {
       const b = JSON.parse(line) as Bell
-      const known = ['answer', 'next', 'start', 'cancel', 'move', 'edit', 'dismiss', 'member', 'nudge', 'question', 'release-prep', 'release-go', 'deploy-go', 'held-merge', 'study'].includes(b?.kind)
+      const known = ['answer', 'next', 'start', 'cancel', 'move', 'edit', 'dismiss', 'member', 'nudge', 'question', 'release-prep', 'release-go', 'deploy-go', 'held-merge', 'study', 'run-verify-failed', 'card-note'].includes(b?.kind)
       const ok = b?.kind === 'member' ? typeof b.who === 'string' && typeof b.text === 'string'
         : b?.kind === 'study' ? typeof b.name === 'string' && typeof b.text === 'string' && typeof b.url === 'string'
-        : (!['answer', 'edit', 'dismiss', 'nudge', 'question', 'release-prep'].includes(b?.kind) || typeof (b as { id?: unknown }).id === 'string') && typeof (b as { text?: unknown }).text === 'string'
+        : (!['answer', 'edit', 'dismiss', 'nudge', 'question', 'release-prep', 'run-verify-failed', 'card-note'].includes(b?.kind) || typeof (b as { id?: unknown }).id === 'string') && typeof (b as { text?: unknown }).text === 'string'
       if (b && typeof b.kind === 'string' && (!known || ok)) out.push(b)
     } catch { /* a broken line: skipped, never rung */ }
   }
@@ -268,7 +317,7 @@ async function agyMembers($: EngineInterface, p: Paths, bells: Bell[]): Promise<
  *  them. The offset is read from its file again; the board questions waiting are ask.ts's, kept there. A prompt in flight
  *  at the reload (`out`) isn't kept: the old copy may never settle it, and a flag left set would stop the bell for good,
  *  so at worst one more prompt queues behind it. */
-export function bellResume() { offset = null; out = false; busy = false }
+export function bellResume() { offset = null; out = false; busy = false; cancelled.clear() }
 
 /** The complete lines written past the offset since the last look (the offset saved before anything rings). */
 async function readNew($: EngineInterface, p: Paths): Promise<Bell[]> {
@@ -302,8 +351,11 @@ export async function pollBell($: EngineInterface, p: Paths) {
     await markRung($, p, left.flatMap(b => (b.kind === 'answer' ? [[b.id, b.text.trim()] as [string, string]] : [])))
     // an alarm's "Not now" (T221): the board has hidden it already, so it asks nothing of the PM: one digest phrase, no wake
     await addDigest($, p, left.flatMap(b => (b.kind === 'dismiss' ? [dismissPhrase(b.id, b.text)] : [])))
+    // a plain card-chat note (T452): the PM's copy only, one digest phrase, no wake
+    const quiet = (b: Bell) => b.kind === 'dismiss' || (b.kind === 'card-note' && !cardNoteRings(b))
+    await addDigest($, p, left.flatMap(b => (b.kind === 'card-note' && !cardNoteRings(b) ? [cardNotePhrase(b)] : [])))
     // a line the PM has already dealt with (T223): a digest phrase, no wake
-    const { rest: waking, phrases } = await handled($, p, left.filter(b => b.kind !== 'dismiss'))
+    const { rest: waking, phrases } = await handled($, p, left.filter(b => !quiet(b)))
     await addDigest($, p, phrases)
     const ring = pmIdle() ? await runPending($, p) : []
     // the check-in timer rings only when nothing else does this poll (it comes on a later one), and is worked out only

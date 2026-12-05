@@ -1,0 +1,293 @@
+{
+  "_": "T453: the sample project's card chats (invented). `briefs` go on the state as cardChats, as core/card-note.mjs's withBuilders would write them for the sample state; `lines` are GET /api/card-chat's. T4 an idea whose host drafted a scope note (no builder: Add to card); T6 a queued card whose question waits (a reply streams in on the fixture's delta hook); B3 eng1 working on it (Stop, a sent note), B4 its other card; B6 eng3 idle at its prompt after its question, no done (a draft with Wake and a held note); B8 eng7 reported done and unmerged, so the PM's review runs (reviewing: a draft goes to the PM, no Wake); T41 a finished card's record (state none).",
+  "briefs": {
+    "T4": {
+      "n": 4,
+      "lastAt": "2026-01-15T14:41:00.000Z",
+      "waiting": false,
+      "state": "none",
+      "onCard": false,
+      "price": null,
+      "held": 0,
+      "member": null
+    },
+    "T6": {
+      "n": 3,
+      "lastAt": "2026-01-15T14:58:00.000Z",
+      "waiting": true,
+      "state": "none",
+      "onCard": false,
+      "price": null,
+      "held": 0,
+      "member": null
+    },
+    "B3": {
+      "n": 5,
+      "lastAt": "2026-01-15T14:52:00.000Z",
+      "waiting": false,
+      "member": "eng1",
+      "state": "working",
+      "onCard": true,
+      "price": null,
+      "held": 0
+    },
+    "B4": {
+      "n": 0,
+      "lastAt": "",
+      "waiting": false,
+      "member": "eng1",
+      "state": "working",
+      "onCard": false,
+      "price": null,
+      "held": 0
+    },
+    "B6": {
+      "n": 5,
+      "lastAt": "2026-01-15T14:55:00.000Z",
+      "waiting": false,
+      "member": "eng3",
+      "state": "idle",
+      "onCard": true,
+      "price": 0.38,
+      "held": 1
+    },
+    "B8": {
+      "n": 5,
+      "lastAt": "2026-01-15T14:55:00.000Z",
+      "waiting": false,
+      "member": "eng7",
+      "state": "idle",
+      "onCard": true,
+      "price": 0.38,
+      "held": 0,
+      "reviewing": true
+    },
+    "T41": {
+      "n": 5,
+      "lastAt": "2026-01-14T17:20:00.000Z",
+      "waiting": false,
+      "state": "none",
+      "onCard": false,
+      "price": null,
+      "held": 0,
+      "member": "eng1"
+    }
+  },
+  "lines": {
+    "T4": [
+      {
+        "at": "2026-01-15T14:30:00.000Z",
+        "from": "you",
+        "text": "Would the completed tab need its own filters, or is the search enough?"
+      },
+      {
+        "at": "2026-01-15T14:30:06.000Z",
+        "from": "host",
+        "text": "The card asks only for the two tabs. Search already covers finding a past item, so filters would be a second change on top. If you want them, they belong in this card's brief before it's queued.",
+        "model": "claude-sonnet-5-5",
+        "cost": 0.044,
+        "ms": 6000,
+        "first": 2000,
+        "fresh": true
+      },
+      {
+        "at": "2026-01-15T14:41:00.000Z",
+        "from": "you",
+        "text": "Yes, add a filter by release to the completed tab, that's what I actually use."
+      },
+      {
+        "at": "2026-01-15T14:41:05.000Z",
+        "from": "host",
+        "text": "Then the card grows: the completed tab gets a release filter beside its search. Nobody is building it yet, so the note goes into the brief when the PM writes it.",
+        "model": "claude-sonnet-5-5",
+        "cost": 0.081,
+        "ms": 5000,
+        "first": 1300,
+        "draft": "The completed tab also gets a filter by release, beside the search.",
+        "scope": true
+      }
+    ],
+    "T6": [
+      {
+        "at": "2026-01-15T14:20:00.000Z",
+        "from": "you",
+        "text": "What is this waiting on exactly?"
+      },
+      {
+        "at": "2026-01-15T14:20:05.000Z",
+        "from": "host",
+        "text": "It's held **after the search index lands**: both change the same list, and the PM keeps them apart so they don't fight over it. The index is B5, with eng2.",
+        "model": "claude-sonnet-5-5",
+        "cost": 0.041,
+        "ms": 5000,
+        "first": 1800,
+        "fresh": true
+      },
+      {
+        "at": "2026-01-15T14:58:00.000Z",
+        "from": "you",
+        "text": "How long until B5 is done, roughly?"
+      }
+    ],
+    "B3": [
+      {
+        "at": "2026-01-15T14:31:00.000Z",
+        "from": "you",
+        "text": "How far along is the settings page?"
+      },
+      {
+        "at": "2026-01-15T14:31:07.000Z",
+        "from": "host",
+        "text": "Grouping is done and committed (step 2 of 4). eng1 is on the search box now: the last progress line says it filters as you type.",
+        "model": "claude-sonnet-5-5",
+        "cost": 0.046,
+        "ms": 7000,
+        "first": 2100,
+        "fresh": true
+      },
+      {
+        "at": "2026-01-15T14:44:00.000Z",
+        "from": "you",
+        "text": "Tell it the search should match section names too, not only the settings."
+      },
+      {
+        "at": "2026-01-15T14:44:05.000Z",
+        "from": "host",
+        "text": "That fits inside the card: the search already looks through the page.",
+        "model": "claude-sonnet-5-5",
+        "cost": 0.083,
+        "ms": 5000,
+        "first": 1200,
+        "draft": "The search should match the section names too, not only the settings in them."
+      },
+      {
+        "at": "2026-01-15T14:45:00.000Z",
+        "from": "note",
+        "text": "The search should match the section names too, not only the settings in them.",
+        "status": "sent",
+        "member": "eng1",
+        "deliveredAt": "2026-01-15T14:45:00.000Z",
+        "via": "send"
+      }
+    ],
+    "B4": [],
+    "B6": [
+      {
+        "at": "2026-01-15T14:40:00.000Z",
+        "from": "you",
+        "text": "What is eng3 waiting on for onboarding?"
+      },
+      {
+        "at": "2026-01-15T14:40:05.000Z",
+        "from": "host",
+        "text": "Its question: keep the illustration on phones, or drop it below 400 px. It's stopped at its prompt until that's answered.",
+        "model": "claude-sonnet-5-5",
+        "cost": 0.041,
+        "ms": 5000,
+        "first": 1600,
+        "fresh": true
+      },
+      {
+        "at": "2026-01-15T14:42:00.000Z",
+        "from": "note",
+        "text": "Keep the progress dots on every step.",
+        "status": "held",
+        "member": "eng3"
+      },
+      {
+        "at": "2026-01-15T14:55:00.000Z",
+        "from": "you",
+        "text": "Drop the illustration below 400 px."
+      },
+      {
+        "at": "2026-01-15T14:55:05.000Z",
+        "from": "host",
+        "text": "eng3 is stopped at its prompt, so a note waits for its next round unless you wake it.",
+        "model": "claude-sonnet-5-5",
+        "cost": 0.079,
+        "ms": 5000,
+        "first": 1400,
+        "draft": "Drop the illustration below 400 px; keep it on wider screens."
+      }
+    ],
+    "B8": [
+      {
+        "at": "2026-01-15T14:40:00.000Z",
+        "from": "you",
+        "text": "Does the shortcuts sheet list the search shortcut?"
+      },
+      {
+        "at": "2026-01-15T14:40:06.000Z",
+        "from": "host",
+        "text": "Not yet: the sheet lists navigation and editing. Search's `/` is in the brief's list but not in the sheet so far.",
+        "model": "claude-sonnet-5-5",
+        "cost": 0.043,
+        "ms": 6000,
+        "first": 1900,
+        "fresh": true
+      },
+      {
+        "at": "2026-01-15T14:42:00.000Z",
+        "from": "note",
+        "text": "Put search's / at the top of the sheet.",
+        "status": "pm",
+        "member": "eng7"
+      },
+      {
+        "at": "2026-01-15T14:55:00.000Z",
+        "from": "you",
+        "text": "And the sheet should open with ? as well as from the menu."
+      },
+      {
+        "at": "2026-01-15T14:55:05.000Z",
+        "from": "host",
+        "text": "eng7 reported B8 done and the PM's review is running, so a note goes to the PM as Needs work rather than to eng7.",
+        "model": "claude-sonnet-5-5",
+        "cost": 0.079,
+        "ms": 5000,
+        "first": 1400,
+        "draft": "The sheet opens with ? as well as from the menu."
+      }
+    ],
+    "T41": [
+      {
+        "at": "2026-01-14T15:20:00.000Z",
+        "from": "you",
+        "text": "Should a collapsed section remember its state per device or per account?"
+      },
+      {
+        "at": "2026-01-14T15:20:06.000Z",
+        "from": "host",
+        "text": "The brief says per device (local storage), so a phone and a laptop can differ.",
+        "model": "claude-sonnet-5-5",
+        "cost": 0.045,
+        "ms": 6000,
+        "first": 2000,
+        "fresh": true
+      },
+      {
+        "at": "2026-01-14T15:22:00.000Z",
+        "from": "note",
+        "text": "Per device is right; keep it out of the account settings.",
+        "status": "sent",
+        "member": "eng1",
+        "deliveredAt": "2026-01-14T15:22:00.000Z",
+        "via": "send"
+      },
+      {
+        "at": "2026-01-14T17:20:00.000Z",
+        "from": "you",
+        "text": "Merged and looks good, thanks."
+      },
+      {
+        "at": "2026-01-14T17:20:05.000Z",
+        "from": "host",
+        "text": "Noted on the card. It shipped in 2c91a7e; the sections remember their state per device as the note asked.",
+        "model": "claude-sonnet-5-5",
+        "cost": 0.04,
+        "ms": 5000,
+        "first": 1500
+      }
+    ]
+  }
+}

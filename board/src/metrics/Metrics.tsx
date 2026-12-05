@@ -1,16 +1,17 @@
-// The Metrics view (T182, the T177 plan's "The screen (M6)"): the latest release's five tiles (the fifth T340's), each with its change
+// The Metrics view (T182, the T177 plan's "The screen (M6)"): the latest release's eight tiles (the suite's T340's, cards per
+// day, PM turns and tokens T461's), and the replay test's line (T461), each tile with its change
 // since the release before and its sparkline across releases; the latest release's breakages by area, each opening
 // its card; the ledger split as two small bars. Read only from the snapshots on the state (model.ts); a field the
 // snapshot left partial reads "not recorded yet", never a guess. Built as Releases is: its Stat strip, its headings, its dialog.
 import { StatusCardDialog } from '@levain/ui-react';
 import { useState } from 'react';
-import type { DoneLine, MetricsSnapshot } from '../../../core/types';
+import type { BoardState, DoneLine, MetricsSnapshot } from '../../../core/types';
 import { CardStats } from '../Completed';
 import { DialogBody } from '../dialog';
 import { faint, muted } from '../items';
 import { StatusLabel } from '../ly1/status';
 import { day } from '../time';
-import { areasOf, changeWords, ledgerOf, NOT_RECORDED, SMALL, sparkline, tilesOf, type Area, type LedgerBar, type Point, type Tile } from './model';
+import { areasOf, changeWords, ledgerOf, NOT_RECORDED, replayLine, SMALL, sparkline, tilesOf, type Area, type LedgerBar, type Point, type Tile } from './model';
 
 /** The sparkline's box, in px: fixed, so its dots stay round (a stretched viewBox would draw ovals). */
 const W = 120, H = 28;
@@ -116,7 +117,7 @@ function Ledger({ bars }: { bars: LedgerBar[] }) {
   );
 }
 
-export function Metrics({ list, lines }: { list: MetricsSnapshot[]; lines: DoneLine[] }) {
+export function Metrics({ list, lines, evals }: { list: MetricsSnapshot[]; lines: DoneLine[]; evals?: BoardState['evals'] }) {
   const latest = list.at(-1);
   const [open, setOpen] = useState<string | null>(null);
   // the dialog keeps the last card it showed while it closes
@@ -124,17 +125,19 @@ export function Metrics({ list, lines }: { list: MetricsSnapshot[]; lines: DoneL
   // a breakage's card: its done line, the one in this release first (a code can be reused in an old line)
   const lineOf = (code: string | null) => (code ? lines.find(l => l.id === code && l.release === latest?.version) ?? lines.find(l => l.id === code) : undefined);
   const line = lineOf(shown);
+  const replay = replayLine(evals);
   if (!latest) return <p className={'type-body-sm ' + muted}>No release has metrics yet. Each release writes them when it's tagged.</p>;
   return (
     <div className="space-y-lg" data-metrics={latest.version}>
       <section className="space-y-sm">
         <Head title={`Latest release, ${latest.version}`} aside={[latest.to && day(latest.to), latest.cards.merged !== null && latest.cards.merged < SMALL ? `under ${SMALL} cards` : ''].filter(Boolean).join(' · ')} />
-        <div className="grid grid-cols-2 gap-x-sm gap-y-md sm:grid-cols-3 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-x-sm gap-y-md sm:grid-cols-3 md:grid-cols-4">
           {tilesOf(list).map(t => <TileView key={t.key} t={t} />)}
         </div>
         <p className={'type-caption m-0 ' + faint}>
           Trends across {list.length} releases, {list[0]!.version} to {latest.version}. A dashed line crosses releases the data couldn’t fill; a hollow point is a release under {SMALL} cards.
         </p>
+        {replay && <p data-replay className={'type-body-sm m-0 tabular-nums ' + muted}>{replay}</p>}
       </section>
       <section className="space-y-sm">
         <Head title="Breakages" aside={latest.version} />

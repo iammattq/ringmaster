@@ -29,7 +29,10 @@ import { prsFor, withPrs } from "./prs.mjs";
 import { waitsOf } from "./waiting.mjs";
 import { readRepeat } from "./notify.mjs";
 import { taskIds } from "../stats.mjs";
+import { versionCompare } from "../eval/score.mjs";
 import { readLedger } from "../ledger.mjs";
+import { cardChats } from "../card-chat.mjs";
+import { withBuilders } from "../card-note.mjs";
 
 /**
  * The team as the board has it (MP1): the board file's people, with every pool member (eng1…eng<pool>) in it, and the
@@ -231,6 +234,10 @@ const snapshots = new Map();
  * parse is left out. Read again only when a file's name or mtime changes (the board reads state often; they change at
  * a release).
  */
+/** The snapshot versions the board reads (T459): v2 (T376) only adds fields to v1's, so both read the same; v3 (T461)
+ *  adds perCard.pmTurns, perCard.tokens, perCard.wakes and cardsPerDay, which the Metrics view reads as missing before
+ *  it. A new version joins here on purpose, once its shape is checked against what the Metrics view reads. */
+const SNAPSHOT_VERSIONS = new Set([1, 2, 3]);
 export function readMetrics(dataDir) {
   const dir = path.join(dataDir, "metrics");
   let files = [];
@@ -241,9 +248,32 @@ export function readMetrics(dataDir) {
   const num = (f) => f.match(SNAPSHOT).slice(1).map(Number);
   const order = (a, b) => { const x = num(a), y = num(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
   const list = [...files].sort(order).map(f => readJson(path.join(dir, f), null))
-    .filter(s => s && s.v === 1 && typeof s.version === "string" && s.cards && s.perCard && s.breakages && s.ledger && Array.isArray(s.partial));
+    .filter(s => s && SNAPSHOT_VERSIONS.has(s.v) && typeof s.version === "string" && s.cards && s.perCard && s.breakages && s.ledger && Array.isArray(s.partial));
   snapshots.set(dir, { key, list });
   return list;
+}
+
+const EVAL = /^eval-(.+)\.json$/;
+/**
+ * The replay test (`ringmaster eval`, T461) as the Metrics view's line reads it: { latest, baseline }, each { version,
+ * at, cards: [id], passed, usd, pmTurns, minutes } over the cards both evals ran (sums of each card's medians; a sum
+ * is null when a card lacks it), `latest` the newest eval by its `at` and `baseline` the newest marked baseline (the
+ * first eval, or one run with --baseline). Null when there is no eval.
+ */
+export function readEvals(dataDir) {
+  const dir = path.join(dataDir, "metrics");
+  let evals = [];
+  try { evals = fs.readdirSync(dir).filter(f => EVAL.test(f)).map(f => readJson(path.join(dir, f), null)).filter(e => e && typeof e.version === "string" && e.cards && typeof e.cards === "object"); } catch { return null; }
+  if (!evals.length) return null;
+  // by when each ran (T461 send-back: "v0.34.0-cost" sorts before "v0.34.0-main" by version, yet ran after it); an eval
+  // without `at` counts as oldest, and a tie goes by version
+  const when = (e) => { const t = Date.parse(e.at); return Number.isNaN(t) ? -Infinity : t; };
+  evals.sort((a, b) => (when(a) - when(b)) || versionCompare(a.version, b.version));
+  const latest = evals.at(-1), baseline = evals.filter(e => e.baseline).at(-1) ?? latest;
+  const shared = Object.keys(latest.cards).filter(id => id in baseline.cards).sort();
+  const sum = (e, k) => { const xs = shared.map(id => e.cards[id]?.median?.[k]); return xs.length && xs.every(x => typeof x === "number") ? Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100 : null; };
+  const of = (e) => ({ version: e.version, at: e.at ?? null, cards: shared, passed: shared.filter(id => e.cards[id]?.pass === true).length, usd: sum(e, "usd"), pmTurns: sum(e, "pmTurns"), minutes: sum(e, "minutes") });
+  return { latest: of(latest), baseline: of(baseline) };
 }
 
 /** A line's final parenthetical, its words split ("(T406, D-T406s3, eng4)" → ["T406", "D-T406s3", "eng4"]). */
@@ -400,6 +430,9 @@ export function readState(root, { readOnly = false } = {}) {
     todo,
     next,
     questions: questionsFor(p),
+    // each card's chat in brief (T451): the threads themselves come from GET /api/card-chat
+    // and its builder (T452): who, its state, whether it's on the card, a Wake's price, the held notes
+    cardChats: withBuilders(p, cardChats(p)),
     // this project's studies (T399, T403): the previews folder's pages recorded as its (or a study look on its queue
     // links), the built apps left out, and the studies kept inside it (T400); the ones this board archived apart
     ...studiesOf(p, queue.look),
@@ -421,6 +454,7 @@ export function readState(root, { readOnly = false } = {}) {
     waiting,
     silences,
     metrics: readMetrics(p.data),
+    evals: readEvals(p.data),
     origins: originsFor(p, { queue, next, taken, work }),
     categories: categoriesOf(p, next, taken),
     at: new Date().toISOString(),

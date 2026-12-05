@@ -13,8 +13,15 @@
 //     suite runs on main after the merge. In v0.28.0 T355-small.md asked for "the whole suite once on the PC"; the tool
 //     guard refused it and the member stalled.
 //
+// And one warning, never a refusal (T437, D-T262fixes fix 1):
+//   - a brief with a `Judged: by ear` or `Judged: by eye` line is judged by the designer, so its Done = is "the page is
+//     published, the PM opened it, and every option plays (or shows)". A tolerance in that Done = ("within 50 ms", "3 dB",
+//     "2px") that isn't in the designer's own words (a quote in Target:, or a `Designer:` line) is a bar nobody asked
+//     for: in another project's T251 one cost two review rounds and 36 minutes, and no change reached the designer's ears.
+//
 //   node core/brief-checks.mjs dryall <brief file>   prints the refusal and exits 1 when the brief lacks the dry run
 //   node core/brief-checks.mjs small <brief file>    prints the refusal and exits 1 when an S brief asks for a suite
+//   node core/brief-checks.mjs judged <brief file>   prints the warning and exits 1 when a judged brief sets a number
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -43,7 +50,7 @@ export function doneSection(text) {
   if (i < 0) return "";
   const out = [lines[i]];
   for (const l of lines.slice(i + 1)) {
-    if (/^#|^(\*\*)?(Target|Touches|Not this|Steps|Stop if|Settled|Report|Codex|Typecheck|Dry run)\b[^\n]{0,3}(:|=)/.test(l)) break;
+    if (/^#|^(\*\*)?(Target|Touches|Not this|Steps|Stop if|Settled|Report|Codex|Typecheck|Dry run|Judged|Designer|Watch)\b[^\n]{0,3}(:|=)/.test(l)) break;
     out.push(l);
   }
   return out.join("\n");
@@ -166,10 +173,61 @@ export function smallProblem(text) {
   return `it's a small fix (tier S) and its Done = asks for ${asks.map(a => `"${a}"`).join(", ")}: the S tier runs the touched tests on the PC only (the whole suite runs on main after the merge). Take that out of Done =, or take the card as a full brief.`;
 }
 
+/** How the designer judges the work: "ear" or "eye" from the brief's `Judged: by ear|eye` above its Settled:, at a
+ *  line's start or mid-line (an S paragraph brief keeps its fields on one line, like smallDone reads them), or null. A placeholder ("Judged: <…>") or another word isn't one. */
+export function judgedBy(text) {
+  const top = String(text ?? "").split(/^(?:\*\*)?Settled:/m)[0];
+  const m = /(?:^|\s)(?:\*\*)?Judged:(?:\*\*)?[ \t]*(?:by[ \t]+)?(ear|eye)\b/im.exec(top);
+  return m ? m[1].toLowerCase() : null;
+}
+
+/** The units a tolerance is given in: time, loudness, pitch, size, rate, share. */
+const TOLERANCE = /(?:±|\+\/-|\+-)?\s?\d+(?:\.\d+)?\s?(?:ms|milliseconds?|dB|LUFS|Hz|kHz|cents?|px|pixels?|fps|%|percent)(?![\w])/gi;
+
+/** The tolerances in a piece of text, as written ("50 ms", "±3dB"). */
+export function tolerances(text) {
+  return [...String(text ?? "").replace(/\s+/g, " ").matchAll(TOLERANCE)].map(m => m[0].trim());
+}
+
+/** The designer's own words in a brief: the quotes in its Target: paragraph (the card text it quotes) and its
+ *  `Designer:` lines. */
+export function designerWords(text) {
+  const lines = String(text ?? "").split("\n");
+  const out = [];
+  const t = lines.findIndex(l => /^(\*\*)?Target:/.test(l));
+  if (t >= 0) {
+    const para = [];
+    for (const l of lines.slice(t)) { if (para.length && !l.trim()) break; para.push(l); }
+    const p = para.join(" ");
+    for (const m of p.matchAll(/"([^"]+)"|“([^”]+)”|‘([^’]+)’|«([^»]+)»/g)) out.push(m[1] ?? m[2] ?? m[3] ?? m[4]);
+  }
+  for (const l of lines) { const m = /^(?:\*\*)?Designer:(?:\*\*)?\s*(.*)$/i.exec(l); if (m) out.push(m[1]); }
+  return out;
+}
+
+// "50 ms", "50ms" and "50 milliseconds" are one number; so are "±3 dB" and "3dB"
+const unitOf = (u) => ({ millisecond: "ms", milliseconds: "ms", pixel: "px", pixels: "px", percent: "%", cent: "cents" })[u] ?? u;
+const norm = (tol) => { const m = /(\d+(?:\.\d+)?)\s?([a-z%]+)/i.exec(tol); return m ? `${Number(m[1])}${unitOf(m[2].toLowerCase())}` : tol; };
+
+/** The warning for a judged brief (T437) whose Done = sets a tolerance the designer never gave, naming each number.
+ *  null if the brief isn't judged, or its numbers are all the designer's. A warning only: never a refusal. */
+export function judgedProblem(text) {
+  const by = judgedBy(text);
+  if (!by) return null;
+  const done = doneSection(text) || smallDone(text);
+  const theirs = new Set(designerWords(text).flatMap(w => tolerances(w).map(norm)));
+  // one number written two ways ("50 ms", "50ms") is named once, as first written
+  const seen = new Set();
+  const extra = tolerances(done).filter(n => { const k = norm(n); if (theirs.has(k) || seen.has(k)) return false; seen.add(k); return true; });
+  if (!extra.length) return null;
+  const what = by === "ear" ? "every option plays" : "every option shows";
+  return `it's judged by ${by} (its Judged: line) and its Done = sets ${extra.map(n => `"${n}"`).join(", ")}, a number the designer never gave (no quote in Target: or Designer: line has it). The designer is the instrument: Done = "the page is published, the PM opened it, and ${what}", or quote the designer's words that give the number.`;
+}
+
 if (isMain(import.meta.url)) {
   const [cmd, file] = process.argv.slice(2);
-  const check = { dryall: dryallProblem, small: smallProblem }[cmd];
-  if (!check || !file) { console.error("usage: node core/brief-checks.mjs dryall|small <brief file>"); process.exit(2); }
+  const check = { dryall: dryallProblem, small: smallProblem, judged: judgedProblem }[cmd];
+  if (!check || !file) { console.error("usage: node core/brief-checks.mjs dryall|small|judged <brief file>"); process.exit(2); }
   const why = check(fs.readFileSync(file === "-" ? 0 : file, "utf8"));
   if (why) { console.log(why); process.exit(1); }
 }

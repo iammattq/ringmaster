@@ -2,7 +2,7 @@
 // The PM's turn guard: a Stop hook, set in core/settings/pm-settings.json, which only the PM loads (`ringmaster pm`
 // passes it with --settings and sets RINGMASTER_PM=1). It won't let the PM end a turn while the designer has unhandled
 // answers on the board the doorbell didn't ring (or the PM didn't park, T286), while a member's question or blocker has no answer (`ringmaster reply`), while the board is
-// more than 15 minutes old (counting only time with work running, T293) with a member whose Claude runs with no now (else it refreshes the PM's line itself, T363), or while a queued card waits with no hold. One nudge per stop: if the PM was already sent
+// more than 15 minutes old (counting only time with work running, T293) with a member whose Claude runs with no now (else it refreshes the PM's line itself, T363), while a queued card waits with no hold, or while a held card's --after cards are all done and it is neither started nor held again (T435). One nudge per stop: if the PM was already sent
 // back once (stop_hook_active), it lets the turn end, so it can't loop. On an /ask turn it sends back only an answer that turns to other news (T120, T198).
 //
 // A project adds its own checks with `extraGuards` in its config: scripts run from the project's root with the hook's
@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ANSWERS, BOARD, CONFIG, DATA, HANDOFF, INBOX, NAME, NEXT, PROJECT, QUEUE, STATE, TAKEN, WATCH, projectPaths, rel } from "./paths.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
-import { holdDrift, knownCodes, refreshNext } from "./tiers.mjs";
+import { blockerWords, holdDrift, holdFacts, knownCodes, readyHolds, refreshNext, startWords } from "./tiers.mjs";
 import { namesOf, readCategories } from "./categories.mjs";
 import { clearContextWarning, setContextWarning } from "./context-warning.mjs";
 import { checkLooks } from "./looks.mjs";
@@ -184,6 +184,10 @@ function liveMember() {
   const known = held.length ? knownCodes({ list }) : new Set();
   const drift = held.map(x => ({ x, codes: holdDrift(x.hold, known, x.id) })).filter(d => d.codes.length);
   if (drift.length) refuse("hold-drift", `A hold's reason names cards its --after doesn't list: ${drift.map(({ x, codes }) => `${x.id ?? JSON.stringify(x.text)} names ${codes.join(", ")}`).join("; ")}. Re-hold each with them linked, so the board shows their state: ringmaster next hold <id> "<reason>" --after <ids>.`);
+  // a hold that outlived its blocker (T435, another project's T262 fix 3): every --after card is done, and the card is neither
+  // taken nor held again with new words since. Raised at every stop until one of those; nothing starts it itself (D-T116)
+  const ready = held.some(x => x.hold.after?.length) ? readyHolds(list, holdFacts()).filter(r => !r.reheld) : [];
+  if (ready.length) refuse("hold-ready", `${ready.length === 1 ? "A held card is" : "Held cards are"} ready, their blockers done: ${ready.map(r => `${r.id ?? JSON.stringify(r.item.text)} (${r.blockers.map(blockerWords).join("; ")}): ${startWords(r)}`).join("; ")}. Start each now, or hold it again with a new reason if it must still wait: ${ready.some(r => r.item.hold.merged) && !ready.every(r => r.item.hold.merged) ? `ringmaster next hold <id> "<reason>" --after <ids> (add --merged on ${ready.filter(r => r.item.hold.merged).map(r => r.id).join(", ")}, as now)` : `ringmaster next hold <id> "<reason>" --after <ids>${ready.every(r => r.item.hold.merged) ? " --merged" : ""}`}.`);
   staleBoard(waiting.length > 0);
 }
 // The look gate: no look on the board that wasn't checked against its target at its branch's head.

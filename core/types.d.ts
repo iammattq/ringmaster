@@ -23,7 +23,7 @@ export type Link = { name: string; url: string }
 
 export type Decision = { id: string; /** A few words for the list; the full question shows when the item is opened. */ title?: string; q: string; rec?: string; blocks?: string; options?: string[]; /** What to open to decide, as on a look: a file:// path or a localhost URL. */ link?: string; /** More to open, named. */ links?: Link[]; /** The branch a merge decide is about (feature/t57-fold): its codes name the cards it answers (T73). */ branch?: string; /** The branch's PR (T321), added by the board's server. */ pr?: PullRequest }
 /** A look passes the gate (core/looks.mjs) only with all four of branch, verifiedAt, screenshot and target. */
-export type Look = { id: string; title?: string; what: string; link?: string; links?: Link[]; branch?: string; verifiedAt?: string; screenshot?: string; target?: string; /** The decide this look shows (a visual decision): the board pins the look over it, and the two are answered in one batch. */ for?: string; /** A re-look (T152): the earlier look whose screenshot it reuses (or its own id), and the commit counted from: the screenshot may predate the head while no commit since `base` touches board/. */ relook?: { of: string; base: string }; /** Why the look has no before image to pair with (T176): a brand-new screen; its `what` carries the why too. */ noBefore?: string; /** The target is a design the work copies, not main's before (T242): the board names it Reference, not Before. */ reference?: boolean; /** A motion look's recording (T221): a .webm, .mp4 or .gif the card plays, muted and looping, the screenshot its poster. */ recording?: string; /** A look's choices (T239, without `for`): Good answers with `rec`, one of them; another option answers with its own words. */ options?: string[]; rec?: string; /** A study look (T297): a page the designer opens from `link`, its preview address; no screenshot, target or branch. */ study?: true; /** The branch's PR (T321), added by the board's server. */ pr?: PullRequest }
+export type Look = { id: string; title?: string; what: string; link?: string; links?: Link[]; branch?: string; verifiedAt?: string; screenshot?: string; target?: string; /** The decide this look shows (a visual decision): the board pins the look over it, and the two are answered in one batch. */ for?: string; /** A re-look (T152): the earlier look whose screenshot it reuses (or its own id), and the commit counted from: the screenshot may predate the head while no commit since `base` touches board/. */ relook?: { of: string; base: string }; /** Why the look has no before image to pair with (T176): a brand-new screen; its `what` carries the why too. */ noBefore?: string; /** The target is a design the work copies, not main's before (T242): the board names it Reference, not Before. */ reference?: boolean; /** A motion look's recording (T221): a .webm, .mp4 or .gif the card plays, muted and looping, the screenshot its poster. */ recording?: string; /** An image card's look (T420): a capture of the picture in the real card at phone size. */ phone?: string; /** An image card's look whose link is a page (T420): a static image of it. */ still?: string; /** A look's choices (T239, without `for`): Good answers with `rec`, one of them; another option answers with its own words. */ options?: string[]; rec?: string; /** A study look (T297): a page the designer opens from `link`, its preview address; no screenshot, target or branch. */ study?: true; /** The branch's PR (T321), added by the board's server. */ pr?: PullRequest }
 /** Something only the designer can run: the commands, in order, each copied with one press. */
 export type Run = { id: string; title?: string; what: string; commands: string[]; note?: string; links?: Link[]; auto?: string; /** The PM's context warning (W-pm-context, T47): its context in tokens when it was raised; the board shows the live reading when it has one. */ context?: number; /** false: an alarm the designer can't answer "Not now" (the PM's context card at red, T101) */ dismiss?: false; /** The Not now key in place of the title (a member's silence alarm, T101): a dismissal holds while this stays the same. */ snooze?: string; /** "warning": amber, a warning not an alarm (the release warning, D334); else an alarm, red */ tone?: "warning";
   /** The release warning's "Prep next release" (T61): the version it asks the PM for and its lines; `asked` (when) once pressed, until the Cut item lands or the count moves on. Absent while a version is ready. */ prep?: { version: string; count: number; asked?: string };
@@ -31,7 +31,9 @@ export type Run = { id: string; title?: string; what: string; commands: string[]
   /** Main is red (T156): the merges held for green, as "T153 (L-T153)" */ held?: string[];
   /** Answer buttons in place of Done: a member's permission prompt (auto "permission", core/permission.mjs, HF6) has Allow / Deny. */ options?: string[];
   /** The member a permission prompt is from. */ member?: string
-  /** Nothing follows the designer's Done (D-T85run): the doorbell clears it with `ringmaster answer` and the PM hears in its digest; unmarked, Done wakes the PM. */ routine?: true }
+  /** Nothing follows the designer's Done (D-T85run): the doorbell clears it with `ringmaster answer` and the PM hears in its digest; unmarked, Done wakes the PM. */ routine?: true
+  /** One shell command line run in the project folder when the designer answers Done (T434): exit 0 says the step happened; a failure or 30 s timeout rings the PM (a `run-verify-failed` bell line) and logs an incident. */ verify?: string
+  /** Why the item's commands may name a session's scratch folder (T434): without it `ringmaster ask` refuses them. */ notCheckable?: string }
 export type Queue = { updated?: string; decide: Decision[]; look: Look[]; run?: Run[]; error?: string; /** Looks the gate hid, with why. */ hidden?: Record<string, string> }
 export type Kind = 'decide' | 'run' | 'look'
 /** The designer's answers, by item id, until the PM pulls the item off the list. */
@@ -145,11 +147,21 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
    *  (from the board's study record), `card` the card that made it when publish recorded one; `images` (T396) absolute
    *  paths. Nothing is on the queue for it, so nothing is cleared. */
   | { kind: 'study'; name: string; title: string; text: string; url: string; round: number; card?: string; source?: string; images?: string[] }
+  /** A run item answered Done whose `verify` failed or timed out (T434, core/board/actions.mjs verifyRun): `text` is
+   *  "<id> answered Done, but its check failed: <first line of output>"; `verify` the command that ran. The answer
+   *  stands (a routine one is still cleared); this rings the PM on its own. */
+  | { kind: 'run-verify-failed'; id: string; text: string; verify?: string }
+  /** A note the designer sent from card `id`'s chat (T452, core/card-note.mjs): the PM's copy, never its delivery. `text`
+   *  is its first 200 characters; `delivered` where it went: sent to the member, held for a Wake, kept on the card (no
+   *  builder yet), or to the PM (the card's done is in its review: Needs work from the card chat). A plain note rides the
+   *  digest; a scope change or a `pm` one rings. */
+  | { kind: 'card-note'; id: string; member: string | null; text: string; scope: boolean; delivered: CardNoteStatus }
 )
 
 /** One line of a member's inbox (core/report.sh). `hash` comes with `done`. `answer` is the PM's reply (core/reply.mjs):
- *  it marks the member's question or blocker before it answered. */
-export type InboxLine = { at: string; kind: 'progress' | 'done' | 'rebased' | 'blocked' | 'question' | 'answer'; text: string; hash?: string }
+ *  it marks the member's question or blocker before it answered, unless it is a harness `notice` or a `cardNote` (T452:
+ *  a card-chat note, or the held notes a Wake sent, `wake`), which answer nothing. */
+export type InboxLine = { at: string; kind: 'progress' | 'done' | 'rebased' | 'blocked' | 'question' | 'answer'; text: string; hash?: string; branch?: string; notice?: string; back?: boolean; stop?: boolean; cardNote?: boolean; wake?: boolean }
 /** A sub-agent the PM started, while it runs. */
 export type Agent = { type: string; description: string; at: string }
 /** What the watchdog saw (core/watchdog.mjs): each person's state, the run items it raises for the silent ones, the
@@ -447,6 +459,8 @@ export type BoardState = {
   /** The designer's questions (T49), oldest first, the archived ones too (marked); a done one only for a day after, a
    *  dismissed one never. */
   questions: BoardQuestion[]
+  /** Each card's chat in brief (T451), by card id; absent from a server before it. */
+  cardChats?: Record<string, CardChatBrief>
   /** The studies (T399, core/previews.mjs studiesIndex): every project's pages in the previews folder, newest first, the
    *  built apps left out unless publish recorded them or a study look links them. Absent from a server before it. */
   studies?: Study[]
@@ -488,6 +502,9 @@ export type BoardState = {
   /** Each release's metrics snapshot (T182: <data>/metrics/v*.json, core/metrics.mjs), oldest first; empty with none.
    *  Absent from a server before it. */
   metrics?: MetricsSnapshot[]
+  /** The replay test (T461, core/board/state.mjs readEvals): the newest eval against the newest baseline, each summed
+   *  over the cards both ran; null with no eval. Absent from a server before it. */
+  evals?: { latest: EvalSum; baseline: EvalSum } | null
   /** Each decide and look's origins (T73, core/board/origins.mjs): the designer's cards its codes name, by item id; an
    *  item with none is left out. Absent from a server before it. */
   origins?: Record<string, Origin[]>
@@ -523,10 +540,14 @@ export type Wait = {
  *  runs to go by); waiting, with its place in the PC's line when known. */
 export type PcJob = { kind: string | null; label: string; state: 'running' | 'waiting'; since: string; est?: number | null; place?: number }
 
-/** A release's metrics snapshot (v 1, core/metrics.mjs; the T177 plan's "Snapshot shape"). Every field the data
+/** One eval's sums over the cards it shares with the other (T461): hidden tests passed, and the medians' $, PM turns
+ *  and minutes summed (null when a card lacks one). */
+export type EvalSum = { version: string; at: string | null; cards: string[]; passed: number; usd: number | null; pmTurns: number | null; minutes: number | null }
+
+/** A release's metrics snapshot (v 1 to 3, core/metrics.mjs; the T177 plan's "Snapshot shape"). Every field the data
  *  couldn't fill honestly is null and named in `partial` (a dotted path: "perCard.minutes", "breakages.board.incidents"). */
 export type MetricsSnapshot = {
-  v: 1
+  v: 1 | 2 | 3
   version: string
   from: string | null
   to: string
@@ -536,7 +557,16 @@ export type MetricsSnapshot = {
   ledger: { merge: LedgerSplit | null; choice: LedgerSplit | null }
   breakages: Record<string, { repairs: number | null; incidents: number | null; items: string[] }>
   cost: { pm: MetricsCost | null; members: MetricsCost | null }
-  perCard: { usd: number | null; minutes: number | null; breakages: number | null; answered: number | null }
+  perCard: {
+    usd: number | null; minutes: number | null; breakages: number | null; answered: number | null
+    /** v 3 (T461): the PM's own turns (its sub-agents' left out), tokens (every prompt token read, and output) split
+     *  PM / members, and what woke the PM by trigger, each per merged card. Absent before v 3. */
+    pmTurns?: number | null
+    tokens?: { total: number; pm: { in: number; out: number }; members: { in: number; out: number } } | null
+    wakes?: Record<string, number> | null
+  }
+  /** v 3 (T461): merged cards per day of the window. Absent before v 3. */
+  cardsPerDay?: number | null
   /** Per category (T213): the merged cards, the designer's answers and minutes, and the repairs, by the card's category;
    *  "uncategorised" for cards with none. Absent from a snapshot before it. */
   categories?: Record<string, { merged: number | null; answered: number | null; minutes: number | null; repairs: number | null }>
@@ -547,7 +577,26 @@ export type MetricsSnapshot = {
 export type LedgerSplit = { with: number; against: number; own: number }
 export type MetricsCost = { usd: number; out: number; fresh: number }
 
-export type LiveMessage = { type: 'state'; state: BoardState } | { type: 'pulse'; live: Live }
+/** `card-chat-delta` (T451): a card host's reply so far, while it streams; the thread's line replaces it once saved. */
+export type LiveMessage = { type: 'state'; state: BoardState } | { type: 'pulse'; live: Live } | { type: 'card-chat-delta'; id: string; text: string }
+
+/** One line of a card's chat (T451, <data>/card-chats/<ID>.jsonl). A host line carries its call: the model, cost in US
+ *  dollars, ms the whole call, first the ms to its first words, fresh when it began the session; failed when no answer
+ *  came. */
+export type CardChatLine = { at: string; from: 'you' | 'host'; text: string; model?: string; cost?: number; ms?: number; first?: number; fresh?: true; failed?: true
+  /** T452: the host's `Note for the builder:` (taken off `text`), and whether it said `Scope: changes the brief` */
+  draft?: string; scope?: true }
+  /** A note the designer sent the builder (T452): where it went (a held one turns `sent` when a Wake or a send-back delivers it) */
+  | { at: string; from: 'note'; text: string; scope?: true; status: CardNoteStatus; member?: string; deliveredAt?: string; via?: 'send' | 'wake' | 'back' }
+/** Where a card-chat note went (T452): to the member, held for a Wake, kept on the card for its brief, or to the PM. */
+export type CardNoteStatus = 'sent' | 'held' | 'card' | 'pm'
+/** A card's chat in brief, on the state: its lines, the newest's time, and whether the designer's last line waits (notes
+ *  aside). T452: its builder, its state (working mid-turn, idle between turns, exited, none: no one yet or merged),
+ *  whether it is on this card, what a Wake costs in US dollars (null when nothing would wake), the held notes, and
+ *  `reviewing` while its done is in the PM's review (Wake refused, a note goes to the PM). */
+export type CardChatBrief = { n: number; lastAt: string; waiting: boolean; member?: string | null; state?: 'working' | 'idle' | 'exited' | 'none'; onCard?: boolean; price?: number | null; held?: number; reviewing?: true }
+/** GET /api/card-chat?project=&id= */
+export type CardChatReply = { ok: true; id: string; lines: CardChatLine[] } | { ok: false; error: string }
 
 /**
  * What the designer did, posted to /api/action. The server writes the file (atomically), then appends the Bell line the
@@ -598,6 +647,15 @@ export type BoardAction =
   | { kind: 'answers'; answers: { id: string; text: string; images?: string[] }[] }
   /** `images`: paths UploadReply gave, up to 4 */
   | { kind: 'todo'; text: string; images?: string[] }
+  /** A message in a card's chat (T451): up to 4,000 characters; its host answers on the card's thread. No bell */
+  | { kind: 'card-chat'; id: string; text: string }
+  /** Send note on a card (T452): delivered by its builder's state, kept on its thread; `scope` left out takes the newest
+   *  host draft's. Bell: card-note */
+  | { kind: 'card-note'; id: string; text: string; scope?: boolean }
+  /** Wake on a card (T452): its held notes to the member (`reply --wake`); refused while its done is in review. No bell */
+  | { kind: 'card-wake'; id: string }
+  /** Stop on a card (T452): `reply --stop` with `words` exactly as typed, while its member works or idles on it. No bell */
+  | { kind: 'card-stop'; id: string; words: string }
   | { kind: 'drop'; id: string }
   | { kind: 'start'; id: string }
   | { kind: 'queue'; id: string; before?: string | null }

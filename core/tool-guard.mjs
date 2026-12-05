@@ -62,6 +62,9 @@
 // write to .agents/ is refused (writesAgents, the call's cwd resolved): it holds the member's hooks (core/agy-member.mjs),
 // which load these checks. A deterrent: the launcher's backstop kills a run whose hooks file changes.
 //
+// PreToolUse on Bash, members only (T428, D-donefix 4): `ringmaster done` (or core/done.mjs run by node) is refused
+// (memberDone): it writes a Done line on the board, the PM's; a member reports with report.sh done. Only a run whose one argument is --help (or -h) passes.
+//
 // PreToolUse on Bash, members only (T117): an unbounded wait is refused, `until …`/`while …` with `sleep`, or `tail -f`,
 // unless it carries `timeout <n>` or the loop has its own deadline (unboundedWait). The refusal names the fix.
 //
@@ -549,6 +552,16 @@ export function bareCodex(command) {
  *  trust, so outside the PM's session a line that sets it (`RINGMASTER_PM=1 ringmaster codex go T5`, `export
  *  RINGMASTER_PM=1`, `env RINGMASTER_PM=1 …`) is refused. Read from the commands the line runs (commandText): a quoted
  *  mention (`grep 'RINGMASTER_PM=1'`) passes, and so does reading it (`$RINGMASTER_PM`). */
+/** A line running `ringmaster done` (or node on core/done.mjs), not for its --help (T428): the PM's command. */
+export function memberDone(command) {
+  const text = commandText(command);
+  // each run's arguments, up to the end of its command; only a run whose one argument is --help/-h is exempt (T428 round 1)
+  // (a redirection like `2>&1` or `> f` is no argument)
+  const runs = /(?:(?:^|[\s;&|(`])(?:\S*\/)?ringmaster\s+done|\bnode\s+(?:\S*\/)?core\/done\.mjs)(?![\w.-])((?:[^;&|)`\n]|>&)*)/g;
+  for (const m of text.matchAll(runs)) if (!/^\s*(-h|--help)\s*$/.test(m[1].replace(/\d*(>>?|<)&?\s*\S*/g, " "))) return true;
+  return false;
+}
+
 export function setsPmEnv(command) {
   const text = commandText(command);
   return /(^|[^\w$])RINGMASTER_PM\s*\+?=/.test(text) || /\b(export|declare|typeset|readonly)\b[^;&|\n]*\bRINGMASTER_PM\b/.test(text);
@@ -1093,6 +1106,14 @@ export function askerDenies(tool, input = {}, { env = process.env, cwd = process
   return null;
 }
 
+/** A member's session for certain (T428, done.mjs memberRefusal's test): its slot or agy name, or a cwd in the team
+ *  folder. A session with none of them (a PM opened without RINGMASTER_PM) isn't refused ringmaster done on a guess. */
+export function memberMarked(cwd = "", env = process.env, team = TEAM) {
+  if (env.RINGMASTER_SLOT || env.RINGMASTER_AGY_NAME) return true;
+  const c = path.resolve(cwd || process.cwd());
+  return Boolean(team) && c.startsWith(path.resolve(team) + "/");
+}
+
 /** Whose session a member's tool call is (T376, the refused event's `who`): the asker; an agy member or a slot by name;
  *  else the team folder its cwd is in (<team>/<name>/…); else its folder's name. */
 export function whoseSession(cwd = "", env = process.env, team = TEAM) {
@@ -1184,6 +1205,9 @@ async function main() {
   }
   if (input.tool_name === "Bash" && !isPm && setsPmEnv(String(t.command ?? ""))) {
     return deny("sets-pm-env", "RINGMASTER_PM marks the PM's session; only the PM's own session has it. A member doesn't set it: what it gates (ringmaster codex go, ringmaster reviewed) is the PM's to run. Ask the PM (report.sh question).");
+  }
+  if (input.tool_name === "Bash" && !isPm && process.env.RINGMASTER_ASKER !== "1" && memberMarked(input.cwd) && memberDone(String(t.command ?? ""))) {
+    return deny("member-done", `ringmaster done is the PM's: it writes a line on the board's Done list (two members told to run it wrote stray lines, T428). Report your work with ${process.env.RINGMASTER_HARNESS || "~/.local/share/ringmaster"}/current/core/report.sh done "<what landed>", then send the PM the one line it prints.`);
   }
   if (input.tool_name === "Bash" && !isPm) {
     const w = unboundedWait(String(t.command ?? ""));

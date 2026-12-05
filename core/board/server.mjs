@@ -4,6 +4,8 @@
 //   GET  /api/state?project=<name>    the board (BoardState)
 //   WS   /api/live?project=<name>     a fresh state whenever a data file changes, the pulse every few seconds
 //   POST /api/action?project=<name>   a BoardAction; replies ActionReply
+//   GET  /api/card-chat?project=&id=  a card's chat (T451): CardChatReply; while a reply streams, the live socket gets
+//                                     { type: "card-chat-delta", id, text } with its text so far
 //   GET  /api/file?project=&path=     an image or video a queue item names (a look's screenshot or target, an item's
 //                                     link): only those paths, only those types (checked by their bytes), with range
 //                                     requests so a video can seek
@@ -61,6 +63,7 @@ import { claudeCacheFile, collector } from "./usage-collect.mjs";
 import { currentVersion, ownVersion } from "../version.mjs";
 import { spawn } from "node:child_process";
 import { capture, fromLaptop, openTerminal } from "./screen.mjs";
+import { CARD_ID, chatsDir, streamDir, thread } from "../card-chat.mjs";
 
 /** This server's harness release, or null when it runs from a checkout (then it never restarts itself). */
 export const VERSION = ownVersion(import.meta.url);
@@ -76,7 +79,7 @@ function itemFile(root, asked) {
   const q = readJson(p.queue, {});
   const named = [];
   for (const k of ["decide", "look", "run"]) for (const it of q[k] ?? []) {
-    named.push(it.screenshot, it.target, it.recording, it.link, ...(it.links ?? []).map(l => l?.url));
+    named.push(it.screenshot, it.target, it.recording, it.phone, it.still, it.link, ...(it.links ?? []).map(l => l?.url));
   }
   // from the project, `~/…` or full (T314, paths.mjs lookAt)
   const local = (s) => (typeof s === "string" && s && !/^https?:/.test(s) ? path.resolve(lookAt(s, root)) : null);
@@ -169,6 +172,16 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     try { msg = JSON.stringify({ type: "state", state: read(root) }); } catch (e) { console.error("board: state failed:", e); return; }
     for (const c of set) c.send(msg);
   };
+  /** A card's streamed reply so far (<state>/asker/stream/<ID>.json) to the project's open pages: { type:
+   *  "card-chat-delta", id, text }. Nothing when the file is gone (the reply was saved: its state push follows). */
+  const delta = (root, p, f) => {
+    const set = clients.get(root), id = f.endsWith(".json") ? f.slice(0, -5) : "";
+    if (!set?.size || !CARD_ID.test(id)) return;
+    const s = readJson(path.join(streamDir(p), f), null);
+    if (typeof s?.text !== "string") return;
+    const msg = JSON.stringify({ type: "card-chat-delta", id, text: s.text });
+    for (const c of set) c.send(msg);
+  };
   /** Watches a project's data folder and inbox while anyone is looking at it; a change pushes a fresh state. */
   function watch(root) {
     if (watchers.has(root)) return;
@@ -181,6 +194,10 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     // a study published (T399): its folder renamed into the previews folder, or the manifest written
     // made first (even read-only: it is ours, not the project's) so a missing folder doesn't drop the watch for good
     try { fs.mkdirSync(previewsDir(), { recursive: true }); ws.push(fs.watch(previewsDir(), soon)); } catch {}
+    // a card chat's line saved (T451): its folder is inside the data folder, which fs.watch doesn't see into
+    try { if (!readOnly) fs.mkdirSync(chatsDir(p), { recursive: true }); ws.push(fs.watch(chatsDir(p), soon)); } catch {}
+    // a card host's reply as it streams (T451): only that card's text so far goes out, never a whole state (T426)
+    try { fs.mkdirSync(streamDir(p), { recursive: true }); ws.push(fs.watch(streamDir(p), (_e, f) => delta(root, p, String(f ?? "")))); } catch {}
     const beat = setInterval(() => {
       const set = clients.get(root);
       if (!set?.size) return;
@@ -247,6 +264,12 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       if (url.pathname === "/api/state" && req.method === "GET") return json(res, 200, read(proj.root));
       // every past card with its outcome and why (T406 step 4): the Releases page's search, asked once a page load
       if (url.pathname === "/api/past" && req.method === "GET") return json(res, 200, { past: pastFor(proj.root) });
+      // a card's chat (T451): its thread, oldest first (CardChatReply)
+      if (url.pathname === "/api/card-chat" && req.method === "GET") {
+        const id = url.searchParams.get("id") ?? "";
+        if (!CARD_ID.test(id)) return json(res, 400, { ok: false, error: "no such card" });
+        return json(res, 200, { ok: true, id, lines: thread(projectPaths(proj.root), id) });
+      }
       // a project study's card (T400): its folder copied into the previews folder (when newer than the copy there), then
       // the page there; no project folder is served. A link from another site never copies anything. Only this board's
       // project's studies open (T403).

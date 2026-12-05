@@ -49,10 +49,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ANSWERS, DATA, INBOX, LEDGER, QUEUE, STATE } from "./paths.mjs";
+import { ANSWERS, DATA, HARNESS, INBOX, LEDGER, MACHINE_FILE, QUEUE, STATE } from "./paths.mjs";
 import { isLookNote, isUnknown, readLedger } from "./ledger.mjs";
 import { isMain, localIso, readJson, writeJson } from "./queue-lib.mjs";
-import { lastAll, remember } from "./sessions.mjs";
+import { entries, recordedFor, remember } from "./sessions.mjs";
+import { SLOTS } from "./slots.mjs";
 
 const CORE = path.dirname(fileURLToPath(import.meta.url));
 export const agyBin = () => process.env.AGY_BIN || "agy";
@@ -70,11 +71,22 @@ export const usageFile = () => `${DIR()}/usage.json`;
 /** agy's own transcript for a conversation. */
 export const transcriptOf = (id, home = os.homedir()) => `${home}/.gemini/antigravity-cli/brain/${id}/.system_generated/logs/transcript_full.jsonl`;
 
-/** A member running on agy: its recorded conversation and transcript, or null (a Claude member, or none recorded). */
+/** A member running on agy: its recorded conversation and transcript, or null (a Claude member, or none recorded).
+ *  T428 (T427 fix 5): the agent is its current run's, never `last`'s, which can hold an older agy task while it runs
+ *  Claude: the slot's running assignment (run.json) says which, else the registry's slot entry names the branch, and the
+ *  record for that branch gives the conversation. An agy run with none recorded yet still reads as agy. */
 export function agyOf(name) {
-  const l = lastAll()[name];
-  if (l?.agent !== "agy" || !l.session) return null;
-  return { conversation: l.session, transcript: transcriptOf(l.session), model: l.model ?? "" };
+  const run = readJson(`${SLOTS}/${name}.run.json`, null);
+  if (run) {
+    if (!(run.cmd ?? []).some(c => String(c).includes("agy-member.mjs"))) return null;
+    const r = recordedFor(name, run.branch);
+    const sid = r?.agent === "agy" ? r.session ?? "" : "";
+    return { conversation: sid, transcript: sid ? transcriptOf(sid) : "", model: run.model || (r?.agent === "agy" ? r.model ?? "" : "") };
+  }
+  const branch = entries().find(e => e.name === name && e.slot)?.branch;
+  const r = branch ? recordedFor(name, branch) : null;
+  if (r?.agent !== "agy" || !r.session) return null;
+  return { conversation: r.session, transcript: transcriptOf(r.session), model: r.model ?? "" };
 }
 
 // ---- the translation layer ----
@@ -177,10 +189,14 @@ export function lastCheckpoint(file) {
 
 /** The member's inbox lines (parsed). */
 const inboxOf = (name) => { try { return fs.readFileSync(`${INBOX}/${name}.jsonl`, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
-/** The member's report since `since` (ms): its newest done, question or blocked line, or null. */
-export function reportedSince(name, since) {
-  return inboxOf(name).findLast(l => ["done", "question", "blocked"].includes(l.kind) && Date.parse(l.at) >= since) ?? null;
+/** The member's report since `since` (ms): its newest done, question or blocked line, or null. `seen`, when given, is
+ *  how many inbox lines there were at the start: the lines after those are the run's, whatever the wall clock did
+ *  meanwhile (a step back on a loaded machine put a fresh line's `at` before `since`). */
+export function reportedSince(name, since, seen) {
+  const all = inboxOf(name), mine = Number.isInteger(seen) ? all.slice(seen) : all.filter(l => Date.parse(l.at) >= since);
+  return mine.findLast(l => ["done", "question", "blocked"].includes(l.kind)) ?? null;
 }
+const seenFrom = env => { const n = Number(env.RINGMASTER_AGY_SEEN); return env.RINGMASTER_AGY_SEEN !== undefined && Number.isInteger(n) ? n : undefined; };
 
 /** The member a hook runs for: RINGMASTER_AGY_NAME (the launcher sets it), else its worktree's folder. */
 function hookName(input) {
@@ -219,7 +235,7 @@ export function hook(event, input, env = process.env) {
     if (sent.decision) return sent;
     // a turn that ends with nothing reported: the slot would read free with the PM never told; send it back to finish
     const since = Date.parse(env.RINGMASTER_AGY_SINCE ?? "") || 0;
-    if (since && Number(input.executionNum ?? 0) < UNREPORTED_MAX && !reportedSince(name, since)) {
+    if (since && Number(input.executionNum ?? 0) < UNREPORTED_MAX && !reportedSince(name, since, seenFrom(env))) {
       return { decision: "continue", reason: `You stopped without reporting. Your run ends when you stop, and nobody can message you until you report. Finish the task and report done (the role's steps: commit, the report, then report.sh done), or report.sh question or report.sh blocked with what you need.` };
     }
     return {};
@@ -316,9 +332,58 @@ export function resolveAgyModel(listing, { model = "", effort = "" } = {}) {
   return { why: avail.length ? `agy models has no ${exact} (available for ${base}: ${avail.join(", ")})` : `agy models doesn't list "${exact}"` };
 }
 
+/** Directories a headless agy worker in `tree` needs outside its worktree sandbox via `--add-dir`:
+ *  the worktree's git common dir (`.git` in the main checkout, never the main working tree), project `DATA`
+ *  (briefs, reports, inbox, bell), Ringmaster `STATE`, `HARNESS`, and machine config dir. */
+export function memberAddDirs(tree = process.cwd(), {
+  data = DATA,
+  state = STATE,
+  harness = HARNESS,
+  machineFile = MACHINE_FILE,
+  gitCommonDir = null,
+  exists = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } },
+} = {}) {
+  let common = gitCommonDir;
+  if (common === null && tree) {
+    const r = spawnSync("git", ["-C", tree, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" });
+    common = r.status === 0 ? r.stdout.trim() : "";
+  }
+  const home = path.resolve(os.homedir());
+  const tmp = path.resolve(os.tmpdir());
+  const stateDir = state && path.basename(path.dirname(path.resolve(state))) === "ringmaster"
+    ? path.dirname(path.resolve(state))
+    : state;
+  const configDir = machineFile ? path.dirname(path.resolve(machineFile)) : "";
+  const treeAbs = tree ? path.resolve(tree) : "";
+  const isInside = (root, target) => {
+    if (!root || !target) return false;
+    const rel = path.relative(root, target);
+    return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
+  };
+  const candidates = [common, data, stateDir, harness, configDir];
+  const out = [];
+  const seen = new Set();
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const abs = path.resolve(raw);
+    if (abs === "/" || abs === home || abs === tmp || abs === "/tmp") continue;
+    if (treeAbs && (isInside(treeAbs, abs) || isInside(abs, treeAbs))) continue;
+    if (seen.has(abs)) continue;
+    if (!exists(abs)) continue;
+    seen.add(abs);
+    out.push(abs);
+  }
+  return out;
+}
+
 /** The agy command for one turn. */
-export function command({ prompt, model, conversation }) {
-  return [agyBin(), "-p", prompt, "--output-format", "json", ...(model ? ["--model", model] : []), ...(conversation ? ["--conversation", conversation] : [])];
+export function command({ prompt, model, conversation, addDirs = [] }) {
+  return [
+    agyBin(), "-p", prompt, "--output-format", "json",
+    ...(model ? ["--model", model] : []),
+    ...(conversation ? ["--conversation", conversation] : []),
+    ...addDirs.flatMap(d => ["--add-dir", d]),
+  ];
 }
 
 /** `agy -p /usage`'s Gemini line: { left (percent), resets (ISO) }, or null if it reads otherwise. */
@@ -514,16 +579,17 @@ export async function run({ name, branch, task, conversation, model, prompt, pas
   let limits = {};
   try { limits = JSON.parse(fs.readFileSync(`${CORE}/settings/context-limits.json`, "utf8")).members ?? {}; } catch {}
   const compactAt = limits.compactAt ?? 200_000;
-  const since = new Date().toISOString();
+  const since = new Date().toISOString(), seen = inboxOf(name).length;
+  const addDirs = memberAddDirs(tree);
   /** One agy process: a prompt into the conversation `conv` (a new one when empty). { end } when the run was stopped
    *  (its exit code, already reported), else { code, result, id }. */
   const turn = async (text, conv) => {
     const runId = `${process.pid}-${Date.now()}`;
-    const cmd = command({ prompt: text, model, conversation: conv });
+    const cmd = command({ prompt: text, model, conversation: conv, addDirs });
     log(name, { event: "start", conversation: conv || null, model, branch, usage });
     const child = spawn(cmd[0], cmd.slice(1), {
       cwd: tree, stdio: ["ignore", "pipe", "inherit"], detached: true, // its own process group, so a stop reaches what agy started
-      env: { ...process.env, RINGMASTER_AGY_NAME: name, RINGMASTER_AGY_RUN: runId, RINGMASTER_AGY_SINCE: since, AGY_CLI_AUTO_COMPACT_OVERRIDE: String(compactAt) },
+      env: { ...process.env, RINGMASTER_AGY_NAME: name, RINGMASTER_AGY_RUN: runId, RINGMASTER_AGY_SINCE: since, RINGMASTER_AGY_SEEN: String(seen), AGY_CLI_AUTO_COMPACT_OVERRIDE: String(compactAt) },
     });
     let out = "";
     child.stdout.on("data", d => { out += d; });
@@ -571,13 +637,13 @@ export async function run({ name, branch, task, conversation, model, prompt, pas
   if (t.end !== undefined) return t.end;
   // T239 (PM review v0.16.0, finding 4: three T236 runs ended without a report): one more prompt into the same
   // conversation, in this run; a second miss ends it as before, reported blocked
-  if (!reportedSince(name, Date.parse(since)) && t.id) {
+  if (!reportedSince(name, Date.parse(since), seen) && t.id) {
     log(name, { event: "reprompt", conversation: t.id });
     t = await turn(UNREPORTED_PROMPT, t.id);
     if (t.end !== undefined) return t.end;
   }
   const { code, result, out } = t;
-  if (!reportedSince(name, Date.parse(since))) {
+  if (!reportedSince(name, Date.parse(since), seen)) {
     report(tree, name, "blocked", `agy's run ended (exit ${code}${result.status ? `, ${result.status}` : ""}) without a done, question or blocked report. ${String(result.response ?? out).trim().slice(-300) || "No answer."} Resume it with ringmaster reply ${name} "<what to do>".`);
   }
   return code;

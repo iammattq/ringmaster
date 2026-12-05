@@ -5,13 +5,22 @@
 // heavy jobs that ran on each machine. A card whose PC differs from the last eval's isn't like for like: the record
 // says so in `unlike` and the summary names it, beside (never as) a regression. A whole eval goes in <data>/metrics/eval-<version>.json, compared with the last
 // one before it: a regression is a hidden test that failed, interventions that went up, or a median $ more than 30%
-// above the last eval's. With no earlier eval the run is the baseline and says so.
+// above the last eval's. With no earlier eval the run is the baseline and says so; `--baseline` makes one on purpose (T461).
+// T461: a run also gives the PM's own work, `pm` { turns, wakes: { member, checkin, … }, in, out, usd }, and the members',
+// `members` { in, out, usd } (measure.mjs pmMeasures, teamMeasures), and a card's medians carry them: pmTurns, pmUsd,
+// memberUsd, pmIn, pmOut, memberIn, memberOut, and `wakes` per trigger. Runs before T461 have neither: their medians are null.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { WAKES } from "../metrics.mjs";
 
 export const COST_RISE = 0.3;
 const NUMBERS = ["backs", "refusals", "interventions", "usd", "minutes"];
+/** The PM's and the members' numbers of a run (T461), by the median's name. */
+const SPLIT = {
+  pmTurns: r => r.pm?.turns, pmUsd: r => r.pm?.usd, memberUsd: r => r.members?.usd,
+  pmIn: r => r.pm?.in, pmOut: r => r.pm?.out, memberIn: r => r.members?.in, memberOut: r => r.members?.out,
+};
 
 /** The median of the numbers given (nulls left out); null when none. Two runs give their mean. */
 export function median(xs) {
@@ -40,6 +49,8 @@ export function whereText(r) {
 export function cardSummary(runs) {
   const med = {};
   for (const k of NUMBERS) med[k] = round(median(runs.map(r => r[k])), k === "usd" ? 2 : 1);
+  for (const [k, f] of Object.entries(SPLIT)) med[k] = round(median(runs.map(f)), /Usd$/.test(k) ? 2 : 1);
+  med.wakes = runs.some(r => r.pm?.wakes) ? Object.fromEntries(WAKES.map(w => [w, round(median(runs.map(r => r.pm?.wakes?.[w])), 1)])) : null;
   const passes = runs.filter(r => r.pass === true).length;
   const heavy = { pc: 0, laptop: 0 };
   for (const r of runs) { heavy.pc += r.heavy?.pc ?? 0; heavy.laptop += r.heavy?.laptop ?? 0; }
@@ -104,16 +115,17 @@ export function lastEval(metricsDir, version) {
  * The eval's record from every run ({ card, … } in any order): per card its summary, the regressions against `last`,
  * and whether this is the baseline (no earlier eval).
  */
-export function evalRecord({ version, harness = null, at = new Date().toISOString(), runs, last = null }) {
+export function evalRecord({ version, harness = null, at = new Date().toISOString(), runs, last = null, baseline = false }) {
   const cards = {};
   for (const r of runs) (cards[r.card] ??= []).push(r);
   for (const id of Object.keys(cards)) cards[id] = cardSummary(cards[id]);
+  if (baseline) last = null;
   const base = !last;
   return {
     v: 1, version, at, harness,
     against: last?.version ?? null,
     baseline: base,
-    note: base ? "the first eval: the baseline later evals are compared with" : `compared with the eval of ${last.version}`,
+    note: baseline ? "the baseline later evals are compared with (made with --baseline)" : base ? "the first eval: the baseline later evals are compared with" : `compared with the eval of ${last.version}`,
     cards,
     regressions: regressions(cards, last),
     unlike: unlike(cards, last),
@@ -129,12 +141,18 @@ export function writeEval(metricsDir, record) {
   return f;
 }
 
+/** Tokens as "1.2M" / "340k" / "900". */
+export const kTok = (n) => (n == null ? "?" : n >= 1e6 ? `${round(n / 1e6, 1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+/** A card's wake medians as "member 3, check-in 1, …" (the triggers that woke it). */
+export const wakesText = (w) => (!w ? "?" : WAKES.filter(k => w[k]).map(k => `${k === "checkin" ? "check-in" : k} ${w[k]}`).join(", ") || "none");
+
 /** The record as the designer reads it: one line per card, then the regressions or the baseline note. */
 export function summaryText(record) {
   const lines = [`Eval ${record.version}${record.baseline ? " (baseline)" : ` against ${record.against}`}:`];
   for (const [id, c] of Object.entries(record.cards)) {
     const m = c.median;
     lines.push(`  ${id}: hidden test ${c.passes}/${c.runs.length}, send-backs ${m.backs}, refusals ${m.refusals}, interventions ${m.interventions}, $${m.usd ?? "?"}, ${m.minutes ?? "?"} min (medians); ${whereText(c)}`);
+    if (m.pmTurns != null) lines.push(`    PM: ${m.pmTurns} turns, $${m.pmUsd ?? "?"}, ${kTok(m.pmIn)} in / ${kTok(m.pmOut)} out; members: $${m.memberUsd ?? "?"}, ${kTok(m.memberIn)} in / ${kTok(m.memberOut)} out; wakes ${wakesText(m.wakes)}`);
   }
   for (const u of record.unlike ?? []) lines.push(`  Not like for like: ${u.detail}`);
   if (record.baseline) lines.push(`  ${record.note}`);

@@ -74,6 +74,13 @@ describe("finished on the card", () => {
     const p = progression(facts([take("T5", { finished: { by: "done", at } }), take("T6")]));
     expect(ids(p.started)).toEqual(["T6"]);
   });
+  it("a finished card still in review keeps its stage and member (T421: every taken card is indexed, finished or not)", () => {
+    const p = progression(facts([take("T5", { finished: { by: "done", at } })], {
+      people: [{ who: "eng2", now: "" }], registry: [{ name: "eng2", task: "/d/tasks/T5-x.md", started: Date.parse(at) }],
+      inbox: { eng2: [{ at, kind: "done", text: "T5: landed" }] } }));
+    expect(p.stages.T5).toEqual({ stage: "review", who: "eng2" });
+    expect(p.started).toEqual([]);
+  });
   it("markFinished marks the taken cards named, once; closed and unknown codes are left alone", () => {
     const list = [take("T5"), take("T6", { closed: { why: "x", at } }), take("T7", { finished: { by: "merge", at: "old" } })];
     expect(markFinished(list, ["T5", "T6", "T7", "T99", "D12"], "done", at)).toEqual(["T5"]);

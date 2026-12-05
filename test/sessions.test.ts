@@ -47,8 +47,9 @@ beforeEach(() => {
   tmp = dir + "/tmp";
   config();
   put(repo + "/docs/team-status.json", { updated: "x", people: [], done: ["earlier"] });
-  // a fake systemctl: records every stop
-  put(dir + "/systemctl", `#!/bin/sh\necho "$*" >> ${dir}/stops\n`);
+  // a fake systemctl: records every stop; a unit's ActiveState is its line in dir/units ("<unit> <state>"), else inactive
+  // (T428: the sweep asks it before dropping a gone entry)
+  put(dir + "/systemctl", `#!/bin/sh\nif [ "$2" = stop ]; then echo "$*" >> ${dir}/stops; fi\nif [ "$2" = show ] && [ "$4" = ActiveState ]; then s=$(grep "^$6 " ${dir}/units 2>/dev/null | cut -d' ' -f2); echo "\${s:-inactive}"; fi\n`);
   fs.chmodSync(dir + "/systemctl", 0o755);
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -297,6 +298,104 @@ describe("slots (T103): the window stays, only the Claude ends", () => {
     // a new task clears the note
     expect(run(["assign", "eng1", "feature/y", "docs/tasks/Y.md"]).status).toBe(0);
     expect(json(state + "/sessions.json").members.find((m: { name: string }) => m.name === "eng1").exited).toBeUndefined();
+  });
+});
+
+describe("T428: the registry can't be wiped, every start is recorded", () => {
+  function slot(name: string, branch = "feature/x", task = "docs/tasks/X.md") {
+    expect(run(["slot", name, `ringmaster-proj-${name}-slot-1.scope`, `${team}/${name}`]).status).toBe(0);
+    expect(run(["assign", name, branch, task]).status).toBe(0);
+  }
+  const sweep = (extra: Record<string, string> = {}) => JSON.parse(run(["sweep"], { SESSIONS_IDLE_MIN: "20", ...extra }).stdout).sessions.map((x: { name: string; act: string }) => x.name + " " + x.act);
+
+  it("a sweep that can't see the machine's processes drops nothing; a slot whose scope is still active is kept", () => {
+    slot("eng1"); slot("eng2");
+    probe({ eng1: { unit: false }, eng2: { unit: false } });
+    // the agy sandbox of 2026-12-03: every loop unseen
+    expect(sweep({ SESSIONS_SEES: "0" })).toEqual(["eng1 keep", "eng2 keep"]);
+    expect(registry()).toEqual(["eng1", "eng2"]);
+    // seen, but systemd still runs eng1's scope: only eng2 is gone
+    put(dir + "/units", "ringmaster-proj-eng1-slot-1.scope active\n");
+    expect(sweep()).toEqual(["eng1 keep", "eng2 gone"]);
+    expect(registry()).toEqual(["eng1"]);
+    // systemctl that can't answer keeps it too
+    expect(sweep({ SESSIONS_SYSTEMCTL: "false" })).toEqual(["eng1 keep"]);
+    expect(stopped()).toEqual([]);
+  });
+
+  it("close leaves an entry whose unit reads closed when it can't see the machine's processes", () => {
+    slot("eng1");
+    probe({ eng1: { unit: false } });
+    const close = (extra: Record<string, string> = {}) => run(["close", "eng1"], extra);
+    expect(close({ SESSIONS_SEES: "0" }).stdout).toContain("left in the registry");
+    expect(registry()).toEqual(["eng1"]);
+    expect(close().stdout).toContain("was already closed");
+    expect(registry()).toEqual([]);
+  });
+
+  it("inTree: the worktree or a folder in it, not a sibling with the same prefix", async () => {
+    const { inTree } = await import("../core/sessions.mjs");
+    expect([inTree("/t/eng1", "/t/eng1"), inTree("/t/eng1/core/x", "/t/eng1/"), inTree("/t/eng10", "/t/eng1"), inTree("", "/t/eng1"), inTree(undefined, "/t/eng1")]).toEqual([true, true, false, false, false]);
+  });
+
+  it("seesProcesses asks the user's systemd manager whether its own process is visible", async () => {
+    const { seesProcesses } = await import("../core/sessions.mjs");
+        // the unit name built here, so the private-data scan doesn't read it as an address
+    const uid = "UID", cg = dir + "/cg", unit = ["/user.slice/user-", uid, ".slice/user", "@", uid, ".service"].join("");
+    put(`${cg}${unit}/init.scope/cgroup.procs`, "4242\n");
+    const run = (r: object) => () => r;
+    const seen = (p: number) => (p === 4242 ? { comm: "systemd" } : null);
+    const old = process.env.SESSIONS_SEES; delete process.env.SESSIONS_SEES;
+    try {
+      expect(seesProcesses({ run: run({ status: 0, stdout: unit + "\n" }), cgroups: cg, info: seen })).toBe(true);
+      expect(seesProcesses({ run: run({ status: 0, stdout: unit + "\n" }), cgroups: cg, info: () => null })).toBe(false);
+      expect(seesProcesses({ run: run({ status: 0, stdout: "/elsewhere\n" }), cgroups: cg, info: seen })).toBe(false);
+      expect(seesProcesses({ run: run({ status: 1, stdout: "" }), cgroups: cg, info: seen })).toBe(false);
+      // no systemctl on Linux: nothing to ask, so blind
+      expect(seesProcesses({ run: run({ error: { code: "ENOENT" } }), cgroups: cg, info: seen })).toBe(false);
+      // a PID namespace of its own (agy's sandbox): processes outside it read as pid 0
+      put(`${cg}${unit}/init.scope/cgroup.procs`, "0\n0\n");
+      expect(seesProcesses({ run: run({ status: 0, stdout: unit + "\n" }), cgroups: cg, info: () => ({ comm: "x" }) })).toBe(false);
+    } finally { if (old !== undefined) process.env.SESSIONS_SEES = old; }
+  });
+
+  it("ensure-slot registers a running slot the registry lost, once", () => {
+    const r = run(["ensure-slot", "eng1", `${team}/eng1`]);
+    expect(r.stderr).toContain("registered again");
+    expect(json(state + "/sessions.json").members).toEqual([expect.objectContaining({ name: "eng1", slot: true, unit: "slot-eng1" })]);
+    expect(run(["ensure-slot", "eng1", `${team}/eng1`]).stderr).toBe("");
+    expect(json(state + "/sessions.json").members).toHaveLength(1);
+    expect(log().filter((l: { event: string }) => l.event === "slot-reregistered").map((l: { name: string }) => l.name)).toEqual(["eng1"]);
+  });
+
+  it("the SessionStart hook records each start on the worktree's branch; CONTINUE resumes that branch's, never last's", () => {
+    fs.mkdirSync(team + "/eng1", { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "feature/a", team + "/eng1"]);
+    slot("eng1", "feature/a", "docs/tasks/A.md");
+    const started = (input: object, extra: Record<string, string> = {}) => spawnSync("node", [CORE + "/sessions.mjs", "started"], { env: env(extra), input: JSON.stringify(input), encoding: "utf8" });
+    const reg = () => json(state + "/sessions.json");
+    expect(started({ session_id: "s-a", source: "startup", cwd: team + "/eng1/core" }).status).toBe(0);
+    expect(reg().last.eng1).toMatchObject({ session: "s-a", branch: "feature/a", task: "docs/tasks/A.md" });
+    // a compaction keeps the conversation: nothing recorded
+    started({ session_id: "s-c", source: "compact", cwd: team + "/eng1" });
+    expect(reg().last.eng1.session).toBe("s-a");
+    // the slot's name from the environment, wherever its cwd
+    expect(started({ session_id: "s-b", source: "resume", cwd: "/" }, { RINGMASTER_SLOT: "eng1" }).status).toBe(0);
+    expect(reg().last.eng1.session).toBe("s-b");
+    // the same conversation already recorded (team.sh's remember ran first): the registry isn't written at all
+    const file = state + "/sessions.json", past = new Date(Date.now() - 60_000);
+    fs.utimesSync(file, past, past);
+    expect(started({ session_id: "s-b", source: "startup", cwd: team + "/eng1" }).status).toBe(0);
+    expect(fs.statSync(file).mtimeMs).toBe(past.getTime());
+    // not a member: nothing, and never a failure
+    const before = JSON.stringify(reg());
+    expect(started({ session_id: "s-x", source: "startup", cwd: dir }).status).toBe(0);
+    expect(started({}).status).toBe(0);
+    expect(JSON.stringify(reg())).toBe(before);
+    // an older agy task now `last`: CONTINUE on feature/a still finds feature/a's
+    expect(run(["remember", "eng1", "agy-old", "feature/old", "docs/tasks/O.md"]).status).toBe(0);
+    expect(run(["resume", "eng1", "feature/a"]).stdout.trim()).toBe("s-b");
+    expect(run(["resume", "eng1", "feature/zzz"]).stderr).toContain("none is recorded on feature/zzz");
   });
 });
 

@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { CORE, BIN, dir, repo, state, env, PM, data, write, read, guard, git } from "./helpers/harness";
+import { CORE, BIN, dir, repo, state, env, PM, data, write, read, guard, git, claudeRuns } from "./helpers/harness";
 
 describe("context limits", () => {
   it("the doorbell compacts the PM from 120k (D-PMctx), and anyway from 400k; members stay at 200k", () => {
@@ -274,6 +274,7 @@ describe("report.sh", () => {
 describe("ringmaster reply", () => {
   it("records the PM's answer in the member's inbox and says to send it with SendMessage too", () => {
     write(data("inbox/eng10.jsonl"), JSON.stringify({ at: "2026-11-23T01:00:00Z", kind: "question", text: "which port?" }) + "\n");
+    claudeRuns("eng10");
     const out = execFileSync("bash", [BIN, "reply", "eng10", "4790,", "the", "previews", "port"], { env: env(), encoding: "utf8" });
     expect(out).toContain('answers its question "which port?"');
     expect(out).toContain("SendMessage");

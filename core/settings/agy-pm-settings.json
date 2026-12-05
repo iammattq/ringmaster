@@ -1,0 +1,27 @@
+{
+  "permissions": {
+    "allow": [
+      "command(ringmaster checkin)",
+      "command(ringmaster guide)",
+      "command(ringmaster merge)",
+      "command(ringmaster done)",
+      "command(ringmaster next)",
+      "command(ringmaster looks)",
+      "command(ringmaster status)",
+      "command(ringmaster answer)",
+      "command(ringmaster reply)",
+      "command(ringmaster ask)",
+      "command(ringmaster team)",
+      "command(ringmaster new-task)",
+      "command(ringmaster show)",
+      "command(ringmaster withdraw)",
+      "command(ringmaster reviewed)",
+      "command(ringmaster close)",
+      "command(ringmaster sessions)",
+      "command(ringmaster pr)",
+      "command(ringmaster release)",
+      "command(ringmaster commit)",
+      "command(regex:^git merge --no-ff feature/[^;&|]+$)"
+    ]
+  }
+}

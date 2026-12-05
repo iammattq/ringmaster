@@ -182,6 +182,8 @@ export function holders(machine, slots) {
  *  it still take slots by the plain flocks; they just aren't ordered. */
 const queueDir = (machine) => base(machine) + ".queue";
 let ticketSeq = 0;
+/** Milliseconds on the monotonic clock: for elapsed times that gate behaviour (the wall clock can step back). */
+const mono = () => Number(process.hrtime.bigint() / 1000n) / 1000;
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
 const ticketKey = (name) => name.split("-").map(Number);
 const byAge = (a, b) => { const x = ticketKey(a), y = ticketKey(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
@@ -190,7 +192,9 @@ const byAge = (a, b) => { const x = ticketKey(a), y = ticketKey(b); return x[0] 
 export function takeTicket(machine) {
   const dir = queueDir(machine);
   fs.mkdirSync(dir, { recursive: true });
-  const name = `${Date.now()}-${process.pid}-${ticketSeq++}`;
+  // CLOCK_MONOTONIC in µs: one clock for every process on the machine that never steps back, so the line stays in the
+  // order the tickets were taken (a wall clock stepping back on a loaded machine put a later ticket first)
+  const name = `${Number(process.hrtime.bigint() / 1000n)}-${process.pid}-${ticketSeq++}`;
   fs.writeFileSync(path.join(dir, name), "");
   return name;
 }
@@ -643,6 +647,25 @@ export const runLines = (cmd, limit = 0) => [
   'exit "$rc"',
 ];
 
+/** The PC-side wait for a quiet PC (T478), after the slot is taken and before the command starts: while the PC's 1-minute
+ *  load is over its thread count, poll (10 s) and say so once; start when it falls, or at the ceiling (15 min) saying so.
+ *  A bench has the PC to itself and skips it. It runs before the limit's timer, so it never counts against --limit.
+ *  The load file, thread count, poll and ceiling (seconds) come from HEAVY_LOADAVG, HEAVY_THREADS, HEAVY_LOAD_POLL and
+ *  HEAVY_LOAD_CEIL when set, so a test stubs them. */
+export const loadWaitLines = (kind = "suite") => kind === "bench" ? [] : [
+  'lf=${HEAVY_LOADAVG:-/proc/loadavg}; th=${HEAVY_THREADS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || grep -c ^processor /proc/cpuinfo 2>/dev/null || echo 0)}',
+  'load1() { cut -d" " -f1 "$lf" 2>/dev/null || true; }',
+  'busy_pc() { awk -v l="$(load1)" -v t="$th" \'BEGIN { exit !(t + 0 > 0 && l + 0 > t + 0) }\'; }',
+  "if busy_pc; then",
+  '  echo "ringmaster heavy: waiting: the PC is busy (load $(load1) on $th threads)" >&2; w0=$SECONDS; ceil=${HEAVY_LOAD_CEIL:-900}; capped=',
+  '  while busy_pc; do',
+  '    if [ $((SECONDS - w0)) -ge "$ceil" ]; then echo "ringmaster heavy: the PC is still busy after $((ceil / 60)) min (load $(load1) on $th threads); starting anyway" >&2; capped=1; break; fi',
+  '    sleep "${HEAVY_LOAD_POLL:-10}"',
+  "  done",
+  '  [ -n "$capped" ] || busy_pc || echo "ringmaster heavy: the PC is quiet again (load $(load1) on $th threads); starting" >&2',
+  "fi",
+];
+
 /** The line the PC side writes once it has its slot (T376), so the laptop tells the wait for it from the run. */
 export const PC_SLOT_MARK = "ringmaster heavy: got a pc slot; running";
 
@@ -684,6 +707,7 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
   ];
   if (out) lines.push(out.inRepo ? `mkdir -p ~/${q(out.remote)}` : (out.remote.startsWith("/tmp/") ? `rm -rf ${q(out.remote)}; ` : "") + `mkdir -p ${q(out.remote)}`);
   lines.push(`cd ${q(cwdRel || ".")}`);
+  lines.push(...loadWaitLines(locks.kind));
   lines.push("export " + Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" "));
   if (shareThreads) lines.push(`w=$(( $(nproc) / ${shareThreads} )); export TEST_WORKERS=$(( w > 0 ? w : 1 ))`);
   lines.push(...runLines(cmd, limit));
@@ -764,7 +788,7 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   // ssh's own messages go to a log (-E), so a dropped link (T284) is told from a command that exits 255, then shown
   const sshLog = path.join(lockDir(), `heavy-ssh-${process.pid}.log`);
   rm(sshLog);
-  const t0 = Date.now();
+  const t0 = mono();
   const link = linkOpts(spawnSync(sshBin(), ["-G", host()], { encoding: "utf8" }).stdout ?? "");
   pcLinkAt = Date.now();
   let code = await run(sshBin(), [...SSH_OPTS, ...link, "-E", sshLog, host(), "bash -c " + q(script)], { stdio: ["pipe", "inherit", "pipe"], onMark: () => { pcSlotAt = Date.now(); } });
@@ -774,14 +798,14 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   if (said) process.stderr.write(said);
   if (stopped) return stopped; // stopped on the laptop (T350): its ssh's exit isn't a lost link, and nothing comes back
   if (linkLost(code, said)) {
-    const words = lostWords((Date.now() - t0) / 1000);
+    const words = lostWords((mono() - t0) / 1000);
     console.error(`ringmaster heavy: ${words}: the link dropped, so the job's state there is unknown. Check the PC answers (ssh ${host()} uptime), then run it again. Exit ${LOST_PC}.`);
     endCard?.("lost", words);
     return LOST_PC;
   }
   // stopped at its limit on the PC (T360): the PC side said so and has stopped it and freed its slot. Its own exit 124
   // before the limit could have passed (this side's time includes the PC's slot wait and install) keeps its code.
-  if (limit && code === LIMIT && Date.now() - t0 >= limit.secs * 1000) {
+  if (limit && code === LIMIT && mono() - t0 >= limit.secs * 1000) {
     console.error(`ringmaster heavy: stopped at its limit of ${limit.words}. The PC side is stopped and its slot free. See why it ran long; if it needs longer, run it again with --limit <min> (or --limit none). Exit ${LIMIT}.`);
     endCard?.("limit", `stopped at its ${minWords(limit.secs)} limit`);
     return LIMIT;

@@ -125,7 +125,7 @@ describe("ringmaster done", () => {
     for (const flag of ["--help", "-h"]) {
       const r = run("done", [flag]);
       expect(r.code).toBe(0);
-      expect(r.out).toBe("usage: ringmaster done --fix|--feature|--breaking '<text>' [--area harness|board] [--fixes <code>|old] | ringmaster done --edit <code> [--fix|--feature|--breaking] [--area …] [--fixes …] '<words>'");
+      expect(r.out).toBe("usage: ringmaster done --fix|--feature|--breaking '<text>' [--area harness|board] [--fixes <code>|old] | ringmaster done --edit <code> [--fix|--feature|--breaking] [--area …] [--fixes …] '<words>' | ringmaster done --drop [<n>|'<text>']");
     }
     expect(read(data("team-status.json")).done).toEqual([]);
   });

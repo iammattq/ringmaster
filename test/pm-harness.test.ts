@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { apply } from '../board/src/apply.mjs';
-import { formatBellLine, installPmHooks, lastAgyAssistantText, pmHook, pmHooksFor, removePmHooks, sanitizeTmuxPrompt, toolOfPm } from '../core/pm-agy.mjs';
+import { PM_SETTINGS_FILE, formatBellLine, installPmHooks, lastAgyAssistantText, pmAddDirs, pmAgyArgs, pmHook, pmHooksFor, removePmHooks, resolvePmAgyModel, sanitizeTmuxPrompt, toolOfPm } from '../core/pm-agy.mjs';
 import { clearHarnessCache, detectHarnesses, parsePmConfig, pmConfigOf, savePmConfig } from '../core/pm-config.mjs';
 import { pmFile, pmProcess, recordPm } from '../core/pm-restart.mjs';
 
@@ -136,6 +136,85 @@ describe('core/pm-agy.mjs', () => {
     expect(formatBellLine({ kind: 'member', who: 'eng1', said: 'blocked', text: 'need key' }))
       .toContain('eng1 is blocked: "need key"');
     expect(formatBellLine({ kind: 'dismiss', id: 'W-1', text: 'alarm' })).toBe('');
+  });
+
+  it('ships valid scoped agy-pm-settings.json mirroring pm-settings.json', () => {
+    expect(fs.existsSync(PM_SETTINGS_FILE)).toBe(true);
+    const agySettings = JSON.parse(fs.readFileSync(PM_SETTINGS_FILE, 'utf8'));
+    const allow = agySettings?.permissions?.allow;
+    expect(Array.isArray(allow)).toBe(true);
+    expect(allow.length).toBeGreaterThanOrEqual(9);
+    for (const rule of allow) {
+      expect(rule).toMatch(/^command\(.+\)$/);
+      expect(rule).not.toBe('command(*)');
+    }
+    for (const cmd of ['checkin', 'guide', 'merge', 'done', 'next', 'looks', 'status', 'answer', 'reply']) {
+      expect(allow).toContain(`command(ringmaster ${cmd})`);
+    }
+    expect(allow).toContain('command(regex:^git merge --no-ff feature/[^;&|]+$)');
+  });
+
+  it('builds agy PM launch args with --mode auto, --settings, --model, and --add-dir while respecting user overrides', () => {
+    const args = pmAgyArgs({
+      model: 'gemini-4-neon-high',
+      settingsFile: '/fake/agy-pm-settings.json',
+      addDirs: ['/state/ringmaster', '/share/ringmaster'],
+      hasSettings: () => true,
+    });
+    expect(args).toEqual([
+      '--mode', 'auto',
+      '--settings', '/fake/agy-pm-settings.json',
+      '--model', 'gemini-4-neon-high',
+      '--add-dir', '/state/ringmaster',
+      '--add-dir', '/share/ringmaster',
+    ]);
+    expect(args).not.toContain('--dangerously-skip-permissions');
+
+    // User overrides in extraArgs are preserved without duplication
+    const overridden = pmAgyArgs({
+      model: 'gemini-4-neon-high',
+      settingsFile: '/fake/agy-pm-settings.json',
+      addDirs: ['/state/ringmaster', '/share/ringmaster'],
+      extraArgs: ['--mode=plan', '--settings', '/custom.json', '--model=gemini-4-carbon-medium', '--add-dir', '/state/ringmaster', '--continue'],
+      hasSettings: () => true,
+    });
+    expect(overridden).toEqual([
+      '--add-dir', '/share/ringmaster',
+      '--mode=plan', '--settings', '/custom.json', '--model=gemini-4-carbon-medium', '--add-dir', '/state/ringmaster', '--continue',
+    ]);
+  });
+
+  it('computes PM --add-dir paths safely (state, harness, config, external data/team; never project/ancestors/root/home/tmp)', () => {
+    const base = tmpDir();
+    const project = path.join(base, 'repo');
+    const internalData = path.join(project, 'private');
+    const externalData = path.join(base, 'ext-data');
+    const team = path.join(base, 'repo-team');
+    const stateParent = path.join(base, 'state', 'ringmaster');
+    const state = path.join(stateParent, 'repo');
+    const harness = path.join(base, 'share', 'ringmaster');
+    const configDir = path.join(base, 'config', 'ringmaster');
+    for (const d of [project, internalData, externalData, team, state, harness, configDir]) {
+      fs.mkdirSync(d, { recursive: true });
+    }
+
+    expect(pmAddDirs({
+      project, state, harness, data: internalData, team,
+      machineFile: path.join(configDir, 'config.json'),
+    })).toEqual([stateParent, harness, configDir, team]);
+
+    expect(pmAddDirs({
+      project, state, harness, data: externalData, team,
+      machineFile: path.join(base, 'machine.json'), // ancestor of project: must be skipped
+    })).toEqual([stateParent, harness, externalData, team]);
+  });
+
+  it('resolves PM agy model and effort against agy models listing', () => {
+    const listing = 'gemini-4-neon-medium\tM\ngemini-4-neon-high\tH\ngemini-4-carbon-medium\tCM\n';
+    expect(resolvePmAgyModel({ listing })).toBe('gemini-4-neon-medium');
+    expect(resolvePmAgyModel({ model: 'gemini-4-neon', effort: 'high', listing })).toBe('gemini-4-neon-high');
+    expect(resolvePmAgyModel({ effort: 'high', listing })).toBe('gemini-4-neon-high');
+    expect(resolvePmAgyModel({ model: 'gemini-4-carbon', listing })).toBe('gemini-4-carbon-medium');
   });
 });
 

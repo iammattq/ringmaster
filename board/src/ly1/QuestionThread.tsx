@@ -9,13 +9,15 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import type { BoardQuestion } from '../../../core/types';
 import { DialogBody } from '../dialog';
 import { Markdown } from '../markdown';
-import { AnswerOptions, parseOptions } from '../options';
+import { AnswerOptions, parseOptions, type TaskOption } from '../options';
+import { lastOf } from '../apply.mjs';
 import { day } from '../time';
 import { ThinkingMark } from './ThinkingMark';
 import { fits, Thumbs } from './TodoDialog';
 
-/** One message in the thread: the designer's (`you`) or the PM's; a PM turn not answered yet is `waiting`. */
-export type Message = { key: string; from: 'you' | 'pm'; at: string; text: string; images?: string[]; waiting?: boolean
+/** One message in the thread: the designer's (`you`) or the PM's; a PM turn not answered yet is `waiting` (its `text`, when
+ *  any, the words streamed so far: T453). `label` names the left side when it isn't the PM (a card chat's "Host"). */
+export type Message = { key: string; from: 'you' | 'pm'; at: string; text: string; images?: string[]; waiting?: boolean; label?: string
   /** an answer's question (the thread's first, or the response it answers) */ of?: BoardQuestion };
 
 /** The thread, oldest first: the question, its answer (or the wait for it), then each response and its answer. */
@@ -39,19 +41,19 @@ const Time = ({ at, className = '' }: { at: string; className?: string }) =>
 
 /** A PM answer: its Markdown, and an `Options:` block at its end as the lettered list (T238), what follows the block
  *  after it. `respond` (the thread's last answer, while it takes a response) makes the rows send their letter. */
-function Answer({ text, respond }: { text: string; respond?: (text: string) => unknown }) {
+export function Answer({ text, respond, task }: { text: string; respond?: (text: string) => unknown; task?: TaskOption }) {
   const { body, options, after } = parseOptions(text);
   if (!options.length) return <Markdown text={text} />;
   return (
     <div className="space-y-xs">
       {body && <Markdown text={body} />}
-      <AnswerOptions options={options} respond={respond} />
+      <AnswerOptions options={options} respond={respond} task={task} />
       {after && <Markdown text={after} />}
     </div>
   );
 }
 
-function Bubble({ m, respond, makes }: { m: Message; respond?: (text: string) => unknown; makes?: (m: Message) => ReactNode }) {
+export function Bubble({ m, respond, makes, task }: { m: Message; respond?: (text: string) => unknown; makes?: (m: Message) => ReactNode; task?: TaskOption }) {
   if (m.from === 'you') return (
     <div className="ml-auto flex max-w-[85%] flex-col items-end gap-3xs" data-message="you" data-message-id={m.key}>
       <div className="space-y-xs rounded-[var(--radius-xl)] rounded-br-[var(--radius-xs)] bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-surface-elevated))] px-sm py-xs">
@@ -65,14 +67,24 @@ function Bubble({ m, respond, makes }: { m: Message; respond?: (text: string) =>
   return (
     <div className="space-y-3xs" data-message="pm" data-message-id={m.key} data-thread-waiting={m.waiting || undefined}>
       <p className="type-caption m-0 flex items-baseline gap-2xs text-[var(--color-text-muted)]">
-        <span className="font-medium">PM</span>{!m.waiting && <Time at={m.at} />}
+        <span className="font-medium">{m.label ?? 'PM'}</span>{!m.waiting && <Time at={m.at} />}
       </p>
-      {m.waiting
-        ? <p className="type-body-sm m-0 text-[var(--color-text-muted)]"><ThinkingMark />Waiting for the PM</p>
-        : <Answer text={m.text} respond={respond} />}
+      {/* a waiting turn shows the thinking mark until its first words arrive, then the words as they grow (T453) */}
+      {m.waiting && !m.text
+        ? <p className="type-body-sm m-0 text-[var(--color-text-muted)]"><ThinkingMark />Waiting for the {m.label ?? 'PM'}</p>
+        : <div data-streaming={m.waiting || undefined}><Answer text={m.text} respond={m.waiting ? undefined : respond} task={task} /></div>}
       {!m.waiting && makes?.(m)}
     </div>
   );
+}
+
+/** The live answer's Make a task (T429, D-T429opt), as the thread's own button does it: a brainstorm's makes from its last
+ *  answer and is off while any card is being written (BrainstormMakes); a plain question's makes from the thread, off while
+ *  its task is being written. None without the handler. */
+export function taskOptionOf(q: BoardQuestion, makeTask?: (from: string) => void): TaskOption | undefined {
+  if (!makeTask) return undefined;
+  const from = q.brainstorm ? lastOf(q).id : q.id;
+  return { make: () => makeTask(from), writing: q.writingTask ? 'task' : !q.brainstorm ? undefined : q.writing ? 'idea' : q.writingStudy ? 'study' : undefined };
 }
 
 /** Whether a change to the thread brings the newest message into view: when the reader is already at the newest, or
@@ -86,10 +98,13 @@ export function follows(atNewest: boolean, messages: Message[]) {
  * The thread in the dialog's scrolling body, oldest first. It opens scrolled to the newest message and stays there as
  * messages arrive or images load, until the designer scrolls up to read.
  */
-export function QuestionThread({ q, respond, makes, ...data }: { q: BoardQuestion; respond?: (text: string) => unknown
+export function QuestionThread({ q, respond, makes, makeTask, ...data }: { q: BoardQuestion; respond?: (text: string) => unknown
+  /** the thread's Make a task (T429, D-T429opt), given the answer's question: a live answer's option asking to make a task
+   *  presses it */ makeTask?: (from: string) => void
   /** under each answer (a brainstorm's, T339): its Make an idea and Make a task, and the cards made from it; under each of
    *  the designer's responses, its pick mark (T406 step 2) */ makes?: (m: Message) => ReactNode } & Record<`data-${string}`, unknown>) {
   const messages = messagesOf(q);
+  const task = taskOptionOf(q, makeTask);
   const list = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const toEnd = () => { const box = list.current?.closest<HTMLElement>('[data-dialog-scroll]'); if (box) box.scrollTop = box.scrollHeight; };
@@ -108,7 +123,7 @@ export function QuestionThread({ q, respond, makes, ...data }: { q: BoardQuestio
   return (
     <DialogBody className="flex flex-col" aria-label="Thread" {...data}>
       <div ref={list} className="flex flex-col gap-md" role="list" aria-label="Messages">
-        {messages.map(m => <div key={m.key} role="listitem" className="flex flex-col"><Bubble m={m} respond={m === last && m.from === 'pm' && !m.waiting ? respond : undefined} makes={makes} /></div>)}
+        {messages.map(m => <div key={m.key} role="listitem" className="flex flex-col"><Bubble m={m} respond={m === last && m.from === 'pm' && !m.waiting ? respond : undefined} makes={makes} task={task} /></div>)}
       </div>
     </DialogBody>
   );

@@ -123,7 +123,13 @@ export function writeBoardFile(board, t = new Date().toISOString()) {
   fs.renameSync(tmp, BOARD);
 }
 
+const USAGE = `usage: ringmaster status '{"<name>":"<now>"|null, ...}' [time]   sets (null or "" clears) each name's board line
+       ringmaster status --park <name> "<why>" [--on <project>]   ("" unparks)
+The harness refreshes the PM's own line itself (T363): set it only to correct it.`;
+
 if (isMain(import.meta.url)) {
+  // --help, -h or no argument: the usage, before the project or board is read (T465: it crashed on the JSON parse)
+  if (!process.argv[2] || /^(--help|-h|help)$/.test(process.argv[2])) { (process.argv[2] ? console.log : console.error)(USAGE); process.exit(process.argv[2] ? 0 : 2); }
   needProject();
   const s = readBoardFile();
   if (process.argv[2] === "--park") {
@@ -136,8 +142,8 @@ if (isMain(import.meta.url)) {
     console.log(!p.park ? `${p.who} unparked.` : p.parkOn ? `${p.who} parked on ${p.parkOn}: ${p.park}. No silence alarm for it; the designer is alerted hourly until it's unparked or its now changes.` : `${p.who} parked: ${p.park}. No silence alarm for it until it's unparked or its now changes.`);
     process.exit(0);
   }
-  if (!process.argv[2]) { console.error(`usage: ringmaster status '{"<name>":"<now>"|null, ...}' [time]   or   ringmaster status --park <name> "<why>" [--on <project>]`); process.exit(2); }
-  const u = JSON.parse(process.argv[2]);
+  let u;
+  try { u = JSON.parse(process.argv[2]); } catch { console.error(`ringmaster status: not JSON: ${process.argv[2]}\n${USAGE}`); process.exit(2); }
   if (!u || typeof u !== "object" || Array.isArray(u)) {
     console.error(`ringmaster status: expected a JSON object '{"<name>":"<now>"|null, ...}'`);
     process.exit(2);

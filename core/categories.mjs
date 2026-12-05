@@ -50,3 +50,18 @@ export function addCategory(dataDir, name, meaning) {
   writeJson(categoriesFile(dataDir), [...(Array.isArray(added) ? added : []), { name: n, meaning: m, at: new Date().toISOString() }]);
   return readCategories(dataDir);
 }
+
+/** The board's guess at a card's category from its words (T465): set when the designer queues a card, so the PM's
+ *  no-category check doesn't fire seconds later. The card carries `categoryBy: "board"` beside it, so the doorbell still
+ *  rings its queue line (a category the PM or designer set reads as seen) and the PM can change it. Plain words, first
+ *  match: research, harness, fix, polish; else feature. */
+const GUESSES = [
+  ["research", /^\s*study:|\b(study|research|investigate|explore|compare|assess|report on)\b/i],
+  ["harness", /\b(harness|playbook|doorbell|stop guard|tool guard|pm\.md)\b/i],
+  ["fix", /\b(fix|fixes|bug|broken|breaks|crash(es)?|wrong|fails?|failing|error|regression|doesn'?t work|isn'?t working)\b/i],
+  ["polish", /\b(polish|tweak|align(ed|ment)?|spacing|padding|margin|colou?rs?|font|typography|animation|motion|smoother|nudge)\b/i],
+];
+export function guessCategory(text) {
+  const t = String(text ?? "");
+  return GUESSES.find(([, re]) => re.test(t))?.[0] ?? "feature";
+}

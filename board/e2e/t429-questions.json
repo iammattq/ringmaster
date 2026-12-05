@@ -1,0 +1,49 @@
+{
+  "questions": [
+    {
+      "id": "Q60",
+      "brainstorm": true,
+      "at": "2026-01-15T15:30:00.000Z",
+      "text": "Please review the experience study and let's implement the treasure hunt for creature artifacts. What do we still need to answer before implementation?",
+      "answer": {
+        "at": "2026-01-15T15:31:00.000Z",
+        "text": "Most of the hunt is decided. Reading the study page and the written spec, I see three things still open before a brief.\n\n1. **Which artifact a creature leaves.** A random one the player is missing, or a seeded one?\n2. **Where the artifact sits.** The study doesn't say the patch of fog must be reachable.\n3. **The 44 artifacts need names, lines and a picture each.** Who writes the copy?\n\nOptions:\na. Settle 1 and 2 now, and let the PM write the brief with defaults for 3.\nb. Go through all three one at a time.\nc. Split the build: a first card for the shimmer and collection, the Bestiary set page second.",
+        "session": "a-q60"
+      },
+      "thread": [
+        {
+          "id": "Q61",
+          "followUp": "Q60",
+          "at": "2026-01-15T15:40:00.000Z",
+          "text": "Reveal in fragments: the card fills in the illustration, the artifacts fill in the details, and when you find them all the lore is revealed. The sheet looks like old paper.",
+          "answer": {
+            "at": "2026-01-15T15:41:00.000Z",
+            "text": "That settles the sheet. Two things are left for the study, and one I couldn't open.\n\n1. **The portrait before the card.** Artifacts can arrive before the card, so the portrait area is an empty paper outline with the details drawn around it.\n2. **Detail slots vary.** 18 creatures have one artifact and 2 have three. The layout needs to look complete at one detail, not sparse.\n3. **I couldn't open the Pinterest link.** Please save the reference image into the project, or describe what you like about it.\n\n**Study contents**\n- The style block, covering the creature style for the objects and the paper style for the sheet.\n- 30 creature sections, each with the lore reveal, the 1–3 artifacts and the shimmer note.\n- Three sample sheets at 1, 2 and 3 details, shown with and without the card.\n\nOptions:\na. Make the task for the study now, with the reference image to be added.\nb. Save the paper reference into the project first, then make the task.\nc. Add the sheet layout decision to the task as written.",
+            "session": "a-q60"
+          }
+        }
+      ]
+    },
+    {
+      "id": "Q70",
+      "brainstorm": true,
+      "at": "2026-01-15T16:00:00.000Z",
+      "text": "Same hunt, written under the new rules: what's still open before the study?",
+      "answer": {
+        "at": "2026-01-15T16:01:00.000Z",
+        "session": "a-q70",
+        "text": "That settles the sheet. One thing is left before the study task: I couldn't open the Pinterest link.\n\n**Study contents**\n- The style block, covering the creature style for the objects and the paper style for the sheet.\n- 30 creature sections, each with the lore reveal, the 1–3 artifacts and the shimmer note.\n\nOptions:\na. The reference image comes later; write the study without it.\nb. I'll save the paper reference into the project first.\nc. Add the sheet layout decision to the study as written.\n\nPress Make a task on this thread."
+      }
+    },
+    {
+      "id": "Q65",
+      "at": "2026-01-15T15:50:00.000Z",
+      "text": "I'm not seeing anything for T51 in my work list",
+      "answer": {
+        "at": "2026-01-15T15:51:00.000Z",
+        "text": "T51 is queued behind T50, so nothing has been done on it yet. It starts from T50's branch once your decision on T50 is in.\n\nOptions:\na. Answer T50's decision now, so T51 can start.\nb. Let T51 start on main instead of T50's branch.\nc. Leave it queued.",
+        "session": "a-q65"
+      }
+    }
+  ]
+}

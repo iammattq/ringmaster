@@ -63,13 +63,57 @@ export const inWindow = (w, at) => {
   return Number.isFinite(t) && (w.from === null || t > Date.parse(w.from)) && t <= Date.parse(w.to);
 };
 
+/* ---------------- the PM's wakes (T461) ---------------- */
+
+/** What woke the PM, as the cost review (private/specs/pm-cost-review.md) splits it: a member's message, the harness's
+ *  check-in, the designer on the board (an answer, a queued card, a cancel), a Stop guard's send-back, a sub-agent's
+ *  (the reviewer's) hand-back, anything else (the PM's start, a chat line, a notice). */
+export const WAKES = ["member", "checkin", "board", "guard", "reviewer", "other"];
+
+/** The trigger of a prompt that woke the PM (one of WAKES), from its text. */
+export function wakeTrigger(text) {
+  const t = String(text ?? "").trimStart(), head = t.slice(0, 600);
+  if (/^Stop hook feedback:/.test(t)) return "guard";
+  if (/\[Subagent hand-back\]|<agent-message\b/.test(head)) return "reviewer";
+  // a member's message, or its inbox line the doorbell passes on (pm-interactive.mjs formatBellLine: "eng1 asks: …")
+  if (/<cross-session-message\b/.test(head) || /^[\w.-]+ (asks|is blocked): "/.test(t)) return "member";
+  if (/^(Check-in\b|The harness's check-in)/.test(t)) return "checkin";
+  // the board's events as the doorbell words them (formatBellLine)
+  if (/^(The designer\b|Designer\b|Queued by the designer|Dropped:|Start todo:|Board (question|event)\b)/.test(t)) return "board";
+  return "other";
+}
+
+/** Not a wake: a line Claude Code adds after a prompt (an image's size, a reminder, a command's echo), or the summary a
+ *  compaction starts the conversation again with. */
+const NOT_WAKE = /^(\[Image\b|<system-reminder>|<local-command|<command-|Caveat:|This session is being continued)/;
+
+/** A transcript line's wake: its trigger when it is a prompt that starts one of the PM's own turns (a user line with
+ *  text and no tool result, not a sub-agent's, not a meta line), else null. */
+export function wakeOf(l) {
+  if (l?.type !== "user" || l.isSidechain || l.isCompactSummary) return null;
+  // another session's message (a member's, a sub-agent's hand-back) comes as a meta line from a peer
+  if (l.origin?.kind === "peer") return l.origin.handback || /^\[Subagent hand-back\]/.test(l.origin.body ?? "") ? "reviewer" : "member";
+  if (l.isMeta) return null;
+  const c = l.message?.content;
+  let text = null;
+  if (typeof c === "string") text = c;
+  else if (Array.isArray(c) && !c.some(b => b?.type === "tool_result")) text = c.find(b => b?.type === "text")?.text ?? null;
+  if (text === null || NOT_WAKE.test(text.trimStart())) return null;
+  return wakeTrigger(text);
+}
+
 /* ---------------- the PM's cost ---------------- */
 
-/** A transcript line kept for the cost: an assistant reply's usage, nothing else (a transcript is mostly tool output). */
+/** A transcript line kept for the cost: an assistant reply's usage (`sidechain` when a sub-agent's), or a prompt that
+ *  woke the PM as { type: "wake", wake } (wakeOf, T461); nothing else (a transcript is mostly tool output). */
 const reduce = (l, session) => {
   const m = l?.message;
+  if (l?.type === "user") {
+    const wake = wakeOf(l);
+    return wake ? { type: "wake", timestamp: l.timestamp, session, wake, message: { id: `wake:${l.uuid ?? l.timestamp}` } } : null;
+  }
   if (l?.type !== "assistant" || !m?.usage || !m.model) return null;
-  return { type: "assistant", timestamp: l.timestamp, session, message: { id: m.id ?? l.uuid, model: m.model, usage: m.usage } };
+  return { type: "assistant", timestamp: l.timestamp, session, ...(l.isSidechain ? { sidechain: true } : {}), message: { id: m.id ?? l.uuid, model: m.model, usage: m.usage } };
 };
 
 /** Streams `file`'s replies into `keep` (by session and reply id, the last line of each: its final usage); a file that
@@ -80,8 +124,8 @@ async function streamReplies(file, session, keep) {
   try {
     const rl = createInterface({ input: createReadStream(file, { encoding: "utf8" }), crlfDelay: Infinity });
     for await (const l of rl) {
-      // a cheap test first: only an assistant line with usage is parsed
-      if (!l.includes('"assistant"') || !l.includes('"usage"')) continue;
+      // a cheap test first: only an assistant line with usage, or a prompt (a user line with no tool result), is parsed
+      if (!(l.includes('"assistant"') && l.includes('"usage"')) && !(l.includes('"user"') && !l.includes('"tool_result"'))) continue;
       let r = null;
       try { r = reduce(JSON.parse(l), session); } catch {}
       if (r) keep.set(`${session}\u0000${r.message.id}`, r);
@@ -135,7 +179,14 @@ export function pmCostIn(w, lines, { oldest, start }) {
   const inside = lines.filter(l => inWindow(w, l.timestamp));
   const m = measure(inside, { from: from ?? 0, to: w.to });
   const lost = !oldest || !from || Date.parse(oldest) > Date.parse(from);
-  const out = { usd: m.cost, out: m.tokens.output, fresh: m.tokens.fresh, replies: replyIds(inside).size, sessions: new Set(inside.map(l => l.session)).size, partial: lost || m.cost === null };
+  // T461: its own turns (its sub-agents' replies left out), what woke it by trigger, and every prompt token read
+  const wakes = Object.fromEntries(WAKES.map(k => [k, 0]));
+  for (const l of inside) if (l.type === "wake" && l.wake in wakes) wakes[l.wake]++;
+  const out = {
+    usd: m.cost, out: m.tokens.output, fresh: m.tokens.fresh, in: m.tokens.input + m.tokens.cacheWrite + m.tokens.cacheRead,
+    replies: replyIds(inside).size, turns: replyIds(inside.filter(l => !l.sidechain)).size, wakes,
+    sessions: new Set(inside.filter(l => l.type === "assistant").map(l => l.session)).size, partial: lost || m.cost === null,
+  };
   if (lost) out.why = oldest ? `the oldest PM transcript line left is ${oldest}, after the window's start` : "no PM transcripts left";
   else if (m.cost === null) out.why = "a reply's model isn't priced";
   return out;
@@ -147,7 +198,9 @@ export const pmCostFile = (dataDir) => `${dataDir}/metrics/pm-cost.json`;
 /**
  * The bank with every tagged window worked out again from `lines`: { v: 1, pricesAt, windows: { <version>: {from, to,
  * …pmCostIn, at} } }. Idempotent: a window already banked keeps its entry unless the new count has more replies (it
- * never shrinks as transcripts are deleted) or the same replies and its window moved. Returns { bank, changed: [version] }.
+ * never shrinks as transcripts are deleted) or the same replies and its window moved. T461: an entry banked before
+ * turns, wakes and `in` were counted is worked out again when its transcripts are all still there (as many replies);
+ * when some are gone its turns are null (not recoverable) and it is left. Returns { bank, changed: [version] }.
  */
 export function bankPmCost(bank, wins, lines, { start, now = new Date(), oldest: given } = {}) {
   const ts = lines.map(l => l.timestamp).filter(t => Number.isFinite(Date.parse(t ?? ""))).sort();
@@ -158,7 +211,9 @@ export function bankPmCost(bank, wins, lines, { start, now = new Date(), oldest:
     const had = next.windows[w.version];
     const c = { from: w.from, to: w.to, ...pmCostIn(w, lines, { oldest, start }) };
     const same = had && had.from === c.from && had.to === c.to;
-    if (had && (c.replies < had.replies || (same && c.replies === had.replies && c.usd === had.usd))) continue;
+    const older = had && !("turns" in had);
+    if (older && c.replies < had.replies) { next.windows[w.version] = { ...had, turns: null, wakes: null, in: null }; changed.push(w.version); continue; }
+    if (had && !older && (c.replies < had.replies || (same && c.replies === had.replies && c.usd === had.usd))) continue;
     next.windows[w.version] = { ...c, at: now.toISOString() };
     changed.push(w.version);
   }
@@ -169,10 +224,12 @@ export function bankPmCost(bank, wins, lines, { start, now = new Date(), oldest:
 /** The PM's transcript folder for project checkout `project`. */
 export const pmDir = (project, root = process.env.RINGMASTER_CLAUDE_PROJECTS || os.homedir() + "/.claude/projects") => transcriptDir(project, root);
 
-/** Where the PM's transcripts can be skipped from (ms): the earliest tagged window not yet banked's start; -Infinity
+/** Where the PM's transcripts can be skipped from (ms): the earliest tagged window not yet banked's start (T461: or banked
+ *  before turns were counted); -Infinity
  *  when that's the first window (it has no start), +Infinity when every window is banked. */
 export const unbankedSince = (bank, wins) => {
-  const w = wins.find(x => !bank?.windows?.[x.version]);
+  // a window banked before T461 (no `turns`) counts as not banked yet: its turns and wakes may still be read
+  const w = wins.find(x => !bank?.windows?.[x.version] || !("turns" in bank.windows[x.version]));
   return !w ? Infinity : w.from ? Date.parse(w.from) : -Infinity;
 };
 
@@ -381,7 +438,8 @@ export function checksOf(w, runs, codes) {
 const firstAt = (xs, ok) => (xs ?? []).filter(x => x?.at && ok(x)).map(x => x.at).sort()[0] ?? null;
 
 /**
- * Window `w`'s snapshot (the plan's shape, v 2) from the sources `src`:
+ * Window `w`'s snapshot (the plan's shape, v 3: T461 adds perCard.pmTurns, perCard.tokens, perCard.wakes and
+ * cardsPerDay, the cards merged in the 7 days up to the window's end over those days) from the sources `src`:
  *   { releases, lines, bell, ledger, inbox, events, stats, merges, pmCost, start, bellStart, runs, suite, testScript }
  * (sourcesFor reads them for a project). `partial` names each field left null because the data can't fill it.
  */
@@ -526,6 +584,11 @@ export function snapshot(w, src) {
   const st = cards.map(c => c.code && src.stats[c.code]);
   const members = fill("cost.members", known && n > 0 && st.every(s => s && s.cost !== null && s.cost !== undefined),
     { usd: round(st.reduce((n, s) => n + (s?.cost ?? 0), 0)), out: st.reduce((n, s) => n + (s?.tokens?.output ?? 0), 0), fresh: st.reduce((n, s) => n + (s?.tokens?.fresh ?? 0), 0) });
+  // tokens (T461): `in` every prompt token read (input, cache write, cache read), `out` the output; the PM's from the
+  // bank (banked since T461, or worked out again while its transcripts last), the members' from each card's stats
+  const pmBanked = bank && !bank.partial && Number.isFinite(bank.in);
+  const memberIn = st.every(s => s?.tokens) ? st.reduce((n, s) => n + (s.tokens.input ?? 0) + (s.tokens.cacheWrite ?? 0) + (s.tokens.cacheRead ?? 0), 0) : null;
+  const memberOut = st.every(s => s?.tokens) ? st.reduce((n, s) => n + (s.tokens.output ?? 0), 0) : null;
 
   // per merged card
   const per = (field, ...xs) => fill(`perCard.${field}`, known && n > 0 && xs.every(x => x !== null), n > 0 ? round(xs.reduce((a, b) => a + b, 0) / n) : null);
@@ -542,6 +605,14 @@ export function snapshot(w, src) {
     redRuns: per("redRuns", checks?.red ?? null),
     rerunPasses: per("rerunPasses", checks?.rerunPasses ?? null),
     pmReplies: per("pmReplies", bank && !bank.partial ? bank.replies ?? null : null),
+    // v 3 (T461): the PM's own turns (its sub-agents' left out), tokens split PM / members, wakes by trigger
+    pmTurns: per("pmTurns", pmBanked && Number.isFinite(bank.turns) ? bank.turns : null),
+    tokens: fill("perCard.tokens", known && n > 0 && pmBanked && memberIn !== null, n > 0 && pmBanked && memberIn !== null ? {
+      total: round((bank.in + bank.out + memberIn + memberOut) / n),
+      pm: { in: round(bank.in / n), out: round(bank.out / n) },
+      members: { in: round(memberIn / n), out: round(memberOut / n) },
+    } : null),
+    wakes: fill("perCard.wakes", known && n > 0 && pmBanked && bank.wakes, n > 0 && pmBanked && bank.wakes ? Object.fromEntries(WAKES.map(k => [k, round((bank.wakes[k] ?? 0) / n)])) : null),
     undone: per("undone", undone),
     statusQuestions: per("statusQuestions", questions?.status ?? null),
   };
@@ -563,9 +634,16 @@ export function snapshot(w, src) {
     repairs: ok.repairs ? repairs.filter(r => (r.category ?? cat(r.code)) === name).length : null,
   }]));
 
+  // cards per day (T461 send-back): the cards merged on main in the 7 days up to the window's end (a merge's codes, a
+  // closed card's left out) over those days, or over the days since the project began when it's younger (a day at
+  // least): a release tagged hours after the last no longer reads as 30 cards a day
+  const to = Date.parse(w.to), from = Math.max(to - 7 * 86_400_000, src.start ? Date.parse(src.start) : -Infinity);
+  const lately = new Set(src.merges.filter(m => { const t = Date.parse(m.at); return t > from && t <= to; }).flatMap(m => m.codes ?? []).filter(c => !closed.has(c)));
+  const cardsPerDay = round(lately.size / Math.max(1, (to - from) / 86_400_000));
+
   return withSuite({
-    v: 2, version: w.version, from: w.from, to: w.to, partial,
-    cards: { merged, feature, fix, firstPass, sizeMedian },
+    v: 3, version: w.version, from: w.from, to: w.to, partial,
+    cards: { merged, feature, fix, firstPass, sizeMedian }, cardsPerDay,
     you: { answered, decides, looks, needsWork, minutes, answerMedianMin, runItems },
     ledger, breakages, incidents: incidentsByType,
     refusals, sendBacks: backCount === null ? null : sendBacksByWhy, checks, cardTime, sessions: { undone },

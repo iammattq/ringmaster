@@ -111,6 +111,9 @@ function codeOf(it) {
 // which only a merge decide carries, stands in for it then)
 const pair = kind === "decide" ? (q.look ?? []).find(l => l.for === id) : undefined;
 const merge = Boolean(item.branch || pair?.branch || (kind === "decide" && item.kind));
+// a look paired with a decide (`for`) that names no card is about the decide's card (T436: the metrics log's code is how
+// reply's study-look check finds a card's answered looks, core/study-first.mjs)
+const forDecide = kind === "look" && item.for ? (q.decide ?? []).find(d => d.id === item.for) : undefined;
 if (kind !== "run") keep(item, q); // the head a merge was asked at stays known to the tool guard
 q[kind] = q[kind].filter(x => x.id !== id);
 writeJson(QUEUE, tidyLooks(q));
@@ -128,7 +131,7 @@ writeJson(`${STATE}/bell-cleared.json`, [...(Array.isArray(cleared) ? cleared : 
 // on the metrics log once the answer is done: built inside append's guard, so nothing in it can fail the answer now
 // (ringmaster merge reads a non-zero exit as a failed answer)
 append(DATA, () => ({
-  kind: "answered", id, code: codeOf(item) ?? (pair ? codeOf(pair) : null), asked: item.asked ?? null, answered: new Date().toISOString(),
+  kind: "answered", id, code: codeOf(item) ?? (pair ? codeOf(pair) : forDecide ? codeOf(forDecide) : null), asked: item.asked ?? null, answered: new Date().toISOString(),
   merge, rec: item.rec ? recText(item.rec) : null, tag: bucket,
   ...(kind === "run" ? {} : { approved: kind === "look" ? lookApproves(answer) : approves(answer, item) }),
 }));

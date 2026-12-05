@@ -90,8 +90,9 @@ export function setup({ root, card, name, source, harnessSource = source, ref = 
   // the machine
   const { projects: _p, workspace: _w, pc, pcInfo, pcLockDir, remoteHost: _rh, ...keep } = realMachine;
   const pcKept = pc ? { pc, ...(pcInfo ? { pcInfo } : {}), ...(pcLockDir ? { pcLockDir } : {}) } : {};
-  // members in windows (T289): term.sh puts them in the run's own tmux server, which the clean-up ends
-  writeJson(s.machine, { ...keep, ...pcKept, source: harnessSource, terminal: s.term, memberWindows: "windows", projects: [s.proj] });
+  // members in windows (T289): term.sh puts them in the run's own tmux server, which the clean-up ends; previews (a
+  // study's page, a look's preview) in the run's own folder, never the designer's (T461)
+  writeJson(s.machine, { ...keep, ...pcKept, source: harnessSource, terminal: s.term, memberWindows: "windows", projects: [s.proj], previewsDir: `${root}/previews` });
   fs.writeFileSync(s.term, termScript(s.sock), { mode: 0o755 });
   fs.mkdirSync(s.state, { recursive: true });
   // the PC off: down from the start, as heavy's first miss records it (heavy.mjs notePc); its next answer clears it

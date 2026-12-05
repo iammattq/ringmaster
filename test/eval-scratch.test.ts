@@ -71,7 +71,7 @@ describe("the scratch project", () => {
     const s = make(true);
     expect(s.pc).toBe("on");
     const m = JSON.parse(fs.readFileSync(s.machine, "utf8"));
-    expect(m).toMatchObject({ pc: "the-pc", pcInfo: ".the-pc.json", pcLockDir: ".slots", pcLimits: { suite: 5 }, projects: [s.proj], terminal: s.term });
+    expect(m).toMatchObject({ pc: "the-pc", pcInfo: ".the-pc.json", pcLockDir: ".slots", pcLimits: { suite: 5 }, projects: [s.proj], terminal: s.term, previewsDir: `${s.root}/previews` });
     expect(m.workspace).toBeUndefined();
     expect(m.remoteHost).toBeUndefined();
     expect(fs.existsSync(`${s.state}/pc-down.json`)).toBe(false);

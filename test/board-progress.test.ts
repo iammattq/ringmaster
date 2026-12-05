@@ -272,10 +272,75 @@ describe("sent back, bundled and finished cards (T72)", () => {
       fs.mkdirSync(dataDir, { recursive: true });
       fs.writeFileSync(path.join(dataDir, "config.json"), JSON.stringify({ name: "proj", dataDir: ".ringmaster" }));
       const reply = path.resolve(__dirname, "../core/reply.mjs"), env = cleanEnv(dir, repo);
-      expect(execFileSync("node", [reply, "--back", "eng2", "T5 review: one fix"], { env, encoding: "utf8" })).toContain("sent back");
+      // eng2's Claude isn't running and has no conversation recorded (T428): recorded, not resumed
+      const back = spawnSync("node", [reply, "--back", "eng2", "T5 review: one fix"], { env, encoding: "utf8" });
+      expect(back.stderr).toContain("Recorded in .ringmaster/inbox/eng2.jsonl, but not resumed");
       execFileSync("node", [reply, "eng2", "thanks"], { env, encoding: "utf8" });
       const lines = fs.readFileSync(path.join(dataDir, "inbox", "eng2.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
       expect(lines.map(l => [l.kind, l.text, l.back])).toEqual([["answer", "T5 review: one fix", true], ["answer", "thanks", undefined]]);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe("the inbox index, read once per call (T421)", () => {
+  const t = (h: number) => `2026-11-23T${String(h).padStart(2, "0")}:00:00.000Z`;
+  it("a line leading with the same code twice counts once, and still gives its step", () => {
+    const f = { ...base(), taken: [take("T5")], briefs: { T5: BRIEF }, people: [{ who: "eng2", now: "T5: the page" }],
+      inbox: { eng2: [{ at: t(10), kind: "progress", text: "T5 · T5 step 2: page" }] as Line[] } };
+    expect(progression(f).stages.T5).toEqual({ stage: "building", who: "eng2", step: 2, steps: 3 });
+    f.inbox.eng2.push({ at: t(11), kind: "done", text: "T5, T5: landed" });
+    expect(progression(f).stages.T5).toEqual({ stage: "review", who: "eng2" });
+  });
+  it("a report led by two codes belongs to each, from any member's inbox", () => {
+    const f = { ...base(), taken: [take("T5"), take("T6"), take("T9")],
+      inbox: { eng3: [{ at: t(10), kind: "progress", text: "other work" }], eng4: [{ at: t(10), kind: "done", text: "T5 · T6: both landed (T9)" }] } as Record<string, Line[]> };
+    const s = progression(f).stages;
+    expect([s.T5, s.T6]).toEqual([{ stage: "review" }, { stage: "review" }]);
+    // T9 is named past the colon, not led with: it stays queued
+    expect(s.T9).toEqual({ stage: "queued" });
+  });
+  it("an inbox line that parsed to null is skipped, not thrown on", () => {
+    const f = { ...base(), taken: [take("T5")],
+      inbox: { eng4: [null, { at: t(10), kind: "done", text: "T5: landed" }] } as unknown as Record<string, Line[]> };
+    expect(progression(f).stages.T5).toEqual({ stage: "review" });
+  });
+  it("the registry fallback (:138) needs a start time: a member with none doesn't own a code its inbox leads with", () => {
+    const f = { ...base(), taken: [take("T63")], people: [{ who: "eng1", now: "" }],
+      registry: [{ name: "eng1", task: "/d/tasks/HF9-x.md" }, { name: "eng7", task: "/d/tasks/HF8-x.md", started: Date.parse(t(12)) }],
+      inbox: {
+        eng1: [{ at: t(13), kind: "done", text: "T63: landed" }],
+        // before eng7's start: not its
+        eng7: [{ at: t(11), kind: "progress", text: "T63 step 1" }],
+      } as Record<string, Line[]> };
+    expect(progression(f).stages.T63).toEqual({ stage: "review" });
+    f.inbox.eng7.push({ at: t(14), kind: "progress", text: "T63 step 2" });
+    expect(progression(f).stages.T63).toEqual({ stage: "review", who: "eng7" });
+  });
+  it("mid send-back: only its member's lines after the send-back count, not another inbox's or earlier ones", () => {
+    const f = { ...base(), taken: [take("T5")], briefs: { T5: BRIEF }, people: [{ who: "eng2", now: "T5: the page" }],
+      inbox: {
+        eng1: [{ at: t(15), kind: "progress", text: "T5 step 3: from elsewhere" }],
+        eng2: [
+          { at: t(10), kind: "progress", text: "T5 step 3: captures" },
+          { at: t(11), kind: "done", text: "T5: landed" },
+          { at: t(12), kind: "answer", text: "T5 review: two fixes", back: true },
+          { at: t(13), kind: "progress", text: "T5 · T5 step 1: fix one" },
+          { at: t(14), kind: "answer", text: "T5 review: and another", back: true },
+        ],
+      } as Record<string, Line[]> };
+    expect(progression(f).stages.T5).toEqual({ stage: "building", who: "eng2", step: 1, steps: 3, since: t(12) });
+  });
+  it("a rebased card: the rebase notice sends its bundle back, the rebased line led by either code returns both to Review", () => {
+    const f = { ...base(), taken: [take("T50"), take("T63")], people: [{ who: "eng1", now: "" }],
+      registry: [{ name: "eng1", task: "/d/tasks/T50-T63-x.md", started: Date.parse(t(9)) }], briefs: { T50: "# T50: x\n" },
+      inbox: { eng1: [
+        { at: t(10), kind: "done", text: "T50: landed" },
+        { at: t(11), kind: "answer", text: "main moved; rebase onto main", back: true },
+      ] } as Record<string, Line[]> };
+    const p = progression(f).stages;
+    expect([p.T50, p.T63]).toEqual([{ stage: "building", who: "eng1", since: t(11) }, { stage: "building", who: "eng1", since: t(11) }]);
+    f.inbox.eng1.push({ at: t(12), kind: "rebased", text: "T63 rebased onto main, checks green" });
+    const q = progression(f).stages;
+    expect([q.T50, q.T63]).toEqual([{ stage: "review", who: "eng1" }, { stage: "review", who: "eng1" }]);
   });
 });

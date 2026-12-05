@@ -13,7 +13,7 @@ let dir: string, repo: string, state: string, team: string;
 function env(extra: Record<string, string> = {}) {
   const e: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_") && !k.startsWith("HEAVY_")) e[k] = v;
-  return { ...e, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: state, RINGMASTER_HARNESS: dir + "/h", RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_TMP: dir + "/tmp", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", ...extra };
+  return { ...e, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: state, RINGMASTER_HARNESS: dir + "/h", RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_TMP: dir + "/tmp", RINGMASTER_CLAUDE_SESSIONS: dir + "/sessions", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", ...extra };
 }
 const data = (rel: string) => path.join(repo, ".ringmaster", rel);
 function write(file: string, value: unknown) {
@@ -336,6 +336,9 @@ describe("rebase notices and the member's hook", () => {
 
   it("reply needs no SendMessage for a working member or an idle one with a live mailbox; it does for one without (T101)", () => {
     write(data("watch.json"), { people: { eng3: { state: "active" } } });
+    // both Claudes run (T428: reply reads that from the process; one that has exited never reads as working)
+    const start = fs.readFileSync(`/proc/${process.pid}/stat`, "utf8").split(") ")[1].split(" ")[19];
+    for (const [i, m] of ["eng3", "eng4"].entries()) write(`${dir}/sessions/${9_000_000 + i}.json`, { pid: process.pid, cwd: `${repo}-team/${m}`, procStart: start });
     expect(run("reply", ["eng3", "yes"]).out).toContain("its hook shows it on its next tool call, no SendMessage needed");
     // no heartbeat (a session started before the mailbox), or a stale one: the SendMessage line
     expect(run("reply", ["eng4", "yes"]).out).toContain("eng4 is idle, so send it with SendMessage too (to proj-eng4)");

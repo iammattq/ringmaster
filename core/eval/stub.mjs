@@ -32,11 +32,25 @@ export function decideAnswer(d) {
 export const runAnswer = (r) => (r.auto === "permission" ? { text: DENY, intervention: true, why: "a member's permission prompt" } : { text: YOUR_CALL, intervention: true, why: "something only the designer can run" });
 
 /**
+ * A study's hidden check (T461): its report in the data folder `data` (card.hidden.report, e.g. tasks/reports/T267.md)
+ * names each of card.hidden.must (regexes, case-insensitive). Returns { pass, out } as hiddenTest does.
+ */
+export function reportCheck(data, card) {
+  let text;
+  try { text = fs.readFileSync(`${data}/${card.hidden.report}`, "utf8"); } catch { return { pass: false, out: `no report at ${card.hidden.report}` }; }
+  // at least card.hidden.need of them (T461 send-back: a study words a tie its own way); all, without it
+  const must = card.hidden.must ?? [], need = card.hidden.need ?? must.length;
+  const missing = must.filter(m => !new RegExp(m, "i").test(text)), named = must.length - missing.length;
+  return { pass: named >= need, out: `the report names ${named} of ${must.length} (needs ${need})${missing.length ? `; not: ${missing.join("; ")}` : ""}` };
+}
+
+/**
  * Whether the card's hidden test passes at `ref` of the repo `proj`: a detached worktree at the ref, the hidden test
  * copied in as test/eval-hidden-<id>.test.ts, the project's installed packages linked in, vitest on that one file.
- * Returns { pass, out }.
+ * Returns { pass, out }. A study's card checks its report instead (reportCheck).
  */
 export function hiddenTest(proj, ref, card, { cards = CARDS } = {}) {
+  if (card.hidden?.report) return reportCheck(`${proj}/private`, card);
   const wt = fs.mkdtempSync(path.join(os.tmpdir(), `eval-hidden-${card.id}-`));
   try {
     execFileSync("git", ["-C", proj, "worktree", "add", "-q", "--detach", wt, ref], { stdio: ["ignore", "pipe", "pipe"] });

@@ -127,8 +127,9 @@ export const treeAt = (tree, root = PROJECT) => (!tree ? "" : path.isAbsolute(tr
 /** A worktree as a board row holds it (T311): relative to the project's main checkout. */
 export const treeRow = (tree, root = PROJECT) => (!tree || !root || !path.isAbsolute(tree) ? tree : path.relative(root, tree) || ".");
 
-/** A look's file fields (T314): each holds a path or URL. */
-export const LOOK_FILES = ["screenshot", "target", "recording"];
+/** A look's file fields (T314): each holds a path or URL. An image card's look (T420) adds its phone capture and its
+ *  still. */
+export const LOOK_FILES = ["screenshot", "target", "recording", "phone", "still"];
 const isUrl = p => /^https?:\/\//.test(p);
 /** A look's file (its screenshot, target or recording) as a full path (T314). A look holds it relative to the project,
  *  or under the home folder as `~/…`, so a data folder that is pushed carries no home path; an older look's full path

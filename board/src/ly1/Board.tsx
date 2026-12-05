@@ -15,11 +15,11 @@ import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
 import { Clock, Moon, Sun } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { BoardQuestion, BoardState, Live, Releases, Study, Todo, WorkerHarness } from '../../../core/types';
+import type { BoardAction, BoardQuestion, BoardState, Live, Releases, Study, Todo, WorkerHarness } from '../../../core/types';
 import { DEMO, pastCards, type Board as BoardApi } from '../api';
 import { reloadIfReady } from '../update';
 import { useOpenRequests } from '../notifications';
-import { Completed } from '../Completed';
+import { Completed, type CompletedChat } from '../Completed';
 import { Metrics } from '../metrics/Metrics';
 import { GoneNote, type Slot } from '../items';
 import { held as heldOpen, ideaGone, ticketGone } from '../gone';
@@ -46,6 +46,7 @@ import { noticesFor } from '../notices';
 import { fits, IdeaActions, Thumbs, TodoFields } from './TodoDialog';
 import { DialogBody } from '../dialog';
 import { BrainstormMakes, FromQuestion, PickMark, QuestionActions } from './QuestionActions';
+import { CardChat, type CardAct, type ChatBrief } from './CardChat';
 import { QuestionThread } from './QuestionThread';
 import { lastOf } from '../apply.mjs';
 import { PmStrip } from './PmLog';
@@ -570,20 +571,23 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // one dialog opens another: this one closes as the other grows (the idea from its question, the question from its idea)
   const openIdea = (id: string) => { setOpenAnswer(null); if (m.todo.some(t => t.id === id)) setOpenNote(id); else setOpenTicket(id); };
   const openQuestion = (id: string) => { if (openNote) closeNote(); setOpenTicket(null); setOpenAnswer(id); };
+  // the card chats (T453): their briefs on the state, their actions the board's
+  const chats = state.cardChats as Record<string, ChatBrief> | undefined;
+  const cardAct: CardAct = a => board.act(a as unknown as BoardAction);
   const shownAssessment = shownNote ? m.assessmentOf(shownNote.id!) : undefined;
   const assessing = !!shownAssessment && !shownAssessment.answer;
   const noteDialog = shownNote && (
     <StatusCardDialog id={'note-' + shownNote.id} open={noteHeld.open} onClose={closeNote} number={shownNote.id} kind={{ label: <StatusLabel status="todo" /> }}
       title={shownNote.text.split('\n')[0]} markers={[{ icon: Clock, label: <RelativeTime at={shownNote.at} />, title: 'parked ' + formatSpan(secondsSince(shownNote.at)) + ' ago' }]}>
-      <DialogBody>
+      <CardChat key={'chat-' + shownNote.id} ids={[shownNote.id!]} chats={chats} act={cardAct} narrow={narrow} bodyClass="space-y-sm"
+        footer={noteHeld.gone ? <div data-dialog-actions><GoneNote why={ideaGone(shownNote, state)} /></div> : <IdeaActions ok={fits(draft) && !noteBusy} assessing={assessing} queue={() => noteAct(() => void m.queue(shownNote.id!, null))}
+        assess={() => noteAct(() => void m.assess(shownNote.id!))} start={() => noteAct(() => void m.start(shownNote.id!))} drop={() => noteAct(() => void m.drop(shownNote.id!))} />}>
       <fieldset disabled={noteHeld.gone} className="contents">
       <TodoFields id={'todo-' + shownNote.id} text={draft} onText={setDraft} onBlur={() => void saveNote()} images={draftImages} onBusy={setNoteBusy}
         onImages={setDraftImages} />
       </fieldset>
       {shownNote.question && <FromQuestion id={shownNote.question} known={m.allQuestions.some(q => q.id === shownNote.question)} onOpen={openQuestion} />}
-      </DialogBody>
-      {noteHeld.gone ? <div data-dialog-actions><GoneNote why={ideaGone(shownNote, state)} /></div> : <IdeaActions ok={fits(draft) && !noteBusy} assessing={assessing} queue={() => noteAct(() => void m.queue(shownNote.id!, null))}
-        assess={() => noteAct(() => void m.assess(shownNote.id!))} start={() => noteAct(() => void m.start(shownNote.id!))} drop={() => noteAct(() => void m.drop(shownNote.id!))} />}
+      </CardChat>
     </StatusCardDialog>
   );
   // an agent's dialog: the card grows into it; its details as round 2 listed them
@@ -592,13 +596,16 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const agentDialog = shownAgent && (
     <StatusCardDialog id={'agent-' + shownAgent.who} open={agentHeld.open} onClose={() => setOpenAgent(null)} number={[shownAgent.who, ...shownAgent.codes].join(' · ')}
       kind={{ label: <StatusLabel status={agentStatus(shownAgent)}>{agentWord(shownAgent)}</StatusLabel> }} title={shownAgent.title || (shownAgent.pm ? 'The PM' : '')}>
-      <DialogBody className="space-y-sm">
+      {/* the card's chat (T453): one per code, a switch when the member has two; the PM's own strip has none */}
+      <CardChat key={'chat-' + shownAgent.who} ids={shownAgent.pm ? [] : shownAgent.codes} chats={chats} act={cardAct} narrow={narrow}
+        footer={<>
+          {agentHeld.gone && <div data-dialog-actions><GoneNote why={`${shownAgent.who} has left In progress.`} /></div>}
+          {!agentHeld.gone && agentSilence && <SilenceActions key={agentSilence} k={agentSilence} until={state.silences?.[agentSilence]} silence={board.silence} />}
+        </>}>
         {/* its Silence row below says until when */}
         {shownAgent.wait && <WaitBox wait={shownAgent.wait} state={state} onOpenCard={openCard} />}
         <AgentDetails a={shownAgent} />
-      </DialogBody>
-      {agentHeld.gone && <div data-dialog-actions><GoneNote why={`${shownAgent.who} has left In progress.`} /></div>}
-      {!agentHeld.gone && agentSilence && <SilenceActions key={agentSilence} k={agentSilence} until={state.silences?.[agentSilence]} silence={board.silence} />}
+      </CardChat>
     </StatusCardDialog>
   );
   // T292: an alarm that clears while open: the dialog keeps it and says it cleared
@@ -649,17 +656,17 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const ticketDialog = shownTicket && (
     <StatusCardDialog id={'ticket-' + shownTicket.id} open={ticketHeld.open} onClose={() => setOpenTicket(null)} number={ticketNumber(shownTicket)} kind={{ label: <StatusLabel status="queued" /> }}
       title={shownTicket.text.split('\n')[0]} markers={[{ icon: Clock, label: <RelativeTime at={shownTicket.at} />, title: 'queued ' + formatSpan(secondsSince(shownTicket.at)) + ' ago' }]}>
-      <DialogBody>
+      <CardChat key={'chat-' + shownTicket.id} ids={[shownTicket.id!]} chats={chats} act={cardAct} narrow={narrow}
+        footer={ticketHeld.gone ? <div data-dialog-actions><GoneNote why={ticketGone(shownTicket, state)} /></div> : (
+      <div className="flex flex-wrap gap-3xs" data-dialog-actions>
+        <Button size="sm" variant="primary" onClick={() => { setOpenTicket(null); void m.nudge(shownTicket.id!); }}>Nudge</Button>
+        <Button size="sm" variant="outline" onClick={() => { setOpenTicket(null); void m.unqueue(shownTicket.id!); }}>Back to {LATER}</Button>
+      </div>)}>
       {shownTicket.hold && <p className="type-body text-[var(--color-text-secondary)]" data-hold><span className="flag waiting">Waiting</span>: {shownTicket.hold.reason}</p>}
       {shownTicket.text.includes('\n') && <p className="type-body whitespace-pre-wrap text-[var(--color-text-secondary)]">{shownTicket.text.split('\n').slice(1).join('\n').trim()}</p>}
       <Thumbs images={shownTicket.images} />
       {shownTicket.question && <FromQuestion id={shownTicket.question} known={m.allQuestions.some(q => q.id === shownTicket.question)} onOpen={openQuestion} />}
-      </DialogBody>
-      {ticketHeld.gone ? <div data-dialog-actions><GoneNote why={ticketGone(shownTicket, state)} /></div> : (
-      <div className="flex flex-wrap gap-3xs" data-dialog-actions>
-        <Button size="sm" variant="primary" onClick={() => { setOpenTicket(null); void m.nudge(shownTicket.id!); }}>Nudge</Button>
-        <Button size="sm" variant="outline" onClick={() => { setOpenTicket(null); void m.unqueue(shownTicket.id!); }}>Back to {LATER}</Button>
-      </div>)}
+      </CardChat>
     </StatusCardDialog>
   );
   // New task, New idea and New question (T259, D-T259menu): the add menu at the board's bottom-right (AddMenu.tsx)
@@ -703,6 +710,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       {/* the thread as a chat (T230), scrolling inside; the header, the actions and the reply box stay on screen (T69) */}
       <QuestionThread key={'thread-' + shownAnswer.id} q={shownAnswer} data-answer data-answer-scroll
         respond={shownAnswer.archived || shownAnswer.idea || shownAnswer.task || shownAnswer.study ? undefined : text => m.respond(shownAnswer.id, text)}
+        makeTask={shownAnswer.brainstorm ? from => void m.makeTask(shownAnswer.id, from) : () => void m.makeTask(shownAnswer.id)}
         makes={shownAnswer.brainstorm ? msg => msg.from === 'you'
           ? <PickMark m={msg} q={shownAnswer} pick={from => void m.pickConclusion(shownAnswer.id, from)} />
           : <BrainstormMakes m={msg} q={shownAnswer} cardOf={ideaOf} onOpenIdea={openIdea}
@@ -712,7 +720,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
         unarchive={() => { setOpenAnswer(null); void m.unarchive(shownAnswer.id); }}
         dismiss={() => { setOpenAnswer(null); void m.dismissQuestion(shownAnswer.id); }}
         makeIdea={() => void m.makeIdea(shownAnswer.id)}
-        makeTask={() => void m.makeTask(shownAnswer.id)}
+        makeTask={from => void m.makeTask(shownAnswer.id, from)}
         makeStudy={() => void m.makeStudy(shownAnswer.id)}
         respond={text => m.respond(shownAnswer.id, text)}
         close={async text => { const ok = await m.closeBrainstorm(shownAnswer.id, text); if (ok) setOpenAnswer(null); return ok; }} />
@@ -739,7 +747,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
 
   if (narrow) return (
     <Phone {...{ state, picker, bell, themeButton, overlays, tab, setTab, columns, wipe, heading }} notices={connectionNotices('px-sm pb-2xs')} onRelease={m.openRelease} onDeploy={m.deployGo}
-      stack={g('Your work', <>{stack}{hidden}</>)} />
+      chat={{ chats, act: cardAct, narrow }} stack={g('Your work', <>{stack}{hidden}</>)} />
   );
 
   return (
@@ -790,9 +798,9 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
           </div>
         </SortableGroup>
       ) : tab === 'metrics' ? (
-        <main className="px-lg py-md"><div className="mx-auto max-w-5xl"><Guard where="Metrics" reset={state}><Metrics list={state.metrics ?? []} lines={state.completed.lines} /></Guard></div></main>
+        <main className="px-lg py-md"><div className="mx-auto max-w-5xl"><Guard where="Metrics" reset={state}><Metrics list={state.metrics ?? []} lines={state.completed.lines} evals={state.evals} /></Guard></div></main>
       ) : (
-        <main className="px-lg py-md"><div className="mx-auto max-w-5xl"><Guard where="Releases" reset={state}><Completed data={state.completed} releases={state.releases} onRelease={m.openRelease} onDeploy={m.deployGo} loadPast={pastCards} /></Guard></div></main>
+        <main className="px-lg py-md"><div className="mx-auto max-w-5xl"><Guard where="Releases" reset={state}><Completed data={state.completed} releases={state.releases} onRelease={m.openRelease} onDeploy={m.deployGo} loadPast={pastCards} chat={{ chats, act: cardAct, narrow }} /></Guard></div></main>
       )}
       </ProjectWipe>
       {overlays}
@@ -877,7 +885,9 @@ function TapCard({ id, i, morph, open, onOpen, label, dim, children }: { id: str
 
 /* ---------------- the phone ---------------- */
 
-function Phone({ state, picker, bell, themeButton, overlays, columns, tab, setTab, stack, onRelease, onDeploy, notices, wipe, heading }: {
+function Phone({ state, picker, bell, themeButton, overlays, columns, tab, setTab, stack, onRelease, onDeploy, notices, wipe, heading, chat }: {
+  /** a done line's card chat (T453) */
+  chat: CompletedChat
   /** T260: the switch's wipe (useProjectWipe) and the bar's name (the project being switched to, from the pick) */
   wipe: ReturnType<typeof useProjectWipe>; heading: string
   onRelease: () => void
@@ -949,8 +959,8 @@ function Phone({ state, picker, bell, themeButton, overlays, columns, tab, setTa
         <main className="px-sm pb-lg">
           <button type="button" onClick={() => setTab('work')} className="type-caption pb-xs text-[var(--color-text-muted)]">← Work board</button>
           {tab === 'metrics'
-            ? <Guard where="Metrics" reset={state}><Metrics list={state.metrics ?? []} lines={state.completed.lines} /></Guard>
-            : <Guard where="Releases" reset={state}><Completed data={state.completed} releases={state.releases} onRelease={onRelease} onDeploy={onDeploy} loadPast={pastCards} /></Guard>}
+            ? <Guard where="Metrics" reset={state}><Metrics list={state.metrics ?? []} lines={state.completed.lines} evals={state.evals} /></Guard>
+            : <Guard where="Releases" reset={state}><Completed data={state.completed} releases={state.releases} onRelease={onRelease} onDeploy={onDeploy} loadPast={pastCards} chat={chat} /></Guard>}
         </main>
       )}
       </ProjectWipe>

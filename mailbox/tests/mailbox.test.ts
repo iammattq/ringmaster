@@ -64,6 +64,50 @@ describe('the mailbox', () => {
     expect(w.out.prompts.length).toBe(1)
   })
 
+  test('a card-chat note reads as the designer\'s, not the PM\'s, in the header too (T452)', async ($, on) => {
+    const w = world(on)
+    await start($)
+    await begin($, w)
+    await end($, w)
+    w.files[INBOX] += JSON.stringify({ at: 'n', kind: 'answer', text: 'thicker', cardNote: true, branch: 't1-a' }) + '\n'
+    await w.tick()
+    expect(w.out.prompts).toEqual(["From the designer's card chat (ringmaster reply), new in your inbox (.ringmaster/inbox/eng3.jsonl):\n- From the designer's card chat: thicker\nAct on it."])
+    await begin($, w)
+    w.reply('Good')
+    w.files[INBOX] += JSON.stringify({ at: 'w', kind: 'answer', text: 'and cream', cardNote: true, wake: true, branch: 't1-a' }) + '\n'
+    await end($, w)
+    await w.tick()
+    expect(w.out.prompts[1]).toBe("From the PM and the designer's card chat (ringmaster reply), new in your inbox (.ringmaster/inbox/eng3.jsonl):\n- The PM answers: Good\n- From the designer's card chat: and cream\nAct on it.")
+  })
+
+  test('a stop shows as the designer\'s words, and a line it voided as void (T433), as member-notes labels them', async ($, on) => {
+    const w = world(on)
+    await start($)
+    const add = (l: object) => { w.files[INBOX] += JSON.stringify(l) + '\n' }
+    add({ at: 'a1', kind: 'answer', text: "Don't republish" })
+    add({ at: 'a2', kind: 'answer', stop: true, said: 'stop now', supersedes: ['a1'], text: 'stop now\n\nCommit and stop; do nothing else.' })
+    await w.tick()
+    expect(w.out.prompts).toEqual(["From the PM (ringmaster reply), new in your inbox (.ringmaster/inbox/eng3.jsonl):\n- Void, superseded by the designer's stop: Don't republish\n- The designer stops you (their words, relayed unchanged): stop now\n\nCommit and stop; do nothing else.\nAct on it."])
+  })
+
+  test('a stop for another card waits for that card (T433): the branch from the worktree\'s HEAD, else the registry', async ($, on) => {
+    const w = world(on)
+    w.files[WT + '/.git'] = 'gitdir: /p/proj/.git/worktrees/eng3\n'
+    w.files['/p/proj/.git/worktrees/eng3/HEAD'] = 'ref: refs/heads/t250-c\n'
+    await start($)
+    const add = (l: object) => { w.files[INBOX] += JSON.stringify(l) + '\n' }
+    add({ at: 'a1', kind: 'answer', branch: 't262-b', stop: true, said: 'stop B', supersedes: [], text: 'stop B\n\nCommit and stop; do nothing else.' })
+    add({ at: 'a2', kind: 'answer', branch: 't250-c', text: 'carry on with C' })
+    await w.tick()
+    expect(w.out.prompts).toEqual(['From the PM (ringmaster reply), new in your inbox (.ringmaster/inbox/eng3.jsonl):\n- The PM answers: carry on with C\nAct on it.'])
+    // detached mid-rebase: the registry's branch, here B, so B's next stop shows
+    w.files['/p/proj/.git/worktrees/eng3/HEAD'] = '0123abcd\n'
+    w.files['/state/sessions.json'] = JSON.stringify({ last: { eng3: { branch: 't262-b' } } })
+    add({ at: 'a3', kind: 'answer', branch: 't262-b', stop: true, said: 'stop B again', supersedes: [], text: 'stop B again\n\nCommit and stop; do nothing else.' })
+    await w.tick()
+    expect(w.out.prompts.at(-1)).toContain('The designer stops you (their words, relayed unchanged): stop B again')
+  })
+
   test('during a turn it waits: the member\'s own hook shows it there', async ($, on) => {
     const w = world(on)
     await start($)

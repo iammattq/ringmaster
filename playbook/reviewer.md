@@ -38,3 +38,13 @@ Open every picture you're handed, before and after (Read shows images). Get each
 - **Defects, with where:** each one at a place on the frame (the region, the element, or x,y in the picture's own pixels): clipped or overlapping text, a blank or half-loaded frame, a startup screen, wrong theme, misaligned or cut-off elements, a mid-animation frame, a broken image, text that reads wrong. A frame with no before: the same, minus Differs.
 
 Describe only what the picture shows; never fill in from the report or the code what you can't see. If something is too small or blurred to judge at the size you see it, say so and which region: that is the PM's cue to open the picture itself.
+
+## Image cards: style drift against the reference (T420, D-imgproc)
+
+An image card's brief names the designer's reference and what it controls (`Image reference: <path> — controls <roles>`). Its look puts the generated picture beside that reference, plus `phone` (the picture in the real card at phone size) and, for a page, `still`. Open all of them. For each, say:
+
+- **Against the reference:** for each role the brief names (brushwork, palette, subject and silhouette, …), whether the picture keeps it or drifts, in concrete words ("the reference's tapered, flowing strokes; the picture's even ink outline and flat fills: drifted"). Compare with the reference, not with the previous round. A round that fixes the last note but loses a role the reference controls is a defect.
+- **The designer's words:** the run's prompt (its copy under `<data>/codex/prompts/`; `ringmaster codex status <card>` names the latest) carries their last answer word for word. Say whether the picture does what those words ask, without going further than they do. "Restrained" asks for less, not for another style.
+- **At phone size:** whether the subject reads at a glance in the card, and whether anything is cropped or lost.
+
+Say what the pictures show; resemblance and taste stay with the designer, so a judgment call is named as one.

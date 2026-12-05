@@ -5,8 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cardSummary, evalOffer, evalRecord, lastEval, median, regressions, summaryText, unlike, versionCompare, whereText, writeEval } from "../core/eval/score.mjs";
-import { backs, interventions, refusals, transcriptMeasures } from "../core/eval/measure.mjs";
+import { cardSummary, evalOffer, kTok, wakesText, evalRecord, lastEval, median, regressions, summaryText, unlike, versionCompare, whereText, writeEval } from "../core/eval/score.mjs";
+import { backs, interventions, pmMeasures, refusals, teamMeasures, transcriptMeasures } from "../core/eval/measure.mjs";
+import { wakeOf } from "../core/metrics.mjs";
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-score-")); });
@@ -29,7 +30,17 @@ describe("cardSummary", () => {
     const s = cardSummary([run("T1", { usd: 8, backs: 1 }), run("T1", { usd: 12.5, pass: false, interventions: 2 })]);
     expect(s.passes).toBe(1);
     expect(s.pass).toBe(false);
-    expect(s.median).toEqual({ backs: 0.5, refusals: 0, interventions: 1, usd: 10.25, minutes: 20 });
+    expect(s.median).toEqual({ backs: 0.5, refusals: 0, interventions: 1, usd: 10.25, minutes: 20, pmTurns: null, pmUsd: null, memberUsd: null, pmIn: null, pmOut: null, memberIn: null, memberOut: null, wakes: null });
+  });
+  it("takes the medians of the PM's work and the members' (T461)", () => {
+    const pm = (turns: number, member: number) => ({ turns, wakes: { member, checkin: 1, board: 0, guard: 0, reviewer: 0, other: 1 }, in: turns * 1000, out: turns * 10, usd: turns / 10 });
+    const s = cardSummary([run("T1", { pm: pm(10, 2), members: { in: 5e6, out: 1e4, usd: 3 } } as object), run("T1", { pm: pm(20, 4), members: { in: 7e6, out: 3e4, usd: 5 } } as object)]);
+    expect(s.median).toMatchObject({ pmTurns: 15, pmUsd: 1.5, pmIn: 15000, pmOut: 150, memberUsd: 4, memberIn: 6e6, memberOut: 2e4 });
+    expect(s.median.wakes).toEqual({ member: 3, checkin: 1, board: 0, guard: 0, reviewer: 0, other: 1 });
+    const text = summaryText(evalRecord({ version: "v1.0.0", runs: s.runs }));
+    expect(text).toContain("PM: 15 turns, $1.5, 15k in / 150 out; members: $4, 6M in / 20k out; wakes member 3, check-in 1, other 1");
+    expect(kTok(1_250_000)).toBe("1.3M");
+    expect(wakesText(null)).toBe("?");
   });
   it("passes only when every run passed", () => {
     expect(cardSummary([run("T1"), run("T1")]).pass).toBe(true);
@@ -104,6 +115,15 @@ describe("the eval file", () => {
     expect(unlike(r.cards, null)).toEqual([]);
   });
 
+  it("is the baseline on purpose with --baseline, whatever came before (T461)", () => {
+    writeEval(dir, evalRecord({ version: "v0.17.0", runs: [run("T1")] }));
+    const r = evalRecord({ version: "v0.34.0-main", runs: [run("T1", { pass: false })], last: lastEval(dir, "v0.34.0-main"), baseline: true });
+    expect(r.baseline).toBe(true);
+    expect(r.against).toBe(null);
+    expect(r.note).toContain("--baseline");
+    expect(r.regressions.map((x: { what: string }) => x.what)).toEqual(["hidden test"]);
+  });
+
   it("orders versions by number", () => {
     expect(["v0.10.0", "v0.9.0", "v0.16.1", "v0.16.0"].sort(versionCompare)).toEqual(["v0.9.0", "v0.10.0", "v0.16.0", "v0.16.1"]);
   });
@@ -135,6 +155,55 @@ describe("a run's measures", () => {
     put("/x/proj", "pm.jsonl", [reply(1, "a"), user(2, "Stop hook feedback: x")]);
     put("/x/team/eng1", "m.jsonl", [reply(3, "b"), reply(30, "c")]);
     expect(transcriptMeasures(["/x/proj", "/x/team/eng1"], { from: at(0), to: at(10), root })).toEqual({ usd: 8, known: 8, refusals: 1 });
+  });
+
+  it("tells what woke the PM from the prompt that started its turn (T461)", () => {
+    const w = (content: unknown, o = {}) => wakeOf({ type: "user", message: { content }, ...o });
+    expect(w("Stop hook feedback:\nPM guard: …")).toBe("guard");
+    expect(w("Another Claude session sent a message.\n<agent-message from=\"reviewer\">ok</agent-message>")).toBe("reviewer");
+    expect(w("[Subagent hand-back] the review")).toBe("reviewer");
+    expect(w('Another Claude session sent a message.\n<cross-session-message from="eng1">T1 step 1</cross-session-message>')).toBe("member");
+    expect(w("Check-in: nothing for 20 minutes")).toBe("checkin");
+    expect(w("The harness's check-in: …")).toBe("checkin");
+    expect(w([{ type: "text", text: "The designer answered D3: yes" }])).toBe("board");
+    expect(w("Queued by the designer: T9")).toBe("board");
+    expect(w("Dropped: T9")).toBe("board");
+    expect(w('eng1 asks: "T1: wait for the PC?". Answer with ringmaster reply eng1 "<answer>".')).toBe("member");
+    expect(w('eng1 is blocked: "T1: no PC". Unblock them')).toBe("member");
+    expect(w("Start todo: T9")).toBe("board");
+    expect(w("Board question Q2: why?")).toBe("board");
+    // another session's message comes as a meta line from a peer: a member's, or a sub-agent's hand-back
+    expect(w("Another Claude session sent a message:", { isMeta: true, origin: { kind: "peer", name: "rmeval-T1-1-eng1", body: "abc done" } })).toBe("member");
+    expect(w("Another Claude session sent a message:", { isMeta: true, origin: { kind: "peer", name: "reviewer", handback: true, body: "[Subagent hand-back] …" } })).toBe("reviewer");
+    expect(w("hello")).toBe("other");
+    // not wakes: tool results, a sub-agent's prompt, meta lines, an image's note, a reminder, the summary after compaction
+    expect(w([{ type: "tool_result", content: "ok" }])).toBe(null);
+    expect(w("Check-in", { isSidechain: true })).toBe(null);
+    expect(w("Check-in", { isMeta: true })).toBe(null);
+    expect(w("[Image: source: x.png]")).toBe(null);
+    expect(w("<system-reminder>x</system-reminder>")).toBe(null);
+    expect(w("This session is being continued from a previous conversation")).toBe(null);
+    expect(wakeOf({ type: "assistant", message: { content: "Check-in" } })).toBe(null);
+  });
+
+  it("counts the PM's turns once per message id without its sub-agents, its wakes, and its tokens and $ with them (T461)", () => {
+    const d = dir + "/pm";
+    fs.mkdirSync(`${d}/s1/subagents`, { recursive: true });
+    const tok = (m: number, id: string, o = {}) => ({ type: "assistant", timestamp: at(m), message: { id, model: "claude-opus-5-5", usage: { input_tokens: 100, cache_creation_input_tokens: 20, cache_read_input_tokens: 1000, output_tokens: 7 } }, ...o });
+    fs.writeFileSync(`${d}/s1.jsonl`, [
+      user(1, "Check-in: idle"), tok(1, "a"), tok(1, "a"), tok(2, "b"),
+      user(3, '<cross-session-message from="eng1">done</cross-session-message>'), user(3, [{ type: "tool_result", content: "x" }]), tok(3, "c"),
+      user(50, "Check-in: later"), tok(50, "z"),
+    ].map(l => JSON.stringify(l)).join("\n") + "\n");
+    fs.writeFileSync(`${d}/s1/subagents/agent-r.jsonl`, [user(4, "review this"), tok(4, "r1", { isSidechain: true })].map(l => ({ ...l, isSidechain: true })).map(l => JSON.stringify(l)).join("\n") + "\n");
+    const m = pmMeasures(d, { from: at(0), to: at(10) });
+    expect(m.turns).toBe(3);
+    expect(m.wakes).toEqual({ member: 1, checkin: 1, board: 0, guard: 0, reviewer: 0, other: 0 });
+    expect(m.in).toBe(4 * 1120);
+    expect(m.out).toBe(4 * 7);
+    expect(typeof m.usd).toBe("number");
+    expect(teamMeasures([d], { from: at(0), to: at(10) })).toMatchObject({ in: 4 * 1120, out: 28 });
+    expect(teamMeasures([], { from: at(0), to: at(10) })).toEqual({ in: 0, out: 0, usd: 0 });
   });
 
   it("gives no $ when a session's price is unknown, but still the sum of the sessions priced (the $ cap's figure)", () => {

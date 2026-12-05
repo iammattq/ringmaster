@@ -14,6 +14,9 @@
 //        It records the publish (T399) in the folder's .studies.json (a dotfile, never served): the project it ran in,
 //        the card when given as `--card <id>`, and when; `--note "<what it found>"` (T400) records the study's one-line
 //        note, shown under its title in the board's list and on its line in the asker's and a study member's index.
+//        `--study` (T436) marks the page a study whose look goes up at the member's first done: a review send-back waits
+//        for that look (core/study-first.mjs). A republish without it keeps the mark; a page without it (a site or game
+//        preview for a non-study card) is never waited on.
 //   ringmaster previews note <name> "<text>"   (T400) adds or changes a study's note later ("" removes it).
 //
 // The studies (T399): the pages in the folder that are studies, for the board's Studies list and the asker's prompt. A
@@ -116,12 +119,13 @@ const noteProblem = (note) => (note.length > NOTE_MAX ? `a note is one line of a
 /** Records `name`'s publish in the folder's manifest (T399): its project and card when known, and when. A note (T400)
  *  replaces the one there; without one, an earlier note stays (a republish keeps what the study found). `source` marks
  *  a project study's copy (T400): the folder it was copied from. */
-export function recordPublish(name, { project = "", card = "", note, source = "", at = new Date().toISOString(), dir = previewsDir() } = {}) {
+export function recordPublish(name, { project = "", card = "", note, source = "", study, at = new Date().toISOString(), dir = previewsDir() } = {}) {
   const m = readManifest(dir), had = m[name] && typeof m[name] === "object" ? m[name] : {};
   const n = note === undefined ? (typeof had.note === "string" ? had.note : "") : noteOf(note);
   const bad = noteProblem(n);
   if (bad) throw new Error(bad);
-  m[name] = { ...(project ? { project } : {}), ...(card ? { card } : {}), ...(n ? { note: n } : {}), ...(source ? { source } : {}), at };
+  const isStudy = study === undefined ? had.study === true : study === true;
+  m[name] = { ...(project ? { project } : {}), ...(card ? { card } : {}), ...(n ? { note: n } : {}), ...(source ? { source } : {}), ...(isStudy ? { study: true } : {}), at };
   writeManifest(dir, m);
 }
 
@@ -510,13 +514,14 @@ export function startPreviews({ dir = previewsDir(), port = previewsPort(), remo
 const flag = (args, name) => { const at = args.indexOf(name); return at >= 0 ? args.splice(at, 2)[1] ?? null : undefined; };
 if (isMain(import.meta.url) && process.argv[2] === "publish") {
   const args = process.argv.slice(3);
+  const si = args.indexOf("--study"), study = si >= 0 ? (args.splice(si, 1), true) : undefined;
   const card = flag(args, "--card"), note = flag(args, "--note");
   const [name, folder, ...extra] = args;
-  if (!name || !folder || extra.length || card === null || note === null || (card !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(card))) { console.error("usage: ringmaster previews publish <name> <folder> [--card <id>] [--note \"<what it found>\"]   (the folder holds index.html)"); process.exit(2); }
+  if (!name || !folder || extra.length || card === null || note === null || (card !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(card))) { console.error("usage: ringmaster previews publish <name> <folder> [--card <id>] [--study] [--note \"<what it found>\"]   (the folder holds index.html)"); process.exit(2); }
   if (note !== undefined && noteProblem(noteOf(note))) { console.error(`ringmaster previews publish: ${noteProblem(noteOf(note))}`); process.exit(2); }
   try {
     const url = publishPreview(name, folder);
-    try { recordPublish(name, { project: NAME ?? "", card: card ?? "", note }); } catch (e) { console.error(`ringmaster previews publish: published, but not recorded in ${STUDIES_FILE}: ${e.message}`); }
+    try { recordPublish(name, { project: NAME ?? "", card: card ?? "", note, study }); } catch (e) { console.error(`ringmaster previews publish: published, but not recorded in ${STUDIES_FILE}: ${e.message}`); }
     console.log(url);
   }
   catch (e) { console.error(`ringmaster previews publish: ${e.message}`); process.exit(1); }
@@ -554,7 +559,7 @@ if (isMain(import.meta.url) && process.argv[2] === "publish") {
   try { setNote(name, text); console.log(noteOf(text) ? `${name}: noted` : `${name}: note removed`); }
   catch (e) { console.error(`ringmaster previews note: ${e.message}`); process.exit(1); }
 } else if (isMain(import.meta.url) && process.argv.length > 2) {
-  console.error("usage: ringmaster previews                         serve the previews folder (the service runs this)\n       ringmaster previews publish <name> <folder> [--card <id>] [--note \"<what it found>\"]   publish a study page and print its address\n       ringmaster previews note <name> \"<what it found>\"   add or change a study's note (T400)\n       ringmaster previews backfill [--write]   match the pages with no project recorded to a project (T403)");
+  console.error("usage: ringmaster previews                         serve the previews folder (the service runs this)\n       ringmaster previews publish <name> <folder> [--card <id>] [--study] [--note \"<what it found>\"]   publish a study page and print its address\n       ringmaster previews note <name> \"<what it found>\"   add or change a study's note (T400)\n       ringmaster previews backfill [--write]   match the pages with no project recorded to a project (T403)");
   process.exit(2);
 } else if (isMain(import.meta.url)) {
   startPreviews().then(({ port }) => console.log(`ringmaster previews: http://127.0.0.1:${port}/`))

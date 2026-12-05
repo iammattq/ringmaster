@@ -10,7 +10,7 @@ import { readLedger } from "../ledger.mjs";
 import { taskIds } from "../stats.mjs";
 import { finalCodes, leadingCodes } from "./progress.mjs";
 
-const notTask = (id) => /^(D|F|Q)\d+$/.test(id);
+export const notTask = (id) => /^(D|F|Q)\d+$/.test(id);
 
 /** A branch's codes: the run of codes its name starts with, after the prefix ("feature/t50-t63-restart" → [T50, T63]).
  *  A later code in the run shares the first one's letters, so a word like "e2e" ("feature/t80-e2e-fix") isn't one; a

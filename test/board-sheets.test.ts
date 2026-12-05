@@ -28,7 +28,7 @@ describe("bottom sheets on the phone (T93)", () => {
     expect(confirm).toMatch(/<BottomSheet open=\{open\} onClose=\{onClose\} title=\{words\.title\}>/);
   });
   it("inside levain's sheet the same promises hold: below --rm-top, actions above --rm-bottom, only the body scrolls", () => {
-    expect(css).toContain(".rmb [data-sheet] { max-height: calc(100dvh - var(--rm-top, env(safe-area-inset-top, 0px)) - 2rem); }");
+    expect(css).toContain(".rmb [data-sheet] { max-height: calc(100dvh - var(--rm-top, env(safe-area-inset-top, 0px)) - 2rem - var(--rm-keyboard-top, 0px)); }");
     expect(css).toMatch(/\.rmb \[data-sheet-body\] \{ padding-bottom: calc\(var\(--rm-bottom/);
     expect(css).toContain(".rmb [data-sheet-body] > *, .rmb [data-sheet-body] > [data-dialog-step] > * { flex-shrink: 0; }");
     expect(css).toMatch(/\.rmb \[data-sheet-body\] > \[data-dialog-step\] > \[data-dialog-scroll\] \{\s*flex-shrink: 1;[^}]*overflow-y: auto/);

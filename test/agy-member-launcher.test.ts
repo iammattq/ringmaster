@@ -7,7 +7,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
-import { AGY_NOTE, GO_HOW, UNREPORTED_PROMPT, allowanceRefusal, command, parseUsage, resolveAgyModel, strongest } from "../core/agy-member.mjs";
+import { AGY_NOTE, GO_HOW, UNREPORTED_PROMPT, allowanceRefusal, command, memberAddDirs, parseUsage, resolveAgyModel, strongest } from "../core/agy-member.mjs";
 import { CORE, dir, env, data, write, read, lines, inbox, run, agyRuns, repo, state, tree } from "./helpers/agy-member";
 
 describe("the launcher (need 4: start headless in the worktree, exit when done, resume by id)", () => {
@@ -16,7 +16,11 @@ describe("the launcher (need 4: start headless in the worktree, exit when done, 
     try {
       expect(command({ prompt: "go", model: "m" })).toEqual(["agy", "-p", "go", "--output-format", "json", "--model", "m"]);
       expect(command({ prompt: "go", model: "m", conversation: "c9" })).toEqual(["agy", "-p", "go", "--output-format", "json", "--model", "m", "--conversation", "c9"]);
+      expect(command({ prompt: "go", model: "m", addDirs: ["/a/.git", "/b/state"] })).toEqual(["agy", "-p", "go", "--output-format", "json", "--model", "m", "--add-dir", "/a/.git", "--add-dir", "/b/state"]);
     } finally { delete process.env.AGY_BIN; }
+    // T415: memberAddDirs includes worktree .git, data, state, harness, config; excludes tree, ancestors, and missing dirs
+    expect(memberAddDirs(tree, { data: repo + "/.ringmaster", state, harness: dir + "/missing-h", machineFile: dir + "/machine.json" }))
+      .toEqual([repo + "/.git", repo + "/.ringmaster", state]);
     // T408: default Gemini effort is medium on the newest version (preferring Neon among same-version variants); when missing, next effort up
     expect(strongest("Fetching available models...\ngemini-4-neon-high\tH\ngemini-4-neon-xhigh\tX\ngemini-4-neon-medium\tM\ngemini-4-neon-low\tL\ngemini-4-carbon-medium\tCM\nclaude-opus-5-5-high\tO")).toBe("gemini-4-neon-medium");
     // Carbon listed first still resolves to Neon at medium (version 4 tie-break prefers Neon, not listing order)
@@ -56,7 +60,9 @@ describe("the launcher (need 4: start headless in the worktree, exit when done, 
     const turn = agyRuns().find(x => x.args[0] === "-p" && x.args[1] !== "/usage");
     expect(turn.cwd).toBe(fs.realpathSync(tree));
     // the default fake listing has high and xhigh (no medium) for Gemini 4, so the next effort up (high) wins
-    expect(turn.args).toEqual(["-p", `Read your brief.\n\n${AGY_NOTE}`, "--output-format", "json", "--model", "gemini-4-hydrogen-high"]);
+    expect(turn.args.slice(0, 6)).toEqual(["-p", `Read your brief.\n\n${AGY_NOTE}`, "--output-format", "json", "--model", "gemini-4-hydrogen-high"]);
+    // T415: worktree .git, DATA, and STATE are passed via --add-dir so git and report.sh work inside agy's sandbox
+    expect(turn.args.slice(6)).toEqual(["--add-dir", `${repo}/.git`, "--add-dir", `${repo}/.ringmaster`, "--add-dir", state]);
     // need 6: agy compacts at the members' cap
     expect(turn.compact).toBe(String(read(CORE + "/settings/context-limits.json").members.compactAt));
     // the hooks: written into the worktree, kept out of git
@@ -74,7 +80,8 @@ describe("the launcher (need 4: start headless in the worktree, exit when done, 
     const r = run(["--conversation", "conv-1", "--model", "gemini-3.8-flash-low", "--", "Fix the review."], { FAKE_MODE: "done", FAKE_INBOX: data("inbox/eng2.jsonl") });
     expect(r.status, r.stderr).toBe(0);
     const turn = agyRuns().find(x => x.args[1] !== "/usage");
-    expect(turn.args.slice(-4)).toEqual(["--model", "gemini-3.8-flash-low", "--conversation", "conv-1"]);
+    expect(turn.args.slice(4, 8)).toEqual(["--model", "gemini-3.8-flash-low", "--conversation", "conv-1"]);
+    expect(turn.args.slice(8)).toContain("--add-dir");
     expect(lines(dir + "/hooks.jsonl").map(h => h.ev)).not.toContain("SessionStart");
     expect(agyRuns().some(x => x.args[0] === "models")).toBe(false);
   });
@@ -87,7 +94,7 @@ describe("the launcher (need 4: start headless in the worktree, exit when done, 
     const turns = agyRuns().filter(x => x.args[0] === "-p" && x.args[1] !== "/usage");
     expect(turns).toHaveLength(2);
     expect(turns[1].args.slice(0, 2)).toEqual(["-p", UNREPORTED_PROMPT]);
-    expect(turns[1].args.slice(-2)).toEqual(["--conversation", "conv-new"]);
+    expect(turns[1].args.slice(6, 8)).toEqual(["--conversation", "conv-new"]);
     expect(inbox().map(l => l.kind)).toEqual(["blocked"]);
     const last = inbox().at(-1);
     expect(last.kind).toBe("blocked");

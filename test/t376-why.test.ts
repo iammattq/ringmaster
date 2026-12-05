@@ -5,15 +5,17 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { BACK_WHY, sendBacks } from "../core/metrics-events.mjs";
-import { CORE, repo, env, data, write } from "./helpers/harness";
+import { CORE, repo, env, data, write, claudeRuns } from "./helpers/harness";
 
 const reply = (...a: string[]) => spawnSync("node", [CORE + "/reply.mjs", ...a], { env: env(), encoding: "utf8", cwd: repo });
 const events = () => { try { return fs.readFileSync(data("metrics/events.jsonl"), "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
 const done = (who: string, branch: string) => write(data(`inbox/${who}.jsonl`), JSON.stringify({ at: "2026-11-30T01:00:00Z", kind: "done", text: "x", branch }) + "\n");
 
 describe("reply --back --why", () => {
+  // its Claude runs, so the send-back is only recorded (T428: one that has exited is resumed)
+  beforeEach(() => claudeRuns("eng3"));
   it("writes the why given on the back event, with no note", () => {
     done("eng3", "feature/t376-x");
     const r = reply("--back", "--why", "pictures", "eng3", "the capture is cut off");

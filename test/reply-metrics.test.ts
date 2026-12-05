@@ -2,14 +2,16 @@
 // a plain reply and the harness's rebase notices (core/notices.mjs) put nothing there.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { describe, expect, it } from "vitest";
-import { CORE, repo, env, data, write } from "./helpers/harness";
+import { beforeEach, describe, expect, it } from "vitest";
+import { CORE, repo, env, data, write, claudeRuns } from "./helpers/harness";
 
 const reply = (...a: string[]) => spawnSync("node", [CORE + "/reply.mjs", ...a], { env: env(), encoding: "utf8", cwd: repo });
 const events = () => { try { return fs.readFileSync(data("metrics/events.jsonl"), "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
 const inbox = (who: string, ...lines: object[]) => write(data(`inbox/${who}.jsonl`), lines.map(l => JSON.stringify(l)).join("\n") + "\n");
 
 describe("reply: the back event (T179)", () => {
+  // their Claudes run, so a send-back is recorded for their hooks (T428: one that has exited is resumed)
+  beforeEach(() => ["eng3", "eng4", "eng5", "eng6"].forEach(claudeRuns));
   it("a send-back logs the card's code, the member and its latest done's branch", () => {
     inbox("eng3", { at: "2026-11-25T01:00:00Z", kind: "done", text: "abc feature/t179-metrics-events: the log", branch: "feature/t179-metrics-events" });
     const r = reply("--back", "eng3", "the tag is wrong");

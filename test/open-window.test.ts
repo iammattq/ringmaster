@@ -23,7 +23,7 @@ function env(extra: Record<string, string> = {}) {
   return {
     ...e, PATH: `${bin}:${process.env.PATH}`, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: state, RINGMASTER_HARNESS: dir + "/h",
     RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_TMP: dir + "/tmp", RINGMASTER_TMP_USAGE: "0,100",
-    RINGMASTER_CLAUDE_SESSIONS: dir + "/sessions", SESSIONS_SYSTEMCTL: dir + "/systemctl", ...extra,
+    RINGMASTER_CLAUDE_SESSIONS: dir + "/sessions", SESSIONS_SYSTEMCTL: dir + "/systemctl", SESSIONS_SEES: "1", ...extra,
   };
 }
 const open = (args: string[], extra: Record<string, string> = {}) => spawnSync(CORE + "/open-window", args, { env: env(extra), encoding: "utf8", cwd: dir });
