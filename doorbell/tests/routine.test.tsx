@@ -145,6 +145,21 @@ describe('routine answers', () => {
     expect(w.out.prompts).toEqual([])
   })
 
+  test('T485: an own-words Merge on a review send-back (sendBack) with a branch-carrying look merges nothing and rings; a merge decide still merges', async ($, on) => {
+    const q = {
+      ...QUEUE,
+      decide: [...QUEUE.decide, { id: 'D-T1sb1', sendBack: true, title: 'T1: send back?', q: '?', options: ['Send it back: x', 'Merge as is, gaps listed', 'Stop'] }],
+      look: [...QUEUE.look, { id: 'L-T1sb1', for: 'D-T1sb1', sendBack: true, what: 'the bell', branch: 'feature/t1-x', verifiedAt: 'aaa1234567' }],
+    }
+    const w = world(on, q, argv => merged(argv[7]!))
+    await start($)
+    await w.tick()
+    w.append(ans('L-T1sb1', 'Good'), ans('D-T1sb1', 'Merge'), ans('D4', 'Merge'), ans('L3', 'Good'))
+    await w.tick(3)
+    expect(w.out.runs.map(cmd)).toEqual(['merge feature/t78-tray D4 --expect Merge --look-expect Good'])
+    expect(w.out.prompts.join('\n')).toContain('D-T1sb1')
+  })
+
   test('a paired look answered without its decide rings, and so does Good with Not yet', async ($, on) => {
     const w = world(on, QUEUE)
     await start($)
@@ -256,15 +271,15 @@ describe('routine answers', () => {
     expect(w.out.prompts[0]).toContain(`Images: ${pic[0]}`)
   })
 
-  test('a merge held for green (main is red, exit 4) goes in the digest, unrung (T156)', async ($, on) => {
-    const w = world(on, QUEUE, () => ({ exitCode: 4, stdout: '', stderr: 'ringmaster merge stopped at guard: main is red: run r1 (…). Held for green: feature/t76-x (D1) merges by itself, once, when the suite on main passes (1 held). Nothing was merged now\n' }))
+  test('a go the merge put in the landing queue goes in the digest, unrung (T517)', async ($, on) => {
+    const w = world(on, QUEUE, () => ({ exitCode: 0, stdout: 'guard: feature/t76-x is at its recorded head abc1234567; D1 answered "Merge"\nqueue: T76 merge; feature/t76-x joins the landing queue (1 waiting): it lands on main with the cards beside it once the whole suite passes on them together. Nothing was merged now\n', stderr: '' }))
     await start($)
     await w.tick()
     w.append(ans('D1', 'Merge'))
     await w.tick(3)
     expect(w.out.prompts).toEqual([])
     await $.prompt.submit(typed('hi'))
-    expect(w.out.contexts[0]![0]).toBe('The harness, since your last turn: held feature/t76-x for green (D1 Merge): main is red, it merges by itself when the suite passes.')
+    expect(w.out.contexts[0]![0]).toBe('The harness, since your last turn: queued feature/t76-x to land (D1 Merge): it lands on main by itself once the whole suite passes; a failure rings for a send-back.')
   })
 
   test('an idle member told to rebase by the merge is named in the digest, for the PM to SendMessage', async ($, on) => {

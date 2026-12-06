@@ -183,11 +183,12 @@ exit 255
     } finally { holders.forEach((h) => h.kill()); }
   });
 
-  it("gives a bench the whole pc: it waits for the running job, and a later job queues behind it", { timeout: 30_000 }, async () => {
+  it("gives a --close-pc bench the whole pc: it waits for the running job, and a later job queues behind it", { timeout: 30_000 }, async () => {
     fs.writeFileSync(home + "/.ringmaster-pc.json", JSON.stringify({ gpu: "hardware", workers: 12, slots: 2 }));
     const running = hold("heavy-pc", "eng1 suite (pid 3, since 10:00:00)");
     await wait(200);
-    const bench = heavyAsync(["perf", "--kind", "bench", "bash", "job.sh"]);
+    // --close-pc (T516): the gate at once
+    const bench = heavyAsync(["perf", "--kind", "bench", "--close-pc", "bash", "job.sh"]);
     await wait(600);
     // slot 2 is free, but the bench is first in line
     const later = await heavyAsync(["later", "--kind", "suite", "--on", "pc", "bash", "job.sh"], { HEAVY_WAIT: "0" });
@@ -200,6 +201,26 @@ exit 255
     expect(r.out).toContain("ran on pc");
     // the machine is free again
     expect(heavy(["after", "--kind", "suite", "--on", "pc", "bash", "job.sh"], { HEAVY_WAIT: "0" }).out).toContain("ran on pc");
+  });
+
+  it("a bench whose PC stops answering while it waits exits 75 (down), not 76 (a lost link) (T516 round 1)", { timeout: 30_000 }, async () => {
+    fs.writeFileSync(home + "/.ringmaster-pc.json", JSON.stringify({ gpu: "hardware", workers: 12, slots: 2 }));
+    // the stub ssh, failing once <dir>/pc-off exists, as a PC switched off does
+    fs.writeFileSync(dir + "/ssh-off", `#!/usr/bin/env bash
+for a; do [ "$a" = -G ] && exec "${dir}/ssh" "$@"; done
+[ -e "${dir}/pc-off" ] && exit 255
+exec "${dir}/ssh" "$@"
+`, { mode: 0o755 });
+    const running = hold("heavy-pc", "eng1 suite (pid 3, since 10:00:00)");
+    await wait(200);
+    const bench = heavyAsync(["perf", "--kind", "bench", "bash", "job.sh"], { HEAVY_SSH: dir + "/ssh-off", HEAVY_POLL_MS: "100" });
+    await wait(1000);
+    fs.writeFileSync(dir + "/pc-off", "");
+    running.kill();
+    const r = await bench;
+    expect(r.code).toBe(75);
+    expect(r.err).toContain("the pc stopped answering while this bench waited for it; nothing ran");
+    expect(r.out).not.toContain("ran on pc");
   });
 
   it("runs a given commit instead of the working tree with HEAVY_COMMIT", () => {

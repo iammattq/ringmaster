@@ -472,24 +472,27 @@ describe("the private-names check (T249, core/private-check.mjs)", () => {
 
 describe("the release PR's checks in CI (T309, .github/workflows/release-check.yml)", () => {
   const WF = fs.readFileSync(ROOT + "/.github/workflows/release-check.yml", "utf8");
+  const SCAN = fs.readFileSync(ROOT + "/.github/workflows/private-data-scan.yml", "utf8");
   const scan = (cwd: string, base: string, head: string) => spawnSync("node", [ROOT + "/core/release-scan.mjs", base, head], { cwd, encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: dir } });
 
   it("runs on a pull request to main: the suite (frozen install, pnpm test) and the scan of what the PR brings", () => {
     expect(WF).toMatch(/^on:\n  pull_request:\n    branches: \[main\]\n/m);
     expect(WF).toContain("permissions:\n  contents: read");
-    expect(WF).toContain("name: Private-data scan");
+    // the scan is its own workflow, run from main's copy (T486, D-T486scan)
+    expect(SCAN).toContain("name: Private-data scan");
     expect(WF).toContain("name: Test suite");
     expect(WF).toContain("pnpm install --frozen-lockfile");
     expect(WF).toContain("pnpm --dir board install --frozen-lockfile");
     expect(WF).toMatch(/run: pnpm test$/m);
-    expect(WF).toContain('run: node core/release-scan.mjs "$BASE" "$HEAD"');
-    expect(WF).toContain("BASE: ${{ github.event.pull_request.base.sha }}");
-    expect(WF).toContain("HEAD: ${{ github.event.pull_request.head.sha }}");
+    expect(SCAN).toContain('run: node core/release-scan.mjs "$BASE" "$HEAD"');
+    expect(SCAN).toContain("BASE: ${{ github.event.pull_request.base.sha }}");
+    expect(SCAN).toContain("HEAD: ${{ github.event.pull_request.head.sha }}");
     // the scan needs main's history to tell what the PR brings
-    expect(WF).toMatch(/name: Private-data scan[\s\S]*?fetch-depth: 0[\s\S]*?release-scan/);
+    expect(SCAN).toMatch(/name: Private-data scan[\s\S]*?fetch-depth: 0[\s\S]*?release-scan/);
     // the jobs' names are the checks publish requires (and main's protection)
     expect(REQUIRED).toEqual(["Test suite", "Private-data scan"]);
-    for (const n of REQUIRED) expect(WF).toContain(`    name: ${n}\n`);
+    expect(WF).toContain("    name: Test suite\n");
+    expect(SCAN).toContain("    name: Private-data scan\n");
   });
 
   it("the Mac install runs on a PR to main too, under the job name a release requires (T398)", () => {
@@ -500,8 +503,8 @@ describe("the release PR's checks in CI (T309, .github/workflows/release-check.y
   });
 
   it("pins every action to a full commit, its version in a comment", () => {
-    const uses = WF.split("\n").filter(l => /^\s*(- )?uses:/.test(l));
-    expect(uses.length).toBe(5);
+    const uses = (WF + "\n" + SCAN).split("\n").filter(l => /^\s*(- )?uses:/.test(l));
+    expect(uses.length).toBe(7);
     for (const l of uses) expect(l).toMatch(/uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
   });
 

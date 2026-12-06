@@ -44,7 +44,7 @@ const url = theme => `http://127.0.0.1:${server.address().port}/?theme=${theme}`
 const browser = await chromium.launch({ executablePath: exe, headless: true });
 const errors = [];
 const sizes = [[1440, 900, 1], [390, 844, 2]];
-// the opening's seen cookie (ringIntro.ts's SEEN_COOKIE): a page in a context that has it shows settled
+// the opening's seen cookie (ring-intro.ts's SEEN_COOKIE): a page in a context that has it shows settled
 const SEEN = { name: 'rm_opening', value: '1', url: url('light') };
 async function settled(opts) {
   const ctx = await browser.newContext(opts);
@@ -54,7 +54,7 @@ async function settled(opts) {
   return page;
 }
 
-// T380: the opening at each width, light. The frames' times are ms from the opening's start (ringIntro.ts): the ring's
+// T380: the opening at each width, light. The frames' times are ms from the opening's start (ring-intro.ts): the ring's
 // beats to 2.7 s, the hold, the word mark, the copy line by line, then the stage. At 1440 the stage is in view and turns
 // at 6.5 s; at 390 it waits below the fold, and the strip scrolls it in at 7 s.
 // at 390 a phone: touch, so a finger's swipe is a real touch drag (CDP touch events, as a phone sends them: pointerdown,

@@ -5,6 +5,7 @@
 //
 //   {at, kind: "answered", id, code, asked, answered, merge, rec, tag, approved}
 //   {at, kind: "back", code, member, branch, why}     why (T376): BACK_WHY, `--why` on `ringmaster reply --back`
+//                                                     (required since T467; before it, none given logged review)
 //   {at, kind: "back", code, member, branch, why: "conflict", notice: "rebase"}   the harness's own "main moved, rebase"
 //                                                     notice (core/notices.mjs): a round, but not the PM's send-back
 //
@@ -26,6 +27,12 @@
 // carries the minutes from the last one's done to its take, and those cards.
 //
 //   {at, kind: "started", code, holdMins?, after?}
+//
+// Launches (T467, core/stamps.mjs): each `ringmaster team` start or resume of a task, with the model and effort it
+// was opened with and where each came from.
+//
+//   {at, kind: "launched", codes, member, branch, agent, model, modelFrom, effort, effortFrom, why?, tier, resume,
+//    experiment?, side?}
 //
 // Pull requests (T321): each merge PR on the dev repository opened, merged and closed (core/pr.mjs); the board counts
 // them per day, week and month (core/board/prs.mjs).
@@ -64,7 +71,7 @@ export function sendBacks(dataDir, branch) {
   return lines.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(e => e?.kind === "back" && e.branch === branch && !e.notice);
 }
 
-/** Why work went round again (T376, T375's metric 2): `ringmaster reply --back --why <one>`; review when none is given. */
+/** Why work went round again (T376, T375's metric 2): `ringmaster reply --back --why <one>`, required (T467). */
 export const BACK_WHY = ["review", "conflict", "pictures", "designer", "checks"];
 
 /**
@@ -83,6 +90,7 @@ export const REFUSAL_RULES = {
   "queued-no-reason": "a queued card waiting with no hold",
   "hold-drift": "a hold's reason names cards its --after doesn't list",
   "hold-ready": "a held card whose --after cards are all done, neither started nor held again since",
+  "idle-beside-held": "a pool member idle while a held card names no code it waits for, or waits on a done blocker's merge (T515)",
   "look-gate": "a look on the board fails its gate",
   "doorbell-behind": "the doorbell runs an older harness version",
   "project-guard": "a project's own stop check (config extraGuards)",
@@ -121,6 +129,8 @@ export const REFUSAL_RULES = {
   "build-on-laptop": "a build on the laptop",
   "browser-on-laptop": "a headless browser on the laptop",
   "config-deny": "a run the project's wholeSuite.deny names",
+  // the release's name check at the pull request (T505, core/pr.mjs namesAt): ringmaster pr open and merge; role pm
+  "pr-private-name": "a branch bringing a private project's name onto main (pr open or merge)",
 };
 
 /**

@@ -1,11 +1,17 @@
 #!/usr/bin/env node
 // The PM's whole merge in one command (T65): what it did by hand in 6 to 10 calls.
 //
-//   ringmaster merge <branch> <D###|L###> [--fix|--feature|--breaking] [--area harness|board] [--fixes <code>|old] [--member <name>] [--done '<words>'] [--fix-red]
-//   ringmaster merge <branch> --fix|--feature|--breaking [--area harness|board] [--fixes <code>|old] [--member <name>] [--done '<words>'] [--fix-red]
+//   ringmaster merge <branch> <D###|L###> [--fix|--feature|--breaking] [--area harness|board] [--fixes <code>|old] [--member <name>] [--done '<words>']
+//   ringmaster merge <branch> --fix|--feature|--breaking [--area harness|board] [--fixes <code>|old] [--member <name>] [--done '<words>']
 //                                                                an S card's branch (T104): no decide or look; --done's
 //                                                                words replace its first commit's subject as the done
 //                                                                line (one fix only: a batch refuses it, T156)
+//   ringmaster merge knowledge/<slug>                            a concept's branch (T508, `ringmaster concept save`): no
+//                                                                decide or look: the designer's Save is the go, so its
+//                                                                Save (<data>/concepts.json) must be at the branch's head,
+//                                                                and the branch changes knowledge/<slug>.md only. No done
+//                                                                line, no card; the PR gate and name check as any merge
+//                                                                (D-T508save: its PR's suite was skipped, and so is the one after)
 //
 // The done line's kind (T163, D-T163kind): the release planner reads it from the line's prefix ("Fix: ", "Breaking: ",
 // none for a feature). It comes from the flag, else from the decide's `kind` (or its paired look's), else from the look
@@ -20,13 +26,22 @@
 // An S branch merges with no id once the PM recorded its diff-only reviewer's pass at the branch's head (`ringmaster
 // reviewed`): the guard checks the real diff against main, not the label (a harness path, a guard file, a lockfile, or
 // over 50 changed lines a fix refuses: post a merge decide instead), and a head that moved since the review refuses. A
-// batch's fixes each get a done line; a fix the review dropped (`reviewed --drop`) is left out. An S merge
-// goes through before the whole suite (its member ran only the touched tests): the merge starts it on main, at the
-// merged commit (core/suite.mjs). What merges is the reviewed commit itself (its full sha), never the branch name. While a suite on main is red,
-// every merge is refused, naming the run, except one with --fix-red (the fix), whose merge starts the suite again.
-// A project whose config has `"suiteAfter": "every"` (T342, D-suiteall) gets the suite after every merge, a decide's,
-// a look's and a release/* bump's too, started once (--fix-red or not); unset, only S and --fix-red merges start it.
-// Any other value is refused at the guard, before anything merges.
+// batch's fixes each get a done line; a fix the review dropped (`reviewed --drop`) is left out. What merges is the
+// reviewed commit itself (its full sha), never the branch name. A concept's merge (D-T508save: `ringmaster merge
+// knowledge/<slug>` with its Save at the head, its one concept file changed only) merges at once, landing or not:
+// docs the suite doesn't read.
+//
+// The landing queue (T517, core/suite.mjs): where landing is on (the config's `landing`, else on with a devRemote), the
+// go doesn't merge. The guard runs whole, then the card joins the queue (`queue:`), its answers kept with it, and the
+// queue's runner merges it onto main with the cards waiting beside it, runs the whole suite once, and finishes this
+// merge for each card on green (`--landed`: steps 2 to 9 without git merge; main already holds the card). A PR whose
+// checks still run waits in the queue. Off (no devRemote, or "landing": false), the go merges at once, with no whole
+// suite. `ringmaster land <ID> --direct` is the designer's escape hatch: the queued card merges at once, as off
+// (refused from the PM's session and from members').
+// The queue merges, never rebases (T517 6b): each card goes onto main as it is, so PR heads don't move and PRs show as
+// merged. A card sent back from the queue (a conflict, a failed test) lands on the go it had once the reviewer passes its
+// fix, when the fix builds on the approved head (the guard below, as T515's held-for-checks fix was).
+// A misspelt `landing` or `fingerprintIgnore` is refused at the guard, before anything merges.
 //
 // A look without `for` stands in for the decide (D-T84merge, T85): a bare "Good" on it is the approval. --expect (and
 // --look-expect, for the paired look) refuse the merge unless the designer's answer is still exactly that (the doorbell's
@@ -42,14 +57,25 @@
 //                 change or untracked file at a path the branch changes (T215: a refused or failed merge leaves the
 //                 working tree as it found it; a refusing git merge rewinds the tree itself, and can lose files doing it)
 //                 With a dev repository (config devRemote, T321), the branch's PR there is open at the commit being
-//                 merged and both its required checks passed (core/pr.mjs gate, asked of GitHub then; an S merge too)
+//                 merged and both its required checks passed (core/pr.mjs gate, asked of GitHub then; an S merge too).
+//                 Every merge in a project with a public copy (publicRepo, D-T505scope), PR or not: the commit being
+//                 merged brings no private project's name onto main (T505,
+//                 core/pr.mjs namesAt: the release's name check, as pr open runs it), each named as file:line
 //   2. merge      git merge --no-ff, its message the decide's title and id and the commit trailer; a conflict is aborted.
 //                 With a PR (T321): the approval commented on it (the designer's answer, or the PM's review for an S
 //                 merge), then main pushed to the dev repo, which marks the PR merged (a failure is said, never a Stop)
+//      concepts   (T509, core/concepts.mjs mergeChanges) each concept the card's brief names (its Concepts: line) that the
+//                 merge changed gets `- <date> · <card> · <words>` in its Changes section, the words the member's report's
+//                 "updated: …" line; folded into the merge commit (amended), so one commit carries code, concept and line.
+//                 A landing (--landed, T517) never amends the commit the queue tested: the lines go in a commit of their own.
+//                 One that can't be written (no report line, private, a private name in the words) is named, never a Stop
 //   3. answer     ringmaster answer <D###> (and the look paired with it), with the designer's words
 //   4. done       the decide's title in plain words (or --done's words, when the title reads badly as what landed), as a
 //                 done line ending "(<codes>, <D###>, <member>)"; the taken cards it names get `finished: {by: "merge", at}` (T114)
 //                 A release/* branch (a version bump, T129) writes no done line and finishes no card: "done: none for a version bump"
+//                 Each card it finishes that already has stats (<data>/stats/<ID>.json) gets a last round ending at the
+//                 merge (T472): `node core/stats.mjs snap` in a detached process, appending to <ID>.rounds.jsonl only;
+//                 it prints nothing here and can't fail or slow the merge
 //   5. now        the member's `now` cleared (--member, else the member whose worktree is on the branch)
 //   6. release    ringmaster release plan: the new done line into a planned version
 //   7. sync       ringmaster sync in the background when this project is the harness's source (its log in STATE)
@@ -67,7 +93,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ANSWERS, CONFIG, DATA, MACHINE, PROJECT, QUEUE, STATE, TAKEN, needProject, treeAt } from "./paths.mjs";
+import { ANSWERS, CONFIG, DATA, MACHINE, PROJECT, QUEUE, STATE, TAKEN, memberMarked, needProject, projectPaths, treeAt } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { headOf, recordedHead, stampOf } from "./merge-heads.mjs";
 import { branchCodes } from "./board/origins.mjs";
@@ -75,23 +101,30 @@ import { finalCodes, leadingCodes } from "./board/progress.mjs";
 import { personOf, readBoardFile, setNow, writeBoardFile } from "./status.mjs";
 import { logPm } from "./pm-log.mjs";
 import { KINDS, addDone, finishTaken, takeKind, withKind } from "./done.mjs";
-import { inMain, memberBranches, rebaseNotices } from "./notices.mjs";
+import { inMain, mainMergedIn, memberBranches, rebaseNotices } from "./notices.mjs";
 import { approves, lookApproves, stackOf } from "./stack.mjs";
-import { gate, landed } from "./pr.mjs";
+import { gate, landed, namesAt, readPrs } from "./pr.mjs";
 import { branchTier, briefOf, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
-import { holdMerge, redRun, startSuite } from "./suite.mjs";
+import { chain, codesOf, dropHeld, fingerprint, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld } from "./suite.mjs";
 import { AREAS, WATCH_DAYS, append, areaWrong, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
+import { CONCEPT_BRANCH, conceptDiff, markSaved, readSaves, saveAt, titleOf } from "./knowledge.mjs";
+import { mergeChanges } from "./concepts.mjs";
 /** Card `code`'s category (T213) from taken.json, for its repair event; undefined for none. */
 const categoryOf = (code) => (readJson(TAKEN, []).find(t => t?.id === code)?.category) || undefined;
 
-const USAGE = "ringmaster merge <branch> [<D###|L###>] [--fix|--feature|--breaking] [--area harness|board] [--fixes <code>|old] [--member <name>] [--done '<words>'] [--expect '<answer>'] [--look-expect '<answer>'] [--fix-red]";
+const USAGE = "ringmaster merge <branch> [<D###|L###>] [--fix|--feature|--breaking] [--area harness|board] [--fixes <code>|old] [--member <name>] [--done '<words>'] [--expect '<answer>'] [--look-expect '<answer>'] [--direct]";
 const TRAILER = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>";
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 class Stop extends Error {}
-/** A merge held for green (T156): refused only because main is red, on an approved answer. Exit 4. */
+/** A queued card not ready to land yet (T517, --check): its PR's checks still run. Exit 4. */
 class Held extends Stop {}
+/** A tested batch that can't land as tested (T517, _ff): main moved to other code, or a card changed: it runs again. Exit 3. */
+class Again extends Stop {}
+/** A queued card to send back to its member (T517, --check): its PR's checks failed; the go stands. Exit 5. */
+class Back extends Stop {}
+
 const git = (...a) => execFileSync("git", ["-C", PROJECT, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const tryGit = (...a) => { try { return git(...a); } catch { return ""; } };
 
@@ -129,7 +162,11 @@ function cleanCheckout(ref) {
   }
   if (other.length) throw new Stop(`guard: the main checkout has uncommitted changes to tracked files: ${other.slice(0, 5).join(", ")}${other.length > 5 ? ` and ${other.length - 5} more` : ""}`);
   // the files the merge changes (from the merge base), against the local ones: edited, or untracked on disk
-  const changes = new Set(git("diff", "--name-only", "--no-renames", "-z", `HEAD...${ref}`).split("\0").filter(Boolean));
+  // a branch with no merge base with main (an orphan) fails here: a plain refusal, never a stack trace (T505 round 2)
+  let diff;
+  try { diff = git("diff", "--name-only", "--no-renames", "-z", `HEAD...${ref}`); }
+  catch (e) { throw new Stop(`guard: ${ref} can't be compared with main (${String(e.stderr || e.message).trim().split("\n").pop()}): a branch with no history in common with main isn't merged. Nothing was merged`); }
+  const changes = new Set(diff.split("\0").filter(Boolean));
   const local = execFileSync("git", ["-C", PROJECT, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).split("\0").filter(Boolean);
   const inWay = local.map(e => e.slice(3)).filter(f => changes.has(f));
   if (inWay.length) throw new Stop(`guard: the merge changes files that have local changes in the main checkout: ${inWay.slice(0, 5).join(", ")}${inWay.length > 5 ? ` and ${inWay.length - 5} more` : ""}; commit, move or discard them, then merge again`);
@@ -169,7 +206,15 @@ export function plainTitle(title) {
 /** The PR gate (T321): with a dev repository set, the branch's PR open at `sha` with its checks passed; null with none.
  *  Its refusal is the guard's Stop. */
 function prGate(branch, sha) {
-  try { return gate(branch, sha); } catch (e) { throw new Stop(`guard: ${e.message}`); }
+  let named;
+  // a check that can't run (no merge base with main, say) refuses in plain words, never a stack trace
+  try { named = namesAt(branch, sha, `${branch} not merged`); }
+  catch (e) {
+    const why = /merge-base/.test(String(e.message)) ? "no merge base with main: a branch with no history in common with main isn't merged" : String(e.message).split("\n")[0];
+    throw new Stop(`guard: the private-name check couldn't run on ${branch} at ${String(sha).slice(0, 10)} (${why}). ${NO_KIND}`);
+  }
+  if (named) throw new Stop(`guard: ${named}`);
+  try { return gate(branch, sha); } catch (e) { throw Object.assign(new Stop(`guard: ${e.message}`), { pending: !!e.pending, failed: !!e.failed }); }
 }
 
 export { approves, baseApproval, lookApproves } from "./stack.mjs";
@@ -241,6 +286,12 @@ function usageWrong({ args, branch, id, mi, memberArg, di, words, ei, expect, li
   return "";
 }
 
+/**
+ * The merge (see the header). `mode`, from the flags: "queue" (the go, landing on: the guard, then the card joins the
+ * queue), "direct" (landing off, or --direct: git merge now), "check" (--check, the queue's: the guard alone; prints
+ * { sha, msg } as JSON, exit 4 while the PR's checks run), "landed" (--landed <commit>, the queue's: main holds the card
+ * at <commit> already; the rest of the merge). Returns the rebase notices (direct, landed), or { sha, msg } (check).
+ */
 export function merge(argv, say = console.log) {
   let args, flagKind, tags;
   try { ({ kind: flagKind, rest: args } = takeKind([...argv])); const { rest, ...t } = takeArea(args); args = rest; tags = t; }
@@ -254,14 +305,23 @@ export function merge(argv, say = console.log) {
   const expect = ei >= 0 ? args.splice(ei, 2)[1] : undefined;
   const li = args.indexOf("--look-expect");
   const lookExpect = li >= 0 ? args.splice(li, 2)[1] : undefined;
-  const fi = args.indexOf("--fix-red");
-  const fixRed = fi >= 0 && !!args.splice(fi, 1);
+  const flag = (f) => { const i = args.indexOf(f); return i >= 0 && !!args.splice(i, 1); };
+  const direct = flag("--direct"), checkOnly = flag("--check");
+  const ldi = args.indexOf("--landed");
+  const landedAt = ldi >= 0 ? args.splice(ldi, 2)[1] : undefined;
+  if (ldi >= 0 && !/^[0-9a-f]{7,40}$/.test(landedAt ?? "")) throw new Stop(`usage: --landed needs the commit main holds the card at\n${USAGE}`);
+  // --direct is the designer's escape hatch (T517): never the PM's, never a member's
+  if (direct && (process.env.RINGMASTER_PM === "1" || memberMarked())) throw new Stop(`guard: --direct (ringmaster land <ID> --direct) is the designer's alone: it lands a card without the whole suite. From ${process.env.RINGMASTER_PM === "1" ? "the PM's session" : "a member's session"} the go joins the landing queue. ${NO_KIND}`);
+  // --landed is the landing queue's own (its runner, T517): it finishes a card already on main, so no other session runs it
+  if (landedAt && sessionRole()) throw new Stop(`guard: --landed is the landing queue's runner's alone (it finishes a card the queue landed): refused from ${sessionRole()}. Nothing was merged`);
   const [branch, id] = args;
   const wrong = usageWrong({ args, branch, id, mi, memberArg, di, words, ei, expect, li, lookExpect });
   if (wrong) throw new Stop(`usage: ${wrong}\n${USAGE}`);
 
   // 1. guard
-  const every = suiteEvery();
+  let mode;
+  try { ignoreOf(); mode = checkOnly ? "check" : landedAt ? "landed" : direct || !landingOn() ? "direct" : "queue"; }
+  catch (e) { throw new Stop(`guard: ${e.message}. Nothing was merged`); }
   // the designer's answer: on the queue, answered, still what --expect says, and approving
   const answered = () => {
     const q = readJson(QUEUE, {}), given = readJson(ANSWERS, {});
@@ -280,40 +340,49 @@ export function merge(argv, say = console.log) {
     if (!(isLook ? lookApproves(given[id]) : approves(given[id], item))) throw new Stop(`guard: the designer's answer to ${id} doesn't approve the merge: "${String(given[id]).trim()}"`);
     return { q, given, item, pair };
   };
-  // main is red (T104): every merge waits for green, but the fix's
-  const red = redRun();
-  if (red && !fixRed) {
-    const why = `main is red: run ${red.id} (${red.label}, at ${red.commit}) failed, so every merge is held until main is green (its output: ${red.log})`;
-    // an approved merge is held for green (T156), with the answers it was approved on: it runs by itself when main passes
-    let ok = null;
-    if (id) try { ok = answered(); } catch (e) { if (!(e instanceof Stop)) throw e; }
-    if (ok) {
-      // the kind is checked before holding (T163): a merge held for green runs by itself, with no one to give it
-      if (!isBumpBranch(branch)) areaFor(kindFor(flagKind, ok.item, ok.pair), tags, ok.item, ok.pair);
-      const look = ok.pair && String(ok.given[ok.pair.id] ?? "").trim();
-      const held = [branch, id, ...(flagKind ? [`--${flagKind}`] : []), ...tagArgs(tags), ...(memberArg ? ["--member", memberArg] : []), ...(words ? ["--done", words] : []),
-        "--expect", String(ok.given[id]).trim(), ...(look ? ["--look-expect", look] : [])];
-      const list = holdMerge({ branch, id, args: held, answers: { [id]: String(ok.given[id]).trim(), ...(look ? { [ok.pair.id]: look } : {}) } });
-      throw new Held(`guard: ${why}. Held for green: ${branch} (${id}) merges by itself, once, when the suite on main passes (${list.length} held). Nothing was merged now`);
+  // a queued card's entry (T517): this merge again, with the answers it was approved on (--expect), so an answer the
+  // designer changes meanwhile takes it off the queue
+  const heldArgs = (ok) => {
+    const look = ok?.pair && String(ok.given[ok.pair.id] ?? "").trim();
+    const args = [branch, ...(id ? [id] : []), ...(flagKind ? [`--${flagKind}`] : []), ...tagArgs(tags), ...(memberArg ? ["--member", memberArg] : []), ...(words ? ["--done", words] : []),
+      ...(id ? ["--expect", String(ok.given[id]).trim(), ...(look ? ["--look-expect", look] : [])] : [])];
+    return { branch, id: id ?? null, args, answers: id ? { [id]: String(ok.given[id]).trim(), ...(look ? { [ok.pair.id]: look } : {}) } : {} };
+  };
+  // the end of the guard, by mode: the queue's check prints what would land; the go queues the card; else on to git merge
+  const settle = (sha, msg, codes, words) => {
+    if (mode === "check") { console.log(JSON.stringify({ sha, msg })); return { sha, msg }; }
+    // a landing finishes only the commit the guard approves, merged onto main: <sha> on main, its second parent that commit
+    if (mode === "landed") {
+      if (!isAncestor(landedAt, "main")) throw new Stop(`guard: --landed ${landedAt} isn't on main: nothing landed, so nothing is answered, done or closed`);
+      const second = tryGit("rev-parse", "-q", "--verify", `${landedAt}^2^{commit}`);
+      if (second !== String(sha)) throw new Stop(`guard: --landed ${landedAt} doesn't merge ${branch}'s approved commit ${String(sha).slice(0, 10)} (its second parent is ${second ? second.slice(0, 10) : "none"}): nothing is answered, done or closed`);
     }
-    throw new Stop(`guard: ${why}. Merge the fix with --fix-red; the suite after it clears the red`);
-  }
-  // stacked (T125): the base goes in first, and the branch is rebased onto main after it
+    if (mode !== "queue") return null;
+    const l = holdMerge({ ...heldArgs(id ? answered() : null), codes });
+    const started = kickLanding();
+    say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting): it lands on main with the cards beside it once the whole suite passes on them together${started ? "" : " (the queue's runner is going)"}. Nothing was merged now`);
+    return [];
+  };
+  // stacked (T125): the base goes in first, then the branch, as it is (T519: never rebased)
   // a base whose branch is gone (deleted after its merge) stacks nothing any more
   // (core/stack.mjs, the rule `ask` and `looks add` refuse by too, T373)
   const stack = stackOf(branch);
   const base = stack?.base;
+  const baseQueued = base && readHeld().find(h => h.branch === base && !h.back);
   if (stack?.gone) say(`guard: ${branch} was stacked on ${base}, which is no longer a branch: merged as not stacked`);
+  else if (stack && mode !== "direct" && baseQueued) say(`guard: ${branch} is stacked on ${base}, which is in the landing queue ahead of it`);
+  else if (stack && mode === "check") throw new Stop(`guard: ${branch} is stacked on ${base}, which isn't in main or the landing queue. ${NO_KIND}`);
   else if (stack) {
     // T245 (PM review v0.17.0, finding 6): the base's approved decide or look merges it first; with none, this waits
     const ok = stack.approval;
-    if (!ok) throw new Stop(`guard: ${branch} is stacked on ${base}, which isn't in main yet: merge ${base} first, then the member rebases ${branch} onto main. ${branch} waits for that card's merge: no approved decide or look for ${base} is on the queue. ${NO_KIND}`);
+    if (!ok) throw new Stop(`guard: ${branch} is stacked on ${base}, which isn't in main yet: merge ${base} first; ${branch} then merges as it is (T519: never rebased). ${branch} waits for that card's merge: no approved decide or look for ${base} is on the queue. ${NO_KIND}`);
     say(`guard: ${branch} is stacked on ${base}, not in main yet: merging ${base} first, on ${ok.id} ("${ok.answer.slice(0, 60)}")`);
-    try { merge([base, ok.id], say); }
-    catch (e) { if (e instanceof Stop && !(e instanceof Held)) throw new Stop(`${e.message} (merging the base ${base} first, on ${ok.id}; ${branch} not merged)`); throw e; }
-    if (!inMain(base)) throw new Stop(`guard: ${base} merged on ${ok.id} but isn't in main; ${branch} not merged`);
+    try { merge([base, ok.id, ...(direct ? ["--direct"] : [])], say); }
+    catch (e) { if (e instanceof Stop) throw new Stop(`${e.message} (merging the base ${base} first, on ${ok.id}; ${branch} not merged)`); throw e; }
+    if (mode === "direct" && !inMain(base)) throw new Stop(`guard: ${base} merged on ${ok.id} but isn't in main; ${branch} not merged`);
   }
-  if (!id) return small(branch, { memberArg, words, fixRed, red, say, flagKind, tags });
+  if (!id && CONCEPT_BRANCH.test(branch)) return concept(branch, { say, flagKind, memberArg, words });
+  if (!id) return small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, settle });
   const { q, given, item, pair } = answered();
   const isLook = !(q.decide ?? []).includes(item);
   const stamp = stampOf(item, q);
@@ -323,27 +392,67 @@ export function merge(argv, say = console.log) {
   const head = headOf(PROJECT, branch);
   if (!head) throw new Stop(`guard: no branch ${branch}`);
   // as the tool guard: a recorded head under 7 characters matches nothing
-  if (recorded.length < 7 || !head.startsWith(recorded.slice(0, head.length))) {
+  // sent back from the landing queue (T517; T515's held-for-checks before it), whose fix moved the head: the designer's
+  // answer stands for the fix's head once the reviewer passed it there (ringmaster reviewed), so it lands without a new ask
+  const queued = readHeld().find(h => (h.back || h.fixing) && h.branch === branch && h.id === id);
+  const passed = reviewOf(branch)?.head, full = fullHead(branch);
+  // the fix builds on the head the designer approved (a rebase that rewrote it is new code: a new ask)
+  const descends = () => { try { git("merge-base", "--is-ancestor", recorded, full); return true; } catch { return false; } };
+  const fixed = queued && passed && full && passed.length >= 7 && full.startsWith(passed) && recorded.length >= 7 && descends();
+  const atRecorded = recorded.length >= 7 && head.startsWith(recorded.slice(0, head.length));
+  // main merged into the approved head to fix a conflict (T519): the approved commits are unchanged, and when the merge's
+  // hand-made part (git show --remerge-diff) touches only files that conflicted, the answer and the review stand
+  const mergedIn = !fixed && !atRecorded && recorded.length >= 7 && full ? mainMergedIn(recorded, full) : null;
+  const kept = !!mergedIn?.merges;
+  // a card sent back whose fix (built on the approved head) isn't reviewed yet waits in the queue, its go standing; a
+  // rewrite falls to the moved-head refusal below, and leaves the queue
+  if (mode === "check" && queued && !fixed && !kept && !atRecorded && recorded.length >= 7 && descends()) throw new Held(`guard: ${branch} moved after its send-back (${head}); it lands once the reviewer passes its fix (ringmaster reviewed ${branch} ${head})`);
+  if (fixed && !atRecorded) say(`guard: ${branch} moved past its recorded head ${recorded} after its send-back; the reviewer passed ${full.slice(0, 10)}: the answer stands`);
+  else if (kept) say(`guard: ${branch} merged main in on its recorded head ${recorded} (${mergedIn.merges.map(m => m.slice(0, 10)).join(", ")}), its fix touching only files that conflicted (${mergedIn.fix.join(", ") || "none"}): the answer stands; the reviewer reads the fix only (git show --remerge-diff ${mergedIn.merges.map(m => m.slice(0, 10)).join(" ")})`);
+  else if (mode !== "landed" && !atRecorded) {
     const log = tryGit("log", "--oneline", "--no-decorate", `${recorded}..${branch}`).split("\n").filter(Boolean);
-    throw new Stop(`guard: ${branch} has moved since its head was recorded (${recorded} → ${head}${log.length ? `: ${log.slice(0, 5).join("; ")}` : ""}); review, re-post the decide or look, and merge again`);
+    throw new Stop(`guard: ${branch} has moved since its head was recorded (${recorded} → ${head}${log.length ? `: ${log.slice(0, 5).join("; ")}` : ""})${mergedIn?.why ? `, not only by merging main in (${mergedIn.why})` : ""}; review, re-post the decide or look, and merge again`);
   }
-  const on = tryGit("symbolic-ref", "--short", "HEAD");
-  if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
-  const ignored = cleanCheckout(branch);
+  // with a dev repository (T515 round 2): pr open no longer waits for the review, so the decide or look merges only the
+  // head the reviewer passed (ringmaster reviewed): a look posted before the review passes can't merge unreviewed code.
+  // A pass stands across merges of main whose fix touches only conflicted files (T519), as the answer does
+  const passedTo = () => passed && passed.length >= 7 && full && (full.startsWith(passed) || !!mainMergedIn(passed, full).merges);
+  if (CONFIG.devRemote && mode !== "landed" && !fixed && !passedTo())
+    throw new Stop(`guard: ${branch} has no reviewer pass at its head ${head}${passed ? ` (the review recorded is at ${passed.slice(0, 10)})` : ""}: review it, ringmaster reviewed ${branch} ${head}, then merge`);
+  if (mode === "direct") {
+    const on = tryGit("symbolic-ref", "--short", "HEAD");
+    if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
+  }
+  const ignored = mode === "direct" ? cleanCheckout(full) : "";
   // the done line's kind (T163), and its words agreeing with it, before anything is merged
   const kind = isBumpBranch(branch) ? undefined : kindFor(flagKind, item, pair);
   if (kind) try { doneLine(item, branch, undefined, words, kind); } catch (e) { throw new Stop(`guard: ${e.message}. ${NO_KIND}`); }
   const repair = kind ? areaFor(kind, tags, item, pair) : {};
-  const pr = prGate(branch, git("rev-parse", `refs/heads/${branch}^{commit}`));
-  say(`guard: ${branch} is at its recorded head ${head}; ${id} answered "${String(given[id]).trim().slice(0, 60)}"${ignored}`);
+  let pr = null;
+  if (mode === "landed") pr = readPrs()[branch]?.number ? readPrs()[branch] : null;
+  else try { pr = prGate(branch, full); }
+  catch (e) {
+    // checks still running: the queue waits for them (T517); the queue's check says so (exit 4); --direct refuses
+    if (mode === "check" && e.failed) throw new Back(e.message);
+    if (!e.pending || mode === "direct") throw e;
+    if (mode === "check") throw new Held(e.message);
+    say(`${e.message}: it waits in the landing queue until they pass`);
+  }
+  const how = atRecorded ? "its recorded head" : fixed ? "the fix the reviewer passed after its send-back" : kept ? "its recorded head with main merged in," : "the commit the queue tested";
+  say(`guard: ${branch} is at ${how} ${head}; ${id} answered "${String(given[id]).trim().slice(0, 60)}"${ignored}`);
 
   // 2. merge
   const title = String(item.title ?? item.q ?? item.what ?? "").replace(/\s+/g, " ").trim();
-  const msg = `Merge ${branch.split("/").pop()}: ${plainTitle(title) || title.replace(/[\s?]+$/, "")} (${[...new Set([...branchCodes(branch), ...leadingCodes(title), ...finalCodes(title)])].concat(id).join(", ")})\n\n${CONFIG.commitTrailer ?? TRAILER}`;
-  gitMerge(msg, branch);
-  const merged = git("rev-parse", "--short=10", "HEAD");
-  say(`merge: ${branch} merged into main at ${merged}`);
-  if (pr) for (const l of landed(branch, `Approved by the designer on the board (${id}: "${String(given[id]).trim()}"); merged into main at ${merged}`)) say(l);
+  const codes = [...new Set([...branchCodes(branch), ...leadingCodes(title), ...finalCodes(title)])];
+  const msg = `Merge ${branch.split("/").pop()}: ${plainTitle(title) || title.replace(/[\s?]+$/, "")} (${codes.concat(id).join(", ")})\n\n${CONFIG.commitTrailer ?? TRAILER}`;
+  const settled = settle(full, msg, codes.filter(c => c !== id), `${id} answered "${String(given[id]).trim().slice(0, 60)}"`);
+  if (settled) return settled;
+  let merged;
+  if (mode === "landed") { merged = git("rev-parse", "--short=10", landedAt); say(`merge: ${branch} landed on main at ${merged}, tested with the cards beside it (the landing queue)`); }
+  else { gitMerge(msg, full); merged = git("rev-parse", "--short=10", "HEAD"); say(`merge: ${branch} merged into main at ${merged}${direct ? " (--direct: no whole suite)" : ""}`); }
+  for (const l of mergeChanges(projectPaths(PROJECT), codes, mode === "landed" ? { at: landedAt } : {})) say(l);
+  dropHeld(branch);
+  if (pr) for (const l of landed(branch, `Approved by the designer on the board (${id}: "${String(given[id]).trim()}"); ${mode === "landed" ? "landed on main through the landing queue, the whole suite passing," : "merged into main"} at ${merged}`)) say(l);
 
   // 3. answer (the paired look first: it shares the designer's answer batch)
   const look = isLook ? undefined : (q.look ?? []).find(l => l.for === id);
@@ -366,6 +475,7 @@ export function merge(argv, say = console.log) {
   writeBoardFile(board);
   // the taken cards it merges are finished on the card itself (T114), not inferred later from the line
   const marked = line ? finishTaken(finalCodes(line), "merge") : [];
+  snapRounds(marked);
   // the fix's repair on the metrics log (T180), keyed by its first card code, else the decide it merged on (T202)
   const logged = line && repair.area && append(DATA, () => repairEvent(line, finalCodes(line)[0] ?? id, { ...repair, category: categoryOf(finalCodes(line)[0]) }));
   say(line ? `done: ${line}${marked.length ? `; finished: ${marked.join(", ")}` : ""}${logged ? `; repair logged (${repair.area}${repair.fixes ? `, fixes ${repair.fixes}` : ""})` : ""}` : `done: none for a version bump (${branch})`);
@@ -373,12 +483,11 @@ export function merge(argv, say = console.log) {
   logPm(line ? mergedWords(line) : `Merged ${branch}`, "merged");
   say(member ? `now: ${member}'s now cleared` : "now: no member's worktree is on this branch (name one with --member)");
 
-  if (fixRed || every) suiteAfter(merged, branch, say, red);
   return after({ branch, member, board, merged, id, say });
 }
 
 /** An S card's merge (T104): no decide or look; the PM's recorded review at the head and the real diff stand for them. */
-function small(branch, { memberArg, words, fixRed, red, say, flagKind, tags }) {
+function small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, settle }) {
   const tier = branchTier(branch);
   if (tier !== "S") throw new Stop(`guard: no decide or look named, and ${branch} isn't an S card's branch (${tier ? `tier ${tier}` : "no single tier in taken.json"}): merge it with its decide or look`);
   const review = reviewOf(branch);
@@ -388,7 +497,9 @@ function small(branch, { memberArg, words, fixRed, red, say, flagKind, tags }) {
   const sha = fullHead(branch);
   if (!sha) throw new Stop(`guard: no branch ${branch}`);
   const head = sha.slice(0, 10);
-  if (review.head.length < 7 || !sha.startsWith(review.head)) {
+  const atReview = review.head.length >= 7 && sha.startsWith(review.head);
+  if (mode === "check" && !atReview && readHeld().some(h => h.branch === branch && (h.back || h.fixing))) throw new Held(`guard: ${branch} moved after its send-back (${head}); it lands once the reviewer passes its fix (ringmaster reviewed ${branch} ${head})`);
+  if (mode !== "landed" && !atReview) {
     const log = tryGit("log", "--oneline", "--no-decorate", `${review.head}..${sha}`).split("\n").filter(Boolean);
     throw new Stop(`guard: ${branch} has moved since its review (${review.head.slice(0, 10)} → ${head}${log.length ? `: ${log.slice(0, 5).join("; ")}` : ""}); review the new head and record it again`);
   }
@@ -397,14 +508,24 @@ function small(branch, { memberArg, words, fixRed, red, say, flagKind, tags }) {
   const diff = diffOf(sha);
   const why = notSmall(diff, Math.max(1, codes.length));
   if (why.length) throw new Stop(`guard: ${branch} isn't a small fix: ${why.join("; ")}. Post a merge decide (with "branch") and merge with its id`);
-  const on = tryGit("symbolic-ref", "--short", "HEAD");
-  if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
-  const ignored = cleanCheckout(sha);
+  if (mode === "direct") {
+    const on = tryGit("symbolic-ref", "--short", "HEAD");
+    if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
+  }
+  const ignored = mode === "direct" ? cleanCheckout(sha) : "";
   // T163: an S merge has no decide or look to carry the kind, so the flag gives it (one kind for every fix in a batch)
   if (!flagKind) throw new Stop(`guard: an S merge needs its done line's kind: give --fix, --feature or --breaking (one for every fix in the branch). ${NO_KIND}`);
   // T180: a fix's area from its flag (one for every fix in the branch)
   const repair = areaFor(flagKind, tags);
-  const pr = prGate(branch, sha);
+  let pr = null;
+  if (mode === "landed") pr = readPrs()[branch]?.number ? readPrs()[branch] : null;
+  else try { pr = prGate(branch, sha); }
+  catch (e) {
+    if (mode === "check" && e.failed) throw new Back(e.message);
+    if (!e.pending || mode === "direct") throw e;
+    if (mode === "check") throw new Held(e.message);
+    say(`${e.message}: it waits in the landing queue until they pass`);
+  }
   say(`guard: ${branch} (S) is at its reviewed head ${head}; ${diff.length} file${diff.length === 1 ? "" : "s"}, ${diff.reduce((n, d) => n + d.lines, 0)} lines${dropped.length ? `; dropped by the review: ${dropped.join(", ")}` : ""}${ignored}`);
 
   // each fix's words: its first commit's subject, else its card
@@ -422,10 +543,14 @@ function small(branch, { memberArg, words, fixRed, red, say, flagKind, tags }) {
   });
   const title = fixes.length === 1 ? fixes[0].plain : `small fixes: ${fixes.map(f => f.plain).join("; ")}`;
   const msg = `Merge ${branch.split("/").pop()}: ${title} (${codes.join(", ")})\n\n${CONFIG.commitTrailer ?? TRAILER}`;
-  gitMerge(msg, sha);
-  const merged = git("rev-parse", "--short=10", "HEAD");
-  say(`merge: ${branch} merged into main at ${merged} (its reviewed commit ${head})`);
-  if (pr) for (const l of landed(branch, `Merged on the PM's review (D-T104, an S fix reviewed at ${review.head.slice(0, 10)}); merged into main at ${merged}`)) say(l);
+  const settled = settle(sha, msg, codes, `${branch} (S) reviewed at ${review.head.slice(0, 10)}`);
+  if (settled) return settled;
+  let merged;
+  if (mode === "landed") { merged = git("rev-parse", "--short=10", landedAt); say(`merge: ${branch} landed on main at ${merged} (its reviewed commit ${head}), tested with the cards beside it (the landing queue)`); }
+  else { gitMerge(msg, sha); merged = git("rev-parse", "--short=10", "HEAD"); say(`merge: ${branch} merged into main at ${merged} (its reviewed commit ${head})`); }
+  for (const l of mergeChanges(projectPaths(PROJECT), codes, mode === "landed" ? { at: landedAt } : {})) say(l);
+  dropHeld(branch);
+  if (pr) for (const l of landed(branch, `Merged on the PM's review (D-T104, an S fix reviewed at ${review.head.slice(0, 10)}); ${mode === "landed" ? "landed on main through the landing queue, the whole suite passing," : "merged into main"} at ${merged}`)) say(l);
   say(`answer: none (an S merge on the PM's review at ${review.head})`);
 
   const board = readBoardFile();
@@ -436,6 +561,7 @@ function small(branch, { memberArg, words, fixRed, red, say, flagKind, tags }) {
   if (member) setNow(board, member, null);
   writeBoardFile(board);
   const marked = finishTaken(codes, "merge");
+  snapRounds(marked);
   // each fix's repair on the metrics log (T180)
   const logged = repair.area ? fixes.filter((f, i) => append(DATA, () => repairEvent(lines[i], f.code, { ...repair, category: categoryOf(f.code) }))).length : 0;
   say(`done: ${lines.join(" | ")}${marked.length ? `; finished: ${marked.join(", ")}` : ""}${logged ? `; ${logged === 1 ? "repair" : `${logged} repairs`} logged (${repair.area})` : ""}`);
@@ -446,9 +572,62 @@ function small(branch, { memberArg, words, fixRed, red, say, flagKind, tags }) {
   delete reviews[branch];
   writeJson(`${STATE}/reviewed.json`, reviews);
 
-  // every S merge gets the whole suite after it (T104 review): the member ran only the touched tests
-  suiteAfter(merged, branch, say, red);
   return after({ branch, member, board, merged, id: codes.join(", "), say });
+}
+
+/**
+ * A concept's merge (T508): branch knowledge/<slug>, made by `ringmaster concept save` from the designer's Save, which is
+ * the go (the designer, 2026-12-06: "save is ok"; no merge ask). Its Save is in concepts.json at this exact head, and its
+ * diff is that one file (D-T508save), so no suite before or after; the PR gate and private-name check as any merge.
+ */
+function concept(branch, { say, flagKind, memberArg, words }) {
+  if (flagKind || memberArg || words !== undefined) throw new Stop(`guard: a concept's merge (${branch}) takes no kind, --member or --done: it writes no done line. Nothing was merged`);
+  const slug = CONCEPT_BRANCH.exec(branch)[1];
+  const sha = fullHead(branch);
+  if (!sha) throw new Stop(`guard: no branch ${branch}`);
+  // the Save recorded at this exact head (with two Saves under one slug, the one the branch is at)
+  const save = saveAt(DATA, branch, sha);
+  if (!save) {
+    const any = Object.entries(readSaves({ data: DATA })).filter(([, s]) => s?.slug === slug && s.branch?.name === branch && !s.saved);
+    if (!any.length) throw new Stop(`guard: no Save waits on ${branch} (concepts.json): the designer's Save on the board is a concept's go; ringmaster concept save makes its branch`);
+    throw new Stop(`guard: ${branch} is at ${sha.slice(0, 10)}, but no Save is at that head (${any.map(([id, s]) => `${id} at ${String(s.branch.commit).slice(0, 10)}`).join(", ")}): run ringmaster concept save again`);
+  }
+  const file = conceptDiff(PROJECT, `main...${sha}`);
+  if (file !== `knowledge/${slug}.md`) throw new Stop(`guard: ${branch} changes more than knowledge/${slug}.md (git diff main...${branch}), so it isn't a concept's merge: give it a decide`);
+  const on = tryGit("symbolic-ref", "--short", "HEAD");
+  if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
+  const ignored = cleanCheckout(sha);
+  const pr = prGate(branch, sha);
+  say(`guard: ${branch} is at its Save's head ${sha.slice(0, 10)} (${save[0]}, from ${save[1].question ?? "a Brainstorm"}); ${file} only${ignored}`);
+
+  const title = titleOf(tryGit("show", `${sha}:${file}`)) || slug;
+  gitMerge(`Merge ${branch}: the concept ${title} (${[save[0], save[1].question].filter(Boolean).join(", ")})\n\n${CONFIG.commitTrailer ?? TRAILER}`, sha);
+  const merged = git("rev-parse", "--short=10", "HEAD");
+  say(`merge: ${branch} merged into main at ${merged}`);
+  markSaved(DATA, save[0], { at: new Date().toISOString(), rel: file, file: path.join(PROJECT, file), commit: merged });
+  if (pr) for (const l of landed(branch, `Saved by the designer on the board (${save[0]}: Save is the go, D-T508save); merged into main at ${merged}`)) say(l);
+  say("answer: none (a concept's Save)");
+  say("done: none for a concept");
+  logPm(`Merged ${branch}: the concept ${title}`, "merged");
+  // D-T508save: no landing queue and no whole suite for docs the suite doesn't read
+  say(`suite: not run: the merge changed ${file} only (D-T508save)`);
+  return after({ branch, member: undefined, board: readBoardFile(), merged, id: save[0], say });
+}
+
+/** T472: a last stats round, ending now, for each finished card that has stats: a detached `stats.mjs snap` each, its
+ *  output and any error dropped, so the merge says and waits for nothing. T475: then one detached `stats.mjs replies`,
+ *  the same way, adding the replies since the last run to the ledger (it does nothing until the PM has built one). */
+function snapRounds(codes) {
+  const until = new Date().toISOString();
+  const detached = (args) => {
+    try {
+      const p = spawn(process.execPath, [`${here}/stats.mjs`, ...args], { detached: true, stdio: "ignore", env: process.env, cwd: PROJECT });
+      p.on("error", () => {});
+      p.unref();
+    } catch {}
+  };
+  for (const c of codes) if (fs.existsSync(`${DATA}/stats/${c}.json`)) detached(["snap", c, "--source", "merge", "--until", until]);
+  detached(["replies", "--after-merge"]);
 }
 
 /**
@@ -468,21 +647,6 @@ function watchChange(codes, merged, say) {
     }
     if (said.length) say(`watch: ${said.join("; ")}; compared on ${new Date(when.getTime() + WATCH_DAYS * 86_400_000).toISOString().slice(0, 10)}`);
   } catch (e) { say(`watch: not kept (${e instanceof Error ? e.message : e})`); }
-}
-
-/** Whether the project's config asks for the suite after every merge (T342): `"suiteAfter": "every"`; unset is false,
- *  anything else a Stop, so a misspelt setting never merges as if it were off. */
-function suiteEvery() {
-  const v = CONFIG.suiteAfter;
-  if (v === undefined || v === null) return false;
-  if (v === "every") return true;
-  throw new Stop(`guard: the project config's suiteAfter is ${JSON.stringify(v)}; the only setting is "every" (the suite after every merge), or leave it out (after S and --fix-red merges only). Nothing was merged`);
-}
-
-/** The suite on main after this merge (T104): started in the background through ringmaster heavy. */
-function suiteAfter(merged, branch, say, red) {
-  const r = startSuite({ commit: merged, after: branch });
-  say(`suite: started on main at ${merged}, after the merge (${r.label}; ${red ? `main is red since run ${red.id}: green clears it` : "a red result holds every further merge"})`);
 }
 
 /** Whether merge commit `merged` changed anything under site/ (against its first parent, main before the merge) and
@@ -526,8 +690,9 @@ function after({ branch, member, board, merged, id, say }) {
   // the new done line into a planned version (D318)
   const rp = spawnSync("node", [`${here}/release.mjs`, "plan"], { encoding: "utf8", env: process.env });
   if (rp.status !== 0) throw new Stop(`release: ringmaster release plan failed: ${(rp.stderr || rp.stdout).trim().split("\n")[0]} (the merge, answer and done line stand)`);
-  // the plan's first line, and the version it readied by itself, if any (T100: "Cut <v>" is then in Your work)
-  const out = rp.stdout.trim().split("\n").map(l => l.trim()), readied = out.find(l => / all its work has landed/.test(l));
+  // the plan's first line, and the version it readied by itself, if any (T100: "Cut <v>" is then in Your work), or
+  // couldn't ready because its Mac run didn't start (T511)
+  const out = rp.stdout.trim().split("\n").map(l => l.trim()), readied = out.find(l => / all its work has landed| could be ready, but stays planned/.test(l));
   say(`release: ${out.find(Boolean) ?? "planned"}${readied ? `; ${readied}` : ""}`);
 
   // 6. sync
@@ -566,11 +731,72 @@ function after({ branch, member, board, merged, id, say }) {
   return told;
 }
 
+/**
+ * Lands a batch the queue tested green (T517; core/suite.mjs runs it under merge.lock): each card's guard again (the
+ * queue's --check), the batch merged onto main as it is now, and only on the fingerprint tested (`fp`: a board commit
+ * meanwhile keeps it; other code is an Again, and the batch runs again); then main fast-forwards to it in the checkout,
+ * and each card's merge finishes (--landed). A card whose finish stops is said; its code is on main.
+ */
+export function landBatch(fp, branches, say = console.log) {
+  if (sessionRole()) throw new Stop(`land: _ff is the landing queue's runner's alone (it moves main to a tested batch): refused from ${sessionRole()}; nothing landed`);
+  if (!hasPassed(fp)) throw new Stop(`land: fingerprint ${String(fp).slice(0, 12)} hasn't passed the whole suite (no landing-passed.json entry): nothing landed`);
+  const q = readHeld();
+  const cards = branches.map(b => q.find(h => h.branch === b));
+  if (cards.some(c => !c)) throw new Again(`land: ${branches.filter((b, i) => !cards[i]).join(", ")} left the landing queue meanwhile: the batch runs again without ${cards.filter(c => !c).length === 1 ? "it" : "them"}`);
+  const ready = cards.map(h => {
+    let c;
+    try { c = merge([...h.args, "--check"], () => {}); }
+    catch (e) { if (e instanceof Stop) throw new Again(`land: ${h.branch} can't land now (${e.message}): the batch runs again`); throw e; }
+    return { ...h, sha: c.sha, msg: c.msg };
+  });
+  const on = tryGit("symbolic-ref", "--short", "HEAD");
+  if (on !== "main") throw new Stop(`land: the main checkout is on ${on || "a detached head"}, not main: nothing landed`);
+  const { tip, merged, conflicts } = chain(git("rev-parse", "main"), ready);
+  if (conflicts.length) throw new Again(`land: main moved, and ${conflicts.map(c => c.card.branch).join(", ")} now conflict${conflicts.length === 1 ? "s" : ""} with it: the batch runs again`);
+  if (fingerprint(tip) !== fp) throw new Again(`land: main moved to other code since the run (not only board files): the batch runs again on it`);
+  const ignored = cleanCheckout(tip);
+  const r = spawnSync("git", ["-C", PROJECT, "merge", "--ff-only", "-q", tip], { encoding: "utf8" });
+  if (r.status !== 0) throw new Stop(`land: git merge --ff-only failed: ${gitSaid(r)}; nothing landed`);
+  tryGit("update-ref", "-d", "refs/landing/tip");
+  say(`land: main fast-forwarded to ${tip.slice(0, 10)}: ${merged.map(m => heldNameOf(m.card)).join(", ")}${ignored}`);
+  const landed = [];
+  for (const m of merged) {
+    try { merge([...m.card.args, "--landed", m.commit], say); landed.push(...codesOf(m.card)); }
+    catch (e) {
+      if (!(e instanceof Stop)) throw e;
+      dropHeld(m.card.branch);
+      say(`land: ${m.card.branch} is on main at ${m.commit.slice(0, 10)}, but its merge stopped at ${e.message}: finish the rest by hand`);
+      landed.push(...codesOf(m.card));
+    }
+  }
+  say(`landed: ${landed.join(", ")}`);
+  return landed;
+}
+/** The session that may not run the landing queue's own steps (_ff, --landed): "the PM's session", "a member's session", or "". */
+const sessionRole = () => (process.env.RINGMASTER_PM === "1" ? "the PM's session" : memberMarked() ? "a member's session" : "");
+const isAncestor = (a, b) => spawnSync("git", ["-C", PROJECT, "merge-base", "--is-ancestor", a, b]).status === 0;
+const heldNameOf = (h) => `${codesOf(h).join(", ")}${h.id ? ` (${h.id})` : ""}`;
+
+/** `ringmaster land <ID> --direct` (T517): the designer's escape hatch: the queued card whose codes, decide or look, or
+ *  branch is `code` merges now, without the whole suite. Refused from the PM's session and members' (merge's guard). */
+export function landDirect(argv, say = console.log) {
+  const [code, ...rest] = argv;
+  if (!code || rest.length !== 1 || rest[0] !== "--direct") throw new Stop("usage: ringmaster land <ID> --direct   (the designer's: a queued card merges now, without the whole suite)");
+  const h = readHeld().find(x => x.branch === code || x.id === code || codesOf(x).includes(code));
+  if (!h) throw new Stop(`guard: ${code} isn't in the landing queue (ringmaster suite status lists it). ${NO_KIND}`);
+  return merge([...h.args, "--direct"], say);
+}
+
 if (isMain(import.meta.url)) {
   needProject();
-  try { merge(process.argv.slice(2)); }
+  const [cmd, ...rest] = process.argv.slice(2);
+  try {
+    if (cmd === "_ff") landBatch(rest[0], rest.slice(1));
+    else if (cmd === "_direct") landDirect(rest);
+    else merge(process.argv.slice(2));
+  }
   catch (e) {
-    if (e instanceof Stop) { console.error(`ringmaster merge stopped at ${e.message}`); process.exit(e instanceof Held ? 4 : e.message.startsWith("usage") ? 2 : 1); }
+    if (e instanceof Stop) { console.error(`ringmaster merge stopped at ${e.message}`); process.exit(e instanceof Held ? 4 : e instanceof Again ? 3 : e instanceof Back ? 5 : e.message.startsWith("usage") ? 2 : 1); }
     throw e;
   }
 }

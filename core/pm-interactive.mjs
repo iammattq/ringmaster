@@ -48,7 +48,10 @@ export function formatBellLine(b, items = {}) {
         : `${b.who} asks: "${String(b.text ?? "").trim()}". Answer with ringmaster reply ${b.who} "<answer>".`;
     case "nudge": return `The designer nudged ${b.id}: start it next, as soon as a member is free, and post when it starts or why it can't yet.`;
     case "release-prep": return `The designer asked you to prep the next release (${b.version}). See ringmaster guide release. Run ringmaster release plan, then if needed ringmaster release ready ${b.version}.`;
-    case "release-go": return `The designer said go on ${b.version}. See ringmaster guide release. Run its tag command, then ringmaster release tagged ${b.version}.\n${b.command ?? ""}`;
+    case "release-go": return b.mac
+      // T511 r1: its Mac run is going: no tag until it passes, when the check-in rings the tag command
+      ? `The designer said go on ${b.version}. See ringmaster guide release. Don't tag yet: its Mac run is going (${b.mac}); the check-in rings the tag command when it passes. A fail is a fix card, then ringmaster release plan ${b.version} <its card> once it lands.`
+      : `The designer said go on ${b.version}. See ringmaster guide release. Run its tag command, then ringmaster release tagged ${b.version}.\n${b.command ?? ""}`;
     case "deploy-go": return `The designer said deploy ${b.version}. See ringmaster guide release. Run:\n${b.command ?? ""}`;
     case "held-merge": return String(b.text ?? "").trim();
     case "run-verify-failed": return `The designer's Done on a run item didn't check out: ${String(b.text ?? "").trim()}.`;

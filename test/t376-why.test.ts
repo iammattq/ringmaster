@@ -1,5 +1,5 @@
-// T376: `ringmaster reply --back --why <why>` writes why the work went round on its back event (review when not given,
-// with a note); the harness's rebase notice for a conflict logs a back-like event with why conflict, kept out of the
+// T376: `ringmaster reply --back --why <why>` writes why the work went round on its back event (T467: required, a
+// send-back without it refused); the harness's rebase notice for a conflict logs a back-like event with why conflict, kept out of the
 // PM's send-backs.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -23,12 +23,16 @@ describe("reply --back --why", () => {
     expect(r.stdout).not.toContain("No --why");
     expect(events()).toEqual([expect.objectContaining({ kind: "back", code: "T376", member: "eng3", why: "pictures" })]);
   });
-  it("logs review when --why is missing, and says so in one line", () => {
+  it("refuses a send-back with no --why (T467): exit 2, the list and an example, nothing recorded", () => {
     done("eng3", "feature/t376-x");
+    const before = fs.readFileSync(data("inbox/eng3.jsonl"), "utf8");
     const r = reply("--back", "eng3", "fix the tag");
-    expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("No --why given, so it's logged as review (--why review|conflict|pictures|designer|checks).");
-    expect(events()[0].why).toBe("review");
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("review, conflict, pictures, designer, checks");
+    expect(r.stderr).toContain("--why review");
+    expect(r.stderr).toContain("Nothing recorded");
+    expect(events()).toEqual([]);
+    expect(fs.readFileSync(data("inbox/eng3.jsonl"), "utf8")).toBe(before);
   });
   it("takes each why on the list and refuses anything else, or --why without --back, logging nothing", () => {
     expect(BACK_WHY).toEqual(["review", "conflict", "pictures", "designer", "checks"]);

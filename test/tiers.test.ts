@@ -1,5 +1,5 @@
 // T104: process by tier. Tiers set at take, the light path for small fixes (team without the template, `reviewed`,
-// `merge` with no decide), batches, the suite after an S merge and its red hold, Touches holds, at most two
+// `merge` with no decide), batches, Touches holds, at most two
 // non-overlapping H cards at a time. Run as the CLI runs them against a scratch project and its git repo.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -273,7 +273,7 @@ describe("the light path: team and reviewed (T104 step 2)", () => {
     expect(args).toContain(`then ${data("tasks/T120-small.md")}, then ${data("tasks/T121-small.md")} (your 2 small fixes, a batch)`);
   });
 
-  it("reviewed records the PM's pass at the branch's head; refuses a member, another head, and a card that isn't S", () => {
+  it("reviewed records the PM's pass at the branch's head, any tier (T487); refuses a member, another head, and --drop off an S batch", () => {
     write(data("taken.json"), [{ id: "T130", text: "x", at: "t", tier: "S" }, { id: "T131", text: "y", at: "t", tier: "L" }]);
     const t = member("eng1", "fix/t130-x");
     commit(t, "board/src/a.tsx", lines(10, "b"), "T130: the fix");
@@ -284,14 +284,19 @@ describe("the light path: team and reviewed (T104 step 2)", () => {
     expect(ok.code, ok.err).toBe(0);
     expect(ok.out).toContain(`reviewed: fix/t130-x at ${h}`);
     expect(read(state + "/reviewed.json")["fix/t130-x"].head).toBe(gitIn(t, "rev-parse", "HEAD"));
-    member("eng2", "feature/t131-y");
-    expect(run("reviewed", ["feature/t131-y", head(path.join(team, "eng2"))]).err).toContain("isn't an S card's branch (tier L)");
+    // an L card's pass is recorded too (pr open needs it with suiteOncePerCard, T487); merge still wants its decide
+    const t2 = member("eng2", "feature/t131-y");
+    commit(t2, "board/src/b.tsx", lines(10, "c"), "T131 step 1: the thing");
+    const l = run("reviewed", ["feature/t131-y", head(t2)]);
+    expect(l.code, l.err).toBe(0);
+    expect(l.out).toContain("open its PR (ringmaster pr open feature/t131-y), then its look or merge decide");
+    expect(read(state + "/reviewed.json")["feature/t131-y"].head).toBe(gitIn(t2, "rev-parse", "HEAD"));
+    expect(run("reviewed", ["feature/t131-y", head(t2), "--drop", "T131"]).err).toContain("--drop is for an S batch, and feature/t131-y isn't an S card's branch (tier L)");
   });
 });
 
-describe("the S merge, its guard and the suite after it (T104 steps 3 and 5)", () => {
+describe("the S merge and its guard (T104 step 3; the suite after it went in T517)", () => {
   const merge = (args: string[], extra: Record<string, string> = {}) => run("merge", [...args, "--feature"], { ...PM, RINGMASTER_SUITE_ON: "laptop", ...extra });
-  // every S merge starts the suite after it: a stand-in that passes at once
   beforeEach(() => write(data("config.json"), { name: "proj", dataDir: ".ringmaster", suite: "true" }));
   /** An S card T<n> on fix/t<n>, committed in eng<n>'s worktree; returns the worktree. */
   function sCard(n: number, file = "board/src/a.tsx", body = lines(10, `f${n}`), name = `eng${n}`) {
@@ -301,21 +306,6 @@ describe("the S merge, its guard and the suite after it (T104 steps 3 and 5)", (
     commit(t, file, body, `T${n}: fix number ${n}`);
     return t;
   }
-  const suiteState = async (want: string) => {
-    for (let i = 0; i < 100; i++) {
-      const s = fs.existsSync(state + "/main-suite.json") ? read(state + "/main-suite.json") : null;
-      if (s?.state === want) return s;
-      await new Promise(r => setTimeout(r, 100));
-    }
-    return read(state + "/main-suite.json");
-  };
-  /** The watch.json run ids once `ok` holds of them (T245): the suite writes main-suite.json first, watch.json after. */
-  const watchIds = async (ok: (ids: string[]) => boolean) => {
-    const ids = () => fs.existsSync(data("watch.json")) ? read(data("watch.json")).runs.map((x: { id: string }) => x.id) : [];
-    for (let i = 0; i < 100 && !ok(ids()); i++) await new Promise(r => setTimeout(r, 100));
-    return ids();
-  };
-
   it("an S card merges at its reviewed head with no decide; with no review, or a moved head, it's refused", () => {
     const t = sCard(140, "src/x.ts");
     expect(merge(["fix/t140"]).err).toContain("fix/t140 has no recorded review");
@@ -328,7 +318,6 @@ describe("the S merge, its guard and the suite after it (T104 steps 3 and 5)", (
     const ok = merge(["fix/t140"]);
     expect(ok.code, ok.err).toBe(0);
     expect(ok.out).toContain("answer: none (an S merge");
-    expect(ok.out).toContain("suite: started on main at");
     // the review recorded the whole sha, and what merged is that commit
     const sha = git("rev-parse", "fix/t140");
     expect(read(state + "/reviewed.json")).toEqual({});
@@ -416,52 +405,6 @@ exec "${real}" "$@"
     expect(read(data("next.json")).find((x: { id: string }) => x.id === "T161").category).toBe("fix");
   });
 
-  it("every S merge starts the suite; red holds every merge until a --fix-red merge's suite is green", { timeout: 30_000 }, async () => {
-    write(data("config.json"), { name: "proj", dataDir: ".ringmaster", suite: "false" });
-    const t = sCard(170);
-    run("reviewed", ["fix/t170", head(t)]);
-    const ok = merge(["fix/t170"]);
-    expect(ok.code, ok.err).toBe(0);
-    expect(ok.out).toContain("suite: started on main at");
-    const red = await suiteState("red");
-    expect(red.state).toBe("red");
-    expect(await watchIds(ids => ids.includes("W-main-red"))).toContain("W-main-red");
-    // main going red is one incident on the metrics log (T180), written after watch.json
-    const incidents = () => fs.existsSync(data("metrics/events.jsonl")) ? fs.readFileSync(data("metrics/events.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(e => e.kind === "incident") : [];
-    for (let i = 0; i < 100 && !incidents().length; i++) await new Promise(r => setTimeout(r, 100));
-    expect(incidents()).toEqual([expect.objectContaining({ area: "harness", what: `main red: main suite after fix/t170 at ${red.commit} (run ${red.id})` })]);
-    // the next merge is held, naming the run
-    const f = sCard(171);
-    run("reviewed", ["fix/t171", head(f)]);
-    const held = merge(["fix/t171"]);
-    expect(held.code).toBe(1);
-    expect(held.err).toContain(`main is red: run ${red.id} (main suite after fix/t170`);
-    // the designer's rerun is refused from the PM's session
-    expect(run("suite", ["run"]).err).toContain("the PM runs no suites");
-    // the fix merges with --fix-red; its suite, green, clears the red
-    write(data("config.json"), { name: "proj", dataDir: ".ringmaster", suite: "true" });
-    const fix = merge(["fix/t171", "--fix-red"]);
-    expect(fix.code, fix.err).toBe(0);
-    expect(fix.out).toContain(`main is red since run ${red.id}: green clears it`);
-    expect((await suiteState("green")).state).toBe("green");
-    expect(await watchIds(ids => !ids.includes("W-main-red"))).not.toContain("W-main-red");
-  });
-  it("an older run's red never overwrites a newer run's green", { timeout: 30_000 }, async () => {
-    write(data("config.json"), { name: "proj", dataDir: ".ringmaster", suite: "sleep 1; false" });
-    const commitNow = git("rev-parse", "--short=10", "main");
-    write(state + "/main-suite.json", { id: "old", label: "main suite after fix/a", commit: commitNow, after: "fix/a", state: "running", at: "t", log: dir + "/old.log" });
-    const p = spawn("node", [CORE + "/suite.mjs", "_run", "old"], { env: env({ RINGMASTER_SUITE_ON: "laptop" }), cwd: repo, stdio: "ignore" });
-    const ended = new Promise(r => p.on("exit", r));
-    // a newer run started and finished green while the old one still runs
-    await new Promise(r => setTimeout(r, 300));
-    const green = { id: "new", label: "main suite after fix/b", commit: commitNow, after: "fix/b", state: "green", at: "t", ended: "t", log: dir + "/new.log" };
-    write(state + "/main-suite.json", green);
-    await ended;
-    expect(read(state + "/main-suite.json")).toEqual(green);
-    // nor is it an incident (T180)
-    expect(fs.existsSync(data("metrics/events.jsonl"))).toBe(false);
-    expect(fs.existsSync(data("watch.json")) ? read(data("watch.json")).runs.map((x: { id: string }) => x.id) : []).not.toContain("W-main-red");
-  });
 });
 
 describe("Touches holds (T104 step 6)", () => {

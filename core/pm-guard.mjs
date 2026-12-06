@@ -27,6 +27,7 @@ import { ASK_FRAME, askPhrase, filedThisTurn, offTopic } from "./pm-asks.mjs";
 import { refreshPmLine } from "./board/pm-line.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
 import { refused } from "./metrics-events.mjs";
+import { poolNames, poolSize, poolSource } from "./pool.mjs";
 let input = {};
 try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
 // Only the PM: `ringmaster pm` sets RINGMASTER_PM=1 (and RINGMASTER_PROJECT, the data's root), whatever folder the session is in.
@@ -70,8 +71,8 @@ const refuse = (rule, text) => { why.push(text); rules.push(rule); };
   for (const e of [].concat(readJson(`${STATE}/bell-pending.json`, []) ?? [])) for (const [id, t] of e?.act?.answers ?? []) pending[id] = { t, at: e.at };
   const given = readJson(ANSWERS, {}) ?? {};
   const fresh = at => Date.now() - Date.parse(at) < 30 * 60_000;
-  // a merge held for green (T156, STATE/held-merges.json) on this very answer is the harness's until main is green:
-  // clearing it would refuse the held merge's --expect
+  // a card in the landing queue (T517, STATE/held-merges.json) on this very answer is the harness's until it lands:
+  // clearing it would refuse the queued merge's --expect
   const waiting = {};
   for (const h of [].concat(readJson(`${STATE}/held-merges.json`, []) ?? [])) {
     const a = h?.answers ?? (h?.id && Array.isArray(h.args) ? { [h.id]: h.args[h.args.indexOf("--expect") + 1] } : {});
@@ -188,7 +189,32 @@ function liveMember() {
   // taken nor held again with new words since. Raised at every stop until one of those; nothing starts it itself (D-T116)
   const ready = held.some(x => x.hold.after?.length) ? readyHolds(list, holdFacts()).filter(r => !r.reheld) : [];
   if (ready.length) refuse("hold-ready", `${ready.length === 1 ? "A held card is" : "Held cards are"} ready, their blockers done: ${ready.map(r => `${r.id ?? JSON.stringify(r.item.text)} (${r.blockers.map(blockerWords).join("; ")}): ${startWords(r)}`).join("; ")}. Start each now, or hold it again with a new reason if it must still wait: ${ready.some(r => r.item.hold.merged) && !ready.every(r => r.item.hold.merged) ? `ringmaster next hold <id> "<reason>" --after <ids> (add --merged on ${ready.filter(r => r.item.hold.merged).map(r => r.id).join(", ")}, as now)` : `ringmaster next hold <id> "<reason>" --after <ids>${ready.every(r => r.item.hold.merged) ? " --merged" : ""}`}.`);
+  // no idle member beside a startable card (T515): while a pool member sits idle, a hold must name the card whose code
+  // it needs (--after); "step 3 of 5" or "after the look" isn't one. A --merged hold whose blockers are all done stacks
+  // on their branches and starts instead of waiting for the merge. The automatic holds (Touches overlap, one H card) stand.
+  const idle = idleMembers();
+  if (idle.length && held.length) {
+    // a hold on the designer or a release (its reason names a decide or look, "D-T501base", or a version, "v0.38.0")
+    // waits on what no member can speed: it stands
+    const outside = (x) => /\b[DL]-[A-Za-z0-9]+|\bv\d+\.\d+/.test(String(x.hold.reason ?? ""));
+    const loose = held.filter(x => !x.hold.after?.length && !outside(x));
+    // a --merged hold whose reason names a decide or version (T515 round 2): it waits on that too, so it stands as well
+    const merged = held.filter(x => x.hold.merged && x.hold.after?.length && !outside(x));
+    const stack = merged.length ? readyHolds(merged.map(x => ({ ...x, hold: { ...x.hold, merged: false } })), holdFacts()) : [];
+    const name = (x) => x.id ?? JSON.stringify(x.text);
+    const words = [...loose.map(x => `${name(x)} ("${String(x.hold.reason ?? "").slice(0, 80)}": no --after)`), ...stack.map(r => `${name(r.item)} (waits for ${r.blockers.map(blockerWords).join("; ")} to merge: stack it)`)];
+    if (words.length) refuse("idle-beside-held", `${idle.join(", ")} ${idle.length === 1 ? "is" : "are"} idle while ${words.length === 1 ? "a held card names" : "held cards name"} no code it waits for: ${words.join("; ")}. Start each now (ringmaster next take <id>; stacked on its blocker's branch with ringmaster team … --base <branch>), or, if it needs another card's code, hold it on that card: ringmaster next hold <id> "<reason>" --after <ids>.`);
+  }
   staleBoard(waiting.length > 0);
+}
+/** The pool members idle on the board (T515): a row with no now and no park. A pool name with no row isn't counted:
+ *  the team hasn't opened it. */
+function idleMembers() {
+  try {
+    const names = new Set(poolNames(poolSize(poolSource(), () => {})));
+    const rows = (readJson(BOARD, {}).people ?? []).filter(p => names.has(String(p?.who ?? "").split(" ")[0]));
+    return [...new Set(rows.filter(p => !String(p?.now ?? "").trim() && !p?.park).map(p => String(p.who).split(" ")[0]))];
+  } catch { return []; }
 }
 // The look gate: no look on the board that wasn't checked against its target at its branch's head.
 {

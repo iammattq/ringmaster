@@ -18,6 +18,7 @@ Everything else is optional config added to `.ringmaster/config.json` as the pro
 | `pool` | How many pool members (`eng1…eng<pool>`) there are, 1 to 10, default 4. |
 | `suite` | The whole test suite, run on main after small merges. Default `pnpm test`. |
 | `allowedTools` | Extra tools members may use without asking. |
+| `memberMcp` | `true` keeps the project's MCP servers in members' sessions (Chrome stays off). Off unless set. |
 | `heavy` | The optional PC route (only with a second machine): `{"pc": "<ssh host>", "repo": "<name>", "install": "<command>"}`. |
 | `environments` | Local and live URLs shown in the board's header. |
 | `deploy` | The command that ships a tagged release (the board's Deploy button asks first; the PM runs it). |

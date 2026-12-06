@@ -2,9 +2,11 @@
 // $ and guard refusals), its metrics events (send-backs) and the stub designer's log (interventions). T461: the PM's own
 // work apart (pmMeasures: its turns, its wakes by trigger, its tokens and $) and the members' tokens and $ (teamMeasures).
 // The transcripts stay in Claude's folder after the scratch project is removed (~/.claude/projects/<the run's trees>).
+// T470: both sides also give their $ per model, their $ by token kind, the same replies priced as all Opus, the context
+// each reply read (median and p90) and what their main threads ran on (stats.ranOn): see sideMeasures.
 import fs from "node:fs";
 import path from "node:path";
-import { measure, sessions, transcriptDir } from "../stats.mjs";
+import { measure, PRICES, ranOn, replyCost, sessions, transcriptDir } from "../stats.mjs";
 import { eventsFile } from "../metrics-events.mjs";
 import { WAKES, wakeOf } from "../metrics.mjs";
 
@@ -56,21 +58,87 @@ export function transcriptMeasures(trees, { from, to, root, dirs } = {}) {
 /** Tokens as the eval counts them: `in` every prompt token read (input, cache write and cache read), `out` the output. */
 export const tokensOf = (t) => ({ in: (t.input ?? 0) + (t.cacheWrite ?? 0) + (t.cacheRead ?? 0), out: t.output ?? 0 });
 
+/** The token kinds a run's $ is split by (T470), and the PRICES rates each one is priced at. */
+export const KINDS = { output: ["output"], cacheWrite: ["write5m", "write1h"], cacheRead: ["read"], input: ["input"] };
+export const OPUS = "claude-opus-5-5";
+const RATES = ["input", "output", "write5m", "write1h", "read"];
+/** PRICES with every rate but `kind`'s at 0 (the fast multiplier and the long-prompt tier's threshold kept), so
+ *  stats.replyCost prices that kind alone, exactly as it prices the whole reply. */
+const only = (kind) => Object.fromEntries(Object.entries(PRICES).map(([m, p]) => {
+  const keep = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, RATES.includes(k) && !KINDS[kind].includes(k) ? 0 : v]));
+  return [m, { ...keep(p), ...(p.over ? { over: keep(p.over) } : {}) }];
+}));
+const KIND_PRICES = Object.fromEntries(Object.keys(KINDS).map(k => [k, only(k)]));
+
+/** The value at quantile `q` of the numbers (nearest rank), or null for none: p90 is quantile(xs, 0.9). */
+export function quantile(xs, q) {
+  const v = xs.filter(x => typeof x === "number" && Number.isFinite(x)).sort((a, b) => a - b);
+  return v.length ? v[Math.max(0, Math.ceil(q * v.length) - 1)] : null;
+}
+const median = (xs) => { const v = [...xs].sort((a, b) => a - b), m = v.length >> 1; return !v.length ? null : v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+const cents = (n) => (n === null ? null : Math.round(n * 100) / 100);
+
+/** The replies in `lines` between `a` and `b` (ms), each once (its last line: the final usage), as stats.measure reads
+ *  them: { message, side } (`side` a sub-agent's reply, isSidechain). */
+function replies(lines, a, b) {
+  const out = new Map();
+  for (const l of lines) {
+    const m = l.message, t = Date.parse(l.timestamp ?? "");
+    if (l.type !== "assistant" || !m?.usage || !m.model || m.model === "<synthetic>" || !(t >= a && t <= b)) continue;
+    out.set(m.id ?? l.uuid, { message: m, side: !!l.isSidechain });
+  }
+  return [...out.values()];
+}
+
 /**
- * The PM's work in its transcript folder `dir` (the scratch project's) between `from` and `to`: { turns, wakes, in, out,
- * usd }. `turns` its own replies (assistant calls, each message id once; its sub-agents' left out), `wakes` the prompts
- * that started its turns by trigger (metrics.mjs WAKES), `in`/`out` and `usd` everything it spent, its sub-agents (the
- * reviewer) included. `usd` null when a reply's model isn't priced.
+ * One side's spend (the PM's or the members') over the sessions given, between `from` and `to`: { in, out, usd,
+ * models, kinds, opusUsd, context, ran }. `models` stats.measure's split, { <model>: { usd, in, out } }; `kinds` the $
+ * by token kind (KINDS), summing to `usd`; `opusUsd` the same replies priced as Opus (model mix taken out); `context`
+ * { median, p90, replies }, the prompt each main-thread reply read (input + cache read + cache write), sub-agents'
+ * replies left out as stats.mjs's context per reply leaves them (their $ is counted); `ran` the main threads' models and efforts (stats.ranOn). A $ is null when a reply's model
+ * isn't priced.
  */
-export function pmMeasures(dir, { from, to }) {
+export function sideMeasures(all, { from, to }) {
   const a = Date.parse(from), b = Date.parse(to);
-  const turns = new Set(), wakes = Object.fromEntries(WAKES.map(k => [k, 0]));
-  let usd = 0, tin = 0, tout = 0;
-  for (const s of sessions(dir)) {
+  let usd = 0, tin = 0, tout = 0, opus = 0;
+  const models = {}, kinds = Object.fromEntries(Object.keys(KINDS).map(k => [k, 0])), ctx = [], ran = { models: {}, efforts: {} };
+  for (const s of all) {
     const m = measure(s.lines, { from: a, to: b });
     usd = m.cost === null || usd === null ? null : usd + m.cost;
     const t = tokensOf(m.tokens);
     tin += t.in; tout += t.out;
+    for (const [id, x] of Object.entries(m.models)) {
+      const k = (models[id] ??= { usd: 0, in: 0, out: 0 }), xt = tokensOf(x.tokens);
+      k.usd = x.cost === null || k.usd === null ? null : k.usd + x.cost;
+      k.in += xt.in; k.out += xt.out;
+    }
+    for (const { message: r, side } of replies(s.lines, a, b)) {
+      const u = r.usage;
+      if (!side) ctx.push((u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0));
+      for (const k of Object.keys(KINDS)) { const c = replyCost(r.model, u, KIND_PRICES[k]); kinds[k] = c === null || kinds[k] === null ? null : kinds[k] + c; }
+      const o = replyCost(OPUS, u);
+      opus = o === null || opus === null ? null : opus + o;
+    }
+    const r = ranOn(s.lines, { from: a, to: b });
+    for (const [k, n] of Object.entries(r.models)) ran.models[k] = (ran.models[k] ?? 0) + n;
+    for (const [k, n] of Object.entries(r.efforts)) ran.efforts[k] = (ran.efforts[k] ?? 0) + n;
+  }
+  for (const k of Object.values(models)) k.usd = cents(k.usd);
+  for (const k of Object.keys(kinds)) kinds[k] = cents(kinds[k]);
+  return { in: tin, out: tout, usd: cents(usd), models, kinds, opusUsd: cents(opus), context: { median: median(ctx), p90: quantile(ctx, 0.9), replies: ctx.length }, ran };
+}
+
+/**
+ * The PM's work in its transcript folder `dir` (the scratch project's) between `from` and `to`: { turns, wakes, in, out,
+ * usd, … sideMeasures }. `turns` its own replies (assistant calls, each message id once; its sub-agents' left out),
+ * `wakes` the prompts that started its turns by trigger (metrics.mjs WAKES), the rest everything it spent, its
+ * sub-agents (the reviewer) included.
+ */
+export function pmMeasures(dir, { from, to }) {
+  const a = Date.parse(from), b = Date.parse(to);
+  const turns = new Set(), wakes = Object.fromEntries(WAKES.map(k => [k, 0]));
+  const all = sessions(dir);
+  for (const s of all) {
     for (const l of s.lines) {
       const at = Date.parse(l.timestamp ?? "");
       if (!(at >= a && at <= b) || l.isSidechain) continue;
@@ -79,27 +147,19 @@ export function pmMeasures(dir, { from, to }) {
       if (w) wakes[w]++;
     }
   }
-  return { turns: turns.size, wakes, in: tin, out: tout, usd: usd === null ? null : Math.round(usd * 100) / 100 };
+  return { turns: turns.size, wakes, ...sideMeasures(all, { from, to }) };
 }
 
-/** The members' tokens and $ over the transcript folders `dirs` (the run's trees but the PM's): { in, out, usd }. */
-export function teamMeasures(dirs, { from, to }) {
-  let usd = 0, tin = 0, tout = 0;
-  for (const d of dirs) for (const s of sessions(d)) {
-    const m = measure(s.lines, { from: Date.parse(from), to: Date.parse(to) });
-    usd = m.cost === null || usd === null ? null : usd + m.cost;
-    const t = tokensOf(m.tokens);
-    tin += t.in; tout += t.out;
-  }
-  return { in: tin, out: tout, usd: usd === null ? null : Math.round(usd * 100) / 100 };
-}
+/** The members' spend over the transcript folders `dirs` (the run's trees but the PM's): sideMeasures. */
+export const teamMeasures = (dirs, { from, to }) => sideMeasures(dirs.flatMap(d => sessions(d)), { from, to });
 
 const lines = (f) => {
   try { return fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; }
 };
 
-/** Send-backs of `code` in the data folder's metrics events (`reply --back`, M2). */
-export const backs = (dataDir, code) => lines(eventsFile(dataDir)).filter(e => e.kind === "back" && e.code === code).length;
+/** Send-backs of `code` in the data folder's metrics events (`reply --back`, M2); the harness's rebase notices
+ *  (`notice`) aren't send-backs (T467). */
+export const backs = (dataDir, code) => lines(eventsFile(dataDir)).filter(e => e.kind === "back" && e.code === code && !e.notice).length;
 
 /** The stub designer's log (stub.mjs): one line per answer, `intervention: true` for each it had to make up. */
 export const interventions = (stubLog) => lines(stubLog).filter(e => e.intervention).length;

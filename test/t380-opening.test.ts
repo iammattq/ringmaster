@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import vm from "node:vm";
-import { BEATS, COPY_BEATS, HOLD_MS, INTRO_MS, OPENING_MS, OPENING_SCRIPT, SEEN_COOKIE, STAGE_AT, STAGE_BEATS, STAGE_MS } from "../site/app/ringIntro";
+import { BEATS, COPY_BEATS, HOLD_MS, INTRO_MS, OPENING_MS, OPENING_SCRIPT, SEEN_COOKIE, STAGE_AT, STAGE_BEATS, STAGE_MS } from "../site/app/ring-intro";
 import { canAsk, MEMBERS, type Member } from "../site/app/heroScript";
 
 const css = fs.readFileSync(new URL("../site/app/globals.css", import.meta.url), "utf8");

@@ -1,0 +1,55 @@
+# The private-data scan on every PR to main (T309, T321, T486, D-T486scan): what the PR brings (base..head) is checked
+# for keys, secrets and strangers' addresses (core/release-scan.mjs). "Private-data scan" is a required check name
+# (core/publish.mjs REQUIRED, and main's protection).
+# A PR can't change or switch off its own scan: pull_request_target runs this file as it is on main, not the PR's copy,
+# and the job checks out the base for the scanner and its config (.ringmaster/config.json's pushAllow). The PR's commits
+# are fetched as git objects and only read, never checked out or run; the job holds no secrets and a read-only token.
+# It runs only once it is on main: pull_request_target reads main's copy, so the PR that adds it (and the public repo's
+# first release PR with it) gets no run of it. release-check.yml's scan job, of the same name, covers those; after that
+# both run, and prChecks (core/publish.mjs checksState) passes the name only when every run of it passed.
+# Every action is pinned to a full commit (its tag in the comment): a moved tag can't change what runs.
+name: Private-data scan
+
+on:
+  pull_request_target:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-data-scan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Private-data scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # the scanner and its config come from the base: the PR's own tree is never checked out here
+      - name: Get main's scanner and history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+
+      - name: Get the PR's commits (as data, not checked out)
+        env:
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags -q origin "+refs/pull/$NUMBER/head:refs/remotes/pr/head"
+          git cat-file -e "$HEAD^{commit}"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      # what the PR brings (base..head): keys, secrets, strangers' addresses, with no machine config; private project
+      # names are the laptop's check before the push (that list is never in this repo)
+      - name: Scan what the release brings
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node core/release-scan.mjs "$BASE" "$HEAD"

@@ -58,7 +58,11 @@ describe("the rebase notice's conflict round", () => {
     const t2 = member("eng2", "feature/t119-b");
     commit(t2, "other.txt", "x", "T119: no conflict");
     commit(repo, "app.txt", "ONE\ntwo\nthree\n", "T88");
-    expect(notices(`console.log(JSON.stringify(m.rebaseNotices("T88 merged").map(t => t.name)))`)).toBe('["eng1"]');
+    const told = JSON.parse(notices(`console.log(JSON.stringify(m.rebaseNotices("T88 merged").map(t => [t.name, t.text])))`));
+    expect(told.map((t: string[]) => t[0])).toEqual(["eng1"]);
+    // T519: merge main in, never rebase
+    expect(told[0][1]).toMatch(/^main moved: T88 merged; your branch feature\/t118-a conflicts in app\.txt; merge main into your branch \(git merge main, no rebase\), fix the conflict in those files only, rerun the touched tests/);
+    expect(told[0][1]).toContain("Never rebase or force-push");
     expect(events()).toEqual([expect.objectContaining({ kind: "back", code: "T118", member: "eng1", branch: "feature/t118-a", why: "conflict", notice: "rebase" })]);
     // told once per (main head, branch head): no second notice, no second event
     notices(`m.rebaseNotices("T88 merged")`);

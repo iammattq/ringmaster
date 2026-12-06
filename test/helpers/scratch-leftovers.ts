@@ -1,5 +1,5 @@
-// Removing a scratch project whose merges started detached work (T358): an S merge starts the whole suite on main in a
-// detached process (core/suite.mjs `_run`, cwd the project), which writes into the scratch dir (state, locks, tmp) until it
+// Removing a scratch project whose merges started detached work (T358): the go starts the landing queue's runner in a
+// detached process (core/suite.mjs `_land`, T517; the suite after an S merge before it, cwd the project), which writes into the scratch dir (state, locks, tmp) until it
 // records its result, so an afterEach that removes the dir while it runs fails with ENOTEMPTY (T353 fixed t207 the same
 // way). This waits for every process working inside the dir to end, kills the groups of any that outlast the wait, then
 // removes the dir. Found by working directory (/proc/<pid>/cwd), so a test's hand-written suite record, with no process

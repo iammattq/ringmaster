@@ -59,7 +59,9 @@
 #   ringmaster checkin            the PM's timer: what changed since the last check-in, or "no change since HH:MM" (core/checkin.mjs)
 #   ringmaster merge <branch> [<D###|L###>] [--fix|--feature|--breaking] [--member <name>] [--done '<words>']   the whole merge: guard, git merge, answer, done line, now cleared,
 #                                 sync, and rebase notices to members whose branches now conflict (core/merge.mjs); the done line's
-#                                 kind from the flag, else the decide's or look's "kind" (an S merge needs the flag)
+#                                 kind from the flag, else the decide's or look's "kind" (an S merge needs the flag). Where the
+#                                 landing queue is on (T517: a devRemote, or "landing": true) the go queues the card instead,
+#                                 and it lands with the cards beside it once the whole suite passes on them together
 #   ringmaster done --fix|--feature|--breaking '<text>'   a done line on the board, of that kind (core/done.mjs)
 #   ringmaster done --edit <code> [--fix|--feature|--breaking] '<words>'   reword the done line whose final parenthetical names <code>, keeping it
 #   ringmaster show <id>                      one queue item (any kind) as JSON; its answer on stderr (core/show.mjs)
@@ -68,26 +70,39 @@
 #   ringmaster next add '<text>' [--hold "<reason>"] [--category <name>]   a queued card from the PM
 #   ringmaster next category [<n|id> <name> | --new <name> "<meaning>"]   list the categories, set a card's (queued or
 #                                 started), or add one (<data>/categories.json); take refuses a card with none (T213)
+#   ringmaster say <ID> "<text>"  the PM's reply about a card, on the card's thread (T503): its own bubble, labelled PM
+#   ringmaster concept save <project> <slug>   a concept the designer saved from a Brainstorm, into the project's
+#                                 knowledge/ (T508, core/knowledge.mjs)
 #   ringmaster reply [--back [--branch <b>]] <member> "<answer>"   answer a member's question or blocker (--back: send work back): recorded in its inbox
 #                                                         (send it with SendMessage too; core/reply.mjs)
-#   ringmaster review-ask <card> <review file> | --dry-run   the designer approves a review send-back first, where the project's
-#                                                         reviewApproval is on: posts "<card>: send back?" (--why review and pictures
-#                                                         wait on its "Send it back"; conflict, checks, designer don't; core/review-gate.mjs)
+#   ringmaster review-ask <card> <review file> [--look '<look json>' --capture <p>] | --dry-run   the designer approves a review
+#                                                         send-back first, where the project's reviewApproval is on: prints, then posts
+#                                                         "<card>: send back?" (--why review and pictures wait on its "Send it back";
+#                                                         conflict, checks, designer don't). Refuses a review not in Defects lines
+#                                                         "<where>: <problem> → <fix>" (200 characters, no markdown), and a finding
+#                                                         placed on a capture without --look (core/review-gate.mjs)
 #   ringmaster next take <n|id> [--as <ID>] [--tier S|V|L|H]   take a queued item; it keeps its card number as its task ID unless
 #                                 --as renames it; --tier sets its tier once (T104: S small, V a look, L logic, H harness)
-#   ringmaster reviewed <branch> <head> [--drop <ID>]…   the PM's diff-only review passed an S branch at that head (core/reviewed.mjs)
-#   ringmaster suite status|run   the suite on main after every S merge, and its red hold (core/suite.mjs); run is the
-#                                 designer's (a flaky red), refused from the PM
+#   ringmaster reviewed <branch> <head> [--drop <ID>]…   the PM's reviewer passed a branch at that head: an S branch merges on it; a card sent back from the landing queue lands on its fix's head with it (core/reviewed.mjs)
+#   ringmaster suite status       the landing queue (T517): the cards waiting to land, and its last round (core/suite.mjs)
+#   ringmaster land <ID> --direct the designer's escape hatch: a queued card merges now, without the whole suite;
+#                                 refused from the PM's session and from members' (core/merge.mjs)
 #   ringmaster next hold <n|id> "<reason>" | unhold <n|id>   why a queued item can't start yet (shown on its card); the PM guard wants one on every unstarted item
 #   ringmaster next unqueue <n|id> "<why>"   take a queued card off the queue unstarted, keeping why (T239)
 #   ringmaster commit "<message>" <file…>                commit files onto the project's main and push (core/pm-commit.sh)
 #   ringmaster report progress|done|blocked|question|rebased "<text>"   a member's inbox line (core/report.sh)
 #   ringmaster stats backfill [--dry] [--force]          time, tokens and cost for merged cards that have none (core/stats.mjs)
+#   ringmaster stats rounds [--dry]                      the rounds (stats/<ID>.rounds.jsonl, T472) merged and in-progress
+#                                 cards lack, from the inbox's done lines and the finish; a rounds file gets its earlier dones
+#   ringmaster stats fast [--days n] [--cards ID…] [--json]  per card: build time, done-to-merged, rounds (T515)
+#   ringmaster experiment [E1] [--json]                 experiment E1 over every registered project (core/experiments.mjs, T474):
+#                                 counts per side and tier, the override rate and the stop rule until the minimum sample;
+#                                 then send-backs per card, first pass, cost per card and the verdict
 #   ringmaster metrics bank | show <v> | backfill [--dry] [--force] the release snapshots, <data>/metrics/<v>.json (core/metrics.mjs)
 #   ringmaster eval --version <v> [--cards T154,…] [--runs 2] [--cap <$>]  the frozen cards run by a scratch team, scored
 #                                 against the last eval (core/eval/run.mjs; T183)
 #   ringmaster release status | plan [<v> <item…> [--notes "…"]] | ready <v> | tagged <v> | redate <v> [--with-next]
-#                    | publish <v> [--dry] | deploy <v>
+#                    | publish <v> [--dry] | deploy <v> | review <v> [--close]
 #                                                        the release plan (<data>/releases.json): the PM forecasts versions
 #                                                        (D278), ready puts "Cut <v>" in Your work, tagged marks it once the
 #                                                        designer's go has tagged it; nothing here tags; redate sets a
@@ -95,6 +110,8 @@
 #                                                        (--with-next: the next version's too); deploy runs
 #                                                        the config's deploy in a worktree at the tag; publish puts the tag on
 #                                                        the config's publicRepo with its GitHub release (core/release.mjs, core/publish.mjs)
+#                                                        review <v>: one CodeRabbit review of the release's whole
+#                                                        diff (T515: per-PR auto review is off); --close tidies it
 #   ringmaster decisions backfill [--dry] [--from <repo>] [--transcripts <dir>…]   the PM's recs for ledger lines from before T42 (core/decisions.mjs)
 set -euo pipefail
 self="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -623,13 +640,19 @@ case "$cmd" in
   close) [ -n "${1:-}" ] || die "usage: ringmaster close <name> [--force]"; exec node "$core/sessions.mjs" close "$@" ;;
   sessions) exec node "$core/sessions.mjs" "$@" ;;
   report) exec "$core/report.sh" "$@" ;;
+  say) exec node "$core/card-chat.mjs" say "$@" ;;
+  concept) exec node "$core/knowledge.mjs" "$@" ;;
   stats) exec node "$core/stats.mjs" "$@" ;;
+  experiment) exec node "$core/experiments.mjs" readout "$@" ;;
   metrics) exec node "$core/metrics.mjs" "$@" ;;
   eval) exec node "$core/eval/run.mjs" "$@" ;;
   release) exec node "$core/release.mjs" "$@" ;;
   # one merge or answer at a time per project (T85): the doorbell's routine runs and the PM's own can't overlap
   merge|answer) vars="$(node "$core/env.mjs")" || die "no project here (set RINGMASTER_PROJECT)"; eval "$vars"; mkdir -p "$state"
     exec flock -w "${RINGMASTER_LOCK_WAIT:-120}" -E 75 "$state/merge.lock" node "$core/$cmd.mjs" "$@" ;;
+  # the designer's escape hatch (T517): a queued card merges now, under the same lock
+  land) vars="$(node "$core/env.mjs")" || die "no project here (set RINGMASTER_PROJECT)"; eval "$vars"; mkdir -p "$state"
+    exec flock -w "${RINGMASTER_LOCK_WAIT:-120}" -E 75 "$state/merge.lock" node "$core/merge.mjs" _direct "$@" ;;
   ask|reply|next|status|looks|new-task|decisions|checkin|done|reviewed|suite|withdraw|show|pr) exec node "$core/$cmd.mjs" "$@" ;;
   board)
     # --config <file>: the project's config from elsewhere (a dry run before the project has one; with --project)

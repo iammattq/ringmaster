@@ -158,6 +158,11 @@ describe("Ask's folded line (faces.tsx)", () => {
     expect(read).toContain(">Read<");
     const waiting = renderToStaticMarkup(createElement(AskLine, { q: q({ ...answered, thread: [{ id: "Q2", at: new Date().toISOString(), text: "more?", followUp: "Q1" }] }) }));
     expect(waiting).toContain("Waiting");
+    // T444: an open ask of the PM: the glyph's label and the line say the same words
+    const asking = renderToStaticMarkup(createElement(AskLine, { q: q({ ...answered, asking: true, thread: [{ id: "Q2", at: new Date().toISOString(), text: "more?", followUp: "Q1" }] }) }));
+    expect(asking).toContain('aria-label="Asking the PM"');
+    expect(asking).toContain("Asking the PM</span>");
+    expect(asking).not.toContain("Waiting");
   });
 });
 

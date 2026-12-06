@@ -9,6 +9,10 @@
 //                Building again, its steps counted from the progress lines after the send-back and `since` the first
 //                send-back's time, until the member's next `done` (or `rebased`, after a rebase notice: T85) (T72). A member's codes are one piece of work: its done
 //                led by any of them counts for all ("T57 review fix")
+//   Checks       in Review, and its branch's pull request is open (STATE/prs.json, core/pr.mjs) with the code in its
+//                `codes`, at the branch's head now, and no send-back in its member's inbox since the PR reached that head
+//                (its suite's start there, else its opening) (T494). Its checks: running (the ones still to pass),
+//                passed, or failed (which)
 //   For you      a decide or look item naming the code (in its id, title, question, what or blocks), or a look whose
 //                branch carries it (feature/t33-progression)
 //   Merged       a merge commit on main naming the code in its final parenthetical ("Merge t57-fold: … (T57, T56)")
@@ -24,17 +28,22 @@
 // longer finishes a card by itself: an old line ending with a reused code would finish a fresh card (T114).
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { taskIds } from "../stats.mjs";
+import { stateFor } from "../paths.mjs";
+import { openItems } from "../queue-lib.mjs";
+import { REQUIRED } from "../publish.mjs";
 
-export const STAGES = ["queued", "briefed", "building", "review", "you", "merged"];
+export const STAGES = ["queued", "briefed", "building", "review", "checks", "you", "merged"];
 const CODE = String.raw`[A-Z]{1,4}\d+[a-z]?`;
 const word = (code) => new RegExp(String.raw`(^|[^A-Za-z0-9])${code}(?![A-Za-z0-9])`);
 const notTask = (id) => /^(D|F|Q)\d+$/.test(id);
 
-/** Whether a decide or look item names `code` (For you): in its id, title, question, what or blocks, or its branch
- *  carries it (feature/t33-progression). The waiting box (core/board/waiting.mjs, T187) reads the same rule. */
+/** Whether a decide or look item names `code` (For you): in its id or title, or its branch carries it
+ *  (feature/t33-progression). Not its question, what or blocks: those mention other cards in passing (T522). The waiting
+ *  box (core/board/waiting.mjs, T187) and card chat read the same rule. */
 export function namesCode(it, code) {
-  return word(code).test([it?.id, it?.title, it?.q, it?.what, it?.blocks].filter(Boolean).join(" ")) || (!!it?.branch && String(it.branch).toLowerCase().split(/[/_-]/).includes(code.toLowerCase()));
+  return word(code).test([it?.id, it?.title].filter(Boolean).join(" ")) || (!!it?.branch && String(it.branch).toLowerCase().split(/[/_-]/).includes(code.toLowerCase()));
 }
 
 /** The task codes in a line's final parenthetical: "Fix: … pinned to levain's T80 (T70, D358)" → [T70]; none without one. */
@@ -95,6 +104,19 @@ const stepOf = (text) => {
   return m ? Math.max(Number(m[1]), Number(m[2] ?? 0)) : null;
 };
 
+/** A PR record's checks as a card shows them (T494): { state: running | passed | failed, failed: names, pending: names }.
+ *  GitHub's read when it's on the PR's head; before it, the suite's result there and the required checks still to come. */
+export function checksOf(r) {
+  const SUITE = "Test suite"; // pr.mjs's SUITE (not imported: pr.mjs → origins.mjs → here would be a cycle)
+  const c = r?.checks && (!r.checks.head || r.checks.head === r.head) ? r.checks : null;
+  const suite = r?.suite?.head === r?.head ? r.suite.state : null;
+  const failed = c ? (c.failed ?? []).map(x => x.name).filter(Boolean) : [];
+  if (suite === "red" && !failed.includes(SUITE)) failed.push(SUITE);
+  const pending = (c ? c.pending ?? [] : REQUIRED.filter(n => !(n === SUITE && suite === "green"))).filter(n => !failed.includes(n));
+  const state = failed.length || c?.state === "fail" ? "failed" : c?.state === "pass" ? "passed" : "running";
+  return { state, failed, pending: state === "passed" ? [] : pending };
+}
+
 /**
  * The stages, the started cards and each member's codes, from the facts (all plain data, so the tests give their own):
  * @param {{
@@ -102,11 +124,15 @@ const stepOf = (text) => {
  *   people: {who: string, now?: string}[],
  *   registry: {name: string, task?: string, started?: number}[],
  *   inbox: Record<string, {kind: string, text: string, at?: string, back?: boolean}[]>,
- *   queue: {decide?: object[], look?: object[]},
+ *   queue: {decide?: object[], look?: object[]}, answers?: Record<string, unknown> (answered items drop out, T522),
  *   briefs: Record<string, string> | ((code: string) => string | null),
  *   merges: string[],
+ *   prs?: Record<string, {head?: string, codes?: string[], state?: string, opened?: string, suite?: object, checks?: object}>,
+ *   heads?: (branch: string) => string | null,
+ *   reviews?: Record<string, {round: number, at: string}[]> | ((code: string) => {round: number, at: string}[]),
  * }} f   `briefs`: each brief's text by its code (or a function giving it, null for none); `merges`: main's merge commit
- *        subjects
+ *        subjects; `prs`: STATE/prs.json by branch; `heads`: a branch's head commit now (null when it's gone); `reviews`:
+ *        each card's review files (round, written at). Returns `facts` too: each card's status facts (factsOf, T510)
  */
 export function progression(f) {
   const briefOf = typeof f.briefs === "function" ? f.briefs : (c) => f.briefs?.[c] ?? null;
@@ -141,9 +167,21 @@ export function progression(f) {
   const ledBy = (code) => index.get(code) ?? [];
   // a rebase after a merge's notice (report.sh rebased, T85) hands the work back as a done does
   const isDone = (l) => l.kind === "done" || l.kind === "rebased";
-  const items = [...(f.queue?.decide ?? []), ...(f.queue?.look ?? [])];
+  // only the unanswered ones (T522): an answered item still in the queue (parked, say) no longer waits on the designer
+  const items = openItems(f.queue ?? {}, f.answers ?? {}).filter(x => x.kind !== "Run");
+  // the open PR carrying `code` at its branch's head now, with no send-back to `by` since it reached that head (T494)
+  const prOf = (code, by) => {
+    for (const [branch, r] of Object.entries(f.prs ?? {})) {
+      if (r?.state !== "open" || !r.head || !(r.codes ?? []).includes(code) || f.heads?.(branch) !== r.head) continue;
+      const from = Date.parse(r.suite?.head === r.head && r.suite.at ? r.suite.at : r.opened ?? "");
+      const own = by ? f.inbox?.[by] ?? [] : [];
+      if ((backs[by] ?? []).some(i => !Number.isFinite(from) || !own[i].at || Date.parse(own[i].at) > from)) continue;
+      return r;
+    }
+    return null;
+  };
   const codes = new Set([...(f.next ?? []).map(x => x.id), ...(f.taken ?? []).map(x => x.id), ...Object.values(members).flat()].filter(Boolean));
-  const stages = {};
+  const stages = {}, facts = {};
   for (const code of codes) {
     const led = ledBy(code);
     let stage = "queued";
@@ -161,10 +199,13 @@ export function progression(f) {
     // sent back: a PM send-back (reply --back) in its member's inbox after the member's last done for it
     const back = lastDone < 0 ? -1 : (backs[by] ?? []).find(i => i > lastDone) ?? -1;
     if (back >= 0) stage = "building";
+    const pr = stage === "review" ? prOf(code, by) : null;
+    if (pr) stage = "checks";
     if (items.some(it => namesCode(it, code))) stage = "you";
     if ((f.merges ?? []).some(s => finalCodes(s).includes(code))) stage = "merged";
     const s = { stage };
     if (by) s.who = by;
+    if (stage === "checks") s.checks = { ...checksOf(pr), ...(pr.number ? { pr: pr.number } : {}) };
     if (stage === "building") {
       const counted = back >= 0 ? led.filter(e => e.who === by && e.i > back) : led;
       const steps = stepCount(brief), n = Math.max(0, ...counted.filter(e => e.l.kind === "progress").map(e => stepOf(e.l.text) ?? 0));
@@ -173,10 +214,61 @@ export function progression(f) {
       if (back >= 0 && own[back].at) s.since = own[back].at;
     }
     stages[code] = s;
+    // what the card's status line reads (T510, core/board/status-line.mjs): the times and words behind its stage
+    const fact = factsOf({ stage, code, by, led, bundle, ledBy, back, pr, items, decides: items.filter(x => x.kind === "Decide"), reviews: f.reviews });
+    if (fact) facts[code] = fact;
   }
   const waiting = new Set((f.next ?? []).map(x => x.id));
   const started = (f.taken ?? []).filter(t => t.id && !t.closed && !t.finished && !waiting.has(t.id) && stages[t.id]?.stage !== "merged");
-  return { stages, started, members };
+  return { stages, started, members, facts };
+}
+
+/** The latest of some ISO times (undefined for none). */
+const latest = (...ts) => ts.filter(t => t && Number.isFinite(Date.parse(t))).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
+
+/**
+ * A card's status facts (T510), for its stage: Building, its member's last progress line led by its codes (after the
+ * latest send-back); Review, when its member's last done came and the latest review file written since
+ * (tasks/reports/<code>-review-r<n>.md: its round and time); Checks, the suite's state at its PR's head, and when its
+ * checks started (the suite's start there, its end once it passed or gave up unrun, else the PR's opening) or ended (the
+ * first read failed, or the suite's end); For you, the
+ * item's kind and when it was asked. Nothing for the other stages.
+ */
+function factsOf({ stage, code, by, led, bundle, ledBy, back, pr, items, decides, reviews }) {
+  if (stage === "building") {
+    const after = back >= 0 ? back : -1;
+    const lines = (by ? bundle.flatMap(c => ledBy(c).filter(e => e.who === by)) : led).filter(e => e.l.kind === "progress" && e.i > after);
+    const last = lines.sort((a, b) => a.i - b.i).at(-1)?.l;
+    return last ? { last: { text: last.text, ...(last.at ? { at: last.at } : {}) } } : {};
+  }
+  if (stage === "review") {
+    // since the member's last done (a rebase's line isn't a new round: a review after it still counts); the review is
+    // the latest review file written since, its round from its name. The PM's log isn't read: it keeps 5 lines and guesses
+    // their kinds, so "reading" has no source to keep (T510 r1)
+    const dones = by ? bundle.flatMap(c => ledBy(c).filter(e => e.who === by && e.l.kind === "done")) : led.filter(e => e.l.kind === "done");
+    const doneAt = dones.sort((a, b) => a.i - b.i).at(-1)?.l.at;
+    const files = (typeof reviews === "function" ? reviews(code) : reviews?.[code] ?? []).filter(r => r.at && (!doneAt || Date.parse(r.at) >= Date.parse(doneAt)));
+    const file = files.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
+    return { ...(doneAt ? { doneAt } : {}), ...(file ? { reviewed: file.at, round: file.round } : {}) };
+  }
+  if (stage === "checks") {
+    const c = checksOf(pr);
+    const suite = pr.suite?.head === pr.head ? pr.suite : null;
+    // the suite passed on the PC, GitHub's checks still to come: from the suite's end
+    // (unrun: the PC was down, from when the run gave up)
+    const start = (suite?.state === "green" || suite?.state === "unrun") && suite.ended ? suite.ended : suite?.at ?? pr.opened;
+    // failed: when first read failed on this head (failedAt; never the last read's time, which moves on each read)
+    const checks = pr.checks?.head === pr.head || !pr.checks?.head ? pr.checks : null;
+    const end = c.state === "passed" ? checks?.passedAt ?? checks?.at ?? suite?.ended
+      : c.state === "failed" ? latest(checks?.state === "fail" ? checks.failedAt : null, suite?.state === "red" ? suite.ended : null) : null;
+    const at = c.state === "running" ? start : end;
+    return { ...(suite?.state ? { suite: suite.state } : {}), ...(at ? { at } : {}) };
+  }
+  if (stage === "you") {
+    const it = items.find(x => namesCode(x, code));
+    return { item: { kind: decides.includes(it) ? "decide" : "look", ...(it?.asked ? { at: it.asked } : {}) } };
+  }
+  return null;
 }
 
 /** Every line of each member's inbox, by name. */
@@ -201,10 +293,37 @@ function briefsIn(dir) {
   };
 }
 
-/** Progression for a project: `p` from projectPaths, its board, queue, next and taken as read, and git (gitFor). */
-export function progressFor(p, { work, queue, next, taken, registry, git }) {
+/** Each review file's round and when it was written, by its card's code: tasks/reports/<code>-review-r<n>.md (T510). */
+function reviewsIn(dir) {
+  let files = null;
+  return (code) => {
+    if (files === null) { try { files = fs.readdirSync(dir); } catch { files = []; } }
+    const re = new RegExp(`^${code}-review-r(\\d+)\\.md$`);
+    return files.flatMap(f => {
+      const m = re.exec(f);
+      if (!m) return [];
+      try { return [{ round: Number(m[1]), at: fs.statSync(path.join(dir, f)).mtime.toISOString() }]; } catch { return []; }
+    });
+  };
+}
+
+/** A branch's head commit in repo `root`, or null when it's gone. */
+const headIn = (root) => (branch) => {
+  try { return execFileSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; } catch { return null; }
+};
+
+/** Progression for a project: `p` from projectPaths, its board, queue, next and taken as read, and git (gitFor); its
+ *  PRs from its state folder's prs.json (core/pr.mjs). */
+export function progressFor(p, { work, queue, answers = {}, next, taken, registry, git, prs = readPrsIn(stateFor(p.name)) }) {
   return progression({
-    next, taken, people: work.people, registry, queue,
+    next, taken, people: work.people, registry, queue, answers,
     inbox: inboxAll(p.inbox), briefs: briefsIn(p.tasks), merges: git.merges?.() ?? [],
+    prs, heads: git.head ?? headIn(p.project),
+    reviews: reviewsIn(path.join(p.tasks, "reports")),
   });
+}
+
+/** STATE/prs.json's records by branch; {} for none or a broken file. */
+function readPrsIn(dir) {
+  try { const r = JSON.parse(fs.readFileSync(path.join(dir, "prs.json"), "utf8")); return r && typeof r === "object" && !Array.isArray(r) ? r : {}; } catch { return {}; }
 }

@@ -56,6 +56,8 @@ export type ReleaseView = {
   moved: string[];
   to: string | null;
   command: string;
+  /** Its Mac run (T511 r2): Releasing says it waits on it, or that it failed. */
+  mac?: Cut['mac'];
 };
 
 const LABEL: Record<ReleaseKind, string> = { breaking: 'Breaking', feature: 'Features', fix: 'Fixes' };
@@ -69,7 +71,7 @@ export function releaseView(r: Releases | undefined): ReleaseView | null {
   const groups = (['breaking', 'feature', 'fix'] as const)
     .map(kind => ({ kind, label: LABEL[kind], lines: lines.filter(l => l.kind === kind).map(l => ({ ...releaseLine(l.text), ...(l.id ? { id: l.id } : {}) })) }))
     .filter(g => g.lines.length);
-  return { version: c.version, planned: c.planned, raw: c.lines.map(l => l.text), since: r.latest, kind: kindOf(c.version, r.latest), count: c.lines.length, groups, moved: c.moved, to: c.to, command: c.command };
+  return { version: c.version, planned: c.planned, raw: c.lines.map(l => l.text), since: r.latest, kind: kindOf(c.version, r.latest), count: c.lines.length, groups, moved: c.moved, to: c.to, command: c.command, ...(c.mac ? { mac: c.mac } : {}) };
 }
 
 /** Two cuts' lines are the same, in any order. */

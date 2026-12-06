@@ -4,6 +4,9 @@
 # It runs on every PR to main too (T398): a release's PR merges only once it passed, beside "Test suite" and
 # "Private-data scan" (core/publish.mjs's required checks, and main's protection). A step that stops printing for 5
 # minutes fails there and then, naming the screen it stalled on (test/mac-ci/drive.py).
+# On the private dev copy it runs only when started by hand (workflow_dispatch, T511): `ringmaster release ready`
+# starts it at the commit being released, and posts the designer's Cut only once it passed, so paid Mac minutes go on
+# release prep alone. A push or PR there skips it.
 name: Mac install
 
 on:
@@ -23,8 +26,9 @@ concurrency:
 jobs:
   mac-install:
     name: A new Mac user installs Ringmaster
-    # macOS runners are free on a public repository only: never run on a private copy's paid minutes
-    if: ${{ !github.event.repository.private }}
+    # macOS runners are free on a public repository only: a private copy runs it only for release prep (dispatched by
+    # `ringmaster release ready`, T511), never on its pushes and PRs
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:

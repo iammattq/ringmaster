@@ -28,7 +28,7 @@ describe("reply --back waits for a study's look (T436)", () => {
 
   it("refuses a review send-back with a published page and no look, recording nothing", () => {
     page("T251", "2026-12-04T19:47:00Z");
-    for (const a of [["--back", "eng3", "fix the onsets"], ["--back", "--why", "review", "eng3", "fix the onsets"]]) {
+    for (const a of [["--back", "--why", "review", "eng3", "fix the onsets"]]) {
       const r = reply(...a);
       expect(r.status).toBe(2);
       expect(r.stderr).toContain("Post the study look first");
@@ -41,14 +41,14 @@ describe("reply --back waits for a study's look (T436)", () => {
   it("refuses when the page was republished after the card's last look", () => {
     page("T251", "2026-12-04T20:19:00Z");
     answered("2026-12-04T19:50:00Z");
-    const r = reply("--back", "eng3", "fix the onsets");
+    const r = reply("--back", "--why", "review", "eng3", "fix the onsets");
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("after its last look");
   });
 
   it("lets it through with --blocks, which goes on the line and the back event", () => {
     page("T251", "2026-12-04T19:47:00Z");
-    const r = reply("--back", "--blocks", "the page is black on load", "eng3", "fix the load");
+    const r = reply("--back", "--why", "review", "--blocks", "the page is black on load", "eng3", "fix the load");
     expect(r.status, r.stderr).toBe(0);
     expect(backs().at(-1)).toMatchObject({ text: "fix the load", blocks: "the page is black on load", branch: BR });
     const ev = fs.readFileSync(data("metrics/events.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l)).find(e => e.kind === "back");
@@ -56,7 +56,7 @@ describe("reply --back waits for a study's look (T436)", () => {
   });
 
   it("--blocks needs words (not the next flag) and goes with --back", () => {
-    expect(reply("--back", "--blocks", "", "eng3", "x").status).toBe(2);
+    expect(reply("--back", "--why", "review", "--blocks", "", "eng3", "x").status).toBe(2);
     expect(reply("--back", "--blocks", "--why", "review", "eng3", "x").status).toBe(2);
     expect(reply("--blocks", "crash", "eng3", "x").status).toBe(2);
   });
@@ -64,38 +64,38 @@ describe("reply --back waits for a study's look (T436)", () => {
   it("lets it through once a look newer than the page exists: open or answered", () => {
     page("T251", "2026-12-04T19:47:00Z");
     openLook("2026-12-04T19:50:00Z");
-    expect(reply("--back", "eng3", "round 2").status).toBe(0);
+    expect(reply("--back", "--why", "review", "eng3", "round 2").status).toBe(0);
     openLook("2026-12-04T19:40:00Z"); // older than the page: refused again
-    expect(reply("--back", "eng3", "round 3").status).toBe(2);
+    expect(reply("--back", "--why", "review", "eng3", "round 3").status).toBe(2);
     write(data("decisions.json"), { decide: [], look: [], run: [] });
     answered("2026-12-04T19:55:00Z");
-    expect(reply("--back", "eng3", "round 3").status).toBe(0);
+    expect(reply("--back", "--why", "review", "eng3", "round 3").status).toBe(0);
   });
 
   it("lets it through for a card with no study page: none, another card's, another project's", () => {
-    expect(reply("--back", "eng3", "a").status).toBe(0);
+    expect(reply("--back", "--why", "review", "eng3", "a").status).toBe(0);
     page("T250", "2026-12-04T19:47:00Z");
-    expect(reply("--back", "eng3", "b").status).toBe(0);
+    expect(reply("--back", "--why", "review", "eng3", "b").status).toBe(0);
     page("T251", "2026-12-04T19:47:00Z", "demo");
-    expect(reply("--back", "eng3", "c").status).toBe(0);
+    expect(reply("--back", "--why", "review", "eng3", "c").status).toBe(0);
     expect(backs().map(l => l.text)).toEqual(["a", "b", "c"]);
   });
 
   it("a page published for a non-study card (no study mark: a site, a game preview) keeps review-first", () => {
     page("T251", "2026-12-04T19:47:00Z", "proj", false);
-    expect(reply("--back", "eng3", "round 2 fixes").status).toBe(0);
+    expect(reply("--back", "--why", "review", "eng3", "round 2 fixes").status).toBe(0);
   });
 
   it("an open look naming no card counts through its paired decide", () => {
     page("T251", "2026-12-04T19:47:00Z");
     write(data("decisions.json"), { run: [], decide: [{ id: "D-burst", title: "Which burst? (T251)", asked: "2026-12-04T19:49:00Z" }], look: [{ id: "L9", title: "Bursts", for: "D-burst", study: true, link: "http://x/", asked: "2026-12-04T19:50:00Z" }] });
-    expect(reply("--back", "eng3", "round 2").status).toBe(0);
+    expect(reply("--back", "--why", "review", "eng3", "round 2").status).toBe(0);
   });
 
   it("a decisions.json whose looks aren't a list doesn't crash it: no look on the card, so it still refuses", () => {
     page("T251", "2026-12-04T19:47:00Z");
     write(data("decisions.json"), { decide: [], run: [], look: { L1: {} } });
-    const r = reply("--back", "eng3", "x");
+    const r = reply("--back", "--why", "review", "eng3", "x");
     expect(r.stderr).not.toMatch(/TypeError/);
     expect(r.status).toBe(2); // no look on the card: still waits for it
   });
@@ -108,7 +108,7 @@ describe("reply --back waits for a study's look (T436)", () => {
     expect(read(data("decisions.json")).look).toEqual([]);
     const ev = fs.readFileSync(data("metrics/events.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l)).find(e => e.id === "L9");
     expect(ev).toMatchObject({ kind: "answered", code: "T251", asked: "2026-12-04T19:50:00Z" });
-    expect(reply("--back", "eng3", "round 2").status).toBe(0);
+    expect(reply("--back", "--why", "review", "eng3", "round 2").status).toBe(0);
   });
 
   it("the previews publish CLI records the study mark with --study, none without it, and keeps it on a republish", () => {

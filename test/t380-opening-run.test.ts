@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-// T380 round 2 (L-T380s): the opening's turns and skips (runOpening, ringIntro.ts; RingIntro.tsx runs it). Playing goes
+// T380 round 2 (L-T380s): the opening's turns and skips (runOpening, ring-intro.ts; RingIntro.tsx runs it). Playing goes
 // to stage at 6.5 s if the stage is in view, else once it scrolls in; stage to done 1.5 s later. A key, a click or a tap skips to
 // the settled page at any point (a click, not pointerdown: a finger's scroll starts with one); a scroll or a scrolling key
 // does before the stage's turn, and after it only brings the stage into view (or past it, in one jump: it still plays).
 // Review 2 (T380-review2.md).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type OpeningState, runOpening, STAGE_AT, STAGE_MS, STAGE_VIEW } from "../site/app/ringIntro";
+import { type OpeningState, runOpening, STAGE_AT, STAGE_MS, STAGE_VIEW } from "../site/app/ring-intro";
 
 let stops: (() => void)[] = [];
 beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal("innerHeight", 900); });

@@ -1,6 +1,7 @@
 // An answered question's actions and an idea's link back to its question (T69); the PM's Make an idea (T105); the reply
 // box under them (T230).
-import { Button, TextArea } from '@levain/ui-react';
+import { Button, Menu, TextArea } from '@levain/ui-react';
+import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 import type { BoardQuestion, Todo } from '../../../core/types';
 import { lastOf } from '../apply.mjs';
@@ -57,6 +58,31 @@ export function BrainstormMakes({ m, q, cardOf, onOpenIdea, makeIdea, makeTask, 
   );
 }
 
+/** A Brainstorm's jobs and their caps (core/board/questions.mjs JOBS, T507): a review's cap, the limit until raised, the
+ *  least that must be left to start one, and what Raise adds. */
+export const JOBS = { cap: 4, limit: 10, floor: 1, raise: 10 };
+const usd = (n: number) => '$' + (Number.isInteger(n) ? String(n) : n.toFixed(2));
+
+/** Start a job's rows (T507), as the server will take them: the Fable review (its cap: $4, or what's left of the
+ *  Brainstorm's limit if less), off while one runs; past the limit, the review row shows the total and Raise follows. */
+export function jobItems(q: BoardQuestion) {
+  const j = q.jobs ?? { spent: 0, limit: JOBS.limit, left: JOBS.limit };
+  if (q.reviews?.some(r => r.running)) return [{ value: 'review', label: 'Fable review · one is running', disabled: true }];
+  if (j.left < JOBS.floor) return [
+    { value: 'review', label: `Limit reached · ${usd(j.spent)} of ${usd(j.limit)} spent`, disabled: true },
+    { value: 'raise', label: `Raise this Brainstorm’s limit to ${usd(j.limit + JOBS.raise)}` },
+  ];
+  return [{ value: 'review', label: `Fable review · up to ${usd(Math.min(JOBS.cap, j.left))} · about 5 min` }];
+}
+
+/** Start a job ▾ (T507): a menu of what this Brainstorm can start in the background; the result posts back in the thread. */
+export function StartJob({ q, start, raise }: { q: BoardQuestion; start: () => unknown; raise: () => unknown }) {
+  return (
+    <Menu label="Start a job" items={jobItems(q)} onSelect={v => { if (v === 'review') start(); else if (v === 'raise') raise(); }} placement="top" align="end"
+      trigger={p => <Button {...p} size="sm" variant="outline" data-start-job>Start a job<ChevronDown size={14} aria-hidden /></Button>} />
+  );
+}
+
 /** The longest a conclusion may be (core/board/questions.mjs CONCLUSION_MAX, a question's). */
 export const CONCLUSION_MAX = 2000;
 
@@ -67,14 +93,17 @@ export const CONCLUSION_MAX = 2000;
  * writes it to decided.md and the brainstorm leaves the open list. Pressed again, or Cancel, the box closes, its words
  * kept. Off while a card is being written from it.
  */
-function BrainstormFoot({ q, archive, dismiss, respond, close, writing, task }: {
+function BrainstormFoot({ q, archive, dismiss, respond, close, writing, task, startReview, raiseJobs, summarize }: {
   q: BoardQuestion; archive: () => void; dismiss: () => void; respond: (text: string) => Promise<boolean>
   close: (text: string) => Promise<boolean>; writing?: 'idea' | 'task' | 'study'; task?: TaskOption
+  /** Start a job → Fable review, and Raise from its refusal (T507) */ startReview?: () => unknown; raiseJobs?: () => unknown
+  /** Summarize to doc (T508) */ summarize?: () => unknown
 }) {
   const [closing, setClosing] = useState(false);
   const [text, setText] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const last = lastOf(q), waiting = !last.answer;
+  const summarizing = !!q.concepts?.some(c => c.writing);
   const options = waiting ? [] : parseOptions(last.answer!.text).options;
   // the box starts from the pick; what the designer types stays until it's sent
   const words = text ?? q.conclusion?.text ?? '';
@@ -111,6 +140,10 @@ function BrainstormFoot({ q, archive, dismiss, respond, close, writing, task }: 
         <Button size="sm" variant="outline" aria-expanded={closing} onClick={() => setClosing(v => !v)} data-close-brainstorm>Close with conclusion</Button>
         <Button size="sm" variant="outline" onClick={archive}>Archive</Button>
         <Button size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>
+        {/* Summarize to doc (T508): the session writes a concept draft into the thread; off while the thread waits or one is written */}
+        {summarize && <Button size="sm" variant="outline" disabled={waiting || summarizing} onClick={summarize} data-summarize={summarizing ? 'writing' : 'ready'}>{summarizing ? <><ThinkingMark />Writing the concept…</> : 'Summarize to doc'}</Button>}
+        {/* Start a job (T507), beside Respond: the box under it stays usable while a job runs */}
+        {startReview && <span className="ml-auto"><StartJob q={q} start={startReview} raise={raiseJobs ?? (() => {})} /></span>}
       </div>
       <ReplyBox id={q.id} respond={respond} waiting={waiting} writing={writing} turns={q.thread?.length ?? 0} />
     </div>
@@ -127,11 +160,13 @@ export function PickMark({ m, q, pick }: { m: Message; q: BoardQuestion; pick: (
   return <button type="button" className="ref-button type-caption" onClick={() => pick(m.key)} data-pick-mark={m.key}>Use as conclusion</button>;
 }
 
-export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, unarchive, dismiss, makeIdea, makeTask, makeStudy, respond, close = async () => false }: {
+export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, unarchive, dismiss, makeIdea, makeTask, makeStudy, respond, close = async () => false, startReview, raiseJobs, summarize }: {
   q: BoardQuestion; idea?: Todo; task?: Todo; study?: Todo; onOpenIdea: (id: string) => void
   archive: () => void; unarchive: () => void; dismiss: () => void; makeIdea: () => void
   /** Make a task; a brainstorm's live-answer task option (T429) passes the answer's question */ makeTask: (from?: string) => void; makeStudy: () => void; respond: (text: string) => Promise<boolean>
   /** Close with conclusion on a brainstorm (T406 step 2) */ close?: (text: string) => Promise<boolean>
+  /** a brainstorm's Start a job → Fable review, and Raise its job limit (T507) */ startReview?: () => unknown; raiseJobs?: () => unknown
+  /** a brainstorm's Summarize to doc (T508) */ summarize?: () => unknown
 }) {
   // made into an idea, a task or a study (T406) already: the link to each, never its Make again; `card` is it while it's on the board
   const link = (kind: 'idea' | 'task' | 'study', id: string | undefined, card: Todo | undefined) => id && (
@@ -158,7 +193,7 @@ export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, una
         </div>}
       </div>
     );
-    return <BrainstormFoot q={q} archive={archive} dismiss={dismiss} respond={respond} close={close} writing={writingWhat} task={taskOptionOf(q, makeTask)} />;
+    return <BrainstormFoot q={q} archive={archive} dismiss={dismiss} respond={respond} close={close} writing={writingWhat} task={taskOptionOf(q, makeTask)} startReview={startReview} raiseJobs={raiseJobs} summarize={summarize} />;
   }
   // archived: Unarchive; the other Makes while one was made (a plain Archive offers neither: unarchive first)
   if (q.archived) return (

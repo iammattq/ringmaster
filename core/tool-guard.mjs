@@ -104,7 +104,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BOARD, CONFIG, DATA, PROJECT, STATE, TASKS, TEAM } from "./paths.mjs";
+import { BOARD, CONFIG, DATA, PROJECT, STATE, TASKS, TEAM, memberMarked } from "./paths.mjs";
+export { memberMarked };
 import { isMain } from "./queue-lib.mjs";
 import { pcDown } from "./heavy.mjs";
 import { recordedHead } from "./merge-heads.mjs";
@@ -311,7 +312,7 @@ function topParts(s) {
   return parts;
 }
 
-/** Each `ringmaster heavy <label> [--kind k] [--on m] [--out dir] [--limit min] <command…>` in a line, read from its raw text so a
+/** Each `ringmaster heavy <label> [--kind k] [--on m] [--out dir] [--limit min] [--timing why] <command…>` in a line, read from its raw text so a
  *  quoted script stays its command (`… --on pc sh -c "cd board && node e2e/x.mjs"`): { start, end } of its part, its
  *  kind and machine (null when not given) and the command it runs. Not one inside `ringmaster laptop` (that's refused
  *  as nested), nor one with a heredoc (its body is on the lines after: T336 doesn't read it). */
@@ -323,13 +324,19 @@ export function heavyRuns(command) {
     const toks = [...part.matchAll(/"(\\.|[^"\\])*"|'[^']*'|\S+/g)];
     const r = toks.findIndex((t, i) => /(^|\/)ringmaster$/.test(t[0]) && toks[i + 1]?.[0] === "heavy");
     if (r < 0 || toks.slice(0, r).some((t, i) => /(^|\/)ringmaster$/.test(t[0]) && toks[i + 1]?.[0] === "laptop")) continue;
-    const o = { kind: null, on: null, out: null, limit: null };
+    const o = { kind: null, on: null, out: null, limit: null, timing: null };
     let i = r + 3;
-    while (["--kind", "--on", "--out", "--limit"].includes(toks[i]?.[0])) { o[toks[i][0].slice(2)] = toks[i + 1]?.[0] ?? null; i += 2; }
+    // every flag heavy takes (parseArgs), --timing too (T496), and its switches (T516), so none is read as the command
+    for (;;) {
+      const f = toks[i]?.[0];
+      if (f === "--later" || f === "--close-pc") { o[f === "--later" ? "later" : "closePc"] = true; i++; continue; }
+      if (!["--kind", "--on", "--out", "--limit", "--timing", "--card"].includes(f)) break;
+      o[f.slice(2)] = toks[i + 1]?.[0] ?? null; i += 2;
+    }
     const bare = (v) => v?.replace(/^["']|["']$/g, "") ?? null;
     // `head`: the line up to the label, as typed (`HEAVY_COMMIT=main bin/ringmaster heavy t58`); `out` as typed
     const label = toks[r + 2];
-    if (toks[i] && label) runs.push({ start, end, kind: bare(o.kind), on: bare(o.on), out: o.out, limit: o.limit, head: part.slice(0, label.index + label[0].length).trim(), cmd: part.slice(toks[i].index).trim() });
+    if (toks[i] && label) runs.push({ start, end, kind: bare(o.kind), on: bare(o.on), out: o.out, limit: o.limit, timing: o.timing, later: !!o.later, closePc: !!o.closePc, card: bare(o.card), head: part.slice(0, label.index + label[0].length).trim(), cmd: part.slice(toks[i].index).trim() });
   }
   return runs;
 }
@@ -360,7 +367,7 @@ const PLUGIN_TEST = /(^|[\s;&|(])claude\s+plugin\s+test\b/;
 export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}, isPm = false, pcUp = !pcDown()) {
   // `ringmaster heavy … --on pc` runs it on the designer's PC (D219): always allowed; without --on pc, the command it
   // runs is judged
-  rules = { ...rules, wrappers: { ...(rules.wrappers ?? {}), heavy: { args: 1, flags: ["--kind", "--on", "--out", "--limit"] } }, allowPart: [...(rules.allowPart ?? []), "\\bringmaster\\s+heavy\\b.*\\s--on\\s+pc\\b"] };
+  rules = { ...rules, wrappers: { ...(rules.wrappers ?? {}), heavy: { args: 1, flags: ["--kind", "--on", "--out", "--limit", "--timing", "--card"], switches: ["--later", "--close-pc"] } }, allowPart: [...(rules.allowPart ?? []), "\\bringmaster\\s+heavy\\b.*\\s--on\\s+pc\\b", "\\bringmaster\\s+heavy\\b.*\\s--later\\b"] };
   const re = list => (list ?? []).map(r => new RegExp(r));
   // the config's allow and allowCwd loosen everything but the PM's rules (D261: no release exception)
   const allowed = (rules.allowCwd ?? []).some(d => cwd === d || cwd.startsWith(d.replace(/\/$/, "") + "/")) || re(rules.allow).some(r => r.test(command));
@@ -376,7 +383,7 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
     if (!inner) continue;
     // the same line booked as a capture; with the PC down no --on pc (heavy refuses it: "asked for the pc, but …")
     const on = h.on === "laptop" ? " --on laptop" : pcUp ? " --on pc" : "";
-    const fix = `${h.head} --kind capture${on}${h.out ? ` --out ${h.out}` : ""}${h.limit ? ` --limit ${h.limit}` : ""} ${h.cmd}`;
+    const fix = `${h.head} --kind capture${on}${h.out ? ` --out ${h.out}` : ""}${h.limit ? ` --limit ${h.limit}` : ""}${h.timing ? ` --timing ${h.timing}` : ""} ${h.cmd}`;
     return { kind: "booking", why: inner.why, fix, booked: h.kind ?? "", pcUp };
   }
   // a repeat check through ringmaster heavy is booked as a repeat, never a suite or no kind (T359): on Nov 30 the
@@ -384,12 +391,12 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
   if (!isPm) for (const h of runs) {
     if ((h.kind && h.kind !== "suite") || !repeatCheck(h.cmd)) continue;
     const on = h.on === "laptop" ? " --on laptop" : pcUp ? " --on pc" : "";
-    const fix = `${h.head} --kind repeat${on}${h.out ? ` --out ${h.out}` : ""}${h.limit ? ` --limit ${h.limit}` : ""} ${h.cmd}`;
+    const fix = `${h.head} --kind repeat${on}${h.out ? ` --out ${h.out}` : ""}${h.limit ? ` --limit ${h.limit}` : ""}${h.timing ? ` --timing ${h.timing}` : ""} ${h.cmd}`;
     return { kind: "repeat", fix, booked: h.kind ?? "", pcUp };
   }
-  // a member's `ringmaster heavy … --on pc` runs on the PC: take it out whole, so a quoted script's lines aren't judged
+  // a member's `ringmaster heavy … --on pc` (or a --later bench, T516) runs on the PC: take it out whole, so a quoted script's lines aren't judged
   // as the laptop's (`sh -c "cd board && node e2e/x.mjs"` was refused as a browser on the laptop)
-  if (!isPm) for (const h of [...runs].reverse()) if (h.on === "pc") command = command.slice(0, h.start) + " true " + command.slice(h.end);
+  if (!isPm) for (const h of [...runs].reverse()) if (h.on === "pc" || h.later) command = command.slice(0, h.start) + " true " + command.slice(h.end);
   const allowPart = re(rules.allowPart), deny = re(rules.deny), scripts = rules.scripts ?? [], wrappers = rules.wrappers ?? {};
   // the commands only (commandText): quoted text and heredoc bodies aren't run; each line, and each `&&`/`;`/`|` part, on its own
   for (const part of commandText(command).split(/&&|\|\||;|\||\n/)) {
@@ -415,7 +422,13 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
       if (h < 0) continue;
       slotted = true;
       words.splice(0, h + 1 + (w.args ?? 0));
-      while ((w.flags ?? []).includes(words[0])) { if (words[0] === "--kind") wrappedKind = words[1]; words.splice(0, 2); }
+      // flags take a value; switches (heavy's --later and --close-pc, T516) don't
+      for (;;) {
+        if ((w.switches ?? []).includes(words[0])) { words.splice(0, 1); continue; }
+        if (!(w.flags ?? []).includes(words[0])) break;
+        if (words[0] === "--kind") wrappedKind = words[1];
+        words.splice(0, 2);
+      }
     }
     /** Where the program `name` (a regex on the word) is the command, after any runners; -1 if it isn't. */
     const at = (name) => words.findIndex((w, i) => name.test(w) && (i === 0 || RUNNERS.includes(words[i - 1]) || words[i - 2] === "timeout"));
@@ -1106,13 +1119,6 @@ export function askerDenies(tool, input = {}, { env = process.env, cwd = process
   return null;
 }
 
-/** A member's session for certain (T428, done.mjs memberRefusal's test): its slot or agy name, or a cwd in the team
- *  folder. A session with none of them (a PM opened without RINGMASTER_PM) isn't refused ringmaster done on a guess. */
-export function memberMarked(cwd = "", env = process.env, team = TEAM) {
-  if (env.RINGMASTER_SLOT || env.RINGMASTER_AGY_NAME) return true;
-  const c = path.resolve(cwd || process.cwd());
-  return Boolean(team) && c.startsWith(path.resolve(team) + "/");
-}
 
 /** Whose session a member's tool call is (T376, the refused event's `who`): the asker; an agy member or a slot by name;
  *  else the team folder its cwd is in (<team>/<name>/…); else its folder's name. */

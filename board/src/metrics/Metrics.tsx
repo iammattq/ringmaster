@@ -3,7 +3,7 @@
 // since the release before and its sparkline across releases; the latest release's breakages by area, each opening
 // its card; the ledger split as two small bars. Read only from the snapshots on the state (model.ts); a field the
 // snapshot left partial reads "not recorded yet", never a guess. Built as Releases is: its Stat strip, its headings, its dialog.
-import { StatusCardDialog } from '@levain/ui-react';
+import { SegmentedControl, StatusCardDialog } from '@levain/ui-react';
 import { useState } from 'react';
 import type { BoardState, DoneLine, MetricsSnapshot } from '../../../core/types';
 import { CardStats } from '../Completed';
@@ -11,6 +11,7 @@ import { DialogBody } from '../dialog';
 import { faint, muted } from '../items';
 import { StatusLabel } from '../ly1/status';
 import { day } from '../time';
+import { Month } from './Month';
 import { areasOf, changeWords, ledgerOf, NOT_RECORDED, replayLine, SMALL, sparkline, tilesOf, type Area, type LedgerBar, type Point, type Tile } from './model';
 
 /** The sparkline's box, in px: fixed, so its dots stay round (a stretched viewBox would draw ovals). */
@@ -117,7 +118,23 @@ function Ledger({ bars }: { bars: LedgerBar[] }) {
   );
 }
 
-export function Metrics({ list, lines, evals }: { list: MetricsSnapshot[]; lines: DoneLine[]; evals?: BoardState['evals'] }) {
+type View = 'releases' | 'month';
+/** `?metrics=month` opens Month (T471). */
+const viewOf = (): View => (typeof location !== 'undefined' && new URLSearchParams(location.search).get('metrics') === 'month' ? 'month' : 'releases');
+
+/** Metrics: Releases (each release's snapshot) or Month (the trailing 30 days from the daily rows, T471). */
+export function Metrics(props: { list: MetricsSnapshot[]; lines: DoneLine[]; evals?: BoardState['evals'] }) {
+  const [view, setView] = useState<View>(viewOf);
+  return (
+    <div className="space-y-md">
+      <SegmentedControl id="metrics-view" aria-label="Metrics" size="sm" value={view} onChange={v => setView(v as View)}
+        options={[{ label: 'Releases', value: 'releases' }, { label: 'Month', value: 'month' }]} />
+      {view === 'month' ? <Month /> : <ReleaseMetrics {...props} />}
+    </div>
+  );
+}
+
+function ReleaseMetrics({ list, lines, evals }: { list: MetricsSnapshot[]; lines: DoneLine[]; evals?: BoardState['evals'] }) {
   const latest = list.at(-1);
   const [open, setOpen] = useState<string | null>(null);
   // the dialog keeps the last card it showed while it closes

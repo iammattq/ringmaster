@@ -8,7 +8,7 @@ import { HARNESS, MACHINE_FILE, lookAt, projectPaths, stateFor } from "../paths.
 import { checkLooks } from "../looks.mjs";
 import { readArchived, readOutcomes, splitArchived, studiesIndex } from "../previews.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
-import { notDismissed, readJson } from "../queue-lib.mjs";
+import { notDismissed, openItems, readJson } from "../queue-lib.mjs";
 import { completedFor, gitFor } from "./completed.mjs";
 import { numberAll } from "./ids.mjs";
 import { askOf, latestLine } from "./asks.mjs";
@@ -25,6 +25,7 @@ import { questionsFor, settleIdeas } from "./questions.mjs";
 import { bell, isViewed, pruneViewed, viewedFile } from "./actions.mjs";
 import { poolNames, poolSize, poolSource } from "../pool.mjs";
 import { askedFor, readAsked, readDismissed, releasesFor, warningRun } from "../release.mjs";
+import { landingLine } from "../landing-line.mjs";
 import { prsFor, withPrs } from "./prs.mjs";
 import { waitsOf } from "./waiting.mjs";
 import { readRepeat } from "./notify.mjs";
@@ -218,13 +219,7 @@ export function parkedItems(queue, answers, parked) {
       .map(x => ({ ...x, kind, answer: String(answers[x.id]).trim(), why: String(parked[x.id].why ?? "") })));
 }
 
-/** The unanswered Your work items a member's code can name (the waiting box's "you", T187): decides, looks that pass
- *  the gate (`queue` has the others taken out) and runs, each with its kind. */
-export function openItems(queue, answers) {
-  const arr = (v) => (Array.isArray(v) ? v : []);
-  return [["Decide", queue.decide], ["Look", queue.look], ["Run", queue.run]].flatMap(([kind, l]) =>
-    arr(l).filter(x => x && typeof x.id === "string" && !(x.id in answers)).map(x => ({ ...x, kind })));
-}
+export { openItems };
 
 const SNAPSHOT = /^v(\d+)\.(\d+)\.(\d+)\.json$/;
 const snapshots = new Map();
@@ -409,7 +404,7 @@ export function readState(root, { readOnly = false } = {}) {
   const answers = readJson(p.answers, {});
   const watched = readJson(p.watch, null), runs = shownAlarms(p, watched);
   const watch = watched || runs.length ? { ...watched, runs } : watched;
-  const progress = progressFor(p, { work, queue, next, taken, registry: readJson(stateFor(p.name) + "/sessions.json", {}).members ?? [], git: gits.get(root) });
+  const progress = progressFor(p, { work, queue, answers, next, taken, registry: readJson(stateFor(p.name) + "/sessions.json", {}).members ?? [], git: gits.get(root) });
   // what each member in progress waits on (T187), and the alerts silenced now
   const codes = progress.members ?? {};
   const lines = inbox(p.inbox);
@@ -441,6 +436,8 @@ export function readState(root, { readOnly = false } = {}) {
     watch: warning ? { ...watch, runs: [warning, ...(watch?.runs ?? [])] } : watch,
     sync,
     release: releaseOf(sync?.commit),
+    // the landing queue's line (T517, core/landing-line.mjs): "" with nothing landing
+    landing: landingLine(readJson(`${stateFor(p.name)}/landing.json`, null), [].concat(readJson(`${stateFor(p.name)}/held-merges.json`, []) ?? [])),
     doorbell: doorbellStatus(stateFor(p.name), HARNESS),
     completed,
     releases,

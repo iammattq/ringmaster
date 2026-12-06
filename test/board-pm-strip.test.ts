@@ -9,7 +9,7 @@ import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { PmVitals } from "../core/types";
-import { PmStrip, pmLines, PM_KINDS } from "../board/src/ly1/PmLog";
+import { CI_QUEUE, PmStrip, pmLines, PM_KINDS } from "../board/src/ly1/PmLog";
 
 const noop = () => {};
 const draw = (pm: PmVitals | null, log = [{ at: new Date().toISOString(), text: "Reviewing T5", kind: "reviewing" as const }]) =>
@@ -64,6 +64,27 @@ describe("the PM's strip", () => {
     expect(kf("rm-pm-swing")).toMatch(/rotate\(24deg\)/);
     expect(kf("rm-pm-pulse")).toMatch(/scale\(1\.4\)/);
     expect(kf("rm-pm-breathe")).toMatch(/opacity: 0\.3/);
+  });
+  it("T517: the landing queue's line is pinned under the PM's lines as its own kind, CI queue, outside the 5, its words whole on hover", () => {
+    const line = "Landed T310, T313 · T311 sent back: 2 tests failed (test/fog.test.ts, test/lamp.test.ts)";
+    const five = Array.from({ length: 7 }, (_, i) => ({ at: "2026-11-24T12:00:00Z", text: `l${i}`, kind: "other" as const }));
+    const h = renderToStaticMarkup(createElement(PmStrip, { log: five, landing: line, pm: pm(), onOpen: noop }));
+    expect(CI_QUEUE.word).toBe("CI queue");
+    expect(h.match(/<li /g)).toHaveLength(6);
+    // the PM's 5 in their list, then the CI queue line in its own, last: its kind, word and lucide icon, its text as its title, no age
+    expect(h).toMatch(/<\/ol><ol class="pm-lines" data-landing="true"><li data-kind="ci-queue"><span class="pm-kind" role="img" aria-label="CI queue" title="CI queue"><svg[^>]*lucide-list-ordered[^>]*>.*?<\/svg><\/span><span class="pm-text" title="Landed T310, T313 · T311 sent back: 2 tests failed \(test\/fog.test.ts, test\/lamp.test.ts\)">Landed T310[^<]*<\/span><\/li><\/ol><\/section>$/);
+    // still shown with no PM lines; none with no line
+    expect(renderToStaticMarkup(createElement(PmStrip, { landing: line, pm: null, onOpen: noop }))).toContain('data-kind="ci-queue"');
+    expect(draw(pm())).not.toContain("data-landing");
+    // its tint from levain's tokens, and no loop of its own (the PM's newest keeps the strip's one loop)
+    expect(css).toMatch(/li\[data-kind='ci-queue'\] \{ --rm-pm-tint: var\(--color-info-fg\); \}/);
+    expect(css).not.toMatch(/li\[data-kind='ci-queue'\][^{]*\{ --rm-pm-loop/);
+  });
+  it("T517: the top bar no longer carries the landing line", () => {
+    const board = fs.readFileSync(path.join(__dirname, "../board/src/ly1/Board.tsx"), "utf8");
+    const header = board.match(/<header ref=\{bar\}[\s\S]*?<\/header>/)![0];
+    expect(header).not.toMatch(/landing/);
+    expect(board).toMatch(/<PmStrip [^>]*landing=\{state\.landing\}/);
   });
   it("with no PM running, the head is PM alone, still a button", () => {
     const h = draw(null);

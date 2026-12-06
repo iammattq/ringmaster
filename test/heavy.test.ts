@@ -109,8 +109,8 @@ describe("the PC's script", () => {
     expect(slotLockLines({ dir: "my slots" })[0]).toBe(`d=~/'my slots'; mkdir -p "$d"`);
   });
   it("reads the kinds' caps from the machine config's pcLimits", () => {
-    expect(pcLimits({})).toEqual({ suite: 5, repeat: 1, capture: 4, build: 4 });
-    expect(pcLimits({ pcLimits: { suite: 3 } })).toEqual({ suite: 3, repeat: 1, capture: 4, build: 4 });
+    expect(pcLimits({})).toEqual({ suite: 3, files: 2, repeat: 1, capture: 4, build: 4 });
+    expect(pcLimits({ pcLimits: { suite: 5 } })).toEqual({ suite: 5, files: 2, repeat: 1, capture: 4, build: 4 });
   });
 });
 

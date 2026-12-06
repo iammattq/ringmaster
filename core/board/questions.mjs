@@ -15,7 +15,8 @@ import { numberAll } from "./ids.mjs";
 import { unbrokenSince } from "../pm-compactions.mjs";
 import { featureOf, record } from "../ledger.mjs";
 import { parseOptions, pickOf } from "./options.mjs";
-import { JOB_MS } from "../asker.mjs";
+import { JOB_MS, lockHeld, openAsks, rekeySession, takeTasks, tasksFile } from "../asker.mjs";
+import { conceptProblems, draftOf, knowledgeOf, readSaves, savesFile, SLUG, slugOf, titleOf } from "../knowledge.mjs";
 
 /** A dismissed question stays in the list, muted, this long; then it leaves the board (it stays in questions.json). */
 export const KEEP_DONE_MS = 24 * 60 * 60 * 1000;
@@ -183,7 +184,7 @@ const MAKES = {
 /** The kinds a question can be made into, in the order their fields are read. */
 const KINDS = Object.keys(MAKES);
 /** A Make turn of either kind: the thread it's on, else undefined. */
-const makeOf = (q) => q.makeIdea ?? q.makeTask ?? q.makeStudy;
+const makeOf = (q) => q.makeIdea ?? q.makeTask ?? q.makeStudy ?? q.makeConcept;
 /** A thread's first question: `followUp`, `makeIdea` and `makeTask` always name it, so a thread is one level deep. */
 const rootId = (q) => q.followUp ?? makeOf(q) ?? q.id;
 /** A thread, oldest first: its first question, then the responses (a Make turn isn't part of it). */
@@ -244,8 +245,12 @@ export function addFollowUp(p, ids, id, text, at = new Date().toISOString(), pm 
   const { why, root } = threadRefusal(qs, answers, id);
   if (why) return { error: why };
   for (const make of Object.keys(MAKES)) if (writing(qs, answers, root.id, Date.parse(at), make)) return { error: `${root.id}'s ${make} is being written` };
-  const short = `Follow-up on ${root.id}. The designer now responds: ${text}`;
-  const whole = `Follow-up on ${root.id}. The thread so far, oldest first:\n\n${threadText(qs, answers, root.id)}\n\nThe designer now responds: ${text}`;
+  // the Fable reviews (T507) that came back since the designer's last turn: the thread's session hasn't seen them
+  const since = Date.parse(threadOf(qs, root.id).at(-1).at);
+  const fresh = reviewsOf(root, answers).filter(r => r.answer && Date.parse(r.answer.at) > since).map(r => `A Fable review the designer started came back:\n${r.answer.text}`).join("\n\n");
+  const reviews = fresh ? `${fresh}\n\n` : "";
+  const short = `Follow-up on ${root.id}. ${reviews}The designer now responds: ${text}`;
+  const whole = `Follow-up on ${root.id}. The thread so far, oldest first:\n\n${root.brainstorm ? reviewText(qs, answers, root) : threadText(qs, answers, root.id)}\n\nThe designer now responds: ${text}`;
   const ring = remembers(qs, answers, root.id, pm) ? short : whole;
   // an Ask thread reaching its third turn is a brainstorm from here on (T406 step 3): it moves to Brainstorms
   const grown = !root.brainstorm && threadOf(qs, root.id).length + 1 >= BRAINSTORM_TURN;
@@ -320,9 +325,12 @@ export function ideaText(t) {
  * Queue rings), so the PM hears of them as of any queued card. Returns the cards made.
  */
 export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
+  // the asker's tasks never stop the board's look: a held lock or a failure leaves them for the next one (round 1)
+  try { settleTasks(p); } catch {}
   let qs = list(p.questions);
   const answers = answersOf(p.questionAnswers);
-  const due = qs.filter(q => makeOf(q) && !q.dismissed && !madeAny(q) && !q.failed && typeof answers[q.id]?.text === "string");
+  // (a Summarize turn, T508, is a draft the designer edits and saves, never a card)
+  const due = qs.filter(q => makeOf(q) && !q.makeConcept && !q.dismissed && !madeAny(q) && !q.failed && typeof answers[q.id]?.text === "string");
   const made = [], bells = [];
   for (const turn of due) {
     const make = turn.makeIdea ? "idea" : turn.makeTask ? "task" : "study", { made: field } = MAKES[make];
@@ -353,14 +361,41 @@ export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
   return made;
 }
 
+/**
+ * The asker's tasks (T442, asker.mjs `Make a task:`) moved to To do: the board is todo.json's one writer, so the asker
+ * leaves them in asker-tasks.jsonl and this pass, run with settleIdeas before each look, appends them, parked, as
+ * { at, text, question: <Ask thread> } or { at, text, from: <card> }, and empties the file under the asker's lock, so
+ * each lands once. An Ask thread's session moves to the card it made, so the card's chat starts with the thread.
+ * The file is emptied straight after the To do write, still under the lock, so a failure after it (the numbering) can't
+ * add a task twice; a lock another run holds leaves them for the next look rather than wait (round 1).
+ * Returns the cards made. `number` is numberAll (the tests stub it).
+ */
+export function settleTasks(p, { number = numberAll } = {}) {
+  if (!fs.existsSync(tasksFile(p)) || lockHeld(p)) return [];
+  const made = takeTasks(p, (tasks) => {
+    const ok = tasks.filter(t => typeof t?.text === "string" && t.text.trim() && t.text.trim().length <= IDEA_MAX && typeof t.at === "string");
+    if (!ok.length) return [];
+    const line = (t) => ({ at: t.at, text: t.text.trim(), ...(t.card ? { from: String(t.card) } : t.thread ? { question: String(t.thread) } : {}) });
+    writeJson(p.todo, [...list(p.todo), ...ok.map(line)]);
+    fs.rmSync(tasksFile(p), { force: true });
+    const todo = number(p).todo;
+    return ok.map(t => ({ id: todo.findLast(x => x.at === t.at && x.text === t.text.trim())?.id, thread: t.card ? "" : String(t.thread ?? "") })).filter(x => x.id);
+  });
+  // after the lock is let go: the move takes it again
+  for (const m of made) if (m.thread) rekeySession(p, m.thread, m.id);
+  return made.map(m => m.id);
+}
+
 /** The questions the board shows, oldest first, each with its answer when it has one: the list and the archive (an
  *  archived one is marked). A dismissed one never shows; a done one (T49's Done) leaves after a day unless archived.
  *  A thread (T105) shows as its first question: its responses under it (`thread`, each with its answer), and
  *  `writing` (when it was asked) while a Make an idea turn on it is being written, `writingTask` while a Make a task
- *  turn is (T251). */
+ *  turn is (T251); `asking` while the asker waits on the PM's reply to its ask on the thread (T444). */
 export function questionsFor(p, now = Date.now()) {
   const answers = answersOf(p.questionAnswers);
   const all = list(p.questions).filter(q => q && typeof q.id === "string" && typeof q.text === "string");
+  // the asker asking the PM on a thread (T444): an open ask (no reply yet, under ASK_WAIT_MS) names its thread's first question
+  const asking = new Set(p.data ? openAsks(p, now).map(a => a.thread || a.id) : []);
   const shown = (q) => {
     const a = answers[q.id];
     return a && typeof a.text === "string" ? { ...q, answer: { at: a.at, text: a.text } } : q;
@@ -371,6 +406,168 @@ export function questionsFor(p, now = Date.now()) {
     .filter(q => q.archived || q.unarchived || !q.done || now - Date.parse(q.done) < KEEP_DONE_MS)
     .map(q => {
       const thread = threadOf(all, q.id).slice(1).map(shown), w = writing(all, answers, q.id, now), wt = writing(all, answers, q.id, now, "task"), ws = writing(all, answers, q.id, now, "study");
-      return { ...shown(q), ...(thread.length ? { thread } : {}), ...(w ? { writing: w.at } : {}), ...(wt ? { writingTask: wt.at } : {}), ...(ws ? { writingStudy: ws.at } : {}) };
+      // a Brainstorm's reviews (T507), each with its result once back, and its jobs' spend
+      const running = q.brainstorm ? jobsOf(q, answers, now).running : null;
+      const jobs = q.brainstorm && (q.reviews?.length || q.jobLimit) ? { reviews: reviewsOf(q, answers).map(r => (r.id === running?.id ? { ...r, running: true } : r)), jobs: (({ running: _, ...j }) => j)(jobsOf(q, answers, now)) } : {};
+      // its concept drafts (T508)
+      const concepts = q.brainstorm && summariesOf(all, q.id).length ? { concepts: conceptsOf(all, answers, q, readSaves(p), now) } : {};
+      return { ...shown(q), ...jobs, ...concepts, ...(thread.length ? { thread } : {}), ...(w ? { writing: w.at } : {}), ...(wt ? { writingTask: wt.at } : {}), ...(ws ? { writingStudy: ws.at } : {}), ...(asking.has(q.id) ? { asking: true } : {}) };
     });
+}
+
+/* ---------------- a Brainstorm's jobs (T507): the Fable review ---------------- */
+
+/** A Brainstorm's jobs and their caps (T507, from T506's Fable cost read: a review's median $1.48, p90 $3.34): each
+ *  review is capped at `cap` dollars (or what's left of the Brainstorm's `limit`, if less); Start is refused once less
+ *  than `floor` is left; Raise adds `raise` to that Brainstorm's limit. `ms`: how long a review may run before its row
+ *  stops saying it runs (the asker's call limit, REVIEW_CALL_MS, and two minutes). */
+export const JOBS = { cap: 4, limit: 10, floor: 1, raise: 10, ms: 32 * 60_000 };
+
+/** Dollars as the board says them: "$0.84", "$10". */
+export const dollars = (n) => "$" + (Number.isInteger(n) ? String(n) : (Math.round(n * 100) / 100).toFixed(2));
+
+/** Brainstorm `root`'s reviews (its `reviews`: { id, at, cap }), each with its result from question-answers.json (the
+ *  asker's file: { at, text, kind: "review", model, cost, ms, stopped?, failed? }) once it has one. */
+const reviewsOf = (root, answers) => (Array.isArray(root.reviews) ? root.reviews : []).filter(r => r && typeof r.id === "string").map(r => {
+  const a = answers[r.id];
+  return a && typeof a.text === "string" ? { ...r, answer: { at: a.at, text: a.text, model: a.model, cost: Number(a.cost) || 0, ms: Number(a.ms) || 0, ...(a.stopped ? { stopped: a.stopped } : {}), ...(a.failed ? { failed: true } : {}) } } : r;
+});
+
+/** A Brainstorm's spend on jobs: { spent (the finished reviews' real cost), limit, left, running (the review still
+ *  running, or null: one with no result, started under JOBS.ms ago) }. */
+export function jobsOf(root, answers, now = Date.now()) {
+  const reviews = reviewsOf(root, answers);
+  const spent = Math.round(reviews.reduce((s, r) => s + (r.answer?.cost ?? 0), 0) * 100) / 100;
+  const limit = Number(root.jobLimit) > 0 ? Number(root.jobLimit) : JOBS.limit;
+  const running = reviews.find(r => !r.answer && now - Date.parse(r.at) < JOBS.ms) ?? null;
+  return { spent, limit, left: Math.max(0, Math.round((limit - spent) * 100) / 100), running };
+}
+
+/** What the review is asked: the thread so far, then the brief (T507). */
+export const REVIEW_ASK = "This is a Fable review, a background job the designer started from this Brainstorm; it isn't a turn in the thread. "
+  + "Argue against this idea: weaknesses, risks, what's missing, what to cut. Plain words, under 400 words; cite file:line where code matters. "
+  + "Read what bears on it first. No Options block, no `Make a task:` line, no `Ask the PM:` line: reply with the review only.";
+
+/** The thread as a review reads it: each question and its answer, with the reviews that came back between them. */
+function reviewText(qs, answers, root) {
+  const done = reviewsOf(root, answers).filter(r => r.answer);
+  return [threadText(qs, answers, root.id), ...done.map(r => `An earlier Fable review (${r.answer.at}):\n${r.answer.text}`)].join("\n\n");
+}
+
+/** Why brainstorm `id` can't start a review now, or "": it must be open, have no review running, and have at least
+ *  JOBS.floor left of its limit (then the refusal shows the total, "$9.40 of $10 spent"). { why, root, jobs }. */
+function reviewRefusal(qs, answers, id, now) {
+  const { root, error } = openBrainstorm(qs, id);
+  if (error) return { why: error };
+  const jobs = jobsOf(root, answers, now);
+  if (jobs.running) return { why: `A Fable review is running on ${root.id} already`, root, jobs };
+  if (jobs.left < JOBS.floor) return { why: `${dollars(jobs.spent)} of ${dollars(jobs.limit)} spent on ${root.id}'s jobs: raise its limit to start another`, root, jobs, over: true };
+  return { why: "", root, jobs };
+}
+
+/**
+ * Start a job → Fable review on brainstorm `id` (T507): the review is listed on its first question (`reviews`: { id:
+ * "<Qn>-R<k>", at, cap }), its cap the least of JOBS.cap and what's left of the Brainstorm's limit. Returns { job, review }
+ * (job: core/asker.mjs's, `kind: "review"`) or { error }.
+ */
+export function startReview(p, id, at = new Date().toISOString()) {
+  const qs = list(p.questions), answers = answersOf(p.questionAnswers);
+  const { why, root, jobs } = reviewRefusal(qs, answers, id, Date.parse(at));
+  if (why) return { error: why };
+  const had = Array.isArray(root.reviews) ? root.reviews : [];
+  const review = { id: `${root.id}-R${had.length + 1}`, at, cap: Math.min(JOBS.cap, jobs.left) };
+  writeJson(p.questions, qs.map(x => (isRoot(x, root.id) ? { ...x, reviews: [...had, review] } : x)));
+  return { review, job: { id: review.id, thread: root.id, kind: "review", cap: review.cap, text: `${reviewText(qs, answers, root)}\n\n${REVIEW_ASK}` } };
+}
+
+/**
+ * Raise a Brainstorm's job limit (T507), from Start's refusal: JOBS.raise more, logged in decided.md as a decide's answer
+ * (R-<Qn>-<k>, under the feature its cards' newest line is, else "Brainstorms", as Close's line). Refused while there's
+ * still JOBS.floor left (nothing to raise for). Returns "" or why not.
+ */
+export function raiseJobLimit(p, id, at = new Date().toISOString()) {
+  const qs = list(p.questions), answers = answersOf(p.questionAnswers), { root, error } = openBrainstorm(qs, id);
+  if (error) return error;
+  const jobs = jobsOf(root, answers, Date.parse(at));
+  if (jobs.left >= JOBS.floor) return `${root.id} has ${dollars(jobs.left)} of its ${dollars(jobs.limit)} left`;
+  const to = jobs.limit + JOBS.raise, k = (Number(root.jobRaises) || 0) + 1;
+  const cards = threadOf(qs, root.id).flatMap(x => ["ideas", "tasks", "studies"].flatMap(f => (Array.isArray(x[f]) ? x[f] : [])));
+  record({ id: `R-${root.id}-${k}`, date: localIso(new Date(at)).slice(0, 10), title: `Raise ${root.id}'s job limit (${dollars(jobs.spent)} of ${dollars(jobs.limit)} spent)`, answer: `Raised to ${dollars(to)}` },
+    featureOf(cards, p.ledger, "Brainstorms"), undefined, p.ledger);
+  writeJson(p.questions, list(p.questions).map(x => (isRoot(x, root.id) ? { ...x, jobLimit: to, jobRaises: k } : x)));
+  return "";
+}
+
+/* ---------------- Summarize to doc (T508): a Brainstorm's concept ---------------- */
+
+/** What a Summarize turn asks the Brainstorm's session: the concept, in the knowledge base's shape (core/knowledge.mjs;
+ *  private/knowledge/ideas.md is the model), dated `date`, naming the Brainstorm `id`. */
+export const SUMMARY_ASK = (id, date) => `Summarize to doc: write this Brainstorm up as one concept for the project's knowledge base, the designer's own view of what was worked out here. `
+  + `Plain words, written for the designer first and agents second. Words only: no code, no file paths or file:line, no tables, no images. At most about 1,500 tokens (about 1,000 words); shorter is better. `
+  + `Pick its type: mechanic (how something in the game or the product works), study (something found out) or tool (a tool or a way of working). `
+  + `Reply with only the concept, in exactly this shape, with nothing before or after it: no preamble, no Options block, no \`Make a task:\` line, no \`Ask the PM:\` line, no \`Kind:\` line.\n\n`
+  + `---\ntype: <mechanic, study or tool>\n---\n\n# <A short title>\n\n## What it is\n\n<what it is and how it works, as agreed>\n\n## Why\n\n<the problem and the reasons>\n\n## Still open\n\n<what isn't settled yet, as a short list>\n\n## Changes\n\n- ${date} · ${id} · created from the Brainstorm`;
+
+/** A Brainstorm's Summarize turns (`makeConcept` naming it), oldest first. */
+const summariesOf = (qs, id) => qs.filter(q => q.makeConcept === id && !q.dismissed);
+
+/**
+ * Summarize to doc on brainstorm `id` (T508): a turn on its own session (as a Make is, `makeConcept` naming the
+ * Brainstorm) asking for the concept; its answer is the draft, shown in the thread with Edit and Save, never a card.
+ * Refused while the thread waits on an answer or another summary is being written. Returns { q, ring, root, short } or
+ * { error }.
+ */
+export function addSummary(p, ids, id, at = new Date().toISOString()) {
+  const qs = list(p.questions), answers = answersOf(p.questionAnswers);
+  const { root, error } = openBrainstorm(qs, id);
+  if (error) return { error };
+  const last = threadOf(qs, root.id).at(-1);
+  if (!answers[last.id]) return { error: `${root.id}'s thread is waiting on its answer (${last.id})` };
+  if (summariesOf(qs, root.id).some(q => !answers[q.id] && Date.parse(at) - Date.parse(q.at) < WRITING_MS)) return { error: `${root.id}'s concept is being written` };
+  const label = `Summarize ${root.id} to doc`;
+  // the Fable reviews (T507) back since the designer's last turn: the session hasn't seen them
+  const since = Date.parse(last.at);
+  const fresh = reviewsOf(root, answers).filter(r => r.answer && Date.parse(r.answer.at) > since).map(r => `A Fable review the designer started came back:\n${r.answer.text}`).join("\n\n");
+  const short = `${label}. ${fresh ? `${fresh}\n\n` : ""}${SUMMARY_ASK(root.id, localIso(new Date(at)).slice(0, 10))}`;
+  const ring = `${label}. The thread so far, oldest first:\n\n${reviewText(qs, answers, root)}\n\n${SUMMARY_ASK(root.id, localIso(new Date(at)).slice(0, 10))}`;
+  return { q: addQuestion(p, ids, label, at, [], "", { makeConcept: root.id }), ring, root, short };
+}
+
+/** A Brainstorm's concept drafts as the board shows them (T508): { id, at, writing?, lost?, draft?: { at, text },
+ *  slug (from its title), save?: concepts.json's entry without its text }. Once Saved, `draft.text` is the saved text. */
+function conceptsOf(qs, answers, root, saves, now) {
+  return summariesOf(qs, root.id).map(q => {
+    const a = answers[q.id], s = saves[q.id];
+    // once Saved, the designer's text (maybe edited) stands for the draft
+    const text = typeof a?.text === "string" ? (typeof s?.text === "string" ? s.text.trim() : draftOf(a.text)) : "";
+    const save = s && typeof s === "object" ? (({ text: _, ...rest }) => rest)(s) : null;
+    return { id: q.id, at: q.at, ...(text ? { draft: { at: a.at, text }, slug: slugOf(titleOf(text)) || slugOf(root.text) } : now - Date.parse(q.at) < WRITING_MS ? { writing: true } : { lost: true }),
+      ...(save ? { save } : {}) };
+  });
+}
+
+/**
+ * Save on a concept draft (T508): the designer's (maybe edited) `text` saved as `slug`. Checked (the slug, the shape,
+ * where the project keeps concepts), then kept in concepts.json under the draft's id ({ slug, text, question, at }) for
+ * `ringmaster concept save`, which the bell asks the PM to run. Refused while that draft's last Save waits on the PM.
+ * Returns { save, root, where } or { error }.
+ */
+export function saveConceptDraft(p, draftId, slug, text, at = new Date().toISOString()) {
+  const qs = list(p.questions), answers = answersOf(p.questionAnswers);
+  const turn = qs.find(q => q.id === draftId && q.makeConcept);
+  if (!turn) return { error: `no concept draft ${draftId}` };
+  if (!answers[turn.id]) return { error: `${draftId} is still being written` };
+  const root = byId(qs, turn.makeConcept);
+  if (!root || root.dismissed) return { error: `${turn.makeConcept} was dismissed` };
+  if (!SLUG.test(slug)) return { error: `"${slug}" can't be a file name: lower-case letters, digits and hyphens, starting with a letter or digit` };
+  const body = String(text ?? "").replace(/\r/g, "").trim() + "\n";
+  const problems = conceptProblems(body);
+  if (problems.length) return { error: `The concept can't be saved yet: ${problems.join("; ")}` };
+  const where = knowledgeOf(p);
+  if (where.error) return { error: where.error };
+  const saves = readSaves(p), had = saves[draftId];
+  if (had && !had.saved && !had.branch && !had.error) return { error: `${draftId} is being saved as knowledge/${had.slug}.md` };
+  const save = { slug, text: body, question: root.id, at };
+  writeJson(savesFile(p), { ...saves, [draftId]: save });
+  return { save, root, where };
 }

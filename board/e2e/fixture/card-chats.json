@@ -1,5 +1,5 @@
 {
-  "_": "T453: the sample project's card chats (invented). `briefs` go on the state as cardChats, as core/card-note.mjs's withBuilders would write them for the sample state; `lines` are GET /api/card-chat's. T4 an idea whose host drafted a scope note (no builder: Add to card); T6 a queued card whose question waits (a reply streams in on the fixture's delta hook); B3 eng1 working on it (Stop, a sent note), B4 its other card; B6 eng3 idle at its prompt after its question, no done (a draft with Wake and a held note); B8 eng7 reported done and unmerged, so the PM's review runs (reviewing: a draft goes to the PM, no Wake); T41 a finished card's record (state none).",
+  "_": "T453: the sample project's card chats (invented). `briefs` go on the state as cardChats, as core/card-note.mjs's withBuilders would write them for the sample state; `lines` are GET /api/card-chat's. T4 an idea whose host drafted a scope note (no builder: Add to card); T6 a queued card whose question waits (a reply streams in on the fixture's delta hook); B3 eng1 working on it (Stop, a sent note), B4 its other card; B6 eng3 idle at its prompt after its question, no done (a draft with Wake and a held note); B8 eng7 reported done and unmerged, so the PM's review runs (reviewing: a draft goes to the PM, no Wake); T41 a finished card's record (state none). T503: `history` is GET /api/card-chat's history beside the lines (core/card-chat.mjs cardHistory): each card's filed words, its board questions and looks, its member's lines and its merge; T6 and B3 carry a PM reply (`ringmaster say`). T506: T4 was made from a + conversation (Q12): `talk` entries right after its filed words, a question, the answer, a response and its answer, so the board folds it after the first two; the other cards have none.",
   "briefs": {
     "T4": {
       "n": 4,
@@ -12,7 +12,7 @@
       "member": null
     },
     "T6": {
-      "n": 3,
+      "n": 4,
       "lastAt": "2026-01-15T14:58:00.000Z",
       "waiting": true,
       "state": "none",
@@ -22,7 +22,7 @@
       "member": null
     },
     "B3": {
-      "n": 5,
+      "n": 6,
       "lastAt": "2026-01-15T14:52:00.000Z",
       "waiting": false,
       "member": "eng1",
@@ -124,6 +124,11 @@
         "fresh": true
       },
       {
+        "at": "2026-01-15T14:22:00.000Z",
+        "from": "pm",
+        "text": "Held behind B5 on purpose: both change the same list. I'll start it the moment B5 merges."
+      },
+      {
         "at": "2026-01-15T14:58:00.000Z",
         "from": "you",
         "text": "How long until B5 is done, roughly?"
@@ -168,6 +173,11 @@
         "member": "eng1",
         "deliveredAt": "2026-01-15T14:45:00.000Z",
         "via": "send"
+      },
+      {
+        "at": "2026-01-15T14:50:00.000Z",
+        "from": "pm",
+        "text": "Your note reached eng1. I'll check the section-name search in its review."
       }
     ],
     "B4": [],
@@ -287,6 +297,147 @@
         "cost": 0.04,
         "ms": 5000,
         "first": 1500
+      }
+    ]
+  },
+  "history": {
+    "T4": [
+      {
+        "at": "2026-01-15T10:00:00.000Z",
+        "kind": "filed",
+        "text": "Two tabs on the board: work and completed"
+      },
+      {
+        "at": "2026-01-15T09:40:00.000Z",
+        "kind": "talk",
+        "who": "you",
+        "id": "Q12",
+        "text": "The board is getting long. Could finished work live somewhere else?"
+      },
+      {
+        "at": "2026-01-15T09:41:00.000Z",
+        "kind": "talk",
+        "who": "pm",
+        "id": "Q12",
+        "text": "Two tabs would split the board by what needs you and what's finished. Work keeps To do, Queued, In progress and your stack; Completed lists merged cards by rel…",
+        "full": "Two tabs would split the board by what needs you and what's finished. Work keeps To do, Queued, In progress and your stack; Completed lists merged cards by release with the search that's there today. Nothing else moves: the left column and the header stay as they are."
+      },
+      {
+        "at": "2026-01-15T09:50:00.000Z",
+        "kind": "talk",
+        "who": "you",
+        "id": "Q12",
+        "text": "Yes, two tabs. Make it an idea."
+      },
+      {
+        "at": "2026-01-15T09:51:00.000Z",
+        "kind": "talk",
+        "who": "pm",
+        "id": "Q12",
+        "text": "Made T4: two tabs on the board, work and completed."
+      }
+    ],
+    "T6": [
+      {
+        "at": "2026-01-15T14:00:00.000Z",
+        "kind": "filed",
+        "text": "Drag and drop between To do and Queued"
+      },
+      {
+        "at": "2026-01-15T14:12:00.000Z",
+        "kind": "decide",
+        "text": "Hold T6 until B5's search index lands? Yes, hold it",
+        "id": "D-T6hold"
+      }
+    ],
+    "B3": [
+      {
+        "at": "2026-01-15T11:00:00.000Z",
+        "kind": "filed",
+        "text": "The settings page, grouped and searchable"
+      },
+      {
+        "at": "2026-01-15T11:20:00.000Z",
+        "kind": "taken",
+        "text": ""
+      },
+      {
+        "at": "2026-01-15T11:21:00.000Z",
+        "kind": "started",
+        "text": "eng1"
+      },
+      {
+        "at": "2026-01-15T12:40:00.000Z",
+        "kind": "question",
+        "text": "eng1: B3: group the settings by area or by page? The brief says area; the old page groups by page.",
+        "who": "eng1"
+      },
+      {
+        "at": "2026-01-15T12:46:00.000Z",
+        "kind": "answer",
+        "text": "to eng1: By area, as the brief says; keep each page's name as a section subtitle.",
+        "who": "eng1"
+      },
+      {
+        "at": "2026-01-15T13:30:00.000Z",
+        "kind": "asked",
+        "text": "Settings search: match section names too?",
+        "id": "D-B3search",
+        "full": "Settings search: match section names too?\n\nToday the search matches setting labels only. Matching section names finds 'Billing' from 'bill', at the cost of a few more results per query."
+      }
+    ],
+    "B4": [
+      {
+        "at": "2026-01-15T11:05:00.000Z",
+        "kind": "filed",
+        "text": "Settings: a reset-to-defaults button per section"
+      }
+    ],
+    "T41": [
+      {
+        "at": "2026-01-14T14:50:00.000Z",
+        "kind": "filed",
+        "text": "Settings sections collapse and remember their state"
+      },
+      {
+        "at": "2026-01-14T15:00:00.000Z",
+        "kind": "taken",
+        "text": ""
+      },
+      {
+        "at": "2026-01-14T15:05:00.000Z",
+        "kind": "started",
+        "text": "eng1"
+      },
+      {
+        "at": "2026-01-14T16:30:00.000Z",
+        "kind": "done",
+        "text": "eng1: T41: sections collapse with a chevron and remember their state per device (local storage)",
+        "who": "eng1"
+      },
+      {
+        "at": "2026-01-14T16:40:00.000Z",
+        "kind": "back",
+        "text": "to eng1: T41 round 1 review: the chevron turns before the section has finished closing; time them together…",
+        "who": "eng1",
+        "full": "T41 round 1 review: the chevron turns before the section has finished closing; time them together, and add a test that a reload keeps a collapsed section closed."
+      },
+      {
+        "at": "2026-01-14T17:05:00.000Z",
+        "kind": "done",
+        "text": "eng1: T41 round 2: the chevron turns with the section; a reload keeps it closed (test)",
+        "who": "eng1"
+      },
+      {
+        "at": "2026-01-14T17:12:00.000Z",
+        "kind": "look",
+        "text": "Settings sections collapse: Good",
+        "id": "L-T41"
+      },
+      {
+        "at": "2026-01-14T17:15:00.000Z",
+        "kind": "merged",
+        "text": ""
       }
     ]
   }

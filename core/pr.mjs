@@ -6,14 +6,28 @@
 //       pushes the branch's head to the dev repo (the push check, T306: there only keys, secrets and strangers'
 //       addresses are refused), opens its PR to main, or updates the open one (title, body), and prints its URL. The
 //       body is built from the cards' briefs and reports (Target, Done =, the report) and the branch's commits. Then the
-//       whole suite runs on the PC on that head (ringmaster heavy, HEAVY_COMMIT) in the background, and its result is
-//       posted on the PR as the "Test suite" commit status (pending until it ends). The "Private-data scan" runs on
-//       GitHub (.github/workflows/release-check.yml). A rerun at the same head keeps a suite running or passed there.
+//       PR's check runs on the PC on that head (ringmaster heavy, HEAVY_COMMIT) in the background, and its result is
+//       posted on the PR as the "Test suite" commit status (pending until it ends): the touched tests and the project's
+//       fast checks (T515, prCheck), never the whole suite, which runs once, in the landing queue before main (T517, core/suite.mjs).
+//       A red check naming 1 to 10 failed test files reruns those once, on their own: all passing makes it green
+//       (T514; each rerun logged in STATE/pr-reruns.jsonl, which core/flaky.mjs reads). The "Private-data scan" runs on GitHub (.github/workflows/private-data-scan.yml, main's copy: T486). A rerun at
+//       the same head keeps a check running or passed there.
+//       The PM opens it at the member's first done (T515), so the reviewer and the checks run side by side: no review
+//       pass is needed first (T487's refusal is gone).
+//       In a project with a public copy (`publicRepo`, D-T505scope), it refuses a branch that brings a private
+//       project's name onto main (T505: the release's name check, on the laptop, before anything is pushed;
+//       core/pre-push.mjs branchNames), naming file:line and the fix.
+//       D-T508save: a concept branch knowledge/<slug> (`ringmaster concept save` makes it) with the designer's Save
+//       recorded at its head (<data>/concepts.json, core/knowledge.mjs saveAt) and a diff against main of that one plain
+//       file (conceptOnly) runs no check: "Test suite" is posted passed as "a concept only" (the Save is the go). Its name
+//       check and the GitHub scan run as on any PR. Any other branch, a concept file with anything beside it, or one
+//       changing a knowledge file with no Save, is an ordinary branch.
 //   ringmaster pr review <branch> <file>   posts the review in <file> on the PR as a review comment (the PM and the
 //                                          designer share one GitHub account, which can't approve its own PR: the
 //                                          designer's board answer is the approval, which the merge records on it)
 //   ringmaster pr close <branch> [--why '<words>']   closes the PR unmerged
-//   ringmaster pr status [<branch>]        the PRs recorded here, their checks as last seen
+//   ringmaster pr status [<branch>]        the PRs recorded here, their checks as last seen, and each open PR's (or the
+//                                          named branch's) open CodeRabbit findings, asked of GitHub (T486)
 //
 // `ringmaster merge` (core/merge.mjs) asks `gate` before merging: the branch's PR is open at the commit being merged
 // and both required checks passed (asked of GitHub once, then). After the local --no-ff merge it comments the approval
@@ -21,21 +35,27 @@
 // The check-in (core/checkin.mjs) reads each open PR's checks into the record, which the board shows.
 //
 // Record: STATE/prs.json { <branch>: { number, url, head, codes, title, opened, state: open | merged | closed,
-// suite?: { head, state: running | green | red | unrun, at, log }, checks?: { state, failed, pending, at, head, passedAt? } } }.
+// suite?: { head, state: running | green | red | unrun, at, log?, skipped?: "concept" (D-T508save: no run), rerun?: { files, results, code, green } }, checks?: { state, failed, pending, at, head, passedAt?, failedAt? },
+// findings?: { at, head, list: [{ id, kind?, file, line, severity, title, commit, older, outdated, at, url }] } } }
+// (`findings`: CodeRabbit's open ones, as the check-in last read them, T486: its unresolved threads, then the ones only in
+// its review bodies, `kind` "outside the diff" or "architecture"; cleared when the branch gets another PR).
 // `checks.head` is the head they were read on; `passedAt`, when they were first read passed on it (T387, checksRecord):
 // the watchdog's passed-PR alarm counts its 30 minutes from there (stuckPrItems).
 // Metrics: a `pr` event per PR opened, merged and closed (core/metrics-events.mjs).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONFIG, DATA, MACHINE, PROJECT, STATE, TASKS, needProject } from "./paths.mjs";
+import { CONFIG, DATA, MACHINE, PROJECT, STATE, TASKS, harnessEnv, needProject } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { ghRepo, prChecks } from "./publish.mjs";
 import { checker, mask } from "./private-check.mjs";
-import { optionsFor, repoKey } from "./pre-push.mjs";
-import { append } from "./metrics-events.mjs";
+import { branchNames, namesRefusal, optionsFor, repoKey } from "./pre-push.mjs";
+import { append, refused } from "./metrics-events.mjs";
+import { failedFiles } from "./flaky.mjs";
+import { conceptDiff, saveAt } from "./knowledge.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = "ringmaster pr open <branch> [--codes T1,T2] [--title '<words>'] | review <branch> <file> | close <branch> [--why '<words>'] | status [<branch>]";
@@ -45,10 +65,21 @@ const git = (...a) => execFileSync("git", ["-C", PROJECT, ...a], { encoding: "ut
 const tryGit = (...a) => { try { return git(...a); } catch { return ""; } };
 
 export const FILE = () => `${STATE}/prs.json`;
+/** The check-in's GitHub reads (T486 round 3): each gh call's limit, and how far into the check-in findings are still
+ *  read. The ring check-in (doorbell/hooks/routine.ts) is killed at 50 s, with every alert it would have said. */
+export const GH_CALL_MS = 8000, FINDINGS_BUDGET_MS = 25000;
 export const readPrs = () => { const r = readJson(FILE(), {}); return r && typeof r === "object" && !Array.isArray(r) ? r : {}; };
 /** Merges `patch` into branch's record, read and written under prs.json's lock (`patch` may be a function of the
  *  record as it is then, returning the patch, or null to leave it alone and return null) (a folder made exclusively; one older
  *  than a minute is a dead writer's), so the background suite's write can't undo a close's or a merge's. */
+/** What `pr open` clears on a branch's record `was` for PR `number` at `sha`: a new PR (another number, or the old one not
+ *  open) starts over, its suite, checks and CodeRabbit findings (T486 round 2) belonging to the PR before; a new head on
+ *  the same PR clears only the checks. The findings stay on a new head: the check-in's next read replaces them. */
+export function openReset(was, number, sha) {
+  const fresh = !was || was.number !== number || was.state !== "open";
+  return { ...(fresh ? { opened: new Date().toISOString(), suite: undefined, findings: undefined } : {}), ...(fresh || was.head !== sha ? { checks: undefined } : {}) };
+}
+
 export function setPr(branch, patch) {
   fs.mkdirSync(STATE, { recursive: true });
   const lock = FILE() + ".lock", until = Date.now() + 10_000;
@@ -71,10 +102,12 @@ export function setPr(branch, patch) {
 }
 
 /** The checks as recorded (T387): GitHub's read `c`, when it was read, the head they ran on, and `passedAt`, when they
- *  were first read passed on that head (kept while they stay passed there): the watchdog's 30 minutes count from it. */
+ *  were first read passed on that head (kept while they stay passed there): the watchdog's 30 minutes count from it.
+ *  `failedAt` likewise, when first read failed on that head (T510: a card's "Checks failed · 3 min ago"). */
 export function checksRecord(prev, c, head, now = new Date().toISOString()) {
-  const passedAt = c.state !== "pass" ? undefined : prev?.state === "pass" && prev.head === head && prev.passedAt ? prev.passedAt : now;
-  return { ...c, at: now, ...(head ? { head } : {}), ...(passedAt ? { passedAt } : {}) };
+  const first = (state, key) => c.state !== state ? undefined : prev?.state === state && prev.head === head && prev[key] ? prev[key] : now;
+  const passedAt = first("pass", "passedAt"), failedAt = first("fail", "failedAt");
+  return { ...c, at: now, ...(head ? { head } : {}), ...(passedAt ? { passedAt } : {}), ...(failedAt ? { failedAt } : {}) };
 }
 
 /** The dev repository (config `devRemote`) and the local remote that pushes to it: { url, repo: "owner/name", remote }.
@@ -155,7 +188,7 @@ export function prText({ codes, branch, sha, title, commits = [], files = cardFi
   out.push("", "## Branch", "", `\`${branch}\` at \`${sha.slice(0, 10)}\`, ${commits.length} commit${commits.length === 1 ? "" : "s"}:`, "");
   for (const s of commits.slice(0, 50)) out.push(`- ${s}`);
   if (commits.length > 50) out.push(`- … and ${commits.length - 50} more`);
-  out.push("", "## Checks", "", `- **${SUITE}**: the whole suite on the PC at this head (ringmaster heavy), posted as a commit status`,
+  out.push("", "## Checks", "", `- **${SUITE}**: the touched tests and the project's fast checks on the PC at this head (ringmaster heavy), posted as a commit status; the whole suite runs once, in the landing queue, before the card lands on main`,
     "- **Private-data scan**: GitHub Actions (keys, secrets, strangers' addresses)",
     "", "The designer's Merge (or Good) on the board approves it; `ringmaster merge` merges it once both checks pass.");
   return { title: t, body: out.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n" };
@@ -169,11 +202,27 @@ export function postStatus(repo, sha, state, description) {
 /** A `pr` event on the metrics log (T321): { kind: "pr", action, branch, number, url, codes }. */
 const prEvent = (action, branch, r) => append(DATA, { kind: "pr", action, branch, number: r.number, url: r.url, codes: r.codes ?? [] });
 
+/** The release's name check (T505) on what `sha` brings onto main: "" when clean (or the project has no publicRepo,
+ *  D-T505scope), else the refusal (each hit as
+ *  file:line, then the fix), logged as a refused event (rule "pr-private-name"). `what`: what wasn't done. */
+export function namesAt(branch, sha, what = `${branch} not pushed, no PR opened or updated`) {
+  const hits = branchNames(PROJECT, sha);
+  if (!hits.length) return "";
+  refused(DATA, "pm", "pm", "pr-private-name");
+  return namesRefusal(what, hits);
+}
+
 /** `pr open`: see the header. Returns the record. */
 export function open(branch, { codes: given, title, log = console.log } = {}) {
   const dev = devOf();
   const sha = tryGit("rev-parse", "-q", "--verify", `refs/heads/${branch}^{commit}`);
   if (!sha) throw new Error(`no branch ${branch}`);
+  // a concept only (D-T508save): a concept branch with the designer's Save at this head, changing its one plain file;
+  // no check runs on it. Any other branch, even one changing a knowledge file alone, is ordinary
+  const save = saveAt(DATA, branch, sha);
+  const doc = save && conceptDiff(PROJECT, `main...${sha}`) === `knowledge/${save[1].slug}.md` ? `knowledge/${save[1].slug}.md` : "";
+  const named = namesAt(branch, sha);
+  if (named) throw new Error(named);
   const codes = given?.length ? given : branchCodes(branch);
   const commits = tryGit("log", "--reverse", "--format=%s", `main..${sha}`).split("\n").filter(Boolean);
   if (!commits.length) throw new Error(`${branch} has nothing main doesn't (at ${sha.slice(0, 10)}): no PR to open`);
@@ -206,46 +255,243 @@ export function open(branch, { codes: given, title, log = console.log } = {}) {
   } finally { fs.rmSync(f, { force: true }); }
   const was = readPrs()[branch];
   const fresh = !was || was.number !== pr.number || was.state !== "open";
-  const rec = setPr(branch, { number: pr.number, url: pr.url, repo: dev.repo, head: sha, codes, title: text.title, state: "open", ...(fresh ? { opened: new Date().toISOString(), suite: undefined } : {}), ...(fresh || was.head !== sha ? { checks: undefined } : {}) });
+  const rec = setPr(branch, { number: pr.number, url: pr.url, repo: dev.repo, head: sha, codes, title: text.title, state: "open", ...openReset(was, pr.number, sha) });
   if (fresh) prEvent("opened", branch, rec);
 
   // the suite on the PC at this head, unless one is running or passed there already
   const s = rec.suite;
-  if (s?.head === sha && (s.state === "running" || s.state === "green")) log(`suite: ${s.state === "green" ? "passed" : "running"} at this head already (${s.log})`);
+  if (doc) skipSuite(branch, sha, dev.repo, doc, log);
+  else if (s?.head === sha && (s.state === "running" || s.state === "green")) log(`suite: ${s.state === "green" ? "passed" : "running"} at this head already (${s.log})`);
   else startSuite(branch, sha, dev.repo, log);
   return readPrs()[branch];
 }
 
-/** Starts the PC suite on `sha` in the background and marks the PR's "Test suite" pending. */
+/**
+ * CodeRabbit once per release (T515; .coderabbit.yaml has auto_review off): the release's whole diff as one PR on the
+ * dev repo, `review/<v>` (main, or tag <v> once it exists) onto `review/<v>-base` (the tag before it), with
+ * "@coderabbitai full review" asked on it. Recorded in prs.json as `review/<v>` with `review: true`: the check-in reads
+ * its findings as any open PR's (pollChecks), and nothing merges it (the watchdog's passed-PR alarm skips it). The PM
+ * puts the findings in one cleanup card, then closes it (`close: true`: the PR closed, both branches deleted).
+ * Returns the record.
+ */
+export function releaseReview(v, { close: closing = false, log = console.log } = {}) {
+  if (!/^v\d+\.\d+\.\d+$/.test(String(v))) throw new Error(`usage: ringmaster release review <v> [--close] (a version like v0.30.0, not "${v}")`);
+  const dev = devOf();
+  const head = `review/${v}`, base = `${head}-base`;
+  if (closing) {
+    const rec = readPrs()[head];
+    if (!rec?.number) throw new Error(`${v} has no release review PR`);
+    if (rec.state === "open") ghOk("pr close", ["pr", "close", String(rec.number), "--repo", rec.repo, "--comment", "Release review done: its findings are in one cleanup card."]);
+    const p = spawnSync("git", ["-C", PROJECT, "push", "-q", dev.remote, `:refs/heads/${head}`, `:refs/heads/${base}`], { encoding: "utf8" });
+    log(p.status === 0 ? `push: ${head} and ${base} deleted on ${dev.remote}` : `push: the review branches weren't deleted (${(p.stderr || p.stdout).trim().split("\n").pop()}): git push ${dev.remote} :${head} :${base}`);
+    const r = setPr(head, { state: "closed", closed: new Date().toISOString() });
+    log(`pr: #${rec.number} closed (${rec.url})`);
+    return r;
+  }
+  const tagged = tryGit("rev-parse", "-q", "--verify", `refs/tags/${v}^{commit}`);
+  const sha = tagged || tryGit("rev-parse", "-q", "--verify", "main^{commit}");
+  const prev = tryGit("describe", "--tags", "--abbrev=0", "--match", "v*", tagged ? `${sha}^` : sha);
+  if (!prev) throw new Error(`no v* tag before ${v}: nothing to diff the release against`);
+  const from = tryGit("rev-parse", `${prev}^{commit}`);
+  if (from === sha) throw new Error(`${tagged ? v : "main"} is at ${prev}: the release has nothing to review yet`);
+  const p = spawnSync("git", ["-C", PROJECT, "push", "-q", dev.remote, `+${from}:refs/heads/${base}`, `+${sha}:refs/heads/${head}`], { encoding: "utf8" });
+  if (p.status !== 0) throw new Error(`git push ${dev.remote} ${base} ${head} failed: ${(p.stderr || p.stdout).trim()}`);
+  log(`push: ${base} at ${prev} (${from.slice(0, 10)}) and ${head} at ${sha.slice(0, 10)} to ${dev.remote} (${dev.repo})`);
+  const n = tryGit("rev-list", "--count", "--first-parent", "--merges", `${from}..${sha}`);
+  const title = `Release review ${v}: ${prev}..${tagged ? v : "main"}`;
+  const body = `The whole diff of ${v} since ${prev} (${n || "?"} merges), for one CodeRabbit review (T515: per-PR auto review is off). Never merged: its findings go into one cleanup card, then ringmaster release review ${v} --close.\n`;
+  const f = `${STATE}/pr-body-${process.pid}.md`;
+  fs.mkdirSync(STATE, { recursive: true });
+  fs.writeFileSync(f, body);
+  let pr;
+  try {
+    const list = JSON.parse(ghOk("pr list", ["pr", "list", "--repo", dev.repo, "--head", head, "--state", "open", "--json", "number,url"]) || "[]");
+    if (list[0]) { pr = list[0]; log(`pr: #${pr.number} is open already (${pr.url})`); }
+    else {
+      const url = ghOk("pr create", ["pr", "create", "--repo", dev.repo, "--base", base, "--head", head, "--title", title, "--body-file", f]).split("\n").pop();
+      pr = { number: Number(/\/pull\/(\d+)/.exec(url)?.[1]), url };
+      log(`pr: #${pr.number} opened (${pr.url})`);
+    }
+    fs.writeFileSync(f, "@coderabbitai full review\n");
+    ghOk("pr comment", ["pr", "comment", String(pr.number), "--repo", dev.repo, "--body-file", f]);
+    log(`pr: asked CodeRabbit for a full review on #${pr.number}; its findings come in through the check-in (ringmaster pr status ${head})`);
+  } finally { fs.rmSync(f, { force: true }); }
+  const was = readPrs()[head];
+  return setPr(head, { number: pr.number, url: pr.url, repo: dev.repo, head: sha, base: from, title, state: "open", review: true, codes: [], ...openReset(was, pr.number, sha) });
+}
+
+/** A test file's name (T515): `*.test.*` or `*.spec.*`, a JS or TS module. */
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const stem = (f) => path.basename(f).replace(/\.(?:test|spec)\.[cm]?[jt]sx?$/, "").replace(/\.[^.]+$/, "");
+/**
+ * The test files a branch touches (T515): of `changed` (paths changed since the merge base with main), each test file
+ * still at the head, then each test file in `all` (the head's files) named for a changed source file: its stem, alone or
+ * as a whole dash-separated part ("pr" names pr.test.ts, pr-merge.test.ts and t486-pr-gaps.test.ts; "pm-guard" names
+ * harness-core-pm-guard.test.ts). Sorted, each once.
+ */
+export function touchedTests(changed, all) {
+  const tests = all.filter(f => TEST_FILE.test(f));
+  const out = new Set(changed.filter(f => TEST_FILE.test(f) && tests.includes(f)));
+  const stems = [...new Set(changed.filter(f => !TEST_FILE.test(f)).map(stem).filter(x => x.length > 1))];
+  for (const t of tests) {
+    const ts = stem(t);
+    if (stems.some(x => ts === x || ts.startsWith(`${x}-`) || ts.endsWith(`-${x}`) || ts.includes(`-${x}-`))) out.add(t);
+  }
+  return [...out].sort();
+}
+
+/**
+ * The PR's check (T515; T517: never the whole suite, which runs once, in the landing queue, core/suite.mjs): its shell
+ * command and what it runs, { cmd, words }, or { cmd: "" } when there is nothing to run (no touched tests, no fast
+ * checks). The touched tests go to `config.touchedTests` (the runner that takes files, e.g. "pnpm exec vitest run"),
+ * else to the runner the suite's package script names (`pnpm test` whose script is "vitest run" runs `pnpm exec vitest
+ * run <files>`); `config.fastChecks` (e.g. "pnpm typecheck") runs first. A project whose runner can't be told (a
+ * compound suite, no touchedTests) runs only its fast checks, said in `words`.
+ */
+export function prCheck(files, { config = CONFIG, scripts = {} } = {}) {
+  const fast = typeof config?.fastChecks === "string" ? config.fastChecks.trim() : "";
+  const runner = filesRunner(config, scripts);
+  const q = (f) => (/^[\w./@+-]+$/.test(f) ? f : `'${f.replace(/'/g, `'\\''`)}'`);
+  const ran = runner && files.length;
+  const parts = [fast, ran ? `${runner} ${files.map(q).join(" ")}` : ""].filter(Boolean);
+  const what = [fast ? "the fast checks" : "", ran ? `${files.length} touched test file${files.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
+  const n = `${files.length} touched test file${files.length === 1 ? "" : "s"}`;
+  const unrun = !runner && files.length ? `${n} not run (no runner for touched tests: set "touchedTests" in the config; the landing queue runs the whole suite)` : "";
+  return { cmd: parts.join(" && "), words: [what, unrun].filter(Boolean).join("; ") || "no touched tests" };
+}
+
+/** The runner that takes test files (T515): `config.touchedTests`, else the body of the package script the suite names
+ *  when it is a plain command (`pnpm test` whose script is "vitest run": "pnpm exec vitest run"); "" when it can't be told. */
+export function filesRunner(config = CONFIG, scripts = {}) {
+  const set = typeof config?.touchedTests === "string" ? config.touchedTests.trim() : "";
+  if (set) return set;
+  const m = (config?.suite || "pnpm test").match(/^(?:pnpm(?: run)?|npm run|yarn(?: run)?) ([\w:.-]+)$/);
+  const body = m && typeof scripts?.[m[1]] === "string" ? scripts[m[1]].trim() : "";
+  return body && !/[;&|<>`$()\\"']/.test(body) && !/^\w+=/.test(body) ? `pnpm exec ${body}` : "";
+}
+
+/** The command that runs just `files` (T514's rerun, T517's culprit runs): the files runner (filesRunner), else the suite
+ *  as configured with the files after it (rerunCmd). */
+export function filesCmd(files, scripts = {}, config = CONFIG) {
+  const runner = filesRunner(config, scripts);
+  if (runner) return `${runner} ${files.map(sq).join(" ")}`;
+  return rerunCmd([config?.suite || "pnpm test"], files);
+}
+
+/** The PR check for `sha`: prCheck on its touched tests and changed files (git, against main's merge base) and its package.json. */
+function checkAt(sha) {
+  const base = tryGit("merge-base", "main", sha);
+  const changed = tryGit("diff", "--name-only", "--no-renames", `${base || "main"}`, sha).split("\n").filter(Boolean);
+  const all = tryGit("ls-tree", "-r", "--name-only", sha).split("\n").filter(Boolean);
+  let scripts = {};
+  try { scripts = JSON.parse(tryGit("show", `${sha}:package.json`) || "{}")?.scripts ?? {}; } catch {}
+  return prCheck(touchedTests(changed, all), { scripts });
+}
+
+/** D-T508save: a concept-only head's "Test suite", passed with no run, and the record green with `skipped`. */
+function skipSuite(branch, sha, repo, file, log) {
+  postStatus(repo, sha, "success", `a concept only (${file}): no suite, D-T508save`);
+  setPr(branch, { suite: { head: sha, state: "green", at: new Date().toISOString(), skipped: "concept" } });
+  log(`suite: not run: ${branch} changes ${file} only (D-T508save); "${SUITE}" posted passed`);
+}
+
+/** Starts the PR's check on `sha` on the PC in the background and marks the PR's "Test suite" pending. */
 function startSuite(branch, sha, repo, log) {
   const id = Date.now().toString(36);
   const logFile = `${STATE}/pr-suite-${id}.log`;
-  postStatus(repo, sha, "pending", "the whole suite, running on the PC");
+  postStatus(repo, sha, "pending", "the touched tests, running on the PC");
   setPr(branch, { suite: { head: sha, state: "running", at: new Date().toISOString(), log: logFile } });
   const out = fs.openSync(logFile, "w");
-  const env = { ...process.env };
-  delete env.RINGMASTER_PM;
+  const env = harnessEnv();
   spawn("node", [`${here}/pr.mjs`, "_suite", branch, sha], { detached: true, stdio: ["ignore", out, out], env, cwd: PROJECT }).unref();
-  log(`suite: started on the PC at ${sha.slice(0, 10)} (its output: ${logFile}); its result goes on the PR as "${SUITE}"`);
+  log(`suite: the touched tests started on the PC at ${sha.slice(0, 10)} (its output: ${logFile}); its result goes on the PR as "${SUITE}"`);
+}
+
+/** The most failed files a red PR suite reruns (T514): more is a real break, which stays red at once. */
+export const RERUN_MAX = 10;
+/** The log of every rerun (T514): one line each, { at, branch, sha, files, results: { <file>: "pass" | "fail" }, code,
+ *  green, log }. core/flaky.mjs reads it: a file that passed only on its rerun is flaky. */
+export const RERUNS = () => `${STATE}/pr-reruns.jsonl`;
+
+/** The files a red PR suite reruns (T514): the failing test files its output names (core/flaky.mjs failedFiles), when
+ *  it ended on a test failure (exit 1 to 123: not a lost link 76, a stop at the limit 124 and up, unrun 126/127) and
+ *  names 1 to RERUN_MAX of them; else none (no rerun). Also none when it failed some other way too: an Unhandled
+ *  Errors section (vitest), a coverage threshold, or a summary counting other failed files than it names (a global
+ *  teardown, --bail): rerunning the named files couldn't clear those. */
+export function rerunFiles(text, code) {
+  if (!(Number.isInteger(code) && code > 0 && code < 124 && code !== 76)) return [];
+  const plain = String(text ?? "").replace(/\x1b\[[0-9;]*m/g, "");
+  if (/Unhandled (?:Errors?|Rejection)/i.test(plain) || /coverage threshold|does not meet (?:the )?global threshold/i.test(plain)) return [];
+  const files = failedFiles(text);
+  // the summary's failed-file count: vitest "Test Files  2 failed | …", jest "Test Suites: 2 failed, …"
+  const counted = [...plain.matchAll(/^\s*Test (?:Files|Suites):?\s+(\d+) failed/gm)].map((m) => Number(m[1]));
+  if (counted.some((n) => n !== files.length)) return [];
+  return files.length <= RERUN_MAX ? files : [];
+}
+/** The test files a run's output shows as passed: vitest "✓ test/x.test.ts (3 tests)", jest "PASS test/x.test.ts". */
+export function passedFiles(text) {
+  const out = new Set();
+  for (const m of String(text ?? "").replace(/\x1b\[[0-9;]*m/g, "").matchAll(/^\s*(?:✓|√|PASS)\s+(\S+\.[cm]?[jt]sx?)\b/gm)) out.add(m[1]);
+  return [...out];
+}
+/** Each rerun file's result (T514): a file passes only when the output shows it passed and doesn't name it failing,
+ *  on exit 0 or a test failure (1 to 123, not 76); any other end fails them all. A file the rerun never ran (a runner
+ *  that took it as some other argument, or passWithNoTests) isn't shown as passed, so it fails: never a wrong green. */
+export function rerunResults(files, text, code) {
+  const ran = code === 0 || (Number.isInteger(code) && code > 0 && code < 124 && code !== 76);
+  const failing = failedFiles(text), passed = passedFiles(text);
+  return Object.fromEntries(files.map((f) => [f, ran && passed.includes(f) && !failing.includes(f) ? "pass" : "fail"]));
+}
+const sq = (s) => /^[\w@%+=:,./-]+$/.test(s) ? s : "'" + String(s).replace(/'/g, "'\\''") + "'";
+/** The rerun's command (T514): the suite's runner with the files: the package script's body when core/suite.mjs
+ *  wholeSuiteCmds takes it (`pnpm test` whose script is `vitest run`: `pnpm exec vitest run <files>`), else the suite
+ *  as configured with the files after it. */
+export function rerunCmd(cmds, files) {
+  const runner = cmds.length > 2 ? cmds[4] : cmds[0];
+  return `${runner} ${files.map(sq).join(" ")}`;
 }
 
 /** The background run: the suite at `sha` through ringmaster heavy, its result posted and recorded (only while the
- *  record is still at that head: a newer push's run owns it). */
-function runSuite(branch, sha) {
+ *  record is still at that head: a newer push's run owns it). A red run on a test failure naming 1 to RERUN_MAX files
+ *  reruns those files once, on their own (T514, D-pcload2): all passing makes the suite green; each rerun is logged
+ *  (RERUNS). */
+async function runSuite(branch, sha) {
   const on = process.env.RINGMASTER_SUITE_ON || "pc";
-  const cmd = CONFIG.suite || "pnpm test";
+  const { cmd, words } = checkAt(sha);
+  console.log(`pr suite: ${branch} at ${sha.slice(0, 10)} runs ${words}${cmd ? `: ${cmd}` : ""}`);
   const t0 = Date.now();
-  const r = spawnSync("node", [`${here}/heavy.mjs`, `pr suite ${branch}`, "--kind", "suite", "--on", on, "sh", "-c", cmd], { cwd: PROJECT, env: { ...process.env, HEAVY_COMMIT: sha }, encoding: "utf8", maxBuffer: 256 << 20 });
+  const heavy = (label, c) => spawnSync("node", [`${here}/heavy.mjs`, label, "--kind", "suite", "--on", on, "sh", "-c", c], { cwd: PROJECT, env: { ...harnessEnv(), HEAVY_COMMIT: sha }, encoding: "utf8", maxBuffer: 256 << 20 });
+  // nothing to run (no touched tests, no fast checks): passed at once; the landing queue runs the whole suite
+  const r = cmd ? heavy(`pr suite ${branch}`, cmd) : { status: 0, stdout: "", stderr: "" };
   process.stdout.write(r.stdout ?? ""); process.stdout.write(r.stderr ?? "");
   const unrun = /ringmaster heavy: asked for the pc, but/.test(r.stderr ?? "");
-  const state = r.status === 0 ? "green" : unrun ? "unrun" : "red";
+  let state = r.status === 0 ? "green" : unrun ? "unrun" : "red";
+  let rerun = null;
+  const files = state === "red" ? rerunFiles(`${r.stdout ?? ""}\n${r.stderr ?? ""}`, r.status) : [];
+  if (files.length) {
+    console.log(`pr suite: ${branch} at ${sha.slice(0, 10)} failed ${files.length} file${files.length > 1 ? "s" : ""}; rerunning ${files.length > 1 ? "them" : "it"} once: ${files.join(" ")}`);
+    let scripts = {}, rr;
+    try { scripts = JSON.parse(tryGit("show", `${sha}:package.json`) || "{}")?.scripts ?? {}; } catch {}
+    // a rerun that can't start leaves the suite red, never stuck running
+    // the files runner with just those files (T515: no fast checks)
+    try { rr = heavy(`pr rerun ${branch}`, filesCmd(files, scripts)); }
+    catch (e) { console.error(`pr suite: the rerun couldn't start (${e.message})`); rr = { status: null, stdout: "", stderr: String(e.message) }; }
+    process.stdout.write(rr.stdout ?? ""); process.stdout.write(rr.stderr ?? "");
+    const results = rerunResults(files, `${rr.stdout ?? ""}\n${rr.stderr ?? ""}`, rr.status);
+    const green = rr.status === 0 && Object.values(results).every((x) => x === "pass");
+    rerun = { files, results, code: rr.status, green };
+    try { fs.mkdirSync(STATE, { recursive: true }); fs.appendFileSync(RERUNS(), JSON.stringify({ at: new Date().toISOString(), branch, sha, files, results, code: rr.status, green, log: readPrs()[branch]?.suite?.log ?? null }) + "\n"); } catch (e) { console.error(`pr suite: the rerun wasn't logged (${e.message})`); }
+    console.log(`pr suite: the rerun ${green ? "passed" : "failed"}: ${files.map((f) => `${f} ${results[f]}`).join(", ")}`);
+    if (green) state = "green";
+  }
   // the head check and the write in one locked step: a pr open at a newer head in between owns the record
-  const rec = setPr(branch, (x) => (x?.suite?.head === sha ? { suite: { ...x.suite, state, ended: new Date().toISOString(), code: r.status } } : null));
+  const rec = setPr(branch, (x) => (x?.suite?.head === sha ? { suite: { ...x.suite, state, ended: new Date().toISOString(), code: r.status, ...(rerun ? { rerun } : {}) } } : null));
   if (!rec) { console.log(`pr suite: ${branch} moved on; this run at ${sha.slice(0, 10)} (${state}) is left out`); return; }
   const mins = Math.round((Date.now() - t0) / 60000);
+  const n = rerun?.files.length;
   try {
-    if (state === "green") postStatus(rec.repo, sha, "success", `passed on the PC in ${mins} min`);
-    else if (state === "red") postStatus(rec.repo, sha, "failure", `failed on the PC (exit ${r.status}): ${rec.suite.log}`);
+    if (state === "green") postStatus(rec.repo, sha, "success", cmd ? `${words}: passed on the PC in ${mins} min` + (rerun ? `, ${n} failed file${n > 1 ? "s" : ""} passing on a rerun` : "") : "no touched tests; the landing queue runs the whole suite");
+    else if (state === "red") postStatus(rec.repo, sha, "failure", `failed on the PC (exit ${r.status})${rerun ? ", and on a rerun of its failed files" : ""}: ${rec.suite.log}`);
     else postStatus(rec.repo, sha, "pending", "not run: the PC was down; rerun ringmaster pr open");
   } catch (e) { console.error(`pr suite: the status wasn't posted (${e.message})`); }
   // the checks as GitHub has them now, for the board
@@ -273,14 +519,160 @@ export function close(branch, why = "", log = console.log) {
 
 /** The check-in's read of each open PR's checks (T321): written into the record; { <branch>: { pr, url, head, state, failed } }.
  *  gh is asked only while a PR is open. */
-export function pollChecks(ghBin = gh()) {
+export function pollChecks(ghBin = gh(), { start = Date.now() - process.uptime() * 1000, budget = FINDINGS_BUDGET_MS, ms = GH_CALL_MS } = {}) {
   const out = {};
   for (const [b, r] of Object.entries(readPrs())) {
     if (r.state !== "open" || !r.number) continue;
     let c = { state: "unknown", failed: [], pending: [] };
-    try { const got = prChecks(ghBin, r.repo, r.number); c = got; setPr(b, x => ({ checks: checksRecord(x?.checks, got, x?.head) })); } catch {}
+    try { const got = prChecks(ghBin, r.repo, r.number, undefined, ms); c = got; setPr(b, x => ({ checks: checksRecord(x?.checks, got, x?.head) })); } catch {}
+    // CodeRabbit's open findings (T486), kept on the record with when they were read; gh failing keeps the last read, and
+    // so does a check-in already `budget` ms in (round 3): the ring check-in is killed at 50 s, its alerts unsaid
+    let f = r.findings;
+    if (Date.now() - start < budget) try { const got = findings(r.repo, r.number, ghBin, ms); f = { at: new Date().toISOString(), ...got }; setPr(b, { findings: f }); } catch {}
     // the head the checks ran on (T387): a new head passing after an earlier one passed is a new result
-    out[b] = { pr: r.number, url: r.url, head: r.head, state: c.state, failed: c.failed.map(f => f.name) };
+    out[b] = { pr: r.number, url: r.url, head: r.head, state: c.state, failed: c.failed.map(f => f.name),
+      ...(f ? { findings: f.list.map(x => ({ id: x.id, text: findingLine(x) })) } : {}) };
+  }
+  return out;
+}
+
+/** CodeRabbit's review threads on a PR (T486), with what tells an open finding: resolved, outdated, where, and its first
+ *  comment. GitHub's REST comments have no resolved state (on ringmaster-dev #123, 3 of 4 were resolved), so GraphQL.
+ *  The threads come 100 a page, `$cursor` the page after (round 2); the reviews, whose bodies hold the findings with no
+ *  thread (outside the diff, architecture), are read from the first page, the last 100. */
+const FINDINGS_QUERY = `query($owner: String!, $name: String!, $n: Int!, $cursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $n) {
+  headRefOid reviewThreads(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { isResolved isOutdated path line originalLine
+    comments(first: 1) { nodes { databaseId author { login } body createdAt url originalCommit { oid } } } } }
+  reviews(last: 100) { nodes { author { login } body submittedAt url commit { oid } } } } } }`;
+const CODERABBIT = /^coderabbitai(?:\[bot\])?$/;
+const SEVERITIES = ["Critical", "Major", "Minor", "Trivial", "Nitpick", "Info"];
+/** A CodeRabbit comment's severity and title (T486): the severity from its first bold line ("**<img…> Major** · **…**",
+ *  or the older "_⚠️ Potential issue_ | _🟠 Major_"), the title from the first line that is all bold after it. */
+export function findingText(body) {
+  const lines = String(body ?? "").split("\n").map(l => l.trim()).filter(l => l && !/^<!--.*-->$/.test(l));
+  let severity = "", title = "", at = -1;
+  for (let i = 0; i < Math.min(lines.length, 4) && !severity; i++) {
+    const words = lines[i].replace(/<[^>]*>/g, " ");
+    // the last severity word in an emphasis on the line: the older format's first one is the kind ("_🧹 Nitpick_ | _🔵 Trivial_")
+    const m = [...words.matchAll(new RegExp(`(?:\\*\\*|_)[^*_]*?(?<![A-Za-z])(${SEVERITIES.join("|")})(?![A-Za-z])`, "gi"))].pop();
+    if (m) { severity = SEVERITIES.find(s => s.toLowerCase() === m[1].toLowerCase()); at = i; }
+  }
+  for (const l of lines.slice(at + 1)) {
+    const m = /^\*\*([^*][\s\S]*?)\*\*$/.exec(l);
+    if (m && !/<[^>]+>/.test(m[1]) && !/\*\*\s*·\s*\*\*/.test(l)) { title = m[1].trim(); break; }
+  }
+  return { severity: severity || "?", title: title || cap((lines[at + 1] ?? lines[0] ?? "").replace(/[*_`]/g, ""), 120) };
+}
+
+/** The open CodeRabbit findings in a findings query's answer `data` (T486): one per unresolved thread CodeRabbit began,
+ *  { id, file, line, severity, title, commit (made at), older (made at a commit other than the head), outdated, at, url }. */
+export function parseFindings(data) {
+  const p = data?.data?.repository?.pullRequest ?? data?.repository?.pullRequest;
+  const head = p?.headRefOid ?? "";
+  const out = [];
+  for (const t of p?.reviewThreads?.nodes ?? []) {
+    const c = t?.comments?.nodes?.[0];
+    if (!c || t.isResolved || !CODERABBIT.test(c.author?.login ?? "")) continue;
+    const commit = c.originalCommit?.oid ?? "";
+    out.push({ id: c.databaseId, file: t.path ?? "", line: t.line ?? t.originalLine ?? null, ...findingText(c.body),
+      commit, older: !!(commit && head && commit !== head), outdated: !!t.isOutdated, at: c.createdAt ?? "", url: c.url ?? "" });
+  }
+  // the findings only in CodeRabbit's review bodies (round 2), from its latest review only (round 3): with no resolved
+  // state, an older review's would stay listed after they're fixed
+  const seen = new Set(out.map(f => f.id));
+  const latest = (p?.reviews?.nodes ?? []).filter(r => CODERABBIT.test(r?.author?.login ?? ""))
+    .reduce((a, r) => (!a || String(r.submittedAt ?? "") >= String(a.submittedAt ?? "") ? r : a), null);
+  for (const r of latest ? [latest] : []) {
+    const commit = r.commit?.oid ?? "";
+    for (const b of reviewFindings(r.body)) {
+      if (seen.has(b.id)) continue;
+      seen.add(b.id);
+      out.push({ ...b, commit, older: !!(commit && head && commit !== head), outdated: false, at: r.submittedAt ?? "", url: r.url ?? "" });
+    }
+  }
+  return { head, list: out };
+}
+
+const unhtml = (t) => String(t).replace(/<[^>]*>/g, "").replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+
+/** The findings in a CodeRabbit review's body that have no review thread (T486 round 2): its "Actionable comments" list,
+ *  one `<details>` per severity (the badge's alt), less the items that point at an inline thread (`actionable-inline`,
+ *  read from the threads, resolved or not). An outside-diff item has its title bold, then the file and lines as code;
+ *  an architecture row is one paragraph, its first sentence the title. GitHub keeps no resolved state for these:
+ *  { id ("body:" and a hash of severity, place and title), kind, file, line, severity, title }. */
+export function reviewFindings(body) {
+  const text = String(body ?? "");
+  const start = text.search(/^## Actionable comments/m);
+  if (start < 0) return [];
+  const rest = text.slice(start);
+  const end = rest.search(/^---$|<!-- autofix_checkbox_start -->/m);
+  const section = end < 0 ? rest : rest.slice(0, end);
+  const out = [];
+  const heads = [...section.matchAll(/<summary>(?:(?!<\/summary>)[\s\S])*?review-finding-badges(?:(?!<\/summary>)[\s\S])*?alt="([^"]+)"[\s\S]*?<\/summary>/g)];
+  heads.forEach((h, i) => {
+    const severity = SEVERITIES.find(s => s.toLowerCase() === h[1].toLowerCase()) ?? h[1];
+    const part = section.slice(h.index + h[0].length, heads[i + 1]?.index ?? section.length);
+    for (const [, item] of part.matchAll(/<li>([\s\S]*?)<\/li>/g)) {
+      if (/<!-- actionable-inline:/.test(item)) continue;
+      let f;
+      if (/<!-- actionable-architecture-row:start -->/.test(item)) {
+        const words = unhtml(/<div>([\s\S]*?)<\/div>/.exec(item)?.[1] ?? item);
+        f = { kind: "architecture", file: "", line: null, title: cap(/^[\s\S]*?[.?!](?=\s|$)/.exec(words)?.[0] ?? words, 160) };
+      } else {
+        const title = unhtml(/<strong>([\s\S]*?)<\/strong>/.exec(item)?.[1] ?? "");
+        if (!title) continue;
+        const file = unhtml(/<code>([\s\S]*?)<\/code>/.exec(item)?.[1] ?? "");
+        const line = Number(/lines? <code>(\d+)/.exec(item)?.[1]) || null;
+        f = { kind: "outside the diff", file, line, title };
+      }
+      const id = "body:" + crypto.createHash("sha256").update(`${severity}\n${f.file}:${f.line ?? ""}\n${f.title}`).digest("hex").slice(0, 16);
+      out.push({ id, ...f, severity });
+    }
+  });
+  return out;
+}
+
+/** The PR's open CodeRabbit findings, asked of GitHub (T486): { head, list } (parseFindings), every page of the review
+ *  threads (round 2), each gh call limited to `ms`. Throws when gh fails on any page, so a caller keeps its last whole read. */
+export function findings(repo, number, ghBin = gh(), ms = 30000) {
+  const [owner, name] = ghRepo(repo).split("/");
+  let first = null, cursor = null;
+  const threads = [];
+  for (let page = 0; page < 50; page++) {
+    const r = spawnSync(ghBin, ["api", "graphql", "-f", `query=${FINDINGS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `n=${number}`, ...(cursor ? ["-f", `cursor=${cursor}`] : [])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: ms });
+    if (r.error) throw new Error(`gh api graphql (findings on #${number}) failed (${r.error.message})`);
+    let data = null;
+    try { data = JSON.parse(r.stdout || "null"); } catch {}
+    const p = data?.data?.repository?.pullRequest;
+    if (r.status !== 0 || !p) throw new Error(`gh api graphql (findings on #${number}) failed: ${(r.stderr || r.stdout || "").trim().split("\n")[0]}`);
+    first ??= p;
+    threads.push(...(p.reviewThreads?.nodes ?? []));
+    const info = p.reviewThreads?.pageInfo;
+    if (!info?.hasNextPage || !info.endCursor || info.endCursor === cursor) break;
+    cursor = info.endCursor;
+  }
+  return parseFindings({ data: { repository: { pullRequest: { ...first, reviewThreads: { nodes: threads } } } } });
+}
+
+/** A finding in one line (T486): "Major core/x.mjs:305 Title (made at e876a1df, before the head; outdated)". */
+export function findingLine(f) {
+  const where = f.file ? `${f.file}${f.line ? `:${f.line}` : ""}` : f.kind ?? "?";
+  const notes = [f.kind ? "in the review body" : "", f.older ? `made at ${String(f.commit).slice(0, 8)}, before the head` : f.commit ? `made at ${String(f.commit).slice(0, 8)}` : "", f.outdated ? "outdated" : ""].filter(Boolean);
+  return `${f.severity} ${where} ${f.title}${notes.length ? ` (${notes.join("; ")})` : ""}`;
+}
+
+/** `pr status`'s lines for `prs` (T486): each PR, its checks, then its open CodeRabbit findings, asked of GitHub now
+ *  (`ask(rec)`, findings) and else as last recorded, said so. */
+export function statusLines(prs, ask = (r) => findings(r.repo, r.number)) {
+  const out = [];
+  for (const [b, r] of Object.entries(prs)) {
+    out.push(`${b}: #${r.number} ${r.state} at ${String(r.head).slice(0, 10)}; suite ${r.suite?.state ?? "none"}; checks ${r.checks?.state ?? "unread"} (${r.url})`);
+    if (!r.repo || !r.number) continue;
+    let f = null, note = "";
+    try { f = ask(r); } catch (e) { f = r.findings ?? null; note = f ? ` (as last read ${f.at}; GitHub not answering: ${e.message})` : ` unknown (${e.message})`; }
+    if (!f) { if (note) out.push(`  CodeRabbit findings:${note}`); continue; }
+    out.push(`  ${f.list.length} open CodeRabbit finding${f.list.length === 1 ? "" : "s"}${note}${f.list.length ? ":" : ""}`);
+    for (const x of f.list) out.push(`    ${findingLine(x)}`);
   }
   return out;
 }
@@ -295,15 +687,22 @@ export const STUCK_MIN = 30;
  *  (`building`, sentBackBranches), or one sent back (`backAt`: the branch's latest send-back, ms) at or after its passed
  *  head was made (`headAt(sha)`: the commit's time in ms, or null when unknown). */
 export function stuckPrItems(prs, queue, now = Date.now(), { building = new Set(), backAt = {}, headAt = () => null } = {}) {
-  const asks = [...(Array.isArray(queue?.decide) ? queue.decide : []), ...(Array.isArray(queue?.look) ? queue.look : [])].map(i => JSON.stringify(i ?? {}));
+  const items = [...(Array.isArray(queue?.decide) ? queue.decide : []), ...(Array.isArray(queue?.look) ? queue.look : [])];
+  const asks = items.map(i => JSON.stringify(i ?? {}));
+  // the card-code fields of each item (D-prsbfollow): only id, title and for, never q/what text; an item with its own other branch is about another PR
+  const heads = items.map(i => ({ branch: typeof i?.branch === "string" && i.branch ? i.branch : "", text: [i?.id, i?.title, i?.for].filter(v => typeof v === "string").join("\n") }));
   const out = [];
   for (const [branch, r] of Object.entries(prs ?? {})) {
     const c = r?.checks;
-    if (r?.state !== "open" || c?.state !== "pass" || !c.head || c.head !== r.head) continue;
+    // a release review's PR (T515) is never merged: nothing waits on it
+    if (r?.review || r?.state !== "open" || c?.state !== "pass" || !c.head || c.head !== r.head) continue;
     const since = Date.parse(c.passedAt);
     if (!Number.isFinite(since) || now - since < STUCK_MIN * 60_000) continue;
     const named = new RegExp(`(^|[^\\w/.-])${branch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\w/-])`);
     if (asks.some(t => named.test(t))) continue;
+    // a review question for the same card may carry no branch: its id, title or for holds a card code as a whole token
+    const codes = (Array.isArray(r.codes) ? r.codes : []).filter(c => typeof c === "string" && c);
+    if (codes.some(c => { const re = new RegExp(`(^|[^A-Za-z0-9])${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9])`, "i"); return heads.some(h => (!h.branch || h.branch === branch) && re.test(h.text)); })) continue;
     if (building.has(branch)) continue;
     const made = headAt(c.head);
     if (Number.isFinite(backAt[branch]) && Number.isFinite(made) && backAt[branch] >= made) continue;
@@ -372,8 +771,9 @@ export function gate(branch, sha, config = CONFIG) {
   try { c = prChecks(gh(), rec.repo, rec.number); }
   catch (e) { throw new Error(`${branch}'s PR #${rec.number}: its checks couldn't be read (${e.message})`); }
   setPr(branch, x => ({ checks: checksRecord(x?.checks, c, x?.head) }));
-  if (c.state === "fail") throw new Error(`${branch}'s PR #${rec.number} failed ${c.failed.map(f => f.name).join(", ")} (${rec.url}): fix it, ringmaster pr open ${branch} again`);
-  if (c.state !== "pass") throw new Error(`${branch}'s PR #${rec.number} has checks still to pass: ${c.pending.join(", ")} (${rec.url})`);
+  if (c.state === "fail") throw Object.assign(new Error(`${branch}'s PR #${rec.number} failed ${c.failed.map(f => f.name).join(", ")} (${rec.url}): fix it, ringmaster pr open ${branch} again`), { failed: true });
+  // `pending` (T515): an approved card waits in the landing queue for its checks, not refused (core/merge.mjs, T517)
+  if (c.state !== "pass") throw Object.assign(new Error(`${branch}'s PR #${rec.number} has checks still to pass: ${c.pending.join(", ")} (${rec.url})`), { pending: true });
   return rec;
 }
 
@@ -409,7 +809,9 @@ if (isMain(import.meta.url)) {
   const [cmd, ...rest] = process.argv.slice(2);
   const take = (flag) => { const i = rest.indexOf(flag); if (i < 0) return undefined; const v = rest[i + 1]; rest.splice(i, 2); if (v === undefined) throw new Error(`${flag} needs a value`); return v; };
   try {
-    if (cmd === "_suite") runSuite(rest[0], rest[1]);
+    // not awaited: the rerun's import of core/suite.mjs reaches back to this module (through board/actions and
+    // release.mjs), which a top-level await would leave mid-evaluation, so the import would never settle
+    if (cmd === "_suite") runSuite(rest[0], rest[1]).catch((e) => { console.error(`ringmaster pr: ${e.message}`); process.exit(1); });
     else if (cmd === "open") {
       const codes = take("--codes"), title = take("--title");
       if (rest.length !== 1) throw new Error(`usage: ${USAGE}`);
@@ -422,9 +824,9 @@ if (isMain(import.meta.url)) {
       if (rest.length !== 1) throw new Error(`usage: ${USAGE}`);
       close(rest[0], why);
     } else if (cmd === "status") {
-      const all = readPrs();
-      for (const [b, r] of Object.entries(all).filter(([b]) => !rest[0] || b === rest[0]))
-        console.log(`${b}: #${r.number} ${r.state} at ${String(r.head).slice(0, 10)}; suite ${r.suite?.state ?? "none"}; checks ${r.checks?.state ?? "unread"} (${r.url})`);
+      const shown = Object.entries(readPrs()).filter(([b]) => !rest[0] || b === rest[0]);
+      // findings asked of GitHub for the open PRs, and for a branch named here whatever its state (T486)
+      for (const l of statusLines(Object.fromEntries(shown), (r) => (rest[0] || r.state === "open" ? findings(r.repo, r.number) : r.findings ?? null))) console.log(l);
     } else throw new Error(`usage: ${USAGE}`);
   } catch (e) { console.error(`ringmaster pr: ${e.message}`); process.exit(String(e.message).startsWith("usage") ? 2 : 1); }
 }

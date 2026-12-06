@@ -15,6 +15,9 @@
      not an instrument bar: the designer is the instrument, so a tolerance they never gave ("within 50 ms") buys review
      rounds that never reach their ears. A number in that Done = comes from the designer's own words, quoted in Target:
      or on a `Designer:` line; `ringmaster team` warns about any other.
+     Work that touches a concept (T509) names it on a line `Concepts: knowledge/<slug>.md, …` (at most three; `ringmaster
+     team` refuses a fourth or one not saved yet): the member gets its text, keeps it true on the branch, the look shows
+     its diff and the merge writes its Changes line.
      A project with no typecheck gets "Typecheck: none in this repo" above Settled: from new-task (T371). -->
 
 Target: <the image path or URL the result is compared against; for non-visual work, the command or test that shows it working>
@@ -26,7 +29,7 @@ Not this: <what a wrong result looks like: the near-miss to avoid, the scope not
 
 Watch: <the number this change should lower, one or two signals from core/metrics-events.mjs WATCH_SIGNALS (refused <rule>, back <why>, check minutes, rerun-pass, repair harness, incident <type>, answered minutes); a harness or logic brief has one (D-T374), and a week after the merge Ringmaster compares it per merged card, the week before against the week after>
 
-Done = <the check that says it's finished, in one or two lines the PM can verify; for visual work, before/after pairs of the same frames (main, then the branch's head: same size, theme, state and scroll); for a new check that can refuse work (push, merge, tool), a dry run on every project the board knows, with a table per project in the report: checked, would refuse, false refusals (D-dryall). `ringmaster team` refuses a brief whose Touches names a check file (core/merge.mjs, core/tool-guard.mjs, core/pm-guard.mjs, core/heavy.mjs, core/pre-push.mjs, core/private-check.mjs, core/settings/, or the config's `checkFiles`) without that, unless it has a line `Dry run: not needed: <why>` (the change adds no refusal)>
+Done = <the check that says it's finished, in one or two lines the PM can verify; tests: the touched test files on the PC, never the whole suite (main runs it once per batch of merges, T515); for visual work, before/after pairs of the same frames (main, then the branch's head: same size, theme, state and scroll); for a new check that can refuse work (push, merge, tool), a dry run on every project the board knows, with a table per project in the report: checked, would refuse, false refusals (D-dryall). `ringmaster team` refuses a brief whose Touches names a check file (core/merge.mjs, core/tool-guard.mjs, core/pm-guard.mjs, core/heavy.mjs, core/pre-push.mjs, core/private-check.mjs, core/settings/, or the config's `checkFiles`) without that, unless it has a line `Dry run: not needed: <why>` (the change adds no refusal)>
 
 ## Steps (20 minutes or less each; commit and `report.sh progress` after each)
 1. <step>

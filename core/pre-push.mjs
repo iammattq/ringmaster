@@ -29,7 +29,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { MACHINE, findProject, projectPaths } from "./paths.mjs";
 import { isMain } from "./queue-lib.mjs";
-import { allowTest, checker, hostNames, machineNames, mask, ownIdentity, ownUsers, privateNames } from "./private-check.mjs";
+import { allowTest, checker, hostNames, machineNames, mask, namesRegex, ownIdentity, ownUsers, privateNames } from "./private-check.mjs";
 
 const HOOK = "hook.ringmaster-push";
 const COMMAND = 'node "${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/pre-push.mjs"';
@@ -111,6 +111,9 @@ export function devPush(repo, remote, devRemote = "", publicRepo = "") {
   return !!dev && targets.length > 0 && targets.every(u => repoKey(u) === dev) && !(publicRepo && dev === repoKey(publicRepo));
 }
 
+/** A project's own names (`p`: projectPaths'): its name, folder name and PM name, and its config's `allowNames`. */
+const ownNames = (p) => new Set([...privateNames([p]), ...(Array.isArray(p.config?.allowNames) ? p.config.allowNames : []).map(n => String(n).trim().toLowerCase())]);
+
 /** The check's options for `repo`: the machine's private names and hosts, the designer's addresses and names, and the
  *  project's `pushAllow`. A push to one of the repo's own remotes (`remote`, D-T306own) may name its own project: its
  *  name, folder name and PM name, and its config's `allowNames`. `extra`: more of each ({ emails, users, allow }). */
@@ -120,7 +123,7 @@ export function optionsFor(repo, machine = MACHINE, extra = {}, remote = "") {
   // the private dev repository (T321) holds the whole history: only keys, secrets and strangers' addresses are refused
   // there; private names, home-folder paths and host names pass
   const dev = devPush(repo, remote, config.devRemote, config.publicRepo);
-  const mine = ownRemote(repo, remote, config.publicRepo) ? new Set([...privateNames([p]), ...(Array.isArray(config.allowNames) ? config.allowNames : []).map(n => String(n).trim().toLowerCase())]) : new Set();
+  const mine = ownRemote(repo, remote, config.publicRepo) ? ownNames(p) : new Set();
   return {
     ...(dev ? { tailnet: false } : {}),
     names: dev ? [] : machineNames(machine).filter(n => !mine.has(n)), hosts: dev ? [] : hostNames(machine), homeUsers: dev ? [] : ownUsers(),
@@ -153,6 +156,12 @@ export function* commitTexts(repo, sha) {
   // a merge's own changes: its remerge diff (git 2.36+); an older git, all it brings onto its first parent (more, not less)
   let patch;
   try { patch = show("--remerge-diff"); } catch { patch = show("--diff-merges=first-parent"); }
+  yield* patchTexts(patch);
+}
+
+/** Each added line of a -U0 patch (a/ and b/ prefixes) and the path of each new, renamed or copied file: { file, line,
+ *  text, binary? } (line 0 for a path; `binary` on a binary file's, whose lines aren't in the patch). */
+export function* patchTexts(patch) {
   // a file's header runs from "diff --git" to its first @@: only there is "--- "/"+++ " a header (with -U0, an added
   // line "++ x" shows as "+++ x"). A new, renamed or copied file's path is checked once, from "+++ b/…", else "rename
   // to"/"copy to", else the "diff --git" line (a pure rename, an empty new file have no ---/+++ lines)
@@ -178,7 +187,7 @@ export function* commitTexts(repo, sha) {
       // git ends a ---/+++ line with a tab when the path has a space in it
       if (l.startsWith("+++ ")) { const v = l.slice(4).replace(/\t$/, ""); file = v === "/dev/null" ? "" : unq(v).replace(/^b\//, ""); continue; }
       const bin = /^Binary files (?:\S+|\/dev\/null) and b\/(.+) differ$/.exec(l);
-      if (bin) { file = bin[1]; if (!said) { said = true; yield { file, line: 0, text: file }; } continue; }
+      if (bin) { file = bin[1]; if (!said) { said = true; yield { file, line: 0, text: file, binary: true }; } continue; }
     }
     const h = /^@@+ .*\+(\d+)(?:,\d+)? @@/.exec(l);
     if (h) { n = Number(h[1]); head = false; continue; }
@@ -205,6 +214,55 @@ export function checkPush(repo, remote, refs, o = optionsFor(repo, MACHINE, {}, 
     body.split("\n").forEach((text, i) => look(r.localRef.replace(/^refs\/tags\//, ""), { file: "(tag message)", line: i + 1, text }));
   }
   return hits;
+}
+
+// ---- The release's name check at the pull request (T505, D-v0361): what a branch brings onto main, checked for the
+// private names `ringmaster release publish` refuses (machineNames: the same list, never sent off the laptop), by `pr
+// open` before it pushes and by `ringmaster merge` before it merges, so a name is refused at its PR, not at release.
+// Only in a project with a public copy (`publicRepo`, D-T505scope): the others never publish, so they skip it. The
+// project's own names pass in its own repo, and `pushAllow` lets a deliberate exception through, as every push's check.
+
+/** The name check's options for `repo`: { public, names: the machine's private names but the project's own, allow: its
+ *  `pushAllow` }. Only a project that publishes a public copy (config `publicRepo`) is checked (D-T505scope): for any
+ *  other, `public` is false and `names` empty, so nothing is refused and nothing logged. */
+export function nameOptions(repo, machine = MACHINE) {
+  const p = projectPaths(findProject(repo)), mine = ownNames(p);
+  const pub = typeof p.config?.publicRepo === "string" && p.config.publicRepo.trim() !== "";
+  return { public: pub, names: pub ? machineNames(machine).filter(n => !mine.has(n)) : [], allow: Array.isArray(p.config?.pushAllow) ? p.config.pushAllow : [] };
+}
+
+/**
+ * Each private name `head` brings onto `base` (from their merge base): in an added line, a new or renamed file's path,
+ * or a binary file's bytes (read as latin1, as the release's findNames reads them). [{ file, line, text, found }], line
+ * 0 for a path or a binary file, as the release's hits. `o`: nameOptions'.
+ */
+export function branchNames(repo, head, { base = "main", ...o } = nameOptions(repo)) {
+  const re = namesRegex(o.names ?? []), allowed = allowTest(o.allow);
+  if (!re) return [];
+  const from = git(repo, "merge-base", base, head).trim();
+  const patch = git(repo, "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "-U0", "--no-color", "--no-ext-diff",
+    "--src-prefix=a/", "--dst-prefix=b/", from, head);
+  const hits = [];
+  const hit = (file, line, text, found) => { if (!allowed(file, found)) hits.push({ file, line, text: text.trim().slice(0, 160), found }); };
+  for (const t of patchTexts(patch)) {
+    const m = re.exec(t.text);
+    if (m) hit(t.file, t.line, t.line === 0 ? "(its path)" : t.text, m[0]);
+    if (!t.binary) continue;
+    let bytes = "";
+    try { bytes = execFileSync("git", ["-C", repo, "cat-file", "blob", `${head}:${t.file}`], { maxBuffer: 256 << 20 }).toString("latin1"); } catch {}
+    const b = re.exec(bytes);
+    if (b) hit(t.file, 0, `(binary: "${b[0]}" at byte ${b.index})`, b[0]);
+  }
+  return hits;
+}
+
+/** The lines a name refusal prints (the release's words, T505): each hit as file:line, then what wasn't done and the
+ *  fix. `what`: "<branch> not pushed, no PR opened or updated", say. */
+export function namesRefusal(what, hits, max = 40) {
+  const out = hits.slice(0, max).map(h => `${h.file}${h.line ? `:${h.line}` : ""}: ${h.text}`);
+  if (hits.length > max) out.push(`… and ${hits.length - max} more`);
+  out.push(`${what}: ${hits.length} mention${hits.length === 1 ? "" : "s"} of a private project (above; the release refuses these too, T505). Only levain and ringmaster may be named in public: put neutral words in its place ("a project", "one project's T292"), the fix for anything that publishes. "pushAllow" in .ringmaster/config.json (a path glob, or "/regex/" tested on the name found) lets a deliberate exception through here, but the release still refuses it`);
+  return out.join("\n");
 }
 
 /** The lines a refusal prints: each hit (at most `max`), then what to do. */

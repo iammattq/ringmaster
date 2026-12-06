@@ -14,7 +14,7 @@ describe("the repeat kind and its cap", () => {
     expect(KINDS).toContain("repeat");
     expect(parseArgs(["t", "--kind", "repeat", "--on", "pc", "sh", "-c", "x"]).kind).toBe("repeat");
     expect(DEFAULT_LIMITS.repeat).toBe(1);
-    expect(pcLimits({ pcLimits: { suite: 3, capture: 3, build: 2 } })).toEqual({ suite: 3, repeat: 1, capture: 3, build: 2 });
+    expect(pcLimits({ pcLimits: { suite: 3, capture: 3, build: 2 } })).toEqual({ suite: 3, files: 2, repeat: 1, capture: 3, build: 2 });
     expect(pcLimits({ pcLimits: { repeat: 2 } }).repeat).toBe(2);
   });
 

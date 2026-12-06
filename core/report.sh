@@ -5,10 +5,11 @@
 #
 #   report.sh progress "<text>"   a step done: written, nobody is messaged
 #   report.sh done "<text>"       the task is finished (adds the head commit; the line to send names the unheld queued cards;
-#                                 keeps the task's stats: core/stats.mjs)
+#                                 keeps the task's stats: core/stats.mjs). Refused when the card's report has no filled
+#                                 `## Self-review` section (T512, core/self-review.mjs)
 #   report.sh blocked "<text>"    can't go on without someone else
 #   report.sh question "<text>"   needs an answer
-#   report.sh rebased "<text>"    rebased onto main after the harness's notice, checks green (T85): written, nobody is
+#   report.sh rebased "<text>"    merged main in after the harness's notice, checks green (T85, T519: never a rebase): nobody is
 #                                 messaged (the PM's check-in shows it; the board reads it as a done)
 #
 # Only done, blocked and question also go to the PM as a message: this script says so, and you send it with SendMessage.
@@ -39,6 +40,9 @@ else echo "report.sh: run it from your worktree ($team/<name>), not $top" >&2; e
 hash=""; br=""; [ "$kind" = done ] && hash="$(git -C "$top" rev-parse --short=8 HEAD 2>/dev/null || true)"
 case "$kind" in done) br="$(git -C "$top" branch --show-current 2>/dev/null || true)" ;;
   question|blocked) [ -n "${RINGMASTER_AGY_NAME:-}" ] && br="$(git -C "$top" branch --show-current 2>/dev/null || true)" ;; esac
+# done: refused, nothing written, when the card's report has no filled `## Self-review` (T512, core/self-review.mjs);
+# S cards, batches and paragraph briefs go through
+[ "$kind" = done ] && { RINGMASTER_PROJECT="$project" node "$here/self-review.mjs" done "$br" "$text" "$top" || exit 1; }
 mkdir -p "$inbox"
 node -e 'const [f,kind,text,hash,branch]=process.argv.slice(1); const l={at:new Date().toISOString(),kind,text}; if(hash) l.hash=hash; if(branch) l.branch=branch; require("fs").appendFileSync(f, JSON.stringify(l)+"\n")' \
   "$inbox/$name.jsonl" "$kind" "$text" "$hash" "$br"
@@ -66,5 +70,5 @@ if [ "$kind" = blocked ] || [ "$kind" = question ]; then
   ' "$here" "$project" "$name" "$kind" "$text"
 fi
 if [ "$kind" = progress ]; then echo "Noted in $name's inbox. Don't message the PM for progress."
-elif [ "$kind" = rebased ]; then echo "Noted in $name's inbox. Don't message the PM: its check-in shows the rebase."
+elif [ "$kind" = rebased ]; then echo "Noted in $name's inbox. Don't message the PM: its check-in shows the merge of main."
 else echo "Noted. Now send the PM one line with SendMessage: ${hash:+$hash }$(git -C "$top" branch --show-current 2>/dev/null): $text$queued"; fi

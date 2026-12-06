@@ -123,7 +123,6 @@ describe.each([["a decide merge", decideMerge], ["an S merge", sMerge]])("a refu
 
   it("on a guard refusal", keeps(s => s.refuse(), /^ringmaster merge stopped at guard: /));
   it("on a moved head", keeps(s => commit(s.tree, "more.txt", "more\n", `${s.code}: more`), /has moved since/));
-  it("on red main", keeps(() => write(state + "/main-suite.json", { id: "r1", label: "main suite after fix/a", commit: git("rev-parse", "--short=10", "main"), after: "fix/a", state: "red", at: new Date().toISOString(), log: dir + "/r1.log" }), /main is red/));
   // a staged file stops git merge from running at all, so the guard refuses first, naming it
   it("on a conflict, refusing up front for the staged file", keeps(() => conflictOnMain(), /^ringmaster merge stopped at guard: .*staged.*docs\/staged-new\.json/));
 

@@ -8,7 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-ignore
-import { briefTitle, prText, section } from "../core/pr.mjs";
+import { briefTitle, prCheck, prText, section, stuckPrItems, touchedTests } from "../core/pr.mjs";
+// @ts-ignore
+import { suiteOnce } from "../core/paths.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
 const CORE = ROOT + "/core";
@@ -24,7 +26,8 @@ function env(extra: Record<string, string> = {}) {
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_") && !k.startsWith("HEAVY_") && !k.startsWith("CLAUDE")) e[k] = v;
   return { ...e, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: state, RINGMASTER_HARNESS: dir + "/h", RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_TMP: dir + "/tmp", RINGMASTER_SUITE_ON: "laptop", RINGMASTER_GH: gh, HEAVY_LOCK_DIR: dir + "/locks", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", ...extra };
 }
-const pr = (...a: string[]) => { const r = spawnSync("node", [`${CORE}/pr.mjs`, ...a], { env: env(), encoding: "utf8", cwd: repo }); return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() }; };
+const prWith = (extra: Record<string, string>, ...a: string[]) => { const r = spawnSync("node", [`${CORE}/pr.mjs`, ...a], { env: env(extra), encoding: "utf8", cwd: repo }); return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() }; };
+const pr = (...a: string[]) => prWith({}, ...a);
 const stubPrs = () => (fs.existsSync(dir + "/prs.json") ? read(dir + "/prs.json") : []);
 const record = () => read(state + "/prs.json");
 const statuses = (sha: string) => (fs.existsSync(`${dir}/statuses/${sha}.json`) ? read(`${dir}/statuses/${sha}.json`) : []);
@@ -34,7 +37,7 @@ async function suiteEnds(branch: string) {
   for (let i = 0; i < 300; i++) {
     // the record ends before the status is posted: the run's last line says it's all done
     const s = record()[branch]?.suite;
-    if (s && s.state !== "running" && fs.existsSync(s.log) && /^pr suite: \S+ (at|moved on)/m.test(fs.readFileSync(s.log, "utf8"))) return s;
+    if (s && s.state !== "running" && fs.existsSync(s.log) && /^pr suite: \S+ (at [0-9a-f]{10}: |moved on)/m.test(fs.readFileSync(s.log, "utf8"))) return s;
     await new Promise(r => setTimeout(r, 100));
   }
   throw new Error("the suite never ended");
@@ -55,7 +58,7 @@ beforeEach(() => {
   at(repo, "remote", "add", "dev", DEV);
   at(repo, "config", `url.${bare}.insteadOf`, DEV);
   at(repo, "push", "-q", "dev", "main");
-  put(repo + "/.ringmaster/config.json", { name: "proj", dataDir: ".ringmaster", suite: "true", devRemote: DEV });
+  put(repo + "/.ringmaster/config.json", { name: "proj", dataDir: ".ringmaster", suite: "true", devRemote: DEV, suiteOncePerCard: false });
   put(repo + "/.ringmaster/tasks/T50-dock.md", "# T50: the dock opens\n\nTarget: the dock opens on a tap.\n\n## Steps\n\n1. build it\n\nDone = the dock opens; tests green.\n");
   put(repo + "/.ringmaster/tasks/reports/T50.md", "# T50 report\n\nThe dock opens. 3 tests added, all green.\n");
   put(dir + "/machine.json", {});
@@ -98,7 +101,7 @@ describe("pr open (T321)", () => {
     const sha2 = at(repo, "rev-parse", "HEAD");
     const r = pr("open", "feature/t50-dock");
     expect(r.out).toContain("pr: #1 updated");
-    expect(r.out).toContain("suite: started");
+    expect(r.out).toContain("started on the PC");
     expect(stubPrs()).toHaveLength(1);
     expect(stubPrs()[0].body).toContain("- T50 review 1: the dock's rim");
     expect((await suiteEnds("feature/t50-dock")).head).toBe(sha2);
@@ -114,14 +117,14 @@ describe("pr open (T321)", () => {
     put(gh, `#!/bin/sh\ncase "$*" in *state=success*) node '${dir}/newer.cjs' ;; esac\nGH_STUB_DIR='${dir}' GH_STUB_BARE='${bare}' exec node '${ROOT}/test/helpers/gh-stub.mjs' "$@"\n`);
     expect(pr("open", "feature/t50-dock").code).toBe(0);
     const log = record()["feature/t50-dock"].suite.log;
-    for (let i = 0; i < 300 && !(fs.existsSync(log) && /pr suite: feature\/t50-dock at /.test(fs.readFileSync(log, "utf8"))); i++) await new Promise(r => setTimeout(r, 100));
+    for (let i = 0; i < 300 && !(fs.existsSync(log) && /pr suite: feature\/t50-dock at [0-9a-f]{10}: /.test(fs.readFileSync(log, "utf8"))); i++) await new Promise(r => setTimeout(r, 100));
     expect(fs.readFileSync(log, "utf8")).toMatch(/pr suite: feature\/t50-dock at [0-9a-f]{10}: green/);
     expect(record()["feature/t50-dock"].suite).toMatchObject({ head: NEWER, state: "running" });
   });
 
-  it("a failing suite posts failure", async () => {
+  it("a failing check posts failure", async () => {
     const c = read(repo + "/.ringmaster/config.json");
-    put(repo + "/.ringmaster/config.json", { ...c, suite: "false" });
+    put(repo + "/.ringmaster/config.json", { ...c, fastChecks: "false" });
     const sha = at(repo, "rev-parse", "feature/t50-dock");
     expect(pr("open", "feature/t50-dock").code).toBe(0);
     expect((await suiteEnds("feature/t50-dock")).state).toBe("red");
@@ -159,6 +162,87 @@ describe("pr open (T321)", () => {
   });
 });
 
+describe("pr open at the member's first done, before review (T515)", () => {
+  const on = () => put(repo + "/.ringmaster/config.json", { name: "proj", dataDir: ".ringmaster", suite: "true", devRemote: DEV, suiteOncePerCard: true });
+
+  it("opens a branch with no review pass recorded (T487's refusal is gone), and a moved head updates it", async () => {
+    on();
+    const r = pr("open", "feature/t50-dock");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("pr: #1 opened");
+    await suiteEnds("feature/t50-dock");
+    at(repo, "checkout", "-q", "feature/t50-dock");
+    commit("dock.txt", "dock 2\n", "T50 review 1: the dock's rim");
+    const moved = pr("open", "feature/t50-dock");
+    expect(moved.code, moved.err).toBe(0);
+    expect(moved.out).toContain("pr: #1 updated");
+    expect(at(bare, "rev-parse", "feature/t50-dock")).toBe(at(repo, "rev-parse", "HEAD"));
+  });
+
+  it("its check is the harness's, never a member's: a slot in pr open's env doesn't get it refused (CodeRabbit on #122)", async () => {
+    on();
+    const sha = at(repo, "rev-parse", "feature/t50-dock");
+    const r = prWith({ RINGMASTER_SLOT: "eng1", RINGMASTER_AGY_NAME: "agy1" }, "open", "feature/t50-dock");
+    expect(r.code, r.err).toBe(0);
+    const s = await suiteEnds("feature/t50-dock");
+    expect(s).toMatchObject({ head: sha, state: "green" });
+    expect(fs.readFileSync(s.log, "utf8")).not.toContain("a member doesn't run the whole suite");
+  });
+
+  it("a member's whole suite is refused in every project with a devRemote, unless suiteOncePerCard is false (suiteOnce, T513)", () => {
+    expect(suiteOnce({ suiteOncePerCard: true, devRemote: DEV })).toBe(true);
+    expect(suiteOnce({ devRemote: DEV })).toBe(true);
+    expect(suiteOnce({ devRemote: DEV, suiteOncePerCard: false })).toBe(false);
+    expect(suiteOnce({ suiteOncePerCard: true })).toBe(false);
+    expect(suiteOnce({ suiteOncePerCard: true, devRemote: " " })).toBe(false);
+  });
+});
+
+describe("the PR's check: touched tests, not the whole suite (T515)", () => {
+  it("touchedTests: changed test files still there, and tests named for a changed source file", () => {
+    const all = ["test/pr.test.ts", "test/pr-merge.test.ts", "test/t486-pr-gaps.test.ts", "test/harness-core-pm-guard.test.ts", "test/prs.test.ts", "test/helpers/gh-stub.mjs", "test/suite.test.ts", "core/pr.mjs"];
+    expect(touchedTests(["core/pr.mjs", "core/pm-guard.mjs", "test/suite.test.ts", "test/gone.test.ts", "test/helpers/gh-stub.mjs"], all))
+      .toEqual(["test/harness-core-pm-guard.test.ts", "test/pr-merge.test.ts", "test/pr.test.ts", "test/suite.test.ts", "test/t486-pr-gaps.test.ts"]);
+    expect(touchedTests(["README.md"], all)).toEqual([]);
+  });
+
+  it("prCheck: the suite's own runner with the files, fast checks first; a compound suite needs touchedTests", () => {
+    expect(prCheck(["test/a.test.ts", "test/b c.test.ts"], { config: { suite: "pnpm test" }, scripts: { test: "vitest run" } }))
+      .toEqual({ cmd: "pnpm exec vitest run test/a.test.ts 'test/b c.test.ts'", words: "2 touched test files" });
+    expect(prCheck(["test/a.test.ts"], { config: { suite: "pnpm typecheck && pnpm test:all", touchedTests: "pnpm exec vitest run", fastChecks: "pnpm typecheck" } }))
+      .toEqual({ cmd: "pnpm typecheck && pnpm exec vitest run test/a.test.ts", words: "the fast checks and 1 touched test file" });
+    expect(prCheck([], { config: { suite: "pnpm test" }, scripts: { test: "vitest run" } })).toEqual({ cmd: "", words: "no touched tests" });
+    // never the whole suite (T517: it runs once, in the landing queue)
+    expect(prCheck([], { config: { suite: "pnpm typecheck && pnpm test:all" } }).cmd).toBe("");
+    // a script with a leading env setting can't take files after `pnpm exec`: no runner, said
+    expect(prCheck(["a.test.ts"], { config: { suite: "pnpm test:all" }, scripts: { "test:all": "TEST_ALL=1 vitest run" } }))
+      .toEqual({ cmd: "", words: `1 touched test file not run (no runner for touched tests: set "touchedTests" in the config; the landing queue runs the whole suite)` });
+  });
+
+  it("prCheck: a change to a file every test leans on (package.json, a lockfile, the vitest config) still runs no whole suite (T517)", () => {
+    const config = { suite: "pnpm test", fastChecks: "pnpm typecheck" }, scripts = { test: "vitest run" };
+    for (const f of ["package.json", "pnpm-lock.yaml", "vitest.config.mjs"]) {
+      const r = prCheck([], { config, scripts, changed: ["core/x.mjs", f] });
+      expect(r.cmd, f).toBe("pnpm typecheck");
+      expect(r.words, f).toBe("the fast checks");
+    }
+  });
+
+  it("pr open runs only the touched tests on the PR, and passes at once with none", async () => {
+    put(repo + "/.ringmaster/config.json", { name: "proj", dataDir: ".ringmaster", suite: "pnpm test", touchedTests: "sh run.sh", devRemote: DEV });
+    at(repo, "checkout", "-q", "feature/t50-dock");
+    put(repo + "/run.sh", 'echo "ran $*"\n');
+    commit("dock.test.mjs", "x\n", "T50 step 2: its test");
+    const sha = at(repo, "rev-parse", "HEAD");
+    at(repo, "checkout", "-q", "main");
+    expect(pr("open", "feature/t50-dock").code).toBe(0);
+    const s = await suiteEnds("feature/t50-dock");
+    expect(s.state).toBe("green");
+    expect(fs.readFileSync(s.log, "utf8")).toContain("ran dock.test.mjs");
+    expect(statuses(sha)[0]).toMatchObject({ state: "success", description: expect.stringContaining("1 touched test file: passed") });
+  });
+});
+
 describe("the PR's text", () => {
   it("takes a brief's title, sections and a report", () => {
     expect(briefTitle("# T321: every merge through a PR\n")).toBe("every merge through a PR");
@@ -177,8 +261,13 @@ describe("the PR's checks on GitHub (.github/workflows/release-check.yml, T321)"
     const job = (name: string) => { const m = new RegExp(`\\n  ${name}:\\n([\\s\\S]*?)(?=\\n  [a-z-]+:\\n|$)`).exec(yml); return m?.[1] ?? ""; };
     expect(job("suite")).toContain("name: Test suite");
     expect(job("suite")).toContain("if: ${{ !github.event.repository.private }}");
+    // the scan is its own workflow, run from main's copy on every PR (T486, D-T486scan)
+    // the scan here covers PRs before main holds private-data-scan.yml (T486 round 1); that file is the real one
     expect(job("scan")).toContain("name: Private-data scan");
     expect(job("scan")).not.toContain("if:");
+    const scan = fs.readFileSync(ROOT + "/.github/workflows/private-data-scan.yml", "utf8");
+    expect(scan).toContain("    name: Private-data scan\n");
+    expect(scan).not.toMatch(/^\s+if:/m);
     expect(yml).toMatch(/on:\n  pull_request:\n    branches: \[main\]/);
   });
 });
@@ -238,5 +327,48 @@ describe("the check-in on a merge PR (T321)", () => {
     delete snap.pulls["feature/t50-dock"].head;
     put(state + "/checkin.json", snap);
     expect(checkin("--ring")).toBe("");
+  });
+});
+
+describe("CodeRabbit once per release (T515)", () => {
+  const call = (v: string, close = false) => {
+    const r = spawnSync("node", ["--input-type=module", "-e", `const m = await import(${JSON.stringify(CORE + "/pr.mjs")}); try { m.releaseReview(${JSON.stringify(v)}, { close: ${close} }); } catch (e) { console.error(e.message); process.exit(1); }`], { env: env(), encoding: "utf8", cwd: repo });
+    return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
+  };
+
+  it(".coderabbit.yaml has per-PR auto review off", () => {
+    expect(fs.readFileSync(ROOT + "/.coderabbit.yaml", "utf8")).toMatch(/auto_review:(\n\s+#[^\n]*)*\n\s+enabled: false/);
+  });
+
+  it("opens the release's diff since the tag before it as one PR, asks for a full review, and records it as a review", () => {
+    at(repo, "tag", "v0.1.0");
+    at(repo, "merge", "-q", "--no-ff", "-m", "Merge t50-dock: the dock (T50, D1)", "feature/t50-dock");
+    const r = call("v0.2.0");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("pr: #1 opened");
+    expect(r.out).toContain("asked CodeRabbit for a full review on #1");
+    const p = stubPrs()[0];
+    expect(p).toMatchObject({ headRefName: "review/v0.2.0", baseRefName: "review/v0.2.0-base", title: "Release review v0.2.0: v0.1.0..main" });
+    expect(p.body).toContain("(1 merges)");
+    expect(fs.readFileSync(dir + "/comments/1", "utf8")).toContain("@coderabbitai full review");
+    expect(at(bare, "rev-parse", "review/v0.2.0-base")).toBe(at(repo, "rev-parse", "v0.1.0"));
+    expect(at(bare, "rev-parse", "review/v0.2.0")).toBe(at(repo, "rev-parse", "main"));
+    expect(record()["review/v0.2.0"]).toMatchObject({ number: 1, state: "open", review: true, head: at(repo, "rev-parse", "main") });
+    // never a stuck PR: nothing merges it
+    const passed = { ...record()["review/v0.2.0"], checks: { state: "pass", head: at(repo, "rev-parse", "main"), passedAt: new Date(0).toISOString() } };
+    expect(stuckPrItems({ "review/v0.2.0": passed }, { decide: [], look: [] })).toEqual([]);
+    const c = call("v0.2.0", true);
+    expect(c.code, c.err).toBe(0);
+    expect(c.out).toContain("pr: #1 closed");
+    expect(stubPrs()[0].state).toBe("CLOSED");
+    expect(record()["review/v0.2.0"].state).toBe("closed");
+    expect(() => at(bare, "rev-parse", "--verify", "-q", "review/v0.2.0")).toThrow();
+  });
+
+  it("refuses with no tag to diff against, or nothing since it", () => {
+    expect(call("v0.1.0").err).toContain("no v* tag before v0.1.0");
+    at(repo, "tag", "v0.1.0");
+    expect(call("v0.2.0").err).toContain("main is at v0.1.0: the release has nothing to review yet");
+    expect(call("0.2").err).toContain("usage: ringmaster release review <v>");
   });
 });

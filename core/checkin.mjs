@@ -12,9 +12,9 @@
 // with a `tree`), each person's `now`, whether the board is stale (over 15 minutes), the designer's answers waiting
 // (decisions-answers.json; not those the doorbell already rang, STATE/bell-rung.json and bell-cleared.json), the watchdog's alarms (watch.json runs), and the PC's jobs (heavy-times.jsonl's last 5 lines, pc-down),
 // and the held cards that can start (T125, `canStart`): one line each, kept in the snapshot so it rings once per state;
-// the asker's open asks to the PM (T339, asker-asks.jsonl: a line, which rings, per new ask),
+// the asker's open asks to the PM (T339, asker-asks.jsonl: a line, which rings, per new ask the doorbell hasn't rung, T444),
 // and the open release PRs' checks (T309, `publishing`): a line, which rings, when they pass or fail; the same for the
-// open merge PRs on the dev repo (T321, `pulls`).
+// open merge PRs on the dev repo (T321, `pulls`), with CodeRabbit's open findings on each (T486).
 // A watched change (T374, D-T374) whose week is up is compared here (core/metrics.mjs, loaded only then), its result kept
 // as a `watch-result` event so it's shown once: a worse one is a line that rings ("watch: T374 back conflict: worse,
 // …"); better, same and too few go to the log only.
@@ -24,16 +24,23 @@
 // with no live member on its branch (watch.json people) and no commit, progress or done on the card since rings once
 // per send-back, "alarm: <card> sent back <n>m ago and nobody is on it: resume its member (<member>, <branch>)".
 // A parked member, a card waiting on the designer (an open decide, look or run naming it) or a finished card doesn't.
+// Once a day it raises the flaky test files (T490, core/flaky.mjs) as one To do item.
+// The dev Mac runs a Cut waits on (T511, STATE/mac-runs.json, written by `release ready` and the board's Release): a
+// pass posts the Cut to Your work while its version is still ready, or, once the designer said go, rings the tag
+// command at the tested commit; a fail posts none, naming the run's link and its failed step; a run never found or
+// still going past MAC_STALL_MIN is lost. Each settles at once, the first check-in too: its line rings, the record goes,
+// releases.json's `mac` says how it ended and the release-prep/<v> branch is deleted from the dev repo (T511 r1).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ANSWERS, BOARD, DATA, INBOX, NEXT, PROJECT, QUEUE, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { leadingCodes } from "./board/progress.mjs";
-import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { addRun, isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { blockerDone, finishedCodes } from "./tiers.mjs";
-import { prChecks } from "./publish.mjs";
-import { pollChecks } from "./pr.mjs";
+import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChecks } from "./publish.mjs";
+import { GH_CALL_MS, pollChecks } from "./pr.mjs";
+import { kickLanding } from "./suite.mjs";
 import { openAsks } from "./asker.mjs";
 import { dueWatches, readEvents } from "./metrics-events.mjs";
 
@@ -80,7 +87,66 @@ export function snapshot(now = Date.now()) {
   const designer = ["decide", "look", "run"].flatMap(k => Array.isArray(queue[k]) ? queue[k] : []).filter(it => it?.id && !(it.id in answers));
   const parked = (board.people ?? []).filter(p => typeof p.park === "string" && p.park).map(p => short(p.who));
   const stalled = stalls({ inboxes: boxes, now, people: readJson(WATCH, {})?.people ?? {}, parked, designer, finished, commitAt: b => Number(git(PROJECT, "log", "-1", "--format=%ct", b, "--")) * 1000 || 0 });
-  return { at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, publishing: publishing(), pulls: pollChecks(), stalls: stalled };
+  return { at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, publishing: publishing(), pulls: pulled(), stalls: stalled };
+}
+
+/** The open PRs' checks (pollChecks), and the landing queue's runner (T517) started when cards wait and none is
+ *  going (a reboot, a PC that was down, checks that passed since): it lands what is ready. Never throws: the check-in
+ *  goes on. */
+function pulled() {
+  const pulls = pollChecks();
+  try { kickLanding(); } catch (e) { console.error(`checkin: the landing queue's runner wasn't started (${e.message})`); }
+  return pulls;
+}
+
+/** The dev Mac runs a Cut waits on (T511): { <v>: { state: pass | fail | lost | pending | unknown, id, url, failed, sha,
+ *  at } } for each record in STATE/mac-runs.json, `sha` and `at` the record's own (settleMac settles only that record);
+ *  gh is asked only while one is there. Unknown: gh failed; a record gh can't read past MAC_STALL_MIN (its run deleted,
+ *  or gh failing all along) is lost (CodeRabbit on #137). */
+export function macRuns(gh = process.env.RINGMASTER_GH || "gh", state = STATE, now = Date.now()) {
+  const out = {};
+  for (const [v, rec] of Object.entries(readJson(`${state}/${MAC_RUNS}`, {}) ?? {})) {
+    let r = { state: "unknown", id: rec.id ?? null, url: rec.url ?? "", failed: "" };
+    try { r = macRun(gh, rec, GH_CALL_MS); if (macLost(rec, r, now)) r = { ...r, state: "lost" }; } catch { if (macExpired(rec, now)) r = { ...r, state: "lost" }; }
+    out[v] = { state: r.state, id: r.id ?? rec.id ?? null, url: r.url || rec.url || "", failed: r.failed, sha: rec.sha, at: rec.at };
+  }
+  return out;
+}
+
+/** The finished Mac runs (`mac`, macRuns') settled (T511): the lines to ring, one per run. A pass posts its record's
+ *  Cut to `queue` while `plan` (releases.json) has the version ready, or, the designer having said go, rings the tag
+ *  command (the Cut's, at the tested commit) for the PM; a fail or a lost run posts none. Each one's record leaves
+ *  STATE/mac-runs.json, the plan's `mac` says how it ended, and its dev branch is deleted. A verdict read from another
+ *  record than the one there now (its `sha` or `at` differ) is skipped: the next check-in reads the new one. */
+export function settleMac(mac, { state = STATE, queue = QUEUE, plan = `${DATA}/releases.json`, gh = process.env.RINGMASTER_GH || "gh", now = Date.now() } = {}) {
+  const file = `${state}/${MAC_RUNS}`, runs = readJson(file, null), out = [];
+  if (!runs) return out;
+  const list = readJson(plan, null), at = new Date(now).toISOString();
+  let changed = false, planned = false;
+  for (const [v, x] of Object.entries(mac ?? {})) {
+    const rec = runs[v];
+    if (!rec || !["pass", "fail", "lost"].includes(x.state)) continue;
+    // read from an older record: a newer run replaced it meanwhile (release plan, ready), so this verdict isn't its
+    if (x.sha !== undefined && (rec.sha !== x.sha || rec.at !== x.at)) continue;
+    const pv = Array.isArray(list) ? list.find(r => r?.version === v) : null;
+    const url = x.url || rec.url || `${MAC_FILE} on ${rec.repo}, branch ${rec.branch}`;
+    if (x.state === "pass") {
+      if (pv?.status === "ready" && pv.go) out.push(`release ${v}: Mac run passed (${url}): the designer said go, so tag it now: ${rec.cut?.commands?.[0] ?? "(no tag command kept: ringmaster release ready " + v + ")"}; then ringmaster release tagged ${v}`);
+      else if (pv?.status === "ready" && rec.cut) { addRun(queue, rec.cut); out.push(`release ${v}: Mac run passed (${url}): "Cut ${v}" is in Your work`); }
+      else out.push(`release ${v}: Mac run passed (${url}), but ${v} is no longer ready (held or renumbered): no Cut posted`);
+    }
+    if (x.state === "fail") out.push(`release ${v}: Mac run failed at ${x.failed} (${url}): no Cut posted; the fix is a card: once it lands, ringmaster release plan ${v} <its card> moves the cut to it and starts a new run`);
+    if (x.state === "lost") out.push(`release ${v}: Mac run lost or stalled (${url}, started ${rec.at}): its record is dropped and no Cut posted; ringmaster release ready ${v} starts a new one`);
+    if (pv && (!pv.mac || pv.mac.sha === rec.sha)) {
+      pv.mac = { state: x.state === "pass" ? "passed" : x.state === "fail" ? "failed" : "lost", sha: rec.sha, url, at };
+      planned = true;
+    }
+    dropPrepBranch(gh, rec, GH_CALL_MS);
+    delete runs[v]; changed = true;
+  }
+  if (planned) writeJson(plan, list);
+  if (changed) { if (Object.keys(runs).length) writeJson(file, runs); else fs.rmSync(file, { force: true }); }
+  return out;
 }
 
 /** The open release PRs' checks (T309): { <v>: { pr, url, state: pass | fail | pending | unknown, failed } } for each
@@ -90,7 +156,7 @@ export function publishing(gh = process.env.RINGMASTER_GH || "gh") {
   for (const [v, r] of Object.entries(readJson(`${STATE}/publishing.json`, {}) ?? {})) {
     let c = { state: "unknown", failed: [] };
     // the checks its publish waits for (T398, stored by release publish); a record from before has none: the two
-    try { c = prChecks(gh, r.repo, r.pr, Array.isArray(r.required) ? r.required : undefined); } catch {}
+    try { c = prChecks(gh, r.repo, r.pr, Array.isArray(r.required) ? r.required : undefined, GH_CALL_MS); } catch {}
     out[v] = { pr: r.pr, url: r.url, state: c.state, failed: c.failed.map(f => f.name) };
   }
   return out;
@@ -217,9 +283,10 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
     if (a.answers?.[id] === text || rang.cleared.includes(id) || rang.rung[id] === String(text).trim()) continue;
     out.push(`answered ${id}: ${cut(text)}`);
   }
-  // the asker's one-line ask (T339): once per ask; it has no time, so it rings whenever it's new (the asker waits 30 min)
+  // the asker's one-line ask (T339): once per ask; it has no time, so it rings whenever it's new (the asker waits 30 min).
+  // One the doorbell has rung already (T444: bell-rung.json's "ask <id> <at>") was the PM's then: this is the fallback
   for (const [key, text] of Object.entries(b.asks ?? {})) {
-    if (key in (a.asks ?? {})) continue;
+    if (key in (a.asks ?? {}) || `ask ${key}` in rang.rung) continue;
     const id = key.split(" ")[0];
     out.push(`asker question: ${id}: ${cut(text)} (answer: ringmaster reply asker ${id} "<answer>")`);
   }
@@ -249,6 +316,13 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
     if (x.state === "pass") out.push(`pr ${br}: PR #${x.pr}'s checks passed (${x.url}): it merges on the designer's answer`);
     if (x.state === "fail") out.push(`pr ${br}: PR #${x.pr}'s checks failed (${x.failed.join(", ")}; ${x.url}): back to its member`);
   }
+  // CodeRabbit's open findings the PM hasn't seen (T486; one project's PR #5 had two nobody read): one line per PR whose
+  // findings grew since the last snapshot, naming each new one
+  for (const [br, x] of Object.entries(b.pulls ?? {})) {
+    const seen = new Set((a.pulls?.[br]?.findings ?? []).map(f => f.id));
+    const fresh = (x.findings ?? []).filter(f => !seen.has(f.id));
+    if (fresh.length) out.push(`pr ${br}: PR #${x.pr}: ${fresh.length} new CodeRabbit finding${fresh.length === 1 ? "" : "s"}: ${fresh.map(f => cut(f.text, 140)).join("; ")} (${x.url}; ringmaster pr status ${br})`);
+  }
   return out;
 }
 
@@ -258,7 +332,7 @@ const hhmm = iso => { const d = new Date(iso); return `${String(d.getHours()).pa
  *  watchdog's others), an answer the doorbell didn't ring, a held card that can start (T125), or a release PR's checks
  *  finishing (T309), or a watched change that got worse (T374). Commits, progress,
  *  `now` changes, PC jobs don't. */
-export const RINGS = /^(?:\S+ (?:done|question|blocked|rebased): |\S+ can start: |alarm: |answered |release \S+: PR |pr \S+: PR |watch: )/;
+export const RINGS = /^(?:\S+ (?:done|question|blocked|rebased): |\S+ can start: |alarm: |answered |release \S+: (?:PR |Mac run )|pr \S+: PR |watch: )/;
 export const rings = lines => lines.some(l => RINGS.test(l));
 
 /** Whether a delta rings for something newer than the PM's last turn (T202, T221). A question or blocker from before
@@ -334,6 +408,9 @@ export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
   // twice (T309)
   for (const [v, x] of Object.entries(b.publishing ?? {})) if (x.state === "unknown" && a?.publishing?.[v]) b.publishing[v] = a.publishing[v];
   for (const [br, x] of Object.entries(b.pulls ?? {})) if (x.state === "unknown" && a?.pulls?.[br]) b.pulls[br] = a.pulls[br];
+  // a finished Mac run (T511) is acted on now, whatever rings, and its line comes first, untimed, so it rings (r1: the
+  // first check-in's too)
+  watch = [...settleMac(macRuns(undefined, STATE, now), { now }), ...watch];
   // a worse result (T374) is kept already, so its line is new once: it comes first, untimed, so it rings
   if (!a) { writeJson(FILE(), b); return ring ? (watch.length ? [newLine(watch), ...watch] : []) : [...watch, `first check-in: snapshot saved at ${hhmm(b.at)}; the next one shows what changed`]; }
   const stamps = new Map();
@@ -353,7 +430,7 @@ export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
   if (!ring) return out;
   const hints = [];
   if (fresh.some(l => /^\S+ (done|rebased): |^pr \S+: PR /.test(l))) hints.push("ringmaster guide review");
-  if (fresh.some(l => /^release \S+: PR /.test(l))) hints.push("ringmaster guide release");
+  if (fresh.some(l => /^release \S+: (?:PR |Mac run )/.test(l))) hints.push("ringmaster guide release");
   if (fresh.some(l => /^alarm: (?:PC down|PC set up but unreachable|Laptop pinned|\S+ silent\b)/i.test(l))) hints.push("ringmaster guide recovery");
   return [newLine(fresh), ...out, ...hints];
 }
@@ -390,4 +467,6 @@ if (isMain(import.meta.url)) {
   const out = checkin(Date.now(), { ring, watch: await watchLines(DATA, PROJECT) });
   if (ring) tallyRun(`${STATE}/checkin-runs.json`, out.length > 0);
   if (out.length) console.log(out.join("\n"));
+  // T490: flaky test files raised as one To do item, at most once a day; never fails the check-in
+  try { await (await import("./flaky.mjs")).run(PROJECT, { state: process.env.HEAVY_STATE || STATE }); } catch (e) { console.error(e.message); }
 }

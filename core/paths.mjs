@@ -93,6 +93,27 @@ export const TASKS = P.tasks;
 export const HANDOFF = P.handoff;
 /** Members' worktrees: `teamDir` in the config, else ../<name>-team beside the project. */
 export const TEAM = P.team;
+/** A member's session for certain (T428, done.mjs memberRefusal's test; T487: heavy's whole-suite refusal): its slot or agy name, or a cwd in the team
+ *  folder. A session with none of them (a PM opened without RINGMASTER_PM) isn't refused on a guess. */
+export function memberMarked(cwd = "", env = process.env, team = TEAM) {
+  if (env.RINGMASTER_SLOT || env.RINGMASTER_AGY_NAME) return true;
+  const c = path.resolve(cwd || process.cwd());
+  return Boolean(team) && c.startsWith(path.resolve(team) + "/");
+}
+
+/** Whether a member's whole-suite run is refused (T487, T513; T517): in every project with a `devRemote`, whose PR
+ *  checks the touched tests and whose landing queue runs the whole suite once before main (core/suite.mjs), unless the
+ *  config says `"suiteOncePerCard": false` (T513, D-suite4x: a project whose own rule lets members run whole suites).
+ *  Without a devRemote a member keeps its whole-suite route. */
+export const suiteOnce = (config = CONFIG) => config?.suiteOncePerCard !== false && typeof config?.devRemote === "string" && config.devRemote.trim() !== "";
+
+/** The environment for a suite the harness itself starts (pr open's, the landing queue's): `env` without the PM's mark
+ *  and a member's (RINGMASTER_SLOT, RINGMASTER_AGY_NAME), so its heavy child is never refused as a member's (T487). */
+export function harnessEnv(env = process.env) {
+  const e = { ...env };
+  for (const k of ["RINGMASTER_PM", "RINGMASTER_SLOT", "RINGMASTER_AGY_NAME"]) delete e[k];
+  return e;
+}
 
 /** The harness folder; the copy in use is HARNESS/current, a link to HARNESS/releases/<hash>. */
 export const HARNESS = trim(process.env.RINGMASTER_HARNESS || os.homedir() + "/.local/share/ringmaster");

@@ -201,7 +201,7 @@ describe("sessions on disk", () => {
     expect(taskStats("T9", only, { until: at(3600), now: new Date(0) })).toEqual(taskStats("T9", full, { until: at(3600), now: new Date(0) }));
     // the lines kept are the fields stats reads, nothing else
     const r = only.find((s: { who: string }) => s.who === "eng1").lines.find((l: { type: string }) => l.type === "assistant");
-    expect(Object.keys(r).sort()).toEqual(["isSidechain", "message", "timestamp", "type", "uuid"]);
+    expect(Object.keys(r).sort()).toEqual(["effort", "isSidechain", "message", "timestamp", "type", "uuid"]);
     expect(Object.keys(r.message).sort()).toEqual(["id", "model", "usage"]);
   });
 
@@ -274,6 +274,8 @@ describe("sessions on disk", () => {
     const s = JSON.parse(fs.readFileSync(repo + "/.ringmaster/stats/T9.json", "utf8"));
     expect(s).toMatchObject({ id: "T9", members: ["eng1"], source: "done" });
     expect(s.cost).toBeCloseTo(0.0155, 8);
+    // T472: the same object, the round's one line
+    expect(fs.readFileSync(repo + "/.ringmaster/stats/T9.rounds.jsonl", "utf8")).toBe(JSON.stringify(s) + "\n");
     // no session handed the task: no file, one printed failure line, and the report still goes through
     const no = run("T4: something else");
     expect(no).toMatch(/^stats: FAILED, none kept: no session of yours was handed T4 .*\(the report went through; tell the PM\)$/m);

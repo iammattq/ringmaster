@@ -71,16 +71,6 @@ describe("Release, in memory (T87)", () => {
   });
 });
 
-describe("Rerun on the Main is red card, in memory (T156)", () => {
-  const red = (more: object = {}) => ({ ...base(), watch: { runs: [{ id: "W-main-red", what: "w", commands: [], auto: "suite", dismiss: false, ...more }] } });
-  it("marks the card rerunning; refused while a run is going, or on an alarm that isn't the suite's", () => {
-    const s = apply(red(), { kind: "suite-rerun", id: "W-main-red" }).state;
-    expect(s.watch.runs[0].rerun).toEqual({ at: expect.any(String), label: "main suite after a rerun" });
-    expect(apply(s, { kind: "suite-rerun", id: "W-main-red" }).error).toBe("a run is already going (main suite after a rerun)");
-    expect(apply(red({ auto: undefined }), { kind: "suite-rerun", id: "W-main-red" }).error).toBe("no red suite to rerun");
-  });
-});
-
 describe("Restart anyway, in memory (T172)", () => {
   const pm = (more: object = {}) => ({ ...base(), pm: { state: "waiting", since: 1, tokens: null, cost: null, restart: null, ...more } });
   it("a stuck PM starts `ending`, forced, and is no longer offered it; refused for a PM that isn't stuck or isn't there", () => {

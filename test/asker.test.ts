@@ -5,8 +5,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { answer, KIND_ASK, askerOn, askOf, ASK_WAIT_MS, CALL_MS, JOB_MS, LOCK_STALE_MS, RERING_MS, callClaude, claudeArgs, gitContext, studiesContext, openAsks, PROMPT_FILE, replyAsk, SETTINGS, sessionsFile, asksFile, threadSession } from "../core/asker.mjs";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { answer, KIND_ASK, askerOn, askOf, ASK_WAIT_MS, CALL_MS, JOB_MS, LOCK_STALE_MS, RERING_MS, callClaude, claudeArgs, gitContext, studiesContext, openAsks, PROMPT_FILE, replyAsk, SETTINGS, sessionsFile, asksFile, threadSession, harnessDir, askerEnv, taskOf, tasksFile, pendingTasks } from "../core/asker.mjs";
 import { askerDenies } from "../core/tool-guard.mjs";
 
 let dir: string;
@@ -88,13 +88,26 @@ describe("asking the PM (step 4)", () => {
     expect(s.calls[1].prompt).toMatch(/The PM answers your question \("is eng2's branch merged yet\?"\): No, after the review\.[\s\S]*Don't ask the PM again/);
     expect(openAsks(p)).toEqual([]);
   });
-  it("no reply in time: it answers with what it has; a second ask is said plainly, not asked", async () => {
+  it("no reply in time: it answers with what it has; a second ask that persists is said plainly, not asked", async () => {
     const s = stub("Ask the PM: which one?", "Ask the PM: really?");
     let waited = 0;
     const text = await answer(p, { id: "Q1", thread: "Q1", text: "q" }, { ...s.deps, sleep: async (ms: number) => { waited += ms; } });
     expect(waited).toBeGreaterThanOrEqual(ASK_WAIT_MS);
     expect(s.calls[1].prompt).toMatch(/didn't answer/);
     expect(text).toBe("I couldn't check this with the PM: really?");
+  });
+  it("T442: one ask per question: the PM's reply comes back; a second ask is refused (never filed) and it answers with what it has", async () => {
+    const s = stub("Ask the PM: why did you hold T12?", "Ask the PM: and T13?", "T12 waits on T9; I couldn't check T13.");
+    let replied = false;
+    const sleep = async () => { if (!replied) { replied = true; replyAsk(p, "It waits on T9."); } };
+    const text = await answer(p, { id: "Q1", thread: "Q1", text: "why is T12 held?" }, { ...s.deps, sleep });
+    expect(text).toBe("T12 waits on T9; I couldn't check T13.");
+    expect(s.calls[1].prompt).toMatch(/The PM answers your question \("why did you hold T12\?"\): It waits on T9\./);
+    expect(s.calls[2]).toMatchObject({ resume: "s1" });
+    expect(s.calls[2].prompt).toMatch(/one ask of the PM; "and T13\?" can't be asked\. Answer the designer now with what you have/);
+    // only the first ask reached the PM
+    expect(fs.readFileSync(asksFile(p), "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(l => l.kind === "ask").map(l => l.text)).toEqual(["why did you hold T12?"]);
+    expect(read(p.questionAnswers).Q1.text).toBe("T12 waits on T9; I couldn't check T13.");
   });
   it("replyAsk names the open ask, or refuses when it can't tell which", () => {
     expect(replyAsk(p, "x")).toBe("the asker has nothing open");
@@ -131,7 +144,7 @@ describe("asking the PM (step 4)", () => {
   });
   it("a live lock is never stale: the longest gap between touches is under the limit, and a waiter outwaits the longest job", () => {
     expect(LOCK_STALE_MS).toBeGreaterThan(CALL_MS + RERING_MS);
-    expect(JOB_MS).toBeGreaterThanOrEqual(4 * CALL_MS + 2 * RERING_MS + ASK_WAIT_MS);
+    expect(JOB_MS).toBeGreaterThanOrEqual(6 * CALL_MS + 3 * RERING_MS + ASK_WAIT_MS);
   });
 });
 
@@ -149,7 +162,7 @@ describe("the claude call", () => {
     const bin = path.join(dir, "claude"), log = path.join(dir, "args.json");
     fs.writeFileSync(bin, `#!/usr/bin/env node\nrequire("fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), asker: process.env.RINGMASTER_ASKER, pm: process.env.RINGMASTER_PM ?? null, env: Object.keys(process.env), roots: process.env.RINGMASTER_ASKER_ROOTS }));\nconsole.log(JSON.stringify({ result: " Because. ", session_id: "u1", is_error: false }));\n`, { mode: 0o755 });
     const previews = path.join(dir, "previews");
-    const r = await callClaude(p, { session: "u1", model: "sonnet", prompt: "why?" }, { env: { ...process.env, RINGMASTER_PM: "1", GH_TOKEN: "gho_x", GITHUB_TOKEN: "x", AWS_SECRET_ACCESS_KEY: "x", ANTHROPIC_API_KEY: "sk" }, bin, previews });
+    const r = await callClaude(p, { session: "u1", model: "sonnet", prompt: "why?" }, { env: { ...process.env, RINGMASTER_PM: "1", GH_TOKEN: "gho_x", GITHUB_TOKEN: "x", AWS_SECRET_ACCESS_KEY: "x", ANTHROPIC_API_KEY: "sk" }, bin, previews, harness: "" });
     expect(r).toEqual({ ok: true, text: "Because.", session: "u1", error: "" });
     const seen = read(log);
     expect(seen).toMatchObject({ cwd: fs.realpathSync(path.join(dir, "state/t339-test/asker/work")), asker: "1", pm: null });
@@ -161,10 +174,46 @@ describe("the claude call", () => {
     for (const k of ["PATH", "HOME", "ANTHROPIC_API_KEY", "RINGMASTER_ASKER", "RINGMASTER_PROJECT"]) expect(seen.env, k).toContain(k);
     expect(seen.roots).toBe(`${dir}\n${p.data}\n${previews}`);
     // a resumed thread knows where it is already
-    await callClaude(p, { resume: "u1", model: "sonnet", prompt: "and?" }, { bin, previews });
+    await callClaude(p, { resume: "u1", model: "sonnet", prompt: "and?" }, { bin, previews, harness: "" });
     expect(read(log).args.at(-1)).toBe("and?");
     fs.writeFileSync(bin, `#!/bin/sh\necho '{"result":"overloaded","is_error":true}'\n`, { mode: 0o755 });
     expect(await callClaude(p, { session: "u2", model: "sonnet", prompt: "x" }, { bin })).toMatchObject({ ok: false, error: "overloaded" });
+  });
+  it("T442: Ringmaster's own code: the installed harness's real path is added (--add-dir and the guard's roots) and named on every turn", async () => {
+    // the installed layout: <harness>/current a link to a release
+    // outside the project (dir), so the project's root doesn't let its reads through
+    const inst = fs.mkdtempSync(path.join(os.tmpdir(), "t442-inst-")), rel = path.join(inst, "releases", "abc");
+    onTestFinished(() => fs.rmSync(inst, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(rel, "core"), { recursive: true });
+    fs.writeFileSync(path.join(rel, "core", "permission.mjs"), "x");
+    fs.writeFileSync(path.join(rel, ".env"), "K=1");
+    fs.symlinkSync(rel, path.join(inst, "current"));
+    const real = fs.realpathSync(rel);
+    expect(harnessDir({ RINGMASTER_HARNESS: inst })).toBe(real);
+    // unset: ~/.local/share/ringmaster/current
+    const home = path.join(dir, "home");
+    fs.mkdirSync(path.join(home, ".local", "share"), { recursive: true });
+    fs.symlinkSync(inst, path.join(home, ".local", "share", "ringmaster"));
+    expect(harnessDir({}, home)).toBe(real);
+    expect(harnessDir({ RINGMASTER_HARNESS: path.join(dir, "nowhere") })).toBe("");
+    expect(askerDenies("Read", { file_path: path.join(real, "core", "permission.mjs") }, { env: askerEnv(p, { RINGMASTER_HARNESS: path.join(dir, "nowhere") }, "") })).not.toBeNull();
+    const bin = path.join(dir, "claude"), log = path.join(dir, "args.json");
+    fs.writeFileSync(bin, `#!/usr/bin/env node\nrequire("fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), roots: process.env.RINGMASTER_ASKER_ROOTS }));\nconsole.log(JSON.stringify({ result: "ok", session_id: "u1", is_error: false }));\n`, { mode: 0o755 });
+    const previews = path.join(dir, "previews");
+    await callClaude(p, { session: "u1", model: "sonnet", prompt: "why?" }, { env: { ...process.env, RINGMASTER_HARNESS: inst }, bin, previews });
+    const seen = read(log);
+    expect(seen.args.join(" ")).toContain(`--add-dir ${real}`);
+    expect(seen.roots.split("\n")).toContain(real);
+    expect(seen.args.at(-1)).toContain(`Ringmaster's own code (the harness this board runs on: core/, bin/, playbook/) is at ${real}.`);
+    // a resumed turn is told again (a sync moves it); the bare Ask the PM round isn't
+    expect(claudeArgs({ resume: "u1", model: "sonnet", prompt: "and?", harness: real }).at(-1)).toBe(`Ringmaster's own code (the harness this board runs on: core/, bin/, playbook/) is at ${real}.\n\nand?`);
+    expect(claudeArgs({ resume: "u1", model: "sonnet", prompt: "and?", harness: real, bare: true }).at(-1)).toBe("and?");
+    // the guard reads its code and still refuses its secrets
+    const env = askerEnv(p, { RINGMASTER_HARNESS: inst }, previews);
+    expect(askerDenies("Read", { file_path: path.join(inst, "current", "core", "permission.mjs") }, { env })).toBeNull();
+    expect(askerDenies("Grep", { pattern: "prompt", path: real, glob: "**/*.mjs" }, { env })).toBeNull();
+    expect(askerDenies("Read", { file_path: path.join(real, ".env") }, { env })).not.toBeNull();
+    expect(askerDenies("Read", { file_path: path.join(inst, "releases") }, { env })).not.toBeNull();
   });
   it("is on unless the project says asker: false (or RINGMASTER_ASKER=off)", () => {
     expect(askerOn({ config: {} }, {})).toBe(true);
@@ -302,5 +351,39 @@ describe("the guard: the asker reads the project and its data folder, nothing el
       env: { PATH: process.env.PATH!, HOME: process.env.HOME!, RINGMASTER_PROJECT: dir, RINGMASTER_STATE: path.join(dir, "state"), ...env }, encoding: "utf8" });
     expect(JSON.parse(run({ RINGMASTER_ASKER: "1" })).hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringMatching(/asker.*\(Write\)/) });
     expect(run({})).toBe("");
+  });
+});
+
+// T442: the asker puts a task on the designer's To do list with a `Make a task:` line; the board's settle pass writes it.
+describe("Make a task (T442)", () => {
+  const qfile = () => path.join(p.data, "questions.json");
+  beforeEach(() => { p.questions = qfile(); });
+  it("taskOf takes the last line, or the only one; not one mid-reply", () => {
+    expect(taskOf("Sure.\n\nMake a task: Add a Stop button to the card.")).toEqual({ text: "Sure.", task: "Add a Stop button to the card." });
+    expect(taskOf("**Make a task:** Fix the rim.")).toEqual({ text: "", task: "Fix the rim." });
+    expect(taskOf("Make a task: one\nThen more.")).toEqual({ text: "Make a task: one\nThen more.", task: "" });
+    expect(taskOf("I'd make a task: later.")).toEqual({ text: "I'd make a task: later.", task: "" });
+    const long = "Make a task: " + "x".repeat(2001);
+    expect(taskOf(long)).toEqual({ text: long, task: "" });
+  });
+  it("a Make a task line is taken off the shown answer, said as added, and recorded with its question's thread", async () => {
+    fs.writeFileSync(qfile(), JSON.stringify([{ id: "Q3", text: "can we?" }, { id: "Q4", text: "yes, do it", followUp: "Q3" }]));
+    const s = stub("Done: it waits in To do until you start it.\n\nMake a task: Show the PC's load on the board.\nKind: other");
+    const text = await answer(p, { id: "Q4", thread: "Q3", text: "yes, do it" }, s.deps);
+    expect(text).toBe("Done: it waits in To do until you start it.\n\nAdded to your To do: Show the PC's load on the board.");
+    expect(read(p.questionAnswers).Q4).toMatchObject({ text, kind: "other" });
+    expect(pendingTasks(p)).toEqual([{ at: NOW, text: "Show the PC's load on the board.", thread: "Q3" }]);
+  });
+  it("a Kind line before the task line is still read", async () => {
+    fs.writeFileSync(qfile(), JSON.stringify([{ id: "Q1", text: "make it" }]));
+    const text = await answer(p, { id: "Q1", thread: "Q1", text: "make it" }, stub("Kind: other\nMake a task: Fix the rim.").deps);
+    expect(text).toBe("Added to your To do: Fix the rim.");
+    expect(read(p.questionAnswers).Q1.kind).toBe("other");
+  });
+  it("a Make an idea job's reply is left alone: its text is the idea, no task recorded", async () => {
+    fs.writeFileSync(qfile(), JSON.stringify([{ id: "Q1", text: "q" }, { id: "Q2", text: "make an idea", makeIdea: "Q1" }]));
+    const text = await answer(p, { id: "Q2", thread: "Q1", text: "make an idea" }, stub("Make a task: Fix the rim.").deps);
+    expect(text).toBe("Make a task: Fix the rim.");
+    expect(fs.existsSync(tasksFile(p))).toBe(false);
   });
 });

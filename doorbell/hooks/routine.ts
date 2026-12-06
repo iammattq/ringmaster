@@ -7,7 +7,7 @@ import type { Paths } from './paths'
 // commands, and the PM isn't woken; it hears on its next turn, in one digest line.
 //
 //   "Merge" on a merge decide (one with a recorded branch: its own, or its paired look's, whose "Good" comes in the same
-//           batch), or "Good" on a look with a `branch` and no `for`      ringmaster merge <branch> <id> --expect …
+//           batch; never a review send-back's, marked sendBack, T485), or "Good" on a look with a `branch` and no `for`      ringmaster merge <branch> <id> --expect …
 //   "Good" on a look with no `branch` and no `for`                         ringmaster answer <id> --expect Good
 //   "Done" on a run item marked `"routine": true` (D-T85run)               ringmaster answer <id> --expect Done
 //
@@ -54,7 +54,7 @@ export function routines(bells: Bell[], q: Queue): { acts: Act[]; rest: Bell[] }
   for (const [id, text] of said) {
     if (done.has(id)) continue
     const decide = decides.find(d => d.id === id), look = looks.find(l => l.id === id), run = runs.find(r => r.id === id)
-    if (decide && text === 'Merge') {
+    if (decide && text === 'Merge' && decide.sendBack !== true) { // a review send-back (T485) never merges, even on own words
       const pair = looks.find(l => l.for === id)
       if (pair && said.get(pair.id) !== 'Good') continue
       const branch = str(decide.branch) && str(decide.head) ? str(decide.branch) : pair && str(pair.branch) && str(pair.verifiedAt) ? str(pair.branch) : ''
@@ -167,12 +167,12 @@ export async function runAct($: EngineInterface, p: Paths, a: Act): Promise<{ di
   const outLines = r.stdout.split('\n').map(l => l.trim()).filter(Boolean)
   if (r.exitCode === 0) {
     if (a.kind === 'clear') return { digest: `cleared ${a.id} (${said(a)})` }
+    // the landing queue (T517): the go queued it; it lands with the cards beside it once the whole suite passes
+    if (a.kind === 'merge' && outLines.some(l => l.startsWith('queue: '))) return { digest: `queued ${a.branch} to land (${said(a)}): it lands on main by itself once the whole suite passes; a failure rings for a send-back` }
     // an idle member whose branch now conflicts hears only through the PM's SendMessage (merge names it)
     const idle = outLines.filter(l => l.startsWith('rebase: ') && l.includes('SendMessage')).map(l => l.slice(8))
     return { digest: `merged ${a.branch} (${said(a)})${idle.length ? `; ${idle.join('; ')}` : ''}` }
   }
-  // main is red (T156): merge held it for green, and it runs by itself when the suite passes (a refusal then rings)
-  if (a.kind === 'merge' && r.exitCode === 4) return { digest: `held ${a.branch} for green (${said(a)}): main is red, it merges by itself when the suite passes` }
   const errLines = r.stderr.split('\n').map(l => l.trim()).filter(Boolean)
   const timedOut = r.exitCode === 124 || r.exitCode === 137
   const stop = errLines.find(l => /stopped at|Error/.test(l)) ?? errLines[0] ?? ''

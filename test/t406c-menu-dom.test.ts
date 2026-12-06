@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// T406 step 3: the add menu (AddMenu.tsx) opens on Ask, its box focused; its back arrow shows Ask, New task, Save for
-// later, in that order; Ask sends a question; Save for later sends an idea (todo.json, as New idea did); a study's New
-// brainstorm (T400) opens Ask with its line and starts a brainstorm. Later's fold (columns.tsx useCollapsed) starts shut.
+// T406 step 3, as T482's + window has it: it opens on Ask the first time, its box focused; Ask sends a question; Idea
+// sends an idea (todo.json, as New idea did); a study's New brainstorm (T400) opens Ask with its line and starts a
+// brainstorm. Later's fold (columns.tsx useCollapsed) starts shut.
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -18,7 +18,6 @@ const draw = (preset?: { noun: "task" | "idea" | "brainstorm"; text: string; n: 
 
 const menu = () => host.querySelector<HTMLElement>("[data-fab-menu]")!;
 const trigger = () => host.querySelector<HTMLButtonElement>("[data-fab-trigger]")!;
-const row = (id: string) => host.querySelector<HTMLButtonElement>(`[data-fab-item="${id}"]`)!;
 const box = (id: string) => host.querySelector<HTMLTextAreaElement>(`#${id}-text`)!;
 const frame = () => act(async () => { await new Promise(r => requestAnimationFrame(() => r(null))); await new Promise(r => requestAnimationFrame(() => r(null))); });
 const press = async (el: HTMLElement) => { await act(async () => { el.click(); }); };
@@ -28,12 +27,9 @@ const type = async (el: HTMLTextAreaElement, text: string) => {
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
 };
-const submit = async (words: string) => {
-  // the form's own button: the level's back button reads "Ask" too
-  const b = [...host.querySelectorAll<HTMLButtonElement>(`[data-fab-level="${menu().dataset.level}"] button`)].findLast(x => x.textContent === words)!;
-  await press(b);
-};
-const back = () => host.querySelector<HTMLButtonElement>("[data-fab-back]") ?? [...host.querySelectorAll<HTMLButtonElement>("[data-fab-menu] button")].find(b => /back/i.test(b.getAttribute("aria-label") ?? ""))!;
+// the tab in view's send (ChatInput's arrow, named by its verb)
+const submit = async (words: string) => { await press(host.querySelector<HTMLButtonElement>(`[data-add-form]:not([hidden]) button[aria-label="${words}"]`)!); };
+const tab = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("[data-add-tabs] [role=radio]")].find(b => b.textContent === label)!;
 
 beforeEach(async () => {
   localStorage.clear(); sent.length = 0;
@@ -49,23 +45,15 @@ afterEach(async () => {
   delete (Element.prototype as unknown as { getAnimations?: unknown }).getAnimations;
 });
 
-describe("the add menu opens on Ask (T406 step 3)", () => {
-  it("open, it's Ask's form, its box focused", async () => {
+describe("the + window opens on Ask the first time (T406 step 3, T482)", () => {
+  it("open, it's Ask's tab, its box focused", async () => {
     await press(trigger());
     await frame();
     expect(menu().dataset.open).toBe("true");
-    expect(menu().dataset.level).toBe("question");
-    expect(host.querySelector("[data-add-form=question]")).not.toBeNull();
+    expect(tab("Ask").getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector<HTMLElement>("[data-add-form=question]")!.hidden).toBe(false);
     await frame();
     expect(document.activeElement).toBe(box("add-question"));
-  });
-
-  it("its back arrow shows the list: Ask, New task, Save for later, in that order", async () => {
-    await press(trigger());
-    await frame();
-    await press(back());
-    expect(menu().dataset.level).toBe("list");
-    expect([...host.querySelectorAll("[data-fab-item]")].map(r => r.textContent)).toEqual(["Ask", "New task", "Save for later"]);
   });
 
   it("Ask sends a question", async () => {
@@ -76,11 +64,10 @@ describe("the add menu opens on Ask (T406 step 3)", () => {
     expect(sent).toEqual([{ kind: "question", text: "which rim?" }]);
   });
 
-  it("Save for later sends an idea (New idea's form and draft: todo.json)", async () => {
+  it("Idea sends an idea (New idea's draft: todo.json)", async () => {
     await press(trigger());
     await frame();
-    await press(back());
-    await press(row("idea"));
+    await press(tab("Idea"));
     await type(box("add-todo"), "tune audio");
     await submit("Save");
     expect(sent).toEqual([{ kind: "idea", text: "tune audio" }]);
@@ -89,7 +76,7 @@ describe("the add menu opens on Ask (T406 step 3)", () => {
   it("a study's New brainstorm opens Ask with its line and starts a brainstorm", async () => {
     await act(async () => { draw({ noun: "brainstorm", text: "From the study “Rims” (x): ", n: 1 }); });
     await frame();
-    expect(menu().dataset.level).toBe("question");
+    expect(tab("Ask").getAttribute("aria-checked")).toBe("true");
     expect(box("add-question").value).toBe("From the study “Rims” (x): ");
     expect(host.textContent).toContain("Starts a brainstorm");
     await type(box("add-question"), "From the study “Rims” (x): which first?");
@@ -123,17 +110,17 @@ describe("the add menu opens on Ask (T406 step 3)", () => {
     await act(async () => { draw(); });
     await press(trigger());
     await frame();
-    expect(menu().dataset.level).toBe("question");
+    expect(tab("Ask").getAttribute("aria-checked")).toBe("true");
     expect(host.textContent).not.toContain("Starts a brainstorm");
     await type(box("add-question"), "and the phone?");
     await submit("Ask");
     expect(sent.at(-1)).toEqual({ kind: "question", text: "and the phone?" });
   });
 
-  it("a study's New task still opens New task", async () => {
+  it("a study's New task opens the Task tab", async () => {
     await act(async () => { draw({ noun: "task", text: "From the study “Rims” (x): ", n: 1 }); });
     await frame();
-    expect(menu().dataset.level).toBe("task");
+    expect(tab("Task").getAttribute("aria-checked")).toBe("true");
     expect(box("add-task").value).toBe("From the study “Rims” (x): ");
   });
 });

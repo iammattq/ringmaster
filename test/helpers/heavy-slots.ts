@@ -25,7 +25,7 @@ export function slotLocks() {
   };
   /** A job under slotLockLines that logs when it starts and holds its slot until `<home>/stop-<name>` exists: `tail` runs
    *  in the script's shell, `body` in the command (runLines, as a PC job's command runs). */
-  const job = (name: string, o: { kind: string; slots: number; cap?: number; project?: string }, tail = "", body = "") =>
+  const job = (name: string, o: { kind: string; slots: number; cap?: number; project?: string; closePc?: boolean; tryFor?: number }, tail = "", body = "") =>
     bash(["set -e", ...guardLines(), ...slotLockLines({ ...o, label: name }), `echo ${name} >> ${home}/started`, tail,
       ...runLines(["bash", "-c", `${body}\nuntil [ -e ${home}/stop-${name} ]; do sleep 0.05; done`])].join("\n"));
   const lockFds = (tag: string) => `for f in /proc/$$/fd/*; do t=$(readlink "$f"); case "$t" in *.lock) echo "${tag} \${f##*/}";; esac; done`;
@@ -50,9 +50,9 @@ export async function benchOrderRound(s: ReturnType<typeof slotLocks>, round: nu
     // s0 runs; bench A waits for it (holding the gate); bench B queues behind A; then a suite
     const s0 = job(t("s0"), { kind: "suite", slots: 2 });
     await until(() => started().includes(t("s0")));
-    const a = job(t("A"), { kind: "bench", slots: 2 });
+    const a = job(t("A"), { kind: "bench", slots: 2, closePc: true });
     await until(() => a.err.includes("this bench has the pc next"));
-    const b = job(t("B"), { kind: "bench", slots: 2 });
+    const b = job(t("B"), { kind: "bench", slots: 2, closePc: true });
     await until(() => b.err.includes("the pc's next bench is"));
     const s1 = job(t("s1"), { kind: "suite", slots: 2 });
     await wait(300);

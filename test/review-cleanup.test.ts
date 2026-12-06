@@ -134,7 +134,7 @@ describe("(2) a rebase notice is checked again when delivered", () => {
     commit(repo, "other.txt", "x", "main moves");
     expect(mod("notices", `console.log(JSON.stringify(m.dropStale()))`)).toBe("[]");
     gitIn(tree, "rebase", "-q", "main");
-    expect(mod("notices", `console.log(JSON.stringify(m.dropStale()))`)).toBe('[{"name":"eng1","branch":"feature/t118","why":"feature/t118 is rebased onto main"}]');
+    expect(mod("notices", `console.log(JSON.stringify(m.dropStale()))`)).toBe('[{"name":"eng1","branch":"feature/t118","why":"main is under feature/t118"}]');
     expect(lines(data("inbox/eng1.jsonl")).map(l => l.kind)).toEqual(["answer", "answer", "voided"]);
   });
 });

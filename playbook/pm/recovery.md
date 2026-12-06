@@ -14,11 +14,11 @@ A waiting PC job normally accounts for silence for up to three hours. A running 
 
 ## Machine time
 
-Members run touched tests as well as full suites on the designer's PC using `ringmaster heavy <label> --kind suite --on pc <command>` from their worktree. It includes uncommitted changes. Use `--out <dir>` to bring back files. Browser scripts and captures use `--kind capture`, builds use build, repeats of touched tests use repeat, and benchmarks use bench. The whole server/browser job goes together to the PC. Plugin tests also go to the PC. CI is the whole-suite gate on a project with no PC route. The PM reads evidence; it never runs builds, tests or typechecks.
+Members run touched tests only on the designer's PC (never the whole suite: main runs it once per batch of merges, T515) using `ringmaster heavy <label> --kind suite --on pc <command>` from their worktree. It includes uncommitted changes. Use `--out <dir>` to bring back files. Browser scripts and captures use `--kind capture`, builds use build, repeats of touched tests use repeat, and benchmarks use bench. The whole server/browser job goes together to the PC. Plugin tests also go to the PC. CI is the whole-suite gate on a project with no PC route. The PM reads evidence; it never runs builds, tests or typechecks.
 
 While the PC is up, only typechecks and lint run on the laptop through `ringmaster laptop <command>`. While the configured PC is unavailable the fallback shares that same laptop slot for heavy jobs. An unreachable PC or a job lost in transit leaves its result unknown. Check the connection before retrying. You may suggest starting the PC once that outage. Respect No or Not now until it comes back. A “Laptop pinned” alarm names the CPU users and owners.
 
-The PC shares its ten slots across projects and CI. Default caps are five suites, one repeat, four captures and four builds. A benchmark waits for the whole machine. A waiting job should remain in its correct queue. The machine's pcLimits and locks control the actual capacity.
+The PC shares its ten slots across projects and CI. Default caps are three suites, two few-file runs, one repeat, four captures and four builds. A benchmark waits for the whole machine to be empty, however long that takes, and never holds the gate, so other jobs keep starting (T516); members queue it with `--later` and its numbers land on the card's thread. Only `--close-pc` (a brief's `Bench: close-pc` line, after the designer's yes) closes the PC at once. A waiting job should remain in its correct queue. The machine's pcLimits and locks control the actual capacity.
 
 ## Context warnings and restarts
 

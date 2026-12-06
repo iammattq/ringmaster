@@ -173,3 +173,71 @@ describe("look gate: a screenshot older than the head (T366)", () => {
     expect(r.out).toContain("screenshot is older than feat/x's head commit");
   });
 });
+
+describe("look gate: a look stays current across a merge of main whose conflict fix shows in no picture (T519)", () => {
+  /** Merges main into feat/x at `at` seconds after t0 with a conflict, resolved by writing `fix` (and `extra`, changes
+   *  made in the merge beyond the conflict) into the merge commit. */
+  const mergeMain = (at: number, fix: Record<string, string>) => {
+    const e = { ...process.env, GIT_AUTHOR_DATE: `@${t0 + at}`, GIT_COMMITTER_DATE: `@${t0 + at}` };
+    try { execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-ff", "--no-commit", "main"], { stdio: "pipe", env: e }); } catch { /* the conflict */ }
+    for (const [f, v] of Object.entries(fix)) write(path.join(repo, f), v);
+    git("add", "-A");
+    execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "Merge main"], { stdio: "pipe", env: e });
+  };
+  /** main's change at 25 (after the capture): one to the page (core/shared.mjs, looked at on its own card) and one to `clash`. */
+  const mainMoves = (clash: string) => {
+    git("checkout", "-q", "main");
+    commit(25, "T9: lands first", { "core/shared.mjs": "// main's page change", [clash]: "// main's\n" });
+    git("checkout", "-q", "feat/x");
+  };
+  const check = () => JSON.parse(looks("check"));
+  beforeEach(() => {
+    git("init", "-q", "-b", "main");
+    commit(0, "base", RINGMASTER);
+    git("checkout", "-q", "-b", "feat/x");
+    commit(10, "T1 step 1: the page", { "board/src/main.tsx": "import { release } from '../../core/release.mjs';\n// v2\n", "test/a.test.ts": "// T1's test\n" });
+    shoot("shots/a.png", 20);
+    expect(tryAdd(look)).toMatchObject({ ok: true });
+  });
+
+  it("a fix only in a conflicted file the page doesn't load: the look stands, main's own page change not counted", () => {
+    mainMoves("test/a.test.ts");
+    mergeMain(30, { "test/a.test.ts": "// T1's test and main's\n" });
+    expect(check()).toEqual({ ok: ["L-T1"], bad: {} });
+  });
+
+  it("a fix in a file the pictures show: stale, naming it", () => {
+    mainMoves("board/src/main.tsx");
+    mergeMain(30, { "board/src/main.tsx": "// both\n" });
+    const { bad } = check();
+    expect(bad["L-T1"]).toMatch(/^stale: feat\/x is at [0-9a-f]{8}, the look was checked at [0-9a-f]+: it merged main in, and the conflict fix touches board\/src\/main\.tsx, which the pictures show: take new pictures$/);
+  });
+
+  it("a change inside the merge to a file that didn't conflict: stale, as any moved head", () => {
+    mainMoves("test/a.test.ts");
+    mergeMain(30, { "test/a.test.ts": "// both\n", "core/tool-guard.mjs": "// slipped in\n" });
+    expect(check().bad["L-T1"]).toMatch(/^stale: feat\/x is at [0-9a-f]{8}, the look was checked at [0-9a-f]+$/);
+  });
+
+  it("a rebase onto main (its commits rewritten): stale", () => {
+    git("checkout", "-q", "main");
+    commit(25, "T9: tests", { "playbook/PM.md": "# PM v2" });
+    git("checkout", "-q", "feat/x");
+    execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "rebase", "-q", "main"], { stdio: "pipe" });
+    expect(check().bad["L-T1"]).toMatch(/^stale: /);
+  });
+
+  it("in another project's tree (no board server), any fixed file counts as pictured; a clean merge of main stands", () => {
+    git("checkout", "-q", "main");
+    git("rm", "-q", "core/board/server.mjs");
+    commit(25, "server gone", { "playbook/PM.md": "# PM v2" });
+    git("checkout", "-q", "feat/x");
+    mergeMain(30, {});
+    expect(check()).toEqual({ ok: ["L-T1"], bad: {} });
+    git("checkout", "-q", "main");
+    commit(35, "T9: the test", { "test/a.test.ts": "// main's\n" });
+    git("checkout", "-q", "feat/x");
+    mergeMain(40, { "test/a.test.ts": "// both\n" });
+    expect(check().bad["L-T1"]).toContain("the conflict fix touches test/a.test.ts, which the pictures show");
+  });
+});

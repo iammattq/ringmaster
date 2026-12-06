@@ -6,7 +6,7 @@ import { HARNESS, MACHINE_FILE, projectPaths, stateFor } from "../paths.mjs";
 import { localIso, readJson, runKey, writeJson } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
 import { categoryNamed, guessCategory, readCategories } from "../categories.mjs";
-import { addFollowUp, addMake, addQuestion, brainstormClose, brainstormPick, byId, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionRead, questionUnarchive } from "./questions.mjs";
+import { addFollowUp, addMake, addQuestion, addSummary, brainstormClose, brainstormPick, byId, raiseJobLimit, saveConceptDraft, startReview, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionRead, questionUnarchive } from "./questions.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { openAsks } from "../open-asks.mjs";
@@ -14,7 +14,8 @@ import { askRestart, forceRestart, forceStopped, pmProcess, readRestart, restart
 import { augmentedPath, detectHarnesses, savePmConfig, saveWorkerHarness } from "../pm-config.mjs";
 import { pmSession, pmVitals } from "./pm.mjs";
 import { POOL_MAX, POOL_MIN } from "../pool.mjs";
-import { askedFor, askPrep, deployOf, dismissWarning, goPlan, hasTag, holdPlan, markDeploy, planFile, readAsked, readPlan, releaseState, releasesFor, vname, warningRun, WARNING_ID } from "../release.mjs";
+import { askedFor, askPrep, cutRun, deployOf, dismissWarning, goPlan, hasTag, holdPlan, macCheck, markDeploy, planFile, readAsked, readPlan, releaseState, releasesFor, vname, warningRun, WARNING_ID } from "../release.mjs";
+import { MAC_FILE } from "../publish.mjs";
 import { completedFor, gitFor } from "./completed.mjs";
 import { recordWithdrawal, withdraw } from "../withdraw.mjs";
 import { askerOn, startAsker } from "../asker.mjs";
@@ -709,24 +710,15 @@ export function apply(root, a) {
       const asked = askedFor(r, readAsked(state), readJson(p.queue, {}).run);
       const run = warningRun(r, null, asked);
       if (!run) return `${a.id} isn't on the board`;
-      if (!run.prep) return `${r.versions.find(v => v.status === "ready")?.version} is ready: its "Cut" item is in Your work`;
+      if (!run.prep) {
+        const ready = r.versions.find(v => v.status === "ready");
+        // T511 r1: a ready version whose Mac run is going has no Cut yet
+        return ready?.mac?.state === "running" ? `${ready.version} is waiting on its Mac check: its "Cut" comes to Your work when that passes`
+          : `${ready?.version} is ready: its "Cut" item is in Your work`;
+      }
       if (asked) return "";
       askPrep(state, r, run.prep);
       bell(p, { kind: "release-prep", id: a.id, version: run.prep.version, count: run.prep.count, text: run.title });
-      return "";
-    }
-    case "suite-rerun": {
-      // Rerun on the Main is red card (T156): `ringmaster suite run` as the designer runs it from a terminal (D261: never
-      // the PM's; the server's own RINGMASTER_PM, if any, isn't passed on). The card says Rerunning until the run ends
-      if (a.id !== "W-main-red") return `${a.id} has no suite to rerun`;
-      const state = stateFor(p.name), r = readJson(`${state}/main-suite.json`, null);
-      if (r?.state !== "red") return "main isn't red: there's nothing to rerun";
-      if (r.pending) return `a run is already going (${r.pending.label})`;
-      const env = { ...process.env, RINGMASTER_PROJECT: p.project, RINGMASTER_STATE: state };
-      delete env.RINGMASTER_PM;
-      const core = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-      const run = spawnSync("node", [`${core}/suite.mjs`, "run"], { cwd: p.project, env, encoding: "utf8", timeout: 30_000 });
-      if (run.status !== 0) return (run.stderr || run.error?.message || `exit ${run.status}`).trim().split("\n")[0];
       return "";
     }
     case "release-go": {
@@ -744,8 +736,16 @@ export function apply(root, a) {
           return `${a.version} changed since you opened it (${now.lines.length} lines now, ${a.lines.length} shown): look again, then Release`;
       }
       let g;
-      try { g = goPlan(lines, git.tags(), readPlan(planFile(p)), String(a.version ?? ""), p.project, undefined, git.mainLog()); } catch (e) { return e.message; }
+      const log = git.mainLog();
+      try { g = goPlan(lines, git.tags(), readPlan(planFile(p)), String(a.version ?? ""), p.project, undefined, log); } catch (e) { return e.message; }
       if (g.again) return "";
+      // T511 r1: no tag until a Mac run passed at the commit being tagged. None yet starts one (or joins the one going),
+      // and the PM is told to wait: the check-in rings the tag command when it passes. A run that can't start refuses
+      // the go, with nothing written
+      const v = g.plan.find(x => x.version === g.version);
+      let m;
+      try { m = macCheck({ p, v, lines, log, state: stateFor(p.name), join: true }); } catch (e) { return e instanceof Error ? e.message : String(e); }
+      const command = m.mac ? "" : cutRun(v, lines, p.project, log, undefined, m.sha ?? undefined).commands[0];
       writeJson(planFile(p), g.plan);
       const id = `R-cut-${g.planned}`, q = readJson(p.queue, {});
       if ((q.run ?? []).some(r => r.id === id || r.id === `R-cut-${g.version}`)) {
@@ -753,7 +753,8 @@ export function apply(root, a) {
         for (const r of q.run) if (r.id === id || r.id === `R-cut-${g.version}`) answers[r.id] = "Release";
         writeJson(p.answers, answers);
       }
-      bell(p, { kind: "release-go", version: g.version, count: g.count, text: `Release ${g.version}`, command: g.command,
+      bell(p, { kind: "release-go", version: g.version, count: g.count, text: `Release ${g.version}`, command,
+        ...(m.mac ? { mac: m.mac.url || `${MAC_FILE} on ${m.mac.repo}, branch ${m.mac.branch}` } : {}),
         ...(g.moved.length ? { moved: g.moved, to: g.to } : {}), ...(g.planned !== g.version ? { planned: g.planned } : {}) });
       return "";
     }
@@ -840,6 +841,15 @@ export function apply(root, a) {
         toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, full: r.ring, brainstorm: !!r.root.brainstorm });
         return "";
       }
+      // Summarize to doc (T508): the Brainstorm's session writes a concept from the thread; its reply is a draft the
+      // designer edits and saves (concept-save), never a card or an answer
+      if (a.makeConcept !== undefined) {
+        const r = addSummary(p, ids, String(a.makeConcept));
+        if (r.error) return r.error;
+        const line = { kind: "question", id: r.q.id, text: r.ring, makeConcept: r.q.makeConcept, ...ring(p, { images: r.root.images }) };
+        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, full: r.ring, brainstorm: true });
+        return "";
+      }
       const text = String(a.text ?? "").trim();
       if (!text) return "an empty question";
       const long = tooLong("This question", text, MAX_QUESTION);
@@ -900,6 +910,25 @@ export function apply(root, a) {
     // (a decided.md line, B-<id>; the brainstorm leaves the open list). No bell
     case "brainstorm-pick": return brainstormPick(p, String(a.id ?? ""), String(a.from ?? ""));
     case "brainstorm-close": return brainstormClose(p, String(a.id ?? ""), String(a.text ?? ""));
+    // Start a job → Fable review on an open brainstorm (T507): a background asker job on Fable with a spending cap, its
+    // result a line in the thread; refused while one runs, without the asker, or past the Brainstorm's job limit. No bell
+    case "brainstorm-review": {
+      if (!askerOn(p)) return "A Fable review needs the asker, and this project answers questions through the PM";
+      const r = startReview(p, String(a.id ?? ""));
+      if (r.error) return r.error;
+      starter(p, r.job);
+      return "";
+    }
+    // Save on a Brainstorm's concept draft (T508): checked and kept in concepts.json, then rung to the PM, who writes it
+    // into the project's knowledge/ (ringmaster concept save). Save is the designer's go to merge that one file
+    case "concept-save": {
+      const r = saveConceptDraft(p, String(a.id ?? ""), String(a.slug ?? "").trim(), String(a.text ?? ""));
+      if (r.error) return r.error;
+      bell(p, { kind: "concept", id: String(a.id), question: r.root.id, project: p.name, slug: r.save.slug, where: r.where.mode, text: r.save.text });
+      return "";
+    }
+    // Raise a Brainstorm's job limit (T507), from Start's refusal: $10 more, a decided.md line. No bell
+    case "brainstorm-raise": return raiseJobLimit(p, String(a.id ?? ""));
     // a study into or out of this board's archive (T400): kept in the data folder, the page left where it is
     case "study-archive": case "study-unarchive": return archiveStudy(p.data, String(a.name ?? ""), a.kind === "study-archive");
     // a study's outcome (T406): Needs work sends it back for another round, Go ahead and Drop decide it

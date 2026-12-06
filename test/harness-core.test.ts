@@ -262,12 +262,12 @@ describe("report.sh", () => {
     expect(Date.parse(b[0].at)).toBeGreaterThan(0);
     const inbox = fs.readFileSync(data("inbox/eng10.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l).kind);
     expect(inbox).toEqual(["question", "progress", "done", "blocked", "question"]);
-    // a rebase after the harness's notice (T85): the inbox only, no bell, and no message to send
-    const said = run("rebased", "T5 rebased onto main, checks green");
+    // a merge of main after the harness's notice (T85, T519): the inbox only, no bell, and no message to send
+    const said = run("rebased", "T5 merged main in, checks green");
     expect(said).toContain("Don't message the PM");
     expect(said).not.toContain("SendMessage");
     expect(bells(data("bell.jsonl")).length).toBe(2);
-    expect(JSON.parse(fs.readFileSync(data("inbox/eng10.jsonl"), "utf8").trim().split("\n").pop()!)).toMatchObject({ kind: "rebased", text: "T5 rebased onto main, checks green" });
+    expect(JSON.parse(fs.readFileSync(data("inbox/eng10.jsonl"), "utf8").trim().split("\n").pop()!)).toMatchObject({ kind: "rebased", text: "T5 merged main in, checks green" });
   });
 });
 

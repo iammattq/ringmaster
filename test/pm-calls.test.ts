@@ -204,7 +204,7 @@ describe("ringmaster merge", () => {
     expect(out[3]).toBe("done: One command for the whole merge (T65, D346, eng1)");
     expect(out[4]).toBe("now: eng1's now cleared");
     expect(out[8]).toMatch(/^close: /);
-    expect(out[7]).toMatch(/^rebase: eng2 \(feature\/t70-other\) conflicts in app\.txt: told in its inbox; it's idle, so SendMessage proj-eng2: "main moved: feature\/t65-merge merged at \w+ \(D346\); your branch feature\/t70-other conflicts in app\.txt; rebase/);
+    expect(out[7]).toMatch(/^rebase: eng2 \(feature\/t70-other\) conflicts in app\.txt: told in its inbox; it's idle, so SendMessage proj-eng2: "main moved: feature\/t65-merge merged at \w+ \(D346\); your branch feature\/t70-other conflicts in app\.txt; merge main into your branch \(git merge main, no rebase\)/);
     // git: a --no-ff merge with the decide's title, id and trailer
     expect(git("log", "-1", "--format=%P", "main").split(" ").length).toBe(2);
     expect(git("log", "-1", "--format=%B", "main")).toBe("Merge t65-merge: one command for the whole merge (T65, D346)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>");

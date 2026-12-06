@@ -250,10 +250,16 @@ describe("ringmaster team with AGENT=agy", () => {
     say1({ kind: "done", text: "T236 landed", branch: "feature/t236-y" });
     expect(reply("eng1", "nice").stdout).toContain("not resumed");
     expect(assigned()).toBeNull();
-    expect(reply("--back", "eng1", "the test fails").status).toBe(0);
+    const back = reply("--back", "--why", "review", "eng1", "the test fails");
+    expect(back.status).toBe(0);
     a = assigned()!;
     expect(a).toContain("conv-9");
     expect(a.at(-1)).toContain("The PM sends your work back");
+    // T467: the resume is stamped with agy's recorded model, not as a PM override with no PICK_WHY
+    const ev = fs.readFileSync(data("metrics/events.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+    expect(ev.filter(e => e.kind === "launched").at(-1)).toMatchObject({ agent: "agy", model: "gemini-3.8-flash-high", modelFrom: "recorded", resume: true });
+    expect(ev.filter(e => e.kind === "launched").at(-1)).not.toHaveProperty("why");
+    expect(back.stderr).not.toMatch(/PICK_WHY/);
   }, 30_000);
 
   it("a plain reply to a Claude member between tasks resumes nothing (it has its mailbox)", () => {

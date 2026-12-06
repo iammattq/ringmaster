@@ -15,6 +15,7 @@ import { StatusLabel } from './ly1/status';
 import { NEEDS_WORDS, WRITE_FIRST, PAIR_STEPS, lookEnds, lookOnly, needsWords, pairAnswers, pairCanSend, pairIds, pairStack, pairStart, withNotes } from './pairs';
 import { useDraft } from './update';
 import { PrLine } from './pr';
+import { ConceptIntent, LookConcepts } from './concepts';
 import { LetterButtons, OptionList, recOf } from './options';
 import { ImageField } from './ly1/TodoDialog';
 
@@ -318,11 +319,12 @@ function DecideContent({ item, picked, onPick }: { item: DecideItem; picked?: st
 export const lookAnswer = (l: Look, o: string) => (o === l.rec ? 'Good' : o);
 
 /** A look's what, its own options as a lettered list (T239, T238; a tap on a row is `onPick`), its pictures, the branch
- *  it was checked on, its links. */
+ *  it was checked on, its concepts (T509: a design-intent change at the top, each diff after the pictures), its links. */
 function LookContent({ item, onPick }: { item: LookItem; onPick?: (o: string) => void }) {
   const l = item.l;
   return (
     <>
+      <ConceptIntent concepts={l.concepts} />
       <p className="type-body">{l.what}</p>
       {l.options?.length ? <>
         <OptionList options={l.options} rec={l.rec} onPick={onPick} label="The options" />
@@ -332,6 +334,7 @@ function LookContent({ item, onPick }: { item: LookItem; onPick?: (o: string) =>
         {l.study && l.link && <Button size="sm" variant="outline" Icon={ExternalLink} href={l.link} external data-study>Open the study</Button>}
         {l.branch && <p className={'type-caption ' + faint}>Checked on {l.branch}{l.verifiedAt ? ' at ' + l.verifiedAt.slice(0, 7) : ''}</p>}
       </Media>
+      <LookConcepts concepts={l.concepts} />
       {l.pr && <PrLine pr={l.pr} />}
       <Origins origins={item.origins} />
     </>

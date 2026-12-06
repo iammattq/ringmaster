@@ -19,6 +19,8 @@ export type Paths = {
   releases: string
   /** The board questions' answers (T49): the doorbell's own file in the data folder. */
   questionAnswers: string
+  /** The asker's asks of the PM and the PM's replies (core/asker.mjs, asker-asks.jsonl): an open ask rings the PM (T444). */
+  asks?: string
   /** Members' inboxes (report.sh), where a restart looks for an unanswered question before the /clear (T50). */
   inbox: string
   /** The PM's handoff, which a restart has the PM bring up to date before the /clear (T50). */
@@ -101,6 +103,7 @@ export async function findPaths($: EngineInterface): Promise<Paths | null> {
     taken: join(data, 'taken.json'),
     releases: join(data, 'releases.json'),
     questionAnswers: join(data, 'question-answers.json'),
+    asks: join(data, 'asker-asks.jsonl'),
     inbox: join(data, 'inbox'),
     handoff: join(data, 'PM-HANDOFF.md'),
     restart: join(state, 'pm-restart.json'),

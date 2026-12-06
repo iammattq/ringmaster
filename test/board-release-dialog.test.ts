@@ -71,6 +71,11 @@ describe("Release's states (T87)", () => {
   it("releasing and released: no buttons, the words", () => {
     expect(buttons(html("releasing"))).toEqual([]);
     expect(html("releasing")).toContain("Releasing v0.4.0…");
+    // T511 r2: a go waiting on its Mac check, or after it failed, says so
+    const at = (state: string) => renderToStaticMarkup(createElement(ReleaseActions, { v: { ...v, mac: { state, sha: "s", url: "u", at: "a" } } as any, phase: "releasing", onRelease: async () => true }));
+    expect(at("running")).toContain("Releasing v0.4.0… it&#x27;s waiting on its Mac check, then the PM tags it.");
+    expect(at("failed")).toContain("its Mac check failed: the PM fixes it before tagging.");
+    expect(at("passed")).toContain("Releasing v0.4.0… the PM is tagging it.");
     // T144: the line is the Release button's green (success), the mark with it, not muted grey
     expect(html("releasing")).toMatch(/<p class="type-body-sm releasing-line"><svg class="ic think"/);
     expect(readFileSync("board/src/ly1/board.css", "utf8")).toMatch(/\.rmb \.releasing-line \{ color: var\(--color-success-fg\); \}/);
