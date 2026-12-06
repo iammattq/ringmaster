@@ -3,7 +3,7 @@
 // which marks what the member asked before it as answered (the Stop guard and the board stop counting it).
 //
 //   ringmaster reply <member> "<answer>"
-//   ringmaster reply --back <member> "<what to fix>"   send finished work back (review fixes, "main moved, rebase"): the
+//   ringmaster reply --back --why <why> <member> "<what to fix>"   send finished work back (review fixes, "main moved, rebase"): the
 //                                                     line carries `back: true`, and the board's card reads Building
 //                                                     again until the member's next done (T72, core/board/progress.mjs)
 //
@@ -18,7 +18,7 @@
 // SendMessage needed, and its hook doesn't show the line a second time. With no conversation recorded for that branch
 // (it has taken other tasks since, past the last 20, or the done names no branch) it refuses, the line recorded.
 //
-//   ringmaster reply --back [--branch <branch>] [--why <why>] <member> "<what to fix>"
+//   ringmaster reply --back --why <why> [--branch <branch>] <member> "<what to fix>"
 //
 // A send-back reaches the member on its card (T463, core/back-branch.mjs): the card is --branch, else the first card code
 // the text leads with ("T450 round 2: …"; a D, F or Q code isn't a card). A member on another branch (sessions.json last)
@@ -31,22 +31,23 @@
 // refused ("<member> is working on <branch> now, not …"). On the card, the line carries the member's branch and the
 // gate and back event the named card's code. No card named: as before.
 //
-// --why (T376) says why the work goes round again: review (a review finding, the default), conflict (main moved),
-// pictures (captures to redo), designer (the designer's Needs work) or checks (tests red). It goes on the back event.
+// --why (T376) says why the work goes round again: review (a review finding), conflict (main moved), pictures (captures
+// to redo), designer (the designer's Needs work) or checks (tests red). It goes on the back event. A send-back without
+// it is refused, nothing recorded (T467): every round is counted by its reason, never a guessed one.
 //
 // An agy member (T235, core/agy-member.mjs) runs one headless turn at a time and has no mailbox, so any reply to one
 // whose run has ended resumes its recorded conversation the same way (AGENT=agy, on the model it ran): a send-back on
 // the card's branch, a plain answer on the branch it was last on.
 //
-// A study's look goes first (T436, core/study-first.mjs): a review send-back (--why review, or none) on a card whose study
+// A study's look goes first (T436, core/study-first.mjs): a review send-back (--why review) on a card whose study
 // page was published (previews publish --card --study) after its last look, or with no look yet, is refused before anything is
 // recorded: post the study look first. `--blocks "<what stops the designer seeing or hearing it>"` lets a send-back through
 // before the look (a crash, a page that doesn't load); it goes on the line and the back event.
 //
-//   ringmaster reply --back [--why review] --blocks "<what>" <member> "<what to fix>"
+//   ringmaster reply --back --why review --blocks "<what>" <member> "<what to fix>"
 //
 // The designer approves each review send-back (T462, core/review-gate.mjs) in a project whose config has
-// "reviewApproval": true: --why review (the default) or pictures is refused unless the card's latest send-back decide
+// "reviewApproval": true: --why review or pictures is refused unless the card's latest send-back decide
 // (ringmaster review-ask) is answered "Send it back…" and no send-back has used it; the back event names it (`approval`).
 // conflict, checks and designer aren't gated. Switch off: unchanged.
 //
@@ -100,7 +101,7 @@ needProject();
 // `--` ends the flags (T452): the words after it are the message, whatever they read (a Stop's words can be "--back")
 const all = process.argv.slice(2), dd = all.indexOf("--");
 const argv = dd >= 0 ? all.slice(0, dd) : all, after = dd >= 0 ? all.slice(dd + 1) : [];
-// --why (T376): why the work goes round again, on the back event; review when not given
+// --why (T376): why the work goes round again, on the back event; a send-back needs it (T467)
 const wi = argv.indexOf("--why");
 const whyArg = wi >= 0 ? argv[wi + 1] : undefined;
 if (wi >= 0 && !BACK_WHY.includes(whyArg ?? "")) { console.error(`ringmaster reply: --why is one of ${BACK_WHY.join(", ")}${whyArg ? `, not "${whyArg}"` : ""}`); process.exit(2); }
@@ -110,6 +111,7 @@ const blocks = ki >= 0 ? String(argv[ki + 1] ?? "").trim() : undefined;
 if (ki >= 0 && (!blocks || blocks.startsWith("--"))) { console.error('ringmaster reply: --blocks "<what stops the designer seeing or hearing it>" needs its words'); process.exit(2); }
 const args = argv.filter((_, i) => !(wi >= 0 && (i === wi || i === wi + 1)) && !(ki >= 0 && (i === ki || i === ki + 1)));
 const back = args.includes("--back");
+if (back && wi < 0) { console.error(`ringmaster reply --back: say why the work goes round again with --why, one of ${BACK_WHY.join(", ")} (e.g. ringmaster reply --back --why review <member> "<what to fix>"). Nothing recorded.`); process.exit(2); }
 const stop = args.includes("--stop");
 const wake = args.includes("--wake");
 // --card-note (T452): a note the designer sent from a card chat to a working member (core/card-note.mjs): a plain line,
@@ -124,10 +126,10 @@ const bi = args.indexOf("--branch");
 const brArg = bi >= 0 ? args[bi + 1] : "";
 const [who, ...flagged] = args.filter((a, i) => a !== "--back" && a !== "--stop" && a !== "--wake" && a !== "--card-note" && (bi < 0 || (i !== bi && i !== bi + 1)));
 // --branch names the card: a send-back's, or an agy member's open question's (T235)
-if (bi >= 0 && (!brArg || (!back && !wake && lastAll()[who]?.agent !== "agy"))) { console.error('usage: ringmaster reply --back [--branch <branch>] <member> "<what to fix>"  (or, to an agy member, ringmaster reply [--branch <branch>] <member> "<answer>")'); process.exit(2); }
+if (bi >= 0 && (!brArg || (!back && !wake && lastAll()[who]?.agent !== "agy"))) { console.error('usage: ringmaster reply --back --why <why> [--branch <branch>] <member> "<what to fix>"  (or, to an agy member, ringmaster reply [--branch <branch>] <member> "<answer>")'); process.exit(2); }
 const words = [...flagged, ...after];
 let text = words.join(" ").trim();
-if (!who || !text) { console.error('usage: ringmaster reply [--back|--stop] <member> "<answer>"'); process.exit(2); }
+if (!who || !text) { console.error('usage: ringmaster reply [--back --why <why>|--stop] <member> "<answer>"'); process.exit(2); }
 if ((stop || wake || cardNote) && who === "asker") { console.error(`ringmaster reply: ${stop ? "--stop" : wake ? "--wake" : "--card-note"} is for a member, not the asker`); process.exit(2); }
 // the asker's one-line ask (T339): `ringmaster reply asker [Qn|<card>] "<answer>"` answers it; the asker resumes its
 // thread with it. A card chat's ask (T451) is filed under the card's id: a first word that names an open ask is its id
@@ -178,17 +180,17 @@ const card = (back ? branch : brArg || lastAll()[who]?.branch) || null;
 if (wake && !card) { console.error(`ringmaster reply --wake: no branch is recorded for ${who}: name the card's with --branch <branch>. Nothing recorded.`); process.exit(2); }
 const code = back ? onCard?.code ?? branchCodes(branch)[0] ?? leadingCodes(lastDone?.text)[0] ?? null : null;
 // a review send-back waits for the study's look (T436): refused, nothing recorded
-if (back && (whyArg ?? "review") === "review" && !blocks && code) {
+if (back && whyArg === "review" && !blocks && code) {
   const q = readJson(QUEUE, {});
   const wait = lookFirst(code, { project: NAME, dir: previewsDir(), looks: Array.isArray(q?.look) ? q.look : [], decides: Array.isArray(q?.decide) ? q.decide : [], events: readEvents(DATA) });
   if (wait) {
-    console.error(`ringmaster reply --back: ${code}'s study page ${wait.page} was published ${new Date(wait.published).toISOString()}, ${wait.look === null ? "and it has no look yet" : `after its last look (${new Date(wait.look).toISOString()})`}. Post the study look first (ringmaster guide looks: study: true, its link) and run the review beside it; review findings go in the look's text or the next round. Only a defect that stops the designer seeing or hearing it goes back before the look: ringmaster reply --back --blocks "<what stops it>" ${who} "<what to fix>". Nothing recorded.`);
+    console.error(`ringmaster reply --back: ${code}'s study page ${wait.page} was published ${new Date(wait.published).toISOString()}, ${wait.look === null ? "and it has no look yet" : `after its last look (${new Date(wait.look).toISOString()})`}. Post the study look first (ringmaster guide looks: study: true, its link) and run the review beside it; review findings go in the look's text or the next round. Only a defect that stops the designer seeing or hearing it goes back before the look: ringmaster reply --back --why review --blocks "<what stops it>" ${who} "<what to fix>". Nothing recorded.`);
     process.exit(2);
   }
 }
 // the designer approves each review send-back (T462, core/review-gate.mjs) where the project's reviewApproval is on:
 // refused, nothing recorded, unless the card's latest send-back decide is answered "Send it back" and still unused
-const approved = back ? approvalHere(code, whyArg ?? "review") : { ok: true, id: null };
+const approved = back ? approvalHere(code, whyArg) : { ok: true, id: null };
 if (!approved.ok) { console.error(`ringmaster reply --back: ${approved.why}`); process.exit(2); }
 // a stop with no card would void nothing and show on no card: refused, nothing recorded
 if (stop && !card) { console.error(`ringmaster reply --stop: no branch is recorded for ${who} (ringmaster team records one at every open), so the stop can't name its card or void what came before it. Nothing recorded. Open ${who} on its card (ringmaster team ${who} <branch> <brief>, which records the branch), then run ringmaster reply --stop again; a plain reply would void nothing.`); process.exit(2); }
@@ -206,8 +208,7 @@ if (wake) logPm(`Sent ${who} the designer's held card-chat notes (Wake)`, "other
 if (stop) logPm(`Relayed the designer's stop to ${who}${stopFields.supersedes.length ? `; ${stopFields.supersedes.length} earlier instruction(s) on its card void` : ""}`, "other");
 // a send-back goes on the PM's log (T137): to whom, and the first words of why
 if (back) logPm(`Sent ${who}'s work back: ${text.split("\n")[0]}`, "back");
-if (back) append(DATA, { kind: "back", code, member: who, branch: branch ?? null, why: whyArg ?? "review", ...(blocks ? { blocks } : {}), ...(approved.id ? { approval: approved.id } : {}) });
-if (back && !whyArg) console.log(`No --why given, so it's logged as review (--why ${BACK_WHY.join("|")}).`);
+if (back) append(DATA, { kind: "back", code, member: who, branch: branch ?? null, why: whyArg, ...(blocks ? { blocks } : {}), ...(approved.id ? { approval: approved.id } : {}) });
 // a member with no Claude running: the send-back resumes its conversation (in its slot, for a pool member). Whether it
 // runs is read from its slot and its process (T428), never from the watchdog's last tick (watch.json), which can be 5
 // minutes old: a member that exited since read as working, and nothing woke it.
@@ -245,7 +246,8 @@ if (((back || wake) && !alive) || (agyAnswer && slotted && !alive)) {
     ? `The PM answers (ringmaster reply):\n\n${text}\n\nCarry on with your task on ${on}, and report done when finished (or report.sh question / blocked again).`
     : `The PM sends your work back (ringmaster reply --back):\n\n${text}\n\nAct on it in this same task, on ${on}: fix, commit, and report done again when finished.`;
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const agent = rec.agent === "agy" ? { AGENT: "agy", ...(rec.model ? { MODEL: rec.model } : {}) } : {};
+  // (its own model is the recorded one, not the PM's override: MODEL_FROM says so to the launch's stamp, T467)
+  const agent = rec.agent === "agy" ? { AGENT: "agy", ...(rec.model ? { MODEL: rec.model, MODEL_FROM: "recorded" } : {}) } : {};
   const r = spawnSync("bash", [`${here}/team.sh`, who, on, rec.task || "-"], { env: { ...process.env, RESUME: rec.session, PROMPT: prompt, ...agent }, encoding: "utf8" });
   if (r.status !== 0) { console.error(`Recorded in ${rel(file)}, but resuming ${who} failed:\n${(r.stderr || r.stdout).trim()}`); process.exit(1); }
   // the prompt carries it: its hook mustn't show the same line again in the resumed conversation
@@ -263,7 +265,7 @@ const note = wake ? "the designer's held card-chat notes" : cardNote ? "the desi
 // is under a minute old. A member started before the mailbox has none, so the PM still sends it by hand.
 // an agy member with no run going and nothing open on that branch: recorded only (it has no mailbox; nothing wakes it)
 if (!back && last?.agent === "agy" && !running()) {
-  console.log(`Recorded in ${rel(file)}, not resumed: ${who} runs on agy and has no question or blocker open on ${agyOn ?? "its branch"} (its card is done, or it asked elsewhere: --branch names the card). To send finished work back, ringmaster reply --back ${who} "<what to fix>".`);
+  console.log(`Recorded in ${rel(file)}, not resumed: ${who} runs on agy and has no question or blocker open on ${agyOn ?? "its branch"} (its card is done, or it asked elsewhere: --branch names the card). To send finished work back, ringmaster reply --back --why <why> ${who} "<what to fix>".`);
   process.exit(0);
 }
 // a Claude that has exited (T428): no hook or mailbox shows it the line, so it is never "working"

@@ -6,6 +6,7 @@
 //   POST /api/action?project=<name>   a BoardAction; replies ActionReply
 //   GET  /api/card-chat?project=&id=  a card's chat (T451): CardChatReply; while a reply streams, the live socket gets
 //                                     { type: "card-chat-delta", id, text } with its text so far
+//   GET  /api/knowledge?project=&slug=   a saved concept (T508), <knowledge dir>/<slug>.md as plain text
 //   GET  /api/file?project=&path=     an image or video a queue item names (a look's screenshot or target, an item's
 //                                     link): only those paths, only those types (checked by their bytes), with range
 //                                     requests so a video can seek
@@ -59,11 +60,14 @@ import { accept } from "./ws.mjs";
 import { clientOf, harmless, journalText, MOST_BYTES, rateLimitBy } from "./client-error.mjs";
 import { countHandover, incident, sourceData } from "../metrics-events.mjs";
 import { readUsage, servedUsage, usageDir } from "./usage.mjs";
-import { claudeCacheFile, collector } from "./usage-collect.mjs";
+import { claudeCacheFile, collector, usageDaysDir } from "./usage-collect.mjs";
+import { dayParam, monthParam, readMonth } from "./month.mjs";
+import { rowsScanner } from "./usage-days.mjs";
 import { currentVersion, ownVersion } from "../version.mjs";
 import { spawn } from "node:child_process";
 import { capture, fromLaptop, openTerminal } from "./screen.mjs";
-import { CARD_ID, chatsDir, streamDir, thread } from "../card-chat.mjs";
+import { CARD_ID, cardHistory, chatsDir, streamDir, threadOf } from "../card-chat.mjs";
+import { conceptFile } from "../knowledge.mjs";
 
 /** This server's harness release, or null when it runs from a checkout (then it never restarts itself). */
 export const VERSION = ownVersion(import.meta.url);
@@ -259,16 +263,26 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       if (url.pathname === "/api/client-error" && req.method === "POST") return clientError(req, res);
       if (url.pathname === "/api/silence" && req.method === "POST") return silenceApi(req, res, url);
       if (url.pathname === "/api/usage" && req.method === "GET") return json(res, 200, usageDir() ? readUsage() : servedUsage(usage?.records()));
+      // the Month screen (T471): the 30 local days ending on `end` (today when absent), from the daily rows alone; the
+      // whole machine's, as the weekly limit is
+      // and (T495) every served project's finished cards; `month=YYYY-MM` gives that calendar month instead
+      if (url.pathname === "/api/month" && req.method === "GET") {
+        const end = url.searchParams.get("end"), month = url.searchParams.get("month");
+        if (end !== null && !dayParam(end)) return json(res, 400, { ok: false, error: "end must be a date, YYYY-MM-DD" });
+        if (month !== null && !monthParam(month)) return json(res, 400, { ok: false, error: "month must be YYYY-MM" });
+        return json(res, 200, readMonth({ dir: usageDaysDir(), projects: all(), ...(month ? { month } : end ? { end } : {}) }));
+      }
       const proj = pick(url);
       if (!proj) return json(res, 404, { ok: false, error: "no such project" });
       if (url.pathname === "/api/state" && req.method === "GET") return json(res, 200, read(proj.root));
       // every past card with its outcome and why (T406 step 4): the Releases page's search, asked once a page load
       if (url.pathname === "/api/past" && req.method === "GET") return json(res, 200, { past: pastFor(proj.root) });
-      // a card's chat (T451): its thread, oldest first (CardChatReply)
+      // a card's chat (T451): its thread, oldest first, under every id it has had, and its history (T503) (CardChatReply)
       if (url.pathname === "/api/card-chat" && req.method === "GET") {
         const id = url.searchParams.get("id") ?? "";
         if (!CARD_ID.test(id)) return json(res, 400, { ok: false, error: "no such card" });
-        return json(res, 200, { ok: true, id, lines: thread(projectPaths(proj.root), id) });
+        const pp = projectPaths(proj.root);
+        return json(res, 200, { ok: true, id, lines: threadOf(pp, id), history: cardHistory(pp, id) });
       }
       // a project study's card (T400): its folder copied into the previews folder (when newer than the copy there), then
       // the page there; no project folder is served. A link from another site never copies anything. Only this board's
@@ -281,6 +295,12 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         catch (e) { return json(res, 404, { ok: false, error: e.message }); }
         if (!to) return json(res, 403, { ok: false, error: "the board is read-only" });
         res.writeHead(302, { location: to, "cache-control": "no-store" }); res.end(); return;
+      }
+      // a saved concept (T508): <knowledge dir>/<slug>.md only (core/knowledge.mjs conceptFile: a slug, no path), as text
+      if (url.pathname === "/api/knowledge" && (req.method === "GET" || req.method === "HEAD")) {
+        const file = conceptFile(projectPaths(proj.root), url.searchParams.get("slug") ?? "");
+        if (!file) return json(res, 404, { ok: false, error: "no such concept" });
+        return sendFile(req, res, file, "text/plain; charset=utf-8");
       }
       if (url.pathname === "/api/file" && (req.method === "GET" || req.method === "HEAD")) {
         const file = itemFile(proj.root, url.searchParams.get("path") ?? "");
@@ -521,7 +541,8 @@ if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2), at = argv.indexOf("--project");
   const opts = { readOnly: argv.includes("--read-only"), project: at >= 0 ? argv[at + 1] ?? "" : "", plusRegistered: argv.includes("--plus-registered") };
   if ((at >= 0 && !opts.project) || (opts.plusRegistered && !opts.project)) { console.error("usage: ringmaster board [--read-only] [--project <dir> [--plus-registered]]"); process.exit(2); }
-  // the usage ring's collector (T188): the board process's alone, so the tests' servers never spawn codex or read a login
-  start({ ...opts, usage: usageDir() ? null : collector({ cacheFile: claudeCacheFile() }) }).then(({ port }) => console.log(`ringmaster board: http://localhost:${port}${opts.readOnly ? " (read-only)" : ""}`))
+  // the usage ring's collector (T188): the board process's alone, so the tests' servers never spawn codex or read a login;
+  // it also keeps the daily rows (T468) for the registered projects
+  start({ ...opts, usage: usageDir() ? null : collector({ cacheFile: claudeCacheFile(), rows: rowsScanner({ projects }) }) }).then(({ port }) => console.log(`ringmaster board: http://localhost:${port}${opts.readOnly ? " (read-only)" : ""}`))
     .catch(e => { console.error(`ringmaster board: ${e.code === "EADDRINUSE" ? "the port is in use (is the board running already?)" : e.message}`); process.exit(1); });
 }

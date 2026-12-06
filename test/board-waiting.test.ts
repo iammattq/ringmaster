@@ -34,6 +34,10 @@ describe("one member's wait", () => {
     expect(waitOf({ person, codes: ["T187"], open, now: NOW })).toEqual({ kind: "you", id: "L-T187", item: "Look:L-T187", text: "Look L-T187: The box (and 1 more)" });
     expect(waitOf({ person, codes: ["T188"], open, now: NOW })).toBeNull();
   });
+  it("you: a code only in an item's question, what or blocks does not name it (T522)", () => {
+    const open = [{ kind: "Decide", id: "D-T186m", title: "Merge T186?", q: "Merge T186, then T187?", blocks: "T187" }, { kind: "Look", id: "L-T186", what: "after T187" }];
+    expect(waitOf({ person, codes: ["T187"], open, now: NOW })).toBeNull();
+  });
   it("you, on an item: its alerts' key for the dialog's Silence; a decide paired with a look repeats as the look", () => {
     const decide = { kind: "Decide", id: "D12", title: "Which port", branch: "feature/t187-waiting-box" };
     expect(waitOf({ person, codes: ["T187"], open: [decide], now: NOW })!.item).toBe("Decide:D12");

@@ -15,6 +15,9 @@
 //   questions.json          Question[]  the designer's questions from the board (written only by the board)
 //   question-answers.json   QuestionAnswers  their answers, the /ask turn's final reply (written only by the doorbell)
 //   stats/<ID>.json         TaskStats  a finished task's time, tokens and cost (core/stats.mjs)
+//   stats/<ID>.rounds.jsonl TaskStats, one per line, oldest first: each time the card's stats were worked out (T472)
+//   stats/replies.jsonl     Reply, one per line: every reply of the PM, its sub-agents and the members, tagged with its
+//                           card (T475, core/card-cost.mjs); appended only
 //   releases.json           PlannedRelease[]  the PM's release plan (core/release.mjs, T44)
 // The harness copy's sync record (Sync) is ~/.local/share/ringmaster/sync.json, beside the copy.
 
@@ -23,12 +26,12 @@ export type Link = { name: string; url: string }
 
 export type Decision = { id: string; /** A few words for the list; the full question shows when the item is opened. */ title?: string; q: string; rec?: string; blocks?: string; options?: string[]; /** What to open to decide, as on a look: a file:// path or a localhost URL. */ link?: string; /** More to open, named. */ links?: Link[]; /** The branch a merge decide is about (feature/t57-fold): its codes name the cards it answers (T73). */ branch?: string; /** The branch's PR (T321), added by the board's server. */ pr?: PullRequest }
 /** A look passes the gate (core/looks.mjs) only with all four of branch, verifiedAt, screenshot and target. */
-export type Look = { id: string; title?: string; what: string; link?: string; links?: Link[]; branch?: string; verifiedAt?: string; screenshot?: string; target?: string; /** The decide this look shows (a visual decision): the board pins the look over it, and the two are answered in one batch. */ for?: string; /** A re-look (T152): the earlier look whose screenshot it reuses (or its own id), and the commit counted from: the screenshot may predate the head while no commit since `base` touches board/. */ relook?: { of: string; base: string }; /** Why the look has no before image to pair with (T176): a brand-new screen; its `what` carries the why too. */ noBefore?: string; /** The target is a design the work copies, not main's before (T242): the board names it Reference, not Before. */ reference?: boolean; /** A motion look's recording (T221): a .webm, .mp4 or .gif the card plays, muted and looping, the screenshot its poster. */ recording?: string; /** An image card's look (T420): a capture of the picture in the real card at phone size. */ phone?: string; /** An image card's look whose link is a page (T420): a static image of it. */ still?: string; /** A look's choices (T239, without `for`): Good answers with `rec`, one of them; another option answers with its own words. */ options?: string[]; rec?: string; /** A study look (T297): a page the designer opens from `link`, its preview address; no screenshot, target or branch. */ study?: true; /** The branch's PR (T321), added by the board's server. */ pr?: PullRequest }
+export type Look = { id: string; title?: string; what: string; link?: string; links?: Link[]; branch?: string; verifiedAt?: string; screenshot?: string; target?: string; /** The decide this look shows (a visual decision): the board pins the look over it, and the two are answered in one batch. */ for?: string; /** A re-look (T152): the earlier look whose screenshot it reuses (or its own id), and the commit counted from: the screenshot may predate the head while no commit since `base` touches board/. */ relook?: { of: string; base: string }; /** Why the look has no before image to pair with (T176): a brand-new screen; its `what` carries the why too. */ noBefore?: string; /** The target is a design the work copies, not main's before (T242): the board names it Reference, not Before. */ reference?: boolean; /** A motion look's recording (T221): a .webm, .mp4 or .gif the card plays, muted and looping, the screenshot its poster. */ recording?: string; /** An image card's look (T420): a capture of the picture in the real card at phone size. */ phone?: string; /** An image card's look whose link is a page (T420): a static image of it. */ still?: string; /** A look's choices (T239, without `for`): Good answers with `rec`, one of them; another option answers with its own words. */ options?: string[]; rec?: string; /** A study look (T297): a page the designer opens from `link`, its preview address; no screenshot, target or branch. */ study?: true; /** The branch's PR (T321), added by the board's server. */ pr?: PullRequest; /** The card's concepts (T509: its brief's Concepts: line), set by `ringmaster looks add`. */ concepts?: LookConcept[] }
+/** A concept on a look (T509, core/concepts.mjs lookConcepts): its diff on the branch, or the member's report line. `intent`: a change to what the game does, called out at the top of the look. */
+export type LookConcept = { file: string; card: string; status: 'updated' | 'unchanged' | 'proposed' | 'not updated'; words: string; intent?: boolean; diff?: string; changesEdited?: true; private?: true }
 /** Something only the designer can run: the commands, in order, each copied with one press. */
 export type Run = { id: string; title?: string; what: string; commands: string[]; note?: string; links?: Link[]; auto?: string; /** The PM's context warning (W-pm-context, T47): its context in tokens when it was raised; the board shows the live reading when it has one. */ context?: number; /** false: an alarm the designer can't answer "Not now" (the PM's context card at red, T101) */ dismiss?: false; /** The Not now key in place of the title (a member's silence alarm, T101): a dismissal holds while this stays the same. */ snooze?: string; /** "warning": amber, a warning not an alarm (the release warning, D334); else an alarm, red */ tone?: "warning";
   /** The release warning's "Prep next release" (T61): the version it asks the PM for and its lines; `asked` (when) once pressed, until the Cut item lands or the count moves on. Absent while a version is ready. */ prep?: { version: string; count: number; asked?: string };
-  /** Main is red (W-main-red, auto "suite", T156): a newer run queued or going (a Rerun, or a fix's suite), when; the card says Rerunning and its Rerun is off */ rerun?: { at: string; label: string };
-  /** Main is red (T156): the merges held for green, as "T153 (L-T153)" */ held?: string[];
   /** Answer buttons in place of Done: a member's permission prompt (auto "permission", core/permission.mjs, HF6) has Allow / Deny. */ options?: string[];
   /** The member a permission prompt is from. */ member?: string
   /** Nothing follows the designer's Done (D-T85run): the doorbell clears it with `ringmaster answer` and the PM hears in its digest; unmarked, Done wakes the PM. */ routine?: true
@@ -85,15 +88,33 @@ export type Question = { id: string; at: string; text: string; done?: string
   /** A brainstorm's Make turn (T339): the answered question in the thread it makes the card from. */ from?: string
   /** A brainstorm's conclusion line (T406 step 2): the option the designer's last pick named (and their notes), or their
    *  own response marked as the pick (`from`: the response), or what Close with conclusion wrote. */ conclusion?: { text: string; at: string; from?: string }
-  /** Closed with its conclusion (T406 step 2): out of the open list (archived too), its decided.md line B-<id>. */ closed?: string }
+  /** Closed with its conclusion (T406 step 2): out of the open list (archived too), its decided.md line B-<id>. */ closed?: string
+  /** A Brainstorm's Fable reviews (T507, Start a job): each one started, `cap` its spending cap in dollars; its result is in
+   *  question-answers.json under its id (`<Qn>-R<k>`); the board shows each with it (BoardReview). */ reviews?: BoardReview[]
+  /** A Brainstorm's job limit in dollars once raised (T507: $10 until then), and how many times it was raised. */ jobLimit?: number; jobRaises?: number
+  /** A Summarize to doc turn on brainstorm `makeConcept` (T508): its answer is a concept draft, never a card. */ makeConcept?: string }
 /** The answers to board questions, by question id: the /ask turn's final reply, saved by the doorbell at turn end. */
-export type QuestionAnswers = Record<string, { at: string; text: string; /** the Claude session that answered (the asker's or the PM's) */ session?: string }>
+export type QuestionAnswers = Record<string, { at: string; text: string; /** the Claude session that answered (the asker's or the PM's) */ session?: string
+  /** a Fable review's result (T507, keyed by the review's id): `kind: "review"`, its real cost in dollars (past its cap
+   *  too), its time, its cap, and `stopped` when its cap or the clock stopped it */ kind?: string; model?: string; cost?: number; ms?: number; cap?: number; stopped?: 'cap' | 'time'; failed?: boolean }>
+/** A Brainstorm's review as the board shows it (T507): its result once back. */
+export type BoardReview = { id: string; at: string; cap: number; answer?: { at: string; text: string; model?: string; cost: number; ms: number; stopped?: 'cap' | 'time'
+  /** the call failed (an error, no review): its text says why */ failed?: true }
+  /** still running: no result yet, started under JOBS.ms ago (one with neither didn't come back) */ running?: true }
 /** A question as the board shows it: with its answer once there is one. */
 export type BoardQuestion = Question & { answer?: { at: string; text: string }
   /** The thread's responses (T105), oldest first, each with its answer once there is one. */ thread?: BoardQuestion[]
   /** A Make an idea turn on it is being written (T105): when it was asked. */ writing?: string
   /** A Make a task turn on it is being written (T251): when it was asked. */ writingTask?: string
-  /** A Make a study turn on it is being written (T406): when it was asked. */ writingStudy?: string }
+  /** A Make a study turn on it is being written (T406): when it was asked. */ writingStudy?: string
+  /** The asker has asked the PM on this thread and waits on the reply (T444, an open ask in asker-asks.jsonl). */ asking?: true
+  /** A Brainstorm's jobs' spend (T507): the finished reviews' real cost, its limit, and what's left. */ jobs?: { spent: number; limit: number; left: number }
+  /** A Brainstorm's concept drafts (T508, Summarize to doc), oldest first. */ concepts?: BoardConcept[] }
+/** A concept draft as the board shows it (T508): being written, back (`draft`, shaped by core/knowledge.mjs draftOf, and
+ *  `slug` from its title), or lost (never came back); `save` once Saved (<data>/concepts.json's entry): waiting on the
+ *  PM, then `saved` (private: in <data>/knowledge/) or `branch` (public: on knowledge/<slug>), or `error`. */
+export type BoardConcept = { id: string; at: string; writing?: true; lost?: true; draft?: { at: string; text: string }; slug?: string
+  save?: { slug: string; at: string; question?: string; saved?: { at: string; rel: string; file?: string; commit?: string }; branch?: { at: string; name: string; commit?: string }; error?: string } }
 
 /** One thing the designer did on the board that the PM must hear of (parking or dropping a to-do is not). The board appends it to bell.jsonl as one JSON line (with its newline, in one
  * write) after it has written the file the change belongs in; the doorbell (doorbell/) wakes the PM with it, once.
@@ -136,12 +157,13 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   /** pressed Release (confirmed) on the release dialog (T87): the designer's go for `version` (`count` lines). Its
    *  unlanded items were moved on to `to` (`moved`) and it is ready: tag it on main, push the tag, then run
    *  `ringmaster release tagged <version>` (D319); `planned` is the number it had in the plan if the cut changed it */
-  | { kind: 'release-go'; version: string; count: number; text: string; /** the tag command (D319) */ command: string; moved?: string[]; to?: string; planned?: string }
+  | { kind: 'release-go'; version: string; count: number; text: string; /** the tag command (D319); "" while `mac` */ command: string; moved?: string[]; to?: string; planned?: string;
+      /** T511 r1: its Mac run (link, else workflow and branch) is going: no tag until the check-in says it passed */ mac?: string }
   /** pressed Deploy (confirmed) on a released version (T170): the PM runs `command`, `ringmaster release deploy <v>`
    *  (T216: the config's `deploy` in a worktree at the tag; it stamps deployed or deploy-failed itself). */
   | { kind: 'deploy-go'; version: string; text: string; command: string }
-  /** a merge held for green (T156) ran when the suite on main passed and refused (core/suite.mjs runHeld): `text` says
-   *  what stopped it and what to do, as a refused routine merge's ring does */
+  /** the landing queue (T517, core/suite.mjs) sent a queued card back (a failed check, a conflict, a red test) or its
+   *  guard refused it and it left the queue: `text` says what stopped it and what to do */
   | { kind: 'held-merge'; id: string; text: string }
   /** Needs work on a study card in Studies (T406): `text` is the designer's words; `round` the round it goes back for
    *  (from the board's study record), `card` the card that made it when publish recorded one; `images` (T396) absolute
@@ -156,6 +178,10 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
    *  builder yet), or to the PM (the card's done is in its review: Needs work from the card chat). A plain note rides the
    *  digest; a scope change or a `pm` one rings. */
   | { kind: 'card-note'; id: string; member: string | null; text: string; scope: boolean; delivered: CardNoteStatus }
+  /** Save on a Brainstorm's concept draft (T508): draft `id` from brainstorm `question`, to be saved as knowledge/<slug>.md
+   *  where `project` keeps its concepts (`where`); `text` the designer's (maybe edited) concept, also in concepts.json.
+   *  The PM runs `ringmaster concept save <project> <slug>`; Save is the designer's go to merge it. */
+  | { kind: 'concept'; id: string; question: string; project: string; slug: string; where: 'public' | 'private'; text: string }
 )
 
 /** One line of a member's inbox (core/report.sh). `hash` comes with `done`. `answer` is the PM's reply (core/reply.mjs):
@@ -250,7 +276,7 @@ export type DoneLine = {
 /** `fresh`: input + cache write (T177); files from before T177 lack it. */
 export type Tokens = { input: number; output: number; cacheWrite: number; cacheRead: number; fresh?: number }
 /** A finished task's time, tokens and cost (core/stats.mjs, T40): <data>/stats/<ID>.json, written by report.sh's done
- * or `ringmaster stats backfill`, from the members' transcripts (never the PM's). Times are ms; cost is $ (null when a
+ * or `ringmaster stats backfill`; each round also one line of <data>/stats/<ID>.rounds.jsonl (T472), from the members' transcripts (never the PM's). Times are ms; cost is $ (null when a
  * model has no price in core/stats.mjs's PRICES). */
 export type TaskStats = {
   v: 1
@@ -269,7 +295,8 @@ export type TaskStats = {
   cost: number | null
   /** The date of the price table used. */
   pricesAt: string
-  source: 'done' | 'backfill'
+  /** 'merge': the last round a merge appends to stats/<ID>.rounds.jsonl (T472), never in <ID>.json. */
+  source: 'done' | 'backfill' | 'merge'
   /** When it was worked out. */
   at: string
   note?: string
@@ -331,6 +358,57 @@ export type PastCard = {
   release?: string
 }
 
+/** One local day of the Month screen (T471, core/board/month.mjs dayOf), from that day's rows (usage-days/<day>.json). */
+export type MonthDay = {
+  day: string
+  /** A day file exists (and could be read). */
+  recorded: boolean
+  sessionHours: number
+  /** The most distinct sessions replying in one 10-minute slot. */
+  peak: number
+  /** Tokens (every kind) by model family. */
+  tokens: Record<string, number>
+  /** Cost by model family; null when every row of that family is unpriced. */
+  cost: Record<string, number | null>
+  pmCost: number
+  memberCost: number
+  /** Rows with no project: their session-hours and tokens. */
+  noProject: { sessionHours: number; tokens: number }
+  /** Replies with no price (Codex, Gemini): out of both sides of cost per session-hour. */
+  unpriced: number
+  /** The median reply's context bucket: its edge and the next (null above the last). */
+  ctxMedian: [number, number | null] | null
+  /** Session-hours of the priced rows: cost per session-hour's divisor. */
+  pricedHours: number
+  /** Priced cost ÷ priced session-hours; null under 5 priced session-hours. */
+  costPerHour: number | null
+  flagged: boolean
+  /** A flagged day's model family with the most cost, and its card with the most cost (null when no row names one). */
+  mainModel?: string | null
+  topCard?: { id: string; cost: number } | null
+  /** Cards finished that day (taken.json `finished.at` as a local day, closed cards out), by project (T495). */
+  cards?: Record<string, number>
+}
+/** A card finished in the Month window (T495): its local finish day and its stats' member cost (null: no stats or no cost). */
+export type MonthCard = { id: string; project: string; day: string; cost: number | null }
+/** GET /api/month?end=YYYY-MM-DD (T471): the 30 local days ending on `end`, oldest first; or ?month=YYYY-MM (T495). */
+export type MonthReply = {
+  end: string
+  days: MonthDay[]
+  /** The window's median cost per session-hour (flagged = above 1.5 times it). */
+  median: number | null
+  /** The earliest day file's date. */
+  since: string | null
+  /** With `?month=YYYY-MM` (T495): that calendar month, up to today in the month under way. */
+  month?: string
+  /** The window's finished cards, by day (T495). */
+  cards?: MonthCard[]
+  /** Member cost per card over the window: median, nearest-rank p90 (null under 10 priced cards), cards with a cost and without. */
+  cardCost?: { median: number | null; p90: number | null; priced: number; unknown: number }
+  /** The earliest card finish day in any project: days before it have no card record. */
+  cardsSince?: string | null
+}
+
 export type Completed = {
   /** PRs and releases per day, week and month (T321); absent for a project with no dev repository and no PR. */
   prs?: PrCounts
@@ -345,19 +423,27 @@ export type Completed = {
   stats: { releases: number; averageGapDays: number | null; unreleased: number; placed: number; total: number }
 }
 
-/** A card's stage (core/board/progress.mjs): Queued → Briefed → Building n/m → Review → For you → Merged. */
-export type Stage = 'queued' | 'briefed' | 'building' | 'review' | 'you' | 'merged'
+/** A card's stage (core/board/progress.mjs): Queued → Briefed → Building n/m → Review → Checks → For you → Merged. */
+export type Stage = 'queued' | 'briefed' | 'building' | 'review' | 'checks' | 'you' | 'merged'
+/** A card's PR checks while it's at Checks (T494): running (`pending`: those still to pass), passed, or failed (`failed`: which); `pr`: its number. */
+export type StageChecks = { state: 'running' | 'passed' | 'failed'; failed: string[]; pending: string[]; pr?: number }
+/** A card's status facts (T510): see Progress['facts']. */
+export type StatusFacts = { last?: { text: string; at?: string }; round?: number; doneAt?: string; reviewed?: string; suite?: string; at?: string; item?: { kind: 'look' | 'decide'; at?: string } }
 /** Progression (D277, D286, T33), every stage read from a harness fact. */
 export type Progress = {
   /** Each work card's stage, by its code; `who` is the member that owns it (its brief, its `now`, or its inbox: T72);
    *  `step`/`steps` while Building; `since`: the first send-back (`ringmaster reply --back`) after the member's last
-   *  done, when that made it Building again. */
-  stages: Record<string, { stage: Stage; who?: string; step?: number; steps?: number; since?: string }>
+   *  done, when that made it Building again; `checks` at Checks: its PR's checks (T494). */
+  stages: Record<string, { stage: Stage; who?: string; step?: number; steps?: number; since?: string; checks?: StageChecks }>
   /** Cards taken from the queue (taken.json) and not finished yet (merged, named in a `done` line's final parenthetical,
    *  or closed with `ringmaster next close`): drawn in In progress, as their member's card or their own (T127). */
   started: { id: string; text: string; at: string; tier?: string }[]
   /** Each member's codes (In progress cards lead with all of them): its brief's, then the run its `now` starts with. */
   members: Record<string, string[]>
+  /** Each card's status facts (T510, core/board/progress.mjs factsOf), read by its status line (core/board/status-line.mjs):
+   *  Building, its member's last progress line; Review, its last done's time, the latest review file since (round, time);
+   *  Checks, the suite's state, when they started or ended; For you, the item's kind and asked time. */
+  facts?: Record<string, StatusFacts>
   /** The started cards no member's card carries (T127, core/board/onecard.mjs): each is In progress's own card. */
   alone?: { id: string; text: string; at: string; tier?: string }[]
 }
@@ -381,7 +467,7 @@ export type Releases = {
   /** Those lines, newest first, each with its kind (a "Fix:" or "Breaking:" prefix, else a feature) and planned version. */
   lines: { text: string; id?: string; kind: ReleaseKind; version: string | null }[]
   /** The versions not yet tagged, in order: their done lines, and the items no line names yet (work still to land). */
-  versions: { version: string; status: 'planned' | 'ready'; notes?: string; lines: Releases['lines']; pending: string[]; /** When the designer said go (T87). */ go?: string; /** Held open (Keep adding, T307): when. */ held?: string }[]
+  versions: { version: string; status: 'planned' | 'ready'; notes?: string; lines: Releases['lines']; pending: string[]; /** When the designer said go (T87). */ go?: string; /** Held open (Keep adding, T307): when. */ held?: string; mac?: MacCheck }[]
   /** The kind of the next release (D278), from the same lines as `next`: the Completed tab's pill (T34). */
   nextKind: 'major' | 'minor' | 'patch'
   /** Each planned item's version, for the Queued and In progress cards' tags. */
@@ -406,10 +492,16 @@ export type Releases = {
     to: string | null
     /** The tag command the PM runs on the designer's go (D319). */
     command: string
-    /** When the designer said go (Release, T87): the PM is tagging it. */
+    /** When the designer said go (Release, T87): the PM is tagging it, once its Mac check passed (T511). */
     go?: string
+    /** Its Mac run (T511 r2): while it goes or after it failed, a go waits */
+    mac?: MacCheck
   } | null
 }
+
+/** A version's dev Mac run (T511, releases.json `mac`): going, passed, failed or lost (never found, or stalled), at
+ *  commit `sha`, its run's link `url`. */
+export type MacCheck = { state: 'running' | 'passed' | 'failed' | 'lost'; sha: string; url: string; at: string }
 
 /** A card a decide or look answers (T73): `card` is the designer's own (taken or queued: their words, date and
  *  screenshots, paths in the data folder); an archived one falls back to a board `done` line or the ledger's line. */
@@ -475,6 +567,9 @@ export type BoardState = {
   sync: Sync | null
   /** The release the running harness includes (T108): the newest v* tag behind sync's commit ("v0.3.0"); null with none. */
   release?: string | null
+  /** The landing queue's line (T517, core/landing-line.mjs): "Landing: T310, T311 tested together · 6 of about 11 min",
+   *  "Landed T310 · T311 sent back: …"; "" or absent with nothing landing. */
+  landing?: string
   /** The PM's doorbell: the harness version it runs and the current one. `behind`: the header says "PM on an older
    *  doorbell; restart the PM when convenient". */
   doorbell: { version: string | null; current: string | null; behind: boolean }
@@ -583,20 +678,33 @@ export type LiveMessage = { type: 'state'; state: BoardState } | { type: 'pulse'
 /** One line of a card's chat (T451, <data>/card-chats/<ID>.jsonl). A host line carries its call: the model, cost in US
  *  dollars, ms the whole call, first the ms to its first words, fresh when it began the session; failed when no answer
  *  came. */
-export type CardChatLine = { at: string; from: 'you' | 'host'; text: string; model?: string; cost?: number; ms?: number; first?: number; fresh?: true; failed?: true
+export type CardChatLine = ({ at: string; from: 'you' | 'host'; text: string; model?: string; cost?: number; ms?: number; first?: number; fresh?: true; failed?: true
   /** T452: the host's `Note for the builder:` (taken off `text`), and whether it said `Scope: changes the brief` */
   draft?: string; scope?: true }
   /** A note the designer sent the builder (T452): where it went (a held one turns `sent` when a Wake or a send-back delivers it) */
   | { at: string; from: 'note'; text: string; scope?: true; status: CardNoteStatus; member?: string; deliveredAt?: string; via?: 'send' | 'wake' | 'back' }
+  /** The PM's reply about the card (T503, `ringmaster say`): its own bubble, labelled PM; it answers nothing */
+  | { at: string; from: 'pm'; text: string })
+  /** T503: read from the id the card had before `next take --as` renamed it (taken.json's `was`): shown, never acted on */
+  & { was?: string }
+/** A card's history (T503, core/card-chat.mjs cardHistory), read at request time from the records that already exist:
+ *  filed, the card's own words and images (the thread's first message); taken, into work; decide and look, a board
+ *  question or look the designer answered (`id` its item), asked, one still open; started, question, done, rebased,
+ *  blocked, the member's lines (`who`); answer and back, the PM's answers and send-backs to it; merged, finished,
+ *  closed. `text` is one line, `full` the whole text when it is longer. */
+export type CardHistoryKind = 'filed' | 'taken' | 'decide' | 'look' | 'asked' | 'started' | 'question' | 'done' | 'rebased' | 'blocked' | 'answer' | 'back' | 'merged' | 'finished' | 'closed' | 'talk'
+/** A card's history entry (T503). `talk` (T506): a line of the + conversation the card was made from, `who` "you" (the
+ *  designer's question or response), "pm" (its answer) or "conclusion" (a Brainstorm's), `id` the conversation's Q id. */
+export type CardHistoryEntry = { at: string; kind: CardHistoryKind; text: string; full?: string; images?: string[]; who?: string; id?: string }
 /** Where a card-chat note went (T452): to the member, held for a Wake, kept on the card for its brief, or to the PM. */
 export type CardNoteStatus = 'sent' | 'held' | 'card' | 'pm'
 /** A card's chat in brief, on the state: its lines, the newest's time, and whether the designer's last line waits (notes
  *  aside). T452: its builder, its state (working mid-turn, idle between turns, exited, none: no one yet or merged),
  *  whether it is on this card, what a Wake costs in US dollars (null when nothing would wake), the held notes, and
  *  `reviewing` while its done is in the PM's review (Wake refused, a note goes to the PM). */
-export type CardChatBrief = { n: number; lastAt: string; waiting: boolean; member?: string | null; state?: 'working' | 'idle' | 'exited' | 'none'; onCard?: boolean; price?: number | null; held?: number; reviewing?: true }
+export type CardChatBrief = { n: number; lastAt: string; waiting: boolean; /** the host has asked the PM and waits on the reply (T444) */ asking?: true; member?: string | null; state?: 'working' | 'idle' | 'exited' | 'none'; onCard?: boolean; price?: number | null; held?: number; reviewing?: true }
 /** GET /api/card-chat?project=&id= */
-export type CardChatReply = { ok: true; id: string; lines: CardChatLine[] } | { ok: false; error: string }
+export type CardChatReply = { ok: true; id: string; lines: CardChatLine[]; /** T503; absent from a server before it */ history?: CardHistoryEntry[] } | { ok: false; error: string }
 
 /**
  * What the designer did, posted to /api/action. The server writes the file (atomically), then appends the Bell line the
@@ -627,8 +735,6 @@ export type CardChatReply = { ok: true; id: string; lines: CardChatLine[] } | { 
  *            question or blocker is unanswered, with no PM or an old doorbell, or while one runs   no bell
  *   pm-restart-force  Restart anyway (T172): a stuck PM's Claude ended and a fresh `ringmaster pm` window opened, its steps in
  *            <state>/pm-restart.json (forced); refused unless the PM is stuck, its pid is its Claude, and a terminal is set   no bell
- *   suite-rerun    Rerun on the Main is red card `id` (W-main-red, T156): `ringmaster suite run` as the designer (D261: not the PM);
- *                  refused unless main is red with no newer run going   no bell
  *   release-go     Release on the release dialog (T87): `version` must be the cut (Releases.cut), with the `lines` it showed; releases.json cut and
  *                  made ready with `go`, its "Cut" item answered; once per version   bell: release-go
  *   release-hold   Keep adding on the release dialog (T307): `version` (the next version's number in the plan) back to planned and
@@ -674,7 +780,6 @@ export type BoardAction =
   /** "Prep next release" on the release warning (T61): asks the PM to ready the next version */
   | { kind: 'release-prep'; id: string }
   /** Rerun on the Main is red card (T156): `ringmaster suite run` as the designer; refused unless main is red with no run going */
-  | { kind: 'suite-rerun'; id: string }
   /** `lines`: the done lines the dialog showed (Releases.cut.lines' text); refused without them, or if the cut has changed since */
   | { kind: 'release-go'; version: string; lines: string[] }
   /** Keep adding on the release dialog (T307): `version` is the cut's number in the plan (Releases.cut.planned) */
@@ -702,6 +807,10 @@ export type BoardAction =
   | { kind: 'question'; makeTask: string }
   /** Make a study (T406): as Make a task, its reply queued as a research card that says it is a study */
   | { kind: 'question'; makeStudy: string }
+  /** Summarize to doc (T508): the Brainstorm's session writes a concept draft from the thread */
+  | { kind: 'question'; makeConcept: string }
+  /** Save on a concept draft (T508): the (edited) text as knowledge/<slug>.md, through the PM */
+  | { kind: 'concept-save'; id: string; slug: string; text: string }
   /** Done on an answer: the question is marked done */
   | { kind: 'question-done'; id: string }
   | { kind: 'question-read'; id: string }
@@ -711,6 +820,8 @@ export type BoardAction =
   | { kind: 'brainstorm-pick'; id: string; from: string }
   /** Close with conclusion (T406 step 2): the line goes to decided.md (B-<id>), the brainstorm out of the open list */
   | { kind: 'brainstorm-close'; id: string; text: string }
+  /** Start a job → Fable review on an open brainstorm (T507), and Raise its job limit from the refusal ($10 more, a decided.md line) */
+  | { kind: 'brainstorm-review' | 'brainstorm-raise'; id: string }
   /** a study into or out of this board's archive (T400) */
   | { kind: 'study-archive' | 'study-unarchive'; name: string }
   /** Needs work on an open study (T406): the designer's words (and images, T396) ring the PM as a `study` bell line */
@@ -730,3 +841,19 @@ export type BoardAction =
   | { kind: 'pm-harness'; harness: PmHarness; model?: string; effort?: Effort; restart?: boolean }
 export type UploadReply = { ok: true; image: string } | { ok: false; error: string }
 export type ActionReply = { ok: true; state: BoardState } | { ok: false; error: string; state: BoardState }
+
+/** One reply in stats/replies.jsonl (T475): a message.id of a transcript, once (key: message.id alone; a resumed or forked session copies earlier messages). */
+export type Reply = {
+  /** Its first line's time. */ at: string
+  /** The transcript's session id; a sub-agent's is "<session>/agent-<id>". */ session: string
+  /** The reply's message.id. */ id: string
+  /** "pm", the sub-agent's agentType, or the member's name. */ who: string
+  role: "pm" | "reviewer" | "agent" | "member"
+  card: string | null
+  /** Which rule gave the card (D-T475attr): command, carried, woke, many (two or more cards: none), none; agent, parent (a sub-agent's); session (a member's). */
+  how: "command" | "carried" | "woke" | "many" | "none" | "agent" | "parent" | "session"
+  model: string
+  /** $ as core/stats.mjs prices it; null for a model it doesn't price. */ cost: number | null
+  /** The prompt it read: input + cache read + cache write. */ ctx: number
+  /** A sub-agent's reply: counted in cost, not in context per reply. */ side?: true
+}

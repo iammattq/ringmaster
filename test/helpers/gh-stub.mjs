@@ -15,6 +15,12 @@
 //                               replacing a check of that name), pending/success/failure as gh's buckets
 //   pr merge <n> --merge        a real --no-ff merge of the branch into the bare main, authored by --author-email,
 //                               refused (exit 1) when the head isn't --match-head-commit's or merge-fails exists
+//   workflow run <file> --ref B a dispatched run (T511) in runs.json at B's head on the bare repo, in progress; refused
+//                               (exit 1) with dispatch-fails' text when that file exists; prints the run's address when
+//                               workflow-prints-url exists (newer gh)
+//   run list|view               runs.json's runs (list: --branch, --workflow, --event filters); `view` reads its state
+//                               from runs/<id>.json ({ status, conclusion, jobs }) when there, else in progress
+//   api -X DELETE repos/R/git/refs/heads/B   deletes branch B on the bare repo (T511 r1); exit 1 when it isn't there
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -75,6 +81,12 @@ if (c1 === "api" && /^repos\/[^/]+\/[^/]+\/statuses\/[0-9a-f]+$/.test(a.find(x =
   console.log(JSON.stringify({ state: f.state, context: f.context }));
   process.exit(0);
 }
+if (c1 === "api" && a.includes("DELETE") && /^repos\/[^/]+\/[^/]+\/git\/refs\/heads\/.+$/.test(a.find(x => x.startsWith("repos/")) ?? "")) {
+  const b = a.find(x => x.startsWith("repos/")).split("/").slice(6).join("/");
+  if (!ref(`refs/heads/${b}`)) fail("Reference does not exist (HTTP 422)");
+  git("update-ref", "-d", `refs/heads/${b}`);
+  process.exit(0);
+}
 if (c1 === "pr" && c2 === "edit") {
   const l = prs(), p = l.find(x => x.number === Number(n));
   if (!p || p.state !== "OPEN") fail(`pull request ${n} isn't open`);
@@ -133,6 +145,30 @@ if (c1 === "pr" && c2 === "close") {
   Object.assign(p, { state: "CLOSED", headRefOid: ref(`refs/heads/${p.headRefName}`), comment: opt("--comment") });
   if (a.includes("--delete-branch")) git("update-ref", "-d", `refs/heads/${p.headRefName}`);
   save(l);
+  process.exit(0);
+}
+const runsFile = `${d}/runs.json`;
+const runs = () => (fs.existsSync(runsFile) ? JSON.parse(fs.readFileSync(runsFile, "utf8")) : []);
+const runOf = (r) => ({ ...r, status: "in_progress", conclusion: "", jobs: [], ...(fs.existsSync(`${d}/runs/${r.databaseId}.json`) ? JSON.parse(fs.readFileSync(`${d}/runs/${r.databaseId}.json`, "utf8")) : {}) });
+if (c1 === "workflow" && c2 === "run") {
+  if (fs.existsSync(`${d}/dispatch-fails`)) fail(fs.readFileSync(`${d}/dispatch-fails`, "utf8").trim());
+  const branch = opt("--ref"), headSha = ref(`refs/heads/${branch}`);
+  if (!headSha) fail(`could not find ref ${branch}`);
+  const l = runs(), databaseId = 9000 + l.length + 1, url = `https://github.com/o/n-dev/actions/runs/${databaseId}`;
+  l.push({ databaseId, headSha, branch, workflow: n, event: "workflow_dispatch", createdAt: new Date().toISOString(), url });
+  fs.writeFileSync(runsFile, JSON.stringify(l, null, 2));
+  if (fs.existsSync(`${d}/workflow-prints-url`)) console.log(url);
+  process.exit(0);
+}
+if (c1 === "run" && c2 === "list") {
+  const l = runs().filter(r => (!opt("--branch") || r.branch === opt("--branch")) && (!opt("--workflow") || r.workflow === opt("--workflow")) && (!opt("--event") || r.event === opt("--event")));
+  console.log(JSON.stringify(l.map(r => pick(runOf(r), opt("--json")))));
+  process.exit(0);
+}
+if (c1 === "run" && c2 === "view") {
+  const r = runs().find(x => x.databaseId === Number(n));
+  if (!r) fail(`could not find any workflow run with ID ${n}`);
+  console.log(JSON.stringify(pick(runOf(r), opt("--json"))));
   process.exit(0);
 }
 fail(`gh stub: no ${a.join(" ")}`);

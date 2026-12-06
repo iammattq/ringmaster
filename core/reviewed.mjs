@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-// `ringmaster reviewed`: the PM records that its diff-only reviewer passed an S branch at a head (T104, D-T104). The PM
-// vouches for its own review: nothing checks the review itself, only that the head is the branch's head now. `ringmaster
-// merge <branch>` then merges an S branch at that same head with no decide or look; a head that moved since is refused.
+// `ringmaster reviewed`: the PM records that its reviewer passed a branch at a head (T104, D-T104; any tier since T487).
+// The PM vouches for its own review: nothing checks the review itself, only that the head is the branch's head now.
+// `ringmaster merge <branch>` then merges an S branch at that same head with no decide or look (V, L and H still merge
+// on a look or decide); a head that moved since is refused. A card sent back from the landing queue (T517,
+// core/merge.mjs) whose fix moved the head lands at the new head only with a pass recorded there. `ringmaster pr open` no longer waits for one
+// (T515: the PR opens at the member's first done, beside the review).
 //
 //   ringmaster reviewed <branch> <head> [--drop <ID>]…
 //
-// --drop (a batch, T104): a fix the review rejected is dropped: its commits (those whose subject starts with its code)
+// --drop (an S batch, T104): a fix the review rejected is dropped: its commits (those whose subject starts with its code)
 // are reverted on the branch, in the worktree that has it checked out (it must be clean), the new head is the one
 // recorded, and its card goes back to Queued, held ("dropped from <branch> by the review"), for the PM to send again.
 // The PM only (RINGMASTER_PM=1): a member can't record its own pass.
@@ -45,14 +48,15 @@ export function reviewed(argv) {
   if (!branch || !given || args.length > 2) throw new Error(USAGE);
   if (process.env.RINGMASTER_PM !== "1") throw new Error("only the PM records a review (its own reviewer's pass)");
   const tier = branchTier(branch);
-  if (tier !== "S") throw new Error(`${branch} isn't an S card's branch (${tier ? `tier ${tier}` : "no tier in taken.json"}): V and L merge on a look or a decide`);
+  // a batch's dropped fixes are an S batch's (T104); a pass alone is any tier's (T487)
+  if (drop.length && tier !== "S") throw new Error(`--drop is for an S batch, and ${branch} isn't an S card's branch (${tier ? `tier ${tier}` : "no tier in taken.json"})`);
   // the PM's sha, resolved once to the whole commit; it is what's recorded (never the branch re-read later, so a commit
   // landing meanwhile is never recorded as reviewed)
   const now = fullHead(branch);
   if (!now) throw new Error(`no branch ${branch}`);
   let sha = /^[0-9a-f]{7,40}$/i.test(given) ? fullHead(given) : "";
   if (sha !== now) throw new Error(`${branch} is at ${now.slice(0, 10)}, not ${given}: review the head it's at`);
-  const codes = fixCodes(branch, sha);
+  const codes = drop.length ? fixCodes(branch, sha) : [];
   for (const id of drop) if (!codes.includes(id)) throw new Error(`${id} isn't one of ${branch}'s fixes (${codes.join(", ")})`);
   if (drop.length && drop.length >= codes.length) throw new Error(`that drops every fix on ${branch}: close the cards instead (ringmaster next close)`);
   const said = [];
@@ -91,7 +95,8 @@ export function reviewed(argv) {
   const all = readJson(REVIEWED(), {});
   all[branch] = { head: sha, at: new Date().toISOString(), ...(drop.length ? { dropped: [...(all[branch]?.dropped ?? []), ...drop] } : {}) };
   writeJson(REVIEWED(), all);
-  return [...said, `reviewed: ${branch} at ${sha.slice(0, 10)}${drop.length ? " (after the reverts)" : ""}; merge it with ringmaster merge ${branch}`];
+  const then = tier === "S" ? `merge it with ringmaster merge ${branch}` : `open its PR (ringmaster pr open ${branch}), then its look or merge decide`;
+  return [...said, `reviewed: ${branch} at ${sha.slice(0, 10)}${drop.length ? " (after the reverts)" : ""}; ${then}`];
 }
 
 if (isMain(import.meta.url)) {

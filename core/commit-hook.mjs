@@ -7,19 +7,23 @@
 //                                        `report.sh progress` writes: the commit's subject) and its `now` on the board,
 //                                        "<task id>: <the brief's title> — <the subject, short>"
 //   node core/commit-hook.mjs install <repo>   sets the config (idempotent)
+//   node core/commit-hook.mjs start <member> <brief>   `ringmaster team`'s fresh start (T484): the member's first `now`,
+//                                        "<task id>: <the brief's title>", and its `since`; the brief's text on stdin,
+//                                        else read from its file (absolute, or in the project or its data folder)
 //
 // Nothing in the main checkout or outside the team folder (core/member.mjs). Nothing for a merge commit or a commit made
 // while a rebase, `git am`, or a cherry-pick or revert of several commits is under way (git's sequencer runs no
 // post-commit for the commits a rebase replays; one made by hand mid-way is skipped too). The `now` goes on the member's
-// own card (the first word of `who`), and only when it has one: the PM sets the first at the start, and a merged or
-// cleared card stays clear. The board's `updated` is left as it is (it says when the PM last looked);
+// own card (the first word of `who`), and only when it has one: `ringmaster team` sets the first at a fresh start (T484;
+// the PM only corrects it), and a merged or cleared card stays clear. The board's `updated` is left as it is (it says when the PM last looked);
 // the member's `since` moves only when its task changes. Never fails: a commit is done before this runs.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { BOARD, INBOX } from "./paths.mjs";
+import path from "node:path";
+import { BOARD, DATA, INBOX, PROJECT } from "./paths.mjs";
 import { isMain } from "./queue-lib.mjs";
-import { briefOf, memberAt } from "./member.mjs";
-import { tidy } from "./status.mjs";
+import { briefFrom, briefOf, memberAt } from "./member.mjs";
+import { personOrPoolRow, tidy } from "./status.mjs";
 
 const HOOK = "hook.ringmaster-commit";
 const COMMAND = 'node "${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/commit-hook.mjs"';
@@ -69,13 +73,53 @@ export function onCommit(cwd = process.cwd()) {
   if (!p?.now) return { line: subject };
   if (!String(p.now ?? "").startsWith(`${brief.id}:`)) p.since = new Date().toISOString();
   p.now = now;
+  writeBoard(board);
+  return { line: subject, now };
+}
+
+/** Writes the board through a temp file renamed into place; `updated` is left as it is (it says when the PM last looked). */
+function writeBoard(board) {
   const tmp = `${BOARD}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(tidy(board), null, 2) + "\n");
   fs.renameSync(tmp, BOARD);
-  return { line: subject, now };
+}
+
+/**
+ * A fresh start's `now` (T484): "<id>: <title>" on the member's own card (the first word of `who`; a pool member with no
+ * row gets one), with `since` = `t`, and any park lifted, as a new now does. A line already naming this task (the PM's,
+ * set before the start) stays. Nothing when there's no board file or no such card: { now } when written, else null.
+ */
+export function startNow(name, file, text, t = new Date().toISOString()) {
+  if (!text) {
+    const f = (file.startsWith("/") ? [file] : [path.join(PROJECT, file), path.join(DATA, file)]).find(x => fs.existsSync(x));
+    if (!f) return null;
+    text = fs.readFileSync(f, "utf8");
+  }
+  const brief = briefFrom(file, text);
+  let board;
+  try { board = JSON.parse(fs.readFileSync(BOARD, "utf8")); } catch { return null; }
+  board.people ??= [];
+  const first = (x) => String(x?.who ?? "").split(" ")[0];
+  // a pool member's missing row is added (status.mjs); never another member's card that only starts with the name
+  const p = board.people.find(x => first(x) === name) ?? personOrPoolRow(board, name);
+  if (!p || first(p) !== name) return null;
+  if (String(p.now ?? "").startsWith(`${brief.id}:`)) return null;
+  p.now = `${brief.id}: ${brief.title || "started"}`;
+  p.since = t;
+  delete p.park; delete p.parkOn;
+  writeBoard(board);
+  return { now: p.now };
 }
 
 if (isMain(import.meta.url)) {
   if (process.argv[2] === "install") install(process.argv[3] ?? process.cwd());
+  else if (process.argv[2] === "start") {
+    const [name, file] = process.argv.slice(3);
+    if (!name || !file) { console.error("usage: commit-hook.mjs start <member> <brief>   (the brief's text on stdin, or none)"); process.exit(2); }
+    let text = "";
+    try { text = fs.readFileSync(0, "utf8"); } catch {}
+    const r = startNow(name, file, text.trim() ? text : "");
+    if (r) console.error(`ringmaster team: ${name}'s board line: ${r.now}`);
+  }
   else try { onCommit(); } catch {}
 }

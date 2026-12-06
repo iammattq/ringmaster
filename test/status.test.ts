@@ -57,16 +57,6 @@ beforeEach(() => {
   gitIn(repo, "commit", "-qm", "start");
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
-/** Waits for the suite a merge started in the background (`node core/suite.mjs _run <id>`) to exit. */
-async function suiteDone() {
-  const id = read(dir + "/state/main-suite.json").id;
-  const running = () => fs.readdirSync("/proc").filter(p => /^\d+$/.test(p)).some(p => {
-    try { return fs.readFileSync(`/proc/${p}/cmdline`, "utf8").endsWith(`suite.mjs\0_run\0${id}\0`); } catch { return false; }
-  });
-  for (let i = 0; i < 300 && running(); i++) await new Promise(r => setTimeout(r, 100));
-  expect(running()).toBe(false);
-}
-
 describe("treeAt and treeRow (core/paths.mjs)", () => {
   it("writes a full path relative to the project, and reads either form as a full path", () => {
     expect(treeRow("/p/proj-team/eng1", "/p/proj")).toBe("../proj-team/eng1");
@@ -139,9 +129,6 @@ describe("every reader of a row's tree takes both forms", () => {
       expect(m.stdout.split("\n")).toContain("close: eng1's worktree has uncommitted work; left open");
       // the merge's own board write leaves the row relative
       expect(board().people.find((p: { who: string }) => p.who === "eng1").tree).toBe("../proj-team/eng1");
-      // the merge's suite on main runs in the background (core/suite.mjs): done before the scratch folder goes (T327;
-      // on a slower machine it still wrote there, and the clean-up failed: ENOTEMPTY)
-      await suiteDone();
     }, 60_000);
 
     it(`the board's pulse reads the member's git and keys it by the row's own tree (${form})`, () => {

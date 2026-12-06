@@ -1,7 +1,8 @@
-// T259 (D-T259menu): New task, New idea and New question are one round button at the board's bottom-right, levain's
-// FabMenu (AddMenu.tsx), that slides to each one's form. The motion, the fill switch and the close are FabMenu's own
-// (levain's tests); here, what the board gives it: the three items and their forms, the designer's colours (not a levain
-// token), its place on the Work board only, and the columns' room under it.
+// T482 (D-plustabs; before it T259's menu, D-T259menu): the board's + window, one round button at the bottom-right,
+// levain's FabMenu (AddMenu.tsx), that opens one panel: Ask · Task · Idea tabs over one box. The motion, the fill switch
+// and the close are FabMenu's own (levain's tests); here, what the board gives it: the panel and its tabs, the
+// designer's colours (not a levain token), its place on the Work board only, the columns' room under it, the carry rule
+// between tabs, and a Task or Idea card's chat starting with its filed words. The DOM's own run: board-add-menu-dom.
 import fs from "node:fs";
 import path from "node:path";
 import { createElement } from "../board/node_modules/react";
@@ -20,13 +21,16 @@ const media = { matches: false };
 const where = { search: "" };
 let Ly1Board: (p: object) => unknown;
 let FILL: { light: string; dark: string }, FILL_TEXT: { light: string; dark: string };
+let carries: (a: { text: string; images: string[] }, b: { text: string; images: string[] }) => boolean;
+let chatMessages: (lines: never[], brief?: null, streamed?: string, filed?: { id: string; text: string; images?: string[]; at: string } | null) => { key: string; from: string; text: string; images?: string[]; waiting?: boolean }[];
 beforeAll(async () => {
   Object.assign(globalThis, { window: globalThis, addEventListener: noop, removeEventListener: noop, location: { get search() { return where.search; }, href: "http://x/", pathname: "/" },
     matchMedia: () => ({ matches: media.matches, addEventListener: noop, removeEventListener: noop }),
     // Ideas open from its rail on desktop (T268), so its column is there to read
     localStorage: { getItem: (k: string) => (k === "ringmaster:rail:ideas" ? "1" : null), setItem: noop, removeItem: noop } });
   ({ Ly1Board } = await import("../board/src/ly1/Board"));
-  ({ FILL, FILL_TEXT } = (await import("../board/src/ly1/AddMenu")) as never);
+  ({ FILL, FILL_TEXT, carries } = (await import("../board/src/ly1/AddMenu")) as never);
+  ({ chatMessages } = (await import("../board/src/ly1/CardChat")) as never);
   Object.assign(globalThis, { document: { body: {}, documentElement: { classList: { contains: () => false } }, addEventListener: noop, removeEventListener: noop } });
 });
 afterAll(() => { for (const k of ["window", "addEventListener", "removeEventListener", "location", "matchMedia", "localStorage", "document"]) delete (globalThis as Record<string, unknown>)[k]; });
@@ -51,25 +55,36 @@ for (const phone of [false, true]) {
       expect(m).toMatch(/data-glyph="plus"/);
       expect(m).toMatch(/role="dialog" aria-label="Add" aria-hidden="true" inert=""/);
     });
-    it("its list (T406 step 3): Ask, New task, Save for later, in that order, each with the board's own icon", () => {
+    it("one row only, the panel's (T482): pressed as it opens, its back row hidden (board.css)", () => {
       const m = menu(draw(phone));
-      const rows = [...m.matchAll(/data-fab-item="(\w+)"/g)].map(x => x[1]);
-      expect(rows).toEqual(["question", "task", "idea"]);
-      expect(m.indexOf(">Ask<")).toBeLessThan(m.indexOf(">New task<"));
-      expect(m.indexOf(">New task<")).toBeLessThan(m.indexOf(">Save for later<"));
-      expect(m).not.toMatch(/New brainstorm|New idea|New question/);
-      expect(m).toMatch(/lucide-list-ordered/);
+      expect([...m.matchAll(/data-fab-item="(\w+)"/g)].map(x => x[1])).toEqual(["add"]);
+      expect(css).toContain('.rmb [data-fab-level="add"] > header { display: none; }');
+      // round 1: the panel sits in place and shows with the open's fade; the list never shows
+      expect(css).toContain('.rmb [data-fab-level="add"] { transform: none !important; visibility: inherit !important; }');
+      expect(css).toContain('.rmb [data-fab-menu]:has([data-fab-level="add"]) [data-fab-list] { visibility: hidden !important; }');
+      expect(css).toContain('.rmb [data-fab-menu][data-open="true"]:has([data-fab-level="add"]) > [data-fab-content] { transition-delay: 0s !important; }');
     });
-    it("each level is that form: Queue, Save, Ask; each one's line on where it goes", () => {
+    it("the tabs: Ask, Task, Idea, in that order; Ask chosen the first time", () => {
       const m = menu(draw(phone));
-      const level = (id: string) => { const i = m.indexOf(`data-fab-level="${id}"`); expect(i).toBeGreaterThan(-1); return m.slice(i, m.indexOf("</section>", i)); };
-      expect(level("task")).toMatch(/id="add-task-text"[\s\S]*>Queue</);
-      expect(level("task")).toContain("It goes straight to Queued, for the PM to brief.");
-      expect(level("idea")).toMatch(/id="add-todo-text"[\s\S]*>Save</);
-      expect(level("idea")).toContain("It waits in Later, under the column.");
-      expect(level("question")).toMatch(/id="add-question-text"[\s\S]*>Ask</);
-      expect(level("question")).toContain("Answered in Your work, without acting on it. Past two turns, the thread moves to Brainstorms.");
-      expect(m).not.toContain('data-fab-level="brainstorm"');
+      const tabs = [...m.matchAll(/role="radio" aria-checked="(\w+)"[^>]*><span>(\w+)</g)].map(x => [x[2], x[1]]);
+      expect(tabs).toEqual([["Ask", "true"], ["Task", "false"], ["Idea", "false"]]);
+      expect(m).not.toMatch(/New task|Save for later|New brainstorm|New idea|New question/);
+    });
+    it("one box per tab (ChatInput), only Ask's in view; each sends by its verb; each one's line on where it goes", () => {
+      const m = menu(draw(phone));
+      const form = (noun: string) => { const i = m.indexOf(`data-add-form="${noun}"`); expect(i).toBeGreaterThan(-1); return m.slice(m.lastIndexOf("<div", i), m.indexOf("data-add-form", i + 20) > 0 ? m.indexOf("data-add-form", i + 20) : undefined); };
+      expect(form("question")).not.toMatch(/^<div[^>]*hidden/);
+      expect(form("task")).toMatch(/^<div[^>]*hidden=""/);
+      expect(form("idea")).toMatch(/^<div[^>]*hidden=""/);
+      expect(form("question")).toMatch(/id="add-question-text"[\s\S]*aria-label="Ask"/);
+      expect(form("task")).toMatch(/id="add-task-text"[\s\S]*aria-label="Queue"/);
+      expect(form("idea")).toMatch(/id="add-todo-text"[\s\S]*aria-label="Save"/);
+      expect(form("question")).toContain("Answered in Your work, without acting on it. Past two turns, the thread moves to Brainstorms.");
+      expect(form("task")).toContain("It goes straight to Queued, for the PM to brief.");
+      expect(form("idea")).toContain("It waits in Later, under the column.");
+      // the model and effort pick on Task only
+      expect(form("task")).toContain("data-task-pick-trigger");
+      expect(form("idea") + form("question")).not.toContain("data-task-pick-trigger");
     });
     it("the columns keep room under their last card for it", () => {
       expect((draw(phone).match(/class="fab-room /g) ?? []).length).toBeGreaterThan(0);
@@ -138,5 +153,36 @@ describe("T312: open, on its own fill, a highlight of the fill's own hue and a s
 describe("the columns' room: the button's size and its inset, 1.5rem plus the safe area, as FabMenu places it", () => {
   it("fab-room pads the columns' end that far", () => {
     expect(css).toContain(".rmb .fab-room { padding-bottom: calc(56px + 1.5rem + var(--safe-bottom) + var(--spacing-sm)); }");
+  });
+});
+
+describe("switching tabs (T482, the PM's answer): what's typed goes to an empty tab; a tab with its own draft keeps it", () => {
+  const d = (text: string, images: string[] = []) => ({ text, images });
+  it("typed, to an empty tab: it carries", () => {
+    expect(carries(d("split the page"), d(""))).toBe(true);
+    expect(carries(d("", ["attachments/a.png"]), d("  "))).toBe(true);
+  });
+  it("to a tab with its own words or images: it stays", () => {
+    expect(carries(d("split the page"), d("a digest"))).toBe(false);
+    expect(carries(d("split the page"), d("", ["attachments/b.png"]))).toBe(false);
+  });
+  it("nothing typed: nothing to carry", () => {
+    expect(carries(d("   "), d(""))).toBe(false);
+  });
+});
+
+describe("a Task or Idea card's chat starts with its filed words (T482)", () => {
+  const filed = { id: "T9", text: "Split the settings page", images: ["attachments/a.png"], at: "2026-12-05T10:00:00Z" };
+  it("no lines yet: one bubble, the designer's, its key the card's, with its images; the host isn't waiting", () => {
+    expect(chatMessages([], null, "", filed)).toEqual([{ key: "filed-T9", from: "you", at: filed.at, text: filed.text, images: filed.images }]);
+  });
+  it("with lines: first, before them", () => {
+    const lines = [{ at: "2026-12-05T11:00:00Z", from: "you", text: "and the phone?" }, { at: "2026-12-05T11:01:00Z", from: "host", text: "Yes." }] as never[];
+    expect(chatMessages(lines, null, "", filed).map(m => m.key)).toEqual(["filed-T9", "you-0-2026-12-05T11:00:00Z", "host-1-2026-12-05T11:01:00Z"]);
+  });
+  it("the board gives it to the Idea and Task sheets, from the card itself (no server change)", () => {
+    const board = fs.readFileSync(path.join(root, "board/src/ly1/Board.tsx"), "utf8");
+    expect(board).toContain("const filedOf = (t: Todo): Filed => ({ id: t.id!, text: t.text, images: t.images, at: t.at });");
+    expect(board.match(/filed=\{filedOf\(shown(Note|Ticket)\)\}/g)).toEqual(["filed={filedOf(shownNote)}", "filed={filedOf(shownTicket)}"]);
   });
 });

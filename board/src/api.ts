@@ -2,11 +2,12 @@
 // The page never writes files; every change is an action the server applies, rings the doorbell for, and answers with
 // the new state.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, DoneLine, Live, LiveMessage, PastCard, PmVitals, Releases, Run, UploadReply } from '../../core/types';
+import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, DoneLine, Live, LiveMessage, MonthReply, PastCard, PmVitals, Releases, Run, UploadReply } from '../../core/types';
 /** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan, its run items. */
 type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases; runs: Run[] };
 import { apply, pmAnswer } from './apply.mjs';
 import { shiftToNow } from './shift';
+import { sampleMonth, shiftMonth } from './metrics/month-data';
 import { oneCard } from '../../core/board/onecard.mjs';
 import { ACTION_TIMEOUT_MS, keepLive, LOAD_TIMEOUT_MS, lostLine, passDelta, type Lost } from './connection';
 import { silenceUntil } from '../../core/board/silence.mjs';
@@ -559,6 +560,8 @@ export function imageSrc(pathOrUrl: string) {
   const p = pathOrUrl.replace(/^file:\/\//, '');
   return `/api/file?${project() ? `project=${encodeURIComponent(project())}&` : ''}path=${encodeURIComponent(p)}`;
 }
+/** A saved concept (T508): knowledge/<slug>.md as the board serves it (core/board/server.mjs /api/knowledge). */
+export const knowledgeUrl = (slug: string) => `/api/knowledge?${project() ? `project=${encodeURIComponent(project())}&` : ''}slug=${encodeURIComponent(slug)}`;
 export const isImage = (s?: string) => !!s && /\.(png|jpe?g|webp|gif|avif)$/i.test(s);
 
 /** A to-do's images (D257): what the board takes, as the server checks it (core/board/actions.mjs IMAGE). */
@@ -652,16 +655,41 @@ export function pastCards(): Promise<PastCard[]> {
   return asked;
 }
 
-/** A card's chat (T453, GET /api/card-chat, T451): its lines, oldest first. Rejects on a refusal or a lost link (the
+/** The Month screen's days (T471, GET /api/month): the 30 local days ending on `end`, worked out on the server from the
+ *  daily rows; or (T495) the calendar `month` (YYYY-MM). Asked once a page load for each `end` or month; a failed ask
+ *  is asked again at the next open. The preview build has the sample's (e2e/fixture/month-t471.json), moved to end
+ *  today, or on the month's last day. */
+const months = new Map<string, Promise<MonthReply>>();
+export function monthOf(end: string, month?: string): Promise<MonthReply> {
+  const key = month ?? end;
+  const had = months.get(key);
+  if (had) return had;
+  const asked: Promise<MonthReply> = DEMO
+    ? import('../e2e/fixture/month-t471.json').then(m => {
+      const sample = m.default as unknown as MonthReply;
+      return month ? sampleMonth(sample, month, end) : shiftMonth(sample, end);
+    })
+    : fetch(`/api/month?${month ? `month=${encodeURIComponent(month)}` : `end=${encodeURIComponent(end)}`}`, { signal: timeout(LOAD_TIMEOUT_MS) }).then(r => {
+      if (!r.ok) throw new Error(`the board answered ${r.status}`);
+      return r.json() as Promise<MonthReply>;
+    });
+  asked.catch(() => months.delete(key));
+  months.set(key, asked);
+  return asked;
+}
+
+/** A card's chat (T453, GET /api/card-chat, T451): its lines, oldest first, and its history (T503). Rejects on a refusal or a lost link (the
  *  chat says so and keeps what it had). The preview has the sample's (e2e/fixture/card-chats.json). */
-export async function cardChat(id: string): Promise<CardChatLine[]> {
+export async function cardChat(id: string): Promise<CardThread> {
   if (DEMO) {
-    const all = (await import('../e2e/fixture/card-chats.json')).default as unknown as { lines: Record<string, CardChatLine[]> };
-    return all.lines[id] ?? [];
+    const all = (await import('../e2e/fixture/card-chats.json')).default as unknown as { lines: Record<string, CardChatLine[]>; history?: Record<string, CardHistoryEntry[]> };
+    return { lines: all.lines[id] ?? [], history: all.history?.[id] ?? [] };
   }
   const p = project();
   const r = await fetch(`/api/card-chat?${p ? `project=${encodeURIComponent(p)}&` : ''}id=${encodeURIComponent(id)}`, { signal: timeout(LOAD_TIMEOUT_MS) });
   const reply = (await r.json()) as CardChatReply;
   if (!reply.ok) throw new Error(reply.error);
-  return Array.isArray(reply.lines) ? reply.lines : [];
+  return { lines: Array.isArray(reply.lines) ? reply.lines : [], history: Array.isArray(reply.history) ? reply.history : [] };
 }
+/** A card's thread and its history (T503): what cardChat brings. */
+export type CardThread = { lines: CardChatLine[]; history: CardHistoryEntry[] };

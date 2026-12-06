@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DialogBody } from './dialog';
 import { faint, muted } from './items';
 import { StatusLabel } from './ly1/status';
+import { releasingWords } from '../../core/board/release-words.mjs';
 import { ThinkingMark } from './ly1/ThinkingMark';
 import type { DeployState, Releases } from '../../core/types';
 import type { ReleaseView } from './release-lists';
@@ -105,7 +106,7 @@ export function ReleaseActions({ v, phase, onRelease, onKeepAdding, deploy, onDe
             <Button ref={confirm} size="md" variant="primary" className={GREEN} disabled={sending} onClick={() => void go()}>Release</Button>
             <Button size="md" variant="ghost" disabled={sending} onClick={() => setAsking(false)}>Cancel</Button>
           </>}
-          {step === 'releasing' && <p className={'type-body-sm releasing-line'}><ThinkingMark />Releasing {v.version}… the PM is tagging it.</p>}
+          {step === 'releasing' && <p className={'type-body-sm releasing-line'}><ThinkingMark />Releasing {v.version}… {releasingWords(v)}.</p>}
           {step === 'released' && <div className="w-full space-y-xs">
             <p className="type-body-sm inline-flex items-center gap-2xs text-[var(--color-success-fg)]"><Check size={16} aria-hidden />Released {v.version}</p>
             {/* once tagged, its deploy (T170) */}

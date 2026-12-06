@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import { FILL_MS, loopPath, STILL as BOARD_STILL, TUNNEL as BOARD_TUNNEL } from "../board/src/ly1/RingLoader";
-import { BEATS, INTRO_MS, introFrame, OFFSET, RIDE_OFFSET, STILL, TUNNEL } from "../site/app/ringIntro";
+import { BEATS, INTRO_MS, introFrame, OFFSET, RIDE_OFFSET, STILL, TUNNEL } from "../site/app/ring-intro";
 
 const css = fs.readFileSync(new URL("../site/app/globals.css", import.meta.url), "utf8");
 const boardCss = fs.readFileSync(new URL("../board/src/ly1/board.css", import.meta.url), "utf8");

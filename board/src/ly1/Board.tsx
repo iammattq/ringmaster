@@ -46,7 +46,7 @@ import { noticesFor } from '../notices';
 import { fits, IdeaActions, Thumbs, TodoFields } from './TodoDialog';
 import { DialogBody } from '../dialog';
 import { BrainstormMakes, FromQuestion, PickMark, QuestionActions } from './QuestionActions';
-import { CardChat, type CardAct, type ChatBrief } from './CardChat';
+import { CardChat, type CardAct, type ChatBrief, type Filed } from './CardChat';
 import { QuestionThread } from './QuestionThread';
 import { lastOf } from '../apply.mjs';
 import { PmStrip } from './PmLog';
@@ -533,8 +533,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const alone = state.progress?.alone ?? [];
   const progressBody = (
     <>
-      {/* the PM's strip (T137): its vitals and its last 5 status lines, no card shape */}
-      <PmStrip log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses}
+      {/* the PM's strip (T137): its vitals and its last 5 status lines, no card shape; the landing queue's line under them (T517) */}
+      <PmStrip log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} landing={state.landing} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses}
         onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} onSwitchHarness={board.switchPmHarness}
         onWatch={state.hidden?.includes(PM_WATCH) ? () => setWatching(PM_WATCH) : undefined} />
       {agents.map((a, i) => (
@@ -542,7 +542,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
           <AgentFace a={a} state={state} onOpenCard={openCard} category={categoryOf(a.ticket ?? undefined)} onWatch={state.hidden?.includes(a.who) ? () => setWatching(a.who) : undefined} />
         </TapCard>
       ))}
-      {alone.map((t, i) => <AloneCard key={t.id} t={t} stage={state.progress?.stages?.[t.id]} i={agents.length + i} category={categoryOf(t.id)} />)}
+      {alone.map((t, i) => <AloneCard key={t.id} t={t} stage={state.progress?.stages?.[t.id]} i={agents.length + i} category={categoryOf(t.id)} state={state} />)}
       {agents.length === 0 && alone.length === 0 && <p className="type-caption py-xs text-[var(--color-text-muted)]">Nobody's on anything.</p>}
     </>
   );
@@ -574,12 +574,15 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // the card chats (T453): their briefs on the state, their actions the board's
   const chats = state.cardChats as Record<string, ChatBrief> | undefined;
   const cardAct: CardAct = a => board.act(a as unknown as BoardAction);
+  // a Task or Idea card's own words, its chat's first message (T482)
+  const filedOf = (t: Todo): Filed => ({ id: t.id!, text: t.text, images: t.images, at: t.at });
   const shownAssessment = shownNote ? m.assessmentOf(shownNote.id!) : undefined;
   const assessing = !!shownAssessment && !shownAssessment.answer;
   const noteDialog = shownNote && (
     <StatusCardDialog id={'note-' + shownNote.id} open={noteHeld.open} onClose={closeNote} number={shownNote.id} kind={{ label: <StatusLabel status="todo" /> }}
       title={shownNote.text.split('\n')[0]} markers={[{ icon: Clock, label: <RelativeTime at={shownNote.at} />, title: 'parked ' + formatSpan(secondsSince(shownNote.at)) + ' ago' }]}>
       <CardChat key={'chat-' + shownNote.id} ids={[shownNote.id!]} chats={chats} act={cardAct} narrow={narrow} bodyClass="space-y-sm"
+        filed={filedOf(shownNote)}
         footer={noteHeld.gone ? <div data-dialog-actions><GoneNote why={ideaGone(shownNote, state)} /></div> : <IdeaActions ok={fits(draft) && !noteBusy} assessing={assessing} queue={() => noteAct(() => void m.queue(shownNote.id!, null))}
         assess={() => noteAct(() => void m.assess(shownNote.id!))} start={() => noteAct(() => void m.start(shownNote.id!))} drop={() => noteAct(() => void m.drop(shownNote.id!))} />}>
       <fieldset disabled={noteHeld.gone} className="contents">
@@ -644,7 +647,6 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
           {/* the PM stuck at a prompt (T171's alarm, T172): Restart anyway, after the same confirmation as the vitals' */}
           {stuckAlarm && <Button size="sm" variant="danger" onClick={() => { setForceRefused(''); setForcing(true); }}>Restart anyway</Button>}
           {/* Main is red (T156): Rerun runs the suite again as the designer (its words say Rerunning); off while a run is going */}
-          {shownAlarm.auto === 'suite' && <Button size="sm" variant="primary" disabled={!!shownAlarm.rerun} onClick={() => void m.rerun(shownAlarm.id)}>{shownAlarm.rerun ? 'Rerunning…' : 'Rerun'}</Button>}
           {shownAlarm.prep && <Button size="sm" variant="primary" disabled={!!shownAlarm.prep.asked} onClick={() => void m.prep(shownAlarm.id)}>Prep next release</Button>}
           {shownAlarm.dismiss !== false && <Button size="sm" variant="outline" onClick={() => { setOpenAlarm(null); void m.dismiss(shownAlarm.id); }}>Not now</Button>}
         </div>
@@ -656,7 +658,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const ticketDialog = shownTicket && (
     <StatusCardDialog id={'ticket-' + shownTicket.id} open={ticketHeld.open} onClose={() => setOpenTicket(null)} number={ticketNumber(shownTicket)} kind={{ label: <StatusLabel status="queued" /> }}
       title={shownTicket.text.split('\n')[0]} markers={[{ icon: Clock, label: <RelativeTime at={shownTicket.at} />, title: 'queued ' + formatSpan(secondsSince(shownTicket.at)) + ' ago' }]}>
-      <CardChat key={'chat-' + shownTicket.id} ids={[shownTicket.id!]} chats={chats} act={cardAct} narrow={narrow}
+      <CardChat key={'chat-' + shownTicket.id} ids={[shownTicket.id!]} chats={chats} act={cardAct} narrow={narrow} filed={filedOf(shownTicket)}
         footer={ticketHeld.gone ? <div data-dialog-actions><GoneNote why={ticketGone(shownTicket, state)} /></div> : (
       <div className="flex flex-wrap gap-3xs" data-dialog-actions>
         <Button size="sm" variant="primary" onClick={() => { setOpenTicket(null); void m.nudge(shownTicket.id!); }}>Nudge</Button>
@@ -709,6 +711,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       markers={[{ icon: Clock, label: <RelativeTime at={lastAt} />, title: (shownLast?.answer ? 'answered ' : 'responded ') + formatSpan(secondsSince(lastAt)) + ' ago' }]}>
       {/* the thread as a chat (T230), scrolling inside; the header, the actions and the reply box stay on screen (T69) */}
       <QuestionThread key={'thread-' + shownAnswer.id} q={shownAnswer} data-answer data-answer-scroll
+        saveConcept={shownAnswer.brainstorm && !shownAnswer.archived ? m.saveConcept : undefined}
         respond={shownAnswer.archived || shownAnswer.idea || shownAnswer.task || shownAnswer.study ? undefined : text => m.respond(shownAnswer.id, text)}
         makeTask={shownAnswer.brainstorm ? from => void m.makeTask(shownAnswer.id, from) : () => void m.makeTask(shownAnswer.id)}
         makes={shownAnswer.brainstorm ? msg => msg.from === 'you'
@@ -723,7 +726,9 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
         makeTask={from => void m.makeTask(shownAnswer.id, from)}
         makeStudy={() => void m.makeStudy(shownAnswer.id)}
         respond={text => m.respond(shownAnswer.id, text)}
-        close={async text => { const ok = await m.closeBrainstorm(shownAnswer.id, text); if (ok) setOpenAnswer(null); return ok; }} />
+        close={async text => { const ok = await m.closeBrainstorm(shownAnswer.id, text); if (ok) setOpenAnswer(null); return ok; }}
+        startReview={() => void m.startReview(shownAnswer.id)} raiseJobs={() => void m.raiseJobs(shownAnswer.id)}
+        summarize={() => void m.summarize(shownAnswer.id)} />
     </StatusCardDialog>
   ) : waitingDialog;
   const overlays = <>{g('dialog', m.dialog, true)}{tab === 'work' && g('Add', addMenu, true)}{g('Answer', answerDialog, true)}{g('Idea', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('Watch', <WatchPanel member={watching} onClose={() => setWatching(null)} />, true)}{DEBUG && <DebugOverlay />}</>;

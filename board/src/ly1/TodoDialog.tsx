@@ -19,8 +19,8 @@ const fmt = (n: number) => n.toLocaleString('en-CA');
 export const fits = (text: string) => text.trim().length <= TODO_MAX;
 /** The cap's line: the error past it, a quiet count near it, nothing otherwise. A question's cap is the same 2,000
  *  (core/board/questions.mjs MAX_QUESTION). */
-const capError = (text: string, noun: Noun) => { const n = text.trim().length; return n > TODO_MAX ? `This ${noun} is ${fmt(n)} characters; the most is ${fmt(TODO_MAX)}.` : ''; };
-const capCount = (text: string) => { const n = text.trim().length; return n > TODO_MAX * 0.9 && n <= TODO_MAX ? `${fmt(n)} / ${fmt(TODO_MAX)}` : ''; };
+export const capError = (text: string, noun: Noun) => { const n = text.trim().length; return n > TODO_MAX ? `This ${noun} is ${fmt(n)} characters; the most is ${fmt(TODO_MAX)}.` : ''; };
+export const capCount = (text: string) => { const n = text.trim().length; return n > TODO_MAX * 0.9 && n <= TODO_MAX ? `${fmt(n)} / ${fmt(TODO_MAX)}` : ''; };
 const muted = 'text-[var(--color-text-muted)]';
 const frame = 'h-24 w-32 rounded-[var(--radius-md)] border border-[var(--color-border-subtle)]';
 

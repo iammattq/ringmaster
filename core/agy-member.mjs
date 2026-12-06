@@ -553,7 +553,7 @@ export function hooksSum(file) {
 export const HOOKS_CHECK_MS = () => Number(process.env.AGY_HOOKS_CHECK_MS ?? 2000);
 
 /** Text every agy member's prompt ends with: what is different from the role file. */
-export const AGY_NOTE = "You run on Antigravity (agy), headless, one run at a time: your run ends when you stop. You have no SendMessage: report.sh done, question and blocked are how the PM hears (the harness passes them on), so skip the role's \"send the PM one line\". A PM reply resumes this same conversation. Don't edit .agents/ (the harness's hooks).";
+export const AGY_NOTE = "You run on Antigravity (agy), headless, one run at a time: your run ends when you stop. You have no SendMessage: report.sh done, question and blocked are how the PM hears (the harness passes them on), so skip the role's \"send the PM one line\". A PM reply resumes this same conversation. Don't edit .agents/ (the harness's hooks). You can't start a subagent: for the role's self-review before done, answer its three questions yourself, say so in the report's ## Self-review, and list what that leaves unchecked.";
 
 /** The prompt a run that ended with nothing reported gets, once, in the same run (T239). */
 export const UNREPORTED_PROMPT = "Your run ended without a report, so the PM hasn't heard from you and your slot reads free. Report now, in this run: if the task is finished, commit, write the report, then report.sh done; if you need something, report.sh question or report.sh blocked with what you need; if work is left, do it and then report. Read your last progress line first (git log -1, your inbox) to see where you were.";

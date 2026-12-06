@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The look gate. A `look` item on the designer's board must say what was checked and against what:
 //   branch      the branch the look shows
-//   verifiedAt  that branch's head commit when it was checked (a look goes stale when the branch moves on)
+//   verifiedAt  that branch's head commit when it was checked (a look goes stale when the branch moves on, except by
+//               merges of main whose conflict fix touches only conflicted files none of which the pictures show, T519)
 //   screenshot  a capture taken after that commit, not used by any other look
 //   target      the reference it was compared against (a path in the project, or a URL)
 // The PM adds looks only through this script; pm-guard blocks while any look fails, and the board hides failing ones.
@@ -78,13 +79,15 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import { LEDGER, PROJECT as REPO, QUEUE, STATE, lookAt, lookRow, needProject, rel, tidyLooks } from "./paths.mjs";
+import { LEDGER, PROJECT as REPO, QUEUE, STATE, lookAt, lookRow, needProject, projectPaths, rel, tidyLooks } from "./paths.mjs";
+import { lookConcepts } from "./concepts.mjs";
 import { briefPath, imageCardOf } from "./image-card.mjs";
-import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
+import { formatEntry, isUnknown, lineage, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { fileLink, isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { KINDS } from "./done.mjs";
 import { AREAS } from "./metrics-events.mjs";
 import { previewOf, published } from "./previews.mjs";
+import { mainMergedIn } from "./notices.mjs";
 import { stackRefusal } from "./stack.mjs";
 
 const SEEN = STATE + "/look-screenshots.json";
@@ -241,24 +244,36 @@ export function lookProblem(look, others = [], at = { root: REPO, seen: SEEN }) 
   for (const k of ["branch", "verifiedAt", "screenshot", "target"]) if (!look[k]) return `no ${k}`;
   const head = git("rev-parse", "--verify", "--quiet", `${look.branch}^{commit}`);
   if (!head) return `branch ${look.branch} not found`;
-  if (!head.startsWith(look.verifiedAt) || look.verifiedAt.length < 7) return `stale: ${look.branch} is at ${head.slice(0, 8)}, the look was checked at ${look.verifiedAt}`;
+  // the commit the pictures are held to: the head, or the checked head when main was merged in on it since (T519)
+  let shows = head;
+  if (!head.startsWith(look.verifiedAt) || look.verifiedAt.length < 7) {
+    const stale = `stale: ${look.branch} is at ${head.slice(0, 8)}, the look was checked at ${look.verifiedAt}`;
+    const m = look.verifiedAt.length >= 7 ? mainMergedIn(look.verifiedAt, head, "main", at.root) : null;
+    if (!m?.merges) return stale;
+    // the conflict fix stands unless it touches what the pictures show (the re-look test: board/ and, in ringmaster's
+    // tree, every file the page loads); in another project's tree, any file but a capture script
+    const page = pageFiles(at.root, head);
+    const pictured = m.fix.filter(f => page ? RENDERED.test(f) || page.has(f) : !CAPTURE.test(f));
+    if (pictured.length) return `${stale}: it merged main in, and the conflict fix touches ${listed(pictured)}, which the pictures show: take new pictures`;
+    shows = git("rev-parse", `${look.verifiedAt}^{commit}`);
+  }
   const shot = abs(look.screenshot);
   if (!fs.existsSync(shot)) return `screenshot ${look.screenshot} not found`;
-  const committed = Number(git("log", "-1", "--format=%ct", head)) * 1000;
+  const committed = Number(git("log", "-1", "--format=%ct", shows)) * 1000;
   // a re-look (T152) may reuse its earlier look's screenshot, or an older one, while nothing rendered changed since
   const re = look.relook?.base ? look.relook : null;
   const taken = fs.statSync(shot).mtimeMs;
   if (taken < committed) {
     // T366: in ringmaster's tree it still shows the head while nothing since its base touches a file the page loads
-    const page = re ? null : pageFiles(at.root, head);
+    const page = re ? null : pageFiles(at.root, shows);
     if (re) {
-      const why = relookProblem(look, head, at.root);
+      const why = relookProblem(look, shows, at.root);
       if (why) return why;
     } else if (page) {
-      const c = drawnSince(at.root, head, taken, page);
+      const c = drawnSince(at.root, shows, taken, page);
       if (c?.noBase) return `screenshot is older than every commit on ${look.branch}`;
       if (c) return `screenshot is older than ${c.sha} (${c.subject}), which touches ${listed(c.touched)}, a file the page loads`;
-    } else if (!captureOnlySince(at.root, head, taken)) return `screenshot is older than ${look.branch}'s head commit`;
+    } else if (!captureOnlySince(at.root, shows, taken)) return `screenshot is older than ${look.branch}'s head commit`;
   }
   if (others.some(o => o.id !== look.id && o.id !== re?.of && o.screenshot && abs(o.screenshot) === shot)) return "screenshot used by another look";
   const seen = readJson(at.seen, {})[digest(shot)];
@@ -481,6 +496,17 @@ export function prepareLook(json, { capture, relook, sizesDiffer, q = readJson(Q
   // phone size, plus a still when the link is a page (a WebGL page can render black on a phone, L-T116-boombox2)
   const img = imageCardOf(look);
   if (img) imageLook(look, img, { study });
+  // T509: the card's concepts (its brief's Concepts: line), each one's diff on the branch or the report's why; set here,
+  // never given
+  delete look.concepts;
+  const conceptsOn = look.branch ?? forDecide?.branch;
+  if (!study && conceptsOn) {
+    const concepts = lookConcepts(projectPaths(REPO), [...lineage({ ...look, branch: conceptsOn })], conceptsOn);
+    if (concepts.length) {
+      look.concepts = concepts;
+      console.log(`concepts: ${concepts.map(c => `${c.file} ${c.status}${c.intent ? " (design intent)" : ""}${c.changesEdited ? ", its Changes section edited on the branch (the PM writes those lines)" : ""}`).join("; ")}`);
+    }
+  }
   if (!study && !look.target && capture) {
     const before = beforeOf(capture);
     if (before) { look.target = before; console.log(`target: ${before} (the capture's -before.png)`); }

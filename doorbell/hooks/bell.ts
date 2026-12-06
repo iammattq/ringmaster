@@ -90,7 +90,7 @@ export function cardNotePhrase(b: CardNote): string {
 }
 /** The ringing line for a card-chat note (T452): a scope change, or a note on work in the PM's review. */
 function cardNoteLine(b: CardNote): string {
-  if (b.delivered === 'pm') return `Needs work from the card chat: the designer sent a note on ${b.id}, whose done ${b.member ? `(${b.member}'s) ` : ''}is in your review: "${b.text.trim()}".${b.scope ? ' It changes the brief: update it.' : ''} Fold it into the review: send it back with ringmaster reply --back${b.member ? ` ${b.member}` : ''} "<what to fix>", or say why not.`
+  if (b.delivered === 'pm') return `Needs work from the card chat: the designer sent a note on ${b.id}, whose done ${b.member ? `(${b.member}'s) ` : ''}is in your review: "${b.text.trim()}".${b.scope ? ' It changes the brief: update it.' : ''} Fold it into the review: send it back with ringmaster reply --back --why designer${b.member ? ` ${b.member}` : ''} "<what to fix>", or say why not.`
   return `The designer changed ${b.id}'s scope in its card chat and ${went(b)}: "${b.text.trim()}". Update the brief.`
 }
 
@@ -98,7 +98,7 @@ function cardNoteLine(b: CardNote): string {
  *  to do, and the images on T396's "Images:" line. Nothing is on the queue for it, so nothing is cleared. */
 function studyLine(b: Extract<Bell, { kind: 'study' }>): string {
   const card = b.card ? `${b.card}, ` : ''
-  const redo = b.card ? `Resume ${b.card}'s member with --back if its conversation is recorded, else re-brief ${b.card}` : 'Brief the study\'s next round'
+  const redo = b.card ? `Resume ${b.card}'s member with --back --why designer if its conversation is recorded, else re-brief ${b.card}` : 'Brief the study\'s next round'
   // a project study (T400) lives in its project's folder: the board copies it to the same address when opened, so
   // publishing it by hand would make a second copy
   const where = b.source
@@ -178,6 +178,7 @@ export function lineFor(b: Line, items: Record<string, ItemInfo> = {}, agy: Set<
     case 'run-verify-failed': return `The designer's Done on a run item didn't check out: ${b.text.trim()}. The step most likely didn't happen: look, then ask again or do it another way.`
     case 'study': return studyLine(b)
     case 'card-note': return cardNoteLine(b)
+    case 'concept': return `The designer saved a concept from ${b.question} on the board, as knowledge/${b.slug}.md (${b.where}). Run ringmaster concept save ${b.project} ${b.slug}: it writes the text they saved (concepts.json, draft ${b.id})${b.where === 'public' ? ` on the branch knowledge/${b.slug}, opens its PR and merges it once the checks pass (one concept file: no suite, D-T508save). Save is their go to merge that one file: no merge ask. If it refuses, or leaves the merge for later, say so to the designer.` : ' and commits it. If it refuses, say so to the designer.'}`
     case 'dismiss': return `The designer answered "Not now" to the board's alarm ${b.id} (${short(b.text)}): it stays hidden for this down spell and shows again only if it clears and comes back. Don't raise it again until then.`
   }
   // a kind a newer board writes and this doorbell doesn't know: said plainly, never dropped
@@ -230,11 +231,13 @@ export async function handled($: EngineInterface, p: Paths, bells: Bell[]): Prom
 
 /** The prompt for the lines read in one poll: one line as it is, several as a list. `extra`: lines of the harness's own
  *  (a routine answer's command that stopped, T85), after the bells'. */
-export function promptFor(bells: Line[], items: Record<string, ItemInfo> = {}, extra: string[] = [], agy: Set<string> = new Set()): string {
+export function promptFor(bells: Line[], items: Record<string, ItemInfo> = {}, extra: string[] = [], agy: Set<string> = new Set(), asks: string[] = []): string {
   const lines = [...bells.map(b => lineFor(b, items, agy)), ...extra]
-  if (lines.length <= 1) return lines[0] ?? ''
   const head = bells.some(b => b.kind === 'member') ? 'New for you:' : 'The designer, on the board:'
-  return head + '\n' + lines.map(l => '- ' + l.replace(/\n/g, '\n  ')).join('\n')
+  const list = (h: string, l: string[]) => (l.length <= 1 ? l[0] ?? '' : h + '\n' + l.map(x => '- ' + x.replace(/\n/g, '\n  ')).join('\n'))
+  // the asker's asks (T444) are the asker's, not the designer's: never filed under the board's head, they come after it
+  // on their own lines (several alone, as the PM's news)
+  return [list(head, lines), list('New for you:', asks)].filter(Boolean).join('\n\n')
 }
 
 /** The bell lines in a chunk of complete lines. A line of a kind this doorbell doesn't know is kept (lineFor says it
@@ -245,9 +248,10 @@ export function parse(chunk: string): Bell[] {
     if (!line.trim()) continue
     try {
       const b = JSON.parse(line) as Bell
-      const known = ['answer', 'next', 'start', 'cancel', 'move', 'edit', 'dismiss', 'member', 'nudge', 'question', 'release-prep', 'release-go', 'deploy-go', 'held-merge', 'study', 'run-verify-failed', 'card-note'].includes(b?.kind)
+      const known = ['answer', 'next', 'start', 'cancel', 'move', 'edit', 'dismiss', 'member', 'nudge', 'question', 'release-prep', 'release-go', 'deploy-go', 'held-merge', 'study', 'run-verify-failed', 'card-note', 'concept'].includes(b?.kind)
       const ok = b?.kind === 'member' ? typeof b.who === 'string' && typeof b.text === 'string'
         : b?.kind === 'study' ? typeof b.name === 'string' && typeof b.text === 'string' && typeof b.url === 'string'
+        : b?.kind === 'concept' ? typeof b.slug === 'string' && typeof b.project === 'string' && typeof b.text === 'string'
         : (!['answer', 'edit', 'dismiss', 'nudge', 'question', 'release-prep', 'run-verify-failed', 'card-note'].includes(b?.kind) || typeof (b as { id?: unknown }).id === 'string') && typeof (b as { text?: unknown }).text === 'string'
       if (b && typeof b.kind === 'string' && (!known || ok)) out.push(b)
     } catch { /* a broken line: skipped, never rung */ }
@@ -293,6 +297,50 @@ export async function freshAnswers($: EngineInterface, p: Paths, bells: Bell[]):
     return !(cleared.has(b.id) || rung[b.id] === text || pending.get(b.id) === text)
   })
 }
+// The asker's asks of the PM (T444, D-askerring): the asker (core/asker.mjs) appends {at, kind: "ask", id, thread, text}
+// to asker-asks.jsonl and waits up to ASK_WAIT_MS for a {kind: "reply"} line. An open ask rings the PM on the doorbell's
+// first poll with the PM idle, as a line of the harness's own, instead of waiting for the 10-minute check-in. A hooks
+// module can't load core/asker.mjs (runtime-load.test.ts), so openAsks is read here the same way. Each ask rung is kept
+// in the rung record (bell-rung.json) under askKey, "ask <id> <at>", with its text, so it rings once, across polls, a
+// reload and a restart; the check-in (core/checkin.mjs) leaves out an ask it finds there.
+/** core/asker.mjs ASK_WAIT_MS: an ask older than this is closed (the asker answered without it). */
+export const ASK_WAIT_MS = 30 * 60_000
+export type Ask = { at: string; kind: 'ask' | 'reply'; id: string; thread?: string; text: string }
+/** An ask's key in the rung record (core/checkin.mjs reads the same key). */
+export const askKey = (a: Pick<Ask, 'id' | 'at'>) => `ask ${a.id} ${a.at}`
+/** The asks with no reply yet, oldest first (core/asker.mjs openAsks). */
+export async function openAsks($: EngineInterface, p: Paths, now: number): Promise<Ask[]> {
+  if (!p.asks) return []
+  let text = ''
+  try { text = await $.fs.read(p.asks) } catch { return [] }
+  const all: Ask[] = []
+  for (const l of text.split('\n')) {
+    if (!l.trim()) continue
+    try {
+      const a = JSON.parse(l) as Ask
+      if (a && typeof a.id === 'string' && typeof a.at === 'string' && typeof a.text === 'string') all.push(a)
+    } catch { /* a broken line: skipped */ }
+  }
+  return all.filter(a => a.kind === 'ask' && now - Date.parse(a.at) < ASK_WAIT_MS
+    && !all.some(r => r.kind === 'reply' && r.id === a.id && Date.parse(r.at) >= Date.parse(a.at)))
+}
+/** What the PM reads for an open ask: in plain words, never starting with the id. A card chat's ask (T451: its id is
+ *  the card's) names the card; a board question's, the question. */
+export function askLine(a: Ask): string {
+  const what = /^Q\d+$/.test(a.id) ? `the designer's question ${a.id}` : `the designer's message in the chat on ${a.id}`
+  const t = a.text.trim()
+  return `The asker needs you to answer ${what}: ${t}${/[.?!]$/.test(t) ? '' : '.'} Reply with ringmaster reply asker ${a.id} "<answer>".`
+}
+/** The open asks not rung yet, as lines to ring, each marked rung (`keys`: unmarked again if the prompt is refused). */
+export async function freshAsks($: EngineInterface, p: Paths): Promise<{ lines: string[]; keys: string[] }> {
+  const open = await openAsks($, p, await $.clock.now())
+  if (!open.length) return { lines: [], keys: [] }
+  const rung = await readRec<Rung>($, p.rung, {})
+  const fresh = open.filter(a => !(askKey(a) in rung) && a.text.trim())
+  await markRung($, p, fresh.map(a => [askKey(a), a.text.trim()] as [string, string]))
+  return { lines: fresh.map(askLine), keys: fresh.map(askKey) }
+}
+
 /** The title and rec of each queue item an answer names, and whether it's a look, from decisions.json (`q`). */
 function itemsFor(q: Record<string, unknown>, bells: Bell[]): Record<string, ItemInfo> {
   const ids = new Set(bells.filter(b => b.kind === 'answer').map(b => (b as { id: string }).id))
@@ -357,16 +405,20 @@ export async function pollBell($: EngineInterface, p: Paths) {
     // a line the PM has already dealt with (T223): a digest phrase, no wake
     const { rest: waking, phrases } = await handled($, p, left.filter(b => !quiet(b)))
     await addDigest($, p, phrases)
+    // an open ask of the asker's (T444) rings here too, on the first idle poll: never mid-turn, as a routine act
     const ring = pmIdle() ? await runPending($, p) : []
+    const asks = pmIdle() ? await freshAsks($, p) : { lines: [], keys: [] }
     // the check-in timer rings only when nothing else does this poll (it comes on a later one), and is worked out only
     // while the PM is idle (T362): mid-turn its stamps are the turn before's, so the item the PM was handling right then
     // rang the moment it stopped. A check-in due meanwhile runs on the first idle poll
-    const prompt = promptFor(waking, itemsFor(queue, waking), ring, await agyMembers($, p, waking)) || (pmIdle() ? await checkinDue($, p) : '')
+    const prompt = promptFor(waking, itemsFor(queue, waking), ring, await agyMembers($, p, waking), asks.lines) || (pmIdle() ? await checkinDue($, p) : '')
     if (prompt) {
       const d = await claimDigest($, p)
       out = true
       void $.prompt.submit({ text: d.line ? `${prompt}\n\n${d.line}` : prompt, asUser: true })
-        .then(() => settleDigest($, p, d, true), () => settleDigest($, p, d, false)).finally(() => { out = false })
+        // a refused prompt: its digest phrases given back, and its asks unmarked, so they ring on a later poll
+        .then(() => settleDigest($, p, d, true), () => Promise.all([settleDigest($, p, d, false), markRung($, p, asks.keys.map(k => [k, ''] as [string, string]))]))
+        .finally(() => { out = false })
       return
     }
     const q = nextQuestion($, await $.clock.now())

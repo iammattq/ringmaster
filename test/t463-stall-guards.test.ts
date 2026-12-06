@@ -21,7 +21,7 @@ describe("reply --back: the member must be on the card it names (T463 step 1)", 
     inbox("eng1", { at: "2026-12-05T14:42:09Z", kind: "done", text: "T450: security review", branch: "t450-security-review" },
       { at: "2026-12-05T14:56:36Z", kind: "progress", text: "T452 started", branch: "t452-card-chat-notes" });
     opened({ eng1: { session: "s2", branch: "t452-card-chat-notes", task: "T452.md", at: 2 } }, { eng1: [{ session: "s1", branch: "t450-security-review", task: "T450.md", at: 1 }] });
-    const r = reply("--back", "eng1", "T450 round 2: run the whole PC suite");
+    const r = reply("--back", "--why", "review", "eng1", "T450 round 2: run the whole PC suite");
     expect(r.status).toBe(2);
     // its Claude runs, so the remedy is its done, not --branch (refused for a running member)
     expect(r.stderr).toContain("eng1 is on t452-card-chat-notes (T452), not t450-security-review: name the member that holds t450-security-review, or send it back once eng1 has reported done (then --branch t450-security-review resumes it there)");
@@ -31,7 +31,7 @@ describe("reply --back: the member must be on the card it names (T463 step 1)", 
   it("on the card's branch it goes through, tagged with that branch", () => {
     inbox("eng1", { at: "2026-12-05T14:42:09Z", kind: "done", text: "T449: x", branch: "t449-x" });
     opened({ eng1: { session: "s2", branch: "t450-security-review", task: "T450.md", at: 2 } });
-    const r = reply("--back", "eng1", "T450 round 2: fix it");
+    const r = reply("--back", "--why", "review", "eng1", "T450 round 2: fix it");
     expect(r.status, r.stderr).toBe(0);
     expect(inboxLines("eng1").at(-1)).toMatchObject({ kind: "answer", back: true, branch: "t450-security-review" });
   });
@@ -39,7 +39,7 @@ describe("reply --back: the member must be on the card it names (T463 step 1)", 
   it("a send-back naming no card keeps today's behaviour", () => {
     inbox("eng1", { at: "2026-12-05T14:42:09Z", kind: "done", text: "T450: x", branch: "t450-security-review" });
     opened({ eng1: { session: "s2", branch: "t452-card-chat-notes", task: "T452.md", at: 2 } });
-    const r = reply("--back", "eng1", "round 2: fix the test");
+    const r = reply("--back", "--why", "review", "eng1", "round 2: fix the test");
     expect(r.status, r.stderr).toBe(0);
     expect(inboxLines("eng1").at(-1)).toMatchObject({ back: true, branch: "t450-security-review" });
   });
@@ -50,7 +50,7 @@ describe("reply --back: the member must be on the card it names (T463 step 1)", 
     opened({ eng1: { session: "s2", branch: "feature/t460-t450-x", task: "T460.md", at: 2 } });
     write(data("decisions.json"), { decide: [{ id: "D-T450sb1", title: "T450: send back?" }] });
     write(data("decisions-answers.json"), { "D-T450sb1": "Send it back: fix" });
-    const r = reply("--back", "eng1", "T450 round 2: fix");
+    const r = reply("--back", "--why", "review", "eng1", "T450 round 2: fix");
     expect(r.status, r.stderr).toBe(0);
     const backs = fs.readFileSync(data("metrics/events.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(e => e.kind === "back");
     expect(backs.map(e => [e.code, e.approval, e.branch])).toEqual([["T450", "D-T450sb1", "feature/t460-t450-x"]]);
@@ -59,7 +59,7 @@ describe("reply --back: the member must be on the card it names (T463 step 1)", 
   it("--branch to a member whose Claude runs on another branch is refused", () => {
     inbox("eng1", { at: "2026-12-05T14:42:09Z", kind: "done", text: "T450: x", branch: "t450-security-review" });
     opened({ eng1: { session: "s2", branch: "t452-card-chat-notes", task: "T452.md", at: 2 } });
-    const r = reply("--back", "--branch", "t450-security-review", "eng1", "fix it");
+    const r = reply("--back", "--why", "review", "--branch", "t450-security-review", "eng1", "fix it");
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("eng1 is working on t452-card-chat-notes (T452) now, not t450-security-review");
   });

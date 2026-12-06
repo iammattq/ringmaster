@@ -1,18 +1,20 @@
-// The board's add menu (T259, D-T259menu): one round button at the bottom-right, levain's FabMenu, that holds Ask, New
-// task and Save for later (T406 step 3; before it New task, New idea, New question and New brainstorm) and slides to
-// each one's form. It replaces T251's Add task, T23's Add idea and T49's
-// Ask dialogs and their New buttons in Ideas. Each form keeps its draft (and its images) as those dialogs did: per
-// project, through a close and a reload, until it's sent. The fill is the designer's, passed here, not a levain token:
-// dark, the word mark's cream with a dark brown mark; light, a soft blue with black. Open, the panel keeps it (levain
-// v0.14.0's openFill, round 4), its list and forms in light mode's colours (openScheme: the cream is light in a dark page).
-import { Button, FabMenu, Popover, type FabMenuColor, type FabMenuItem } from '@levain/ui-react';
+// The board's + window (T482, D-plustabs; before it T259's menu, D-T259menu): one round button at the bottom-right,
+// levain's FabMenu, that opens one panel: Ask · Task · Idea tabs over one box (levain's ChatInput). The designer types
+// (images as before), picks a tab and sends: Ask files a question, Task queues a card (with its model and effort pick),
+// Idea saves it to Later. Each tab keeps its draft (and its images) per project, through a close and a reload, until
+// it's sent; switching to a tab whose draft is empty carries what's typed there. The fill is the designer's, passed
+// here, not a levain token: dark, the word mark's cream with a dark brown mark; light, a soft blue with black. Open, the
+// panel keeps it (levain v0.14.0's openFill, round 4), its contents in light mode's colours (openScheme: the cream is
+// light in a dark page).
+import { Button, ChatInput, FabMenu, Popover, SegmentedControl, type FabMenuColor, type FabMenuItem } from '@levain/ui-react';
 import { Check, ChevronDown } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Effort, PmConfig, PmVitals, Todo } from '../../../core/types';
+import { IMAGE } from '../api';
 import { useDraft } from '../update';
 import { BrainstormIcon, StatusIcon } from './status';
 export { BrainstormIcon };
-import { fits, TodoFields, type Noun } from './TodoDialog';
+import { capCount, capError, fits, ImageField, type Noun } from './TodoDialog';
 
 export const FILL: FabMenuColor = { dark: '#f5e9cf', light: '#dce5f6' };
 export const FILL_TEXT: FabMenuColor = { dark: '#2b2418', light: '#000000' };
@@ -337,108 +339,200 @@ function ModelEffortPicker({
 type Send = (text: string, images: string[], pick?: TaskPick) => Promise<boolean>;
 const imagesOf = (raw: string) => { try { const l = JSON.parse(raw || '[]'); return Array.isArray(l) ? (l as string[]) : []; } catch { return []; } };
 
-/** One form: its fields with their draft, a line on where it goes, and its send button. Sent, the draft goes once it's in
- *  (a lost one stays, T173) and the menu closes. */
-function Form({ project, id, noun, note, verb, send, done, menuOpen, preset, taken, onText, pm, pmConfig }: { project: string; id: string; noun: Noun; note?: string; verb: string; send: Send; done: () => void; menuOpen: boolean; preset?: Preset; taken?: (n: number) => void; onText?: (text: string) => void; pm?: PmVitals | null; pmConfig?: PmConfig }) {
-  const [text, setText, clearText] = useDraft(project, id);
-  // the draft as it stands, told to the caller (Ask drops a study's brainstorm mark once its text is gone)
-  useEffect(() => { onText?.(text); }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
-  // a study's New task, New brainstorm or New idea (T400): its line goes into the draft, after what's there, once (the
-  // menu keeps which it has given: this form unmounts when it closes)
-  useEffect(() => {
-    if (!preset || (preset.noun === 'brainstorm' ? 'question' : preset.noun) !== noun) return;
-    taken?.(preset.n);
-    if (!text.includes(preset.text)) setText(text.trim() ? `${text.trimEnd()}\n\n${preset.text}` : preset.text);
-  }, [preset, noun, text, setText, taken]);
-  const [imagesRaw, setImagesRaw, clearImages] = useDraft(project, id + '-images');
+/** The + window's tabs (T482, D-plustabs): Ask, Task, Idea. Each keeps its draft under the key its form had (T259):
+ *  `add-question`, `add-task`, `add-todo`, with `-images` (and Task's `-pick`). */
+export type Tab = 'question' | 'task' | 'idea';
+export const TABS: readonly { id: Tab; label: string; draft: string; noun: Noun; verb: string; placeholder: string }[] = [
+  { id: 'question', label: 'Ask', draft: 'add-question', noun: 'question', verb: 'Ask', placeholder: 'Ask about the work. Paste a screenshot to attach it.' },
+  { id: 'task', label: 'Task', draft: 'add-task', noun: 'task', verb: 'Queue', placeholder: "What's the task? Paste a screenshot to attach it." },
+  { id: 'idea', label: 'Idea', draft: 'add-todo', noun: 'idea', verb: 'Save', placeholder: "What's the idea? Paste a screenshot to attach it." },
+];
+const isTab = (v: string): v is Tab => TABS.some(t => t.id === v);
+
+/** The line under the box: where it goes. */
+export const ASK_NOTE = 'Answered in Your work, without acting on it. Past two turns, the thread moves to Brainstorms.';
+export const NOTE: Record<Tab, string> = { question: ASK_NOTE, task: 'It goes straight to Queued, for the PM to brief.', idea: 'It waits in Later, under the column.' };
+const BRAINSTORM_NOTE = 'Starts a brainstorm, in Brainstorms.';
+
+/** A tab's draft: its text and images. */
+export type Draft = { text: string; images: string[] };
+const empty = (d: Draft) => !d.text.trim() && !d.images.length;
+/** Switching tabs (T482, the PM's answer): what's typed goes with the designer to a tab whose draft is empty (they typed
+ *  first, then picked where it goes); a tab with its own draft shows that one, and what's typed stays where it was. */
+export const carries = (from: Draft, to: Draft) => !empty(from) && empty(to);
+
+/** One tab's draft, kept per project through a close and a reload until it's sent. */
+function useTabDraft(project: string, key: string) {
+  const [text, setText, clearText] = useDraft(project, key);
+  const [imagesRaw, setImagesRaw, clearImages] = useDraft(project, key + '-images');
   const images = imagesOf(imagesRaw);
-  const [pickRaw, setPickRaw, clearPick] = useDraft(project, id + '-pick');
-  const defaultPick = noun === 'task' ? defaultTaskPick(pm, pmConfig) : {};
-  const pick = pickRaw ? parsePickDraft(pickRaw) : defaultPick;
-  const [busy, setBusy] = useState(false);
-  const ok = !!text.trim() && fits(text) && !busy;
-  const submit = () => {
-    if (!ok) return;
-    const sentPick = noun === 'task' && hasPick(pick) ? pick : undefined;
-    void send(text.trim(), images, sentPick).then(sent => { if (sent) { clearText(); clearImages(); if (noun === 'task') clearPick(); } });
-    done();
-  };
-  return (
-    <div className="space-y-sm" data-add-form={noun}>
-      {note && <p className="type-body-sm text-[var(--color-text-muted)]">{note}</p>}
-      <TodoFields noun={noun} id={id + '-text'} text={text} onText={setText} onSubmit={submit}
-        images={images} onImages={im => setImagesRaw(im.length ? JSON.stringify(im) : '')} onBusy={setBusy} />
-      <div className="flex flex-wrap items-center justify-between gap-2xs" data-dialog-actions>
-        <Button size="sm" variant="primary" disabled={!ok} onClick={submit}>{verb}</Button>
-        {noun === 'task' && (
-          <ModelEffortPicker id={id + '-pick'} pick={pick} defaultAgent={defaultPick.agent} onChange={p => setPickRaw(serializePickDraft(p))} menuOpen={menuOpen} />
-        )}
-      </div>
-    </div>
-  );
+  const setImages = (im: string[]) => setImagesRaw(im.length ? JSON.stringify(im) : '');
+  return { text, setText, images, setImages, clear: () => { clearText(); clearImages(); } };
 }
 
 const TaskIcon = () => <StatusIcon status="queued" decorative />;
-const IdeaIcon = () => <StatusIcon status="todo" decorative />;
-const QuestionIcon = () => <StatusIcon status="ask" decorative />;
 
 /** A form opened with text in it (T400: a study's New task, New brainstorm or New idea); `n` tells one press from the next. */
 export type Preset = { noun: 'task' | 'idea' | 'brainstorm'; text: string; n: number };
-/** The menu's item for each preset noun. */
-const ITEM_OF: Record<Preset['noun'], string> = { task: 'task', idea: 'idea', brainstorm: 'question' };
-
-/** The Ask note: where a thread goes. */
-export const ASK_NOTE = 'Answered in Your work, without acting on it. Past two turns, the thread moves to Brainstorms.';
+/** The tab each preset noun opens (a brainstorm is Ask's, marked a brainstorm). */
+export const TAB_OF: Record<Preset['noun'], Tab> = { task: 'task', idea: 'idea', brainstorm: 'question' };
 
 /**
- * Ask's form (T406 step 3): New question's draft (`add-question`), sent as a question. A study's New brainstorm (T400)
- * puts its line in this draft and marks the draft a brainstorm (`add-question-kind`), so that one starts in Brainstorms
- * as it did from New brainstorm.
+ * The + window's one panel (T482): the tabs, then one box (levain's ChatInput) with the tab's draft, its images and, on
+ * Task, the model and effort pick; under it, where it goes. Each tab's box stays mounted (hidden and inert off its tab,
+ * so a paste goes to the one in view). Ask's draft can be marked a brainstorm by a study's New brainstorm (T400:
+ * `add-question-kind`), so that one starts in Brainstorms; the mark goes once its text does. Sent, the draft goes once
+ * it's in (a lost one stays, T173) and the window closes.
  */
-function AskForm({ project, ask, brainstorm, done, menuOpen, preset, taken }: { project: string; ask: Send; brainstorm: Send; done: () => void; menuOpen: boolean; preset?: Preset; taken?: (n: number) => void }) {
+function AddPanel({ project, addTask, addIdea, ask, brainstorm, done, menuOpen, preset, pm, pmConfig }: {
+  project: string; addTask: Send; addIdea: Send; ask: Send; brainstorm: Send; done: () => void; menuOpen: boolean; preset?: Preset; pm?: PmVitals | null; pmConfig?: PmConfig
+}) {
+  const drafts: Record<Tab, ReturnType<typeof useTabDraft>> = {
+    question: useTabDraft(project, 'add-question'),
+    task: useTabDraft(project, 'add-task'),
+    idea: useTabDraft(project, 'add-todo'),
+  };
+  // the tab last used opens next time
+  const [tabRaw, setTabRaw] = useDraft(project, 'add-tab');
+  const tab: Tab = isTab(tabRaw) ? tabRaw : 'question';
+  // the brainstorm mark (T400) goes where its text goes: 'brainstorm' on Ask, 'brainstorm:<tab>' while carried elsewhere
   const [kind, setKind, clearKind] = useDraft(project, 'add-question-kind');
-  useEffect(() => { if (preset?.noun === 'brainstorm') setKind('brainstorm'); }, [preset, setKind]);
-  const send: Send = (text, images) => (kind === 'brainstorm' ? brainstorm : ask)(text, images).then(ok => { if (ok) clearKind(); return ok; });
-  // the mark goes with the study's line: a draft emptied (by hand, or left empty as the menu closes: the draft is what
-  // stays) is a plain question again. The preset's line lands before its mark is set, so a fresh preset keeps it
-  const dropped = (text: string) => { if (!text.trim() && kind) clearKind(); };
-  return <Form project={project} id="add-question" noun="question" note={kind === 'brainstorm' ? 'Starts a brainstorm, in Brainstorms.' : ASK_NOTE} verb="Ask" send={send} done={done} menuOpen={menuOpen} preset={preset} taken={taken} onText={dropped} />;
-}
+  const marked = kind === 'brainstorm';
+  const [pickRaw, setPickRaw, clearPick] = useDraft(project, 'add-task-pick');
+  const defaultPick = defaultTaskPick(pm, pmConfig);
+  const pick = pickRaw ? parsePickDraft(pickRaw) : defaultPick;
+  // what's on screen now, for a lost send's reply (T498)
+  const latest = useRef({ drafts, pickRaw, kind });
+  latest.current = { drafts, pickRaw, kind };
+  // an image on its way, per tab: that tab's send waits for it, and its words don't move until it lands
+  const [busy, setBusy] = useState<Record<Tab, boolean>>({ question: false, task: false, idea: false });
+  const busyOn = (t: Tab) => (b: boolean) => setBusy(x => (x[t] === b ? x : { ...x, [t]: b }));
+  const root = useRef<HTMLDivElement>(null);
+  const pointer = useRef(false);
+  const focusBox = (t: Tab) => requestAnimationFrame(() => root.current?.querySelector<HTMLTextAreaElement>(`#${TABS.find(x => x.id === t)!.draft}-text`)?.focus());
 
-/** The menu. `project` keys the drafts (another project's board closes it; its drafts are its own). `preset` (T400) opens
- *  it on that form with the text added to its draft: levain's FabMenu opens on its list (it has no prop for a level), so
- *  the form's row is pressed once the panel is up. */
+  // levain's ChatInput sizes its box to its words as they change; one sized while its tab was hidden (display: none,
+  // no height to read: a carry, a preset, a draft from before) keeps one line. Shown, it's sized again, as ChatInput
+  // does it (up to about five lines). A design-system gap: ChatInput doesn't size itself on being shown.
+  useLayoutEffect(() => {
+    const box = root.current?.querySelector<HTMLTextAreaElement>(`#${TABS.find(x => x.id === tab)!.draft}-text`);
+    if (!box) return;
+    box.style.height = 'auto';
+    box.style.height = `${Math.min(box.scrollHeight, 120)}px`;
+  }, [tab]);
+
+  const choose = (to: Tab) => {
+    if (to === tab) return;
+    const from = drafts[tab], into = drafts[to];
+    if (!busy[tab] && carries(from, into)) {
+      into.setText(from.text); into.setImages(from.images); from.clear();
+      const at = (t: Tab) => (t === 'question' ? 'brainstorm' : `brainstorm:${t}`);
+      if (kind && kind === at(tab)) setKind(at(to));
+    }
+    setTabRaw(to);
+    // a tap on a tab puts the designer back in the box (they typed, then picked where it goes); the arrows keep the tabs
+    if (pointer.current) focusBox(to);
+    pointer.current = false;
+  };
+
+  // a study's New task, New brainstorm or New idea (T400): its tab, its line added to that tab's draft, once a press
+  const given = useRef(0);
+  useEffect(() => {
+    if (!preset || given.current === preset.n) return;
+    given.current = preset.n;
+    const t = TAB_OF[preset.noun], d = drafts[t];
+    setTabRaw(t);
+    if (!d.text.includes(preset.text)) d.setText(d.text.trim() ? `${d.text.trimEnd()}\n\n${preset.text}` : preset.text);
+    if (preset.noun === 'brainstorm') setKind('brainstorm');
+  }, [preset]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the mark goes with the study's line: carried, it follows (above); a box emptied by hand, or sent, clears only its own mark
+  const typed = (t: Tab, v: string) => { drafts[t].setText(v); if (kind && !v.trim() && kind === (t === 'question' ? 'brainstorm' : `brainstorm:${t}`)) clearKind(); };
+
+  const submit = (t: Tab) => {
+    const d = drafts[t];
+    const text = d.text.trim();
+    if (!text || !fits(text) || busy[t]) return;
+    const images = d.images;
+    const sending = t === 'task' ? addTask(text, images, hasPick(pick) ? pick : undefined)
+      : t === 'idea' ? addIdea(text, images)
+      : (marked ? brainstorm : ask)(text, images);
+    const mine = t === 'question' ? marked : kind === `brainstorm:${t}`;
+    // gone at once (T498): a clear on the reply wiped a next draft begun meanwhile, its image too. A lost send (T173)
+    // comes back, its pick and mark too unless new ones were made; into a tab with a new draft, its words go above that
+    // draft's and its images join them within the cap (what you typed is kept: connection.ts lostLine)
+    const lost = d.text.trim(), was = pickRaw, marks = kind;
+    d.clear(); if (t === 'task') clearPick(); if (mine) clearKind();
+    void sending.then(sent => {
+      if (sent) return;
+      const now = latest.current, into = now.drafts[t];
+      into.setText(into.text.trim() ? `${lost}\n\n${into.text}` : lost);
+      const room = IMAGE.most - into.images.length;
+      into.setImages([...images.filter(im => !into.images.includes(im)).slice(0, Math.max(0, room)), ...into.images]);
+      if (t === 'task' && was && !now.pickRaw) setPickRaw(was);
+      if (mine && !now.kind) setKind(marks);
+    });
+    done();
+  };
+
+  return (
+    <div ref={root} className="flex flex-col gap-sm" data-add-panel={tab}
+      onKeyDown={e => { if (e.key === 'Escape' && !e.defaultPrevented && root.current?.contains(e.target as Node)) { e.preventDefault(); done(); } }}>
+      {/* Escape in the panel closes the window (it has no list to step back to); one in the model popover (a portal,
+          its events still bubble here through React) is the popover's */}
+      <div onPointerDown={() => { pointer.current = true; }}>
+        <SegmentedControl id={`add-tabs-${project}`} aria-label="File it as" size="sm" fullWidth value={tab}
+          onChange={v => { if (isTab(v)) choose(v); }} options={TABS.map(t => ({ value: t.id, label: t.label }))} data-add-tabs="" />
+      </div>
+      {TABS.map(t => {
+        const d = drafts[t.id], here = t.id === tab;
+        const note = t.id === 'question' && marked ? BRAINSTORM_NOTE : NOTE[t.id];
+        const error = capError(d.text, t.noun);
+        return (
+          <div key={t.id} className="flex flex-col gap-sm" data-add-form={t.noun} hidden={!here} inert={!here || undefined}>
+            <ChatInput id={t.draft + '-text'} aria-label={t.label} placeholder={t.placeholder} submitLabel={t.verb} data-add-input=""
+              value={d.text} onChange={e => typed(t.id, e.target.value)} onSubmit={() => submit(t.id)}
+              error={error || undefined} helperText={capCount(d.text) || note} />
+            <div className="flex flex-wrap items-start justify-between gap-2xs">
+              <ImageField images={d.images} onImages={d.setImages} onBusy={busyOn(t.id)} holds={FIELD_HOLDS[t.noun]} recordings={t.noun !== 'question'} />
+              {t.id === 'task' && (
+                <ModelEffortPicker id={t.draft + '-pick'} pick={pick} defaultAgent={defaultPick.agent} onChange={p => setPickRaw(serializePickDraft(p))} menuOpen={menuOpen} />
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+const FIELD_HOLDS: Record<Noun, string> = { question: 'A question', task: 'A task', idea: 'An idea', brainstorm: 'A brainstorm' };
+
+/** The + window (T482, D-plustabs): the round button opens one panel, Ask · Task · Idea over one box. levain's FabMenu
+ *  opens on a list (it has no single-panel mode: a design-system gap), so the window is its one item, pressed as the
+ *  panel comes up, and that item's back row is hidden (board.css). `project` keys the drafts (another project's board
+ *  closes it; its drafts are its own). `preset` (T400) opens it on that tab with the text added to its draft. */
 export function AddMenu({ project, addTask, addIdea, ask, brainstorm, preset, pm, pmConfig }: { project: string; addTask: Send; addIdea: Send; ask: Send; brainstorm: Send; preset?: Preset; pm?: PmVitals | null; pmConfig?: PmConfig }) {
   const [open, setOpenRaw] = useState(false);
   useEffect(() => { setOpenRaw(false); }, [project]);
-  // T406 step 3 (Q602): the menu opens on Ask, its box focused, so a quick ask is one tap; its back arrow shows the list
-  // (New task, Save for later). levain's FabMenu opens on its list (no prop for a level), so Ask's row is pressed once
-  // the panel is up, as a preset's is
-  const setOpen = (on: boolean) => {
-    setOpenRaw(on);
-    // only from the list: a row already pressed (a quick tap, a preset) keeps its form
-    if (on) requestAnimationFrame(() => {
-      const menu = document.querySelector<HTMLElement>('[data-fab-menu]');
-      if (menu?.dataset.open === 'true' && menu.dataset.level === 'list') menu.querySelector<HTMLElement>('[data-fab-item="question"]')?.click();
+  /** Into the panel once it's up: its one row pressed, then the tab's box focused (FabMenu focuses the first control, the tabs). */
+  const enter = () => requestAnimationFrame(() => {
+    const menu = document.querySelector<HTMLElement>('[data-fab-menu]');
+    if (menu?.dataset.open !== 'true') return;
+    if (menu.dataset.level === 'list') menu.querySelector<HTMLElement>('[data-fab-item="add"]')?.click();
+    requestAnimationFrame(() => {
+      const tab = menu.querySelector<HTMLElement>('[data-add-panel]')?.dataset.addPanel;
+      const draft = TABS.find(t => t.id === tab)?.draft ?? 'add-question';
+      menu.querySelector<HTMLTextAreaElement>(`#${draft}-text`)?.focus();
     });
-  };
-  // the last preset a form took: a later open of that form (a draft sent, a new one started) starts without it
-  const [given, setGiven] = useState(0);
-  const live = preset && preset.n !== given ? preset : undefined;
+  });
+  const setOpen = (on: boolean) => { setOpenRaw(on); if (on) enter(); };
   useEffect(() => {
     if (!preset) return;
     setOpenRaw(true);
-    const f = requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-fab-menu] [data-fab-item="${ITEM_OF[preset.noun]}"]`)?.click());
-    return () => cancelAnimationFrame(f);
-  }, [preset]);
+    enter();
+  }, [preset]); // eslint-disable-line react-hooks/exhaustive-deps
   const done = () => setOpen(false);
-  // T406 step 3 (Q602): Ask (New question and New brainstorm in one: past two turns, a thread moves to Brainstorms), New
-  // task, Save for later (New idea's form and draft). A study's New brainstorm (T400) opens Ask with its line, and that
-  // one starts as a brainstorm
   const items: FabMenuItem[] = [
-    { id: 'question', label: 'Ask', icon: QuestionIcon, content: <AskForm key={project} project={project} ask={ask} brainstorm={brainstorm} done={done} menuOpen={open} preset={live} taken={setGiven} /> },
-    { id: 'task', label: 'New task', icon: TaskIcon, content: <Form key={project} project={project} id="add-task" noun="task" note="It goes straight to Queued, for the PM to brief." verb="Queue" send={addTask} done={done} menuOpen={open} preset={live} taken={setGiven} pm={pm} pmConfig={pmConfig} /> },
-    { id: 'idea', label: 'Save for later', icon: IdeaIcon, content: <Form key={project} project={project} id="add-todo" noun="idea" note="It waits in Later, under the column." verb="Save" send={addIdea} done={done} menuOpen={open} preset={live} taken={setGiven} /> },
+    { id: 'add', label: 'Add', icon: TaskIcon, content: <AddPanel key={project} project={project} addTask={addTask} addIdea={addIdea} ask={ask} brainstorm={brainstorm} done={done} menuOpen={open} preset={preset} pm={pm} pmConfig={pmConfig} /> },
   ];
   return <FabMenu items={items} label="Add" glyph="plus" width="28rem" fill={FILL} fillText={FILL_TEXT} openFill openScheme="light" open={open} onOpenChange={setOpen} />;
 }

@@ -101,13 +101,13 @@ describe("where the board waits on the PM (T140)", () => {
     expect(head(true)).toMatch(/data-release-open[^>]*>(<[^>]*>)*<svg class="ic think"[\s\S]*?<\/svg>Releasing…/);
     expect(marks(head(false))).toBe(0);
   });
-  it("the waiting question's dialog says Waiting for the PM beside the mark", () => {
+  it("the waiting question's dialog says Waiting for the PM, or Asking the PM (T444), beside the mark", () => {
     // the thread's chat draws it (T230: QuestionThread), for the first question and a response alike
     const board = read("ly1/Board.tsx");
     const dialog = board.slice(board.indexOf("const waitingDialog"), board.indexOf("</StatusCardDialog>", board.indexOf("const waitingDialog")));
     expect(dialog).toContain("<QuestionThread q={shownAnswer} data-question-waiting />");
-    // the label is the PM's unless a card chat names its host (T453)
-    expect(read("ly1/QuestionThread.tsx")).toMatch(/<ThinkingMark \/>Waiting for the \{m\.label \?\? 'PM'\}<\/p>/);
+    // the label is the PM's unless a card chat names its host (T453); while the asker's ask is open, Asking the PM (T444)
+    expect(read("ly1/QuestionThread.tsx")).toContain("<ThinkingMark />{m.asking ? 'Asking the PM' : `Waiting for the ${m.label ?? 'PM'}`}</p>");
   });
   it("Restart PM: the mark beside Waiting… / Waiting for the PM…, the spinner still for the restart's own steps", () => {
     const restart = read("ly1/RestartPm.tsx");

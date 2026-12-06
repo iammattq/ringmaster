@@ -37,7 +37,7 @@ describe("pm-guard", () => {
     expect(guard({})).toContain('L4 "Good"');
   });
 
-  it("leaves an answer a merge is held for green on to the harness while it stands; a changed one comes back (T156)", () => {
+  it("leaves an answer a card waits on in the landing queue to the harness while it stands; a changed one comes back (T156, T517)", () => {
     write(data("decisions-answers.json"), { D7: "Merge", L7: "Good", L9: "Good" });
     write(state + "/held-merges.json", [
       { branch: "feature/t7", id: "D7", args: ["feature/t7", "D7", "--expect", "Merge", "--look-expect", "Good"], answers: { D7: "Merge", L7: "Good" }, at: new Date(Date.now() - 3 * 3600_000).toISOString() },

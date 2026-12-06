@@ -46,7 +46,7 @@ describe("the PC's slot locks, run in bash under a fake home", () => {
     const c = ci(9);
     await until(() => started().includes("s1") && held(9));
     // in the script's shell its locks are on fd 10 and up (0-2 untouched); in its command there are none
-    const b = job("b", { kind: "bench", slots: 10 }, lockFds("shell-lock"), `${lockFds("cmd-lock")}; echo bench-out; echo bench-err >&2`);
+    const b = job("b", { kind: "bench", slots: 10, closePc: true }, lockFds("shell-lock"), `${lockFds("cmd-lock")}; echo bench-out; echo bench-err >&2`);
     await wait(1200);
     expect(b.err).toContain("this bench has the pc next; waiting for its jobs to end");
     expect(b.err).toMatch(/ringmaster heavy s1 since .*CI since now/);
@@ -85,7 +85,7 @@ describe("the PC's slot locks, run in bash under a fake home", () => {
     await until(() => fs.existsSync(home + "/stray-a"));
     stop("a"); await a.done;
     expect(held(0)).toBe(false);
-    const b = job("b", { kind: "bench", slots: 2 }, "", stray.replace("$1", "b"));
+    const b = job("b", { kind: "bench", slots: 2, closePc: true }, "", stray.replace("$1", "b"));
     await until(() => fs.existsSync(home + "/stray-b"));
     stop("b"); await b.done;
     expect([held(0), held(1)]).toEqual([false, false]);

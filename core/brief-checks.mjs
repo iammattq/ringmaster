@@ -10,7 +10,7 @@
 //     ("Typecheck: none in this repo"), so neither the member nor the reviewer looks for one.
 // An S brief skips those (team skips the template checks for S cards), and gets one of its own (T372):
 //   - its `Done =` can't ask for a whole test suite: the S tier runs only the touched tests on the PC, and the whole
-//     suite runs on main after the merge. In v0.28.0 T355-small.md asked for "the whole suite once on the PC"; the tool
+//     suite runs in the landing queue, before main (T517). In v0.28.0 T355-small.md asked for "the whole suite once on the PC"; the tool
 //     guard refused it and the member stalled.
 //
 // And one warning, never a refusal (T437, D-T262fixes fix 1):
@@ -170,7 +170,7 @@ function bareTestRuns(d) {
 export function smallProblem(text) {
   const asks = suiteAsks(smallDone(text));
   if (!asks.length) return null;
-  return `it's a small fix (tier S) and its Done = asks for ${asks.map(a => `"${a}"`).join(", ")}: the S tier runs the touched tests on the PC only (the whole suite runs on main after the merge). Take that out of Done =, or take the card as a full brief.`;
+  return `it's a small fix (tier S) and its Done = asks for ${asks.map(a => `"${a}"`).join(", ")}: the S tier runs the touched tests on the PC only (the whole suite runs in the landing queue, before main). Take that out of Done =, or take the card as a full brief.`;
 }
 
 /** How the designer judges the work: "ear" or "eye" from the brief's `Judged: by ear|eye` above its Settled:, at a

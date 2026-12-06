@@ -60,7 +60,7 @@
 .intro [data-intro][data-state="wait"] .still { animation: intro-hold 2.5s; }
 [data-intro][data-state="playing"] .still { visibility: hidden; }
 @keyframes intro-hold { from, to { visibility: hidden; } }
-/* T380 round 2 (L-T380s), the opening at a human pace (first visit, .intro; RingIntro's data-state, ringIntro.ts's times):
+/* T380 round 2 (L-T380s), the opening at a human pace (first visit, .intro; RingIntro's data-state, ring-intro.ts's times):
    while the ring plays, the word mark, then the copy line by line, fade in at their times (levain's --ease-out) and the
    stage waits hidden; at the stage's turn the Claude strip fades in, then the board rises 16 px into place. The board's
    rise is `translate`, so it adds to the board's own centring transform. */

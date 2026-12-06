@@ -1,0 +1,157 @@
+{
+ "questions": [
+  {
+   "id": "Q60",
+   "brainstorm": true,
+   "at": "2026-01-15T13:30:00.000Z",
+   "text": "Should the board send a weekly digest by email?",
+   "answer": {
+    "at": "2026-01-15T13:32:00.000Z",
+    "session": "a-q60",
+    "text": "A digest would suit someone who checks in once a week: what shipped, what waits on them, what's next. It costs a mail sender and a template; the board already has every line it would say.\n\nThe risk is a second place to read the same news. I'd keep it to what waits on the reader, with links back."
+   },
+   "thread": [
+    {
+     "id": "Q61",
+     "followUp": "Q60",
+     "at": "2026-01-15T13:40:00.000Z",
+     "text": "Keep it to what waits on me, then. Monday mornings?",
+     "answer": {
+      "at": "2026-01-15T13:42:00.000Z",
+      "session": "a-q60",
+      "text": "Monday at 8 works: the weekend's merges are in and nothing new waits yet. One mail, three short lists: Decide, Look, Answer, each line a link to its card."
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q62",
+   "brainstorm": true,
+   "at": "2026-01-15T11:00:00.000Z",
+   "text": "Could the search page remember the last few searches?",
+   "answer": {
+    "at": "2026-01-15T11:02:00.000Z",
+    "session": "a-q62",
+    "text": "Yes, in the browser: the last five searches under the box when it's empty, each one tap to run again. Nothing on the server, nothing shared."
+   },
+   "reviews": [
+    {
+     "id": "Q62-R1",
+     "at": "2026-01-15T11:05:00.000Z",
+     "cap": 4,
+     "answer": {
+      "at": "2026-01-15T11:09:00.000Z",
+      "text": "The weak spot is the shared tablet in the shop: five recent searches on a device several people use is a small leak, and nobody asked for it.\n\nWhat's missing: a way to clear them, and what happens to a search that found nothing (keep it or not).\n\nWhat to cut: the count. Three is enough on a phone; five pushes the results below the fold.",
+      "model": "fable",
+      "cost": 0.84,
+      "ms": 236000
+     }
+    }
+   ],
+   "jobs": {
+    "spent": 0.84,
+    "limit": 10,
+    "left": 9.16
+   },
+   "thread": [
+    {
+     "id": "Q63",
+     "followUp": "Q62",
+     "at": "2026-01-15T11:20:00.000Z",
+     "text": "Three, then, with a Clear link. Leave out the empty ones.",
+     "answer": {
+      "at": "2026-01-15T11:22:00.000Z",
+      "session": "a-q62",
+      "text": "Three recent searches with results, a Clear link under them. It's an afternoon's work on the search page alone."
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q64",
+   "brainstorm": true,
+   "at": "2026-01-15T09:00:00.000Z",
+   "text": "What would it take to move the photos to a new host?",
+   "answer": {
+    "at": "2026-01-15T09:03:00.000Z",
+    "session": "a-q64",
+    "text": "About two thousand photos, their links in three places: the gallery, the posts and the sitemap. A copy, a link rewrite and a week of both hosts serving them."
+   },
+   "reviews": [
+    {
+     "id": "Q64-R1",
+     "at": "2026-01-15T09:10:00.000Z",
+     "cap": 4,
+     "answer": {
+      "at": "2026-01-15T09:16:00.000Z",
+      "text": "The plan skips the old links people have saved: a week of both hosts is too short for links in other people's pages. Redirects for a year, not a week.\n\nThe sitemap is the easy part; the posts hold links in their text, and a rewrite there needs a dry run first.",
+      "model": "fable",
+      "cost": 1.48,
+      "ms": 212000
+     }
+    },
+    {
+     "id": "Q64-R2",
+     "at": "2026-01-15T09:30:00.000Z",
+     "cap": 4,
+     "answer": {
+      "at": "2026-01-15T09:36:00.000Z",
+      "text": "Second pass, after the redirect answer: the gallery builds its links at run time, so it moves with one setting. The posts are the real work; count them before promising a week.",
+      "model": "fable",
+      "cost": 3.61,
+      "ms": 351000
+     }
+    },
+    {
+     "id": "Q64-R3",
+     "at": "2026-01-15T10:00:00.000Z",
+     "cap": 4,
+     "answer": {
+      "at": "2026-01-15T10:07:00.000Z",
+      "text": "On the redirects: the old host's plan ends in March, so a year of redirects means a year of paying for it, or redirects from a host you keep. The second needs the domain's",
+      "model": "fable",
+      "cost": 4.31,
+      "ms": 402000,
+      "stopped": "cap"
+     }
+    }
+   ],
+   "jobs": {
+    "spent": 9.4,
+    "limit": 10,
+    "left": 0.6
+   }
+  },
+  {
+   "id": "Q66",
+   "brainstorm": true,
+   "at": "2026-01-15T07:00:00.000Z",
+   "text": "Should the order page show stock left?",
+   "answer": {
+    "at": "2026-01-15T07:02:00.000Z",
+    "session": "a-q66",
+    "text": "Only when it's low: \"3 left\" under the button when three or fewer remain. A count on every item reads as noise."
+   },
+   "reviews": [
+    {
+     "id": "Q66-R1",
+     "at": "2026-01-15T07:05:00.000Z",
+     "cap": 4,
+     "answer": {
+      "at": "2026-01-15T07:06:00.000Z",
+      "text": "The review failed: overloaded.",
+      "model": "fable",
+      "cost": 0,
+      "ms": 41000,
+      "failed": true
+     }
+    }
+   ],
+   "jobs": {
+    "spent": 0,
+    "limit": 10,
+    "left": 10
+   }
+  }
+ ]
+}

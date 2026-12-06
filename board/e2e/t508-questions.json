@@ -1,0 +1,69 @@
+{
+ "questions": [
+  {
+   "id": "Q70",
+   "brainstorm": true,
+   "at": "2026-01-15T13:30:00.000Z",
+   "text": "Should the board send a weekly digest by email?",
+   "answer": {
+    "at": "2026-01-15T13:32:00.000Z",
+    "session": "a-q70",
+    "text": "A digest would suit someone who checks in once a week: what shipped, what waits on them, what's next.\n\nThe risk is a second place to read the same news. I'd keep it to what waits on the reader, with links back."
+   }
+  },
+  {
+   "id": "Q72",
+   "brainstorm": true,
+   "at": "2026-01-15T12:30:00.000Z",
+   "text": "A weekly digest mail: only what waits on me?",
+   "answer": {
+    "at": "2026-01-15T12:32:00.000Z",
+    "session": "a-q72",
+    "text": "Yes: Monday at 8, three short lists (Decide, Look, Answer), each line a link to its card."
+   },
+   "concepts": [
+    {
+     "id": "Q73",
+     "at": "2026-01-15T12:40:00.000Z",
+     "draft": {
+      "at": "2026-01-15T12:41:00.000Z",
+      "text": "---\ntype: tool\n---\n\n# Weekly digest mail\n\n## What it is\n\nOne mail on Monday at 8 with three short lists (Decide, Look, Answer), each line a link to its card.\n\n## Why\n\nFor someone who checks in once a week: only what waits on them, so it isn't a second place to read the same news.\n\n## Still open\n\n- Whether a quiet week sends nothing\n- The sender\n\n## Changes\n\n- 2026-01-15 · Q72 · created from the Brainstorm\n"
+     },
+     "slug": "weekly-digest-mail"
+    }
+   ]
+  },
+  {
+   "id": "Q74",
+   "brainstorm": true,
+   "at": "2026-01-15T11:00:00.000Z",
+   "text": "Could the search page remember the last few searches?",
+   "answer": {
+    "at": "2026-01-15T11:02:00.000Z",
+    "session": "a-q74",
+    "text": "Yes, in the browser: the last five searches under the box when it's empty, each one tap to run again."
+   },
+   "concepts": [
+    {
+     "id": "Q75",
+     "at": "2026-01-15T11:10:00.000Z",
+     "draft": {
+      "at": "2026-01-15T11:11:00.000Z",
+      "text": "---\ntype: mechanic\n---\n\n# Recent searches\n\n## What it is\n\nThe last five searches under the empty search box, each one tap to run again. Kept in the browser only.\n\n## Why\n\nMost searches repeat within a day; nothing on the server means nothing shared.\n\n## Still open\n\n- A way to clear them\n\n## Changes\n\n- 2026-01-15 · Q74 · created from the Brainstorm\n"
+     },
+     "slug": "recent-searches",
+     "save": {
+      "slug": "recent-searches",
+      "at": "2026-01-15T11:15:00.000Z",
+      "question": "Q74",
+      "saved": {
+       "at": "2026-01-15T11:16:00.000Z",
+       "rel": "knowledge/recent-searches.md",
+       "commit": "4f2a9c1"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

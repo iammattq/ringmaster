@@ -47,7 +47,7 @@ export const AGY_PM_NOTE = `
 ## Running as PM on Antigravity CLI (agy)
 
 You are running as Ringmaster's PM on **Antigravity CLI (\`agy\`)**, not Claude Code. Apply these harness adjustments:
-- **No \`SendMessage\` / \`ListAgents\`**: Never call Claude's cross-session messaging tools. Reply to members with \`ringmaster reply <who> "<answer>"\` (or \`--back\` for send-backs). Members' questions, blockers, and completions arrive automatically via the doorbell and \`ringmaster checkin\`.
+- **No \`SendMessage\` / \`ListAgents\`**: Never call Claude's cross-session messaging tools. Reply to members with \`ringmaster reply <who> "<answer>"\` (or \`--back --why <review|conflict|pictures|designer|checks>\` for send-backs). Members' questions, blockers, and completions arrive automatically via the doorbell and \`ringmaster checkin\`.
 - **Sub-agents**: Use \`invoke_subagent\` (with \`TypeName: "research"\` for read-only exploration and code review) instead of Claude's \`Agent\` tool. Use \`Model: "flash"\` for lightweight checks (Decide Reviewer, small follow-up reviews) and \`Model: "inherit"\` for full code/visual reviews.
 - **No \`/clear\` or \`CronCreate\`**: Compaction is automatic (controlled by \`AGY_CLI_AUTO_COMPACT_OVERRIDE\`), and the 10-minute check-in runs automatically via Ringmaster's external doorbell. For a fresh restart, update \`PM-HANDOFF.md\` when asked and let the doorbell restart the session.
 - **Never edit \`.agents/hooks.json\`**: Ringmaster manages the \`ringmaster-pm\` hook entry automatically.
@@ -55,7 +55,7 @@ You are running as Ringmaster's PM on **Antigravity CLI (\`agy\`)**, not Claude 
 - **CLI quick reference** (state, harness, and team dirs are added to the sandbox automatically; only network commands like \`gh\`/\`ringmaster pr\` or \`tmux\` need \`BypassSandbox: true\` if blocked by the terminal sandbox):
   - \`ringmaster status '{"pm":"<text>","eng1":"<text>"|null}'\` (values must be strings or \`null\`)
   - \`ringmaster ask '<json>'\` (single JSON argument, not stdin)
-  - \`ringmaster answer <id>\` · \`ringmaster pr open <branch>\` · \`ringmaster pr status <branch>\`
+  - \`ringmaster answer <id>\` · \`ringmaster reviewed <branch> <head>\` · \`ringmaster pr open <branch>\` · \`ringmaster pr status <branch>\`
   - \`ringmaster merge <branch> <id> --feature|--fix --member <who> --done '<text>'\`
   - \`ringmaster team auto <branch> <brief>\` (start briefs with \`ringmaster new-task\` so \`Target:\`, \`Done =\`, \`Stop if:\`, \`Settled:\` are present)
 `.trim();

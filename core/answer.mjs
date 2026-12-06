@@ -19,7 +19,8 @@
 // {kind: "answered", id, code, asked, answered, merge, rec, tag, approved}: asked is the item's `asked` (stamped by
 // `ringmaster ask` and `looks add`; null on an item from before T179 or added elsewhere), merge whether it carries a branch
 // (a decide also when its paired look does, or it carries a done line's kind), tag how the answer stood to the rec (as
-// decided.md records it), approved by merge.mjs's own rule (a run item has none).
+// decided.md records it), approved by merge.mjs's own rule (a run item has none). A review send-back's decide and its
+// look (`sendBack: true`, T485) log merge false and sendBack true.
 // A look answered with anything but a bare "Good" (T195: "Needs work: <notes>", "Good: <notes>") goes in the ledger too,
 // under the look's feature (else --feature, else "General"), so new-task's Settled, the PM's session start, ask and
 // looks add carry the designer's words. A look approved (Good) that answered earlier Needs-work lines (its `answering`,
@@ -110,10 +111,13 @@ function codeOf(it) {
 // a merge decide's paired look carries the branch (and `ringmaster merge` answers the look first, so the decide's `kind`,
 // which only a merge decide carries, stands in for it then)
 const pair = kind === "decide" ? (q.look ?? []).find(l => l.for === id) : undefined;
-const merge = Boolean(item.branch || pair?.branch || (kind === "decide" && item.kind));
 // a look paired with a decide (`for`) that names no card is about the decide's card (T436: the metrics log's code is how
 // reply's study-look check finds a card's answered looks, core/study-first.mjs)
 const forDecide = kind === "look" && item.for ? (q.decide ?? []).find(d => d.id === item.for) : undefined;
+// a review send-back's decide and its look (T485, marked sendBack by ringmaster review-ask) carry the branch but merge
+// nothing: "Send it back" is never a merge's Needs work
+const sendBack = kind !== "run" && (item.sendBack === true || forDecide?.sendBack === true);
+const merge = !sendBack && Boolean(item.branch || pair?.branch || (kind === "decide" && item.kind));
 if (kind !== "run") keep(item, q); // the head a merge was asked at stays known to the tool guard
 q[kind] = q[kind].filter(x => x.id !== id);
 writeJson(QUEUE, tidyLooks(q));
@@ -132,7 +136,7 @@ writeJson(`${STATE}/bell-cleared.json`, [...(Array.isArray(cleared) ? cleared : 
 // (ringmaster merge reads a non-zero exit as a failed answer)
 append(DATA, () => ({
   kind: "answered", id, code: codeOf(item) ?? (pair ? codeOf(pair) : forDecide ? codeOf(forDecide) : null), asked: item.asked ?? null, answered: new Date().toISOString(),
-  merge, rec: item.rec ? recText(item.rec) : null, tag: bucket,
+  merge, ...(sendBack ? { sendBack: true } : {}), rec: item.rec ? recText(item.rec) : null, tag: bucket,
   ...(kind === "run" ? {} : { approved: kind === "look" ? lookApproves(answer) : approves(answer, item) }),
 }));
 console.log(kind === "decide" || noted ? `${id} recorded in ${rel(LEDGER)} and cleared` : `${id} cleared`);

@@ -11,6 +11,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { createPortal } from 'react-dom';
 import type { BoardQuestion, BoardState, Category, Live, Person, Run, Study, Todo, Wait, Watch } from '../../../core/types';
 import { askOf } from '../../../core/board/asks.mjs';
+import { statusLine } from '../../../core/board/status-line.mjs';
 import { imagesOf, isSample, type Item, type Slot } from '../items';
 import { originLine } from '../origins';
 import { tag } from '../model';
@@ -19,7 +20,7 @@ import { firstLine } from '../markdown';
 import { olderThan, secondsSince } from '../time';
 import { BrainstormCardIcon, StatusIcon, StudyCardIcon, type Status } from './status';
 import { PmContextBar } from './context';
-import { onItSince, placeTip, STAGE_MEANS, STAGE_WORD, STAGES, tipRows, type StageOf } from './stageTip';
+import { checksState, checksWords, onItSince, placeTip, STAGE_WORD, stageMeans, STAGES, tipRows, type StageOf } from './stageTip';
 import { ImageField, imagesWord } from './TodoDialog';
 import { allMerged, waitingFor, waitWord, type Waiting } from './waitingFor';
 import { lastOf } from '../apply.mjs';
@@ -66,6 +67,34 @@ function Line({ text }: { text: string }) {
   return <p key={fresh} className={'body' + (fresh ? ' is-fresh' : '')}>{text}</p>;
 }
 
+/** How long a press holds before it shows a status line in full on a touch screen. */
+const LONG_PRESS = 500;
+/**
+ * A card's one status line (T510, core/board/status-line.mjs): under its title, one line, its words cut with an
+ * ellipsis and its age kept whole at the end; the whole line on hover (its title) and, on a touch screen, a long press
+ * (which then doesn't open the card). Its age counts on with the clock, a minute at a time. Nothing when the card has none.
+ */
+export function StatusLine({ code, who, held, state }: { code?: string; who?: string; held?: string; state: Pick<BoardState, 'next' | 'progress'> }) {
+  const [now, setNow] = useState(() => Date.now());
+  const [full, setFull] = useState(false);
+  const timer = useRef<number>(undefined), pressed = useRef(false);
+  useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 30_000); return () => { window.clearInterval(t); window.clearTimeout(timer.current); }; }, []);
+  const line = code ? statusLine({ code, who, held }, state, now) : null;
+  if (!line) return null;
+  return (
+    <p className={'status-line' + (full ? ' full' : '')} data-status-line={line.kind} data-phase={line.phase} title={line.text}
+      onPointerDown={e => { if (e.pointerType !== 'mouse') { pressed.current = false; timer.current = window.setTimeout(() => { pressed.current = true; setFull(f => !f); }, LONG_PRESS); } }}
+      onPointerUp={() => window.clearTimeout(timer.current)} onPointerCancel={() => window.clearTimeout(timer.current)} onPointerLeave={() => window.clearTimeout(timer.current)}
+      onContextMenu={e => { if (pressed.current) e.preventDefault(); }}
+      // the long press's own click: never the card's tap
+      onClickCapture={e => { if (pressed.current) { pressed.current = false; e.stopPropagation(); } }}>
+      {/* the words cut, never the age (T510 r1) */}
+      <span className="status-lead">{line.lead}</span>
+      {line.age && <span className="status-age">{' · ' + line.age}</span>}
+    </p>
+  );
+}
+
 /* ---------------- the faces ---------------- */
 
 /** A note (To do): its glyph, Note · T5, a quiet Queue and its age; the title. Content only: the caller gives it its card. */
@@ -96,20 +125,22 @@ export function NoteFace({ t, onQueue, assessment, onAssessed }: { t: Todo; onQu
 export const questionLate = (q: BoardQuestion) => { const l = lastOf(q); return !l.answer && olderThan(l.at, 0.25); };
 /**
  * A question in the left column's Ask: its glyph, Question · Q3, its age; the question; Waiting until the PM answers it
- * (amber past 15 minutes), then Answered; "2 images" when it has some (T80), as an idea's card says. A done one (its answer dismissed) is muted. In the archive (T69): Archived,
+ * (amber past 15 minutes), "Asking the PM" instead while the asker waits on the PM's reply (T444), then Answered; "2 images" when it has some (T80), as an idea's card says. A done one (its answer dismissed) is muted. In the archive (T69): Archived,
  * or Made into idea T80.
  */
 export function QuestionFace({ q }: { q: BoardQuestion }) {
   // a thread (T105) reads as its last question: answered, or waiting on the response; "Writing an idea…" while the PM writes one
   const late = questionLate(q), last = lastOf(q), replies = q.thread?.length ?? 0;
-  const state = q.archived ? 'archived' : q.writing ? 'writing' : last.answer ? 'answered' : 'waiting';
+  // the asker asking the PM on it (T444): "Asking the PM" where it would say Waiting
+  const state = q.archived ? 'archived' : q.writing ? 'writing' : last.answer ? 'answered' : q.asking ? 'asking' : 'waiting';
+  const wait = q.asking ? 'Asking the PM' : 'Waiting';
   // a brainstorm (T339): Brainstorm · Q3, and the cards made from it so far
   const made = q.brainstorm ? [q, ...(q.thread ?? [])].reduce((n, t) => n + (t.ideas?.length ?? 0) + (t.tasks?.length ?? 0), 0) : 0;
   return (
     <>
       <Meta left={<>{q.brainstorm ? <BrainstormCardIcon label={last.answer ? 'Brainstorm, answered' : 'Brainstorm'} /> : <StatusIcon status={late ? 'you' : q.done || q.archived ? 'done' : 'ask'} label={late ? 'Waiting on the PM' : last.answer ? 'Answered' : 'Question'} />}<Lead>{q.brainstorm ? 'Brainstorm' : 'Question'}</Lead> · {q.id}</>} right={<span><RelativeTime at={q.at} /></span>} />
       <h3 className="title" data-card-title>{q.text}</h3>
-      <p className="line" data-question-state={state}>{q.archived ? (q.closed ? 'Closed' : q.idea ? `Saved for later as ${q.idea}` : 'Archived') : q.writing ? <><ThinkingMark />Saving for later…</> : last.answer ? 'Answered' : late ? <span className="flag you"><ThinkingMark />Waiting <RelativeTime at={last.at} /></span> : <><ThinkingMark />Waiting</>}{replies > 0 && <> · {replies} {replies === 1 ? 'response' : 'responses'}</>}{made > 0 && <> · {made} made</>}</p>
+      <p className="line" data-question-state={state}>{q.archived ? (q.closed ? 'Closed' : q.idea ? `Saved for later as ${q.idea}` : 'Archived') : q.writing ? <><ThinkingMark />Saving for later…</> : last.answer ? 'Answered' : late ? <span className="flag you"><ThinkingMark />{wait} <RelativeTime at={last.at} /></span> : <><ThinkingMark />{wait}</>}{replies > 0 && <> · {replies} {replies === 1 ? 'response' : 'responses'}</>}{made > 0 && <> · {made} made</>}</p>
       {!!q.images?.length && <p className="line" data-question-images>{imagesWord(q.images.length)}</p>}
       {q.brainstorm && <ConclusionLine q={q} />}
     </>
@@ -128,9 +159,9 @@ export function AskLine({ q }: { q: BoardQuestion }) {
   const last = lastOf(q), late = questionLate(q);
   return (
     <span className="ask-line flex min-w-0 items-center gap-2xs" data-ask-line="">
-      <StatusIcon status={late ? 'you' : last.answer ? 'done' : 'ask'} label={late ? 'Waiting on the PM' : last.answer ? 'Read' : 'Waiting'} />
+      <StatusIcon status={late ? 'you' : last.answer ? 'done' : 'ask'} label={late ? 'Waiting on the PM' : last.answer ? 'Read' : q.asking ? 'Asking the PM' : 'Waiting'} />
       <span className="min-w-0 flex-1 truncate">{q.text.split('\n')[0]}</span>
-      <span className="shrink-0 text-[var(--color-text-faint)]">{last.answer ? 'Read' : <><ThinkingMark />Waiting</>}</span>
+      <span className="shrink-0 text-[var(--color-text-faint)]">{last.answer ? 'Read' : <><ThinkingMark />{q.asking ? 'Asking the PM' : 'Waiting'}</>}</span>
     </span>
   );
 }
@@ -277,14 +308,14 @@ export function AnswerFace({ q }: { q: BoardQuestion }) {
 /* ---------------- progression (D277, T33): a card's stage, from the server's harness facts ---------------- */
 
 export { STAGE_WORD } from './stageTip';
-/** "Building 2/3", "For you": a stage in words. */
-export const stageWord = (s: StageOf) => STAGE_WORD[s.stage] + (s.stage === 'building' && s.step ? ` ${s.step}${s.steps ? '/' + s.steps : ''}` : s.stage === 'building' && s.steps ? ` 0/${s.steps}` : '');
+/** "Building 2/3", "Checks failed", "For you": a stage in words. */
+export const stageWord = (s: StageOf) => STAGE_WORD[s.stage] + (s.stage === 'building' && s.step ? ` ${s.step}${s.steps ? '/' + s.steps : ''}` : s.stage === 'building' && s.steps ? ` 0/${s.steps}` : s.stage === 'checks' ? ` ${checksState(s)}` : '');
 /** The tooltip's hover delay, ms; focus (from the keyboard) and a tap show it at once. */
 const TIP_DELAY = 300;
 /**
- * A card's stage strip: six pips, one per stage (Queued → Briefed → Building → Review → For you → Merged), those
+ * A card's stage strip: seven pips, one per stage (Queued → Briefed → Building → Review → Checks → For you → Merged), those
  * reached drawn in, then the stage in words, in the stage's colour (T52, board.css). `code` labels it when a card
- * carries several. It's a button for its tooltip (the six stages, the current one marked, what it means): after a
+ * carries several. It's a button for its tooltip (the seven stages, the current one marked, what it means): after a
  * short hover, at once on keyboard focus or a tap; it closes on leave, blur, a press elsewhere or Escape. A press on it
  * never opens its card or starts a drag. The tooltip lives on the body, fixed, so no card clips it; Reduce Motion fades it only.
  */
@@ -319,10 +350,11 @@ export function Strip({ s, code }: { s: StageOf; code?: string }) {
     document.addEventListener('pointerdown', down, true); document.addEventListener('keydown', key, true);
     return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key, true); };
   }, [open]);
-  const label = `${code ? code + ' ' : ''}stage: ${word} (${STAGES.map(x => STAGE_WORD[x]).join(', ')})`;
+  // Checks says its state once, in full ("Checks failed: test suite"); every other stage its word
+  const label = `${code ? code + ' ' : ''}stage: ${checksWords(s) || word} (${STAGES.map(x => STAGE_WORD[x]).join(', ')})`;
   return (
     <>
-      <button ref={button} type="button" className="strip" data-stage={s.stage} aria-label={label} aria-describedby={open ? id : undefined}
+      <button ref={button} type="button" className="strip" data-stage={s.stage} data-checks={checksState(s) || undefined} aria-label={label} aria-describedby={open ? id : undefined}
         // its own press: never the card's tap, never the start of a drag
         onPointerDown={e => { pointer.current = e.pointerType; e.stopPropagation(); }}
         onPointerEnter={e => { if (e.pointerType === 'mouse') { wait(); timer.current = window.setTimeout(show, TIP_DELAY); } }}
@@ -341,14 +373,14 @@ export function Strip({ s, code }: { s: StageOf; code?: string }) {
       {createPortal(
         <AnimatePresence>
           {open && (
-            <motion.div key="tip" ref={tip} id={id} role="tooltip" className="stage-tip" data-stage={s.stage} data-side={pos?.side}
+            <motion.div key="tip" ref={tip} id={id} role="tooltip" className="stage-tip" data-stage={s.stage} data-checks={checksState(s) || undefined} data-side={pos?.side}
               style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? undefined : 'hidden' }}
               // a portal's events still reach the card through React: a tap on the tooltip never opens it
               onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}
               initial={{ opacity: 0, y: reduce ? 0 : pos?.side === 'above' ? 4 : -4 }} animate={{ opacity: 1, y: 0, transition: recipe.quick }}
               exit={{ opacity: 0, transition: recipe.contentOut }}>
               <ol>{tipRows(s).map(r => <li key={r.stage} data-state={r.state} aria-current={r.state === 'now' ? 'step' : undefined}><i aria-hidden />{r.text}</li>)}</ol>
-              <p>{STAGE_MEANS[s.stage]}</p>
+              <p>{stageMeans(s)}</p>
             </motion.div>
           )}
         </AnimatePresence>,
@@ -469,18 +501,19 @@ const TIER_NAMES: Record<string, string> = { S: 'Small fix', V: 'Visible change:
  * A card that has started (D286) and no member's card carries yet (T127): who has it (PM until a member opens it) · its
  * code, its tier (T104: S, V, L or H, set when it was taken), its age; the title; its stage strip.
  */
-export const StartedFace = ({ t, stage, category }: { t: { id: string; text: string; at: string; tier?: string }; stage?: StageOf; category?: CategoryPick & { value?: string } }) => (
+export const StartedFace = ({ t, stage, category, state }: { t: { id: string; text: string; at: string; tier?: string }; stage?: StageOf; category?: CategoryPick & { value?: string }; state?: Pick<BoardState, 'next' | 'progress'> }) => (
   <>
     <Meta left={<><StatusIcon status="queued" label="Started" /><Lead>{stage?.who ?? 'PM'}</Lead> · {t.id}{t.tier ? <> · <span className="tier" data-tier={t.tier} title={TIER_NAMES[t.tier] ?? t.tier}>{t.tier}</span></> : null}</>} right={<>{category && <CategoryLabel {...category} />}<span><RelativeTime at={t.at} /></span></>} />
     <h3 className="title" data-card-title>{t.text}</h3>
+    {state && <StatusLine code={t.id} state={state} />}
     {stage && <Strip s={stage} />}
   </>
 );
 
 /** In progress's own card for a started card no member carries (T127): who has it (PM until a member opens it) · its
  *  code and tier, its age; the title; its stage strip. Nothing to open: its dialog is its member's, once one carries it. */
-export function AloneCard({ t, stage, i, category }: { t: { id: string; text: string; at: string; tier?: string }; stage?: StageOf; i: number; category?: CategoryPick & { value?: string } }) {
-  return <article className="card" data-id={t.id} data-alone={t.id} style={{ '--i': i } as React.CSSProperties}><StartedFace t={t} stage={stage} category={category} /></article>;
+export function AloneCard({ t, stage, i, category, state }: { t: { id: string; text: string; at: string; tier?: string }; stage?: StageOf; i: number; category?: CategoryPick & { value?: string }; state?: Pick<BoardState, 'next' | 'progress'> }) {
+  return <article className="card" data-id={t.id} data-alone={t.id} style={{ '--i': i } as React.CSSProperties}><StartedFace t={t} stage={stage} category={category} state={state} /></article>;
 }
 
 /** A line on a team member's own list, folded into Queued: dimmed. */
@@ -500,7 +533,7 @@ export function AlarmFace({ r, context }: { r: Run; context?: number | null }) {
       <Meta left={<><StatusIcon status={alarmStatus(r)} label={warning ? 'Warning' : 'Needs you'} /><Lead>{warning ? 'Warning' : 'Alarm'}</Lead> · {r.id}</>} />
       <h3 className="title" data-card-title>{r.title ?? r.what}</h3>
       {/* the release warning once Prep next release is pressed (T61) says so until the Cut item lands */}
-      {context ? <p className="line"><PmContextBar n={context} /></p> : <p className="line" {...(r.prep?.asked ? { 'data-prep-asked': '' } : {})} {...(r.rerun ? { 'data-rerunning': '' } : {})}>{r.prep?.asked ? `Asked the PM to prep ${r.prep.version}` : r.rerun ? `Rerunning the suite…${r.held?.length ? ` Held: ${r.held.join(', ')}` : ''}` : r.held?.length ? `Held for green: ${r.held.join(', ')}` : r.title && r.what ? r.what : 'Needs you'}</p>}
+      {context ? <p className="line"><PmContextBar n={context} /></p> : <p className="line" {...(r.prep?.asked ? { 'data-prep-asked': '' } : {})}>{r.prep?.asked ? `Asked the PM to prep ${r.prep.version}` : r.title && r.what ? r.what : 'Needs you'}</p>}
     </>
   );
 }
@@ -644,9 +677,11 @@ export function AgentFace({ a, state, onOpenCard, category, onWatch }: { a: Agen
       <Meta left={<><StatusIcon status={agentStatus(a)} label={agentWord(a)} /><Lead>{a.who}</Lead>{a.codes.map(c => ' · ' + c).join('')}</>}
         after={onWatch && <WatchButton who={a.who} onWatch={onWatch} />} right={a.since || a.version || category ? <>{category && <CategoryLabel {...category} />}<Version v={a.version} />{a.since && <span><RelativeTime at={a.since} /></span>}</> : null} />
       <h3 className="title" data-card-title>{a.title}</h3>
+      {/* the card's status line (T510): who, what step, started or finished, how long; it says what the latest progress line did */}
+      {!a.pm && <StatusLine code={a.ticket} who={a.who} held={a.parked || undefined} state={state} />}
       {a.stages.map(x => <Strip key={x.code} s={x.s} code={a.stages.length > 1 ? x.code : undefined} />)}
       {a.compacting ? <p className="body" data-compacting="">{COMPACTING}</p>
-        : !a.waiting && !a.blocked && !a.asked && a.line && a.line.kind !== 'done' && a.line.kind !== 'answer' && <Line text={a.line.text.replace(/^[A-Z]+\d+ /, '')} />}
+        : !a.waiting && !a.blocked && !a.asked && a.line && a.line.kind !== 'done' && a.line.kind !== 'answer' && !(!a.pm && statusLine({ code: a.ticket, who: a.who, held: a.parked || undefined }, state)) && <Line text={a.line.text.replace(/^[A-Z]+\d+ /, '')} />}
       {a.codex && <p className="type-caption text-[var(--color-text-muted)]" data-codex="">{a.codex}</p>}
       {a.allowance && <p className="type-caption text-[var(--color-text-muted)]" data-allowance="">{a.allowance}</p>}
       {a.wait ? <WaitBox wait={a.wait} state={state} silenced={a.wait.key ? state.silences?.[a.wait.key] : undefined} onOpenCard={onOpenCard} /> : <>

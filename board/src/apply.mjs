@@ -2,6 +2,7 @@
 // Shared by the demo build (a preview with no server) and the e2e fixture server. Pure: returns a new state, or an error.
 //   apply(state, action, now?) → { state } | { error }
 import { parseOptions, pickOf } from '../../core/board/options.mjs';
+import { releasingWords } from '../../core/board/release-words.mjs';
 /** The turn at which an Ask thread becomes a brainstorm (T406 step 3): as core/board/questions.mjs BRAINSTORM_TURN. */
 export const BRAINSTORM_TURN = 3;
 /** A thread's last question (T105): its last response, or the question itself. */
@@ -135,14 +136,6 @@ export function apply(state, a, now = new Date().toISOString()) {
       r.prep.asked ??= now;
       break;
     }
-    case 'suite-rerun': {
-      // Rerun on the Main is red card (T156): the card says Rerunning (the preview runs no suite)
-      const r = s.watch?.runs?.find(x => x.id === a.id);
-      if (!r || r.auto !== 'suite') return { error: 'no red suite to rerun' };
-      if (r.rerun) return { error: `a run is already going (${r.rerun.label})` };
-      r.rerun = { at: now, label: 'main suite after a rerun' };
-      break;
-    }
     case 'release-go': {
       // Release on the release dialog (T87): the cut is given its go (the preview has no PM, so it stays Releasing);
       // its "Cut" item leaves Your work
@@ -162,7 +155,7 @@ export function apply(state, a, now = new Date().toISOString()) {
       const c = s.releases?.cut;
       if (!c) return { error: "there's no release to cut" };
       if (c.planned !== a.version) return { error: `the next release is ${c.planned}, not ${a.version}` };
-      if (c.go) return { error: `${a.version} is releasing (you said go): the PM is tagging it` };
+      if (c.go) return { error: `${a.version} is releasing (you said go): ${releasingWords(c)}` };
       const v = (s.releases.versions ?? []).find(x => x.version === c.planned);
       if (v?.held) break;
       c.status = 'planned';
@@ -222,6 +215,18 @@ export function apply(state, a, now = new Date().toISOString()) {
       // preview has no PM, so they wait (pmAnswer above stands in for its reply). One idea and one task per question:
       // a Make may follow the other kind's (which archived it); a response, neither
       // Make a study (T406) as Make a task
+      // Summarize to doc (T508), as questions.mjs addSummary: a concept draft being written, on an open brainstorm whose
+      // thread isn't waiting; the preview has no asker, so it stays being written
+      if (a.makeConcept !== undefined) {
+        const root = (s.questions ?? []).find(q => q.id === a.makeConcept && q.brainstorm);
+        if (!root) return { error: `no brainstorm ${a.makeConcept} on this board` };
+        if (root.closed || root.archived) return { error: `${root.id} is ${root.closed ? 'closed' : 'archived'}` };
+        if (!lastOf(root).answer) return { error: `${root.id}'s thread is waiting on its answer (${lastOf(root).id})` };
+        if ((root.concepts ?? []).some(c => c.writing)) return { error: `${root.id}'s concept is being written` };
+        s.ids.last.Q++;
+        root.concepts = [...(root.concepts ?? []), { id: 'Q' + s.ids.last.Q, at: now, writing: true }];
+        break;
+      }
       if (a.makeIdea !== undefined || a.makeTask !== undefined || a.makeStudy !== undefined || a.followUp !== undefined) {
         const id = a.makeIdea ?? a.makeTask ?? a.makeStudy ?? a.followUp;
         const make = a.makeIdea !== undefined ? 'idea' : a.makeTask !== undefined ? 'task' : a.makeStudy !== undefined ? 'study' : '';
@@ -319,6 +324,39 @@ export function apply(state, a, now = new Date().toISOString()) {
       q.conclusion = { text: line, at: now };
       q.closed = now;
       q.archived ??= now;
+      break;
+    }
+    // Start a job → Fable review and Raise (T507), as questions.mjs startReview / raiseJobLimit on the board's shape
+    // (`reviews`, the running one marked; `jobs`); the preview has no asker, so a review stays running
+    case 'brainstorm-review': case 'brainstorm-raise': {
+      const q = (s.questions ?? []).find(x => x.id === a.id && x.brainstorm);
+      if (!q) return { error: `no brainstorm ${a.id} on this board` };
+      if (q.closed) return { error: `${q.id} is closed already` };
+      if (q.archived) return { error: `${q.id} is archived: unarchive it first` };
+      const j = q.jobs ?? { spent: 0, limit: 10, left: 10 }, usd = n => '$' + (Number.isInteger(n) ? n : n.toFixed(2));
+      if (a.kind === 'brainstorm-raise') {
+        if (j.left >= 1) return { error: `${q.id} has ${usd(j.left)} of its ${usd(j.limit)} left` };
+        // what's left after an overspend is from the new limit, as the server counts it (10.60 spent of 10: $9.40, not $10)
+        q.jobs = { ...j, limit: j.limit + 10, left: Math.max(0, Math.round((j.limit + 10 - j.spent) * 100) / 100) };
+        break;
+      }
+      if ((q.reviews ?? []).some(r => r.running)) return { error: `A Fable review is running on ${q.id} already` };
+      if (j.left < 1) return { error: `${usd(j.spent)} of ${usd(j.limit)} spent on ${q.id}'s jobs: raise its limit to start another` };
+      q.reviews = [...(q.reviews ?? []), { id: `${q.id}-R${(q.reviews ?? []).length + 1}`, at: now, cap: Math.min(4, j.left), running: true }];
+      q.jobs = j;
+      break;
+    }
+    // Save on a concept draft (T508), as questions.mjs saveConceptDraft (the shape check is the server's): saving until
+    // the PM has run concept save
+    case 'concept-save': {
+      const q = (s.questions ?? []).find(x => (x.concepts ?? []).some(c => c.id === a.id));
+      const c = q?.concepts.find(x => x.id === a.id);
+      if (!c) return { error: `no concept draft ${a.id}` };
+      if (!c.draft) return { error: `${a.id} is still being written` };
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(String(a.slug ?? ''))) return { error: `"${a.slug}" can't be a file name: lower-case letters, digits and hyphens, starting with a letter or digit` };
+      if (c.save && !c.save.saved && !c.save.branch && !c.save.error) return { error: `${a.id} is being saved as knowledge/${c.save.slug}.md` };
+      c.draft = { ...c.draft, text: String(a.text ?? '').replace(/\r/g, '').trim() };
+      c.save = { slug: a.slug, at: now, question: q.id };
       break;
     }
     case 'question-archive': case 'question-unarchive': case 'question-dismiss': case 'question-idea': {

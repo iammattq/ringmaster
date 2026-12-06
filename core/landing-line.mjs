@@ -1,0 +1,36 @@
+// The board's landing line (T517): one line per project, in plain words, from the landing queue's state
+// (<state>/landing.json, core/suite.mjs) and its queue (<state>/held-merges.json). No imports: the board's server and
+// the tests read it as is.
+//   running   "Landing: T310, T311, T313 tested together · 6 of about 11 min"
+//   after     "Landed T310, T313 · T311 sent back: 2 tests failed (names)", for SHOWN_MS after the round
+//   waiting   "Landing: T310 waits for its PR's checks" (cards queued, no round going)
+// Nothing when the queue is empty and no round ended lately.
+
+/** How long the last round's line stays: two hours. */
+export const SHOWN_MS = 2 * 60 * 60_000;
+
+const list = (xs) => xs.join(", ");
+const mins = (ms) => Math.max(0, Math.round(ms / 60_000));
+
+/** The line for `landing` (landing.json) and `queue` (held-merges.json's entries, with `codes`), at `now`; "" for none. */
+export function landingLine(landing, queue = [], now = Date.now()) {
+  const l = landing ?? {};
+  if (l.state === "running" && l.cards?.length) {
+    const took = mins(now - Date.parse(l.at));
+    const step = l.step && l.step !== "whole suite" ? ` (${l.step})` : "";
+    const together = l.cards.length > 1 ? " tested together" : "";
+    return `Landing: ${list(l.cards)}${together}${step} · ${took}${l.about ? ` of about ${Math.max(1, Math.round(l.about / 60))}` : ""} min`;
+  }
+  const codes = (h) => (Array.isArray(h?.codes) && h.codes.length ? h.codes : [h?.id ?? h?.branch]).filter(Boolean);
+  const last = l.last && now - Date.parse(l.last.at) < SHOWN_MS ? l.last : null;
+  const parts = [];
+  if (last?.landed?.length) parts.push(`Landed ${list(last.landed)}${last.flake?.length ? ` (a flake on the way: ${list(last.flake)})` : ""}`);
+  for (const b of last?.back ?? []) parts.push(`${b.code} sent back: ${b.why}`);
+  if (last?.split?.length) parts.push(`${list(last.split)} failed together with no one card to blame: testing fewer at a time`);
+  const back = queue.filter(h => h?.back && !(last?.back ?? []).some(b => codes(h).join(", ") === b.code));
+  for (const h of back) parts.push(`${list(codes(h))} sent back: ${h.back.why}`);
+  const waiting = queue.filter(h => !h?.back).flatMap(codes);
+  if (waiting.length) parts.push(`${parts.length ? "waiting" : "Landing"}: ${list(waiting)}${last?.waiting?.length && last.why ? ` (${last.why})` : ` ${waiting.length === 1 ? "waits for its PR's checks" : "wait for their PRs' checks"} or the next round`}`);
+  else if (last?.why && !last.landed?.length && !last.back?.length && !last.split?.length) parts.push(`Not landed: ${last.why}`);
+  return parts.join(" · ");
+}

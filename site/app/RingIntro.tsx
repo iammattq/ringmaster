@@ -1,5 +1,5 @@
 'use client';
-// T370 (D-T368logo): the hero's ring plays its intro (ringIntro.ts), then stays the still ring. T380: only when <html> has
+// T370 (D-T368logo): the hero's ring plays its intro (ring-intro.ts), then stays the still ring. T380: only when <html> has
 // .intro (OPENING_SCRIPT: a first visit, motion allowed); otherwise the still ring at once. Its data-state runs the rest
 // of the opening in globals.css:
 //   wait     until the script runs (a CSS hold shows everything anyway if it never does)
@@ -7,10 +7,10 @@
 //            their times; the stage waits hidden
 //   stage    the Claude strip, then the board: at STAGE_AT if the stage is in view, else once it scrolls into view
 //   done     the settled page
-// runOpening (ringIntro.ts) takes it from playing to stage to done, and skips to done on a key, a click or a tap, or an
+// runOpening (ring-intro.ts) takes it from playing to stage to done, and skips to done on a key, a click or a tap, or an
 // early scroll.
 import { useEffect, useId, useRef, useState } from 'react';
-import { DASH, GAP, INTRO_MS, introFrame, OFFSET, type OpeningState, runOpening, STILL, STROKE, TUNNEL } from './ringIntro';
+import { DASH, GAP, INTRO_MS, introFrame, OFFSET, type OpeningState, runOpening, STILL, STROKE, TUNNEL } from './ring-intro';
 
 export function RingIntro() {
   const [state, setState] = useState<OpeningState>('wait');

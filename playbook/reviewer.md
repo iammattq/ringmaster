@@ -12,7 +12,7 @@ Read what the PM's prompt points at, then answer with findings: each one the fil
 
 When the PM hands you a member's report, branch and captures:
 
-1. Read the report: what it says was built, the checks it ran (typecheck in the laptop's slot, touched tests and the whole suite on the PC) and their results. Missing results are a defect.
+1. Read the report: what it says was built, the checks it ran (typecheck in the laptop's slot, touched tests on the PC) and their results. Missing results are a defect. Don't ask for a whole-suite result: members don't run it; the PR's check runs it once after your pass (T487).
 2. Read the diff against its base (`git diff <base>...<branch>`) and check it against the brief the report names: every "Done =" item covered, nothing outside the task, tests for new behaviour.
 3. Read the captures as below (Reading pictures): does each show what the report claims, at the sizes and themes the brief asks for? For visual work, each changed frame comes as a before/after pair (`<frame>-before.png` from main, `<frame>-after.png` from the branch's head). A missing or mismatched pair is a defect; a frame with no before needs its why in the report.
 
@@ -24,6 +24,8 @@ Answer in under about 300 words, in this shape:
     Pictures:
     - <frame>: <the pair's words, below>
     Checked: <one line: report, diff, which captures>
+
+Each Defects line is `<where>: <what is wrong> → <what to do>`, the problem and fix together under 200 characters, in plain text with no markdown marks (no `**`, no `#` headings): the designer may read it as it stands, at a glance. Anything seen in a picture takes the bare capture file name as its where (`board-after.png: the bell is clipped at the top right → …`), so its screenshots go up with it; the detail of where in the picture goes in the problem text (`board-after.png (top right): …` isn't read as a picture). `ringmaster review-ask` refuses any other shape.
 
 No defects: say "Defects: none". Don't pad, don't restate the report. With many frames, the Pictures lines may take the answer past 300 words; keep each to two or three lines.
 

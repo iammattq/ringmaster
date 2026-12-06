@@ -5,7 +5,7 @@
 // public main, holding exactly the tag commit's tracked tree (git archive of the tag, extracted into a fresh clone of the
 // public main; the commit's tree is checked to be the tag's own), authored and committed as the config's `publicAuthor`.
 // It never goes to main directly (T309): it is pushed to the branch `release/<v>` and a PR to main is opened with the
-// notes as its body; GitHub Actions runs the suite and a private-data scan on it (.github/workflows/release-check.yml),
+// notes as its body; GitHub Actions runs the suite and a private-data scan on it (.github/workflows/release-check.yml; the scan is private-data-scan.yml, T486),
 // and, when the version holds it, a new Mac user's install (.github/workflows/mac-install.yml, T398); main takes
 // changes only through a PR whose checks passed. Each run does the next stage:
 //
@@ -72,8 +72,106 @@ export const MAC_CHECK = "A new Mac user installs Ringmaster";
 export const MAC_WORKFLOW = ".github/workflows/mac-install.yml";
 /** A version's release PR's required checks: REQUIRED, and MAC_CHECK when tag `tag` of repo `root` holds MAC_WORKFLOW. */
 export const releaseRequired = (root, tag) => (spawnSync("git", ["-C", root, "cat-file", "-e", `refs/tags/${tag}:${MAC_WORKFLOW}`]).status === 0 ? [...REQUIRED, MAC_CHECK] : REQUIRED);
-export function prChecks(gh, repo, pr, required = REQUIRED) {
-  const r = spawnSync(gh, ["pr", "checks", String(pr), "--repo", ghRepo(repo), "--json", "name,bucket,link"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
+
+/* ---- the dev Mac run a Cut waits on (T511, D-macfix2) ----
+ * `release ready` starts mac-install.yml on the private dev repo (workflow_dispatch, the one event it runs for there) at
+ * the commit being released, pushed as release-prep/<v>; the Cut goes to the designer only once that run passed (the
+ * check-in reads it, core/checkin.mjs). Records live in STATE/mac-runs.json: { <v>: { repo, branch, sha, at, id?, url?,
+ * cut } }, `cut` the Cut run item to post on a pass. */
+export const MAC_FILE = path.basename(MAC_WORKFLOW);
+export const MAC_RUNS = "mac-runs.json";
+/** The dev branch a version's Mac run goes on. */
+export const prepBranch = (v) => `release-prep/${v}`;
+/** Whether commit `sha` of repo `root` holds the Mac workflow (a version from before it has no Mac gate). */
+export const holdsMac = (root, sha) => spawnSync("git", ["-C", root, "cat-file", "-e", `${sha}:${MAC_WORKFLOW}`]).status === 0;
+const runUrl = (s) => /https:\/\/github\.com\/\S+\/actions\/runs\/(\d+)/.exec(String(s ?? ""));
+
+/** A finished-or-not run's verdict, from `gh run view --json status,conclusion,url,jobs`: { state: pass | fail |
+ *  pending, url, failed: "<job>: <step>" or "" }. A pass needs the job MAC_CHECK itself concluded success (T511 r1: a
+ *  run whose job was skipped is a success with nothing tested). Otherwise the failed step is the first step that
+ *  failed (else the first job that did, else MAC_CHECK's own conclusion, else the run's). */
+export function macVerdict(run) {
+  if (!run || run.status !== "completed") return { state: "pending", url: run?.url ?? "", failed: "" };
+  const jobs = run.jobs ?? [], mac = jobs.find(j => j?.name === MAC_CHECK);
+  if (run.conclusion === "success" && mac?.conclusion === "success") return { state: "pass", url: run.url ?? "", failed: "" };
+  const bad = (x) => x?.conclusion && !["success", "skipped", "neutral"].includes(x.conclusion);
+  const job = jobs.find(bad), step = (job?.steps ?? []).find(bad);
+  const failed = job ? (step ? `${job.name}: ${step.name}` : job.name)
+    : mac ? `${MAC_CHECK}: ${mac.conclusion || "didn't finish"}` : run.conclusion === "success" ? `${MAC_CHECK}: not in the run` : `the run ${run.conclusion ?? "failed"}`;
+  return { state: "fail", url: run.url ?? "", failed };
+}
+
+/** The dev Mac run record `rec` stands for, asked of GitHub: { state: pass | fail | pending, id, url, failed }. With no
+ *  run id yet it's found by its branch and commit among the dispatched runs since `rec.at` (a dispatch shows up in the
+ *  list a few seconds late); none yet is pending. Throws when gh fails. */
+export function macRun(gh, rec, ms = 30000) {
+  const call = (...a) => {
+    const r = spawnSync(gh, a, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: ms });
+    if (r.error || r.status !== 0) throw new Error(`gh ${a.slice(0, 2).join(" ")} failed: ${r.error?.message ?? (r.stderr || r.stdout || "").trim().split("\n")[0]}`);
+    return JSON.parse(r.stdout || "null");
+  };
+  let id = rec.id;
+  if (!id) {
+    const list = call("run", "list", "--repo", rec.repo, "--workflow", MAC_FILE, "--branch", rec.branch, "--event", "workflow_dispatch", "--json", "databaseId,headSha,createdAt,url", "--limit", "20") ?? [];
+    // GitHub's clock and ours can differ a little: a minute's slack
+    const since = Date.parse(rec.at) - 60000;
+    id = list.filter(r => r.headSha === rec.sha && Date.parse(r.createdAt) >= since).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0]?.databaseId;
+    if (!id) return { state: "pending", id: null, url: "", failed: "" };
+  }
+  const run = call("run", "view", String(id), "--repo", rec.repo, "--json", "status,conclusion,url,jobs,headSha");
+  // overlapping starts on one branch: a run that tested another commit is no verdict on this one (CodeRabbit on #137)
+  if (run?.headSha && rec.sha && run.headSha !== rec.sha) return { state: "fail", id, url: run.url ?? "", failed: `the run ran at ${run.headSha.slice(0, 12)}, not ${rec.sha.slice(0, 12)}` };
+  return { ...macVerdict(run), id };
+}
+
+/** T511 r1: a record still pending this long (minutes) is a stalled run, and one with no run found after MAC_FIND_MIN a
+ *  lost dispatch: the check-in rings it and drops the record, and `ready` starts a new one. */
+export const MAC_STALL_MIN = 75, MAC_FIND_MIN = 10;
+/** Whether record `rec`, read as `r` (macRun's), is lost or stalled at `now` (ms). A record with no time is. */
+/** Whether record `rec` is past MAC_STALL_MIN at `now`, whatever its run says: one gh can't read that long is lost. */
+export const macExpired = (rec, now = Date.now()) => !((now - Date.parse(rec?.at)) / 60000 < MAC_STALL_MIN);
+export function macLost(rec, r, now = Date.now()) {
+  if (r?.state !== "pending") return false;
+  const age = (now - Date.parse(rec?.at)) / 60000;
+  return !(age < MAC_STALL_MIN) || (!r.id && !(age < MAC_FIND_MIN));
+}
+/** The dev branch record `rec`'s run went on (release-prep/<v>) deleted once its run settles (T511 r1). True when gh
+ *  did it; a failure is left (the next run on the branch force-pushes it). */
+export function dropPrepBranch(gh, rec, ms = 30000) {
+  if (!rec?.repo || !rec?.branch) return false;
+  const r = spawnSync(gh, ["api", "-X", "DELETE", `repos/${rec.repo}/git/refs/heads/${rec.branch}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: ms });
+  return !r.error && r.status === 0;
+}
+
+/**
+ * Start mac-install.yml on dev repo `dev` ({ repo: "owner/name", remote }, pr.mjs's devOf) at commit `sha` of `root`
+ * for version `v`: gh's sign-in checked, the commit pushed to release-prep/<v>, the workflow dispatched there, and its
+ * run looked for a few times (`waitMs` between). Returns the record for STATE/mac-runs.json (without `cut`). Throws in
+ * plain words when gh isn't signed in or a step fails.
+ */
+export function startMacRun({ root, dev, v, sha, gh = "gh", tries = 5, waitMs = 3000, pushMs = 120000, now = () => new Date().toISOString() }) {
+  const auth = spawnSync(gh, ["auth", "status"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
+  if (auth.error || auth.status !== 0) throw new Error(`gh isn't signed in (gh auth status: ${(auth.error?.message ?? (auth.stderr || auth.stdout || "").trim().split("\n")[0]) || "failed"}): run gh auth login, then ringmaster release ready ${v} again; no Cut was posted`);
+  const branch = prepBranch(v), at = now();
+  // never a prompt, never a hang: ready, the merge's release plan and the board's Release all wait on it (CodeRabbit on #137)
+  const p = spawnSync("git", ["-C", root, "push", "-q", dev.remote, `+${sha}:refs/heads/${branch}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: pushMs, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+  if (p.error || p.status !== 0) throw new Error(`git push ${dev.remote} ${branch} ${p.error?.code === "ETIMEDOUT" ? `timed out after ${Math.round(pushMs / 1000)} s` : `failed: ${(p.error?.message ?? (p.stderr || p.stdout || "")).trim()}`}; no Cut was posted`);
+  const d = spawnSync(gh, ["workflow", "run", MAC_FILE, "--repo", dev.repo, "--ref", branch], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000 });
+  if (d.error || d.status !== 0) throw new Error(`gh workflow run ${MAC_FILE} on ${dev.repo} failed: ${(d.error?.message ?? (d.stderr || d.stdout || "").trim().split("\n")[0])}; no Cut was posted`);
+  const rec = { repo: dev.repo, branch, sha, at };
+  // newer gh prints the run's address; else it's found in the run list
+  const m = runUrl(d.stdout) ?? runUrl(d.stderr);
+  if (m) return { ...rec, id: Number(m[1]), url: m[0] };
+  for (let i = 0; i < tries; i++) {
+    if (i) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
+    try { const r = macRun(gh, rec); if (r.id) return { ...rec, id: r.id, url: r.url }; } catch {}
+  }
+  return rec;
+}
+
+/** A PR's checks, asked of GitHub. `ms`, gh's time limit: the check-in's reads pass a short one (T486 round 3). */
+export function prChecks(gh, repo, pr, required = REQUIRED, ms = 30000) {
+  const r = spawnSync(gh, ["pr", "checks", String(pr), "--repo", ghRepo(repo), "--json", "name,bucket,link"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: ms });
   if (r.error) throw new Error(`gh pr checks ${pr} failed (${r.error.message})`);
   let list = null;
   try { list = JSON.parse(r.stdout || "null"); } catch {}
@@ -81,9 +179,21 @@ export function prChecks(gh, repo, pr, required = REQUIRED) {
     if (/no checks reported/i.test(r.stderr ?? "")) list = [];
     else throw new Error(`gh pr checks ${pr} failed: ${(r.stderr || r.stdout || "").trim().split("\n")[0]}`);
   }
+  return checksState(list, required);
+}
+
+/** prChecks's verdict on gh's list (T486). A name can have more than one run: "Private-data scan" runs from main's own
+ *  workflow (pull_request_target) and from the PR's release-check.yml (which the PR can edit), and "Test suite" is the
+ *  PC's status beside a skipped job. A required name passes only when every run of it that ran passed, and at least one
+ *  did: a PR's run edited into a trivial pass never outvotes main's run failing or still going. A skipped run ran
+ *  nothing and counts for neither side (the private repo's skipped "Test suite" job). */
+export function checksState(list, required = REQUIRED) {
   const failed = list.filter(c => c.bucket === "fail" || c.bucket === "cancel").map(c => ({ name: c.name, link: c.link ?? "" }));
-  const pending = list.filter(c => c.bucket === "pending").map(c => c.name);
-  for (const n of required) if (!pending.includes(n) && !list.some(c => c.name === n && c.bucket === "pass")) pending.push(n);
+  const pending = [...new Set(list.filter(c => c.bucket === "pending").map(c => c.name))];
+  for (const n of required) {
+    const ran = list.filter(c => c.name === n && c.bucket !== "skipping");
+    if (!pending.includes(n) && !(ran.length && ran.every(c => c.bucket === "pass"))) pending.push(n);
+  }
   return { state: failed.length ? "fail" : pending.length ? "pending" : "pass", failed, pending };
 }
 

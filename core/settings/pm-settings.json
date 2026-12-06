@@ -16,6 +16,9 @@
     "PreToolUse": [
       { "matcher": "Agent|SendMessage|Bash|Write|Edit|MultiEdit|AskUserQuestion", "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/tool-guard.mjs\"" }] }
     ],
+    "PermissionRequest": [
+      { "matcher": ".*", "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/permission.mjs\" --pm", "timeout": 660 }] }
+    ],
     "SubagentStop": [
       { "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/tool-guard.mjs\"" }] }
     ]

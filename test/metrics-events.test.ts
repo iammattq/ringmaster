@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { append, areaWrong, boardHandovers, countHandover, eventsFile, hasRepair, incident, repairEvent, sourceData, takeArea, watchIncidents } from "../core/metrics-events.mjs";
-import { wentRed } from "../core/suite.mjs";
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "ringmaster-metrics-")); });
@@ -139,10 +138,4 @@ describe("incidents", () => {
     } finally { if (was === undefined) delete process.env.RINGMASTER_STATE_ROOT; else process.env.RINGMASTER_STATE_ROOT = was; }
   });
 
-  it("wentRed: the run of record turned red from green or unrun, not a red rerun", () => {
-    expect(wentRed({ id: "r2", state: "red" }, "r2", false)).toBe(true);
-    expect(wentRed({ id: "r2", state: "red" }, "r2", true)).toBe(false);
-    expect(wentRed({ id: "r3", state: "red" }, "r2", false)).toBe(false);
-    expect(wentRed({ id: "r2", state: "green" }, "r2", false)).toBe(false);
-  });
 });

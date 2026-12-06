@@ -145,8 +145,16 @@ describe("the scratch project", () => {
     const next = JSON.parse(fs.readFileSync(`${s.data}/next.json`, "utf8"));
     expect(next.map((x: { id: string }) => x.id)).toEqual(["T9"]);
     expect(next[0].text).toBe("Make the thing better");
+    expect(next[0]).not.toHaveProperty("model");
     const bell = fs.readFileSync(`${s.data}/bell.jsonl`, "utf8").trim().split("\n").map(l => JSON.parse(l));
     expect(bell.at(-1)).toMatchObject({ kind: "next", id: "T9" });
+  });
+
+  it("queues the card with the members' pinned model and effort, as a pick on New task (T470)", () => {
+    const s = make();
+    queueIdea(s.root, card(), undefined, { model: "sonnet", effort: "high" });
+    const next = JSON.parse(fs.readFileSync(`${s.data}/next.json`, "utf8"));
+    expect(next[0]).toMatchObject({ id: "T9", model: "sonnet", effort: "high" });
   });
 
   it("refuses a root that exists, and teardown removes it", () => {

@@ -1,8 +1,8 @@
 // Notices from the harness to members (T65): after a merge into main, each member whose branch now conflicts with it is
 // told once, in its inbox, and its own hook (core/member-notes.mjs) shows the notice in its session. A member with no
-// conflict hears nothing, unless its branch is stacked on another (T125: `ringmaster team … --base`, git config
-// branch.<branch>.ringmasterBase): when that base is merged into main, the member is told to rebase onto main, once,
-// conflict or not.
+// conflict hears nothing, a stacked one (T125) included: its base lands by a merge, so main's code is already under it
+// (T519). The notice says merge main into the branch, never rebase: the approved commits stay, only the conflict fix is
+// new, and the merge's guard (mainMergedIn) lets the go, the review and the look stand across it.
 //
 // A notice is an inbox line {at, kind: "answer", back: true, notice: "rebase", text}: an `answer` with `back` is what
 // `ringmaster reply --back` writes, so the board reads the card as Building again (core/board/progress.mjs) and hides the
@@ -11,7 +11,7 @@
 //
 // Checked again at delivery (T121): a notice names its branch (and, for a stacked one, its base). One the member hasn't
 // been shown yet is dropped once it no longer holds: its branch is in main (merged, or gone), or merges cleanly (the
-// member rebased, or main moved past the clash); a stacked one once main is under the branch. Dropping voids the line in
+// member merged main in, or main moved past the clash); a stacked one once main is under the branch. Dropping voids the line in
 // place (`"kind":"answer"` becomes `"kind":"voided"`, the same length, so no byte moves, the shown count stays right and
 // an append racing with it is never lost): the member's hook, its mailbox and the board then read past it. The member's
 // hook checks git itself before it shows one (member-notes.mjs); the mailbox can't run git, so every merge and watchdog
@@ -20,6 +20,8 @@
 // A notice for a conflict also goes on the metrics events log (T376) as {kind: "back", why: "conflict", notice: "rebase"}.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { BOARD, DATA, INBOX, NAME, PROJECT, STATE, TEAM, WATCH, treeAt } from "./paths.mjs";
 import { append } from "./metrics-events.mjs";
 import { branchCodes } from "./board/origins.mjs";
@@ -76,6 +78,69 @@ export const baseOf = (branch, root = PROJECT) => git(root, "config", "--get", `
 /** Whether `ref` is in `main` (false when either is missing). */
 export const inMain = (ref, main = "main", root = PROJECT) => spawnSync("git", ["-C", root, "merge-base", "--is-ancestor", ref, main]).status === 0;
 
+/**
+ * Whether `to` is `from` with only merges of main on top (T519): approved commits never rewritten, the conflict fix the
+ * only new code. Every first-parent commit in from..to is a merge whose first parent is the one before it (the last's
+ * `from`) and whose second is in `main`, and its hand-made part (`git show --remerge-diff`: the merge as committed against
+ * the one git would make) touches only files that conflicted. Returns { merges: [sha], fix: [files], conflicted: [files] }
+ * (fix: the files the hand-made parts touch), or { why } when it isn't: then the move is new work.
+ */
+export function mainMergedIn(from, to, main = "main", root = PROJECT) {
+  const full = r => git(root, "rev-parse", "--verify", "-q", `${r}^{commit}`);
+  const a = full(from), b = full(to);
+  if (!a || !b) return { why: `${!a ? from : to} isn't a commit here` };
+  if (a === b) return { merges: [], fix: [], conflicted: [] };
+  if (spawnSync("git", ["-C", root, "merge-base", "--is-ancestor", a, b]).status !== 0) return { why: `${b.slice(0, 10)} doesn't descend from ${a.slice(0, 10)} (rewritten: a rebase or an amend)` };
+  const chain = git(root, "rev-list", "--first-parent", "--parents", `${a}..${b}`).split("\n").filter(Boolean).map(l => l.split(" "));
+  const merges = [], fix = new Set(), conflicted = new Set();
+  let next = b;
+  for (const [sha, p1, p2, ...more] of chain) {
+    if (sha !== next) return { why: `${a.slice(0, 10)} isn't on ${b.slice(0, 10)}'s first-parent line (rewritten)` };
+    if (!p2 || more.length) return { why: `${sha.slice(0, 10)} (${git(root, "log", "-1", "--format=%s", sha).slice(0, 60)}) isn't a merge of ${main}` };
+    if (!inMain(p2, main, root)) return { why: `${sha.slice(0, 10)} merges ${p2.slice(0, 10)}, which isn't in ${main}` };
+    const redone = redoMerge(sha, p1, p2, root);
+    if (!redone) return { why: `git couldn't redo ${sha.slice(0, 10)}` };
+    const { clash, hand } = redone;
+    const extra = hand.filter(f => !clash.includes(f));
+    if (extra.length) return { why: `${sha.slice(0, 10)}'s fix changes ${extra.slice(0, 3).join(", ")}${extra.length > 3 ? ` and ${extra.length - 3} more` : ""}, which didn't conflict` };
+    merges.push(sha);
+    hand.forEach(f => fix.add(f));
+    clash.forEach(f => conflicted.add(f));
+    next = p1;
+  }
+  if (next !== a) return { why: `${a.slice(0, 10)} isn't on ${b.slice(0, 10)}'s first-parent line (rewritten)` };
+  return { merges, fix: [...fix], conflicted: [...conflicted] };
+}
+
+/** A merge `sha` of `p1` and `p2` redone: { clash: the files that conflict, hand: the files the commit changes from the
+ *  merge git makes (git show --remerge-diff) }, or null. Git before 2.38 (no merge-tree --write-tree, nor 2.36's
+ *  --remerge-diff) redoes it in a throwaway worktree: the auto-merge, conflict markers and all, against the commit. */
+function redoMerge(sha, p1, p2, root) {
+  const r = spawnSync("git", ["-C", root, "merge-tree", "--write-tree", "--name-only", "--no-messages", p1, p2], { encoding: "utf8" });
+  if (r.status === 0 || r.status === 1) {
+    const clash = r.status === 1 ? r.stdout.split("\n").slice(1).map(l => l.trim()).filter(Boolean) : [];
+    const d = spawnSync("git", ["-C", root, "show", "--remerge-diff", "--format=", "--name-only", sha], { encoding: "utf8" });
+    if (d.status !== 0) return null; // unread is refused, never taken as no hand-made change
+    return { clash, hand: d.stdout.split("\n").filter(Boolean) };
+  }
+  if (r.status !== 129) return null;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ringmaster-remerge-"));
+  const at = (...a) => spawnSync("git", ["-C", tmp, "-c", "rerere.enabled=false", "-c", "core.hooksPath=/dev/null", "-c", "user.name=ringmaster", "-c", "user.email=ringmaster@localhost", ...a], { encoding: "utf8" });
+  try {
+    if (spawnSync("git", ["-C", root, "worktree", "add", "-q", "--detach", tmp, p1]).status !== 0) return null;
+    const m = at("merge", "-q", "--no-commit", "--no-ff", p2);
+    if (m.status !== 0 && m.status !== 1) return null;
+    const clash = at("diff", "--name-only", "--diff-filter=U").stdout.split("\n").filter(Boolean);
+    at("add", "-A");
+    const d = at("diff", "--cached", "--name-only", sha);
+    if (d.status !== 0) return null;
+    return { clash: [...new Set(clash)], hand: d.stdout.split("\n").filter(Boolean) };
+  } finally {
+    spawnSync("git", ["-C", root, "worktree", "remove", "--force", tmp]);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 /** Whether a member's session is idle (no hook will run until it's woken): the watchdog's state for it. */
 export function isIdle(name, watch = readJson(WATCH, {})) {
   const s = watch.people?.[name]?.state;
@@ -93,7 +158,7 @@ export function staleWhy(line, main = "main", root = PROJECT) {
   if (line?.notice !== "rebase" || !line.branch) return "";
   if (!git(root, "rev-parse", "--verify", "-q", `refs/heads/${line.branch}`)) return `${line.branch} is gone`;
   if (inMain(line.branch, main, root)) return `${line.branch} is in ${main}`;
-  if (line.base) return inMain(main, line.branch, root) ? `${line.branch} is rebased onto ${main}` : "";
+  if (line.base) return inMain(main, line.branch, root) ? `${main} is under ${line.branch}` : "";
   return conflictFiles(line.branch, main, root).length ? "" : `${line.branch} no longer conflicts with ${main}`;
 }
 
@@ -151,28 +216,17 @@ export function rebaseNotices(what, { skip = "", main = "main" } = {}) {
   if (!mainHead) return [];
   dropStale(main);
   const told = readJson(TOLD(), {}), watch = readJson(WATCH, {}), out = [];
-  const then = `rerun your checks, then report.sh rebased "<ID> rebased onto main, checks green" (your inbox only: no message to the PM, T85).`;
+  const then = `fix the conflict in those files only, rerun the touched tests, then report.sh rebased "<ID> merged main in, checks green" (your inbox only: no message to the PM, T85). Never rebase or force-push: your reviewed commits stay as they are, so the review, the look and the go stand (T519).`;
   for (const m of memberBranches()) {
     if (m.branch === skip) continue;
+    // a stacked branch (T125) whose base merged hears nothing more than any other (T519): its base landed by a merge, so
+    // main's code is already under it; it's told only when it conflicts
     const files = conflictFiles(m.branch, main);
-    const shown = files.slice(0, 6).join(", ") + (files.length > 6 ? ` and ${files.length - 6} more` : "");
-    // stacked (T125): its base merged and main isn't under the branch yet: told once per base, conflict or not; after
-    // that, the branch's conflicts are told as any other's
-    const base = baseOf(m.branch);
-    if (base && inMain(base, main) && !inMain(main, m.branch) && told[`${m.name}:base`] !== `${m.branch}:${base}`) {
-      const key = `${m.branch}:${base}`;
-      const text = `your base ${base} merged: rebase onto main (${what}); your branch ${m.branch}${files.length ? ` conflicts in ${shown}` : " was built on it"}; ${then}`;
-      notify(m.name, text, "rebase", { branch: m.branch, base });
-      if (files.length) conflictRound(m);
-      told[`${m.name}:base`] = key;
-      told[m.name] = `${mainHead}:${m.head}`;
-      out.push({ ...m, files, base, idle: isIdle(m.name, watch), session: `${NAME}-${m.name}`, text });
-      continue;
-    }
     if (!files.length) continue;
+    const shown = files.slice(0, 6).join(", ") + (files.length > 6 ? ` and ${files.length - 6} more` : "");
     const key = `${mainHead}:${m.head}`;
     if (told[m.name] === key) continue;
-    const text = `main moved: ${what}; your branch ${m.branch} conflicts in ${shown}; rebase onto main, ${then}`;
+    const text = `main moved: ${what}; your branch ${m.branch} conflicts in ${shown}; merge main into your branch (git merge main, no rebase), ${then}`;
     notify(m.name, text, "rebase", { branch: m.branch });
     conflictRound(m);
     told[m.name] = key;

@@ -10,10 +10,15 @@
 // window (its tool result lands in the transcript), when the wait passes RINGMASTER_PERMISSION_TIMEOUT_S (600), or when
 // Claude Code stops the hook. No project, or no queue: no item, no decision.
 //
+// The PM's prompts too (T457): core/settings/pm-settings.json runs the same hook with `--pm`, so the item is the PM's,
+// "PM asks: <command>", its member the project's pmName (the PM isn't a person on the board). When the PM's wait passes
+// unanswered, the hook notes it in STATE/pm-permission-lapsed.json, so the watchdog's W-pm-prompt alarm (T171), held
+// off while the item is up, says the board's item lapsed.
+//
 // Input on stdin (Claude Code's PermissionRequest hook input): { cwd, transcript_path, tool_name, tool_input, ... }.
 import fs from "node:fs";
 import path from "node:path";
-import { ANSWERS, BOARD, PROJECT, QUEUE, treeAt } from "./paths.mjs";
+import { ANSWERS, BOARD, PM_NAME, PROJECT, QUEUE, STATE, treeAt } from "./paths.mjs";
 import { addRun, isMain, readJson, writeJson } from "./queue-lib.mjs";
 
 /** The id prefix of a permission item: P-<member>-<pid>. */
@@ -42,12 +47,15 @@ export function memberAt(cwd, board = readJson(BOARD, { people: [] })) {
   return p ? p.who.split(" ")[0] : path.basename(cwd);
 }
 
-/** The run item for a request. */
-export function permissionItem(member, tool, input, id) {
+/** Where the PM's hook notes a wait that passed unanswered (T457): { at (ms), command }. */
+export const PM_LAPSED = `${STATE}/pm-permission-lapsed.json`;
+
+/** The run item for a request; `pm`: the PM's own (T457), titled "PM asks:", its member the pmName. */
+export function permissionItem(member, tool, input, id, { pm = false } = {}) {
   const text = callText(tool, input);
   return {
-    id, title: `${member} asks: ${cut(text)}`,
-    what: `${member} wants to use ${tool}${input?.description ? ` (${input.description})` : ""}. Allow is for this call only; a Deny's notes go to ${member} as the reason. Unanswered, its window still asks.`,
+    id, title: `${pm ? "PM" : member} asks: ${cut(text)}`,
+    what: `${member}${pm ? " (the PM)" : ""} wants to use ${tool}${input?.description ? ` (${input.description})` : ""}. Allow is for this call only; a Deny's notes go to ${member} as the reason. Unanswered, its window still asks.`,
     commands: [text], options: ["Allow", "Deny"], member, auto: "permission",
   };
 }
@@ -148,17 +156,23 @@ async function main() {
   try { input = JSON.parse(fs.readFileSync(0, "utf8")); } catch {}
   if (!PROJECT || !input.tool_name) return;
   const cwd = input.cwd || process.cwd();
-  const member = memberAt(cwd);
+  const pm = process.argv.includes("--pm");
+  const member = pm ? PM_NAME : memberAt(cwd);
   const id = `${PREFIX}${member}-${process.pid}`;
-  if (!addRun(QUEUE, permissionItem(member, input.tool_name, input.tool_input ?? {}, id))) return;
+  // the transcript's results before the item goes up (T491): a result that lands once the item is on the board is
+  // the window's answer to this call. Taken after it, a result written in between (a busy machine can pause the hook
+  // there) counted as an earlier call's, and the hook waited out its whole timeout.
+  const inWindow = input.transcript_path ? windowWatch(input.transcript_path, input.tool_name, input.tool_input ?? {}) : () => false;
+  if (!addRun(QUEUE, permissionItem(member, input.tool_name, input.tool_input ?? {}, id, { pm }))) return;
   let done = false;
   const quit = () => { if (!done) { done = true; clear(id); } process.exit(0); };
   for (const s of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(s, quit);
+  // a pause once the item is up (tests only: stands in for a busy machine's delay, T491)
+  await sleep(Number(process.env.RINGMASTER_PERMISSION_UP_PAUSE_MS ?? 0));
 
   const timeout = Number(process.env.RINGMASTER_PERMISSION_TIMEOUT_S ?? 600) * 1000;
   const poll = Number(process.env.RINGMASTER_PERMISSION_POLL_MS ?? 1000);
   const until = Date.now() + timeout;
-  const inWindow = input.transcript_path ? windowWatch(input.transcript_path, input.tool_name, input.tool_input ?? {}) : () => false;
   while (Date.now() < until) {
     const answer = readJson(ANSWERS, {})[id];
     if (typeof answer === "string" && answer.trim()) {
@@ -169,10 +183,12 @@ async function main() {
     }
     // the item went (the PM cleared it): no decision, the window asks
     if (!(readJson(QUEUE, {}).run ?? []).some(r => r.id === id)) { done = true; return; }
-    if (inWindow()) break;
+    if (inWindow()) { done = true; clear(id); return; }
     await sleep(Math.min(poll, Math.max(0, until - Date.now())));
   }
+  // the wait passed unanswered: the window still asks; for the PM, the watchdog's alarm says the item lapsed
   done = true;
   clear(id);
+  if (pm) { try { fs.mkdirSync(STATE, { recursive: true }); writeJson(PM_LAPSED, { at: Date.now(), command: callText(input.tool_name, input.tool_input ?? {}) }); } catch {} }
 }
 if (isMain(import.meta.url)) main().catch(() => {}).finally(() => process.exit(0));

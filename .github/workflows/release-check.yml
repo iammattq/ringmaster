@@ -2,7 +2,9 @@
 # and opens a PR to main; this runs the whole test suite and the private-data scan on it. Main is protected: it takes a
 # release only through a PR whose two checks passed ("Test suite", "Private-data scan"; the names are the required
 # checks), and `ringmaster release publish <v> --finish` merges it, then tags and releases. The workflow runs from the
-# PR's own tree, the snapshot: each release carries the checks it is held to.
+# PR's own tree, the snapshot: each release carries the checks it is held to. The real "Private-data scan" is
+# .github/workflows/private-data-scan.yml (T486, D-T486scan), run from main's copy so a PR can't change it; the scan job
+# here, of the same name, covers PRs made before main holds that file (see the job).
 # Every action is pinned to a full commit (its tag in the comment): a moved tag can't change what runs on a release.
 # The private dev repository (T321, D-T321ci) runs this on every PR too, but only the scan: there the whole suite runs on
 # the designer's PC (`ringmaster pr open`), posted as the "Test suite" commit status, as a suite here would pass the
@@ -26,11 +28,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Get the release and main's history
+      # the rollout's scan (T486 round 1): .github/workflows/private-data-scan.yml is the real one, run from main's copy,
+      # but a PR runs this file as the PR has it, and until main holds that workflow (this card's PR, and the public
+      # repo's first release PR with it) this job is the only "Private-data scan". It runs the base's scanner and config
+      # on the head's commits read as data. A PR can edit this job; it can't outvote main's run of the same name:
+      # prChecks (core/publish.mjs checksState) passes a name only when every run of it passed.
+      - name: Get main's scanner and history
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
+
+      - name: Get the PR's commits (as data, not checked out)
+        env:
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags -q origin "+refs/pull/$NUMBER/head:refs/remotes/pr/head"
+          git cat-file -e "$HEAD^{commit}"
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// (Round 2's tool, kept as it was: it draws round 2's dots-and-lines ring from ringIntro.ts's old beats, so it runs
+// (Round 2's tool, kept as it was: it draws round 2's dots-and-lines ring from ring-intro.ts's old beats, so it runs
 // only on 2e77ca77 or before; review 3 made the ring the loader's ride in.)
 // T380 round 2: a storyboard of the opening at a human pace, before any code changes (L-T380: "slow down, and pace the
 // opening ... Storyboard it"). It draws each proposed beat on the real built page: the page loads settled (the seen
 // cookie), the clock is paused and run on in the proposal's own time (so the terminals stream as they would), the ring
-// is drawn over the still one from ringIntro.ts's introFrame at the matching moment of today's intro, and the rest takes
+// is drawn over the still one from ring-intro.ts's introFrame at the matching moment of today's intro, and the rest takes
 // each beat's opacity (and the board its rise) from an injected style. It writes the stills, the frames for a
 // play-at-this-pace strip, and the study page (index.html) to <out>.
 // Runs on the PC: ringmaster heavy t380-story --kind capture --on pc --out <out> \
@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BEATS, introFrame } from './app/ringIntro.ts';
+import { BEATS, introFrame } from './app/ring-intro.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { chromium } = createRequire(path.join(here, '../board/package.json'))('playwright-core');

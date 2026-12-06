@@ -142,7 +142,7 @@ describe("a stacked branch's whole path (T125 2, 3)", () => {
   }
   const notices = () => JSON.parse(execFileSync("node", ["--input-type=module", "-e", `import { rebaseNotices } from ${JSON.stringify(CORE + "/notices.mjs")}; console.log(JSON.stringify(rebaseNotices("x")))`], { env: env(), encoding: "utf8", cwd: repo }));
 
-  it("hold → done → ring → team --base → base merges → notice → rebase → merge", () => {
+  it("hold → done → ring → team --base → base merges → no notice → merge as it is (T519)", () => {
     // T105 (an S card) on eng1's branch; T116 held after it
     write(data("taken.json"), [{ id: "T105", text: "answers", at: "t", tier: "S" }]);
     const t105 = member("eng1", "feature/t105-answer-respond");
@@ -176,21 +176,15 @@ describe("a stacked branch's whole path (T125 2, 3)", () => {
     // no notice while the base isn't merged
     expect(notices()).toEqual([]);
 
-    // the base merges: the stacked member is told, though its branch doesn't conflict
+    // the base merges: the stacked member isn't told (T519): main's code is already under its branch
     run("reviewed", ["feature/t105-answer-respond", gitIn(t105, "rev-parse", "HEAD")]);
     const base = merge(["feature/t105-answer-respond"]);
     expect(base.code, base.err).toBe(0);
-    expect(base.out).toContain("rebase: eng9 (feature/t116-links) is stacked on feature/t105-answer-respond: told in its inbox");
-    const told = inboxLines("eng9").filter(l => l.notice === "rebase");
-    expect(told).toHaveLength(1);
-    expect(told[0].text).toMatch(/^your base feature\/t105-answer-respond merged: rebase onto main/);
-    // once: the next check (the watchdog's, another merge's) says nothing again
+    expect(base.out).toContain("rebase: no other member's branch conflicts with main");
+    expect(fs.existsSync(data("inbox/eng9.jsonl")) ? inboxLines("eng9").filter(l => l.notice === "rebase") : []).toHaveLength(0);
     expect(notices()).toEqual([]);
 
-    // the member rebases; the stacked branch merges
-    gitIn(t116, "rebase", "-q", "main");
-    expect(notices()).toEqual([]);
-    run("reviewed", ["feature/t116-links", gitIn(t116, "rev-parse", "HEAD")]);
+    // the stacked branch merges as it is: no rebase, its reviewed head unchanged
     const ok = merge(["feature/t116-links"]);
     expect(ok.code, ok.err).toBe(0);
     expect(git("log", "--first-parent", "-2", "--format=%s", "main").split("\n")).toEqual(["Merge t116-links: Links (T116)", "Merge t105-answer-respond: Answers (T105)"]);
@@ -207,20 +201,19 @@ describe("a stacked branch's whole path (T125 2, 3)", () => {
     git("merge", "--no-ff", "-q", "-m", "Merge t105-x: x (T105, D1)", "feature/t105-x");
     const n = notices();
     expect(n).toHaveLength(1);
-    expect(n[0]).toMatchObject({ name: "eng2", base: "feature/t105-x", files: ["src/c.ts"] });
-    expect(n[0].text).toContain("your branch feature/t116-y conflicts in src/c.ts");
+    expect(n[0]).toMatchObject({ name: "eng2", files: ["src/c.ts"] });
+    expect(n[0].text).toContain("your branch feature/t116-y conflicts in src/c.ts; merge main into your branch (git merge main, no rebase)");
+    expect(n[0].text).not.toMatch(/rebase onto/);
     expect(notices()).toEqual([]);
   });
 
-  it("after the base notice and a rebase, a later conflict gets the usual main-moved notice, once", () => {
+  it("a stacked branch whose base merged is told nothing; a later conflict gets the usual main-moved notice, once (T519)", () => {
     const t105 = member("eng1", "feature/t105-x");
     commit(t105, "src/a.ts", "b\n", "T105: x");
     const t116 = member("eng2", "feature/t116-y", "feature/t105-x");
     git("config", "branch.feature/t116-y.ringmasterBase", "feature/t105-x");
     commit(t116, "src/c.ts", "c\n", "T116: y");
     git("merge", "--no-ff", "-q", "-m", "Merge t105-x: x (T105, D1)", "feature/t105-x");
-    expect(notices().map((n: { base?: string }) => n.base)).toEqual(["feature/t105-x"]);
-    gitIn(t116, "rebase", "-q", "main");
     expect(notices()).toEqual([]);
     // another card lands on main, changing the stacked branch's file
     git("checkout", "-q", "-b", "feature/t120-z");
@@ -230,7 +223,7 @@ describe("a stacked branch's whole path (T125 2, 3)", () => {
     const n = notices();
     expect(n).toHaveLength(1);
     expect(n[0].base).toBeUndefined();
-    expect(n[0].text).toMatch(/^main moved: x; your branch feature\/t116-y conflicts in src\/c\.ts/);
+    expect(n[0].text).toMatch(/^main moved: x; your branch feature\/t116-y conflicts in src\/c\.ts; merge main into your branch/);
     expect(notices()).toEqual([]);
   });
 

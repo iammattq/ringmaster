@@ -147,6 +147,6 @@ describe("main's suite stopped at its limit (T360)", () => {
     expect(suiteState(124, "FAIL x.test.ts")).toEqual({ state: "red" });
     expect(suiteState(1, stop)).toEqual({ state: "red" });
     expect(suiteState(0, "")).toEqual({ state: "green" });
-    expect(suiteState(1, "ringmaster heavy: asked for the pc, but pc off")).toEqual({ state: "unrun" });
+    expect(suiteState(1, "ringmaster heavy: asked for the pc, but pc off")).toEqual({ state: "unrun", why: "the PC didn't take it" });
   });
 });

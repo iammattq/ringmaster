@@ -1,0 +1,1211 @@
+{
+ "end": "2026-12-05",
+ "days": [
+  {
+   "day": "2026-11-06",
+   "recorded": true,
+   "sessionHours": 3,
+   "peak": 1,
+   "tokens": {
+    "Opus": 35040851,
+    "Sonnet": 8444710
+   },
+   "cost": {
+    "Opus": 11.3035,
+    "Sonnet": 2.7241
+   },
+   "pmCost": 11.3035,
+   "memberCost": 2.7241,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    300000,
+    500000
+   ],
+   "pricedHours": 3,
+   "costPerHour": null,
+   "flagged": false,
+   "cards": {}
+  },
+  {
+   "day": "2026-11-07",
+   "recorded": true,
+   "sessionHours": 37.5,
+   "peak": 5,
+   "tokens": {
+    "Opus": 495401080,
+    "Sonnet": 33386689,
+    "Haiku": 4409442,
+    "Fable": 160571320,
+    "Gemini": 4666667
+   },
+   "cost": {
+    "Opus": 159.8068,
+    "Sonnet": 10.7699,
+    "Haiku": 1.4224,
+    "Fable": 51.7972,
+    "Gemini": null
+   },
+   "pmCost": 126.7578,
+   "memberCost": 97.0385,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 22,
+   "ctxMedian": [
+    300000,
+    500000
+   ],
+   "pricedHours": 36.33,
+   "costPerHour": 6.1595,
+   "flagged": false,
+   "cards": {}
+  },
+  {
+   "day": "2026-11-08",
+   "recorded": true,
+   "sessionHours": 30.83,
+   "peak": 6,
+   "tokens": {
+    "Opus": 389620712,
+    "Fable": 212504689,
+    "Sonnet": 15208601,
+    "Haiku": 3366910
+   },
+   "cost": {
+    "Opus": 125.6841,
+    "Fable": 68.5499,
+    "Sonnet": 4.906,
+    "Haiku": 1.0861
+   },
+   "pmCost": 105.7427,
+   "memberCost": 94.4834,
+   "noProject": {
+    "sessionHours": 1.17,
+    "tokens": 4898931
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    300000,
+    500000
+   ],
+   "pricedHours": 30.83,
+   "costPerHour": 6.4938,
+   "flagged": false,
+   "cards": {}
+  },
+  {
+   "day": "2026-11-09",
+   "recorded": true,
+   "sessionHours": 38,
+   "peak": 7,
+   "tokens": {
+    "Opus": 429429979,
+    "Fable": 496145390,
+    "Sonnet": 9076800,
+    "Haiku": 902100,
+    "Codex": 2666667
+   },
+   "cost": {
+    "Opus": 138.5258,
+    "Fable": 160.0469,
+    "Sonnet": 2.928,
+    "Haiku": 0.291,
+    "Codex": null
+   },
+   "pmCost": 103.689,
+   "memberCost": 198.1027,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 12,
+   "ctxMedian": [
+    300000,
+    500000
+   ],
+   "pricedHours": 37.33,
+   "costPerHour": 8.0837,
+   "flagged": false,
+   "cards": {}
+  },
+  {
+   "day": "2026-11-10",
+   "recorded": true,
+   "sessionHours": 35.5,
+   "peak": 6,
+   "tokens": {
+    "Opus": 410819131,
+    "Fable": 563563261
+   },
+   "cost": {
+    "Opus": 132.5223,
+    "Fable": 181.7946
+   },
+   "pmCost": 132.5223,
+   "memberCost": 181.7946,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    300000,
+    500000
+   ],
+   "pricedHours": 35.5,
+   "costPerHour": 8.854,
+   "flagged": false,
+   "cards": {
+    "sample": 1
+   }
+  },
+  {
+   "day": "2026-11-11",
+   "recorded": true,
+   "sessionHours": 30.17,
+   "peak": 5,
+   "tokens": {
+    "Opus": 505647513,
+    "Fable": 157506040
+   },
+   "cost": {
+    "Opus": 163.1121,
+    "Fable": 50.8084
+   },
+   "pmCost": 95.0441,
+   "memberCost": 118.8764,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    300000,
+    500000
+   ],
+   "pricedHours": 30.17,
+   "costPerHour": 7.0913,
+   "flagged": false,
+   "cards": {}
+  },
+  {
+   "day": "2026-11-12",
+   "recorded": true,
+   "sessionHours": 33.67,
+   "peak": 5,
+   "tokens": {
+    "Opus": 500710451,
+    "Fable": 55651820,
+    "Sonnet": 25273681,
+    "Codex": 8000000,
+    "Gemini": 2000000
+   },
+   "cost": {
+    "Opus": 161.5195,
+    "Fable": 17.9522,
+    "Sonnet": 8.1528,
+    "Codex": null,
+    "Gemini": null
+   },
+   "pmCost": 130.8537,
+   "memberCost": 56.7708,
+   "noProject": {
+    "sessionHours": 1,
+    "tokens": 4452531
+   },
+   "unpriced": 69,
+   "ctxMedian": [
+    300000,
+    500000
+   ],
+   "pricedHours": 31.17,
+   "costPerHour": 6.02,
+   "flagged": false,
+   "cards": {
+    "demo": 1
+   }
+  },
+  {
+   "day": "2026-11-13",
+   "recorded": true,
+   "sessionHours": 40.33,
+   "peak": 7,
+   "tokens": {
+    "Opus": 616469103,
+    "Fable": 402466492,
+    "Haiku": 1259840
+   },
+   "cost": {
+    "Opus": 198.861,
+    "Fable": 129.8279,
+    "Haiku": 0.4064
+   },
+   "pmCost": 110.0193,
+   "memberCost": 219.076,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    300000,
+    500000
+   ],
+   "pricedHours": 40.33,
+   "costPerHour": 8.1594,
+   "flagged": false,
+   "cards": {
+    "demo": 1,
+    "sample": 1
+   }
+  },
+  {
+   "day": "2026-11-14",
+   "recorded": true,
+   "sessionHours": 36.5,
+   "peak": 5,
+   "tokens": {
+    "Opus": 782431633,
+    "Haiku": 1890691,
+    "Fable": 53354410
+   },
+   "cost": {
+    "Opus": 252.3973,
+    "Haiku": 0.6099,
+    "Fable": 17.2111
+   },
+   "pmCost": 118.7825,
+   "memberCost": 151.4358,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    300000,
+    500000
+   ],
+   "pricedHours": 36.5,
+   "costPerHour": 7.4032,
+   "flagged": false,
+   "cards": {}
+  },
+  {
+   "day": "2026-11-15",
+   "recorded": true,
+   "sessionHours": 32.5,
+   "peak": 4,
+   "tokens": {
+    "Opus": 409876730,
+    "Fable": 292340231,
+    "Sonnet": 8129131,
+    "Codex": 6000000
+   },
+   "cost": {
+    "Opus": 132.2183,
+    "Fable": 94.3033,
+    "Sonnet": 2.6223,
+    "Codex": null
+   },
+   "pmCost": 110.7351,
+   "memberCost": 118.4088,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 20,
+   "ctxMedian": [
+    300000,
+    500000
+   ],
+   "pricedHours": 31,
+   "costPerHour": 7.3917,
+   "flagged": false,
+   "cards": {}
+  },
+  {
+   "day": "2026-11-16",
+   "recorded": true,
+   "sessionHours": 43.33,
+   "peak": 6,
+   "tokens": {
+    "Opus": 692860231,
+    "Sonnet": 33453961,
+    "Haiku": 1333000,
+    "Fable": 125408640
+   },
+   "cost": {
+    "Opus": 223.5033,
+    "Sonnet": 10.7916,
+    "Haiku": 0.43,
+    "Fable": 40.4544
+   },
+   "pmCost": 132.8666,
+   "memberCost": 142.3127,
+   "noProject": {
+    "sessionHours": 0.83,
+    "tokens": 4428351
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    300000,
+    500000
+   ],
+   "pricedHours": 43.33,
+   "costPerHour": 6.3503,
+   "flagged": false,
+   "cards": {}
+  },
+  {
+   "day": "2026-11-17",
+   "recorded": false,
+   "sessionHours": 0,
+   "peak": 0,
+   "tokens": {},
+   "cost": {},
+   "pmCost": 0,
+   "memberCost": 0,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": null,
+   "pricedHours": 0,
+   "costPerHour": null,
+   "flagged": false,
+   "cards": {}
+  },
+  {
+   "day": "2026-11-18",
+   "recorded": false,
+   "sessionHours": 0,
+   "peak": 0,
+   "tokens": {},
+   "cost": {},
+   "pmCost": 0,
+   "memberCost": 0,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": null,
+   "pricedHours": 0,
+   "costPerHour": null,
+   "flagged": false,
+   "cards": {}
+  },
+  {
+   "day": "2026-11-19",
+   "recorded": true,
+   "sessionHours": 34.5,
+   "peak": 5,
+   "tokens": {
+    "Opus": 592322273,
+    "Haiku": 3964591,
+    "Fable": 66286991,
+    "Sonnet": 7481540
+   },
+   "cost": {
+    "Opus": 191.0717,
+    "Haiku": 1.2789,
+    "Fable": 21.3829,
+    "Sonnet": 2.4134
+   },
+   "pmCost": 113.9845,
+   "memberCost": 102.1624,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    150000,
+    200000
+   ],
+   "pricedHours": 34.5,
+   "costPerHour": 6.2651,
+   "flagged": false,
+   "cards": {
+    "sample": 1
+   }
+  },
+  {
+   "day": "2026-11-20",
+   "recorded": true,
+   "sessionHours": 28.33,
+   "peak": 4,
+   "tokens": {
+    "Opus": 648812951,
+    "Sonnet": 5677960
+   },
+   "cost": {
+    "Opus": 209.2945,
+    "Sonnet": 1.8316
+   },
+   "pmCost": 135.2529,
+   "memberCost": 75.8732,
+   "noProject": {
+    "sessionHours": 1,
+    "tokens": 5677960
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    150000,
+    200000
+   ],
+   "pricedHours": 28.33,
+   "costPerHour": 7.4515,
+   "flagged": false,
+   "cards": {}
+  },
+  {
+   "day": "2026-11-21",
+   "recorded": true,
+   "sessionHours": 51.83,
+   "peak": 9,
+   "tokens": {
+    "Opus": 579519274,
+    "Sonnet": 36432752,
+    "Haiku": 4854289,
+    "Fable": 382784591,
+    "Codex": 4666667
+   },
+   "cost": {
+    "Opus": 186.9417,
+    "Sonnet": 11.7525,
+    "Haiku": 1.5659,
+    "Fable": 123.4789,
+    "Codex": null
+   },
+   "pmCost": 120.7092,
+   "memberCost": 203.0298,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 24,
+   "ctxMedian": [
+    200000,
+    300000
+   ],
+   "pricedHours": 50.67,
+   "costPerHour": 6.3896,
+   "flagged": false,
+   "cards": {
+    "demo": 2
+   }
+  },
+  {
+   "day": "2026-11-22",
+   "recorded": true,
+   "sessionHours": 56.17,
+   "peak": 8,
+   "tokens": {
+    "Opus": 962826523,
+    "Sonnet": 27463211,
+    "Haiku": 2040421,
+    "Fable": 122525640,
+    "Gemini": 4666667
+   },
+   "cost": {
+    "Opus": 310.5892,
+    "Sonnet": 8.8591,
+    "Haiku": 0.6582,
+    "Fable": 39.5244,
+    "Gemini": null
+   },
+   "pmCost": 133.404,
+   "memberCost": 226.2269,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 23,
+   "ctxMedian": [
+    100000,
+    150000
+   ],
+   "pricedHours": 55,
+   "costPerHour": 6.5387,
+   "flagged": false,
+   "cards": {
+    "sample": 1
+   }
+  },
+  {
+   "day": "2026-11-23",
+   "recorded": true,
+   "sessionHours": 52.17,
+   "peak": 7,
+   "tokens": {
+    "Opus": 841141607,
+    "Fable": 133349600,
+    "Haiku": 4120210,
+    "Sonnet": 35307760
+   },
+   "cost": {
+    "Opus": 271.336,
+    "Fable": 43.016,
+    "Haiku": 1.3291,
+    "Sonnet": 11.3896
+   },
+   "pmCost": 91.4912,
+   "memberCost": 235.5795,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    100000,
+    150000
+   ],
+   "pricedHours": 52.17,
+   "costPerHour": 6.2697,
+   "flagged": false,
+   "cards": {
+    "sample": 1
+   }
+  },
+  {
+   "day": "2026-11-24",
+   "recorded": true,
+   "sessionHours": 3,
+   "peak": 1,
+   "tokens": {
+    "Opus": 38238191,
+    "Sonnet": 5646031
+   },
+   "cost": {
+    "Opus": 12.3349,
+    "Sonnet": 1.8213
+   },
+   "pmCost": 12.3349,
+   "memberCost": 1.8213,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    100000,
+    150000
+   ],
+   "pricedHours": 3,
+   "costPerHour": null,
+   "flagged": false,
+   "cards": {
+    "demo": 1
+   }
+  },
+  {
+   "day": "2026-11-25",
+   "recorded": true,
+   "sessionHours": 59,
+   "peak": 11,
+   "tokens": {
+    "Opus": 971785834,
+    "Haiku": 7667232,
+    "Sonnet": 34468282
+   },
+   "cost": {
+    "Opus": 313.4793,
+    "Haiku": 2.4733,
+    "Sonnet": 11.1188
+   },
+   "pmCost": 108.1578,
+   "memberCost": 218.9136,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    100000,
+    150000
+   ],
+   "pricedHours": 59,
+   "costPerHour": 5.5436,
+   "flagged": false,
+   "cards": {
+    "sample": 2
+   }
+  },
+  {
+   "day": "2026-11-26",
+   "recorded": true,
+   "sessionHours": 44.5,
+   "peak": 7,
+   "tokens": {
+    "Opus": 824132831,
+    "Sonnet": 8313581,
+    "Haiku": 4145942
+   },
+   "cost": {
+    "Opus": 265.8493,
+    "Sonnet": 2.6818,
+    "Haiku": 1.3374
+   },
+   "pmCost": 111.5836,
+   "memberCost": 158.2849,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    100000,
+    150000
+   ],
+   "pricedHours": 44.5,
+   "costPerHour": 6.0645,
+   "flagged": false,
+   "cards": {
+    "demo": 1,
+    "sample": 2
+   }
+  },
+  {
+   "day": "2026-11-27",
+   "recorded": true,
+   "sessionHours": 45.17,
+   "peak": 7,
+   "tokens": {
+    "Opus": 681030940,
+    "Fable": 140307550,
+    "Sonnet": 39616759,
+    "Codex": 6666667,
+    "Gemini": 3333333
+   },
+   "cost": {
+    "Opus": 219.6874,
+    "Fable": 45.2605,
+    "Sonnet": 12.7796,
+    "Codex": null,
+    "Gemini": null
+   },
+   "pmCost": 110.2404,
+   "memberCost": 167.4871,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 44,
+   "ctxMedian": [
+    100000,
+    150000
+   ],
+   "pricedHours": 42.67,
+   "costPerHour": 6.5092,
+   "flagged": false,
+   "cards": {
+    "demo": 2,
+    "sample": 1
+   }
+  },
+  {
+   "day": "2026-11-28",
+   "recorded": true,
+   "sessionHours": 52.17,
+   "peak": 8,
+   "tokens": {
+    "Opus": 580509413,
+    "Fable": 1854184092,
+    "Sonnet": 22687041,
+    "Haiku": 2724281
+   },
+   "cost": {
+    "Opus": 187.2611,
+    "Fable": 598.1239,
+    "Sonnet": 7.3184,
+    "Haiku": 0.8788
+   },
+   "pmCost": 80.3008,
+   "memberCost": 713.2814,
+   "noProject": {
+    "sessionHours": 0.67,
+    "tokens": 2714981
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    100000,
+    150000
+   ],
+   "pricedHours": 52.17,
+   "costPerHour": 15.2124,
+   "flagged": true,
+   "mainModel": "Fable",
+   "topCard": {
+    "id": "S27",
+    "cost": 572.59
+   },
+   "cards": {
+    "demo": 2,
+    "sample": 1
+   }
+  },
+  {
+   "day": "2026-11-29",
+   "recorded": true,
+   "sessionHours": 53.67,
+   "peak": 9,
+   "tokens": {
+    "Opus": 1028854044,
+    "Haiku": 6331750,
+    "Sonnet": 18687421
+   },
+   "cost": {
+    "Opus": 331.8884,
+    "Haiku": 2.0425,
+    "Sonnet": 6.0282
+   },
+   "pmCost": 86.5942,
+   "memberCost": 253.3649,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    100000,
+    150000
+   ],
+   "pricedHours": 53.67,
+   "costPerHour": 6.3346,
+   "flagged": false,
+   "cards": {
+    "demo": 2
+   }
+  },
+  {
+   "day": "2026-11-30",
+   "recorded": true,
+   "sessionHours": 48.17,
+   "peak": 6,
+   "tokens": {
+    "Opus": 810453773,
+    "Fable": 58233191,
+    "Sonnet": 13799031,
+    "Haiku": 7351962,
+    "Codex": 6666667
+   },
+   "cost": {
+    "Opus": 261.4367,
+    "Fable": 18.7849,
+    "Sonnet": 4.4513,
+    "Haiku": 2.3716,
+    "Codex": null
+   },
+   "pmCost": 139.2456,
+   "memberCost": 147.7989,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 47,
+   "ctxMedian": [
+    100000,
+    150000
+   ],
+   "pricedHours": 46.5,
+   "costPerHour": 6.173,
+   "flagged": false,
+   "cards": {
+    "sample": 1
+   }
+  },
+  {
+   "day": "2026-12-01",
+   "recorded": true,
+   "sessionHours": 45.83,
+   "peak": 7,
+   "tokens": {
+    "Opus": 952650776,
+    "Haiku": 2050650,
+    "Fable": 36704310
+   },
+   "cost": {
+    "Opus": 307.3067,
+    "Haiku": 0.6615,
+    "Fable": 11.8401
+   },
+   "pmCost": 83.4294,
+   "memberCost": 236.3789,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    100000,
+    150000
+   ],
+   "pricedHours": 45.83,
+   "costPerHour": 6.9776,
+   "flagged": false,
+   "cards": {
+    "sample": 1
+   }
+  },
+  {
+   "day": "2026-12-02",
+   "recorded": true,
+   "sessionHours": 3.5,
+   "peak": 1,
+   "tokens": {
+    "Opus": 33333060,
+    "Sonnet": 6235960,
+    "Codex": 2666667
+   },
+   "cost": {
+    "Opus": 10.7526,
+    "Sonnet": 2.0116,
+    "Codex": null
+   },
+   "pmCost": 10.7526,
+   "memberCost": 2.0116,
+   "noProject": {
+    "sessionHours": 0.67,
+    "tokens": 2666667
+   },
+   "unpriced": 18,
+   "ctxMedian": [
+    100000,
+    150000
+   ],
+   "pricedHours": 2.83,
+   "costPerHour": null,
+   "flagged": false,
+   "cards": {
+    "demo": 1
+   }
+  },
+  {
+   "day": "2026-12-03",
+   "recorded": true,
+   "sessionHours": 45,
+   "peak": 8,
+   "tokens": {
+    "Opus": 672815322,
+    "Sonnet": 42690720,
+    "Haiku": 2272610,
+    "Codex": 2000000
+   },
+   "cost": {
+    "Opus": 217.0372,
+    "Sonnet": 13.7712,
+    "Haiku": 0.7331,
+    "Codex": null
+   },
+   "pmCost": 91.8568,
+   "memberCost": 139.6847,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 10,
+   "ctxMedian": [
+    100000,
+    150000
+   ],
+   "pricedHours": 44.5,
+   "costPerHour": 5.2032,
+   "flagged": false,
+   "cards": {
+    "demo": 2
+   }
+  },
+  {
+   "day": "2026-12-04",
+   "recorded": true,
+   "sessionHours": 42.67,
+   "peak": 7,
+   "tokens": {
+    "Opus": 688311915,
+    "Sonnet": 37342292,
+    "Haiku": 6829613
+   },
+   "cost": {
+    "Opus": 222.0361,
+    "Sonnet": 12.0459,
+    "Haiku": 2.2031
+   },
+   "pmCost": 88.3892,
+   "memberCost": 147.8959,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    100000,
+    150000
+   ],
+   "pricedHours": 42.67,
+   "costPerHour": 5.5379,
+   "flagged": false,
+   "cards": {
+    "demo": 1,
+    "sample": 2
+   }
+  },
+  {
+   "day": "2026-12-05",
+   "recorded": true,
+   "sessionHours": 55.33,
+   "peak": 9,
+   "tokens": {
+    "Opus": 1131929353,
+    "Haiku": 4773693,
+    "Fable": 46784891,
+    "Sonnet": 3131310
+   },
+   "cost": {
+    "Opus": 365.1385,
+    "Haiku": 1.5399,
+    "Fable": 15.0919,
+    "Sonnet": 1.0101
+   },
+   "pmCost": 121.6697,
+   "memberCost": 261.1107,
+   "noProject": {
+    "sessionHours": 0,
+    "tokens": 0
+   },
+   "unpriced": 0,
+   "ctxMedian": [
+    100000,
+    150000
+   ],
+   "pricedHours": 55.33,
+   "costPerHour": 6.9177,
+   "flagged": false,
+   "cards": {
+    "demo": 1,
+    "sample": 2
+   }
+  }
+ ],
+ "median": 6.4938,
+ "since": "2026-11-06",
+ "cards": [
+  {
+   "id": "S1",
+   "project": "sample",
+   "day": "2026-11-10",
+   "cost": null
+  },
+  {
+   "id": "S2",
+   "project": "demo",
+   "day": "2026-11-12",
+   "cost": null
+  },
+  {
+   "id": "S3",
+   "project": "demo",
+   "day": "2026-11-13",
+   "cost": 2.88
+  },
+  {
+   "id": "S4",
+   "project": "sample",
+   "day": "2026-11-13",
+   "cost": 5.56
+  },
+  {
+   "id": "S5",
+   "project": "sample",
+   "day": "2026-11-19",
+   "cost": 1.57
+  },
+  {
+   "id": "S6",
+   "project": "demo",
+   "day": "2026-11-21",
+   "cost": 1.51
+  },
+  {
+   "id": "S7",
+   "project": "demo",
+   "day": "2026-11-21",
+   "cost": 5.12
+  },
+  {
+   "id": "S8",
+   "project": "sample",
+   "day": "2026-11-22",
+   "cost": 1.54
+  },
+  {
+   "id": "S9",
+   "project": "sample",
+   "day": "2026-11-23",
+   "cost": 4.32
+  },
+  {
+   "id": "S10",
+   "project": "demo",
+   "day": "2026-11-24",
+   "cost": 7.06
+  },
+  {
+   "id": "S11",
+   "project": "sample",
+   "day": "2026-11-25",
+   "cost": 1.2
+  },
+  {
+   "id": "S12",
+   "project": "sample",
+   "day": "2026-11-25",
+   "cost": 6.91
+  },
+  {
+   "id": "S14",
+   "project": "demo",
+   "day": "2026-11-26",
+   "cost": 8.24
+  },
+  {
+   "id": "S13",
+   "project": "sample",
+   "day": "2026-11-26",
+   "cost": 2.17
+  },
+  {
+   "id": "S15",
+   "project": "sample",
+   "day": "2026-11-26",
+   "cost": 5.67
+  },
+  {
+   "id": "S16",
+   "project": "demo",
+   "day": "2026-11-27",
+   "cost": 6.97
+  },
+  {
+   "id": "S18",
+   "project": "demo",
+   "day": "2026-11-27",
+   "cost": 3.96
+  },
+  {
+   "id": "S17",
+   "project": "sample",
+   "day": "2026-11-27",
+   "cost": 3.96
+  },
+  {
+   "id": "S19",
+   "project": "demo",
+   "day": "2026-11-28",
+   "cost": 1.99
+  },
+  {
+   "id": "S27",
+   "project": "demo",
+   "day": "2026-11-28",
+   "cost": 48.6
+  },
+  {
+   "id": "S20",
+   "project": "sample",
+   "day": "2026-11-28",
+   "cost": 9.91
+  },
+  {
+   "id": "S21",
+   "project": "demo",
+   "day": "2026-11-29",
+   "cost": 6.18
+  },
+  {
+   "id": "S22",
+   "project": "demo",
+   "day": "2026-11-29",
+   "cost": 5.47
+  },
+  {
+   "id": "S23",
+   "project": "sample",
+   "day": "2026-11-30",
+   "cost": 4.89
+  },
+  {
+   "id": "S24",
+   "project": "sample",
+   "day": "2026-12-01",
+   "cost": 1.48
+  },
+  {
+   "id": "S25",
+   "project": "demo",
+   "day": "2026-12-02",
+   "cost": 7.17
+  },
+  {
+   "id": "S26",
+   "project": "demo",
+   "day": "2026-12-03",
+   "cost": 2.25
+  },
+  {
+   "id": "S28",
+   "project": "demo",
+   "day": "2026-12-03",
+   "cost": 2.26
+  },
+  {
+   "id": "S29",
+   "project": "demo",
+   "day": "2026-12-04",
+   "cost": 4.02
+  },
+  {
+   "id": "S30",
+   "project": "sample",
+   "day": "2026-12-04",
+   "cost": 2.17
+  },
+  {
+   "id": "S31",
+   "project": "sample",
+   "day": "2026-12-04",
+   "cost": 8.24
+  },
+  {
+   "id": "S34",
+   "project": "demo",
+   "day": "2026-12-05",
+   "cost": 2.65
+  },
+  {
+   "id": "S32",
+   "project": "sample",
+   "day": "2026-12-05",
+   "cost": 2.45
+  },
+  {
+   "id": "S33",
+   "project": "sample",
+   "day": "2026-12-05",
+   "cost": 1.28
+  }
+ ],
+ "cardCost": {
+  "median": 3.99,
+  "p90": 8.24,
+  "priced": 32,
+  "unknown": 2
+ },
+ "cardsSince": "2026-11-10"
+}

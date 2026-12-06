@@ -117,6 +117,16 @@ describe("ringmaster next and the category (T213)", () => {
     expect(r.code, r.err).toBe(0);
     expect(read(data("taken.json"))[0]).toMatchObject({ id: "T6", category: "fix" });
   });
+
+  it("take keeps the + conversation a card came from (T506): its question, and study when set; none when it had none", () => {
+    write(data("next.json"), [{ at: "t", text: "a", id: "T7", category: "research", question: "Q12", study: "s1" }, { at: "t", text: "b", id: "T8", category: "fix" }]);
+    expect(next("take", "T7").code).toBe(0);
+    expect(next("take", "T8").code).toBe(0);
+    const [t7, t8] = read(data("taken.json"));
+    expect(t7).toMatchObject({ id: "T7", question: "Q12", study: "s1" });
+    expect(t8).not.toHaveProperty("question");
+    expect(t8).not.toHaveProperty("study");
+  });
 });
 
 describe("the Stop guard's reminder (T213)", () => {

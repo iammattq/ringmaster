@@ -182,8 +182,6 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   /** "Prep next release" on the release warning (T61): the PM is asked to ready the next version; the card says so */
   const prep = (id: string) => act({ kind: 'release-prep', id }, s => (s.watch ? { ...s, watch: { ...s.watch, runs: s.watch.runs.map(r => (r.id === id && r.prep ? { ...r, prep: { ...r.prep, asked: r.prep.asked ?? new Date().toISOString() } } : r)) } } : s));
 
-  /** Rerun on the Main is red card (T156): the suite on main again, as the designer; the card says Rerunning */
-  const rerun = (id: string) => act({ kind: 'suite-rerun', id }, s => (s.watch ? { ...s, watch: { ...s.watch, runs: s.watch.runs.map(r => (r.id === id ? { ...r, rerun: r.rerun ?? { at: new Date().toISOString(), label: 'main suite after a rerun' } } : r)) } } : s));
 
   /** A question for the PM (T49): it answers in Your work, without acting. */
   const ask = (text: string, images: string[] = []) => act({ kind: 'question', text, ...(images.length ? { images } : {}) });
@@ -233,6 +231,13 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   // (the line to decided.md, the brainstorm into the archive, closed); shown at once, as the server will have it
   const pickConclusion = (id: string, from: string) => outcome({ kind: 'brainstorm-pick', id, from });
   const closeBrainstorm = (id: string, text: string) => outcome({ kind: 'brainstorm-close', id, text });
+  // Start a job → Fable review on a brainstorm (T507), and Raise its job limit from the refusal: the server's state shows them
+  const startReview = (id: string) => act({ kind: 'brainstorm-review', id });
+  const raiseJobs = (id: string) => act({ kind: 'brainstorm-raise', id });
+  // Summarize to doc (T508): the Brainstorm's session writes a concept draft, "Writing the concept…" meanwhile; Save
+  // sends the (edited) draft to the PM as knowledge/<slug>.md, "Saving…" until it's done
+  const summarize = (id: string) => outcome({ kind: 'question', makeConcept: id });
+  const saveConcept = (draft: string, slug: string, text: string) => outcome({ kind: 'concept-save', id: draft, slug, text });
   /** New task (T251, T408, T414): straight to Queued's New, numbered; never in Ideas. */
   const addTask = (text: string, images: string[] = [], pick?: { agent?: 'claude' | 'agy'; model?: string; effort?: Effort }) => act({
     kind: 'task',
@@ -293,5 +298,5 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
     </StatusCardDialog>
   ));
 
-  return { items, slots, todo, queued, fresh, ready, waiting, theirs, working, questions, allQuestions, archived, brainstorms, brainstormsArchived, studies, studiesArchived, studiesDecided, archiveStudy, restoreStudy, studyNeedsWork, studyGo, studyDrop, pickConclusion, closeBrainstorm, answered, markRead, ask, brainstorm, assess, assessmentOf, questionDone, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, prep, rerun, answer, answerAll, dialog };
+  return { items, slots, todo, queued, fresh, ready, waiting, theirs, working, questions, allQuestions, archived, brainstorms, brainstormsArchived, studies, studiesArchived, studiesDecided, archiveStudy, restoreStudy, studyNeedsWork, studyGo, studyDrop, pickConclusion, closeBrainstorm, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, questionDone, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, prep, answer, answerAll, dialog };
 }

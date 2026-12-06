@@ -2,8 +2,8 @@
 // and its tooltip are drawn in faces.tsx.
 import type { Progress, Stage } from '../../../core/types';
 
-export const STAGES: Stage[] = ['queued', 'briefed', 'building', 'review', 'you', 'merged'];
-export const STAGE_WORD: Record<Stage, string> = { queued: 'Queued', briefed: 'Briefed', building: 'Building', review: 'Review', you: 'For you', merged: 'Merged' };
+export const STAGES: Stage[] = ['queued', 'briefed', 'building', 'review', 'checks', 'you', 'merged'];
+export const STAGE_WORD: Record<Stage, string> = { queued: 'Queued', briefed: 'Briefed', building: 'Building', review: 'Review', checks: 'Checks', you: 'For you', merged: 'Merged' };
 export type StageOf = Progress['stages'][string];
 
 /** What each stage means, in one plain line. */
@@ -12,9 +12,28 @@ export const STAGE_MEANS: Record<Stage, string> = {
   briefed: 'Its brief is written; a member starts it next',
   building: 'A member is building it',
   review: 'Done; the PM is reviewing it',
+  checks: 'Its pull request’s checks are running',
   you: 'Waiting on you: a look or a merge',
   merged: 'Merged; it’s in',
 };
+
+/** A check's name in a sentence: "Test suite" → "test suite"; a name with capitals inside ("CodeRabbit") kept. */
+const inLine = (name: string) => (/[A-Z]/.test(name.slice(1)) ? name : name.charAt(0).toLowerCase() + name.slice(1));
+
+/** Checks' state in a word: "running", "passed", "failed"; '' off Checks. */
+export const checksState = (s: StageOf): string => (s.stage === 'checks' ? s.checks?.state ?? 'running' : '');
+
+/** Checks in plain words (T494): "Checks running: test suite, private-data scan", "Checks passed", "Checks failed: test
+ *  suite"; '' off Checks. */
+export function checksWords(s: StageOf): string {
+  if (s.stage !== 'checks') return '';
+  const c = s.checks, state = checksState(s);
+  const names = (state === 'failed' ? c?.failed : state === 'running' ? c?.pending : [])?.map(inLine) ?? [];
+  return `Checks ${state}${names.length ? ': ' + names.join(', ') : ''}`;
+}
+
+/** What the stage means now, in one plain line: Checks says how its checks stand, the rest their STAGE_MEANS. */
+export const stageMeans = (s: StageOf): string => checksWords(s) || STAGE_MEANS[s.stage];
 
 /** Building's step in words: "step 2 of 4", "step 2", "none of 3 steps done yet"; '' when nothing is known. */
 export function stepWords(s: StageOf): string {
@@ -42,9 +61,9 @@ export function onItSince(codes: string[], started: { id: string; at?: string }[
   return start ?? sinceOf(since, stages);
 }
 
-/** The tooltip's six rows, in order: each stage's words and whether it's done, now, or still to come. */
+/** The tooltip's seven rows, in order: each stage's words and whether it's done, now, or still to come. */
 export function tipRows(s: StageOf): { stage: Stage; text: string; state: 'done' | 'now' | 'later' }[] {
-  const at = STAGES.indexOf(s.stage), step = stepWords(s);
+  const at = STAGES.indexOf(s.stage), step = stepWords(s) || checksState(s);
   return STAGES.map((x, i) => ({
     stage: x,
     text: STAGE_WORD[x] + (i === at && step ? ` · ${step}` : ''),

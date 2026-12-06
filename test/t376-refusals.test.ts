@@ -25,7 +25,10 @@ describe("the rule names", () => {
     for (const r of [...pm, ...tool]) expect(Object.keys(REFUSAL_RULES), r).toContain(r);
     // the laptop check's kinds: `${no.kind}-on-laptop`, and config's own
     const laptop = ["suite", "test", "build", "browser"].map(k => `${k}-on-laptop`);
-    const all = new Set([...pm, ...tool, ...laptop, "config-deny", "ask-off-topic"]);
+    // pr open's and merge's name check (T505, core/pr.mjs namesAt)
+    const pr = [...fs.readFileSync(path.join(ROOT, "core/pr.mjs"), "utf8").matchAll(/\brefused\(DATA, "pm", "pm", "([a-z-]+)"\)/g)].map(m => m[1]);
+    expect(pr).toEqual(["pr-private-name"]);
+    const all = new Set([...pm, ...tool, ...laptop, ...pr, "config-deny", "ask-off-topic"]);
     expect(Object.keys(REFUSAL_RULES).filter(r => !all.has(r))).toEqual([]);
   });
   it("are short fixed names with a description, never message text", () => {

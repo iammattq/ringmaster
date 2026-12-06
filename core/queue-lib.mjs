@@ -58,3 +58,11 @@ export function fileLink(link, root) {
   const p = path.resolve(root, link);
   return fs.existsSync(p) ? `file://${p}` : link;
 }
+
+/** The unanswered Your work items a member's code can name (the waiting box's "you", T187): decides, looks that pass
+ *  the gate (`queue` has the others taken out) and runs, each with its kind. */
+export function openItems(queue, answers) {
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  return [["Decide", queue.decide], ["Look", queue.look], ["Run", queue.run]].flatMap(([kind, l]) =>
+    arr(l).filter(x => x && typeof x.id === "string" && !(x.id in answers)).map(x => ({ ...x, kind })));
+}

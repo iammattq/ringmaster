@@ -8,8 +8,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { answer, callClaude, claudeArgs, CARD_PROMPT_FILE, JOB_MS, KIND_ASK, PROMPT_FILE, replyAsk, sessionsFile, streamParser, threadSession } from "../core/asker.mjs";
-import { CAPS, FAILED_TEXT, SHEET_MAX, WAIT_MS, appendLine, cap, cardChats, cardJob, cardSheet, changedParts, chatFile, keepSent, memberOf, send, sentFile, sentParts, settle, sheetParts, streamFile, thread } from "../core/card-chat.mjs";
+import { answer, callClaude, claudeArgs, CARD_PROMPT_FILE, JOB_MS, KIND_ASK, PROMPT_FILE, pendingTasks, replyAsk, sessionsFile, streamParser, threadSession } from "../core/asker.mjs";
+import { CAPS, FAILED_TEXT, SHEET_MAX, WAIT_MS, appendLine, cap, cardChats, cardHistory, cardJob, conversationLines, conversationOf, idsOf, parsedLines, say, threadOf, cardSheet, changedParts, chatFile, keepSent, memberOf, send, sentFile, sentParts, settle, sheetParts, streamFile, thread } from "../core/card-chat.mjs";
 import { projectPaths } from "../core/paths.mjs";
 
 let dir: string, root: string;
@@ -152,6 +152,16 @@ describe("the thread store (step 1)", () => {
     expect(fs.existsSync(chatFile(p, "T7"))).toBe(true);
     expect(cardChats(p)).toEqual({ T7: { n: 2, lastAt: "b", waiting: false } });
   });
+  // T444: a card turn's ask of the PM carries the card's id; open (no reply, under ASK_WAIT_MS), the brief says asking
+  it("the brief says asking while the host's ask of the PM is open", () => {
+    appendLine(p, "T7", { at: "a", from: "you", text: "how far?" });
+    appendLine(p, "T8", { at: "a", from: "you", text: "and this?" });
+    const at = new Date().toISOString();
+    put(data("asker-asks.jsonl"), JSON.stringify({ at, kind: "ask", id: "T7", thread: "T7", text: "is eng5 on it?" }) + "\n");
+    expect(cardChats(p)).toEqual({ T7: { n: 1, lastAt: "a", waiting: true, asking: true }, T8: { n: 1, lastAt: "a", waiting: true } });
+    fs.appendFileSync(data("asker-asks.jsonl"), JSON.stringify({ at, kind: "reply", id: "T7", text: "yes" }) + "\n");
+    expect(cardChats(p).T7).toEqual({ n: 1, lastAt: "a", waiting: true });
+  });
   it("a fresh session's job carries the chat so far, its failed lines left out", () => {
     expect(cardJob("T7", "and now?")).toEqual({ id: "T7", thread: "T7", card: "T7", text: "The designer says: and now?" });
     const j = cardJob("T7", "and now?", [{ at: "a", from: "you", text: "how far?" }, { at: "b", from: "host", text: "oops", failed: true }, { at: "c", from: "host", text: "step 3" }]);
@@ -254,6 +264,20 @@ const ev = (o: unknown) => JSON.stringify(o) + "\n";
 const delta = (text: string) => ev({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } }, session_id: "u1" });
 const RESULT = ev({ type: "result", subtype: "success", is_error: false, result: "Hello there.", session_id: "u1", total_cost_usd: 0.0912, duration_ms: 8000 });
 
+describe("a card turn's Make a task (T442)", () => {
+  beforeEach(() => { p = { ...p, questionAnswers: data("question-answers.json") } as typeof p; });
+  it("the line is taken off, the builder's note still drafted, the task recorded for the card and said as added", async () => {
+    const s = stub("A follow-up fits better than a note: T7 has merged.\n\nMake a task: Make the rim glow on the dark theme too.");
+    await answer(p, cardJob("T7", "make a follow-up for the dark theme"), s.deps);
+    expect(thread(p, "T7").at(-1)).toMatchObject({ from: "host", task: "Make the rim glow on the dark theme too.",
+      text: "A follow-up fits better than a note: T7 has merged.\n\nAdded to your To do: Make the rim glow on the dark theme too." });
+    expect(pendingTasks(p)).toEqual([{ at: NOW, text: "Make the rim glow on the dark theme too.", thread: "T7", card: "T7" }]);
+    const n = stub("Noted.\n\nNote for the builder: thicker rim\nMake a task: Check the rim on phones.");
+    await answer(p, cardJob("T7", "thicker, and a task for phones", thread(p, "T7")), n.deps);
+    expect(thread(p, "T7").at(-1)).toMatchObject({ draft: "thicker rim", text: "Noted.\n\nAdded to your To do: Check the rim on phones." });
+  });
+});
+
 describe("streaming (step 4)", () => {
   it("parses text deltas across chunk boundaries, a later message after a blank line, and skips a cut-off line", () => {
     const seen: string[] = [];
@@ -315,7 +339,7 @@ describe("streaming (step 4)", () => {
   });
   it("a resumed call is sent only the sheet's parts that changed since its session's last turn; nothing when none did", async () => {
     const SHEET = (b: string) => `The card sheet for T7, built by the harness just now:\n\n## The card\nT7\n\n## Progress\n${b}`;
-    const run = (a: object, s: string) => callClaude(p, { model: "sonnet", prompt: "The designer says: hi", card: "T7", ...a }, { bin: fakeClaude([RESULT]).bin, previews: path.join(dir, "previews"), sheet: () => s });
+    const run = (a: object, s: string) => callClaude(p, { model: "sonnet", prompt: "The designer says: hi", card: "T7", ...a }, { bin: fakeClaude([RESULT]).bin, previews: path.join(dir, "previews"), harness: "", sheet: () => s });
     const prompt = () => JSON.parse(fs.readFileSync(path.join(dir, "args.json"), "utf8")).at(-1) as string;
     expect((await run({ session: "u1" }, SHEET("step 1"))).ok).toBe(true);
     expect(prompt()).toContain(SHEET("step 1"));
@@ -356,6 +380,155 @@ describe("streaming (step 4)", () => {
     expect(t).toMatch(/can't see that/);
     expect(t).toMatch(/## Never act/);
     expect(t).toMatch(/Ask the PM: <your question, one line>/);
+  });
+});
+
+// T503: one thread that follows the card: its history read by script from the records that already exist
+describe("the card's history (T503)", () => {
+  const kinds = (id: string) => cardHistory(p, id).map(e => e.kind);
+  it("an idea: its filed words and images, alone", () => {
+    put(data("todo.json"), [{ id: "T5", text: "the ask is useless", at: "2026-12-05T03:24:00.000Z", images: ["attachments/a.png"] }]);
+    expect(cardHistory(p, "T5")).toEqual([{ at: "2026-12-05T03:24:00.000Z", kind: "filed", text: "the ask is useless", images: ["attachments/a.png"] }]);
+  });
+  it("a queued card: filed at its bell line's time, then the designer's answer to its decide and an open look", () => {
+    put(data("next.json"), [{ id: "T9", text: "drag between columns", at: "2026-12-05T09:00:30.000Z" }]);
+    lines(data("bell.jsonl"), [
+      { v: 1, at: "2026-12-05T09:00:00.000Z", kind: "next", text: "drag between columns", id: "T9" },
+      { v: 1, at: "2026-12-05T09:30:00.000Z", kind: "answer", id: "D-T9hold", text: "Yes, hold it" },
+      { v: 1, at: "2026-12-05T09:31:00.000Z", kind: "answer", id: "D-T90", text: "another card's" },
+      { v: 1, at: "2026-12-05T09:32:00.000Z", kind: "answer", id: "D-T9x", text: "" },
+    ]);
+    put(data("decided.md"), "- D-T9hold · 2026-12-05 · Hold T9 behind T8? — Yes, hold it\n");
+    put(data("decisions.json"), { decide: [], look: [{ id: "L-T9", title: "T9's drag, a look", asked: "2026-12-05T10:00:00.000Z", q: "the whole ask" }], run: [] });
+    expect(cardHistory(p, "T9")).toEqual([
+      { at: "2026-12-05T09:00:00.000Z", kind: "filed", text: "drag between columns" },
+      { at: "2026-12-05T09:30:00.000Z", kind: "decide", text: "Hold T9 behind T8? Yes, hold it", id: "D-T9hold" },
+      { at: "2026-12-05T10:00:00.000Z", kind: "asked", text: "a look: T9's drag, a look", id: "L-T9", full: "the whole ask" },
+    ]);
+  });
+  it("a card in progress with a send-back: taken, started, its question, the PM's answer, done, sent back; others' lines left out", () => {
+    building();
+    lines(data("inbox/eng4.jsonl"), [
+      { at: "2026-12-05T10:12:00.000Z", kind: "rebased", text: "T8 rebased onto main (T7 merged), checks green" },
+      { at: "2026-12-05T10:13:00.000Z", kind: "progress", text: "harness: T7 rebased in passing" },
+    ]);
+    const h = cardHistory(p, "T7");
+    expect(h.map(e => e.kind)).toEqual(["filed", "taken", "started", "question", "done", "back", "asked"]);
+    expect(h.find(e => e.kind === "back")).toMatchObject({ text: "to eng2: T7 review round 1: thicker", who: "eng2" });
+    expect(h.find(e => e.kind === "started")?.text).toBe("eng2");
+    // eng2's plain progress steps, T3's line and eng4's lines about T8 aren't the card's events
+    expect(h.some(e => /step|T3|T8/.test(e.text))).toBe(false);
+    // the open decide naming T7 in its title; D-T7's answer isn't in the bell, so no decide line
+    expect(h.find(e => e.kind === "asked")).toMatchObject({ id: "D-T7b", text: "Cream for T7?", full: "Cream?" });
+  });
+  it("a done card: its look, the merge, one line each and the whole text a tap away when cut", () => {
+    const long = "T7 round 2: " + "the rim is thicker and whiter ".repeat(10);
+    put(data("taken.json"), [{ id: "T7", text: "the rim", at: "2026-12-05T10:00:00.000Z", finished: { by: "merge", at: "2026-12-05T12:00:00.000Z" } }]);
+    lines(data("inbox/eng2.jsonl"), [{ at: "2026-12-05T11:00:00.000Z", kind: "done", text: long + "\nand a second line", branch: "t7-rim" }]);
+    lines(data("bell.jsonl"), [{ v: 1, at: "2026-12-05T11:50:00.000Z", kind: "answer", id: "L-T7", text: "Good" }]);
+    const h = cardHistory(p, "T7");
+    expect(h.map(e => e.kind)).toEqual(["filed", "taken", "done", "look", "merged"]);
+    const done = h.find(e => e.kind === "done")!;
+    expect(done.text.length).toBeLessThanOrEqual(160);
+    expect(done.full).toBe("eng2: " + long + "\nand a second line");
+    expect(h.find(e => e.kind === "look")).toEqual({ at: "2026-12-05T11:50:00.000Z", kind: "look", text: "Good", id: "L-T7" });
+    expect(h.at(-1)).toEqual({ at: "2026-12-05T12:00:00.000Z", kind: "merged", text: "" });
+  });
+  it("the designer's notes and stops relayed to the member aren't PM answers: they're on the thread as its note lines", () => {
+    lines(data("inbox/eng2.jsonl"), [
+      { at: "2026-12-05T10:01:00.000Z", kind: "progress", text: "T7 started", branch: "t7-rim" },
+      { at: "2026-12-05T10:02:00.000Z", kind: "answer", text: "The designer, in T7's card chat: thicker", cardNote: true, branch: "t7-rim" },
+      { at: "2026-12-05T10:03:00.000Z", kind: "answer", text: "held notes", wake: true, cardNote: true, branch: "t7-rim" },
+      { at: "2026-12-05T10:04:00.000Z", kind: "answer", text: "stop", stop: true, branch: "t7-rim" },
+      { at: "2026-12-05T10:05:00.000Z", kind: "answer", text: "rebase onto main", notice: "rebase", branch: "t7-rim" },
+      { at: "2026-12-05T10:06:00.000Z", kind: "answer", text: "T7: white", branch: "t7-rim" },
+    ]);
+    expect(cardHistory(p, "T7").filter(e => e.kind === "answer").map(e => e.text)).toEqual(["to eng2: T7: white"]);
+  });
+  it("a closed card says why; a card nowhere has none", () => {
+    put(data("taken.json"), [{ id: "T7", text: "the rim", at: "2026-12-05T10:00:00.000Z", closed: { why: "folded into T8", at: "2026-12-05T11:00:00.000Z" } }]);
+    expect(cardHistory(p, "T7").at(-1)).toMatchObject({ kind: "closed", text: "folded into T8" });
+    expect(cardHistory(p, "T99")).toEqual([]);
+  });
+  it("the same thread before and after the card moves from Queued to In progress: its words, its chat, a PM reply", () => {
+    put(data("next.json"), [{ id: "T9", text: "drag between columns", at: "2026-12-05T09:00:00.000Z" }]);
+    lines(data("bell.jsonl"), [{ v: 1, at: "2026-12-05T09:00:00.000Z", kind: "next", text: "drag between columns", id: "T9" }]);
+    appendLine(p, "T9", { at: "2026-12-05T09:10:00.000Z", from: "you", text: "is this held?" });
+    appendLine(p, "T9", { at: "2026-12-05T09:10:05.000Z", from: "host", text: "No, it waits its turn." });
+    expect(say(p, "T9", "I'll start it next.", "2026-12-05T09:20:00.000Z")).toBe("");
+    const before = { lines: threadOf(p, "T9"), history: cardHistory(p, "T9") };
+    // ringmaster next take T9: off next.json, onto taken.json; the member starts
+    put(data("next.json"), []);
+    put(data("taken.json"), [{ id: "T9", text: "drag between columns", at: "2026-12-05T09:30:00.000Z", category: "feature" }]);
+    lines(data("inbox/eng1.jsonl"), [{ at: "2026-12-05T09:31:00.000Z", kind: "progress", text: "T9 started", branch: "t9-drag" }]);
+    const after = { lines: threadOf(p, "T9"), history: cardHistory(p, "T9") };
+    expect(after.lines).toEqual(before.lines);
+    expect(after.lines.map(l => l.from)).toEqual(["you", "host", "pm"]);
+    expect(after.history[0]).toEqual(before.history[0]);
+    expect(after.history.slice(1).map(e => e.kind)).toEqual(["taken", "started"]);
+  });
+  it("a card renamed at take (--as) keeps its old thread: both ids read, oldest first, the old id's lines marked was", () => {
+    lines(data("bell.jsonl"), [{ v: 1, at: "2026-12-05T09:00:00.000Z", kind: "next", text: "drag between columns", id: "T9" }]);
+    put(data("taken.json"), [{ id: "T12", text: "drag between columns", at: "2026-12-05T09:30:00.000Z", was: "T9" }]);
+    appendLine(p, "T9", { at: "2026-12-05T09:10:00.000Z", from: "you", text: "while queued" });
+    appendLine(p, "T12", { at: "2026-12-05T09:40:00.000Z", from: "you", text: "once taken" });
+    appendLine(p, "T9", { at: "2026-12-05T09:11:00.000Z", from: "host", text: "queued answer" });
+    expect(idsOf(p, "T12")).toEqual(["T12", "T9"]);
+    expect(threadOf(p, "T12").map(l => l.text)).toEqual(["while queued", "queued answer", "once taken"]);
+    expect(threadOf(p, "T12").map(l => l.was)).toEqual(["T9", "T9", undefined]);
+    expect(cardHistory(p, "T12").slice(0, 2)).toEqual([
+      { at: "2026-12-05T09:00:00.000Z", kind: "filed", text: "drag between columns" },
+      { at: "2026-12-05T09:30:00.000Z", kind: "taken", text: "as T12 (was T9)" },
+    ]);
+  });
+  it("equal words never link two cards: only taken.json's was does", () => {
+    lines(data("bell.jsonl"), [
+      { v: 1, at: "2026-12-05T09:00:00.000Z", kind: "next", text: "fix the rim", id: "T9" },
+      { v: 1, at: "2026-12-05T09:05:00.000Z", kind: "edit", text: "fix the rim", id: "T10" },
+    ]);
+    put(data("next.json"), [{ id: "T10", text: "fix the rim", at: "2026-12-05T09:01:00.000Z" }]);
+    put(data("taken.json"), [{ id: "T9", text: "fix the rim", at: "2026-12-05T09:30:00.000Z" }]);
+    appendLine(p, "T10", { at: "2026-12-05T09:10:00.000Z", from: "you", text: "the other card's" });
+    expect(idsOf(p, "T9")).toEqual(["T9"]);
+    expect(idsOf(p, "T10")).toEqual(["T10"]);
+    expect(threadOf(p, "T9")).toEqual([]);
+    expect(cardHistory(p, "T9").find(e => e.kind === "taken")?.text).toBe("");
+  });
+  it("an idea queued keeps the time it was filed, not the queue's", () => {
+    put(data("next.json"), [{ id: "T9", text: "an idea", at: "2026-12-01T08:00:00.000Z" }]);
+    lines(data("bell.jsonl"), [{ v: 1, at: "2026-12-05T09:00:00.000Z", kind: "next", text: "an idea", id: "T9" }]);
+    expect(cardHistory(p, "T9")[0]).toMatchObject({ kind: "filed", at: "2026-12-01T08:00:00.000Z" });
+    put(data("next.json"), []);
+    put(data("todo.json"), [{ id: "T9", text: "an idea", at: "2026-12-01T08:00:00.000Z" }]);
+    expect(cardHistory(p, "T9")[0]).toMatchObject({ kind: "filed", at: "2026-12-01T08:00:00.000Z" });
+  });
+  it("the bell and inboxes are parsed once per version of each file: the same lines until it changes", () => {
+    const f = data("inbox/eng9.jsonl");
+    lines(f, [{ at: "2026-12-05T10:00:00.000Z", kind: "progress", text: "T7 started" }]);
+    const one = parsedLines(f);
+    expect(parsedLines(f)).toBe(one);
+    fs.appendFileSync(f, JSON.stringify({ at: "2026-12-05T10:01:00.000Z", kind: "done", text: "T7: done" }) + "\n");
+    const two = parsedLines(f);
+    expect(two).not.toBe(one);
+    expect(two).toHaveLength(2);
+    fs.rmSync(f);
+    expect(parsedLines(f)).toEqual([]);
+  });
+  it("ringmaster say: the PM's reply appended as its own line; it answers nothing, so no host turn waits", () => {
+    put(data("next.json"), [{ id: "T9", text: "drag", at: NOW }]);
+    expect(say(p, "T9", "  I'll start it next.  ", NOW)).toBe("");
+    expect(thread(p, "T9")).toEqual([{ at: NOW, from: "pm", text: "I'll start it next." }]);
+    expect(cardChats(p).T9).toMatchObject({ n: 1, waiting: false });
+    expect(say(p, "T9", " ")).toMatch(/empty/);
+    expect(say(p, "T99", "x")).toMatch(/isn't a card/);
+    expect(say(p, "T9", "x".repeat(4001))).toMatch(/4000/);
+    expect(thread(p, "T9")).toHaveLength(1);
+  });
+  it("ringmaster say from the command line", () => {
+    put(data("next.json"), [{ id: "T9", text: "drag", at: NOW }]);
+    const run = (...a: string[]) => execFileSync(path.resolve(__dirname, "..", "bin/ringmaster"), ["say", ...a], { cwd: root, encoding: "utf8", env: { ...process.env, RINGMASTER_PROJECT: root } });
+    expect(run("T9", "Starting it next.")).toContain("Said on T9's thread");
+    expect(thread(p, "T9").map(l => [l.from, l.text])).toEqual([["pm", "Starting it next."]]);
   });
 });
 
@@ -467,8 +640,10 @@ describe("the board server (step 5)", () => {
   afterAll(() => { child?.kill(); fs.rmSync(sdir, { recursive: true, force: true }); });
   it("GET /api/card-chat returns a card's thread; a bad id is refused", async () => {
     lines(repo + "/.ringmaster/card-chats/T7.jsonl", [{ at: NOW, from: "you", text: "how far?" }]);
-    expect((await get("/api/card-chat?id=T7")).json).toEqual({ ok: true, id: "T7", lines: [{ at: NOW, from: "you", text: "how far?" }] });
-    expect((await get("/api/card-chat?id=T8")).json).toEqual({ ok: true, id: "T8", lines: [] });
+    // T503: its history beside it, read from the card's own entry
+    expect((await get("/api/card-chat?id=T7")).json).toEqual({ ok: true, id: "T7", lines: [{ at: NOW, from: "you", text: "how far?" }],
+      history: [{ at: NOW, kind: "filed", text: "the rim" }, { at: NOW, kind: "taken", text: "" }] });
+    expect((await get("/api/card-chat?id=T8")).json).toEqual({ ok: true, id: "T8", lines: [], history: [] });
     expect((await get("/api/card-chat?id=..%2Fx")).status).toBe(400);
   });
   it("the state carries only each chat's brief; a streamed reply goes out as card-chat-delta; a saved line pushes a state", async () => {
@@ -491,5 +666,66 @@ describe("the board server (step 5)", () => {
     fs.appendFileSync(repo + "/.ringmaster/card-chats/T7.jsonl", JSON.stringify({ at: "2026-12-05T15:01:00.000Z", from: "host", text: "Step 3 of 5." }) + "\n");
     await until(() => got.slice(n).some(m => m.type === "state" && m.state.cardChats.T7?.waiting === false));
     ws.close();
+  });
+});
+
+// T506: a card made from a + conversation keeps it: found by the card's own `question`, else questions.json's reverse
+// link, and shown in its history right after the filed words
+describe("the card's conversation (T506)", () => {
+  const ask = [
+    { id: "Q3", at: "2026-12-01T10:00:00.000Z", text: "what should we measure?", brainstorm: true, conclusion: { text: "status questions first", at: "2026-12-01T10:30:00.000Z" } },
+    { id: "Q4", at: "2026-12-01T10:05:00.000Z", text: "and alarms?", followUp: "Q3" },
+    { id: "Q5", at: "2026-12-01T10:06:00.000Z", text: "Make an idea from Q3", makeIdea: "Q3", idea: "T40" },
+    { id: "Q6", at: "2026-12-01T11:00:00.000Z", text: "another thread", tasks: ["T41"] },
+    { id: "Q7", at: "2026-12-01T11:05:00.000Z", text: "picked", followUp: "Q6", ideas: ["T42"] },
+  ];
+  const answers = {
+    Q3: { at: "2026-12-01T10:01:00.000Z", text: "Five numbers. " + "Refusals by rule, send-back causes. ".repeat(8) },
+    Q4: { at: "2026-12-01T10:07:00.000Z", text: "Their outcomes." },
+    Q5: { at: "2026-12-01T10:08:00.000Z", text: "the idea's words" },
+  };
+  beforeEach(() => { put(data("questions.json"), ask); put(data("question-answers.json"), answers); });
+
+  it("conversationOf: the card's own question first, on To do, Queued or taken", () => {
+    put(data("todo.json"), [{ id: "T1", text: "a", at: "t", question: "Q6" }]);
+    put(data("taken.json"), [{ id: "T2", text: "b", at: "t", question: "Q3" }]);
+    expect(conversationOf(p, "T1")).toBe("Q6");
+    expect(conversationOf(p, "T2")).toBe("Q3");
+  });
+  it("conversationOf: else the reverse link, by a Make turn's idea, a root's tasks, a response's ideas, or an old id", () => {
+    put(data("taken.json"), [{ id: "T40", text: "a", at: "t" }, { id: "T50", text: "c", at: "t", was: "T41" }]);
+    expect(conversationOf(p, "T40")).toBe("Q3");
+    expect(conversationOf(p, "T41")).toBe("Q6");
+    expect(conversationOf(p, "T42")).toBe("Q6");
+    expect(conversationOf(p, "T50")).toBe("Q6");
+  });
+  it("conversationOf: a card with none has null", () => {
+    put(data("taken.json"), [{ id: "T9", text: "a", at: "t" }]);
+    expect(conversationOf(p, "T9")).toBeNull();
+    put(data("questions.json"), []);
+    expect(conversationOf(p, "T40")).toBeNull();
+  });
+  it("conversationLines: the question, its answer, each response and its answer, the conclusion last; Make turns left out", () => {
+    const c = conversationLines(p, "Q3");
+    expect(c.map(e => [e.kind, e.who, e.text.slice(0, 15)])).toEqual([
+      ["talk", "you", "what should we "], ["talk", "pm", "Five numbers. R"], ["talk", "you", "and alarms?"], ["talk", "pm", "Their outcomes."], ["talk", "conclusion", "status question"],
+    ]);
+    expect(c[1].text.length).toBeLessThanOrEqual(160);
+    expect(c[1].full).toBe(answers.Q3.text.trim());
+    expect(c.every(e => e.id === "Q3")).toBe(true);
+    expect(conversationLines(p, "Q99")).toEqual([]);
+    // a response's id is not a conversation
+    expect(conversationLines(p, "Q4")).toEqual([]);
+  });
+  it("cardHistory: the conversation right after the filed words, before the take, whatever its times", () => {
+    put(data("taken.json"), [{ id: "T40", text: "record status questions", at: "2026-11-30T09:00:00.000Z", category: "feature" }]);
+    lines(data("inbox/eng1.jsonl"), [{ at: "2026-12-02T09:01:00.000Z", kind: "progress", text: "T40 started", branch: "t40-x" }]);
+    const h = cardHistory(p, "T40");
+    expect(h.map(e => e.kind)).toEqual(["filed", "talk", "talk", "talk", "talk", "talk", "taken", "started"]);
+    expect(h.filter(e => e.kind === "talk").map(e => e.who)).toEqual(["you", "pm", "you", "pm", "conclusion"]);
+  });
+  it("cardHistory: a card with no conversation has no talk", () => {
+    put(data("taken.json"), [{ id: "T9", text: "a", at: "2026-12-01T09:00:00.000Z" }]);
+    expect(cardHistory(p, "T9").some(e => e.kind === "talk")).toBe(false);
   });
 });

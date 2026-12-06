@@ -6,8 +6,10 @@
 // are the commands' own, or read from the words of the PM's `ringmaster status`: the PM writes nothing new for them.
 // Icon motion is CSS alone (board.css): a line's icon eases in as it mounts, and the newest line's icon loops quietly in
 // its kind's way; the older lines stay still. An empty log shows the PM's current `now` alone (a plain dot), or nothing when there is none.
+// The landing queue's line (T517, core/landing-line.mjs: a round running, or one that ended in the last two hours) is
+// pinned under them as its own kind, CI queue, outside the 5 and with no age (its words carry the minutes).
 import { RelativeTime } from '@levain/ui-react';
-import { Dot, Eye, GitMerge, Hourglass, Play, Reply, Tag, Undo2, type LucideIcon } from 'lucide-react';
+import { Dot, Eye, GitMerge, Hourglass, ListOrdered, Play, Reply, Tag, Undo2, type LucideIcon } from 'lucide-react';
 import type { Harnesses, PmConfig, PmLogKind, PmLogLine, PmVitals } from '../../../core/types';
 import type { OnSwitchPm } from './PmHarnessPicker';
 import { PmHead } from './PmVitals';
@@ -25,14 +27,17 @@ export const PM_KINDS: Record<PmLogKind, { Icon: LucideIcon; word: string }> = {
   other: { Icon: Dot, word: 'Status' },
 };
 
+/** The landing queue's kind (T517): not the PM's, so not in the log's kinds. */
+export const CI_QUEUE = { Icon: ListOrdered, word: 'CI queue' };
+
 /** The lines the strip shows: the log's newest 5, oldest first (the newest last, as in a chat), else the PM's `now` alone, else none. */
 export function pmLines(log: PmLogLine[] | undefined, now?: string, since?: string): PmLogLine[] {
   if (log?.length) return log.slice(0, 5).reverse();
   return now ? [{ at: since ?? '', text: now, kind: 'other' }] : [];
 }
 
-export function PmStrip({ log, now, since, pm, pmConfig, harnesses, onOpen, onRestart, onForce, onWatch, onSwitchHarness }: {
-  log?: PmLogLine[]; now?: string; since?: string; pm: PmVitals | null; pmConfig?: PmConfig; harnesses?: Harnesses; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart; onWatch?: () => void; onSwitchHarness?: OnSwitchPm
+export function PmStrip({ log, now, since, landing, pm, pmConfig, harnesses, onOpen, onRestart, onForce, onWatch, onSwitchHarness }: {
+  log?: PmLogLine[]; now?: string; since?: string; landing?: string; pm: PmVitals | null; pmConfig?: PmConfig; harnesses?: Harnesses; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart; onWatch?: () => void; onSwitchHarness?: OnSwitchPm
 }) {
   const lines = pmLines(log, now, since);
   return (
@@ -50,6 +55,14 @@ export function PmStrip({ log, now, since, pm, pmConfig, harnesses, onOpen, onRe
               </li>
             );
           })}
+        </ol>
+      )}
+      {landing && (
+        <ol className="pm-lines" data-landing>
+          <li data-kind="ci-queue">
+            <span className="pm-kind" role="img" aria-label={CI_QUEUE.word} title={CI_QUEUE.word}><CI_QUEUE.Icon aria-hidden size={14} /></span>
+            <span className="pm-text" title={landing}>{landing}</span>
+          </li>
         </ol>
       )}
     </section>

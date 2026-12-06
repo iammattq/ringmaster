@@ -47,7 +47,8 @@
 // reports (a project's PM sat 75 minutes at a dialog on 2026-11-25). Its session is Claude Code's live session named the
 // project's pmName (as the board's PM vitals find it); the machine's promptStates file for that session says "waiting"
 // and since when (the desktop hook records a dialog as it does a permission prompt), and its transcript's call with no
-// result says what. With no promptStates, an unanswered AskUserQuestion in its transcript counts, from that call's own
+// result says what. While the prompt is on the board as an Allow / Deny item (T457, permission.mjs --pm), that item is
+// the alarm and W-pm-prompt holds off; once the item's wait passes unanswered, the alarm fires and says it lapsed. With no promptStates, an unanswered AskUserQuestion in its transcript counts, from that call's own
 // time (the doorbell's queued lines keep the file's mtime moving). The PM is never flagged silent: it waits on purpose.
 //
 // A heavy job that has held a slot (running) for 2 hours raises its own alarm, W-slot-<pid>, naming the job
@@ -99,9 +100,8 @@ import { contextRuns } from "./context-warning.mjs";
 import { isFinished } from "./pool.mjs";
 import { entries as registry, flagShells, inTree, lastAll, liveSessions, longShells, recordedFor, resumable, seesProcesses, sweep, tmpClean } from "./sessions.mjs";
 import { running } from "./tool-guard.mjs";
-import { asks, callText, cut, pendingCall, pendingUse, pruneDead } from "./permission.mjs";
+import { PM_LAPSED, asks, callText, cut, pendingCall, pendingUse, pruneDead } from "./permission.mjs";
 import { watchMain } from "./notices.mjs";
-import { redItem, redRun } from "./suite.mjs";
 import { briefCodes, leadingCodes } from "./board/progress.mjs";
 import { unrungAnswers, unrungItem } from "./doorbell-check.mjs";
 import { backTimes, commitTime, readPrs, sentBackBranches, stuckPrItems } from "./pr.mjs";
@@ -176,7 +176,8 @@ const heavyJobs = allJobs.filter(j => !freed.includes(j));
  *  words for the card, or null. */
 function jobOf(tree) {
   const t = real(tree);
-  const j = heavyJobs.filter(x => { const r = real(x.tree); return r === t || r.startsWith(t + "/"); }).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))[0];
+  // a later bench (T516) is no one's wait: its member has moved on
+  const j = heavyJobs.filter(x => { if (x.later) return false; const r = real(x.tree); return r === t || r.startsWith(t + "/"); }).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))[0];
   if (!j) return null;
   const where = j.machine === "pc" ? "the PC" : "the laptop";
   // a job whose link to the PC dropped (T284), or stopped at its limit (T360): its card says so, and it no longer covers silence
@@ -314,13 +315,17 @@ function pmPrompt() {
     : !sessionsDir && use?.name === "AskUserQuestion" ? use.at : 0;
   const mins = since ? Math.floor((now - since) / 60000) : 0;
   if (mins < PM_PROMPT_MIN) return null;
+  // its prompt is on the board as an Allow / Deny item (T457, permission.mjs --pm): that item is the alarm
+  if (asks().some(a => a.member === PM_NAME)) return null;
+  // the item's wait passed unanswered during this prompt: say so
+  const lapsed = Number(readJson(PM_LAPSED, null)?.at) >= since;
   const what = use ? callText(use.name, use.input) : "";
   const dialog = use?.name === "AskUserQuestion";
   return {
     id: "W-pm-prompt",
     // what it waits on first: the card's title is clamped
     title: `${PM_NAME} stuck ${mins} min at ${dialog ? cut(what) : `a prompt: ${what ? cut(what) : "check its window"}`}`,
-    what: `${PM_NAME} has been waiting at ${dialog ? "a question dialog" : "a permission prompt"} in its window for ${mins} min (since ${localIso(new Date(since)).slice(11, 16)})${what ? `, waiting on ${what}` : ""}. Until it's answered the PM sees nothing: not the doorbell, not your answers on the board, not members' reports. Answer it in its window${dialog ? " (or press Esc), and tell it to put the question on the board with ringmaster ask" : ""}.`,
+    what: `${PM_NAME} has been waiting at ${dialog ? "a question dialog" : "a permission prompt"} in its window for ${mins} min (since ${localIso(new Date(since)).slice(11, 16)})${what ? `, waiting on ${what}` : ""}. ${lapsed ? "Its Allow / Deny item on the board lapsed unanswered, so only its window can answer it now. " : ""}Until it's answered the PM sees nothing: not the doorbell, not your answers on the board, not members' reports. Answer it in its window${dialog ? " (or press Esc), and tell it to put the question on the board with ringmaster ask" : ""}.`,
     commands: [],
     // a Not now holds for this spell (its minutes change each tick); the next prompt shows again
     snooze: `${PM_NAME} prompt ${since}`,
@@ -427,9 +432,6 @@ if (pcDownItem()) {
   const item = process.argv.includes("--dry") ? pcDownItem() : notePc(probePc());
   if (item) runs.push(item);
 }
-
-// Main is red (T104, core/suite.mjs): the suite after a merge failed, and merges are held until a run is green.
-{ const red = redRun(); if (red) runs.push(redItem(red)); }
 
 // Answers the doorbell hasn't rung for 5 minutes (T124, core/doorbell-check.mjs): one alarm, gone once each rings or is
 // answered. It catches a doorbell gone deaf (a sync removed its folder at 11:05 on 2026-11-24) or a PM that isn't running.
