@@ -65,7 +65,7 @@ describe("reply --stop (T433)", () => {
   });
 
   it("goes alone: not with --back, --why or --branch, not to the asker", () => {
-    expect(reply("--stop", "--back", "eng3", words).status).toBe(2);
+    expect(reply("--stop", "--back", "--why", "review", "eng3", words).status).toBe(2);
     expect(reply("--stop", "--why", "review", "eng3", words).status).toBe(2);
     expect(reply("--stop", "--branch", T1, "eng3", words).status).toBe(2);
     expect(reply("--stop", "asker", words).status).toBe(2);
@@ -180,7 +180,7 @@ describe("reply --stop (T433)", () => {
 
   it("a send-back is tagged with the branch it resumes: none when the last done names none", () => {
     add({ at: "2026-12-04T21:00:00Z", kind: "done", text: "T262: done" });
-    expect(reply("--back", "eng3", "fix the bass").status).toBe(0);
+    expect(reply("--back", "--why", "review", "eng3", "fix the bass").status).toBe(0);
     expect(lines("eng3").at(-1).branch).toBeUndefined();
   });
 
@@ -239,7 +239,7 @@ describe("the card chat's Stop (T452 step 7)", () => {
     const a = reply("eng3", "take two");
     expect(a.status, a.stderr).toBe(0);
     expect(a.stdout).toContain('answers its question "T262: which take?"');
-    expect(reply("--card-note", "--back", "eng3", "x").status).toBe(2);
+    expect(reply("--card-note", "--back", "--why", "review", "eng3", "x").status).toBe(2);
     expect(reply("--card-note", "asker", "x").stderr).toContain("--card-note is for a member");
   });
 });

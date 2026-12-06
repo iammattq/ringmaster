@@ -68,14 +68,18 @@
 #   ringmaster next add '<text>' [--hold "<reason>"] [--category <name>]   a queued card from the PM
 #   ringmaster next category [<n|id> <name> | --new <name> "<meaning>"]   list the categories, set a card's (queued or
 #                                 started), or add one (<data>/categories.json); take refuses a card with none (T213)
+#   ringmaster say <ID> "<text>"  the PM's reply about a card, on the card's thread (T503): its own bubble, labelled PM
 #   ringmaster reply [--back [--branch <b>]] <member> "<answer>"   answer a member's question or blocker (--back: send work back): recorded in its inbox
 #                                                         (send it with SendMessage too; core/reply.mjs)
-#   ringmaster review-ask <card> <review file> | --dry-run   the designer approves a review send-back first, where the project's
-#                                                         reviewApproval is on: posts "<card>: send back?" (--why review and pictures
-#                                                         wait on its "Send it back"; conflict, checks, designer don't; core/review-gate.mjs)
+#   ringmaster review-ask <card> <review file> [--look '<look json>' --capture <p>] | --dry-run   the designer approves a review
+#                                                         send-back first, where the project's reviewApproval is on: prints, then posts
+#                                                         "<card>: send back?" (--why review and pictures wait on its "Send it back";
+#                                                         conflict, checks, designer don't). Refuses a review not in Defects lines
+#                                                         "<where>: <problem> → <fix>" (200 characters, no markdown), and a finding
+#                                                         placed on a capture without --look (core/review-gate.mjs)
 #   ringmaster next take <n|id> [--as <ID>] [--tier S|V|L|H]   take a queued item; it keeps its card number as its task ID unless
 #                                 --as renames it; --tier sets its tier once (T104: S small, V a look, L logic, H harness)
-#   ringmaster reviewed <branch> <head> [--drop <ID>]…   the PM's diff-only review passed an S branch at that head (core/reviewed.mjs)
+#   ringmaster reviewed <branch> <head> [--drop <ID>]…   the PM's reviewer passed a branch at that head: an S branch merges on it, pr open needs it (suiteOncePerCard) (core/reviewed.mjs)
 #   ringmaster suite status|run   the suite on main after every S merge, and its red hold (core/suite.mjs); run is the
 #                                 designer's (a flaky red), refused from the PM
 #   ringmaster next hold <n|id> "<reason>" | unhold <n|id>   why a queued item can't start yet (shown on its card); the PM guard wants one on every unstarted item
@@ -83,6 +87,11 @@
 #   ringmaster commit "<message>" <file…>                commit files onto the project's main and push (core/pm-commit.sh)
 #   ringmaster report progress|done|blocked|question|rebased "<text>"   a member's inbox line (core/report.sh)
 #   ringmaster stats backfill [--dry] [--force]          time, tokens and cost for merged cards that have none (core/stats.mjs)
+#   ringmaster stats rounds [--dry]                      the rounds (stats/<ID>.rounds.jsonl, T472) merged and in-progress
+#                                 cards lack, from the inbox's done lines and the finish; a rounds file gets its earlier dones
+#   ringmaster experiment [E1] [--json]                 experiment E1 over every registered project (core/experiments.mjs, T474):
+#                                 counts per side and tier, the override rate and the stop rule until the minimum sample;
+#                                 then send-backs per card, first pass, cost per card and the verdict
 #   ringmaster metrics bank | show <v> | backfill [--dry] [--force] the release snapshots, <data>/metrics/<v>.json (core/metrics.mjs)
 #   ringmaster eval --version <v> [--cards T154,…] [--runs 2] [--cap <$>]  the frozen cards run by a scratch team, scored
 #                                 against the last eval (core/eval/run.mjs; T183)
@@ -623,7 +632,9 @@ case "$cmd" in
   close) [ -n "${1:-}" ] || die "usage: ringmaster close <name> [--force]"; exec node "$core/sessions.mjs" close "$@" ;;
   sessions) exec node "$core/sessions.mjs" "$@" ;;
   report) exec "$core/report.sh" "$@" ;;
+  say) exec node "$core/card-chat.mjs" say "$@" ;;
   stats) exec node "$core/stats.mjs" "$@" ;;
+  experiment) exec node "$core/experiments.mjs" readout "$@" ;;
   metrics) exec node "$core/metrics.mjs" "$@" ;;
   eval) exec node "$core/eval/run.mjs" "$@" ;;
   release) exec node "$core/release.mjs" "$@" ;;

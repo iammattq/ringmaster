@@ -154,7 +154,7 @@ describe('doorbell', () => {
     expect(w.out.prompts[0]).toMatch(/^The designer changed T7's scope in its card chat and sent it to eng2: "drop the glow; only the rim". Update the brief\.\n\nThe harness, since your last turn: the designer sent a note in T7's card chat/)
     w.append(note({ delivered: 'pm', text: 'the rim flickers on load' }))
     await w.tick(2)
-    expect(w.out.prompts[1]).toBe('Needs work from the card chat: the designer sent a note on T7, whose done (eng2\'s) is in your review: "the rim flickers on load". Fold it into the review: send it back with ringmaster reply --back eng2 "<what to fix>", or say why not.')
+    expect(w.out.prompts[1]).toBe('Needs work from the card chat: the designer sent a note on T7, whose done (eng2\'s) is in your review: "the rim flickers on load". Fold it into the review: send it back with ringmaster reply --back --why designer eng2 "<what to fix>", or say why not.')
   })
 
   test('a release go for a version already tagged wakes no one (T223): a digest phrase only; a fresh go still wakes', async ($, on) => {
@@ -250,7 +250,7 @@ describe('doorbell', () => {
     // a study line missing its words is a broken line: skipped, never rung
     w.append({ at: 't', kind: 'study', name: 'x', url: 'u' })
     await w.tick(2)
-    expect(w.out.prompts[0]).toBe('The designer sent the study "Rim — three ways" (T9, https://x/preview/rim/) back for round 2 on the board: "The third is too dark.". Resume T9\'s member with --back if its conversation is recorded, else re-brief T9, and republish it at the same address (ringmaster previews publish rim <folder>). Nothing to clear: it isn\'t on the queue. Open the images below before acting on it.\nImages: /d/attachments/a-1.png')
+    expect(w.out.prompts[0]).toBe('The designer sent the study "Rim — three ways" (T9, https://x/preview/rim/) back for round 2 on the board: "The third is too dark.". Resume T9\'s member with --back --why designer if its conversation is recorded, else re-brief T9, and republish it at the same address (ringmaster previews publish rim <folder>). Nothing to clear: it isn\'t on the queue. Open the images below before acting on it.\nImages: /d/attachments/a-1.png')
     expect(w.out.prompts[1]).toBe('The designer sent the study "Sky" (/api/study?name=sky) back for round 3 on the board: "Bluer.". Brief the study\'s next round, and republish it at the same address (ringmaster previews publish sky <folder>). Nothing to clear: it isn\'t on the queue.')
     expect(w.out.prompts).toHaveLength(2)
   })

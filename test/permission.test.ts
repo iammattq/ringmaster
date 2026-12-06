@@ -25,8 +25,8 @@ function env(extra: Record<string, string> = {}) {
 const input = (extra: Record<string, unknown> = {}) => ({ hook_event_name: "PermissionRequest", cwd: tree, tool_name: "Bash", tool_input: { command: "git push origin feature/x", description: "Push the branch" }, ...extra });
 
 /** Starts the hook; resolves with its stdout and exit code. */
-function hook(inp: object, extra: Record<string, string> = {}) {
-  const child = spawn("node", [HOOK], { env: env(extra), stdio: ["pipe", "pipe", "pipe"] });
+function hook(inp: object, extra: Record<string, string> = {}, args: string[] = []) {
+  const child = spawn("node", [HOOK, ...args], { env: env(extra), stdio: ["pipe", "pipe", "pipe"] });
   let out = "";
   child.stdout.on("data", d => out += d);
   child.stdin.end(JSON.stringify(inp));
@@ -134,6 +134,79 @@ describe("the hook", () => {
     const none = spawnSync("node", [HOOK], { input: JSON.stringify(input()), env: env({ RINGMASTER_PROJECT: dir + "/nothing" }), cwd: dir, encoding: "utf8" });
     expect(none.stdout).toBe("");
     expect(none.status).toBe(0);
+  });
+});
+
+describe("the PM's prompt (T457: pm-settings.json runs the hook with --pm)", () => {
+  const pmHook = (extra: Record<string, string> = {}, inp: object = input({ cwd: repo })) => hook(inp, extra, ["--pm"]);
+  const lapsed = () => dir + "/state/pm-permission-lapsed.json";
+
+  it("puts 'PM asks: <command>' on the board, named by the project's pmName, and returns the board's Allow", async () => {
+    const h = pmHook();
+    await until(() => runs().length === 2);
+    const item = runs()[1];
+    expect(item).toMatchObject({ id: `P-pm-proj-${h.child.pid}`, title: "PM asks: git push origin feature/x", options: ["Allow", "Deny"], member: "pm-proj" });
+    expect((item as { what?: string }).what).toContain("pm-proj (the PM) wants to use Bash (Push the branch)");
+    put(data("decisions-answers.json"), { [item.id]: "Allow" });
+    expect(decision((await h.done).out)).toEqual({ hookEventName: "PermissionRequest", decision: { behavior: "allow" } });
+    expect(runs().map(x => x.id)).toEqual(["R1"]);
+    expect(fs.existsSync(lapsed())).toBe(false);
+  });
+
+  it("uses the config's pmName; Deny's notes, or words alone, reach the PM as the reason", async () => {
+    put(repo + "/.ringmaster/config.json", { name: "proj", dataDir: ".ringmaster", pmName: "boss" });
+    const h = pmHook();
+    await until(() => runs().length === 2);
+    expect(runs()[1]).toMatchObject({ id: `P-boss-${h.child.pid}`, member: "boss", title: "PM asks: git push origin feature/x" });
+    put(data("decisions-answers.json"), { [runs()[1].id]: "Deny: merge with ringmaster merge" });
+    expect(decision((await h.done).out).decision).toEqual({ behavior: "deny", message: "The designer denied this on the board: merge with ringmaster merge" });
+    const w = pmHook();
+    await until(() => runs().length === 2);
+    put(data("decisions-answers.json"), { [runs()[1].id]: "not now" });
+    expect(decision((await w.done).out).decision).toEqual({ behavior: "deny", message: "The designer denied this on the board: not now" });
+  });
+
+  it("its dialog (AskUserQuestion) goes up the same way", async () => {
+    const h = pmHook({}, input({ cwd: repo, tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Ship v1.2?", options: [] }] } }));
+    await until(() => runs().length === 2);
+    expect(runs()[1].title).toBe('PM asks: a question: "Ship v1.2?"');
+    h.child.kill("SIGTERM");
+    await h.done;
+  });
+
+  it("comes down with no decision when answered in the PM's window, and notes no lapse", async () => {
+    const t = dir + "/pm.jsonl";
+    const use = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "ours", name: "Bash", input: { description: "Push the branch", command: "git push origin feature/x" } }] } });
+    put(t, use + "\n");
+    const h = pmHook({}, input({ cwd: repo, transcript_path: t }));
+    await until(() => runs().length === 2);
+    fs.appendFileSync(t, JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "ours", content: "ok" }] } }) + "\n");
+    expect(await h.done).toEqual({ out: "", code: 0 });
+    expect(runs().map(x => x.id)).toEqual(["R1"]);
+    expect(fs.existsSync(lapsed())).toBe(false);
+  });
+
+  it("a window answer that lands while the hook is paused just after the item goes up still brings it down (T491)", async () => {
+    // a busy machine can pause the hook between putting the item up and reading the transcript; a result written
+    // then is this call's answer, not an earlier call's (the hook reads the transcript before the item goes up)
+    const t = dir + "/pm.jsonl";
+    put(t, JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "ours", name: "Bash", input: { description: "Push the branch", command: "git push origin feature/x" } }] } }) + "\n");
+    const h = pmHook({ RINGMASTER_PERMISSION_UP_PAUSE_MS: "300", RINGMASTER_PERMISSION_TIMEOUT_S: "5" }, input({ cwd: repo, transcript_path: t }));
+    await until(() => runs().length === 2);
+    fs.appendFileSync(t, JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "ours", content: "ok" }] } }) + "\n");
+    expect(await h.done).toEqual({ out: "", code: 0 });
+    expect(fs.existsSync(lapsed())).toBe(false); // came down on the window's answer, not by waiting out the 5 s
+  });
+
+  it("when the wait passes, comes down and notes the lapse for the watchdog; a member's lapse notes nothing", async () => {
+    expect(await hook(input(), { RINGMASTER_PERMISSION_TIMEOUT_S: "0.3" }).done).toEqual({ out: "", code: 0 });
+    expect(fs.existsSync(lapsed())).toBe(false);
+    const before = Date.now();
+    expect(await pmHook({ RINGMASTER_PERMISSION_TIMEOUT_S: "0.3" }).done).toEqual({ out: "", code: 0 });
+    expect(runs().map(x => x.id)).toEqual(["R1"]);
+    const note = read(lapsed());
+    expect(note.command).toBe("git push origin feature/x");
+    expect(note.at).toBeGreaterThanOrEqual(before);
   });
 });
 

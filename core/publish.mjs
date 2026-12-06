@@ -5,7 +5,7 @@
 // public main, holding exactly the tag commit's tracked tree (git archive of the tag, extracted into a fresh clone of the
 // public main; the commit's tree is checked to be the tag's own), authored and committed as the config's `publicAuthor`.
 // It never goes to main directly (T309): it is pushed to the branch `release/<v>` and a PR to main is opened with the
-// notes as its body; GitHub Actions runs the suite and a private-data scan on it (.github/workflows/release-check.yml),
+// notes as its body; GitHub Actions runs the suite and a private-data scan on it (.github/workflows/release-check.yml; the scan is private-data-scan.yml, T486),
 // and, when the version holds it, a new Mac user's install (.github/workflows/mac-install.yml, T398); main takes
 // changes only through a PR whose checks passed. Each run does the next stage:
 //
@@ -72,8 +72,9 @@ export const MAC_CHECK = "A new Mac user installs Ringmaster";
 export const MAC_WORKFLOW = ".github/workflows/mac-install.yml";
 /** A version's release PR's required checks: REQUIRED, and MAC_CHECK when tag `tag` of repo `root` holds MAC_WORKFLOW. */
 export const releaseRequired = (root, tag) => (spawnSync("git", ["-C", root, "cat-file", "-e", `refs/tags/${tag}:${MAC_WORKFLOW}`]).status === 0 ? [...REQUIRED, MAC_CHECK] : REQUIRED);
-export function prChecks(gh, repo, pr, required = REQUIRED) {
-  const r = spawnSync(gh, ["pr", "checks", String(pr), "--repo", ghRepo(repo), "--json", "name,bucket,link"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30000 });
+/** A PR's checks, asked of GitHub. `ms`, gh's time limit: the check-in's reads pass a short one (T486 round 3). */
+export function prChecks(gh, repo, pr, required = REQUIRED, ms = 30000) {
+  const r = spawnSync(gh, ["pr", "checks", String(pr), "--repo", ghRepo(repo), "--json", "name,bucket,link"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: ms });
   if (r.error) throw new Error(`gh pr checks ${pr} failed (${r.error.message})`);
   let list = null;
   try { list = JSON.parse(r.stdout || "null"); } catch {}
@@ -81,9 +82,21 @@ export function prChecks(gh, repo, pr, required = REQUIRED) {
     if (/no checks reported/i.test(r.stderr ?? "")) list = [];
     else throw new Error(`gh pr checks ${pr} failed: ${(r.stderr || r.stdout || "").trim().split("\n")[0]}`);
   }
+  return checksState(list, required);
+}
+
+/** prChecks's verdict on gh's list (T486). A name can have more than one run: "Private-data scan" runs from main's own
+ *  workflow (pull_request_target) and from the PR's release-check.yml (which the PR can edit), and "Test suite" is the
+ *  PC's status beside a skipped job. A required name passes only when every run of it that ran passed, and at least one
+ *  did: a PR's run edited into a trivial pass never outvotes main's run failing or still going. A skipped run ran
+ *  nothing and counts for neither side (the private repo's skipped "Test suite" job). */
+export function checksState(list, required = REQUIRED) {
   const failed = list.filter(c => c.bucket === "fail" || c.bucket === "cancel").map(c => ({ name: c.name, link: c.link ?? "" }));
-  const pending = list.filter(c => c.bucket === "pending").map(c => c.name);
-  for (const n of required) if (!pending.includes(n) && !list.some(c => c.name === n && c.bucket === "pass")) pending.push(n);
+  const pending = [...new Set(list.filter(c => c.bucket === "pending").map(c => c.name))];
+  for (const n of required) {
+    const ran = list.filter(c => c.name === n && c.bucket !== "skipping");
+    if (!pending.includes(n) && !(ran.length && ran.every(c => c.bucket === "pass"))) pending.push(n);
+  }
   return { state: failed.length ? "fail" : pending.length ? "pending" : "pass", failed, pending };
 }
 

@@ -8,7 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-ignore
-import { briefTitle, prText, section } from "../core/pr.mjs";
+import { briefTitle, prText, reviewRefusal, section } from "../core/pr.mjs";
+// @ts-ignore
+import { suiteOnce } from "../core/paths.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
 const CORE = ROOT + "/core";
@@ -24,7 +26,8 @@ function env(extra: Record<string, string> = {}) {
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_") && !k.startsWith("HEAVY_") && !k.startsWith("CLAUDE")) e[k] = v;
   return { ...e, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: state, RINGMASTER_HARNESS: dir + "/h", RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_TMP: dir + "/tmp", RINGMASTER_SUITE_ON: "laptop", RINGMASTER_GH: gh, HEAVY_LOCK_DIR: dir + "/locks", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", ...extra };
 }
-const pr = (...a: string[]) => { const r = spawnSync("node", [`${CORE}/pr.mjs`, ...a], { env: env(), encoding: "utf8", cwd: repo }); return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() }; };
+const prWith = (extra: Record<string, string>, ...a: string[]) => { const r = spawnSync("node", [`${CORE}/pr.mjs`, ...a], { env: env(extra), encoding: "utf8", cwd: repo }); return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() }; };
+const pr = (...a: string[]) => prWith({}, ...a);
 const stubPrs = () => (fs.existsSync(dir + "/prs.json") ? read(dir + "/prs.json") : []);
 const record = () => read(state + "/prs.json");
 const statuses = (sha: string) => (fs.existsSync(`${dir}/statuses/${sha}.json`) ? read(`${dir}/statuses/${sha}.json`) : []);
@@ -159,6 +162,68 @@ describe("pr open (T321)", () => {
   });
 });
 
+describe("pr open after review only, with suiteOncePerCard (T487)", () => {
+  const on = () => put(repo + "/.ringmaster/config.json", { name: "proj", dataDir: ".ringmaster", suite: "true", devRemote: DEV, suiteOncePerCard: true });
+  const pass = (branch: string, head: string) => put(state + "/reviewed.json", { [branch]: { head, at: "t" } });
+  const pushed = () => spawnSync("git", ["-C", bare, "rev-parse", "--verify", "-q", "feature/t50-dock"]).status === 0;
+
+  it("refuses a branch with no review pass, pushing nothing and opening no PR", () => {
+    on();
+    const r = pr("open", "feature/t50-dock");
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("feature/t50-dock has no review pass recorded: run the reviewer on it, then ringmaster reviewed feature/t50-dock <head>");
+    expect(pushed()).toBe(false);
+    expect(stubPrs()).toEqual([]);
+  });
+
+  it("accepts a pass at the head; refuses again once the branch moves past it", async () => {
+    on();
+    const sha = at(repo, "rev-parse", "feature/t50-dock");
+    pass("feature/t50-dock", sha);
+    const r = pr("open", "feature/t50-dock");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("pr: #1 opened");
+    await suiteEnds("feature/t50-dock");
+    at(repo, "checkout", "-q", "feature/t50-dock");
+    commit("dock.txt", "dock 2\n", "T50 review 1: the dock's rim");
+    const moved = pr("open", "feature/t50-dock");
+    expect(moved.code).toBe(1);
+    expect(moved.err).toContain(`but its review pass is at ${sha.slice(0, 10)}`);
+    expect(at(bare, "rev-parse", "feature/t50-dock")).toBe(sha);
+  });
+
+  it("its suite is the harness's, never a member's: a slot in pr open's env doesn't get it refused (CodeRabbit on #122)", async () => {
+    on();
+    const sha = at(repo, "rev-parse", "feature/t50-dock");
+    pass("feature/t50-dock", sha);
+    const r = prWith({ RINGMASTER_SLOT: "eng1", RINGMASTER_AGY_NAME: "agy1" }, "open", "feature/t50-dock");
+    expect(r.code, r.err).toBe(0);
+    const s = await suiteEnds("feature/t50-dock");
+    expect(s).toMatchObject({ head: sha, state: "green" });
+    expect(fs.readFileSync(s.log, "utf8")).not.toContain("a member doesn't run the whole suite");
+  });
+
+  it("without a devRemote the setting refuses nothing (suiteOnce)", () => {
+    expect(suiteOnce({ suiteOncePerCard: true, devRemote: DEV })).toBe(true);
+    expect(suiteOnce({ suiteOncePerCard: true })).toBe(false);
+    expect(suiteOnce({ suiteOncePerCard: true, devRemote: " " })).toBe(false);
+    expect(suiteOnce({ devRemote: DEV })).toBe(false);
+  });
+
+  it("with the setting off, a branch with no pass opens as before", () => {
+    const r = pr("open", "feature/t50-dock");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("pr: #1 opened");
+  });
+
+  it("reviewRefusal: off says nothing; a pass must be at the very head", () => {
+    expect(reviewRefusal("b", "a".repeat(40), { on: false, review: undefined })).toBe("");
+    expect(reviewRefusal("b", "a".repeat(40), { on: true, review: { head: "a".repeat(40) } })).toBe("");
+    expect(reviewRefusal("b", "a".repeat(40), { on: true, review: { head: "b".repeat(40) } })).toContain("b is at aaaaaaaaaa, but its review pass is at bbbbbbbbbb");
+    expect(reviewRefusal("b", "a".repeat(40), { on: true, review: undefined })).toContain("b has no review pass recorded");
+  });
+});
+
 describe("the PR's text", () => {
   it("takes a brief's title, sections and a report", () => {
     expect(briefTitle("# T321: every merge through a PR\n")).toBe("every merge through a PR");
@@ -177,8 +242,13 @@ describe("the PR's checks on GitHub (.github/workflows/release-check.yml, T321)"
     const job = (name: string) => { const m = new RegExp(`\\n  ${name}:\\n([\\s\\S]*?)(?=\\n  [a-z-]+:\\n|$)`).exec(yml); return m?.[1] ?? ""; };
     expect(job("suite")).toContain("name: Test suite");
     expect(job("suite")).toContain("if: ${{ !github.event.repository.private }}");
+    // the scan is its own workflow, run from main's copy on every PR (T486, D-T486scan)
+    // the scan here covers PRs before main holds private-data-scan.yml (T486 round 1); that file is the real one
     expect(job("scan")).toContain("name: Private-data scan");
     expect(job("scan")).not.toContain("if:");
+    const scan = fs.readFileSync(ROOT + "/.github/workflows/private-data-scan.yml", "utf8");
+    expect(scan).toContain("    name: Private-data scan\n");
+    expect(scan).not.toMatch(/^\s+if:/m);
     expect(yml).toMatch(/on:\n  pull_request:\n    branches: \[main\]/);
   });
 });

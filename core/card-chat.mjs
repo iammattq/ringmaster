@@ -5,14 +5,17 @@
 // (core/asker.mjs), which streams the reply into <state>/asker/stream/<ID>.json and appends the host's line here.
 //
 //   <data>/card-chats/<ID>.jsonl   the thread, one line a message:
-//                                  { at, from: "you" | "host", text, model?, cost?, ms?, first?, fresh?, draft?, scope? }
+//                                  { at, from: "you" | "host", text, model?, cost?, ms?, first?, fresh?, draft?, scope?, task? }
 //                                  cost in US dollars (the result's total_cost_usd), ms the whole call, first the ms to
 //                                  the first words, fresh a turn that started its session (a first turn); draft the
 //                                  host's `Note for the builder:` (T452), taken off the shown text, scope when it said
-//                                  `Scope: changes the brief`
+//                                  `Scope: changes the brief`; task the host's `Make a task:` (T442), shown as
+//                                  "Added to your To do: <text>" at the end of its text
 //                                  { at, from: "note", text, scope?, status, member?, deliveredAt?, via? }   a note the
 //                                  designer sent the builder (T452, core/card-note.mjs): status sent, held (for a Wake
 //                                  or the next --back), card (no builder yet: kept for the brief) or pm (done, in review)
+//                                  { at, from: "pm", text }   the PM's reply about the card (T503, `ringmaster say`): shown
+//                                  as its own bubble; it answers nothing (no host turn waits on it, none starts)
 //   <data>/asker-sessions.json     the thread's session, keyed by the card id (asker.mjs, as a question thread's)
 //   <state>/asker/sent/<ID>.json   what the session was last sent of the sheet: { session, parts }, so a resumed turn
 //                                  is sent only the parts that changed (sentParts, changedParts)
@@ -24,6 +27,10 @@
 // Nothing here reaches the member: the notes go through core/card-note.mjs (T452), from the board's Send note.
 //
 //   node core/card-chat.mjs sheet <ID>    print a card's sheet, as the host gets it
+//   node core/card-chat.mjs say <ID> "<text>"   the PM's reply on the card's thread (ringmaster say, T503)
+//
+// The card's history (T503, cardHistory) is read beside the thread at request time, from the records that already exist
+// (the card's own entry, the bell, decided.md, decisions.json, the inboxes): nothing new is written for it.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -31,7 +38,7 @@ import { CLAUDE_PROJECTS, PROJECT, projectPaths, stateFor } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { namesCode } from "./board/progress.mjs";
 import { tail } from "./transcript.mjs";
-import { withLock } from "./asker.mjs";
+import { addedLine, openAsks, withLock, WAIT_MS } from "./asker.mjs";
 
 /** A card id: T451, F12, HF1, T50a. */
 export const CARD_ID = /^[A-Z]{1,4}\d+[a-z]?$/;
@@ -48,8 +55,9 @@ export const chatFile = (p, id) => path.join(chatsDir(p), `${id}.jsonl`);
 export const streamDir = (p) => path.join(stateFor(p.name), "asker", "stream");
 export const streamFile = (p, id) => path.join(streamDir(p), `${id}.json`);
 export const sentFile = (p, id) => path.join(stateFor(p.name), "asker", "sent", `${id}.json`);
-/** How long a designer's line can wait before it's a dead job's (the asker's whole job, JOB_MS, and a minute). */
-export const WAIT_MS = 4 * 15 * 60_000 + 2 * 60_000 + 30 * 60_000 + 5_000 + 60_000;
+/** How long a designer's line can wait before it's a dead job's: the asker's whole job and a minute (defined beside
+ *  JOB_MS in asker.mjs, which imports this file: a top-level JOB_MS read here would run before asker.mjs had set it). */
+export { WAIT_MS };
 /** The host line a turn with no answer leaves. */
 export const FAILED_TEXT = "I couldn't answer just now. Send it again in a minute.";
 
@@ -59,9 +67,11 @@ const list = (f) => { const v = readJson(f, []); return Array.isArray(v) ? v : [
 /** A card's thread, oldest first. */
 export const thread = (p, id) => jsonLines(chatFile(p, id));
 /** Appends one line to a card's thread, under the asker's lock. A host line's `Note for the builder:` draft is taken off
- *  its text and kept beside it (draftOf). */
+ *  its text and kept beside it (draftOf); its task (T442), when it made one, is said after what's left. */
 export function appendLine(p, id, line) {
-  const l = line?.from === "host" && !line.failed ? { ...line, ...draftOf(line.text) } : line;
+  const host = line?.from === "host" && !line.failed;
+  const l = host ? { ...line, ...draftOf(line.text) } : line;
+  if (host && l.task) l.text = [l.text, addedLine(l.task)].filter(Boolean).join("\n\n");
   withLock(p, () => { fs.mkdirSync(chatsDir(p), { recursive: true }); fs.appendFileSync(chatFile(p, id), JSON.stringify(l) + "\n"); });
 }
 /** Rewrites a card's thread's lines through `fn` (each line, its index) under the asker's lock: a held note marked sent. */
@@ -121,11 +131,13 @@ export function cardChats(p) {
   let files = [];
   try { files = fs.readdirSync(chatsDir(p)).filter(f => f.endsWith(".jsonl")); } catch {}
   const out = {};
+  // the host asking the PM (T444): a card turn's open ask carries the card's id
+  const asking = new Set(files.length && p.data ? openAsks(p).map(a => a.id) : []);
   for (const f of files) {
     const id = f.slice(0, -6), lines = jsonLines(path.join(chatsDir(p), f));
     if (!CARD_ID.test(id) || !lines.length) continue;
     const last = lines.at(-1);
-    out[id] = { n: lines.length, lastAt: last.at, waiting: waits(lines) };
+    out[id] = { n: lines.length, lastAt: last.at, waiting: waits(lines), ...(asking.has(id) ? { asking: true } : {}) };
   }
   return out;
 }
@@ -264,6 +276,112 @@ export function timeline(p, id) {
   return ev.sort((a, b) => String(a[0]).localeCompare(String(b[0]))).map(([at, t]) => `${day(at)} ${t}`).join("\n");
 }
 
+// ---- the card's history (T503): read at request time from the records that already exist, never copied ----
+
+/** A history entry's kinds (CardHistoryEntry): the filed words, a board question or look (open or answered), the
+ *  member's started, question, done, rebased and blocked lines, the PM's answers and send-backs to it, and the card's
+ *  taken, merged, finished and closed marks. */
+/** A JSONL file's lines, parsed once per version of the file (T503 review: the history is read on every board push
+ *  while a chat is open, and the bell and inboxes run to megabytes): kept by path while its size and mtime hold. The
+ *  array is shared: callers only read it. */
+const parsed = new Map();
+export function parsedLines(f) {
+  let st; try { st = fs.statSync(f); } catch { parsed.delete(f); return []; }
+  const had = parsed.get(f);
+  if (had && had.size === st.size && had.mtimeMs === st.mtimeMs) return had.lines;
+  const lines = jsonLines(f);
+  parsed.set(f, { size: st.size, mtimeMs: st.mtimeMs, lines });
+  return lines;
+}
+const bellLines = (p) => parsedLines(path.join(p.data, "bell.jsonl"));
+/** The ids a card has had: its own, then the one it was queued under before `next take --as` renamed it (taken.json's
+ *  `was`, recorded at the take). Only that: two cards with the same words are never one thread. */
+export function idsOf(p, id) {
+  const was = list(path.join(p.data, "taken.json")).find(x => x?.id === id)?.was;
+  return typeof was === "string" && was && was !== id && CARD_ID.test(was) ? [id, was] : [id];
+}
+/** Whether a board item's id belongs to one of the card's ids: D-T503chat, L-T498, D-T493m (decided.md's rule). */
+const itemOf = (itemId, ids) => ids.some(c => new RegExp(String.raw`^[A-Z]+-${c}(?![0-9])[a-z0-9]*$`).test(String(itemId ?? "")));
+/** Whether a member's inbox line is about the card: by its branch when it has one, else by the first card code in its
+ *  words ("T7 round 2: …", "T7 started", "harness: T7 rebased"), so a line naming the card in passing isn't its. */
+const aboutCard = (l, ids) => {
+  if (l.branch) return ids.some(c => String(l.branch).toLowerCase().split(/[/_-]/).includes(c.toLowerCase()));
+  const first = /(?:^|[^A-Za-z0-9])([A-Z]{1,4}\d+[a-z]?)(?![A-Za-z0-9])/.exec(String(l.text ?? ""))?.[1];
+  return !!first && ids.includes(first);
+};
+/** One history entry: the board puts its kind's word first (CardChat.tsx's eventWords), so its text never repeats it
+ *  ("Taken", not "Taken · Taken into work"): empty when the word says it all. */
+const entry = (at, kind, text, extra = {}) => {
+  const t = String(text ?? "").trim(), short = one(t, 160);
+  return { at: String(at ?? ""), kind, text: short, ...(short !== t.replace(/\s+/g, " ") || t.includes("\n") ? { full: t } : {}), ...extra };
+};
+
+/** The card's history (T503): its filed words and images, its board questions and looks with the designer's answers,
+ *  its member's lines and the PM's answers to them, and its taken, merged or closed marks, oldest first. Each entry one
+ *  line (`text`), with `full` when the whole text is longer. Read from todo/next/taken, decisions.json, bell.jsonl,
+ *  decided.md and the inboxes, for the card's id and any id it had before a rename. */
+export function cardHistory(p, id) {
+  const bell = bellLines(p), ids = idsOf(p, id), out = [];
+  const place = placeOf(p, id);
+  // the filed words: when the card was first filed, the earliest of its first bell line (under any of its ids) and, on
+  // To do or Queued, its own time (an idea queued keeps its idea's time: the queue's bell line is later); a taken card's
+  // own time is its take's, so not that
+  if (place?.item?.text) {
+    const first = bell.find(l => (l.kind === "next" || l.kind === "todo") && ids.includes(l.id));
+    const own = place.where === "Queued" || place.where.startsWith("To do") ? place.item.at : null;
+    const at = [first?.at, own].filter(Boolean).map(String).sort()[0] ?? place.item.at ?? "";
+    const images = Array.isArray(place.item.images) && place.item.images.length ? { images: place.item.images } : {};
+    out.push({ at: String(at), kind: "filed", text: place.item.text, ...images });
+  }
+  const taken = list(path.join(p.data, "taken.json")).find(x => x?.id === id);
+  if (taken) out.push(entry(taken.at, "taken", ids.length > 1 ? `as ${id} (was ${ids.slice(1).join(", ")})` : ""));
+  // board questions and looks: the open ones on the queue, the answered ones from the bell (their titles from decided.md)
+  let ledger = "";
+  try { ledger = fs.readFileSync(path.join(p.data, "decided.md"), "utf8"); } catch {}
+  const titles = new Map();
+  for (const line of ledger.split("\n")) { const m = /^- ([A-Z]+-[A-Za-z0-9-]+) · [^·]* · (.*?)(?: — .*)?$/.exec(line); if (m) titles.set(m[1], m[2]); }
+  const answered = new Set();
+  for (const l of bell) {
+    if (l.kind !== "answer" || !itemOf(l.id, ids) || !String(l.text ?? "").trim()) continue;
+    answered.add(l.id);
+    const look = String(l.id).startsWith("L-"), title = titles.get(l.id);
+    out.push(entry(l.at, look ? "look" : "decide", `${title ? `${title}${/[?!.:]$/.test(title) ? " " : ": "}` : ""}${l.text}`, { id: l.id }));
+  }
+  const q = readJson(path.join(p.data, "decisions.json"), {}) ?? {};
+  for (const k of ["decide", "look"]) for (const it of Array.isArray(q[k]) ? q[k] : []) {
+    if (answered.has(it.id) || !(itemOf(it.id, ids) || ids.some(c => namesCode(it, c)))) continue;
+    out.push(entry(it.asked ?? it.at ?? "", "asked", `${k === "look" ? "a look: " : ""}${it.title ?? it.what ?? it.q ?? it.id}`, { id: it.id, ...(it.q ? { full: String(it.q) } : {}) }));
+  }
+  // the member's lines and the PM's answers to it (each member's inbox)
+  const dir = path.join(p.data, "inbox");
+  let files = [];
+  try { files = fs.readdirSync(dir).filter(f => f.endsWith(".jsonl")); } catch {}
+  for (const f of files) {
+    const who = f.slice(0, -6);
+    for (const l of parsedLines(path.join(dir, f))) {
+      if (!aboutCard(l, ids)) continue;
+      const text = String(l.text ?? "");
+      if (l.kind === "progress" && /\bstarted\.?$/i.test(text.trim())) out.push(entry(l.at, "started", who, { who }));
+      else if (["question", "done", "rebased", "blocked"].includes(l.kind)) out.push(entry(l.at, l.kind, `${who}: ${text}`, { who }));
+      // the designer's own notes and stops, relayed by the board (cardNote, stop), are on the thread already as its note
+      // lines; a harness notice isn't the PM's
+      else if (l.kind === "answer" && !l.cardNote && !l.stop && !l.notice) out.push(entry(l.at, l.back ? "back" : "answer", `to ${who}: ${text}`, { who }));
+    }
+  }
+  if (taken?.finished) out.push(entry(taken.finished.at, taken.finished.by === "merge" ? "merged" : "finished", taken.finished.by === "merge" ? "" : `by ${taken.finished.by}`));
+  if (taken?.closed) out.push(entry(typeof taken.closed === "object" ? taken.closed.at : taken.at, "closed", taken.closed?.why ?? ""));
+  // oldest first; the filed words lead whatever their time, and an open item with no time comes last (it's now)
+  const lead = (e) => e.kind === "filed" ? 0 : 1, time = (e) => e.at || "\uffff";
+  return out.map((e, i) => [e, i]).sort(([a, i], [b, j]) => lead(a) - lead(b) || time(a).localeCompare(time(b)) || i - j).map(([e]) => e);
+}
+/** The card's thread under every id it has had (idsOf), oldest first: a renamed card keeps its old chat. */
+export function threadOf(p, id) {
+  const ids = idsOf(p, id);
+  if (ids.length === 1) return thread(p, id);
+  // the old id's lines are marked `was`: the board shows them, never opens a draft or a Wake from them
+  return ids.flatMap(c => c === id ? thread(p, c) : thread(p, c).map(l => ({ ...l, was: c }))).map((l, i) => [l, i]).sort(([a, i], [b, j]) => String(a.at).localeCompare(String(b.at)) || i - j).map(([l]) => l);
+}
+
 /** The member's last progress lines on this card (between its start and its next task's), newest last. */
 export function progressOf(p, m, n = 5) {
   if (!m) return NONE;
@@ -323,7 +441,7 @@ export function cardSheet(p, id, deps = {}) {
   const taken = place?.item && Date.parse(place.item.at);
   const m = found && taken && taken < found.at && (!found.until || taken < found.until) ? { ...found, at: taken } : found;
   const card = place
-    ? [`${id} · ${place.where}`, one(place.item.text, 1200), place.item.category ? `category: ${place.item.category}` : "", place.item.hold ? `held: ${one(place.item.hold.reason, 200)}` : "",
+    ? [`${id} · ${place.where}`, one(place.item.text, 1200), place.item.question || place.item.from ? `From ${place.item.question || place.item.from}` : "", place.item.category ? `category: ${place.item.category}` : "", place.item.hold ? `held: ${one(place.item.hold.reason, 200)}` : "",
       Array.isArray(place.item.images) && place.item.images.length ? `images: ${place.item.images.map(i => path.join(p.data, i)).join(", ")}` : ""].filter(Boolean).join("\n")
     : `${id} · not in To do, Queued or taken`;
   const member = m ? `${m.name} on ${m.branch}, since ${day(new Date(m.at).toISOString())}${m.until ? ` (it has moved on since ${day(new Date(m.until).toISOString())})` : ""}` : NONE;
@@ -340,8 +458,26 @@ export function cardSheet(p, id, deps = {}) {
   return cap([head, ...parts.map(([h, b]) => `## ${h}\n${b}`)].join("\n\n"), SHEET_MAX);
 }
 
+/** The PM's reply on a card's thread (T503): appended as { at, from: "pm", text }. Returns an error, or "". */
+export function say(p, id, text, at = new Date().toISOString()) {
+  const t = String(text ?? "").trim();
+  if (!CARD_ID.test(String(id ?? "")) || !onBoard(p, id)) return `${id || "That"} isn't a card on the board`;
+  if (!t) return "an empty reply";
+  if (t.length > MAX_MESSAGE) return `the reply is ${t.length} characters; the most is ${MAX_MESSAGE}`;
+  appendLine(p, id, { at, from: "pm", text: t });
+  return "";
+}
+
 function main() {
-  const [cmd, id] = process.argv.slice(2);
+  const [cmd, id, ...rest] = process.argv.slice(2);
+  if (cmd === "say") {
+    if (!id || !rest.length) { console.error('usage: ringmaster say <ID> "<text>"'); process.exit(2); }
+    if (!PROJECT) { console.error("ringmaster say: no project here"); process.exit(2); }
+    const error = say(projectPaths(PROJECT), id, rest.join(" "));
+    if (error) { console.error(`ringmaster say: ${error}`); process.exit(2); }
+    console.log(`Said on ${id}'s thread`);
+    return;
+  }
   if (cmd !== "sheet" || !id || !CARD_ID.test(id)) { console.error("usage: node core/card-chat.mjs sheet <ID>"); process.exit(2); }
   if (!PROJECT) { console.error("card-chat: no project here"); process.exit(2); }
   const sheet = cardSheet(projectPaths(PROJECT), id);

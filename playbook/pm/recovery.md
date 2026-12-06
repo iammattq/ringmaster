@@ -14,7 +14,7 @@ A waiting PC job normally accounts for silence for up to three hours. A running 
 
 ## Machine time
 
-Members run touched tests as well as full suites on the designer's PC using `ringmaster heavy <label> --kind suite --on pc <command>` from their worktree. It includes uncommitted changes. Use `--out <dir>` to bring back files. Browser scripts and captures use `--kind capture`, builds use build, repeats of touched tests use repeat, and benchmarks use bench. The whole server/browser job goes together to the PC. Plugin tests also go to the PC. CI is the whole-suite gate on a project with no PC route. The PM reads evidence; it never runs builds, tests or typechecks.
+Members run touched tests only on the designer's PC (never the whole suite: that is the PR's check, once after review, T487) using `ringmaster heavy <label> --kind suite --on pc <command>` from their worktree. It includes uncommitted changes. Use `--out <dir>` to bring back files. Browser scripts and captures use `--kind capture`, builds use build, repeats of touched tests use repeat, and benchmarks use bench. The whole server/browser job goes together to the PC. Plugin tests also go to the PC. CI is the whole-suite gate on a project with no PC route. The PM reads evidence; it never runs builds, tests or typechecks.
 
 While the PC is up, only typechecks and lint run on the laptop through `ringmaster laptop <command>`. While the configured PC is unavailable the fallback shares that same laptop slot for heavy jobs. An unreachable PC or a job lost in transit leaves its result unknown. Check the connection before retrying. You may suggest starting the PC once that outage. Respect No or Not now until it comes back. A “Laptop pinned” alarm names the CPU users and owners.
 

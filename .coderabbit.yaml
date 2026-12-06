@@ -6,6 +6,9 @@ reviews:
   # `ringmaster merge` reads every check on the PR (core/publish.mjs prChecks): a CodeRabbit status would hold
   # merges while it reviews, or block one on a review error. Off, so it never touches the gate.
   commit_status: false
+  # its check run (T486): on by default it reports each review as a "CodeRabbit" check on the PR, which prChecks
+  # reads with the rest, the same hold or block as a status. Off: the findings reach the PM through `ringmaster pr status`.
+  review_progress: false
   # `ringmaster pr open` rewrites the PR body on each run; the summary lives in the walkthrough comment instead.
   high_level_summary_in_walkthrough: true
   poem: false

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The release PR's private-data scan in CI (T309): `node core/release-scan.mjs <base> <head>`, run by
-// .github/workflows/release-check.yml in a checkout of the PR, from the snapshot's own code.
+// .github/workflows/private-data-scan.yml from main's copy, on the PR's commits read as data (T486: never the PR's own code).
 //
 // It checks what the PR brings (the commits in <head> not in <base>: their changes, messages and authors) with every
 // push's check (T306, core/pre-push.mjs checkPush) and no machine config: keys and secrets, strangers' email addresses

@@ -15,7 +15,7 @@ import { numberAll } from "./ids.mjs";
 import { unbrokenSince } from "../pm-compactions.mjs";
 import { featureOf, record } from "../ledger.mjs";
 import { parseOptions, pickOf } from "./options.mjs";
-import { JOB_MS } from "../asker.mjs";
+import { JOB_MS, lockHeld, openAsks, rekeySession, takeTasks, tasksFile } from "../asker.mjs";
 
 /** A dismissed question stays in the list, muted, this long; then it leaves the board (it stays in questions.json). */
 export const KEEP_DONE_MS = 24 * 60 * 60 * 1000;
@@ -320,6 +320,8 @@ export function ideaText(t) {
  * Queue rings), so the PM hears of them as of any queued card. Returns the cards made.
  */
 export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
+  // the asker's tasks never stop the board's look: a held lock or a failure leaves them for the next one (round 1)
+  try { settleTasks(p); } catch {}
   let qs = list(p.questions);
   const answers = answersOf(p.questionAnswers);
   const due = qs.filter(q => makeOf(q) && !q.dismissed && !madeAny(q) && !q.failed && typeof answers[q.id]?.text === "string");
@@ -353,14 +355,41 @@ export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
   return made;
 }
 
+/**
+ * The asker's tasks (T442, asker.mjs `Make a task:`) moved to To do: the board is todo.json's one writer, so the asker
+ * leaves them in asker-tasks.jsonl and this pass, run with settleIdeas before each look, appends them, parked, as
+ * { at, text, question: <Ask thread> } or { at, text, from: <card> }, and empties the file under the asker's lock, so
+ * each lands once. An Ask thread's session moves to the card it made, so the card's chat starts with the thread.
+ * The file is emptied straight after the To do write, still under the lock, so a failure after it (the numbering) can't
+ * add a task twice; a lock another run holds leaves them for the next look rather than wait (round 1).
+ * Returns the cards made. `number` is numberAll (the tests stub it).
+ */
+export function settleTasks(p, { number = numberAll } = {}) {
+  if (!fs.existsSync(tasksFile(p)) || lockHeld(p)) return [];
+  const made = takeTasks(p, (tasks) => {
+    const ok = tasks.filter(t => typeof t?.text === "string" && t.text.trim() && t.text.trim().length <= IDEA_MAX && typeof t.at === "string");
+    if (!ok.length) return [];
+    const line = (t) => ({ at: t.at, text: t.text.trim(), ...(t.card ? { from: String(t.card) } : t.thread ? { question: String(t.thread) } : {}) });
+    writeJson(p.todo, [...list(p.todo), ...ok.map(line)]);
+    fs.rmSync(tasksFile(p), { force: true });
+    const todo = number(p).todo;
+    return ok.map(t => ({ id: todo.findLast(x => x.at === t.at && x.text === t.text.trim())?.id, thread: t.card ? "" : String(t.thread ?? "") })).filter(x => x.id);
+  });
+  // after the lock is let go: the move takes it again
+  for (const m of made) if (m.thread) rekeySession(p, m.thread, m.id);
+  return made.map(m => m.id);
+}
+
 /** The questions the board shows, oldest first, each with its answer when it has one: the list and the archive (an
  *  archived one is marked). A dismissed one never shows; a done one (T49's Done) leaves after a day unless archived.
  *  A thread (T105) shows as its first question: its responses under it (`thread`, each with its answer), and
  *  `writing` (when it was asked) while a Make an idea turn on it is being written, `writingTask` while a Make a task
- *  turn is (T251). */
+ *  turn is (T251); `asking` while the asker waits on the PM's reply to its ask on the thread (T444). */
 export function questionsFor(p, now = Date.now()) {
   const answers = answersOf(p.questionAnswers);
   const all = list(p.questions).filter(q => q && typeof q.id === "string" && typeof q.text === "string");
+  // the asker asking the PM on a thread (T444): an open ask (no reply yet, under ASK_WAIT_MS) names its thread's first question
+  const asking = new Set(p.data ? openAsks(p, now).map(a => a.thread || a.id) : []);
   const shown = (q) => {
     const a = answers[q.id];
     return a && typeof a.text === "string" ? { ...q, answer: { at: a.at, text: a.text } } : q;
@@ -371,6 +400,6 @@ export function questionsFor(p, now = Date.now()) {
     .filter(q => q.archived || q.unarchived || !q.done || now - Date.parse(q.done) < KEEP_DONE_MS)
     .map(q => {
       const thread = threadOf(all, q.id).slice(1).map(shown), w = writing(all, answers, q.id, now), wt = writing(all, answers, q.id, now, "task"), ws = writing(all, answers, q.id, now, "study");
-      return { ...shown(q), ...(thread.length ? { thread } : {}), ...(w ? { writing: w.at } : {}), ...(wt ? { writingTask: wt.at } : {}), ...(ws ? { writingStudy: ws.at } : {}) };
+      return { ...shown(q), ...(thread.length ? { thread } : {}), ...(w ? { writing: w.at } : {}), ...(wt ? { writingTask: wt.at } : {}), ...(ws ? { writingStudy: ws.at } : {}), ...(asking.has(q.id) ? { asking: true } : {}) };
     });
 }

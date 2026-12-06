@@ -338,7 +338,7 @@ const eventsFrom = (src) => src.events.find(e => e.kind === "answered" || e.kind
 
 /**
  * The send-backs as [{ at, code }]: before the events log, the inbox's `back: true` lines (since RECORDED_SINCE.back),
- * leaving out "main moved" rebase notices, each matched to its card by the member's last done line before it, else
+ * leaving out rebase notices (a `notice` line, or one reading "main moved"), each matched to its card by the member's last done line before it, else
  * the first code its text names (the plan's heuristic); from the log's start, its `back` events, with their `why` (T376;
  * null before it) and `notice` (the harness's rebase notice: a conflict round, not the PM's send-back).
  */
@@ -346,7 +346,7 @@ export function sendBacks(src) {
   const from = eventsFrom(src), out = [];
   const inbox = [...src.inbox].sort((a, b) => String(a.at).localeCompare(String(b.at)));
   for (const l of inbox) {
-    if (!l.back || l.kind !== "answer" || !(l.at >= RECORDED_SINCE.back) || !(l.at < from) || /^\s*main moved\b/i.test(l.text ?? "")) continue;
+    if (!l.back || l.kind !== "answer" || l.notice || !(l.at >= RECORDED_SINCE.back) || !(l.at < from) || /^\s*main moved\b/i.test(l.text ?? "")) continue;
     const done = inbox.filter(x => x.who === l.who && x.kind === "done" && x.at < l.at).at(-1);
     const code = (done && leadingId(done.text)) ?? taskIds(undash(l.text)).find(isCode) ?? null;
     out.push({ at: l.at, code });

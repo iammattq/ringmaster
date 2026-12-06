@@ -51,7 +51,8 @@ describe("the board's skill (T377)", () => {
     const tabs = fs.readFileSync(`${ROOT}/board/src/ly1/pageTitle.ts`, "utf8");
     for (const t of ["Work board", "Releases", "Metrics"]) { expect(tabs).toContain(`'${t}'`); expect(text).toContain(`**${t}**`); }
     const add = fs.readFileSync(`${ROOT}/board/src/ly1/AddMenu.tsx`, "utf8");
-    for (const a of ["Ask", "New task", "Save for later"]) { expect(add).toContain(`'${a}'`); expect(text).toContain(`**${a}**`); }
+    // T482: the + window's tabs
+    for (const a of ["Ask", "Task", "Idea"]) { expect(add).toContain(`label: '${a}'`); expect(text).toContain(`**${a}**`); }
   });
 });
 

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { briefCodes, finalCodes, leadingCodes, progressFor, progression, stepCount } from "../core/board/progress.mjs";
+import { briefCodes, checksOf, finalCodes, leadingCodes, progressFor, progression, stepCount } from "../core/board/progress.mjs";
 
 const BRIEF = "# T5\n\nTarget.\n\n## Steps (20 minutes or less each)\n1. Server.\n2. Page.\n\n3. Captures.\n\nStop if: never.\n";
 const at = "2026-11-23T06:00:00.000Z";
@@ -91,6 +91,68 @@ describe("codes and started cards", () => {
   });
 });
 
+describe("Checks: the branch's PR open at its head (T494)", () => {
+  const HEAD = "a".repeat(40), opened = "2026-11-23T07:00:00.000Z";
+  const pr = (o: object = {}) => ({ number: 7, head: HEAD, codes: ["T5"], state: "open", opened, ...o });
+  const facts = (o: object = {}, inbox: Line[] = [{ at, kind: "done", text: "T5: landed" }]) => ({
+    ...base(), taken: [take("T5")], people: [{ who: "eng3" }], registry: [{ name: "eng3", task: "/x/tasks/T5-strip.md" }],
+    briefs: { T5: BRIEF }, inbox: { eng3: inbox }, prs: { "t5-strip": pr() }, heads: (b: string) => (b === "t5-strip" ? HEAD : null), ...o,
+  });
+  it("running: no checks read yet, the suite running; names what's still to pass", () => {
+    const f = facts({ prs: { "t5-strip": pr({ suite: { head: HEAD, state: "running", at: opened } }) } });
+    expect(progression(f).stages.T5).toEqual({ stage: "checks", who: "eng3", checks: { state: "running", failed: [], pending: ["Test suite", "Private-data scan"], pr: 7 } });
+  });
+  it("running: the suite green, the scan still to come", () => {
+    expect(checksOf(pr({ suite: { head: HEAD, state: "green" } }))).toEqual({ state: "running", failed: [], pending: ["Private-data scan"] });
+  });
+  it("passed: GitHub's read on this head passed", () => {
+    const f = facts({ prs: { "t5-strip": pr({ checks: { state: "pass", failed: [], pending: [], head: HEAD } }) } });
+    expect(progression(f).stages.T5.checks).toEqual({ state: "passed", failed: [], pending: [], pr: 7 });
+  });
+  it("failed: names which, a failed one not also listed as running", () => {
+    const r = pr({ suite: { head: HEAD, state: "red" }, checks: { state: "fail", failed: [{ name: "Test suite", link: "" }], pending: ["Test suite"], head: HEAD } });
+    expect(checksOf(r)).toEqual({ state: "failed", failed: ["Test suite"], pending: [] });
+    // a red suite before GitHub's read is a failure too
+    expect(checksOf(pr({ suite: { head: HEAD, state: "red" } }))).toEqual({ state: "failed", failed: ["Test suite"], pending: ["Private-data scan"] });
+  });
+  it("failed with no names: GitHub's read says fail though none is listed", () => {
+    expect(checksOf(pr({ checks: { state: "fail", failed: [], pending: [], head: HEAD } }))).toEqual({ state: "failed", failed: [], pending: [] });
+  });
+  it("a PR carrying two cards: both show Checks", () => {
+    const f = facts({ taken: [take("T5"), take("T6")], registry: [{ name: "eng3", task: "/x/tasks/T5-T6-strip.md" }], briefs: { T5: BRIEF, T6: BRIEF },
+      prs: { "t5-strip": pr({ codes: ["T5", "T6"], suite: { head: HEAD, state: "running", at: opened } }) } });
+    const s = progression(f).stages;
+    expect([s.T5.stage, s.T6.stage]).toEqual(["checks", "checks"]);
+    expect(s.T6.checks).toEqual(s.T5.checks);
+  });
+  it("a read or a suite on an older head doesn't count", () => {
+    expect(checksOf(pr({ suite: { head: "b", state: "red" }, checks: { state: "pass", failed: [], pending: [], head: "b" } }))).toEqual({ state: "running", failed: [], pending: ["Test suite", "Private-data scan"] });
+  });
+  it("stays Review: the PR at another head, closed or merged, another card's, or the branch gone", () => {
+    for (const o of [{ head: "b".repeat(40) }, { state: "closed" }, { state: "merged" }, { codes: ["T6"] }])
+      expect(progression(facts({ prs: { "t5-strip": pr(o) } })).stages.T5.stage).toBe("review");
+    expect(progression(facts({ heads: () => null })).stages.T5.stage).toBe("review");
+    expect(progression(facts({ prs: {} })).stages.T5).toEqual({ stage: "review", who: "eng3" });
+  });
+  it("a send-back after a failed check makes it Building again; a done with the PR not reopened since stays Review", () => {
+    const failed = { "t5-strip": pr({ suite: { head: HEAD, state: "red", at: opened } }) };
+    const back: Line = { at: "2026-11-23T08:00:00.000Z", kind: "answer", text: "fix the suite", back: true };
+    expect(progression(facts({ prs: failed }, [{ at, kind: "done", text: "T5: landed" }, back])).stages.T5.stage).toBe("building");
+    const again: Line = { at: "2026-11-23T09:00:00.000Z", kind: "done", text: "T5: suite fixed" };
+    expect(progression(facts({ prs: failed }, [{ at, kind: "done", text: "T5: landed" }, back, again])).stages.T5.stage).toBe("review");
+    // reopened at that head after the send-back: Checks again
+    const rerun = { "t5-strip": pr({ suite: { head: HEAD, state: "running", at: "2026-11-23T10:00:00.000Z" } }) };
+    expect(progression(facts({ prs: rerun }, [{ at, kind: "done", text: "T5: landed" }, back, again])).stages.T5.stage).toBe("checks");
+  });
+  it("a merge decide or look naming it still makes it For you; a merge, Merged", () => {
+    expect(progression(facts({ queue: { decide: [{ id: "D-T5m", title: "Merge T5?" }], look: [] } })).stages.T5).toEqual({ stage: "you", who: "eng3" });
+    expect(progression(facts({ merges: ["Merge t5-strip (T5)"] })).stages.T5.stage).toBe("merged");
+  });
+  it("never before Review: a member still building has no Checks", () => {
+    expect(progression(facts({ people: [{ who: "eng3", now: "T5: x" }] }, [])).stages.T5.stage).toBe("building");
+  });
+});
+
 describe("progressFor reads the data folder", () => {
   it("briefs, every inbox line and git's merges", () => {
     const data = fs.mkdtempSync(path.join(os.tmpdir(), "progress-"));
@@ -107,6 +169,23 @@ describe("progressFor reads the data folder", () => {
       expect(p.stages).toEqual({ T5: { stage: "building", who: "eng3", step: 1, steps: 3 }, T6: { stage: "review", who: "eng4" }, T7: { stage: "merged" } });
       expect(p.started.map((s: { id: string }) => s.id)).toEqual(["T5", "T6"]);
     } finally { fs.rmSync(data, { recursive: true, force: true }); }
+  });
+  it("the PRs from its state folder's prs.json, the branch's head from git (T494)", () => {
+    const data = fs.mkdtempSync(path.join(os.tmpdir(), "progress-")), was = process.env.RINGMASTER_STATE_ROOT;
+    try {
+      fs.mkdirSync(path.join(data, "tasks")); fs.mkdirSync(path.join(data, "inbox")); fs.mkdirSync(path.join(data, "state", "t494proj"), { recursive: true });
+      fs.writeFileSync(path.join(data, "inbox", "eng4.jsonl"), JSON.stringify({ kind: "done", text: "T6: landed" }) + "\n");
+      fs.writeFileSync(path.join(data, "state", "t494proj", "prs.json"), JSON.stringify({ "t6-x": { number: 9, head: "h1", codes: ["T6"], state: "open", opened: at } }));
+      process.env.RINGMASTER_STATE_ROOT = path.join(data, "state");
+      const p = progressFor({ name: "t494proj", inbox: path.join(data, "inbox"), tasks: path.join(data, "tasks") }, {
+        work: { people: [{ who: "eng4", now: "T6: other" }] }, queue: { decide: [], look: [] },
+        next: [], taken: [take("T6")], registry: [], git: { merges: () => [], head: (b: string) => (b === "t6-x" ? "h1" : null) },
+      });
+      expect(p.stages.T6).toEqual({ stage: "checks", who: "eng4", checks: { state: "running", failed: [], pending: ["Test suite", "Private-data scan"], pr: 9 } });
+    } finally {
+      if (was === undefined) delete process.env.RINGMASTER_STATE_ROOT; else process.env.RINGMASTER_STATE_ROOT = was;
+      fs.rmSync(data, { recursive: true, force: true });
+    }
   });
 });
 
@@ -273,7 +352,7 @@ describe("sent back, bundled and finished cards (T72)", () => {
       fs.writeFileSync(path.join(dataDir, "config.json"), JSON.stringify({ name: "proj", dataDir: ".ringmaster" }));
       const reply = path.resolve(__dirname, "../core/reply.mjs"), env = cleanEnv(dir, repo);
       // eng2's Claude isn't running and has no conversation recorded (T428): recorded, not resumed
-      const back = spawnSync("node", [reply, "--back", "eng2", "T5 review: one fix"], { env, encoding: "utf8" });
+      const back = spawnSync("node", [reply, "--back", "--why", "review", "eng2", "T5 review: one fix"], { env, encoding: "utf8" });
       expect(back.stderr).toContain("Recorded in .ringmaster/inbox/eng2.jsonl, but not resumed");
       execFileSync("node", [reply, "eng2", "thanks"], { env, encoding: "utf8" });
       const lines = fs.readFileSync(path.join(dataDir, "inbox", "eng2.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));

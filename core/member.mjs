@@ -38,6 +38,12 @@ export function briefOf(name, branch) {
   if (!file) return null;
   let text = "";
   try { text = fs.readFileSync(file, "utf8"); } catch { return null; }
+  return briefFrom(file, text);
+}
+
+/** A brief's { file, id, title } from its path and text (briefOf's reading, for a brief `ringmaster team` has in hand,
+ *  T484). The path gives the codes its name starts with; the text, its heading. */
+export function briefFrom(file, text) {
   const head = (text.split("\n").find(l => /^#\s/.test(l)) ?? "").replace(/^#\s+/, "").trim();
   const codes = briefCodes(file, text);
   const id = codes.length ? codes.join(" · ") : path.basename(file, ".md").split("-")[0];

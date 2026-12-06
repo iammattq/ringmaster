@@ -11,7 +11,7 @@ import { approval, askItem, cardCode, codeIn, dryRun, gateOn, notPlain, readRevi
 const REVIEW = `Verdict: send back
 Defects:
 - core/x.mjs:12: the timer never stops → clear it on done
-- the capture is cut off at the right
+- report.md: the capture is cut off at the right
   edge → take it at 1280 wide
 Pictures:
 - board: lines up
@@ -98,7 +98,7 @@ describe("review-ask and reply --back together", () => {
   });
 
   it("switch off: a send-back goes as before, with no approval on its event", () => {
-    const r = reply("--back", "eng3", "fix the timer");
+    const r = reply("--back", "--why", "review", "eng3", "fix the timer");
     expect(r.status, r.stderr).toBe(0);
     expect(backs()).toHaveLength(1);
     expect(backs()[0].approval).toBeUndefined();
@@ -106,7 +106,7 @@ describe("review-ask and reply --back together", () => {
 
   it("switch on: refused without an answer, allowed once with one, refused on reuse", () => {
     config({ reviewApproval: true });
-    let r = reply("--back", "eng3", "fix the timer");
+    let r = reply("--back", "--why", "review", "eng3", "fix the timer");
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("T90: the designer hasn't approved this send-back; run ringmaster review-ask");
     expect(backs()).toEqual([]);
@@ -125,22 +125,22 @@ describe("review-ask and reply --back together", () => {
     const d = read(data("decisions.json")).decide.find((x: { id: string }) => x.id === "D-T90sb1");
     expect(d).toMatchObject({ title: "T90 The fold opens on tap: send back?", rec: "Send it back: clear it on done; take it at 1280 wide" });
     // asked but not answered: still refused; a second ask while it waits is refused too
-    expect(reply("--back", "eng3", "fix the timer").status).toBe(2);
+    expect(reply("--back", "--why", "review", "eng3", "fix the timer").status).toBe(2);
     expect(ask("T90", `${dir}/review.md`).stderr).toContain("D-T90sb1 is still waiting");
 
     write(data("decisions-answers.json"), { "D-T90sb1": "Send it back: clear it on done; take it at 1280 wide" });
-    r = reply("--back", "eng3", "fix the timer");
+    r = reply("--back", "--why", "review", "eng3", "fix the timer");
     expect(r.status, r.stderr).toBe(0);
     expect(backs().map(e => [e.code, e.approval])).toEqual([["T90", "D-T90sb1"]]);
 
-    r = reply("--back", "eng3", "and the edge");
+    r = reply("--back", "--why", "review", "eng3", "and the edge");
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("used by an earlier send-back");
     expect(backs()).toHaveLength(1);
     // a rebase send-back isn't a review judgment
     expect(reply("--back", "--why", "conflict", "eng3", "main moved, rebase").status).toBe(0);
     // a review send-back before the study's look (--blocks) is still a review send-back
-    expect(reply("--back", "--blocks", "the page won't load", "eng3", "fix the load").status).toBe(2);
+    expect(reply("--back", "--why", "review", "--blocks", "the page won't load", "eng3", "fix the load").status).toBe(2);
 
     // the next round: answered in the ledger this time, numbered 2
     const a = spawnSync("node", [CORE + "/answer.mjs", "D-T90sb1"], { env: env(), encoding: "utf8", cwd: repo });
@@ -149,7 +149,7 @@ describe("review-ask and reply --back together", () => {
     expect(r.status, r.stderr + r.stdout).toBe(0);
     expect(spawnSync("node", [CORE + "/answer.mjs", "D-T90sb2", "Send it back: just the timer"], { env: env(), encoding: "utf8", cwd: repo }).status).toBe(0);
     expect(fs.readFileSync(data("decided.md"), "utf8")).toContain("D-T90sb2 · ");
-    expect(reply("--back", "eng3", "the timer").status).toBe(0);
+    expect(reply("--back", "--why", "review", "eng3", "the timer").status).toBe(0);
     expect(backs().map(e => e.approval ?? null)).toEqual(["D-T90sb1", null, "D-T90sb2"]);
   });
 

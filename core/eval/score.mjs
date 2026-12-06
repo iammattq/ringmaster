@@ -9,6 +9,11 @@
 // T461: a run also gives the PM's own work, `pm` { turns, wakes: { member, checkin, … }, in, out, usd }, and the members',
 // `members` { in, out, usd } (measure.mjs pmMeasures, teamMeasures), and a card's medians carry them: pmTurns, pmUsd,
 // memberUsd, pmIn, pmOut, memberIn, memberOut, and `wakes` per trigger. Runs before T461 have neither: their medians are null.
+// T470: each side also has `models` ($ per model), `kinds` ($ by token kind), `opusUsd` (priced as all Opus), `context`
+// (median and p90 prompt per reply) and `ran` (its models and efforts); a run has `pin` (the members' pinned model and
+// effort) and `n` (its round). A card's medians add pmOpusUsd, memberOpusUsd, pmCtx/pmCtxP90, memberCtx/memberCtxP90,
+// pmKinds, memberKinds and memberModels; the record adds `rounds` (each round's totals over its cards) and `spread`
+// (min, median, max and the % spread of the rounds' $: the replay's own noise).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -20,6 +25,17 @@ const NUMBERS = ["backs", "refusals", "interventions", "usd", "minutes"];
 const SPLIT = {
   pmTurns: r => r.pm?.turns, pmUsd: r => r.pm?.usd, memberUsd: r => r.members?.usd,
   pmIn: r => r.pm?.in, pmOut: r => r.pm?.out, memberIn: r => r.members?.in, memberOut: r => r.members?.out,
+  pmOpusUsd: r => r.pm?.opusUsd, memberOpusUsd: r => r.members?.opusUsd,
+  pmCtx: r => r.pm?.context?.median, pmCtxP90: r => r.pm?.context?.p90, memberCtx: r => r.members?.context?.median, memberCtxP90: r => r.members?.context?.p90,
+};
+/** The medians, key by key, of objects of numbers over the runs (`of` picks one from a run); null when no run has one.
+ *  A key a run's object lacks counts as 0 there (a model a run didn't use cost it nothing), so the medians are over the
+ *  same runs as the total's. */
+const keyMedians = (runs, of) => {
+  const xs = runs.map(of).filter(x => x && typeof x === "object");
+  if (!xs.length) return null;
+  const keys = [...new Set(xs.flatMap(Object.keys))];
+  return Object.fromEntries(keys.map(k => [k, round(median(xs.map(x => (k in x ? x[k] : 0))), 2)]));
 };
 
 /** The median of the numbers given (nulls left out); null when none. Two runs give their mean. */
@@ -50,6 +66,9 @@ export function cardSummary(runs) {
   const med = {};
   for (const k of NUMBERS) med[k] = round(median(runs.map(r => r[k])), k === "usd" ? 2 : 1);
   for (const [k, f] of Object.entries(SPLIT)) med[k] = round(median(runs.map(f)), /Usd$/.test(k) ? 2 : 1);
+  med.pmKinds = keyMedians(runs, r => r.pm?.kinds);
+  med.memberKinds = keyMedians(runs, r => r.members?.kinds);
+  med.memberModels = keyMedians(runs, r => r.members?.models && Object.fromEntries(Object.entries(r.members.models).map(([m, x]) => [m, x.usd])));
   med.wakes = runs.some(r => r.pm?.wakes) ? Object.fromEntries(WAKES.map(w => [w, round(median(runs.map(r => r.pm?.wakes?.[w])), 1)])) : null;
   const passes = runs.filter(r => r.pass === true).length;
   const heavy = { pc: 0, laptop: 0 };
@@ -115,7 +134,8 @@ export function lastEval(metricsDir, version) {
  * The eval's record from every run ({ card, … } in any order): per card its summary, the regressions against `last`,
  * and whether this is the baseline (no earlier eval).
  */
-export function evalRecord({ version, harness = null, at = new Date().toISOString(), runs, last = null, baseline = false }) {
+export function evalRecord({ version, harness = null, at = new Date().toISOString(), runs, last = null, baseline = false, pin = null }) {
+  const rs = rounds(runs);
   const cards = {};
   for (const r of runs) (cards[r.card] ??= []).push(r);
   for (const id of Object.keys(cards)) cards[id] = cardSummary(cards[id]);
@@ -126,10 +146,51 @@ export function evalRecord({ version, harness = null, at = new Date().toISOStrin
     against: last?.version ?? null,
     baseline: base,
     note: baseline ? "the baseline later evals are compared with (made with --baseline)" : base ? "the first eval: the baseline later evals are compared with" : `compared with the eval of ${last.version}`,
+    ...(pin ? { pin } : {}),
     cards,
+    rounds: rs,
+    spread: spreadOf(rs),
     regressions: regressions(cards, last),
     unlike: unlike(cards, last),
   };
+}
+
+const sum = (xs) => xs.reduce((a, x) => (a === null || typeof x !== "number" ? null : a + x), 0);
+
+/**
+ * The eval's rounds (T470): the runs grouped by their round `n` (runs without one, from before rounds and kept by
+ * --into, are numbered 1, 2, … within their card), each with its cards,
+ * passes, $ (null when a run's $ isn't known), $ priced as all Opus, PM turns, and the medians over its cards of the
+ * PM's and the members' median context per reply.
+ */
+export function rounds(runs) {
+  const by = new Map();
+  const seen = {};
+  for (const r of runs) {
+    const n = r.n ?? (seen[r.card] = (seen[r.card] ?? 0) + 1);
+    if (!by.has(n)) by.set(n, []);
+    by.get(n).push(r);
+  }
+  return [...by.keys()].sort((a, b) => a - b).map(n => {
+    const rs = by.get(n);
+    const opus = rs.every(r => r.pm || r.members) ? sum(rs.flatMap(r => [r.pm ? r.pm.opusUsd : 0, r.members ? r.members.opusUsd : 0])) : null;
+    return {
+      n, cards: rs.length, passes: rs.filter(r => r.pass === true).length, failed: rs.filter(r => r.pass !== true).map(r => r.card),
+      usd: round(sum(rs.map(r => r.usd)), 2), opusUsd: round(opus, 2),
+      pmTurns: rs.some(r => r.pm) ? sum(rs.map(r => r.pm?.turns ?? 0)) : null,
+      pmCtx: round(median(rs.map(r => r.pm?.context?.median)), 0), memberCtx: round(median(rs.map(r => r.members?.context?.median)), 0),
+    };
+  });
+}
+
+/** The spread of the rounds' $ (T470): { rounds, min, median, max, pct } over the rounds that ran every card and have a
+ *  $, `pct` (max - min) as a % of the median; null with fewer than two such rounds. */
+export function spreadOf(rs) {
+  const full = Math.max(0, ...rs.map(r => r.cards));
+  const usd = rs.filter(r => r.cards === full && r.usd !== null).map(r => r.usd);
+  if (usd.length < 2) return null;
+  const m = median(usd), lo = Math.min(...usd), hi = Math.max(...usd);
+  return { rounds: usd.length, min: lo, median: round(m, 2), max: hi, pct: m > 0 ? round((hi - lo) / m * 100, 1) : null };
 }
 
 /** Writes the record to <metricsDir>/eval-<version>.json; returns the path. */
@@ -146,13 +207,30 @@ export const kTok = (n) => (n == null ? "?" : n >= 1e6 ? `${round(n / 1e6, 1)}M`
 /** A card's wake medians as "member 3, check-in 1, …" (the triggers that woke it). */
 export const wakesText = (w) => (!w ? "?" : WAKES.filter(k => w[k]).map(k => `${k === "checkin" ? "check-in" : k} ${w[k]}`).join(", ") || "none");
 
-/** The record as the designer reads it: one line per card, then the regressions or the baseline note. */
+const KIND_NAMES = { output: "output", cacheWrite: "cache writes", cacheRead: "cache reads", input: "input" };
+/** $ by token kind as "output $1.2, cache writes $0.8, …" (T470). */
+export const kindsText = (k) => (!k ? "?" : Object.entries(KIND_NAMES).map(([key, name]) => `${name} $${k[key] ?? "?"}`).join(", "));
+/** $ per model as "claude-opus-5-5 $3.1, claude-sonnet-5-5 $0.4" (T470). */
+export const modelsText = (m) => (!m ? "?" : Object.entries(m).map(([id, usd]) => `${id} $${usd ?? "?"}`).join(", ") || "none");
+
+/** The record as the designer reads it: one line per card, then the rounds, the regressions or the baseline note. */
 export function summaryText(record) {
   const lines = [`Eval ${record.version}${record.baseline ? " (baseline)" : ` against ${record.against}`}:`];
   for (const [id, c] of Object.entries(record.cards)) {
     const m = c.median;
     lines.push(`  ${id}: hidden test ${c.passes}/${c.runs.length}, send-backs ${m.backs}, refusals ${m.refusals}, interventions ${m.interventions}, $${m.usd ?? "?"}, ${m.minutes ?? "?"} min (medians); ${whereText(c)}`);
     if (m.pmTurns != null) lines.push(`    PM: ${m.pmTurns} turns, $${m.pmUsd ?? "?"}, ${kTok(m.pmIn)} in / ${kTok(m.pmOut)} out; members: $${m.memberUsd ?? "?"}, ${kTok(m.memberIn)} in / ${kTok(m.memberOut)} out; wakes ${wakesText(m.wakes)}`);
+    if (m.pmKinds || m.memberKinds) {
+      lines.push(`    PM by kind: ${kindsText(m.pmKinds)}; all Opus $${m.pmOpusUsd ?? "?"}; context per reply ${kTok(m.pmCtx)} median, ${kTok(m.pmCtxP90)} p90`);
+      lines.push(`    members by kind: ${kindsText(m.memberKinds)}; all Opus $${m.memberOpusUsd ?? "?"}; context per reply ${kTok(m.memberCtx)} median, ${kTok(m.memberCtxP90)} p90; by model ${modelsText(m.memberModels)}`);
+    }
+    const pins = [...new Set(c.runs.map(r => (r.pin?.model || r.pin?.effort ? [r.pin.model, r.pin.effort].filter(Boolean).join(" ") : "")))].filter(Boolean);
+    if (pins.length) lines.push(`    members pinned to ${pins.join(" / ")}`);
+  }
+  if ((record.rounds ?? []).length > 1) {
+    for (const r of record.rounds) lines.push(`  Round ${r.n}: $${r.usd ?? "?"} (all Opus $${r.opusUsd ?? "?"}), ${r.passes}/${r.cards} pass${r.failed.length ? ` (failed ${r.failed.join(", ")})` : ""}, ${r.pmTurns ?? "?"} PM turns, context per reply PM ${kTok(r.pmCtx)} / members ${kTok(r.memberCtx)} (medians)`);
+    const sp = record.spread;
+    if (sp) lines.push(`  Spread over ${sp.rounds} rounds: $${sp.min} min, $${sp.median} median, $${sp.max} max (${sp.pct}% of the median)`);
   }
   for (const u of record.unlike ?? []) lines.push(`  Not like for like: ${u.detail}`);
   if (record.baseline) lines.push(`  ${record.note}`);

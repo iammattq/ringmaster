@@ -14,7 +14,7 @@ describe("reply: the back event (T179)", () => {
   beforeEach(() => ["eng3", "eng4", "eng5", "eng6"].forEach(claudeRuns));
   it("a send-back logs the card's code, the member and its latest done's branch", () => {
     inbox("eng3", { at: "2026-11-25T01:00:00Z", kind: "done", text: "abc feature/t179-metrics-events: the log", branch: "feature/t179-metrics-events" });
-    const r = reply("--back", "eng3", "the tag is wrong");
+    const r = reply("--back", "--why", "review", "eng3", "the tag is wrong");
     expect(r.status, r.stderr).toBe(0);
     const [e] = events();
     expect(e).toMatchObject({ kind: "back", code: "T179", member: "eng3", branch: "feature/t179-metrics-events" });
@@ -24,9 +24,9 @@ describe("reply: the back event (T179)", () => {
   it("--branch names the card; with no branch at all the done line's leading code stands in", () => {
     inbox("eng4", { at: "2026-11-25T01:00:00Z", kind: "done", text: "T90: the fold", branch: "feature/t90-fold" });
     inbox("eng5", { at: "2026-11-25T01:00:00Z", kind: "done", text: "T91: the rim" });
-    expect(reply("--back", "--branch", "feature/t92-other", "eng4", "fix it").status).toBe(0);
-    expect(reply("--back", "eng5", "fix it").status).toBe(0);
-    expect(reply("--back", "eng6", "fix it").status).toBe(0);
+    expect(reply("--back", "--why", "review", "--branch", "feature/t92-other", "eng4", "fix it").status).toBe(0);
+    expect(reply("--back", "--why", "review", "eng5", "fix it").status).toBe(0);
+    expect(reply("--back", "--why", "review", "eng6", "fix it").status).toBe(0);
     expect(events().map(e => [e.member, e.code, e.branch])).toEqual([["eng4", "T92", "feature/t92-other"], ["eng5", "T91", null], ["eng6", null, null]]);
   });
 

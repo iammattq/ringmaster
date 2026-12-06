@@ -205,6 +205,17 @@ describe("first-pass rate", () => {
     const w = { version: "v0.2.0", from: "2026-11-23T23:00:00.000Z", to: H(20), items: ["T3", "T4", "V0", "T6"] };
     expect(snapshot(w, s).cards.firstPass).toBe(0.25);
   });
+  it("leaves rebase notices out (T467): a notice inbox line or a notice back event changes neither the send-backs nor the rate", () => {
+    const w = { version: "v0.2.0", from: "2026-11-23T23:00:00.000Z", to: H(20), items: ["T3", "T4", "V0", "T6"] };
+    const events = [{ kind: "answered", at: H(15), id: "D-x" }, { kind: "back", at: H(16), code: "T3" }];
+    const base = snapshot(w, src({ inbox, events })).cards.firstPass;
+    expect(base).toBe(0.25); // T5 (item V0) alone went through first time
+    const noticeLine = { who: "eng3", kind: "answer", at: H(12, 8), back: true, notice: "rebase", text: "T5 needs a rebase: T2 merged" };
+    const noticeEvent = { kind: "back", at: H(17), code: "T5", why: "conflict", notice: "rebase" };
+    const s = src({ inbox: [...inbox, noticeLine], events: [...events, noticeEvent] });
+    expect(sendBacks(s).filter(b => !b.notice).map(b => b.at)).toEqual(sendBacks(src({ inbox, events })).map(b => b.at));
+    expect(snapshot(w, s).cards.firstPass).toBe(base);
+  });
   it("is partial for a window that starts before send-backs were kept", () => {
     const w = { version: "v0.2.0", from: "2026-11-23T20:00:00.000Z", to: H(20), items: ["T3", "T4", "V0", "T6"] };
     const s = snapshot(w, src({ inbox }));

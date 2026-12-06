@@ -8,6 +8,7 @@
     "lev"
   ],
   "suite": "pnpm test",
+  "suiteOncePerCard": true,
   "publicRepo": "https://github.com/iammattq/ringmaster",
   "publicAuthor": "iammattq <2602204+iammattq@users.noreply.github.com>",
   "pushAllow": [

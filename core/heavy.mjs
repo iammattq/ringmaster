@@ -2,7 +2,7 @@
 // `ringmaster heavy`: runs a heavy job (a whole test suite, a capture, a benchmark, a build) on the designer's PC when it
 // answers, else on the laptop, under that machine's slot locks, for any project. See playbook/PM.md, "Machine time".
 //
-//   ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir>] [--limit <min>|none] <command…>
+//   ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir>] [--limit <min>|none] [--timing <why>] <command…>
 //
 // - The PC is an SSH host: the project config's `heavy.pc`, else the machine config's `pc` (RINGMASTER_PC overrides).
 //   No host, no PC: the job runs on the laptop. It counts as on when it answers within 2 s. Its info file there (the
@@ -49,19 +49,27 @@
 //   stays, marked "limit", so the board says it was stopped at its limit, not that it failed. Laptop jobs have none.
 // - Each job finds HEAVY_MACHINE (pc|laptop) in its environment; a bench with --out leaves <out>/machine.json.
 // - Each run's time goes in <state>/heavy-times.jsonl; the last line of output gives the other machine's last time.
-//   A line (T376): {at, machine, kind, label, cmd, secs, code, card, branch, commit, dirty, tree, waitSecs, runSecs}.
-//   secs runs from the laptop slot to the end, as before; waitSecs is the wait for the laptop slot plus the PC slot,
-//   runSecs the rest (the PC side says when it has its slot: PC_SLOT_MARK). card is the branch's card, commit its HEAD,
+//   A line (T376): {at, machine, kind, label, cmd, secs, code, card, branch, commit, dirty, tree, waitSecs, quietSecs,
+//   runSecs, timing?}. secs runs from the laptop slot to the end, as before; waitSecs is the wait for the laptop slot plus the PC
+//   slot (the PC side says when it has its slot: PC_SLOT_MARK); quietSecs (T493) the PC-side wait for a quiet PC after
+//   the slot (loadWaitLines, timed by its own lines: QUIET_WAIT_MARK to a QUIET_END_MARKS line, read only until
+//   JOB_START_MARK so the job's own output never counts), 0 with none; runSecs
+//   the rest, so quietSecs + runSecs is secs less the PC slot's wait. card is the branch's card, commit its HEAD,
 //   tree the content run (HEAD's plus the uncommitted changes), so a rerun of the same content is told (rerunPasses).
+// - A bench that is its card's 7th or later today (local day, by card, from heavy-times.jsonl) gets a warning line;
+//   nothing is refused (T493). See benchWarning.
 // - PC set up but not answering: the job falls back to the laptop and the project's watch.json gets one run item until
 //   a probe gets an answer.
+// - A member's whole-suite run is refused while the project runs it once per card (T487, memberSuiteRefusal), trimmed
+//   output or not (T496). `--timing "<why>"` marks a deliberate whole-suite timing run (a T330 or T335 measurement): it
+//   goes through, and its times line carries `timing: "<why>"`, so such runs can be counted.
 // HEAVY_COMMIT=<ref> runs that commit instead of the working tree.
 // Env for tests: HEAVY_SSH and HEAVY_RSYNC (the programs), HEAVY_LOCK_DIR (default /tmp/claude-<uid>), HEAVY_STATE.
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CONFIG, MACHINE, NAME, STATE, WATCH } from "./paths.mjs";
+import { CONFIG, MACHINE, NAME, STATE, WATCH, memberMarked, suiteOnce } from "./paths.mjs";
 import { isMain, readJson, writeJson, localIso } from "./queue-lib.mjs";
 import { proc } from "./proc.mjs";
 import { PC_PUSH } from "./pre-push.mjs";
@@ -72,21 +80,22 @@ export const KINDS = ["suite", "repeat", "capture", "bench", "build"];
 const GPU_KINDS = ["capture", "bench"];
 const FORWARD = ["TEST_ALL", "TEST_WORKERS", "CAPDIR"];
 
-/** `<label> [--kind k] [--on m] [--out dir] [--limit min|none] <command…>`; flags stop at the first word that isn't one.
- *  `limit`: null (by the job's history), "none", or minutes. */
+/** `<label> [--kind k] [--on m] [--out dir] [--limit min|none] [--timing why] <command…>`; flags stop at the first word
+ *  that isn't one. `limit`: null (by the job's history), "none", or minutes. `timing`: why this is a timing run, there only with --timing. */
 export function parseArgs(argv) {
   const [label, ...rest] = argv;
-  if (!label) throw new Error("usage: ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir>] [--limit <min>|none] <command…>");
+  if (!label) throw new Error("usage: ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir>] [--limit <min>|none] [--timing <why>] <command…>");
   const o = { label, kind: null, on: null, out: null, limit: null, cmd: [] };
   let i = 0;
   for (; i < rest.length; i += 2) {
     const flag = rest[i], value = rest[i + 1];
-    if (!["--kind", "--on", "--out", "--limit"].includes(flag)) break;
+    if (!["--kind", "--on", "--out", "--limit", "--timing"].includes(flag)) break;
     if (value === undefined) throw new Error(`ringmaster heavy: ${flag} needs a value`);
     o[flag.slice(2)] = value;
   }
   o.cmd = rest.slice(i);
   if (o.kind && !KINDS.includes(o.kind)) throw new Error(`ringmaster heavy: --kind is one of ${KINDS.join(", ")}`);
+  if ("timing" in o && (!(o.timing = o.timing.trim()) || o.timing.startsWith("--"))) throw new Error('ringmaster heavy: --timing needs a reason: --timing "<why this whole-suite run is a timing run>"');
   if (o.on && !["pc", "laptop"].includes(o.on)) throw new Error("ringmaster heavy: --on is pc or laptop");
   if (o.limit !== null && o.limit !== "none") {
     const m = Number(o.limit);
@@ -95,6 +104,55 @@ export function parseArgs(argv) {
   }
   if (!o.cmd.length) throw new Error("ringmaster heavy: no command");
   return o;
+}
+
+/** `c` (a command line) with its output trimming taken off (T496): an `sh -c`/`bash -c` around it, one trailing pipe
+ *  into tail, head, grep or tee (`|` or `|&`), and trailing redirects (`> f`, `>> f`, `2>&1`, `&> f`), so what's left is
+ *  the command whose run it trims. Quoted text is skipped when looking for them (`grep -E "a|b"`). Anything else chained
+ *  (`;`, `&&`, `||`, a second pipe, `$(…)`, a backquote) or a pipe into another program: `c` as it was. */
+export function untrimmed(c) {
+  const s = String(c ?? "").trim().replace(/^--\s+/, "").replace(/^(ba)?sh\s+-c\s+/, "");
+  // the same line with each quoted character as Q, so positions match and nothing quoted reads as a pipe or redirect
+  const bare = s.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (m) => "Q".repeat(m.length));
+  // a redirect's target stops at ; & | < > (`>out.log;true` is chained, not a target); a quoted one is Q's here
+  const redirs = (t) => { let was; do { was = t; t = t.replace(/\s+(?:\d*>&\d+|(?:\d*>>?|&>>?)\s*[^\s;&|<>]+)$/, ""); } while (t !== was); return t; };
+  const chained = (t) => /[;&|`<>\n]|\$\(/.test(t);
+  const p = bare.search(/\|(?!\|)/);
+  if (p >= 0) {
+    const rest = redirs(bare.slice(p + 1).replace(/^&/, "").trim());
+    if (!/^(tail|head|grep|tee)(\s|$)/.test(rest) || chained(rest)) return s;
+  }
+  const head = redirs(bare.slice(0, p >= 0 ? p : bare.length).trimEnd());
+  return chained(head) ? s : s.slice(0, head.length).trim();
+}
+
+/** Whether `cmd` (heavy's command words) is the project's whole suite, as `cmds` (core/suite.mjs wholeSuiteCmds) has
+ *  it: the config's suite bare or as `sh -c`, or its package script's body run bare, its output trimmed or not
+ *  (untrimmed, T496: `pnpm test | tail -30`, `pnpm test > out.log 2>&1` inside an `sh -c`); files, flags or anything
+ *  else chained make it partial. Only the refusal reads it trimmed: a passing run that covers a merge (suite.mjs
+ *  passedRun) stays exact, since a pipe's exit is its last command's. */
+export const isWholeSuite = (cmd, cmds) => {
+  const c = cmd.join(" ").trim().replace(/^--\s+/, "");
+  return cmds.includes(c) || cmds.includes(untrimmed(c));
+};
+
+/** The whole suite once per card (T487, D-T487guard): with the project config's `suiteOncePerCard` on and a `devRemote`
+ *  (suiteOnce: the PR's check is that one run), a member's whole-suite run is refused, on either machine and booked as any kind; the PM's `ringmaster pr open` runs it once,
+ *  after review, as the PR's check. A run of touched files passes. Whose run it is: memberMarked (a slot or agy name, or
+ *  a cwd in the team folder), so the PM's, pr open's and merge's own runs (from the project, their env stripped of a
+ *  member's marks by harnessEnv) pass. `top`: the
+ *  checkout the run is from (its package.json's scripts). The refusal's words, or "". suite.mjs is loaded only when the
+ *  run may be refused (it imports this module). */
+export async function memberSuiteRefusal(cmd, top = "", { on = suiteOnce(), member = memberMarked(), suite = CONFIG.suite || "pnpm test" } = {}) {
+  if (!on || !member) return "";
+  const { wholeSuiteCmds } = await import("./suite.mjs");
+  let scripts = {};
+  try { scripts = JSON.parse(fs.readFileSync(path.join(top || process.cwd(), "package.json"), "utf8")).scripts ?? {}; } catch {}
+  const cmds = wholeSuiteCmds(suite, scripts);
+  if (!isWholeSuite(cmd, cmds)) return "";
+  // the same runner with files: the package script's body when wholeSuiteCmds took it, else the suite as configured
+  const runner = cmds.length > 2 ? `pnpm exec ${cmds[2]}` : suite;
+  return `a member doesn't run the whole suite (T487: this project's suiteOncePerCard is on). The PM's ringmaster pr open runs it once per card, after the review passes. Run the test files your change touches instead: ringmaster heavy <label> --kind suite --on pc ${runner} <test files>`;
 }
 
 /**
@@ -647,22 +705,30 @@ export const runLines = (cmd, limit = 0) => [
   'exit "$rc"',
 ];
 
+/** The line the PC side writes right before the command starts (T493 round 2): the laptop stops watching for marks
+ *  there, so the job's own output (a test printing these lines) never moves a mark. */
+export const JOB_START_MARK = "ringmaster heavy: starting the job";
+
 /** The PC-side wait for a quiet PC (T478), after the slot is taken and before the command starts: while the PC's 1-minute
  *  load is over its thread count, poll (10 s) and say so once; start when it falls, or at the ceiling (15 min) saying so.
  *  A bench has the PC to itself and skips it. It runs before the limit's timer, so it never counts against --limit.
  *  The load file, thread count, poll and ceiling (seconds) come from HEAVY_LOADAVG, HEAVY_THREADS, HEAVY_LOAD_POLL and
  *  HEAVY_LOAD_CEIL when set, so a test stubs them. */
+export const QUIET_WAIT_MARK = "ringmaster heavy: waiting: the PC is busy";
+/** The lines that end the quiet wait (T493): the load fell, or the ceiling passed. One of them always follows QUIET_WAIT_MARK. */
+export const QUIET_END_MARKS = ["ringmaster heavy: the PC is quiet again", "ringmaster heavy: the PC is still busy after"];
 export const loadWaitLines = (kind = "suite") => kind === "bench" ? [] : [
   'lf=${HEAVY_LOADAVG:-/proc/loadavg}; th=${HEAVY_THREADS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || grep -c ^processor /proc/cpuinfo 2>/dev/null || echo 0)}',
   'load1() { cut -d" " -f1 "$lf" 2>/dev/null || true; }',
   'busy_pc() { awk -v l="$(load1)" -v t="$th" \'BEGIN { exit !(t + 0 > 0 && l + 0 > t + 0) }\'; }',
   "if busy_pc; then",
-  '  echo "ringmaster heavy: waiting: the PC is busy (load $(load1) on $th threads)" >&2; w0=$SECONDS; ceil=${HEAVY_LOAD_CEIL:-900}; capped=',
+  `  echo "${QUIET_WAIT_MARK} (load $(load1) on $th threads)" >&2; w0=$SECONDS; ceil=\${HEAVY_LOAD_CEIL:-900}; capped=`,
   '  while busy_pc; do',
-  '    if [ $((SECONDS - w0)) -ge "$ceil" ]; then echo "ringmaster heavy: the PC is still busy after $((ceil / 60)) min (load $(load1) on $th threads); starting anyway" >&2; capped=1; break; fi',
+  `    if [ $((SECONDS - w0)) -ge "$ceil" ]; then echo "${QUIET_END_MARKS[1]} $((ceil / 60)) min (load $(load1) on $th threads); starting anyway" >&2; capped=1; break; fi`,
   '    sleep "${HEAVY_LOAD_POLL:-10}"',
   "  done",
-  '  [ -n "$capped" ] || busy_pc || echo "ringmaster heavy: the PC is quiet again (load $(load1) on $th threads); starting" >&2',
+  // the loop ended without the ceiling, so the load fell: say so always, so the laptop sees the wait's end (T493)
+  `  [ -n "$capped" ] || echo "${QUIET_END_MARKS[0]} (load $(load1) on $th threads); starting" >&2`,
   "fi",
 ];
 
@@ -710,6 +776,7 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
   lines.push(...loadWaitLines(locks.kind));
   lines.push("export " + Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" "));
   if (shareThreads) lines.push(`w=$(( $(nproc) / ${shareThreads} )); export TEST_WORKERS=$(( w > 0 ? w : 1 ))`);
+  lines.push(`echo ${q(JOB_START_MARK)} >&2`);
   lines.push(...runLines(cmd, limit));
   return lines.join("\n");
 }
@@ -733,25 +800,39 @@ function stopRunning(sig) {
   setTimeout(() => { if (running === c) try { c.kill("SIGKILL"); } catch {} }, STOP_GRACE_MS).unref();
 }
 
-/** Runs a program with the terminal's output, resolving with its exit code (Ctrl-C reaches the job too). `onMark`
- *  (T376): stderr is piped and passed on unchanged, and onMark is called once when PC_SLOT_MARK first shows in it. */
-function run(bin, args, { onMark, ...opts } = {}) {
+/** Runs a program with the terminal's output, resolving with its exit code (Ctrl-C reaches the job too). `onMarks`
+ *  (T376, T493): [text, fn] pairs; stderr is piped and passed on unchanged, and each fn is called once, at the first
+ *  stderr line holding its text. */
+function run(bin, args, { onMarks, ...opts } = {}) {
   return new Promise((resolve) => {
     if (stopped) return resolve(stopped);
     const c = spawn(bin, args, { stdio: "inherit", ...opts });
     running = c;
-    if (onMark && c.stderr) {
-      let tail = "", seen = false;
-      c.stderr.on("data", (b) => {
-        process.stderr.write(b);
-        if (seen) return;
-        tail = (tail + b.toString("utf8")).slice(-(PC_SLOT_MARK.length * 2));
-        if (tail.includes(PC_SLOT_MARK)) { seen = true; onMark(); }
-      });
+    if (onMarks && c.stderr) {
+      const watch = markWatcher(onMarks, JOB_START_MARK);
+      c.stderr.on("data", (b) => { process.stderr.write(b); watch(b.toString("utf8")); });
     }
     c.on("error", (e) => { if (running === c) running = null; console.error(`ringmaster heavy: ${bin}: ${e.message}`); resolve(127); });
     c.on("exit", (code, sig) => { if (running === c) running = null; resolve(code ?? (sig ? 128 + (os.constants.signals[sig] ?? 0) : 1)); });
   });
+}
+
+/** A feed for a stream's text in chunks (T493): calls each [text, fn] pair's fn once, at the first whole line holding
+ *  its text, in the order the lines come; stops for good at a line holding `stop` (JOB_START_MARK: what follows is the
+ *  job's own output). A line longer than MARK_LINE_MAX keeps only its tail, so newline-free output can't grow it. */
+const MARK_LINE_MAX = 4096;
+export function markWatcher(marks, stop = null) {
+  let left = [...marks];
+  let part = "";
+  return (chunk) => {
+    if (!left.length) return;
+    const lines = (part + chunk).split("\n");
+    part = (lines.pop() ?? "").slice(-MARK_LINE_MAX);
+    for (const l of lines) {
+      if (stop && l.includes(stop)) { left = []; part = ""; return; }
+      for (let i = 0; i < left.length; i++) if (l.includes(left[i][0])) { left.splice(i--, 1)[0][1](); }
+    }
+  };
 }
 
 /** What a job runs (snapshot): HEAVY_COMMIT's commit if set (ringmaster sync builds the board page of a given ref),
@@ -764,6 +845,8 @@ function contentOf(top) {
 
 /** When the PC side said it had its slot (PC_SLOT_MARK), in ms; null until then (T376). */
 let pcSlotAt = null;
+/** When the PC side began and ended its wait for a quiet PC, in ms; null with none (T493). */
+let pcQuietAt = null, pcQuietEnd = null;
 /** When the ssh that waits for the PC slot started, after the snapshot, the push and the ssh setup, in ms (T376 review 1). */
 let pcLinkAt = null;
 
@@ -791,7 +874,11 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   const t0 = mono();
   const link = linkOpts(spawnSync(sshBin(), ["-G", host()], { encoding: "utf8" }).stdout ?? "");
   pcLinkAt = Date.now();
-  let code = await run(sshBin(), [...SSH_OPTS, ...link, "-E", sshLog, host(), "bash -c " + q(script)], { stdio: ["pipe", "inherit", "pipe"], onMark: () => { pcSlotAt = Date.now(); } });
+  let code = await run(sshBin(), [...SSH_OPTS, ...link, "-E", sshLog, host(), "bash -c " + q(script)], { stdio: ["pipe", "inherit", "pipe"], onMarks: [
+    [PC_SLOT_MARK, () => { pcSlotAt = Date.now(); }],
+    [QUIET_WAIT_MARK, () => { pcQuietAt = Date.now(); }],
+    ...QUIET_END_MARKS.map((m) => [m, () => { pcQuietEnd ??= Date.now(); }]),
+  ] });
   let said = "";
   try { said = fs.readFileSync(sshLog, "utf8"); } catch {}
   rm(sshLog);
@@ -859,10 +946,14 @@ export function limitFor(runs, { label, kind = null, cmd = "" }, limit = null, c
 /** A times line's T376 fields: the card (from the branch), the commit run (HEAD; `dirty` when the tree had uncommitted
  *  changes) and its tree, and the seconds waited (the laptop slot from `asked` to `t0`, then the PC slot from `linkAt`,
  *  the ssh's start, until `slotAt` when the PC side said so) apart from the seconds running. The snapshot, the push and
- *  the ssh setup before `linkAt` count as running (review 1), as does the whole of t0..end with no PC mark. */
-export function timesFields({ branch = "", snap = null, asked, t0, linkAt = null, slotAt = null, end }) {
+ *  the ssh setup before `linkAt` count as running (review 1), as does the whole of t0..end with no PC mark. The quiet-PC
+ *  wait (T493), `quietAt` to `quietEnd` (the end of the run when its end line never came), is quietSecs, out of runSecs;
+ *  only the part after the PC slot and before the end counts. */
+export function timesFields({ branch = "", snap = null, asked, t0, linkAt = null, slotAt = null, quietAt = null, quietEnd = null, end }) {
   const from = linkAt && linkAt >= t0 ? linkAt : t0;
   const pcWait = slotAt && slotAt >= from && slotAt <= end ? slotAt - from : 0;
+  const qFrom = Math.max(quietAt ?? end, from + pcWait), qTo = Math.min(quietEnd ?? end, end);
+  const quiet = quietAt != null && qTo > qFrom ? qTo - qFrom : 0;
   const r = (ms) => Math.round(ms / 100) / 10;
   return {
     card: branch ? branchCodes(branch)[0] ?? null : null,
@@ -871,8 +962,22 @@ export function timesFields({ branch = "", snap = null, asked, t0, linkAt = null
     dirty: snap?.dirty ?? null,
     tree: snap?.tree ?? null,
     waitSecs: r(Math.max(0, t0 - asked) + pcWait),
-    runSecs: r(end - t0 - pcWait),
+    quietSecs: r(quiet),
+    runSecs: r(end - t0 - pcWait - quiet),
   };
+}
+
+/** How many benches make a card's day worth a warning (T493). */
+export const BENCH_WARN_AT = 7;
+const dayOf = (d) => localIso(d).slice(0, 10);
+const nth = (n) => (n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th");
+/** The warning for a bench that is its card's BENCH_WARN_AT-th or later today (T493): `runs` (pastRuns) counted by
+ *  card, kind bench and local day. Null for another kind, no card, or fewer. Nothing is refused. */
+export function benchWarning(runs, { kind, card }, now = new Date()) {
+  if (kind !== "bench" || !card) return null;
+  const today = dayOf(now);
+  const n = runs.filter((r) => r.kind === "bench" && r.card === card && r.at && dayOf(new Date(r.at)) === today).length + 1;
+  return n >= BENCH_WARN_AT ? `ringmaster heavy: warning: this is ${card}'s ${n}${nth(n)} bench today (a bench has the PC to itself; nothing is refused)` : null;
 }
 
 /** Records the run and returns the closing line: this time, beside the other machine's last time for the same command. */
@@ -936,6 +1041,12 @@ export function tagBench(outDir, machine, extra = {}) {
 async function main() {
   let o;
   try { o = parseArgs(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exit(2); }
+  let top = "";
+  try { top = git(["rev-parse", "--show-toplevel"], { stdio: ["ignore", "pipe", "ignore"] }); } catch {}
+  // a marked timing run (T496) goes through; its times line says why
+  const no = o.timing ? "" : await memberSuiteRefusal(o.cmd, top);
+  if (no) { console.error(`ringmaster heavy: ${no}. A deliberate whole-suite timing run: add --timing "<why>" (it goes on its times line).`); process.exit(2); }
+  if (o.timing) console.error(`ringmaster heavy: a timing run (T496): ${o.timing}`);
   const pc = o.on === "laptop" ? { configured: false } : probePc();
   if (o.on !== "laptop") { try { if (notePc(pc)) console.error("ringmaster heavy: the pc is set up but not answering; the board says so"); } catch (e) { console.error(`ringmaster heavy: couldn't note the pc's state: ${e.message}`); } }
   const c = choose(o, pc);
@@ -946,8 +1057,6 @@ async function main() {
     console.error("ringmaster heavy: a capture on the pc needs --out <dir> (or CAPDIR): only that folder comes back to the laptop. Add it, or --on laptop.");
     process.exit(2);
   }
-  let top = "";
-  try { top = git(["rev-parse", "--show-toplevel"], { stdio: ["ignore", "pipe", "ignore"] }); } catch {}
   // the PC runs a snapshot of a git checkout; a job started outside one stays on the laptop
   if (!top && c.machine === "pc") { if (o.on === "pc") { console.error("ringmaster heavy: asked for the pc, but this isn't a git checkout"); process.exit(75); } Object.assign(c, { machine: "laptop", reason: "not in a git checkout" }); }
   // a suite or build the PC would take goes to the laptop when every PC slot is busy and the laptop is free;
@@ -962,6 +1071,7 @@ async function main() {
   try { clearLost(top || process.cwd()); const card = noteJob({ tree: top || process.cwd(), label: o.label, kind: o.kind, machine: machines[0], state: "waiting", ...(branch ? { branch } : {}), ...(head ? { head } : {}) }); process.on("exit", () => { if (!lost) rm(card); }); } catch {}
   // a card kept after the job ends (endedCard): "lost" (T284) or "limit" (T360), its words under that key
   const endCard = (state, words) => { try { noteJob({ state, [state]: words }); lost = true; } catch {} };
+  try { const w = benchWarning(pastRuns(), { kind: o.kind, card: branch ? branchCodes(branch)[0] ?? null : null }); if (w) console.error(w); } catch {}
   const asked = Date.now();
   const got = await acquire(machines, slotsOf, o.label, o.kind === "bench").catch((e) => { if (e.gaveUp) giveUp(); throw e; });
   console.log(`on ${got.machine}: ${got.machine === c.machine ? c.reason : "pc busy" + (o.kind ? `, ${o.kind}` : "")}`);
@@ -984,7 +1094,7 @@ async function main() {
     if (o.kind === "bench" && o.out && !stopped) tagBench(path.resolve(o.out), c.machine, { ...(top ? { commit: git(["rev-parse", "HEAD"], { cwd: top }) } : {}), ...(c.machine === "pc" && pc.renderer ? { renderer: pc.renderer } : {}) });
   } finally { release(); }
   const end = Date.now();
-  console.log(recordTime({ at: new Date().toISOString(), machine: c.machine, kind: o.kind, label: o.label, cmd: o.cmd.join(" "), secs: (end - t0) / 1000, code, ...timesFields({ branch, snap, asked, t0, linkAt: pcLinkAt, slotAt: pcSlotAt, end }) }));
+  console.log(recordTime({ at: new Date().toISOString(), machine: c.machine, kind: o.kind, label: o.label, cmd: o.cmd.join(" "), secs: (end - t0) / 1000, code, ...timesFields({ branch, snap, asked, t0, linkAt: pcLinkAt, slotAt: pcSlotAt, quietAt: pcQuietAt, quietEnd: pcQuietEnd, end }), ...(o.timing ? { timing: o.timing } : {}) }));
   process.exit(code);
 }
 

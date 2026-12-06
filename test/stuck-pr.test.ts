@@ -55,6 +55,28 @@ describe("the passed-PR alarm (T387)", () => {
   });
 });
 
+describe("a review question without the branch (T504)", () => {
+  const p = () => pr({ codes: ["T309"] });
+  it("(a) a decide whose id or title alone carries the card code silences the alarm", () => {
+    expect(stuckPrItems(p(), { decide: [{ id: "D-T309sb1", title: "Send it back?", q: "x" }] }, min(60))).toEqual([]);
+    expect(stuckPrItems(p(), { decide: [{ id: "D9", title: "Send it back? (T309)", q: "x" }] }, min(60))).toEqual([]);
+    expect(stuckPrItems(p(), { look: [{ id: "L1", for: "T309" }] }, min(60))).toEqual([]);
+  });
+  it("an item with its own different branch does not silence it by card code", () => {
+    expect(stuckPrItems(p(), { decide: [{ id: "D-T309sb1", branch: "t309-other" }] }, min(60)).length).toBe(1);
+    expect(stuckPrItems(p(), { decide: [{ id: "D-T309sb1", branch: BR }] }, min(60))).toEqual([]);
+  });
+  it("(b) a decide naming T3090 does not", () => {
+    expect(stuckPrItems(p(), { decide: [{ id: "D-T3090", title: "Other (T3090)" }] }, min(60)).length).toBe(1);
+  });
+  it("(c) a mention only in q or what does not", () => {
+    expect(stuckPrItems(p(), { decide: [{ id: "D9", title: "Other", q: "T309 too?" }], look: [{ id: "L9", what: "T309" }] }, min(60)).length).toBe(1);
+  });
+  it("(d) a PR with no codes behaves as before", () => {
+    expect(stuckPrItems(pr({ codes: [] }), { decide: [{ id: "D-T309sb1", title: "(T309)" }] }, min(60)).length).toBe(1);
+  });
+});
+
 describe("checksRecord (T387)", () => {
   const pass = { state: "pass", failed: [], pending: [] };
   it("keeps the first pass's time while the checks stay passed on the same head", () => {

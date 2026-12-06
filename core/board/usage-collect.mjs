@@ -300,14 +300,15 @@ export function geminiLine(line, mtime) {
   return total > 0 ? [dayOf(e.created_at, mtime), total] : null;
 }
 
-async function jsonlFiles(root, only) {
+/** The .jsonl files under `root` (or only those named `only`), at any depth; none when it can't be read. */
+export async function jsonlFiles(root, only) {
   let entries;
   try { entries = await fs.promises.readdir(root, { recursive: true, withFileTypes: true }); } catch { return []; }
   return entries.filter(d => d.isFile() && (only ? d.name === only : d.name.endsWith(".jsonl"))).map(d => path.join(d.parentPath ?? d.path, d.name));
 }
 
 /** Read `file` from byte `from` to its last newline, calling `each(line)`; resolves to the offset reached. */
-async function readLines(file, from, each) {
+export async function readLines(file, from, each) {
   const fh = await fs.promises.open(file, "r");
   try {
     const chunk = Buffer.alloc(1 << 20);
@@ -406,6 +407,56 @@ function writeClaudeCache(file, c, log) {
   } catch (e) { log(`board: usage couldn't save Claude's limits: ${e?.message ?? e}`); }
 }
 
+/** The machine-wide record of every good limits reading (T466), next to the Claude cache: one JSON line each. */
+export const usageHistoryFile = (env = process.env) => path.join(path.dirname(claudeCacheFile(env)), "usage-history.jsonl");
+const HISTORY_TAIL = 64 * 1024;
+/** The machine-wide folder of daily rows (T468, core/board/usage-days.mjs), next to the history file. */
+export const usageDaysDir = (env = process.env) => path.join(path.dirname(claudeCacheFile(env)), "usage-days");
+
+/** A limits reading as a history line's fields: { plan?, limits: [{ name, percent, resetsAt }] }. Only the windows as
+ *  read: never a token, a prompt or an account id. */
+export function historyReading(limits, plan = "") {
+  return { ...(plan ? { plan: String(plan) } : {}), limits: limits.map(l => ({ name: String(l.label ?? ""), percent: l.percent, resetsAt: l.resetsAt ?? "" })) };
+}
+const sameLimits = (a, b) => JSON.stringify(a?.limits ?? null) === JSON.stringify(b?.limits ?? null);
+
+/** `agent`'s newest line in the history file's last 64 KB, or null (none, unreadable, or further back). */
+export function lastHistory(file, agent) {
+  let text;
+  try {
+    const fd = fs.openSync(file, "r");
+    try {
+      const size = fs.fstatSync(fd).size, len = Math.min(size, HISTORY_TAIL), buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, size - len);
+      text = buf.toString("utf8");
+    } finally { fs.closeSync(fd); }
+  } catch { return null; }
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let v; try { v = JSON.parse(lines[i]); } catch { continue; }
+    if (v?.agent === agent) return v;
+  }
+  return null;
+}
+
+/** Append one good reading of `agent`'s limits to the history file, unless the agent's newest line there (or `prev`,
+ *  the last this board wrote) holds the same windows: same names, percents and resets. Never throws: an error is passed
+ *  to `log`. Returns the line written, `prev` when skipped, or `prev` again on an error. */
+export function appendHistory(file, agent, reading, prev = null, { at = Date.now(), log = () => {} } = {}) {
+  if (!file || !reading?.limits?.length) return prev;
+  try {
+    const newest = lastHistory(file, agent) ?? prev;
+    if (newest && sameLimits(newest, reading)) return newest;
+    const line = { at: new Date(at).toISOString(), agent, ...reading };
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, JSON.stringify(line) + "\n");
+    return line;
+  } catch (e) {
+    log(`board: usage couldn't record ${agent}'s limits in the history: ${e?.message ?? e}`);
+    return prev;
+  }
+}
+
 /**
  * The agents' records, refreshed on timers: Codex's and Gemini's limits every `limitsMs`, tokens by day every `daysMs`, Claude's
  * limits every `limitsMs` after a good probe and sooner after a failed one (`retryMs`, 60 s, doubling to `limitsMs`, never
@@ -414,10 +465,14 @@ function writeClaudeCache(file, c, log) {
  * the agent shows its note. Claude's last good limits are kept in `cacheFile` (T203): a new board shows them at once,
  * with the time they were read (`limitsUpdatedAt`), and waits out the rest of their `limitsMs` before probing again,
  * so a burst of hand-overs doesn't probe once per start. A failed probe's reason is the record's `probeError`, and
- * is logged once each time it changes.
+ * is logged once each time it changes. Every good reading of each agent's limits also goes, once per change, into
+ * `historyFile` (T466; by default usage-history.jsonl next to `cacheFile`, none without one); its errors are logged
+ * once per agent each time they change. `rows` (T468, core/board/usage-days.mjs rowsScanner) is scanned with the days,
+ * after the ring's own day scans, its errors logged, never touching the records.
  */
 export function collector({ m = machine(), fetch = globalThis.fetch, spawn = nodeSpawn, readFile = readText, exec = run, find = findCodex, findGemini = findAgy,
-  limitsMs = LIMITS_MS, daysMs = DAYS_MS, retryMs = RETRY_MS, cacheFile = null, now = () => Date.now(), log = (s) => console.error(s) } = {}) {
+  limitsMs = LIMITS_MS, daysMs = DAYS_MS, retryMs = RETRY_MS, cacheFile = null, rows = null, historyFile = cacheFile ? path.join(path.dirname(cacheFile), "usage-history.jsonl") : null,
+  now = () => Date.now(), log = (s) => console.error(s) } = {}) {
   const recs = { claude: null, codex: null, gemini: null };
   const base = { claude: { id: "claude", name: "Claude Code", authHelpText: CLAUDE_HELP }, codex: { id: "codex", name: "Codex", authHelpText: CODEX_HELP },
     gemini: { id: "gemini", name: "Gemini", authHelpText: GEMINI_HELP } };
@@ -432,6 +487,12 @@ export function collector({ m = machine(), fetch = globalThis.fetch, spawn = nod
   const last = { claude: [], codex: [], gemini: [] };
   let geminiDays = [];
   let claudeAt = 0, fails = 0, logged = "";
+  const wrote = { claude: null, codex: null, gemini: null };
+  const historyLogged = { claude: "", codex: "", gemini: "" };
+  const history = (id, limits, plan) => {
+    wrote[id] = appendHistory(historyFile, id, historyReading(limits, plan), wrote[id],
+      { at: now(), log: (s) => { if (s !== historyLogged[id]) { log(s); historyLogged[id] = s; } } });
+  };
 
   const cached = readClaudeCache(cacheFile, now());
   if (cached) {
@@ -460,6 +521,7 @@ export function collector({ m = machine(), fetch = globalThis.fetch, spawn = nod
       logged = ""; fails = 0;
       last.claude = r.limits; claudeAt = now();
       writeClaudeCache(cacheFile, { at: claudeAt, plan: login.plan, limits: r.limits }, log);
+      history("claude", r.limits, login.plan);
       put("claude", { limits: r.limits, usageStatusText: "", authHelpText: CLAUDE_HELP, tierLabel: login.plan, ...limitsAt(), probeError: "" });
       return limitsMs;
     }
@@ -468,7 +530,7 @@ export function collector({ m = machine(), fetch = globalThis.fetch, spawn = nod
   }
   async function codexNow() {
     const r = await codexLimits(m, { spawn, find });
-    if (r.ok) { last.codex = r.limits; return put("codex", { limits: r.limits, tierLabel: r.plan, usageStatusText: "", authHelpText: CODEX_HELP }); }
+    if (r.ok) { last.codex = r.limits; history("codex", r.limits, r.plan); return put("codex", { limits: r.limits, tierLabel: r.plan, usageStatusText: "", authHelpText: CODEX_HELP }); }
     put("codex", last.codex.length && r.note !== "Codex unavailable" ? { limits: last.codex, usageStatusText: "" } : { limits: [], usageStatusText: r.note, authHelpText: r.help });
   }
   // Gemini (T409): no agy, no record (and no ring); its days wait for its first limits read
@@ -476,7 +538,7 @@ export function collector({ m = machine(), fetch = globalThis.fetch, spawn = nod
     const r = await agyLimits(m, { exec, find: findGemini });
     if (!r) { recs.gemini = null; return; }
     const days = recs.gemini ? {} : { recentDays: geminiDays };
-    if (r.ok) { last.gemini = r.limits; return put("gemini", { ...days, limits: r.limits, usageStatusText: "", authHelpText: GEMINI_HELP, probeError: "" }); }
+    if (r.ok) { last.gemini = r.limits; history("gemini", r.limits); return put("gemini", { ...days, limits: r.limits, usageStatusText: "", authHelpText: GEMINI_HELP, probeError: "" }); }
     put("gemini", last.gemini.length ? { ...days, limits: last.gemini, usageStatusText: "", probeError: r.help }
       : { ...days, limits: [], usageStatusText: "Gemini limits unavailable", authHelpText: r.help });
   }
@@ -488,7 +550,8 @@ export function collector({ m = machine(), fetch = globalThis.fetch, spawn = nod
   const days = () => (daysBusy ??= Promise.all([
     ...["claude", "codex"].map(id => guard(`${id} days`, async () => put(id, { recentDays: await scanners[id].scan(now()) }))),
     guard("gemini days", async () => { geminiDays = await scanners.gemini.scan(now()); if (recs.gemini) put("gemini", { recentDays: geminiDays }); }),
-  ]).finally(() => { daysBusy = null; }));
+  ]).then(() => rows && guard("daily rows", () => rows.scan(now()))) // after the ring's scans: never both reading at once
+    .finally(() => { daysBusy = null; }));
   // Claude's limits on their own chain of timers: each go sets when the next is
   const claude = async () => {
     let next = limitsMs;

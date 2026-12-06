@@ -145,6 +145,21 @@ describe('routine answers', () => {
     expect(w.out.prompts).toEqual([])
   })
 
+  test('T485: an own-words Merge on a review send-back (sendBack) with a branch-carrying look merges nothing and rings; a merge decide still merges', async ($, on) => {
+    const q = {
+      ...QUEUE,
+      decide: [...QUEUE.decide, { id: 'D-T1sb1', sendBack: true, title: 'T1: send back?', q: '?', options: ['Send it back: x', 'Merge as is, gaps listed', 'Stop'] }],
+      look: [...QUEUE.look, { id: 'L-T1sb1', for: 'D-T1sb1', sendBack: true, what: 'the bell', branch: 'feature/t1-x', verifiedAt: 'aaa1234567' }],
+    }
+    const w = world(on, q, argv => merged(argv[7]!))
+    await start($)
+    await w.tick()
+    w.append(ans('L-T1sb1', 'Good'), ans('D-T1sb1', 'Merge'), ans('D4', 'Merge'), ans('L3', 'Good'))
+    await w.tick(3)
+    expect(w.out.runs.map(cmd)).toEqual(['merge feature/t78-tray D4 --expect Merge --look-expect Good'])
+    expect(w.out.prompts.join('\n')).toContain('D-T1sb1')
+  })
+
   test('a paired look answered without its decide rings, and so does Good with Not yet', async ($, on) => {
     const w = world(on, QUEUE)
     await start($)

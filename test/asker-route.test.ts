@@ -131,4 +131,118 @@ describe("the asker's ask in the PM's check-in (T339)", () => {
     expect(rings(out)).toBe(true);
     expect(delta(snap({ "Q3 2026-11-28T10:00:00Z": "x" }), snap({ "Q3 2026-11-28T10:00:00Z": "x" }))).toEqual([]);
   });
+  // T444: the doorbell rings an open ask itself and keeps it in bell-rung.json as "ask <id> <at>"
+  it("an ask the doorbell already rang isn't repeated; one it didn't stays the fallback", async () => {
+    const { delta } = await import("../core/checkin.mjs");
+    const b = snap({ "Q3 2026-11-28T10:00:00Z": "Is T12 waiting on the PC?", "Q4 2026-11-28T10:01:00Z": "And T13?" });
+    const out = delta(snap({}), b, { rung: { "ask Q3 2026-11-28T10:00:00Z": "Is T12 waiting on the PC?" }, cleared: [] });
+    expect(out).toEqual(['asker question: Q4: And T13? (answer: ringmaster reply asker Q4 "<answer>")']);
+  });
+});
+
+// T444: the board's question card says "Asking the PM" while the asker's ask on its thread is open
+describe("questionsFor marks a thread the asker is asking the PM on (T444)", () => {
+  const asks = (...l: object[]) => fs.writeFileSync(path.join(data, "asker-asks.jsonl"), l.map(x => JSON.stringify(x) + "\n").join(""));
+  const p = () => ({ data, questions: path.join(data, "questions.json"), questionAnswers: path.join(data, "question-answers.json") });
+  const now = Date.parse("2026-12-05T10:10:00Z");
+  beforeEach(() => put(path.join(data, "questions.json"), [
+    { id: "Q1", at: "2026-12-05T10:00:00Z", text: "a?" },
+    { id: "Q2", at: "2026-12-05T10:00:00Z", text: "b?" },
+    { id: "Q3", at: "2026-12-05T10:02:00Z", text: "and b2?", followUp: "Q2" },
+  ]));
+  const asking = () => Object.fromEntries(qmod.questionsFor(p(), now).map(q => [q.id, !!q.asking]));
+  it("an open ask marks its thread's first question, a follow-up's too; none without one", () => {
+    expect(asking()).toEqual({ Q1: false, Q2: false });
+    asks({ at: "2026-12-05T10:05:00Z", kind: "ask", id: "Q1", thread: "Q1", text: "x" }, { at: "2026-12-05T10:06:00Z", kind: "ask", id: "Q3", thread: "Q2", text: "y" });
+    expect(asking()).toEqual({ Q1: true, Q2: true });
+  });
+  it("a replied ask, or one past ASK_WAIT_MS, isn't asking", () => {
+    asks({ at: "2026-12-05T10:05:00Z", kind: "ask", id: "Q1", thread: "Q1", text: "x" }, { at: "2026-12-05T10:07:00Z", kind: "reply", id: "Q1", text: "yes" },
+      { at: "2026-12-05T09:30:00Z", kind: "ask", id: "Q2", thread: "Q2", text: "old" });
+    expect(asking()).toEqual({ Q1: false, Q2: false });
+  });
+});
+
+// T442: the asker's `Make a task:` waits in asker-tasks.jsonl; the board's settle pass, todo.json's one writer, moves it.
+describe("the asker's tasks land in To do (T442)", () => {
+  const todo = () => read(path.join(data, "todo.json")) as Array<Record<string, unknown>>;
+  const sessions = () => read(path.join(data, "asker-sessions.json"));
+  it("once, numbered, linked to its question, parked; the Ask thread's session moves to the card; a card's task names the card", async () => {
+    const { projectPaths } = await import("../core/paths.mjs");
+    const { answer: run } = await import("../core/asker.mjs");
+    const p = projectPaths(root);
+    put(path.join(data, "todo.json"), [{ id: "T7", at: "2026-12-01T00:00:00Z", text: "an older idea" }]);
+    put(path.join(data, "questions.json"), [{ id: "Q3", text: "can the board show the PC's load?" }]);
+    put(path.join(data, "asker-sessions.json"), { Q3: { session: "s-q3", model: "sonnet", at: "2026-12-05T10:00:00Z" } });
+    const call = async (a: any) => ({ ok: true, text: "Yes.\n\nMake a task: Show the PC's load on the board.\nKind: other", session: a.resume ?? a.session });
+    const shown = await run(p, { id: "Q3", thread: "Q3", text: "make it a task" }, { call, sleep: async () => {}, now: () => "2026-12-05T10:05:00.000Z" });
+    expect(shown).toBe("Yes.\n\nAdded to your To do: Show the PC's load on the board.");
+    expect(qmod.settleTasks(p)).toEqual(["T8"]);
+    expect(todo()).toEqual([{ id: "T7", at: "2026-12-01T00:00:00Z", text: "an older idea" }, { id: "T8", at: "2026-12-05T10:05:00.000Z", text: "Show the PC's load on the board.", question: "Q3" }]);
+    // settled twice (settleIdeas runs it before every look): no double
+    qmod.settleIdeas(p);
+    expect(qmod.settleTasks(p)).toEqual([]);
+    expect(todo()).toHaveLength(2);
+    // the card's chat starts with the Ask thread: the session is the card's now
+    expect(sessions()).toEqual({ T8: { session: "s-q3", model: "sonnet", at: "2026-12-05T10:00:00Z", from: "Q3" } });
+    // nothing queued, no bell: it's parked in To do
+    expect(fs.existsSync(path.join(data, "next.json"))).toBe(false);
+    expect(bells()).toEqual([]);
+    // a card host's task (a follow-up on a merged card) names the card, and moves no session
+    fs.appendFileSync(path.join(data, "asker-tasks.jsonl"), JSON.stringify({ at: "2026-12-05T11:00:00.000Z", text: "Follow up T8 on the laptop.", thread: "T8", card: "T8" }) + "\n");
+    qmod.settleIdeas(p);
+    expect(todo().at(-1)).toEqual({ id: "T9", at: "2026-12-05T11:00:00.000Z", text: "Follow up T8 on the laptop.", from: "T8" });
+    expect(Object.keys(sessions())).toEqual(["T8"]);
+  });
+  it("the card sheet says where a task came from", async () => {
+    const { cardSheet } = await import("../core/card-chat.mjs");
+    const { projectPaths } = await import("../core/paths.mjs");
+    put(path.join(data, "todo.json"), [{ id: "T8", at: "2026-12-05T10:05:00.000Z", text: "Show the PC's load.", question: "Q3" }]);
+    expect(cardSheet(projectPaths(root), "T8", { git: () => "" })).toContain("T8 · To do (an idea)\nShow the PC's load.\nFrom Q3");
+  });
+});
+
+describe("the asker's tasks: round 1 (T442)", () => {
+  const todo = () => read(path.join(data, "todo.json")) as Array<Record<string, unknown>>;
+  const pend = (t: Record<string, unknown>) => fs.appendFileSync(path.join(data, "asker-tasks.jsonl"), JSON.stringify(t) + "\n");
+  it("a throw after the To do write (the numbering) can't add the task twice", async () => {
+    const { projectPaths } = await import("../core/paths.mjs");
+    const { numberAll } = await import("../core/board/ids.mjs");
+    const p = projectPaths(root);
+    pend({ at: "2026-12-05T10:05:00.000Z", text: "Show the PC's load.", thread: "Q3" });
+    expect(() => qmod.settleTasks(p, { number: () => { throw new Error("boom"); } })).toThrow("boom");
+    expect(fs.existsSync(path.join(data, "asker-tasks.jsonl"))).toBe(false);
+    expect(fs.existsSync(path.join(data, ".asker.lock"))).toBe(false);
+    expect(qmod.settleTasks(p)).toEqual([]);
+    qmod.settleIdeas(p);
+    expect(numberAll(p).todo.filter(x => x.text === "Show the PC's load.")).toEqual([{ id: "T1", at: "2026-12-05T10:05:00.000Z", text: "Show the PC's load.", question: "Q3" }]);
+  });
+  it("a held asker lock doesn't error the board's look: the task waits for the next one", async () => {
+    const { projectPaths } = await import("../core/paths.mjs");
+    const p = projectPaths(root);
+    pend({ at: "2026-12-05T10:05:00.000Z", text: "Show the PC's load.", thread: "Q3" });
+    fs.mkdirSync(path.join(data, ".asker.lock"));
+    const t0 = Date.now();
+    expect(() => qmod.settleIdeas(p)).not.toThrow();
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(fs.existsSync(path.join(data, "todo.json"))).toBe(false);
+    fs.rmdirSync(path.join(data, ".asker.lock"));
+    qmod.settleIdeas(p);
+    expect(todo().map(x => x.text)).toEqual(["Show the PC's load."]);
+  });
+  it("the card's first turn on a moved Ask session counts only its own spend", async () => {
+    const { projectPaths } = await import("../core/paths.mjs");
+    const { answer: run, threadSession } = await import("../core/asker.mjs");
+    const { cardJob, thread } = await import("../core/card-chat.mjs");
+    const p = projectPaths(root);
+    put(path.join(data, "questions.json"), [{ id: "Q3", text: "can the board show the PC's load?" }]);
+    const deps = (text: string, cost: number) => ({ call: async (a: any) => ({ ok: true, text, session: a.resume ?? "s-q3", cost }), sleep: async () => {}, uuid: () => "s-q3", now: () => "2026-12-05T10:05:00.000Z" });
+    await run(p, { id: "Q3", thread: "Q3", text: "make it a task" }, deps("Yes.\n\nMake a task: Show the PC's load.", 0.04));
+    expect(threadSession(p, "Q3")).toMatchObject({ session: "s-q3", total: 0.04 });
+    expect(qmod.settleTasks(p)).toEqual(["T1"]);
+    expect(threadSession(p, "T1")).toMatchObject({ session: "s-q3", total: 0.04, from: "Q3" });
+    put(path.join(dir, "states/proj/sessions.json"), {});
+    await run(p, cardJob("T1", "how big a change?"), deps("Small.", 0.07));
+    expect(thread(p, "T1").at(-1)).toMatchObject({ from: "host", text: "Small.", cost: 0.03 });
+  });
 });

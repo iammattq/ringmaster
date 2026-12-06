@@ -20,7 +20,17 @@
 // Ask the PM (step 4): when only the PM knows something in flight, the asker's reply is one line `Ask the PM: <question>`.
 // That line goes to <data>/asker-asks.jsonl ({at, kind: "ask", id, thread, text}); the PM's check-in shows it, the PM
 // answers with `ringmaster reply asker [<Qn>] "<answer>"` ({at, kind: "reply", id, text}), and this run resumes the thread
-// with it. One round: past ASK_WAIT_MS with no reply, or a second ask, it answers with what it has.
+// with it. One round: past ASK_WAIT_MS with no reply it answers with what it has; a second ask in the same question is
+// refused (T442): one more turn tells it so, and it answers with what it has.
+//
+// Ringmaster's own code (T442): the installed harness (harnessDir: the real path of
+// ${RINGMASTER_HARNESS:-~/.local/share/ringmaster}/current) is added beside the project, so a question in any project
+// can read how Ringmaster works; every turn is told where it is.
+//
+// Make a task (T442): a reply ending with `Make a task: <text>` (a designer's question or a card turn, never a Make an
+// idea, Make a task, Make a study or Assess job) has that line taken off and `Added to your To do: <text>` shown in its
+// place; the task goes to <data>/asker-tasks.jsonl ({ at, text, thread, card? }), and the board's settle pass
+// (core/board/questions.mjs settleTasks), the one writer of todo.json, moves it to To do.
 //
 // A card chat (T451, core/card-chat.mjs): a job with `card` set is the card's host, not a question's answer. Each call
 // leads its prompt with the card's sheet (built by script just before it), appends playbook/CARD-HOST.md in place of
@@ -28,7 +38,7 @@
 // <state>/asker/stream/<ID>.json at most every STREAM_MS, which the board pushes to the card's page. Its reply goes to
 // <data>/card-chats/<ID>.jsonl with its cost, time and time to first words; its session is kept under the card's id.
 //
-// The asker session itself writes nothing; this script writes the sessions file, the asks file and the answer, each
+// The asker session itself writes nothing; this script writes the sessions file, the asks and tasks files and the answer, each
 // under one lock (a folder made exclusively), since several threads can be answered at once.
 import { execFileSync, spawn as nodeSpawn } from "node:child_process";
 import crypto from "node:crypto";
@@ -62,19 +72,33 @@ export const ASK_WAIT_MS = 30 * 60_000;
 const POLL_MS = 5_000;
 /** The asker's ask: its whole reply is the one line `Ask the PM: <question>` (not a line of a longer answer). */
 const ASK_LINE = /^\s*\**ask the pm\**\s*:\s*\**\s*([^\n]+?)\s*$/i;
-/** The longest a job can hold its thread's lock: two tries of the first turn, the wait for the PM, two of the second. */
-export const JOB_MS = 4 * CALL_MS + 2 * RERING_MS + ASK_WAIT_MS + POLL_MS;
+/** A reply's last line `Make a task: <text>` (T442), or its only line. */
+const TASK_LINE = /(?:^|\n)[ \t]*\**make a task\**[ \t]*:[ \t]*\**[ \t]*([^\n]*?)[ \t*]*\s*$/i;
+/** The longest a job can hold its thread's lock: two tries of the first turn, the wait for the PM, two of the second,
+ *  two of the turn that refuses a second ask (T442). */
+export const JOB_MS = 6 * CALL_MS + 3 * RERING_MS + ASK_WAIT_MS + POLL_MS;
+/** How long a card chat's designer line can wait before it's a dead job's (card-chat.mjs waits): the whole job and a minute. */
+export const WAIT_MS = JOB_MS + 60_000;
 /** A lock untouched this long is stale: a live job touches it before every call and every poll, so the most it goes
  *  untouched is one call and a re-ring wait. */
 export const LOCK_STALE_MS = 2 * CALL_MS;
 
 export const sessionsFile = (p) => path.join(p.data, "asker-sessions.json");
 export const asksFile = (p) => path.join(p.data, "asker-asks.jsonl");
+/** The tasks the asker made (T442), waiting for the board's settle pass to move them to To do. */
+export const tasksFile = (p) => path.join(p.data, "asker-tasks.jsonl");
 const jobsDir = (p) => path.join(stateFor(p.name), "asker");
 
 /** Does this project route board questions to the asker? Yes unless its config says `asker: false`, or
  *  RINGMASTER_ASKER=off (the tests' default, vitest.config.mjs, so a test never starts a Claude). */
 export const askerOn = (p, env = process.env) => p.config?.asker !== false && env.RINGMASTER_ASKER !== "off";
+
+/** Ringmaster's own code (T442): the real path of the installed harness, ${RINGMASTER_HARNESS:-~/.local/share/ringmaster}
+ *  /current (a link to the release `ringmaster sync` put there), or "" when there's none. Read before each call, so a
+ *  sync since is followed. */
+export function harnessDir(env = process.env, home = os.homedir()) {
+  try { return fs.realpathSync(path.join(env.RINGMASTER_HARNESS || path.join(home, ".local", "share", "ringmaster"), "current")); } catch { return ""; }
+}
 
 /** The claude arguments for one answer: a fresh thread (`session` new) or a resumed one (`resume`). The call runs in
  *  the asker's own folder (askerCwd), the project, its data folder and the previews folder added (--add-dir); a fresh
@@ -82,9 +106,13 @@ export const askerOn = (p, env = process.env) => p.config?.asker !== false && en
  *  Respond sees what landed and what was published since. */
 /** A card call (T451, `card` set): CARD-HOST.md in place of ASKER.md, the card's sheet (`sheet`) first in the prompt, and
  *  the reply streamed (stream-json with its partial messages). */
-export function claudeArgs({ session, resume, model, prompt, project = "", data = "", previews = "", git = "", studies = "", card = "", sheet = "" }) {
-  const dirs = [...new Set([project, data, previews].filter(Boolean))];
-  const where = project && !resume ? `The project is at ${project}${data && data !== project ? `; its data folder is ${data}` : ""}. Read them there, giving Read, Grep and Glob a full path.${previews ? ` The studies' pages are in ${previews}, each as <name>/index.html.` : ""}\n\n` : "";
+/** `harness` (T442): Ringmaster's own code, added and named on every turn (a fresh thread's `where` line, a resumed one's
+ *  first line, since a sync moves it), except the bare Ask the PM round. */
+export function claudeArgs({ session, resume, model, prompt, project = "", data = "", previews = "", harness = "", git = "", studies = "", card = "", sheet = "", bare = false }) {
+  const dirs = [...new Set([project, data, previews, harness].filter(Boolean))];
+  const home = harness ? `Ringmaster's own code (the harness this board runs on: core/, bin/, playbook/) is at ${harness}.` : "";
+  const where = project && !resume ? `The project is at ${project}${data && data !== project ? `; its data folder is ${data}` : ""}. Read them there, giving Read, Grep and Glob a full path.${previews ? ` The studies' pages are in ${previews}, each as <name>/index.html.` : ""}${home ? ` ${home}` : ""}\n\n`
+    : home && resume && !bare ? `${home}\n\n` : "";
   return ["-p", ...(resume ? ["--resume", resume] : ["--session-id", session]), "--model", model,
     "--settings", SETTINGS, "--append-system-prompt-file", card ? CARD_PROMPT_FILE : PROMPT_FILE, "--tools", TOOLS, "--strict-mcp-config",
     ...dirs.flatMap(d => ["--add-dir", d]), ...(card ? ["--output-format", "stream-json", "--verbose", "--include-partial-messages"] : ["--output-format", "json"]),
@@ -126,9 +154,9 @@ export function findClaude(env = process.env, home = os.homedir()) {
 const ENV_KEEP = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|TMPDIR|XDG_(CONFIG|DATA|STATE|CACHE|RUNTIME)_(HOME|DIR)|ANTHROPIC_\w+|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_(BEDROCK|VERTEX)|RINGMASTER_\w+)$/;
 /** The environment a call runs in: only ENV_KEEP's, the asker's mark for the guard and the folders it may read
  *  (RINGMASTER_ASKER_ROOTS), never the PM's mark. */
-export function askerEnv(p, env = process.env, previews = previewsDir()) {
+export function askerEnv(p, env = process.env, previews = previewsDir(), harness = harnessDir(env)) {
   const kept = Object.fromEntries(Object.entries(env).filter(([k]) => ENV_KEEP.test(k) && k !== "RINGMASTER_PM"));
-  return { ...kept, RINGMASTER_ASKER: "1", RINGMASTER_PROJECT: p.project, RINGMASTER_ASKER_ROOTS: [p.project, p.data, previews].filter(Boolean).join("\n") };
+  return { ...kept, RINGMASTER_ASKER: "1", RINGMASTER_PROJECT: p.project, RINGMASTER_ASKER_ROOTS: [p.project, p.data, previews, harness].filter(Boolean).join("\n") };
 }
 
 /** Reads claude's stream-json output (T451) as it comes: `push` each chunk, `end` once it closes. Lines are split on
@@ -172,7 +200,7 @@ function throttle(fn, ms) {
  *  leads with the sheet and the git context in full on a fresh session, and on a resumed one with only the parts that
  *  changed since the session was last sent them (nothing when none did); `a.bare` (the Ask the PM round) sends none.
  *  `spawn` is node's (the tests stub it). */
-export function callClaude(p, a, { spawn = nodeSpawn, env = process.env, bin = findClaude(env), timeoutMs = CALL_MS, previews = previewsDir(), sheet = cardSheet, streamMs = STREAM_MS } = {}) {
+export function callClaude(p, a, { spawn = nodeSpawn, env = process.env, bin = findClaude(env), timeoutMs = CALL_MS, previews = previewsDir(), harness = harnessDir(env), sheet = cardSheet, streamMs = STREAM_MS } = {}) {
   return new Promise(resolve => {
     let out = "", err = "", done = false, first = 0;
     const card = a.card ? String(a.card) : "", t0 = Date.now();
@@ -191,7 +219,7 @@ export function callClaude(p, a, { spawn = nodeSpawn, env = process.env, bin = f
         parts = sheetParts(s, git);
         extra = { sheet: before ? changedParts(before, parts) : [s, git].filter(Boolean).join("\n\n") };
       }
-      child = spawn(bin, claudeArgs({ ...a, project: p.project, data: p.data, previews, ...extra }), { cwd: askerCwd(p), env: askerEnv(p, env, previews), stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(bin, claudeArgs({ ...a, project: p.project, data: p.data, previews, harness, ...extra }), { cwd: askerCwd(p), env: askerEnv(p, env, previews, harness), stdio: ["ignore", "pipe", "pipe"] });
     }
     catch (e) { return resolve({ ok: false, text: "", error: String(e.message ?? e) }); }
     const timer = setTimeout(() => { try { child.kill("SIGTERM"); } catch {} end({ ok: false, text: "", error: "timed out" }); }, timeoutMs);
@@ -207,14 +235,19 @@ export function callClaude(p, a, { spawn = nodeSpawn, env = process.env, bin = f
       const session = typeof r?.session_id === "string" ? r.session_id : streamed;
       if (ok && parts) keepSent(p, card, session || a.resume || a.session, parts);
       end({ ok, text, session, error: ok ? "" : (r?.is_error ? String(r.result ?? r.subtype ?? "error") : err.trim().split("\n").at(-1) || (parser && code === 0 ? "no result in the stream" : `exit ${code}`)),
-        ...(card ? { cost: Number(r?.total_cost_usd) || 0 } : {}) });
+        ...(card ? { cost: Number(r?.total_cost_usd) || 0 } : Number(r?.total_cost_usd) > 0 ? { cost: Number(r.total_cost_usd) } : {}) });
     });
   });
 }
 
 /** Runs `fn` holding the data folder's asker lock (one older than a minute is a dead run's, taken over). */
+export const lockDir = (p) => path.join(p.data, ".asker.lock");
+/** Whether another run holds the asker's lock now (not a stale one). */
+export function lockHeld(p) {
+  try { return Date.now() - fs.statSync(lockDir(p)).mtimeMs <= 60_000; } catch { return false; }
+}
 export function withLock(p, fn) {
-  const lock = path.join(p.data, ".asker.lock");
+  const lock = lockDir(p);
   fs.mkdirSync(p.data, { recursive: true });
   const until = Date.now() + 10_000;
   for (;;) {
@@ -271,7 +304,7 @@ export function replyAsk(p, text, id = "", at = new Date().toISOString()) {
 // line is taken off before the answer is read for an ask or saved, the kind kept on the answer (question-answers.json,
 // this script's file: questions.json is the board server's) and logged as {kind: "question", status}. A Make an idea, a
 // Make a task and an Assess aren't the designer's questions: none is tagged.
-export const KIND_ASK = "\n\n(For the record, not shown to the designer: unless your reply is an `Ask the PM:` line, end it with one last line, `Kind: status` if the designer's question is about what's happening, whether something landed or where it went, else `Kind: other`.)";
+export const KIND_ASK = "\n\n(For the record, not shown to the designer: unless your reply is an `Ask the PM:` line, end it with one last line (after a `Make a task:` line, when you make one), `Kind: status` if the designer's question is about what's happening, whether something landed or where it went, else `Kind: other`.)";
 const KIND_LINE = /\n?[ \t]*\**kind\**[ \t]*:[ \t]*\**[ \t]*(status|other)[ \t*.]*\s*$/i;
 /** A reply's `Kind:` line taken off: { text, kind } (kind "" when it has none). */
 export function kindOf(text) {
@@ -286,6 +319,46 @@ function designers(p, id) {
 
 /** An ask in a reply: the question after `Ask the PM:`, or "". */
 export const askOf = (text) => ASK_LINE.exec(String(text ?? ""))?.[1] ?? "";
+
+/** The longest task the settle pass takes (a to-do's cap, actions.mjs MAX.todo). */
+const TASK_MAX = 2000;
+/** A reply's `Make a task:` line (T442), its last line or its only one, taken off: { text, task } (task "" with none, or
+ *  one longer than a to-do may be: its line is left in the answer, never said as added). */
+export function taskOf(text) {
+  const s = String(text ?? ""), m = TASK_LINE.exec(s);
+  return m && m[1].trim() && m[1].trim().length <= TASK_MAX ? { text: s.slice(0, m.index).trimEnd(), task: m[1].trim() } : { text: s, task: "" };
+}
+/** What the shown answer says in place of the line. */
+export const addedLine = (task) => `Added to your To do: ${task}`;
+/** A task for the board's settle pass to move to To do: { at, text, thread, card? }. */
+const appendTask = (p, line) => withLock(p, () => { fs.mkdirSync(p.data, { recursive: true }); fs.appendFileSync(tasksFile(p), JSON.stringify(line) + "\n"); });
+/** The tasks waiting for the settle pass. */
+export function pendingTasks(p) {
+  try { return fs.readFileSync(tasksFile(p), "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); }
+  catch { return []; }
+}
+/** Takes the waiting tasks under the asker's lock, `fn` given them while the lock is held (the settle pass's write of
+ *  To do, which empties the file itself straight after it), then empties the file: a task is taken once. */
+export function takeTasks(p, fn) {
+  return withLock(p, () => {
+    const all = pendingTasks(p);
+    if (!all.length) return fn([]);
+    const r = fn(all);
+    try { fs.rmSync(tasksFile(p), { force: true }); } catch {}
+    return r;
+  });
+}
+/** Moves thread `from`'s session to `to` (T442: an Ask thread's to the To do card it made, so the card's chat starts
+ *  with the thread), under the asker's lock. False when `from` has none or `to` has one. */
+export function rekeySession(p, from, to) {
+  return withLock(p, () => {
+    const all = record(sessionsFile(p));
+    if (!all[from] || all[to]) return false;
+    const { [from]: s, ...rest } = all;
+    writeJson(sessionsFile(p), { ...rest, [to]: { ...s, from } });
+    return true;
+  });
+}
 
 /**
  * One job, start to end: `job` is { id: the question the answer is for, thread: its thread's first question, text: what
@@ -333,6 +406,8 @@ export async function answer(p, job, deps = {}) {
       if (r.ok && r.text) {
         const session = r.session || a.resume || a.session;
         if (!kept || kept.session !== session || card) { kept = { session, model, at: now(), ...(card ? { total } : {}) }; keepSession(p, job.thread, session, model, kept.at, card ? { total } : {}); }
+        // a question's session keeps its running total too (T442 round 1): a card it moves to counts only its own spend
+        if (!card && Number(r.cost) > 0 && kept.total !== Number(r.cost)) { kept = { ...kept, total: Number(r.cost) }; keepSession(p, job.thread, kept.session, model, kept.at, { total: kept.total }); }
         return r.text;
       }
       log(`${job.id}: try ${t} failed: ${r.error || "an empty reply"}`);
@@ -362,10 +437,29 @@ export async function answer(p, job, deps = {}) {
     let second = await turn(then + ask, undefined, true);
     if (!second) return failed();
     if (tag) { const k = kindOf(second); second = k.text; kind = k.kind || kind; }
-    // one round only: a second ask is answered as it stands, the ask line said plainly
-    text = askOf(second) ? second.replace(ASK_LINE, (_, q) => `I couldn't check this with the PM: ${q}`) : second;
+    // one ask per question (T442): a second is refused, and it answers with what it has
+    const again = askOf(second);
+    if (again) {
+      log(`${job.id}: a second ask refused: ${again}`);
+      let third = await turn(`You've had this question's one ask of the PM; "${again}" can't be asked. Answer the designer now with what you have, saying what you couldn't check.` + ask, undefined, true);
+      if (!third) return failed();
+      if (tag) { const k = kindOf(third); third = k.text; kind = k.kind || kind; }
+      second = askOf(third) ? third.replace(ASK_LINE, (_, q) => `I couldn't check this with the PM: ${q}`) : third;
+    }
+    text = second;
   }
-  if (card) { saveHost(p, card, { at: now(), from: "host", text, model, ...money(spent) }); return text; }
+  // Make a task (T442): on a designer's question or a card turn, at most one, its line taken off and the task recorded
+  let task = "";
+  if (tag || card) ({ text, task } = taskOf(text));
+  // a Kind line put before the task line instead of after it
+  if (task && tag && !kind) { const k = kindOf(text); text = k.text; kind = k.kind; }
+  if (task) {
+    appendTask(p, { at: now(), text: task, thread: job.thread, ...(card ? { card } : {}) });
+    log(`${job.id}: made a task: ${task}`);
+    // a card's line is shown with it after its builder's note is taken off (card-chat.mjs appendLine)
+    if (!card) text = [text, addedLine(task)].filter(Boolean).join("\n\n");
+  }
+  if (card) { saveHost(p, card, { at: now(), from: "host", text, model, ...money(spent), ...(task ? { task } : {}) }); return text; }
   saveAnswer(p, job.id, text, kept?.session ?? "", now(), kind);
   if (kind) append(p.data, { kind: "question", id: job.id, thread: job.thread, status: kind === "status" });
   return text;

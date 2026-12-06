@@ -7,7 +7,7 @@ import type { Paths } from './paths'
 // commands, and the PM isn't woken; it hears on its next turn, in one digest line.
 //
 //   "Merge" on a merge decide (one with a recorded branch: its own, or its paired look's, whose "Good" comes in the same
-//           batch), or "Good" on a look with a `branch` and no `for`      ringmaster merge <branch> <id> --expect …
+//           batch; never a review send-back's, marked sendBack, T485), or "Good" on a look with a `branch` and no `for`      ringmaster merge <branch> <id> --expect …
 //   "Good" on a look with no `branch` and no `for`                         ringmaster answer <id> --expect Good
 //   "Done" on a run item marked `"routine": true` (D-T85run)               ringmaster answer <id> --expect Done
 //
@@ -54,7 +54,7 @@ export function routines(bells: Bell[], q: Queue): { acts: Act[]; rest: Bell[] }
   for (const [id, text] of said) {
     if (done.has(id)) continue
     const decide = decides.find(d => d.id === id), look = looks.find(l => l.id === id), run = runs.find(r => r.id === id)
-    if (decide && text === 'Merge') {
+    if (decide && text === 'Merge' && decide.sendBack !== true) { // a review send-back (T485) never merges, even on own words
       const pair = looks.find(l => l.for === id)
       if (pair && said.get(pair.id) !== 'Good') continue
       const branch = str(decide.branch) && str(decide.head) ? str(decide.branch) : pair && str(pair.branch) && str(pair.verifiedAt) ? str(pair.branch) : ''

@@ -124,7 +124,7 @@ describe("each command adds its line, with its kind", () => {
     write(dir + "/sessions/9000000.json", { pid: process.pid, cwd: repo + "-team/eng1", procStart: start });
     expect(run("reply", ["eng1", "yes, go on"]).code).toBe(0);
     expect(fs.existsSync(data("pm-log.json"))).toBe(false);
-    const r = run("reply", ["--back", "eng1", "the rim is grey in light\nand more"]);
+    const r = run("reply", ["--back", "--why", "review", "eng1", "the rim is grey in light\nand more"]);
     expect(r.code, r.err).toBe(0);
     expect(log()).toMatchObject([{ text: "Sent eng1's work back: the rim is grey in light", kind: "back" }]);
   });

@@ -6,7 +6,8 @@
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { canStop, CardChat, chatMessages, draftButtons, openDraft, pickCode, type CardAction, type ChatBrief, type ChatLine } from "../board/src/ly1/CardChat";
+import { canStop, CardChat, chatMessages, draftButtons, firstWords, isMessage, openDraft, pickCode, type CardAction, type ChatBrief, type ChatLine } from "../board/src/ly1/CardChat";
+import type { CardHistoryEntry } from "../core/types";
 import { CARD_DELTA, cardDeltaOf, lostLine, passDelta } from "../board/src/connection";
 import fixture from "../board/e2e/fixture/card-chats.json";
 
@@ -14,19 +15,26 @@ import fixture from "../board/e2e/fixture/card-chats.json";
 
 const briefs = fixture.briefs as Record<string, ChatBrief>;
 const lines = fixture.lines as unknown as Record<string, ChatLine[]>;
+const history = fixture.history as unknown as Record<string, CardHistoryEntry[]>;
 const brief = (over: Partial<ChatBrief> = {}): ChatBrief => ({ n: 1, lastAt: "", waiting: false, ...over });
 
 describe("the thread (T453 step 1-2)", () => {
-  it("the designer's messages and notes on the right, the host's on the left under Host", () => {
-    const m = chatMessages(lines.B3!, briefs.B3);
-    expect(m.map(x => x.from)).toEqual(["you", "pm", "you", "pm", "you"]);
-    expect(m.filter(x => x.from === "pm").every(x => x.label === "Host")).toBe(true);
+  it("the designer's messages and notes on the right, the host's on the left under Host, the PM's (T503) under PM", () => {
+    const m = chatMessages(lines.B3!, briefs.B3).filter(isMessage);
+    expect(m.map(x => x.from)).toEqual(["you", "pm", "you", "pm", "you", "pm"]);
+    expect(m.filter(x => x.from === "pm").map(x => x.label)).toEqual(["Host", "Host", "PM"]);
   });
   it("a message waiting: the host's turn waits, with the words streamed so far once they come", () => {
     expect(chatMessages(lines.T6!, briefs.T6).at(-1)).toMatchObject({ from: "pm", label: "Host", waiting: true, text: "" });
     expect(chatMessages(lines.T6!, briefs.T6, "B5 is on its last").at(-1)).toMatchObject({ waiting: true, text: "B5 is on its last" });
     // answered: no waiting turn
     expect(chatMessages(lines.B3!, briefs.B3).some(x => x.waiting)).toBe(false);
+  });
+  // T444: the host waiting on the PM's reply to its ask
+  it("the host asking the PM: its waiting turn says so, the words it streamed (its ask) not shown", () => {
+    const l: ChatLine[] = [{ at: "1", from: "you", text: "a" }];
+    expect(chatMessages(l, brief({ waiting: true, asking: true }), "Ask the PM: is it").at(-1)).toMatchObject({ waiting: true, asking: true, text: "" });
+    expect(chatMessages(l, brief({ waiting: true })).at(-1)?.asking).toBeUndefined();
   });
   it("a note after the designer's message doesn't hide the host's turn", () => {
     const l: ChatLine[] = [{ at: "1", from: "you", text: "a" }, { at: "2", from: "note", text: "n", status: "held" }];
@@ -35,6 +43,49 @@ describe("the thread (T453 step 1-2)", () => {
   });
   it("a failed host turn says so", () => {
     expect(chatMessages([{ at: "1", from: "you", text: "a" }, { at: "2", from: "host", text: "", failed: true }], brief()).at(-1)?.text).toMatch(/couldn't answer/);
+  });
+});
+
+// T503: one thread that follows the card: its history as event lines through it, the PM's replies as bubbles
+describe("the card's history on the thread (T503)", () => {
+  it("events merged in by time, each list in its own order; the filed entry is the first message's, not an event", () => {
+    const m = chatMessages(lines.B3!, briefs.B3, "", firstWords("B3", history.B3!), history.B3!);
+    expect(m[0]).toMatchObject({ from: "you", key: "filed-B3", text: "The settings page, grouped and searchable" });
+    expect(m.filter(x => x.from === "event").map(x => (x as { kind: string }).kind)).toEqual(["taken", "started", "question", "answer", "asked"]);
+    // every event of the morning before the afternoon's chat
+    const at = m.slice(1).map(x => x.at);
+    expect(at).toEqual([...at].sort());
+    expect(m.at(-1)).toMatchObject({ from: "pm", label: "PM" });
+  });
+  it("the history's filed words stand in for the sheet's own; another card's never", () => {
+    expect(firstWords("T6", history.T6!, { id: "T6", text: "older words", at: "1" })?.text).toBe("Drag and drop between To do and Queued");
+    expect(firstWords("T6", [], { id: "T6", text: "its own", at: "1" })?.text).toBe("its own");
+    expect(firstWords("T6", [], { id: "T7", text: "another's", at: "1" })).toBeNull();
+  });
+  it("a PM reply after the host's draft leaves the draft open, and makes no host turn wait", () => {
+    const l: ChatLine[] = [{ at: "1", from: "you", text: "a" }, { at: "2", from: "host", text: "b", draft: "do x" }, { at: "3", from: "pm", text: "seen" }];
+    expect(openDraft(l)).toMatchObject({ text: "do x" });
+    expect(chatMessages(l, null).some(x => isMessage(x) && x.waiting)).toBe(false);
+  });
+  it("an open item with no time (asked, waiting on the designer) stays after every dated message", () => {
+    const l: ChatLine[] = [{ at: "2026-12-05T10:00:00.000Z", from: "you", text: "a" }, { at: "2026-12-05T10:01:00.000Z", from: "host", text: "b" }];
+    const h: CardHistoryEntry[] = [{ at: "2026-12-05T09:00:00.000Z", kind: "taken", text: "" }, { at: "", kind: "asked", text: "Cream?" }];
+    expect(chatMessages(l, null, "", null, h).map(x => x.from === "event" ? `event:${(x as { kind: string }).kind}` : x.from)).toEqual(["event:taken", "you", "pm", "event:asked"]);
+  });
+  it("lines from the card's old id (was, before a rename) are shown but never acted on: no draft from them, no wait", () => {
+    const l: ChatLine[] = [{ at: "1", from: "you", text: "a", was: "T9" }, { at: "2", from: "host", text: "b", draft: "do x", was: "T9" }];
+    expect(chatMessages(l, null).filter(isMessage).map(m => m.text)).toEqual(["a", "b"]);
+    expect(openDraft(l)).toBeNull();
+    expect(chatMessages([{ at: "1", from: "you", text: "a", was: "T9" }], null).some(x => isMessage(x) && x.waiting)).toBe(false);
+    // the new id's own draft still opens
+    expect(openDraft([...l, { at: "3", from: "host", text: "c", draft: "do y" }])).toMatchObject({ text: "do y" });
+  });
+  it("a PM reply landing while the host answers keeps the host's turn: Waiting for the Host, then the words streamed so far", () => {
+    const l: ChatLine[] = [{ at: "1", from: "you", text: "where is it?" }, { at: "2", from: "pm", text: "I'll look too" }];
+    expect(chatMessages(l, { n: 2, lastAt: "2", waiting: true }).at(-1)).toMatchObject({ key: "host-waiting", label: "Host", waiting: true, text: "" });
+    expect(chatMessages(l, { n: 2, lastAt: "2", waiting: true }, "It is on step 2").at(-1)).toMatchObject({ key: "host-waiting", text: "It is on step 2" });
+    // with no brief yet, the lines alone say it waits
+    expect(chatMessages(l, null).at(-1)).toMatchObject({ key: "host-waiting" });
   });
 });
 
@@ -91,9 +142,11 @@ describe("the chat in a sheet (DOM)", () => {
     host = document.createElement("div"); document.body.append(host); root = createRoot(host); sent = [];
     vi.stubGlobal("fetch", vi.fn(async (u: string) => {
       const id = new URL(u, "http://x").searchParams.get("id")!;
-      return { json: async () => ({ ok: true, id, lines: lines[id] ?? [] }) } as Response;
+      return { json: async () => ({ ok: true, id, lines: lines[id] ?? [], history: history[id] ?? [] }) } as Response;
     }));
     vi.stubGlobal("requestAnimationFrame", (f: () => void) => setTimeout(f, 0));
+    // jsdom has no matchMedia (the first bubble's image thumb asks where it opens)
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {} }));
   });
   afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
   const doAct = async (a: CardAction) => { sent.push(a); return true; };
@@ -115,6 +168,83 @@ describe("the chat in a sheet (DOM)", () => {
     expect(host.querySelector("[data-card-chat-foot] textarea")).toBeTruthy();
     expect(host.querySelector("[data-note-mark='sent']")?.textContent).toContain("Sent");
   });
+  // T482: a Task or Idea card's chat starts with the words (and images) it was filed with, the designer's
+  const drawFiled = async (id: string, filed: { id: string; text: string; images?: string[]; at: string }) => {
+    await act(async () => { root.render(createElement(CardChat, { ids: [id], chats: briefs, act: doAct, filed }, createElement("p", null, "details"))); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+  };
+  it("T482: a card with no lines yet: the filed words and images are the first bubble, the designer's; no wait, no 'Nothing yet'", async () => {
+    await drawFiled("T99", { id: "T99", text: "Split the settings page", images: ["attachments/a.png"], at: "2026-12-05T10:00:00Z" });
+    const first = host.querySelector("[data-card-chat-list] [data-message]")!;
+    expect(first.getAttribute("data-message")).toBe("you");
+    expect(first.getAttribute("data-message-id")).toBe("filed-T99");
+    expect(first.textContent).toContain("Split the settings page");
+    expect(first.querySelector("img")?.getAttribute("src")).toContain("a.png");
+    expect(host.querySelector("[data-thread-waiting]")).toBeNull();
+    expect(host.textContent).not.toContain("Nothing yet");
+  });
+  it("T482: a card with lines: the filed words first, then the thread", async () => {
+    await drawFiled("T41", { id: "T41", text: "the words it was filed with", at: "2026-12-01T10:00:00Z" });
+    const ids = [...host.querySelectorAll("[data-card-chat-list] [data-message]")].map(m => m.getAttribute("data-message-id"));
+    expect(ids[0]).toBe("filed-T41");
+    expect(ids.length).toBe(1 + chatMessages(lines.T41!, briefs.T41).length);
+  });
+  it("T482: the filed words are another card's: not shown", async () => {
+    await drawFiled("T41", { id: "T7", text: "elsewhere", at: "2026-12-01T10:00:00Z" });
+    expect(host.textContent).not.toContain("elsewhere");
+  });
+  // T503: the same thread in every window
+  const shown = () => [...host.querySelectorAll("[data-card-chat-list] [role='listitem']")].map(li => {
+    const m = li.querySelector("[data-message]"), e = li.querySelector("[data-event]");
+    return m ? `${m.getAttribute("data-message")}:${m.getAttribute("data-message-id")}` : `event:${e?.getAttribute("data-event")}`;
+  });
+  it("T503: the member window (no filed words passed) shows the card's filed words, its history as event lines and the PM's reply", async () => {
+    await draw(["B3", "B4"]);
+    const list = host.querySelector("[data-card-chat-list]")!;
+    expect(list.querySelector("[data-message]")?.getAttribute("data-message-id")).toBe("filed-B3");
+    expect(list.querySelector("[data-message]")?.textContent).toContain("The settings page, grouped and searchable");
+    expect([...list.querySelectorAll("[data-event]")].map(e => e.getAttribute("data-event"))).toEqual(["taken", "started", "question", "answer", "asked"]);
+    // event lines aren't bubbles
+    expect(list.querySelector("[data-event] [data-message]")).toBeNull();
+    expect([...list.querySelectorAll("[data-message='pm'] .font-medium")].map(x => x.textContent)).toEqual(["Host", "Host", "PM"]);
+    // a cut line opens to its whole text
+    const asked = list.querySelector("[data-event='asked'] details")!;
+    expect(asked.querySelector("[data-event-more]")).toBeTruthy();
+    expect(asked.textContent).toContain("at the cost of a few more results");
+  });
+  it("T503: the queued window (filed words passed), the member window and the Completed window show the same thread", async () => {
+    await drawFiled("T41", { id: "T41", text: "Settings sections collapse and remember their state", at: "2026-01-14T14:50:00.000Z" });
+    const queued = shown();
+    await draw(["T41"]);
+    expect(shown()).toEqual(queued);
+    await act(async () => { root.render(createElement(CardChat, { ids: ["T41"], chats: briefs, act: doAct }, createElement("p", null, "stats"))); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(shown()).toEqual(queued);
+    expect(queued[0]).toBe("you:filed-T41");
+    expect(queued.filter(x => x.startsWith("event:"))).toEqual(["event:taken", "event:started", "event:done", "event:back", "event:done", "event:look", "event:merged"]);
+  });
+  it("T503: an event line's words never repeat its label", async () => {
+    for (const id of ["B3", "T41", "T6"]) {
+      await draw([id]);
+      for (const e of host.querySelectorAll("[data-event]")) {
+        const [label, words] = [...e.querySelectorAll("span > span")].map(x => (x.textContent ?? "").trim());
+        expect(label).toBeTruthy();
+        expect(words.toLowerCase().startsWith(label!.toLowerCase())).toBe(false);
+      }
+    }
+    await draw(["T6"]);
+    expect(host.querySelector("[data-event='decide']")?.textContent).toContain("lands? Yes, hold it");
+  });
+  it("T503: the history is fetched again on a new board state while the chat stays open: a merge shows with no new chat line", async () => {
+    await draw(["B3"]);
+    expect(host.querySelector("[data-event='merged']")).toBeNull();
+    const was = history.B3!;
+    history.B3 = [...was, { at: "2026-01-15T15:00:00.000Z", kind: "merged", text: "" }];
+    try {
+      await draw(["B3"], { ...briefs });
+      expect(host.querySelector("[data-event='merged']")?.textContent).toContain("Merged");
+    } finally { history.B3 = was; }
+  });
   it("the reply streams in: the thinking mark, then the words as they grow", async () => {
     await draw(["T6"]);
     expect(host.querySelector("[data-thread-waiting]")?.textContent).toContain("Waiting for the Host");
@@ -124,6 +254,11 @@ describe("the chat in a sheet (DOM)", () => {
     // another card's words don't land here
     await act(async () => { passDelta({ type: "card-chat-delta", id: "T4", text: "elsewhere" }, window); });
     expect(host.textContent).not.toContain("elsewhere");
+  });
+  it("T444: while the host asks the PM, its turn and the input say Asking the PM", async () => {
+    await draw(["T6"], { ...briefs, T6: { ...briefs.T6!, asking: true } });
+    expect(host.querySelector("[data-thread-waiting]")?.textContent).toContain("Asking the PM");
+    expect(host.querySelector("[data-card-chat-foot] textarea")?.getAttribute("placeholder")).toBe("The host is asking the PM…");
   });
   it("a scope draft with no member: flagged, Add to card sends it as a scope note", async () => {
     await draw(["T4"]);

@@ -12,9 +12,9 @@
 // with a `tree`), each person's `now`, whether the board is stale (over 15 minutes), the designer's answers waiting
 // (decisions-answers.json; not those the doorbell already rang, STATE/bell-rung.json and bell-cleared.json), the watchdog's alarms (watch.json runs), and the PC's jobs (heavy-times.jsonl's last 5 lines, pc-down),
 // and the held cards that can start (T125, `canStart`): one line each, kept in the snapshot so it rings once per state;
-// the asker's open asks to the PM (T339, asker-asks.jsonl: a line, which rings, per new ask),
+// the asker's open asks to the PM (T339, asker-asks.jsonl: a line, which rings, per new ask the doorbell hasn't rung, T444),
 // and the open release PRs' checks (T309, `publishing`): a line, which rings, when they pass or fail; the same for the
-// open merge PRs on the dev repo (T321, `pulls`).
+// open merge PRs on the dev repo (T321, `pulls`), with CodeRabbit's open findings on each (T486).
 // A watched change (T374, D-T374) whose week is up is compared here (core/metrics.mjs, loaded only then), its result kept
 // as a `watch-result` event so it's shown once: a worse one is a line that rings ("watch: T374 back conflict: worse,
 // …"); better, same and too few go to the log only.
@@ -24,6 +24,7 @@
 // with no live member on its branch (watch.json people) and no commit, progress or done on the card since rings once
 // per send-back, "alarm: <card> sent back <n>m ago and nobody is on it: resume its member (<member>, <branch>)".
 // A parked member, a card waiting on the designer (an open decide, look or run naming it) or a finished card doesn't.
+// Once a day it raises the flaky test files (T490, core/flaky.mjs) as one To do item.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -33,7 +34,7 @@ import { leadingCodes } from "./board/progress.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { blockerDone, finishedCodes } from "./tiers.mjs";
 import { prChecks } from "./publish.mjs";
-import { pollChecks } from "./pr.mjs";
+import { GH_CALL_MS, pollChecks } from "./pr.mjs";
 import { openAsks } from "./asker.mjs";
 import { dueWatches, readEvents } from "./metrics-events.mjs";
 
@@ -90,7 +91,7 @@ export function publishing(gh = process.env.RINGMASTER_GH || "gh") {
   for (const [v, r] of Object.entries(readJson(`${STATE}/publishing.json`, {}) ?? {})) {
     let c = { state: "unknown", failed: [] };
     // the checks its publish waits for (T398, stored by release publish); a record from before has none: the two
-    try { c = prChecks(gh, r.repo, r.pr, Array.isArray(r.required) ? r.required : undefined); } catch {}
+    try { c = prChecks(gh, r.repo, r.pr, Array.isArray(r.required) ? r.required : undefined, GH_CALL_MS); } catch {}
     out[v] = { pr: r.pr, url: r.url, state: c.state, failed: c.failed.map(f => f.name) };
   }
   return out;
@@ -217,9 +218,10 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
     if (a.answers?.[id] === text || rang.cleared.includes(id) || rang.rung[id] === String(text).trim()) continue;
     out.push(`answered ${id}: ${cut(text)}`);
   }
-  // the asker's one-line ask (T339): once per ask; it has no time, so it rings whenever it's new (the asker waits 30 min)
+  // the asker's one-line ask (T339): once per ask; it has no time, so it rings whenever it's new (the asker waits 30 min).
+  // One the doorbell has rung already (T444: bell-rung.json's "ask <id> <at>") was the PM's then: this is the fallback
   for (const [key, text] of Object.entries(b.asks ?? {})) {
-    if (key in (a.asks ?? {})) continue;
+    if (key in (a.asks ?? {}) || `ask ${key}` in rang.rung) continue;
     const id = key.split(" ")[0];
     out.push(`asker question: ${id}: ${cut(text)} (answer: ringmaster reply asker ${id} "<answer>")`);
   }
@@ -248,6 +250,13 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
     if (was?.state === x.state && (!was.head || !x.head || was.head === x.head)) continue;
     if (x.state === "pass") out.push(`pr ${br}: PR #${x.pr}'s checks passed (${x.url}): it merges on the designer's answer`);
     if (x.state === "fail") out.push(`pr ${br}: PR #${x.pr}'s checks failed (${x.failed.join(", ")}; ${x.url}): back to its member`);
+  }
+  // CodeRabbit's open findings the PM hasn't seen (T486; one project's PR #5 had two nobody read): one line per PR whose
+  // findings grew since the last snapshot, naming each new one
+  for (const [br, x] of Object.entries(b.pulls ?? {})) {
+    const seen = new Set((a.pulls?.[br]?.findings ?? []).map(f => f.id));
+    const fresh = (x.findings ?? []).filter(f => !seen.has(f.id));
+    if (fresh.length) out.push(`pr ${br}: PR #${x.pr}: ${fresh.length} new CodeRabbit finding${fresh.length === 1 ? "" : "s"}: ${fresh.map(f => cut(f.text, 140)).join("; ")} (${x.url}; ringmaster pr status ${br})`);
   }
   return out;
 }
@@ -390,4 +399,6 @@ if (isMain(import.meta.url)) {
   const out = checkin(Date.now(), { ring, watch: await watchLines(DATA, PROJECT) });
   if (ring) tallyRun(`${STATE}/checkin-runs.json`, out.length > 0);
   if (out.length) console.log(out.join("\n"));
+  // T490: flaky test files raised as one To do item, at most once a day; never fails the check-in
+  try { await (await import("./flaky.mjs")).run(PROJECT, { state: process.env.HEAVY_STATE || STATE }); } catch (e) { console.error(e.message); }
 }

@@ -46,7 +46,7 @@ import { noticesFor } from '../notices';
 import { fits, IdeaActions, Thumbs, TodoFields } from './TodoDialog';
 import { DialogBody } from '../dialog';
 import { BrainstormMakes, FromQuestion, PickMark, QuestionActions } from './QuestionActions';
-import { CardChat, type CardAct, type ChatBrief } from './CardChat';
+import { CardChat, type CardAct, type ChatBrief, type Filed } from './CardChat';
 import { QuestionThread } from './QuestionThread';
 import { lastOf } from '../apply.mjs';
 import { PmStrip } from './PmLog';
@@ -574,12 +574,15 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // the card chats (T453): their briefs on the state, their actions the board's
   const chats = state.cardChats as Record<string, ChatBrief> | undefined;
   const cardAct: CardAct = a => board.act(a as unknown as BoardAction);
+  // a Task or Idea card's own words, its chat's first message (T482)
+  const filedOf = (t: Todo): Filed => ({ id: t.id!, text: t.text, images: t.images, at: t.at });
   const shownAssessment = shownNote ? m.assessmentOf(shownNote.id!) : undefined;
   const assessing = !!shownAssessment && !shownAssessment.answer;
   const noteDialog = shownNote && (
     <StatusCardDialog id={'note-' + shownNote.id} open={noteHeld.open} onClose={closeNote} number={shownNote.id} kind={{ label: <StatusLabel status="todo" /> }}
       title={shownNote.text.split('\n')[0]} markers={[{ icon: Clock, label: <RelativeTime at={shownNote.at} />, title: 'parked ' + formatSpan(secondsSince(shownNote.at)) + ' ago' }]}>
       <CardChat key={'chat-' + shownNote.id} ids={[shownNote.id!]} chats={chats} act={cardAct} narrow={narrow} bodyClass="space-y-sm"
+        filed={filedOf(shownNote)}
         footer={noteHeld.gone ? <div data-dialog-actions><GoneNote why={ideaGone(shownNote, state)} /></div> : <IdeaActions ok={fits(draft) && !noteBusy} assessing={assessing} queue={() => noteAct(() => void m.queue(shownNote.id!, null))}
         assess={() => noteAct(() => void m.assess(shownNote.id!))} start={() => noteAct(() => void m.start(shownNote.id!))} drop={() => noteAct(() => void m.drop(shownNote.id!))} />}>
       <fieldset disabled={noteHeld.gone} className="contents">
@@ -656,7 +659,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const ticketDialog = shownTicket && (
     <StatusCardDialog id={'ticket-' + shownTicket.id} open={ticketHeld.open} onClose={() => setOpenTicket(null)} number={ticketNumber(shownTicket)} kind={{ label: <StatusLabel status="queued" /> }}
       title={shownTicket.text.split('\n')[0]} markers={[{ icon: Clock, label: <RelativeTime at={shownTicket.at} />, title: 'queued ' + formatSpan(secondsSince(shownTicket.at)) + ' ago' }]}>
-      <CardChat key={'chat-' + shownTicket.id} ids={[shownTicket.id!]} chats={chats} act={cardAct} narrow={narrow}
+      <CardChat key={'chat-' + shownTicket.id} ids={[shownTicket.id!]} chats={chats} act={cardAct} narrow={narrow} filed={filedOf(shownTicket)}
         footer={ticketHeld.gone ? <div data-dialog-actions><GoneNote why={ticketGone(shownTicket, state)} /></div> : (
       <div className="flex flex-wrap gap-3xs" data-dialog-actions>
         <Button size="sm" variant="primary" onClick={() => { setOpenTicket(null); void m.nudge(shownTicket.id!); }}>Nudge</Button>

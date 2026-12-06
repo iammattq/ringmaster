@@ -72,17 +72,19 @@ More: [A day with it](https://github.com/iammattq/ringmaster/blob/main/docs/day.
 
 ## The usual moves
 
-**Ask, make a task or save an idea.** The round button at the bottom right opens the add menu, on Ask:
+**Ask, make a task or save an idea.** The round button at the bottom right opens the + window: one box with tabs
+at the top. Type, pick a tab, send. It opens on the tab you used last.
 
 - **Ask** asks the PM about the work (the box at the top of Ideas does too). It answers in Your work and doesn't act
   on it; once you've read the answer it folds to one line. Reply, and at your third message the thread becomes a
   brainstorm, in Brainstorms: make ideas and tasks from any answer there.
-- **New task** goes straight to Queued, for the PM to brief.
-- **Save for later** parks an idea in Later. Open the idea for **Queue** (to Queued), **Assess** (the PM's first read on
+- **Task** goes straight to Queued, for the PM to brief.
+- **Idea** parks it in Later. Open the idea for **Queue** (to Queued), **Assess** (the PM's first read on
   whether it's doable; the answer shows on the card), **Start** (tell the PM to start it now) or **Drop**.
 
-Paste a screenshot into any of them to attach it. A draft keeps through a close or a reload until it's sent. You can
-also just tell the PM in its terminal. Either way it proposes the task and waits for your go before a member starts.
+Paste a screenshot to attach it. Each tab keeps its own draft through a close or a reload until it's sent; switching
+to a tab with nothing in it takes what you typed along. A task or idea's chat starts with the words you filed it with.
+You can also just tell the PM in its terminal. Either way it proposes the task and waits for your go before a member starts.
 
 **Answer a decide.** Open it from Your work, read the options, pick or write, Send.
 

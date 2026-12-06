@@ -15,15 +15,20 @@ const state = {
       T87: { stage: "building" as const, who: "eng2", step: 1, steps: 3 },
       T88: { stage: "review" as const, who: "eng3" }, T89: { stage: "you" as const, who: "eng4" },
       T90: { stage: "merged" as const, who: "eng1" },
+      T93: { stage: "checks" as const, who: "eng6", checks: { state: "running" as const, failed: [], pending: ["Test suite"] } },
       T91: { stage: "briefed" as const },
       T92: { stage: "briefed" as const, who: "eng5" },
     },
-    started: [{ id: "T87", text: "", at: "t" }, { id: "T88", text: "", at: "t" }, { id: "T89", text: "", at: "t" }, { id: "T91", text: "", at: "t" }],
+    started: [{ id: "T93", text: "", at: "t" }, { id: "T87", text: "", at: "t" }, { id: "T88", text: "", at: "t" }, { id: "T89", text: "", at: "t" }, { id: "T91", text: "", at: "t" }],
     members: { eng5: ["T92"] },
   },
 };
 
 describe("each card's state (waitingFor)", () => {
+  it("in checks while its PR's checks run (T494)", () => {
+    expect(waitingFor(["T93"], state)).toEqual([{ id: "T93", state: "checks", who: "eng6" }]);
+    expect(waitingFor(["T93"], state).map(waitWord)).toEqual(["in checks"]);
+  });
   it("queued or held on the queue; in progress with its member; in review (Review or For you); merged", () => {
     expect(waitingFor(["T30", "T31", "T87", "T88", "T89", "T90"], state)).toEqual([
       { id: "T30", state: "queued" }, { id: "T31", state: "held" },

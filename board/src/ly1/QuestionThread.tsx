@@ -18,6 +18,7 @@ import { fits, Thumbs } from './TodoDialog';
 /** One message in the thread: the designer's (`you`) or the PM's; a PM turn not answered yet is `waiting` (its `text`, when
  *  any, the words streamed so far: T453). `label` names the left side when it isn't the PM (a card chat's "Host"). */
 export type Message = { key: string; from: 'you' | 'pm'; at: string; text: string; images?: string[]; waiting?: boolean; label?: string
+  /** a waiting turn whose answerer has asked the PM and waits on the reply (T444) */ asking?: boolean
   /** an answer's question (the thread's first, or the response it answers) */ of?: BoardQuestion };
 
 /** The thread, oldest first: the question, its answer (or the wait for it), then each response and its answer. */
@@ -71,7 +72,7 @@ export function Bubble({ m, respond, makes, task }: { m: Message; respond?: (tex
       </p>
       {/* a waiting turn shows the thinking mark until its first words arrive, then the words as they grow (T453) */}
       {m.waiting && !m.text
-        ? <p className="type-body-sm m-0 text-[var(--color-text-muted)]"><ThinkingMark />Waiting for the {m.label ?? 'PM'}</p>
+        ? <p className="type-body-sm m-0 text-[var(--color-text-muted)]"><ThinkingMark />{m.asking ? 'Asking the PM' : `Waiting for the ${m.label ?? 'PM'}`}</p>
         : <div data-streaming={m.waiting || undefined}><Answer text={m.text} respond={m.waiting ? undefined : respond} task={task} /></div>}
       {!m.waiting && makes?.(m)}
     </div>

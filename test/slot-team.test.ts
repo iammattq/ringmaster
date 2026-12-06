@@ -57,7 +57,7 @@ describe("ringmaster team gives a pool member's tasks to its one slot window (T1
   }, 30_000);
 
   const done = (branch: string | null, text: string) => fs.appendFileSync(`${repo}/docs/inbox/eng1.jsonl`, JSON.stringify({ at: new Date().toISOString(), kind: "done", text, ...(branch ? { branch } : {}) }) + "\n");
-  const reply = (...a: string[]) => spawnSync(ROOT + "/bin/ringmaster", ["reply", "--back", ...a], { env: env(), encoding: "utf8" });
+  const reply = (...a: string[]) => spawnSync(ROOT + "/bin/ringmaster", ["reply", "--back", "--why", "review", ...a], { env: env(), encoding: "utf8" });
   const inboxLines = () => fs.readFileSync(`${repo}/docs/inbox/eng1.jsonl`, "utf8").trim().split("\n").map(l => JSON.parse(l));
   /** Runs a task through the slot to its done, and returns its conversation id. */
   async function task(branch: string, brief: string, n: number) {

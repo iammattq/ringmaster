@@ -15,6 +15,9 @@
 //   questions.json          Question[]  the designer's questions from the board (written only by the board)
 //   question-answers.json   QuestionAnswers  their answers, the /ask turn's final reply (written only by the doorbell)
 //   stats/<ID>.json         TaskStats  a finished task's time, tokens and cost (core/stats.mjs)
+//   stats/<ID>.rounds.jsonl TaskStats, one per line, oldest first: each time the card's stats were worked out (T472)
+//   stats/replies.jsonl     Reply, one per line: every reply of the PM, its sub-agents and the members, tagged with its
+//                           card (T475, core/card-cost.mjs); appended only
 //   releases.json           PlannedRelease[]  the PM's release plan (core/release.mjs, T44)
 // The harness copy's sync record (Sync) is ~/.local/share/ringmaster/sync.json, beside the copy.
 
@@ -93,7 +96,8 @@ export type BoardQuestion = Question & { answer?: { at: string; text: string }
   /** The thread's responses (T105), oldest first, each with its answer once there is one. */ thread?: BoardQuestion[]
   /** A Make an idea turn on it is being written (T105): when it was asked. */ writing?: string
   /** A Make a task turn on it is being written (T251): when it was asked. */ writingTask?: string
-  /** A Make a study turn on it is being written (T406): when it was asked. */ writingStudy?: string }
+  /** A Make a study turn on it is being written (T406): when it was asked. */ writingStudy?: string
+  /** The asker has asked the PM on this thread and waits on the reply (T444, an open ask in asker-asks.jsonl). */ asking?: true }
 
 /** One thing the designer did on the board that the PM must hear of (parking or dropping a to-do is not). The board appends it to bell.jsonl as one JSON line (with its newline, in one
  * write) after it has written the file the change belongs in; the doorbell (doorbell/) wakes the PM with it, once.
@@ -250,7 +254,7 @@ export type DoneLine = {
 /** `fresh`: input + cache write (T177); files from before T177 lack it. */
 export type Tokens = { input: number; output: number; cacheWrite: number; cacheRead: number; fresh?: number }
 /** A finished task's time, tokens and cost (core/stats.mjs, T40): <data>/stats/<ID>.json, written by report.sh's done
- * or `ringmaster stats backfill`, from the members' transcripts (never the PM's). Times are ms; cost is $ (null when a
+ * or `ringmaster stats backfill`; each round also one line of <data>/stats/<ID>.rounds.jsonl (T472), from the members' transcripts (never the PM's). Times are ms; cost is $ (null when a
  * model has no price in core/stats.mjs's PRICES). */
 export type TaskStats = {
   v: 1
@@ -269,7 +273,8 @@ export type TaskStats = {
   cost: number | null
   /** The date of the price table used. */
   pricesAt: string
-  source: 'done' | 'backfill'
+  /** 'merge': the last round a merge appends to stats/<ID>.rounds.jsonl (T472), never in <ID>.json. */
+  source: 'done' | 'backfill' | 'merge'
   /** When it was worked out. */
   at: string
   note?: string
@@ -331,6 +336,57 @@ export type PastCard = {
   release?: string
 }
 
+/** One local day of the Month screen (T471, core/board/month.mjs dayOf), from that day's rows (usage-days/<day>.json). */
+export type MonthDay = {
+  day: string
+  /** A day file exists (and could be read). */
+  recorded: boolean
+  sessionHours: number
+  /** The most distinct sessions replying in one 10-minute slot. */
+  peak: number
+  /** Tokens (every kind) by model family. */
+  tokens: Record<string, number>
+  /** Cost by model family; null when every row of that family is unpriced. */
+  cost: Record<string, number | null>
+  pmCost: number
+  memberCost: number
+  /** Rows with no project: their session-hours and tokens. */
+  noProject: { sessionHours: number; tokens: number }
+  /** Replies with no price (Codex, Gemini): out of both sides of cost per session-hour. */
+  unpriced: number
+  /** The median reply's context bucket: its edge and the next (null above the last). */
+  ctxMedian: [number, number | null] | null
+  /** Session-hours of the priced rows: cost per session-hour's divisor. */
+  pricedHours: number
+  /** Priced cost ÷ priced session-hours; null under 5 priced session-hours. */
+  costPerHour: number | null
+  flagged: boolean
+  /** A flagged day's model family with the most cost, and its card with the most cost (null when no row names one). */
+  mainModel?: string | null
+  topCard?: { id: string; cost: number } | null
+  /** Cards finished that day (taken.json `finished.at` as a local day, closed cards out), by project (T495). */
+  cards?: Record<string, number>
+}
+/** A card finished in the Month window (T495): its local finish day and its stats' member cost (null: no stats or no cost). */
+export type MonthCard = { id: string; project: string; day: string; cost: number | null }
+/** GET /api/month?end=YYYY-MM-DD (T471): the 30 local days ending on `end`, oldest first; or ?month=YYYY-MM (T495). */
+export type MonthReply = {
+  end: string
+  days: MonthDay[]
+  /** The window's median cost per session-hour (flagged = above 1.5 times it). */
+  median: number | null
+  /** The earliest day file's date. */
+  since: string | null
+  /** With `?month=YYYY-MM` (T495): that calendar month, up to today in the month under way. */
+  month?: string
+  /** The window's finished cards, by day (T495). */
+  cards?: MonthCard[]
+  /** Member cost per card over the window: median, nearest-rank p90 (null under 10 priced cards), cards with a cost and without. */
+  cardCost?: { median: number | null; p90: number | null; priced: number; unknown: number }
+  /** The earliest card finish day in any project: days before it have no card record. */
+  cardsSince?: string | null
+}
+
 export type Completed = {
   /** PRs and releases per day, week and month (T321); absent for a project with no dev repository and no PR. */
   prs?: PrCounts
@@ -345,14 +401,16 @@ export type Completed = {
   stats: { releases: number; averageGapDays: number | null; unreleased: number; placed: number; total: number }
 }
 
-/** A card's stage (core/board/progress.mjs): Queued → Briefed → Building n/m → Review → For you → Merged. */
-export type Stage = 'queued' | 'briefed' | 'building' | 'review' | 'you' | 'merged'
+/** A card's stage (core/board/progress.mjs): Queued → Briefed → Building n/m → Review → Checks → For you → Merged. */
+export type Stage = 'queued' | 'briefed' | 'building' | 'review' | 'checks' | 'you' | 'merged'
+/** A card's PR checks while it's at Checks (T494): running (`pending`: those still to pass), passed, or failed (`failed`: which); `pr`: its number. */
+export type StageChecks = { state: 'running' | 'passed' | 'failed'; failed: string[]; pending: string[]; pr?: number }
 /** Progression (D277, D286, T33), every stage read from a harness fact. */
 export type Progress = {
   /** Each work card's stage, by its code; `who` is the member that owns it (its brief, its `now`, or its inbox: T72);
    *  `step`/`steps` while Building; `since`: the first send-back (`ringmaster reply --back`) after the member's last
-   *  done, when that made it Building again. */
-  stages: Record<string, { stage: Stage; who?: string; step?: number; steps?: number; since?: string }>
+   *  done, when that made it Building again; `checks` at Checks: its PR's checks (T494). */
+  stages: Record<string, { stage: Stage; who?: string; step?: number; steps?: number; since?: string; checks?: StageChecks }>
   /** Cards taken from the queue (taken.json) and not finished yet (merged, named in a `done` line's final parenthetical,
    *  or closed with `ringmaster next close`): drawn in In progress, as their member's card or their own (T127). */
   started: { id: string; text: string; at: string; tier?: string }[]
@@ -583,20 +641,31 @@ export type LiveMessage = { type: 'state'; state: BoardState } | { type: 'pulse'
 /** One line of a card's chat (T451, <data>/card-chats/<ID>.jsonl). A host line carries its call: the model, cost in US
  *  dollars, ms the whole call, first the ms to its first words, fresh when it began the session; failed when no answer
  *  came. */
-export type CardChatLine = { at: string; from: 'you' | 'host'; text: string; model?: string; cost?: number; ms?: number; first?: number; fresh?: true; failed?: true
+export type CardChatLine = ({ at: string; from: 'you' | 'host'; text: string; model?: string; cost?: number; ms?: number; first?: number; fresh?: true; failed?: true
   /** T452: the host's `Note for the builder:` (taken off `text`), and whether it said `Scope: changes the brief` */
   draft?: string; scope?: true }
   /** A note the designer sent the builder (T452): where it went (a held one turns `sent` when a Wake or a send-back delivers it) */
   | { at: string; from: 'note'; text: string; scope?: true; status: CardNoteStatus; member?: string; deliveredAt?: string; via?: 'send' | 'wake' | 'back' }
+  /** The PM's reply about the card (T503, `ringmaster say`): its own bubble, labelled PM; it answers nothing */
+  | { at: string; from: 'pm'; text: string })
+  /** T503: read from the id the card had before `next take --as` renamed it (taken.json's `was`): shown, never acted on */
+  & { was?: string }
+/** A card's history (T503, core/card-chat.mjs cardHistory), read at request time from the records that already exist:
+ *  filed, the card's own words and images (the thread's first message); taken, into work; decide and look, a board
+ *  question or look the designer answered (`id` its item), asked, one still open; started, question, done, rebased,
+ *  blocked, the member's lines (`who`); answer and back, the PM's answers and send-backs to it; merged, finished,
+ *  closed. `text` is one line, `full` the whole text when it is longer. */
+export type CardHistoryKind = 'filed' | 'taken' | 'decide' | 'look' | 'asked' | 'started' | 'question' | 'done' | 'rebased' | 'blocked' | 'answer' | 'back' | 'merged' | 'finished' | 'closed'
+export type CardHistoryEntry = { at: string; kind: CardHistoryKind; text: string; full?: string; images?: string[]; who?: string; id?: string }
 /** Where a card-chat note went (T452): to the member, held for a Wake, kept on the card for its brief, or to the PM. */
 export type CardNoteStatus = 'sent' | 'held' | 'card' | 'pm'
 /** A card's chat in brief, on the state: its lines, the newest's time, and whether the designer's last line waits (notes
  *  aside). T452: its builder, its state (working mid-turn, idle between turns, exited, none: no one yet or merged),
  *  whether it is on this card, what a Wake costs in US dollars (null when nothing would wake), the held notes, and
  *  `reviewing` while its done is in the PM's review (Wake refused, a note goes to the PM). */
-export type CardChatBrief = { n: number; lastAt: string; waiting: boolean; member?: string | null; state?: 'working' | 'idle' | 'exited' | 'none'; onCard?: boolean; price?: number | null; held?: number; reviewing?: true }
+export type CardChatBrief = { n: number; lastAt: string; waiting: boolean; /** the host has asked the PM and waits on the reply (T444) */ asking?: true; member?: string | null; state?: 'working' | 'idle' | 'exited' | 'none'; onCard?: boolean; price?: number | null; held?: number; reviewing?: true }
 /** GET /api/card-chat?project=&id= */
-export type CardChatReply = { ok: true; id: string; lines: CardChatLine[] } | { ok: false; error: string }
+export type CardChatReply = { ok: true; id: string; lines: CardChatLine[]; /** T503; absent from a server before it */ history?: CardHistoryEntry[] } | { ok: false; error: string }
 
 /**
  * What the designer did, posted to /api/action. The server writes the file (atomically), then appends the Bell line the
@@ -730,3 +799,19 @@ export type BoardAction =
   | { kind: 'pm-harness'; harness: PmHarness; model?: string; effort?: Effort; restart?: boolean }
 export type UploadReply = { ok: true; image: string } | { ok: false; error: string }
 export type ActionReply = { ok: true; state: BoardState } | { ok: false; error: string; state: BoardState }
+
+/** One reply in stats/replies.jsonl (T475): a message.id of a transcript, once (key: message.id alone; a resumed or forked session copies earlier messages). */
+export type Reply = {
+  /** Its first line's time. */ at: string
+  /** The transcript's session id; a sub-agent's is "<session>/agent-<id>". */ session: string
+  /** The reply's message.id. */ id: string
+  /** "pm", the sub-agent's agentType, or the member's name. */ who: string
+  role: "pm" | "reviewer" | "agent" | "member"
+  card: string | null
+  /** Which rule gave the card (D-T475attr): command, carried, woke, many (two or more cards: none), none; agent, parent (a sub-agent's); session (a member's). */
+  how: "command" | "carried" | "woke" | "many" | "none" | "agent" | "parent" | "session"
+  model: string
+  /** $ as core/stats.mjs prices it; null for a model it doesn't price. */ cost: number | null
+  /** The prompt it read: input + cache read + cache write. */ ctx: number
+  /** A sub-agent's reply: counted in cost, not in context per reply. */ side?: true
+}

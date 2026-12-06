@@ -806,6 +806,31 @@ describe("watchdog: the PM at a prompt (T171)", () => {
     expect(tick().runs).toEqual([]);
   });
 
+  it("holds off while the prompt is on the board as an item, and says the item lapsed once it has (T457)", async () => {
+    write(dir + "/machine.json", { promptStates: dir + "/states" });
+    const pid = await pm();
+    transcriptAt(12, "Bash");
+    hookState(pid, "waiting", 12);
+    // the PM's hook is up (a live pid): its Allow / Deny item is the alarm
+    const item = { id: `P-pm-proj-${process.pid}`, title: "PM asks: git push origin main", commands: ["git push origin main"], options: ["Allow", "Deny"], member: "pm-proj", auto: "permission" };
+    write(data("decisions.json"), { decide: [], look: [], run: [item] });
+    expect(tick().runs).toEqual([]);
+    // a member's item doesn't hold it off
+    write(data("decisions.json"), { decide: [], look: [], run: [{ ...item, id: `P-eng1-${process.pid}`, member: "eng1" }] });
+    const plain = tick().runs.filter((r: { id: string }) => r.id === "W-pm-prompt");
+    expect(plain).toHaveLength(1);
+    expect(plain[0].what).not.toContain("lapsed");
+    // the item's wait passed and the window still asks: the alarm, saying so
+    write(data("decisions.json"), { decide: [], look: [], run: [] });
+    write(state + "/pm-permission-lapsed.json", { at: Date.now() - 2 * 60_000, command: "git push origin main" });
+    const w = tick();
+    expect(w.runs.map((r: { title: string }) => r.title)).toEqual(["pm-proj stuck 12 min at a prompt: git push origin main"]);
+    expect(w.runs[0].what).toContain("Its Allow / Deny item on the board lapsed unanswered, so only its window can answer it now. Until");
+    // a lapse from before this prompt is an earlier prompt's
+    write(state + "/pm-permission-lapsed.json", { at: Date.now() - 20 * 60_000, command: "ls" });
+    expect(tick().runs[0].what).not.toContain("lapsed");
+  });
+
   it("keeps a Not now for this spell while its minutes change", async () => {
     write(dir + "/machine.json", { promptStates: dir + "/states" });
     const pid = await pm();

@@ -115,13 +115,15 @@ export function setup({ root, card, name, source, harnessSource = source, ref = 
 }
 
 /** Puts the card's idea on the scratch board as the designer did: a to-do with the card's number, then queued (the
- *  board's own action, in a process with the scratch environment, so its bell line rings the scratch PM). */
-export function queueIdea(root, card, at = new Date().toISOString()) {
+ *  board's own action, in a process with the scratch environment, so its bell line rings the scratch PM). `pin`
+ *  { model, effort } (T470) goes on the card as the designer's pick on New task does: `next take` carries it to
+ *  taken.json and `ringmaster team` opens the member with it. */
+export function queueIdea(root, card, at = new Date().toISOString(), pin = {}) {
   const s = scratchPaths(root);
   const todo = `${s.data}/todo.json`;
   let list = [];
   try { list = JSON.parse(fs.readFileSync(todo, "utf8")); } catch {}
-  writeJson(todo, [...list, { at, text: card.idea, id: card.id, ...(card.images?.length ? { images: card.images } : {}) }]);
+  writeJson(todo, [...list, { at, text: card.idea, id: card.id, ...(card.images?.length ? { images: card.images } : {}), ...(pin.model ? { model: pin.model } : {}), ...(pin.effort ? { effort: pin.effort } : {}) }]);
   const js = 'const { apply } = await import(process.argv[1]); const why = apply(process.argv[2], { kind: "queue", id: process.argv[3] }); if (why) { console.error(why); process.exit(1); }';
   execFileSync("node", ["--input-type=module", "-e", js, `${s.harness}/current/core/board/actions.mjs`, s.proj, card.id], { env: scratchEnv(root), stdio: ["ignore", "pipe", "pipe"] });
 }

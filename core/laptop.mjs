@@ -8,7 +8,7 @@
 // HEAVY_WAIT, default 1800 s).
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { acquire, noteJob } from "./heavy.mjs";
+import { acquire, memberSuiteRefusal, noteJob } from "./heavy.mjs";
 import { isMain } from "./queue-lib.mjs";
 
 /** The card's label: the command, cut short. */
@@ -19,9 +19,12 @@ async function main() {
   if (!cmd.length) { console.error("usage: ringmaster laptop <command…>   (a typecheck or lint; while the PC is down, any test run or heavy job)"); process.exit(2); }
   // a heavy job inside would wait for the slot this run holds, behind itself (T298 review; the tool guard refuses it too)
   if (cmd.some((w, i) => w === "heavy" && /(^|\/)ringmaster$/.test(cmd[i - 1] ?? ""))) { console.error("ringmaster laptop: not around ringmaster heavy: it takes the laptop's slot itself; run it on its own"); process.exit(2); }
-  const label = labelOf(cmd);
+  // the whole suite once per card (T487): while the PC is down a member's whole suite would come here
   let top = "";
   try { top = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch {}
+  const no = await memberSuiteRefusal(cmd, top);
+  if (no) { console.error(`ringmaster laptop: ${no.replace("ringmaster heavy <label> --kind suite --on pc ", "ringmaster laptop ")}`); process.exit(2); }
+  const label = labelOf(cmd);
   let card = "";
   try { card = noteJob({ tree: top || process.cwd(), label, kind: "check", machine: "laptop", state: "waiting" }); } catch {}
   process.on("exit", () => { if (card) try { fs.rmSync(card); } catch {} });

@@ -338,6 +338,8 @@ describe("next.mjs", () => {
     const taken = read(data("taken.json"));
     expect(taken.map((x: { id: string }) => x.id)).toEqual(["T28", "NA1", "QC2"]);
     expect(taken[0].at).toMatch(/^\d{4}-\d\d-\d\dT/);
+    // T503: the id it was queued under kept as `was` (its card chat follows it); none for a card with no id, or no --as
+    expect(taken.map((x: { was?: string }) => x.was)).toEqual([undefined, undefined, "T9"]);
     expect(read(data("next.json"))).toEqual([]);
     // --as with no value is a usage error and takes nothing
     write(data("next.json"), [{ category: "feature", at: "t", text: "d", id: "T5" }]);
@@ -454,7 +456,7 @@ describe("main guards", () => {
   it("every script's main guard compares real paths through isMain", () => {
     const raw = scripts.filter(([f, src]) => f !== "queue-lib.mjs" && /process\.argv\[1\][^\n]*import\.meta|import\.meta[^\n]*process\.argv\[1\]|import\.meta\.main/.test(src));
     expect(raw.map(([f]) => f)).toEqual([]);
-    expect(scripts.filter(([, src]) => /isMain\(import\.meta\.url\)/.test(src)).map(([f]) => f)).toEqual(["agy-member.mjs", "asker.mjs", "brief-checks.mjs", "card-chat.mjs", "checkin.mjs", "codex.mjs", "commit-hook.mjs", "decisions.mjs", "doctor.mjs", "done.mjs", "frames.mjs", "heavy.mjs", "laptop.mjs", "launchd.mjs", "looks.mjs", "machine.mjs", "merge.mjs", "metrics.mjs", "page.mjs", "permission.mjs", "pm-agy.mjs", "pm-codex.mjs", "pm-config.mjs", "pm-restart.mjs", "pool.mjs", "pr.mjs", "pre-push.mjs", "previews.mjs", "proc.mjs", "release-scan.mjs", "release.mjs", "review-gate.mjs", "reviewed.mjs", "security-review.mjs", "sessions.mjs", "show.mjs", "slots.mjs", "stats.mjs", "status.mjs", "suite.mjs", "tiers.mjs", "tool-guard.mjs", "withdraw.mjs"]);
+    expect(scripts.filter(([, src]) => /isMain\(import\.meta\.url\)/.test(src)).map(([f]) => f)).toEqual(["agy-member.mjs", "asker.mjs", "brief-checks.mjs", "card-chat.mjs", "checkin.mjs", "codex.mjs", "commit-hook.mjs", "decisions.mjs", "doctor.mjs", "done.mjs", "experiments.mjs", "flaky.mjs", "frames.mjs", "heavy.mjs", "laptop.mjs", "launchd.mjs", "looks.mjs", "machine.mjs", "merge.mjs", "metrics.mjs", "page.mjs", "permission.mjs", "pm-agy.mjs", "pm-codex.mjs", "pm-config.mjs", "pm-restart.mjs", "pool.mjs", "pr.mjs", "pre-push.mjs", "previews.mjs", "proc.mjs", "release-scan.mjs", "release.mjs", "review-gate.mjs", "reviewed.mjs", "security-review.mjs", "sessions.mjs", "show.mjs", "slots.mjs", "stamps.mjs", "stats.mjs", "status.mjs", "suite.mjs", "tiers.mjs", "tool-guard.mjs", "withdraw.mjs"]);
   });
 
   it("guarded scripts run through a linked copy, as from HARNESS/current", () => {

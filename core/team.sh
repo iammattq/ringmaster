@@ -32,6 +32,13 @@
 # MODEL=<id> opens the session on that model; left out, the card's pick (if any) or Claude Code's default.
 # EFFORT=<level> sets the session's effort (low, medium, high, xhigh, max on Claude; low, medium, high, xhigh on agy),
 # overriding the card's pick (T408).
+# PICK_WHY=<why> says why MODEL=/EFFORT= override the card (T467): it goes on the launch's stamp; an override without it
+# warns and is stamped with no reason. Experiment sides are the launcher's (T474, core/experiments.mjs): a fresh V or L
+# card is put on a side of E1 (check: a self-check block on its opening prompt; plain: none), kept for every later launch
+# of the card, and stamped experiment E1 with that side. SIDE=<side> with PICK_WHY=<why> on a fresh launch overrides the
+# block one card gets (stamped sideRan, listed in E1.json's overrides), never the side it is analysed on. On a card with
+# no E1 side, EXPERIMENT=<name> and SIDE=<name> are recorded on the stamp as given. Every start or resume of a task (not WAIT, not task "-") puts one `launched` event on the metrics
+# log with the model and effort and where each came from (core/stamps.mjs); a stamp never fails the launch.
 # PROMPT=<text> is added after the opening prompt, never in place of it (T428: the opening prompt carries "report done";
 # a PROMPT that replaced it left two members idle with finished work): `ringmaster reply --back` resumes a member with
 # the reply this way.
@@ -100,9 +107,12 @@ if ! git -C "$repo" rev-parse --verify -q "refs/heads/main^{commit}" >/dev/null;
 fi
 agent="${AGENT:-claude}"
 case "$agent" in claude|agy) ;; *) echo "ringmaster team: AGENT=$agent isn't an agent here (claude or agy)" >&2; exit 2 ;; esac
-# where the agent/model/effort came from: env (AGENT=/MODEL=/EFFORT=), card (taken.json, T407/T408), or recorded (resume)
+# where the agent/model/effort came from: env (AGENT=/MODEL=/EFFORT=), card (taken.json, T407/T408), tier (the S
+# default), or recorded (resume); none is the agent's own default. reply --back's agy resume passes its conversation's
+# model with MODEL_FROM=recorded, so it isn't stamped as the PM's override (T467).
 agent_from=""; [ -z "${AGENT:-}" ] || agent_from=env
 model_from=""; [ -z "${MODEL:-}" ] || model_from=env
+[ "${MODEL_FROM:-}" != recorded ] || [ -z "${MODEL:-}" ] || model_from=recorded
 effort="${EFFORT:-}"
 effort_from=""; [ -z "${EFFORT:-}" ] || effort_from=env
 dir="$team/$member"
@@ -169,7 +179,7 @@ if [ -z "$agent_from" ]; then
         echo "ringmaster team: MODEL=$MODEL is a Claude model, but $what: AGENT=claude MODEL=$MODEL opens $member on Claude (or leave MODEL out for agy's default Gemini)" >&2; exit 2 ;;
     esac
   fi
-  [ "$agent_from" != recorded ] || [ -n "${MODEL:-}" ] || [ -z "$rec_model" ] || MODEL="$rec_model"
+  if [ "$agent_from" = recorded ] && [ -z "${MODEL:-}" ] && [ -n "$rec_model" ]; then MODEL="$rec_model"; model_from=recorded; fi
 fi
 # Apply the card's model and effort when they belong to the chosen agent and weren't overridden by env
 if [ -z "${RESUME:-}" ] && [ "${CONTINUE:-}" != 1 ] && [ "$task" != - ]; then
@@ -216,7 +226,7 @@ if [ "$task" != - ] && [ -z "${CONTINUE:-}${RESUME:-}${WAIT:-}" ]; then
       fi
     done
     task="${small_files[0]}"; task_ref="$(printf '%s, then ' "${small_files[@]}")"; task_ref="${task_ref%, then }"
-    [ -n "${MODEL:-}" ] || [ "$agent" = agy ] || MODEL=sonnet
+    if [ -z "${MODEL:-}" ] && [ "$agent" != agy ]; then MODEL=sonnet; model_from=tier; fi
   elif [ ${#given[@]} -gt 1 ]; then
     echo "ringmaster team: only S cards go to one member as a batch (${given[*]})" >&2; exit 1
   fi
@@ -301,6 +311,22 @@ else sid="$(node -e 'console.log(crypto.randomUUID())')"; fi
 fresh=""; [ "${CONTINUE:-}" = 1 ] || [ "${WAIT:-}" = 1 ] || [ "$task" = - ] || fresh=1
 if [ "${REPLACE:-}" = 1 ]; then node "$sessions" close "$member" --force >&2 || true; fi
 node "$sessions" check "$member" "$dir" || exit 1
+# Experiment E1's side (T474, core/experiments.mjs): a fresh V or L card is assigned one (kept in
+# <data>/experiments/E1.json, so a resume, a new conversation or a send-back keeps it); a card already on a side is
+# looked up. Three lines (experiment, side, side run), then the self-check block on a fresh launch run on check. Under a
+# flock, so two launches at once count the same block; it never fails the launch.
+e1_exp=""; e1_side=""; e1_ran=""; e1_block=""
+if [ "$task" != - ] && [ "${WAIT:-}" != 1 ]; then
+  e1_code="$(basename "$task" .md)"; e1_code="${e1_code%%-*}"
+  e1_args=(launch --code "$e1_code" --tier "${tier:--}"); [ -z "$fresh" ] || e1_args+=(--fresh)
+  [ -z "${SIDE:-}" ] || e1_args+=(--side "$SIDE" --why "${PICK_WHY:-}")
+  if mkdir -p "$data/experiments" 2>/dev/null; then
+    e1_out="$(flock -w 10 "$data/experiments/E1.lock" node "$here/experiments.mjs" "${e1_args[@]}" 8>&-)" || { e1_out=""; echo "ringmaster team: warning: E1's side wasn't read (lock busy or the call failed): $member opens with no side" >&2; }
+    if [ -n "$e1_out" ]; then
+      { IFS= read -r e1_exp || true; IFS= read -r e1_side || true; IFS= read -r e1_ran || true; e1_block="$(cat)"; } <<<"$e1_out"
+    fi
+  fi
+fi
 # a pool member's new task: the last task's scratch (/tmp/ringmaster/<project>/<member>/) goes, its context handoff stays
 # (a tidy-up never blocks the task)
 [ -z "$fresh" ] || node "$here/pool.mjs" clean-scratch "$member" >&2 || true
@@ -328,7 +354,7 @@ node "$here/commit-hook.mjs" install "$repo" || echo "ringmaster team: WARNING: 
 node "$here/pre-push.mjs" install "$repo" || echo "ringmaster team: WARNING: the push check's hook wasn't installed; the tool guard still checks a session's pushes" >&2
 gv="$(git --version | grep -oE '[0-9]+\.[0-9]+' | head -1)"
 if [ "${gv%%.*}" -lt 2 ] || { [ "${gv%%.*}" -eq 2 ] && [ "${gv#*.}" -lt 54 ]; }; then
-  echo "ringmaster team: WARNING: git $gv runs no hooks from config (2.54+): $member's commits won't set its now; set it by hand (ringmaster status); pushes are checked only by the tool guard" >&2
+  echo "ringmaster team: WARNING: git $gv runs no hooks from config (2.54+): $member's commits won't keep its now current; keep it by hand (ringmaster status); pushes are checked only by the tool guard" >&2
 fi
 # A new task's first inbox line, so the board, the alerts and the PM's Stop guard never read the last task's done or
 # question as this one's.
@@ -337,6 +363,9 @@ if [ -n "$fresh" ]; then
   mkdir -p "$inbox"
   # its branch too (T433): a designer's stop on that branch before this fresh start no longer holds (core/stop-relay.mjs)
   node -e 'const [f,text,branch]=process.argv.slice(1); require("fs").appendFileSync(f, JSON.stringify({at:new Date().toISOString(),kind:"progress",text,branch})+"\n")' "$inbox/$member.jsonl" "$tid started" "$branch"
+  # and its first board line (T484), "<id>: <brief title>", so its card reads Building at once: the commit hook only keeps
+  # a line current, never makes one. A resume or a WAIT open leaves the line as it is. Never stops the start.
+  node "$here/commit-hook.mjs" start "$member" "$task" <<<"${brief:-}" || echo "ringmaster team: WARNING: $member's board line wasn't set; set it with ringmaster status" >&2
 fi
 
 # Builds at once: Claude sessions already running in other team worktrees (core/proc.mjs claudes: "<pid>\t<cwd>"). A
@@ -361,6 +390,10 @@ if [ -n "$fresh" ] && [ "$tier" != S ] && [ -n "${brief:-}" ]; then
 
 $related"
 fi
+# E1's check side (T474): the self-check block, on a fresh launch only; the brief file is never changed
+if [ -n "$fresh" ] && [ -n "$e1_block" ]; then prompt="$prompt
+
+$e1_block"; fi
 # a small fix (T104): the light path
 if [ "$tier" = S ]; then
   n=${#small_files[@]}; what="your small fix"; [ "$n" -gt 1 ] && what="your $n small fixes, a batch"
@@ -402,10 +435,16 @@ settings=(); hs="$harness/current/core/settings/team-settings.json"
 [ -f "$hs" ] && settings=(--settings "$hs")
 # The mailbox (T101): a mod that puts the PM's replies in as the member's next prompt while it sits idle between turns.
 mailbox=(); [ -d "$harness/current/mailbox" ] && mailbox=(--plugin-dir "$harness/current/mailbox")
-cmd=(claude "${cont[@]}" "${model[@]}" "${effort_flag[@]}" "${settings[@]}" "${mailbox[@]}" --name "$full" --permission-mode auto --allowedTools "${tools[@]}" -- "$prompt")
+# Lean launch (T473, E5): no MCP servers (the claude.ai connectors included) and no Claude in Chrome, so screenshots
+# stop filling a member's context; members check visuals with headless captures on the PC. The mailbox (--plugin-dir)
+# and the hooks (--settings) aren't MCP servers, so they still load. The PM's launch keeps Chrome. A project with
+# `memberMcp: true` in its config keeps its connected tools (D-T473mcp2): only --no-chrome goes on.
+lean=(--strict-mcp-config --no-chrome); [ "${member_mcp:-0}" != 1 ] || lean=(--no-chrome)
+cmd=(claude "${cont[@]}" "${model[@]}" "${effort_flag[@]}" "${settings[@]}" "${mailbox[@]}" "${lean[@]}" --name "$full" --permission-mode auto --allowedTools "${tools[@]}" -- "$prompt")
 # an agy member (T235, T408): its launcher runs the turn (the allowance, the hooks, agy, the heartbeat, the conversation
 # id), from the harness copy as Claude's hooks are; a resume names agy's conversation. When a card or env specifies a
 # base model or effort, resolve <model>-<effort> against `agy models` first.
+resolved=""
 if [ "$agent" = agy ]; then
   need_resolve=""
   if [ -n "${effort:-}" ]; then
@@ -421,6 +460,7 @@ if [ "$agent" = agy ]; then
     [ -n "${MODEL:-}" ] && res_args+=(--model "$MODEL")
     [ -n "${effort:-}" ] && res_args+=(--effort "$effort")
     resolved="$(node "$here/agy-member.mjs" resolve "${res_args[@]}")" || exit 2
+    # (kept for the stamp: the model id agy runs)
     model=(--model "$resolved")
   fi
   acore="$harness/current/core"; [ -f "$acore/agy-member.mjs" ] || acore="$here"
@@ -459,6 +499,20 @@ to_workspace() {
   done
 }
 focused() { command -v hyprctl >/dev/null && hyprctl activewindow -j 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("address",""))' 2>/dev/null || true; }
+
+# The launch's stamp (T467, core/stamps.mjs): a task's start or resume, not WAIT or task "-". Its warnings go to stderr;
+# it never fails the launch.
+if [ "${WAIT:-}" != 1 ] && [ "$task" != - ]; then
+  jstr() { local v="$1"; v="${v//\\/\\\\}"; v="${v//\"/\\\"}"; v="${v//$'\n'/\\n}"; v="${v//$'\t'/\\t}"; v="${v//$'\r'/\\r}"; printf '"%s"' "$v"; }
+  srcof() { case "$1" in env) echo pm ;; card|tier|recorded) echo "$1" ;; *) echo default ;; esac; }
+  stamp_tasks=""; for t in "${given[@]}"; do stamp_tasks="$stamp_tasks${stamp_tasks:+,}$(jstr "$t")"; done
+  # an E1 card: E1, its assigned side, and the side it ran when an override changed it; any other: EXPERIMENT=/SIDE= (T467)
+  if [ -n "$e1_exp" ]; then stamp_exp="$e1_exp"; stamp_side="$e1_side"; stamp_ran=""; [ "$e1_ran" = "$e1_side" ] || stamp_ran="$e1_ran"
+  else stamp_exp="${EXPERIMENT:-}"; stamp_side="${SIDE:-}"; stamp_ran=""; fi
+  stamp_model="${resolved:-${MODEL:-}}"; stamp_resume=false; [ "${CONTINUE:-}" != 1 ] || stamp_resume=true
+  stamp="{\"tasks\":[$stamp_tasks],\"branch\":$(jstr "$branch"),\"member\":$(jstr "$member"),\"agent\":$(jstr "$agent"),\"model\":$(jstr "$stamp_model"),\"modelFrom\":\"$(srcof "$model_from")\",\"effort\":$(jstr "${effort:-}"),\"effortFrom\":\"$(srcof "$effort_from")\",\"why\":$(jstr "${PICK_WHY:-}"),\"tier\":$(jstr "$tier"),\"experiment\":$(jstr "$stamp_exp"),\"side\":$(jstr "$stamp_side"),\"sideRan\":$(jstr "$stamp_ran"),\"resume\":$stamp_resume}"
+  node "$here/stamps.mjs" launch "$stamp" >&2 8>&- || true
+fi
 
 if [ -n "$slot" ]; then
   # The slot (T103): its window opens only when its loop isn't running; the task goes to it as an assignment. The loop

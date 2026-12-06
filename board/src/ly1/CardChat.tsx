@@ -8,14 +8,19 @@
 // The look is QuestionThread's (its Bubble and Answer) and levain's ChatInput, pinned at the sheet's foot as the
 // question's reply box is; on the phone the chat opens on a tap under the card's details. A member on two cards has a
 // switch between their chats.
+// One thread that follows the card (T503): the same on the idea, Queued, member and Completed windows, for the card's id
+// and any id it had before a rename. Its first message is the card's filed words; the card's history (its board
+// questions and looks with the designer's answers, its member's started, question, done and rebased lines, the PM's
+// send-backs, its merge) runs through it as small dated event lines, never bubbles; the PM's replies (`ringmaster say`)
+// are bubbles labelled PM.
 import { Button, ChatInput, SegmentedControl, TextArea } from '@levain/ui-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { CardChatBrief, CardChatLine, CardNoteStatus } from '../../../core/types';
+import type { CardChatBrief, CardChatLine, CardHistoryEntry, CardHistoryKind, CardNoteStatus } from '../../../core/types';
 import { cardChat } from '../api';
 import { CARD_DELTA, type CardDelta } from '../connection';
 import { DialogBody, useKeyboardLift } from '../dialog';
 import { money } from '../statsText';
-import { Bubble, follows, type Message } from './QuestionThread';
+import { Bubble, follows, when, type Message } from './QuestionThread';
 
 /** The member's state on a card (T452's memberState): running and busy, idle at its prompt, its session ended, or none
  *  (not started, or merged). */
@@ -41,24 +46,66 @@ export const MAX_MESSAGE = 4000;
 /** A thread line's message key. */
 const keyOf = (l: ChatLine, i: number) => `${l.from}-${i}-${l.at}`;
 
+/** What a Task or Idea card was filed with (T482): its words and images, and when, from the + window. */
+export type Filed = { id: string; text: string; images?: string[]; at: string };
+
+/** The filed words as the thread's first message, the designer's (T482): drawn from the card itself, never saved to
+ *  the thread, so the chat starts where the conversation did. Its key is the card's. */
+export function filedMessage(f: Filed): Message {
+  return { key: `filed-${f.id}`, from: 'you', at: f.at, text: f.text, ...(f.images?.length ? { images: f.images } : {}) };
+}
+
+/** A history entry on the thread (T503): a small dated event line, never a bubble. */
+export type EventItem = { key: string; from: 'event'; at: string; kind: CardHistoryKind; text: string; full?: string };
+/** The thread's items: its messages (bubbles) and the card's history (event lines). */
+export type ThreadItem = Message | EventItem;
+export const isMessage = (m: ThreadItem): m is Message => m.from !== 'event';
+
+/** The thread's first message (T503): the filed words from the card's history (every window has them, the member's and
+ *  Completed's too), else the sheet's own (T482's, there before the thread loads); another card's never. */
+export function firstWords(id: string, history: CardHistoryEntry[], filed?: Filed | null): Filed | null {
+  const h = history.find(e => e.kind === 'filed');
+  if (h) return { id, text: h.text, at: h.at, ...(h.images?.length ? { images: h.images } : {}) };
+  return filed && filed.id === id ? filed : null;
+}
+
 /** The thread as bubbles, oldest first: the designer's messages and notes on the right, the host's answers on the left
- *  under "Host". While the designer's last message waits, the host's turn: the thinking mark, or `streamed` (the words
- *  so far) once they come. */
-export function chatMessages(lines: ChatLine[], brief?: ChatBrief | null, streamed = ''): Message[] {
-  const out: Message[] = lines.map((l, i) => (l.from === 'host'
+ *  under "Host", the PM's replies (T503) under "PM". While the designer's last message waits, the host's turn: the
+ *  thinking mark, or `streamed` (the words so far) once they come; "Asking the PM" while the host waits on the PM (T444,
+ *  the brief's `asking`). `filed` (T482): the card's own words first (firstWords); it never makes the host's turn wait.
+ *  `history` (T503): the card's events, merged in by time; its filed entry is `filed`'s business. */
+export function chatMessages(lines: ChatLine[], brief?: ChatBrief | null, streamed = '', filed?: Filed | null, history: CardHistoryEntry[] = []): ThreadItem[] {
+  const said: Message[] = lines.map((l, i) => (l.from === 'host'
     ? { key: keyOf(l, i), from: 'pm', label: 'Host', at: l.at, text: l.failed ? (l.text || "The host couldn't answer this time. Send it again.") : l.text }
+    : l.from === 'pm' ? { key: keyOf(l, i), from: 'pm', label: 'PM', at: l.at, text: l.text }
     : { key: keyOf(l, i), from: 'you', at: l.at, text: l.text }));
-  const talk = lines.filter(l => l.from !== 'note');
+  const events: EventItem[] = history.filter(e => e.kind !== 'filed').map((e, i) => ({ key: `event-${e.kind}-${i}-${e.at}`, from: 'event', at: e.at, kind: e.kind, text: e.text, ...(e.full ? { full: e.full } : {}) }));
+  // the two merged by time, each kept in its own order; an open item with no time (asked, waiting on the designer) is
+  // now, so after every dated message, where cardHistory put it
+  const out: ThreadItem[] = [];
+  const time = (at: unknown) => String(at || '\uffff');
+  let a = 0, b = 0;
+  while (a < said.length || b < events.length) {
+    if (b >= events.length || (a < said.length && time(said[a]!.at) <= time(events[b]!.at))) out.push(said[a++]!);
+    else out.push(events[b++]!);
+  }
+  if (filed?.text.trim()) out.unshift(filedMessage(filed));
+  // the talk is the designer's and the host's: a note or a PM reply (T503) answers nothing and waits on nothing
+  // (and an old id's lines, T503: the card's before a rename, never waited on here)
+  const talk = lines.filter(l => (l.from === 'you' || l.from === 'host') && !l.was);
   const waits = brief ? brief.waiting : talk.at(-1)?.from === 'you';
-  if (waits && talk.at(-1)?.from === 'you') out.push({ key: 'host-waiting', from: 'pm', label: 'Host', at: talk.at(-1)!.at, text: streamed, waiting: true });
+  // the host asking the PM (T444): "Asking the PM" until the reply comes, the words it streamed (its ask) not shown
+  if (waits && talk.at(-1)?.from === 'you') out.push({ key: 'host-waiting', from: 'pm', label: 'Host', at: talk.at(-1)!.at, ...(brief?.asking ? { text: '', asking: true } : { text: streamed }), waiting: true });
   return out;
 }
 
 /** The draft note still open: the newest host answer's, when no note has been sent since it and the designer hasn't
  *  moved on (a later message of theirs). Its key, words and whether it changes the brief. */
 export function openDraft(lines: ChatLine[]): { key: string; text: string; scope: boolean } | null {
-  const i = lines.length - 1, l = lines[i];
-  return l?.from === 'host' && l.draft?.trim() ? { key: keyOf(l, i), text: l.draft, scope: !!l.scope } : null;
+  // a PM reply (T503) answers nothing: the draft above it stays open; a line from the card's old id (`was`, before a
+  // rename) is shown, never acted on: no draft from it
+  const i = lines.findLastIndex(x => x.from !== 'pm'), l = lines[i];
+  return l?.from === 'host' && !l.was && l.draft?.trim() ? { key: keyOf(l, i), text: l.draft, scope: !!l.scope } : null;
 }
 
 /** Whether the member is stopped (idle at its prompt or its session ended): a note waits for its next round. */
@@ -85,19 +132,22 @@ export function pickCode(codes: string[], chats?: Record<string, ChatBrief>) {
   return codes.find(c => chats?.[c]?.onCard) ?? codes[0] ?? '';
 }
 
-/** A card's thread, fetched when the chat opens and again whenever its line count moves; the host's words as they stream. */
-function useThread(id: string, open: boolean, brief?: ChatBrief | null) {
+/** A card's thread, fetched when the chat opens and again on every new board state (`stamp`, the state's cardChats: a
+ *  fresh object each time a data file changes), so a done line, a merge or an answered look shows while the chat stays
+ *  open (T503), and whenever its line count moves; the host's words as they stream. */
+function useThread(id: string, open: boolean, brief?: ChatBrief | null, stamp?: unknown) {
   const [lines, setLines] = useState<ChatLine[] | null>(null);
+  const [history, setHistory] = useState<CardHistoryEntry[]>([]);
   const [error, setError] = useState('');
   const [streamed, setStreamed] = useState('');
   const n = brief?.n ?? 0, waiting = !!brief?.waiting;
-  useEffect(() => { setLines(null); setStreamed(''); }, [id]);
+  useEffect(() => { setLines(null); setHistory([]); setStreamed(''); }, [id]);
   useEffect(() => {
     if (!open || !id) return;
     let gone = false;
-    cardChat(id).then(l => { if (gone) return; setLines(l as ChatLine[]); setError(''); }, e => { if (!gone) setError(String((e as Error)?.message ?? e)); });
+    cardChat(id).then(t => { if (gone) return; setLines(t.lines as ChatLine[]); setHistory(t.history); setError(''); }, e => { if (!gone) setError(String((e as Error)?.message ?? e)); });
     return () => { gone = true; };
-  }, [id, open, n]);
+  }, [id, open, n, stamp]);
   // the answer saved: its line replaces the streamed words
   useEffect(() => { if (!waiting) setStreamed(''); }, [waiting, n]);
   useEffect(() => {
@@ -106,7 +156,7 @@ function useThread(id: string, open: boolean, brief?: ChatBrief | null) {
     window.addEventListener(CARD_DELTA, on);
     return () => window.removeEventListener(CARD_DELTA, on);
   }, [id, open]);
-  return { lines, error, streamed };
+  return { lines, history, error, streamed };
 }
 
 /** The draft note under the host's answer: an editable box and its buttons by the member's state; Wake asks first. */
@@ -167,8 +217,9 @@ export function StopStep({ id, member, act, onClose }: { id: string; member: str
  * input, the held notes' Wake and Stop stay at its foot. `ids`: the cards the chat can be on (a member's codes, with a
  * switch when there are two); `narrow`: the phone, where the chat opens on a tap under the details.
  */
-export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', footer, children }: {
+export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', footer, filed, children }: {
   ids: string[]; chats?: Record<string, ChatBrief>; act: CardAct; narrow?: boolean; bodyClass?: string
+  /** a Task or Idea card's own words and images (T482): the thread's first message, when the chat is on that card */ filed?: Filed
   /** the sheet's own actions, under the details (they stay at the foot, above the chat's input) */ footer?: ReactNode
   children: ReactNode
 }) {
@@ -177,8 +228,10 @@ export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', fo
   const [shown, setShown] = useState(!narrow);
   const open = shown || !narrow;
   const brief = chats?.[id] ?? null;
-  const { lines, error, streamed } = useThread(id, open && !!id, brief);
-  const messages = chatMessages(lines ?? [], brief, streamed);
+  const { lines, history, error, streamed } = useThread(id, open && !!id, brief, chats);
+  const first = firstWords(id, history, filed);
+  const messages = chatMessages(lines ?? [], brief, streamed, first, history);
+  const said = messages.filter(isMessage);
   const draft = lines ? openDraft(lines) : null;
   const [doneDraft, setDoneDraft] = useState('');
   const [stopping, setStopping] = useState(false);
@@ -195,8 +248,8 @@ export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', fo
   const toEnd = () => { const box = list.current?.closest<HTMLElement>('[data-dialog-scroll]'); if (box) box.scrollTop = box.scrollHeight; };
   // the newest in view when the reader is there already or the designer just sent (QuestionThread's follows); the words
   // streaming in keep it there
-  const last = messages.at(-1);
-  useLayoutEffect(() => { if (follows(stick.current, messages)) { stick.current = true; toEnd(); } }, [messages.length, last?.key, last?.waiting]); // eslint-disable-line react-hooks/exhaustive-deps
+  const last = said.at(-1);
+  useLayoutEffect(() => { if (follows(stick.current, said)) { stick.current = true; toEnd(); } }, [messages.length, last?.key, last?.waiting]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { if (stick.current && streamed) toEnd(); }, [streamed]);
   useEffect(() => {
     const el = list.current, box = el?.closest<HTMLElement>('[data-dialog-scroll]');
@@ -246,10 +299,9 @@ export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', fo
           options={ids.map(c => ({ value: c, label: chats?.[c]?.onCard ? `${c} · on it` : c }))} />}
       </div>
       <div ref={list} className="flex flex-col gap-md" role="list" aria-label="Messages" data-card-chat-list>
-        {lines === null && !error && <p className="type-body-sm m-0 text-[var(--color-text-muted)]">Loading the chat…</p>}
-        {error && <p className="type-body-sm m-0 text-[var(--color-text-muted)]" data-card-chat-error>The chat didn't load: {error}</p>}
-        {lines?.length === 0 && !waiting && <p className="type-body-sm m-0 text-[var(--color-text-muted)]">Nothing yet. Ask the host about {id}: it reads the card, its brief and how the work is going.</p>}
+        {lines?.length === 0 && !waiting && messages.length === 0 && <p className="type-body-sm m-0 text-[var(--color-text-muted)]">Nothing yet. Ask the host about {id}: it reads the card, its brief and how the work is going.</p>}
         {messages.map(m => {
+          if (!isMessage(m)) return <div key={m.key} role="listitem"><EventLine e={m} /></div>;
           const l = noteOf.get(m.key);
           const note = l?.from === 'note' ? l : null;
           return (
@@ -260,6 +312,9 @@ export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', fo
             </div>
           );
         })}
+        {/* under the filed words (T482), which come from the card and need no load */}
+        {lines === null && !error && <p className="type-body-sm m-0 text-[var(--color-text-muted)]">Loading the chat…</p>}
+        {error && <p className="type-body-sm m-0 text-[var(--color-text-muted)]" data-card-chat-error>The chat didn't load: {error}</p>}
       </div>
     </section>
   );
@@ -291,13 +346,41 @@ export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', fo
             )
           )}
           <ChatInput id={`card-chat-${id}`} aria-label={`Message about ${id}`} submitLabel="Send" data-card-chat-input
-            placeholder={waiting ? 'The host is answering…' : `Ask about ${id}, or say what should change`}
+            placeholder={brief?.asking ? 'The host is asking the PM…' : waiting ? 'The host is answering…' : `Ask about ${id}, or say what should change`}
             value={text} onChange={e => setText(e.target.value)} disabled={waiting}
             onSubmit={() => void send()}
             error={tooLong ? `This message is ${text.trim().length.toLocaleString('en-CA')} characters; the most is ${MAX_MESSAGE.toLocaleString('en-CA')}.` : undefined} />
         </div>
       )}
     </>
+  );
+}
+
+/** Each history kind's word on its event line (T503). */
+export const eventWords: Record<CardHistoryKind, string> = {
+  filed: 'Filed', taken: 'Taken into work', decide: 'You decided', look: 'Your look', asked: 'Asked you', started: 'Started', question: 'Question',
+  done: 'Done', rebased: 'Rebased', blocked: 'Blocked', answer: 'PM answered', back: 'Sent back', merged: 'Merged', finished: 'Finished', closed: 'Closed',
+};
+
+/** A history entry (T503): one small dated line across the thread, its kind's word first, the whole text a tap away when
+ *  the line is cut. Never a bubble, so it reads as what happened, not as talk. */
+export function EventLine({ e }: { e: EventItem }) {
+  const line = (
+    <span className="flex min-w-0 flex-1 items-baseline gap-2xs">
+      <span className="shrink-0 font-medium text-[var(--color-text-secondary)]">{eventWords[e.kind] ?? e.kind}</span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{e.text}{e.full && <span className="ml-2xs underline decoration-dotted" data-event-more>More</span>}</span>
+      {e.at && <time dateTime={e.at} title={new Date(e.at).toLocaleString('en-CA')} className="shrink-0 text-[var(--color-text-faint)]">{when(e.at)}</time>}
+    </span>
+  );
+  return (
+    <div className="type-caption border-l-2 border-[var(--color-border-default)] py-3xs pl-xs text-[var(--color-text-muted)]" data-event={e.kind}>
+      {e.full ? (
+        <details data-event-full>
+          <summary className="flex cursor-pointer list-none items-baseline gap-2xs [&::-webkit-details-marker]:hidden">{line}</summary>
+          <p className="type-body-sm m-0 mt-3xs whitespace-pre-wrap text-[var(--color-text-secondary)] [overflow-wrap:anywhere]">{e.full}</p>
+        </details>
+      ) : <div className="flex">{line}</div>}
+    </div>
   );
 }
 

@@ -219,6 +219,22 @@ describe("a thread's card and its answer in Your work (T105)", () => {
     expect(answered).toContain('data-question-state="answered"');
     expect(answered).toContain("2 responses");
   });
+  // T444: the asker waiting on the PM's reply to its ask
+  it("Asking the PM while the asker's ask is open, Waiting without; amber past 15 minutes either way", () => {
+    const q = { answer: undefined, text: "why?" };
+    const asking = face({ ...q, asking: true });
+    expect(asking).toContain('data-question-state="asking"');
+    expect(asking).toContain("Asking the PM");
+    expect(asking).not.toContain("Waiting");
+    const plain = face(q);
+    expect(plain).toContain('data-question-state="waiting"');
+    expect(plain).toContain("Waiting");
+    expect(plain).not.toContain("Asking the PM");
+    const late = face({ ...q, asking: true, at: new Date(Date.now() - 20 * 60_000).toISOString() });
+    expect(late).toMatch(/class="flag you"[^>]*>.*Asking the PM/);
+    // answered: the ask is over
+    expect(face({ asking: true })).toContain('data-question-state="answered"');
+  });
   it("Writing an idea… while the PM writes it", () => {
     expect(face({ writing: "t" })).toContain('data-question-state="writing"');
     expect(face({ writing: "t" })).toContain("Saving for later…");

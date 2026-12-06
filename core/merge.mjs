@@ -27,6 +27,8 @@
 // A project whose config has `"suiteAfter": "every"` (T342, D-suiteall) gets the suite after every merge, a decide's,
 // a look's and a release/* bump's too, started once (--fix-red or not); unset, only S and --fix-red merges start it.
 // Any other value is refused at the guard, before anything merges.
+// No suite starts when the merged code already passed the whole suite (T480, core/suite.mjs coveringRun): main is
+// recorded green from that run, and the merge says which.
 //
 // A look without `for` stands in for the decide (D-T84merge, T85): a bare "Good" on it is the approval. --expect (and
 // --look-expect, for the paired look) refuse the merge unless the designer's answer is still exactly that (the doorbell's
@@ -42,7 +44,10 @@
 //                 change or untracked file at a path the branch changes (T215: a refused or failed merge leaves the
 //                 working tree as it found it; a refusing git merge rewinds the tree itself, and can lose files doing it)
 //                 With a dev repository (config devRemote, T321), the branch's PR there is open at the commit being
-//                 merged and both its required checks passed (core/pr.mjs gate, asked of GitHub then; an S merge too)
+//                 merged and both its required checks passed (core/pr.mjs gate, asked of GitHub then; an S merge too).
+//                 Every merge in a project with a public copy (publicRepo, D-T505scope), PR or not: the commit being
+//                 merged brings no private project's name onto main (T505,
+//                 core/pr.mjs namesAt: the release's name check, as pr open runs it), each named as file:line
 //   2. merge      git merge --no-ff, its message the decide's title and id and the commit trailer; a conflict is aborted.
 //                 With a PR (T321): the approval commented on it (the designer's answer, or the PM's review for an S
 //                 merge), then main pushed to the dev repo, which marks the PR merged (a failure is said, never a Stop)
@@ -50,6 +55,9 @@
 //   4. done       the decide's title in plain words (or --done's words, when the title reads badly as what landed), as a
 //                 done line ending "(<codes>, <D###>, <member>)"; the taken cards it names get `finished: {by: "merge", at}` (T114)
 //                 A release/* branch (a version bump, T129) writes no done line and finishes no card: "done: none for a version bump"
+//                 Each card it finishes that already has stats (<data>/stats/<ID>.json) gets a last round ending at the
+//                 merge (T472): `node core/stats.mjs snap` in a detached process, appending to <ID>.rounds.jsonl only;
+//                 it prints nothing here and can't fail or slow the merge
 //   5. now        the member's `now` cleared (--member, else the member whose worktree is on the branch)
 //   6. release    ringmaster release plan: the new done line into a planned version
 //   7. sync       ringmaster sync in the background when this project is the harness's source (its log in STATE)
@@ -77,10 +85,10 @@ import { logPm } from "./pm-log.mjs";
 import { KINDS, addDone, finishTaken, takeKind, withKind } from "./done.mjs";
 import { inMain, memberBranches, rebaseNotices } from "./notices.mjs";
 import { approves, lookApproves, stackOf } from "./stack.mjs";
-import { gate, landed } from "./pr.mjs";
+import { gate, landed, namesAt } from "./pr.mjs";
 import { branchTier, briefOf, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
-import { holdMerge, redRun, startSuite } from "./suite.mjs";
+import { coverSuite, coveringRun, holdMerge, redRun, startSuite } from "./suite.mjs";
 import { AREAS, WATCH_DAYS, append, areaWrong, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
 /** Card `code`'s category (T213) from taken.json, for its repair event; undefined for none. */
 const categoryOf = (code) => (readJson(TAKEN, []).find(t => t?.id === code)?.category) || undefined;
@@ -129,7 +137,11 @@ function cleanCheckout(ref) {
   }
   if (other.length) throw new Stop(`guard: the main checkout has uncommitted changes to tracked files: ${other.slice(0, 5).join(", ")}${other.length > 5 ? ` and ${other.length - 5} more` : ""}`);
   // the files the merge changes (from the merge base), against the local ones: edited, or untracked on disk
-  const changes = new Set(git("diff", "--name-only", "--no-renames", "-z", `HEAD...${ref}`).split("\0").filter(Boolean));
+  // a branch with no merge base with main (an orphan) fails here: a plain refusal, never a stack trace (T505 round 2)
+  let diff;
+  try { diff = git("diff", "--name-only", "--no-renames", "-z", `HEAD...${ref}`); }
+  catch (e) { throw new Stop(`guard: ${ref} can't be compared with main (${String(e.stderr || e.message).trim().split("\n").pop()}): a branch with no history in common with main isn't merged. Nothing was merged`); }
+  const changes = new Set(diff.split("\0").filter(Boolean));
   const local = execFileSync("git", ["-C", PROJECT, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).split("\0").filter(Boolean);
   const inWay = local.map(e => e.slice(3)).filter(f => changes.has(f));
   if (inWay.length) throw new Stop(`guard: the merge changes files that have local changes in the main checkout: ${inWay.slice(0, 5).join(", ")}${inWay.length > 5 ? ` and ${inWay.length - 5} more` : ""}; commit, move or discard them, then merge again`);
@@ -169,6 +181,11 @@ export function plainTitle(title) {
 /** The PR gate (T321): with a dev repository set, the branch's PR open at `sha` with its checks passed; null with none.
  *  Its refusal is the guard's Stop. */
 function prGate(branch, sha) {
+  let named;
+  // a check that can't run (no merge base with main, say) refuses in plain words, never a stack trace
+  try { named = namesAt(branch, sha, `${branch} not merged`); }
+  catch (e) { throw new Stop(`guard: the private-name check couldn't run on ${branch} at ${String(sha).slice(0, 10)} (${String(e.message).split("\n")[0]}). ${NO_KIND}`); }
+  if (named) throw new Stop(`guard: ${named}`);
   try { return gate(branch, sha); } catch (e) { throw new Stop(`guard: ${e.message}`); }
 }
 
@@ -366,6 +383,7 @@ export function merge(argv, say = console.log) {
   writeBoardFile(board);
   // the taken cards it merges are finished on the card itself (T114), not inferred later from the line
   const marked = line ? finishTaken(finalCodes(line), "merge") : [];
+  snapRounds(marked);
   // the fix's repair on the metrics log (T180), keyed by its first card code, else the decide it merged on (T202)
   const logged = line && repair.area && append(DATA, () => repairEvent(line, finalCodes(line)[0] ?? id, { ...repair, category: categoryOf(finalCodes(line)[0]) }));
   say(line ? `done: ${line}${marked.length ? `; finished: ${marked.join(", ")}` : ""}${logged ? `; repair logged (${repair.area}${repair.fixes ? `, fixes ${repair.fixes}` : ""})` : ""}` : `done: none for a version bump (${branch})`);
@@ -436,6 +454,7 @@ function small(branch, { memberArg, words, fixRed, red, say, flagKind, tags }) {
   if (member) setNow(board, member, null);
   writeBoardFile(board);
   const marked = finishTaken(codes, "merge");
+  snapRounds(marked);
   // each fix's repair on the metrics log (T180)
   const logged = repair.area ? fixes.filter((f, i) => append(DATA, () => repairEvent(lines[i], f.code, { ...repair, category: categoryOf(f.code) }))).length : 0;
   say(`done: ${lines.join(" | ")}${marked.length ? `; finished: ${marked.join(", ")}` : ""}${logged ? `; ${logged === 1 ? "repair" : `${logged} repairs`} logged (${repair.area})` : ""}`);
@@ -449,6 +468,22 @@ function small(branch, { memberArg, words, fixRed, red, say, flagKind, tags }) {
   // every S merge gets the whole suite after it (T104 review): the member ran only the touched tests
   suiteAfter(merged, branch, say, red);
   return after({ branch, member, board, merged, id: codes.join(", "), say });
+}
+
+/** T472: a last stats round, ending now, for each finished card that has stats: a detached `stats.mjs snap` each, its
+ *  output and any error dropped, so the merge says and waits for nothing. T475: then one detached `stats.mjs replies`,
+ *  the same way, adding the replies since the last run to the ledger (it does nothing until the PM has built one). */
+function snapRounds(codes) {
+  const until = new Date().toISOString();
+  const detached = (args) => {
+    try {
+      const p = spawn(process.execPath, [`${here}/stats.mjs`, ...args], { detached: true, stdio: "ignore", env: process.env, cwd: PROJECT });
+      p.on("error", () => {});
+      p.unref();
+    } catch {}
+  };
+  for (const c of codes) if (fs.existsSync(`${DATA}/stats/${c}.json`)) detached(["snap", c, "--source", "merge", "--until", until]);
+  detached(["replies", "--after-merge"]);
 }
 
 /**
@@ -479,8 +514,15 @@ function suiteEvery() {
   throw new Stop(`guard: the project config's suiteAfter is ${JSON.stringify(v)}; the only setting is "every" (the suite after every merge), or leave it out (after S and --fix-red merges only). Nothing was merged`);
 }
 
-/** The suite on main after this merge (T104): started in the background through ringmaster heavy. */
+/** The suite on main after this merge (T104): started in the background through ringmaster heavy, unless this exact
+ *  code already passed the whole suite (T480): then it is recorded green from that run, and none starts. */
 function suiteAfter(merged, branch, say, red) {
+  const by = coveringRun(merged);
+  if (by) {
+    coverSuite({ commit: merged, after: branch, by });
+    say(`suite: not run again: this code already passed the whole suite (${by.label}, ${by.at}); main is green at ${merged}${red ? `, which clears the red of run ${red.id}` : ""}`);
+    return;
+  }
   const r = startSuite({ commit: merged, after: branch });
   say(`suite: started on main at ${merged}, after the merge (${r.label}; ${red ? `main is red since run ${red.id}: green clears it` : "a red result holds every further merge"})`);
 }

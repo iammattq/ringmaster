@@ -76,7 +76,7 @@ describe("PoolInline Default harness option (T414)", () => {
   });
 });
 
-describe("AddMenu New task defaults to PM model (T414)", () => {
+describe("AddMenu Task tab defaults to PM model (T414)", () => {
   async function openNewTask(pm?: PmVitals | null, pmConfig?: PmConfig) {
     const sent: { text: string; pick?: TaskPick }[] = [];
     const send = async (text: string, _images: string[], pick?: TaskPick) => {
@@ -89,11 +89,8 @@ describe("AddMenu New task defaults to PM model (T414)", () => {
     });
     await press(host.querySelector<HTMLButtonElement>("[data-fab-trigger]")!);
     await frame();
-    // step back from Ask to the list, then open New task
-    await act(async () => {
-      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
-    await press(host.querySelector<HTMLButtonElement>('[data-fab-item="task"]')!);
+    // the + window's Task tab (T482)
+    await press([...host.querySelectorAll<HTMLButtonElement>("[data-add-tabs] [role=radio]")].find(b => b.textContent === "Task")!);
     return sent;
   }
 
@@ -106,7 +103,7 @@ describe("AddMenu New task defaults to PM model (T414)", () => {
     expect(pickBtn.textContent).toBe("Gemini · High");
 
     await type(host.querySelector<HTMLTextAreaElement>("#add-task-text")!, "Build widget");
-    const queueBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-fab-level="task"] button')].findLast(b => b.textContent === "Queue")!;
+    const queueBtn = host.querySelector<HTMLButtonElement>('[data-add-form="task"] button[aria-label="Queue"]')!;
     await press(queueBtn);
 
     expect(sent).toEqual([{ text: "Build widget", pick: { agent: "agy", model: "gemini-4-neon", effort: "high" } }]);
@@ -124,7 +121,7 @@ describe("AddMenu New task defaults to PM model (T414)", () => {
     expect(pickBtn.textContent).toBe("Claude · Default");
 
     await type(host.querySelector<HTMLTextAreaElement>("#add-task-text")!, "Run on Claude");
-    const queueBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-fab-level="task"] button')].findLast(b => b.textContent === "Queue")!;
+    const queueBtn = host.querySelector<HTMLButtonElement>('[data-add-form="task"] button[aria-label="Queue"]')!;
     await press(queueBtn);
 
     expect(sent).toEqual([{ text: "Run on Claude", pick: { agent: "claude" } }]);
@@ -139,7 +136,7 @@ describe("AddMenu New task defaults to PM model (T414)", () => {
     expect(pickBtn.textContent).toBe("Claude · Default");
 
     await type(host.querySelector<HTMLTextAreaElement>("#add-task-text")!, "Codex fallback task");
-    const queueBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-fab-level="task"] button')].findLast(b => b.textContent === "Queue")!;
+    const queueBtn = host.querySelector<HTMLButtonElement>('[data-add-form="task"] button[aria-label="Queue"]')!;
     await press(queueBtn);
 
     expect(sent).toEqual([{ text: "Codex fallback task", pick: undefined }]);

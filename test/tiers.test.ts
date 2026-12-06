@@ -273,7 +273,7 @@ describe("the light path: team and reviewed (T104 step 2)", () => {
     expect(args).toContain(`then ${data("tasks/T120-small.md")}, then ${data("tasks/T121-small.md")} (your 2 small fixes, a batch)`);
   });
 
-  it("reviewed records the PM's pass at the branch's head; refuses a member, another head, and a card that isn't S", () => {
+  it("reviewed records the PM's pass at the branch's head, any tier (T487); refuses a member, another head, and --drop off an S batch", () => {
     write(data("taken.json"), [{ id: "T130", text: "x", at: "t", tier: "S" }, { id: "T131", text: "y", at: "t", tier: "L" }]);
     const t = member("eng1", "fix/t130-x");
     commit(t, "board/src/a.tsx", lines(10, "b"), "T130: the fix");
@@ -284,8 +284,14 @@ describe("the light path: team and reviewed (T104 step 2)", () => {
     expect(ok.code, ok.err).toBe(0);
     expect(ok.out).toContain(`reviewed: fix/t130-x at ${h}`);
     expect(read(state + "/reviewed.json")["fix/t130-x"].head).toBe(gitIn(t, "rev-parse", "HEAD"));
-    member("eng2", "feature/t131-y");
-    expect(run("reviewed", ["feature/t131-y", head(path.join(team, "eng2"))]).err).toContain("isn't an S card's branch (tier L)");
+    // an L card's pass is recorded too (pr open needs it with suiteOncePerCard, T487); merge still wants its decide
+    const t2 = member("eng2", "feature/t131-y");
+    commit(t2, "board/src/b.tsx", lines(10, "c"), "T131 step 1: the thing");
+    const l = run("reviewed", ["feature/t131-y", head(t2)]);
+    expect(l.code, l.err).toBe(0);
+    expect(l.out).toContain("open its PR (ringmaster pr open feature/t131-y), then its look or merge decide");
+    expect(read(state + "/reviewed.json")["feature/t131-y"].head).toBe(gitIn(t2, "rev-parse", "HEAD"));
+    expect(run("reviewed", ["feature/t131-y", head(t2), "--drop", "T131"]).err).toContain("--drop is for an S batch, and feature/t131-y isn't an S card's branch (tier L)");
   });
 });
 

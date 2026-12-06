@@ -76,7 +76,7 @@ describe("reply --wake (T452)", () => {
   }, 30_000);
 
   it("goes alone, not with --back or --stop", () => {
-    expect(reply("--wake", "--back", "eng1", NOTES).status).toBe(2);
+    expect(reply("--wake", "--back", "--why", "review", "eng1", NOTES).status).toBe(2);
     expect(reply("--wake", "--stop", "eng1", NOTES).status).toBe(2);
     const asker = reply("--wake", "asker", NOTES);
     expect(asker.status).toBe(2);
@@ -93,7 +93,7 @@ describe("held notes ride a send-back (T452 step 6)", () => {
       { at: "2026-12-05T14:02:00.000Z", from: "note", text: "a sent one", status: "sent", member: "eng1", via: "send" },
       { at: "2026-12-05T14:03:00.000Z", from: "note", text: "and cream", status: "held", member: "eng1", scope: true },
     ].map(l => JSON.stringify(l)).join("\n") + "\n");
-    const r = reply("--back", "--blocks", "it fails", "eng1", "the test fails");
+    const r = reply("--back", "--why", "review", "--blocks", "it fails", "eng1", "the test fails");
     expect(r.status, r.stderr).toBe(0);
     const text = "the test fails\n\nThe designer's notes from T1's card chat:\n- thicker\n- and cream (this changes the brief: the PM updates it)";
     expect(inboxLines().find(l => l.back)).toMatchObject({ text, branch: "t1-a" });

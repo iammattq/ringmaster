@@ -274,12 +274,16 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 @media (hover: hover) { .rmb .waits button.wait:hover { border-color: var(--color-border-emphasis); } }
 /* a card's stage strip (T33, T52): six pips, those reached drawn in, then the stage in meta type. One colour per strip,
    the stage's, on its filled pips and its word: Queued and Briefed neutral (the reached pips faint, the current one a
-   step up), Building the accent, Review info's cool hue, For you amber, Merged success green. All levain status
+   step up), Building the accent, Review info's cool hue, Checks (T494) the accent while they run, success green once
+   passed and red when one failed, For you amber, Merged success green. All levain status
    tokens but amber (the board's own). It's a button: hover, focus or a tap shows the stages in its tooltip
    (.stage-tip); a little padding outside its drawn box makes the tap target, the box itself where it was. */
 .rmb .strip, .rmb .stage-tip { --stage: var(--color-text-muted); }
 .rmb :is(.strip, .stage-tip)[data-stage='building'] { --stage: var(--color-border-focus); }
 .rmb :is(.strip, .stage-tip)[data-stage='review'] { --stage: var(--color-info-fg); }
+.rmb :is(.strip, .stage-tip)[data-stage='checks'] { --stage: var(--color-border-focus); }
+.rmb :is(.strip, .stage-tip)[data-checks='passed'] { --stage: var(--color-success-fg); }
+.rmb :is(.strip, .stage-tip)[data-checks='failed'] { --stage: var(--rm-red); }
 .rmb :is(.strip, .stage-tip)[data-stage='you'] { --stage: var(--rm-amber); }
 .rmb :is(.strip, .stage-tip)[data-stage='merged'] { --stage: var(--color-success-fg); }
 .rmb .strip { display: flex; width: fit-content; max-width: calc(100% + 0.75rem); align-items: center; gap: 0.5rem; margin: 0 -0.375rem; padding: 0.25rem 0.375rem 0;
@@ -704,6 +708,19 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 html.dark .rmb [data-fab-content][data-levain-scheme] { --color-surface-canvas: #faf4e7; --rm-add-focus: #716857; }
 html:not(.dark) .rmb [data-fab-content][data-levain-scheme] { --color-surface-canvas: #eef2fa; --rm-add-focus: #62666d; }
 .rmb [data-fab-content] textarea:focus:not([aria-invalid="true"]) { border-color: var(--rm-add-focus); --tw-ring-color: var(--rm-add-focus); }
+/* T482: the + window's box is levain's ChatInput, whose edge is its wrapper's (the text area inside has none): the same
+   4.5:1 edge there while the box is focused */
+.rmb [data-fab-content] div:has(> textarea[data-add-input]:focus:not([aria-invalid="true"])) { border-color: var(--rm-add-focus); --tw-ring-color: var(--rm-add-focus); }
+/* T482: the + window is FabMenu's one item, pressed as it opens (AddMenu.tsx): no list to go back to, so no back row */
+.rmb [data-fab-level="add"] > header { display: none; }
+/* T482 round 1: the window is the one level, not a slide from a list. It sits in place (no slide in from the right)
+   and shows with the contents' fade as the + opens; the list (its one row, pressed as it opens) never shows. levain's
+   FabMenu sets these inline: a design-system gap (no single-panel mode). */
+.rmb [data-fab-level="add"] { transform: none !important; visibility: inherit !important; }
+.rmb [data-fab-menu]:has([data-fab-level="add"]) [data-fab-list] { visibility: hidden !important; }
+/* FabMenu fades its contents in 180 ms after the open; the add window's contents fade with the morph instead (T482 round 2) */
+.rmb [data-fab-menu][data-open="true"]:has([data-fab-level="add"]) > [data-fab-content] { transition-delay: 0s !important; }
+.rmb [data-fab-level="add"] [data-fab-level-body] { padding-top: var(--spacing-sm); }
 .rmb [data-fab-content] [data-task-pick-trigger]:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; box-shadow: none; }
 [data-task-pick-popover] button:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 

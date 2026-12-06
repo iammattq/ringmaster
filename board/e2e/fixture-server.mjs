@@ -17,7 +17,7 @@
 //   POST /__fixture/reset                      sample-app's state as it loaded, the actions undone (T213: a check that changes it, then frames)
 //   POST /__fixture/card-chat-delta {"id", "text"}   a card host's reply so far, to the open pages as the server's
 //                                              card-chat-delta (T453)
-// GET /api/card-chat?id= answers a card's thread from fixture/card-chats.json's `lines` (T453); its card-chat, card-note,
+// GET /api/card-chat?id= answers a card's thread from fixture/card-chats.json's `lines` (T453) and `history` (T503); its card-chat, card-note,
 // card-wake and card-stop actions change those threads and sample-app's cardChats in memory, as T451/T452's would.
 // A project it doesn't know answers /api/state with 404 { ok: false, error }, as the real server does (T62).
 // A to-do's images (T23) go through the real server's rules (core/board/actions.mjs saveImage): POST /api/upload keeps
@@ -60,6 +60,8 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 
 // the card chats' threads (T453), in memory
 const chatLines = load('card-chats.json').lines;
+// …and their history (T503), read as the server's cardHistory would give it
+const chatHistory = load('card-chats.json').history ?? {};
 function cardAct(name, a) {
   const s = states[name], id = String(a.id ?? ''), b = s.cardChats?.[id] ?? { n: 0, lastAt: '', waiting: false };
   const lines = chatLines[id] ??= [], at = new Date().toISOString();
@@ -113,7 +115,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (assetsBroken && url.pathname.startsWith('/assets/')) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('no such asset'); }
-  if (url.pathname === '/api/card-chat') { res.writeHead(200, { 'content-type': 'application/json' }); const id = url.searchParams.get('id') ?? ''; return res.end(JSON.stringify({ ok: true, id, lines: chatLines[id] ?? [] })); }
+  if (url.pathname === '/api/card-chat') { res.writeHead(200, { 'content-type': 'application/json' }); const id = url.searchParams.get('id') ?? ''; return res.end(JSON.stringify({ ok: true, id, lines: chatLines[id] ?? [], history: chatHistory[id] ?? [] })); }
   if (url.pathname === '/api/state') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(states[name])); }
   // T406 step 4: the past cards (FIXTURE_PAST, a JSON file of { past }; else none), and how many times they were asked
   if (url.pathname === '/api/past') { pastAsked++; res.writeHead(200, { 'content-type': 'application/json' }); return res.end(process.env.FIXTURE_PAST ? fs.readFileSync(process.env.FIXTURE_PAST, 'utf8') : '{"past":[]}'); }
