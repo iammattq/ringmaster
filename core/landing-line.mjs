@@ -4,6 +4,8 @@
 //   running   "Landing: T310, T311, T313 tested together · 6 of about 11 min"
 //   after     "Landed T310, T313 · T311 sent back: 2 tests failed (names)", for SHOWN_MS after the round
 //   waiting   "Landing: T310 waits for its PR's checks" (cards queued, no round going)
+//   paused    "Landing paused: main fails test/a.test.ts · 3 cards wait" (T532: main failed on its own; no round until
+//             main's code changes or a check-in's rerun of the files passes)
 // Nothing when the queue is empty and no round ended lately.
 
 /** How long the last round's line stays: two hours. */
@@ -22,6 +24,7 @@ export function landingLine(landing, queue = [], now = Date.now()) {
     return `Landing: ${list(l.cards)}${together}${step} · ${took}${l.about ? ` of about ${Math.max(1, Math.round(l.about / 60))}` : ""} min`;
   }
   const codes = (h) => (Array.isArray(h?.codes) && h.codes.length ? h.codes : [h?.id ?? h?.branch]).filter(Boolean);
+  if (l.mainRed) return pausedLine(l.mainRed, queue);
   const last = l.last && now - Date.parse(l.last.at) < SHOWN_MS ? l.last : null;
   const parts = [];
   if (last?.landed?.length) parts.push(`Landed ${list(last.landed)}${last.flake?.length ? ` (a flake on the way: ${list(last.flake)})` : ""}`);
@@ -33,4 +36,11 @@ export function landingLine(landing, queue = [], now = Date.now()) {
   if (waiting.length) parts.push(`${parts.length ? "waiting" : "Landing"}: ${list(waiting)}${last?.waiting?.length && last.why ? ` (${last.why})` : ` ${waiting.length === 1 ? "waits for its PR's checks" : "wait for their PRs' checks"} or the next round`}`);
   else if (last?.why && !last.landed?.length && !last.back?.length && !last.split?.length) parts.push(`Not landed: ${last.why}`);
   return parts.join(" · ");
+}
+
+/** The paused queue's words (T532): landing.json's `mainRed` ({ files }) and how many queued cards wait (those not sent
+ *  back). `ringmaster suite status` says the same. */
+export function pausedLine(mainRed, queue = []) {
+  const n = queue.filter(h => h && !h.back).length;
+  return `Landing paused: main fails ${mainRed?.files?.length ? list(mainRed.files) : "the whole suite"}${n ? ` · ${n} card${n === 1 ? " waits" : "s wait"}` : ""}`;
 }

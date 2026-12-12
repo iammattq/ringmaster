@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { CORE, repo, env, PM, data, write, read } from "./helpers/harness";
+import { CORE, repo, env, PM, data, write, read, state } from "./helpers/harness";
 import { addRun } from "../core/queue-lib.mjs";
 
 const run = (script: string, ...a: string[]) => {
@@ -111,5 +111,48 @@ describe("asked: stamped when an item goes on the queue (T179)", () => {
     expect(near(asked)).toBe(true);
     run("answer.mjs", "L1", "Good");
     expect(events()[0]).toMatchObject({ id: "L1", asked, merge: true, approved: true });
+  });
+});
+
+describe("answer: the answered time is the designer's board answer (T605)", () => {
+  const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const bell = (file: string, ...lines: object[]) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, lines.map(l => JSON.stringify({ v: 1, ...l }) + "\n").join("")); };
+  const near = (iso: string) => Math.abs(Date.parse(iso) - Date.now()) < 60_000;
+
+  it("an answer given on the board, cleared minutes later (the landing): answered is the board's time, cleared is now", () => {
+    const given = ago(40);
+    queue({ decide: [{ id: "D-T80m", title: "Merge T80?", q: "q", rec: "Merge", options: ["Merge", "Hold"], branch: "feature/t80-x", asked: ago(60) }] });
+    write(data("decisions-answers.json"), { "D-T80m": "Merge" });
+    // an older line with other words, and one for another id, don't count; the newest with these words does
+    bell(data("bell.jsonl"), { kind: "answer", id: "D-T80m", text: "Hold", at: ago(50) }, { kind: "answer", id: "D-T80m", text: "Merge", at: given }, { kind: "answer", id: "D-T81m", text: "Merge", at: ago(5) });
+    expect(run("answer.mjs", "D-T80m").code).toBe(0);
+    const [e] = events();
+    expect(e).toMatchObject({ id: "D-T80m", answered: given, merge: true, approved: true });
+    expect(near(e.cleared)).toBe(true);
+  });
+
+  it("reads the state folder's bell too (a project the machine doesn't register)", () => {
+    const given = ago(12);
+    queue({ look: [{ id: "L-T82", what: "w", branch: "feature/t82-y" }] });
+    write(data("decisions-answers.json"), { "L-T82": "Good" });
+    bell(path.join(state, "bell.jsonl"), { kind: "answer", id: "L-T82", text: "Good", at: given });
+    run("answer.mjs", "L-T82");
+    expect(events()[0]).toMatchObject({ id: "L-T82", answered: given });
+  });
+
+  it("a direct answer (typed, nothing on the board) is unchanged: answered and cleared are now", () => {
+    queue({ decide: [{ id: "D2", title: "Ship it?", q: "q" }] });
+    run("answer.mjs", "D2", "Yes");
+    const [e] = events();
+    expect(near(e.answered)).toBe(true);
+    expect(e.answered).toBe(e.cleared);
+  });
+
+  it("a board line from before the item was asked (an id used again) doesn't count", () => {
+    queue({ decide: [{ id: "D3", title: "Again?", q: "q", asked: ago(10) }] });
+    write(data("decisions-answers.json"), { D3: "Yes" });
+    bell(data("bell.jsonl"), { kind: "answer", id: "D3", text: "Yes", at: ago(300) });
+    run("answer.mjs", "D3");
+    expect(near(events()[0].answered)).toBe(true);
   });
 });

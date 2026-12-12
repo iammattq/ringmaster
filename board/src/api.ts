@@ -119,7 +119,8 @@ async function sampleState(name: string): Promise<BoardState> {
     s.watch = { ...s.watch, runs: [] };
   }
   // the Metrics tab (T182): ringmaster's own release snapshots, v0.1.0–v0.11.0 as backfilled (e2e/fixture/metrics.json:
-  // versions, counts and card codes only)
+  // versions, counts and card codes only; T605: the latest's two waits on you are v0.39.1's, recounted from the board's
+  // answer times, as the newest release a backfill can't give)
   // T576: renamed and dated as the sample's own tags (sample-data.ts), so Shipping and Latest release name one release
   if (name !== 'sample-site') s.metrics = sampleMetrics((await import('../e2e/fixture/metrics.json')).default as unknown as NonNullable<BoardState['metrics']>, s.completed.releases);
   // ?bare: Ideas, Queued and In progress empty (T67: each column's empty line under its head)
@@ -281,6 +282,9 @@ const notABoard = (v: unknown) => (v && typeof v === 'object' && typeof (v as { 
 
 /** Actions and uploads on their way to the server, page-wide: the update reload waits for them (update.ts, T62). */
 let flying = 0;
+/** The key the server sent this page over its live socket (T566), the latest socket's; sent with each action, the only
+ *  proof the server takes that New task's model is the designer's pick. Never stored: a reload gets a new one. */
+let liveKey = '';
 export const inFlight = () => flying > 0;
 /** A signal that aborts a request after `ms` (T173: a request on a dropped link can hang for minutes). */
 const timeout = (ms: number): AbortSignal | undefined => (typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(ms) : undefined);
@@ -405,6 +409,8 @@ export function useBoard(): Board {
         if (refused.current) { const note = refused.current; refused.current = null; setError(e => (e === note ? null : e)); }
       }
       if (m.type === 'pulse') setLive(m.live);
+      // this page's key (T566): sent with each action, so New task's model is taken as the designer's pick
+      if (m.type === 'key') liveKey = m.key;
       // a card host's reply as it streams (T453): to the open card chat, never into the state
       passDelta(m, window);
     };
@@ -461,7 +467,7 @@ export function useBoard(): Board {
     pending.current++;
     flying++;
     try {
-      const post = () => fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS) });
+      const post = () => fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json', ...(liveKey ? { 'x-board-key': liveKey } : {}) }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS) });
       let r = await post();
       // the server answers 503 "updating" for a moment while it hands over to a new version: once more, a second later
       if (r.status === 503) { await new Promise(res => setTimeout(res, 1000)); r = await post(); }

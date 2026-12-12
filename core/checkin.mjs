@@ -263,7 +263,7 @@ export const IDLE_FINISHED_MIN = 15;
  * (`designerAbout(branch)`). Returns [{ name, code, branch, pid, idleMin, how, at }]: `how` "merged" or "closed", `at` the
  * landing (ms).
  */
-export function idleFinished({ sessions = [], team = "", taken = [], branchOf = () => "", mergedAt = () => 0, waiting = () => false, asks = () => "", designerAbout = () => null, now = Date.now(), min = IDLE_FINISHED_MIN } = {}) {
+export function idleFinished({ sessions = [], team = "", taken = [], branchOf = () => "", mergedAt = () => 0, waiting = () => false, asks = () => "", designerAbout = () => null, dirty = () => 0, member = (name) => /^eng\d+$/.test(name), now = Date.now(), min = IDLE_FINISHED_MIN } = {}) {
   const out = [];
   if (!team) return out;
   const root = path.resolve(team) + "/";
@@ -271,6 +271,8 @@ export function idleFinished({ sessions = [], team = "", taken = [], branchOf = 
     const cwd = path.resolve(String(s?.cwd ?? ""));
     if (!cwd.startsWith(root) || s.status !== "idle") continue;
     const name = cwd.slice(root.length).split("/")[0], tree = root + name;
+    // a role member (fable, lev, a config keep or roles name, T597) holds no pool slot: not flagged
+    if (!member(name)) continue;
     const branch = branchOf(tree);
     if (!branch || branch === "main" || branch === "master") continue;
     const codes = branchCodes(branch);
@@ -281,19 +283,26 @@ export function idleFinished({ sessions = [], team = "", taken = [], branchOf = 
     const since = Math.max(Number(s.statusUpdatedAt) || 0, at);
     if (now - since < min * 60_000) continue;
     if (waiting(s.pid) || asks(name) || designerAbout(branch)) continue;
-    out.push({ name, code: card?.id ?? codes[0] ?? branch, branch, pid: s.pid, idleMin: Math.floor((now - since) / 60_000), how: card?.closed && !card.finished ? "closed" : "merged", at });
+    // merged: its branch's merge, or a card `ringmaster merge` finished; a card closed, or finished by a done line (T597), closed
+    const how = merged || card?.finished?.by === "merge" ? "merged" : "closed";
+    const files = dirty(tree);
+    out.push({ name, code: card?.id ?? codes[0] ?? branch, branch, pid: s.pid, idleMin: Math.floor((now - since) / 60_000), how, at, ...(files ? { dirty: files, tree } : {}) });
   }
   return out;
 }
+/** How long idle-finished.json keeps a pair no longer flagged (T597): long past any idle spell, so the file shrinks. */
+export const IDLE_ASKED_DAYS = 7;
 /** The run item asking the designer to close an idle finished member (T561): `ringmaster close` when the registry
  *  opened it, else its window by hand (the registry can't close a session it didn't start). */
 export function idleRun(m, { registered = false } = {}) {
   const landed = new Date(m.at).toISOString().slice(0, 16).replace("T", " ");
+  // uncommitted files make ringmaster close refuse (T597): said, and the command forces it; the files stay in the worktree
+  const files = m.dirty ? ` Its worktree keeps ${m.dirty} uncommitted file${m.dirty === 1 ? "" : "s"} (${m.tree}): ringmaster close refuses that without --force, which ends the Claude and leaves the files where they are; look at them first if they might be work.` : "";
   return {
     id: `R-idle-${m.name}-${m.code}`,
     title: `Close ${m.name}: idle ${m.idleMin} min since ${m.code} ${m.how}`,
-    what: `${m.name}'s Claude (pid ${m.pid}) has sat idle since ${m.code} ${m.how} (${landed} UTC, ${m.branch}), holding its slot. ${registered ? "Close it with the command." : "The slot registry didn't start it, so ringmaster close can't: close its window by hand (or end the Claude, pid " + m.pid + ")."} The harness never closes it itself.`,
-    commands: registered ? [`ringmaster close ${m.name}`] : [],
+    what: `${m.name}'s Claude (pid ${m.pid}) has sat idle since ${m.code} ${m.how} (${landed} UTC, ${m.branch}), holding its slot. ${registered ? "Close it with the command." : "The slot registry didn't start it, so ringmaster close can't: close its window by hand (or end the Claude, pid " + m.pid + ")."}${registered ? files : ""} The harness never closes it itself.`,
+    commands: registered ? [`ringmaster close ${m.name}${m.dirty ? " --force" : ""}`] : [],
     checked: `the check-in saw ${m.name}'s session idle in its worktree, its card ${m.how}, nothing open for it`,
     by: "harness",
   };
@@ -306,7 +315,7 @@ export function idleRun(m, { registered = false } = {}) {
 export async function idleWatch({ dry = false, now = Date.now() } = {}) {
   try {
     const { liveSessions, entries } = await import("./sessions.mjs");
-    const { branchMerge, staleAsk, queueAbout } = await import("./pool.mjs");
+    const { branchMerge, dirtyCount, staleAsk, queueAbout } = await import("./pool.mjs");
     const { askOf, latestLine } = await import("./board/asks.mjs");
     const { MACHINE, TEAM } = await import("./paths.mjs");
     const hookDir = MACHINE.promptStates ?? "";
@@ -317,8 +326,14 @@ export async function idleWatch({ dry = false, now = Date.now() } = {}) {
     };
     // the time of the merge that brought the branch in (pool's branchMerge, the same read as the pool's stale blocker)
     const mergedAt = (branch) => branchMerge(branch)?.at ?? 0;
-    const found = idleFinished({ sessions: liveSessions(), team: TEAM, taken: readJson(TAKEN, []), branchOf: (t) => git(t, "branch", "--show-current"), mergedAt, waiting, asks, designerAbout: (b) => queueAbout(b), now });
-    const file = `${STATE}/idle-finished.json`, asked = readJson(file, {}) ?? {};
+    const { CONFIG } = await import("./paths.mjs");
+    const roles = new Set([...(Array.isArray(CONFIG.keep) ? CONFIG.keep : []), ...Object.keys(CONFIG.roles ?? {})]);
+    const member = (name) => /^eng\d+$/.test(name) && !roles.has(name);
+    const found = idleFinished({ sessions: liveSessions(), team: TEAM, taken: readJson(TAKEN, []), branchOf: (t) => git(t, "branch", "--show-current"), mergedAt, waiting, asks, designerAbout: (b) => queueAbout(b), dirty: dirtyCount, member, now });
+    const file = `${STATE}/idle-finished.json`, kept = readJson(file, {}) ?? {};
+    // the pairs asked (T597): one flagged now stays, so it isn't asked again; one not flagged for IDLE_ASKED_DAYS goes
+    const flagged = new Set(found.map(m => `${m.name} ${m.code}`));
+    const asked = Object.fromEntries(Object.entries(kept).filter(([k, at]) => flagged.has(k) || now - Date.parse(at) < IDLE_ASKED_DAYS * 86_400_000));
     const registered = new Set(entries().map(e => e.name));
     const out = [];
     for (const m of found) {
@@ -327,7 +342,7 @@ export async function idleWatch({ dry = false, now = Date.now() } = {}) {
       if (posted) asked[key] = new Date(now).toISOString();
       out.push({ ...m, run, posted, asked: key in asked });
     }
-    if (!dry && found.length) writeJson(file, asked);
+    if (!dry && (found.length || Object.keys(asked).length !== Object.keys(kept).length)) writeJson(file, asked);
     return out;
   } catch (e) { console.error(`checkin: the idle-finished watch failed (${e.message})`); return []; }
 }
@@ -414,7 +429,9 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
   // what to do; T592: only after the check-in's retry (pr.mjs retryUnrun) didn't run either, or with no retry possible
   for (const [br, x] of Object.entries(b.pulls ?? {})) {
     if (!x.unrun?.head || x.unrun.head === a.pulls?.[br]?.unrun?.head) continue;
-    out.push(`pr ${br}: PR #${x.pr}'s check didn't run at ${x.unrun.head.slice(0, 10)}${x.unrun.retried ? ", nor on the check-in's retry" : ""}: ${cut(x.unrun.why, 140)}; run it again: ringmaster pr open ${br}`);
+    // a retry that couldn't start says so itself: "nor on the check-in's retry: its retry couldn't start" said it twice (T595)
+    const said = /^its retry\b/.test(x.unrun.why ?? "") ? `, and ${cut(x.unrun.why, 140)}` : `${x.unrun.retried ? ", nor on the check-in's retry" : ""}: ${cut(x.unrun.why, 140)}`;
+    out.push(`pr ${br}: PR #${x.pr}'s check didn't run at ${x.unrun.head.slice(0, 10)}${said}; run it again: ringmaster pr open ${br}`);
   }
   // CodeRabbit's open findings the PM hasn't seen (T486; one project's PR #5 had two nobody read): one line per PR whose
   // findings grew since the last snapshot, naming each new one

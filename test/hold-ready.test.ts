@@ -139,14 +139,15 @@ describe("a hold on two cards", () => {
 });
 
 describe("automatic holds", () => {
-  it("are left alone: an automatic hold after a done card is never ready, nor rewritten", () => {
-    write(data("taken.json"), [{ id: "T50", text: "the blocker", at: ago(120), category: "feature", tier: "H" }, { id: "T52", text: "another", at: ago(110), category: "feature", tier: "H" }]);
-    const hold = { reason: "after T50, two harness cards at a time", at: ago(60), auto: { after: "T50", why: "H" } };
+  it("are left alone: an automatic hold after a done card is never ready; it follows the H cards being built (T604)", () => {
+    write(data("taken.json"), [{ id: "T50", text: "the blocker", at: ago(120), category: "feature", tier: "H" }, { id: "T52", text: "another", at: ago(110), category: "feature", tier: "H" }, { id: "T53", text: "a third", at: ago(105), category: "feature", tier: "H" }]);
+    const hold = { reason: "after T50, two harness cards being built", at: ago(60), auto: { after: "T50", why: "H" } };
     write(data("next.json"), [{ id: "T60", text: "after the blocker", at: ago(100), category: "feature", hold }]);
     inbox("eng5", [done("T50", 30)]);
     expect(run([]).out).not.toMatch(/ready:/);
     expect(stop()).not.toMatch(/ready/);
-    expect(read(data("next.json"))[0].hold).toEqual(hold);
+    // T50 is built (D-effq2): T52 and T53 are the two being built now, and the hold names the earlier
+    expect(read(data("next.json"))[0].hold).toMatchObject({ reason: "after T52, two harness cards being built", auto: { after: "T52", why: "H" } });
   });
 });
 

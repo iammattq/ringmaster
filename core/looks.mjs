@@ -88,7 +88,7 @@ import { KINDS } from "./done.mjs";
 import { AREAS } from "./metrics-events.mjs";
 import { previewOf, published } from "./previews.mjs";
 import { mainMergedIn } from "./notices.mjs";
-import { stackRefusal } from "./stack.mjs";
+import { lookApproves, stackRefusal } from "./stack.mjs";
 
 const SEEN = STATE + "/look-screenshots.json";
 /** Each look's branch and verified head as it was added (T152): a later --relook counts commits from there. */
@@ -290,6 +290,27 @@ export function studyProblem(look) {
   if (!name) return `its link ${look.link} isn't a preview address: publish the page with ringmaster previews publish <name> <folder> and use the address it prints`;
   if (!published(name)) return `its page ${name} isn't published (no index.html for it in the previews folder): ringmaster previews publish ${name} <folder>`;
   return "";
+}
+
+/** The answers the cards in the landing queue (T517, <state>/held-merges.json) were approved on, as [id, words] pairs;
+ *  an entry from before `answers` stands by its --expect. */
+export function heldAnswers(state = STATE) {
+  return [].concat(readJson(`${state}/held-merges.json`, []) ?? []).flatMap(h => {
+    const a = h?.answers ?? (h?.id && Array.isArray(h.args) ? { [h.id]: h.args[h.args.indexOf("--expect") + 1] } : {});
+    return Object.entries(a ?? {}).map(([id, t]) => [id, String(t ?? "").trim()]);
+  });
+}
+/**
+ * The looks that fail the gate, as checkLooks' `bad`, less the one case the landing queue holds past it (T544, T597):
+ * a look answered a bare Good (lookApproves, the merge's own rule) whose card waits in the landing queue (`state`'s
+ * held-merges.json) on that answer, failing only for being stale (a landing send-back moved its branch past the look's
+ * head). Any other reason still fails it. The PM's Stop guard and the board (state.mjs, notify.mjs) share this rule.
+ */
+export function gateFailures(queue = readJson(QUEUE, {}), { state = STATE, ...at } = {}) {
+  const { bad } = checkLooks(queue, { root: REPO, seen: SEEN, ...at });
+  const good = new Set(heldAnswers(state).filter(([, t]) => lookApproves(t)).map(([id]) => id));
+  for (const id of Object.keys(bad)) if (good.has(id) && bad[id].startsWith("stale:")) delete bad[id];
+  return bad;
 }
 
 /** Every look on the queue, sorted into those that pass and those that don't. */

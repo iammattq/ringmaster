@@ -2,8 +2,9 @@
 // The board server: `ringmaster board`. One server, on localhost only (D212), for every registered project; the data
 // files' one writer. See core/types.d.ts for the API:
 //   GET  /api/state?project=<name>    the board (BoardState)
-//   WS   /api/live?project=<name>     a fresh state whenever a data file changes, the pulse every few seconds
-//   POST /api/action?project=<name>   a BoardAction; replies ActionReply
+//   WS   /api/live?project=<name>     first this page's key (T566), then a fresh state whenever a data file changes, the
+//                                     pulse every few seconds
+//   POST /api/action?project=<name>   a BoardAction; replies ActionReply. A task with a model needs x-board-key: a live key
 //   GET  /api/card-chat?project=&id=  a card's chat (T451): CardChatReply; while a reply streams, the live socket gets
 //                                     { type: "card-chat-delta", id, text } with its text so far
 //   GET  /api/knowledge?project=&slug=   a saved concept (T508), <knowledge dir>/<slug>.md as plain text; or a release's
@@ -43,9 +44,12 @@
 // (ringmaster-board.service) the unit starts the new version; started by hand, it starts the new version itself.
 // The state carries the server's `version`, so an open page can tell that it should reload.
 // Requests must name this server as their Host, and a write or a socket must come from its own page (Origin), so
-// another site open in the browser can neither read the board nor act on it. The phone (RM3): `tailscale serve` on
+// another site open in the browser can neither read the board nor act on it. A task carrying a model (New task's pick) also needs
+// the key the page's own socket was sent (T566, header x-board-key): Origin is only the browser's word, and a local
+// curl can send any. The phone (RM3): `tailscale serve` on
 // this machine proxies https://<its tailnet name> to the board, still bound to 127.0.0.1; the machine config's
 // `remoteHost` names that tailnet name, and only then is it accepted too, as Host and as an https Origin.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -171,6 +175,9 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
   const pick = (url) => { const name = url.searchParams.get("project"), list = all(); return name ? list.find(p => p.name === name) : list[0]; };
   const clients = new Map(); // root -> Set<socket>
   const pages = new Map(); // socket -> { project, v }: the page version each open page said it runs
+  // T566: each open page's key, sent over its own socket alone (no file, no GET), live while that socket is: key -> root.
+  // A task carrying a model needs one (x-board-key), so only the board page picks a card's model, Fable above all
+  const keys = new Map();
   const watchers = new Map(); // root -> { close() }
   let actual = port;
 
@@ -391,7 +398,8 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         req.on("data", (d) => { body += d; if (body.length > 1e6) req.destroy(); });
         req.on("end", () => {
           let error;
-          try { error = apply(proj.root, JSON.parse(body)); } catch (e) { error = `bad action: ${e.message}`; }
+          const designer = keys.get(String(req.headers["x-board-key"] ?? "")) === proj.root;
+          try { error = apply(proj.root, JSON.parse(body), { designer }); } catch (e) { error = `bad action: ${e.message}`; }
           const state = read(proj.root);
           json(res, error ? 400 : 200, error ? { ok: false, error, state } : { ok: true, state });
         });
@@ -473,8 +481,11 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     if (!clients.has(proj.root)) clients.set(proj.root, new Set());
     clients.get(proj.root).add(c);
     pages.set(c, { project: proj.name, v: url.searchParams.get("v") });
-    c.onClose(() => { clients.get(proj.root)?.delete(c); pages.delete(c); });
+    const key = crypto.randomBytes(24).toString("base64url");
+    keys.set(key, proj.root);
+    c.onClose(() => { clients.get(proj.root)?.delete(c); pages.delete(c); keys.delete(key); });
     watch(proj.root);
+    try { c.send(JSON.stringify({ type: "key", key })); } catch {}
     try { c.send(JSON.stringify({ type: "state", state: read(proj.root) })); } catch {}
   }
 

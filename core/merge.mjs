@@ -117,7 +117,7 @@ import { KINDS, addDone, finishTaken, takeKind, withKind } from "./done.mjs";
 import { inMain, mainMergedIn, memberBranches, rebaseNotices } from "./notices.mjs";
 import { approves, lookApproves, stackOf } from "./stack.mjs";
 import { gate, landed, namesAt, readPrs } from "./pr.mjs";
-import { branchTier, briefOf, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
+import { branchTier, briefOf, commentOnlyAt, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
 import { chain, codesOf, dropHeld, fingerprint, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld } from "./suite.mjs";
 import { AREAS, WATCH_DAYS, append, areaWrong, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
@@ -135,10 +135,10 @@ class Stop extends Error {}
 /** The starts of the refusals `_ff` (landBatch) gives for the main checkout's own state, which the PM can clear (T582):
  *  cleanCheckout's guard lines and the checkout not on main. core/suite.mjs's notLanded rings them with the checkout's
  *  advice (checkoutRefusal); the refusals below are built from these, so a rewording here moves both. */
-const DIRTY = "guard: the main checkout has ", IN_WAY = "guard: the merge changes files that have local changes in the main checkout", NOT_MAIN = "land: the main checkout is on ";
-export const CHECKOUT_REFUSALS = [DIRTY, IN_WAY, NOT_MAIN];
+const DIRTY = "guard: the main checkout has ", IN_WAY = "guard: the merge changes files that have local changes in the main checkout";
 /** The checkout on another branch: suite.mjs's ring says to check out main, not to clean files (T591). */
-export const NOT_MAIN_REFUSAL = NOT_MAIN;
+export const NOT_MAIN = "land: the main checkout is on ";
+export const CHECKOUT_REFUSALS = [DIRTY, IN_WAY, NOT_MAIN];
 /** Whether `why` (a Stop's message) is a refusal for the main checkout's state (CHECKOUT_REFUSALS). */
 export function checkoutRefusal(why) { return CHECKOUT_REFUSALS.some(p => String(why ?? "").startsWith(p)); }
 /** A queued card not ready to land yet (T517, --check): its PR's checks still run. Exit 4. */
@@ -425,9 +425,12 @@ export function merge(argv, say = console.log) {
   // (core/stack.mjs, the rule `ask` and `looks add` refuse by too, T373)
   const stack = stackOf(branch);
   const base = stack?.base;
-  const baseQueued = base && readHeld().find(h => h.branch === base && !h.back);
+  const baseHeld = base && readHeld().find(h => h.branch === base);
+  const baseQueued = baseHeld && !baseHeld.back;
   if (stack?.gone) say(`guard: ${branch} was stacked on ${base}, which is no longer a branch: merged as not stacked`);
   else if (stack && mode !== "direct" && baseQueued) say(`guard: ${branch} is stacked on ${base}, which is in the landing queue ahead of it`);
+  // its base is queued but sent back (T532 step 2): it waits for the base's fix, still queued (exit 4), not dropped
+  else if (stack && mode === "check" && baseHeld) throw new Held(`guard: ${branch} is stacked on ${base}, which the landing queue sent back (${baseHeld.back.why}): it waits for ${base}'s fix to land first`);
   else if (stack && mode === "check") throw new Stop(`guard: ${branch} is stacked on ${base}, which isn't in main or the landing queue. ${NO_KIND}`);
   else if (stack) {
     // T245 (PM review v0.17.0, finding 6): the base's approved decide or look merges it first; with none, this waits
@@ -574,7 +577,8 @@ function small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, 
   const dropped = review.dropped ?? [];
   const codes = fixCodes(branch, sha).filter(c => !dropped.includes(c));
   const diff = diffOf(sha);
-  const why = notSmall(diff, Math.max(1, codes.length));
+  // a harness file changed only in its comments may still go this way (T602)
+  const why = notSmall(diff, Math.max(1, codes.length), (f) => commentOnlyAt(sha, f));
   if (why.length) throw new Stop(`guard: ${branch} isn't a small fix: ${why.join("; ")}. Post a merge decide (with "branch") and merge with its id`);
   if (mode === "direct") {
     const on = tryGit("symbolic-ref", "--short", "HEAD");

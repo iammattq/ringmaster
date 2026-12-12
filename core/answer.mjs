@@ -16,7 +16,9 @@
 // with how the answer stood to it (with, against or own: core/ledger.mjs bucketOf). The branch head a decide or look was
 // posted at is kept (core/merge-heads.mjs) for the tool guard's merge check. The id goes in STATE/bell-cleared.json, so the
 // doorbell never rings it again. Each answer goes on the metrics events log (T179, core/metrics-events.mjs) as
-// {kind: "answered", id, code, asked, answered, merge, rec, tag, approved}: asked is the item's `asked` (stamped by
+// {kind: "answered", id, code, asked, answered, cleared, merge, rec, tag, approved}: answered is when the designer gave
+// these words on the board (their bell.jsonl answer line, T605; now when there's none), cleared when this ran (for a
+// merge, its landing on main); asked is the item's `asked` (stamped by
 // `ringmaster ask` and `looks add`; null on an item from before T179 or added elsewhere), merge whether it carries a branch
 // (a decide also when its paired look does, or it carries a done line's kind), tag how the answer stood to the rec (as
 // decided.md records it), approved by merge.mjs's own rule (a run item has none). A review send-back's decide and its
@@ -36,6 +38,7 @@ import { branchCodes } from "./board/origins.mjs";
 import { finalCodes, leadingCodes } from "./board/progress.mjs";
 import { taskIds } from "./stats.mjs";
 import { append } from "./metrics-events.mjs";
+import { givenAt } from "./doorbell-check.mjs";
 import { localIso, readJson, writeJson } from "./queue-lib.mjs";
 
 needProject();
@@ -121,6 +124,9 @@ const merge = !sendBack && Boolean(item.branch || pair?.branch || (kind === "dec
 if (kind !== "run") keep(item, q); // the head a merge was asked at stays known to the tool guard
 // the head it was answered at, on the metrics log (T571: a Hold keeps the passed-PR alarm cleared until the head moves)
 const stamp = kind === "run" ? null : stampOf(item, q);
+// the designer's own words on the board, before they leave: the metrics log's answered time is when the board took them
+// (T605), not now (a Merge or a Good is cleared when the landing queue lands it, minutes or hours later)
+const boardWords = String(given[id] ?? "").trim();
 q[kind] = q[kind].filter(x => x.id !== id);
 writeJson(QUEUE, tidyLooks(q));
 delete given[id];
@@ -136,10 +142,16 @@ const cleared = readJson(`${STATE}/bell-cleared.json`, []);
 writeJson(`${STATE}/bell-cleared.json`, [...(Array.isArray(cleared) ? cleared : []).filter(x => x !== id), id].slice(-500));
 // on the metrics log once the answer is done: built inside append's guard, so nothing in it can fail the answer now
 // (ringmaster merge reads a non-zero exit as a failed answer)
-append(DATA, () => ({
-  kind: "answered", id, code: codeOf(item) ?? (pair ? codeOf(pair) : forDecide ? codeOf(forDecide) : null), asked: item.asked ?? null, answered: new Date().toISOString(),
+append(DATA, () => {
+  const now = new Date().toISOString();
+  // the board's bell line for these words (the data folder's bell, or the state folder's for an unregistered project);
+  // none (an answer the PM typed, a line past the tail read) falls back to now
+  const answered = givenAt([`${DATA}/bell.jsonl`, `${STATE}/bell.jsonl`], id, boardWords, item.asked ?? null) ?? now;
+  return {
+  kind: "answered", id, code: codeOf(item) ?? (pair ? codeOf(pair) : forDecide ? codeOf(forDecide) : null), asked: item.asked ?? null, answered, cleared: now,
   merge, ...(item.branch || pair?.branch || forDecide?.branch ? { branch: item.branch || pair?.branch || forDecide?.branch } : {}), ...(stamp?.head ? { head: stamp.head } : {}), ...(sendBack ? { sendBack: true } : {}), rec: item.rec ? recText(item.rec) : null, tag: bucket,
   ...(kind === "run" ? {} : { approved: kind === "look" ? lookApproves(answer) : approves(answer, item) }),
-}));
+  };
+});
 console.log(kind === "decide" || noted ? `${id} recorded in ${rel(LEDGER)} and cleared` : `${id} cleared`);
 if (closed.length) console.log(`${id} answered ${closed.join(", ")}: marked superseded by ${id}`);

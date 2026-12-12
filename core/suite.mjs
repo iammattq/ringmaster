@@ -12,8 +12,9 @@
 //      in the queue. Failed PR checks: sent back to its member, the go standing. Any other refusal (the designer changed
 //      the answer, a new head with no new go) leaves the queue and rings the PM.
 //   2. merge them onto main in a scratch ref (refs/landing/tip; `git merge-tree` and `git commit-tree`, never the
-//      checkout), in order. A conflict sends that card back to its member to merge main in (never rebase: the go stands
-//      only for a fix built on the head it approved, T517 6b); the others go on. Nothing here rebases a waiting card.
+//      checkout), in order. A conflict with main sends that card back to its member to merge main in (never rebase: the
+//      go stands only for a fix built on the head it approved, T517 6b); the others go on. One that conflicts only with a
+//      card ahead of it in the batch stays queued, waiting behind that card (T532). Nothing here rebases a waiting card.
 //   3. the fingerprint (fingerprint): the tree's files less the config's `fingerprintIgnore` (the board's own files).
 //      A fingerprint that already passed with the same command lands without a run; else the whole suite (the config's
 //      fastChecks, then its suite) runs once through `ringmaster heavy --kind suite --on pc` on the scratch commit.
@@ -23,8 +24,12 @@
 //      again.
 //   5. red: the failed files rerun once (T514's rerun); all passing is a flake (logged in pr-reruns.jsonl, as a PR's
 //      rerun is): it lands. Still red: the failed files run against each card alone on main; a card that fails is sent
-//      back (rung to the PM with the test names; the designer's go stands), the rest go first into the next round. No
-//      single culprit (or no failed files to run): the next round takes half as many.
+//      back (rung to the PM with the test names; the designer's go stands), the rest go first into the next round; one
+//      holding a culprit's commits (stacked on it) waits for it instead. No single culprit (or no failed files to run):
+//      the next round takes half as many. Every card failing alone (a one-card batch too): the failed files (or the whole
+//      run) on main alone first, twice if red; main red twice pauses the queue (landing.json's `mainRed`, T532) with no
+//      card sent back, until main's code changes or a check-in's rerun of main's failed files passes (logged "main red
+//      cleared on rerun").
 //   unrun (T530: any run of the round that heavy doesn't say ran to its end: the PC didn't take it, the link dropped,
 //   heavy's limit, heavy killed): nothing lands, no one is sent back; the check-in starts the runner again. A card
 //   unrun twice in a row at the same head, after the PC took the job (heavy's `taken`), rings the PM once (noteUnrun).
@@ -48,7 +53,8 @@ import { proc } from "./proc.mjs";
 import { failedFiles } from "./flaky.mjs";
 import { RERUNS, filesCmd, rerunFiles, rerunResults } from "./pr.mjs";
 import { incident } from "./metrics-events.mjs";
-import { checkoutRefusal, NOT_MAIN_REFUSAL } from "./merge.mjs";
+import { checkoutRefusal, NOT_MAIN } from "./merge.mjs";
+import { pausedLine } from "./landing-line.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -69,18 +75,20 @@ export function landingOn(config = CONFIG) {
  *  was sent back (a conflict or a failed test), until its branch moves past `head`; then `fixing` (the same), so merge's
  *  guard still knows the go stands for a reviewed fix built on the approved head. */
 export const HELD = () => `${STATE}/held-merges.json`;
-/** Every entry reads (and so is written back) with `on: "landing"` (T529): see fenceQueue. */
-export const readHeld = () => { const l = readJson(HELD(), []); return Array.isArray(l) ? l.filter(h => h?.branch && Array.isArray(h.args)).map(h => (h.on === ON ? h : { ...h, on: ON })) : []; };
 /** The mark that keeps a release from before T517 off the queue (T529). That release kept its red hold in this same file:
  *  a main suite it started (`suite.mjs _run`, still alive after the sync to a newer release) ran `ringmaster merge` on
  *  green for every entry with no `on`, and its check hold took `on: "checks"`. On 2026-12-06 one did that to T518 while
  *  the landing queue was testing it, and main got a tree no suite had passed. An entry marked "landing" is neither's. */
 const ON = "landing";
+/** Every entry reads (and so is written back) with `on: "landing"` (T529): see fenceQueue. */
+export const readHeld = () => { const l = readJson(HELD(), []); return Array.isArray(l) ? l.filter(h => h?.branch && Array.isArray(h.args)).map(h => (h.on === ON ? h : { ...h, on: ON })) : []; };
 /** Marks the entries a release before T529 queued (no `on`), so the file on disk is fenced before a round tests them. */
-export const fenceQueue = () => withHeld(() => {
-  const raw = readJson(HELD(), []);
-  if (Array.isArray(raw) && raw.some(h => h?.branch && Array.isArray(h.args) && h.on !== ON)) writeJson(HELD(), readHeld());
-});
+export function fenceQueue() {
+  const unmarked = () => { const raw = readJson(HELD(), []); return Array.isArray(raw) && raw.some(h => h?.branch && Array.isArray(h.args) && h.on !== ON); };
+  // every entry marked already (every round after the first): no lock to take (T595); a go writing meanwhile marks its own
+  if (!unmarked()) return;
+  withHeld(() => { if (unmarked()) writeJson(HELD(), readHeld()); });
+}
 /** How a queued card is named: its branch's codes, else the branch, then its decide or look ("T153 (L-T153)"). */
 export const heldName = (h) => { const c = branchCodes(h.branch); return `${c.length ? c.join(", ") : h.branch}${h.id ? ` (${h.id})` : ""}`; };
 /** The card codes a queued card lands (for the board's line): its branch's, else its decide or look, else the branch. */
@@ -90,7 +98,8 @@ export const codesOf = (h) => (h.codes?.length ? h.codes : branchCodes(h.branch)
 export function holdMerge({ branch, id = null, args, answers = {}, codes }) {
   return withHeld(() => {
     const l = readHeld(), at = l.findIndex(h => h.branch === branch);
-    const h = { branch, id, args, answers, ...(codes?.length ? { codes } : {}), on: ON, at: new Date().toISOString() };
+    // `q`: this go's own mark, so the runner's last look at the queue tells a card it never saw from one it did (T532)
+    const h = { branch, id, args, answers, ...(codes?.length ? { codes } : {}), on: ON, at: new Date().toISOString(), q: crypto.randomUUID().slice(0, 8) };
     // a card queued again keeps its place, its `at` and what it waits on (T531)
     if (at >= 0) l[at] = { ...h, at: l[at].at, ...(l[at].waiting ? { waiting: l[at].waiting } : {}) }; else l.push(h);
     writeJson(HELD(), l);
@@ -213,23 +222,36 @@ const setLanding = (patch) => { fs.mkdirSync(STATE, { recursive: true }); writeJ
  *  change in what a queued card waits on, { at, kind: "wait", code, branch, on, since } (on: pc, checks, reviewer,
  *  member; then landed or left, which end its waiting). `ringmaster suite log` reads it. */
 export const ROUNDS = () => `${STATE}/landing-rounds.jsonl`;
-const appendLog = (line) => { try { fs.mkdirSync(STATE, { recursive: true }); fs.appendFileSync(ROUNDS(), JSON.stringify({ at: new Date().toISOString(), ...line }) + "\n"); } catch {} };
+let logFailed = false;
+/** Appends a line; a write that fails never stops the queue, and says so once per process (T595), not per line. */
+const appendLog = (line) => {
+  try { fs.mkdirSync(STATE, { recursive: true }); fs.appendFileSync(ROUNDS(), JSON.stringify({ at: new Date().toISOString(), ...line }) + "\n"); }
+  catch (e) { if (!logFailed) { logFailed = true; console.error(`landing: the queue's log (${ROUNDS()}) wasn't written: ${e.message}; its lines are lost until it can be`); } }
+};
 /** The outcomes a round line can have. */
-export const OUTCOMES = ["landed", "landed after a flake", "already passed", "sent back", "split", "unrun", "tested green but not landed", "nothing ready", "runner died"];
+export const OUTCOMES = ["landed", "landed after a flake", "already passed", "sent back", "split", "unrun", "tested green but not landed", "nothing ready", "runner died", "main red", "paused", "main red cleared on rerun"];
 const cardsOf = (l) => l.map(h => ({ code: codesOf(h).join(", "), branch: h.branch, queuedAt: h.at ?? null }));
 /** The queue's entries for the codes a running round shows (landing.json's `cards`); a code no longer queued, alone. */
 const cardsByCodes = (codes = []) => { const q = readHeld(); return [...new Set(codes.map(c => q.find(h => codesOf(h).includes(c)) ?? { branch: null, codes: [c], at: null }))]; };
-export function logRound({ started, cards = [], outcome, why = null, runs = [], culprits = [], flake = null, cap = null }) {
-  appendLog({ kind: "round", started, cards: cardsOf(cards), outcome, why, runs, culprits: culprits.map(c => codesOf(c).join(", ")), flake, cap });
+/** Logs a round. "nothing ready" with the same why as the last round logged (each check-in starts a round: ~144 a day)
+ *  is left out (T595); any change, in outcome or in what a card waits on, is logged. landing.json's `lastRound` keeps it. */
+export function logRound({ started, cards = [], outcome, why = null, runs = [], culprits = [], flake = null, cap = null, deferred = [] }) {
+  const key = `${outcome}\n${why}`;
+  // a paused queue (T532) is checked each check-in too: the same pause is logged once
+  if ((outcome === "nothing ready" || outcome === "paused") && readLanding().lastRound === key) return;
+  appendLog({ kind: "round", started, cards: cardsOf(cards), outcome, why, runs, culprits: culprits.map(c => codesOf(c).join(", ")), flake, cap, ...(deferred.length ? { deferred } : {}) });
+  setLanding({ lastRound: key });
 }
 
-/** What a queued card waits on (T531 step 3), kept on its entry as `waiting: { on, since, rung? }`: pc, or laptop where
+/** What a queued card waits on (T531 step 3), kept on its entry as `waiting: { on, card?, since, rung? }`: card (T532:
+ *  another queued card, named in `card`: one it conflicts with that goes first, or the base it's stacked on, sent back),
+ *  main (T532: main fails on its own, the queue paused), pc, or laptop where
  *  the queue's suite runs there (T582) (ready: waiting for a round, or in one), checkout or landing (T582: tested green,
  *  its fast-forward refused for the main checkout's state or another reason; rung already), checks (its PR's checks run), reviewer (its fix is pushed, not reviewed yet), member (sent back,
  *  its branch not moved). A change appends a wait line. The first one a card gets starts at its go (or its send-back),
  *  so its minutes count from there. `landed` and `left` end it (no entry left to mark). `fresh` (a send-back) always
  *  starts a new wait at the send-back, even on the same thing: a second send-back is its own wait, rung on its own. */
-function setWait(h, on, { fresh = false, rung = false } = {}) {
+function setWait(h, on, { fresh = false, rung = false, card = null } = {}) {
   const now = new Date().toISOString();
   if (on === "landed" || on === "left") {
     appendLog({ kind: "wait", code: codesOf(h).join(", "), branch: h.branch, on, since: now });
@@ -237,10 +259,10 @@ function setWait(h, on, { fresh = false, rung = false } = {}) {
   }
   let line = null;
   patchHeld(h.branch, (x) => {
-    if (x.waiting?.on === on && !fresh) return x;
+    if (x.waiting?.on === on && (x.waiting.card ?? null) === card && !fresh) return x;
     const since = fresh ? x.back?.at ?? now : x.waiting ? now : (on === "member" || on === "reviewer") && x.back?.at ? x.back.at : x.at ?? now;
-    line = { kind: "wait", code: codesOf(x).join(", "), branch: x.branch, on, since };
-    return { ...x, waiting: { on, since, ...(rung ? { rung } : {}) } };
+    line = { kind: "wait", code: codesOf(x).join(", "), branch: x.branch, on, ...(card ? { card } : {}), since };
+    return { ...x, waiting: { on, ...(card ? { card } : {}), since, ...(rung ? { rung } : {}) } };
   });
   if (line) appendLog(line);
 }
@@ -258,7 +280,10 @@ const DO = {
   checks: (h) => `its PR's checks are still running: look at them on its PR (${h.branch})`,
   reviewer: (h) => `its fix is pushed and not reviewed: run the reviewer on it, then \`ringmaster reviewed ${h.branch} <head>\``,
   member: (h) => `it was sent back${h.back?.why ? ` (${h.back.why})` : ""} and its branch hasn't moved: make sure its member is on the fix`,
+  card: (h) => `it waits behind ${h.waiting.card} (it conflicts with it, or is stacked on it): see where ${h.waiting.card} stands in \`ringmaster suite status\``,
 };
+/** A wait in words: "the PC", "its PR's checks", "T12" (T532: behind that card), "its member". */
+const waitWords = (w) => (w.on === "pc" ? "the PC" : w.on === "laptop" ? "the laptop" : w.on === "checks" ? "its PR's checks" : w.on === "card" ? w.card : w.on === "main" ? "a main that passes" : `its ${w.on}`);
 /** Rings the PM once for each queued card that has waited on the same thing longer than the limit (T531 step 4): at the
  *  start of a round and from the check-in. Marks the wait rung, so it rings once per wait. Returns the cards rung. */
 export function ringStuck(now = Date.now(), limit = stuckMins()) {
@@ -275,7 +300,7 @@ export function ringStuck(now = Date.now(), limit = stuckMins()) {
   });
   for (const h of due) {
     const mins = Math.round((now - Date.parse(h.waiting.since)) / 60_000);
-    ring(h.id ?? codesOf(h)[0], `${heldName(h)} has waited in the landing queue on ${h.waiting.on === "pc" ? "the PC" : h.waiting.on === "laptop" ? "the laptop" : h.waiting.on === "checks" ? "its PR's checks" : `its ${h.waiting.on}`} for ${mins} min (since ${h.waiting.since}): ${DO[h.waiting.on](h)}.`);
+    ring(h.id ?? codesOf(h)[0], `${heldName(h)} has waited in the landing queue on ${waitWords(h.waiting)} for ${mins} min (since ${h.waiting.since}): ${DO[h.waiting.on](h)}.`);
   }
   return due;
 }
@@ -342,6 +367,7 @@ export function runnerLive() {
  *  idle, logs the round as "runner died" and an incident; the caller (the check-in) then starts the runner again
  *  (kickLanding). Returns whether it found one. */
 export function reviveLanding() {
+  try { clearOldSuite(); } catch {}
   const l = withHeld(() => {
     const x = readLanding();
     if (x.state !== "running" || runnerLive()) return null;
@@ -352,6 +378,24 @@ export function reviveLanding() {
   const why = `the landing runner died mid-round (${l.step ?? "whole suite"} on ${(l.cards ?? []).join(", ") || "no cards"}, since ${l.at ?? "?"})`;
   logRound({ started: l.at ?? new Date().toISOString(), cards: cardsByCodes(l.cards ?? []), outcome: "runner died", why, cap: l.cap ?? null });
   incident(DATA, "harness", `${why}; the runner starts again`);
+  return true;
+}
+
+/** STATE/main-suite.json: main's suite after a merge, from releases before T517. Nothing reads it since; a run one of
+ *  those left `running` (or `next`) when its runner died (ringmaster's mxcgmjxn, 2026-12-06, T529) stays that way. */
+export const OLD_SUITE = () => `${STATE}/main-suite.json`;
+/** Ends a run in OLD_SUITE left going by a release before T517 (T595): once its runner (`suite.mjs _run <id>`) is gone,
+ *  it's set `unrun` with why, so the file no longer says a suite runs. A live runner leaves it alone. Called with the dead
+ *  runner's check (reviveLanding); after the first, the file reads ended and no process is looked at. Returns whether it
+ *  ended one. */
+export function clearOldSuite(list = () => proc.list()) {
+  const r = readJson(OLD_SUITE(), null);
+  if (!r?.id || (r.state !== "running" && r.state !== "next")) return false;
+  const runner = new RegExp(`suite\\.mjs _run ${String(r.id).replace(/[^\w-]/g, "")}$`);
+  // an empty list is a platform that couldn't list, not one with no runner: unknown, so left alone (T595 review)
+  const procs = list();
+  if (!procs.length || procs.some(p => runner.test(p.args ?? ""))) return false;
+  writeJson(OLD_SUITE(), { ...r, state: "unrun", ended: new Date().toISOString(), why: "a main suite from a release before T517 whose runner is gone; the landing queue replaced it (T595)" });
   return true;
 }
 
@@ -413,34 +457,118 @@ export function wholeSuiteCmds(suite, scripts = {}) {
   return out;
 }
 
+/** merge's guard words for a card stacked on a base the queue sent back (`merge … --check`, exit 4, T532 step 2). */
+const STACK_HELD = /is stacked on (\S+), which the landing queue sent back/;
+/** The queue entries the last round read (T532 step 6), by seenKey: a go's own `q`, else its branch and time. */
+let seen = new Set();
+const seenKey = (h) => `${h.branch}\0${h.q ?? h.at ?? ""}`;
+/** Whether the queue holds a card the last round never read (queued, or queued again, since it began). */
+export const unseen = () => readHeld().some(h => !seen.has(seenKey(h)));
+/** "test/a.test.ts, test/b.test.ts", or "the whole suite" when no files were named. */
+const failedWords = (files) => (files?.length ? files.join(", ") : "the whole suite");
+const isAncestor = (a, b) => spawnSync("git", ["-C", PROJECT, "merge-base", "--is-ancestor", a, b]).status === 0;
+
+/** Main fails on its own, twice (T532 step 4): main is broken, not a card. Sends no card back; logs one main-red
+ *  incident naming the files, rings the PM once, and marks landing.json `mainRed: { fp, files, at }` (fp: main's
+ *  fingerprint, the board's files left out): no round starts while main's code is that code (round's step 0). Ends the
+ *  round, returning false. */
+function pauseOnMain(main, failed, { say, ignore, batch, conflicted, ended, names }) {
+  const fp = fingerprint(main, ignore), at = new Date().toISOString();
+  const waiting = readHeld().filter(h => !h.back);
+  const why = `main fails ${failedWords(failed)} on its own, twice (at ${main.slice(0, 10)}): landing paused until main's code changes or the files pass again`;
+  setLanding({ state: "idle", cards: [], step: undefined, mainRed: { fp, files: failed, at }, last: { at, landed: [], back: [], why } });
+  for (const h of waiting) setWait(h, "main");
+  incident(DATA, "harness", `main red: ${failedWords(failed)} fail${failed.length === 1 ? "s" : ""} on main alone at ${main.slice(0, 10)}: the landing queue paused, no card sent back`, "main-red");
+  ring("landing-main-red", `Main fails ${failedWords(failed)} on its own, run twice at ${main.slice(0, 10)}: main is broken, not a card. The landing queue is paused and sent no card back (${waiting.length} wait: ${waiting.flatMap(codesOf).join(", ") || "none"}). It goes on by itself once main's code changes, or once those files pass on main at a check-in's rerun; a fix reaches main only by the designer's \`ringmaster land <ID> --direct\`. A board-only commit keeps it paused.`);
+  say(`landing: ${why}`);
+  ended("main red", { cards: batch, culprits: conflicted, why: `${names}; ${why}` });
+  return false;
+}
+
 /** One round of the queue. Returns true when another round should follow at once (something landed or was sent back
  *  and cards still wait), false when it's done for now (nothing ready, or the PC didn't run it). */
 export async function round(say = console.log, deps = {}) {
+  // the round's line in the queue's own log (T531): each PC run timed, with its verdict
+  const r = { began: new Date().toISOString(), runs: [], cap: null, logged: false, behind: [], standing: null };
+  try {
+    const more = await roundOf(say, deps, r);
+    // the cards past the cap weren't checked: they wait on what the batch in front of them does (T595). Behind a
+    // refusal that stands (rung already, for the batch), on it, rung, so no "waited on the PC" ring follows; behind
+    // anything else, on the round (the PC, the laptop), whatever they waited on when last checked (T591 item 1: a real
+    // stall behind the cap still rings)
+    for (const h of r.behind) setWait(h, r.standing ?? runsOn(), r.standing ? { rung: true } : {});
+    return more;
+  }
+  catch (e) {
+    // a round that throws is logged once, as the runner dying, with the runs it made and its cap (T595); one that logged
+    // its end already isn't logged again, and land() doesn't log it a second time
+    if (!r.logged) {
+      const l = readLanding();
+      logRound({ started: r.began, cards: cardsByCodes(l.state === "running" ? l.cards : []), outcome: "runner died", why: `the runner stopped: ${e?.message ?? e}`, runs: r.runs, cap: r.cap });
+    }
+    throw Object.assign(e instanceof Error ? e : new Error(String(e)), { roundLogged: true });
+  }
+}
+async function roundOf(say, deps, ctx) {
+  const { began, runs } = ctx;
   const { checkOf = check, run: pcRun = heavy, ff = fastForward, cmd = wholeCmd() } = deps;
   const landing = readLanding();
   const cap = Math.max(1, Math.min(CAP, landing.cap ?? CAP));
+  ctx.cap = cap;
   const ignore = ignoreOf();
-  const began = new Date().toISOString();
-  // the round's line in the queue's own log (T531): each PC run timed, with its verdict
-  const runs = [];
   const run = (label, c, commit, step) => {
-    const t = Date.now(), r = pcRun(label, c, commit);
-    runs.push({ step, secs: Math.round((Date.now() - t) / 100) / 10, verdict: r.state });
-    return r;
+    const t = Date.now(), x = pcRun(label, c, commit);
+    runs.push({ step, secs: Math.round((Date.now() - t) / 100) / 10, verdict: x.state });
+    return x;
   };
-  const ended = (outcome, more = {}) => logRound({ started: began, outcome, runs, cap, ...more });
+  const ended = (outcome, more = {}) => { ctx.logged = true; logRound({ started: began, outcome, runs, cap, deferred: ctx.deferred ?? [], ...more }); };
   fenceQueue();
+  // the queue as this round reads it: the runner's last look (land) runs another round for a card queued after it (T532)
+  const queued = readHeld();
+  seen = new Set(queued.map(seenKey));
+  // 0. paused (T532 step 4): main failed on its own; no round while its code is the code that failed
+  if (landing.mainRed) {
+    const fp = fingerprint(git("rev-parse", "main"), ignore);
+    // a red that heals by itself (a clock-bound test, the PC's setup) is seen too: main's failed files run once each
+    // check-in (the files only, never the whole suite; a pause with none named waits for main's code)
+    const files = landing.mainRed.files ?? [];
+    if (fp === landing.mainRed.fp && files.length) {
+      const t = Date.now(), x = pcRun("landing main paused", filesCmd(files, scriptsAt(git("rev-parse", "main"))), git("rev-parse", "main"));
+      if (x.state === "green") {
+        setLanding({ mainRed: undefined });
+        logRound({ started: began, outcome: "main red cleared on rerun", why: `main passes ${failedWords(files)} on its own now (it failed them at ${landing.mainRed.at}): the queue goes on`, runs: [{ step: "main paused", secs: Math.round((Date.now() - t) / 100) / 10, verdict: x.state }], cap });
+        say(`landing: main passes ${failedWords(files)} on its own now: the pause is cleared, the queue goes on`);
+      }
+    }
+    if (readLanding().mainRed && fp === landing.mainRed.fp) {
+      for (const h of queued) if (!h.back) setWait(h, "main");
+      setLanding({ state: "idle", cards: [], step: undefined });
+      ended("paused", { why: `main fails ${failedWords(landing.mainRed.files)} on its own (fingerprint ${fp.slice(0, 12)}): no round until main's code changes or the files pass again` });
+      return false;
+    }
+    if (readLanding().mainRed) {
+      setLanding({ mainRed: undefined });
+      say(`landing: main's code changed since it failed ${failedWords(landing.mainRed.files)} on its own: the queue goes on`);
+    }
+  }
   // 1. the ready cards, in order; what each waits on (T531)
   const ready = [];
-  for (const h of readHeld()) {
+  for (const h of queued) {
     let head = null;
     const headNow = () => { if (head === null) { head = ""; try { head = git("rev-parse", `refs/heads/${h.branch}^{commit}`); } catch {} } return head; };
     if (h.back && (!headNow() || headNow() === h.back.head)) { setWait(h, "member"); continue; } // a sent-back card waits until its branch moves (the fix)
-    // past the cap: not checked this round. A standing refusal's wait (rung already, never rung again) goes back to
-    // runsOn() too, so a real PC or laptop stall behind the cap still rings (T591)
-    if (ready.length >= cap) { if (!h.waiting || STANDING.includes(h.waiting.on)) setWait(h, runsOn()); continue; }
+    // past the cap: not checked this round, so what it waited on when last checked (its checks, say) may be stale: it
+    // waits on the round at once, before ringStuck reads it here or the check-in reads it during the run (T595 review);
+    // a standing refusal stays. Once the round's end is known it may wait on a refusal instead (round)
+    if (ready.length >= cap) { ctx.behind.push(h); if (!STANDING.includes(h.waiting?.on)) setWait(h, runsOn()); continue; }
     const c = checkOf(h);
-    if (c.pending) { setWait(h, /the reviewer passes its fix/.test(c.why ?? "") ? "reviewer" : "checks"); continue; }
+    if (c.pending) {
+      // stacked on a base the queue sent back (merge's guard, T532 step 2): it waits behind that card
+      const base = STACK_HELD.exec(c.why ?? "")?.[1];
+      if (base) { const b = readHeld().find(x => x.branch === base); setWait(h, "card", { card: b ? codesOf(b).join(", ") : base }); continue; }
+      setWait(h, /the reviewer passes its fix/.test(c.why ?? "") ? "reviewer" : "checks");
+      continue;
+    }
     if (c.back) {
       // its PR's checks failed: back to its member, the go standing
       // a card already sent back reaches here only at a new head (above): its fix failed too, so it goes back again at
@@ -465,17 +593,42 @@ export async function round(say = console.log, deps = {}) {
   if (!ready.length) {
     setLanding({ state: "idle", cards: [], step: undefined });
     const w = readHeld();
-    ended("nothing ready", { why: w.length ? w.map(h => `${codesOf(h).join(", ")} on ${h.waiting?.on ?? "?"}`).join("; ") : "the queue is empty" });
+    ended("nothing ready", { why: w.length ? w.map(h => `${codesOf(h).join(", ")} on ${h.waiting?.on === "card" ? h.waiting.card : h.waiting?.on ?? "?"}`).join("; ") : "the queue is empty" });
     return false;
   }
   // 2. onto main, in a scratch ref
   const main = git("rev-parse", "main");
   let { tip, merged, conflicts } = chain(main, ready);
-  for (const { card, files, why } of conflicts) sendBack(card, `it conflicts with main and the cards before it${files.length ? ` in ${files.join(", ")}` : ` (${why})`}: merge main into it (don't rebase: its go stands for a fix built on the approved head)`, card.sha, say);
-  const conflicted = conflicts.map(x => x.card);
+  // a card that conflicts only with a card before it in the batch (T532 step 1) isn't sent back: main doesn't hold that
+  // card yet, so merging main in would change nothing. It stays queued, untouched, behind it: once that card lands it
+  // conflicts with main and goes back then; if that card doesn't land, it lands without it
+  const deferred = ctx.deferred = [], sent = [];
+  for (const x of conflicts) {
+    const { card, files, why } = x;
+    // stacked on a card sent back for its conflict in this pass (T532 step 2): it carries that card's commits, so it
+    // conflicts through them; it waits for that card's fix, not blamed (its member would resolve the base's conflict apart)
+    const base = sent.find(a => a.sha !== card.sha && isAncestor(a.sha, card.sha));
+    if (base) {
+      setWait(card, "card", { card: codesOf(base).join(", ") });
+      say(`landing: ${heldName(card)} holds ${heldName(base)}'s commits and conflicts through them: it waits for that card`);
+      continue;
+    }
+    if (!why && !chain(main, [card]).conflicts.length) {
+      const before = merged.filter(m => ready.indexOf(m.card) < ready.indexOf(card)).map(m => m.card);
+      const behind = before.find(b => chain(main, [b, card]).conflicts.length) ?? null;
+      const on = behind ? codesOf(behind).join(", ") : before.flatMap(codesOf).join(", ");
+      setWait(card, "card", { card: on });
+      deferred.push({ code: codesOf(card).join(", "), behind: on, files });
+      say(`landing: ${heldName(card)} conflicts with ${on}${files.length ? ` in ${files.join(", ")}` : ""}, not with main: it stays queued behind ${on}`);
+      continue;
+    }
+    sendBack(card, `it conflicts with main${files.length ? ` in ${files.join(", ")}` : ` (${why})`}: merge main into it (don't rebase: its go stands for a fix built on the approved head)`, card.sha, say);
+    sent.push(card);
+  }
+  const conflicted = sent;
   let batch = merged.map(m => m.card);
   if (!batch.length) {
-    ended("sent back", { cards: ready, culprits: conflicted, why: "every ready card conflicts with main or the cards before it" });
+    ended("sent back", { cards: ready, culprits: conflicted, why: "every ready card conflicts with main" });
     return readHeld().some(h => !h.back);
   }
   git("update-ref", "refs/landing/tip", tip);
@@ -533,20 +686,49 @@ export async function round(say = console.log, deps = {}) {
             if (x.state === "red") culprits.push(card);
           }
         }
+        const names = failed.length ? `${failed.length} test file${failed.length === 1 ? "" : "s"} failed (${failed.join(", ")})` : `the whole suite failed (exit ${r.code})`;
+        // every card fails alone (a one-card batch too): main itself may be what fails (T532 step 3). The failed files
+        // (or, with none named, the whole run) on main alone; red, once more (a flake on main carries on)
+        const everyFails = batch.length === 1 || (culprits.length > 0 && culprits.length === batch.length);
+        let mainPasses = false;
+        if (everyFails) {
+          setLanding({ step: "main alone" });
+          const mainCmd = failed.length ? filesCmd(failed, scriptsAt(main)) : cmd;
+          for (const step of ["main alone", "main alone again"]) {
+            const x = run(`landing ${step}`, mainCmd, main, step);
+            if (x.state === "unrun") return unrun(`${step}'s run`, x);
+            if (x.state === "green") { mainPasses = true; if (step !== "main alone") say(`landing: main failed ${failedWords(failed)} on its own, then passed: a flake on main; the round goes on`); break; }
+          }
+          if (!mainPasses) {
+            // 4. main is broken (a --direct land, the PC's setup): no card is sent back; the queue pauses on main's code
+            ranAgain(batch);
+            return pauseOnMain(main, failed, { say, ignore, batch, conflicted, ended, names });
+          }
+        }
         // every run of the round ran: the unrun count starts over (a rerun that never runs still reaches two in a row)
         ranAgain(batch);
-        const names = failed.length ? `${failed.length} test file${failed.length === 1 ? "" : "s"} failed (${failed.join(", ")})` : `the whole suite failed (exit ${r.code})`;
-        if (culprits.length && (culprits.length < batch.length || batch.length === 1)) {
-          for (const c of culprits) sendBack(c, `${names} with it on main`, c.sha, say);
-          setLanding({ state: "idle", cards: [], step: undefined, cap: CAP, last: { at: new Date().toISOString(), landed: [], back: culprits.map(c => ({ code: codesOf(c).join(", "), why: names })) } });
-          ended("sent back", { cards: batch, culprits: [...conflicted, ...culprits], why: names });
+        // a card holding a culprit's commits (stacked on it, T532 step 2) fails through it: it waits for that card
+        const onBase = culprits.filter(c => culprits.some(b => b !== c && b.sha !== c.sha && isAncestor(b.sha, c.sha)));
+        const blamed = culprits.filter(c => !onBase.includes(c));
+        if (blamed.length && (blamed.length < batch.length || batch.length === 1)) {
+          for (const c of onBase) {
+            const base = blamed.find(b => isAncestor(b.sha, c.sha)) ?? blamed[0];
+            setWait(c, "card", { card: codesOf(base).join(", ") });
+            say(`landing: ${heldName(c)} holds ${heldName(base)}'s commits and fails through them: it waits for that card`);
+          }
+          const also = everyFails ? `; main alone passes` : "";
+          for (const c of blamed) sendBack(c, `${names} with it on main${also}`, c.sha, say);
+          setLanding({ state: "idle", cards: [], step: undefined, cap: CAP, last: { at: new Date().toISOString(), landed: [], back: blamed.map(c => ({ code: codesOf(c).join(", "), why: `${names}${also}` })) } });
+          ended("sent back", { cards: batch, culprits: [...conflicted, ...blamed], why: `${names}${also}` });
           return readHeld().some(h => !h.back);
         }
-        // no single culprit: half as many next round
+        // every card fails alone and main passes, or no one card fails alone, or no failed files to run each alone: half
+        // as many next round
         const half = Math.max(1, Math.ceil(batch.length / 2));
-        setLanding({ state: "idle", cards: [], step: undefined, cap: half, last: { at: new Date().toISOString(), landed: [], back: [], split: codes, why: names } });
-        say(`landing: ${codes.join(", ")} failed together and no one card fails alone (${names}): the next round takes ${half}`);
-        ended("split", { cards: batch, culprits: conflicted, why: `${names}; the next round takes ${half}` });
+        const how = everyFails ? "every card fails alone and main passes" : failed.length ? "no one card fails alone" : "no failed files named to run each card alone";
+        setLanding({ state: "idle", cards: [], step: undefined, cap: half, last: { at: new Date().toISOString(), landed: [], back: [], split: codes, why: `${names}; ${how}` } });
+        say(`landing: ${codes.join(", ")} failed together and ${how} (${names}): the next round takes ${half}`);
+        ended("split", { cards: batch, culprits: conflicted, why: `${names}; ${how}; the next round takes ${half}` });
         return true;
       }
     }
@@ -569,14 +751,17 @@ export async function round(say = console.log, deps = {}) {
     if (res.again) for (const card of batch) setWait(card, runsOn());
     else {
       notLanded(batch, fp, res.why, say);
-      for (const card of batch) setWait(card, checkoutRefusal(res.why) ? "checkout" : "landing", { rung: true });
+      ctx.standing = checkoutRefusal(res.why) ? "checkout" : "landing";
+      for (const card of batch) setWait(card, ctx.standing, { rung: true });
     }
     return res.again ?? false;
   }
   const landed = res.landed ?? codes;
+  // only the cards _ff says landed are marked so and counted (T595); any other stays queued as it was
+  const done = res.landed ? batch.filter(c => codesOf(c).some(x => landed.includes(x))) : batch;
   setLanding({ state: "idle", cards: [], step: undefined, cap: CAP, last: { at: new Date().toISOString(), landed, back: [], ...(flake ? { flake } : {}), mins: Math.round((Date.now() - Date.parse(started)) / 60000) } });
-  for (const card of batch) setWait(card, "landed");
-  ended(flake ? "landed after a flake" : already ? "already passed" : "landed", { cards: batch, culprits: conflicted, flake, why: already ? `fingerprint ${fp.slice(0, 12)} passed already` : null });
+  for (const card of done) setWait(card, "landed");
+  ended(flake ? "landed after a flake" : already ? "already passed" : "landed", { cards: done, culprits: conflicted, flake, why: already ? `fingerprint ${fp.slice(0, 12)} passed already` : null });
   digest(`landed ${landed.join(", ")} on main${flake ? ` (a flake on the way: ${flake.join(", ")})` : ""}`);
   say(`landing: landed ${landed.join(", ")}`);
   return readHeld().some(h => !h.back);
@@ -596,14 +781,16 @@ export function notLanded(batch, fp, why, say = console.log) {
   // an error after main moved) is the landing itself failing, said as it is (review 1)
   const queued = "the cards stay queued and land on the next round, usually no new run. Nothing to send back.";
   // each checkout refusal names the main checkout already: its path goes there, said once (T591)
-  const at = why?.replace("the main checkout", `the main checkout (${PROJECT})`);
+  // a function, so a `$&` or `$'` in the path is never a replacement pattern (T595)
+  const at = why?.replace("the main checkout", () => `the main checkout (${PROJECT})`);
   ring(batch[0].id ?? codes[0], !checkoutRefusal(why)
     ? `${names} tested green, but landing failed: ${why}. The cards stay queued and the next round tries again; look at ${STATE}/landing.log before it does.`
     // a guard line that says what to do already ("…, then merge again"): no second advice, and no merge to run (T582)
     : /then merge again$/.test(why)
       ? `${names} tested green but didn't land: ${at.replace(/,? then merge again$/, "")}; no need to merge again: ${queued}`
-      : why.startsWith(NOT_MAIN_REFUSAL)
-        ? `${names} tested green but didn't land: ${at}. Check out main there; ${queued}`
+      : why.startsWith(NOT_MAIN)
+        // its "land: " start left off: "didn't land: land: …" said it twice (T595)
+        ? `${names} tested green but didn't land: ${at.replace(/^land: /, "")}. Check out main there; ${queued}`
         : `${names} tested green but didn't land: ${at}. Clean or commit the files it names; ${queued}`);
   say(`landing: rang the PM: ${codes.join(", ")} tested green but didn't land`);
 }
@@ -621,25 +808,33 @@ function fastForward(batch, fp) {
   return { ok: false, why: why.replace(/^ringmaster merge stopped at /, ""), again: r.status === 3 };
 }
 
-/** The runner: rounds until nothing is ready, one runner per project (landing.lock). */
-export async function land(say = console.log) {
+/** The runner: rounds until nothing is ready, one runner per project (landing.lock). `deps`: round's, for the tests. */
+export async function land(say = console.log, deps = {}) {
   fs.mkdirSync(STATE, { recursive: true });
   if (runnerLive()) return say("landing: a runner is going already");
   writeJson(LOCK(), { pid: process.pid, at: new Date().toISOString() });
   try {
     // a runner that died mid-round, not yet noticed by the check-in (a go started this one first): logged once (T531)
     reviveLanding();
-    for (let i = 0; i < 50; i++) if (!(await round(say))) break;
+    for (let i = 0; i < 50; i++) {
+      if (await round(say, deps)) continue;
+      // the last look at the queue and the lock's removal under held.lock (T532 step 6): a go queuing a card meanwhile
+      // either is read here (another round) or finds no runner and starts one (kickLanding, under the same lock)
+      if (withHeld(() => { if (unseen()) return false; release(); return true; })) return;
+    }
   } catch (e) {
     const l = readLanding();
-    logRound({ started: l.state === "running" ? l.at : new Date().toISOString(), cards: cardsByCodes(l.state === "running" ? l.cards : []), outcome: "runner died", why: `the runner stopped: ${e.message}` });
+    // a throw inside a round is logged there, with its runs and cap (T595)
+    if (!e?.roundLogged) logRound({ started: l.state === "running" ? l.at : new Date().toISOString(), cards: cardsByCodes(l.state === "running" ? l.cards : []), outcome: "runner died", why: `the runner stopped: ${e.message}` });
     setLanding({ state: "idle", cards: [], step: undefined });
     incident(DATA, "harness", `landing queue stopped: ${e.message}`);
     throw e;
   } finally {
-    if (readJson(LOCK(), {})?.pid === process.pid) fs.rmSync(LOCK(), { force: true });
+    withHeld(release);
   }
 }
+/** Removes landing.lock when it's this runner's. */
+const release = () => { if (readJson(LOCK(), {})?.pid === process.pid) fs.rmSync(LOCK(), { force: true }); };
 
 // ---- ringmaster suite log (T531 step 6) ----
 
@@ -647,7 +842,8 @@ export async function land(say = console.log) {
 export const readRounds = (file = ROUNDS()) => { try { return fs.readFileSync(file, "utf8").split("\n").flatMap(l => { try { const j = JSON.parse(l); return j && typeof j === "object" ? [j] : []; } catch { return []; } }); } catch { return []; } };
 const LANDED = new Set(["landed", "landed after a flake", "already passed"]);
 const dayOf = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
-const mid = (s) => (s.length ? s[Math.floor((s.length - 1) / 2)] : null);
+/** The median of sorted `s`: the middle one, or the mean of the two middle ones on an even count (T595). */
+const mid = (s) => (!s.length ? null : s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2);
 const tenth = (s) => (s.length ? s[Math.min(s.length - 1, Math.ceil(s.length * 0.9) - 1)] : null);
 const one = (n) => Math.round(n * 10) / 10;
 /** The go-to-main median limit, in minutes: the config's `landingGoToMainMins` (the spec's per-project target), else
@@ -661,7 +857,7 @@ export function summary(lines, { days = 7, now = Date.now(), queued = [], goLimi
   const from = new Date(now); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - (days - 1));
   const inWin = (iso) => { const t = Date.parse(iso); return t >= from.getTime() && t <= now; };
   const by = new Map();
-  const blank = (day) => ({ day, landed: 0, go: [], wholeRuns: 0, rounds: {}, red: { break: 0, flake: 0, unrun: 0 }, waited: {}, sentBackForBreak: 0, tested: 0 });
+  const blank = (day) => ({ day, landed: 0, go: [], wholeRuns: 0, rounds: {}, red: { break: 0, flake: 0, unrun: 0 }, waited: {}, sentBackForBreak: 0, tested: new Set() });
   const get = (day) => { if (!by.has(day)) by.set(day, blank(day)); return by.get(day); };
   for (let d = new Date(from); d.getTime() <= now; d.setDate(d.getDate() + 1)) get(dayOf(d.toISOString()));
   const all = blank("all");
@@ -670,13 +866,15 @@ export function summary(lines, { days = 7, now = Date.now(), queued = [], goLimi
       d.rounds[l.outcome] = (d.rounds[l.outcome] ?? 0) + 1;
       const whole = (l.runs ?? []).filter(r => r.step === "whole suite" && r.verdict !== "unrun");
       d.wholeRuns += whole.length;
-      if (whole.length) d.tested += (l.cards ?? []).length;
+      // each card once however many rounds tested it (T595)
+      if (whole.length) for (const c of l.cards ?? []) d.tested.add(c.branch ?? c.code);
       if (LANDED.has(l.outcome)) {
         d.landed += (l.cards ?? []).length;
         for (const c of l.cards ?? []) if (c.queuedAt) d.go.push((Date.parse(l.at) - Date.parse(c.queuedAt)) / 60_000);
       }
       const red = whole.some(r => r.verdict === "red");
-      if (l.outcome === "landed after a flake") d.red.flake++;
+      // a flake is one whether its batch then landed or its fast-forward was refused (T595)
+      if (l.outcome === "landed after a flake" || (l.outcome === "tested green but not landed" && l.flake?.length)) d.red.flake++;
       else if (red && (l.outcome === "sent back" || l.outcome === "split")) { d.red.break++; if (l.outcome === "sent back") d.sentBackForBreak += (l.culprits ?? []).length; }
       else if (l.outcome === "unrun") d.red.unrun++;
     }
@@ -687,11 +885,14 @@ export function summary(lines, { days = 7, now = Date.now(), queued = [], goLimi
   for (const [branch, ws] of waits) {
     ws.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     ws.forEach((w, i) => {
-      if (w.on === "landed" || w.on === "left" || !inWin(w.since)) return;
+      if (w.on === "landed" || w.on === "left") return;
       const end = i + 1 < ws.length ? Date.parse(ws[i + 1].since) : queued.includes(branch) ? now : null;
       if (end === null) return;
-      const mins = Math.max(0, (end - Date.parse(w.since)) / 60_000);
-      for (const d of [get(dayOf(w.since)), all]) d.waited[w.on] = one((d.waited[w.on] ?? 0) + mins);
+      // a wait started before the window counts from the window's start (T595), on that day
+      const start = Math.max(Date.parse(w.since), from.getTime()), stop = Math.min(end, now);
+      if (!(stop > start)) return;
+      const mins = (stop - start) / 60_000;
+      for (const d of [get(dayOf(new Date(start).toISOString())), all]) d.waited[w.on] = one((d.waited[w.on] ?? 0) + mins);
     });
   }
   const done = (d) => {
@@ -706,7 +907,7 @@ export function summary(lines, { days = 7, now = Date.now(), queued = [], goLimi
     { what: "whole runs red, then green on the rerun (a flake)", limit: "1 in 10 or fewer", measured: ran ? `${all.red.flake} in ${ran}` : "no runs", over: ran > 0 && all.red.flake / ran > 1 / 10 },
     { what: "whole runs per landed card", limit: "under 0.8", measured: total.runsPerCard ?? "no cards landed", over: total.runsPerCard !== null && total.runsPerCard >= 0.8 },
     { what: "go to main, median", limit: goLimit ? `${goLimit} min or less` : "none set (landingGoToMainMins)", measured: total.goToMain.median === null ? "no cards landed" : `${total.goToMain.median} min`, over: Boolean(goLimit) && total.goToMain.median !== null && total.goToMain.median > goLimit },
-    { what: "cards sent back for a real break (the guessed break rate)", limit: "about 1 in 10 (a guess)", measured: all.tested ? `${all.sentBackForBreak} in ${all.tested} tested` : "no cards tested", over: false },
+    { what: "cards sent back for a real break (the guessed break rate)", limit: "about 1 in 10 (a guess)", measured: all.tested.size ? `${all.sentBackForBreak} in ${all.tested.size} tested` : "no cards tested", over: false },
   ];
   return { from: dayOf(from.toISOString()), days: [...by.values()].sort((a, b) => a.day.localeCompare(b.day)).map(done), all: total, limits };
 }
@@ -732,6 +933,7 @@ if (isMain(import.meta.url)) {
   else if (cmd === "status" || !cmd) {
     const q = readHeld(), l = readLanding();
     console.log(q.length ? `The landing queue: ${q.map(h => `${heldName(h)}${h.back ? ` (sent back: ${h.back.why})` : ""}`).join("; ")}` : "The landing queue is empty.");
+    if (l.mainRed && l.state !== "running") console.log(`${pausedLine(l.mainRed, q)}: no round until main's code changes or the files pass again (it failed on its own at ${l.mainRed.at}; each check-in reruns them); a fix reaches main by the designer's ringmaster land <ID> --direct.`);
     if (l.state === "running") console.log(`Landing now: ${(l.cards ?? []).join(", ")} (${l.step ?? "whole suite"}, since ${l.at})`);
     else if (l.last) console.log(`Last round (${l.last.at}): ${l.last.landed?.length ? `landed ${l.last.landed.join(", ")}` : "nothing landed"}${l.last.back?.length ? `; sent back ${l.last.back.map(b => `${b.code} (${b.why})`).join(", ")}` : ""}${l.last.why ? `; ${l.last.why}` : ""}`);
     console.log(`Landing is ${landingOn() ? "on" : "off"} here; the runner is ${runnerLive() ? "going" : "not going"}.`);

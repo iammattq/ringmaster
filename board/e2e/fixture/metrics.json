@@ -467,6 +467,10 @@
   "cards": {
    "merged": 10
   },
+  "you": {
+   "answerMedianMin": 0.2,
+   "approvalToMainMin": 3.4
+  },
   "perCard": {
    "usd": 4.74,
    "minutes": 2.01,

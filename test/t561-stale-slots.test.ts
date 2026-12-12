@@ -256,14 +256,133 @@ describe("step 4: team auto's refused start puts the reasons on the card's hold"
     expect(read(data("next.json"))[0].hold).toEqual({ reason: "waits for v1", at: "t" });
   });
 
-  it("a taken card's reasons are printed only", () => {
+  it("a taken card has no hold line: its reasons go on its thread, once per wording (T597 item 14)", () => {
     tree("eng1", "feature/t9-x", "T9: x");
     inbox("eng1", { kind: "blocked", text: "stuck" });
     write(data("next.json"), []);
     write(data("taken.json"), [{ id: "T12", text: "card", at: "t" }]);
     const r = run("pool", ["pick", "--card", "feature/t12-thing", "x.md"]);
     expect(r.code).toBe(1);
-    expect(r.err).toContain("T12 is taken (off the queue), so these reasons aren't on the board.");
+    expect(r.err).toContain("T12 is taken (off the queue), so it has no hold line: these reasons are on its thread.");
     expect(read(data("next.json"))).toEqual([]);
+    const thread = () => fs.readFileSync(data("card-chats/T12.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+    expect(thread()).toMatchObject([{ from: "pm", text: "harness: team auto couldn't start T12: no free member to start it (pool of 1): eng1: its blocker is open" }]);
+    expect(run("pool", ["pick", "--card", "feature/t12-thing", "x.md"]).err).toContain("its thread has these reasons already");
+    expect(thread()).toHaveLength(1);
+  });
+
+  it("a card neither queued nor taken is said, not silently skipped (T597 item 14)", () => {
+    tree("eng1", "feature/t9-x", "T9: x");
+    inbox("eng1", { kind: "blocked", text: "stuck" });
+    write(data("next.json"), []);
+    const r = run("pool", ["pick", "--card", "feature/t99-gone", "x.md"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("feature/t99-gone names no queued or taken card, so these reasons are on no card's hold.");
+  });
+});
+
+describe("T597: holds and the idle watch (T563 minors)", () => {
+  const min = 60_000, now = Date.parse("2026-12-06T12:00:00Z");
+  const base = () => ({ team: "/t", now, sessions: [{ pid: 7, cwd: "/t/eng2", status: "idle", statusUpdatedAt: now - 40 * min }], branchOf: (t: string) => (t.startsWith("/t/") ? "feature/t314-balance" : "") });
+  const card = (finished?: object) => [{ id: "T314", text: "x", at: "t", ...(finished ? { finished } : {}) }];
+
+  it("11. ringmaster show prints a card's hold and a question's text with its answers", () => {
+    write(data("next.json"), [{ id: "T40", text: "card", at: "t", hold: { reason: "waits for the header", after: ["T38", "T39"], merged: true, at: "2026-12-11T10:00:00Z" } }, { id: "T41", text: "free", at: "t" }]);
+    let r = run("show", ["T40"]);
+    expect(r.code, r.err).toBe(0);
+    expect(JSON.parse(r.out).id).toBe("T40");
+    expect(r.err).toBe(`T40: a queued card; held since 2026-12-11T10:00:00Z: "waits for the header"; --after T38, T39 (merged)`);
+    expect(run("show", ["T41"]).err).toBe("T41: a queued card; not held");
+    write(data("taken.json"), [{ id: "T42", text: "t", at: "t", closed: { why: "dropped", at: "t" } }]);
+    expect(run("show", ["T42"]).err).toBe("T42: a taken card, closed (dropped); not held");
+    write(data("questions.json"), [{ id: "Q9", at: "t", text: "Why the gap?" }, { id: "Q10", at: "t", text: "And now?", followUp: "Q9" }]);
+    write(data("question-answers.json"), { Q9: { at: "t", text: "The header pads it." } });
+    r = run("show", ["Q9"]);
+    expect(r.code, r.err).toBe(0);
+    expect(JSON.parse(r.out)).toMatchObject({ question: { id: "Q9" }, answer: { text: "The header pads it." }, thread: [{ id: "Q10", answer: null }] });
+    expect(r.err.split("\n")).toEqual([`Q9: "Why the gap?"`, `  answer: "The header pads it."`, `Q10 (follow-up): "And now?"`, "  answer: none yet"]);
+    expect(run("show", ["Q99"]).code).toBe(1);
+  });
+
+  it("12. a fast-forward merge reads as merged; a fresh branch, or one stacked with no commits, doesn't", async () => {
+    const { mergedBranch } = await import("../core/pool.mjs");
+    tree("eng2", "feature/t50-ff", "T50: ff");
+    git("worktree", "add", "-q", "-b", "feature/t51-fresh", path.join(team, "eng3"), "main");
+    expect(mergedBranch("feature/t50-ff", repo)).toBe(false);
+    git("merge", "-q", "--ff-only", "feature/t50-ff");
+    expect(mergedBranch("feature/t50-ff", repo)).toBe(true);
+    // made from main before the merge, never moved: still on main's line, but not merged
+    expect(mergedBranch("feature/t51-fresh", repo)).toBe(false);
+    git("worktree", "add", "-q", "-b", "feature/t52-stack", path.join(team, "eng4"), "feature/t50-ff");
+    expect(mergedBranch("feature/t52-stack", repo)).toBe(false);
+    // main fast-forwarded into a branch with no commits of its own (a project's brief branch): not merged either
+    gitIn(path.join(team, "eng3"), "merge", "-q", "--ff-only", "main");
+    expect(mergedBranch("feature/t51-fresh", repo)).toBe(false);
+    // a branch merged --no-ff, then main fast-forwarded into it (a project's stacked part): merged
+    const t = tree("eng5", "feature/t53-later", "T53: later");
+    mergeIn("feature/t53-later", "Merge t53");
+    gitIn(t, "merge", "-q", "--ff-only", "main");
+    expect(mergedBranch("feature/t53-later", repo)).toBe(true);
+    // a used branch reset onto main (a recycled worktree): its old commits don't make it merged
+    const r = tree("eng6", "feature/t54-reused", "T54: never merged");
+    gitIn(r, "reset", "-q", "--hard", "main");
+    expect(mergedBranch("feature/t54-reused", repo)).toBe(false);
+    // a stacked branch with no commits, rebased onto main after its base merged --no-ff: its tip is main's merge commit
+    // and its reflog says only "rebase (finish)": not merged
+    tree("eng7", "feature/t56-base", "T56: base");
+    const st = path.join(team, "eng8");
+    git("worktree", "add", "-q", "-b", "feature/t57-stack", st, "feature/t56-base");
+    mergeIn("feature/t56-base", "Merge t56");
+    gitIn(st, "rebase", "-q", "main");
+    expect(gitIn(st, "reflog", "show", "--format=%gs", "refs/heads/feature/t57-stack")).toMatch(/^rebase \(finish\)/);
+    expect(mergedBranch("feature/t57-stack", repo)).toBe(false);
+  });
+
+  it("15. plainWhy drops a whole quoted excerpt, a parenthesis left open, and close()'s refusal's name, flag and path", async () => {
+    const { plainWhy } = await import("../core/pool.mjs");
+    expect(plainWhy(`its question is unanswered ("why (the gap: ringmaster reply eng9 x"): ringmaster reply eng1 first`)).toBe("its question is open");
+    expect(plainWhy(`its blocker is unanswered ("a (b) c (d"): ringmaster reply eng1 first`)).toBe("its blocker is open");
+    expect(plainWhy("eng1 is keeping 2 uncommitted files in /x/proj-team/eng1: its Claude not ended (--force ends it anyway).", "eng1")).toBe("its window is keeping 2 uncommitted files: its Claude not ended.");
+    expect(plainWhy("eng1 isn't in the registry: ringmaster team didn't open it, or it is closed already. Not touching it.", "eng1")).toBe("its window isn't in the registry");
+    expect(plainWhy("has a task (T9: x), Claude running, idle 3 min")).toBe("has a task, Claude running, idle 3 min");
+  });
+
+  it("16. a card finished by a done line reads closed, not merged; by ringmaster merge, merged", () => {
+    const at = new Date(now - 30 * min).toISOString();
+    expect(idleFinished({ ...base(), taken: card({ by: "done", at }) })).toMatchObject([{ how: "closed" }]);
+    expect(idleFinished({ ...base(), taken: card({ by: "merge", at }) })).toMatchObject([{ how: "merged" }]);
+    expect(idleFinished({ ...base(), taken: card({ by: "done", at }), mergedAt: () => now - 20 * min })).toMatchObject([{ how: "merged" }]);
+  });
+
+  it("17. a dirty worktree: the run says so and its command forces the close", () => {
+    const at = new Date(now - 30 * min).toISOString();
+    const [m] = idleFinished({ ...base(), taken: card({ by: "merge", at }), dirty: (t: string) => (t === "/t/eng2" ? 2 : 0) });
+    expect(m).toMatchObject({ dirty: 2, tree: "/t/eng2" });
+    const r = idleRun(m, { registered: true });
+    expect(r.commands).toEqual(["ringmaster close eng2 --force"]);
+    expect(r.what).toContain("keeps 2 uncommitted files (/t/eng2)");
+    expect(idleRun({ ...m, dirty: undefined }, { registered: true }).commands).toEqual(["ringmaster close eng2"]);
+  });
+
+  it("18. idle-finished.json drops a pair no longer flagged after a week", () => {
+    write(state + "/idle-finished.json", { "eng7 T1": new Date(Date.now() - 8 * 86_400_000).toISOString(), "eng7 T2": new Date(Date.now() - 86_400_000).toISOString() });
+    expect(run("checkin", ["idle"]).code).toBe(0);
+    expect(Object.keys(read(state + "/idle-finished.json"))).toEqual(["eng7 T2"]);
+  });
+
+  it("19. a role member (fable) isn't flagged; a config keep or roles name neither", () => {
+    const at = new Date(now - 30 * min).toISOString();
+    const fable = { ...base(), sessions: [{ pid: 8, cwd: "/t/fable", status: "idle", statusUpdatedAt: now - 40 * min }], taken: card({ by: "merge", at }) };
+    expect(idleFinished(fable)).toEqual([]);
+    expect(idleFinished({ ...base(), taken: card({ by: "merge", at }), member: (n: string) => n !== "eng2" })).toEqual([]);
+  });
+
+  it("20. next close of one card keeps a blocker on a two-code branch while the other card runs", () => {
+    write(data("taken.json"), [{ id: "T561", text: "a", at: "t" }, { id: "T562", text: "b", at: "t" }]);
+    tree("eng3", "fix/t561-t562-x");
+    inbox("eng3", { kind: "blocked", text: "can't go on" });
+    expect(run("next", ["close", "T562", "folded"]).out).toBe("Closed: T562 (folded)");
+    expect(last("eng3")).toMatchObject({ kind: "blocked" });
+    expect(run("next", ["close", "T561", "dropped"]).out).toContain("Closed with it: eng3's blocker (on fix/t561-t562-x)");
   });
 });

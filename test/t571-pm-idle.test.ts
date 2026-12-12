@@ -121,6 +121,9 @@ describe("(a) the passed-PR alarm is the PM's", () => {
     expect(held([{ ...at(37), id: "D-T537plan", code: "T537", approved: false }], moved, (sha: string) => sha === "def5678" ? Date.now() - 20 * 60_000 : null)).toHaveLength(1);
     // one answered after def5678 was made and passed holds it
     expect(held([{ ...at(5), id: "D-T537plan", code: "T537", approved: false }], moved)).toEqual([]);
+    // T605: answered is the designer's board time; the hold is timed by its clearing (cleared), as before T605
+    expect(held([{ ...at(45), cleared: ago(5), id: "D-T537m", branch: BR, code: "T537", approved: false }])).toEqual([]);
+    expect(held([{ ...at(5), cleared: ago(45), id: "D-T537m", branch: BR, code: "T537", approved: false }])).toHaveLength(1);
   });
 
   it("the Stop guard refuses every stop while it stands, stop_hook_active too, until a decide names the branch", () => {

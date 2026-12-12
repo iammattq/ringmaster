@@ -72,6 +72,9 @@ function good() {
 const GREEN = 'echo " ✓ test/dock.test.ts (1 test)"; exit 0';
 const RED = 'echo " FAIL  test/dock.test.ts > the dock"; echo " Test Files  1 failed | 3 passed"; exit 1';
 const own = (n: number) => `echo "a command that exits ${n} itself"; exit ${n}`;
+/** `body` at the card's commits only (T532: a red the card's own runs main alone first; main, without the card's test
+ *  file, passes, so the card is the one sent back). */
+const withCard = (body: string) => `if [ ! -e test/dock.test.ts ]; then echo " ✓ test/dock.test.ts (1 test)"; exit 0; fi; ${body}`;
 const scripts = (body: string, { gate = false } = {}) => {
   // gate: the PR's check waits for the test's go, so the card is queued (checks pending) before its result
   const pre = `touch ${dir}/started; ${gate ? `while [ ! -e ${dir}/go ]; do sleep 0.1; done; ` : ""}`;
@@ -100,10 +103,10 @@ const FAULTS: Fault[] = [
   { name: "heavy's limit (124)", verdict: "unrun", why: /limit/, body: "sleep 8; exit 0", set: () => put(dir + "/machine.json", { pcJobLimit: { times: 0, defaultMin: 0.05, floorMin: 0.05 } }) },
   { name: "heavy killed by a signal", verdict: "unrun", why: /heavy left no result/, body: "sleep 30; exit 0", kill: true },
   { name: "a failing install on the PC (a step before the command)", verdict: "unrun", why: /PC side ended \(exit 7\) without the command's end/, set: failInstall },
-  { name: "a real test failure", verdict: "red", body: RED },
-  { name: "the command's own exit 75", verdict: "red", body: own(75) },
-  { name: "the command's own exit 76", verdict: "red", body: own(76) },
-  { name: "the command's own exit 124", verdict: "red", body: own(124) },
+  { name: "a real test failure", verdict: "red", body: withCard(RED) },
+  { name: "the command's own exit 75", verdict: "red", body: withCard(own(75)) },
+  { name: "the command's own exit 76", verdict: "red", body: withCard(own(76)) },
+  { name: "the command's own exit 124", verdict: "red", body: withCard(own(124)) },
 ];
 
 /** Kills the running heavy job whose label starts with `label` (SIGKILL: no result file), once its command started. */

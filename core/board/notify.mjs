@@ -14,7 +14,7 @@
 // item stays. When each was first seen and last announced, and the silences, are kept beside notified.json
 // (repeat.json), so a board restart neither repeats one early nor forgets a silence. The first look (no file) announces
 // none of them and starts each one's hour.
-import { checkLooks } from "../looks.mjs";
+import { gateFailures } from "../looks.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { stateFor } from "../paths.mjs";
 import { answerOpen } from "./questions.mjs";
@@ -39,7 +39,7 @@ const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 export function workItems(p) {
   const queue = obj(readJson(p.queue, {}));
   const answers = obj(readJson(p.answers, {}));
-  const { bad } = checkLooks({ ...queue, look: arr(queue.look) }, { root: p.project, seen: stateFor(p.name) + "/look-screenshots.json" });
+  const bad = gateFailures({ ...queue, look: arr(queue.look) }, { root: p.project, seen: stateFor(p.name) + "/look-screenshots.json", state: stateFor(p.name) });
   const out = [];
   const add = (kind, id, title, pair) => { if (typeof id === "string" && id) out.push({ key: `${kind}:${id}`, kind, id, title: String(title ?? ""), ...(pair ? { for: pair } : {}) }); };
   for (const d of arr(queue.decide)) if (!(d?.id in answers)) add("Decide", d?.id, d?.title ?? d?.q);

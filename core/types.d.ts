@@ -253,7 +253,7 @@ export type Sync = { hash?: string; commit?: string; ok?: boolean; error?: strin
 // One writer: the server alone writes the data files and bell.jsonl; the page only reads state and posts actions.
 // Every endpoint takes `?project=<name>` (a registered project's config name); left out, the first registered project.
 //   GET  /api/state            BoardState
-//   WS   /api/live             LiveMessage: a fresh `state` whenever a data file changes, a `pulse` every few seconds
+//   WS   /api/live             LiveMessage: first the page's `key` (T566), then a fresh `state` whenever a data file changes, a `pulse` every few seconds
 //   POST /api/action           a BoardAction as JSON; replies ActionReply
 //   POST /api/upload           a to-do's image, its bytes as the body; replies UploadReply (core/board/server.mjs has the limits)
 //   GET  /api/attachment?path= a to-do's image, by its path in `Todo.images`
@@ -703,7 +703,7 @@ export type MetricsSnapshot = {
   to: string
   partial: string[]
   cards: { merged: number | null; feature: number | null; fix: number | null; firstPass: number | null; sizeMedian: number | null }
-  you: { answered: number | null; decides: number | null; looks: number | null; needsWork: number | null; minutes: number | null; answerMedianMin: number | null }
+  you: { answered: number | null; decides: number | null; looks: number | null; needsWork: number | null; minutes: number | null; answerMedianMin: number | null; approvalToMainMin?: number | null }
   ledger: { merge: LedgerSplit | null; choice: LedgerSplit | null }
   breakages: Record<string, { repairs: number | null; incidents: number | null; items: string[] }>
   cost: { pm: MetricsCost | null; members: MetricsCost | null }
@@ -728,7 +728,7 @@ export type LedgerSplit = { with: number; against: number; own: number }
 export type MetricsCost = { usd: number; out: number; fresh: number }
 
 /** `card-chat-delta` (T451): a card host's reply so far, while it streams; the thread's line replaces it once saved. */
-export type LiveMessage = { type: 'state'; state: BoardState } | { type: 'pulse'; live: Live } | { type: 'card-chat-delta'; id: string; text: string }
+export type LiveMessage = { type: 'key'; key: string } | { type: 'state'; state: BoardState } | { type: 'pulse'; live: Live } | { type: 'card-chat-delta'; id: string; text: string }
 
 /** One line of a card's chat (T451, <data>/card-chats/<ID>.jsonl). A host line carries its call: the model, cost in US
  *  dollars, ms the whole call, first the ms to its first words, fresh when it began the session; failed when no answer

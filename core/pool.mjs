@@ -152,7 +152,7 @@ const reEscape = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * second parent is the branch's tip and whose subject names the branch ("Merge <branch>…", its last path segment, or
  * git's "Merge branch '<branch>'"). The subject check keeps a stacked branch with no commits yet (its tip is its
  * base's, the base's merge's second parent) and a fresh branch (a main commit) from reading as merged. Looks back 500
- * merges. A fast-forward isn't seen (ringmaster merges with --no-ff).
+ * merges. A fast-forward (a merge by hand) is found by ffMerge.
  */
 export function branchMerge(branch, root = PROJECT) {
   if (!branch) return null;
@@ -167,7 +167,28 @@ export function branchMerge(branch, root = PROJECT) {
     const [sha, parents = "", ct, subject = ""] = l.split("\t");
     if (parents.split(" ")[1] === tip && named.test(subject)) return { sha, at: Number(ct) * 1000 };
   }
-  return null;
+  return ffMerge(branch, tip, run);
+}
+/**
+ * A fast-forward merge of `branch` (T597), { sha, at } or null: its tip is on main's first-parent line (the last 500
+ * commits) and its own work moved it once (its reflog has a commit, cherry-pick or merge commit). A fresh
+ * branch, a stacked one with no commits yet, or one only ever fast-forwarded to main sits on a main commit too, but
+ * doesn't read as merged. No reflog (a branch made by update-ref): not merged. `at` is the tip's commit time.
+ */
+function ffMerge(branch, tip, run) {
+  let line = "", moves = [];
+  try { line = run("rev-list", "--first-parent", "-n", "500", "main"); } catch { return null; }
+  if (!line.split("\n").includes(tip)) return null;
+  try { moves = run("reflog", "show", "--format=%gs", `refs/heads/${branch}`, "--").split("\n").filter(Boolean); } catch { return null; }
+  // its own work moved it once (a commit, cherry-pick or merge commit; not a rebase, which a stacked branch with no
+  // commits writes when rebased onto main): a branch only ever made or fast-forwarded
+  // to main has none, and sits on main's line unmerged
+  // since it was last made or reset (newest first): a branch reset onto main keeps its old commit lines below that
+  const since = moves.findIndex(m => /^branch: (Created from|Reset to) |^reset: /.test(m));
+  if (!moves.slice(0, since < 0 ? undefined : since).some(m => /^(commit|cherry-pick)|^merge .*: Merge made/.test(m))) return null;
+  let ct = "";
+  try { ct = run("log", "-1", "--format=%ct", tip).trim(); } catch {}
+  return { sha: tip, at: Number(ct) * 1000 || 0 };
 }
 /** Whether `branch` was merged into main (T561): branchMerge found its merge. */
 export const mergedBranch = (branch, root = PROJECT) => !!branchMerge(branch, root);
@@ -218,9 +239,14 @@ export function closeAsks(match, why, { inbox = INBOX, team = TEAM } = {}) {
 }
 /** whyNotFree's reasons in plain words for a card's hold line (T561): no commands to run, quoted excerpts, paths or
  *  card codes (a code in a hold's reason reads to the PM guard as a card it waits for, T142). */
-export const plainWhy = (w) => String(w)
+export const plainWhy = (w, name = "") => String(w)
   .replace(new RegExp("^" + IN_REVIEW + ".*$"), "its last card can still come back to it")
-  .replace(/: (CONTINUE=1 )?ringmaster \S.*$/, "").replace(/ \([^)]*\)/g, "").replace(/ in \/\S+$/, "")
+  // a quoted excerpt first, whole, whatever it holds ("(", ": ringmaster", T597)
+  .replace(/ \(".*"\)/g, "")
+  // close()'s refusal (T597): "<name> is …", its "(--force …)" and its paths
+  .replace(name ? new RegExp(`^${reEscape(name)} (?=is |isn't )`) : /^$/, "its window ")
+  .replace(/: (CONTINUE=1 )?ringmaster \S.*$/, "").replace(/ \([^)]*\)/g, "").replace(/ \([^)]*$/, "")
+  .replace(/ in \/[^\s:;,]+/g, "")
   .replace(/ is unanswered$/, " is open").trim();
 /**
  * `team auto`'s card (T561): the queued card its branch's code or its brief's file name names. With no member free, the
@@ -233,9 +259,11 @@ export function poolHold(branch, brief, why, { next = NEXT, taken = readJson(TAK
   const codes = [...branchCodes(branch), ...(fromBrief ? [fromBrief] : [])];
   const list = readJson(next, []);
   const item = Array.isArray(list) ? list.find(x => x?.id && codes.includes(x.id)) : null;
+  const reason = why ? `no free member to start it (pool of ${size}): ${why.map(([name, w]) => `${name}: ${plainWhy(w, name)}`).join("; ")}` : "";
   if (!item) {
+    // a taken card (T597, a project's case: next take, then team auto) has no hold line: its reasons go on its thread
     const t = (Array.isArray(taken) ? taken : []).find(x => codes.includes(x?.id) && !x.closed && !x.finished);
-    return t ? { id: t.id, taken: true } : null;
+    return t ? { id: t.id, taken: true, ...(reason ? { reason } : {}) } : null;
   }
   if (!why) {
     if (!item.hold?.pool) return { id: item.id };
@@ -244,7 +272,6 @@ export function poolHold(branch, brief, why, { next = NEXT, taken = readJson(TAK
     return { id: item.id, cleared: true };
   }
   if (item.hold && !item.hold.pool) return { id: item.id, kept: item.hold.reason };
-  const reason = `no free member to start it (pool of ${size}): ${why.map(([name, w]) => `${name}: ${plainWhy(w)}`).join("; ")}`;
   item.hold = { reason, at: item.hold?.reason === reason ? item.hold.at : new Date().toISOString(), pool: true };
   writeJson(next, list);
   return { id: item.id, held: reason };
@@ -446,6 +473,19 @@ export function dropRows({ dry = false } = {}) {
   return r;
 }
 
+/** Puts a taken card's no-free-member reasons on its thread (T597), unless its newest harness line there says the same.
+ *  Returns the words for team auto's refusal. */
+async function takenSay(h) {
+  if (!h.reason) return "";
+  const { say, thread } = await import("./card-chat.mjs");
+  const { projectPaths } = await import("./paths.mjs");
+  const p = projectPaths(PROJECT), text = `harness: team auto couldn't start ${h.id}: ${h.reason}`;
+  const last = [...thread(p, h.id)].reverse().find(l => l?.from === "pm" && String(l.text ?? "").startsWith("harness: team auto"));
+  if (last?.text === text) return ": its thread has these reasons already";
+  const error = say(p, h.id, text);
+  return error ? `, and they couldn't go on its thread (${error})` : ": these reasons are on its thread";
+}
+
 if (isMain(import.meta.url)) {
   const [cmd, ...a] = process.argv.slice(2);
   needProject();
@@ -456,7 +496,9 @@ if (isMain(import.meta.url)) {
     const r = pick({ size, dry });
     const h = card && !dry ? poolHold(card.branch, card.brief, r.name ? null : r.reasons, { size }) : null;
     if (!r.name) {
-      const said = !h ? "" : h.held ? `\n${h.id} is held with these reasons (the board shows them on its card).` : h.kept ? `\n${h.id} keeps its hold ("${h.kept}").` : h.taken ? `\n${h.id} is taken (off the queue), so these reasons aren't on the board.` : "";
+      // T597: a card found neither queued nor taken (its branch's codes and brief name no card) is said too, so the
+      // reasons aren't silently on no card
+      const said = !h ? (card ? `\n${card.branch} names no queued or taken card, so these reasons are on no card's hold.` : "") : h.held ? `\n${h.id} is held with these reasons (the board shows them on its card).` : h.kept ? `\n${h.id} keeps its hold ("${h.kept}").` : h.taken ? `\n${h.id} is taken (off the queue), so it has no hold line${await takenSay(h)}.` : "";
       console.error(`ringmaster team: the pool is full (${size}): no member is free.\n  ${r.why.join("\n  ")}${said}\nWait for one to finish, or raise the pool (the board's settings, or "pool" in .ringmaster/config.json, up to ${POOL_MAX}).`);
       process.exit(1);
     }

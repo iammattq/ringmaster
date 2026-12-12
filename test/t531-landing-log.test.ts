@@ -142,7 +142,7 @@ describe("what each queued card waits on (T531 step 3)", () => {
     expect(waits()[0]).toMatchObject({ code: "T1", branch: a.branch, since: a.at }); // the first wait counts from the go
     expect(held()[0].waiting).toEqual({ on: "checks", since: a.at });
     // they pass: ready (pc), then red alone: sent back (member)
-    await S.round(quiet, { checkOf: ok, run: pc(() => ["test/a.test.ts"]).run, ff: lands });
+    await S.round(quiet, { checkOf: ok, run: pc(c => (has(c, "b1.txt") ? ["test/a.test.ts"] : [])).run, ff: lands });
     expect(waits().map(w => w.on)).toEqual(["checks", "pc", "member"]);
     // nothing moves while its branch hasn't
     await S.round(quiet, { checkOf: ok, run: pc().run, ff: lands });
@@ -291,7 +291,7 @@ describe("ringmaster suite log's numbers (T531 step 6)", () => {
     expect(s.limits.find((l: { what: string }) => l.what === "go to main, median")).toMatchObject({ limit: "4 min or less", measured: "20 min", over: true });
     expect(s.limits.find((l: { what: string }) => l.what === "whole runs red from a real break")).toMatchObject({ measured: "1 in 3", over: true });
     expect(s.limits.find((l: { what: string }) => /flake/.test(l.what))).toMatchObject({ measured: "1 in 3", over: true });
-    expect(s.limits.find((l: { what: string }) => /guessed/.test(l.what))).toMatchObject({ measured: "1 in 5 tested" });
+    expect(s.limits.find((l: { what: string }) => /guessed/.test(l.what))).toMatchObject({ measured: "1 in 4 tested" }); // T3, tested in two rounds, once (T595)
   });
 
   it("prints it, and reads the log file the queue writes", () => {

@@ -66,10 +66,11 @@ describe("pm-guard", () => {
     expect(g).toContain("Looks that fail the gate");
     expect(g).toContain("L8 (stale: feature/t7");
     expect(g).not.toContain("L7 (");
-    // Good with notes passes too; with L8 gone, the stop goes through
+    // with L8 gone, the stop goes through; Good with notes isn't a bare Good (T597: lookApproves' rule), so it gets the gate
     write(data("decisions.json"), { decide: [], look: [look("L7")], run: [] });
-    held({ L7: "Good: tighten the gap later" });
     expect(guard({})).toBe("");
+    held({ L7: "Good: tighten the gap later" });
+    expect(guard({})).toContain("L7 (stale: feature/t7");
     // a queue entry from before `answers`: its --expect stands for the answer
     write(state + "/held-merges.json", [{ branch: "feature/t7", id: "L7", args: ["feature/t7", "L7", "--expect", "Good"], at: new Date().toISOString() }]);
     expect(guard({})).toBe("");

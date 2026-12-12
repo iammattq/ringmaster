@@ -54,6 +54,8 @@ const MODEL_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/i;
 /** A Fable model id ("fable", "claude-fable-5-2"): only the designer's pick on the board chooses one (T562, D-T562fable). */
 export const isFable = (m) => typeof m === "string" && /^(claude-)?fable/i.test(m.trim());
 export const FABLE_ON_BOARD = "Fable is picked on the board only (the designer's New task model picker, D-T562fable): leave the model out (members open on Opus) or name another";
+/** A task with another model posted without the board page's key (T566): the board's task is the designer's New task. */
+export const MODEL_ON_BOARD = "A task's model on the board is the designer's New task pick (D-T562fable): leave the model out, or queue it with ringmaster next add \"<text>\" --model opus|sonnet|haiku";
 
 /** Validates and normalizes an optional { agent, model, effort } pick (T408, T414).
  *  Returns `{ agent?, model?, effort? }` (explicit `claude` and `agy` preserved; omitted = default) or `{ error }`.
@@ -565,8 +567,10 @@ function verifyDone(p, q, given) {
   }
 }
 
-/** Applies one action to the project at `root`. Returns "" when done, or why it couldn't be. */
-export function apply(root, a) {
+/** Applies one action to the project at `root`. Returns "" when done, or why it couldn't be. `designer`: the action came
+ *  from the board page in the designer's browser (T566: the server saw its live socket's key); only then does a task
+ *  carry a model. */
+export function apply(root, a, { designer = false } = {}) {
   const p = projectPaths(root);
   const { ids } = numberAll(p); // every To do and Queued line has its id before one is named
   const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
@@ -643,9 +647,11 @@ export function apply(root, a) {
       if (!text) return "an empty task";
       const long = tooLong("This task", text, MAX.todo);
       if (long) return long;
-      // the designer's click: the one place a Fable model is taken, recorded as theirs on the card (T562)
-      const pick = parsePick({ agent: a.agent, model: a.model, effort: a.effort }, { designer: true });
+      // the designer's click: the one place a model, Fable above all, is taken, recorded as theirs on the card (T562);
+      // without the page's key (T566) a model is refused, whoever posted it
+      const pick = parsePick({ agent: a.agent, model: a.model, effort: a.effort }, { designer });
       if (pick.error) return pick.error;
+      if (pick.model && !designer) return MODEL_ON_BOARD;
       const im = imagesFrom(root, a.images);
       if (im.error) return im.error;
       const at = new Date().toISOString();

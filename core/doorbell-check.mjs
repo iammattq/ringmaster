@@ -122,6 +122,31 @@ export function doorbellsInUse(projects = MACHINE.projects ?? []) {
   return [...out];
 }
 
+/** The board's answer lines in the last `bytes` of bell file `file` (T124; T605's answer time): [{ id, text, at }],
+ *  oldest first, `text` trimmed and `at` in ms. A missing or unreadable file has none. */
+export function bellAnswers(file, bytes = 1 << 18) {
+  const out = [];
+  try {
+    const fd = fs.openSync(file, "r"), size = fs.fstatSync(fd).size, len = Math.min(size, bytes), buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, size - len); fs.closeSync(fd);
+    for (const l of buf.toString("utf8").split("\n")) {
+      try { const b = JSON.parse(l); if (b?.kind === "answer" && typeof b.id === "string") out.push({ id: b.id, text: String(b.text ?? "").trim(), at: Date.parse(b.at) }); } catch {}
+    }
+  } catch {}
+  return out;
+}
+
+/** When the designer gave answer `text` to item `id` on the board (T605): its newest answer line with these words in
+ *  any of the bell files `files` (the data folder's, and the state folder's for a project the machine doesn't
+ *  register), not before the item was asked (`asked`, ISO, when known: an id used again keeps its old lines). An ISO
+ *  time, or null when the board has no such line (an answer the PM typed, a permission prompt's). */
+export function givenAt(files, id, text, asked = null) {
+  const t = String(text ?? "").trim(), from = asked ? Date.parse(asked) : -Infinity;
+  if (!t) return null;
+  const at = Math.max(...files.flatMap(f => bellAnswers(f, 1 << 20)).filter(b => b.id === id && b.text === t && Number.isFinite(b.at) && !(b.at < from)).map(b => b.at));
+  return Number.isFinite(at) ? new Date(at).toISOString() : null;
+}
+
 /** How long an answer may sit unrung before the watchdog raises its alarm (T124). */
 export const UNRUNG_MIN = 5;
 /** The designer's answers the doorbell hasn't rung after UNRUNG_MIN minutes: [{ id, text, at }], oldest first. An answer
@@ -141,13 +166,7 @@ export function unrungAnswers({ answers, queue, bell, state, now = Date.now() })
   if (!left.length) return [];
   // the bell's tail: when each answer was given
   const when = {};
-  try {
-    const fd = fs.openSync(bell, "r"), size = fs.fstatSync(fd).size, len = Math.min(size, 1 << 18), buf = Buffer.alloc(len);
-    fs.readSync(fd, buf, 0, len, size - len); fs.closeSync(fd);
-    for (const l of buf.toString("utf8").split("\n")) {
-      try { const b = JSON.parse(l); if (b?.kind === "answer" && typeof b.id === "string") when[`${b.id}\0${String(b.text ?? "").trim()}`] = Date.parse(b.at); } catch {}
-    }
-  } catch {}
+  for (const b of bellAnswers(bell)) when[`${b.id}\0${b.text}`] = b.at;
   return left.map(([id, text]) => ({ id, text, at: when[`${id}\0${text}`] }))
     .filter(a => a.at && now - a.at >= UNRUNG_MIN * 60_000).sort((a, b) => a.at - b.at);
 }

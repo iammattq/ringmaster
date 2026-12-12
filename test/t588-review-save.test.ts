@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { agentTranscript, appendReview, cardOf, readTranscript, saveReview } from "../core/review-save.mjs";
+import { agentTranscript, appendReview, cardOf, saveReview, transcriptEnd } from "../core/review-save.mjs";
 import { CORE, PM, data, dir, env, state } from "./helpers/harness";
 
 const tmps: string[] = [];
@@ -50,10 +50,10 @@ describe("review-save", () => {
   it("reads the prompt, the SubagentHandback message (or the last text) and the model", () => {
     const t = scratch();
     const f = subagent(t + "/a.jsonl", "Review private/tasks/T42-x.md");
-    expect(readTranscript(f)).toEqual({ prompt: "Review private/tasks/T42-x.md", text: "PASS at abc1234.\n\nMinors: none.", model: "claude-sonnet-5-5" });
+    expect(transcriptEnd(f)).toEqual({ prompt: "Review private/tasks/T42-x.md", expectsHandback: false, kind: "handback", text: "PASS at abc1234.\n\nMinors: none.", model: "claude-sonnet-5-5", enforced: false });
     // a plain text ending
     fs.appendFileSync(f, JSON.stringify({ message: { role: "assistant", model: "claude-haiku-5-5", content: [{ type: "text", text: "SEND BACK: x" }] } }) + "\n");
-    expect(readTranscript(f)).toMatchObject({ text: "SEND BACK: x", model: "claude-haiku-5-5" });
+    expect(transcriptEnd(f)).toMatchObject({ kind: "text", text: "SEND BACK: x", model: "claude-haiku-5-5" });
   });
 
   it("saves a reviewer's hand-back for the card its brief path names, creating the file", () => {
@@ -61,7 +61,7 @@ describe("review-save", () => {
     subagent(t + "/s1/subagents/agent-a1.jsonl", "Review T7's sibling. Brief: private/tasks/T42-review-autosave.md");
     const out = appendReview(stop({ transcript_path: t + "/s1.jsonl" }), t + "/tasks", NOW);
     expect(out).toBe(t + "/tasks/reports/T42-review.md");
-    expect(fs.readFileSync(out!, "utf8")).toBe("## 2026-12-11 09:05 · claude-sonnet-5-5 · Review T42 round 1\n\nPASS at abc1234.\n\nMinors: none.\n");
+    expect(fs.readFileSync(out!, "utf8")).toBe("## 2026-12-11 09:05 · claude-sonnet-5-5 · Review T42 round 1 <!-- review a1 -->\n\nPASS at abc1234.\n\nMinors: none.\n<!-- /review a1 -->\n");
   });
 
   it("saves under the card a report path names", () => {
@@ -76,7 +76,7 @@ describe("review-save", () => {
     fs.mkdirSync(t + "/tasks/reports", { recursive: true });
     fs.writeFileSync(t + "/tasks/reports/T42-review.md", "## round 1\n\nby hand");
     appendReview(stop({ agent_transcript_path: f }), t + "/tasks", NOW);
-    expect(fs.readFileSync(t + "/tasks/reports/T42-review.md", "utf8")).toBe("## round 1\n\nby hand\n\n## 2026-12-11 09:05 · claude-sonnet-5-5 · Review T42 round 1\n\nSEND BACK at 111.\n");
+    expect(fs.readFileSync(t + "/tasks/reports/T42-review.md", "utf8")).toBe("## round 1\n\nby hand\n\n## 2026-12-11 09:05 · claude-sonnet-5-5 · Review T42 round 1 <!-- review a1 -->\n\nSEND BACK at 111.\n<!-- /review a1 -->\n");
   });
 
   it("saves nothing with no card in the prompt, or for another sub-agent type", () => {
@@ -93,7 +93,7 @@ describe("review-save", () => {
     const f = t + "/a.jsonl";
     fs.writeFileSync(f, JSON.stringify({ message: { role: "user", content: [{ type: "text", text: "Review private/tasks/T42-x.md" }] } }) + "\n");
     appendReview(stop({ agent_transcript_path: f, last_assistant_message: "PASS." }), t + "/tasks", NOW);
-    expect(fs.readFileSync(t + "/tasks/reports/T42-review.md", "utf8")).toBe("## 2026-12-11 09:05\n\nPASS.\n");
+    expect(fs.readFileSync(t + "/tasks/reports/T42-review.md", "utf8")).toBe("## 2026-12-11 09:05 <!-- review a1 text -->\n\nPASS.\n<!-- /review a1 -->\n");
   });
 
   it("never throws: a failed write is one log line", () => {
@@ -116,7 +116,7 @@ describe("tool-guard SubagentStop (T588)", () => {
     subagent(`${dir}/cc/s1/subagents/agent-a1.jsonl`, "Review T588. Brief: /p/private/tasks/T42-review-autosave.md");
     expect(hook(stop({ transcript_path: `${dir}/cc/s1.jsonl` }))).toBe("");
     const saved = fs.readFileSync(data("tasks/reports/T42-review.md"), "utf8");
-    expect(saved).toMatch(/^## \d{4}-\d\d-\d\d \d\d:\d\d · claude-sonnet-5-5 · Review T42 round 1\n\nPASS at abc1234\.\n\nMinors: none\.\n$/);
+    expect(saved).toMatch(/^## \d{4}-\d\d-\d\d \d\d:\d\d · claude-sonnet-5-5 · Review T42 round 1 <!-- review a1 -->\n\nPASS at abc1234\.\n\nMinors: none\.\n<!-- \/review a1 -->\n$/);
     const rows = fs.readFileSync(state + "/agents.jsonl", "utf8").trim().split("\n").map(l => JSON.parse(l));
     expect(rows.map(r => r.event + ":" + r.type)).toEqual(["end:reviewer"]);
   });
