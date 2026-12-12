@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T535: the new shape (T541: the board, with no switch), the idea chip (a card's idea as
-// the `.cat` pill, its title cut to 24, a button that shows the idea; "quick fix" with none), and the bare panes' data.
+// the `.cat` pill, its title cut to 24, a button that shows the idea; "quick task" with none), and the bare panes' data.
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -68,10 +68,10 @@ describe("the idea chip", () => {
     await act(async () => b.click());
     expect(picked).toEqual(["Q712"]);
   });
-  it("a card with no idea says quick fix, as plain text; an idea can be named itself", async () => {
+  it("a card with no idea says quick task, as plain text; an idea can be named itself", async () => {
     await draw(createElement(IdeaChip, { id: "T518" }));
     expect(host.querySelector("button")).toBeNull();
-    expect(host.textContent).toBe("quick fix");
+    expect(host.textContent).toBe("quick task");
     await draw(createElement(IdeaChip, { idea: "Q715" }));
     expect(host.querySelector("button.cat")?.textContent).toBe("Mixer stalls feel unfair");
   });
@@ -141,10 +141,10 @@ describe("the bare panes' data", () => {
     expect(chatLines(i as never, [q] as never).map(l => `${l.who}: ${l.text}`)).toEqual(
       ["event: an event with no time", "you: Pools feel pointless.", "model: An answer with no time.", "you: A response with no time", "event: T520 queued", "you: Go on", "model: Yes."]);
   });
-  it("T549: the chip on a look or decide: its idea from itemIdea; one no idea names says quick fix", async () => {
+  it("T549: the chip on a look or decide: its idea from itemIdea; one no idea names says quick task", async () => {
     await draw(createElement("div", null, createElement(IdeaChip, { id: "D-Q712colour" }), createElement(IdeaChip, { id: "D-T9m" })), value({ state: { ...state, itemIdea: { "D-Q712colour": "Q712" } } as never }));
     expect(host.querySelector("button.cat")!.getAttribute("data-idea")).toBe("Q712");
-    expect(host.querySelector(".idea-none")!.textContent).toBe("quick fix");
+    expect(host.querySelector(".idea-none")!.textContent).toBe("quick task");
   });
   it("the track: all seven stages in order (T539), needs you on its stage, an item's live line, and Open", async () => {
     opened.length = 0;

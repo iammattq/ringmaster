@@ -48,6 +48,7 @@ import { proc } from "./proc.mjs";
 import { failedFiles } from "./flaky.mjs";
 import { RERUNS, filesCmd, rerunFiles, rerunResults } from "./pr.mjs";
 import { incident } from "./metrics-events.mjs";
+import { checkoutRefusal, NOT_MAIN_REFUSAL } from "./merge.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -222,12 +223,13 @@ export function logRound({ started, cards = [], outcome, why = null, runs = [], 
   appendLog({ kind: "round", started, cards: cardsOf(cards), outcome, why, runs, culprits: culprits.map(c => codesOf(c).join(", ")), flake, cap });
 }
 
-/** What a queued card waits on (T531 step 3), kept on its entry as `waiting: { on, since }`: pc (ready: waiting for a
- *  round, or in one), checks (its PR's checks run), reviewer (its fix is pushed, not reviewed yet), member (sent back,
+/** What a queued card waits on (T531 step 3), kept on its entry as `waiting: { on, since, rung? }`: pc, or laptop where
+ *  the queue's suite runs there (T582) (ready: waiting for a round, or in one), checkout or landing (T582: tested green,
+ *  its fast-forward refused for the main checkout's state or another reason; rung already), checks (its PR's checks run), reviewer (its fix is pushed, not reviewed yet), member (sent back,
  *  its branch not moved). A change appends a wait line. The first one a card gets starts at its go (or its send-back),
  *  so its minutes count from there. `landed` and `left` end it (no entry left to mark). `fresh` (a send-back) always
  *  starts a new wait at the send-back, even on the same thing: a second send-back is its own wait, rung on its own. */
-function setWait(h, on, { fresh = false } = {}) {
+function setWait(h, on, { fresh = false, rung = false } = {}) {
   const now = new Date().toISOString();
   if (on === "landed" || on === "left") {
     appendLog({ kind: "wait", code: codesOf(h).join(", "), branch: h.branch, on, since: now });
@@ -238,15 +240,21 @@ function setWait(h, on, { fresh = false } = {}) {
     if (x.waiting?.on === on && !fresh) return x;
     const since = fresh ? x.back?.at ?? now : x.waiting ? now : (on === "member" || on === "reviewer") && x.back?.at ? x.back.at : x.at ?? now;
     line = { kind: "wait", code: codesOf(x).join(", "), branch: x.branch, on, since };
-    return { ...x, waiting: { on, since } };
+    return { ...x, waiting: { on, since, ...(rung ? { rung } : {}) } };
   });
   if (line) appendLog(line);
 }
+/** Where a ready card's round runs (T582): the laptop when the queue's suite runs there (RINGMASTER_SUITE_ON), else the PC. */
+const runsOn = () => (process.env.RINGMASTER_SUITE_ON === "laptop" ? "laptop" : "pc");
+/** What a card tested green but refused by its fast-forward waits on (T582, notLanded rang it already): the main
+ *  checkout's state, or the landing itself. A round that only retries the landing keeps it; one that runs again doesn't. */
+const STANDING = ["checkout", "landing"];
 
 /** The stuck ring's limit, in minutes: the config's `landingStuckMins`, else 60. */
 export const stuckMins = (config = CONFIG) => { const v = Number(config?.landingStuckMins); return Number.isFinite(v) && v > 0 ? v : 60; };
 const DO = {
   pc: (h) => `it is ready and waits for a landing round or the PC: see \`ringmaster suite status\` and whether the PC answers`,
+  laptop: (h) => `it is ready and waits for a landing round on the laptop: see \`ringmaster suite status\` and whether the laptop's slot is free`,
   checks: (h) => `its PR's checks are still running: look at them on its PR (${h.branch})`,
   reviewer: (h) => `its fix is pushed and not reviewed: run the reviewer on it, then \`ringmaster reviewed ${h.branch} <head>\``,
   member: (h) => `it was sent back${h.back?.why ? ` (${h.back.why})` : ""} and its branch hasn't moved: make sure its member is on the fix`,
@@ -267,7 +275,7 @@ export function ringStuck(now = Date.now(), limit = stuckMins()) {
   });
   for (const h of due) {
     const mins = Math.round((now - Date.parse(h.waiting.since)) / 60_000);
-    ring(h.id ?? codesOf(h)[0], `${heldName(h)} has waited in the landing queue on ${h.waiting.on === "pc" ? "the PC" : h.waiting.on === "checks" ? "its PR's checks" : `its ${h.waiting.on}`} for ${mins} min (since ${h.waiting.since}): ${DO[h.waiting.on](h)}.`);
+    ring(h.id ?? codesOf(h)[0], `${heldName(h)} has waited in the landing queue on ${h.waiting.on === "pc" ? "the PC" : h.waiting.on === "laptop" ? "the laptop" : h.waiting.on === "checks" ? "its PR's checks" : `its ${h.waiting.on}`} for ${mins} min (since ${h.waiting.since}): ${DO[h.waiting.on](h)}.`);
   }
   return due;
 }
@@ -428,7 +436,9 @@ export async function round(say = console.log, deps = {}) {
     let head = null;
     const headNow = () => { if (head === null) { head = ""; try { head = git("rev-parse", `refs/heads/${h.branch}^{commit}`); } catch {} } return head; };
     if (h.back && (!headNow() || headNow() === h.back.head)) { setWait(h, "member"); continue; } // a sent-back card waits until its branch moves (the fix)
-    if (ready.length >= cap) { if (!h.waiting) setWait(h, "pc"); continue; } // past the cap: not checked this round
+    // past the cap: not checked this round. A standing refusal's wait (rung already, never rung again) goes back to
+    // runsOn() too, so a real PC or laptop stall behind the cap still rings (T591)
+    if (ready.length >= cap) { if (!h.waiting || STANDING.includes(h.waiting.on)) setWait(h, runsOn()); continue; }
     const c = checkOf(h);
     if (c.pending) { setWait(h, /the reviewer passes its fix/.test(c.why ?? "") ? "reviewer" : "checks"); continue; }
     if (c.back) {
@@ -447,7 +457,8 @@ export async function round(say = console.log, deps = {}) {
     }
     // its fix is being tested: no longer shown as sent back, but still a fix of a send-back to merge's guard (`fixing`)
     if (h.back) patchHeld(h.branch, ({ back, ...x }) => ({ ...x, fixing: back }));
-    setWait(h, "pc");
+    // a standing refusal (STANDING) stays until a round runs it again or it lands
+    if (!STANDING.includes(h.waiting?.on)) setWait(h, runsOn());
     ready.push({ ...h, sha: c.sha, msg: c.msg });
   }
   ringStuck();
@@ -478,6 +489,8 @@ export async function round(say = console.log, deps = {}) {
   const already = green;
   if (green) say(`landing: ${codes.join(", ")}: this code passed the whole suite already, with this command (fingerprint ${fp.slice(0, 12)}); landing`);
   else {
+    // a new run: what these cards wait on is that run again, a refusal rung before or not
+    for (const card of batch) setWait(card, runsOn());
     say(`landing: ${codes.join(", ")} tested together at ${tip.slice(0, 10)} (fingerprint ${fp.slice(0, 12)})`);
     const r = run(`landing ${codes.join(", ")}`, cmd, tip, "whole suite");
     // T530: any run of the round (the whole run, the rerun, a card's own run) that didn't run to its end ends the round
@@ -545,11 +558,19 @@ export async function round(say = console.log, deps = {}) {
   const res = ff(batch, fp);
   if (!res.ok) {
     setLanding({ state: "idle", cards: [], step: undefined, last: { at: new Date().toISOString(), landed: [], back: [], why: res.why } });
-    say(`landing: ${codes.join(", ")} tested green, but didn't land: ${res.why}`);
-    ended("tested green but not landed", { cards: batch, culprits: conflicted, flake, why: res.why });
     // T578: a refusal the next round won't clear by itself (a guard: the main checkout's uncommitted files, not a main
-    // that moved) rings the PM, once per fingerprint and reason; the cards stay queued and land on a later round
-    if (!res.again) notLanded(batch, fp, res.why, say);
+    // that moved) rings the PM, once per fingerprint and reason; the cards stay queued and land on a later round. The
+    // same refusal again (each check-in retries it) is said and logged once too (T582), and the cards wait on its cause
+    const standing = !res.again && readLanding().notLanded === notLandedKey(fp, res.why);
+    if (!standing) {
+      say(`landing: ${codes.join(", ")} tested green, but didn't land: ${res.why}`);
+      ended("tested green but not landed", { cards: batch, culprits: conflicted, flake, why: res.why });
+    }
+    if (res.again) for (const card of batch) setWait(card, runsOn());
+    else {
+      notLanded(batch, fp, res.why, say);
+      for (const card of batch) setWait(card, checkoutRefusal(res.why) ? "checkout" : "landing", { rung: true });
+    }
     return res.again ?? false;
   }
   const landed = res.landed ?? codes;
@@ -565,17 +586,25 @@ export async function round(say = console.log, deps = {}) {
  *  the guard's reason and what to do, once per fingerprint and reason (landing.json's `notLanded`), so a check-in that
  *  retries the same refusal every round doesn't ring every round. The cards stay queued: the next round finds their
  *  fingerprint passed and lands them once the cause is gone. */
+const notLandedKey = (fp, why) => `${fp} ${why}`;
 export function notLanded(batch, fp, why, say = console.log) {
-  const key = `${fp} ${why}`;
+  const key = notLandedKey(fp, why);
   if (readLanding().notLanded === key) return;
   setLanding({ notLanded: key });
   const names = batch.map(heldName).join(", "), codes = batch.flatMap(codesOf);
-  // the main checkout's state (a guard, or the checkout not on main): the PM can clear it; anything else (a timeout, a
-  // crash, an error after main moved) is the landing itself failing, said as it is (review 1)
-  const checkout = /^(guard: |land: the main checkout )/.test(why);
-  ring(batch[0].id ?? codes[0], checkout
-    ? `${names} tested green but didn't land: ${why}. Clean or commit the files it names in the main checkout (${PROJECT}); the cards stay queued and land on the next round, with no new run. Nothing to send back.`
-    : `${names} tested green, but landing failed: ${why}. The cards stay queued and the next round tries again; look at ${STATE}/landing.log before it does.`);
+  // the main checkout's state (merge.mjs's CHECKOUT_REFUSALS): the PM can clear it; anything else (a timeout, a crash,
+  // an error after main moved) is the landing itself failing, said as it is (review 1)
+  const queued = "the cards stay queued and land on the next round, usually no new run. Nothing to send back.";
+  // each checkout refusal names the main checkout already: its path goes there, said once (T591)
+  const at = why?.replace("the main checkout", `the main checkout (${PROJECT})`);
+  ring(batch[0].id ?? codes[0], !checkoutRefusal(why)
+    ? `${names} tested green, but landing failed: ${why}. The cards stay queued and the next round tries again; look at ${STATE}/landing.log before it does.`
+    // a guard line that says what to do already ("…, then merge again"): no second advice, and no merge to run (T582)
+    : /then merge again$/.test(why)
+      ? `${names} tested green but didn't land: ${at.replace(/,? then merge again$/, "")}; no need to merge again: ${queued}`
+      : why.startsWith(NOT_MAIN_REFUSAL)
+        ? `${names} tested green but didn't land: ${at}. Check out main there; ${queued}`
+        : `${names} tested green but didn't land: ${at}. Clean or commit the files it names; ${queued}`);
   say(`landing: rang the PM: ${codes.join(", ")} tested green but didn't land`);
 }
 

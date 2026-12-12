@@ -70,13 +70,26 @@ export function paneMessages(i: Idea, q?: BoardQuestion): Message[] {
       .map(m => (m.from === 'you' ? { ...m, label: 'You' } : m.from === 'pm' ? { ...m, label: m.label ?? ANSWERER } : m))
     : [{ key: i.id, from: 'you', at: i.at, text: i.title, label: 'You' }];
   const reviews = new Map((q?.reviews ?? []).map(r => [r.id, r]));
+  // an event's key: its time and words, and a count when the same words come again at the same moment (T558)
+  const seen = new Map<string, number>();
+  const keyOf = (e: IdeaEvent) => { const k = `event-${e.at}-${e.text}`, n = seen.get(k) ?? 0; seen.set(k, n + 1); return n ? `${k}#${n + 1}` : k; };
+  // what the bar in the composer's place says ("Parked: …", "Dropped: …") is said there, not again as the thread's last
+  // event (T558). A parked study's bar is its own (StudyBar: "Study: …"), so its events stay
+  const rest = i.from === 'study' && i.state === 'parked' ? undefined : restLine(i)?.text, said = rest ? i.events.findLastIndex(e => e.text === rest) : -1;
   const events = i.events.flatMap((e, n): Message[] => {
+    if (n === said) return [];
     const r = e.open?.kind === 'review' ? reviews.get(e.open.id) : undefined;
     // a review this board knows: only its last event, and only once it's back (its running line is the thread's)
     if (r && (!r.answer || i.events.findLastIndex(x => x.open?.kind === 'review' && x.open.id === r.id) !== n)) return [];
-    return [{ key: `event-${e.at}-${e.text}`, from: 'event', at: e.at, text: e.text + (r ? reviewEnd(r) : ''), event: e }];
+    return [{ key: keyOf(e), from: 'event', at: e.at, text: e.text + (r ? reviewEnd(r) : ''), event: e }];
   });
   return events.reduce((l, e) => {
+    // an event with no time leads, in its own order, as chatLines has it (T549, T573)
+    if (Number.isNaN(Date.parse(e.at))) {
+      const lead = l.findIndex(m => !(m.from === 'event' && Number.isNaN(Date.parse(m.at))));
+      const k = lead < 0 ? l.length : lead;
+      return [...l.slice(0, k), e, ...l.slice(k)];
+    }
     const at = l.findIndex(m => !m.waiting && Date.parse(m.at) > Date.parse(e.at));
     // none later: at the end, before the turns still waiting
     const end = l.length - [...l].reverse().findIndex(m => !m.waiting);
@@ -139,6 +152,17 @@ function Head({ label, title, action }: { label?: string; title: string; action?
 }
 
 /**
+ * The phone's landing rule: where the page goes so the pane's end (its newest message) sits at the screen's foot, or
+ * null to stay. Following (`land` false) only ever moves down; a landing (an idea just come into view) goes there up
+ * as well as down, but never above the strip's top (`stripTop`, T568: above it the other columns share the page), and
+ * a thread short enough to fit from the page's top stays put.
+ */
+export function landingTop({ paneEnd, screen, scrollY, stripTop, land }: { paneEnd: number; screen: number; scrollY: number; stripTop: number; land: boolean }): number | null {
+  const top = Math.max(paneEnd - screen, land ? stripTop : 0);
+  return top > scrollY || (land && top > 0) ? top : null;
+}
+
+/**
  * The pane's frame: the head, the thread's box and the foot. On the desktop the box scrolls (a hairline under the head
  * and over the foot once it does) and keeps to its newest message; on the phone (inside levain's strip) the page
  * scrolls and the foot is pinned to the screen, moving with its column.
@@ -166,8 +190,8 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', children }: {
     return strip && pills ? strip.getBoundingClientRect().top + window.scrollY - (parseFloat(getComputedStyle(pills).top) || 0) - pills.offsetHeight : 0;
   };
   const toPaneEnd = (land = false) => {
-    const top = Math.max(paneEnd() - window.innerHeight, land ? stripTop() : 0);
-    if (top > window.scrollY || (land && top > 0)) window.scrollTo({ top, behavior: 'instant' as ScrollBehavior });
+    const top = landingTop({ paneEnd: paneEnd(), screen: window.innerHeight, scrollY: window.scrollY, stripTop: land ? stripTop() : 0, land });
+    if (top !== null) window.scrollTo({ top, behavior: 'instant' as ScrollBehavior });
   };
 
   // desktop: the pane is as tall as the window has room for under where it is on the screen (S2's shell may say:
@@ -199,17 +223,20 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', children }: {
     return () => { ro?.disconnect(); mo?.disconnect(); window.removeEventListener('resize', fit); window.removeEventListener('scroll', fit); };
   }, []);
 
-  // whether the thread's box scrolls (DialogBody's check): its hairlines, and a keyboard stop
+  // whether the thread's box scrolls (DialogBody's check): its hairlines, and a keyboard stop. One observer for the
+  // pane's life (T558): what the box holds is watched again when it changes (New's line giving way to its thread)
   useLayoutEffect(() => {
     const el = box.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const check = () => setScrolls(el.scrollHeight > el.clientHeight + 1);
     const ro = new ResizeObserver(check);
-    ro.observe(el);
-    for (const c of Array.from(el.children)) ro.observe(c);
+    const watch = () => { ro.disconnect(); ro.observe(el); for (const c of Array.from(el.children)) ro.observe(c); };
+    watch();
+    const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { watch(); check(); });
+    mo?.observe(el, { childList: true });
     check();
-    return () => ro.disconnect();
-  });
+    return () => { ro.disconnect(); mo?.disconnect(); };
+  }, []);
 
   // phone: the foot pinned to the screen follows its column's place in the strip, and the keyboard's height is watched
   useLayoutEffect(() => {
@@ -220,10 +247,23 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', children }: {
     if (!el || !strip || !page) return;
     const stop = watchKeyboard();
     const root = document.documentElement;
+    // (T558) a short thread's column still reaches the screen's foot, under the pinned composer: no band of the page
+    // between the column's end and the composer. Its room is the screen below the pinned pills, less the column's
+    // place on its page, so the page's scroll doesn't change it
+    const column = el.closest<HTMLElement>('.column');
+    const pills = strip.parentElement?.querySelector<HTMLElement>('[data-pills]');
+    let reach = '';
+    const fill = () => {
+      if (!column || !pills) return;
+      const pinned = (parseFloat(getComputedStyle(pills).top) || 0) + pills.offsetHeight;
+      const h = `${Math.max(0, Math.round(window.innerHeight - pinned - (column.getBoundingClientRect().top - page.getBoundingClientRect().top)))}px`;
+      if (h !== reach) column.style.minHeight = reach = h;
+    };
     // another idea in the same pane lands afresh: the page was left where the last one's thread ended
     landed.current = false;
     const place = () => {
       const r = page.getBoundingClientRect(), f = footBox.current;
+      fill();
       inView.current = Math.abs(r.left) < r.width / 2;
       here.current = Math.abs(r.left) <= 1 && !body?.style.transform;
       root.toggleAttribute('data-chat-in-view', inView.current);
@@ -248,10 +288,11 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', children }: {
     window.addEventListener('resize', place);
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
     if (footBox.current) ro?.observe(footBox.current);
-    ro?.observe(strip); ro?.observe(el);
+    // the pinned pills too (T599): a pill that wraps changes their height, and with it the column's room
+    ro?.observe(strip); ro?.observe(el); if (pills) ro?.observe(pills);
     const mo = body && typeof MutationObserver !== 'undefined' ? new MutationObserver(place) : null;
     if (body) mo?.observe(body, { attributes: true, attributeFilter: ['style'] });
-    return () => { settled.current(); stop(); ro?.disconnect(); mo?.disconnect(); strip.removeEventListener('scroll', place); window.removeEventListener('resize', place); root.removeAttribute('data-chat-in-view'); };
+    return () => { if (column) column.style.minHeight = ''; settled.current(); stop(); ro?.disconnect(); mo?.disconnect(); strip.removeEventListener('scroll', place); window.removeEventListener('resize', place); root.removeAttribute('data-chat-in-view'); };
   }, [phone, swap]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // phone: the page follows a new message only from the thread's end, while Chat is the column in view. The end is
@@ -346,11 +387,12 @@ function Composer({ idea, q }: { idea: Idea; q: BoardQuestion }) {
   const writing = q.writingTask ? 'task' : q.writing ? 'idea' : q.writingStudy ? 'study' : undefined;
   // the response is on the board (waiting, or answered already): the board's state rules from here; another idea starts clean
   useEffect(() => { setSending(false); }, [waiting, turns, idea.id]);
-  const now = useRef({ id: idea.id, text });
-  now.current = { id: idea.id, text };
+  // (the composer is this idea's alone: IdeaThread is keyed by the idea)
+  const now = useRef(text);
+  now.current = text;
   const off = waiting || !!writing || sending;
-  // a send the network lost puts the words back (T173), in this idea's box, unless something new was typed there
-  const send = () => { if (!off) sendResponse(text, t => m.respond(q.id, t), f => setText(f(now.current.id === idea.id ? now.current.text : '')), setSending); };
+  // a send the network lost puts the words back (T173), unless something new was typed there
+  const send = () => { if (!off) sendResponse(text, t => m.respond(q.id, t), f => setText(f(now.current)), setSending); };
   return (
     <div className="chat-composer" data-chat-composer>
       <ChatInput id={'idea-chat-' + idea.id} aria-label="Response" submitLabel="Send" data-reply-box
@@ -408,6 +450,12 @@ function IdeaThread({ idea }: { idea: Idea }) {
   );
 }
 
+/** The idea New's message started (T558): a Brainstorm the board didn't have when it was sent, whose first words are
+ *  the ones sent. Another made at the same moment (an Ask's) has other words. */
+export function madeBy(sent: { text: string; before: Set<string> }, ideas: Idea[], questions: BoardQuestion[]): Idea | undefined {
+  return ideas.find(i => i.from === 'brainstorm' && !sent.before.has(i.id) && questions.find(q => q.id === i.id)?.text.trim() === sent.text);
+}
+
 /**
  * New: no idea yet. The thread's place holds one line; the box is focused; no tools until there's an answer. Send
  * starts the idea (today's brainstorm action); the words show as sent, waiting on their answer, until the board has
@@ -424,9 +472,10 @@ function NewIdea() {
   now.current = text;
   const ideas = state.ideas ?? [];
   useEffect(() => { box.current?.focus({ preventScroll: true }); }, []);
-  // the board has the idea this message started: it's the one in view from here
+  // the board has the idea this message started: it's the one in view from here. Its own: a new Brainstorm whose words
+  // are the ones sent, never one an Ask made at the same moment (T558)
   useEffect(() => {
-    const made = sent && ideas.find(i => i.from === 'brainstorm' && !sent.before.has(i.id));
+    const made = sent && madeBy(sent, ideas, state.questions);
     if (made) pickIdea(made.id);
   }, [ideas, sent]); // eslint-disable-line react-hooks/exhaustive-deps
   const send = () => {
@@ -447,7 +496,8 @@ function NewIdea() {
     { key: 'new-waiting', from: 'pm', at: sent.at, text: '', waiting: true, label: ANSWERER },
   ] : NONE;
   return (
-    <Frame kind="new" head={<Head title="New idea" />} messages={messages}
+    // (swap: the thread's list is drawn only once the message is sent, so useFollow binds to it then, T558)
+    <Frame kind="new" head={<Head title="New idea" />} messages={messages} swap={sent ? 'sent' : ''}
       foot={(
         <div className="chat-composer" data-chat-composer="new">
           <ChatInput ref={box} id="idea-chat-new" aria-label="A new idea" submitLabel="Send" data-reply-box

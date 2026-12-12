@@ -650,7 +650,7 @@ export type BoardState = {
   /** The ideas (T535, core/board/ideas.mjs ideasOf): Active first (the ones waiting on the designer, then newest
    *  activity), then Parked, then Done, each newest first. Absent from a server before it. */
   ideas?: Idea[]
-  /** Each card's idea (T535): card code → idea id. A card with none is a quick fix. */
+  /** Each card's idea (T535): card code → idea id. A card with none is a quick task. */
   cardIdea?: Record<string, string>
   /** Each look's and decide's idea (T549): queue item id → idea id, the idea whose Q it names, else its card's. */
   itemIdea?: Record<string, string>

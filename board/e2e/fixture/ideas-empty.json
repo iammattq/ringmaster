@@ -125,7 +125,8 @@
  "progress": {
   "stages": {},
   "started": [],
-  "members": {}
+  "members": {},
+  "facts": {}
  },
  "holders": {},
  "stories": {},

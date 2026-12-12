@@ -6,7 +6,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { heavyE2E } from "./helpers/heavy-e2e";
-import { runHeavy, verdictOf } from "../core/heavy.mjs";
+import { execFileSync } from "node:child_process";
+import os from "node:os";
+import { installedIs, pointEnv, runHeavy, skippedHere, verdictOf } from "../core/heavy.mjs";
 
 describe("a laptop run of HEAVY_COMMIT (T578)", () => {
   const h = heavyE2E();
@@ -180,6 +182,118 @@ describe("a laptop run of HEAVY_COMMIT (T578)", () => {
     h.heavy(["t", "--on", "laptop", "bash", "check.sh"], { HEAVY_COMMIT: sha });
     expect(trees()).toEqual([]);
     expect(fs.existsSync(old)).toBe(false);
+  });
+
+  it("the checkout's node_modules linked entry by entry: the run's caches (.vite and the like) and RINGMASTER_PROJECT are the worktree's (T582)", () => {
+    installed(".", LOCK);
+    fs.mkdirSync(laptop + "/node_modules/.vite");
+    fs.writeFileSync(laptop + "/node_modules/.vite/old", "main's cache\n");
+    const sha = branchCommit([
+      "cat node_modules/mark",
+      '[ -e node_modules/.vite/old ] && echo "saw the checkout\'s cache"',
+      "mkdir -p node_modules/.vite node_modules/.cache && echo new > node_modules/.vite/x && echo new > node_modules/.cache/y",
+      'echo "project=$RINGMASTER_PROJECT pwd=$PWD"',
+    ].join("\n") + "\n");
+    const r = h.heavy(["t", "--on", "laptop", "bash", "check.sh"], { HEAVY_COMMIT: sha });
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("checkout's");
+    expect(r.out).not.toContain("saw the checkout's cache");
+    expect(r.out).toMatch(new RegExp(`project=${dir}/locks/heavy-wt-[^ ]+ pwd=${dir}/locks/heavy-wt-`));
+    // the checkout's node_modules: its cache as it was, nothing written into it, its packages still there
+    expect(fs.readdirSync(laptop + "/node_modules/.vite")).toEqual(["old"]);
+    expect(fs.existsSync(laptop + "/node_modules/.cache")).toBe(false);
+    expect(fs.readFileSync(laptop + "/node_modules/mark", "utf8")).toBe("checkout's\n");
+    expect(trees()).toEqual([]);
+  });
+
+  it("pointEnv: each path at or under the checkout names the worktree where the worktree has it; others stay (T582)", () => {
+    const top = fs.mkdtempSync(path.join(os.tmpdir(), "t582-top-")), wt = fs.mkdtempSync(path.join(os.tmpdir(), "t582-wt-"));
+    try {
+      fs.mkdirSync(wt + "/node_modules/.bin", { recursive: true });
+      const e = pointEnv({ RINGMASTER_PROJECT: top, PATH: `${top}/node_modules/.bin:/usr/bin`, RINGMASTER_DATA: `${top}/private`, OTHER: `${top}-other`, N: undefined as unknown as string }, top, wt);
+      expect(e).toEqual({ RINGMASTER_PROJECT: wt, PATH: `${wt}/node_modules/.bin:/usr/bin`, RINGMASTER_DATA: `${top}/private`, OTHER: `${top}-other`, N: undefined });
+    } finally { fs.rmSync(top, { recursive: true, force: true }); fs.rmSync(wt, { recursive: true, force: true }); }
+  });
+
+  it("a workspace with no lockfile and no install in the config: not run (75), saying why, never red (T582)", () => {
+    fs.mkdirSync(laptop + "/packages/a", { recursive: true });
+    fs.writeFileSync(laptop + "/packages/a/package.json", JSON.stringify({ name: "a" }));
+    fs.writeFileSync(laptop + "/pnpm-workspace.yaml", 'packages:\n  - "packages/*"\n');
+    git("rm", "-q", "pnpm-lock.yaml"); git("add", "-A"); git("commit", "-qm", "workspace, no lockfile");
+    const sha = branchCommit("exit 1\n");
+    const f = dir + "/result.json";
+    const r = h.heavy(["t", "--on", "laptop", "bash", "check.sh"], { HEAVY_COMMIT: sha, HEAVY_RESULT: f });
+    expect(r.code).toBe(75);
+    expect(verdictOf(f)).toMatchObject({ state: "unrun", why: expect.stringContaining("is a workspace with no lockfile (pnpm-lock.yaml, package-lock.json) and the config has no heavy.install") });
+    expect(trees()).toEqual([]);
+  });
+
+  it("installedIs with npm: the hidden lockfile against the commit's, package by package: version, integrity, resolved and link; an optional or devOptional package npm skips here is fine; one this machine should have is not (T582, T591)", () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "t582-npm-"));
+    try {
+      const pkg = (v: string, more: object = {}) => ({ version: v, resolved: `https://r/x-${v}.tgz`, integrity: `sha512-${v}`, ...more });
+      const other = process.platform === "darwin" ? "linux" : "darwin";
+      const want: Record<string, object> = { "": { name: "p" }, "node_modules/x": pkg("1.0.0"), [`node_modules/@esbuild/${other}-x`]: pkg("0.1.0", { optional: true, os: [other] }), "node_modules/fsevents": pkg("2.3.3", { dev: true, devOptional: true, os: [other] }), "node_modules/w": { resolved: "packages/w", link: true } };
+      fs.writeFileSync(d + "/package-lock.json", JSON.stringify({ lockfileVersion: 3, packages: want }));
+      fs.mkdirSync(d + "/node_modules");
+      const have = (packages: object) => fs.writeFileSync(d + "/node_modules/.package-lock.json", JSON.stringify({ lockfileVersion: 3, packages }));
+      const is = () => installedIs(d + "/node_modules", "package-lock.json", d + "/package-lock.json");
+      have({ "node_modules/x": { ...pkg("1.0.0"), dev: true }, "node_modules/w": { resolved: "packages/w", link: true } });
+      expect(is()).toBe(true); // the optional esbuild and the devOptional fsevents are for another OS, so npm skipped them; a dev flag doesn't change the files
+      // npm's shape for a dev dependency that is also an optional peer (typescript): devOptional, no os/cpu, installed
+      // in every dev install: missing means node_modules is stale
+      want["node_modules/typescript"] = pkg("5.6.3", { dev: true, devOptional: true, peer: true });
+      fs.writeFileSync(d + "/package-lock.json", JSON.stringify({ lockfileVersion: 3, packages: want }));
+      expect(is()).toBe(false);
+      delete want["node_modules/typescript"];
+      // an optional package built for this very machine is installed by npm: missing means stale
+      want[`node_modules/@esbuild/${process.platform}-${process.arch}`] = pkg("0.1.0", { optional: true, os: [process.platform], cpu: [process.arch] });
+      fs.writeFileSync(d + "/package-lock.json", JSON.stringify({ lockfileVersion: 3, packages: want }));
+      expect(is()).toBe(false);
+      delete want[`node_modules/@esbuild/${process.platform}-${process.arch}`];
+      fs.writeFileSync(d + "/package-lock.json", JSON.stringify({ lockfileVersion: 3, packages: want }));
+      have({ "node_modules/x": pkg("1.0.0", { resolved: "git+ssh://git@h/x.git#other" }), "node_modules/w": { resolved: "packages/w", link: true } });
+      expect(is()).toBe(false); // same version and integrity, another source
+      have({ "node_modules/x": pkg("1.0.1"), "node_modules/w": { resolved: "packages/w", link: true } });
+      expect(is()).toBe(false);
+      have({ "node_modules/w": { resolved: "packages/w", link: true } });
+      expect(is()).toBe(false); // a package the lockfile needs is missing
+      have({ "node_modules/x": pkg("1.0.0"), "node_modules/w": { resolved: "packages/w", link: true }, "node_modules/extra": pkg("2.0.0") });
+      expect(is()).toBe(false); // one it doesn't name
+      fs.rmSync(d + "/node_modules/.package-lock.json");
+      expect(is()).toBe(false); // no record
+    } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it("skippedHere: npm's os/cpu/libc rules, negations included; optional or devOptional only (T591)", () => {
+    const at = { platform: "linux", arch: "x64", libc: "glibc" };
+    expect(skippedHere({ optional: true, os: ["darwin"] }, at)).toBe(true);
+    expect(skippedHere({ devOptional: true, cpu: ["arm64"] }, at)).toBe(true);
+    expect(skippedHere({ optional: true, os: ["!linux"] }, at)).toBe(true);
+    expect(skippedHere({ optional: true, os: ["linux"], cpu: ["x64"], libc: ["musl"] }, at)).toBe(true); // rollup's -musl build on glibc
+    expect(skippedHere({ optional: true, os: ["linux"], cpu: ["x64"], libc: ["glibc"] }, at)).toBe(false);
+    expect(skippedHere({ optional: true, os: ["!win32"] }, at)).toBe(false);
+    expect(skippedHere({ optional: true }, at)).toBe(false);
+    expect(skippedHere({ optional: true, os: ["any"], cpu: ["any"] }, at)).toBe(false); // npm: ["any"] fits every machine
+    expect(skippedHere({ dev: true, devOptional: true, peer: true }, at)).toBe(false); // typescript as dev dep + optional peer
+    expect(skippedHere({ os: ["darwin"] }, at)).toBe(false); // not optional: npm would refuse, not skip
+    expect(skippedHere({ optional: true, libc: ["musl"] }, { ...at, platform: "darwin" })).toBe(false); // libc counts on Linux only
+  });
+
+  it("a killed heavy's leftover worktree of another project is removed from that project too, its entry pruned; a live one stays (T582)", () => {
+    const sha = branchCommit("true\n");
+    const other = dir + "/other";
+    const og = (...a: string[]) => execFileSync("git", ["-C", other, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...a], { encoding: "utf8" }).trim();
+    fs.mkdirSync(other); og("init", "-q", "-b", "main"); og("commit", "-q", "--allow-empty", "-m", "x");
+    fs.mkdirSync(dir + "/locks", { recursive: true });
+    const dead = dir + "/locks/heavy-wt-999999999-other", live = `${dir}/locks/heavy-wt-${process.pid}-other`;
+    og("worktree", "add", "-q", "--detach", dead); og("worktree", "add", "-q", "--detach", live);
+    const otherTrees = () => og("worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree ")).slice(1).map((l) => l.slice(9));
+    expect(otherTrees()).toHaveLength(2);
+    h.heavy(["t", "--on", "laptop", "bash", "check.sh"], { HEAVY_COMMIT: sha });
+    expect(fs.existsSync(dead)).toBe(false);
+    expect(otherTrees()).toEqual([fs.realpathSync(live)]);
+    expect(fs.readdirSync(other + "/.git/worktrees")).toEqual([path.basename(live)]);
   });
 
   it("with no HEAVY_COMMIT: the working tree, as before", () => {

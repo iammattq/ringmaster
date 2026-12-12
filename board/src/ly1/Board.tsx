@@ -286,7 +286,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // its own). Two sections (T136, D-T136split): New, the cards with no brief yet; under a hairline, Briefed: the ready
   // ones, then the held ones (T51). Each reorders among its own cards. With no New cards there's no New, no hairline and
   // no Briefed label (T134): they come in together when a card arrives in New
-  // the kanban's card (T540): the card's idea chip or "quick fix", "Next up" on the first ready card, a held one's line
+  // the kanban's card (T540): the card's idea chip or "quick task", "Next up" on the first ready card, a held one's line
   const kanbanFace = (t: Todo) => ({ chip: <IdeaChip id={t.id} />, first: t === m.ready[0], state });
   const ticketFace = (t: Todo) => <TicketFace t={t} version={target(t.id)} {...kanbanFace(t)} />;
   const queuedBody = (

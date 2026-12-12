@@ -26,7 +26,7 @@ const facts = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 /** Its words with plain spaces (ages keep theirs together with non-breaking ones). */
-const plain = (t?: string) => t?.replace(/\u00a0/g, " ");
+const plain = (t?: string) => t?.replace(/[\u00a0\u202f]/g, " ");
 /** The line for T5 from these facts (progression first, as the board's state does), at T0: kind, phase, text (plain), at. */
 const lineOf = (f: ReturnType<typeof facts>, card: Record<string, string> = {}) => {
   const progress = progression(f);
@@ -171,10 +171,10 @@ describe("the card face", () => {
     const state = { next: [], progress: { stages: { T5: { stage: "building", who: "eng3" } }, facts: { T5: { last: { text: "T5 step 2: the card face", at: now } } }, started: [], members: {} } };
     const p = draw(state)!;
     expect(plain(p.textContent!)).toBe("eng3 · step 2: the card face · just now");
-    expect(p.title).toBe(p.textContent);
-    // the words cut, the age whole after them
-    expect(p.querySelector(".status-lead")?.textContent).toBe("eng3 · step 2: the card face");
-    expect(plain(p.querySelector(".status-age")?.textContent ?? "")).toBe(" · just now");
+    expect(plain(p.title)).toBe(plain(p.textContent!));
+    // the words cut, the age whole after them; the join's space ends the words, so a cut takes it (T559)
+    expect(p.querySelector(".status-lead")?.textContent).toBe("eng3 · step 2: the card face\u202f");
+    expect(plain(p.querySelector(".status-age")?.textContent ?? "")).toBe("· just now");
     expect(p.dataset.statusLine).toBe("building");
     expect(p.dataset.phase).toBe("finished");
     act(() => root!.unmount()); host!.remove();

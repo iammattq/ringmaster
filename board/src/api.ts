@@ -2,13 +2,14 @@
 // The page never writes files; every change is an action the server applies, rings the doorbell for, and answers with
 // the new state.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, DoneLine, LandedReply, Live, LiveMessage, MonthReply, PmVitals, Releases, Run, StoryLine, StoryReply, UploadReply } from '../../core/types';
+import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, DoneLine, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, Run, StoryLine, StoryReply, UploadReply } from '../../core/types';
 /** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan, its run items. */
 type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases; runs: Run[] };
 import { apply, pmAnswer } from './apply.mjs';
 import { shiftToNow } from './shift';
 import { localDay, sampleMonth, shiftMonth } from './metrics/month-data';
 import { shiftLanded } from './metrics/landed-data';
+import { sampleIdeas, sampleLanded, sampleMetrics, sampleVersions } from './sample-data';
 import { oneCard } from '../../core/board/onecard.mjs';
 import { ACTION_TIMEOUT_MS, keepLive, LOAD_TIMEOUT_MS, lostLine, passDelta, type Lost } from './connection';
 import { silenceUntil } from '../../core/board/silence.mjs';
@@ -119,7 +120,8 @@ async function sampleState(name: string): Promise<BoardState> {
   }
   // the Metrics tab (T182): ringmaster's own release snapshots, v0.1.0–v0.11.0 as backfilled (e2e/fixture/metrics.json:
   // versions, counts and card codes only)
-  if (name !== 'sample-site') s.metrics = (await import('../e2e/fixture/metrics.json')).default as unknown as NonNullable<BoardState['metrics']>;
+  // T576: renamed and dated as the sample's own tags (sample-data.ts), so Shipping and Latest release name one release
+  if (name !== 'sample-site') s.metrics = sampleMetrics((await import('../e2e/fixture/metrics.json')).default as unknown as NonNullable<BoardState['metrics']>, s.completed.releases);
   // ?bare: Ideas, Queued and In progress empty (T67: each column's empty line under its head)
   if (name !== 'sample-site' && new URLSearchParams(location.search).has('bare')) {
     s.todo = []; s.next = []; s.work = { ...s.work, people: [] }; if (s.progress) s.progress = { ...s.progress, started: [] };
@@ -163,6 +165,14 @@ async function sampleState(name: string): Promise<BoardState> {
     s.sync = { ...s.sync, ok: false, error: 'git fetch failed' };
     s.watch = { runs: [], ...s.watch, builds: 7 };
     s.work = { ...s.work, updated: new Date(Date.now() - 2 * 3600_000).toISOString() };
+  }
+  // the sample's ideas (T576, sample-data.ts): the Ideas pane isn't empty; none under ?bare (the empty columns)
+  if (name !== 'sample-site' && !new URLSearchParams(location.search).has('bare')) {
+    const x = moved(sampleIdeas()) as ReturnType<typeof sampleIdeas>;
+    s.ideas = [...x.ideas, ...(s.ideas ?? [])];
+    s.questions = [...(s.questions ?? []), ...x.questions];
+    s.cardIdea = { ...x.cardIdea, ...s.cardIdea };
+    s.ids = { ...s.ids, last: { ...s.ids.last, Q: Math.max(s.ids.last.Q, 25) } };
   }
   for (const l of s.queue.look) { if (l.screenshot === 'screenshot.jpg') l.screenshot = shot; if (l.target === 'target.jpg') l.target = target; delete l.link; }
   // the fixture is the server's state as recorded: it takes the server's last step too (T127, core/board/state.mjs)
@@ -684,7 +694,13 @@ export function landedOf(end = localDay(), month?: string): Promise<LandedReply>
   const had = landeds.get(key);
   if (had) return had;
   const asked: Promise<LandedReply> = DEMO
-    ? import('../e2e/fixture/landed-t525.json').then(m => shiftLanded(m.default as unknown as LandedReply, end))
+    ? import('../e2e/fixture/landed-t525.json').then(async m => {
+      const r = shiftLanded(m.default as unknown as LandedReply, end);
+      if (!SAMPLE) return r;
+      // the sample's releases, as its Metrics names them (T576, sample-data.ts)
+      const [snaps, st] = await Promise.all([import('../e2e/fixture/metrics.json'), import('../e2e/fixture/state.json')]);
+      return sampleLanded(r, sampleVersions(snaps.default as unknown as MetricsSnapshot[], (st.default as unknown as BoardState).completed.releases));
+    })
     : fetch(`/api/landed?${project() ? `project=${encodeURIComponent(project())}&` : ''}${month ? `month=${encodeURIComponent(month)}` : `end=${encodeURIComponent(end)}`}`, { signal: timeout(LOAD_TIMEOUT_MS) }).then(r => {
       if (!r.ok) throw new Error(`the board answered ${r.status}`);
       return r.json() as Promise<LandedReply>;

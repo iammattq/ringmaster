@@ -3,7 +3,8 @@
 //
 // The holder: one line per card from In progress on, its age ticking from `at`. The first that holds:
 //   held      its member parked by the PM, or waiting on another project (a card stacked on another's branch is
-//             still its member's to build)
+//             still its member's to build); a member's wait (held, or you below) holds only its Building card (T574);
+//             a member building nothing gives a question, a prompt or a block to one card it has in review (T559)
 //                                                                   "Held · <the reason, shortened>"
 //   landing   in the landing queue's round now (landing.json)        "Landing · suite 4 of 9 min"   red past twice `about`
 //             queued for the next round (held-merges.json)           "Landing · waiting for the PC" / "· waiting for checks"
@@ -12,7 +13,7 @@
 //             its member asks the designer, or sits at a prompt      "Waiting on you · question"
 //   pm        its member asks the PM (its first 15 minutes)          "PM answering eng2"            red past 15 min
 //   member    its member is blocked                                  "eng2 blocked"                 red
-//             its session ended (stopped, or no longer alive)        "eng4 stopped · 3 h"           red
+//             its session ended (stopped, or no longer alive)        "eng4 stopped · 3 h"           red (age from lastSeen)
 //             building                                               "eng2 building · 12 min"       red while silent
 //                                                                    (the watchdog's silent alarm: no transcript,
 //                                                                    commit or edit for 15 min and no PC job)
@@ -33,6 +34,8 @@ export const REASON_MAX = 60;
 export const RECENT_PRS = 10;
 
 const NB = " ";
+/** The waits a member building nothing still shows, on one of its In review cards (T559): it asks, sits at a prompt, is blocked. */
+const FALLBACK = ["you", "question", "blocked"];
 /** The kind of a wait's item (waitsOf's `item`, "Decide:D-T5"; a decide with its look reads as the look): decide, run or look. */
 const itemKind = (wait) => { const k = String(wait.item ?? "").split(":")[0].toLowerCase(); return ["decide", "run", "look"].includes(k) ? k : "look"; };
 const tag = (who) => String(who ?? "").split(" ")[0];
@@ -60,24 +63,29 @@ export function usualChecksMin(prs) {
  *   fact?: { doneAt?: string, at?: string, item?: { kind: string, at?: string } } | null,
  *   started?: string,
  *   wait?: { kind: string, text?: string, at?: string, to?: string } | null,
- *   w?: { state?: string, busy?: boolean, lastSeen?: string } | null,
+ *   w?: { state?: string, busy?: boolean, alive?: boolean, lastSeen?: string } | null,
  *   line?: { kind?: string, text?: string, at?: string } | null,
  *   landing?: { state?: string, cards?: string[], at?: string, about?: number } | null,
  *   held?: { codes?: string[], id?: string, branch?: string, at?: string, back?: { why?: string, at?: string }, waiting?: { on?: string, since?: string } }[],
  *   pr?: object | null,
  *   usualChecks?: number | null,
+ *   fallback?: boolean,
  * }} f   `stage`, `fact`: progression's (progress.mjs); `started`: when the card was taken; `wait`: its member's wait
  *        (waiting.mjs); `w`: its member in watch.json; `line`: its member's latest inbox line; `landing`, `held`: the
- *        landing queue's state and queue; `pr`: the open PR carrying the code; `usualChecks`: usualChecksMin
+ *        landing queue's state and queue; `pr`: the open PR carrying the code; `usualChecks`: usualChecksMin; `fallback`:
+ *        its member builds nothing and this is the card its question, prompt or block shows on (holdersFor picks it)
  * @returns {{ kind: string, who: string, lead: string, at?: string, of?: number, late?: number, red?: true } | null}
  */
-export function holderOf(code, { stage = null, fact = null, started, wait = null, w = null, line = null, landing = null, held = [], pr = null, usualChecks = null } = {}) {
+export function holderOf(code, { stage = null, fact = null, started, wait = null, w = null, line = null, landing = null, held = [], pr = null, usualChecks = null, fallback = false } = {}) {
   const s = stage?.stage;
   if (!s || s === "queued" || s === "briefed" || s === "merged") return null;
   const who = stage.who ? tag(stage.who) : null;
   const out = (kind, holder, lead, at, more = {}) => ({ kind, who: holder, lead, ...(at ? { at } : {}), ...more });
+  // its member's wait holds only the card it's building, never its In review ones (T574); a member building nothing
+  // shows a question, a prompt or a block on the one card holdersFor gave it (T559), never a hold
+  const mine = s === "building" ? wait : fallback && FALLBACK.includes(wait?.kind) ? wait : null;
   // held: parked by the PM, or waiting on another project; a stacked card (waitsOf's "card") is still its member's to build
-  if (wait && ["parked", "project"].includes(wait.kind)) return out("held", "PM", `Held · ${shorten(wait.text)}`, wait.at);
+  if (mine && ["parked", "project"].includes(mine.kind)) return out("held", "PM", `Held · ${shorten(mine.text)}`, mine.at);
   // the landing queue
   if (landing?.state === "running" && (landing.cards ?? []).includes(code)) {
     const about = Number.isFinite(landing.about) && landing.about > 0 ? landing.about / 60 : null;
@@ -85,15 +93,23 @@ export function holderOf(code, { stage = null, fact = null, started, wait = null
   }
   const h = (held ?? []).find(x => (Array.isArray(x?.codes) && x.codes.length ? x.codes : [x?.id]).includes(code));
   if (h?.back) return out("pm", "PM", "PM · landing failed", h.back.at ?? h.at, { late: PM_LATE });
-  if (h) return out("landing", "landing", `Landing · waiting for ${h.waiting?.on === "pc" ? "the PC" : "checks"}`, h.waiting?.since ?? h.at);
-  // the designer
+  // what it waits on (suite.mjs setWait); T582: the laptop's round, and a green card whose landing was refused
+  const on = { pc: "the PC", laptop: "the laptop", checkout: "the main checkout", landing: "its landing" }[h?.waiting?.on] ?? "checks";
+  if (h) return out("landing", "landing", `Landing · waiting for ${on}`, h.waiting?.since ?? h.at);
+  // the designer; a member's question, prompt or block before its card's look or decide (T594: the card's amber line
+  // already names the look, so the holder's line carries the member's wait, not a second "look")
+  if (mine?.kind === "you" || (mine?.kind === "question" && mine.to === "you")) return out("you", "you", `Waiting on you · ${mine.kind === "question" ? "question" : mine.id ? itemKind(mine) : "permission"}`, mine.at);
+  if (mine && s !== "building" && who) {
+    if (mine.kind === "question") return out("pm", "PM", `PM answering ${who}`, mine.at, { late: MEMBER_LATE });
+    if (mine.kind === "blocked") return out("member", who, `${who} blocked`, mine.at, { red: true });
+  }
   if (s === "you") return out("you", "you", `Waiting on you · ${fact?.item?.kind === "decide" ? "decide" : "look"}`, fact?.item?.at);
-  if (wait?.kind === "you" || (wait?.kind === "question" && wait.to === "you")) return out("you", "you", `Waiting on you · ${wait.kind === "question" ? "question" : wait.id ? itemKind(wait) : "permission"}`, wait.at);
   if (s === "building" && who) {
     if (wait?.kind === "question") return out("pm", "PM", `PM answering ${who}`, wait.at, { late: MEMBER_LATE });
     if (wait?.kind === "blocked") return out("member", who, `${who} blocked`, wait.at, { red: true });
-    // its session ended (stopped, or not alive) with the card still building: it says so, red (T540's eng4)
-    if (w?.state === "stopped" || w?.alive === false) return out("member", who, `${who} stopped`, stage.since ?? started, { red: true });
+    // its session ended (stopped, or not alive) with the card still building: it says so, red (T540's eng4), its age
+    // from the session's end (its last sign of life, as the status line counts it; T574)
+    if (w?.state === "stopped" || w?.alive === false) return out("member", who, `${who} stopped`, (ms(w.lastSeen) !== null ? w.lastSeen : null) ?? stage.since ?? started, { red: true });
     const silent = w?.state === "silent" && !w.busy;
     return out("member", who, `${who} building`, stage.since ?? started, silent ? { red: true } : {});
   }
@@ -118,6 +134,19 @@ export function holderOf(code, { stage = null, fact = null, started, wait = null
 export function holdersFor({ progress = {}, waiting = {}, watch = null, inbox = {}, landing = null, held = [], prs = {} } = {}) {
   const usualChecks = usualChecksMin(prs);
   const started = new Map((progress.started ?? []).map(t => [t.id, t.at]));
+  // a member with no Building card: its wait goes to one card, its latest taken in review or checks (T559);
+  // a card waiting on the designer's look carries it only when the member has no other, as its own line would hide the wait
+  const stages = Object.entries(progress.stages ?? {});
+  const building = new Set(stages.filter(([, st]) => st?.stage === "building" && st.who).map(([, st]) => tag(st.who)));
+  const carrier = {};
+  const rank = (c, st) => [st.stage === "you" ? 0 : 1, ms(started.get(c)) ?? -Infinity];
+  for (const [code, st] of stages) {
+    const who = st?.who ? tag(st.who) : null;
+    if (!who || building.has(who) || !["review", "checks", "you"].includes(st.stage)) continue;
+    const [k, t] = rank(code, st), cur = carrier[who];
+    if (!cur || k > cur.k || (k === cur.k && t > cur.t)) carrier[who] = { code, k, t };
+  }
+  for (const who of Object.keys(carrier)) carrier[who] = carrier[who].code;
   const out = {};
   for (const [code, stage] of Object.entries(progress.stages ?? {})) {
     const who = stage?.who ? tag(stage.who) : null;
@@ -125,6 +154,7 @@ export function holdersFor({ progress = {}, waiting = {}, watch = null, inbox = 
     const h = holderOf(code, {
       stage, fact: progress.facts?.[code], started: started.get(code), wait: who ? waiting?.[who] ?? null : null,
       w: who ? watch?.people?.[who] ?? null : null, line: who ? inbox?.[who] ?? null : null, landing, held, pr, usualChecks,
+      fallback: !!who && carrier[who] === code,
     });
     if (h) out[code] = h;
   }

@@ -1,6 +1,6 @@
 // A card's idea, on the card (T535; Q5 of the step-two plan, built to the recommendation): the board's `.meta .cat`
 // pill holding a lightbulb and the idea's title cut short, its number and whole title as its tooltip and its name. A
-// button: it shows that idea in Idea view. A card with no idea says "quick fix". S4 and S5 place it; neither restyles
+// button: it shows that idea in Idea view. A card with no idea says "quick task". S4 and S5 place it; neither restyles
 // it. It sits on a card's `.meta` line (board.css).
 import { Lightbulb } from 'lucide-react';
 import { useShapeContext } from './context';
@@ -15,7 +15,7 @@ export function IdeaChip({ id, idea }: { id?: string; idea?: string }) {
   const { state, pickIdea } = useShapeContext();
   const of = idea ?? (id ? state.cardIdea?.[id] ?? state.itemIdea?.[id] : undefined);
   const i = of ? (state.ideas ?? []).find(x => x.id === of) : undefined;
-  if (!i) return <span className="idea-none text-[var(--color-text-muted)]">quick fix</span>;
+  if (!i) return <span className="idea-none text-[var(--color-text-muted)]">quick task</span>;
   const name = `${i.id}: ${i.title}`;
   return (
     <button type="button" className="cat" data-idea={i.id} title={name} aria-label={name}
@@ -25,7 +25,7 @@ export function IdeaChip({ id, idea }: { id?: string; idea?: string }) {
   );
 }
 
-/** A card's idea in its dialog's head (T539), one of the head's markers: the chip, or "quick fix". `ids`: a member's
+/** A card's idea in its dialog's head (T539), one of the head's markers: the chip, or "quick task". `ids`: a member's
  *  cards, one chip for each idea among them. */
 export function cardIdeaMarker(state: { cardIdea?: Record<string, string> }, ids: (string | undefined)[]) {
   const ideas = [...new Set(ids.map(id => (id ? state.cardIdea?.[id] : undefined)).filter(Boolean))] as string[];

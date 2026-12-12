@@ -119,6 +119,7 @@ import { recordedHead } from "./merge-heads.mjs";
 import { turnPrompt } from "./transcript.mjs";
 import { ASK_FRAME } from "./pm-asks.mjs";
 import { refused } from "./metrics-events.mjs";
+import { saveReview } from "./review-save.mjs";
 
 /** Kinds the PM may start: read-only. `reviewer` (.claude/agents/reviewer.md) takes a model override for design reviews. */
 export const READ_ONLY = ["Explore", "Plan", "claude-code-guide", "reviewer"];
@@ -1306,6 +1307,8 @@ async function main() {
 
   if (input.hook_event_name === "SubagentStop") {
     if (isPm) log({ event: "end", type: input.agent_type ?? "" });
+    // a reviewer's hand-back goes to its card's -review.md by itself (T588); a failure is one log line
+    if (isPm && DATA) saveReview(input, TASKS, why => log({ event: "review-save-failed", why }));
     return;
   }
   const t = input.tool_input ?? {};

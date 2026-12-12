@@ -107,13 +107,13 @@ describe("Watch on a card (T570)", () => {
     await drawCard(state(building)); await tick(0);
     expect(calls).toEqual(["GET /api/screen?member=eng2"]);
     expect(q("[data-watch-card]")!.getAttribute("data-watch-shows")).toBe("screen");
-    expect(q("[data-holder]")!.textContent!.replace(/\u00a0/g, " ")).toBe("eng2 building · 12 min");
+    expect(q("[data-holder]")!.textContent!.replace(/[\u00a0\u202f]/g, " ")).toBe("eng2 building · 12 min");
     reply = { ok: true, id: "T5", lines: [{ at: ago(1), text: "Reported done: the holder line", by: "member" }, { at: ago(30), text: "eng2 started", by: "member" }] };
     calls = [];
     await drawCard(state(reviewing)); await tick(0);
     expect(calls).toEqual(["GET /api/story?id=T5"]);
     expect(q("[data-watch-screen]")).toBeNull();
-    expect(q("[data-holder]")!.textContent!.replace(/\u00a0/g, " ")).toBe("PM reviewing · 3 min");
+    expect(q("[data-holder]")!.textContent!.replace(/[\u00a0\u202f]/g, " ")).toBe("PM reviewing · 3 min");
     expect([...document.querySelectorAll("[data-story] li .story-text")].map(e => e.textContent)).toEqual(["Reported done: the holder line", "eng2 started"]);
     expect(document.querySelector("[data-story] time")!.getAttribute("datetime")).toBe(ago(1));
     // read again while open; no screen read since

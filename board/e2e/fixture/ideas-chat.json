@@ -1649,7 +1649,7 @@
      "brainstorm": true,
      "text": "Park it until then.",
      "answer": {
-      "at": "2026-11-29T15:19:00.000Z",
+      "at": "2026-11-29T15:21:00.000Z",
       "text": "Parked. The summary is in co-op.md."
      }
     }
@@ -1818,7 +1818,8 @@
  "progress": {
   "stages": {},
   "started": [],
-  "members": {}
+  "members": {},
+  "facts": {}
  },
  "holders": {},
  "stories": {},
@@ -2640,7 +2641,12 @@
      }
     ]
    },
-   "events": [],
+   "events": [
+    {
+     "at": "2026-11-29T15:22:00.000Z",
+     "text": "Parked: waits for netcode"
+    }
+   ],
    "id": "Q910",
    "title": "Co-op mode",
    "at": "2026-11-29T15:00:00.000Z",
@@ -2703,7 +2709,12 @@
      }
     ]
    },
-   "events": [],
+   "events": [
+    {
+     "at": "2026-12-01T15:30:00.000Z",
+     "text": "Dropped: too slow to read"
+    }
+   ],
    "id": "Q908",
    "title": "Day/night cycle",
    "at": "2026-12-01T15:00:00.000Z",

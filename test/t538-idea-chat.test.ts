@@ -9,7 +9,7 @@ import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { draftKey } from "../core/board/reload.mjs";
 import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
-import { ANSWERER, draftId, IdeaChat, paneMessages, restLine } from "../board/src/ly1/shape/IdeaChat";
+import { ANSWERER, chatLines, draftId, IdeaChat, landingTop, madeBy, paneMessages, restLine } from "../board/src/ly1/shape/IdeaChat";
 import { parkButton, parkFailure, parkRefusal, REASON_MAX } from "../board/src/ly1/shape/ParkDialog";
 import { atNewest, follows, waitingFor, type Message } from "../board/src/ly1/QuestionThread";
 import { jobRows } from "../board/src/ly1/QuestionActions";
@@ -45,8 +45,8 @@ describe("the thread: messages and events by time", () => {
   it("the sample's Q712: both sides named, then its events in order, the one that needs you last", () => {
     const l = pane(sample, "Q712");
     expect(l.slice(0, 2).map(x => `${x.from}:${x.label}`)).toEqual(["you:You", `pm:${ANSWERER}`]);
-    // T539's sample gives Q712 a concept draft (not saved): a draft stays in the thread as its turn, by its time
-    expect(l.slice(2).map(x => (x.concept ? `concept:${x.concept.id}` : x.text))).toEqual(["Fable review · $0.84", "concept:Q712-C1", "Concept saved: light-fading.md", "T520 queued · @light-fading",
+    // Q712's concept is saved (T573): it is its event only, with no draft turn offering Save above it
+    expect(l.slice(2).map(x => (x.concept ? `concept:${x.concept.id}` : x.text))).toEqual(["Fable review · $0.84", "Concept saved: light-fading.md", "T520 queued · @light-fading",
       "Went with the rec on T520: fade per tile, not per wire. Reply to change it.", "T520 is ready for a look"]);
     expect(l.at(-1)!.event).toMatchObject({ you: true, open: { kind: "look", id: "L-T520" } });
   });
@@ -84,9 +84,45 @@ describe("the thread: messages and events by time", () => {
     expect(new Set(l.map(x => x.key)).size).toBe(300);
     expect(l.filter(x => x.from === "event")).toHaveLength(60);
   });
+  it("T573: the sample's Q712 draws its saved concept as its event, with no Save as knowledge above it", async () => {
+    await draw(value(sample, "Q712"));
+    expect($("[data-concept-save]")).toBeNull();
+    expect([...document.querySelectorAll('[data-message="event"] .chat-event-text')].map(e => e.textContent)).toContain("Concept saved: light-fading.md");
+  });
+  it("T573: an event with no time leads, in its own order, as chatLines has it", () => {
+    const at = (min: number) => new Date(Date.UTC(2026, 11, 6, 10, min)).toISOString();
+    const q = { id: "Q1", at: at(0), brainstorm: true, text: "first", answer: { at: at(1), text: "answer one" } };
+    const idea = { id: "Q1", from: "brainstorm", state: "active", title: "first", at: at(1), cards: [], messages: 2, track: {},
+      events: [{ text: "no time one" }, { at: "", text: "no time two" }, { at: at(5), text: "after" }] };
+    expect(said(paneMessages(idea as Any, q as Any))).toEqual(["event: no time one", "event: no time two", "you: first", "pm: answer one", "event: after"]);
+    expect(chatLines(idea as Any, [q as Any]).map(l => l.text)).toEqual(["no time one", "no time two", "first", "answer one", "after"]);
+  });
   it("an idea with no Brainstorm is its title and its events", () => {
     expect(said(paneMessages({ id: "T40", from: "todo", state: "active", title: "a note", at: "2026-12-06T10:00:00.000Z", cards: [], messages: 1, track: {}, events: [{ at: "2026-12-06T11:00:00.000Z", text: "T41 queued" }] } as Any)))
       .toEqual(["you: a note", "event: T41 queued"]);
+  });
+});
+
+describe("the phone's landing rule (T573)", () => {
+  const at = (o: Partial<Parameters<typeof landingTop>[0]>) => landingTop({ paneEnd: 3000, screen: 800, scrollY: 0, stripTop: 0, land: false, ...o });
+  it("following only moves down, to the pane's end at the screen's foot", () => {
+    expect(at({ scrollY: 0 })).toBe(2200);
+    expect(at({ scrollY: 2200 })).toBeNull();
+    expect(at({ scrollY: 2600 })).toBeNull();
+  });
+  it("a landing goes to the pane's end up as well as down", () => {
+    expect(at({ land: true, scrollY: 0 })).toBe(2200);
+    expect(at({ land: true, scrollY: 2600 })).toBe(2200);
+  });
+  it("a landing never goes above the strip's top (T568): a short thread lands with the strip under its pills", () => {
+    expect(at({ land: true, paneEnd: 600, stripTop: 261, scrollY: 1500 })).toBe(261);
+    expect(at({ land: true, paneEnd: 600, stripTop: 261, scrollY: 0 })).toBe(261);
+    // following ignores the strip's top: nothing to move down to
+    expect(at({ paneEnd: 600, stripTop: 261, scrollY: 0 })).toBeNull();
+  });
+  it("a thread that fits from the page's top stays put", () => {
+    expect(at({ land: true, paneEnd: 700 })).toBeNull();
+    expect(at({ paneEnd: 700 })).toBeNull();
   });
 });
 
@@ -282,5 +318,140 @@ describe("the + window's tabs under the switch", () => {
     expect(tabOf("idea")).toBe("task");
     expect(tabOf("question")).toBe("question");
     expect(tabOf("")).toBe("task");
+  });
+});
+
+describe("T558: the review's minors", () => {
+  const enter = () => act(async () => { box()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  it("New's follow binds to its thread once the message is sent (the list exists only then)", async () => {
+    const boxes: Element[] = [];
+    const add = HTMLElement.prototype.addEventListener;
+    HTMLElement.prototype.addEventListener = function (this: HTMLElement, type: string, ...rest: unknown[]) {
+      if (type === "scroll" && this.hasAttribute("data-chat-scroll")) boxes.push(this);
+      return (add as Any).call(this, type, ...rest);
+    } as Any;
+    try {
+      await draw(value(chat, undefined, { fresh: true }));
+      expect(boxes).toHaveLength(0); // no thread yet: nothing to follow
+      await type(box()!, "Mirrors could split a beam");
+      await enter();
+      expect($("[data-chat-scroll] [role=list], [data-chat-scroll] [role=listitem]")).not.toBeNull();
+      expect(boxes).toEqual([$("[data-chat-scroll]")]);
+    } finally { HTMLElement.prototype.addEventListener = add; }
+  });
+  it("New picks its own Brainstorm: the new one with its words, not one an Ask made at the same moment", async () => {
+    const at = "2026-12-07T15:00:00.000Z", sent = { text: "Mirrors could split a beam", before: new Set(["Q925"]) };
+    const idea = (id: string) => ({ id, from: "brainstorm", state: "active", title: id, at, cards: [], messages: 1, track: {}, events: [] });
+    const ideas = [idea("Q925"), idea("Q931"), idea("Q932")] as Any;
+    const questions = [{ id: "Q931", at, brainstorm: true, text: "From an Ask: is the glow right?" }, { id: "Q932", at, brainstorm: true, text: "Mirrors could split a beam" }] as Any;
+    expect(madeBy(sent, ideas, questions)!.id).toBe("Q932");
+    expect(madeBy(sent, ideas.slice(0, 2), questions)).toBeUndefined();
+    // on the pane: the board's next state holds both; New picks its own
+    const picked: string[] = [];
+    const v = (s: Any) => value(s, undefined, { fresh: true, pickIdea: (id: string) => picked.push(id) });
+    await draw(v(chat));
+    await type(box()!, "Mirrors could split a beam");
+    await enter();
+    const next = { ...chat, ideas: [idea("Q931"), idea("Q932"), ...(chat as Any).ideas], questions: [...questions, ...(chat as Any).questions] };
+    await draw(v(next));
+    expect(picked).toEqual(["Q932"]);
+  });
+  it("a response the network lost comes back in its idea's box, unless something new was typed there", async () => {
+    const lost = new Proxy({}, { get: (_, name) => (...a: unknown[]) => { calls.push([name, ...a]); return Promise.resolve(name !== "respond"); } });
+    await draw(value(chat, "Q925", { m: lost as Any }));
+    await type(box()!, "And if the bridge is diagonal?");
+    await enter();
+    expect(calls.at(-1)).toEqual(["respond", "Q925", "And if the bridge is diagonal?"]);
+    expect(box()!.value).toBe("And if the bridge is diagonal?");
+  });
+  it("a parked idea says Parked: … once, in its bar; a dropped one Dropped: … once", async () => {
+    for (const [id, words] of [["Q910", "Parked: waits for netcode"], ["Q908", "Dropped: too slow to read"]]) {
+      expect(ideaOf(chat, id).events.map((e: Any) => e.text)).toContain(words);
+      expect(pane(chat, id).map(x => x.text)).not.toContain(words);
+      await draw(value(chat, id));
+      expect(document.body.textContent!.split(words).length - 1).toBe(1);
+      expect($("[data-chat-rest]")!.textContent).toContain(words);
+    }
+    // a parked study's bar says Study: …, so its events stay
+    const study = { ...ideaOf(chat, "study:wire-colours"), events: [{ at: "2026-12-07T10:00:00.000Z", text: "Parked: B reads best at night" }] };
+    expect(paneMessages(study).map(x => x.text)).toContain("Parked: B reads best at night");
+  });
+  it("every event's key is its own, the same words at the same moment too", () => {
+    const at = "2026-12-06T11:00:00.000Z";
+    const i = { id: "T40", from: "todo", state: "active", title: "a note", at: "2026-12-06T10:00:00.000Z", cards: [], messages: 1, track: {},
+      events: [{ at, text: "T41 queued" }, { at, text: "T41 queued" }, { at, text: "T42 queued" }] };
+    const l = paneMessages(i as Any).filter(x => x.from === "event");
+    expect(l).toHaveLength(3);
+    expect(new Set(l.map(x => x.key)).size).toBe(3);
+    expect(l[0]!.key).toBe(`event-${at}-T41 queued`);
+  });
+  it("the pane's ResizeObserver is made once, not on every draw", async () => {
+    const was = (globalThis as Any).ResizeObserver;
+    let made = 0;
+    (globalThis as Any).ResizeObserver = class { constructor() { made++; } observe() {} disconnect() {} unobserve() {} };
+    try {
+      await draw(value(chat, "Q925"));
+      const first = made;
+      expect(first).toBeGreaterThan(0);
+      await type(box()!, "a");
+      await type(box()!, "ab");
+      await draw(value(chat, "Q925"));
+      expect(made).toBe(first);
+    } finally { (globalThis as Any).ResizeObserver = was; }
+  });
+  it("the phone's column room is fitted again when only the pinned pills' height changes (a pill wraps)", async () => {
+    const was = (globalThis as Any).ResizeObserver;
+    const watchers: { cb: () => void; seen: Element[] }[] = [];
+    (globalThis as Any).ResizeObserver = class {
+      w = { cb: () => {}, seen: [] as Element[] };
+      constructor(cb: () => void) { this.w.cb = cb; watchers.push(this.w); }
+      observe(e: Element) { this.w.seen.push(e); } disconnect() { this.w.seen = []; } unobserve() {}
+    };
+    const wrap = document.createElement("div"), pills = document.createElement("div"), strip = document.createElement("div");
+    const rail = document.createElement("div"), page = document.createElement("div"), body = document.createElement("div"), column = document.createElement("div");
+    pills.setAttribute("data-pills", ""); strip.setAttribute("data-strip", ""); rail.setAttribute("data-rail", ""); column.className = "column";
+    let pillH = 40;
+    Object.defineProperty(pills, "offsetHeight", { get: () => pillH });
+    column.append(host); body.append(column); page.append(body); rail.append(page); strip.append(rail); wrap.append(pills, strip); document.body.append(wrap);
+    try {
+      await draw(value(chat, "Q925"));
+      const before = column.style.minHeight;
+      expect(before).toMatch(/^\d+px$/);
+      pillH = 80; // a pill wrapped: nothing else changed size
+      await act(async () => { for (const w of watchers) if (w.seen.includes(pills)) w.cb(); });
+      expect(column.style.minHeight).toBe(`${parseInt(before) - 40}px`);
+    } finally { (globalThis as Any).ResizeObserver = was; document.body.append(host); wrap.remove(); }
+  });
+  it("Park's No is a drop: its words say so and there is no Summarize to doc; Later keeps it, ticked", async () => {
+    await draw(value(chat, "Q925"));
+    await act(async () => { $("[data-park]")!.click(); });
+    const tick = () => document.querySelector<HTMLInputElement>("input#park-summarize-Q925");
+    expect(tick()?.checked).toBe(true);
+    const no = [...document.querySelectorAll<HTMLElement>("[data-park-dialog] [role=radio]")].find(b => b.textContent === "No (Done, dropped)")!;
+    await act(async () => { no.click(); });
+    expect($("[data-park-words]")!.textContent).toBe("Dropping says no: it goes to Done with its reason.");
+    expect($("[data-park-summarize]")).toBeNull();
+    expect(tick()).toBeNull();
+    const later = [...document.querySelectorAll<HTMLElement>("[data-park-dialog] [role=radio]")].find(b => b.textContent === "Later (Parked)")!;
+    await act(async () => { later.click(); });
+    expect(tick()?.checked).toBe(true);
+  });
+  it("Save as knowledge/… is one line that fits the pane: its words in a truncating span, the whole name in its tip", async () => {
+    await draw(value(chat, "Q923"));
+    const save = $("[data-concept-save]")!;
+    expect(save.getAttribute("title")).toBe("Save as knowledge/wire-hum.md");
+    expect(save.querySelector("span.truncate")!.textContent).toBe("Save as knowledge/wire-hum.md");
+    expect(save.className).toMatch(/max-w-full/);
+    // levain's wrapper span is the row's item: the row holds it to the pane's width (the overflow T558's capture found)
+    const wrap = save.parentElement!, row = wrap.parentElement!;
+    expect(wrap.tagName).toBe("SPAN");
+    expect(row.className).toMatch(/\[&>span\]:max-w-full/);
+    expect(row.className).toMatch(/\[&>span\]:min-w-0/);
+    expect(save.querySelector("span.truncate")!.className).toMatch(/min-w-0/);
+  });
+  it("the Q910 fixture's turns are in order: each answer after its message", () => {
+    const q = qOf(chat, "Q910");
+    for (const t of [q, ...q.thread]) expect(Date.parse(t.answer.at)).toBeGreaterThan(Date.parse(t.at));
+    expect(Date.parse(q.thread[0].at)).toBeGreaterThan(Date.parse(q.answer.at));
   });
 });

@@ -180,8 +180,16 @@
      "at": "2026-12-06T16:08:00.000Z",
      "slug": "light-fading",
      "draft": {
-      "at": "2026-12-06T16:10:00.000Z",
+      "at": "2026-12-06T16:09:00.000Z",
       "text": "---\ntype: mechanic\n---\n# Light fading\n\n## What it is\nLight loses 10% of its strength for each tile it travels along a wire. A pool takes light in at whatever strength arrives and gives it out at full strength.\n\n## Why\nNothing made distance cost anything, so a pool beside a far mixer was never worth building. Fading makes the long route a choice.\n\n## Still open\n- Whether bridges fade too (Q718).\n- How a wire shows its strength at a glance.\n\n## Changes\n- 2026-12-06: first written, from Q712.\n"
+     },
+     "save": {
+      "slug": "light-fading",
+      "at": "2026-12-06T16:10:00.000Z",
+      "saved": {
+       "at": "2026-12-06T16:10:00.000Z",
+       "rel": "knowledge/light-fading.md"
+      }
      }
     }
    ]
@@ -774,6 +782,22 @@
      "text": "profiling",
      "at": "2026-12-07T14:59:00.000Z"
     }
+   },
+   "T514": {
+    "doneAt": "2026-12-07T14:52:00.000Z"
+   },
+   "T519": {
+    "doneAt": "2026-12-07T14:46:00.000Z"
+   },
+   "T520": {
+    "item": {
+     "kind": "look",
+     "at": "2026-12-07T14:40:00.000Z"
+    }
+   },
+   "T517": {
+    "doneAt": "2026-12-07T14:30:00.000Z",
+    "at": "2026-12-07T14:48:00.000Z"
    }
   }
  },
@@ -966,7 +990,7 @@
     "Concept": [
      {
       "text": "light-fading.md",
-      "line": "draft",
+      "line": "saved",
       "open": {
        "kind": "concept",
        "id": "Q712-C1"
@@ -1335,26 +1359,26 @@
   {
    "id": "T520",
    "text": "Light fades 10% per tile",
-   "line": "Look · waiting on you",
+   "line": "Look · waiting on you · 20 min",
    "who": "eng2",
    "you": true
   },
   {
    "id": "T514",
    "text": "Save slot naming",
-   "line": "Reviewer reading · round 1",
+   "line": "Waiting for review · 8 min",
    "who": "eng4"
   },
   {
    "id": "T519",
    "text": "Pool glow brightness",
-   "line": "Tests on the PC · 212 of 640",
+   "line": "Waiting for review · 14 min",
    "who": "eng2"
   },
   {
    "id": "T517",
    "text": "Wire hover hint",
-   "line": "Merging · rebased on main",
+   "line": "Tests on the PC · running · 12 min",
    "who": "eng4"
   }
  ],

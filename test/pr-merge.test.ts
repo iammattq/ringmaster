@@ -241,7 +241,7 @@ describe("the landing queue: the go queues, the runner lands (T517)", () => {
     // the queue's own log (T531): the round's line, its card from the go, the whole run timed and green
     const [round] = log().filter(l => l.kind === "round");
     expect(round).toMatchObject({ outcome: "landed", cards: [{ code: "T50", branch: BRANCH, queuedAt: expect.any(String) }], runs: [{ step: "whole suite", verdict: "green", secs: expect.any(Number) }] });
-    expect(log().filter(l => l.kind === "wait").map(l => l.on)).toEqual(["pc", "landed"]);
+    expect(log().filter(l => l.kind === "wait").map(l => l.on)).toEqual(["laptop", "landed"]); // the queue's suite runs on the laptop here (T582)
   });
 
   it("a card whose PR's checks still run waits in the queue; it lands once they pass", { timeout: 60_000 }, async () => {
@@ -289,8 +289,9 @@ describe("the landing queue: the go queues, the runner lands (T517)", () => {
     expect(await mainHas("Merge t50-dock"), `${r.out}\n${r.err}`).toBe(true);
     expect(at(repo, "log", "--format=%s", "main")).toContain("T50 review 1: the scan");
     expect(held()).toEqual([]);
-    // what it waited on, from merge's own guard words (T531): its checks, its member, its reviewer, the PC; then landed
-    expect(log().filter(l => l.kind === "wait").map(l => l.on)).toEqual(["checks", "member", "reviewer", "pc", "landed"]);
+    // what it waited on, from merge's own guard words (T531): its checks, its member, its reviewer, a round (on the laptop
+    // here, T582); then landed
+    expect(log().filter(l => l.kind === "wait").map(l => l.on)).toEqual(["checks", "member", "reviewer", "laptop", "landed"]);
     expect(log().filter(l => l.kind === "round").map(l => l.outcome)).toEqual(["nothing ready", "nothing ready", "nothing ready", "nothing ready", "landed"]);
   });
 
@@ -380,6 +381,40 @@ describe("the landing queue: the go queues, the runner lands (T517)", () => {
     // the runner itself still lands it
     landNow();
     expect(await mainHas("Merge t50-dock")).toBe(true);
+  });
+
+  it("green, but the main checkout has an uncommitted tracked file: the real fast-forward refuses it as a guard (exit 1, not 3), rung once; clean, it lands with no new run (T582)", { timeout: 60_000 }, async () => {
+    await opened();
+    scan("pending");
+    good();
+    expect(run("merge", [BRANCH, "L-T50"]).code).toBe(0);
+    await runnerDone();
+    scan("pass");
+    const main = head("main");
+    put(repo + "/app.txt", "edited by hand\n"); // tracked, not in the card's diff
+    const why = "guard: the main checkout has uncommitted changes to tracked files: app.txt";
+    const bell = () => (fs.existsSync(state + "/bell.jsonl") ? fs.readFileSync(state + "/bell.jsonl", "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)) : []);
+    landNow();
+    expect(head("main")).toBe(main);
+    const rung = bell().filter(b => b.text.includes("tested green but didn't land"));
+    expect(rung).toHaveLength(1);
+    expect(rung[0].text).toContain(`guard: the main checkout (${repo}) has uncommitted changes to tracked files: app.txt. Clean or commit the files it names; `);
+    expect(held()).toMatchObject([{ branch: BRANCH, waiting: { on: "checkout", rung: true } }]);
+    // the exit code the runner read: _ff itself, on the fingerprint that passed, refuses with the guard's 1 (an Again is 3)
+    const [fp] = read(state + "/landing-passed.json").at(-1).split(" ");
+    const ff = run("merge", ["_ff", fp, BRANCH]);
+    expect(ff.code).toBe(1);
+    expect(ff.err).toContain(`ringmaster merge stopped at ${why}`);
+    // the check-in retries: no second ring, no second round line, no new run
+    landNow();
+    expect(bell().filter(b => b.text.includes("tested green but didn't land"))).toHaveLength(1);
+    expect(log().filter(l => l.kind === "round" && l.outcome === "tested green but not landed")).toHaveLength(1);
+    at(repo, "checkout", "--", "app.txt");
+    landNow();
+    expect(await mainHas("Merge t50-dock")).toBe(true);
+    const rounds = log().filter(l => l.kind === "round");
+    expect(rounds.at(-1)).toMatchObject({ outcome: "already passed", runs: [] });
+    expect(rounds.flatMap(l => l.runs)).toHaveLength(1);
   });
 
   it("a member's session is refused the runner's own steps too: _ff and --landed, before anything is read or moved (T526)", () => {
