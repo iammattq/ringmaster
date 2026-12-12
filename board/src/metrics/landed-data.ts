@@ -16,13 +16,16 @@ export const rounds = (r: number) => `${Math.round(r * 10) / 10}${NB}${r === 1 ?
 
 /** A day's readout in Month: "done to main 21 min · 2.5 rounds · 15 landed (7 skipped)", then T533's split and slowest
  *  tenth when it has them ("· done to go 9 min · go to main 13 min · slowest tenth 48 min"), "· done to go not recorded
- *  yet" when no measured card's go is in the queue's log; none landed, or not recorded. */
+ *  yet" when no measured card's go is in the queue's log, "· no usable go time" when the only gos fall outside done to
+ *  merge (T550); none landed, or not recorded. */
 export function dayWords(d: LandedDay | undefined) {
   if (!d?.recorded) return 'done to main not recorded';
   if (!d.landed) return 'none landed on main';
   const skipped = d.skipped ? ` (${d.skipped} skipped, no done time)` : '';
   if (d.minutes === null || d.rounds === null) return `${d.landed} landed on main${skipped}`;
-  const split = splitPart(d) || (d.split && !d.split.measured && d.measured ? 'done to go not recorded yet' : '');
+  const bad = d.split?.badGo ?? 0;
+  const split = splitPart(d) ? splitPart(d) + (bad ? ` (${bad} with no usable go time left out)` : '')
+    : d.split && !d.split.measured && d.measured ? (bad ? 'no usable go time' : 'done to go not recorded yet') : '';
   const more = [split, d.tenth != null ? `slowest tenth ${minutes(d.tenth)}` : ''].filter(Boolean).map(p => ` · ${p}`).join('');
   return `done to main ${minutes(d.minutes)} · ${rounds(d.rounds)} · ${d.landed} landed${skipped}${more}`;
 }
@@ -31,14 +34,20 @@ export function dayWords(d: LandedDay | undefined) {
 const splitPart = (s: LandedSum) =>
   s.split?.doneToGo != null && s.split.goToMain != null ? `done to go ${minutes(s.split.doneToGo)} · go to main ${minutes(s.split.goToMain)}` : '';
 
+const cards = (n: number) => `${n} ${n === 1 ? 'card' : 'cards'}`;
+
 /** T533: the split at the go and the slowest tenth for a release, beside its done to main (Releases):
  *  "done to go 9 min · go to main 13 min · slowest tenth 48 min", each part saying so when it has nothing:
- *  the split "not recorded yet" when no card's go is in the queue's log, the slowest tenth needing 5 cards. */
+ *  the split "not recorded yet" when no card's go is in the queue's log, "no usable go time" when the gos it has fall
+ *  outside done to merge (T550), the slowest tenth needing 5 cards. */
 export function releaseWords(s: LandedSum | undefined) {
   if (!s?.recorded) return 'done to go, go to main and slowest tenth not recorded yet';
   if (!s.measured) return 'no card with a done time landed: done to go, go to main and slowest tenth not recorded yet';
-  const noGo = s.split?.noGo ? ` (${s.split.noGo} ${s.split.noGo === 1 ? 'card' : 'cards'} with no go time left out)` : '';
-  const split = splitPart(s) ? splitPart(s) + noGo : 'done to go and go to main not recorded yet: no card here landed through the queue’s log';
+  const no = s.split?.noGo ?? 0, bad = s.split?.badGo ?? 0;
+  const left = [no ? `${cards(no)} with no go time` : '', bad ? `${no ? bad : cards(bad)} with no usable go time` : ''].filter(Boolean).join(' and ');
+  const split = splitPart(s) ? splitPart(s) + (left ? ` (${left} left out)` : '')
+    : bad ? `done to go and go to main: no usable go time (${bad === 1 ? '1 card’s go before its done or after its merge' : `${bad} cards’ go before their done or after their merge`}${no ? `, ${cards(no)} with no go time` : ''})`
+    : 'done to go and go to main not recorded yet: no card here landed through the queue’s log';
   const tenth = s.tenth != null ? `slowest tenth ${minutes(s.tenth)}` : `slowest tenth needs 5 cards (${s.measured} so far)`;
   return `${split} · ${tenth}`;
 }

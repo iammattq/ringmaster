@@ -95,15 +95,29 @@ export const SAMPLE: StatusMarker = { label: 'sample', tone: 'muted', title: 'A 
 
 /* ---------------- an item's idea (T539, the new shape) ---------------- */
 
-const CODE = /[A-Z]{1,4}\d+[a-z]?/g;
+/** The codes a text leads with (core/board/progress.mjs leadingCodes's shape): "T520 · Light fades" → T520,
+ *  "T522, T523 queued" → T522 and T523; a code mid-sentence ("Bridges fade like T520") is none. */
+// A copy of core/board/progress.mjs's leadingCodes grammar (CODE and the lead-in): a change to one is made to both.
+const LEAD = /^(?:\s*(?:[·,+&/]|and)?\s*)([A-Z]{1,4}\d+[a-z]?)(?![A-Za-z0-9])/;
+function leadingCodes(text: string): string[] {
+  const out: string[] = [];
+  let rest = text;
+  for (let m = LEAD.exec(rest); m; m = LEAD.exec(rest)) { out.push(m[1]); rest = rest.slice(m[0].length); }
+  return out;
+}
+/** The code an item's id carries after its kind ("L-T520" → T520, "D-Q715colour" → Q715colour's Q715, "R-T519cap"). */
+const idCode = (id: string) => /^(?:[A-Z]+-)?([A-Z]{1,4}\d+)([a-z]*)/.exec(id);
 /**
  * The idea one of Your work's items belongs to: the first card its origins name (T73, core/board/origins.mjs) that has
- * an idea (`cardIdea`); else the first code in its own id and title that is a card with an idea, or an idea itself
- * ("L-T520", "T520 · Light fades", "D-Q715colour"): a run and a decide about an idea carry no origins. None: a quick fix.
+ * an idea (`cardIdea`); else the code its id carries, or a code its title leads with, that is a card with an idea, or
+ * an idea itself ("L-T520", "T520 · Light fades", "D-Q715colour"): a run and a decide about an idea carry no origins.
+ * A code inside the title's sentence names nothing (T560): "Should bridges fade like T520?" is about the bridges.
+ * None: a quick fix.
  */
 export function itemIdea(state: Pick<BoardState, 'cardIdea' | 'ideas'>, it: { id: string; title?: string; origins?: Origin[] }): string | undefined {
   const ideas = new Set((state.ideas ?? []).map(i => i.id));
-  const named = (`${it.id} ${it.title ?? ''}`.match(CODE) ?? []).flatMap(c => [c, c.replace(/[a-z]$/, '')]);
+  const id = idCode(it.id);
+  const named = [...(id ? [id[1] + id[2], id[1]] : []), ...leadingCodes(it.title ?? '').flatMap(c => [c, c.replace(/[a-z]$/, '')])];
   for (const c of [...(it.origins ?? []).map(o => o.code), ...named]) {
     const of = state.cardIdea?.[c] ?? (ideas.has(c) ? c : undefined);
     if (of) return of;
@@ -359,7 +373,9 @@ function DecideContent({ item, picked, onPick }: { item: DecideItem; picked?: st
   return (
     <>
       <p className="type-body">{item.d.q}</p>
-      {item.d.options?.length ? <OptionList options={item.d.options} rec={item.d.rec} picked={picked} onPick={onPick} label="The options" /> : null}
+      {/* in a box of its own (T560): the list's own m-0 would cancel the dialog's gap under it (space-y-sm's margin), and
+          the line after it would sit at the options' spacing */}
+      {item.d.options?.length ? <div data-decide-options><OptionList options={item.d.options} rec={item.d.rec} picked={picked} onPick={onPick} label="The options" /></div> : null}
       {rec && <p className={'type-body-sm ' + muted}>PM recommends: {rec}</p>}
       <Media item={item} />
       {item.d.pr && <PrLine pr={item.d.pr} />}

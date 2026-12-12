@@ -24,6 +24,7 @@ import { CARD_ID, MAX_MESSAGE, cardJob, onBoard, send } from "../card-chat.mjs";
 import { sendNote, stopMember, wakeNotes } from "../card-note.mjs";
 import { archiveStudy, noteOf, previewUrl, studyDecided, studyRound } from "../previews.mjs";
 import { studiesOf } from "./state.mjs";
+import { cardCode } from "./progress.mjs";
 import { featureOf, record } from "../ledger.mjs";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
@@ -122,8 +123,9 @@ function toAnswer(p, line, job) {
 /** The ideas' marks (T535, core/board/ideas.mjs): <data>/ideas.json, by idea id. */
 export const ideasFile = (p) => path.join(p.data, "ideas.json");
 const marksOf = (p) => { const m = readJson(ideasFile(p), {}); return m && typeof m === "object" && !Array.isArray(m) ? m : {}; };
-/** Whether To do note `id` is an idea (T549): one no Brainstorm made. A note a Brainstorm made is that idea's card. */
-const noteIsIdea = (p, id, marks) => !(id in ideasOf({ questions: questionsFor(p), todo: list(p.todo), next: list(p.next), taken: list(p.taken), marks }).cardIdea);
+/** Whether To do note `id` is an idea (T549): one no Brainstorm or study made. A note a Brainstorm made is that idea's
+ *  card, and one a study names as its card is the study's (T552: read with the studies, as the board's state is). */
+const noteIsIdea = (p, id, marks) => !(id in ideasOf({ questions: questionsFor(p), todo: list(p.todo), next: list(p.next), taken: list(p.taken), ...studiesOf(p), marks }).cardIdea);
 /** A park or drop reason: one line, at most this long. */
 export const IDEA_REASON_MAX = 200;
 /** The queued cards of Brainstorm `id` (next.json): those it or its thread made (`tasks`, `ideas`, `studies`), or that
@@ -711,7 +713,8 @@ export function apply(root, a) {
       const next = list(p.next), item = next.find(x => x.id === a.id);
       // the designer's pick replaces the board's guess (T465): no longer the board's, so it reads as seen
       if (item) { writeJson(p.next, next.map(x => (x === item ? { ...dropGuess(x), category: name } : x))); return ""; }
-      const taken = list(p.taken), card = taken.find(t => t.id === a.id && !t.closed && !t.finished);
+      // by its id or its real code (T581): a card taken under a sentence is picked as its `was` code
+      const taken = list(p.taken), card = taken.find(t => (t.id === a.id || cardCode(t) === a.id) && !t.closed && !t.finished);
       if (!card) return `no Queued or In progress card ${a.id}`;
       writeJson(p.taken, taken.map(t => (t === card ? { ...t, category: name } : t)));
       return "";
@@ -1003,7 +1006,8 @@ export function apply(root, a) {
       // parked again; a note and an open study are parked by what they are; a Done one (a mark on it would never show, and
       // Pick up couldn't lift it) takes neither
       const done = root ? (root.closed ? "closed" : root.archived ? "archived" : "") : study ? (study.decided ? "decided" : study.archived ? "archived" : "") : "";
-      const refused = parkRefusal({ id, dropped: !!was.dropped, parked: !!was.parked || (!root && !done), done }, how);
+      // a study decided as a drop is dropped, as the page reads it (ideasOf's `dropped`): one wording on both sides (T552)
+      const refused = parkRefusal({ id, dropped: !!was.dropped || study?.decided?.how === "drop", parked: !!was.parked || (!root && !done), done }, how);
       if (refused) return refused;
       if (a.summarize === true) {
         if (!root) return "Only a Brainstorm's idea can be summarized to a doc";

@@ -282,6 +282,53 @@ describe("a round of the runner (T517 steps 2 to 5)", () => {
     expect(landing().last).toMatchObject({ landed: [], waiting: ["T1", "T2"] });
     expect(bellText()).toBe("");
   });
+
+  it("green but its fast-forward's guard refuses: rings the PM once with the reason, the cards stay queued, and land on a later round with no new run (T578)", async () => {
+    const a = card(`a${n}`, "T1", "b1.txt"), b = card(`b${n}`, "T2", "b2.txt");
+    queue([a, b]);
+    const { calls, run } = pc();
+    const why = "guard: the main checkout has uncommitted changes to tracked files: RELEASED, deno.lock";
+    const refuse = () => ({ ok: false, why, again: false });
+    // two rounds refused the same way (the check-in retries each time): one ring, naming the cards, the reason and what to do
+    expect(await S.round(quiet, { checkOf: ok, run, ff: refuse })).toBe(false);
+    expect(await S.round(quiet, { checkOf: ok, run, ff: refuse })).toBe(false);
+    expect(calls).toHaveLength(1); // the second round found the fingerprint passed
+    const rings = bellText().trim().split("\n").filter(Boolean).map(l => JSON.parse(l));
+    expect(rings).toHaveLength(1);
+    expect(rings[0].text).toContain(`${S.heldName(a)}, ${S.heldName(b)} tested green but didn't land`);
+    expect(rings[0].text).toContain(why);
+    expect(rings[0].text).toContain("Clean or commit the files it names in the main checkout");
+    expect(held().map((h: { branch: string }) => h.branch)).toEqual([a.branch, b.branch]);
+    expect(held().some((h: { back?: object }) => h.back)).toBe(false);
+    // a different reason rings again
+    const other = "guard: the merge changes files that have local changes in the main checkout: docs/x.md; commit, move or discard them, then merge again";
+    await S.round(quiet, { checkOf: ok, run, ff: () => ({ ok: false, why: other, again: false }) });
+    expect(bellText().trim().split("\n")).toHaveLength(2);
+    // the cause gone: the next round lands both, still with no new run
+    let landed: string[] = [];
+    await S.round(quiet, { checkOf: ok, run, ff: (batch: { codes: string[] }[]) => { landed = batch.flatMap(x => x.codes); return { ok: true, landed }; } });
+    expect(landed).toEqual(["T1", "T2"]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("green but the landing itself failed (a timeout, a crash): rings 'landing failed', not the checkout's advice (T578 review 1)", async () => {
+    const a = card(`a${n}`, "T1", "b1.txt");
+    queue([a]);
+    const { run } = pc();
+    await S.round(quiet, { checkOf: ok, run, ff: () => ({ ok: false, why: "exit null", again: false }) });
+    const text = JSON.parse(bellText().trim()).text;
+    expect(text).toContain(`${S.heldName(a)} tested green, but landing failed: exit null`);
+    expect(text).not.toContain("Clean or commit");
+    expect(held()).toHaveLength(1);
+  });
+
+  it("green but main moved (an Again): no ring, the batch runs again (T578)", async () => {
+    const a = card(`a${n}`, "T1", "b1.txt");
+    queue([a]);
+    const { run } = pc();
+    expect(await S.round(quiet, { checkOf: ok, run, ff: () => ({ ok: false, why: "land: main moved", again: true }) })).toBe(true);
+    expect(bellText()).toBe("");
+  });
 });
 
 describe("a release from before T517 leaves the queue alone (T529)", () => {

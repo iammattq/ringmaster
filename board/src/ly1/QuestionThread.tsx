@@ -39,11 +39,11 @@ const cap$ = (n: number) => '$' + (Number.isInteger(n) ? String(n) : n.toFixed(2
 
 /** A review's line (T507): "Fable review · $0.84 of $4.00", "stopped at its $4 cap" when its cap stopped it (its real
  *  cost shown, past the cap too); "Fable review failed · $0.00 of $4.00" when its call failed; "Fable review running · cap $4" while it runs; "didn't come back" when it never did. */
-export function reviewLabel(r: BoardReview) {
+export function reviewLabel(r: BoardReview, { why: says = true }: { /** false: leave out what stopped it (the review's dialog says it in its notice, T560) */ why?: boolean } = {}) {
   const a = r.answer;
   if (!a) return r.running ? `Fable review running · cap ${cap$(r.cap)}` : 'Fable review · didn’t come back';
   if (a.failed) return `Fable review failed · ${cents(a.cost)} of ${cents(r.cap)}`;
-  const why = a.stopped === 'cap' ? ` · stopped at its ${cap$(r.cap)} cap` : a.stopped === 'time' ? ' · stopped at its time limit' : '';
+  const why = !says ? '' : a.stopped === 'cap' ? ` · stopped at its ${cap$(r.cap)} cap` : a.stopped === 'time' ? ' · stopped at its time limit' : '';
   return `Fable review · ${cents(a.cost)} of ${cents(r.cap)}${why}`;
 }
 

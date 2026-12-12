@@ -89,6 +89,10 @@ describe("ringmaster next and the category (T213)", () => {
     // a taken card's too (the board changes it on In progress as well)
     expect(next("category", "T9", "research").code).toBe(0);
     expect(read(data("taken.json"))[0].category).toBe("research");
+    // a card taken under a sentence is found by its real code (T581, T583)
+    write(data("taken.json"), [{ id: "Sliders snap to the grid", was: "T40", text: "c", at: "t", category: "feature" }]);
+    expect(next("category", "T40", "polish").code).toBe(0);
+    expect(read(data("taken.json"))[0].category).toBe("polish");
     // an unknown name or card changes nothing
     expect(next("category", "T2", "bogus").code).toBe(2);
     expect(next("category", "T77", "fix").code).toBe(2);

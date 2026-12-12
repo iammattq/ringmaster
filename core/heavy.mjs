@@ -70,7 +70,7 @@
 //   output or not (T496), and so is a member's run of a script the config's wholeSuite.scripts lists, arguments or
 //   not (T513, listedScript). `--timing "<why>"` marks a deliberate whole-suite timing run (a T330 or T335 measurement): it
 //   goes through, and its times line carries `timing: "<why>"`, so such runs can be counted.
-// HEAVY_COMMIT=<ref> runs that commit instead of the working tree.
+// HEAVY_COMMIT=<ref> runs that commit instead of the working tree: on the laptop in a worktree of its own (T578, commitTree).
 // Env for tests: HEAVY_SSH and HEAVY_RSYNC (the programs), HEAVY_LOCK_DIR (default /tmp/claude-<uid>), HEAVY_STATE.
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -1311,10 +1311,120 @@ export function tagBench(outDir, machine, extra = {}) {
   fs.writeFileSync(path.join(outDir, "machine.json"), JSON.stringify({ machine, at: new Date().toISOString(), ...extra }, null, 1) + "\n");
 }
 
+const WT_PREFIX = "heavy-wt-";
+const LOCKFILES = ["pnpm-lock.yaml", "package-lock.json"];
+/**
+ * A laptop job's own checkout of `commit` (T578): a detached worktree of `top` under the lock folder, named for this
+ * process (a leftover of a killed heavy is removed by the next one, sweepTrees). Dependencies as the PC's checkout has
+ * them, by the lockfiles in the root and one folder down: `top`'s node_modules linked where `top` has them and its
+ * lockfile there is the commit's; where the lockfile differs, installed in the worktree (the config's `heavy.install`
+ * at the root, else pnpm or npm by the lockfile), so the run never uses packages the commit didn't ask for. A folder
+ * `top` has no node_modules for gets none (the laptop ran without them before). `out` (--out) inside the repo is
+ * copied back to the same place in `top`'s folder at the end. Returns { dir, cwd(from), done() }.
+ */
+export function commitTree(top, commit, out = null, install = CONFIG.heavy?.install) {
+  sweepTrees(top);
+  fs.mkdirSync(lockDir(), { recursive: true });
+  const dir = fs.mkdtempSync(path.join(lockDir(), `${WT_PREFIX}${process.pid}-`));
+  const done = () => {
+    if (out) {
+      const o = outPaths(top, out);
+      const from = path.join(dir, path.relative(top, o.local));
+      if (o.inRepo && fs.existsSync(from)) { try { fs.mkdirSync(o.local, { recursive: true }); fs.cpSync(from, o.local, { recursive: true }); } catch (e) { console.error(`ringmaster heavy: couldn't bring back ${out}: ${e.message}`); } }
+    }
+    removeTree(top, dir);
+  };
+  try {
+    git(["-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "--detach", dir, commit], { cwd: top, stdio: ["ignore", "pipe", "pipe"] });
+    const sh = (how, d) => {
+      const t = mono();
+      const r = spawnSync("sh", ["-c", how], { cwd: path.join(dir, d), stdio: ["ignore", 2, 2] });
+      if (r.status !== 0) throw new Error(`the install in ${d}/ failed (exit ${r.status ?? r.signal})`);
+      console.error(`ringmaster heavy: installed in ${d}/ in ${((mono() - t) / 1000).toFixed(1)} s`);
+    };
+    const byLock = (lock) => (lock === "package-lock.json" ? "npm ci --silent" : "pnpm install --frozen-lockfile --prefer-offline --reporter=silent");
+    // a workspace (review 1): its packages' node_modules (any depth) and the root's links into them belong to this tree,
+    // so it installs here, whole, never linked from the checkout
+    if (isWorkspace(dir)) {
+      const lock = LOCKFILES.find((f) => fs.existsSync(path.join(dir, f)));
+      if (install || lock) {
+        console.error(`ringmaster heavy: installing at ${commit.slice(0, 10)} (a workspace: its packages link to each other)`);
+        sh(install || byLock(lock), ".");
+      }
+    } else {
+      const dirs = ["."];
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) if (e.isDirectory() && e.name !== ".git" && e.name !== "node_modules") dirs.push(e.name);
+      // each folder with a lockfile and the checkout's node_modules: linked when what was installed there is the
+      // commit's lockfile (review 1: the install record, not the checkout's lockfile, which a landing moves without an install)
+      const plan = dirs.flatMap((d) => {
+        const lock = LOCKFILES.find((f) => fs.existsSync(path.join(dir, d, f)));
+        const mods = path.join(top, d, "node_modules");
+        if (!lock || !fs.existsSync(mods) || fs.existsSync(path.join(dir, d, "node_modules"))) return [];
+        return [{ d, lock, mods, same: installedIs(mods, lock, path.join(dir, d, lock)) }];
+      });
+      const changed = plan.filter((p) => !p.same);
+      // the config's command installs for every folder at once, at the root: then nothing is linked, so it never writes
+      // into the checkout's own node_modules
+      if (install && changed.length) {
+        console.error(`ringmaster heavy: installing (what the checkout installed isn't ${commit.slice(0, 10)}'s lockfile: ${changed.map((p) => `${p.d}/${p.lock}`).join(", ")})`);
+        sh(install, ".");
+      } else {
+        for (const p of plan) {
+          if (p.same) { fs.symlinkSync(p.mods, path.join(dir, p.d, "node_modules")); continue; }
+          console.error(`ringmaster heavy: installing in ${p.d}/ (what the checkout installed isn't its lockfile at ${commit.slice(0, 10)})`);
+          sh(byLock(p.lock), p.d);
+        }
+      }
+    }
+  } catch (e) { removeTree(top, dir); throw e; }
+  // the same folder in the commit; its root when the folder isn't there (or isn't inside the checkout)
+  return { dir, cwd: (from) => { const rel = path.relative(top, from), to = path.join(dir, rel); return rel && !rel.startsWith("..") && !path.isAbsolute(rel) && fs.existsSync(to) ? to : dir; }, done };
+}
+/** A pnpm workspace (pnpm-workspace.yaml naming packages) or an npm/yarn one (package.json "workspaces") at `dir`. */
+export function isWorkspace(dir) {
+  try { if (/^packages\s*:/m.test(fs.readFileSync(path.join(dir, "pnpm-workspace.yaml"), "utf8"))) return true; } catch {}
+  try { return !!JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).workspaces; } catch { return false; }
+}
+/** Whether the packages installed in `mods` are those of the lockfile at `lockPath` (review 1), by the install's own
+ *  record: pnpm's node_modules/.pnpm/lock.yaml (a copy of the lockfile it installed), npm's node_modules/.package-lock.json
+ *  (the lockfile's packages, less the root's). No record, or a different one: not. */
+export function installedIs(mods, lock, lockPath) {
+  try {
+    if (lock === "pnpm-lock.yaml") return fs.readFileSync(path.join(mods, ".pnpm/lock.yaml"), "utf8") === fs.readFileSync(lockPath, "utf8");
+    const { "": _root, ...want } = JSON.parse(fs.readFileSync(lockPath, "utf8")).packages ?? {};
+    const have = JSON.parse(fs.readFileSync(path.join(mods, ".package-lock.json"), "utf8")).packages ?? {};
+    return JSON.stringify(Object.keys(want).sort().map((k) => [k, want[k]?.version, want[k]?.integrity])) === JSON.stringify(Object.keys(have).sort().map((k) => [k, have[k]?.version, have[k]?.integrity]));
+  } catch { return false; }
+}
+function removeTree(top, dir) {
+  try { git(["worktree", "remove", "--force", dir], { cwd: top, stdio: ["ignore", "pipe", "pipe"] }); } catch {}
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  try { git(["worktree", "prune"], { cwd: top, stdio: ["ignore", "pipe", "pipe"] }); } catch {}
+}
+/** Removes the laptop worktrees (commitTree) whose heavy is gone: killed before its own cleanup ran. */
+export function sweepTrees(top) {
+  let names = [];
+  try { names = fs.readdirSync(lockDir()); } catch { return; }
+  for (const n of names) {
+    const pid = Number(n.slice(WT_PREFIX.length).split("-")[0]);
+    if (n.startsWith(WT_PREFIX) && pid > 0 && !alive(pid)) removeTree(top, path.join(lockDir(), n));
+  }
+}
+
 /** The command on the laptop: ran to its end when it exited by itself (T530); one that couldn't start, or was ended by a
  *  signal (heavy's stop included), didn't. */
-async function laptopRun(o) {
-  const code = await run(o.cmd[0], o.cmd.slice(1), { env: { ...process.env, HEAVY_MACHINE: "laptop" } });
+async function laptopRun(o, top = "") {
+  // HEAVY_COMMIT (T578): that commit, in a worktree of its own, never the checkout's files (a PR check or a landing
+  // round starts from the main checkout); without it the working tree, as before
+  let wt = null;
+  if (process.env.HEAVY_COMMIT && top) {
+    try { wt = commitTree(top, contentOf(top).commit, o.out); }
+    catch (e) { notRun(`heavy couldn't check out ${process.env.HEAVY_COMMIT} on the laptop: ${e.message}`); console.error(`ringmaster heavy: couldn't check out ${process.env.HEAVY_COMMIT} on the laptop: ${e.message}`); return 75; }
+  }
+  const cwd = wt?.cwd(process.cwd());
+  let code;
+  try { code = await run(o.cmd[0], o.cmd.slice(1), { env: { ...process.env, HEAVY_MACHINE: "laptop", ...(cwd ? { PWD: cwd } : {}) }, ...(cwd ? { cwd } : {}) }); }
+  finally { wt?.done(); }
   if (lastEnd?.error) notRun(`the command couldn't start: ${lastEnd.error}`);
   else if (lastEnd?.sig) notRun(`the command was ended by ${lastEnd.sig}`, true);
   else if (lastEnd && Number.isInteger(lastEnd.code)) ranTo(lastEnd.code, "laptop");
@@ -1392,7 +1502,7 @@ async function main() {
     try { if (top) snap = contentOf(top); } catch {}
     outcome = null;
     try {
-      code = c.machine === "pc" ? await runPc(o, pc, top, got.slot, endCard, limit, snap ?? undefined) : await laptopRun(o);
+      code = c.machine === "pc" ? await runPc(o, pc, top, got.slot, endCard, limit, snap ?? undefined) : await laptopRun(o, top);
       if (stopped) { code = stopped; notRun("heavy was stopped while the job ran", outcome?.taken === true); }
       if (o.kind === "bench" && o.out && !stopped && !benchBusy) tagBench(path.resolve(o.out), c.machine, { ...(top ? { commit: snap?.head ?? git(["rev-parse", "HEAD"], { cwd: top }) } : {}), ...(c.machine === "pc" && pc.renderer ? { renderer: pc.renderer } : {}) });
     } finally { got.release(); }

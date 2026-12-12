@@ -98,6 +98,14 @@ const why = [];
 // each refusal's rule (T376): one refused event per rule on the metrics log when the PM is sent back (REFUSAL_RULES)
 const rules = [];
 const refuse = (rule, text) => { why.push(text); rules.push(rule); };
+/** The answers the cards in the landing queue (T517, STATE/held-merges.json) were approved on, as [id, words] pairs; an
+ *  entry from before `answers` stands by its --expect. */
+function heldAnswers() {
+  return [].concat(readJson(`${STATE}/held-merges.json`, []) ?? []).flatMap(h => {
+    const a = h?.answers ?? (h?.id && Array.isArray(h.args) ? { [h.id]: h.args[h.args.indexOf("--expect") + 1] } : {});
+    return Object.entries(a ?? {}).map(([id, t]) => [id, String(t ?? "").trim()]);
+  });
+}
 for (const [rule, text] of hard) refuse(rule, text);
 {
   // a member's permission prompt (HF6) is its own hook's to act on, not the PM's
@@ -112,10 +120,7 @@ for (const [rule, text] of hard) refuse(rule, text);
   // a card in the landing queue (T517, STATE/held-merges.json) on this very answer is the harness's until it lands:
   // clearing it would refuse the queued merge's --expect
   const waiting = {};
-  for (const h of [].concat(readJson(`${STATE}/held-merges.json`, []) ?? [])) {
-    const a = h?.answers ?? (h?.id && Array.isArray(h.args) ? { [h.id]: h.args[h.args.indexOf("--expect") + 1] } : {});
-    for (const [id, t] of Object.entries(a ?? {})) (waiting[id] ??= new Set()).add(String(t ?? "").trim());
-  }
+  for (const [id, t] of heldAnswers()) (waiting[id] ??= new Set()).add(t);
   // an answer the PM parked while it waits on a check of its own (T286, `ringmaster answer --hold`) is quiet while its
   // words stand; past 2 hours it is raised once more, with the park's reason
   const parkFile = `${STATE}/parked-answers.json`, parked = readJson(parkFile, {}) ?? {};
@@ -255,9 +260,13 @@ function idleMembers() {
   } catch { return []; }
 }
 // The look gate: no look on the board that wasn't checked against its target at its branch's head.
+// A look answered Good (or Good with notes) whose card waits in the landing queue on that answer (T544) is past the gate:
+// a landing send-back moves the branch past the look's head, and re-adding it (same id) is refused while removing it
+// would drop the approval the queued merge reads (D-T548what). An unanswered look still gets the gate.
 {
   const { bad } = checkLooks(readJson(QUEUE, {}));
-  const ids = Object.keys(bad);
+  const good = new Set(heldAnswers().filter(([, t]) => /^good\b/i.test(t)).map(([id]) => id));
+  const ids = Object.keys(bad).filter(id => !good.has(id));
   if (ids.length) refuse("look-gate", `Looks that fail the gate (the board hides them): ${ids.map(id => `${id} (${bad[id]})`).join("; ")}. Open each link, compare it with its target, take a fresh screenshot and re-add it with ringmaster looks add, or remove it.`);
 }
 

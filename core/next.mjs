@@ -64,7 +64,7 @@ import { readJson, writeJson } from "./queue-lib.mjs";
 import { formatPick, parsePick, unhold } from "./board/actions.mjs";
 import { H_MAX, TIERS, blockerWords, briefOf, harnessBlock, holdFacts, mainMerges, harnessHold, holdDrift, knownCodes, parseAfter, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
 import { append } from "./metrics-events.mjs";
-import { finalCodes, markFinished, progression } from "./board/progress.mjs";
+import { cardCode, finalCodes, markFinished, progression } from "./board/progress.mjs";
 import { logPm } from "./pm-log.mjs";
 import { closeAsks } from "./pool.mjs";
 import { branchCodes } from "./board/origins.mjs";
@@ -173,7 +173,8 @@ if (!cmd) {
   // a queued card, or a taken one not finished (the board changes those too)
   const name = categoryNamed(categories, reason) ?? notCategory(reason);
   const taken = index >= 0 ? null : readJson(TAKEN, []);
-  const card = index >= 0 ? list[index] : taken.find(t => t.id === n && !t.closed && !t.finished);
+  // by its id or its real code (T581): a card taken under a sentence is found as its `was` code
+  const card = index >= 0 ? list[index] : taken.find(t => (t.id === n || cardCode(t) === n) && !t.closed && !t.finished);
   if (!card) { console.error(`ringmaster next category: ${n} isn't a queued or taken card (${list.map(x => x.id).filter(Boolean).join(", ") || "none queued"})`); process.exit(2); }
   card.category = name;
   delete card.categoryBy; // the PM's pick replaces the board's guess (T465)

@@ -434,3 +434,43 @@ describe("the inbox index, read once per call (T421)", () => {
     expect([q.T50, q.T63]).toEqual([{ stage: "review", who: "eng1" }, { stage: "review", who: "eng1" }]);
   });
 });
+
+// T575: one project's T336 was taken under a sentence (`next take T336 --as "Sliders snap to the grid"`), so
+// taken.json held { id: "Sliders snap to the grid", was: "T336" }; its decide D-T336sb1 ("T336 Sliders snap
+// to the grid: send back?") named both, and the kanban showed a codeless In review card beside a bare "T336".
+const sentenceTaken = () => {
+  const f = base();
+  f.next = [];
+  f.taken = [{ id: "Sliders snap to the grid", text: "The sliders should snap to the grid when dragged", at, was: "T336" } as { id: string; text: string; at: string }];
+  f.people = [{ who: "eng3", now: "T336 review fix: the sliders snap" }];
+  f.queue.decide = [{ id: "D-T336sb1", feature: "T336 review", title: "T336 Sliders snap to the grid: send back?", q: "send back?" }];
+  return f;
+};
+
+describe("a stage key is a real card code (T575)", () => {
+  it("a card taken under a sentence keeps its real code: one T336 card, no codeless one", () => {
+    const p = progression(sentenceTaken());
+    expect(Object.keys(p.stages)).toEqual(["T336"]);
+    expect(p.stages.T336).toMatchObject({ stage: "you", who: "eng3" });
+    expect(p.started.map(c => [c.id, c.text])).toEqual([["T336", "The sliders should snap to the grid when dragged"]]);
+  });
+  it("a free-text id with no code behind it is no card", () => {
+    const f = base();
+    f.next = [{ id: "fix the pipes", text: "x", at }];
+    f.taken = [{ id: "Sliders snap", text: "y", at }];
+    const p = progression(f);
+    expect(p.stages).toEqual({});
+    expect(p.started).toEqual([]);
+  });
+  it("a decide whose title names a code makes no card of it by itself", () => {
+    const f = base();
+    f.queue.decide = [{ id: "D-T336sb1", title: "T336 Sliders snap to the grid: send back?" }];
+    expect(Object.keys(progression(f).stages)).toEqual(["T1"]);
+  });
+  it("a card taken under a sentence beside its real record is listed once", () => {
+    const f = base();
+    f.next = [];
+    f.taken = [take("T336"), { id: "Sliders snap", text: "dup", at, was: "T336" } as { id: string; text: string; at: string }];
+    expect(progression(f).started.map(c => [c.id, c.text])).toEqual([["T336", "card T336"]]);
+  });
+});

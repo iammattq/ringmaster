@@ -13,7 +13,7 @@ import { completedFor, gitFor } from "./completed.mjs";
 import { numberAll } from "./ids.mjs";
 import { askOf, latestLine } from "./asks.mjs";
 import { contextRuns } from "../context-warning.mjs";
-import { progressFor } from "./progress.mjs";
+import { cardCode, progressFor } from "./progress.mjs";
 import { originsFor } from "./origins.mjs";
 import { oneCard } from "./onecard.mjs";
 import { ideasOf } from "./ideas.mjs";
@@ -286,9 +286,11 @@ const gits = new Map();
 function categoriesOf(p, next, taken) {
   const of = {};
   const started = Array.isArray(taken) ? taken : [];
-  for (const x of [...started, ...next]) if (x?.id && x.category) of[x.id] = x.category;
-  // the started cards a pick can change (the category action's own test): a hand-assigned card isn't one
-  const open = started.filter(t => t?.id && !t.closed && !t.finished).map(t => t.id);
+  // by the card's real code (cardCode, T581): one taken under a sentence keeps its category under its `was`
+  for (const x of [...started, ...next]) if (x?.id && x.category) of[cardCode(x) ?? x.id] = x.category;
+  // the started cards a pick can change (the category action's own test, which finds them by code too): a
+  // hand-assigned card isn't one
+  const open = started.filter(t => t?.id && !t.closed && !t.finished).map(t => cardCode(t) ?? t.id);
   return { list: readCategories(p.data), of, open };
 }
 

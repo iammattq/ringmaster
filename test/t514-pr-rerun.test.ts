@@ -21,8 +21,8 @@ function env() {
 }
 /** The stand-in runner: its first run (no `ran` marker yet) prints FAIL for each name in `whole` and exits 1 when any;
  *  a later run fails each file that has a fail-<name> marker. */
-const SUITE = (ran: string) => `if [ ! -e ${ran} ]; then : > ${ran}; n=0; for f in $(cat whole); do echo " FAIL  $f > a test"; n=1; done; exit $n; fi
-rc=0; for f in "$@"; do if [ -e "fail-$(basename "$f")" ]; then echo " FAIL  $f > still"; rc=1; else echo " ✓ $f"; fi; done; exit $rc`;
+const SUITE = (ran: string) => `if [ ! -e ${ran} ]; then : > ${ran}; n=0; for f in $(cat ${dir}/whole); do echo " FAIL  $f > a test"; n=1; done; exit $n; fi
+rc=0; for f in "$@"; do if [ -e "${dir}/fail-$(basename "$f")" ]; then echo " FAIL  $f > still"; rc=1; else echo " ✓ $f"; fi; done; exit $rc`;
 /** Runs the PR's suite to its end; returns the record's suite and the log lines. */
 function suite() {
   const r = spawnSync("node", [`${CORE}/pr.mjs`, "_suite", BRANCH, sha], { cwd: repo, env: env(), encoding: "utf8", timeout: 60_000 });
@@ -36,8 +36,11 @@ beforeEach(() => {
   fs.mkdirSync(repo);
   execFileSync("git", ["init", "-q", "-b", "main", repo]);
   put(repo + "/.gitignore", ".ringmaster/\n");
-  put(repo + "/suite.sh", SUITE(dir + "/ran"));
-  put(repo + "/whole", "test/a.test.ts test/b.test.ts\n");
+  // T578: a laptop run of the PR's head runs that commit's files, so the committed suite.sh hands over to the runner
+  // and its markers outside the repo, where each test changes them
+  put(repo + "/suite.sh", `exec sh ${dir}/suite-body.sh "$@"\n`);
+  put(dir + "/suite-body.sh", SUITE(dir + "/ran"));
+  put(dir + "/whole", "test/a.test.ts test/b.test.ts\n");
   git("add", "."); git("commit", "-qm", "start");
   // the branch adds the two test files: its touched tests
   git("checkout", "-qb", BRANCH);
@@ -64,7 +67,7 @@ describe("a red PR check reruns its failed files once (T514)", () => {
   });
 
   it("a file failing again keeps it red; each file's result is logged", () => {
-    put(repo + "/fail-b.test.ts", "");
+    put(dir + "/fail-b.test.ts", "");
     const r = suite();
     expect(r.out).toContain("pr suite: the rerun failed: test/a.test.ts pass, test/b.test.ts fail");
     expect(r.rec).toMatchObject({ state: "red", rerun: { green: false, code: 1 } });
@@ -72,8 +75,8 @@ describe("a red PR check reruns its failed files once (T514)", () => {
   });
 
   it("no rerun when no failed file can be read from the output", () => {
-    put(repo + "/whole", "");
-    put(repo + "/suite.sh", "echo 'Error: the config is broken'; exit 1");
+    put(dir + "/whole", "");
+    put(dir + "/suite-body.sh", "echo 'Error: the config is broken'; exit 1");
     const r = suite();
     expect(r.rec).toMatchObject({ state: "red" });
     expect(r.rec.rerun).toBeUndefined();
@@ -82,7 +85,7 @@ describe("a red PR check reruns its failed files once (T514)", () => {
   });
 
   it("no rerun when more than 10 files failed: a real break stays red at once", () => {
-    put(repo + "/whole", Array.from({ length: 11 }, (_, i) => `test/f${i}.test.ts`).join(" ") + "\n");
+    put(dir + "/whole", Array.from({ length: 11 }, (_, i) => `test/f${i}.test.ts`).join(" ") + "\n");
     const r = suite();
     expect(r.rec).toMatchObject({ state: "red" });
     expect(r.rec.rerun).toBeUndefined();
@@ -91,7 +94,7 @@ describe("a red PR check reruns its failed files once (T514)", () => {
 
   it("a rerun that ignores its files and exits 0 stays red: a file only passes when the output shows it ran", () => {
     // like a suite ending in --testPathIgnorePatterns (the files become more patterns) or passWithNoTests
-    put(repo + "/suite.sh", `if [ ! -e ${dir}/ran ]; then : > ${dir}/ran; echo " FAIL  test/a.test.ts > a test"; exit 1; fi; echo " ✓ test/other.test.ts (3 tests)"; exit 0`);
+    put(dir + "/suite-body.sh", `if [ ! -e ${dir}/ran ]; then : > ${dir}/ran; echo " FAIL  test/a.test.ts > a test"; exit 1; fi; echo " ✓ test/other.test.ts (3 tests)"; exit 0`);
     const r = suite();
     expect(r.out).toContain("pr suite: the rerun failed: test/a.test.ts fail");
     expect(r.rec).toMatchObject({ state: "red", rerun: { code: 0, green: false } });
@@ -99,7 +102,7 @@ describe("a red PR check reruns its failed files once (T514)", () => {
   });
 
   it("no rerun when the suite also had unhandled errors", () => {
-    put(repo + "/suite.sh", `echo " FAIL  test/a.test.ts > a test"; echo "⎯⎯⎯ Unhandled Errors ⎯⎯⎯"; echo "Error: teardown"; exit 1`);
+    put(dir + "/suite-body.sh", `echo " FAIL  test/a.test.ts > a test"; echo "⎯⎯⎯ Unhandled Errors ⎯⎯⎯"; echo "Error: teardown"; exit 1`);
     const r = suite();
     expect(r.rec).toMatchObject({ state: "red" });
     expect(r.rec.rerun).toBeUndefined();
@@ -107,7 +110,7 @@ describe("a red PR check reruns its failed files once (T514)", () => {
   });
 
   it("a green suite never reruns", () => {
-    put(repo + "/whole", "");
+    put(dir + "/whole", "");
     const r = suite();
     expect(r.rec).toMatchObject({ state: "green" });
     expect(r.reruns).toEqual([]);

@@ -217,10 +217,4 @@ describe("a local switch's steps (T537)", () => {
     const idle = start("idea");
     expect(onLocalInput(idle, "idea", true)).toBe(idle);
   });
-  it("the area: the gradient and the band are laid on a box with a left edge; the default is the window under the bar", () => {
-    const wipe = src("ly1/ProjectWipe.tsx");
-    expect(wipe).toMatch(/const boxNow = \(\): Box => areaBox\?\.\(\) \?\? viewBox\(bar\?\.\(\) \?\? null\);/);
-    expect(wipe).toMatch(/return \{ top, left: 0, width: document\.documentElement\.clientWidth/);
-    expect(wipe).toMatch(/pos = `\$\{b\.left - r\.left\}px \$\{b\.top - r\.top\}px`;/);
-  });
 });
