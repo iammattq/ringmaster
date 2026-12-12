@@ -118,6 +118,9 @@ export function startDoorbell({ harness = "agy", state = STATE, bell = bellFile(
 
   let lastSendAt = 0;
   let lastCheckinAt = Date.now();
+  // a check-in asked for now (core/pr.mjs KICK: a PR's checks ended): a new `at` runs it on the next idle tick
+  const kickAt = () => String(readJson(path.join(state, "checkin-kick.json"), {})?.at ?? "");
+  let lastKick = kickAt();
   let restartState = null; // { at, handoffBefore }
 
   const isIdle = () => {
@@ -206,9 +209,10 @@ export function startDoorbell({ harness = "agy", state = STATE, bell = bellFile(
     try {
       pollBell();
       pollRestart();
-      // 10-minute check-in when idle and nothing else queued
-      if (!pendingPrompts.length && Date.now() - lastCheckinAt >= 10 * 60_000 && isIdle()) {
-        lastCheckinAt = Date.now();
+      // 10-minute check-in when idle and nothing else queued, or sooner when one is asked for
+      const kick = kickAt();
+      if (!pendingPrompts.length && (Date.now() - lastCheckinAt >= 10 * 60_000 || kick !== lastKick) && isIdle()) {
+        lastCheckinAt = Date.now(); lastKick = kick;
         const r = spawnSync("node", [`${CORE}/checkin.mjs`, "--ring"], { encoding: "utf8", timeout: 15_000 });
         if (r.status === 0 && r.stdout.trim()) pendingPrompts.push(r.stdout.trim());
       }

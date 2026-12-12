@@ -3,6 +3,7 @@
 //   apply(state, action, now?) → { state } | { error }
 import { parseOptions, pickOf } from '../../core/board/options.mjs';
 import { releasingWords } from '../../core/board/release-words.mjs';
+import { parkRefusal } from '../../core/board/park-rule.mjs';
 /** The turn at which an Ask thread becomes a brainstorm (T406 step 3): as core/board/questions.mjs BRAINSTORM_TURN. */
 export const BRAINSTORM_TURN = 3;
 /** A thread's last question (T105): its last response, or the question itself. */
@@ -344,6 +345,45 @@ export function apply(state, a, now = new Date().toISOString()) {
       if (j.left < 1) return { error: `${usd(j.spent)} of ${usd(j.limit)} spent on ${q.id}'s jobs: raise its limit to start another` };
       q.reviews = [...(q.reviews ?? []), { id: `${q.id}-R${(q.reviews ?? []).length + 1}`, at: now, cap: Math.min(4, j.left), running: true }];
       q.jobs = j;
+      break;
+    }
+    // Park, Drop and Pick up on an idea (T535), as actions.mjs idea-park / idea-pickup say them: the idea's state, reason
+    // and badge at once; its cards, track and events are the server's (core/board/ideas.mjs) on the next state
+    case 'idea-park': {
+      const i = (s.ideas ?? []).find(x => x.id === a.id);
+      const reason = String(a.reason ?? '').replace(/\s+/g, ' ').trim();
+      if (a.how !== 'later' && a.how !== 'no') return { error: 'Park it for later, or say no' };
+      if (!reason) return { error: a.how === 'no' ? "Say why it's dropped, in a line" : "Say why it's parked, in a line" };
+      if (reason.length > 200) return { error: `A reason is one line of at most 200 characters (this one is ${reason.length})` };
+      if (!i) return { error: `no idea ${a.id} on this board` };
+      // the server's rule (T549, parkRefusal): a parked idea can be dropped, a Done one takes neither
+      const root = i.from === 'brainstorm' ? (s.questions ?? []).find(q => q.id === i.id) : null;
+      const study = i.from === 'study' ? [['decided', s.studiesDecided], ['archived', s.studiesArchived]].find(([, l]) => (l ?? []).some(x => `study:${x.name}` === i.id)) : null;
+      const done = root?.closed ? 'closed' : root?.archived ? 'archived' : study ? study[0] : '';
+      const refused = parkRefusal({ id: i.id, dropped: !!i.dropped, parked: i.state === 'parked', done }, a.how);
+      if (refused) return { error: refused };
+      const { badge: _b, you: _y, ...rest } = i;
+      const queued = (s.next ?? []).filter(t => t.id && i.cards.includes(t.id));
+      s.next = (s.next ?? []).filter(t => !queued.includes(t));
+      const shelved = [...(i.shelved ?? []), ...queued.map(t => ({ id: t.id, text: t.text }))];
+      s.ideas = s.ideas.map(x => (x !== i ? x : { ...rest, state: a.how === 'no' ? 'done' : 'parked', ...(a.how === 'no' ? { dropped: true } : {}), reason, at: now, ...(shelved.length ? { shelved } : {}),
+        events: [...i.events, { at: now, text: `${a.how === 'no' ? 'Dropped' : 'Parked'}: ${reason}` }] }));
+      break;
+    }
+    case 'idea-pickup': {
+      const i = (s.ideas ?? []).find(x => x.id === a.id);
+      if (!i) return { error: `no idea ${a.id} on this board` };
+      if (i.from === 'study') return { error: 'A study is picked up from its card: New brainstorm' };
+      const want = Array.isArray(a.cards) ? a.cards : [];
+      const missing = want.filter(c => !(i.shelved ?? []).some(x => x.id === c));
+      if (missing.length) return { error: `${missing.join(', ')} ${missing.length === 1 ? "isn't a card" : "aren't cards"} ${i.id} offers back` };
+      const fresh = i.state === 'parked' || !!i.dropped;
+      if (!fresh && !want.length) return { error: `${i.id} isn't parked` };
+      const back = (i.shelved ?? []).filter(c => want.includes(c.id)), left = (i.shelved ?? []).filter(c => !want.includes(c.id));
+      s.next = [...(s.next ?? []), ...back.map(c => ({ ...c, at: now }))];
+      const { reason: _r, dropped: _d, shelved: _s, ...rest } = i;
+      s.ideas = s.ideas.map(x => (x !== i ? x : { ...rest, state: 'active', badge: back.length ? 'Queued' : i.badge ?? 'Talking', at: now, ...(left.length ? { shelved: left } : {}),
+        events: fresh ? [...i.events, { at: now, text: 'Picked up' }] : i.events }));
       break;
     }
     // Save on a concept draft (T508), as questions.mjs saveConceptDraft (the shape check is the server's): saving until

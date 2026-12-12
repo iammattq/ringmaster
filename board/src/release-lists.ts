@@ -2,32 +2,14 @@
 // first when there are any), each line in plain words with its task codes kept quietly at the end; its kind (D278) from
 // its number against the release before it. Pure, so the lists are tested without a browser (test/board-release.test.ts).
 import type { ReleaseKind, Releases } from '../../core/types';
-
-/** A task code ("T7", "HF2", "CO1a"); F…, D… and Q… are card numbers and decisions, not tasks (core/stats.mjs). */
-const CODE = /\b([A-Z]{1,4}\d+[a-z]?)\b/g;
-const notTask = (id: string) => /^(D|F|Q)\d+$/.test(id);
+import { releaseLine as coreReleaseLine } from '../../core/release-notes.mjs';
 
 /** One done line, said for the release dialog: its words, and the task codes it names (quiet, at the end). */
 export type ReleaseLine = { text: string; codes: string[]; id?: string };
 
-/**
- * A done line in plain words. The kind prefix ("Fix:", "Breaking:"), a leading task code ("T7: …"), a merge note
- * ("PR #27 merged:", "PR #21 merged (T20):") and the pull-request and task references in brackets go; the task codes
- * are kept, in order, for the end of the line. What's left starts with a capital.
- */
-export function releaseLine(raw: string): Omit<ReleaseLine, 'id'> {
-  let t = raw.trim().replace(/^(Fix|Breaking):\s*/i, '');
-  const tasks = [...new Set([...t.matchAll(CODE)].map(m => m[1]!).filter(c => !notTask(c)))];
-  // no task code: the pull request's number keeps the line's reference ("PR #46")
-  const pr = /\bPR\s*#(\d+)/i.exec(t);
-  const codes = tasks.length ? tasks : pr ? [`PR #${pr[1]}`] : [];
-  // "PR #27 merged:", "PR #21 merged (T20):", "T7:" at the start
-  t = t.replace(/^PR\s*#\d+\s+merged\b\s*(\([^)]*\))?\s*:?\s*/i, '').replace(/^[A-Z]{1,4}\d+[a-z]?\s*:\s*/, '');
-  // a trailing bracket of references only: "(PR #29)", "(T6)", "(PR #28, T22+T23)", "(B7)"
-  t = t.replace(/\s*\(((PR\s*#\d+|[A-Z]{1,4}\d+[a-z]?|[0-9a-f]{7,40})[\s,+&]*(and\s+)?)+\)\s*$/i, '');
-  t = t.trim().replace(/[;,.]\s*$/, '');
-  return { text: t ? t[0]!.toUpperCase() + t.slice(1) : raw.trim(), codes };
-}
+/** A done line in plain words, its task codes kept for the end of the line: written once, in core (T536), where a
+ *  release's notes file says it the same way. */
+export const releaseLine: (raw: string) => Omit<ReleaseLine, 'id'> = coreReleaseLine;
 
 type Cut = NonNullable<Releases['cut']>;
 const parse = (v: string | null | undefined) => { const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(v ?? ''); return m ? [+m[1]!, +m[2]!, +m[3]!] : null; };

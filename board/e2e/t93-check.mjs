@@ -12,7 +12,6 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { openRail } from './rail.mjs';
 
 const out = path.resolve(process.argv[2] ?? 't93-out'), dist = path.resolve(process.argv[3] ?? 'dist-sample'), before = process.argv[4] === 'before';
 fs.mkdirSync(out, { recursive: true });
@@ -70,23 +69,21 @@ const CASES = [
   ['look', '', (p, phone) => stackCard(p, phone, 'L7')],
   ['alarm', 'context', (p, phone) => stackCard(p, phone, 'alarm-W-pm-context')],
   ['answer', 'questions=t69', (p, phone) => stackCard(p, phone, 'answer-Q67')],
-  ['todo', '', async (p, phone) => { await page(p, phone, 'Ideas'); await press(p, phone, p.getByRole('list', { name: 'Ideas' }).locator('[data-card-title]').first()); }],
-  // (add-idea and ask went with T259: New idea and New question are forms in the add menu's panel, levain's FabMenu, not dialogs)
-  ['question', 'questions', async (p, phone) => { await page(p, phone, 'Ideas'); await press(p, phone, p.locator('section[aria-label="Questions"]').getByRole('listitem').first()); }],
-  ['ticket', '', async (p, phone) => { await page(p, phone, 'Queued'); await press(p, phone, p.getByRole('list', { name: 'Queued' }).locator('[data-card-title]').first()); }],
+  // (add-idea and ask went with T259: New idea and New question are forms in the add menu's panel, levain's FabMenu, not dialogs;
+  // T541: the to-do's and the Questions section's dialogs went with the old shape: an idea opens its chat in Idea view)
+  ['ticket', '', async (p, phone) => { await page(p, phone, 'Queued'); await press(p, phone, p.getByRole('region', { name: 'Queued', exact: true }).locator('[data-card-title]').first()); }],
   ['agent', '', async (p, phone) => { await page(p, phone, 'In progress'); await press(p, phone, p.getByRole('region', { name: 'In progress', exact: true }).locator('article', { hasText: 'eng1' }).first(), { x: 40, y: 24 }); }],
   // T87's release dialog (changed here by the pin alone) and a long decide (T91)
   ['release', 'unreleased=15&release', async () => {}],
   ['long', 'long', (p, phone) => stackCard(p, phone, 'D90')],
-  ['completed', 'tab=done', async (p, phone) => { await press(p, phone, p.getByRole('button', { name: /^Settings sections collapse/ }).first()); }],
   ['restart', 'pm=red', async (p, phone) => {
-    if (phone) { await press(p, phone, p.locator('header [data-pm-icon]').first()); await pause(700); await press(p, phone, p.locator('[data-pm-pop] [role="dialog"] .pm-restart button').first()); }
-    else await press(p, phone, p.locator('header [data-pm-centre] > [data-pm-vitals] .pm-restart button').first());
+    // T541: Restart PM is in the PM's strip, atop In progress (T137), on both
+    await page(p, phone, 'In progress');
+    await press(p, phone, p.getByRole('button', { name: 'Restart PM' }).first());
   }],
 ];
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
-openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 try {
   for (const mode of ['dark', 'light']) {
     for (const [label, opts, phone] of [['390', phoneCtx(390), true], ['402', phoneCtx(402), true], ['1440', DESK, false]]) {
@@ -153,8 +150,8 @@ try {
       const p = await ctx.newPage(); p.setDefaultTimeout(10_000); p.on('pageerror', e => errors.push(`frames ${mode}: ${e.message}`));
       try {
         await p.goto(base + `?mode=${mode}`, { waitUntil: 'networkidle' }); await pause(1200);
-        await page(p, true, 'Ideas');
-        const card = p.getByRole('list', { name: 'Ideas' }).locator('[data-card-title]').first();
+        await page(p, true, 'Queued'); // T541: a Queued card's sheet (the Ideas column went with the old shape)
+        const card = p.getByRole('region', { name: 'Queued', exact: true }).locator('[data-card-title]').first();
         await card.tap();
         for (let i = 0; i < 10; i++) { await p.screenshot({ path: `${out}/frames-open-${mode}-${String(i).padStart(2, '0')}.png` }); await pause(45); }
         await settled(p);

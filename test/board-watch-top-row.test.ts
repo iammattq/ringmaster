@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // T300: a hidden member's Watch sits in its card's top row, right after the codes, with lucide's eye; there is no Watch
 // row at the card's foot; pressing it opens Watch and not the card. A member that isn't hidden has no Watch at all.
+// T541: the card is the kanban's (StartedFace with its member, T540: the eye alone), the old shape's AgentFace gone.
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { agentOf, AgentFace, Card } from "../board/src/ly1/faces";
+import { agentOf, Card, StartedFace } from "../board/src/ly1/faces";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -20,7 +21,7 @@ afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(
 
 const draw = async (onWatch?: () => void) => {
   const onOpen = vi.fn();
-  await act(async () => { root.render(createElement(Card, { id: "T298", onOpen }, createElement(AgentFace, { a, state, onWatch }))); });
+  await act(async () => { root.render(createElement(Card, { id: "T298", onOpen }, createElement(StartedFace, { t: { id: "T298", text: "the racing test" }, chip: null, state, member: { a, onWatch } }))); });
   return onOpen;
 };
 
@@ -31,15 +32,15 @@ describe("Watch in the card's top row (T300)", () => {
     expect(buttons).toHaveLength(1);
     const b = buttons[0]!, meta = host.querySelector(".meta")!;
     expect(b.getAttribute("aria-label")).toBe("Watch eng1's screen");
-    expect(b.textContent).toBe("Watch");
     expect(b.querySelector("svg.lucide-eye")).not.toBeNull();
-    // the top row: the codes, then Watch
+    // the top row: the number, then Watch, then the right end
     const [codes, watch] = [...meta.children];
-    expect(codes!.textContent).toMatch(/eng1 · T298$/);
+    expect(codes!.textContent).toMatch(/T298$/);
     expect(watch!.contains(b)).toBe(true);
     // the card's children: the top row, the title, nothing more (no Watch row at the foot)
     const card = host.querySelector("article")!;
-    expect([...card.children].map(c => c.tagName)).toEqual(["DIV", "H3"]);
+    expect([...card.children].slice(0, 2).map(c => c.tagName)).toEqual(["DIV", "H3"]);
+    expect(card.querySelectorAll("[data-watch-button]")).toHaveLength(1);
   });
   it("opens Watch, not the card; the rest of the card still opens it", async () => {
     const onWatch = vi.fn();

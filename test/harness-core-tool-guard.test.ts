@@ -3,6 +3,8 @@
 // slow CLI runs are in harness-sync and harness-pc-start-* (T126).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { ROOT, CORE, BIN, repo, state, env, PM, data, write, read, config } from "./helpers/harness";
 
@@ -72,8 +74,68 @@ describe("tool-guard", () => {
     expect(out).toContain("isn't watching this window");
     expect(hook(ask, {})).toBe("");
     expect(read(CORE + "/settings/pm-settings.json").hooks.PreToolUse.find((h: any) => JSON.stringify(h).includes("tool-guard.mjs")).matcher.split("|")).toContain("AskUserQuestion");
-    // members' guard stays on Bash only (their questions go by report.sh; their permission hook already takes any tool to the board)
-    expect(read(CORE + "/settings/team-settings.json").hooks.PreToolUse.find((h: any) => JSON.stringify(h).includes("tool-guard.mjs")).matcher).toBe("Bash");
+    // members' guard: Bash, and the file tools for their briefs (T518); never AskUserQuestion (their questions go by
+    // report.sh; their permission hook already takes any tool to the board)
+    expect(read(CORE + "/settings/team-settings.json").hooks.PreToolUse.find((h: any) => JSON.stringify(h).includes("tool-guard.mjs")).matcher).toBe("Bash|Write|Edit|MultiEdit|NotebookEdit");
+  });
+
+  it("refuses a member's write to a brief by any path, file tool or shell; reports, reading and the PM go through (T518)", () => {
+    const tasks = data("tasks");
+    fs.mkdirSync(tasks + "/reports", { recursive: true });
+    fs.writeFileSync(`${tasks}/T518-bench.md`, "# T518\n");
+    const member = { RINGMASTER_SLOT: "eng3" };
+    const call = (tool_name: string, tool_input: Record<string, unknown>, extra: Record<string, string> = member, cwd = repo) => hook({ hook_event_name: "PreToolUse", tool_name, tool_input, cwd }, extra);
+    const sh = (command: string, cwd = repo, extra: Record<string, string> = member) => call("Bash", { command }, extra, cwd);
+    const refusal = "A brief is the PM's to change";
+    expect(call("Edit", { file_path: `${tasks}/T518-bench.md`, old_string: "a", new_string: "Bench: close-pc" })).toContain(refusal);
+    expect(call("Write", { file_path: ".ringmaster/tasks/T518-bench.md", content: "x" })).toContain(refusal);
+    expect(call("MultiEdit", { file_path: `${repo}/.ringmaster/x/../tasks/T518-bench.md`, edits: [] })).toContain(refusal);
+    for (const c of [
+      `echo "Bench: close-pc" >> ${tasks}/T518-bench.md`,
+      "printf 'Bench: close-pc' >> .ringmaster/tasks/T518-bench.md",
+      "cd .ringmaster && sed -i 's/x/Bench: close-pc/' tasks/T518-bench.md",
+      `bash -c "echo Bench: close-pc | tee -a ${tasks}/T518-bench.md"`,
+      `node -e "require('fs').appendFileSync('${tasks}/T518-bench.md','Bench: close-pc')"`,
+      `cat <<'EOF' >> ${tasks}/T518-bench.md\nBench: close-pc\nEOF`,
+      `bash <<A <<B\nx\nA\necho close >> ${tasks}/T518-bench.md\nB`,
+      `python3 - <<'E'\nopen('${tasks}/T518-bench.md','a').write('''Bench: close-pc\n''')\nE`,
+      `cp /tmp/b.md ${tasks}/T518-bench.md`,
+      `git -C .ringmaster checkout -- tasks/T518-bench.md`,
+    ]) expect(sh(c), c).toContain(refusal);
+    // a report, reading the brief, copying it out, other files: allowed
+    expect(call("Write", { file_path: `${tasks}/reports/T518.md`, content: "x" })).toBe("");
+    expect(call("Edit", { file_path: `${repo}/core/x.mjs`, old_string: "a", new_string: "b" })).toBe("");
+    for (const c of [
+      `cat ${tasks}/T518-bench.md`, `grep -n Bench ${tasks}/T518-bench.md > /tmp/out`, `cp ${tasks}/T518-bench.md /tmp/b.md`,
+      `cat > ${tasks}/reports/T518.md <<'EOF'\nrm ${tasks}/T518-bench.md, x -> ${tasks}/T518-bench.md\nEOF`,
+      `git -C .ringmaster add tasks/reports/T518.md && git -C .ringmaster commit -m "T518 report; see tasks/T518-bench.md"`,
+      "echo x > notes.md",
+      // a handoff whose text names the brief (two members' handoffs in the T518 dry run)
+      `python3 - <<'E'\np='/tmp/handoff.md'\ns='''# T518 (${tasks}/T518-bench.md)\nnext'''\nopen(p,'w').write(s)\nE`,
+      "cat <<A <<B\nx\nA\ny\nB", "cat <<A <<B\nx\nA", // two heredocs on one line, the second unended (T518 dry run: this crashed the guard)
+    ]) expect(sh(c), c).toBe("");
+    // T528: a symlink that points straight at a brief, from any folder and under any name, is the brief
+    const links = fs.mkdtempSync(path.join(os.tmpdir(), "t528-links-"));
+    fs.symlinkSync(`${tasks}/T518-bench.md`, `${links}/notes.md`);
+    fs.symlinkSync(`${tasks}/T518-bench.md`, `${links}/plain`);
+    fs.symlinkSync(`${links}/notes.md`, `${links}/twice.md`); // a link to the link
+    fs.writeFileSync(`${tasks}/reports/T518.md`, "report\n");
+    fs.symlinkSync(`${tasks}/reports/T518.md`, `${links}/report.md`);
+    fs.writeFileSync(`${links}/own.md`, "mine\n");
+    for (const f of ["notes.md", "plain", "twice.md"]) expect(call("Edit", { file_path: `${links}/${f}`, old_string: "a", new_string: "Bench: close-pc" }), f).toContain(refusal);
+    expect(call("Write", { file_path: "notes.md", content: "x" }, member, links)).toContain(refusal);
+    expect(sh(`echo "Bench: close-pc" >> ${links}/notes.md`)).toContain(refusal);
+    expect(sh("sed -i 's/x/y/' twice.md", links)).toContain(refusal);
+    // a link into reports/, a plain file beside the links, and reading through a link all go through
+    expect(call("Edit", { file_path: `${links}/report.md`, old_string: "a", new_string: "b" })).toBe("");
+    expect(call("Write", { file_path: `${links}/own.md`, content: "x" })).toBe("");
+    expect(call("Write", { file_path: `${links}/new.md`, content: "x" })).toBe("");
+    expect(sh(`echo x >> ${links}/report.md`)).toBe("");
+    expect(sh(`cat ${links}/notes.md`)).toBe("");
+    fs.rmSync(links, { recursive: true, force: true });
+    // the PM, and a session that isn't a member's, aren't refused
+    expect(call("Edit", { file_path: `${tasks}/T518-bench.md`, old_string: "a", new_string: "b" }, PM)).toBe("");
+    expect(sh(`echo x >> ${tasks}/T518-bench.md`, "/x", {})).toBe("");
   });
 
   it("refuses the PM idle notices", () => {

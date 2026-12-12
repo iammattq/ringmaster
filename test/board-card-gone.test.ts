@@ -174,7 +174,7 @@ describe("the pieces", () => {
   it("a Queued card taken, sent back, or off; an idea queued", () => {
     const t = { id: "T5", text: "x", at: "" };
     expect(ticketGone(t, { todo: [], progress: { stages: { T5: { stage: "building", who: "eng2" } } } } as never)).toBe("Started by eng2: it's in In progress now.");
-    expect(ticketGone(t, { todo: [t] } as never)).toBe("Moved back to Later.");
+    expect(ticketGone(t, { todo: [t] } as never)).toBe("Parked: it's a Parked idea now.");
     expect(ticketGone(t, { todo: [] } as never)).toBe("The PM took this off Queued.");
     expect(ideaGone(t, { next: [t] } as never)).toBe("Queued: it's in Queued now.");
   });

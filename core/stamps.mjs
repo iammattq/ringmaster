@@ -11,7 +11,8 @@
 //   nothing was passed and the agent picks its own. What the replies actually ran on is in stats/<ID>.json's `stamp`
 //   (core/stats.mjs), read from the transcript at done.
 // - modelFrom/effortFrom (SOURCES): tier (the S card's Sonnet), card (the pick queued with `next add --model/--effort`),
-//   pm (MODEL=/EFFORT= on the command line), recorded (a resumed agy conversation's own model), default (none given).
+//   pm (MODEL=/EFFORT= on the command line), recorded (a resumed agy conversation's own model),
+//   default-opus (a Claude member with no model named opens on Opus, T562), default (none given: agy's own Gemini).
 // - why: PICK_WHY=, the PM's reason for an override; kept only when a source is pm (null, with a warning, when not given).
 // - experiment, side: an E1 card's experiment and the side it was assigned (core/experiments.mjs, T474), else EXPERIMENT=,
 //   SIDE= as given; each only when well formed (TAG). sideRan: the side an E1 card ran when the PM's SIDE= overrode it
@@ -22,7 +23,7 @@
 import fs from "node:fs";
 import { isMain } from "./queue-lib.mjs";
 
-export const SOURCES = ["tier", "card", "pm", "recorded", "default"];
+export const SOURCES = ["tier", "card", "pm", "recorded", "default-opus", "default"];
 /** An experiment or side name: a letter or digit, then up to 31 of letters, digits, _ . - */
 export const TAG = /^[A-Za-z0-9][\w.-]{0,31}$/;
 

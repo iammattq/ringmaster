@@ -38,6 +38,7 @@
 // `ringmaster looks add` runs (fresh against the branch head, target, sizes) before either is added: a refused look
 // leaves the decide off too. A merge decide without one whose branch touches board/ gets a warning naming this form.
 //
+//   ringmaster ask --settled <id> "<why>"   a choice offered in a reply's Options (T571, core/choices.mjs) settled with no decide
 //   ringmaster ask '{"kind":"run","id":"R-x","title":"…","what":"…","checked":"…","commands":["…"]}'   a run item instead (T142): something
 //        the designer runs by hand. It needs id, title and what; commands (optional, a list of command lines) are shown
 //        to copy. Added through addRun (core/queue-lib.mjs); no ledger read, since it asks nothing to decide.
@@ -52,7 +53,8 @@
 // A merge decide (with `branch`) whose words claim reviews passed ("two reviews passed") is read against the send-backs
 // logged for its branch (T239, finding 6): a warning when they claim more passes than the log allows, else the logged
 // rounds ("2 reviews: back, pass") to copy.
-import { DATA, LEDGER, PROJECT, QUEUE, WATCH, needProject, rel, tidyLooks } from "./paths.mjs";
+import { DATA, LEDGER, PROJECT, QUEUE, STATE, WATCH, needProject, rel, tidyLooks } from "./paths.mjs";
+import { offered, readAskerLines, readChoices, settle, standing } from "./choices.mjs";
 import { headOf } from "./merge-heads.mjs";
 import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { addRun, fileLink, readJson, writeJson } from "./queue-lib.mjs";
@@ -63,6 +65,23 @@ import { logPm } from "./pm-log.mjs";
 import { commitsSince, prepareLook, saveLook } from "./looks.mjs";
 
 needProject();
+// T571 (b): `ringmaster ask --settled <id> "<why>"` marks a choice the PM offered in a reply (an Options block) settled
+// without a decide, with why; the Stop guard stops asking for it (core/choices.mjs)
+{
+  const i = process.argv.indexOf("--settled");
+  if (i >= 0) {
+    const [id, why] = process.argv.slice(i + 1);
+    if (!id || !String(why ?? "").trim()) { console.error('usage: ringmaster ask --settled <id> "<why>"'); process.exit(2); }
+    const c = readChoices(STATE);
+    const known = offered({ asker: readAskerLines(DATA), asks: c.asks, answers: readJson(`${DATA}/question-answers.json`, {}) ?? {}, questions: [].concat(readJson(`${DATA}/questions.json`, []) ?? []) });
+    const open = standing(known, { queue: readJson(QUEUE, {}) ?? {}, questions: [].concat(readJson(`${DATA}/questions.json`, []) ?? []), settled: c.settled, since: Date.parse(c.since) || 0 }).open;
+    if (!known.some(x => x.id === id)) { console.error(`ringmaster ask --settled: ${id} isn't a choice you offered${open.length ? ` (open: ${open.map(x => x.id).join(", ")})` : " (none open)"}`); process.exit(1); }
+    settle(STATE, id, String(why).trim());
+    logPm(`Settled the choice offered on ${id} without a decide: ${String(why).trim()}`, "other");
+    console.log(`Settled: ${id} (${String(why).trim()})`);
+    process.exit(0);
+  }
+}
 // T293: `--look '<look json>'` (with --capture, --relook, --sizes-differ as `looks add` takes them) puts the decide's look up with it
 const argv = process.argv.slice(2), flags = {};
 for (const f of ["--look", "--capture", "--relook", "--sizes-differ"]) {

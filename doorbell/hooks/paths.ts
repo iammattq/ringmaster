@@ -27,6 +27,8 @@ export type Paths = {
   handoff: string
   /** The board's restart record (core/pm-restart.mjs), in the state folder: the board asks, the doorbell carries it out. */
   restart: string
+  /** A check-in asked for now (core/pr.mjs KICK: a PR's checks ended): { at }; a new `at` runs it on the next idle poll. */
+  kick: string
   /** The project's tags folder: a release writes a loose ref there (a finishing point). */
   tags: string
   /** Where the doorbell keeps how far into bell.jsonl it has rung. */
@@ -115,6 +117,7 @@ export async function findPaths($: EngineInterface): Promise<Paths | null> {
     sessions: join(state, 'sessions.json'),
     digest: join(state, 'bell-digest.json'),
     pending: join(state, 'bell-pending.json'),
+    kick: join(state, 'checkin-kick.json'),
     bin: join(harness, 'current/bin/ringmaster'),
     timeout: join(harness, 'current/core/timeout.mjs'),
     running: join(state, 'doorbell.json'),

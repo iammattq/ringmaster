@@ -46,12 +46,12 @@ beforeEach(() => {
 });
 
 describe("a card's model and effort in ringmaster team (T408)", () => {
-  it("a card with no pick passes no --model and no --effort on Claude, and no --model on agy", () => {
+  it("a card with no pick passes --model opus (T562) and no --effort on Claude, and no --model on agy", () => {
     card({});
     const r = team("eng1");
     expect(r.status, r.stderr).toBe(0);
     expect(cmd()[0]).toBe("claude");
-    expect(cmd()).not.toContain("--model");
+    expect(cmd().slice(cmd().indexOf("--model"), cmd().indexOf("--model") + 2)).toEqual(["--model", "opus"]);
     expect(cmd()).not.toContain("--effort");
 
     // Same card with AGENT=agy gets no --model (agy-member.mjs picks its default at runtime)
@@ -129,11 +129,11 @@ describe("a card's model and effort in ringmaster team (T408)", () => {
     expect(r3.status).toBe(2);
     expect(r3.stderr).toMatch(/isn't a valid effort/i);
 
-    // AGENT=claude drops the Gemini card's gemini model and runs on Claude
+    // AGENT=claude drops the Gemini card's gemini model and runs on Claude, on Opus (T562)
     const r4 = team("eng1", { AGENT: "claude" });
     expect(r4.status, r4.stderr).toBe(0);
     expect(cmd()[0]).toBe("claude");
-    expect(cmd()).not.toContain("--model");
+    expect(cmd().slice(cmd().indexOf("--model"), cmd().indexOf("--model") + 2)).toEqual(["--model", "opus"]);
     expect(cmd()).not.toContain("--effort");
   });
 

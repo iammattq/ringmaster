@@ -536,7 +536,8 @@ describe("merge guard (T48)", () => {
     expect(r.deny).toContain("feature/x has moved");
     expect(r.deny).toContain("x2 landed after review");
     expect(r.deny).not.toContain("x1");
-    expect(r.deny).toContain("re-post the look/decide");
+    // built on the recorded head: the reviewer's pass, not a new ask (T553; test/tool-guard.test.ts has the rest)
+    expect(r.deny).toContain("review it, ringmaster reviewed feature/x");
     expect(merge("git -C . merge feature/x").deny).toContain("x2 landed after review");
     expect(merge("git merge --abort").deny).toBe("");
     expect(merge("git log feature/x").deny).toBe("");

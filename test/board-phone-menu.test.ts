@@ -10,12 +10,13 @@ import { duration, ease, instant, motion, recipe, springEase, stagger } from "..
 import { Menu } from "../board/node_modules/lucide-react";
 import { buttonBox, closesMenu, followEdge, LOGO_HOLD, MenuIcon, MenuRows, menuMotion, PANEL_IN, PANEL_OUT, PhoneBrand, ROW, ROW_GAP, ROW_SLIDE, SLIDE, slide } from "../board/src/ly1/PhoneMenu";
 
-const board = fs.readFileSync(new URL("../board/src/ly1/Board.tsx", import.meta.url), "utf8");
+// T541: the board's bar is the shape's (Shape.tsx): its narrow branch is the phone, the other the desktop
+const board = fs.readFileSync(new URL("../board/src/ly1/shape/Shape.tsx", import.meta.url), "utf8");
 const menuSrc = fs.readFileSync(new URL("../board/src/ly1/PhoneMenu.tsx", import.meta.url), "utf8");
 const css = fs.readFileSync(new URL("../board/src/ly1/board.css", import.meta.url), "utf8");
-const phone = board.slice(board.indexOf("function Phone("));
+const phone = board.slice(board.indexOf("{narrow ? ("), board.indexOf(") : (\n          <header"));
 const header = phone.slice(phone.indexOf("<header"), phone.indexOf("</header>"));
-const desk = board.slice(board.indexOf("if (narrow) return ("), board.indexOf("function Count("));
+const desk = board.slice(board.indexOf(") : (\n          <header"), board.indexOf("<ProjectWipe phase={wipe.phase}"));
 const brand = (picker = "ringmaster") => renderToStaticMarkup(createElement(PhoneBrand, { picker: createElement("span", { "data-picker": "" }, picker) }));
 
 describe("the phone's header (T112, T149)", () => {
@@ -25,37 +26,37 @@ describe("the phone's header (T112, T149)", () => {
     expect(phone).not.toMatch(/\{menu && \(/);
   });
   it("it reads PhoneBrand (menu | picker), its icon opening the menu, then the ring and the bell, right; no PM icon (T139)", () => {
-    expect(header).toMatch(/<PhoneBrand picker=\{picker\} menuOpen=\{menu\} onMenu=\{\(\) => setMenu\(m => !m\)\} \/>[\s\S]*<Spot el=\{bellSpot\}/);
+    expect(header).toMatch(/<PhoneBrand picker=\{picker\} menuOpen=\{menu\} onMenu=\{\(\) => setMenu\((\w) => !\1\)\} \/>[\s\S]*<Spot el=\{bellSpot\}/);
     expect(header).not.toContain("<PmIcon");
     expect(header).not.toContain("{brand}");
   });
-  it("the menu is the phone's drawer: open on the icon's state, closed by its own paths, Releases switches tab and closes", () => {
-    expect(phone).toMatch(/<PhoneMenu open=\{menu\} onClose=\{\(\) => setMenu\(false\)\} under=\{header\}/);
-    expect(phone).toMatch(/onReleases=\{\(\) => \{ setTab\('done'\); setMenu\(false\); \}\}/);
-    // T153: Work board switches to the work board and closes, as Releases does
-    expect(phone).toMatch(/onWork=\{\(\) => \{ setTab\('work'\); setMenu\(false\); \}\}/);
+  it("the menu is the phone's drawer: open on the icon's state, closed by its own paths, Metrics switches view and closes", () => {
+    expect(phone).toMatch(/<PhoneMenu open=\{menu\} onClose=\{\(\) => setMenu\(false\)\} under=\{bar\}/);
+    expect(phone).toMatch(/onMetrics=\{\(\) => \{ setView\('metrics'\); setMenu\(false\); \}\}/);
+    // T541: no Work board or Releases row: Idea | Project is the switch above the pills, and Releases is gone
+    expect(phone).not.toMatch(/onReleases|onWork/);
     expect(phone).toMatch(/release=\{state\.release\}/);
   });
   it("the desktop keeps its brand: logo, the word mark (T201), divider, picker", () => {
     expect(desk).toContain("{brand}");
-    expect(desk.slice(0, desk.indexOf("function Phone("))).not.toContain("<PhoneMenu");
-    expect(board).toMatch(/const brand = \([\s\S]*<Logo \/> <Wordmark \/>[\s\S]*\{picker\}/);
+    expect(desk).not.toContain("<PhoneMenu");
+    const boardSrc = fs.readFileSync(new URL("../board/src/ly1/Board.tsx", import.meta.url), "utf8");
+    expect(boardSrc).toMatch(/const brand = \([\s\S]*<Logo \/> <Wordmark \/>[\s\S]*\{picker\}/);
   });
 });
 
 describe("the phone's menu (T149, D-T112)", () => {
   const props = (over: Partial<Parameters<typeof MenuRows>[0]> = {}) => ({
-    release: "v0.8.0", releasesName: "Releases, 3 unreleased", pill: createElement("span", { "data-pill": "" }, "3 minor"),
-    themeButton: createElement("button", { "data-theme-button": "" }), onReleases: () => {}, onWork: () => {}, onMetrics: () => {},
+    release: "v0.8.0", themeButton: createElement("button", { "data-theme-button": "" }), onMetrics: () => {},
     projects: [], current: "ringmaster", usage: null, bell: null, view: "main" as const, onView: () => {}, onPick: () => {}, ...over,
   });
   const rows = (over = {}) => renderToStaticMarkup(createElement(MenuRows, props(over)));
   /** The React elements MenuRows returns, flattened, to press a row's button without a DOM. */
   const elements = (node: any): any[] => node == null || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(elements) : [node, ...elements(node.props?.children)];
 
-  it("holds its rows, top to bottom: the bar's (X, logo with the word, T237), Projects (T237), Work board (T153), Releases, Metrics (T182), Usage and Notifications (T237), Theme, Version", () => {
+  it("holds its rows, top to bottom: the bar's (X, logo with the word, T237), Projects (T237), Metrics (T182), Usage and Notifications (T237), Theme, Version; no Work board or Releases (T541)", () => {
     const html = rows();
-    expect([...html.matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1])).toEqual(["top", "projects", "work", "releases", "metrics", "usage", "notify", "theme", "version"]);
+    expect([...html.matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1])).toEqual(["top", "projects", "metrics", "usage", "notify", "theme", "version"]);
     expect(html).toMatch(/data-menu-row="top"[\s\S]*class="[^"]*\blogo\b[\s\S]*Ringmaster/);
     expect(html).not.toMatch(/workers|harness|updated/i);
   });
@@ -63,35 +64,11 @@ describe("the phone's menu (T149, D-T112)", () => {
     const html = rows();
     for (const m of html.matchAll(/<[a-z]+ [^>]*data-menu-row="[a-z]+"[^>]*>/g)) expect(m[0]).toMatch(/min-h-11|h-\[52px\]/);
   });
-  it("Releases is a button named as the … named it, with the next-release pill", () => {
-    const html = rows();
-    expect(html).toMatch(/<button[^>]*aria-label="Releases, 3 unreleased"[^>]*data-menu-row="releases"|<button[^>]*data-menu-row="releases"[^>]*aria-label="Releases, 3 unreleased"/);
-    expect(html).toMatch(/data-menu-row="releases"[\s\S]*Releases[\s\S]*data-pill/);
-  });
-  it("pressing Releases calls onReleases (the phone switches to the Releases tab and closes the menu)", () => {
-    let pressed = 0;
-    const tree = MenuRows(props({ onReleases: () => { pressed++; } }));
-    const button = elements(tree).find(e => e.props?.["data-menu-row"] === "releases");
-    expect(button.type).toBe("button");
-    button.props.onClick();
-    expect(pressed).toBe(1);
-  });
-  it("Work board is a button like Releases (T153): body type, full width, left aligned, at least 44 px, named as desktop's tab", () => {
-    const html = rows();
-    const work = html.match(/<button [^>]*data-menu-row="work"[^>]*>([\s\S]*?)<\/button>/)!;
-    const releases = html.match(/<button [^>]*data-menu-row="releases"[^>]*>/)![0];
-    const cls = (tag: string) => tag.match(/class="([^"]*)"/)![1];
-    expect(cls(work[0])).toBe(cls(releases));
-    for (const c of ["type-body", "text-left", "min-h-11", "w-full"]) expect(cls(work[0]).split(" ")).toContain(c);
-    expect(work[1]).toBe("<span>Work board</span>");
-  });
-  it("pressing Work board calls onWork (the phone shows the work board and closes the menu)", () => {
-    let pressed = 0;
-    const tree = MenuRows(props({ onWork: () => { pressed++; } }));
-    const button = elements(tree).find(e => e.props?.["data-menu-row"] === "work");
-    expect(button.type).toBe("button");
-    button.props.onClick();
-    expect(pressed).toBe(1);
+  it("Metrics is a button (T153's row): body type, full width, left aligned, at least 44 px, named as desktop's tab", () => {
+    const metrics = rows().match(/<button [^>]*data-menu-row="metrics"[^>]*>([\s\S]*?)<\/button>/)!;
+    const cls = metrics[0].match(/class="([^"]*)"/)![1];
+    for (const c of ["type-body", "text-left", "min-h-11", "w-full"]) expect(cls.split(" ")).toContain(c);
+    expect(metrics[1]).toBe("<span>Metrics</span>");
   });
   it("pressing Metrics calls onMetrics (T182: the phone shows the Metrics view and closes the menu)", () => {
     let pressed = 0;
@@ -111,8 +88,7 @@ describe("the phone's menu (T149, D-T112)", () => {
     const at = (s: string) => html.indexOf(s);
     expect(at('data-menu-row="top"')).toBeLessThan(at("data-menu-divider"));
     expect(at("data-menu-divider")).toBeLessThan(at('data-menu-row="projects"'));
-    expect(at('data-menu-row="projects"')).toBeLessThan(at('data-menu-row="work"'));
-    expect(at('data-menu-row="work"')).toBeLessThan(at('data-menu-row="releases"'));
+    expect(at('data-menu-row="projects"')).toBeLessThan(at('data-menu-row="metrics"'));
     // the drawer's row gap above and below it: no margin of its own
     expect(div).not.toMatch(/\bm[ty]?-/);
   });
@@ -251,7 +227,7 @@ describe("its motion (T240: it drops down, the X above it; T226: its rows cascad
   const shown = (i: number) => (ROW.shown as (i: number) => { opacity: number; x: number; transition: Record<string, number> })(i);
   /** when the row at step i starts on open, in ms */
   const start = (i: number) => Math.round(shown(i).transition.delay! * 1000);
-  const props = { release: "v0.8.0", releasesName: "Releases", pill: null, themeButton: null, onReleases: () => {}, onWork: () => {}, onMetrics: () => {},
+  const props = { release: "v0.8.0", themeButton: null, onMetrics: () => {},
     projects: [], current: "ringmaster", usage: null, bell: null, view: "main" as const, onView: () => {}, onPick: () => {} };
   const flat = (node: any): any[] => node == null || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(flat) : [node, ...flat(node.props?.children)];
 
@@ -316,7 +292,7 @@ describe("its motion (T240: it drops down, the X above it; T226: its rows cascad
   });
   it("the rows' steps run top to bottom, the divider with the bar's row, and each row starts hidden and leaves on gone", () => {
     const rows = flat(MenuRows({ ...props, variants: ROW })).filter(e => e.props?.["data-menu-row"] || e.props?.["data-menu-divider"]);
-    expect(rows.map(e => [e.props["data-menu-row"] ?? "divider", e.props.custom])).toEqual([["top", 0], ["divider", 0], ["projects", 1], ["work", 2], ["releases", 3], ["metrics", 4], ["usage", 5], ["notify", 6], ["theme", 7], ["version", 8]]);
+    expect(rows.map(e => [e.props["data-menu-row"] ?? "divider", e.props.custom])).toEqual([["top", 0], ["divider", 0], ["projects", 1], ["metrics", 2], ["usage", 3], ["notify", 4], ["theme", 5], ["version", 6]]);
     for (const e of rows) expect(e.props).toMatchObject({ initial: "hidden", animate: "shown", exit: "gone", variants: ROW });
   });
   it("closing, the rows leave together and quickly: contentOut, no delay, no stagger", () => {

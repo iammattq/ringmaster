@@ -16,6 +16,11 @@
 // length. The blur is a fixed layer over that same box with backdrop-filter, masked to the band alone.
 // Reduce Motion: no wipe and no blur: the boards cross-fade quickly (duration.quick each way), and the loader is the
 // still ring.
+//
+// T537: the same wipe between the board's views (Idea, Project, Metrics). A view is there at once, so a local switch
+// (useViewWipe) has no loader: the wipe-out ends straight into the wipe-in; turning back and retargeting are the
+// project switch's. And the wipe can be held to an `area` smaller than the window under the bar (the panes right of the
+// Ideas list): the gradient and the blurred band are laid on that box, and only what the wrapper holds is masked.
 import { duration, ease } from '@levain/tokens';
 import { animate, cubicBezier, useMotionValue, useReducedMotion } from 'framer-motion';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -44,12 +49,14 @@ export const BLUR_PX = 8;
  * - retreat: a new pick caught mid wipe-in: it turns back to clear the area, then waits as `out` would.
  */
 export type Phase = 'idle' | 'out' | 'back' | 'loader' | 'in' | 'retreat';
-type Named = { project: { name: string } };
+/** What a wipe is keyed on: a board (its project's name), or a plain name (a view's: useViewWipe). */
+type Named = { project: { name: string } } | string;
+const nameOf = (s: Named) => (typeof s === 'string' ? s : s.project.name);
 export type WipeState<S extends Named> = { phase: Phase; shown: S; loaderAt: number | null };
 /** What the board says now: its live state, the project a switch is on its way to (api.ts `switching`), the clock. */
 export type WipeInput<S extends Named> = { live: S; switching: string | null; now: number };
 
-const same = <S extends Named>(a: S, b: S) => a.project.name === b.project.name;
+const same = <S extends Named>(a: S, b: S) => nameOf(a) === nameOf(b);
 
 export const startWipe = <S extends Named>(live: S): WipeState<S> => ({ phase: 'idle', shown: live, loaderAt: null });
 
@@ -134,19 +141,54 @@ export function useProjectWipe<S extends Named>(live: S, switching: string | nul
   return { phase: cur.phase, shown: cur.shown, ended };
 }
 
-type Box = { top: number; width: number; height: number };
+/**
+ * A local switch (T537: the board's views): what is wanted is there at once, so there is nothing to wait for and no
+ * loader. The same steps as a project switch, fed so: a pick is `switching` until the view shown is the one wanted, and
+ * a wipe's end always finds its board there. `held`: a project switch is under way; its wipe wins and the view's is
+ * dropped (the view wanted is simply the one shown).
+ */
+export function onLocalInput<V extends string>(w: WipeState<V>, want: V, held = false): WipeState<V> {
+  if (held) return w.phase === 'idle' && w.shown === want ? w : startWipe(want);
+  return onInput(w, { live: want, switching: want === w.shown ? null : want, now: 0 });
+}
+/** A local switch's wipe reached its end: out (or a wipe-in turned back) goes straight into the wipe-in of the view
+ *  wanted now; a wipe-in that ends on a view no longer wanted wipes out again. */
+export function onLocalEnd<V extends string>(w: WipeState<V>, want: V): WipeState<V> {
+  if ((w.phase === 'in' || w.phase === 'back') && want !== w.shown) return { phase: 'out', shown: w.shown, loaderAt: null };
+  return onEnd(w, { live: want, switching: null, now: 0 });
+}
+
+/** The view shown and its wipe's phase, from the view wanted. `held`: a project switch's wipe is running. */
+export function useViewWipe<V extends string>(want: V, held = false) {
+  const [w, setW] = useState(() => startWipe(want));
+  const latest = useRef(want);
+  latest.current = want;
+  // run in render, as the project's: the first frame after a pick is already the wipe's
+  const next = onLocalInput(w, want, held);
+  if (next !== w) setW(next);
+  const ended = (phase: Phase) => setW(x => (x.phase === phase ? onLocalEnd(x, latest.current) : x));
+  return { phase: next.phase, shown: next.shown, ended };
+}
+
+/** A box in the window's coordinates. */
+export type Box = { top: number; left: number; width: number; height: number };
 /** The visible part of the area under the bar, in the window's coordinates: from the bar's bottom to the window's. */
 function viewBox(bar: Element | null): Box {
   const top = Math.max(0, bar?.getBoundingClientRect().bottom ?? 0);
-  return { top, width: document.documentElement.clientWidth, height: Math.max(1, window.innerHeight - top) };
+  return { top, left: 0, width: document.documentElement.clientWidth, height: Math.max(1, window.innerHeight - top) };
 }
 
 /**
  * The area under the bar, wiped by `phase` (useProjectWipe's). `bar` is the bar above it (its bottom is the area's top).
  * The loader is drawn under the board's layer, in the cleared box's middle; as the new board wipes in, the loader is
  * masked the other way, so the board covers it as the edge passes.
+ * `area` (T537): the box the gradient and the blurred band are laid on, in the window's coordinates, in place of the
+ * window under the bar; what is outside the wrapper is never masked, blurred or dimmed.
  */
-export function ProjectWipe({ phase, ended, bar, className, children }: { phase: Phase; ended: (p: Phase) => void; bar: () => Element | null; className?: string; children: ReactNode }) {
+export function ProjectWipe({ phase, ended, bar, area: areaBox, className, children }: {
+  phase: Phase; ended: (p: Phase) => void; bar?: () => Element | null; area?: () => Box | null; className?: string; children: ReactNode;
+}) {
+  const boxNow = (): Box => areaBox?.() ?? viewBox(bar?.() ?? null);
   const reduce = !!useReducedMotion();
   const area = useRef<HTMLDivElement>(null), blur = useRef<HTMLDivElement>(null), loader = useRef<HTMLDivElement>(null);
   const p = useMotionValue(0);
@@ -175,9 +217,9 @@ export function ProjectWipe({ phase, ended, bar, className, children }: { phase:
       if (loader.current) loader.current.style.opacity = phase === 'in' || phase === 'retreat' ? String(1 - v) : '';
       return;
     }
-    const b = viewBox(bar()), r = el.getBoundingClientRect();
+    const b = boxNow(), r = el.getBoundingClientRect();
     const img = phase === 'loader' ? 'linear-gradient(transparent, transparent)' : boardMask(m, v);
-    const size = `${b.width}px ${b.height}px`, pos = `${-r.left}px ${b.top - r.top}px`;
+    const size = `${b.width}px ${b.height}px`, pos = `${b.left - r.left}px ${b.top - r.top}px`;
     s.maskImage = s.webkitMaskImage = img;
     s.maskSize = s.webkitMaskSize = size;
     s.maskPosition = s.webkitMaskPosition = pos;
@@ -191,7 +233,7 @@ export function ProjectWipe({ phase, ended, bar, className, children }: { phase:
 
   useLayoutEffect(() => {
     if (phase === 'idle') { last.current = phase; setBox(null); paint(); return; }
-    setBox(viewBox(bar()));
+    setBox(boxNow());
     const l = leg(phase);
     if (!l) { last.current = phase; paint(); return; }
     // a fresh wipe-out starts with the board whole; any other leg runs on from where the last one is. A leg changes the
@@ -210,7 +252,7 @@ export function ProjectWipe({ phase, ended, bar, className, children }: { phase:
   }, [phase, reduce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const on = phase !== 'idle';
-  const fixed = box ? { top: box.top, height: box.height, width: box.width } : undefined;
+  const fixed = box ? { top: box.top, left: box.left, height: box.height, width: box.width } : undefined;
   return (
     <>
       {/* the loader, under the board's layer, in the middle of the cleared box */}

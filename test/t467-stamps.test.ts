@@ -13,7 +13,7 @@ import { CORE, dir, env, data, write, read, state, lines } from "./helpers/agy-m
 describe("launchEvent", () => {
   const base = { codes: ["T1"], member: "eng1", branch: "t1-x", agent: "claude" };
   it("keeps each source; an unknown one reads default", () => {
-    for (const f of ["tier", "card", "pm", "recorded", "default"]) {
+    for (const f of ["tier", "card", "pm", "recorded", "default-opus", "default"]) {
       const e = launchEvent({ ...base, model: "opus", modelFrom: f, effort: "high", effortFrom: f, why: "x" }, () => {});
       expect(e).toMatchObject({ kind: "launched", codes: ["T1"], model: "opus", modelFrom: f, effort: "high", effortFrom: f });
     }
@@ -69,7 +69,7 @@ const card = (pick: Record<string, string> = {}) => write(data("taken.json"), [{
 const launches = () => lines(data("metrics/events.jsonl")).filter((e: { kind: string }) => e.kind === "launched");
 
 describe("ringmaster team stamps each launch", () => {
-  it("a card's pick is stamped card; no pick is default with model null", () => {
+  it("a card's pick is stamped card; no pick is Opus, stamped default-opus (T562)", () => {
     card({ model: "opus", effort: "high" });
     const r = team();
     expect(r.status, r.stderr).toBe(0);
@@ -77,7 +77,7 @@ describe("ringmaster team stamps each launch", () => {
     expect(launches()[0]).not.toHaveProperty("why");
     card({});
     expect(team().status).toBe(0);
-    expect(launches()[1]).toMatchObject({ model: null, modelFrom: "default", effort: null, effortFrom: "default" });
+    expect(launches()[1]).toMatchObject({ model: "opus", modelFrom: "default-opus", effort: null, effortFrom: "default" });
   });
   it("an S card opens on Sonnet, stamped tier", () => {
     card({ tier: "S" });
@@ -100,7 +100,7 @@ describe("ringmaster team stamps each launch", () => {
     card({});
     const r = team({ RESUME: "11111111-2222-3333-4444-555555555555" });
     expect(r.status, r.stderr).toBe(0);
-    expect(launches()).toEqual([expect.objectContaining({ codes: ["T467"], resume: true, modelFrom: "default" })]);
+    expect(launches()).toEqual([expect.objectContaining({ codes: ["T467"], resume: true, modelFrom: "default-opus" })]);
   });
   it("WAIT=1 stamps nothing", () => {
     card({});

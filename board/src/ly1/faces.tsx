@@ -3,28 +3,24 @@
 // where needed. Normal states are silent (an active agent's ring turns, nothing more); an exception's glyph carries
 // its colour (amber: waiting on you; red: blocked) and its supporting line says what's needed.
 // No expand-in-place (D236): a tap opens the card in its dialog, and an agent's details live there (AgentDetails).
-import { Button, formatSpan, Menu, RelativeTime, TextArea } from '@levain/ui-react';
-import { recipe } from '@levain/tokens';
-import { Ellipsis, Eye } from 'lucide-react';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { Button, formatSpan, Menu, RelativeTime, type StatusMarker } from '@levain/ui-react';
+import { Eye } from 'lucide-react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { BoardQuestion, BoardState, Category, Live, Person, Run, Study, Todo, Wait, Watch } from '../../../core/types';
 import { askOf } from '../../../core/board/asks.mjs';
 import { statusLine } from '../../../core/board/status-line.mjs';
-import { imagesOf, isSample, type Item, type Slot } from '../items';
+import { imagesOf, isCut, isSample, ItemIdea, type Item, type Slot } from '../items';
+import { ShapeContext } from './shape/context';
 import { originLine } from '../origins';
 import { tag } from '../model';
 import { silencedWord } from './SilenceActions';
 import { firstLine } from '../markdown';
-import { olderThan, secondsSince } from '../time';
-import { BrainstormCardIcon, StatusIcon, StudyCardIcon, type Status } from './status';
+import { secondsSince } from '../time';
+import { StatusIcon, type Status } from './status';
 import { PmContextBar } from './context';
-import { checksState, checksWords, onItSince, placeTip, STAGE_WORD, stageMeans, STAGES, tipRows, type StageOf } from './stageTip';
-import { ImageField, imagesWord } from './TodoDialog';
+import { onItSince } from './stageTip';
 import { allMerged, waitingFor, waitWord, type Waiting } from './waitingFor';
 import { lastOf } from '../apply.mjs';
-import { ThinkingMark } from './ThinkingMark';
 import { PrMark } from '../pr';
 import { pickTag } from './AddMenu';
 
@@ -56,138 +52,70 @@ export function Card({ id, i = 0, dim, onOpen, children }: { id?: string; i?: nu
     </article>
   );
 }
-/** A supporting line that marks a real change once: the new words stand at full strength, then settle. */
-function Line({ text }: { text: string }) {
-  const seen = useRef<string | null>(null);
-  const [fresh, setFresh] = useState(0);
-  useEffect(() => {
-    if (seen.current !== null && seen.current !== text) setFresh(f => f + 1);
-    seen.current = text;
-  }, [text]);
-  return <p key={fresh} className={'body' + (fresh ? ' is-fresh' : '')}>{text}</p>;
-}
-
 /** How long a press holds before it shows a status line in full on a touch screen. */
 const LONG_PRESS = 500;
-/**
- * A card's one status line (T510, core/board/status-line.mjs): under its title, one line, its words cut with an
- * ellipsis and its age kept whole at the end; the whole line on hover (its title) and, on a touch screen, a long press
- * (which then doesn't open the card). Its age counts on with the clock, a minute at a time. Nothing when the card has none.
- */
-export function StatusLine({ code, who, held, state }: { code?: string; who?: string; held?: string; state: Pick<BoardState, 'next' | 'progress'> }) {
+/** A card's status line (T510, core/board/status-line.mjs) as it stands now: its age counts on with the clock, a minute
+ *  at a time. Null when the card has none. */
+export function useStatusLine({ code, who, held }: { code?: string; who?: string; held?: string }, state: Pick<BoardState, 'next' | 'progress'>) {
   const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(t); }, []);
+  return code ? statusLine({ code, who, held }, state, now) : null;
+}
+/**
+ * One line under a card's title (`.status-line`): its words cut with an ellipsis and its age kept whole at the end; the
+ * whole line on hover (its title) and, on a touch screen, a long press (which then doesn't open the card). `text`: the
+ * whole line in plain words, for the hover.
+ */
+export function CardLine({ lead, age, text, kind, phase }: { lead: ReactNode; age?: string; text: string; kind?: string; phase?: string }) {
   const [full, setFull] = useState(false);
   const timer = useRef<number>(undefined), pressed = useRef(false);
-  useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 30_000); return () => { window.clearInterval(t); window.clearTimeout(timer.current); }; }, []);
-  const line = code ? statusLine({ code, who, held }, state, now) : null;
-  if (!line) return null;
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   return (
-    <p className={'status-line' + (full ? ' full' : '')} data-status-line={line.kind} data-phase={line.phase} title={line.text}
+    <p className={'status-line' + (full ? ' full' : '')} data-status-line={kind ?? ''} data-phase={phase} title={text}
       onPointerDown={e => { if (e.pointerType !== 'mouse') { pressed.current = false; timer.current = window.setTimeout(() => { pressed.current = true; setFull(f => !f); }, LONG_PRESS); } }}
       onPointerUp={() => window.clearTimeout(timer.current)} onPointerCancel={() => window.clearTimeout(timer.current)} onPointerLeave={() => window.clearTimeout(timer.current)}
       onContextMenu={e => { if (pressed.current) e.preventDefault(); }}
       // the long press's own click: never the card's tap
       onClickCapture={e => { if (pressed.current) { pressed.current = false; e.stopPropagation(); } }}>
       {/* the words cut, never the age (T510 r1) */}
-      <span className="status-lead">{line.lead}</span>
-      {line.age && <span className="status-age">{' · ' + line.age}</span>}
+      <span className="status-lead">{lead}</span>
+      {age && <span className="status-age">{' · ' + age}</span>}
     </p>
+  );
+}
+/**
+ * A card's one status line (T510, core/board/status-line.mjs): under its title, one line, its words cut with an
+ * ellipsis and its age kept whole at the end; the whole line on hover (its title) and, on a touch screen, a long press
+ * (which then doesn't open the card). Its age counts on with the clock, a minute at a time. Nothing when the card has none.
+ */
+export function StatusLine({ code, who, held, state }: { code?: string; who?: string; held?: string; state: Pick<BoardState, 'next' | 'progress'> }) {
+  const line = useStatusLine({ code, who, held }, state);
+  return line ? <CardLine lead={line.lead} age={line.age} text={line.text} kind={line.kind} phase={line.phase} /> : null;
+}
+
+/**
+ * The kanban's card face (T540, the new shape), the same in all four columns, from the board's own card parts: the top
+ * line (`.meta`): the status glyph and the card's number at the left (`after`: a hidden member's Watch), at the right
+ * its idea's chip or "quick fix" (`chip`) and its planned version (no category: the card's dialog has it); the title, three lines at most; then
+ * one status line (`children`). The top line never wraps: the chip gives way first, then the right end cuts (kanban.css).
+ */
+export function KanbanFace({ status, word, icon, number, after, chip, version, title, children }: {
+  status: Status; word?: string; /** a glyph that isn't a status's (In review's eye), in its place */ icon?: ReactNode; number: ReactNode; after?: ReactNode; chip?: ReactNode; version?: string; title: string; children?: ReactNode
+}) {
+  return (
+    <>
+      <div className="meta kb-meta" data-kanban-face="">
+        <span className="kb-num">{icon ?? <StatusIcon status={status} label={word} />}<Lead>{number}</Lead></span>
+        {after}
+        <span className="right">{chip}<Version v={version} /></span>
+      </div>
+      <h3 className="title kb-title" data-card-title title={title}>{title}</h3>
+      {children}
+    </>
   );
 }
 
 /* ---------------- the faces ---------------- */
-
-/** A note (To do): its glyph, Note · T5, a quiet Queue and its age; the title. Content only: the caller gives it its card. */
-/** An idea's card: Note · T5, Queue (on hover), its age; the idea; "2 images" when it has some. Assessed (T99): while its
- *  assessment waits on the PM a quiet "Assessing…"; once answered, an "Assessed" link that opens the answer. */
-export function NoteFace({ t, onQueue, assessment, onAssessed }: { t: Todo; onQueue: () => void; assessment?: BoardQuestion; onAssessed?: (id: string) => void }) {
-  return (
-    <>
-      <Meta left={<><StatusIcon status="todo" /><Lead>Note</Lead> · {t.id}</>} right={<>
-        {/* its own press: never a tap on the card, never the start of a drag */}
-        <button type="button" className="text-action reveal" onClick={e => { e.stopPropagation(); onQueue(); }} onPointerDownCapture={e => e.stopPropagation()}>Queue</button>
-        <span><RelativeTime at={t.at} /></span>
-      </>} />
-      <h3 className="title" data-card-title>{t.text}</h3>
-      {/* its pictures live in the dialog (D241): the card says how many */}
-      {!!t.images?.length && <p className="line">{imagesWord(t.images)}</p>}
-      {assessment && <p className="line" data-assess={assessment.answer ? 'assessed' : 'assessing'}>{assessment.answer
-        // its own press, as Queue's: never a tap on the card, never the start of a drag
-        ? <button type="button" className="text-action" onClick={e => { e.stopPropagation(); onAssessed?.(assessment.id); }} onPointerDownCapture={e => e.stopPropagation()}>Assessed</button>
-        : <span className="assessing"><ThinkingMark />Assessing…</span>}</p>}
-    </>
-  );
-}
-
-/* ---------------- questions (T49) ---------------- */
-
-/** An unanswered question waits on the PM; past 15 minutes it shows amber, as a member's waiting question does. */
-export const questionLate = (q: BoardQuestion) => { const l = lastOf(q); return !l.answer && olderThan(l.at, 0.25); };
-/**
- * A question in the left column's Ask: its glyph, Question · Q3, its age; the question; Waiting until the PM answers it
- * (amber past 15 minutes), "Asking the PM" instead while the asker waits on the PM's reply (T444), then Answered; "2 images" when it has some (T80), as an idea's card says. A done one (its answer dismissed) is muted. In the archive (T69): Archived,
- * or Made into idea T80.
- */
-export function QuestionFace({ q }: { q: BoardQuestion }) {
-  // a thread (T105) reads as its last question: answered, or waiting on the response; "Writing an idea…" while the PM writes one
-  const late = questionLate(q), last = lastOf(q), replies = q.thread?.length ?? 0;
-  // the asker asking the PM on it (T444): "Asking the PM" where it would say Waiting
-  const state = q.archived ? 'archived' : q.writing ? 'writing' : last.answer ? 'answered' : q.asking ? 'asking' : 'waiting';
-  const wait = q.asking ? 'Asking the PM' : 'Waiting';
-  // a brainstorm (T339): Brainstorm · Q3, and the cards made from it so far
-  const made = q.brainstorm ? [q, ...(q.thread ?? [])].reduce((n, t) => n + (t.ideas?.length ?? 0) + (t.tasks?.length ?? 0), 0) : 0;
-  return (
-    <>
-      <Meta left={<>{q.brainstorm ? <BrainstormCardIcon label={last.answer ? 'Brainstorm, answered' : 'Brainstorm'} /> : <StatusIcon status={late ? 'you' : q.done || q.archived ? 'done' : 'ask'} label={late ? 'Waiting on the PM' : last.answer ? 'Answered' : 'Question'} />}<Lead>{q.brainstorm ? 'Brainstorm' : 'Question'}</Lead> · {q.id}</>} right={<span><RelativeTime at={q.at} /></span>} />
-      <h3 className="title" data-card-title>{q.text}</h3>
-      <p className="line" data-question-state={state}>{q.archived ? (q.closed ? 'Closed' : q.idea ? `Saved for later as ${q.idea}` : 'Archived') : q.writing ? <><ThinkingMark />Saving for later…</> : last.answer ? 'Answered' : late ? <span className="flag you"><ThinkingMark />{wait} <RelativeTime at={last.at} /></span> : <><ThinkingMark />{wait}</>}{replies > 0 && <> · {replies} {replies === 1 ? 'response' : 'responses'}</>}{made > 0 && <> · {made} made</>}</p>
-      {!!q.images?.length && <p className="line" data-question-images>{imagesWord(q.images.length)}</p>}
-      {q.brainstorm && <ConclusionLine q={q} />}
-    </>
-  );
-}
-
-/**
- * Whether an Ask thread folds to one line (T406 step 3): its last answer read (`read`, set as its dialog closed), or a
- * response sent after an answer and still waiting (the answer before it was read). A question with no answer yet, or
- * an answer not opened, shows whole.
- */
-export const askFolded = (q: BoardQuestion) => !q.brainstorm && (lastOf(q).answer ? !!q.read : (q.thread?.length ?? 0) > 0);
-
-/** An Ask thread folded to one line (T406 step 3): its glyph, the question's first line, and where it stands. */
-export function AskLine({ q }: { q: BoardQuestion }) {
-  const last = lastOf(q), late = questionLate(q);
-  return (
-    <span className="ask-line flex min-w-0 items-center gap-2xs" data-ask-line="">
-      <StatusIcon status={late ? 'you' : last.answer ? 'done' : 'ask'} label={late ? 'Waiting on the PM' : last.answer ? 'Read' : q.asking ? 'Asking the PM' : 'Waiting'} />
-      <span className="min-w-0 flex-1 truncate">{q.text.split('\n')[0]}</span>
-      <span className="shrink-0 text-[var(--color-text-faint)]">{last.answer ? 'Read' : <><ThinkingMark />{q.asking ? 'Asking the PM' : 'Waiting'}</>}</span>
-    </span>
-  );
-}
-
-/** A brainstorm's conclusion line (T406 step 2): the option the designer picked (and their notes), their own response
- *  marked as the pick, or what Close with conclusion wrote; a quiet "No conclusion yet" until there is one. */
-export function ConclusionLine({ q }: { q: BoardQuestion }) {
-  const c = q.conclusion?.text;
-  return c
-    ? <p className="body" data-conclusion="set"><span className="text-[var(--color-text-default)]">Conclusion:</span> {c}</p>
-    : <p className="body conclusion-none" data-conclusion="none">No conclusion yet</p>;
-}
-
-/** A study's card (T399): Study · its card when publish recorded one (no project: a board lists only its own, T403), its age; its title, and under it
- *  what it found (T400, its note) when noted. `menu`: the card's actions, at the top line's right; `link`: the title is
- *  the page's link (StudyCard). */
-export function StudyFace({ s, menu, link }: { s: Study; menu?: ReactNode; link?: ReactNode }) {
-  return (
-    <>
-      <Meta left={<><StudyCardIcon /><Lead>Study</Lead>{s.card && <> · <span data-study-card>{s.card}</span></>}</>} right={<><span><RelativeTime at={s.at} /></span>{menu}</>} />
-      <h3 className="title" data-card-title>{link ?? s.title}</h3>
-      {s.note && <p className="body" data-study-note>{s.note}</p>}
-      {(s.round || s.decided) && <p className="line" data-study-state>{studyState(s)}</p>}
-    </>
-  );
-}
 
 /** A study's state line (T406): "Round n" once Needs work has sent one back; decided, "Went ahead" (with the designer's
  *  words) or "Dropped: <reason>". */
@@ -196,100 +124,6 @@ export function studyState(s: Pick<Study, 'round' | 'decided'>) {
   if (!s.decided) return round;
   const how = s.decided.how === 'go' ? `Went ahead${s.decided.words ? `: ${s.decided.words}` : ''}` : `Dropped: ${s.decided.words ?? ''}`;
   return round ? `${how} · ${round}` : how;
-}
-
-/** A study's outcome (T406): what each button sends. Needs work's words go to the PM with its images; Go ahead's are
- *  optional (they go in decided.md); Drop's is a one-line reason. */
-export type StudyOutcome = 'needs-work' | 'go' | 'drop';
-const OUTCOMES: { value: StudyOutcome; label: string; box: string; send: string }[] = [
-  { value: 'needs-work', label: 'Needs work', box: 'What needs work (it goes to the team; the page is redone at the same address)', send: 'Send' },
-  { value: 'go', label: 'Go ahead', box: 'Your words, if any (they go in decided.md)', send: 'Go ahead' },
-  { value: 'drop', label: 'Drop', box: 'Why it’s dropped, in a line', send: 'Drop' },
-];
-/** A Drop reason's length at most (core/board/actions.mjs's REASON_MAX). */
-export const REASON_MAX = 200;
-
-/** What a study's menu makes (T400): the add menu's forms, prefilled with the study named and linked. */
-export type StudyMake = 'task' | 'brainstorm' | 'idea';
-const MAKES: { value: StudyMake; label: string }[] = [{ value: 'task', label: 'New task' }, { value: 'brainstorm', label: 'New brainstorm' }, { value: 'idea', label: 'New idea' }];
-
-/**
- * A study's card (T399, T400): its page's link (the title, stretched over the card, so a press anywhere opens the page in
- * a new tab) and its menu (levain Menu, a quiet ⋯ at the top line's right, after the time: the time's width never moves it): New task, New brainstorm, New idea, then
- * Archive, or Restore on an archived one.
- */
-export function StudyCard({ s, i, onMake, onArchive, onRestore, onOutcome }: { s: Study; i: number; onMake: (make: StudyMake, s: Study) => void; onArchive: (name: string) => void; onRestore: (name: string) => void; onOutcome?: (how: StudyOutcome, s: Study, text: string, images: string[]) => Promise<boolean> }) {
-  // a decided study (T406) keeps its makes; Archive and Restore aren't its: Drop archived it, Go ahead keeps it readable
-  const items = [...MAKES, ...(s.decided ? [] : [s.archived ? { value: 'restore', label: 'Restore' } : { value: 'archive', label: 'Archive' }])];
-  const pick = (v: string) => {
-    if (v === 'archive') onArchive(s.name);
-    else if (v === 'restore') onRestore(s.name);
-    else onMake(v as StudyMake, s);
-  };
-  const menu = (
-    <Menu label={`${s.title}: actions`} items={items} onSelect={pick} placement="bottom" align="end"
-      trigger={p => (
-        <button type="button" {...p} className="study-menu reveal" data-study-menu={s.name} aria-label={`Actions for ${s.title}`} title="Actions">
-          <Ellipsis size={16} strokeWidth={1.75} aria-hidden />
-        </button>
-      )} />
-  );
-  return (
-    <div className={'card study-card' + (s.archived && !s.decided ? ' dim' : '')} data-study={s.name} style={{ '--i': i } as React.CSSProperties}>
-      <StudyFace s={s} menu={menu} link={(
-        <a href={s.url} target="_blank" rel="noreferrer" className="study-link" data-study-link={s.name}
-          aria-label={`${s.title}${s.archived ? ', archived' : ''}, opens in a new tab`}>{s.title}</a>
-      )} />
-      {onOutcome && !s.decided && !s.archived && <StudyOutcomes s={s} onOutcome={onOutcome} />}
-    </div>
-  );
-}
-
-/**
- * An open study's three buttons (T406): Needs work, Go ahead, Drop. A press opens its box under them (above the card's
- * stretched link): Needs work's notes with images (T396's ImageField, as on an answer), Go ahead's optional words, Drop's
- * one-line reason; its Send sends it. Pressed again, or Cancel, the box closes, its words kept until sent.
- */
-function StudyOutcomes({ s, onOutcome }: { s: Study; onOutcome: (how: StudyOutcome, s: Study, text: string, images: string[]) => Promise<boolean> }) {
-  const [open, setOpen] = useState<StudyOutcome | null>(null);
-  const [words, setWords] = useState<Record<StudyOutcome, string>>({ 'needs-work': '', go: '', drop: '' });
-  const [images, setImages] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false), [sending, setSending] = useState(false);
-  const o = OUTCOMES.find(x => x.value === open);
-  const text = open ? words[open] : '';
-  const line = open === 'drop' ? text.replace(/\s+/g, ' ').trim() : text.trim();
-  const tooLong = open === 'drop' && line.length > REASON_MAX;
-  const can = !!open && (open === 'go' || !!line) && !tooLong && !busy && !sending;
-  const send = async () => {
-    if (!open || !can) return;
-    setSending(true);
-    const ok = await onOutcome(open, s, line, open === 'needs-work' ? images : []);
-    setSending(false);
-    if (ok) { setWords(w => ({ ...w, [open]: '' })); if (open === 'needs-work') setImages([]); setOpen(null); }
-  };
-  return (
-    <div className="study-outcomes" data-study-outcomes={s.name}>
-      <div className="flex flex-wrap gap-3xs" role="group" aria-label={`${s.title}: outcome`}>
-        {OUTCOMES.map(b => (
-          <Button key={b.value} size="sm" variant={open === b.value ? 'primary' : 'outline'} aria-expanded={open === b.value}
-            data-study-outcome={b.value} onClick={() => setOpen(v => v === b.value ? null : b.value)}>{b.label}</Button>
-        ))}
-      </div>
-      {o && (
-        <div className="space-y-2xs pt-xs" data-study-box={o.value}>
-          <TextArea id={`study-${o.value}-${s.name}`} label={o.box} rows={2} value={text}
-            onChange={e => setWords(w => ({ ...w, [o.value]: e.target.value }))}
-            onKeyDown={e => { if (e.key === 'Enter' && (o.value === 'drop' || e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } }}
-            error={tooLong ? `A reason is one line of at most ${REASON_MAX} characters (this one is ${line.length})` : undefined} />
-          {o.value === 'needs-work' && <ImageField images={images} onImages={setImages} onBusy={setBusy} holds="An answer" />}
-          <div className="flex flex-wrap items-center gap-3xs">
-            <Button size="sm" variant="primary" disabled={!can} onClick={() => void send()} data-study-send={o.value}>{o.send}</Button>
-            <Button size="sm" variant="ghost" onClick={() => setOpen(null)}>Cancel</Button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
 }
 
 /** An answer in Your work (D241's one compact size): Answer · Q3; the question as its title; the answer's first line. */
@@ -307,90 +141,7 @@ export function AnswerFace({ q }: { q: BoardQuestion }) {
 
 /* ---------------- progression (D277, T33): a card's stage, from the server's harness facts ---------------- */
 
-export { STAGE_WORD } from './stageTip';
-/** "Building 2/3", "Checks failed", "For you": a stage in words. */
-export const stageWord = (s: StageOf) => STAGE_WORD[s.stage] + (s.stage === 'building' && s.step ? ` ${s.step}${s.steps ? '/' + s.steps : ''}` : s.stage === 'building' && s.steps ? ` 0/${s.steps}` : s.stage === 'checks' ? ` ${checksState(s)}` : '');
-/** The tooltip's hover delay, ms; focus (from the keyboard) and a tap show it at once. */
-const TIP_DELAY = 300;
-/**
- * A card's stage strip: seven pips, one per stage (Queued → Briefed → Building → Review → Checks → For you → Merged), those
- * reached drawn in, then the stage in words, in the stage's colour (T52, board.css). `code` labels it when a card
- * carries several. It's a button for its tooltip (the seven stages, the current one marked, what it means): after a
- * short hover, at once on keyboard focus or a tap; it closes on leave, blur, a press elsewhere or Escape. A press on it
- * never opens its card or starts a drag. The tooltip lives on the body, fixed, so no card clips it; Reduce Motion fades it only.
- */
-export function Strip({ s, code }: { s: StageOf; code?: string }) {
-  const reduce = useReducedMotion();
-  const at = STAGES.indexOf(s.stage), word = stageWord(s);
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ left: number; top: number; side: 'below' | 'above' }>();
-  const button = useRef<HTMLButtonElement>(null), tip = useRef<HTMLDivElement>(null);
-  const timer = useRef<number>(undefined), pointer = useRef('');
-  const id = useId();
-  const wait = () => window.clearTimeout(timer.current);
-  const show = () => { wait(); setOpen(true); };
-  const hide = () => { wait(); setOpen(false); };
-  useEffect(() => wait, []);
-  // placed under the strip (above it near the window's foot), kept in place through a scroll or a resize
-  useLayoutEffect(() => {
-    if (!open) { setPos(undefined); return; }
-    const place = () => {
-      const a = button.current?.getBoundingClientRect(), t = tip.current;
-      if (a && t) setPos(placeTip(a, { width: t.offsetWidth, height: t.offsetHeight }, { width: window.innerWidth, height: window.innerHeight }));
-    };
-    place();
-    window.addEventListener('scroll', place, true); window.addEventListener('resize', place);
-    return () => { window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); };
-  }, [open]);
-  // a press elsewhere, or Escape anywhere, closes it
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: PointerEvent) => { if (!button.current?.contains(e.target as Node) && !tip.current?.contains(e.target as Node)) hide(); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); hide(); } };
-    document.addEventListener('pointerdown', down, true); document.addEventListener('keydown', key, true);
-    return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key, true); };
-  }, [open]);
-  // Checks says its state once, in full ("Checks failed: test suite"); every other stage its word
-  const label = `${code ? code + ' ' : ''}stage: ${checksWords(s) || word} (${STAGES.map(x => STAGE_WORD[x]).join(', ')})`;
-  return (
-    <>
-      <button ref={button} type="button" className="strip" data-stage={s.stage} data-checks={checksState(s) || undefined} aria-label={label} aria-describedby={open ? id : undefined}
-        // its own press: never the card's tap, never the start of a drag
-        onPointerDown={e => { pointer.current = e.pointerType; e.stopPropagation(); }}
-        onPointerEnter={e => { if (e.pointerType === 'mouse') { wait(); timer.current = window.setTimeout(show, TIP_DELAY); } }}
-        onPointerLeave={e => { if (e.pointerType === 'mouse') hide(); }}
-        onFocus={e => { if (e.currentTarget.matches(':focus-visible')) show(); }}
-        onBlur={hide}
-        onClick={e => {
-          e.stopPropagation();
-          // a tap or a key toggles it; a mouse click shows it now, without the wait
-          if (e.detail === 0 || pointer.current === 'touch' || pointer.current === 'pen') setOpen(o => !o); else show();
-          pointer.current = '';
-        }}>
-        <span className="pips" aria-hidden>{STAGES.map((x, i) => <i key={x} data-on={i < at ? '' : undefined} data-at={i === at ? '' : undefined} />)}</span>
-        <span aria-hidden>{code && <span className="code">{code} </span>}<span className="word">{word}</span></span>
-      </button>
-      {createPortal(
-        <AnimatePresence>
-          {open && (
-            <motion.div key="tip" ref={tip} id={id} role="tooltip" className="stage-tip" data-stage={s.stage} data-checks={checksState(s) || undefined} data-side={pos?.side}
-              style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? undefined : 'hidden' }}
-              // a portal's events still reach the card through React: a tap on the tooltip never opens it
-              onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}
-              initial={{ opacity: 0, y: reduce ? 0 : pos?.side === 'above' ? 4 : -4 }} animate={{ opacity: 1, y: 0, transition: recipe.quick }}
-              exit={{ opacity: 0, transition: recipe.contentOut }}>
-              <ol>{tipRows(s).map(r => <li key={r.stage} data-state={r.state} aria-current={r.state === 'now' ? 'step' : undefined}><i aria-hidden />{r.text}</li>)}</ol>
-              <p>{stageMeans(s)}</p>
-            </motion.div>
-          )}
-        </AnimatePresence>,
-        document.body,
-      )}
-    </>
-  );
-}
 
-/** A Queued line: PM · T6, its age (and its planned release, T44); the title; its stage strip; why it waits: a hold's reason, else Next up. Content only. */
 /** The release a card's work is planned into (T44): a small tag at the right of its top line. */
 const Version = ({ v }: { v?: string }) => (v ? <span className="ver" data-version={v} title={`Planned for ${v}`}>{v}</span> : null);
 
@@ -410,8 +161,17 @@ export function CategoryLabel({ value, list, onPick }: { value?: string; list: C
       )} />
   );
 }
-/** A card's category label and its change, as a card face takes it (T213). */
-export type CategoryPick = { list: Category[]; onPick?: (name: string) => void };
+/** A card's category in its dialog's markers (D-T464: it stays visible and changeable; T540's kanban face leaves it to the
+ *  dialog; T541): the menu that changes it on a queued card (`queued`) or an open taken one, plain on a merged or
+ *  hand-assigned one, none when that has none, and none on a server before categories. */
+export function categoryMarker(state: Pick<BoardState, 'categories' | 'progress'>, id: string | undefined, pick: (id: string) => (name: string) => void, queued?: Todo): StatusMarker[] {
+  const cats = state.categories;
+  if (!cats || !id) return [];
+  const value = queued ? queued.category : cats.of[id];
+  const open = !!queued || ((cats.open ?? []).includes(id) && state.progress?.stages?.[id]?.stage !== 'merged');
+  if (!open && !value) return [];
+  return [{ label: <span data-dialog-category=""><CategoryLabel value={value} list={cats.list} onPick={open ? pick(id) : undefined} /></span> }];
+}
 
 /** A Queued card's number as its ticket dialog shows it (T407, T408): "· <pick>" after it when non-default. */
 export const ticketNumber = (t: Todo) => {
@@ -419,30 +179,18 @@ export const ticketNumber = (t: Todo) => {
   return pick ? `${t.id} · ${pick}` : t.id;
 };
 
-export const TicketFace = ({ t, stage, version, waits, onOpenCard, category }: { t: Todo; stage?: StageOf; version?: string; waits?: Waiting[]; onOpenCard?: (id: string) => (() => void) | undefined; category?: CategoryPick }) => {
+/** A Queued card, the kanban's face (T540, KanbanFace): the number, `chip` (the card's idea chip or "quick fix") and the
+ *  version on the top line (the category is the dialog's), the title, and one line: a held card's "Waiting:
+ *  <reason>" (T510, from `state`), "Next up" on the first ready card (`first`), none on the rest. */
+export const TicketFace = ({ t, version, chip = null, first, state }: { t: Todo; version?: string; chip?: ReactNode; first?: boolean; state?: Pick<BoardState, 'next' | 'progress'> }) => {
   const pick = pickTag(t);
+  const tag = pick ? (t.agent === 'agy' ? <span data-card-agent="agy"> · {pick}</span> : <span data-card-pick=""> · {pick}</span>) : null;
   return (
-    <>
-      <Meta left={<><StatusIcon status="queued" /><Lead>PM</Lead> · {t.id}{pick ? (t.agent === 'agy' ? <span data-card-agent="agy"> · {pick}</span> : <span data-card-pick=""> · {pick}</span>) : null}{isSample(t) ? ' · sample' : ''}</>} right={<>{category && <CategoryLabel value={t.category} {...category} />}<Version v={version} /><span><RelativeTime at={t.at} /></span></>} />
-      <h3 className="title" data-card-title>{t.text}</h3>
-      {stage && <Strip s={stage} />}
-      {t.hold ? <Held reason={t.hold.reason} waits={waits} onOpenCard={onOpenCard} /> : <p className="line">Next up</p>}
-    </>
+    <KanbanFace status="queued" number={<>{t.id}{tag}{isSample(t) ? ' · sample' : ''}</>} chip={chip} version={version} title={t.text}>
+      {t.hold ? state && <StatusLine code={t.id} state={state} /> : first ? <CardLine lead="Next up" text="Next up" kind="next" /> : null}
+    </KanbanFace>
   );
 };
-
-/**
- * A held card's footer (T147): one inset box under the strip, so the stage, what the card waits for and why read as
- * three things. Its label ("Waiting for", or "Waiting" for an old hold that names no card) carries the hold's blue; the
- * chips (T116) on their own row; then the reason, smaller and muted.
- */
-const Held = ({ reason, waits, onOpenCard }: { reason: string; waits?: Waiting[]; onOpenCard?: (id: string) => (() => void) | undefined }) => (
-  <div className="held" data-hold-box="">
-    <p className="held-label flag waiting" data-hold-label="">{waits?.length ? 'Waiting for' : 'Waiting'}</p>
-    {waits?.length ? <WaitsLine waits={waits} onOpenCard={onOpenCard} /> : null}
-    <p className="held-reason" data-reason="">{reason}</p>
-  </div>
-);
 
 /** The chip a member's wait names (T187): who or what it waits on; none for a blocker or a plain park. */
 const waitChip = (w: Wait): string => (w.kind === 'question' || w.kind === 'pc' ? w.to ?? '' : w.kind === 'you' ? 'you' : w.kind === 'project' ? w.project ?? '' : '');
@@ -494,26 +242,46 @@ function WaitsLine({ waits, onOpenCard }: { waits: Waiting[]; onOpenCard?: (id: 
   );
 }
 
-/** The tiers' names (T104, core/tiers.mjs), for the mark's tooltip. */
-const TIER_NAMES: Record<string, string> = { S: 'Small fix', V: 'Visible change: a look', L: 'Logic: a merge decide', H: 'Harness' };
+/** A card's member, for the kanban's face (T540): the member itself, and Watch when it runs hidden. */
+export type CardMember = { a: Agent; onWatch?: () => void };
 
 /**
- * A card that has started (D286) and no member's card carries yet (T127): who has it (PM until a member opens it) · its
- * code, its tier (T104: S, V, L or H, set when it was taken), its age; the title; its stage strip.
+ * A card being built, the kanban's face (T540), one per card being built (Q7), with `chip` (its idea chip or "quick
+ * fix"): the glyph is its member's ring (turning, still, silent, amber, red; the list glyph while no member
+ * has it), then its number, a hidden member's Watch, the chip and the version; the title; one line: what
+ * an exception needs (waiting on you, blocked, its lead words in the status colour), else T510's status line.
  */
-export const StartedFace = ({ t, stage, category, state }: { t: { id: string; text: string; at: string; tier?: string }; stage?: StageOf; category?: CategoryPick & { value?: string }; state?: Pick<BoardState, 'next' | 'progress'> }) => (
-  <>
-    <Meta left={<><StatusIcon status="queued" label="Started" /><Lead>{stage?.who ?? 'PM'}</Lead> · {t.id}{t.tier ? <> · <span className="tier" data-tier={t.tier} title={TIER_NAMES[t.tier] ?? t.tier}>{t.tier}</span></> : null}</>} right={<>{category && <CategoryLabel {...category} />}<span><RelativeTime at={t.at} /></span></>} />
-    <h3 className="title" data-card-title>{t.text}</h3>
-    {state && <StatusLine code={t.id} state={state} />}
-    {stage && <Strip s={stage} />}
-  </>
-);
+export const StartedFace = ({ t, state, chip = null, member, version }: { t: { id: string; text: string }; state?: Pick<BoardState, 'next' | 'progress'>; chip?: ReactNode; member?: CardMember; version?: string }) => {
+  const a = member?.a;
+  return (
+    <KanbanFace status={a ? agentStatus(a) : 'queued'} word={a ? `${a.who}: ${agentWord(a)}` : 'Started'} number={t.id} chip={chip} version={version} title={t.text}
+      after={a && member?.onWatch && <WatchButton who={a.who} onWatch={member.onWatch} icon />}>
+      {!state ? null : a ? <MemberLine a={a} code={t.id} state={state} /> : <StatusLine code={t.id} state={state} />}
+    </KanbanFace>
+  );
+};
 
-/** In progress's own card for a started card no member carries (T127): who has it (PM until a member opens it) · its
- *  code and tier, its age; the title; its stage strip. Nothing to open: its dialog is its member's, once one carries it. */
-export function AloneCard({ t, stage, i, category, state }: { t: { id: string; text: string; at: string; tier?: string }; stage?: StageOf; i: number; category?: CategoryPick & { value?: string }; state?: Pick<BoardState, 'next' | 'progress'> }) {
-  return <article className="card" data-id={t.id} data-alone={t.id} style={{ '--i': i } as React.CSSProperties}><StartedFace t={t} stage={stage} category={category} state={state} /></article>;
+/**
+ * A member's card's one line on the kanban's face (T540): an exception says what it needs, its lead words in the
+ * status colour as today's member card has them (waiting on you: "Asked 5 min ago: …" or "At a permission prompt";
+ * blocked: "Blocked 3 min: …"); compacting says so; else T510's status line ("eng1 · step 2: the card face · 4 min ago",
+ * "eng3 · no word for 40 min · …"), and with no line to read the member's latest word.
+ */
+export function MemberLine({ a, code, state }: { a: Agent; code?: string; state: Pick<BoardState, 'next' | 'progress'> }) {
+  const line = useStatusLine({ code, who: a.who, held: a.parked || undefined }, state);
+  if (a.waiting) {
+    const asked = a.line?.kind === 'question';
+    return <CardLine kind="you" text={asked ? `Asked: ${a.line!.text}` : 'At a permission prompt'}
+      lead={asked ? <><span className="flag you">Asked <RelativeTime at={a.line!.at} /> ago</span>: {a.line!.text}</> : <span className="flag you">At a permission prompt</span>} />;
+  }
+  if (a.blocked && a.line) {
+    const why = a.line.text.replace(/^[a-z0-9/._-]+:\s*/i, '');
+    return <CardLine kind="blocked" text={`Blocked: ${why}`} lead={<><span className="flag blocked">Blocked <RelativeTime at={a.line.at} /></span>: {why}</>} />;
+  }
+  if (a.compacting) return <CardLine kind="compacting" text={`${a.who} · ${COMPACTING}`} lead={`${a.who} · ${COMPACTING}`} />;
+  if (line) return <CardLine lead={line.lead} age={line.age} text={line.text} kind={line.kind} phase={line.phase} />;
+  const word = a.line && a.line.kind !== 'done' && a.line.kind !== 'answer' ? a.line.text.replace(/^[A-Z]+\d+ /, '') : agentWord(a);
+  return <CardLine kind="member" text={`${a.who} · ${word}`} lead={`${a.who} · ${word}`} />;
 }
 
 /** A line on a team member's own list, folded into Queued: dimmed. */
@@ -557,9 +325,12 @@ export function ItemFace({ it }: { it: Item }) {
   const from = originLine(it.origins);
   // a merge card's PR (T321): its number and checks, quietly
   const pr = it.kind === 'decide' ? it.d.pr : it.kind === 'look' ? it.l.pr : undefined;
+  const mark = blocks ?? (pr ? <PrMark pr={pr} /> : null);
+  // its idea, at the right of its top line (T539: the new shape only): the chip, "quick fix", nothing for the release Cut
+  const chip = useContext(ShapeContext) && !isCut(it) ? <ItemIdea it={it} /> : null;
   return (
     <>
-      <Meta left={<><StatusIcon status={itemStatus(it)} /><Lead>{kind}</Lead> · {it.id}{sample ? ' · sample' : ''}</>} right={blocks ?? (pr ? <PrMark pr={pr} /> : null)} />
+      <Meta left={<><StatusIcon status={itemStatus(it)} /><Lead>{kind}</Lead> · {it.id}{sample ? ' · sample' : ''}</>} right={mark || chip ? <>{mark}{chip}</> : null} />
       <h3 className="title" data-card-title>{it.title}</h3>
       {from ? <p className="line" data-origin-line>{from}</p> : <p className="line">{line || '\u00a0'}</p>}
     </>
@@ -659,45 +430,11 @@ export const agentWord = (a: Agent) =>
  * 18 px; positioned, so its lower edge (over the title) still takes the tap. A button, so the card's tap passes it by.
  * The PM's strip has it too (T346), after its vitals.
  */
-export const WatchButton = ({ who, onWatch }: { who: string; onWatch: () => void }) => (
+export const WatchButton = ({ who, onWatch, icon }: { who: string; onWatch: () => void; /** the eye alone (T540: the kanban's card, whose top line also holds the idea's chip) */ icon?: boolean }) => (
   <div className="relative flex-none" style={{ marginBlock: '-0.3125rem', marginRight: 'auto', alignSelf: 'center' }}>
-    <Button size="xs" variant="ghost" Icon={Eye} onClick={onWatch} data-watch-button aria-label={`Watch ${who}'s screen`}>Watch</Button>
+    <Button size="xs" variant="ghost" Icon={Eye} onClick={onWatch} data-watch-button aria-label={`Watch ${who}'s screen`} title={icon ? `Watch ${who}'s screen` : undefined}>{icon ? <span className="sr-only">Watch</span> : 'Watch'}</Button>
   </div>
 );
-
-/**
- * Someone in progress (a column card, D241: in full, at a glance): glyph, name · ticket, time on it / the title / one
- * line: what an exception needs (its lead words in the status colour), else the latest progress; then what it waits on,
- * in the Queued card's box (T187, WaitBox), in place of the exception's line. Sub-agents and the rest are in the dialog
- * (AgentDetails).
- */
-export function AgentFace({ a, state, onOpenCard, category, onWatch }: { a: Agent; state: Pick<BoardState, 'next' | 'progress' | 'silences'>; onOpenCard?: (id: string) => (() => void) | undefined; category?: CategoryPick & { value?: string }; onWatch?: () => void }) {
-  return (
-    <>
-      <Meta left={<><StatusIcon status={agentStatus(a)} label={agentWord(a)} /><Lead>{a.who}</Lead>{a.codes.map(c => ' · ' + c).join('')}</>}
-        after={onWatch && <WatchButton who={a.who} onWatch={onWatch} />} right={a.since || a.version || category ? <>{category && <CategoryLabel {...category} />}<Version v={a.version} />{a.since && <span><RelativeTime at={a.since} /></span>}</> : null} />
-      <h3 className="title" data-card-title>{a.title}</h3>
-      {/* the card's status line (T510): who, what step, started or finished, how long; it says what the latest progress line did */}
-      {!a.pm && <StatusLine code={a.ticket} who={a.who} held={a.parked || undefined} state={state} />}
-      {a.stages.map(x => <Strip key={x.code} s={x.s} code={a.stages.length > 1 ? x.code : undefined} />)}
-      {a.compacting ? <p className="body" data-compacting="">{COMPACTING}</p>
-        : !a.waiting && !a.blocked && !a.asked && a.line && a.line.kind !== 'done' && a.line.kind !== 'answer' && !(!a.pm && statusLine({ code: a.ticket, who: a.who, held: a.parked || undefined }, state)) && <Line text={a.line.text.replace(/^[A-Z]+\d+ /, '')} />}
-      {a.codex && <p className="type-caption text-[var(--color-text-muted)]" data-codex="">{a.codex}</p>}
-      {a.allowance && <p className="type-caption text-[var(--color-text-muted)]" data-allowance="">{a.allowance}</p>}
-      {a.wait ? <WaitBox wait={a.wait} state={state} silenced={a.wait.key ? state.silences?.[a.wait.key] : undefined} onOpenCard={onOpenCard} /> : <>
-      {a.waiting && (
-        <p className="body">{a.line?.kind === 'question' ? <><span className="flag you">Asked <RelativeTime at={a.line.at} /> ago</span>: {a.line.text}</> : 'At a permission prompt'}</p>
-      )}
-      {a.blocked && a.line && (
-        <p className="body"><span className="flag blocked">Blocked <RelativeTime at={a.line.at} /></span>: {a.line.text.replace(/^[a-z0-9/._-]+:\s*/i, '')}</p>
-      )}
-      {a.asked && a.line && (
-        <p className="body"><span className="flag">Asked the PM <RelativeTime at={a.line.at} /> ago</span>: {a.line.text}</p>
-      )}
-      </>}
-    </>
-  );
-}
 
 /** An agent's details, in its dialog: status, last edit, progress, time on it, tokens, branch, commit and files, next, sub-agents. */
 export function AgentDetails({ a }: { a: Agent }) {
@@ -717,6 +454,10 @@ export function AgentDetails({ a }: { a: Agent }) {
     ...(a.tree?.branch || a.w?.branch ? [['Branch', <span className="mono">{a.tree?.branch ?? a.w?.branch}</span>] as [string, ReactNode]] : []),
     ...(a.tree ? [['Commit', <>{a.tree.subject} · <N><RelativeTime at={a.tree.commitAt * 1000} /></N>{a.tree.dirty ? <> · <N>{a.tree.dirty}</N> files changed</> : null}</>] as [string, ReactNode]] : []),
     ...(a.proc && a.proc.n > 0 ? [['Running', <><N>{a.proc.n}</N>, the oldest <N><RelativeTime at={(a.nowS - a.proc.secs) * 1000} /></N></>] as [string, ReactNode]] : []),
+    // the card's Codex runs or the limit's reset, and the member's allowance (T540: they were lines on the member's card;
+    // the kanban's face has one line, so they are here)
+    ...(a.codex ? [['Codex', <span data-codex="">{a.codex.replace(/^Codex limit: /, 'Limit: ').replace(/^Codex /, '')}</span>] as [string, ReactNode]] : []),
+    ...(a.allowance ? [['Allowance', <span data-allowance="">{a.allowance.replace(/^Allowance: /, '')}</span>] as [string, ReactNode]] : []),
     ...(a.next > 0 ? [['Next', <><N>{a.next}</N> queued: {a.p.next!.join('; ')}</>] as [string, ReactNode]] : []),
     // the slots heavy jobs hold (T121): the PM's card lists every one, a member's its own
     ...(a.slots.length ? [[a.pm ? 'Held slots' : 'Held slot', <>{a.slots.map((x, i) => <span key={x.pid}>{i > 0 && ' · '}{a.pm && x.member ? `${x.member}: ` : ''}<span className="mono">{x.label}</span> ({x.kind ?? 'job'}, {x.machine === 'pc' ? 'PC' : 'laptop'}) <N><RelativeTime at={x.since} /></N></span>)}</>] as [string, ReactNode]] : []),

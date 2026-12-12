@@ -4,7 +4,7 @@
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FIT, fitFont, WatchPanel } from "../board/src/ly1/WatchPanel";
+import { FIT, fitFont, liveMember, storyTime, WatchPanel } from "../board/src/ly1/WatchPanel";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -87,6 +87,49 @@ describe("Watch (T289)", () => {
       expect(q("[data-watch-screen]")!.dataset.fit).toBe(String(fitFont(1087, 160, 0.6)));
       expect(q("[data-watch-screen] pre")!.style.fontSize).toBe("11.3px");
     } finally { cw.mockRestore(); rect.mockRestore(); }
+  });
+});
+
+describe("Watch on a card (T570)", () => {
+  const T = Date.now(), ago = (min: number) => new Date(T - min * 60_000).toISOString();
+  const building = { kind: "member", who: "eng2", lead: "eng2 building", at: ago(12) };
+  const reviewing = { kind: "pm", who: "PM", lead: "PM reviewing", at: ago(3), late: 20 };
+  const state = (holder: object, people: object = { eng2: { state: "active", alive: true } }, hidden = ["eng2"]) => ({ holders: { T5: holder }, watch: { people, runs: [] }, hidden }) as never;
+  const drawCard = (s: unknown) => act(async () => { root.render(createElement(WatchPanel, { member: null, card: "T5", state: s as never, onClose: () => {} })); });
+  it("its member's screen only while the member works on it: the card's holder, alive and running hidden", () => {
+    expect(liveMember("T5", state(building))).toBe("eng2");
+    expect(liveMember("T5", state(reviewing))).toBeNull();
+    expect(liveMember("T5", state(building, { eng2: { state: "stopped", alive: false } }))).toBeNull();
+    expect(liveMember("T5", state(building, undefined, []))).toBeNull();
+    expect(liveMember("T6", state(building))).toBeNull();
+  });
+  it("a working card shows the screen; once its member reports done, the story, and never the screen again", async () => {
+    await drawCard(state(building)); await tick(0);
+    expect(calls).toEqual(["GET /api/screen?member=eng2"]);
+    expect(q("[data-watch-card]")!.getAttribute("data-watch-shows")).toBe("screen");
+    expect(q("[data-holder]")!.textContent!.replace(/\u00a0/g, " ")).toBe("eng2 building · 12 min");
+    reply = { ok: true, id: "T5", lines: [{ at: ago(1), text: "Reported done: the holder line", by: "member" }, { at: ago(30), text: "eng2 started", by: "member" }] };
+    calls = [];
+    await drawCard(state(reviewing)); await tick(0);
+    expect(calls).toEqual(["GET /api/story?id=T5"]);
+    expect(q("[data-watch-screen]")).toBeNull();
+    expect(q("[data-holder]")!.textContent!.replace(/\u00a0/g, " ")).toBe("PM reviewing · 3 min");
+    expect([...document.querySelectorAll("[data-story] li .story-text")].map(e => e.textContent)).toEqual(["Reported done: the holder line", "eng2 started"]);
+    expect(document.querySelector("[data-story] time")!.getAttribute("datetime")).toBe(ago(1));
+    // read again while open; no screen read since
+    await tick(10_000);
+    expect(calls).toEqual(["GET /api/story?id=T5", "GET /api/story?id=T5"]);
+  });
+  it("a finished member that exited: the story", async () => {
+    reply = { ok: true, id: "T5", lines: [] };
+    await drawCard(state(building, { eng2: { state: "stopped", alive: false } })); await tick(0);
+    expect(calls).toEqual(["GET /api/story?id=T5"]);
+    expect(q("[data-story-empty]")).not.toBeNull();
+  });
+  it("a line's local time: the time today, the day too before", () => {
+    const now = new Date(2026, 11, 7, 15, 0);
+    expect(storyTime(new Date(2026, 11, 7, 9, 5).toISOString(), now)).toMatch(/09:05/);
+    expect(storyTime(new Date(2026, 11, 6, 9, 5).toISOString(), now)).toMatch(/(Dec 6|6 Dec), .*09:05/);
   });
 });
 

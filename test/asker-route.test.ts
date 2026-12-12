@@ -41,7 +41,7 @@ describe("a board question goes to the asker (T339)", () => {
   it("a new question: an asker job, no PM bell", () => {
     expect(mod.apply(root, { kind: "question", text: "where is T12?" })).toBe("");
     expect(bells()).toEqual([]);
-    expect(jobs).toEqual([{ id: "Q1", thread: "Q1", text: "Q1, the designer asks: where is T12?", images: [], brainstorm: false }]);
+    expect(jobs).toEqual([{ id: "Q1", thread: "Q1", text: "Q1, the designer asks: where is T12?", images: [], brainstorm: false, queued: expect.any(String) }]);
   });
   it("Respond: the response alone to resume the thread, the whole thread for a fresh one", () => {
     mod.apply(root, { kind: "question", text: "where is T12?" });

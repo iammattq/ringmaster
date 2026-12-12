@@ -4,10 +4,13 @@
 // thread scrolls inside the dialog's body and opens on its newest message. The reply box (levain's ChatInput) is pinned
 // under the actions while the thread can take a response (QuestionActions).
 // levain has no chat bubble or message list (levain-ds GAPS.md): built here from its tokens.
+// T538: the thread also sits in a pane (the new shape's idea chat, shape/IdeaChat.tsx). The list (ThreadList) and how it
+// keeps to its newest message (useFollow, given the box that scrolls) are apart from the dialog's body, so the dialog
+// and the pane draw the same thread.
 import { Button, ChatInput, TextArea, TextInput } from '@levain/ui-react';
 import { ExternalLink } from 'lucide-react';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { BoardConcept, BoardQuestion, BoardReview } from '../../../core/types';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import type { BoardConcept, BoardQuestion, BoardReview, IdeaEvent } from '../../../core/types';
 import { knowledgeUrl } from '../api';
 import { DialogBody } from '../dialog';
 import { Markdown } from '../markdown';
@@ -19,7 +22,8 @@ import { fits, Thumbs } from './TodoDialog';
 
 /** One message in the thread: the designer's (`you`) or the PM's; a PM turn not answered yet is `waiting` (its `text`, when
  *  any, the words streamed so far: T453). `label` names the left side when it isn't the PM (a card chat's "Host"). */
-export type Message = { key: string; from: 'you' | 'pm' | 'review' | 'concept'; at: string; text: string; images?: string[]; waiting?: boolean; label?: string
+export type Message = { key: string; from: 'you' | 'pm' | 'review' | 'concept' | 'event'; at: string; text: string; images?: string[]; waiting?: boolean; label?: string
+  /** something that happened to an idea (T538), drawn by the thread's host (ThreadList's `line`), never as a bubble */ event?: IdeaEvent
   /** a waiting turn whose answerer has asked the PM and waits on the reply (T444) */ asking?: boolean
   /** an answer's question (the thread's first, or the response it answers) */ of?: BoardQuestion
   /** a Brainstorm's Fable review (T507): its line in the thread, running or back */ review?: BoardReview
@@ -181,11 +185,16 @@ function ConceptLine({ m, save }: { m: Message; save?: SaveConcept }) {
   );
 }
 
+/** The waiting line: a role takes "the" (the PM, the Host); a model is named plainly ("Waiting for Opus…"). */
+export const waitingFor = (label = 'PM') => (/^(PM|Host)$/.test(label) ? `Waiting for the ${label}` : `Waiting for ${label}…`);
+
 export function Bubble({ m, respond, makes, task, saveConcept }: { m: Message; respond?: (text: string) => unknown; makes?: (m: Message) => ReactNode; task?: TaskOption; saveConcept?: SaveConcept }) {
   if (m.from === 'review') return <ReviewLine m={m} />;
   if (m.from === 'concept') return <ConceptLine m={m} save={saveConcept} />;
   if (m.from === 'you') return (
     <div className="ml-auto flex max-w-[85%] flex-col items-end gap-3xs" data-message="you" data-message-id={m.key}>
+      {/* the idea chat names both sides (T538); a dialog's thread names only the answerer */}
+      {m.label && <span className="type-caption pr-2xs font-medium text-[var(--color-text-muted)]">{m.label}</span>}
       <div className="space-y-xs rounded-[var(--radius-xl)] rounded-br-[var(--radius-xs)] bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-surface-elevated))] px-sm py-xs">
         <p className="type-body m-0 whitespace-pre-wrap text-[var(--color-text-default)]">{m.text}</p>
         <Thumbs images={m.images} />
@@ -201,7 +210,7 @@ export function Bubble({ m, respond, makes, task, saveConcept }: { m: Message; r
       </p>
       {/* a waiting turn shows the thinking mark until its first words arrive, then the words as they grow (T453) */}
       {m.waiting && !m.text
-        ? <p className="type-body-sm m-0 text-[var(--color-text-muted)]"><ThinkingMark />{m.asking ? 'Asking the PM' : `Waiting for the ${m.label ?? 'PM'}`}</p>
+        ? <p className="type-body-sm m-0 text-[var(--color-text-muted)]"><ThinkingMark />{m.asking ? 'Asking the PM' : waitingFor(m.label)}</p>
         : <div data-streaming={m.waiting || undefined}><Answer text={m.text} respond={m.waiting ? undefined : respond} task={task} /></div>}
       {!m.waiting && makes?.(m)}
     </div>
@@ -224,6 +233,69 @@ export function follows(atNewest: boolean, messages: Message[]) {
   return atNewest || messages.filter(m => !m.waiting).at(-1)?.from === 'you';
 }
 
+/** The messages that take a response: the thread's turns, a review (T507), a concept (T508) or an event (T538) aside. */
+const isTurn = (m: Message) => m.from === 'you' || m.from === 'pm';
+
+/**
+ * Keeps a thread at its newest message (T230; T538: for whichever box scrolls it, a dialog's body or the chat pane). It
+ * lands there when it opens and when `swap` changes (another idea: before the paint, so no scroll is seen), and stays
+ * there as messages arrive or images load, until the reader scrolls up; then a new message leaves the place alone
+ * (follows) and `behind` says there is something newer below. `toEnd` goes there.
+ */
+export function useFollow(list: RefObject<HTMLElement | null>, boxOf: (el: HTMLElement) => HTMLElement | null, messages: Message[], swap = '') {
+  const stick = useRef(true), top = useRef(0);
+  const [behind, setBehind] = useState(false);
+  const toEnd = () => {
+    const box = list.current && boxOf(list.current);
+    if (box) { box.scrollTop = box.scrollHeight; top.current = box.scrollTop; }
+    stick.current = true;
+    setBehind(false);
+  };
+  const last = messages.at(-1);
+  useLayoutEffect(() => { toEnd(); }, [swap]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a new message brings the newest into view only when the reader is there already or it's their own (follows)
+  useLayoutEffect(() => { if (follows(stick.current, messages)) toEnd(); else setBehind(true); }, [messages.length, last?.key, last?.waiting]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const el = list.current, box = el && boxOf(el);
+    if (!el || !box) return;
+    // the reader left the newest only by scrolling up from where the thread was put: its own scroll's event can land
+    // after the thread grew under it (a font, an image, the pane's height settling), which is not the reader leaving
+    const onScroll = () => {
+      stick.current = atNewest(box.scrollHeight, box.scrollTop, box.clientHeight) || (stick.current && box.scrollTop >= top.current - 1);
+      if (stick.current) { top.current = box.scrollTop; setBehind(false); }
+    };
+    box.addEventListener('scroll', onScroll, { passive: true });
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { if (stick.current) toEnd(); });
+    ro?.observe(el); ro?.observe(box);
+    return () => { box.removeEventListener('scroll', onScroll); ro?.disconnect(); };
+  }, [swap]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { behind, toEnd };
+}
+
+/** Whether a scrolling box rests on its newest message: within 24 px of its end. */
+export const atNewest = (scrollHeight: number, scrollTop: number, clientHeight: number) => scrollHeight - scrollTop - clientHeight < 24;
+
+/**
+ * The thread's messages, oldest first, as a list (T538: the dialog's body and the chat pane both hold it). `line` draws
+ * what a Bubble doesn't (the idea chat's events); `itemClass` adds to a message's row (its arrival).
+ */
+export function ThreadList({ messages, listRef, respond, makes, task, saveConcept, line, itemClass }: {
+  messages: Message[]; listRef?: RefObject<HTMLDivElement | null>; respond?: (text: string) => unknown; makes?: (m: Message) => ReactNode; task?: TaskOption; saveConcept?: SaveConcept
+  line?: (m: Message) => ReactNode; itemClass?: (m: Message) => string | undefined
+}) {
+  // the answer that takes a response: the thread's last turn
+  const live = messages.filter(isTurn).at(-1);
+  return (
+    <div ref={listRef} className="flex flex-col gap-md" role="list" aria-label="Messages">
+      {messages.map(m => (
+        <div key={m.key} role="listitem" className={'flex flex-col' + (itemClass?.(m) ? ' ' + itemClass(m) : '')}>
+          {m.from === 'event' ? line?.(m) : <Bubble m={m} respond={m === live && m.from === 'pm' && !m.waiting ? respond : undefined} makes={makes} task={task} saveConcept={saveConcept} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The thread in the dialog's scrolling body, oldest first. It opens scrolled to the newest message and stays there as
  * messages arrive or images load, until the designer scrolls up to read.
@@ -235,29 +307,11 @@ export function QuestionThread({ q, respond, makes, makeTask, saveConcept, ...da
   /** under each answer (a brainstorm's, T339): its Make an idea and Make a task, and the cards made from it; under each of
    *  the designer's responses, its pick mark (T406 step 2) */ makes?: (m: Message) => ReactNode } & Record<`data-${string}`, unknown>) {
   const messages = messagesOf(q);
-  const task = taskOptionOf(q, makeTask);
   const list = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
-  const toEnd = () => { const box = list.current?.closest<HTMLElement>('[data-dialog-scroll]'); if (box) box.scrollTop = box.scrollHeight; };
-  // a new message brings the newest into view only when the reader is there already or it's their own (follows)
-  const last = messages.at(-1);
-  // the answer that takes a response: the thread's last turn, a review (T507) or a concept (T508) aside
-  const live = messages.filter(m => m.from !== 'review' && m.from !== 'concept').at(-1);
-  useLayoutEffect(() => { if (follows(stick.current, messages)) { stick.current = true; toEnd(); } }, [messages.length, last?.key, last?.waiting]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    const el = list.current, box = el?.closest<HTMLElement>('[data-dialog-scroll]');
-    if (!el || !box) return;
-    const onScroll = () => { stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 24; };
-    box.addEventListener('scroll', onScroll, { passive: true });
-    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { if (stick.current) toEnd(); });
-    ro?.observe(el); ro?.observe(box);
-    return () => { box.removeEventListener('scroll', onScroll); ro?.disconnect(); };
-  }, []);
+  useFollow(list, el => el.closest<HTMLElement>('[data-dialog-scroll]'), messages);
   return (
     <DialogBody className="flex flex-col" aria-label="Thread" {...data}>
-      <div ref={list} className="flex flex-col gap-md" role="list" aria-label="Messages">
-        {messages.map(m => <div key={m.key} role="listitem" className="flex flex-col"><Bubble m={m} respond={m === live && m.from === 'pm' && !m.waiting ? respond : undefined} makes={makes} task={task} saveConcept={saveConcept} /></div>)}
-      </div>
+      <ThreadList messages={messages} listRef={list} respond={respond} makes={makes} task={taskOptionOf(q, makeTask)} saveConcept={saveConcept} />
     </DialogBody>
   );
 }

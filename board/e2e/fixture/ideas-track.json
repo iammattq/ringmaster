@@ -1,0 +1,956 @@
+{
+ "pool": 4,
+ "recordedAt": "2026-12-07T15:00:00.000Z",
+ "at": "2026-12-07T15:00:00.000Z",
+ "project": {
+  "name": "ideas-track",
+  "root": "/fixture-ideas-track"
+ },
+ "projects": [
+  {
+   "name": "ideas-track",
+   "root": "/fixture-ideas-track",
+   "waiting": 0,
+   "blocked": 0,
+   "working": true
+  }
+ ],
+ "designer": "Sam",
+ "environments": [
+  {
+   "name": "Local",
+   "url": "http://localhost:5173"
+  },
+  {
+   "name": "Staging",
+   "url": "https://staging.example.com"
+  },
+  {
+   "name": "Live",
+   "url": "https://example.com"
+  }
+ ],
+ "queue": {
+  "updated": "2026-12-07T14:40:00.000Z",
+  "decide": [],
+  "look": [],
+  "run": []
+ },
+ "answers": {},
+ "work": {
+  "updated": "2026-12-07T14:54:00.000Z",
+  "people": [
+   {
+    "who": "PM",
+    "now": "Seven cards building",
+    "since": "2026-12-07T14:25:00.000Z",
+    "next": []
+   },
+   {
+    "who": "eng1",
+    "now": "T601: Pools feel pointless on short routes: step 1",
+    "since": "2026-12-07T14:30:00.000Z",
+    "next": [],
+    "tree": "~/ideas-team/eng1"
+   },
+   {
+    "who": "eng2",
+    "now": "T602: Wires feel pointless on short routes: step 2",
+    "since": "2026-12-07T14:29:00.000Z",
+    "next": [],
+    "tree": "~/ideas-team/eng2"
+   },
+   {
+    "who": "eng3",
+    "now": "T603: Mixers feel pointless on short routes: step 3",
+    "since": "2026-12-07T14:28:00.000Z",
+    "next": [],
+    "tree": "~/ideas-team/eng3"
+   },
+   {
+    "who": "eng4",
+    "now": "T604: Bridges feel pointless on short routes: step 4",
+    "since": "2026-12-07T14:27:00.000Z",
+    "next": [],
+    "tree": "~/ideas-team/eng4"
+   }
+  ]
+ },
+ "todo": [],
+ "next": [
+  {
+   "id": "T608",
+   "at": "2026-12-07T06:40:00.000Z",
+   "text": "Filters feel pointless on short routes: step 4"
+  },
+  {
+   "id": "T609",
+   "at": "2026-12-07T06:41:00.000Z",
+   "text": "Gates feel pointless on short routes: step 1"
+  },
+  {
+   "id": "T610",
+   "at": "2026-12-07T06:42:00.000Z",
+   "text": "Lenses feel pointless on short routes: step 2"
+  },
+  {
+   "id": "T611",
+   "at": "2026-12-07T06:43:00.000Z",
+   "text": "Pools are hard to read at a glance: step 3"
+  },
+  {
+   "id": "T612",
+   "at": "2026-12-07T06:44:00.000Z",
+   "text": "Wires are hard to read at a glance: step 4"
+  },
+  {
+   "id": "T613",
+   "at": "2026-12-07T06:45:00.000Z",
+   "text": "Mixers are hard to read at a glance: step 1"
+  },
+  {
+   "id": "T614",
+   "at": "2026-12-07T06:46:00.000Z",
+   "text": "Bridges are hard to read at a glance: step 2"
+  },
+  {
+   "id": "T620",
+   "at": "2026-12-07T10:20:00.000Z",
+   "text": "Light that has travelled a long way along a wire must arrive dimmer, so that a pool built beside a far mixer finally pays for itself in play"
+  },
+  {
+   "id": "T621",
+   "at": "2026-12-07T10:21:00.000Z",
+   "text": "Supercalifragilisticexpialidocious_mixer_input_colour_overflow_case",
+   "hold": {
+    "reason": "waits for T620",
+    "at": "2026-12-07T10:21:00.000Z",
+    "after": [
+     "T620"
+    ]
+   }
+  }
+ ],
+ "questions": [
+  {
+   "id": "Q801",
+   "at": "2026-12-07T14:58:00.000Z",
+   "brainstorm": true,
+   "text": "What if a prism split white light into its colours?"
+  },
+  {
+   "id": "Q802",
+   "at": "2026-11-29T15:00:00.000Z",
+   "brainstorm": true,
+   "text": "Two players on one board.",
+   "answer": {
+    "at": "2026-11-29T15:01:00.000Z",
+    "text": "It needs netcode first."
+   },
+   "reviews": [
+    {
+     "id": "Q802-R1",
+     "at": "2026-11-29T15:05:00.000Z",
+     "cap": 2,
+     "answer": {
+      "at": "2026-11-29T15:09:00.000Z",
+      "text": "Stopped before it finished: the netcode question comes first.",
+      "cost": 1.2,
+      "ms": 400000,
+      "stopped": "time"
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q804",
+   "at": "2026-12-07T05:00:00.000Z",
+   "brainstorm": true,
+   "text": "Wires are free, so nothing is ever far.",
+   "answer": {
+    "at": "2026-12-07T05:01:00.000Z",
+    "text": "Fourteen small cards, in two rounds."
+   }
+  },
+  {
+   "id": "Q805",
+   "at": "2026-12-07T10:00:00.000Z",
+   "brainstorm": true,
+   "text": "Light that has travelled a long way along a wire must arrive dimmer, so that a pool built beside a far mixer finally pays for itself in play",
+   "answer": {
+    "at": "2026-12-07T10:01:00.000Z",
+    "text": "One card, and a second that waits for it."
+   }
+  }
+ ],
+ "ids": {
+  "last": {
+   "T": 630,
+   "Q": 805,
+   "F": 2
+  },
+  "queued": {},
+  "done": {
+   "v0.36.0 released: mixers": "F3",
+   "Mixers take one input (T512)": "F2"
+  }
+ },
+ "inbox": {},
+ "watch": {
+  "at": "2026-12-07T14:59:00.000Z",
+  "people": {
+   "eng1": {
+    "state": "active",
+    "lastSeen": "2026-12-07T14:59:00.000Z",
+    "alive": true
+   },
+   "eng2": {
+    "state": "active",
+    "lastSeen": "2026-12-07T14:59:00.000Z",
+    "alive": true
+   },
+   "eng3": {
+    "state": "active",
+    "lastSeen": "2026-12-07T14:59:00.000Z",
+    "alive": true
+   },
+   "eng4": {
+    "state": "active",
+    "lastSeen": "2026-12-07T14:59:00.000Z",
+    "alive": true
+   }
+  },
+  "runs": [],
+  "agents": [],
+  "builds": 0
+ },
+ "release": "v0.36.0",
+ "sync": {
+  "hash": "a1b2c3d4e5",
+  "ok": true,
+  "at": "2026-01-15T14:56:00.000Z"
+ },
+ "version": "a1b2c3d4e5",
+ "doorbell": {
+  "version": "a1b2c3d4e5",
+  "current": "a1b2c3d4e5",
+  "behind": false
+ },
+ "completed": {
+  "releases": [
+   {
+    "tag": "v0.36.0",
+    "date": "2026-12-04",
+    "count": 1,
+    "gapDays": 5,
+    "totals": {
+     "tasks": 2,
+     "wallMs": 13620000,
+     "activeMs": 8280000,
+     "tokens": {
+      "input": 953,
+      "output": 219700,
+      "cacheWrite": 720300,
+      "cacheRead": 24350000
+     },
+     "cost": 15.73,
+     "costUnknown": 0
+    },
+    "decisions": {
+     "with": 0,
+     "against": 0,
+     "own": 0,
+     "none": 0
+    }
+   }
+  ],
+  "lines": [
+   {
+    "text": "v0.36.0 released: mixers",
+    "id": "F3",
+    "release": "v0.36.0",
+    "by": "position"
+   },
+   {
+    "text": "Mixers take one input (T512)",
+    "id": "F2",
+    "release": "v0.36.0",
+    "by": "position",
+    "stats": {
+     "v": 1,
+     "id": "T512",
+     "members": [
+      "eng1"
+     ],
+     "sessions": 1,
+     "from": "2026-12-02T15:00:00.000Z",
+     "to": "2026-12-02T15:40:00.000Z",
+     "wallMs": 7800000,
+     "activeMs": 5160000,
+     "tokens": {
+      "input": 492,
+      "output": 107500,
+      "cacheWrite": 321600,
+      "cacheRead": 3970000
+     },
+     "models": {
+      "claude-opus-5-5": {
+       "tokens": {
+        "input": 412,
+        "output": 96300,
+        "cacheWrite": 281500,
+        "cacheRead": 3720000
+       },
+       "cost": 3.89
+      },
+      "claude-sonnet-5-5": {
+       "tokens": {
+        "input": 80,
+        "output": 11200,
+        "cacheWrite": 40100,
+        "cacheRead": 250000
+       },
+       "cost": 0.4
+      }
+     },
+     "cost": 4.29,
+     "pricesAt": "2026-11-03",
+     "source": "done",
+     "at": "2026-12-02T15:40:00.000Z"
+    }
+   }
+  ],
+  "stats": {
+   "releases": 1,
+   "averageGapDays": 5,
+   "unreleased": 0,
+   "placed": 2,
+   "total": 2
+  },
+  "unreleasedTotals": {
+   "tasks": 2,
+   "wallMs": 13620000,
+   "activeMs": 8280000,
+   "tokens": {
+    "input": 953,
+    "output": 219700,
+    "cacheWrite": 720300,
+    "cacheRead": 24350000
+   },
+   "cost": 15.73,
+   "costUnknown": 0
+  },
+  "decisions": [],
+  "unreleasedDecisions": {
+   "with": 0,
+   "against": 0,
+   "own": 0,
+   "none": 0
+  }
+ },
+ "releases": {
+  "latest": "v0.36.0",
+  "count": 0,
+  "lines": [],
+  "versions": [],
+  "targets": {},
+  "next": "v0.37.0",
+  "nextKind": "minor",
+  "cut": null
+ },
+ "pmLog": [],
+ "progress": {
+  "stages": {
+   "T601": {
+    "stage": "building",
+    "who": "eng1"
+   },
+   "T602": {
+    "stage": "building",
+    "who": "eng2"
+   },
+   "T603": {
+    "stage": "building",
+    "who": "eng3"
+   },
+   "T604": {
+    "stage": "building",
+    "who": "eng4"
+   },
+   "T605": {
+    "stage": "building",
+    "who": "eng1"
+   },
+   "T606": {
+    "stage": "building",
+    "who": "eng2"
+   },
+   "T607": {
+    "stage": "building",
+    "who": "eng3"
+   },
+   "T608": {
+    "stage": "queued"
+   },
+   "T609": {
+    "stage": "queued"
+   },
+   "T610": {
+    "stage": "queued"
+   },
+   "T611": {
+    "stage": "queued"
+   },
+   "T612": {
+    "stage": "queued"
+   },
+   "T613": {
+    "stage": "queued"
+   },
+   "T614": {
+    "stage": "queued"
+   },
+   "T620": {
+    "stage": "queued"
+   },
+   "T621": {
+    "stage": "queued"
+   }
+  },
+  "started": [
+   {
+    "id": "T601",
+    "text": "Pools feel pointless on short routes: step 1",
+    "at": "2026-12-07T08:20:00.000Z"
+   },
+   {
+    "id": "T602",
+    "text": "Wires feel pointless on short routes: step 2",
+    "at": "2026-12-07T08:21:00.000Z"
+   },
+   {
+    "id": "T603",
+    "text": "Mixers feel pointless on short routes: step 3",
+    "at": "2026-12-07T08:22:00.000Z"
+   },
+   {
+    "id": "T604",
+    "text": "Bridges feel pointless on short routes: step 4",
+    "at": "2026-12-07T08:23:00.000Z"
+   },
+   {
+    "id": "T605",
+    "text": "Sources feel pointless on short routes: step 1",
+    "at": "2026-12-07T08:24:00.000Z"
+   },
+   {
+    "id": "T606",
+    "text": "Prisms feel pointless on short routes: step 2",
+    "at": "2026-12-07T08:25:00.000Z"
+   },
+   {
+    "id": "T607",
+    "text": "Mirrors feel pointless on short routes: step 3",
+    "at": "2026-12-07T08:26:00.000Z"
+   }
+  ],
+  "members": {
+   "eng1": [
+    "T601",
+    "T605"
+   ],
+   "eng2": [
+    "T602",
+    "T606"
+   ],
+   "eng3": [
+    "T603",
+    "T607"
+   ],
+   "eng4": [
+    "T604"
+   ]
+  }
+ },
+ "holders": {
+  "T601": {
+   "kind": "member",
+   "who": "eng1",
+   "lead": "eng1 building",
+   "at": "2026-12-07T08:20:00.000Z"
+  },
+  "T602": {
+   "kind": "member",
+   "who": "eng2",
+   "lead": "eng2 building",
+   "at": "2026-12-07T08:21:00.000Z"
+  },
+  "T603": {
+   "kind": "member",
+   "who": "eng3",
+   "lead": "eng3 building",
+   "at": "2026-12-07T08:22:00.000Z"
+  },
+  "T604": {
+   "kind": "member",
+   "who": "eng4",
+   "lead": "eng4 building",
+   "at": "2026-12-07T08:23:00.000Z"
+  },
+  "T605": {
+   "kind": "member",
+   "who": "eng1",
+   "lead": "eng1 building",
+   "at": "2026-12-07T08:24:00.000Z"
+  },
+  "T606": {
+   "kind": "member",
+   "who": "eng2",
+   "lead": "eng2 building",
+   "at": "2026-12-07T08:25:00.000Z"
+  },
+  "T607": {
+   "kind": "member",
+   "who": "eng3",
+   "lead": "eng3 building",
+   "at": "2026-12-07T08:26:00.000Z"
+  }
+ },
+ "stories": {},
+ "categories": {
+  "list": [
+   {
+    "name": "feature",
+    "meaning": "new behaviour"
+   },
+   {
+    "name": "fix",
+    "meaning": "something broken"
+   },
+   {
+    "name": "polish",
+    "meaning": "a visual or motion refinement of something that works"
+   },
+   {
+    "name": "harness",
+    "meaning": "how the team and PM work: core, doorbell, playbook"
+   },
+   {
+    "name": "research",
+    "meaning": "a report, no code"
+   }
+  ],
+  "of": {},
+  "open": []
+ },
+ "ideas": [
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [],
+   "messages": 1,
+   "track": {},
+   "events": [],
+   "id": "Q801",
+   "title": "Prisms split light by colour",
+   "badge": "Talking",
+   "at": "2026-12-07T14:58:00.000Z"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [
+    "T601",
+    "T602",
+    "T603",
+    "T604",
+    "T605",
+    "T606",
+    "T607",
+    "T608",
+    "T609",
+    "T610",
+    "T611",
+    "T612",
+    "T613",
+    "T614"
+   ],
+   "messages": 12,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "12 messages"
+     }
+    ],
+    "Concept": [
+     {
+      "text": "mixers.md",
+      "line": "saved",
+      "open": {
+       "kind": "concept",
+       "id": "knowledge/mixers.md"
+      }
+     }
+    ],
+    "Cards": [
+     {
+      "text": "T601 · Pools feel pointless on short routes: step 1",
+      "open": {
+       "kind": "card",
+       "id": "T601"
+      }
+     },
+     {
+      "text": "T602 · Wires feel pointless on short routes: step 2",
+      "open": {
+       "kind": "card",
+       "id": "T602"
+      }
+     },
+     {
+      "text": "T603 · Mixers feel pointless on short routes: step 3",
+      "open": {
+       "kind": "card",
+       "id": "T603"
+      }
+     },
+     {
+      "text": "T604 · Bridges feel pointless on short routes: step 4",
+      "open": {
+       "kind": "card",
+       "id": "T604"
+      }
+     },
+     {
+      "text": "T605 · Sources feel pointless on short routes: step 1",
+      "open": {
+       "kind": "card",
+       "id": "T605"
+      }
+     },
+     {
+      "text": "T606 · Prisms feel pointless on short routes: step 2",
+      "open": {
+       "kind": "card",
+       "id": "T606"
+      }
+     },
+     {
+      "text": "T607 · Mirrors feel pointless on short routes: step 3",
+      "open": {
+       "kind": "card",
+       "id": "T607"
+      }
+     },
+     {
+      "text": "T608 · Filters feel pointless on short routes: step 4",
+      "line": "queued",
+      "open": {
+       "kind": "card",
+       "id": "T608"
+      }
+     },
+     {
+      "text": "T609 · Gates feel pointless on short routes: step 1",
+      "line": "queued",
+      "open": {
+       "kind": "card",
+       "id": "T609"
+      }
+     },
+     {
+      "text": "T610 · Lenses feel pointless on short routes: step 2",
+      "line": "queued",
+      "open": {
+       "kind": "card",
+       "id": "T610"
+      }
+     },
+     {
+      "text": "T611 · Pools are hard to read at a glance: step 3",
+      "line": "queued",
+      "open": {
+       "kind": "card",
+       "id": "T611"
+      }
+     },
+     {
+      "text": "T612 · Wires are hard to read at a glance: step 4",
+      "line": "queued",
+      "open": {
+       "kind": "card",
+       "id": "T612"
+      }
+     },
+     {
+      "text": "T613 · Mixers are hard to read at a glance: step 1",
+      "line": "queued",
+      "open": {
+       "kind": "card",
+       "id": "T613"
+      }
+     },
+     {
+      "text": "T614 · Bridges are hard to read at a glance: step 2",
+      "line": "queued",
+      "open": {
+       "kind": "card",
+       "id": "T614"
+      }
+     }
+    ],
+    "Build": [
+     {
+      "text": "T601",
+      "line": "eng1 · writing tests · 3 min ago",
+      "open": {
+       "kind": "card",
+       "id": "T601"
+      }
+     },
+     {
+      "text": "T602",
+      "line": "eng2 · reading the brief · 7 min ago",
+      "open": {
+       "kind": "card",
+       "id": "T602"
+      }
+     },
+     {
+      "text": "T603",
+      "line": "eng3 · fixing the review · 11 min ago",
+      "open": {
+       "kind": "card",
+       "id": "T603"
+      }
+     },
+     {
+      "text": "T604",
+      "line": "eng4 · capturing · 15 min ago",
+      "open": {
+       "kind": "card",
+       "id": "T604"
+      }
+     },
+     {
+      "text": "T605",
+      "line": "eng1 · writing tests · 19 min ago",
+      "open": {
+       "kind": "card",
+       "id": "T605"
+      }
+     },
+     {
+      "text": "T606",
+      "line": "eng2 · reading the brief · 23 min ago",
+      "open": {
+       "kind": "card",
+       "id": "T606"
+      }
+     },
+     {
+      "text": "T607",
+      "line": "eng3 · fixing the review · 27 min ago",
+      "open": {
+       "kind": "card",
+       "id": "T607"
+      }
+     }
+    ]
+   },
+   "events": [],
+   "id": "Q804",
+   "title": "Wires need a cost for distance",
+   "badge": "Building",
+   "at": "2026-12-07T14:51:00.000Z"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [
+    "T620",
+    "T621"
+   ],
+   "messages": 4,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "4 messages"
+     }
+    ],
+    "Cards": [
+     {
+      "text": "T620 · Light that has travelled a long way along a wire must arrive dimmer, so that a pool built beside a far mixer finally pays for itself in play",
+      "line": "queued",
+      "open": {
+       "kind": "card",
+       "id": "T620"
+      }
+     },
+     {
+      "text": "T621 · Supercalifragilisticexpialidocious_mixer_input_colour_overflow_case",
+      "line": "queued · waits for T620",
+      "open": {
+       "kind": "card",
+       "id": "T621"
+      }
+     }
+    ]
+   },
+   "events": [],
+   "id": "Q805",
+   "title": "Light that has travelled a long way along a wire must arrive dimmer, so that a pool built beside a far mixer finally pays for itself in play",
+   "badge": "Queued",
+   "at": "2026-12-07T14:30:00.000Z"
+  },
+  {
+   "from": "brainstorm",
+   "state": "parked",
+   "cards": [
+    "T630"
+   ],
+   "messages": 6,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "6 messages"
+     }
+    ],
+    "Review": [
+     {
+      "text": "Fable review",
+      "line": "done · $1.20",
+      "open": {
+       "kind": "review",
+       "id": "Q802-R1"
+      }
+     }
+    ],
+    "Concept": [
+     {
+      "text": "pools.md",
+      "line": "saved",
+      "open": {
+       "kind": "concept",
+       "id": "knowledge/pools.md"
+      }
+     },
+     {
+      "text": "co-op.md",
+      "line": "draft",
+      "open": {
+       "kind": "concept",
+       "id": "knowledge/co-op.md"
+      }
+     }
+    ],
+    "Cards": [
+     {
+      "text": "T630 · Two cursors on one board",
+      "line": "shelved",
+      "open": {
+       "kind": "card",
+       "id": "T630"
+      }
+     }
+    ]
+   },
+   "events": [],
+   "id": "Q802",
+   "title": "Co-op mode",
+   "reason": "waits for netcode",
+   "doc": "knowledge/co-op.md",
+   "at": "2026-11-29T15:00:00.000Z"
+  },
+  {
+   "from": "brainstorm",
+   "state": "done",
+   "cards": [
+    "T512"
+   ],
+   "messages": 8,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "8 messages"
+     }
+    ],
+    "Concept": [
+     {
+      "text": "mixers.md",
+      "line": "saved",
+      "open": {
+       "kind": "concept",
+       "id": "knowledge/mixers.md"
+      }
+     }
+    ],
+    "Cards": [
+     {
+      "text": "T512 · Mixers take one input",
+      "open": {
+       "kind": "card",
+       "id": "T512"
+      }
+     }
+    ],
+    "Build": [
+     {
+      "text": "T512",
+      "line": "built by eng1 · 40 min",
+      "open": {
+       "kind": "card",
+       "id": "T512"
+      }
+     }
+    ],
+    "Done": [
+     {
+      "text": "v0.36.0",
+      "line": "shipped Dec 4",
+      "open": {
+       "kind": "release",
+       "id": "v0.36.0"
+      }
+     }
+    ]
+   },
+   "events": [],
+   "id": "Q803",
+   "title": "Mixers take one input",
+   "release": "v0.36.0",
+   "doc": "knowledge/mixers.md",
+   "at": "2026-12-04T15:00:00.000Z"
+  }
+ ],
+ "cardIdea": {
+  "T601": "Q804",
+  "T602": "Q804",
+  "T603": "Q804",
+  "T604": "Q804",
+  "T605": "Q804",
+  "T606": "Q804",
+  "T607": "Q804",
+  "T608": "Q804",
+  "T609": "Q804",
+  "T610": "Q804",
+  "T611": "Q804",
+  "T612": "Q804",
+  "T613": "Q804",
+  "T614": "Q804",
+  "T620": "Q805",
+  "T621": "Q805",
+  "T630": "Q802",
+  "T512": "Q803"
+ },
+ "itemIdea": {},
+ "inReview": [],
+ "doneGroups": [],
+ "ideaParts": {
+  "marks": {}
+ }
+}

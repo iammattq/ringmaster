@@ -81,6 +81,10 @@ try {
         return { dialog: !!d, intent: intent?.textContent ?? null, intentAbove: !!intent && !!what && (intent.compareDocumentPosition(what) & Node.DOCUMENT_POSITION_FOLLOWING) > 0,
           states: [...(d?.querySelectorAll('[data-concept]') ?? [])].map(e => [e.getAttribute('data-concept'), e.textContent]),
           diffLines: lines.map(l => l.t), added: lines.find(l => l.t.startsWith('+'))?.c, removed: lines.find(l => l.t.startsWith('-'))?.c, plain: lines.find(l => l.t.startsWith(' '))?.c,
+          // T539: a concept's change as Was and Now, plain words: each change's captions, and no diff, sign or monospace
+          changes: [...(d?.querySelectorAll('[data-concept-change]') ?? [])].map(c => [...c.querySelectorAll('[data-change]')].map(x => x.getAttribute('data-change'))),
+          signs: [...(d?.querySelectorAll('[data-concept-change] p, [data-concept-change] li') ?? [])].some(e => /^[+-]|^@@/.test(e.textContent ?? '')),
+          mono: [...(d?.querySelectorAll('[data-concepts] *') ?? [])].some(e => /mono/i.test(getComputedStyle(e).fontFamily)),
           preWide: pre ? pre.scrollWidth > pre.clientWidth + 1 && getComputedStyle(pre).overflowX !== 'auto' : false, pageWide: document.documentElement.scrollWidth > innerWidth, scroll: !!box };
       });
       await p.screenshot({ path: `${out}/look-${name}-top-${phaseArg}.png` });
@@ -91,8 +95,9 @@ try {
       must(m.dialog, `${name}: L21 opened`);
       must(!!m.intent && /Design intent changes/.test(m.intent) && /onboarding/.test(m.intent) && m.intentAbove, `${name}: the design-intent change is called out above the what`, m.intent);
       must(m.states.length === 2 && m.states[0][0] === 'updated' && m.states[1][0] === 'unchanged' && /sharing works as it did/.test(m.states[1][1]), `${name}: each concept shows its state and the member's words`, m.states);
-      must(m.diffLines.length > 0 && !m.diffLines.some(l => /^(diff --git|index |--- |\+\+\+ )/.test(l)), `${name}: the diff shows its hunks, its file headers left out`, m.diffLines);
-      must(!!m.added && !!m.removed && m.added !== m.removed && m.added !== m.plain, `${name}: added and removed lines in their own colours`, { added: m.added, removed: m.removed, plain: m.plain });
+      // T539: the change is Was and Now in plain words (before, main's page: the diff, its lines coloured)
+      must(m.changes.length > 0 && m.changes.every(c => c.length > 0) && m.diffLines.length === 0, `${name}: each change shows as Was and Now (or New, Removed), not a diff`, { changes: m.changes, diffLines: m.diffLines.length });
+      must(!m.signs && !m.mono && !m.added && !m.removed, `${name}: no + or -, no monospace, no added or removed colours`, { signs: m.signs, mono: m.mono });
       must(!m.preWide && !m.pageWide, `${name}: nothing scrolls the page sideways`);
     } finally { await ctx.close(); srv.kill(); }
   }

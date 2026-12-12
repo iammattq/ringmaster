@@ -10,7 +10,6 @@ import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { callReview, claudeArgs, review, REVIEW_MODEL } from "../core/asker.mjs";
 import { messagesOf, QuestionThread, reviewLabel } from "../board/src/ly1/QuestionThread";
-import { jobItems, QuestionActions } from "../board/src/ly1/QuestionActions";
 import { apply } from "../board/src/apply.mjs";
 
 type Job = { id: string; thread: string; text: string; kind?: string; cap?: number };
@@ -249,24 +248,8 @@ describe("the thread shows it", () => {
     // the answer's letters send (respond is on it), though the review row is last
     expect(html).toContain("data-reply-options");
   });
-  it("Start a job's rows: the review with its cap; off while one runs; past the limit the total and Raise", () => {
-    expect(jobItems(base as any)).toEqual([{ value: "review", label: "Fable review · up to $4 · about 5 min" }]);
-    expect(jobItems({ ...base, jobs: { spent: 7.32, limit: 10, left: 2.68 } } as any)[0].label).toBe("Fable review · up to $2.68 · about 5 min");
-    expect(jobItems({ ...base, reviews: [{ id: "Q1-R1", at: "", cap: 4, running: true }] } as any)).toEqual([{ value: "review", label: "Fable review · one is running", disabled: true }]);
-    expect(jobItems({ ...base, jobs: { spent: 9.4, limit: 10, left: 0.6 } } as any)).toEqual([
-      { value: "review", label: "Limit reached · $9.40 of $10 spent", disabled: true },
-      { value: "raise", label: "Raise this Brainstorm’s limit to $20" },
-    ]);
-  });
-  it("the open brainstorm's foot has Start a job beside the reply box; a plain question's doesn't", () => {
-    const props = { idea: undefined, task: undefined, study: undefined, onOpenIdea: () => {}, archive: () => {}, unarchive: () => {}, dismiss: () => {}, makeIdea: () => {}, makeTask: () => {}, makeStudy: () => {}, respond: async () => true, startReview: () => {}, raiseJobs: () => {} };
-    const html = renderToStaticMarkup(createElement(QuestionActions, { q: base as any, ...props }));
-    expect(html).toContain("data-start-job");
-    expect(html).toContain("Start a job");
-    expect(html).toContain("data-reply-box");
-    const plain = renderToStaticMarkup(createElement(QuestionActions, { q: { ...base, brainstorm: undefined } as any, ...props }));
-    expect(plain).not.toContain("data-start-job");
-  });
+  // T541: Start a job ▾ on the old Brainstorm dialog's foot (StartJob, jobItems) went with that dialog; the idea's chat
+  // has it (jobRows, t538-idea-chat.test.ts)
 });
 
 describe("the preview's apply (board/src/apply.mjs, T507)", () => {

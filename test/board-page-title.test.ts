@@ -1,21 +1,26 @@
-// T301: the browser tab's title names the project and the open section, as the board's tab buttons name them.
+// T301, T537: the browser tab's title names the project and the open view, as the header names them.
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
-import { pageTitle, TAB_NAMES } from "../board/src/ly1/pageTitle";
+import { viewOf, viewTitle, VIEW_NAMES } from "../board/src/ly1/pageTitle";
 
-describe("the page title", () => {
-  it("reads '<project>: <section> | Ringmaster'", () => {
-    expect(pageTitle("ringmaster", "work")).toBe("ringmaster: Work board | Ringmaster");
-    expect(pageTitle("ringmaster", "done")).toBe("ringmaster: Releases | Ringmaster");
-    expect(pageTitle("other", "metrics")).toBe("other: Metrics | Ringmaster");
+describe("the page title and views (T537, T541)", () => {
+  it("reads Idea, Project, Metrics, in that order, and titles the page by the view", () => {
+    expect(Object.values(VIEW_NAMES)).toEqual(["Idea", "Project", "Metrics"]);
+    expect(viewTitle("ringmaster", "idea")).toBe("ringmaster: Idea | Ringmaster");
+    expect(viewTitle("ringmaster", "project")).toBe("ringmaster: Project | Ringmaster");
+    expect(viewTitle("other", "metrics")).toBe("other: Metrics | Ringmaster");
   });
-  it("uses the names the header tabs and the phone menu show", () => {
-    const menu = fs.readFileSync(new URL("../board/src/ly1/PhoneMenu.tsx", import.meta.url), "utf8");
-    for (const name of Object.values(TAB_NAMES)) expect(menu).toContain(`<span>${name}</span>`);
+  it("?tab= picks the view; the old work and done open Project, as does none", () => {
+    expect(viewOf("?tab=idea&idea=Q712")).toBe("idea");
+    expect(viewOf("?tab=metrics")).toBe("metrics");
+    expect(viewOf("?tab=project")).toBe("project");
+    expect(viewOf("?tab=work")).toBe("project");
+    expect(viewOf("?tab=done")).toBe("project");
+    expect(viewOf("")).toBe("project");
   });
-  it("is set from the board's project and tab, so it changes with either", () => {
-    const board = fs.readFileSync(new URL("../board/src/ly1/Board.tsx", import.meta.url), "utf8");
-    expect(board).toContain("document.title = pageTitle(heading, tab)");
-    expect(board).toContain("[heading, tab]");
+  it("Board leaves the title to the shape, and the shape sets it from the view asked for", () => {
+    const src = (f: string) => fs.readFileSync(new URL(`../board/src/ly1/${f}`, import.meta.url), "utf8");
+    expect(src("Board.tsx")).not.toContain("document.title");
+    expect(src("shape/Shape.tsx")).toContain("document.title = viewTitle(heading, view)");
   });
 });

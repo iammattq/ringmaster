@@ -7,7 +7,8 @@
 // Icon motion is CSS alone (board.css): a line's icon eases in as it mounts, and the newest line's icon loops quietly in
 // its kind's way; the older lines stay still. An empty log shows the PM's current `now` alone (a plain dot), or nothing when there is none.
 // The landing queue's line (T517, core/landing-line.mjs: a round running, or one that ended in the last two hours) is
-// pinned under them as its own kind, CI queue, outside the 5 and with no age (its words carry the minutes).
+// pinned under them as its own kind, CI queue, outside the 5 and with no age (its words carry the minutes): LandingLine,
+// its own component so the new shape's In review can show it (T540).
 import { RelativeTime } from '@levain/ui-react';
 import { Dot, Eye, GitMerge, Hourglass, ListOrdered, Play, Reply, Tag, Undo2, type LucideIcon } from 'lucide-react';
 import type { Harnesses, PmConfig, PmLogKind, PmLogLine, PmVitals } from '../../../core/types';
@@ -57,14 +58,24 @@ export function PmStrip({ log, now, since, landing, pm, pmConfig, harnesses, onO
           })}
         </ol>
       )}
-      {landing && (
-        <ol className="pm-lines" data-landing>
-          <li data-kind="ci-queue">
-            <span className="pm-kind" role="img" aria-label={CI_QUEUE.word} title={CI_QUEUE.word}><CI_QUEUE.Icon aria-hidden size={14} /></span>
-            <span className="pm-text" title={landing}>{landing}</span>
-          </li>
-        </ol>
-      )}
+      <LandingLine landing={landing} />
     </section>
+  );
+}
+
+/**
+ * The landing queue's line (T517, core/landing-line.mjs: a round running, or one that ended in the last two hours): its
+ * own kind, CI queue, with no age (its words carry the minutes). Under the PM's lines on today's board; on the new
+ * shape's kanban it is In review's first line (T540, Q8), in the same look. Nothing when there is none.
+ */
+export function LandingLine({ landing }: { landing?: string }) {
+  if (!landing) return null;
+  return (
+    <ol className="pm-lines" data-landing>
+      <li data-kind="ci-queue">
+        <span className="pm-kind" role="img" aria-label={CI_QUEUE.word} title={CI_QUEUE.word}><CI_QUEUE.Icon aria-hidden size={14} /></span>
+        <span className="pm-text" title={landing}>{landing}</span>
+      </li>
+    </ol>
   );
 }

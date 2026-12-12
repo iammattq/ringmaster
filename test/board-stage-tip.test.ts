@@ -1,39 +1,7 @@
-// The stage strip's tooltip (T52): its seven rows, Building's step, what each stage means, and where it's placed.
-import { describe, expect, it, vi } from "vitest";
-import { createElement } from "../board/node_modules/react";
-import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
-import { checksWords, placeTip, sinceOf, STAGE_MEANS, stageMeans, STAGES, stepWords, tipRows } from "../board/src/ly1/stageTip";
-import { stageWord, Strip } from "../board/src/ly1/faces";
-
-// the strip's tooltip is a portal to document.body, which the server renderer can't draw: nothing here (as board-one-card)
-vi.mock("../board/node_modules/react-dom", async (orig) => ({ ...(await orig<object>()), createPortal: () => null }));
-
-describe("the tooltip's rows", () => {
-  it("lists the seven stages in order, the reached ones done, the current one now, the rest later", () => {
-    const rows = tipRows({ stage: "review" });
-    expect(rows.map(r => r.text)).toEqual(["Queued", "Briefed", "Building", "Review", "Checks", "For you", "Merged"]);
-    expect(rows.map(r => r.state)).toEqual(["done", "done", "done", "now", "later", "later", "later"]);
-  });
-  it("gives Building its step, and only on the current row", () => {
-    expect(tipRows({ stage: "building", step: 2, steps: 4 })[2]!.text).toBe("Building · step 2 of 4");
-    expect(tipRows({ stage: "review", step: 2, steps: 4 })[2]!.text).toBe("Building");
-  });
-  it("says Building's step plainly whatever is known", () => {
-    expect(stepWords({ stage: "building", step: 3 })).toBe("step 3");
-    expect(stepWords({ stage: "building", steps: 2 })).toBe("none of 2 steps done yet");
-    expect(stepWords({ stage: "building" })).toBe("");
-    expect(stepWords({ stage: "you", step: 1, steps: 2 })).toBe("");
-  });
-  it("starts and ends at the first and last stage", () => {
-    expect(tipRows({ stage: "queued" }).map(r => r.state)).toEqual(["now", "later", "later", "later", "later", "later", "later"]);
-    expect(tipRows({ stage: "merged" }).map(r => r.state)).toEqual(["done", "done", "done", "done", "done", "done", "now"]);
-  });
-  it("has one plain line for every stage", () => {
-    for (const s of STAGES) expect(STAGE_MEANS[s]).toMatch(/^\S.{8,}$/);
-    expect(STAGE_MEANS.review).toBe("Done; the PM is reviewing it");
-    expect(STAGE_MEANS.you).toBe("Waiting on you: a look or a merge");
-  });
-});
+// A card's stages in words (stageTip.ts): Checks in plain words (T494), where a tooltip is placed, a member's time on its
+// work. The old card's stage strip and its seven-row tooltip went with the old shape (T541): the track (T539) has the stages.
+import { describe, expect, it } from "vitest";
+import { checksWords, placeTip, sinceOf } from "../board/src/ly1/stageTip";
 
 describe("Checks in plain words (T494)", () => {
   const running = { stage: "checks" as const, checks: { state: "running" as const, failed: [], pending: ["Test suite", "Private-data scan"], pr: 7 } };
@@ -45,32 +13,6 @@ describe("Checks in plain words (T494)", () => {
     expect(checksWords(failed)).toBe("Checks failed: test suite");
     expect(checksWords({ stage: "checks", checks: { state: "running", failed: [], pending: ["CodeRabbit"] } })).toBe("Checks running: CodeRabbit");
     expect(checksWords({ stage: "review" })).toBe("");
-  });
-  it("its tooltip row carries the state; its line says it in full; Review keeps its own", () => {
-    expect(tipRows(failed).map(r => r.text)).toEqual(["Queued", "Briefed", "Building", "Review", "Checks · failed", "For you", "Merged"]);
-    expect(tipRows(failed).map(r => r.state)).toEqual(["done", "done", "done", "done", "now", "later", "later"]);
-    expect(stageMeans(running)).toBe("Checks running: test suite, private-data scan");
-    expect(stageMeans({ stage: "review" })).toBe(STAGE_MEANS.review);
-  });
-  it("the strip's word: Checks running, passed, failed; Review and For you unchanged", () => {
-    expect([running, passed, failed].map(stageWord)).toEqual(["Checks running", "Checks passed", "Checks failed"]);
-    expect(stageWord({ stage: "review" })).toBe("Review");
-    expect(stageWord({ stage: "you" })).toBe("For you");
-  });
-  const render = (s: Parameters<typeof Strip>[0]["s"]) => {
-    const g = globalThis as { document?: unknown };
-    g.document = { body: {} };
-    try { return renderToStaticMarkup(createElement(Strip, { s })); } finally { delete g.document; }
-  };
-  it("the strip's markup: seven pips, Checks' one current, its state on it, its words in the label", () => {
-    const h = render(failed);
-    expect(h).toContain('data-stage="checks" data-checks="failed" aria-label="stage: Checks failed: test suite (Queued, Briefed, Building, Review, Checks, For you, Merged)"');
-    expect(h.match(/<i[ >]/g)).toHaveLength(7);
-    expect(h).toMatch(/<span class="pips" aria-hidden="true">(<i data-on=""><\/i>){4}<i data-at=""><\/i><i><\/i><i><\/i><\/span>/);
-    expect(h).toContain('<span class="word">Checks failed</span>');
-    const r = render({ stage: "review" });
-    expect(r).toContain('data-stage="review" aria-label="stage: Review (Queued, Briefed, Building, Review, Checks, For you, Merged)"');
-    expect(r).not.toContain("data-checks");
   });
 });
 

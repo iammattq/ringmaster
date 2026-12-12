@@ -1,0 +1,220 @@
+// Who has a card now, and the card's story (T570, D-whohas2). Pure, so the server (state.mjs, server.mjs), the page
+// (the kanban's card line, Watch) and the tests share one rule; the server reads the files and hands them in.
+//
+// The holder: one line per card from In progress on, its age ticking from `at`. The first that holds:
+//   held      its member parked by the PM, or waiting on another project (a card stacked on another's branch is
+//             still its member's to build)
+//                                                                   "Held · <the reason, shortened>"
+//   landing   in the landing queue's round now (landing.json)        "Landing · suite 4 of 9 min"   red past twice `about`
+//             queued for the next round (held-merges.json)           "Landing · waiting for the PC" / "· waiting for checks"
+//             sent back by the landing round                         "PM · landing failed"          red past PM_LATE
+//   you       an unanswered look or decide names it                  "Waiting on you · look"
+//             its member asks the designer, or sits at a prompt      "Waiting on you · question"
+//   pm        its member asks the PM (its first 15 minutes)          "PM answering eng2"            red past 15 min
+//   member    its member is blocked                                  "eng2 blocked"                 red
+//             its session ended (stopped, or no longer alive)        "eng4 stopped · 3 h"           red
+//             building                                               "eng2 building · 12 min"       red while silent
+//                                                                    (the watchdog's silent alarm: no transcript,
+//                                                                    commit or edit for 15 min and no PC job)
+//   pm        its member reported done; no look or decide yet (age from the done)
+//                                                                    "PM reviewing · 5 min"         red past PM_LATE
+//             checks passed: still the PM's (age from the done)      "PM reviewing"
+//             checks failed                                          "PM · checks failed"           red past PM_LATE
+//   checks    PR checks pending at the reviewed head                 "Checks running · 3 min"       red past twice their
+//                                                                    usual time (the median of the last PRs' runs)
+
+/** Past this many minutes the PM's hold on a card turns red. */
+export const PM_LATE = 20;
+/** The watchdog's silent rule (core/watchdog.mjs SILENT_MIN), and a question's minutes with the PM (asks.mjs). */
+export const MEMBER_LATE = 15;
+/** A hold's reason, shortened to this many characters. */
+export const REASON_MAX = 60;
+/** How many of the latest PRs' check runs the usual time takes the median of. */
+export const RECENT_PRS = 10;
+
+const NB = " ";
+/** The kind of a wait's item (waitsOf's `item`, "Decide:D-T5"; a decide with its look reads as the look): decide, run or look. */
+const itemKind = (wait) => { const k = String(wait.item ?? "").split(":")[0].toLowerCase(); return ["decide", "run", "look"].includes(k) ? k : "look"; };
+const tag = (who) => String(who ?? "").split(" ")[0];
+const shorten = (t, n = REASON_MAX) => { const s = String(t ?? "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s; };
+const ms = (at) => { const t = Date.parse(at ?? ""); return Number.isFinite(t) ? t : null; };
+const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+/** When a PR's checks started at its head: its suite's start there, else its opening. */
+const checksStart = (r) => (r?.suite?.head === r?.head && r?.suite?.at ? r.suite.at : r?.opened);
+
+/** The usual minutes a PR's checks take (prs.json, by branch): the median, over the latest RECENT_PRS that passed, of
+ *  their start (checksStart) to their pass; null with none. */
+export function usualChecksMin(prs) {
+  const runs = Object.values(prs ?? {}).filter(r => r?.checks?.passedAt && ms(checksStart(r)) !== null)
+    .sort((a, b) => String(a.opened ?? "").localeCompare(String(b.opened ?? "")))
+    .map(r => (ms(r.checks.passedAt) - ms(checksStart(r))) / 60_000).filter(m => m >= 0);
+  return median(runs.slice(-RECENT_PRS));
+}
+
+/**
+ * One card's holder, or null for a card with none (queued, merged).
+ * @param {string} code
+ * @param {{
+ *   stage?: { stage: string, who?: string, since?: string, checks?: { state: string } } | null,
+ *   fact?: { doneAt?: string, at?: string, item?: { kind: string, at?: string } } | null,
+ *   started?: string,
+ *   wait?: { kind: string, text?: string, at?: string, to?: string } | null,
+ *   w?: { state?: string, busy?: boolean, lastSeen?: string } | null,
+ *   line?: { kind?: string, text?: string, at?: string } | null,
+ *   landing?: { state?: string, cards?: string[], at?: string, about?: number } | null,
+ *   held?: { codes?: string[], id?: string, branch?: string, at?: string, back?: { why?: string, at?: string }, waiting?: { on?: string, since?: string } }[],
+ *   pr?: object | null,
+ *   usualChecks?: number | null,
+ * }} f   `stage`, `fact`: progression's (progress.mjs); `started`: when the card was taken; `wait`: its member's wait
+ *        (waiting.mjs); `w`: its member in watch.json; `line`: its member's latest inbox line; `landing`, `held`: the
+ *        landing queue's state and queue; `pr`: the open PR carrying the code; `usualChecks`: usualChecksMin
+ * @returns {{ kind: string, who: string, lead: string, at?: string, of?: number, late?: number, red?: true } | null}
+ */
+export function holderOf(code, { stage = null, fact = null, started, wait = null, w = null, line = null, landing = null, held = [], pr = null, usualChecks = null } = {}) {
+  const s = stage?.stage;
+  if (!s || s === "queued" || s === "briefed" || s === "merged") return null;
+  const who = stage.who ? tag(stage.who) : null;
+  const out = (kind, holder, lead, at, more = {}) => ({ kind, who: holder, lead, ...(at ? { at } : {}), ...more });
+  // held: parked by the PM, or waiting on another project; a stacked card (waitsOf's "card") is still its member's to build
+  if (wait && ["parked", "project"].includes(wait.kind)) return out("held", "PM", `Held · ${shorten(wait.text)}`, wait.at);
+  // the landing queue
+  if (landing?.state === "running" && (landing.cards ?? []).includes(code)) {
+    const about = Number.isFinite(landing.about) && landing.about > 0 ? landing.about / 60 : null;
+    return out("landing", "landing", "Landing · suite", landing.at, about ? { of: Math.max(1, Math.round(about)), late: 2 * about } : {});
+  }
+  const h = (held ?? []).find(x => (Array.isArray(x?.codes) && x.codes.length ? x.codes : [x?.id]).includes(code));
+  if (h?.back) return out("pm", "PM", "PM · landing failed", h.back.at ?? h.at, { late: PM_LATE });
+  if (h) return out("landing", "landing", `Landing · waiting for ${h.waiting?.on === "pc" ? "the PC" : "checks"}`, h.waiting?.since ?? h.at);
+  // the designer
+  if (s === "you") return out("you", "you", `Waiting on you · ${fact?.item?.kind === "decide" ? "decide" : "look"}`, fact?.item?.at);
+  if (wait?.kind === "you" || (wait?.kind === "question" && wait.to === "you")) return out("you", "you", `Waiting on you · ${wait.kind === "question" ? "question" : wait.id ? itemKind(wait) : "permission"}`, wait.at);
+  if (s === "building" && who) {
+    if (wait?.kind === "question") return out("pm", "PM", `PM answering ${who}`, wait.at, { late: MEMBER_LATE });
+    if (wait?.kind === "blocked") return out("member", who, `${who} blocked`, wait.at, { red: true });
+    // its session ended (stopped, or not alive) with the card still building: it says so, red (T540's eng4)
+    if (w?.state === "stopped" || w?.alive === false) return out("member", who, `${who} stopped`, stage.since ?? started, { red: true });
+    const silent = w?.state === "silent" && !w.busy;
+    return out("member", who, `${who} building`, stage.since ?? started, silent ? { red: true } : {});
+  }
+  // the PM's, from the member's done
+  const doneAt = fact?.doneAt ?? (line?.kind === "done" ? line.at : undefined);
+  if (s === "review") return out("pm", "PM", "PM reviewing", doneAt ?? started, { late: PM_LATE });
+  if (s === "checks") {
+    const c = stage.checks?.state ?? "running";
+    if (c === "passed") return out("pm", "PM", "PM reviewing", doneAt ?? fact?.at, { late: PM_LATE });
+    if (c === "failed") return out("pm", "PM", "PM · checks failed", fact?.at, { late: PM_LATE });
+    return out("checks", "checks", "Checks running", checksStart(pr) ?? fact?.at, Number.isFinite(usualChecks) && usualChecks > 0 ? { late: 2 * usualChecks, of: Math.max(1, Math.round(usualChecks)) } : {});
+  }
+  return null;
+}
+
+/**
+ * Every started or in-review card's holder, by code.
+ * @param {{ progress?: { stages?: Record<string, any>, facts?: Record<string, any>, started?: { id: string, at?: string }[] }, waiting?: Record<string, any>,
+ *   watch?: { people?: Record<string, any> } | null, inbox?: Record<string, any>, landing?: any, held?: any[], prs?: Record<string, any> }} f
+ *   `inbox`: each member's latest line, by name; `prs`: prs.json by branch
+ */
+export function holdersFor({ progress = {}, waiting = {}, watch = null, inbox = {}, landing = null, held = [], prs = {} } = {}) {
+  const usualChecks = usualChecksMin(prs);
+  const started = new Map((progress.started ?? []).map(t => [t.id, t.at]));
+  const out = {};
+  for (const [code, stage] of Object.entries(progress.stages ?? {})) {
+    const who = stage?.who ? tag(stage.who) : null;
+    const pr = Object.values(prs ?? {}).find(r => r?.state === "open" && (r.codes ?? []).includes(code)) ?? null;
+    const h = holderOf(code, {
+      stage, fact: progress.facts?.[code], started: started.get(code), wait: who ? waiting?.[who] ?? null : null,
+      w: who ? watch?.people?.[who] ?? null : null, line: who ? inbox?.[who] ?? null : null, landing, held, pr, usualChecks,
+    });
+    if (h) out[code] = h;
+  }
+  return out;
+}
+
+/** "4 min", "2 h", "1 h 20 min", "3 d" (status-line.mjs's span, its words kept together). */
+function span(min) {
+  const m = Math.max(0, Math.floor(min));
+  if (m < 60) return `${m}${NB}min`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h}${NB}h${m % 60 && h < 10 ? `${NB}${m % 60}${NB}min` : ""}`;
+  return `${Math.floor(h / 24)}${NB}d`;
+}
+
+/**
+ * A holder as its line reads at `now`: { text, lead, age, red }. `age`: how long it has had the card ("12 min"; with a
+ * usual time, "4 of 9 min"); "" with no time. `red`: past its usual time (`late` minutes from `at`), or flagged.
+ */
+export function holderWords(h, now = Date.now()) {
+  if (!h) return null;
+  const t = ms(h.at), min = t === null ? null : Math.max(0, (now - t) / 60_000);
+  const age = min === null ? "" : h.of && h.kind === "landing" ? `${Math.floor(min)}${NB}of${NB}${h.of}${NB}min` : span(min);
+  const red = !!h.red || (min !== null && Number.isFinite(h.late) && min > h.late);
+  const sep = h.kind === "landing" && h.of ? " " : " · ";
+  return { text: age ? `${h.lead}${sep}${age}` : h.lead, lead: h.lead, sep, age, red };
+}
+
+/* ---------------- the story ---------------- */
+
+/** A review file's verdict, in one line: its "Verdict:" line's words, else its first line saying pass or send back. */
+export function verdictOf(text) {
+  const lines = String(text ?? "").split("\n").map(l => l.replace(/^[#>*\s-]+/, "").replace(/\*\*/g, "").trim()).filter(Boolean);
+  const v = lines.map(l => /\bverdict\b\s*[:-]?\s*(.*)$/i.exec(l)?.[1]?.trim()).find(Boolean);
+  if (v) return shorten(v, 140);
+  const said = lines.find(l => /\b(pass(es|ed)?|send[- ]back|sent back)\b/i.test(l));
+  return said ? shorten(said.replace(/^.*?\b(PASS|SEND BACK|pass|send[- ]back)\b/i, "$1"), 140) : "";
+}
+
+/** What each history kind (card-chat.mjs cardHistory) says in the story; kinds not here (the filed words, the
+ *  conversation) aren't the work's story. */
+const SAID = {
+  taken: (e) => `Taken${e.text ? " " + e.text : ""}`,
+  started: (e) => `${e.who ?? e.text} started`,
+  question: (e) => `Asked: ${e.text.replace(/^[\w-]+: /, "")}`,
+  blocked: (e) => `Blocked: ${e.text.replace(/^[\w-]+: /, "")}`,
+  done: (e) => `Reported done: ${e.text.replace(/^[\w-]+: /, "")}`,
+  rebased: (e) => `Merged main in: ${e.text.replace(/^[\w-]+: /, "")}`,
+  answer: (e) => `PM ${e.text}`,
+  back: (e) => `PM sent it back ${e.text}`,
+  look: (e) => `You answered the look: ${e.text}`,
+  decide: (e) => `You answered: ${e.text}`,
+  asked: (e) => `Asked you: ${e.text}`,
+  merged: () => "Merged",
+  finished: (e) => `Finished ${e.text}`.trim(),
+  closed: (e) => `Closed${e.text ? ": " + e.text : ""}`,
+};
+/** Who said each kind: the member, the PM, the designer or the harness. */
+const BY = { started: "member", question: "member", blocked: "member", done: "member", rebased: "member", progress: "member", answer: "pm", back: "pm", review: "pm", look: "you", decide: "you", asked: "pm" };
+
+/**
+ * A card's story (T570), newest first: plain lines with their times ({ at, text, by }), from its history (card-chat.mjs
+ * cardHistory: its member's reports, the PM's answers and send-backs, the designer's answers, its take and merge), its
+ * member's progress lines, its review files' verdicts and its PR's checks.
+ * @param {{
+ *   history?: { at: string, kind: string, text: string, who?: string }[],
+ *   progress?: { at: string, text: string }[],
+ *   reviews?: { at: string, name: string, verdict: string }[],
+ *   pr?: { number?: number, opened?: string, head?: string, suite?: any, checks?: any, merged?: string } | null,
+ * }} f
+ * @returns {{ at: string, text: string, by: string }[]}
+ */
+export function cardStory({ history = [], progress = [], reviews = [], pr = null } = {}) {
+  const out = [];
+  for (const e of history) { const say = SAID[e.kind]; if (say && e.at) out.push({ at: e.at, text: say(e), by: BY[e.kind] ?? "harness" }); }
+  for (const l of progress) if (l.at && !/\bstarted\.?$/i.test(String(l.text).trim())) out.push({ at: l.at, text: String(l.text), by: "member" });
+  for (const r of reviews) if (r.at) out.push({ at: r.at, text: `Review${r.verdict ? ": " + r.verdict : " written"} (${r.name})`, by: "pm" });
+  if (pr?.number) {
+    if (pr.opened) out.push({ at: pr.opened, text: `PR #${pr.number} opened`, by: "harness" });
+    const suite = pr.suite?.head && pr.suite.head === pr.head ? pr.suite : null;
+    if (suite?.at) out.push({ at: suite.at, text: "Tests started on the PC", by: "harness" });
+    if (suite?.ended && suite.state === "green") out.push({ at: suite.ended, text: "Tests passed on the PC", by: "harness" });
+    if (suite?.ended && suite.state === "red") out.push({ at: suite.ended, text: "Tests failed on the PC", by: "harness" });
+    if (suite?.state === "unrun" && suite.ended) out.push({ at: suite.ended, text: "Tests not run: the PC was down", by: "harness" });
+    const c = pr.checks && (!pr.checks.head || pr.checks.head === pr.head) ? pr.checks : null;
+    if (c?.passedAt) out.push({ at: c.passedAt, text: "Checks passed", by: "harness" });
+    if (c?.state === "fail" && (c.failedAt ?? c.at)) out.push({ at: c.failedAt ?? c.at, text: `Checks failed${c.failed?.length ? ": " + c.failed.map(x => x?.name ?? x).filter(Boolean).join(", ") : ""}`, by: "harness" });
+  }
+  // one line per time and words (a done can also be a history line and a progress line)
+  const seen = new Set();
+  return out.filter(l => { const k = l.at + "\0" + l.text; if (seen.has(k)) return false; seen.add(k); return true; })
+    .map((l, i) => [l, i]).sort(([a, i], [b, j]) => (ms(b.at) ?? 0) - (ms(a.at) ?? 0) || j - i).map(([l]) => l);
+}

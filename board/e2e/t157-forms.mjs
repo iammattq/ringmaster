@@ -10,7 +10,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd } from './add-menu.mjs';
-import { openRail } from './rail.mjs';
 
 const [dist, outArg, tag] = process.argv.slice(2);
 if (!dist || !outArg || !tag) { console.error('usage: t157-forms.mjs <dist> <out> <before|after>'); process.exit(2); }
@@ -47,7 +46,6 @@ const read = (p, scope) => p.evaluate(scope => {
 }, scope);
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
-openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 try {
   for (const w of [1440, 402]) for (const mode of ['dark', 'light']) {
     const phone = w === 402, at = `${w}-${mode}`;
@@ -76,11 +74,10 @@ try {
       await open('');
       await click(p.locator('[data-notify] button').filter({ visible: true }).first()); await shot('notifications', '[role="dialog"]');
     });
-    await step('add-idea', async () => {
+    await step('add-task', async () => {
       await open('');
-      await openAdd(p, 'idea', click); await shot('add-idea', '[data-fab-level="idea"]');
+      await openAdd(p, 'task', click); await shot('add-task', '[data-fab-level="task"]');
     });
-    await step('releases', async () => { await open('&tab=done'); await shot('releases', null, true); });
     await ctx.close();
   }
 } finally { await b.close(); server.close(); }

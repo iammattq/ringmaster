@@ -20,10 +20,13 @@ const read = (f: string) => JSON.parse(fs.readFileSync(f, "utf8"));
 const data = (rel: string) => path.join(repo, ".ringmaster", rel);
 const at = (cwd: string, ...a: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const commit = (file: string, body: string, msg: string) => { put(path.join(repo, file), body); at(repo, "add", file); at(repo, "commit", "-qm", msg); };
+// RINGMASTER_PR_NO_WATCH: `pr open`'s background run doesn't watch the PR's checks here (T545). Left on, it reads a
+// scan("pass") written after opened() returned and starts the landing runner itself, so a test's own landNow() finds
+// one going and says only that; the watcher has its own tests (test/pr-checks-watch.test.ts).
 function env(extra: Record<string, string> = {}) {
   const e: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_") && !k.startsWith("HEAVY_") && !k.startsWith("CLAUDE")) e[k] = v;
-  return { ...e, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: state, RINGMASTER_HARNESS: dir + "/h", RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_TMP: dir + "/tmp", RINGMASTER_MERGE_NO_SYNC: "1", RINGMASTER_SUITE_ON: "laptop", RINGMASTER_GH: gh, RINGMASTER_CLAUDE_SESSIONS: dir + "/sessions", SESSIONS_PROBE: dir + "/probe.json", SESSIONS_SYSTEMCTL: "false", HEAVY_LOCK_DIR: dir + "/locks", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", ...extra };
+  return { ...e, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: state, RINGMASTER_HARNESS: dir + "/h", RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_TMP: dir + "/tmp", RINGMASTER_MERGE_NO_SYNC: "1", RINGMASTER_PR_NO_WATCH: "1", RINGMASTER_SUITE_ON: "laptop", RINGMASTER_GH: gh, RINGMASTER_CLAUDE_SESSIONS: dir + "/sessions", SESSIONS_PROBE: dir + "/probe.json", SESSIONS_SYSTEMCTL: "false", HEAVY_LOCK_DIR: dir + "/locks", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", ...extra };
 }
 const run = (script: string, args: string[], extra: Record<string, string> = {}) => { const r = spawnSync("node", [`${CORE}/${script}.mjs`, ...args], { env: env(extra), encoding: "utf8", cwd: repo }); return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() }; };
 const head = (ref = BRANCH) => at(repo, "rev-parse", ref);
@@ -41,6 +44,7 @@ async function opened(branch = BRANCH) {
   }
   throw new Error("the suite never ended");
 }
+const log = () => (fs.existsSync(state + "/landing-rounds.jsonl") ? fs.readFileSync(state + "/landing-rounds.jsonl", "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)) : []);
 const held = () => (fs.existsSync(state + "/held-merges.json") ? read(state + "/held-merges.json") : []);
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 /** Waits for the landing queue's runner the go started in the background (suite.mjs _land) to end. */
@@ -234,6 +238,10 @@ describe("the landing queue: the go queues, the runner lands (T517)", () => {
     expect(comments()).toContain(`Approved by the designer on the board (L-T50: "Good")`);
     expect(held()).toEqual([]);
     expect(read(state + "/landing.json").last).toMatchObject({ landed: ["T50"] });
+    // the queue's own log (T531): the round's line, its card from the go, the whole run timed and green
+    const [round] = log().filter(l => l.kind === "round");
+    expect(round).toMatchObject({ outcome: "landed", cards: [{ code: "T50", branch: BRANCH, queuedAt: expect.any(String) }], runs: [{ step: "whole suite", verdict: "green", secs: expect.any(Number) }] });
+    expect(log().filter(l => l.kind === "wait").map(l => l.on)).toEqual(["pc", "landed"]);
   });
 
   it("a card whose PR's checks still run waits in the queue; it lands once they pass", { timeout: 60_000 }, async () => {
@@ -281,6 +289,25 @@ describe("the landing queue: the go queues, the runner lands (T517)", () => {
     expect(await mainHas("Merge t50-dock"), `${r.out}\n${r.err}`).toBe(true);
     expect(at(repo, "log", "--format=%s", "main")).toContain("T50 review 1: the scan");
     expect(held()).toEqual([]);
+    // what it waited on, from merge's own guard words (T531): its checks, its member, its reviewer, the PC; then landed
+    expect(log().filter(l => l.kind === "wait").map(l => l.on)).toEqual(["checks", "member", "reviewer", "pc", "landed"]);
+    expect(log().filter(l => l.kind === "round").map(l => l.outcome)).toEqual(["nothing ready", "nothing ready", "nothing ready", "nothing ready", "landed"]);
+  });
+
+  it("a runner that died mid-round is noticed by the next one: logged, an incident, and the queue lands (T531)", { timeout: 60_000 }, async () => {
+    await opened();
+    good();
+    scan("pending");
+    expect(run("merge", [BRANCH, "L-T50"]).code).toBe(0);
+    await runnerDone();
+    // a runner killed mid-run: landing.json still says running, its lock names a dead process
+    put(state + "/landing.json", { state: "running", cards: ["T50"], at: new Date().toISOString(), step: "whole suite", cap: 8 });
+    put(state + "/landing.lock", { pid: 999999 });
+    scan("pass");
+    landNow();
+    expect(await mainHas("Merge t50-dock")).toBe(true);
+    expect(log().filter(l => l.kind === "round").map(l => l.outcome)).toEqual(["nothing ready", "runner died", "landed"]);
+    expect(fs.readFileSync(data("metrics/events.jsonl"), "utf8")).toContain("the landing runner died mid-round (whole suite on T50");
   });
 
   it("a fix that rewrote the approved head (not built on it) leaves the queue and rings: new code, a new ask", { timeout: 60_000 }, async () => {
@@ -353,6 +380,62 @@ describe("the landing queue: the go queues, the runner lands (T517)", () => {
     // the runner itself still lands it
     landNow();
     expect(await mainHas("Merge t50-dock")).toBe(true);
+  });
+
+  it("a member's session is refused the runner's own steps too: _ff and --landed, before anything is read or moved (T526)", () => {
+    good();
+    const main = head("main");
+    for (const who of [{ RINGMASTER_SLOT: "eng1" }, { RINGMASTER_AGY_NAME: "agy1" }]) {
+      const ff = run("merge", ["_ff", "f".repeat(64), BRANCH], who);
+      expect(ff.code).not.toBe(0);
+      expect(ff.err).toMatch(/_ff is the landing queue's runner's alone .* refused from a member's session; nothing landed/);
+      const landedIt = run("merge", [BRANCH, "L-T50", "--landed", main.slice(0, 10)], who);
+      expect(landedIt.code).not.toBe(0);
+      expect(landedIt.err).toMatch(/--landed is the landing queue's runner's alone .* refused from a member's session\. Nothing was merged/);
+    }
+    expect(head("main")).toBe(main);
+    // the designer's answer is still there to merge on: nothing was answered or cleared
+    expect(read(data("decisions-answers.json"))).toEqual({ "L-T50": "Good" });
+  });
+
+  it("a queued card whose branch gets a commit after its reviewed head doesn't land unreviewed: it leaves the queue and rings (T526); once the reviewer passes it, the same Good queues it again (T548)", { timeout: 60_000 }, async () => {
+    await opened();
+    good();
+    scan("pending");
+    expect(run("merge", [BRANCH, "L-T50"]).code).toBe(0);
+    await runnerDone();
+    expect(held()).toMatchObject([{ branch: BRANCH, id: "L-T50" }]);
+    const main = head("main"), approved = head();
+    // a commit the designer never saw, built on the approved head; its PR's checks pass at the new head
+    at(repo, "checkout", "-q", BRANCH);
+    commit("dock.txt", "dock, and more\n", "T50: slipped in after the Good");
+    at(repo, "checkout", "-q", "main");
+    await opened();
+    scan("pass");
+    const r = landNow();
+    expect(r.out).toContain("left the queue");
+    expect(r.out).toContain(`has moved since its head was recorded (${approved.slice(0, 10)}`);
+    expect(r.out).toContain("T50: slipped in after the Good");
+    expect(held()).toEqual([]);
+    expect(head("main")).toBe(main);
+    expect(fs.readFileSync(state + "/bell.jsonl", "utf8")).toContain("left the landing queue: its merge's guard refuses it now");
+    // the refusal asks for the reviewer's pass, not a new look (T548, D-T548what)
+    expect(r.out).toContain(`ringmaster reviewed ${BRANCH} ${head().slice(0, 10)}, and merge again (no new ask)`);
+    expect(r.out).not.toContain("re-post the decide or look");
+    // unreviewed, the go still queues nothing
+    const unreviewed = run("merge", [BRANCH, "L-T50"]);
+    expect(unreviewed.code).toBe(1);
+    expect(held()).toEqual([]);
+    expect(head("main")).toBe(main);
+    // the reviewer's pass at the new head: the fix builds on the approved head, so the same Good queues it and it lands
+    put(state + "/reviewed.json", { [BRANCH]: { head: head(), at: new Date().toISOString() } });
+    const again = run("merge", [BRANCH, "L-T50"]);
+    expect(again.code, again.err).toBe(0);
+    expect(again.out).toContain("the answer stands (no new ask)");
+    expect(again.out).toContain(`${BRANCH} joins the landing queue`);
+    await runnerDone();
+    expect(await mainHas("Merge t50-dock")).toBe(true);
+    expect(at(repo, "log", "--format=%s", "main")).toContain("slipped in");
   });
 });
 
@@ -450,22 +533,23 @@ describe("approved work is never rewritten: a merge of main keeps the Good and t
     expect(r.err).toContain("rewritten: a rebase or an amend");
   });
 
-  /** A `git` first on PATH that runs the real one, except: "fast" fails `git show --remerge-diff`; "slow" makes
+  /** A `git` first on PATH that runs the real one, except: "fast" fails `git show --remerge-diff`, and where the real
+   *  git has no `merge-tree --write-tree` (before 2.38, as on the PC and the PR check: exit 129) answers it as a newer
+   *  git would a clean merge (a tree id, exit 0), so merge takes the fast path on any git (T526); "slow" makes
    *  `merge-tree --write-tree` exit 129 (git before 2.38), forcing the throwaway-worktree redo, and fails that worktree's
    *  add. Either way git can't redo the merge. */
   function gitStub(mode: "fast" | "slow") {
     const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
     const bin = `${dir}/gitstub-${mode}`;
     put(`${bin}/git`, mode === "fast"
-      ? `#!/bin/sh\nfor a in "$@"; do [ "$a" = --remerge-diff ] && { echo "stub: no remerge-diff" >&2; exit 128; }; done\nexec '${real}' "$@"\n`
+      ? `#!/bin/sh\nfor a in "$@"; do [ "$a" = --remerge-diff ] && { echo "stub: no remerge-diff" >&2; exit 128; }; done\ncase " $* " in *" merge-tree --write-tree "*) '${real}' "$@" 2>/dev/null; s=$?; [ "$s" = 129 ] || exit "$s"; echo 4b825dc642cb6eb9a060e54bf8d69288fbee4904; exit 0;; esac\nexec '${real}' "$@"\n`
       : `#!/bin/sh\ncase " $* " in *" merge-tree --write-tree "*) exit 129;; *" worktree add "*ringmaster-remerge-*) echo "stub: no worktree" >&2; exit 128;; esac\nexec '${real}' "$@"\n`);
     fs.chmodSync(`${bin}/git`, 0o755);
     return { PATH: `${bin}:${process.env.PATH}` };
   }
-  // git 2.38+ redoes the merge in place (merge-tree --write-tree, show --remerge-diff); the PC's 2.34 takes the slow path
-  const fastPath = spawnSync("git", ["-C", ROOT, "merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", "HEAD"]).status === 0;
-
-  it.skipIf(!fastPath)("a merge of main git can't redo is refused, never taken as no hand-made change: the fast path, show --remerge-diff failing", async () => {
+  // git 2.38+ redoes the merge in place (merge-tree --write-tree, show --remerge-diff); the PC's 2.34 takes the slow path,
+  // so the stub answers merge-tree --write-tree there and the fast path's refusal runs on every git
+  it("a merge of main git can't redo is refused, never taken as no hand-made change: the fast path, show --remerge-diff failing", async () => {
     conflicting();
     mergeMainIn();
     await opened();
@@ -557,6 +641,37 @@ describe("approved work is never rewritten: a merge of main keeps the Good and t
     expect(at(repo, "show", "main:app.txt")).toBe("t80's app and main's");
   });
 
+  it("a reviewed fix that then merged main in keeps the Good when the merge's fix touches only conflicted files; beyond them it waits for the reviewer (T548)", async () => {
+    conflicting();
+    const approved = head();
+    at(repo, "checkout", "-q", BRANCH);
+    commit("dock.txt", "dock fixed\n", "T50 review 1: the rim");
+    at(repo, "checkout", "-q", "main");
+    const fix = head();
+    put(state + "/reviewed.json", { [BRANCH]: { head: fix, at: new Date().toISOString() } });
+    mergeMainIn({ "extra.txt": "slipped in\n" });
+    await opened();
+    scan("pass");
+    const main = head("main");
+    // the merge of main changed a file that didn't conflict: the pass at the fix doesn't reach the head
+    let r = run("merge", [BRANCH, "L-T50"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`the answer stands once the reviewer passes the fix (the review recorded is at ${fix.slice(0, 10)}): review it, ringmaster reviewed ${BRANCH} ${head().slice(0, 10)}, and merge again (no new ask)`);
+    expect(head("main")).toBe(main);
+    // the same merge with only the conflicted file fixed by hand: the pass at the fix stands across it (T519)
+    at(repo, "checkout", "-q", BRANCH);
+    at(repo, "reset", "-q", "--hard", fix);
+    at(repo, "checkout", "-q", "main");
+    mergeMainIn();
+    await opened();
+    scan("pass");
+    r = run("merge", [BRANCH, "L-T50"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain(`guard: ${BRANCH} moved past its recorded head ${approved.slice(0, 10)} by a fix built on it; the reviewer passed ${fix.slice(0, 10)}: the answer stands (no new ask)`);
+    expect(at(repo, "show", "main:dock.txt")).toBe("dock fixed");
+    expect(at(repo, "show", "main:app.txt")).toBe("dock's app and main's");
+  });
+
   it("a commit after the merge of main is new work: refused", async () => {
     conflicting();
     mergeMainIn();
@@ -568,5 +683,271 @@ describe("approved work is never rewritten: a merge of main keeps the Good and t
     const r = run("merge", [BRANCH, "L-T50"]);
     expect(r.code).toBe(1);
     expect(r.err).toContain("(T50: more) isn't a merge of main");
+  });
+});
+
+describe("a reviewed fix keeps the designer's answer: no re-ask before the landing queue (T548, D-T548what)", () => {
+  /** A merge decide for the branch at its head, answered Merge. */
+  function mergeDecide() {
+    put(data("decisions.json"), { decide: [{ id: "D-T50m", title: "Merge: the dock (T50)", q: "Merge T50?", rec: "Merge", kind: "feature", branch: BRANCH, head: head().slice(0, 10) }], look: [], run: [] });
+    put(data("decisions-answers.json"), { "D-T50m": "Merge" });
+  }
+  /** A fix commit built on the approved head; `pass` records the reviewer's pass at it. */
+  function fix(pass: boolean) {
+    at(repo, "checkout", "-q", BRANCH);
+    commit("dock.txt", "dock fixed\n", "T50 review 1: the test fix");
+    at(repo, "checkout", "-q", "main");
+    if (pass) put(state + "/reviewed.json", { [BRANCH]: { head: head(), at: new Date().toISOString() } });
+  }
+
+  for (const [what, ask, id, answer] of [["a decide's Merge", mergeDecide, "D-T50m", "Merge"], ["a look's Good", good, "L-T50", "Good"]] as const) {
+    it(`${what}, then a fix commit the reviewer passed at the new head: merges on the same answer, nothing new asked`, async () => {
+      ask();
+      const approved = head();
+      fix(true);
+      await opened();
+      scan("pass");
+      const r = run("merge", [BRANCH, id]);
+      expect(r.code, r.err).toBe(0);
+      expect(r.out).toContain(`guard: ${BRANCH} moved past its recorded head ${approved.slice(0, 10)} by a fix built on it; the reviewer passed ${head().slice(0, 10)}: the answer stands (no new ask)`);
+      expect(r.out).toContain(`guard: ${BRANCH} is at the fix the reviewer passed on its approved head ${head().slice(0, 10)}; ${id} answered "${answer}"`);
+      expect(at(repo, "show", "main:dock.txt")).toBe("dock fixed");
+      expect(at(repo, "rev-parse", "main^2")).toBe(head());
+      // the answer it merged on is recorded and cleared: the same one, no second ask on the queue
+      expect(read(data("decisions-answers.json"))).toEqual({});
+      const q = read(data("decisions.json"));
+      expect([...q.decide, ...q.look]).toEqual([]);
+      expect(comments()).toContain(`Approved by the designer on the board (${id}: "${answer}")`);
+    });
+
+    it(`${what}, then a fix commit with no reviewer pass at it: stops asking for the review, not a new ask; reviewed, it merges`, async () => {
+      ask();
+      const approved = head();
+      fix(false);
+      await opened();
+      scan("pass");
+      const main = head("main");
+      const r = run("merge", [BRANCH, id]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(`guard: ${BRANCH} has moved since its head was recorded (${approved.slice(0, 10)} → ${head().slice(0, 10)}: `);
+      expect(r.err).toContain(`; it builds on the approved head, so the answer stands once the reviewer passes the fix (the review recorded is at ${approved.slice(0, 10)}): review it, ringmaster reviewed ${BRANCH} ${head().slice(0, 10)}, and merge again (no new ask)`);
+      expect(r.err).not.toContain("re-post the decide or look");
+      expect(head("main")).toBe(main);
+      expect(read(data("decisions-answers.json"))).toEqual({ [id]: answer });
+      expect(run("reviewed", [BRANCH, head().slice(0, 10)], { RINGMASTER_PM: "1" }).code).toBe(0);
+      const again = run("merge", [BRANCH, id]);
+      expect(again.code, again.err).toBe(0);
+      expect(at(repo, "show", "main:dock.txt")).toBe("dock fixed");
+    });
+
+    it(`${what}, then a rewrite (the approved commit amended), reviewed at its head: stops asking for a new decide or look`, async () => {
+      ask();
+      at(repo, "checkout", "-q", BRANCH);
+      at(repo, "commit", "-q", "--amend", "-m", "T50: rewritten");
+      at(repo, "checkout", "-q", "main");
+      put(state + "/reviewed.json", { [BRANCH]: { head: head(), at: new Date().toISOString() } });
+      await opened();
+      scan("pass");
+      const main = head("main");
+      const r = run("merge", [BRANCH, id]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("has moved since its head was recorded");
+      expect(r.err).toContain("rewritten: a rebase or an amend");
+      expect(r.err).toContain("; review, re-post the decide or look, and merge again");
+      expect(r.err).not.toContain("no new ask");
+      expect(head("main")).toBe(main);
+    });
+  }
+
+  it("with the landing queue on: the reviewed fix queues on the same Merge and lands, the PR's checks at the new head still gating it", { timeout: 60_000 }, async () => {
+    config({ landing: true });
+    mergeDecide();
+    fix(true);
+    await opened();
+    scan("pending");
+    const main = head("main");
+    const r = run("merge", [BRANCH, "D-T50m"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("the answer stands (no new ask)");
+    expect(r.out).toContain(`${BRANCH} joins the landing queue (1 waiting)`);
+    await runnerDone();
+    // its PR's checks at the fix's head still run: it waits, nothing landed
+    expect(held()).toMatchObject([{ branch: BRANCH, id: "D-T50m" }]);
+    expect(head("main")).toBe(main);
+    scan("pass");
+    landNow();
+    expect(await mainHas("Merge t50-dock")).toBe(true);
+    expect(at(repo, "show", "main:dock.txt")).toBe("dock fixed");
+    expect(held()).toEqual([]);
+  });
+
+  it("with no dev repository: the same rule, on the pass recorded by ringmaster reviewed", () => {
+    config({ devRemote: undefined });
+    mergeDecide();
+    fix(false);
+    const r = run("merge", [BRANCH, "D-T50m"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("and merge again (no new ask)");
+    expect(run("reviewed", [BRANCH, head().slice(0, 10)], { RINGMASTER_PM: "1" }).code).toBe(0);
+    const again = run("merge", [BRANCH, "D-T50m"]);
+    expect(again.code, again.err).toBe(0);
+    expect(again.out).toContain("the answer stands (no new ask)");
+    expect(at(repo, "show", "main:dock.txt")).toBe("dock fixed");
+  });
+
+  it("a pass recorded at the fix, then a plain commit after it: stops and asks for the review at the new head (T553)", () => {
+    mergeDecide();
+    fix(true);
+    const f1 = head();
+    at(repo, "checkout", "-q", BRANCH);
+    commit("dock.txt", "dock fixed twice\n", "T50 review 2: one more");
+    at(repo, "checkout", "-q", "main");
+    const main = head("main");
+    const r = run("merge", [BRANCH, "D-T50m"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`it builds on the approved head, so the answer stands once the reviewer passes the fix (the review recorded is at ${f1.slice(0, 10)}): review it, ringmaster reviewed ${BRANCH} ${head().slice(0, 10)}, and merge again (no new ask)`);
+    expect(head("main")).toBe(main);
+    expect(read(data("decisions-answers.json"))).toEqual({ "D-T50m": "Merge" });
+  });
+
+  it("a pass that isn't on the approved head's line stops: one at a side commit, and one the approved head reaches only through main (T553)", () => {
+    // no dev repository: nothing after the moved-head rule (the PR gate, the pass at the head) would stop it instead
+    config({ devRemote: undefined });
+    // 1. the pass is at a commit beside the approved head, the fix built on the approved head
+    mergeDecide();
+    const approved = head();
+    at(repo, "checkout", "-qb", "side", "main");
+    commit("side.txt", "side\n", "a side commit");
+    at(repo, "checkout", "-q", "main");
+    const side = head("side");
+    fix(false);
+    put(state + "/reviewed.json", { [BRANCH]: { head: side, at: new Date().toISOString() } });
+    let main = head("main");
+    let r = run("merge", [BRANCH, "D-T50m"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`has moved since its head was recorded (${approved.slice(0, 10)} → ${head().slice(0, 10)}`);
+    expect(r.err).toContain(`(the review recorded is at ${side.slice(0, 10)}): review it, ringmaster reviewed ${BRANCH} ${head().slice(0, 10)}`);
+    expect(head("main")).toBe(main);
+    // 2. the approved head is a commit of main's; the branch is now an older line with main merged in, the pass at that
+    // older line's tip: the head descends from the approved head and is the pass plus a clean merge of main, but the pass
+    // itself was never built on what the designer approved
+    at(repo, "checkout", "-q", BRANCH);
+    at(repo, "reset", "-q", "--hard", approved);
+    at(repo, "checkout", "-q", "main");
+    commit("other.txt", "another card\n", "T51: lands first");
+    main = head("main");
+    put(data("decisions.json"), { decide: [{ id: "D-T50m", title: "Merge: the dock (T50)", q: "Merge T50?", rec: "Merge", kind: "feature", branch: BRANCH, head: main.slice(0, 10) }], look: [], run: [] });
+    put(state + "/reviewed.json", { [BRANCH]: { head: approved, at: new Date().toISOString() } });
+    at(repo, "checkout", "-q", BRANCH);
+    at(repo, "merge", "-q", "--no-edit", "main");
+    at(repo, "checkout", "-q", "main");
+    expect(at(repo, "rev-parse", `${BRANCH}^1`)).toBe(approved);
+    r = run("merge", [BRANCH, "D-T50m"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`has moved since its head was recorded (${main.slice(0, 10)} → ${head().slice(0, 10)}`);
+    expect(r.err).not.toContain("the answer stands (no new ask)");
+    expect(head("main")).toBe(main);
+  });
+
+  describe("the approved head is the answered item's own, not a later item's on the branch (T553)", () => {
+    const L2 = (h: string) => ({ id: "L-T50b", title: "The dock, fixed (T50)", what: "open it", kind: "feature", branch: BRANCH, verifiedAt: h.slice(0, 10) });
+    const D2 = (h: string) => ({ id: "D-T50n", title: "Merge: the dock, fixed (T50)", q: "Merge the fix?", rec: "Merge", kind: "feature", branch: BRANCH, head: h.slice(0, 10) });
+
+    it("Good on a look at R1, then an unanswered decide posted at R2: merging on the look approves R1, so R2 needs the reviewer's pass", async () => {
+      good();
+      const r1 = head();
+      fix(false);
+      const q = read(data("decisions.json"));
+      put(data("decisions.json"), { ...q, decide: [D2(head())] });
+      const main = head("main");
+      const r = run("merge", [BRANCH, "L-T50"]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(`guard: ${BRANCH} has moved since its head was recorded (${r1.slice(0, 10)} → ${head().slice(0, 10)}: `);
+      expect(r.err).toContain(`review it, ringmaster reviewed ${BRANCH} ${head().slice(0, 10)}, and merge again (no new ask)`);
+      expect(head("main")).toBe(main);
+      // reviewed at R2, the Good on the look at R1 stands for it
+      expect(run("reviewed", [BRANCH, head().slice(0, 10)], { RINGMASTER_PM: "1" }).code).toBe(0);
+      await opened();
+      scan("pass");
+      const again = run("merge", [BRANCH, "L-T50"]);
+      expect(again.code, again.err).toBe(0);
+      expect(again.out).toContain(`guard: ${BRANCH} moved past its recorded head ${r1.slice(0, 10)} by a fix built on it; the reviewer passed ${head().slice(0, 10)}: the answer stands (no new ask)`);
+      expect(at(repo, "rev-parse", "main^2")).toBe(head());
+    });
+
+    it("Merge on a decide at R1, then an unanswered look at R2 (the branch's newest recorded head), no pass at R2: R2 doesn't merge as approved", () => {
+      // no dev repository: before T553 the branch's newest head (R2, the look's) read as approved and merged unreviewed
+      config({ devRemote: undefined });
+      mergeDecide();
+      const r1 = head();
+      fix(false);
+      const q = read(data("decisions.json"));
+      put(data("decisions.json"), { ...q, look: [L2(head())] });
+      const main = head("main");
+      const r = run("merge", [BRANCH, "D-T50m"]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(`guard: ${BRANCH} has moved since its head was recorded (${r1.slice(0, 10)} → ${head().slice(0, 10)}: `);
+      expect(r.err).toContain(`review it, ringmaster reviewed ${BRANCH} ${head().slice(0, 10)}, and merge again (no new ask)`);
+      expect(head("main")).toBe(main);
+    });
+
+    it("Merge on a decide with a branch but no head, beside a later unanswered look with one: refused, nothing merged; with its own head it merges (T555)", () => {
+      config({ devRemote: undefined });
+      mergeDecide();
+      const q = read(data("decisions.json"));
+      const { head: own, ...bare } = q.decide[0];
+      fix(true);
+      // the look's head (R2, reviewed) is the branch's newest recorded one: before T555 the bare decide's Merge read as
+      // approving it, and R2 merged at "its recorded head" on an answer given to no version
+      put(data("decisions.json"), { ...q, decide: [bare], look: [L2(head())] });
+      const main = head("main");
+      const r = run("merge", [BRANCH, "D-T50m"]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(`guard: ${BRANCH} has no recorded head (D339) from D-T50m: the item carries no head of its own`);
+      expect(r.err).toContain(`Re-post its merge decide with "branch" (or a look), so it records the head, then merge on that`);
+      expect(head("main")).toBe(main);
+      expect(read(data("decisions-answers.json"))).toEqual({ "D-T50m": "Merge" });
+      expect(read(data("decisions.json")).decide).toEqual([bare]);
+      // the same item with its own head (R1): merges as before, R2 as the reviewed fix built on the head it approved
+      put(data("decisions.json"), { ...q, decide: [{ ...bare, head: own }], look: [L2(head())] });
+      const again = run("merge", [BRANCH, "D-T50m"]);
+      expect(again.code, again.err).toBe(0);
+      expect(again.out).toContain(`guard: ${BRANCH} moved past its recorded head ${own} by a fix built on it; the reviewer passed ${head().slice(0, 10)}: the answer stands (no new ask)`);
+      expect(at(repo, "rev-parse", "main^2")).toBe(head());
+    });
+
+    // T557: a decide that names no branch at all records no head either, alone or paired with a look that has none
+    const NO_HEAD = `guard: ${BRANCH} has no recorded head (D339) from D-T50m: the item carries no head of its own`;
+    const branchless = () => { const { branch: _b, head: _h, ...rest } = read(data("decisions.json")).decide[0]; return rest; };
+
+    it("Merge on a decide with no branch and no paired look: refused with no recorded head, nothing merged (T557)", () => {
+      config({ devRemote: undefined });
+      mergeDecide();
+      const bare = branchless();
+      put(data("decisions.json"), { decide: [bare], look: [], run: [] });
+      const main = head("main");
+      const r = run("merge", [BRANCH, "D-T50m"]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(NO_HEAD);
+      expect(head("main")).toBe(main);
+      expect(read(data("decisions-answers.json"))).toEqual({ "D-T50m": "Merge" });
+      expect(read(data("decisions.json")).decide).toEqual([bare]);
+    });
+
+    it("Merge on a decide with no branch, paired with a study look (no verifiedAt): refused the same way, nothing merged (T557)", () => {
+      config({ devRemote: undefined });
+      mergeDecide();
+      const bare = branchless();
+      const study = { id: "L-T50s", for: "D-T50m", title: "The dock, studied (T50)", what: "open the page", kind: "study", branch: BRANCH };
+      put(data("decisions.json"), { decide: [bare], look: [study], run: [] });
+      put(data("decisions-answers.json"), { "D-T50m": "Merge", "L-T50s": "Good" });
+      const main = head("main");
+      const r = run("merge", [BRANCH, "D-T50m"]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(NO_HEAD);
+      expect(head("main")).toBe(main);
+      expect(read(data("decisions-answers.json"))).toEqual({ "D-T50m": "Merge", "L-T50s": "Good" });
+      expect(read(data("decisions.json"))).toMatchObject({ decide: [bare], look: [study] });
+    });
   });
 });

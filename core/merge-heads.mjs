@@ -29,7 +29,10 @@ export function keep(item, queue) {
   writeJson(FILE, all);
 }
 
-/** The head recorded for a branch: the newest item on the queue naming it (last in its list), else the kept one; "" if none. */
+/** The head recorded for a branch: the newest item on the queue naming it (last in its list), else the kept one; "" if none.
+ *  For a caller with no answered item: the tool guard's raw `git merge` and pre-compact's branch list.
+ *  `ringmaster merge <branch> <id>` never reads it: it takes the answered item's own stamp (stampOf, T553) and refuses
+ *  an item with none (T555), since the branch's newest recorded head may be a version nobody answered. */
 export function recordedHead(branch, queue = readJson(QUEUE, {})) {
   const live = [...(queue.decide ?? []), ...(queue.look ?? [])].map(i => stampOf(i, queue)).filter(s => s?.branch === branch);
   if (live.length) return live[live.length - 1].head;

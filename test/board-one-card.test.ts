@@ -8,9 +8,8 @@ import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { aloneOf, oneCard, pmLine } from "../core/board/onecard.mjs";
-import { AloneCard } from "../board/src/ly1/faces";
 
-// the strip's tooltip is a portal to document.body, which the server renderer has no use for: drawn as nothing here
+// the board's menus are portals to document.body, which the server renderer has no use for: drawn as nothing here
 vi.mock("../board/node_modules/react-dom", async (orig) => ({ ...(await orig<object>()), createPortal: () => null }));
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "one-card-test-"));
@@ -86,19 +85,6 @@ describe("readState from the facts", () => {
   });
 });
 
-describe("the page", () => {
-  it("an own card is a plain card with its stage strip", () => {
-    const g = globalThis as { document?: unknown };
-    g.document = { body: {} };
-    let h: string;
-    try { h = renderToStaticMarkup(createElement(AloneCard, { t: take("B9"), stage: { stage: "briefed" } as any, i: 2 })); }
-    finally { delete g.document; }
-    expect(h).toMatch(/^<article class="card" data-id="B9" data-alone="B9"/);
-    expect(h).toContain("--i:2");
-    expect(h).toContain('class="strip" data-stage="briefed"');
-  });
-});
-
 // The whole board drawn on the server, from the sample's facts (the fixture, through oneCard as the server does): a few
 // browser globals stand in; the document only after the board's modules load (sonner styles the page at import)
 describe("the board drawn", () => {
@@ -168,10 +154,11 @@ describe("the board drawn", () => {
     expect((strip({ ...fixture, pmLog: seven }).match(/<li data-kind=/g) ?? []).length).toBe(5);
   });
 
-  it("In progress counts an own card: 7 / 8 in the sample, on the head and the phone's pill", () => {
-    expect(column(draw(oneCard(fixture)), "In progress")).toMatch(/data-count-badge="[^"]*"[^>]*>7<\/span><span class="of"> \/ 8/);
+  // T541: the board is the kanban (T540): In progress counts the cards being built, B9 among them, not the members
+  it("In progress counts an own card: 6 / 8 in the sample, on the head and the phone's pill", () => {
+    expect(column(draw(oneCard(fixture)), "In progress")).toMatch(/data-count-badge="[^"]*"[^>]*>6<\/span><span class="of"> \/ 8/);
     const phone = draw(oneCard(fixture), true), at = phone.indexOf('data-pill="In progress"');
     expect(at).toBeGreaterThan(-1);
-    expect(phone.slice(at, phone.indexOf("</button>", at))).toMatch(/data-count-badge="[^"]*"[^>]*>7<\/span><span class="of"> \/ 8/);
+    expect(phone.slice(at, phone.indexOf("</button>", at))).toMatch(/data-count-badge="[^"]*"[^>]*>6<\/span><span class="of"> \/ 8/);
   });
 });

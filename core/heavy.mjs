@@ -73,10 +73,12 @@
 // HEAVY_COMMIT=<ref> runs that commit instead of the working tree.
 // Env for tests: HEAVY_SSH and HEAVY_RSYNC (the programs), HEAVY_LOCK_DIR (default /tmp/claude-<uid>), HEAVY_STATE.
 import { spawn, spawnSync, execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CONFIG, MACHINE, NAME, STATE, WATCH, memberMarked, suiteOnce } from "./paths.mjs";
+import { fileURLToPath } from "node:url";
+import { CONFIG, MACHINE, NAME, STATE, TASKS, WATCH, memberMarked, suiteOnce } from "./paths.mjs";
 import { isMain, readJson, writeJson, localIso } from "./queue-lib.mjs";
 import { proc } from "./proc.mjs";
 import { PC_PUSH } from "./pre-push.mjs";
@@ -143,8 +145,8 @@ export function untrimmed(c) {
 /** Whether `cmd` (heavy's command words) is the project's whole suite, as `cmds` (core/suite.mjs wholeSuiteCmds) has
  *  it: the config's suite bare or as `sh -c`, or its package script's body run bare, its output trimmed or not
  *  (untrimmed, T496: `pnpm test | tail -30`, `pnpm test > out.log 2>&1` inside an `sh -c`); files, flags or anything
- *  else chained make it partial. Only the refusal reads it trimmed: a passing run that covers a merge (suite.mjs
- *  passedRun) stays exact, since a pipe's exit is its last command's. */
+ *  else chained make it partial. Only this refusal reads it trimmed. No run here covers a merge any more (T517: the
+ *  whole suite runs in the landing queue, which keeps its own passes by fingerprint, core/suite.mjs hasPassed). */
 export const isWholeSuite = (cmd, cmds) => {
   const c = cmd.join(" ").trim().replace(/^--\s+/, "");
   return cmds.includes(c) || cmds.includes(untrimmed(c));
@@ -221,21 +223,25 @@ export async function memberSuiteRefusal(cmd, top = "", { on = suiteOnce(), memb
 
 /** A brief's line that lets its member close the PC for a bench (T516): the PM writes it after the designer's yes. */
 export const CLOSE_PC_LINE = /^\s*Bench:\s*close-pc\b/im;
+/** A card's brief text from the main checkout's tasks folder (`tasks`), "" with none (T516, T518): never a member's
+ *  worktree copy, which it could edit; the main copy is the PM's, and the tool guard refuses a member's write to it
+ *  (writesBrief). `briefFile(id, tasks)`: self-review.mjs's finder (passed in: it imports this module). */
+export function mainBrief(id, briefFile, tasks = TASKS) {
+  const f = tasks ? briefFile(id, tasks) : null;
+  if (!f) return "";
+  try { return fs.readFileSync(f, "utf8"); } catch { return ""; }
+}
 /** Why a member's bench is refused (T516, D-T516), or "": one with neither --later nor --close-pc (a later bench's own
  *  run, HEAVY_LATER, goes through), and a `--close-pc` (memberMarked, not the PM's session) whose branch's
- *  cards' briefs have no `Bench: close-pc` line. `briefOf(id)`: a card's brief text, "" with none (default: the main
- *  checkout's tasks folder, never the member's worktree copy, which it could edit). self-review.mjs is loaded only when the run may be refused. */
-export async function closePcRefusal(o, { top = "", branch = "", member = process.env.RINGMASTER_PM !== "1" && memberMarked(), briefOf = null, later = process.env.HEAVY_LATER || "" } = {}) {
+ *  cards' briefs have no `Bench: close-pc` line. `briefOf(id)`: a card's brief text, "" with none (default: mainBrief,
+ *  from `tasks`, the main checkout's tasks folder). self-review.mjs is loaded only when the run may be refused. */
+export async function closePcRefusal(o, { branch = "", member = process.env.RINGMASTER_PM !== "1" && memberMarked(), briefOf = null, tasks = TASKS, later = process.env.HEAVY_LATER || "" } = {}) {
   if (!member || later) return "";
   // a member's plain bench (T516 round 1): it would wait for an empty PC with no limit, holding its Bash call for hours
   if (o.kind === "bench" && !o.later && !o.closePc) return "a member's bench goes --later: it waits for an empty PC (in practice evening or night) and posts its numbers on the card's thread, so nothing waits for it. Run it again as: ringmaster heavy <label> --kind bench --on pc --later <command>";
   if (!o.closePc) return "";
   const cards = branch ? branchCodes(branch) : [];
-  if (!briefOf) {
-    const { briefFile, tasksDirs } = await import("./self-review.mjs");
-    // the main checkout's copy only (tasksDirs' last): the PM writes the line there; a member's worktree copy is its own
-    briefOf = (id) => { for (const d of tasksDirs(top).slice(-1)) { const f = briefFile(id, d); if (f) try { return fs.readFileSync(f, "utf8"); } catch {} } return ""; };
-  }
+  if (!briefOf) { const { briefFile } = await import("./self-review.mjs"); briefOf = (id) => mainBrief(id, briefFile, tasks); }
   if (cards.some((id) => CLOSE_PC_LINE.test(briefOf(id) || ""))) return "";
   return `--close-pc closes the PC to every other job, so a member uses it only when its brief has a "Bench: close-pc" line, which the PM writes after the designer's yes (${cards.length ? `${cards.join(", ")}: none` : "this branch names no card"}). Run the bench with --later instead: it waits for an empty PC and posts its numbers on the card's thread; nothing waits for them.`;
 }
@@ -369,7 +375,7 @@ export function trySlot(machine, slots, label, ticket) {
   } finally { fs.closeSync(g); }
 }
 
-function giveUp() { console.error("ringmaster heavy: gave up waiting"); process.exit(75); }
+function giveUp() { notRun("heavy gave up waiting for a slot"); console.error("ringmaster heavy: gave up waiting"); process.exit(75); }
 
 /** The benches' line on a machine (T514): one bench at a time waits for it, the rest queue behind in order. */
 const benchLine = (machine) => base(machine) + ".bench";
@@ -393,11 +399,11 @@ async function takeMachine(machine, slots, label, waitS, closePc = false) {
     const bfd = openLock(benchLine(machine));
     if (!flock(bfd, "-n")) {
       console.error(`ringmaster heavy: another bench is ahead of this one on the ${machine}; waiting for it`);
-      while (!flock(bfd, "-w", "5")) if (stopped) process.exit(stopped);
+      while (!flock(bfd, "-w", "5")) if (stopped) { notRun("heavy was stopped while it waited for the machine"); process.exit(stopped); }
     }
     let said = false;
     for (;;) {
-      if (stopped) process.exit(stopped);
+      if (stopped) { notRun("heavy was stopped while it waited for the machine"); process.exit(stopped); }
       if (flock(gfd, "-n")) {
         const got = [];
         for (let i = 0; i < slots; i++) {
@@ -448,7 +454,7 @@ export async function acquire(machines, slotsOf, label, bench, { once = false, c
   // a ticket on each machine we'd take; all dropped when we get a slot, give up, or are stopped
   const tickets = new Map();
   const dropAll = () => { for (const [m, t] of tickets) dropTicket(m, t); tickets.clear(); };
-  const onSignal = (code) => () => { dropAll(); process.exit(code); };
+  const onSignal = (code) => () => { dropAll(); notRun("heavy was stopped while it waited for a slot"); process.exit(code); };
   const sigint = onSignal(130), sigterm = onSignal(143), sighup = onSignal(129);
   process.on("exit", dropAll); process.on("SIGINT", sigint); process.on("SIGTERM", sigterm); process.on("SIGHUP", sighup);
   const placeOf = (m) => line(m).indexOf(tickets.get(m)) + 1;
@@ -875,7 +881,7 @@ export const guardLines = () => [
  *  the limit, only while the script is still its parent (a script killed outright leaves it orphaned: its pid may be
  *  another process's by then); its trap says so and exits LIMIT, so the EXIT trap stops the command's group (and the timer, on any end)
  *  and the slot's lock goes with the script. */
-export const runLines = (cmd, limit = 0) => [
+export const runLines = (cmd, limit = 0, token = "") => [
   `( for n in $locks \${hin:-}; do eval "exec $n>&-"; done; export RINGMASTER_HEAVY_TAG="$tag"; exec setsid ${cmd.map(q).join(" ")} ) </dev/null & job=$!`,
   'for i in ${mine:-}; do echo "$jobid $$ ${mest:-} $job" > "$d/$i.job"; done',
   ...(limit > 0 ? [
@@ -885,9 +891,28 @@ export const runLines = (cmd, limit = 0) => [
   'rc=0; wait "$job" || rc=$?',
   // the command ended by itself: a USR1 from here on is ignored, not taken for the limit
   ...(limit > 0 ? ["trap '' USR1"] : []),
+  // the command ran to its end (T530): the line with this run's token, which only this script's text holds (never exported)
+  // on a line of its own: printf's leading newline ends a last stderr write that had none, or the mark would be glued to it
+  ...(token ? [`printf '\\n%s %s rc=%s\\n' "${JOB_END_MARK}" "${token}" "$rc" >&2`] : []),
   "stopjob",
   'exit "$rc"',
 ];
+
+/** The line the PC side writes once the command has ended by itself (T530), with the run's token (endToken: made by
+ *  heavy, written into the script's text, never exported, so a test's output won't hold it by chance; a command set on
+ *  it could still read it from bash's argv, which gains it nothing: the line's rc must match the exit ssh brings back)
+ *  and its exit code. The laptop counts a PC run as run to its end only on this line with that exit (pcEnded). */
+export const JOB_END_MARK = "ringmaster heavy: the job ended";
+export const endToken = () => crypto.randomBytes(12).toString("hex");
+/** The exit code the PC side's end line gives for `token` in `text` (stderr, possibly in chunks), or null with none.
+ *  The last one counts. */
+export function pcEnded(text, token) {
+  if (!token) return null;
+  const re = new RegExp(`^${JOB_END_MARK} ${token} rc=(\\d+)$`, "gm");
+  let m, rc = null;
+  while ((m = re.exec(text))) rc = Number(m[1]);
+  return rc;
+}
 
 /** The line the PC side writes right before the command starts (T493 round 2): the laptop stops watching for marks
  *  there, so the job's own output (a test printing these lines) never moves a mark. */
@@ -923,7 +948,7 @@ export const PC_SLOT_MARK = "ringmaster heavy: got a pc slot; running";
  *  pushed commit in the laptop slot's checkout, install if the lockfile changed, run the command. `shareThreads` (T357):
  *  the suite cap; the command gets TEST_WORKERS = the PC's threads (nproc) over it, at least 1, so the suites the cap
  *  lets run at once never ask for more threads than the PC has. */
-export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, label, job = "", live = [], r = repo(), install = CONFIG.heavy?.install, shareThreads = 0, limit = 0 }) {
+export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, label, job = "", live = [], r = repo(), install = CONFIG.heavy?.install, shareThreads = 0, limit = 0, token = "" }) {
   const dir = slotDir(slot, r);
   // the dependencies: the config's command (at the root), else by the lockfile there is, in the root and in each folder
   // one level down that has its own (ringmaster's board/, T331); run when any of those lockfiles changed
@@ -961,7 +986,7 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
   lines.push("export " + Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" "));
   if (shareThreads) lines.push(`w=$(( $(nproc) / ${shareThreads} )); export TEST_WORKERS=$(( w > 0 ? w : 1 ))`);
   lines.push(`echo ${q(JOB_START_MARK)} >&2`);
-  lines.push(...runLines(cmd, limit));
+  lines.push(...runLines(cmd, limit, token));
   return lines.join("\n");
 }
 
@@ -974,6 +999,54 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
 const STOP_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 const STOP_GRACE_MS = 5000;
 let running = null, stopped = 0;
+/** How run()'s last child ended: { code, sig } or { error } (it didn't start). */
+let lastEnd = null;
+
+/**
+ * The run's result for HEAVY_RESULT (T530): whether the command itself ran to its end on its machine and exited by
+ * itself. `outcome` is { ran: true, code, machine } once heavy saw that, else { ran: false, why } in plain words (null:
+ * nothing said yet); a not-run says `taken` when the job reached its machine (the PC took its slot, or the laptop
+ * started the command) before it ended, so the landing queue rings only for those (a PC that never took it rings
+ * nothing). At heavy's exit (every ending it owns goes through process.exit), writeResult writes the file:
+ * ran only when the exit is the command's code; a missing or unreadable file (heavy was killed) is not run.
+ */
+let outcome = null, resultEntry = null;
+const notRun = (why, taken = false) => { outcome = { ran: false, why, ...(taken ? { taken: true } : {}) }; };
+const ranTo = (code, machine) => { outcome = { ran: true, code, machine }; };
+function writeResult(exit) {
+  const f = process.env.HEAVY_RESULT;
+  if (!f) return;
+  const ran = outcome?.ran && outcome.code === exit;
+  const body = ran ? { ...(resultEntry ?? {}), ran: true, code: exit, machine: outcome.machine, secs: resultEntry?.secs ?? null }
+    : { ran: false, ...(outcome?.ran === false && outcome.taken ? { taken: true } : {}), why: outcome?.ran === false ? outcome.why : outcome?.ran ? `heavy exited ${exit}, not the command's ${outcome.code}` : `heavy ended (exit ${exit}) before the command ran` };
+  try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(body) + "\n"); } catch {}
+}
+/**
+ * A run's verdict from its HEAVY_RESULT file (T530): green (ran, exit 0), red (ran, any other exit, a command's own
+ * 75, 76 or 124 included) or unrun with its why and `taken` (the job reached its machine first; see notRun) (heavy says it didn't run to its end, or left no file: it was killed).
+ * The only way callers tell a run's verdict: never from heavy's stderr.
+ */
+export function verdictOf(file) {
+  let r = null;
+  try { r = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+  if (!r || typeof r !== "object") return { state: "unrun", taken: false, why: "heavy left no result: it was killed or never started" };
+  if (r.ran !== true || !Number.isInteger(r.code)) return { state: "unrun", taken: r.taken === true, why: typeof r.why === "string" && r.why ? r.why : "the command didn't run to its end" };
+  return r.code === 0 ? { state: "green", code: 0 } : { state: "red", code: r.code };
+}
+/**
+ * `ringmaster heavy <label> --kind suite --on <on> sh -c <cmd>` at `commit`, waited for, with its verdict (verdictOf):
+ * { state, why?, code, text, stdout, stderr }. The landing queue (core/suite.mjs) and a PR's check (core/pr.mjs) run
+ * the PC this way.
+ */
+export function runHeavy(label, cmd, { commit, on = "pc", cwd, env = process.env } = {}) {
+  const f = path.join(lockDir(), `heavy-result-${process.pid}-${crypto.randomBytes(6).toString("hex")}.json`);
+  let r;
+  try {
+    r = spawnSync("node", [fileURLToPath(import.meta.url), label, "--kind", "suite", "--on", on, "sh", "-c", cmd], { cwd, env: { ...env, HEAVY_COMMIT: commit, HEAVY_RESULT: f }, encoding: "utf8", maxBuffer: 256 << 20 });
+    const v = r.error ? { state: "unrun", why: `heavy couldn't run: ${r.error.message}` } : verdictOf(f);
+    return { ...v, code: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", text: `${r.stdout ?? ""}\n${r.stderr ?? ""}` };
+  } finally { rm(f); }
+}
 function stopRunning(sig) {
   if (stopped) return;
   stopped = STOP_CODES[sig];
@@ -987,8 +1060,9 @@ function stopRunning(sig) {
 /** Runs a program with the terminal's output, resolving with its exit code (Ctrl-C reaches the job too). `onMarks`
  *  (T376, T493): [text, fn] pairs; stderr is piped and passed on unchanged, and each fn is called once, at the first
  *  stderr line holding its text. */
-function run(bin, args, { onMarks, ...opts } = {}) {
+function run(bin, args, { onMarks, onEnd, ...opts } = {}) {
   return new Promise((resolve) => {
+    lastEnd = null;
     if (stopped) return resolve(stopped);
     const c = spawn(bin, args, { stdio: "inherit", ...opts });
     running = c;
@@ -996,8 +1070,9 @@ function run(bin, args, { onMarks, ...opts } = {}) {
       const watch = markWatcher(onMarks, JOB_START_MARK);
       c.stderr.on("data", (b) => { process.stderr.write(b); watch(b.toString("utf8")); });
     }
-    c.on("error", (e) => { if (running === c) running = null; console.error(`ringmaster heavy: ${bin}: ${e.message}`); resolve(127); });
-    c.on("exit", (code, sig) => { if (running === c) running = null; resolve(code ?? (sig ? 128 + (os.constants.signals[sig] ?? 0) : 1)); });
+    if (onEnd && c.stderr) c.stderr.on("data", (b) => onEnd(b.toString("utf8")));
+    c.on("error", (e) => { if (running === c) running = null; lastEnd = { error: e.message }; console.error(`ringmaster heavy: ${bin}: ${e.message}`); resolve(127); });
+    c.on("exit", (code, sig) => { if (running === c) running = null; lastEnd = { code, sig }; resolve(code ?? (sig ? 128 + (os.constants.signals[sig] ?? 0) : 1)); });
   });
 }
 
@@ -1043,7 +1118,7 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   const gitEnv = { ...process.env, GIT_SSH_COMMAND: [sshBin(), ...SSH_OPTS].map(q).join(" "), [PC_PUSH]: url };
   spawnSync(sshBin(), [...SSH_OPTS, host(), `test -d ~/${r}.git || git init -q --bare ~/${r}.git`], { stdio: ["ignore", "inherit", "inherit"] });
   const push = spawnSync("git", ["push", "-q", "-f", url, `${snap.commit}:refs/heads/${slotRef(slot)}`], { cwd: top, env: gitEnv, stdio: ["ignore", "inherit", "inherit"] });
-  if (push.status !== 0) { console.error("ringmaster heavy: couldn't push the commit to the pc"); return 75; }
+  if (push.status !== 0) { notRun("heavy couldn't push the commit to the PC"); console.error("ringmaster heavy: couldn't push the commit to the pc"); return 75; }
   const env = { HEAVY_MACHINE: "pc" };
   const names = [...FORWARD, ...(process.env.HEAVY_ENV ?? "").split(/[\s,]+/).filter(Boolean)];
   for (const k of names) if (process.env[k] !== undefined) env[k] = process.env[k];
@@ -1053,7 +1128,8 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   if (kind === "bench" && o.closePc) locks.closePc = true;
   // this job and the laptop's other live jobs, by "<host>:<pid>", so the PC can free a slot whose job is gone (T117)
   const me = `${os.hostname()}:${process.pid}`, live = jobs().filter((j) => j.pid !== process.pid && !endedCard(j)).map((j) => `${os.hostname()}:${j.pid}`);
-  const script = remoteScript({ cwdRel: path.relative(top, process.cwd()), cmd: o.cmd, env, out, slot, locks, label: o.label, job: me, live, shareThreads, limit: limit?.secs ?? 0 });
+  const token = endToken();
+  const script = remoteScript({ cwdRel: path.relative(top, process.cwd()), cmd: o.cmd, env, out, slot, locks, label: o.label, job: me, live, shareThreads, limit: limit?.secs ?? 0, token });
   // ssh's stdin: a pipe kept open and never written, so the PC sees it end when this process or its ssh does (guardLines);
   // ssh's own messages go to a log (-E), so a dropped link (T284) is told from a command that exits 255, then shown
   const sshLog = path.join(lockDir(), `heavy-ssh-${process.pid}.log`);
@@ -1061,31 +1137,39 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   const t0 = mono();
   const link = linkOpts(spawnSync(sshBin(), ["-G", host()], { encoding: "utf8" }).stdout ?? "");
   pcLinkAt = Date.now();
+  // the PC side's end line (JOB_END_MARK with this run's token): the command ran to its end there
+  let errTail = "", endRc = null, taken = false;
   let code = await run(sshBin(), [...SSH_OPTS, ...link, "-E", sshLog, host(), "bash -c " + q(script)], { stdio: ["pipe", "inherit", "pipe"], onMarks: [
-    [PC_SLOT_MARK, () => { pcSlotAt = Date.now(); }],
+    [PC_SLOT_MARK, () => { pcSlotAt = Date.now(); taken = true; }],
     [QUIET_WAIT_MARK, () => { pcQuietAt = Date.now(); }],
     ...QUIET_END_MARKS.map((m) => [m, () => { pcQuietEnd ??= Date.now(); }]),
     [BENCH_BUSY_MARK, () => { benchBusy = true; }],
-  ] });
+  ], onEnd: (t) => { errTail = (errTail + t).slice(-8192); const rc = pcEnded(errTail, token); if (rc !== null) endRc = rc; } });
   let said = "";
   try { said = fs.readFileSync(sshLog, "utf8"); } catch {}
   rm(sshLog);
   if (said) process.stderr.write(said);
-  if (stopped) return stopped; // stopped on the laptop (T350): its ssh's exit isn't a lost link, and nothing comes back
-  if (benchBusy && code === BENCH_BUSY) return BENCH_BUSY; // a bench that found the PC busy (T516): main waits again
-  if (linkLost(code, said)) {
+  if (stopped) { notRun("heavy was stopped on the laptop while the job ran", taken); return stopped; } // stopped on the laptop (T350): its ssh's exit isn't a lost link, and nothing comes back
+  if (benchBusy && code === BENCH_BUSY) { notRun("the PC was busy with a job from elsewhere, so the bench didn't start"); return BENCH_BUSY; } // a bench that found the PC busy (T516): main waits again
+  if (endRc !== code && linkLost(code, said)) {
     const words = lostWords((mono() - t0) / 1000);
     console.error(`ringmaster heavy: ${words}: the link dropped, so the job's state there is unknown. Check the PC answers (ssh ${host()} uptime), then run it again. Exit ${LOST_PC}.`);
     endCard?.("lost", words);
+    notRun(`the link to the PC dropped (${words})`, taken);
     return LOST_PC;
   }
   // stopped at its limit on the PC (T360): the PC side said so and has stopped it and freed its slot. Its own exit 124
   // before the limit could have passed (this side's time includes the PC's slot wait and install) keeps its code.
-  if (limit && code === LIMIT && mono() - t0 >= limit.secs * 1000) {
+  if (limit && code === LIMIT && endRc === null && mono() - t0 >= limit.secs * 1000) {
     console.error(`ringmaster heavy: stopped at its limit of ${limit.words}. The PC side is stopped and its slot free. See why it ran long; if it needs longer, run it again with --limit <min> (or --limit none). Exit ${LIMIT}.`);
     endCard?.("limit", `stopped at its ${minWords(limit.secs)} limit`);
+    notRun(`heavy stopped it at its limit of ${limit.words}`, true);
     return LIMIT;
   }
+  // ran to its end only on the PC side's end line with the exit ssh brought back (T530); anything else (a step before
+  // the command failed, the script was killed, the link broke in a way ssh didn't name) didn't
+  if (endRc === code) ranTo(code, "pc");
+  else notRun(endRc === null ? `the PC side ended (exit ${code}) without the command's end: a step before it failed (the checkout or the install), or the job was ended there` : `the PC side said the command ended ${endRc}, but it exited ${code}`, taken);
   if (out) {
     fs.mkdirSync(out.local, { recursive: true });
     const r = spawnSync(process.env.HEAVY_RSYNC || "rsync", ["-a", "-e", [sshBin(), ...SSH_OPTS].map(q).join(" "), `${host()}:${out.remote}/`, out.local + "/"], { stdio: "inherit" });
@@ -1227,31 +1311,45 @@ export function tagBench(outDir, machine, extra = {}) {
   fs.writeFileSync(path.join(outDir, "machine.json"), JSON.stringify({ machine, at: new Date().toISOString(), ...extra }, null, 1) + "\n");
 }
 
+/** The command on the laptop: ran to its end when it exited by itself (T530); one that couldn't start, or was ended by a
+ *  signal (heavy's stop included), didn't. */
+async function laptopRun(o) {
+  const code = await run(o.cmd[0], o.cmd.slice(1), { env: { ...process.env, HEAVY_MACHINE: "laptop" } });
+  if (lastEnd?.error) notRun(`the command couldn't start: ${lastEnd.error}`);
+  else if (lastEnd?.sig) notRun(`the command was ended by ${lastEnd.sig}`, true);
+  else if (lastEnd && Number.isInteger(lastEnd.code)) ranTo(lastEnd.code, "laptop");
+  else notRun("the command didn't start");
+  return code;
+}
+
 async function main() {
   let o;
-  try { o = parseArgs(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exit(2); }
+  // HEAVY_RESULT (T530): written at every exit; an old one never stands for this run
+  if (process.env.HEAVY_RESULT) { rm(process.env.HEAVY_RESULT); process.on("exit", writeResult); }
+  try { o = parseArgs(process.argv.slice(2)); } catch (e) { notRun(`heavy refused the job: ${e.message}`); console.error(e.message); process.exit(2); }
   let top = "";
   try { top = git(["rev-parse", "--show-toplevel"], { stdio: ["ignore", "pipe", "ignore"] }); } catch {}
   // a marked timing run (T496) goes through; its times line says why
   const no = o.timing ? "" : await memberSuiteRefusal(o.cmd, top);
-  if (no) { console.error(`ringmaster heavy: ${no}. A deliberate whole-suite timing run: add --timing "<why>" (it goes on its times line).`); process.exit(2); }
+  if (no) { notRun(`heavy refused the job: ${no}`); console.error(`ringmaster heavy: ${no}. A deliberate whole-suite timing run: add --timing "<why>" (it goes on its times line).`); process.exit(2); }
   if (o.timing) console.error(`ringmaster heavy: a timing run (T496): ${o.timing}`);
-  const shut = await closePcRefusal(o, { top, branch: top ? gitOut(top, "branch", "--show-current") : "" });
-  if (shut) { console.error(`ringmaster heavy: ${shut}`); process.exit(2); }
+  const shut = await closePcRefusal(o, { branch: top ? gitOut(top, "branch", "--show-current") : "" });
+  if (shut) { notRun(`heavy refused the job: ${shut}`); console.error(`ringmaster heavy: ${shut}`); process.exit(2); }
   // --later (T516): queued for a waiter of its own, which runs it on an empty PC and posts its numbers on the card's thread
-  if (o.later) { const { queueLater } = await import("./bench-later.mjs"); process.exit(await queueLater(o, top)); }
+  if (o.later) { notRun("queued to run later (--later)"); const { queueLater } = await import("./bench-later.mjs"); process.exit(await queueLater(o, top)); }
   const pc = o.on === "laptop" ? { configured: false } : probePc();
   if (o.on !== "laptop") { try { if (notePc(pc)) console.error("ringmaster heavy: the pc is set up but not answering; the board says so"); } catch (e) { console.error(`ringmaster heavy: couldn't note the pc's state: ${e.message}`); } }
   const c = choose(o, pc);
-  if (c.error) { console.error(`ringmaster heavy: ${c.error}`); process.exit(75); }
+  if (c.error) { notRun(`the PC didn't take it: ${c.error}`); console.error(`ringmaster heavy: ${c.error}`); process.exit(75); }
   // on the PC only --out comes back: take it from CAPDIR or a ~/.cache/pm-out path, and refuse a capture with none
   if (!o.out) o.out = impliedOut(o.cmd);
   if (c.machine === "pc" && !o.out && o.kind === "capture") {
+    notRun("heavy refused the job: a capture on the pc needs --out");
     console.error("ringmaster heavy: a capture on the pc needs --out <dir> (or CAPDIR): only that folder comes back to the laptop. Add it, or --on laptop.");
     process.exit(2);
   }
   // the PC runs a snapshot of a git checkout; a job started outside one stays on the laptop
-  if (!top && c.machine === "pc") { if (o.on === "pc") { console.error("ringmaster heavy: asked for the pc, but this isn't a git checkout"); process.exit(75); } Object.assign(c, { machine: "laptop", reason: "not in a git checkout" }); }
+  if (!top && c.machine === "pc") { if (o.on === "pc") { notRun("the PC didn't take it: this isn't a git checkout"); console.error("ringmaster heavy: asked for the pc, but this isn't a git checkout"); process.exit(75); } Object.assign(c, { machine: "laptop", reason: "not in a git checkout" }); }
   // a suite or build the PC would take goes to the laptop when every PC slot is busy and the laptop is free;
   // --on and benches (whose numbers belong to one machine) stay put
   const machines = c.machine === "pc" && !o.on && o.kind !== "bench" ? ["pc", "laptop"] : [c.machine];
@@ -1276,6 +1374,7 @@ async function main() {
     // tries again), not a lost link (76) with a lost card (T516 round 1)
     if (o.kind === "bench" && got.machine === "pc" && !probePc().reachable) {
       got.release();
+      notRun("the PC stopped answering while this bench waited for it");
       console.error("ringmaster heavy: the pc stopped answering while this bench waited for it; nothing ran");
       process.exit(75);
     }
@@ -1291,9 +1390,10 @@ async function main() {
     // what runs (T376: its card, commit and tree go on the times line); a failure here leaves them off, never the run
     snap = null;
     try { if (top) snap = contentOf(top); } catch {}
+    outcome = null;
     try {
-      code = c.machine === "pc" ? await runPc(o, pc, top, got.slot, endCard, limit, snap ?? undefined) : await run(o.cmd[0], o.cmd.slice(1), { env: { ...process.env, HEAVY_MACHINE: "laptop" } });
-      if (stopped) code = stopped;
+      code = c.machine === "pc" ? await runPc(o, pc, top, got.slot, endCard, limit, snap ?? undefined) : await laptopRun(o);
+      if (stopped) { code = stopped; notRun("heavy was stopped while the job ran", outcome?.taken === true); }
       if (o.kind === "bench" && o.out && !stopped && !benchBusy) tagBench(path.resolve(o.out), c.machine, { ...(top ? { commit: snap?.head ?? git(["rev-parse", "HEAD"], { cwd: top }) } : {}), ...(c.machine === "pc" && pc.renderer ? { renderer: pc.renderer } : {}) });
     } finally { got.release(); }
     // a bench whose PC side found a job from elsewhere on the PC (T516): nothing ran; wait for an empty PC again
@@ -1302,13 +1402,13 @@ async function main() {
     benchBusy = false; pcSlotAt = pcQuietAt = pcQuietEnd = pcLinkAt = null;
     try { noteJob({ state: "waiting" }); } catch {}
     await sleep(Number(process.env.HEAVY_BENCH_RETRY_MS) || BENCH_RETRY_MS);
-    if (stopped) process.exit(stopped);
+    if (stopped) { notRun("heavy was stopped while a bench waited to start again"); process.exit(stopped); }
   }
   const end = Date.now();
   const entry = { at: new Date().toISOString(), machine: c.machine, kind: o.kind, label: o.label, cmd: o.cmd.join(" "), secs: (end - t0) / 1000, code, ...timesFields({ branch, snap, asked, t0, linkAt: pcLinkAt, slotAt: pcSlotAt, quietAt: pcQuietAt, quietEnd: pcQuietEnd, end }), ...(o.timing ? { timing: o.timing } : {}), ...(later ? { later } : {}) };
   console.log(recordTime(entry));
   // a later bench's waiter reads the run from here (T516, core/bench-later.mjs)
-  if (process.env.HEAVY_RESULT) try { writeJson(process.env.HEAVY_RESULT, { ...entry, asked: new Date(asked).toISOString() }); } catch {}
+  resultEntry = { ...entry, asked: new Date(asked).toISOString() };
   process.exit(code);
 }
 

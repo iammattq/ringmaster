@@ -97,7 +97,7 @@ export function withAnswers(list: { id: string; text: string }[], ends = false) 
 }
 
 export function useBoardModel(board: Board, state: BoardState, live: Live | null) {
-  const { act } = board;
+  const { act, tell } = board;
   const [open, setOpenRaw] = useState<string | null>(null);
   // the release dialog (T87): opened from the "Cut" item in Your work (its card's id, so the card grows into it) or from
   // the next version's Release in Upcoming; it keeps the last cut it showed, so it can say "Released" once tagged
@@ -149,13 +149,8 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const working = state.work.people.filter(p => p.now);
   // the designer's questions (T49), oldest first; an older server or snapshot has none
   const allQuestions = state.questions ?? [];
-  /** The Questions list; the archive (T69) holds the rest, newest put away first. Brainstorms (T339) are a list of their
-   *  own, with an archive of their own. */
+  /** The Ask threads (T49): not archived, not a brainstorm (a brainstorm is an idea, T535). */
   const questions = allQuestions.filter(q => !q.archived && !q.brainstorm);
-  const putAway = (x: BoardQuestion, y: BoardQuestion) => y.archived!.localeCompare(x.archived!);
-  const archived = allQuestions.filter(q => q.archived && !q.brainstorm).sort(putAway);
-  const brainstorms = allQuestions.filter(q => !q.archived && q.brainstorm);
-  const brainstormsArchived = allQuestions.filter(q => q.archived && q.brainstorm).sort(putAway);
   /** The studies (T399), newest first; an older server has none. */
   const studies = state.studies ?? [];
   /** The studies this board archived (T400), newest first; they sit under "Archived" at the list's foot. */
@@ -185,7 +180,7 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
 
   /** A question for the PM (T49): it answers in Your work, without acting. */
   const ask = (text: string, images: string[] = []) => act({ kind: 'question', text, ...(images.length ? { images } : {}) });
-  /** New brainstorm (T339): a thread on the Brainstorms list, kept going with Respond until dismissed or archived. */
+  /** New brainstorm (T339): a thread that is an Active idea (T535), kept going in its chat. */
   const brainstorm = (text: string, images: string[] = []) => act({ kind: 'question', text, brainstorm: true, ...(images.length ? { images } : {}) });
   /** Assess on an idea (T99): a question about it; the server builds the text and takes the idea's images. */
   const assess = (id: string) => act({ kind: 'question', about: id });
@@ -193,10 +188,8 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const assessmentOf = (id: string) => allQuestions.findLast(q => q.about === id);
   /** An Ask answer opened (T406 step 3): out of Your work, a line in Ask; the next response makes it unread again. */
   const markRead = (id: string) => act({ kind: 'question-read', id }, setQ(id, q => ({ ...q, read: q.read ?? new Date().toISOString() })));
-  /** Done on an answer: it leaves Your work; the question stays in the list, muted, for a day. */
-  const questionDone = (id: string) => act({ kind: 'question-done', id }, s => ({ ...s, questions: (s.questions ?? []).map(q => (q.id === id ? { ...q, done: new Date().toISOString() } : q)) }));
 
-  // an answered question (T69): Archive (Archive replaces T49's Done, D-T69done; questionDone stays for an old one), back
+  // an answered question (T69): Archive (Archive replaces T49's Done, D-T69done), back
   // from the archive, Dismiss (gone), or Make an idea (a new idea from the designer's text; the question archived)
   const setQ = (id: string, f: (q: BoardQuestion) => BoardQuestion | null) => (s: BoardState) => ({ ...s, questions: (s.questions ?? []).flatMap(q => (q.id === id ? [f(q)].filter(x => x !== null) : [q])) });
   const archive = (id: string) => act({ kind: 'question-archive', id }, setQ(id, q => ({ ...q, archived: q.archived ?? new Date().toISOString() })));
@@ -209,17 +202,6 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const makeTask = (id: string, from = id) => act({ kind: 'question', makeTask: from }, setQ(id, q => ({ ...q, writingTask: q.writingTask ?? new Date().toISOString() })));
   /** Make a study (T406): as Make a task, the card queued as research, saying it is a study. */
   const makeStudy = (id: string, from = id) => act({ kind: 'question', makeStudy: from }, setQ(id, q => ({ ...q, writingStudy: q.writingStudy ?? new Date().toISOString() })));
-  /** Archive and Restore on a study (T400): the page stays where it is; this board's list moves it. */
-  const archiveStudy = (name: string) => act({ kind: 'study-archive', name }, s => {
-    const st = (s.studies ?? []).find(x => x.name === name);
-    return st ? { ...s, studies: (s.studies ?? []).filter(x => x.name !== name), studiesArchived: [{ ...st, archived: new Date().toISOString() }, ...(s.studiesArchived ?? [])] } : s;
-  });
-  const restoreStudy = (name: string) => act({ kind: 'study-unarchive', name }, s => {
-    const st = (s.studiesArchived ?? []).find(x => x.name === name);
-    if (!st) return s;
-    const { archived: _, ...back } = st;
-    return { ...s, studiesArchived: (s.studiesArchived ?? []).filter(x => x.name !== name), studies: [...(s.studies ?? []), back].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)) };
-  });
   // a study's outcome (T406): Needs work (the words and images ring the PM, the card's round goes up), Go ahead (a
   // decided.md line; the board then offers New task) and Drop (with its reason, archived); each shown at once, as the
   // server will have it (the shared apply)
@@ -238,6 +220,14 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   // sends the (edited) draft to the PM as knowledge/<slug>.md, "Saving…" until it's done
   const summarize = (id: string) => outcome({ kind: 'question', makeConcept: id });
   const saveConcept = (draft: string, slug: string, text: string) => outcome({ kind: 'concept-save', id: draft, slug, text });
+  // an idea's Park, Drop and Pick up (T535): shown at once as the server will have them (apply.mjs); Drop is Park with
+  // "no". Pick up with `cards` puts those offered cards back in Queued
+  /** Park: whether the board took it, and its refusal in its own words when it didn't (none when the network lost it) */
+  const parkIdea = (id: string, how: 'later' | 'no', reason: string, summarize = false) => {
+    const a: BoardAction = { kind: 'idea-park', id, how, reason, ...(summarize ? { summarize: true } : {}) };
+    return tell(a, s => (applyTo(s, a) as { state?: BoardState }).state ?? s);
+  };
+  const pickUpIdea = (id: string, cards?: string[]) => outcome({ kind: 'idea-pickup', id, ...(cards?.length ? { cards } : {}) });
   /** New task (T251, T408, T414): straight to Queued's New, numbered; never in Ideas. */
   const addTask = (text: string, images: string[] = [], pick?: { agent?: 'claude' | 'agy'; model?: string; effort?: Effort }) => act({
     kind: 'task',
@@ -298,5 +288,5 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
     </StatusCardDialog>
   ));
 
-  return { items, slots, todo, queued, fresh, ready, waiting, theirs, working, questions, allQuestions, archived, brainstorms, brainstormsArchived, studies, studiesArchived, studiesDecided, archiveStudy, restoreStudy, studyNeedsWork, studyGo, studyDrop, pickConclusion, closeBrainstorm, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, questionDone, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, prep, answer, answerAll, dialog };
+  return { parkIdea, pickUpIdea, items, slots, todo, queued, fresh, ready, waiting, theirs, working, allQuestions, studies, studiesArchived, studiesDecided, studyNeedsWork, studyGo, studyDrop, pickConclusion, closeBrainstorm, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, prep, answer, answerAll, dialog };
 }

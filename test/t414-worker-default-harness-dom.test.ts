@@ -85,7 +85,7 @@ describe("AddMenu Task tab defaults to PM model (T414)", () => {
     };
     const noop = async () => true;
     await act(async () => {
-      root.render(createElement(AddMenu, { project: "t414-proj", addTask: send, addIdea: noop, ask: noop, brainstorm: noop, pm, pmConfig }));
+      root.render(createElement(AddMenu, { project: "t414-proj", addTask: send, ask: noop, pm, pmConfig }));
     });
     await press(host.querySelector<HTMLButtonElement>("[data-fab-trigger]")!);
     await frame();

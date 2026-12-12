@@ -319,6 +319,34 @@ describe('the check-in timer', () => {
     expect(w.out.prompts[2]).toContain("The harness's check-in (ringmaster checkin --ring, every 10 minutes) failed: boom.")
   })
 
+  test("a check-in asked for now (a PR's checks ended: checkin-kick.json) runs on the next idle poll, the slots as they were", { timeoutMs: 30_000 }, async ($, on) => {
+    const KICK = '/state/checkin-kick.json', RUN = `node ${TIMEOUT} -k 5 50 ${BIN} checkin --ring`
+    const line = "pr feature/t9-x: PR #7's checks passed (u): it merges on the designer's answer"
+    // a kick from before the session started is old news
+    const w = world(on, QUEUE, argv => ({ exitCode: 0, stdout: argv.includes('--ring') ? `new: ${line}\n${line}` : '', stderr: '' }), { [KICK]: JSON.stringify({ at: 'old' }) })
+    await start($)
+    await w.tick(30) // 12:01: no slot yet
+    expect(w.out.runs).toEqual([])
+    w.files[KICK] = JSON.stringify({ at: 'a' })
+    await w.tick()
+    expect(w.out.runs.map(r => r.argv.join(' '))).toEqual([RUN])
+    expect(w.out.prompts).toEqual([`Check-in, new: ${line} (what changed since the last one that woke you):\n- ${line}`])
+    // once per kick
+    await w.tick(30)
+    expect(w.out.runs.length).toBe(1)
+    // mid-turn it waits for the turn's end
+    await begin($, w)
+    w.files[KICK] = JSON.stringify({ at: 'b' })
+    await w.tick(5)
+    expect(w.out.runs.length).toBe(1)
+    await end($, w)
+    await w.tick()
+    expect(w.out.runs.length).toBe(2)
+    // the 12:04 slot still runs
+    await w.tick(60 * 4)
+    expect(w.out.runs.length).toBe(3)
+  })
+
   test('a check-in due while the PM is in a turn waits for its end, then runs on the first idle poll (T362)', { timeoutMs: 30_000 }, async ($, on) => {
     const w = world(on, QUEUE, argv => ({ exitCode: 0, stdout: argv.includes('--ring') ? 'new: eng3 done T354\neng3 done: T354 landed' : '', stderr: '' }))
     await start($)

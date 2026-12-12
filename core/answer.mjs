@@ -30,7 +30,7 @@
 // file with the answer. An answer from before T396 (T382: a Needs work's last line "Images: <paths>") reads the same.
 import { ANSWERS, ANSWER_IMAGES, DATA, LEDGER, QUEUE, STATE, needProject, rel, tidyLooks } from "./paths.mjs";
 import { bucketOf, record, recText, supersede } from "./ledger.mjs";
-import { keep } from "./merge-heads.mjs";
+import { keep, stampOf } from "./merge-heads.mjs";
 import { approves, lookApproves } from "./merge.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { finalCodes, leadingCodes } from "./board/progress.mjs";
@@ -119,6 +119,8 @@ const forDecide = kind === "look" && item.for ? (q.decide ?? []).find(d => d.id 
 const sendBack = kind !== "run" && (item.sendBack === true || forDecide?.sendBack === true);
 const merge = !sendBack && Boolean(item.branch || pair?.branch || (kind === "decide" && item.kind));
 if (kind !== "run") keep(item, q); // the head a merge was asked at stays known to the tool guard
+// the head it was answered at, on the metrics log (T571: a Hold keeps the passed-PR alarm cleared until the head moves)
+const stamp = kind === "run" ? null : stampOf(item, q);
 q[kind] = q[kind].filter(x => x.id !== id);
 writeJson(QUEUE, tidyLooks(q));
 delete given[id];
@@ -136,7 +138,7 @@ writeJson(`${STATE}/bell-cleared.json`, [...(Array.isArray(cleared) ? cleared : 
 // (ringmaster merge reads a non-zero exit as a failed answer)
 append(DATA, () => ({
   kind: "answered", id, code: codeOf(item) ?? (pair ? codeOf(pair) : forDecide ? codeOf(forDecide) : null), asked: item.asked ?? null, answered: new Date().toISOString(),
-  merge, ...(sendBack ? { sendBack: true } : {}), rec: item.rec ? recText(item.rec) : null, tag: bucket,
+  merge, ...(item.branch || pair?.branch || forDecide?.branch ? { branch: item.branch || pair?.branch || forDecide?.branch } : {}), ...(stamp?.head ? { head: stamp.head } : {}), ...(sendBack ? { sendBack: true } : {}), rec: item.rec ? recText(item.rec) : null, tag: bucket,
   ...(kind === "run" ? {} : { approved: kind === "look" ? lookApproves(answer) : approves(answer, item) }),
 }));
 console.log(kind === "decide" || noted ? `${id} recorded in ${rel(LEDGER)} and cleared` : `${id} cleared`);

@@ -1,0 +1,2759 @@
+{
+ "pool": 4,
+ "recordedAt": "2026-12-07T15:00:00.000Z",
+ "at": "2026-12-07T15:00:00.000Z",
+ "project": {
+  "name": "ideas-chat",
+  "root": "/fixture-ideas-chat"
+ },
+ "projects": [
+  {
+   "name": "ideas-chat",
+   "root": "/fixture-ideas-chat",
+   "waiting": 0,
+   "blocked": 0,
+   "working": false
+  }
+ ],
+ "designer": "Sam",
+ "environments": [
+  {
+   "name": "Local",
+   "url": "http://localhost:5173"
+  },
+  {
+   "name": "Staging",
+   "url": "https://staging.example.com"
+  },
+  {
+   "name": "Live",
+   "url": "https://example.com"
+  }
+ ],
+ "queue": {
+  "updated": "2026-12-07T14:40:00.000Z",
+  "decide": [],
+  "look": [],
+  "run": []
+ },
+ "answers": {},
+ "work": {
+  "updated": "2026-12-07T14:54:00.000Z",
+  "people": [
+   {
+    "who": "PM",
+    "now": "Nothing running",
+    "since": "2026-12-07T14:25:00.000Z",
+    "next": []
+   }
+  ]
+ },
+ "todo": [
+  {
+   "id": "T640",
+   "at": "2026-12-02T15:00:00.000Z",
+   "text": "Mirror tiles that bounce light back"
+  }
+ ],
+ "next": [],
+ "questions": [
+  {
+   "id": "Q930",
+   "at": "2026-12-07T14:58:00.000Z",
+   "brainstorm": true,
+   "text": "Wires should hum when they carry light"
+  },
+  {
+   "id": "Q929",
+   "at": "2026-12-01T09:00:00.000Z",
+   "brainstorm": true,
+   "text": "Everything about light, from the top",
+   "answer": {
+    "at": "2026-12-01T09:01:00.000Z",
+    "text": "Start with what light is for: it is the thing the player routes."
+   },
+   "thread": [
+    {
+     "id": "Q1000",
+     "at": "2026-12-01T09:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (2)",
+     "answer": {
+      "at": "2026-12-01T09:11:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1001",
+     "at": "2026-12-01T10:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (3)",
+     "answer": {
+      "at": "2026-12-01T10:21:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1002",
+     "at": "2026-12-01T11:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (4)",
+     "answer": {
+      "at": "2026-12-01T11:31:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1003",
+     "at": "2026-12-01T12:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (5)",
+     "answer": {
+      "at": "2026-12-01T12:41:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1004",
+     "at": "2026-12-01T13:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (6)",
+     "answer": {
+      "at": "2026-12-01T13:51:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1005",
+     "at": "2026-12-01T15:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (7)",
+     "answer": {
+      "at": "2026-12-01T15:01:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1006",
+     "at": "2026-12-01T16:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (8)",
+     "answer": {
+      "at": "2026-12-01T16:11:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1007",
+     "at": "2026-12-01T17:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (9)",
+     "answer": {
+      "at": "2026-12-01T17:21:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1008",
+     "at": "2026-12-01T18:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (10)",
+     "answer": {
+      "at": "2026-12-01T18:31:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1009",
+     "at": "2026-12-01T19:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (11)",
+     "answer": {
+      "at": "2026-12-01T19:41:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1010",
+     "at": "2026-12-01T20:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (12)",
+     "answer": {
+      "at": "2026-12-01T20:51:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1011",
+     "at": "2026-12-01T22:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (13)",
+     "answer": {
+      "at": "2026-12-01T22:01:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1012",
+     "at": "2026-12-01T23:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (14)",
+     "answer": {
+      "at": "2026-12-01T23:11:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1013",
+     "at": "2026-12-02T00:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (15)",
+     "answer": {
+      "at": "2026-12-02T00:21:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1014",
+     "at": "2026-12-02T01:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (16)",
+     "answer": {
+      "at": "2026-12-02T01:31:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1015",
+     "at": "2026-12-02T02:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (17)",
+     "answer": {
+      "at": "2026-12-02T02:41:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1016",
+     "at": "2026-12-02T03:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (18)",
+     "answer": {
+      "at": "2026-12-02T03:51:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1017",
+     "at": "2026-12-02T05:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (19)",
+     "answer": {
+      "at": "2026-12-02T05:01:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1018",
+     "at": "2026-12-02T06:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (20)",
+     "answer": {
+      "at": "2026-12-02T06:11:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1019",
+     "at": "2026-12-02T07:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (21)",
+     "answer": {
+      "at": "2026-12-02T07:21:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1020",
+     "at": "2026-12-02T08:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (22)",
+     "answer": {
+      "at": "2026-12-02T08:31:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1021",
+     "at": "2026-12-02T09:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (23)",
+     "answer": {
+      "at": "2026-12-02T09:41:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1022",
+     "at": "2026-12-02T10:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (24)",
+     "answer": {
+      "at": "2026-12-02T10:51:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1023",
+     "at": "2026-12-02T12:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (25)",
+     "answer": {
+      "at": "2026-12-02T12:01:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1024",
+     "at": "2026-12-02T13:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (26)",
+     "answer": {
+      "at": "2026-12-02T13:11:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1025",
+     "at": "2026-12-02T14:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (27)",
+     "answer": {
+      "at": "2026-12-02T14:21:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1026",
+     "at": "2026-12-02T15:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (28)",
+     "answer": {
+      "at": "2026-12-02T15:31:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1027",
+     "at": "2026-12-02T16:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (29)",
+     "answer": {
+      "at": "2026-12-02T16:41:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1028",
+     "at": "2026-12-02T17:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (30)",
+     "answer": {
+      "at": "2026-12-02T17:51:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1029",
+     "at": "2026-12-02T19:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (31)",
+     "answer": {
+      "at": "2026-12-02T19:01:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1030",
+     "at": "2026-12-02T20:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (32)",
+     "answer": {
+      "at": "2026-12-02T20:11:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1031",
+     "at": "2026-12-02T21:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (33)",
+     "answer": {
+      "at": "2026-12-02T21:21:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1032",
+     "at": "2026-12-02T22:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (34)",
+     "answer": {
+      "at": "2026-12-02T22:31:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1033",
+     "at": "2026-12-02T23:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (35)",
+     "answer": {
+      "at": "2026-12-02T23:41:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1034",
+     "at": "2026-12-03T00:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (36)",
+     "answer": {
+      "at": "2026-12-03T00:51:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1035",
+     "at": "2026-12-03T02:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (37)",
+     "answer": {
+      "at": "2026-12-03T02:01:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1036",
+     "at": "2026-12-03T03:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (38)",
+     "answer": {
+      "at": "2026-12-03T03:11:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1037",
+     "at": "2026-12-03T04:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (39)",
+     "answer": {
+      "at": "2026-12-03T04:21:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1038",
+     "at": "2026-12-03T05:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (40)",
+     "answer": {
+      "at": "2026-12-03T05:31:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1039",
+     "at": "2026-12-03T06:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (41)",
+     "answer": {
+      "at": "2026-12-03T06:41:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1040",
+     "at": "2026-12-03T07:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (42)",
+     "answer": {
+      "at": "2026-12-03T07:51:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1041",
+     "at": "2026-12-03T09:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (43)",
+     "answer": {
+      "at": "2026-12-03T09:01:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1042",
+     "at": "2026-12-03T10:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (44)",
+     "answer": {
+      "at": "2026-12-03T10:11:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1043",
+     "at": "2026-12-03T11:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (45)",
+     "answer": {
+      "at": "2026-12-03T11:21:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1044",
+     "at": "2026-12-03T12:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (46)",
+     "answer": {
+      "at": "2026-12-03T12:31:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1045",
+     "at": "2026-12-03T13:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (47)",
+     "answer": {
+      "at": "2026-12-03T13:41:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1046",
+     "at": "2026-12-03T14:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (48)",
+     "answer": {
+      "at": "2026-12-03T14:51:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1047",
+     "at": "2026-12-03T16:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (49)",
+     "answer": {
+      "at": "2026-12-03T16:01:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1048",
+     "at": "2026-12-03T17:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (50)",
+     "answer": {
+      "at": "2026-12-03T17:11:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1049",
+     "at": "2026-12-03T18:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (51)",
+     "answer": {
+      "at": "2026-12-03T18:21:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1050",
+     "at": "2026-12-03T19:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (52)",
+     "answer": {
+      "at": "2026-12-03T19:31:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1051",
+     "at": "2026-12-03T20:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (53)",
+     "answer": {
+      "at": "2026-12-03T20:41:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1052",
+     "at": "2026-12-03T21:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (54)",
+     "answer": {
+      "at": "2026-12-03T21:51:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1053",
+     "at": "2026-12-03T23:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (55)",
+     "answer": {
+      "at": "2026-12-03T23:01:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1054",
+     "at": "2026-12-04T00:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (56)",
+     "answer": {
+      "at": "2026-12-04T00:11:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1055",
+     "at": "2026-12-04T01:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (57)",
+     "answer": {
+      "at": "2026-12-04T01:21:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1056",
+     "at": "2026-12-04T02:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (58)",
+     "answer": {
+      "at": "2026-12-04T02:31:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1057",
+     "at": "2026-12-04T03:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (59)",
+     "answer": {
+      "at": "2026-12-04T03:41:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1058",
+     "at": "2026-12-04T04:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (60)",
+     "answer": {
+      "at": "2026-12-04T04:51:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1059",
+     "at": "2026-12-04T06:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (61)",
+     "answer": {
+      "at": "2026-12-04T06:01:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1060",
+     "at": "2026-12-04T07:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (62)",
+     "answer": {
+      "at": "2026-12-04T07:11:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1061",
+     "at": "2026-12-04T08:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (63)",
+     "answer": {
+      "at": "2026-12-04T08:21:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1062",
+     "at": "2026-12-04T09:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (64)",
+     "answer": {
+      "at": "2026-12-04T09:31:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1063",
+     "at": "2026-12-04T10:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (65)",
+     "answer": {
+      "at": "2026-12-04T10:41:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1064",
+     "at": "2026-12-04T11:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (66)",
+     "answer": {
+      "at": "2026-12-04T11:51:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1065",
+     "at": "2026-12-04T13:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (67)",
+     "answer": {
+      "at": "2026-12-04T13:01:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1066",
+     "at": "2026-12-04T14:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (68)",
+     "answer": {
+      "at": "2026-12-04T14:11:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1067",
+     "at": "2026-12-04T15:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (69)",
+     "answer": {
+      "at": "2026-12-04T15:21:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1068",
+     "at": "2026-12-04T16:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (70)",
+     "answer": {
+      "at": "2026-12-04T16:31:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1069",
+     "at": "2026-12-04T17:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (71)",
+     "answer": {
+      "at": "2026-12-04T17:41:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1070",
+     "at": "2026-12-04T18:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (72)",
+     "answer": {
+      "at": "2026-12-04T18:51:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1071",
+     "at": "2026-12-04T20:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (73)",
+     "answer": {
+      "at": "2026-12-04T20:01:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1072",
+     "at": "2026-12-04T21:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (74)",
+     "answer": {
+      "at": "2026-12-04T21:11:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1073",
+     "at": "2026-12-04T22:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (75)",
+     "answer": {
+      "at": "2026-12-04T22:21:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1074",
+     "at": "2026-12-04T23:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (76)",
+     "answer": {
+      "at": "2026-12-04T23:31:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1075",
+     "at": "2026-12-05T00:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (77)",
+     "answer": {
+      "at": "2026-12-05T00:41:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1076",
+     "at": "2026-12-05T01:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (78)",
+     "answer": {
+      "at": "2026-12-05T01:51:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1077",
+     "at": "2026-12-05T03:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (79)",
+     "answer": {
+      "at": "2026-12-05T03:01:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1078",
+     "at": "2026-12-05T04:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (80)",
+     "answer": {
+      "at": "2026-12-05T04:11:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1079",
+     "at": "2026-12-05T05:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (81)",
+     "answer": {
+      "at": "2026-12-05T05:21:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1080",
+     "at": "2026-12-05T06:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (82)",
+     "answer": {
+      "at": "2026-12-05T06:31:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1081",
+     "at": "2026-12-05T07:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (83)",
+     "answer": {
+      "at": "2026-12-05T07:41:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1082",
+     "at": "2026-12-05T08:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (84)",
+     "answer": {
+      "at": "2026-12-05T08:51:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1083",
+     "at": "2026-12-05T10:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (85)",
+     "answer": {
+      "at": "2026-12-05T10:01:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1084",
+     "at": "2026-12-05T11:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (86)",
+     "answer": {
+      "at": "2026-12-05T11:11:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1085",
+     "at": "2026-12-05T12:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (87)",
+     "answer": {
+      "at": "2026-12-05T12:21:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1086",
+     "at": "2026-12-05T13:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (88)",
+     "answer": {
+      "at": "2026-12-05T13:31:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1087",
+     "at": "2026-12-05T14:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (89)",
+     "answer": {
+      "at": "2026-12-05T14:41:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1088",
+     "at": "2026-12-05T15:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (90)",
+     "answer": {
+      "at": "2026-12-05T15:51:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1089",
+     "at": "2026-12-05T17:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (91)",
+     "answer": {
+      "at": "2026-12-05T17:01:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1090",
+     "at": "2026-12-05T18:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (92)",
+     "answer": {
+      "at": "2026-12-05T18:11:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1091",
+     "at": "2026-12-05T19:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (93)",
+     "answer": {
+      "at": "2026-12-05T19:21:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1092",
+     "at": "2026-12-05T20:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (94)",
+     "answer": {
+      "at": "2026-12-05T20:31:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1093",
+     "at": "2026-12-05T21:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (95)",
+     "answer": {
+      "at": "2026-12-05T21:41:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1094",
+     "at": "2026-12-05T22:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (96)",
+     "answer": {
+      "at": "2026-12-05T22:51:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1095",
+     "at": "2026-12-06T00:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (97)",
+     "answer": {
+      "at": "2026-12-06T00:01:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1096",
+     "at": "2026-12-06T01:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (98)",
+     "answer": {
+      "at": "2026-12-06T01:11:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1097",
+     "at": "2026-12-06T02:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (99)",
+     "answer": {
+      "at": "2026-12-06T02:21:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1098",
+     "at": "2026-12-06T03:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (100)",
+     "answer": {
+      "at": "2026-12-06T03:31:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1099",
+     "at": "2026-12-06T04:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (101)",
+     "answer": {
+      "at": "2026-12-06T04:41:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1100",
+     "at": "2026-12-06T05:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (102)",
+     "answer": {
+      "at": "2026-12-06T05:51:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1101",
+     "at": "2026-12-06T07:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (103)",
+     "answer": {
+      "at": "2026-12-06T07:01:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1102",
+     "at": "2026-12-06T08:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (104)",
+     "answer": {
+      "at": "2026-12-06T08:11:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1103",
+     "at": "2026-12-06T09:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (105)",
+     "answer": {
+      "at": "2026-12-06T09:21:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1104",
+     "at": "2026-12-06T10:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (106)",
+     "answer": {
+      "at": "2026-12-06T10:31:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1105",
+     "at": "2026-12-06T11:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (107)",
+     "answer": {
+      "at": "2026-12-06T11:41:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1106",
+     "at": "2026-12-06T12:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (108)",
+     "answer": {
+      "at": "2026-12-06T12:51:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1107",
+     "at": "2026-12-06T14:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (109)",
+     "answer": {
+      "at": "2026-12-06T14:01:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1108",
+     "at": "2026-12-06T15:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (110)",
+     "answer": {
+      "at": "2026-12-06T15:11:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1109",
+     "at": "2026-12-06T16:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (111)",
+     "answer": {
+      "at": "2026-12-06T16:21:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1110",
+     "at": "2026-12-06T17:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (112)",
+     "answer": {
+      "at": "2026-12-06T17:31:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1111",
+     "at": "2026-12-06T18:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (113)",
+     "answer": {
+      "at": "2026-12-06T18:41:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1112",
+     "at": "2026-12-06T19:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (114)",
+     "answer": {
+      "at": "2026-12-06T19:51:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1113",
+     "at": "2026-12-06T21:00:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (115)",
+     "answer": {
+      "at": "2026-12-06T21:01:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1114",
+     "at": "2026-12-06T22:10:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (116)",
+     "answer": {
+      "at": "2026-12-06T22:11:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    },
+    {
+     "id": "Q1115",
+     "at": "2026-12-06T23:20:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Say that again, shorter. (117)",
+     "answer": {
+      "at": "2026-12-06T23:21:00.000Z",
+      "text": "Distance costs light; pools buy it back."
+     }
+    },
+    {
+     "id": "Q1116",
+     "at": "2026-12-07T00:30:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "And over a long wire? (118)",
+     "answer": {
+      "at": "2026-12-07T00:31:00.000Z",
+      "text": "It fades: 10% a tile, so a far mixer wants a pool."
+     }
+    },
+    {
+     "id": "Q1117",
+     "at": "2026-12-07T01:40:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "What about a pool beside the mixer? (119)",
+     "answer": {
+      "at": "2026-12-07T01:41:00.000Z",
+      "text": "The pool refills at full strength, which is the point of it."
+     }
+    },
+    {
+     "id": "Q1118",
+     "at": "2026-12-07T02:50:00.000Z",
+     "followUp": "Q929",
+     "brainstorm": true,
+     "text": "Does a bridge count as a tile? (120)",
+     "answer": {
+      "at": "2026-12-07T02:51:00.000Z",
+      "text": "Yes: a bridge is one tile, whatever it crosses."
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q928",
+   "at": "2026-12-07T14:30:00.000Z",
+   "brainstorm": true,
+   "text": "Poolsfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshor",
+   "answer": {
+    "at": "2026-12-07T14:31:00.000Z",
+    "text": "Two ways to cost distance:\n\n| Way | Adds | Tuning |\n|---|---|---|\n| Fade per tile | a rule | one number |\n| Fade per wire | a number | one a wire |\n\nThe first is one line in the step:\n\n```js\nfor (const tile of wire.tiles) light *= 1 - FADE; // 10% a tile\nif (light < 0.1) light = 0;\n```\n\nGo with fade per tile."
+   }
+  },
+  {
+   "id": "Q927",
+   "at": "2026-12-07T14:20:00.000Z",
+   "brainstorm": true,
+   "text": "The glow is too faint here, see the picture.",
+   "answer": {
+    "at": "2026-12-07T14:21:00.000Z",
+    "text": "On dark tiles the glow drops under the tile's own brightness. Scale it by the tile."
+   },
+   "images": [
+    "attachments/chat-sample.jpg"
+   ]
+  },
+  {
+   "id": "Q926",
+   "at": "2026-12-07T14:50:00.000Z",
+   "brainstorm": true,
+   "text": "Should bridges fade too, now that wires do?",
+   "answer": {
+    "at": "2026-12-07T14:51:00.000Z",
+    "text": "It doubles the tuning. Worth a review before deciding."
+   },
+   "reviews": [
+    {
+     "id": "Q926-R1",
+     "at": "2026-12-07T14:57:00.000Z",
+     "cap": 4,
+     "running": true
+    }
+   ]
+  },
+  {
+   "id": "Q925",
+   "at": "2026-12-07T13:50:00.000Z",
+   "brainstorm": true,
+   "text": "Is the fade rule sound?",
+   "answer": {
+    "at": "2026-12-07T13:51:00.000Z",
+    "text": "I think so. A review would say for sure."
+   },
+   "reviews": [
+    {
+     "id": "Q925-R1",
+     "at": "2026-12-07T14:00:00.000Z",
+     "cap": 4,
+     "answer": {
+      "at": "2026-12-07T14:06:00.000Z",
+      "model": "fable",
+      "ms": 360000,
+      "text": "The fade rule holds. One risk: bridges double the tuning.",
+      "cost": 0.84
+     }
+    }
+   ],
+   "jobs": {
+    "spent": 0.84,
+    "limit": 10,
+    "left": 9.16
+   },
+   "thread": [
+    {
+     "id": "Q1200",
+     "at": "2026-12-07T14:20:00.000Z",
+     "followUp": "Q925",
+     "brainstorm": true,
+     "text": "Bridges, then?",
+     "answer": {
+      "at": "2026-12-07T14:21:00.000Z",
+      "text": "Count a bridge as one tile and the tuning stays one number."
+     }
+    }
+   ],
+   "conclusion": {
+    "text": "Bridges, then?",
+    "at": "2026-12-07T14:22:00.000Z",
+    "from": "Q1200"
+   }
+  },
+  {
+   "id": "Q924",
+   "at": "2026-12-07T09:50:00.000Z",
+   "brainstorm": true,
+   "text": "Two reviews in, is the mixer rule ready?",
+   "answer": {
+    "at": "2026-12-07T09:51:00.000Z",
+    "text": "The first read says yes."
+   },
+   "reviews": [
+    {
+     "id": "Q924-R1",
+     "at": "2026-12-07T10:00:00.000Z",
+     "cap": 4,
+     "answer": {
+      "at": "2026-12-07T10:06:00.000Z",
+      "model": "fable",
+      "ms": 360000,
+      "text": "Fine as it stands.",
+      "cost": 3.9
+     }
+    },
+    {
+     "id": "Q924-R2",
+     "at": "2026-12-07T11:40:00.000Z",
+     "cap": 4,
+     "answer": {
+      "at": "2026-12-07T11:46:00.000Z",
+      "model": "fable",
+      "ms": 360000,
+      "text": "Half read: the mixer rule is unclear on ties, and",
+      "cost": 4.12,
+      "stopped": "cap"
+     }
+    }
+   ],
+   "jobs": {
+    "spent": 9.52,
+    "limit": 10,
+    "left": 0.48
+   }
+  },
+  {
+   "id": "Q923",
+   "at": "2026-12-07T14:00:00.000Z",
+   "brainstorm": true,
+   "text": "Write the hum down",
+   "answer": {
+    "at": "2026-12-07T14:01:00.000Z",
+    "text": "Here is the shape of it: wires hum, pitch by strength."
+   },
+   "concepts": [
+    {
+     "id": "Q923-C1",
+     "at": "2026-12-07T14:40:00.000Z",
+     "draft": {
+      "at": "2026-12-07T14:41:00.000Z",
+      "text": "# Wire hum\n\nA wire hums while it carries light; the pitch rises with its strength.\n\n## Rules\n\n- Silent under 10%.\n- One voice a wire, mixed by distance from the camera.\n\n## Open\n\nWhether pools hum too."
+     },
+     "slug": "wire-hum"
+    }
+   ]
+  },
+  {
+   "id": "Q922",
+   "at": "2026-12-07T13:59:00.000Z",
+   "brainstorm": true,
+   "text": "Write the hum down, and save it",
+   "answer": {
+    "at": "2026-12-07T14:00:00.000Z",
+    "text": "Wires hum, pitch by strength."
+   },
+   "concepts": [
+    {
+     "id": "Q922-C1",
+     "at": "2026-12-07T14:40:00.000Z",
+     "draft": {
+      "at": "2026-12-07T14:41:00.000Z",
+      "text": "# Wire hum\n\nA wire hums while it carries light; the pitch rises with its strength.\n\n## Rules\n\n- Silent under 10%.\n- One voice a wire, mixed by distance from the camera.\n\n## Open\n\nWhether pools hum too."
+     },
+     "slug": "wire-hum",
+     "save": {
+      "slug": "wire-hum",
+      "at": "2026-12-07T14:59:00.000Z"
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q921",
+   "at": "2026-12-07T13:58:00.000Z",
+   "brainstorm": true,
+   "text": "The hum, saved",
+   "answer": {
+    "at": "2026-12-07T13:59:00.000Z",
+    "text": "Wires hum, pitch by strength."
+   },
+   "concepts": [
+    {
+     "id": "Q921-C1",
+     "at": "2026-12-07T14:10:00.000Z",
+     "draft": {
+      "at": "2026-12-07T14:11:00.000Z",
+      "text": "# Wire hum\n\nA wire hums while it carries light; the pitch rises with its strength.\n\n## Rules\n\n- Silent under 10%.\n- One voice a wire, mixed by distance from the camera.\n\n## Open\n\nWhether pools hum too."
+     },
+     "slug": "wire-hum",
+     "save": {
+      "slug": "wire-hum",
+      "at": "2026-12-07T14:15:00.000Z",
+      "saved": {
+       "at": "2026-12-07T14:16:00.000Z",
+       "rel": "knowledge/wire-hum.md"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q920",
+   "at": "2026-12-07T13:57:00.000Z",
+   "brainstorm": true,
+   "text": "The hum, not saved",
+   "answer": {
+    "at": "2026-12-07T13:58:00.000Z",
+    "text": "Wires hum, pitch by strength."
+   },
+   "concepts": [
+    {
+     "id": "Q920-C1",
+     "at": "2026-12-07T14:40:00.000Z",
+     "draft": {
+      "at": "2026-12-07T14:41:00.000Z",
+      "text": "# Wire hum\n\nA wire hums while it carries light; the pitch rises with its strength.\n\n## Rules\n\n- Silent under 10%.\n- One voice a wire, mixed by distance from the camera.\n\n## Open\n\nWhether pools hum too."
+     },
+     "slug": "wire-hum",
+     "save": {
+      "slug": "wire-hum",
+      "at": "2026-12-07T14:50:00.000Z",
+      "error": "knowledge/wire-hum.md changed on main since this draft. Open it and save again."
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q919",
+   "at": "2026-12-07T13:56:00.000Z",
+   "brainstorm": true,
+   "text": "The hum, being written",
+   "answer": {
+    "at": "2026-12-07T13:57:00.000Z",
+    "text": "Wires hum, pitch by strength."
+   },
+   "concepts": [
+    {
+     "id": "Q919-C1",
+     "at": "2026-12-07T14:59:00.000Z",
+     "writing": true
+    }
+   ]
+  },
+  {
+   "id": "Q910",
+   "at": "2026-11-29T15:00:00.000Z",
+   "brainstorm": true,
+   "text": "Co-op mode",
+   "answer": {
+    "at": "2026-11-29T15:01:00.000Z",
+    "text": "Two players on one grid needs netcode first: shared wires, one clock."
+   },
+   "thread": [
+    {
+     "id": "Q911",
+     "at": "2026-11-29T15:20:00.000Z",
+     "followUp": "Q910",
+     "brainstorm": true,
+     "text": "Park it until then.",
+     "answer": {
+      "at": "2026-11-29T15:19:00.000Z",
+      "text": "Parked. The summary is in co-op.md."
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q909",
+   "at": "2026-11-28T15:00:00.000Z",
+   "brainstorm": true,
+   "text": "Pools store light",
+   "answer": {
+    "at": "2026-11-28T15:01:00.000Z",
+    "text": "A pool fills while light passes and gives it back when the wire runs dry."
+   }
+  },
+  {
+   "id": "Q908",
+   "at": "2026-12-01T15:00:00.000Z",
+   "brainstorm": true,
+   "text": "Day/night cycle",
+   "answer": {
+    "at": "2026-12-01T15:01:00.000Z",
+    "text": "It would halve what the player can read at night."
+   }
+  }
+ ],
+ "studies": [
+  {
+   "name": "wire-colours",
+   "title": "Wire colours: three palettes",
+   "at": "2026-12-04T15:00:00.000Z",
+   "path": "/p/wire-colours/index.html",
+   "url": "/api/study?name=ideas-chat--wire-colours",
+   "note": "B reads best at night",
+   "round": 2
+  }
+ ],
+ "studiesDecided": [
+  {
+   "name": "pool-shapes",
+   "title": "Pool shapes, round or square",
+   "at": "2026-11-25T15:00:00.000Z",
+   "path": "/p/pool-shapes/index.html",
+   "url": "/api/study?name=ideas-chat--pool-shapes",
+   "decided": {
+    "how": "go",
+    "at": "2026-11-26T15:00:00.000Z",
+    "words": "round pools"
+   }
+  }
+ ],
+ "studiesArchived": [],
+ "ids": {
+  "last": {
+   "T": 660,
+   "Q": 1200,
+   "F": 2
+  },
+  "queued": {},
+  "done": {
+   "Pools store light (T501)": "F2",
+   "v0.35.0 released: pools": "F1"
+  }
+ },
+ "inbox": {},
+ "watch": {
+  "at": "2026-12-07T14:59:00.000Z",
+  "people": {},
+  "runs": [],
+  "agents": [],
+  "builds": 0
+ },
+ "release": "v0.35.0",
+ "sync": {
+  "hash": "a1b2c3d4e5",
+  "ok": true,
+  "at": "2026-01-15T14:56:00.000Z"
+ },
+ "version": "a1b2c3d4e5",
+ "doorbell": {
+  "version": "a1b2c3d4e5",
+  "current": "a1b2c3d4e5",
+  "behind": false
+ },
+ "completed": {
+  "releases": [
+   {
+    "tag": "v0.35.0",
+    "date": "2026-11-28",
+    "count": 1,
+    "gapDays": 5,
+    "totals": {
+     "tasks": 2,
+     "wallMs": 13620000,
+     "activeMs": 8280000,
+     "tokens": {
+      "input": 953,
+      "output": 219700,
+      "cacheWrite": 720300,
+      "cacheRead": 24350000
+     },
+     "cost": 15.73,
+     "costUnknown": 0
+    },
+    "decisions": {
+     "with": 0,
+     "against": 0,
+     "own": 0,
+     "none": 0
+    }
+   }
+  ],
+  "lines": [
+   {
+    "text": "Pools store light (T501)",
+    "id": "F2",
+    "release": "v0.35.0",
+    "by": "position"
+   },
+   {
+    "text": "v0.35.0 released: pools",
+    "id": "F1",
+    "release": "v0.35.0",
+    "by": "position"
+   }
+  ],
+  "stats": {
+   "releases": 1,
+   "averageGapDays": 5,
+   "unreleased": 0,
+   "placed": 2,
+   "total": 2
+  },
+  "unreleasedTotals": {
+   "tasks": 2,
+   "wallMs": 13620000,
+   "activeMs": 8280000,
+   "tokens": {
+    "input": 953,
+    "output": 219700,
+    "cacheWrite": 720300,
+    "cacheRead": 24350000
+   },
+   "cost": 15.73,
+   "costUnknown": 0
+  },
+  "decisions": [],
+  "unreleasedDecisions": {
+   "with": 0,
+   "against": 0,
+   "own": 0,
+   "none": 0
+  }
+ },
+ "releases": {
+  "latest": "v0.35.0",
+  "count": 0,
+  "lines": [],
+  "versions": [],
+  "targets": {},
+  "next": "v0.36.0",
+  "nextKind": "minor",
+  "cut": null
+ },
+ "pmLog": [],
+ "progress": {
+  "stages": {},
+  "started": [],
+  "members": {}
+ },
+ "holders": {},
+ "stories": {},
+ "categories": {
+  "list": [
+   {
+    "name": "feature",
+    "meaning": "new behaviour"
+   },
+   {
+    "name": "fix",
+    "meaning": "something broken"
+   },
+   {
+    "name": "polish",
+    "meaning": "a visual or motion refinement of something that works"
+   },
+   {
+    "name": "harness",
+    "meaning": "how the team and PM work: core, doorbell, playbook"
+   },
+   {
+    "name": "research",
+    "meaning": "a report, no code"
+   }
+  ],
+  "of": {},
+  "open": []
+ },
+ "ideas": [
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [],
+   "messages": 2,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [],
+   "id": "Q930",
+   "title": "Wires should hum when they carry light",
+   "at": "2026-12-07T14:58:00.000Z",
+   "badge": "Talking"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [],
+   "messages": 240,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [
+    {
+     "at": "2026-12-01T09:45:00.000Z",
+     "text": "T600 queued",
+     "open": {
+      "kind": "card",
+      "id": "T600"
+     }
+    },
+    {
+     "at": "2026-12-01T12:05:00.000Z",
+     "text": "T601 queued",
+     "open": {
+      "kind": "card",
+      "id": "T601"
+     }
+    },
+    {
+     "at": "2026-12-01T14:25:00.000Z",
+     "text": "T602 queued",
+     "open": {
+      "kind": "card",
+      "id": "T602"
+     }
+    },
+    {
+     "at": "2026-12-01T16:45:00.000Z",
+     "text": "T603 queued",
+     "open": {
+      "kind": "card",
+      "id": "T603"
+     }
+    },
+    {
+     "at": "2026-12-01T19:05:00.000Z",
+     "text": "T604 queued",
+     "open": {
+      "kind": "card",
+      "id": "T604"
+     }
+    },
+    {
+     "at": "2026-12-01T21:25:00.000Z",
+     "text": "T605 queued",
+     "open": {
+      "kind": "card",
+      "id": "T605"
+     }
+    },
+    {
+     "at": "2026-12-01T23:45:00.000Z",
+     "text": "T606 queued",
+     "open": {
+      "kind": "card",
+      "id": "T606"
+     }
+    },
+    {
+     "at": "2026-12-02T02:05:00.000Z",
+     "text": "T607 queued",
+     "open": {
+      "kind": "card",
+      "id": "T607"
+     }
+    },
+    {
+     "at": "2026-12-02T04:25:00.000Z",
+     "text": "T608 queued",
+     "open": {
+      "kind": "card",
+      "id": "T608"
+     }
+    },
+    {
+     "at": "2026-12-02T06:45:00.000Z",
+     "text": "T609 queued",
+     "open": {
+      "kind": "card",
+      "id": "T609"
+     }
+    },
+    {
+     "at": "2026-12-02T09:05:00.000Z",
+     "text": "T610 queued",
+     "open": {
+      "kind": "card",
+      "id": "T610"
+     }
+    },
+    {
+     "at": "2026-12-02T11:25:00.000Z",
+     "text": "T611 queued",
+     "open": {
+      "kind": "card",
+      "id": "T611"
+     }
+    },
+    {
+     "at": "2026-12-02T13:45:00.000Z",
+     "text": "T612 queued",
+     "open": {
+      "kind": "card",
+      "id": "T612"
+     }
+    },
+    {
+     "at": "2026-12-02T16:05:00.000Z",
+     "text": "T613 queued",
+     "open": {
+      "kind": "card",
+      "id": "T613"
+     }
+    },
+    {
+     "at": "2026-12-02T18:25:00.000Z",
+     "text": "T614 queued",
+     "open": {
+      "kind": "card",
+      "id": "T614"
+     }
+    },
+    {
+     "at": "2026-12-02T20:45:00.000Z",
+     "text": "T615 queued",
+     "open": {
+      "kind": "card",
+      "id": "T615"
+     }
+    },
+    {
+     "at": "2026-12-02T23:05:00.000Z",
+     "text": "T616 queued",
+     "open": {
+      "kind": "card",
+      "id": "T616"
+     }
+    },
+    {
+     "at": "2026-12-03T01:25:00.000Z",
+     "text": "T617 queued",
+     "open": {
+      "kind": "card",
+      "id": "T617"
+     }
+    },
+    {
+     "at": "2026-12-03T03:45:00.000Z",
+     "text": "T618 queued",
+     "open": {
+      "kind": "card",
+      "id": "T618"
+     }
+    },
+    {
+     "at": "2026-12-03T06:05:00.000Z",
+     "text": "T619 queued",
+     "open": {
+      "kind": "card",
+      "id": "T619"
+     }
+    },
+    {
+     "at": "2026-12-03T08:25:00.000Z",
+     "text": "T620 queued",
+     "open": {
+      "kind": "card",
+      "id": "T620"
+     }
+    },
+    {
+     "at": "2026-12-03T10:45:00.000Z",
+     "text": "T621 queued",
+     "open": {
+      "kind": "card",
+      "id": "T621"
+     }
+    },
+    {
+     "at": "2026-12-03T13:05:00.000Z",
+     "text": "T622 queued",
+     "open": {
+      "kind": "card",
+      "id": "T622"
+     }
+    },
+    {
+     "at": "2026-12-03T15:25:00.000Z",
+     "text": "T623 queued",
+     "open": {
+      "kind": "card",
+      "id": "T623"
+     }
+    },
+    {
+     "at": "2026-12-03T17:45:00.000Z",
+     "text": "T624 queued",
+     "open": {
+      "kind": "card",
+      "id": "T624"
+     }
+    },
+    {
+     "at": "2026-12-03T20:05:00.000Z",
+     "text": "T625 queued",
+     "open": {
+      "kind": "card",
+      "id": "T625"
+     }
+    },
+    {
+     "at": "2026-12-03T22:25:00.000Z",
+     "text": "T626 queued",
+     "open": {
+      "kind": "card",
+      "id": "T626"
+     }
+    },
+    {
+     "at": "2026-12-04T00:45:00.000Z",
+     "text": "T627 queued",
+     "open": {
+      "kind": "card",
+      "id": "T627"
+     }
+    },
+    {
+     "at": "2026-12-04T03:05:00.000Z",
+     "text": "T628 queued",
+     "open": {
+      "kind": "card",
+      "id": "T628"
+     }
+    },
+    {
+     "at": "2026-12-04T05:25:00.000Z",
+     "text": "T629 queued",
+     "open": {
+      "kind": "card",
+      "id": "T629"
+     }
+    },
+    {
+     "at": "2026-12-04T07:45:00.000Z",
+     "text": "T630 queued",
+     "open": {
+      "kind": "card",
+      "id": "T630"
+     }
+    },
+    {
+     "at": "2026-12-04T10:05:00.000Z",
+     "text": "T631 queued",
+     "open": {
+      "kind": "card",
+      "id": "T631"
+     }
+    },
+    {
+     "at": "2026-12-04T12:25:00.000Z",
+     "text": "T632 queued",
+     "open": {
+      "kind": "card",
+      "id": "T632"
+     }
+    },
+    {
+     "at": "2026-12-04T14:45:00.000Z",
+     "text": "T633 queued",
+     "open": {
+      "kind": "card",
+      "id": "T633"
+     }
+    },
+    {
+     "at": "2026-12-04T17:05:00.000Z",
+     "text": "T634 queued",
+     "open": {
+      "kind": "card",
+      "id": "T634"
+     }
+    },
+    {
+     "at": "2026-12-04T19:25:00.000Z",
+     "text": "T635 queued",
+     "open": {
+      "kind": "card",
+      "id": "T635"
+     }
+    },
+    {
+     "at": "2026-12-04T21:45:00.000Z",
+     "text": "T636 queued",
+     "open": {
+      "kind": "card",
+      "id": "T636"
+     }
+    },
+    {
+     "at": "2026-12-05T00:05:00.000Z",
+     "text": "T637 queued",
+     "open": {
+      "kind": "card",
+      "id": "T637"
+     }
+    },
+    {
+     "at": "2026-12-05T02:25:00.000Z",
+     "text": "T638 queued",
+     "open": {
+      "kind": "card",
+      "id": "T638"
+     }
+    },
+    {
+     "at": "2026-12-05T04:45:00.000Z",
+     "text": "T639 queued",
+     "open": {
+      "kind": "card",
+      "id": "T639"
+     }
+    },
+    {
+     "at": "2026-12-05T07:05:00.000Z",
+     "text": "T640 queued",
+     "open": {
+      "kind": "card",
+      "id": "T640"
+     }
+    },
+    {
+     "at": "2026-12-05T09:25:00.000Z",
+     "text": "T641 queued",
+     "open": {
+      "kind": "card",
+      "id": "T641"
+     }
+    },
+    {
+     "at": "2026-12-05T11:45:00.000Z",
+     "text": "T642 queued",
+     "open": {
+      "kind": "card",
+      "id": "T642"
+     }
+    },
+    {
+     "at": "2026-12-05T14:05:00.000Z",
+     "text": "T643 queued",
+     "open": {
+      "kind": "card",
+      "id": "T643"
+     }
+    },
+    {
+     "at": "2026-12-05T16:25:00.000Z",
+     "text": "T644 queued",
+     "open": {
+      "kind": "card",
+      "id": "T644"
+     }
+    },
+    {
+     "at": "2026-12-05T18:45:00.000Z",
+     "text": "T645 queued",
+     "open": {
+      "kind": "card",
+      "id": "T645"
+     }
+    },
+    {
+     "at": "2026-12-05T21:05:00.000Z",
+     "text": "T646 queued",
+     "open": {
+      "kind": "card",
+      "id": "T646"
+     }
+    },
+    {
+     "at": "2026-12-05T23:25:00.000Z",
+     "text": "T647 queued",
+     "open": {
+      "kind": "card",
+      "id": "T647"
+     }
+    },
+    {
+     "at": "2026-12-06T01:45:00.000Z",
+     "text": "T648 queued",
+     "open": {
+      "kind": "card",
+      "id": "T648"
+     }
+    },
+    {
+     "at": "2026-12-06T04:05:00.000Z",
+     "text": "T649 queued",
+     "open": {
+      "kind": "card",
+      "id": "T649"
+     }
+    },
+    {
+     "at": "2026-12-06T06:25:00.000Z",
+     "text": "T650 queued",
+     "open": {
+      "kind": "card",
+      "id": "T650"
+     }
+    },
+    {
+     "at": "2026-12-06T08:45:00.000Z",
+     "text": "T651 queued",
+     "open": {
+      "kind": "card",
+      "id": "T651"
+     }
+    },
+    {
+     "at": "2026-12-06T11:05:00.000Z",
+     "text": "T652 queued",
+     "open": {
+      "kind": "card",
+      "id": "T652"
+     }
+    },
+    {
+     "at": "2026-12-06T13:25:00.000Z",
+     "text": "T653 queued",
+     "open": {
+      "kind": "card",
+      "id": "T653"
+     }
+    },
+    {
+     "at": "2026-12-06T15:45:00.000Z",
+     "text": "T654 queued",
+     "open": {
+      "kind": "card",
+      "id": "T654"
+     }
+    },
+    {
+     "at": "2026-12-06T18:05:00.000Z",
+     "text": "T655 queued",
+     "open": {
+      "kind": "card",
+      "id": "T655"
+     }
+    },
+    {
+     "at": "2026-12-06T20:25:00.000Z",
+     "text": "T656 queued",
+     "open": {
+      "kind": "card",
+      "id": "T656"
+     }
+    },
+    {
+     "at": "2026-12-06T22:45:00.000Z",
+     "text": "T657 queued",
+     "open": {
+      "kind": "card",
+      "id": "T657"
+     }
+    },
+    {
+     "at": "2026-12-07T01:05:00.000Z",
+     "text": "T658 queued",
+     "open": {
+      "kind": "card",
+      "id": "T658"
+     }
+    },
+    {
+     "at": "2026-12-07T03:25:00.000Z",
+     "text": "T659 queued",
+     "open": {
+      "kind": "card",
+      "id": "T659"
+     }
+    }
+   ],
+   "id": "Q929",
+   "title": "Everything about light, from the top",
+   "at": "2026-12-01T09:00:00.000Z",
+   "badge": "Talking"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [],
+   "messages": 2,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [],
+   "id": "Q928",
+   "title": "Poolsfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelpointlessonshortroutesfeelp",
+   "at": "2026-12-07T14:30:00.000Z",
+   "badge": "Talking"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [],
+   "messages": 2,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [],
+   "id": "Q927",
+   "title": "The glow is too faint here, see the picture.",
+   "at": "2026-12-07T14:20:00.000Z",
+   "badge": "Talking"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [],
+   "messages": 2,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [
+    {
+     "at": "2026-12-07T14:57:00.000Z",
+     "text": "Fable review started",
+     "open": {
+      "kind": "review",
+      "id": "Q926-R1"
+     }
+    }
+   ],
+   "id": "Q926",
+   "title": "Should bridges fade too, now that wires do?",
+   "at": "2026-12-07T14:50:00.000Z",
+   "badge": "Fable review running"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [],
+   "messages": 4,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [
+    {
+     "at": "2026-12-07T14:00:00.000Z",
+     "text": "Fable review started",
+     "open": {
+      "kind": "review",
+      "id": "Q925-R1"
+     }
+    },
+    {
+     "at": "2026-12-07T14:06:00.000Z",
+     "text": "Fable review back · $0.84",
+     "open": {
+      "kind": "review",
+      "id": "Q925-R1"
+     }
+    }
+   ],
+   "id": "Q925",
+   "title": "Is the fade rule sound?",
+   "at": "2026-12-07T13:50:00.000Z",
+   "badge": "Talking"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [],
+   "messages": 2,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [
+    {
+     "at": "2026-12-07T10:00:00.000Z",
+     "text": "Fable review started",
+     "open": {
+      "kind": "review",
+      "id": "Q924-R1"
+     }
+    },
+    {
+     "at": "2026-12-07T10:06:00.000Z",
+     "text": "Fable review back · $3.90",
+     "open": {
+      "kind": "review",
+      "id": "Q924-R1"
+     }
+    },
+    {
+     "at": "2026-12-07T11:40:00.000Z",
+     "text": "Fable review started",
+     "open": {
+      "kind": "review",
+      "id": "Q924-R2"
+     }
+    },
+    {
+     "at": "2026-12-07T11:46:00.000Z",
+     "text": "Fable review back · $4.12",
+     "open": {
+      "kind": "review",
+      "id": "Q924-R2"
+     }
+    }
+   ],
+   "id": "Q924",
+   "title": "Two reviews in, is the mixer rule ready?",
+   "at": "2026-12-07T09:50:00.000Z",
+   "badge": "Talking"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [],
+   "messages": 2,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [],
+   "id": "Q923",
+   "title": "Write the hum down",
+   "at": "2026-12-07T14:00:00.000Z",
+   "badge": "Talking"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [],
+   "messages": 2,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [],
+   "id": "Q922",
+   "title": "Write the hum down, and save it",
+   "at": "2026-12-07T13:59:00.000Z",
+   "badge": "Talking"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [],
+   "messages": 2,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [
+    {
+     "at": "2026-12-07T14:16:00.000Z",
+     "text": "Concept saved: wire-hum.md",
+     "open": {
+      "kind": "concept",
+      "id": "Q921-C1"
+     }
+    }
+   ],
+   "id": "Q921",
+   "title": "The hum, saved",
+   "at": "2026-12-07T13:58:00.000Z",
+   "doc": "knowledge/wire-hum.md",
+   "badge": "Talking"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [],
+   "messages": 2,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [],
+   "id": "Q920",
+   "title": "The hum, not saved",
+   "at": "2026-12-07T13:57:00.000Z",
+   "badge": "Talking"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [],
+   "messages": 2,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [],
+   "id": "Q919",
+   "title": "The hum, being written",
+   "at": "2026-12-07T13:56:00.000Z",
+   "badge": "Talking"
+  },
+  {
+   "from": "brainstorm",
+   "state": "parked",
+   "cards": [],
+   "messages": 4,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [],
+   "id": "Q910",
+   "title": "Co-op mode",
+   "at": "2026-11-29T15:00:00.000Z",
+   "reason": "waits for netcode",
+   "doc": "knowledge/co-op.md",
+   "shelved": [
+    {
+     "id": "T530",
+     "text": "Second cursor"
+    }
+   ]
+  },
+  {
+   "from": "brainstorm",
+   "state": "done",
+   "cards": [],
+   "messages": 2,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [
+    {
+     "at": "2026-11-28T16:00:00.000Z",
+     "text": "T501 queued",
+     "open": {
+      "kind": "card",
+      "id": "T501"
+     }
+    },
+    {
+     "at": "2026-11-29T01:00:00.000Z",
+     "text": "T501 shipped in v0.35.0",
+     "open": {
+      "kind": "card",
+      "id": "T501"
+     }
+    }
+   ],
+   "id": "Q909",
+   "title": "Pools store light",
+   "at": "2026-11-28T15:00:00.000Z",
+   "release": "v0.35.0",
+   "doc": "knowledge/pools.md"
+  },
+  {
+   "from": "brainstorm",
+   "state": "done",
+   "cards": [],
+   "messages": 2,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "messages"
+     }
+    ]
+   },
+   "events": [],
+   "id": "Q908",
+   "title": "Day/night cycle",
+   "at": "2026-12-01T15:00:00.000Z",
+   "dropped": true,
+   "reason": "too slow to read"
+  },
+  {
+   "from": "study",
+   "state": "parked",
+   "cards": [],
+   "messages": 0,
+   "track": {},
+   "events": [],
+   "id": "study:wire-colours",
+   "title": "Wire colours: three palettes",
+   "reason": "B reads best at night",
+   "at": "2026-12-04T15:00:00.000Z",
+   "doc": "/api/study?name=ideas-chat--wire-colours"
+  },
+  {
+   "from": "study",
+   "state": "done",
+   "cards": [],
+   "messages": 0,
+   "track": {},
+   "events": [],
+   "id": "study:pool-shapes",
+   "title": "Pool shapes, round or square",
+   "reason": "round pools",
+   "at": "2026-11-26T15:00:00.000Z",
+   "doc": "/api/study?name=ideas-chat--pool-shapes"
+  },
+  {
+   "from": "todo",
+   "state": "parked",
+   "cards": [],
+   "messages": 0,
+   "track": {},
+   "events": [],
+   "id": "T640",
+   "title": "Mirror tiles that bounce light back",
+   "reason": "saved for later",
+   "at": "2026-12-02T15:00:00.000Z"
+  }
+ ],
+ "cardIdea": {},
+ "itemIdea": {},
+ "inReview": [],
+ "doneGroups": [],
+ "ideaParts": {
+  "marks": {}
+ }
+}

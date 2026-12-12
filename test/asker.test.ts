@@ -49,6 +49,37 @@ describe("the asker's answer", () => {
     expect(s.calls).toEqual([{ resume: "s1", model: "sonnet", prompt: "The designer responds on Q1: and then?" + KIND_ASK }]);
     expect(read(p.questionAnswers).Q2).toMatchObject({ text: "Then this.", session: "s1" });
   });
+  it("T535: a session kept before the job's `since` (a picked-up idea's old chat, put back by a turn still running at the pick-up) isn't resumed: a fresh one, sent `full`", async () => {
+    await answer(p, { id: "Q1", thread: "Q1", text: "let's think", brainstorm: true }, stub("Old chat.").deps);
+    const later = new Date(Date.parse(NOW) + 1000).toISOString();
+    const s = stub("From the seed.");
+    await answer(p, { id: "Q2", thread: "Q1", text: "and then?", full: "the seed", since: later, brainstorm: true }, { ...s.deps, uuid: () => "s9", now: () => later });
+    expect(s.calls).toEqual([{ session: "s9", model: "opus", prompt: "the seed" + KIND_ASK }]);
+    expect(threadSession(p, "Q1")).toMatchObject({ session: "s9", at: later });
+    // a turn that began before the pick-up with no session, answered after it: its session is kept as of when the turn
+    // began, so the next turn doesn't resume it either
+    const [t0, t1, t2] = [0, 1000, 2000].map(ms => new Date(Date.parse(later) + 60_000 + ms).toISOString());
+    fs.rmSync(sessionsFile(p));
+    const times = [t0, t2];
+    await answer(p, { id: "Q4", thread: "Q1", text: "Summarize", full: "the old chat", brainstorm: true }, { ...stub("A doc.").deps, uuid: () => "late", now: () => times.shift() ?? t2 });
+    expect(threadSession(p, "Q1")).toMatchObject({ session: "late", at: t0 });
+    const u = stub("Fresh again.");
+    await answer(p, { id: "Q5", thread: "Q1", text: "hello", full: "the seed", since: t1, brainstorm: true }, { ...u.deps, uuid: () => "s9", now: () => t2 });
+    expect(u.calls).toEqual([{ session: "s9", model: "opus", prompt: "the seed" + KIND_ASK }]);
+    // a turn asked before the pick-up that only started after it (T549: it waited its thread's turn): its session is
+    // kept as of when it was asked (`queued`), so the seeded turn after it doesn't resume the old chat either
+    fs.rmSync(sessionsFile(p));
+    await answer(p, { id: "Q6", thread: "Q1", text: "one more", full: "the old chat", queued: t0, brainstorm: true }, { ...stub("Old chat again.").deps, uuid: () => "waited", now: () => t2 });
+    expect(threadSession(p, "Q1")).toMatchObject({ session: "waited", at: t0 });
+    const w = stub("From the seed.");
+    await answer(p, { id: "Q7", thread: "Q1", text: "hello", full: "the seed", since: t1, queued: t2, brainstorm: true }, { ...w.deps, uuid: () => "s9", now: () => t2 });
+    expect(w.calls).toEqual([{ session: "s9", model: "opus", prompt: "the seed" + KIND_ASK }]);
+    expect(threadSession(p, "Q1")).toMatchObject({ session: "s9", at: t2 });
+    // the session begun after the pick-up is the idea's own: resumed, sent the turn alone
+    const t = stub("Go on.");
+    await answer(p, { id: "Q3", thread: "Q1", text: "more", full: "the seed again", since: NOW, brainstorm: true }, t.deps);
+    expect(t.calls).toEqual([{ resume: "s9", model: "opus", prompt: "more" + KIND_ASK }]);
+  });
   it("a thread with no session (answered by the PM before the asker) starts one, sent the whole thread", async () => {
     const s = stub("ok");
     await answer(p, { id: "Q2", thread: "Q1", text: "and then?", full: "the whole thread" }, s.deps);

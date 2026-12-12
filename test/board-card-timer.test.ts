@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-// T334 (D-T334): an In progress card's timer, and its dialog's On it row, count from the card's start (taken.json's
+// T334 (D-T334): a member's time on its card (agentOf), and its dialog's On it row, count from the card's start (taken.json's
 // `at`, carried in progress.started) until it's done, through every commit and send-back; a card with no recorded start
 // keeps T72's reading (its now's since, or a later send-back).
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { agentOf, AgentDetails, AgentFace, Card } from "../board/src/ly1/faces";
+import { agentOf, AgentDetails } from "../board/src/ly1/faces";
 import { onItSince } from "../board/src/ly1/stageTip";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -62,7 +62,7 @@ describe("a member's card (D-T334)", () => {
   });
 });
 
-describe("the card and its dialog agree (D-T334)", () => {
+describe("its dialog counts from the take (D-T334; the kanban's card shows no time, T540)", () => {
   let host: HTMLDivElement, root: Root;
   beforeEach(() => {
     window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} })) as never;
@@ -70,12 +70,8 @@ describe("the card and its dialog agree (D-T334)", () => {
   });
   afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); });
 
-  it("both count from the take", async () => {
+  it("On it counts from the take, not the send-back", async () => {
     const s = state([card(take)], { T334: { stage: "building", since: back } }), a = agentOf(eng1, s, null);
-    await act(async () => { root.render(createElement(Card, { id: "T334" }, createElement(AgentFace, { a, state: s }))); });
-    const onCard = [...host.querySelectorAll("time")].map(t => t.getAttribute("datetime"));
-    expect(onCard).toContain(take);
-    expect(onCard).not.toContain(new Date(back).toISOString());
     await act(async () => { root.render(createElement(AgentDetails, { a })); });
     const row = [...host.querySelectorAll("dt")].find(d => d.textContent === "On it")!;
     expect(row.nextElementSibling!.querySelector("time")!.getAttribute("datetime")).toBe(take);

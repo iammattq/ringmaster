@@ -2,7 +2,7 @@
 // T62: the board never goes blank on the phone. At 402 px with touch, against the fixture server (fixture-server.mjs):
 //   - an unknown project's reply ({ ok: false, error }, a 404) neither blanks a fresh page nor the board shown when a
 //     switch lands on it: the cause found (an error reply stored as the state);
-//   - a card that throws (?throw=T4, boundary.tsx) leaves its column's message, Reload and the error's first line; the
+//   - a column that throws (?throw=kanban-Queued, boundary.tsx) leaves its message, Reload and the error's first line; the
 //     bar, Your work and the other columns stay; the error reaches /api/client-error with the page's version;
 //   - a new version while a dialog is open shows the note and waits; closed, the page reloads onto the new one;
 //   - a refused switch keeps the project shown: its address, its socket (a change still arrives), a note;
@@ -14,7 +14,6 @@ import { chromium } from 'playwright-core';
 import { openAdd, closeAdd, isOpen } from './add-menu.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { openRail } from './rail.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4791/';
 const out = process.argv[3] ?? 'out/t62';
@@ -33,7 +32,6 @@ const awayAndBack = p => p.evaluate(() => {
 const GUARD = 'This part of the board hit an error.';
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
-openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 try {
   const ctx = await b.newContext({ viewport: { width: 402, height: 874 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true,
     userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1 (t62-check)' });
@@ -52,7 +50,10 @@ try {
 
   // the cause: a reply that isn't a board
   { await go('?project=nope');
-    const t = await notBlank('a fresh page on an unknown project');
+    // T541: before the first state the startup page (index.html's #rm-startup, T185) is the page and says the error;
+    // #root stays empty until a state arrives
+    const t = await p.evaluate(() => document.body.innerText.trim());
+    check('a fresh page on an unknown project: not blank', t.length > 0, t.slice(0, 80));
     check('…says the server\'s error', t.includes('no such project'), t.slice(0, 120));
     await shot('unknown-project');
     await go('/');
@@ -63,33 +64,36 @@ try {
     check('…keeps the board shown and says the error (a card in the bell)', t2.includes('sample-app') && (await pending()).split(' ').includes('error') && said.includes('no such project'), [t2.slice(0, 120), said]);
     check('…the address stays on the project shown', !new URL(p.url()).searchParams.has('project'), p.url());
     check('…and its socket: no reconnecting', !(await pending()).split(' ').includes('offline') && !said.includes('Reconnecting'), said);
-    await post('/api/action', { kind: 'todo', text: 'Still live after a refused switch' }); await pause(1200);
+    await post('/api/action', { kind: 'task', text: 'Still live after a refused switch' }); await pause(1200);
     check('…a change on the board still arrives', (await text()).includes('Still live after a refused switch'), null);
     check('…and that push clears the "no such project" card', !(await pending()).split(' ').includes('error'), await pending());
     await shot('switch-unknown'); }
 
-  // a card that throws: its column's message; the rest stays
-  { await go('?throw=T4');
-    const t = await notBlank('a throwing idea card');
-    const guard = p.locator('[data-guard="Ideas"]');
+  // a column that throws (T541: Queued, the column Project view opens on; ?throw=kanban-<title>, Kanban.tsx Body): its
+  // message; the rest stays
+  { await go('?throw=kanban-Queued');
+    // the startup page fades out over the board once its ring's loop ends (handoff.ts): the picture waits it out
+    check('…the startup page leaves', await p.waitForSelector('#rm-startup', { state: 'detached', timeout: 10000 }).then(() => true, () => false), null);
+    const t = await notBlank('a throwing column');
+    const guard = p.locator('[data-guard="Queued"]');
     check('…its column shows the message with Reload', (await guard.count()) === 1 && (await guard.innerText()).includes(GUARD) && (await guard.getByRole('button', { name: 'Reload' }).count()) === 1, await guard.count());
-    check('…and the error\'s first line', (await guard.count()) === 1 && (await guard.locator('[data-guard-error]').innerText()).includes('Forced render error on T4'), null);
-    check('…the bar and Your work stay', t.includes('Ringmaster') && t.includes('Your work'), t.slice(0, 120));
+    check('…and the error\'s first line', (await guard.count()) === 1 && (await guard.locator('[data-guard-error]').innerText()).includes('Forced render error on kanban-Queued'), null);
+    check('…the bar and Your work stay', t.includes('sample-app') && t.includes('Your work'), t.slice(0, 120));
     await shot('throwing-card');
-    if (await p.getByRole('navigation', { name: 'Columns' }).count()) { await p.getByRole('navigation', { name: 'Columns' }).getByText(/^Queued/).first().click(); await pause(900); }
-    check('…and the Queued page still shows its cards', (await p.locator('[data-guard]').count()) === 1 && await p.getByText('Keyboard shortcuts for the search').first().isVisible(), await p.locator('[data-guard]').count());
+    if (await p.getByRole('navigation', { name: 'Columns' }).count()) { await p.getByRole('navigation', { name: 'Columns' }).getByRole('button', { name: /^In progress/ }).first().click(); await pause(900); }
+    check('…and In progress still shows its cards', (await p.locator('[data-guard]').count()) === 1 && await p.getByText('the settings page, grouped and searchable').first().isVisible(), await p.locator('[data-guard]').count());
     await shot('throwing-card-queued');
     await pause(500);
     const sent = await (await api('/__fixture/client-errors')).json();
-    const r = sent.find(e => e.kind === 'render' && e.where === 'Ideas');
-    check('…the error reached /api/client-error with the page\'s version and the browser', !!r && /Forced render error on T4/.test(r.message) && !!r.version && /t62-check/.test(r.ua ?? ''), sent);
+    const r = sent.find(e => e.kind === 'render' && e.where === 'Queued');
+    check('…the error reached /api/client-error with the page\'s version and the browser', !!r && /Forced render error on kanban-Queued/.test(r.message) && !!r.version && /t62-check/.test(r.ua ?? ''), sent);
   }
 
   // a new version while a dialog is open: the note, no reload; closed, the reload onto the new version
   { await go('/');
     await p.evaluate(() => { window.__before = true; });
-    await openAdd(p, 'idea', l => l.tap({ timeout: 5000 })).catch(() => {});
-    check('the add menu\'s New idea is open (T259)', await isOpen(p), null);
+    await openAdd(p, 'task', l => l.tap({ timeout: 5000 })).catch(() => {});
+    check('the + window is open on Task (T259; the Idea tab went with the old shape, T541)', await isOpen(p), null);
     await post('/__fixture/version', { version: 'c3d4e5f6a7' }); await pause(3000);
     await notBlank('a new version mid-dialog');
     check('…the bell holds the new version\'s card and the page waits', (await pending()).split(' ').includes('updated') && await p.evaluate(() => window.__before === true), await pending());

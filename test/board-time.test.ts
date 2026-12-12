@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { secondsSince } from "../board/src/time";
-import { NoteFace } from "../board/src/ly1/faces";
+import { AnswerFace } from "../board/src/ly1/faces";
 
 // The board's one age format (LY2 r2 fix): "45s", "12m", "2h", "3h 20m", "2d"; never "2h 0m". Since T88 (levain v0.4.0)
 // it's levain's: RelativeTime where a time is drawn, formatSpan(secondsSince(…)) where it's words in a string.
@@ -37,11 +37,11 @@ describe("the board's age format, on levain's formatSpan", () => {
 });
 
 describe("a card's time is levain's RelativeTime (T88)", () => {
-  it("an idea's card draws its age as a <time> in the board's format", () => {
+  it("an answer's card draws its age as a <time> in the board's format (T541: the kanban's cards show no age, T540; Later's note card went with the old shape)", () => {
     // levain's shared clock reads the real time: this one runs on it
     vi.useRealTimers();
     const at = new Date(Date.now() - 12 * 60_000).toISOString();
-    const html = renderToStaticMarkup(createElement(NoteFace, { t: { id: "T5", text: "An idea", at } as never, onQueue: () => {} }));
+    const html = renderToStaticMarkup(createElement(AnswerFace, { q: { id: "Q5", text: "A question", at, answer: { text: "yes", at } } as never }));
     expect(html).toMatch(new RegExp(`<time datetime="${at}"[^>]*>12m</time>`, "i"));
   });
   it("the board's own ago() is gone: no board source calls it", () => {

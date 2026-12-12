@@ -102,7 +102,7 @@ export function CardStack<T>(p: CardStackProps<T>) {
         <h2 className="type-label">{p.label} <span className="text-[var(--color-text-faint)]">{n}</span></h2>
         {p.headExtra}
         {n > 1 && (
-          <button type="button" onClick={toggle} aria-expanded={expanded} className="type-caption ml-auto rounded-full px-2xs py-3xs text-[var(--color-text-muted)] hover:bg-[var(--color-state-hover)]">
+          <button type="button" onClick={toggle} aria-expanded={expanded} className="stack-toggle type-caption ml-auto rounded-full px-2xs py-3xs text-[var(--color-text-muted)] hover:bg-[var(--color-state-hover)]">
             {expanded ? 'Stack' : `Show all ${n}`}
           </button>
         )}

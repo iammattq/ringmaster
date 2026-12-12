@@ -1,0 +1,692 @@
+{
+ "name": "sample",
+ "today": "2026-12-08",
+ "since": "2026-11-11T14:00:00.000Z",
+ "baseline": {
+  "day": "2026-12-06",
+  "recorded": true,
+  "landed": 5,
+  "measured": 5,
+  "minutes": 29,
+  "rounds": 2,
+  "skipped": 0,
+  "tenth": 61,
+  "split": {
+   "measured": 5,
+   "noGo": 0,
+   "doneToGo": 12,
+   "goToMain": 17
+  }
+ },
+ "days": [
+  {
+   "day": "2026-11-09",
+   "recorded": false,
+   "landed": 0,
+   "measured": 0,
+   "minutes": null,
+   "rounds": null,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 0,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-10",
+   "recorded": false,
+   "landed": 0,
+   "measured": 0,
+   "minutes": null,
+   "rounds": null,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 0,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-11",
+   "recorded": false,
+   "landed": 0,
+   "measured": 0,
+   "minutes": null,
+   "rounds": null,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 0,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-12",
+   "recorded": true,
+   "landed": 7,
+   "measured": 7,
+   "minutes": 82,
+   "rounds": 2,
+   "skipped": 0,
+   "tenth": 172,
+   "split": {
+    "measured": 0,
+    "noGo": 7,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-13",
+   "recorded": true,
+   "landed": 11,
+   "measured": 9,
+   "minutes": 95,
+   "rounds": 1,
+   "skipped": 2,
+   "tenth": 200,
+   "split": {
+    "measured": 0,
+    "noGo": 9,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-14",
+   "recorded": true,
+   "landed": 10,
+   "measured": 9,
+   "minutes": 70,
+   "rounds": 1.5,
+   "skipped": 1,
+   "tenth": 147,
+   "split": {
+    "measured": 0,
+    "noGo": 9,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-15",
+   "recorded": true,
+   "landed": 0,
+   "measured": 0,
+   "minutes": null,
+   "rounds": null,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 0,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-16",
+   "recorded": true,
+   "landed": 8,
+   "measured": 8,
+   "minutes": 88,
+   "rounds": 1.5,
+   "skipped": 0,
+   "tenth": 185,
+   "split": {
+    "measured": 0,
+    "noGo": 8,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-17",
+   "recorded": true,
+   "landed": 3,
+   "measured": 3,
+   "minutes": 64,
+   "rounds": 2.5,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 3,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-18",
+   "recorded": true,
+   "landed": 9,
+   "measured": 9,
+   "minutes": 71,
+   "rounds": 2.5,
+   "skipped": 0,
+   "tenth": 149,
+   "split": {
+    "measured": 0,
+    "noGo": 9,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-19",
+   "recorded": true,
+   "landed": 7,
+   "measured": 7,
+   "minutes": 58,
+   "rounds": 3,
+   "skipped": 0,
+   "tenth": 122,
+   "split": {
+    "measured": 0,
+    "noGo": 7,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-20",
+   "recorded": true,
+   "landed": 0,
+   "measured": 0,
+   "minutes": null,
+   "rounds": null,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 0,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-21",
+   "recorded": true,
+   "landed": 4,
+   "measured": 4,
+   "minutes": 66,
+   "rounds": 1.5,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 4,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-22",
+   "recorded": true,
+   "landed": 6,
+   "measured": 6,
+   "minutes": 49,
+   "rounds": 1.5,
+   "skipped": 0,
+   "tenth": 103,
+   "split": {
+    "measured": 0,
+    "noGo": 6,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-23",
+   "recorded": true,
+   "landed": 10,
+   "measured": 9,
+   "minutes": 55,
+   "rounds": 1.5,
+   "skipped": 1,
+   "tenth": 116,
+   "split": {
+    "measured": 0,
+    "noGo": 9,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-24",
+   "recorded": true,
+   "landed": 9,
+   "measured": 9,
+   "minutes": 61,
+   "rounds": 1.5,
+   "skipped": 0,
+   "tenth": 128,
+   "split": {
+    "measured": 0,
+    "noGo": 9,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-25",
+   "recorded": true,
+   "landed": 0,
+   "measured": 0,
+   "minutes": null,
+   "rounds": null,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 0,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-26",
+   "recorded": true,
+   "landed": 9,
+   "measured": 7,
+   "minutes": 52,
+   "rounds": 2.5,
+   "skipped": 2,
+   "tenth": 109,
+   "split": {
+    "measured": 0,
+    "noGo": 7,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-27",
+   "recorded": true,
+   "landed": 4,
+   "measured": 4,
+   "minutes": 44,
+   "rounds": 1,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 4,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-28",
+   "recorded": true,
+   "landed": 9,
+   "measured": 9,
+   "minutes": 47,
+   "rounds": 1.5,
+   "skipped": 0,
+   "tenth": 99,
+   "split": {
+    "measured": 0,
+    "noGo": 9,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-29",
+   "recorded": true,
+   "landed": 9,
+   "measured": 9,
+   "minutes": 39,
+   "rounds": 1.5,
+   "skipped": 0,
+   "tenth": 82,
+   "split": {
+    "measured": 0,
+    "noGo": 9,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-11-30",
+   "recorded": true,
+   "landed": 0,
+   "measured": 0,
+   "minutes": null,
+   "rounds": null,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 0,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-12-01",
+   "recorded": true,
+   "landed": 9,
+   "measured": 9,
+   "minutes": 59,
+   "rounds": 2,
+   "skipped": 0,
+   "tenth": 124,
+   "split": {
+    "measured": 0,
+    "noGo": 9,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-12-02",
+   "recorded": true,
+   "landed": 5,
+   "measured": 5,
+   "minutes": 41,
+   "rounds": 3,
+   "skipped": 0,
+   "tenth": 86,
+   "split": {
+    "measured": 0,
+    "noGo": 5,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-12-03",
+   "recorded": true,
+   "landed": 8,
+   "measured": 8,
+   "minutes": 36,
+   "rounds": 1.5,
+   "skipped": 0,
+   "tenth": 76,
+   "split": {
+    "measured": 0,
+    "noGo": 8,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-12-04",
+   "recorded": true,
+   "landed": 8,
+   "measured": 8,
+   "minutes": 33,
+   "rounds": 2.5,
+   "skipped": 0,
+   "tenth": 69,
+   "split": {
+    "measured": 0,
+    "noGo": 8,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-12-05",
+   "recorded": true,
+   "landed": 0,
+   "measured": 0,
+   "minutes": null,
+   "rounds": null,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 0,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "day": "2026-12-06",
+   "recorded": true,
+   "landed": 5,
+   "measured": 5,
+   "minutes": 29,
+   "rounds": 2,
+   "skipped": 0,
+   "tenth": 61,
+   "split": {
+    "measured": 5,
+    "noGo": 0,
+    "doneToGo": 12,
+    "goToMain": 17
+   }
+  },
+  {
+   "day": "2026-12-07",
+   "recorded": true,
+   "landed": 6,
+   "measured": 6,
+   "minutes": 31,
+   "rounds": 1.5,
+   "skipped": 0,
+   "tenth": 65,
+   "split": {
+    "measured": 6,
+    "noGo": 0,
+    "doneToGo": 12,
+    "goToMain": 19
+   }
+  },
+  {
+   "day": "2026-12-08",
+   "recorded": true,
+   "landed": 5,
+   "measured": 5,
+   "minutes": 24,
+   "rounds": 2,
+   "skipped": 0,
+   "tenth": 50,
+   "split": {
+    "measured": 5,
+    "noGo": 0,
+    "doneToGo": 10,
+    "goToMain": 14
+   }
+  }
+ ],
+ "releases": [
+  {
+   "version": "v0.1.0",
+   "recorded": false,
+   "landed": 0,
+   "measured": 0,
+   "minutes": null,
+   "rounds": null,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 0,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "version": "v0.2.0",
+   "recorded": false,
+   "landed": 0,
+   "measured": 0,
+   "minutes": null,
+   "rounds": null,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 0,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "version": "v0.3.0",
+   "recorded": false,
+   "landed": 0,
+   "measured": 0,
+   "minutes": null,
+   "rounds": null,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 0,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "version": "v0.4.0",
+   "recorded": false,
+   "landed": 0,
+   "measured": 0,
+   "minutes": null,
+   "rounds": null,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 0,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "version": "v0.5.0",
+   "recorded": false,
+   "landed": 0,
+   "measured": 0,
+   "minutes": null,
+   "rounds": null,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 0,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "version": "v0.6.0",
+   "recorded": false,
+   "landed": 0,
+   "measured": 0,
+   "minutes": null,
+   "rounds": null,
+   "skipped": 0,
+   "tenth": null,
+   "split": {
+    "measured": 0,
+    "noGo": 0,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "version": "v0.7.0",
+   "recorded": true,
+   "landed": 10,
+   "measured": 9,
+   "minutes": 84,
+   "rounds": 2,
+   "skipped": 1,
+   "tenth": 176,
+   "split": {
+    "measured": 0,
+    "noGo": 9,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "version": "v0.8.0",
+   "recorded": true,
+   "landed": 10,
+   "measured": 9,
+   "minutes": 71,
+   "rounds": 2,
+   "skipped": 1,
+   "tenth": 149,
+   "split": {
+    "measured": 0,
+    "noGo": 9,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "version": "v0.9.0",
+   "recorded": true,
+   "landed": 10,
+   "measured": 9,
+   "minutes": 63,
+   "rounds": 2,
+   "skipped": 1,
+   "tenth": 132,
+   "split": {
+    "measured": 0,
+    "noGo": 9,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "version": "v0.10.0",
+   "recorded": true,
+   "landed": 10,
+   "measured": 9,
+   "minutes": 52,
+   "rounds": 2,
+   "skipped": 1,
+   "tenth": 109,
+   "split": {
+    "measured": 0,
+    "noGo": 9,
+    "doneToGo": null,
+    "goToMain": null
+   }
+  },
+  {
+   "version": "v0.11.0",
+   "recorded": true,
+   "landed": 10,
+   "measured": 9,
+   "minutes": 38,
+   "rounds": 2,
+   "skipped": 1,
+   "tenth": 80,
+   "split": {
+    "measured": 6,
+    "noGo": 3,
+    "doneToGo": 15,
+    "goToMain": 23
+   }
+  }
+ ],
+ "waiting": {
+  "limit": 60,
+  "cards": [
+   {
+    "code": "T912",
+    "on": "checks",
+    "since": "2026-12-08T10:50:00.000Z",
+    "mins": 70
+   }
+  ]
+ }
+}

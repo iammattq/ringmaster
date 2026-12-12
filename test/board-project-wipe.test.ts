@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import { named, sameProject } from "../board/src/api";
-import { bandMask, boardMask, leg, LOADER_MIN_MS, loaderLeft, onEnd, onInput, startWipe, WIPE_MS, type WipeInput, type WipeState } from "../board/src/ly1/ProjectWipe";
+import { bandMask, boardMask, leg, LOADER_MIN_MS, loaderLeft, onEnd, onInput, onLocalEnd, onLocalInput, startWipe, WIPE_MS, type WipeInput, type WipeState } from "../board/src/ly1/ProjectWipe";
 
 const src = (f: string) => fs.readFileSync(new URL(`../board/src/${f}`, import.meta.url), "utf8");
 type S = { project: { name: string }; v?: number };
@@ -122,12 +122,12 @@ describe("the wipe's look (T260)", () => {
     expect(bandMask(0.5)).toBe("linear-gradient(135deg, transparent 44%, #000 50%, transparent 56%)");
   });
   it("the bar never moves: only what's under it is in the wipe, on desktop and the phone", () => {
-    const board = src("ly1/Board.tsx");
-    const desk = board.slice(board.indexOf("// the page scrolls as one (D242)"), board.indexOf("/** A member who is operating"));
-    expect(desk.indexOf("</header>")).toBeLessThan(desk.indexOf("<ProjectWipe"));
-    const phone = board.slice(board.indexOf("function Phone("));
-    expect(phone.indexOf("</header>")).toBeLessThan(phone.indexOf("<ProjectWipe"));
-    expect(phone).toMatch(/current=\{heading\}/);
+    // T541: the bar is the shape's, on both; the project wipe (wipe.phase) is laid under it, its notices included
+    const board = src("ly1/Board.tsx"), shape = src("ly1/shape/Shape.tsx");
+    const bars = shape.slice(0, shape.indexOf("<ProjectWipe phase={wipe.phase}"));
+    expect(bars.match(/<\/header>/g)).toHaveLength(2);
+    expect(bars).not.toContain("<ProjectWipe");
+    expect(shape).toMatch(/<PhoneMenu [\s\S]{0,300}?current=\{heading\}/);
     expect(board).toMatch(/<Switcher current=\{heading\}/);
   });
 });
@@ -155,5 +155,72 @@ describe("api.ts's switching (T260)", () => {
   });
   it("no capture hook ships: the loader's loop runs on the clock alone", () => {
     expect(src("ly1/RingLoader.tsx")).not.toMatch(/rmWipeAt|window/);
+  });
+});
+
+// T537: the same wipe between the board's views. A view is there at once: no loader, the wipe-out ends into the wipe-in.
+describe("a local switch's steps (T537)", () => {
+  type V = "idea" | "project" | "metrics";
+  const start = (v: V) => startWipe<V>(v);
+  it("each phase: idle, a pick wipes the old view out, the end wipes the new one in, the end is idle; never a loader", () => {
+    const w0 = start("project");
+    expect(onLocalInput(w0, "project")).toBe(w0); // nothing new: the same object (the hook runs it in render)
+    let w = onLocalInput(w0, "idea");
+    expect(w).toMatchObject({ phase: "out", shown: "project" });
+    expect(onLocalInput(w, "idea")).toBe(w);
+    w = onLocalEnd(w, "idea");
+    expect(w).toMatchObject({ phase: "in", shown: "idea", loaderAt: null });
+    expect(onLocalInput(w, "idea")).toBe(w);
+    w = onLocalEnd(w, "idea");
+    expect(w).toMatchObject({ phase: "idle", shown: "idea" });
+  });
+  it("the reversal: a pick back mid wipe-out wipes the old view back in; mid wipe-in it turns back, then the old one wipes in", () => {
+    let w = onLocalInput(onLocalInput(start("project"), "idea"), "project");
+    expect(w).toMatchObject({ phase: "back", shown: "project" });
+    w = onLocalEnd(w, "project");
+    expect(w).toMatchObject({ phase: "idle", shown: "project" });
+
+    w = onLocalEnd(onLocalInput(start("project"), "idea"), "idea"); // idea wiping in
+    w = onLocalInput(w, "project");
+    expect(w).toMatchObject({ phase: "retreat", shown: "idea" });
+    w = onLocalEnd(w, "project");
+    expect(w).toMatchObject({ phase: "in", shown: "project", loaderAt: null });
+    expect(onLocalEnd(w, "project")).toMatchObject({ phase: "idle", shown: "project" });
+  });
+  it("the retarget: a second pick mid wipe-out runs on to the newest view", () => {
+    let w = onLocalInput(start("project"), "idea");
+    w = onLocalInput(w, "metrics");
+    expect(w).toMatchObject({ phase: "out", shown: "project" });
+    w = onLocalEnd(w, "metrics");
+    expect(w).toMatchObject({ phase: "in", shown: "metrics" });
+  });
+  it("three fast picks end on the last, with no loader on the way", () => {
+    let w = start("project");
+    const seen: string[] = [];
+    const step = (x: typeof w) => { seen.push(x.phase); return x; };
+    w = step(onLocalInput(w, "idea"));
+    w = step(onLocalInput(w, "metrics"));
+    w = step(onLocalEnd(w, "metrics")); // metrics wiping in
+    w = step(onLocalInput(w, "idea")); // the third pick, mid wipe-in
+    for (let i = 0; i < 4 && w.phase !== "idle"; i++) w = step(onLocalInput(onLocalEnd(w, "idea"), "idea"));
+    expect(w).toMatchObject({ phase: "idle", shown: "idea" });
+    expect(seen).not.toContain("loader");
+  });
+  it("a wipe that ends on a view no longer wanted wipes out again", () => {
+    let w = onLocalEnd(onLocalInput(start("project"), "idea"), "idea"); // idea wiping in
+    w = onLocalEnd(w, "metrics"); // the end arrives before the pick's render
+    expect(w).toMatchObject({ phase: "out", shown: "idea" });
+  });
+  it("a project switch's wipe wins: the view's is dropped and the view wanted is the one shown", () => {
+    const w = onLocalInput(start("project"), "idea");
+    expect(onLocalInput(w, "idea", true)).toMatchObject({ phase: "idle", shown: "idea" });
+    const idle = start("idea");
+    expect(onLocalInput(idle, "idea", true)).toBe(idle);
+  });
+  it("the area: the gradient and the band are laid on a box with a left edge; the default is the window under the bar", () => {
+    const wipe = src("ly1/ProjectWipe.tsx");
+    expect(wipe).toMatch(/const boxNow = \(\): Box => areaBox\?\.\(\) \?\? viewBox\(bar\?\.\(\) \?\? null\);/);
+    expect(wipe).toMatch(/return \{ top, left: 0, width: document\.documentElement\.clientWidth/);
+    expect(wipe).toMatch(/pos = `\$\{b\.left - r\.left\}px \$\{b\.top - r\.top\}px`;/);
   });
 });

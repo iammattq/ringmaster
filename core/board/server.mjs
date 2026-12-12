@@ -6,7 +6,8 @@
 //   POST /api/action?project=<name>   a BoardAction; replies ActionReply
 //   GET  /api/card-chat?project=&id=  a card's chat (T451): CardChatReply; while a reply streams, the live socket gets
 //                                     { type: "card-chat-delta", id, text } with its text so far
-//   GET  /api/knowledge?project=&slug=   a saved concept (T508), <knowledge dir>/<slug>.md as plain text
+//   GET  /api/knowledge?project=&slug=   a saved concept (T508), <knowledge dir>/<slug>.md as plain text; or a release's
+//                                        notes (T536): slug releases/<version> or releases/index, nothing else under it
 //   GET  /api/file?project=&path=     an image or video a queue item names (a look's screenshot or target, an item's
 //                                     link): only those paths, only those types (checked by their bytes), with range
 //                                     requests so a video can seek
@@ -25,6 +26,7 @@
 //                                     own collector's cache (T188, core/board/usage-collect.mjs; the fixture folder when
 //                                     RINGMASTER_USAGE_DIR is set): { claude, codex }, each trimmed, or null while it has
 //                                     none (core/board/usage.mjs)
+//   GET  /api/story?project=&id=     a card's story (T570, core/board/holder.mjs cardStory): { ok, id, lines }, newest first
 //   GET  /api/screen?project=&member= a hidden member's screen (T289, core/board/screen.mjs): { ok, text, cols, at }, its tmux
 //                                     pane's lines with their ANSI colours; 404 for a member not running hidden
 //   POST /api/terminal?project=&member=   Open terminal (T289): a terminal window attached to that member's tmux session;
@@ -47,14 +49,14 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { HARNESS, MACHINE, PROJECT, lookAt, projectPaths } from "../paths.mjs";
+import { HARNESS, MACHINE, PROJECT, lookAt, projectPaths, stateFor } from "../paths.mjs";
 import { isMain, readJson } from "../queue-lib.mjs";
 import { IMAGE, RECORDING, SVG_CSP, TAKES, apply, imageFile, imageKind, saveImage, tooBig, videoKind } from "./actions.mjs";
 import { pulse } from "./pulse.mjs";
 import { check as notifyCheck, checkRepeats, silence, silenceUntil } from "./notify.mjs";
 import { desktopOn, desktopSender } from "./desktop.mjs";
 import { pushChannel, pushDir, subjectFor, subscribe, unsubscribe } from "./push.mjs";
-import { pastFor, projects, readState } from "./state.mjs";
+import { projects, readState } from "./state.mjs";
 import { openProjectStudy, previewsDir, previewUrl, published } from "../previews.mjs";
 import { accept } from "./ws.mjs";
 import { clientOf, harmless, journalText, MOST_BYTES, rateLimitBy } from "./client-error.mjs";
@@ -62,12 +64,15 @@ import { countHandover, incident, sourceData } from "../metrics-events.mjs";
 import { readUsage, servedUsage, usageDir } from "./usage.mjs";
 import { claudeCacheFile, collector, usageDaysDir } from "./usage-collect.mjs";
 import { dayParam, monthParam, readMonth } from "./month.mjs";
+import { readLanded } from "./landed.mjs";
 import { rowsScanner } from "./usage-days.mjs";
 import { currentVersion, ownVersion } from "../version.mjs";
 import { spawn } from "node:child_process";
 import { capture, fromLaptop, openTerminal } from "./screen.mjs";
-import { CARD_ID, cardHistory, chatsDir, streamDir, threadOf } from "../card-chat.mjs";
-import { conceptFile } from "../knowledge.mjs";
+import { CARD_ID, cardHistory, chatsDir, parsedLines, streamDir, threadOf } from "../card-chat.mjs";
+import { cardStory, verdictOf } from "./holder.mjs";
+import { leadingCodes } from "./progress.mjs";
+import { knowledgeFile } from "../knowledge.mjs";
 
 /** This server's harness release, or null when it runs from a checkout (then it never restarts itself). */
 export const VERSION = ownVersion(import.meta.url);
@@ -274,15 +279,26 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       }
       const proj = pick(url);
       if (!proj) return json(res, 404, { ok: false, error: "no such project" });
+      // done to main for the project (T525): Metrics' Releases tile and Month chart; Month's window (`end`, `month`)
+      if (url.pathname === "/api/landed" && req.method === "GET") {
+        const end = url.searchParams.get("end"), month = url.searchParams.get("month");
+        if (end !== null && !dayParam(end)) return json(res, 400, { ok: false, error: "end must be a date, YYYY-MM-DD" });
+        if (month !== null && !monthParam(month)) return json(res, 400, { ok: false, error: "month must be YYYY-MM" });
+        return json(res, 200, readLanded({ root: proj.root, ...(month ? { month } : end ? { end } : {}) }));
+      }
       if (url.pathname === "/api/state" && req.method === "GET") return json(res, 200, read(proj.root));
-      // every past card with its outcome and why (T406 step 4): the Releases page's search, asked once a page load
-      if (url.pathname === "/api/past" && req.method === "GET") return json(res, 200, { past: pastFor(proj.root) });
       // a card's chat (T451): its thread, oldest first, under every id it has had, and its history (T503) (CardChatReply)
       if (url.pathname === "/api/card-chat" && req.method === "GET") {
         const id = url.searchParams.get("id") ?? "";
         if (!CARD_ID.test(id)) return json(res, 400, { ok: false, error: "no such card" });
         const pp = projectPaths(proj.root);
         return json(res, 200, { ok: true, id, lines: threadOf(pp, id), history: cardHistory(pp, id) });
+      }
+      // a card's story (T570): Watch on a card whose member isn't working on it now
+      if (url.pathname === "/api/story" && req.method === "GET") {
+        const id = url.searchParams.get("id") ?? "";
+        if (!CARD_ID.test(id)) return json(res, 400, { ok: false, error: "no such card" });
+        return json(res, 200, { ok: true, id, lines: storyFor(projectPaths(proj.root), id) });
       }
       // a project study's card (T400): its folder copied into the previews folder (when newer than the copy there), then
       // the page there; no project folder is served. A link from another site never copies anything. Only this board's
@@ -296,10 +312,11 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         if (!to) return json(res, 403, { ok: false, error: "the board is read-only" });
         res.writeHead(302, { location: to, "cache-control": "no-store" }); res.end(); return;
       }
-      // a saved concept (T508): <knowledge dir>/<slug>.md only (core/knowledge.mjs conceptFile: a slug, no path), as text
+      // a saved concept (T508): <knowledge dir>/<slug>.md only (core/knowledge.mjs conceptFile: a slug, no path), as text;
+      // or a release's notes (T536, notesFile): releases/<version> and releases/index, no other path under the folder
       if (url.pathname === "/api/knowledge" && (req.method === "GET" || req.method === "HEAD")) {
-        const file = conceptFile(projectPaths(proj.root), url.searchParams.get("slug") ?? "");
-        if (!file) return json(res, 404, { ok: false, error: "no such concept" });
+        const file = knowledgeFile(projectPaths(proj.root), url.searchParams.get("slug") ?? "");
+        if (!file) return json(res, 404, { ok: false, error: "no such concept or release notes" });
         return sendFile(req, res, file, "text/plain; charset=utf-8");
       }
       if (url.pathname === "/api/file" && (req.method === "GET" || req.method === "HEAD")) {
@@ -545,4 +562,25 @@ if (isMain(import.meta.url)) {
   // it also keeps the daily rows (T468) for the registered projects
   start({ ...opts, usage: usageDir() ? null : collector({ cacheFile: claudeCacheFile(), rows: rowsScanner({ projects }) }) }).then(({ port }) => console.log(`ringmaster board: http://localhost:${port}${opts.readOnly ? " (read-only)" : ""}`))
     .catch(e => { console.error(`ringmaster board: ${e.code === "EADDRINUSE" ? "the port is in use (is the board running already?)" : e.message}`); process.exit(1); });
+}
+
+/**
+ * A card's story (T570, cardStory) from the files: its history (card-chat.mjs cardHistory), its members' progress lines
+ * led by its code, its review files (tasks/reports/<id>-review*.md: each one's verdict line, at its last write) and the
+ * newest PR carrying it (prs.json).
+ */
+export function storyFor(p, id) {
+  const progress = [];
+  let files = [];
+  try { files = fs.readdirSync(p.inbox).filter(f => f.endsWith(".jsonl")); } catch {}
+  for (const f of files) for (const l of parsedLines(path.join(p.inbox, f))) if (l?.kind === "progress" && leadingCodes(l.text).includes(id)) progress.push({ at: l.at, text: String(l.text) });
+  const dir = path.join(p.tasks, "reports"), reviews = [];
+  let names = [];
+  try { names = fs.readdirSync(dir).filter(f => new RegExp(`^${id}-review[\\w-]*\\.md$`).test(f)); } catch {}
+  for (const name of names) {
+    try { reviews.push({ name, at: fs.statSync(path.join(dir, name)).mtime.toISOString(), verdict: verdictOf(fs.readFileSync(path.join(dir, name), "utf8")) }); } catch {}
+  }
+  const prs = Object.values(readJson(path.join(stateFor(p.name), "prs.json"), {}) ?? {}).filter(r => (r?.codes ?? []).includes(id));
+  const pr = prs.sort((a, b) => String(b.opened ?? "").localeCompare(String(a.opened ?? "")))[0] ?? null;
+  return cardStory({ history: cardHistory(p, id), progress, reviews, pr });
 }

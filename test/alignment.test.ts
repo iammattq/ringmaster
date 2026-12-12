@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { bucketWords, decisionsLine } from "../board/src/decisionText";
+import { decisionsLine } from "../board/src/decisionText";
 import { answerOption, bucketOf, formatEntry, readLedger, recOption, recText, writeLedger } from "../core/ledger.mjs";
 
 describe("bucketOf", () => {
@@ -89,7 +89,6 @@ describe("decisions in words (Completed)", () => {
     expect(decisionsLine(fixture.completed.unreleasedDecisions)).toBe("Decisions: 2 with the PM · 0 against · 1 your own");
     expect(decisionsLine(fixture.completed.releases[1].decisions)).toBe("Decisions: 2 with no rec on record");
     expect(decisionsLine({ with: 18, against: 3, own: 4, none: 2 })).toBe("Decisions: 18 with the PM · 3 against · 4 your own · 2 with no rec on record");
-    expect(["with", "against", "own", undefined].map(b => bucketWords(b as never))).toEqual(["with the PM", "against the PM", "your own", ""]);
   });
 });
 

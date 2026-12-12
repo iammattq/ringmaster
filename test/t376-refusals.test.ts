@@ -28,7 +28,11 @@ describe("the rule names", () => {
     // pr open's and merge's name check (T505, core/pr.mjs namesAt)
     const pr = [...fs.readFileSync(path.join(ROOT, "core/pr.mjs"), "utf8").matchAll(/\brefused\(DATA, "pm", "pm", "([a-z-]+)"\)/g)].map(m => m[1]);
     expect(pr).toEqual(["pr-private-name"]);
-    const all = new Set([...pm, ...tool, ...laptop, ...pr, "config-deny", "ask-off-topic"]);
+    // the stop check's rules that refuse every stop, stop_hook_active too (T571): hard.push(["<rule>", …]), refused() by name
+    const hard = [...fs.readFileSync(path.join(ROOT, "core/pm-guard.mjs"), "utf8").matchAll(/\bhard\.push\(\["([a-z-]+)"/g)].map(m => m[1]);
+    expect(hard).toEqual(["pr-passed-idle", "choice-open"]);
+    for (const r of hard) expect(Object.keys(REFUSAL_RULES), r).toContain(r);
+    const all = new Set([...pm, ...tool, ...laptop, ...pr, ...hard, "config-deny", "ask-off-topic"]);
     expect(Object.keys(REFUSAL_RULES).filter(r => !all.has(r))).toEqual([]);
   });
   it("are short fixed names with a description, never message text", () => {

@@ -171,16 +171,10 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 /* a dialog's head: the glyph and its status word (levain's kind label is capitals; this isn't) */
 .rmb .rm-status { display: inline-flex; align-items: center; gap: 0.375rem; text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--color-text-muted); }
 
-/* ---- columns: levain's Column draws the container, its head and its body (T115); the Questions head (Board.tsx) keeps
-   .col-head. Both heads' counts are the board's: regular, faint, amber when waiting on you ---- */
-.rmb .col-head { display: flex; align-items: baseline; gap: 0.5rem; font-size: var(--rm-xs); font-weight: 500; }
-.rmb [data-column-head] .count, .rmb .col-head .count { font-weight: 400; color: var(--color-text-faint); }
+/* ---- columns: levain's Column draws the container, its head and its body (T115). Its head's counts are the board's: regular, faint, amber when waiting on you ---- */
+.rmb [data-column-head] .count { font-weight: 400; color: var(--color-text-faint); }
 .rmb .count .of { color: var(--color-text-faint); }
-.rmb [data-column-head] .count.you, .rmb .col-head .count.you { color: var(--rm-amber); }
-/* T285: the closed Ideas strip's Questions count is amber when one is late, as the Questions head's is; and Questions'
-   head, scrolled to from the strip, stops under the bar */
-.rmb [data-rail] .count.you { color: var(--rm-amber); }
-.rmb [data-questions-head] { scroll-margin-top: calc(var(--rm-bar) + var(--spacing-md)); }
+.rmb [data-column-head] .count.you { color: var(--rm-amber); }
 /* T135 (over D-T67margin's heads): a head's glyph and its action sit on its cards' edges, not on their text. levain's
    Column insets its head px-md inside the body's px-xs and has no prop for it (GAPS), and CardStack's head (Your work,
    in its WorkBox) px-3xs: both taken off here, so each head's padding is its cards' container's */
@@ -203,19 +197,6 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 @media (hover: hover) { .rmb .card:hover { background-image: linear-gradient(var(--rm-hover), var(--rm-hover)); } }
 .rmb .card.is-target { background-color: var(--rm-card-target); box-shadow: var(--rm-edge-target); }
 .rmb .card.dim { opacity: 0.6; }
-/* a study's card (T399, T400): its title is its page's link, stretched over the card so a press anywhere opens it, in a
-   card's text, not a link's colour or underline; its ⋯ (the card's menu) sits above the stretch, shown on hover or focus
-   (always on touch, as .reveal is) */
-.rmb .study-card { position: relative; }
-.rmb .study-card .study-link { color: inherit; text-decoration: none; outline: none; }
-.rmb .study-card .study-link::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
-.rmb .study-card:has(.study-link:focus-visible) { box-shadow: var(--rm-edge), 0 0 0 2px var(--color-border-focus); }
-.rmb .meta .study-menu { position: relative; z-index: 1; align-self: center; display: inline-flex; padding: 0.125rem; margin: -0.125rem 0; border: 0; border-radius: var(--radius-sm, 0.25rem); background: none; color: var(--color-text-muted); cursor: pointer; }
-.rmb .meta .study-menu:hover { color: var(--color-text-default); background-color: var(--rm-hover); }
-.rmb .meta .study-menu:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; opacity: 1; }
-.rmb .meta .study-menu[aria-expanded="true"] { opacity: 1; }
-/* a study's outcome buttons and their box (T406): above the stretched link, so a press there isn't the page's */
-.rmb .study-card .study-outcomes { position: relative; z-index: 1; padding-top: var(--spacing-xs); }
 
 .rmb .meta { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; font-size: var(--rm-2xs); line-height: 1.5; color: var(--color-text-faint); white-space: nowrap; }
 .rmb .meta > span { overflow: hidden; text-overflow: ellipsis; }
@@ -235,15 +216,9 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 .rmb .meta button.cat:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 .rmb .meta button.cat[data-empty] { border-style: dashed; }
 
-/* the Releases tab's next release (T34): levain's filled CountBadge (T88: its size by className in Board.tsx) and a hairline pill, as a card's version pill above */
-.rmb .next-release { display: inline-flex; align-items: center; gap: 0.375rem; margin-left: 0.375rem; vertical-align: baseline; font-weight: 400; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-.rmb .next-release .kind { padding: 0 0.375rem; border: 1px solid var(--color-border-subtle); border-radius: 999px; font-size: 11px; line-height: 16px; }
-
 /* a column card shows its title and its line in full, never cut (D241); only a stack card clamps (below) */
 .rmb .title { margin: 0.25rem 0 0; font-size: var(--rm-sm); line-height: 1.5; font-weight: 500; color: var(--color-text-default); overflow-wrap: anywhere; }
 .rmb .body { margin: 0.5rem 0 0; color: var(--color-text-muted); overflow-wrap: anywhere; }
-/* a brainstorm with no conclusion yet (T406 step 2): its line says so quietly */
-.rmb .body.conclusion-none { color: var(--color-text-faint); }
 /* a line that just changed stands at full strength for a moment, then settles back: once, never looped */
 .rmb .body.is-fresh { animation: rm-fade var(--rm-content-in) var(--rm-ease-out) both, rm-settle calc(var(--rm-arrival) * 4) var(--rm-ease-out) both; }
 @keyframes rm-settle { 0%, 40% { color: var(--color-text-default); } 100% { color: var(--color-text-muted); } }
@@ -733,10 +708,6 @@ html:not(.dark) .rmb [data-fab-content][data-levain-scheme] { --color-surface-ca
 .rmb [data-fab-content] [data-task-pick-trigger]:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; box-shadow: none; }
 [data-task-pick-popover] button:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 
-/* Queued's drop box (T134): while an Ideas card in the hand is over Queued with New empty, New holds a box a card's
-   height, dashed as the empty Your work is (the board's empty-state style) */
-.rmb .queued-drop { border: 1px dashed var(--color-border-emphasis); border-radius: var(--radius-lg, 0.5rem); min-height: 2.75rem; }
-
 /* ---- the phone menu (T237) ----
    Its ground: the raised surface the cards sit on, a step up from the board in dark (D-T237bg; the other options were canvas, section, elevated) */
 .rmb { --rm-menu-bg: var(--color-surface-card); }
@@ -770,3 +741,9 @@ html.dark .rmb .rm-ring-loader { color: #f5e9cf; }
 .rmb .rm-ring-loader .loop { stroke-dasharray: 23.333 10; stroke-dashoffset: 11.667; }
 .rmb .rm-ring-loader .still { stroke: currentColor; stroke-dasharray: 23.333 10; stroke-dashoffset: 28.333; }
 @media (min-width: 768px) { .rmb .rm-ring-loader { width: calc(4rem * 5 / 7); height: calc(4rem * 5 / 7); } }
+
+/* One focus ring on every pane (T541 step 8), drawn as an outline: a box-shadow ring loses on these. The card's
+   unlayered edge (.rmb .card) beats Tailwind's focus-visible:ring-2, and levain's Button sets its shadow inline
+   (ui-react Button.tsx, reported for levain's GAPS.md), so cards, the stack's Show all and levain Buttons drew none. */
+.rmb .card:focus-visible, .rmb .stack-toggle:focus-visible, .rmb button[style*="box-shadow"]:focus-visible {
+  outline: 2px solid var(--color-border-focus); outline-offset: 2px; }

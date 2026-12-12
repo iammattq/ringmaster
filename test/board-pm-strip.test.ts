@@ -81,10 +81,13 @@ describe("the PM's strip", () => {
     expect(css).not.toMatch(/li\[data-kind='ci-queue'\][^{]*\{ --rm-pm-loop/);
   });
   it("T517: the top bar no longer carries the landing line", () => {
+    // T541: the bar is the shape's; the landing line is In review's (T540), never the PM strip's or the bar's
+    const shape = fs.readFileSync(path.join(__dirname, "../board/src/ly1/shape/Shape.tsx"), "utf8");
+    for (const header of shape.match(/<header ref=\{bar\}[\s\S]*?<\/header>/g)!) expect(header).not.toMatch(/landing/);
     const board = fs.readFileSync(path.join(__dirname, "../board/src/ly1/Board.tsx"), "utf8");
-    const header = board.match(/<header ref=\{bar\}[\s\S]*?<\/header>/)![0];
-    expect(header).not.toMatch(/landing/);
-    expect(board).toMatch(/<PmStrip [^>]*landing=\{state\.landing\}/);
+    expect(board).not.toMatch(/<PmStrip [^>]*landing=/);
+    const kanban = fs.readFileSync(path.join(__dirname, "../board/src/ly1/shape/Kanban.tsx"), "utf8");
+    expect(kanban).toContain("<LandingLine landing={state.landing} />");
   });
   it("with no PM running, the head is PM alone, still a button", () => {
     const h = draw(null);

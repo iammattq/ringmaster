@@ -182,6 +182,9 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
    *  where `project` keeps its concepts (`where`); `text` the designer's (maybe edited) concept, also in concepts.json.
    *  The PM runs `ringmaster concept save <project> <slug>`; Save is the designer's go to merge it. */
   | { kind: 'concept'; id: string; question: string; project: string; slug: string; where: 'public' | 'private'; text: string }
+  /** an idea parked, dropped or picked up (T535): `text` says it whole, with its reason and the queued cards that left
+   *  Queued or went back (each of those rings its own `cancel` or `next` line too) */
+  | { kind: 'idea'; id: string; how: 'later' | 'no' | 'pickup'; text: string; cards?: string[] }
 )
 
 /** One line of a member's inbox (core/report.sh). `hash` comes with `done`. `answer` is the PM's reply (core/reply.mjs):
@@ -339,24 +342,8 @@ export type Decided = {
 }
 /** A branch's pull request on the dev repository (T321, core/pr.mjs): `checks` is both required checks in one word. */
 export type PullRequest = { branch: string; number: number; url: string; state: 'open' | 'merged' | 'closed'; checks: 'pass' | 'fail' | 'pending'; title?: string }
-/** Releases' PR block (T321): PRs opened and merged, and releases, for today, this week and this month; the last few PRs. */
+/** Metrics' Pull requests (T321; T541 moved them from the Releases page): PRs opened and merged, and releases, for today, this week and this month; the last few PRs. */
 export type PrCounts = { counts: { label: string; opened: number; merged: number; releases: number }[]; recent: PullRequest[] }
-
-/** A past card (T406 step 4, core/board/state.mjs pastCards; GET /api/past): one that merged, was closed or left the queue unstarted, and
- *  why, read from taken.json, the merges on main, the done lines, decided.md and unqueued.json. */
-export type PastCard = {
-  code: string
-  title: string
-  outcome: 'merged' | 'closed' | 'unqueued' | 'unknown'
-  /** When it merged, closed or left the queue (ISO); null when no file gives a time. */
-  at: string | null
-  /** The recorded why (a close's or an unqueue's); absent when none was recorded. */
-  why?: string
-  /** The decision that merged it: its id and title (decided.md), when its done line or merge names one. */
-  decision?: { id: string; title?: string }
-  /** The release its done line shipped in, when tagged. */
-  release?: string
-}
 
 /** One local day of the Month screen (T471, core/board/month.mjs dayOf), from that day's rows (usage-days/<day>.json). */
 export type MonthDay = {
@@ -408,6 +395,27 @@ export type MonthReply = {
   /** The earliest card finish day in any project: days before it have no card record. */
   cardsSince?: string | null
 }
+
+/** One local day of a project's done to main (T525, core/board/landed.mjs landedDays): the cards whose PR merged that
+ *  day; medians over the measured ones (a known done→main); the rest skipped. */
+/** Done to main over a set of cards (T525): cards landed, those with a done time (`measured`), the median minutes from
+ *  done to main and median rounds over them (null when none), and the rest (`skipped`). `recorded` false: before the
+ *  project's first launch, so unknown, not zero. */
+export type LandedSum = {
+  recorded: boolean; landed: number; measured: number; minutes: number | null; rounds: number | null; skipped: number
+  /** T533: done to main's slowest tenth (nearest-rank p90, minutes); null under 5 measured cards. */
+  tenth: number | null
+  /** T533: the split at the designer's go (the card's queuedAt on the landing queue's log): medians of done to go and go
+   *  to main over the measured cards with a go (`measured`); `noGo`: measured cards with none (landed before the log). */
+  split: { measured: number; noGo: number; doneToGo: number | null; goToMain: number | null }
+}
+export type LandedDay = LandedSum & { day: string }
+/** GET /api/landed?project= (T525): the project's days (Month's window), its releases oldest first, its baseline day,
+ *  and `since`, its first launch (ISO; null when none). */
+/** T533 `waiting`: the live landing queue's cards waiting longer than the config's `landingStuckMins` (`limit`), longest
+ *  first: what each waits on (pc, checks, reviewer, member), since when, and for how many minutes. */
+export type LandedReply = { name: string; today: string; since: string | null; baseline: LandedDay; days: LandedDay[]; releases: (LandedSum & { version: string })[]
+  waiting: { limit: number; cards: { code: string; on: string; since: string; mins: number }[] } }
 
 export type Completed = {
   /** PRs and releases per day, week and month (T321); absent for a project with no dev repository and no PR. */
@@ -529,6 +537,38 @@ export type Study = {
   decided?: { how: 'go' | 'drop'; at: string; words?: string }
 }
 
+// ---- Ideas (T506 step two, T535; core/board/ideas.mjs): read from the Brainstorms, notes and studies where they lie ----
+
+/** A stage of an idea's track ("Where it is"): groups, not a progress rail. A stage with nothing on it is absent. */
+export type IdeaStage = 'Talk' | 'Review' | 'Concept' | 'Cards' | 'Build' | 'In review' | 'Done'
+/** What a track item, an event or a chip opens: a Fable review (its id, "Q712-R1"), a concept draft (its turn's id), a
+ *  card (its code), a look or decide (its queue id), a release (its version). */
+export type IdeaOpen = { kind: 'review' | 'concept' | 'card' | 'look' | 'decide' | 'release'; id: string }
+/** One thing on a stage of the track: its words, its live line ("done · $0.84", a T510 status line), what it opens, and
+ *  `you` when it waits on the designer. */
+export type IdeaItem = { text: string; line?: string; open?: IdeaOpen; you?: true }
+/** Something that happened to an idea, from what is already recorded: the chat's boxed lines, oldest first. */
+export type IdeaEvent = { at: string; text: string; open?: IdeaOpen; you?: true }
+/** An idea (T506: "the idea owns the conversation; cards hang off it"). `id`: a Brainstorm's Q number, a To do or Later
+ *  note's T number, a study's "study:<name>". `at`: its newest activity (ISO). `from`: what it is read from. `badge`: an
+ *  Active idea's one-line need. `reason`: a Parked idea's why, a Done idea's conclusion or drop reason. `doc`: its study
+ *  page's address, or its saved concept's file. `release`: the newest release its cards shipped in. `cards`: its cards'
+ *  codes, oldest first. `messages`: the designer's and the model's turns in its chat. */
+export type Idea = {
+  id: string; title: string; state: 'active' | 'parked' | 'done'; at: string; from: 'brainstorm' | 'todo' | 'study'
+  badge?: string; you?: true; reason?: string; doc?: string; release?: string; dropped?: true
+  cards: string[]; messages: number; track: Partial<Record<IdeaStage, IdeaItem[]>>; events: IdeaEvent[]
+  /** A parked Brainstorm's queued cards (T535): out of Queued, still the idea's, offered back at Pick up. */
+  shelved?: { id: string; text: string }[]
+}
+/** A card in review (T506: everything after a member's done: reviewer, tests on the PC, your look): its words, its
+ *  T510 `line`, its member, and `you` when a look or decide naming it waits. */
+export type InReviewCard = { id: string; text: string; line?: string; who?: string; you?: true }
+/** Done by release (T506): the planned version, the last shipped one, and the lines no version holds (`version` null,
+ *  `status` "none"). `count`: every card in it (`cards` may be cut). `at`: a shipped version's date. `notes`: its
+ *  knowledge/releases file, absent until it exists (T536). */
+export type DoneGroup = { version: string | null; status: 'planned' | 'shipped' | 'none'; at?: string; cards: { id?: string; text: string; at?: string }[]; count: number; notes?: string }
+
 /** The whole board for one project. */
 export type BoardState = {
   project: Project
@@ -606,6 +646,20 @@ export type BoardState = {
   /** The categories (T213, core/categories.mjs) for a card's label menu, and each Queued or In progress card's by its
    *  code (next.json and taken.json). Absent from a server before it. */
   categories?: { list: Category[]; of: Record<string, string>; /** The open taken cards (not finished or closed): only these In progress cards can change theirs. */ open?: string[] }
+  /** The ideas (T535, core/board/ideas.mjs ideasOf): Active first (the ones waiting on the designer, then newest
+   *  activity), then Parked, then Done, each newest first. Absent from a server before it. */
+  ideas?: Idea[]
+  /** Each card's idea (T535): card code → idea id. A card with none is a quick fix. */
+  cardIdea?: Record<string, string>
+  /** Each look's and decide's idea (T549): queue item id → idea id, the idea whose Q it names, else its card's. */
+  itemIdea?: Record<string, string>
+  /** The cards in review (T535): at review, checks or you; `text` its title, `you` when a look or decide waits. */
+  inReview?: InReviewCard[]
+  /** Done grouped by release (T535): planned, last shipped, and the lines no version holds. */
+  doneGroups?: DoneGroup[]
+  /** Who has each started or in-review card now (T570, core/board/holder.mjs holdersFor), by code: its member building,
+   *  the PM, checks, landing, the designer, or a hold. Absent from a server before it. */
+  holders?: Record<string, Holder>
   /** When the server read it, ISO. */
   at: string
   /** The harness version the server runs (null from a checkout). An open page that loaded under another version
@@ -704,6 +758,12 @@ export type CardNoteStatus = 'sent' | 'held' | 'card' | 'pm'
  *  `reviewing` while its done is in the PM's review (Wake refused, a note goes to the PM). */
 export type CardChatBrief = { n: number; lastAt: string; waiting: boolean; /** the host has asked the PM and waits on the reply (T444) */ asking?: true; member?: string | null; state?: 'working' | 'idle' | 'exited' | 'none'; onCard?: boolean; price?: number | null; held?: number; reviewing?: true }
 /** GET /api/card-chat?project=&id= */
+/** Who has a card now (T570, core/board/holder.mjs holderOf): `lead` its words ("eng2 building", "PM reviewing"), `at`
+ *  since when; `of` its usual minutes (landing, checks), `late` the minutes past which it turns red, `red` red at once. */
+export type Holder = { kind: 'member' | 'pm' | 'checks' | 'you' | 'landing' | 'held'; who: string; lead: string; at?: string; of?: number; late?: number; red?: true }
+/** One line of a card's story (T570, GET /api/story): newest first; `by` who said or did it. */
+export type StoryLine = { at: string; text: string; by: string }
+export type StoryReply = { ok: true; id: string; lines: StoryLine[] } | { ok: false; error: string }
 export type CardChatReply = { ok: true; id: string; lines: CardChatLine[]; /** T503; absent from a server before it */ history?: CardHistoryEntry[] } | { ok: false; error: string }
 
 /**
@@ -820,6 +880,14 @@ export type BoardAction =
   | { kind: 'brainstorm-pick'; id: string; from: string }
   /** Close with conclusion (T406 step 2): the line goes to decided.md (B-<id>), the brainstorm out of the open list */
   | { kind: 'brainstorm-close'; id: string; text: string }
+  /** Park an idea (T535): `how` "later" → Parked, "no" → Done, dropped (Drop is this); `reason` one line, required;
+   *  its queued cards leave Queued and stay on the idea, cards in progress finish; `summarize` runs Summarize to doc
+   *  first (a Brainstorm's). Kept in <data>/ideas.json */
+  | { kind: 'idea-park'; id: string; how: 'later' | 'no'; reason: string; summarize?: boolean }
+  /** Pick up a parked or dropped idea (T535): Active again, same id and chat; its next turn starts a fresh model session
+   *  from its concept and conclusion. A To do idea starts a Brainstorm from its words (a new Q number). `cards`: the
+   *  offered cards to put back in Queued (none are re-queued without it) */
+  | { kind: 'idea-pickup'; id: string; cards?: string[] }
   /** Start a job → Fable review on an open brainstorm (T507), and Raise its job limit from the refusal ($10 more, a decided.md line) */
   | { kind: 'brainstorm-review' | 'brainstorm-raise'; id: string }
   /** a study into or out of this board's archive (T400) */

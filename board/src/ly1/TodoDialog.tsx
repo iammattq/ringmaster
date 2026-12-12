@@ -51,14 +51,6 @@ export function IdeaActions({ ok, assessing, queue, assess, start, drop }: {
   );
 }
 
-/** "2 images", for a card's line (D241: the pictures live in the dialog); given the list, its recordings said apart
- *  (T229): "1 image, 1 recording". */
-export function imagesWord(n: number | string[]) {
-  const list = typeof n === 'number' ? null : n;
-  const recs = list ? list.filter(i => isRecording(i)).length : 0, imgs = (list ? list.length : (n as number)) - recs;
-  return [imgs ? `${imgs} ${imgs === 1 ? 'image' : 'images'}` : '', recs ? `${recs} ${recs === 1 ? 'recording' : 'recordings'}` : ''].filter(Boolean).join(', ');
-}
-
 /**
  * The fields: the idea's (or question's, `noun`) text area and the images (ImageField). `onSubmit` is Ctrl+Enter /
  * Cmd+Enter (Add, in the Add dialog); `onBusy` says while an image is on its way (Add waits for it).

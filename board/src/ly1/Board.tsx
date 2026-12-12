@@ -1,30 +1,24 @@
-// The board (specs/BOARD.md, D233–D242). One 52 px bar (44 until T77): the mark, the project, Work board / Releases, quiet
-// environment links, the notifications bell (its notices' cards), the theme. The project's name is the switcher (Switcher.tsx)
-// when more than one project is registered. What's wrong (or that it's a preview) is a card in the bell's popover
-// (T75; no bar under the header). Then the designer's work, a CardStack (Decide, Look, Run, alarms; nothing in it drags),
-// above the kanban's three columns: To do, Queued, In progress. A card drags To do ↔ Queued and reorders within
-// each; a tap opens any card in its dialog. The page scrolls as one. The phone: the bar, the stack as a pile, and
-// pills with counts over one full-width column at a time; nothing drags there (T118): the cards' buttons move them. All actions go through the board's model
+// The board (specs/BOARD.md). Its shape (T506 step two, the shell in shape/Shape.tsx): one 52 px bar (the mark, the
+// project, Idea / Project / Metrics, quiet environment links, the bell, the theme), Your work along the top (a CardStack:
+// Decide, Look, Run, alarms, answers), then the Ideas list beside the idea's chat and track (Idea) or the kanban's
+// Queued, In progress, In review and Done (Project). This file builds what the shape's panes take from it: the stack,
+// the dialogs, Queued's cards and drag, the members, and the openers. The phone: the bar, the stack as a pile, the view
+// switch and levain's ColumnStrip; nothing drags there (T118). All actions go through the board's model
 // (core/board/actions.mjs).
 import { motion as motionFor } from '@levain/tokens';
 import { StripDebug } from './StripDebug';
-import { pageTitle, TAB_NAMES } from './pageTitle';
-import { useColumnScroll } from './columnScroll';
-import { Button, ColumnStrip, CountBadge, formatSpan, morphId, RelativeTime, SortableGroup, SortableList, StatusCardDialog } from '@levain/ui-react';
-import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
+import { Button, formatSpan, morphId, RelativeTime, SortableGroup, SortableList, StatusCardDialog } from '@levain/ui-react';
+import { motion, useReducedMotion } from 'framer-motion';
 import { Clock, Moon, Sun } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
-import type { BoardAction, BoardQuestion, BoardState, Live, Releases, Study, Todo, WorkerHarness } from '../../../core/types';
-import { DEMO, pastCards, type Board as BoardApi } from '../api';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { BoardAction, BoardQuestion, BoardState, IdeaOpen, Live, Todo, WorkerHarness } from '../../../core/types';
+import { DEMO, type Board as BoardApi } from '../api';
 import { reloadIfReady } from '../update';
 import { useOpenRequests } from '../notifications';
-import { Completed, type CompletedChat } from '../Completed';
-import { Metrics } from '../metrics/Metrics';
-import { GoneNote, type Slot } from '../items';
+import { DoneLineDialog, lineKey } from '../DoneLine';
+import { GoneNote, slotIdea, type Slot } from '../items';
 import { held as heldOpen, ideaGone, ticketGone } from '../gone';
 import { tag, useBoardModel } from '../model';
-import { afterOf, waitingFor } from './waitingFor';
 import type { Run } from '../../../core/types';
 import { DEBUG, DebugOverlay, debugLog } from '../phone/Debug';
 import { CardStack } from '../stack/CardStack';
@@ -32,20 +26,24 @@ import { slotIds, useViewed } from '../viewed';
 import { olderThan, secondsSince } from '../time';
 import './board.css';
 import { PM_WATCH, WatchPanel } from './WatchPanel';
-import { AskLine, askFolded, AgentDetails, AgentFace, agentOf, agentStatus, agentWord, AlarmFace, WaitBox, AnswerFace, Logo, NoteFace, QuestionFace, StudyCard, questionLate, type StudyMake, type StudyOutcome, rank, SlotFace, AloneCard, TheirFace, TicketFace, ticketNumber, type Agent } from './faces';
-import { BrainstormIcon, StatusIcon, StatusLabel, StudiesIcon, type Status } from './status';
-import { Chevron, Collapse, Column, gridColumns, IdeasRail, overQueued, QueuedSections, WorkBox, pill, useCollapsed, useRailOpen, type ColumnSpec } from './columns';
+import { AgentDetails, agentOf, agentStatus, agentWord, AlarmFace, categoryMarker as categoryMarkerOf, WaitBox, AnswerFace, Logo, rank, SlotFace, TheirFace, TicketFace, ticketNumber, type Agent } from './faces';
+import { StatusIcon, StatusLabel } from './status';
+import { QueuedSections } from './columns';
 import { Switcher } from './Switcher';
-import { ProjectWipe, useProjectWipe } from './ProjectWipe';
-import { PhoneBrand, PhoneMenu, Spot, useSpot } from './PhoneMenu';
+import { useProjectWipe } from './ProjectWipe';
+import { Shape, ShapeContext } from './shape/Shape';
+import { ConceptDialog, conceptKey, slugOf, type ConceptTarget } from './shape/ConceptDialog';
+import { ReviewDialog, reviewKey } from './shape/ReviewDialog';
+import { cardIdeaMarker, IdeaChip } from './shape/IdeaChip';
+import { isNextRelease, TrackOpenContext, type TrackOpen } from './shape/Track';
+import { EMPTY as KANBAN_EMPTY, KanbanPartsContext, type KanbanParts } from './shape/Kanban';
 import { ConnectionNotices, useOffline } from './Offline';
 import { PoolSettings } from './PoolSettings';
 import { NotifyBell, type NoticeCard } from './NotifyBell';
-import { UsageButton } from './UsageButton';
 import { noticesFor } from '../notices';
 import { fits, IdeaActions, Thumbs, TodoFields } from './TodoDialog';
 import { DialogBody } from '../dialog';
-import { BrainstormMakes, FromQuestion, PickMark, QuestionActions } from './QuestionActions';
+import { FromQuestion, QuestionActions } from './QuestionActions';
 import { CardChat, type CardAct, type ChatBrief, type Filed } from './CardChat';
 import { QuestionThread } from './QuestionThread';
 import { lastOf } from '../apply.mjs';
@@ -55,35 +53,10 @@ import { PmContextBar } from './context';
 import { SilenceActions } from './SilenceActions';
 import { pmOf } from '../vitals';
 import { Wordmark } from './Wordmark';
-import { AddMenu, studyText, type Preset } from './AddMenu';
-import { useDraft } from '../update';
+import { AddMenu, type Preset } from './AddMenu';
 import { Guard, maybeThrow } from '../boundary';
 
 const narrowQuery = () => window.matchMedia('(max-width: 767px)');
-/** The next release at a glance, beside Releases (T34): the unreleased lines and the kind D278 gives them, both from
- *  core/release.mjs's state, as Upcoming and the release warning read it. Nothing when none is unreleased. */
-const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-export function releaseTitle(r: Releases): string {
-  const n = (k: string) => r.lines.filter(l => l.kind === k).length;
-  const parts = [plural(n('breaking'), 'breaking change'), plural(n('feature'), 'feature'), plural(n('fix'), 'fix', 'fixes')].filter((_, i) => [n('breaking'), n('feature'), n('fix')][i]);
-  return `${r.count} unreleased: ${parts.join(', ')}; the next release is a ${r.nextKind} (${r.next})`;
-}
-/** The board's views (T182: Metrics beside Releases): the header's tabs, the phone's menu rows; `?tab=done|metrics` opens one. */
-type Tab = 'work' | 'done' | 'metrics';
-const tabOf = (v: string | null): Tab => (v === 'done' || v === 'metrics' ? v : 'work');
-/** The Releases button's accessible name: its label, then what the count and pill say (they are aria-hidden). */
-const completedName = (r?: Releases) => (r && r.count > 0 ? 'Releases, ' + releaseTitle(r) : undefined);
-function NextRelease({ releases }: { releases?: Releases }) {
-  if (!releases || releases.count < 1) return null;
-  return (
-    <span data-next-release title={releaseTitle(releases)} aria-hidden="true" className="next-release">
-      {/* levain's filled badge at the board's 16 px (T66): its size by className (levain's filled is 20 px; GAPS.md) */}
-      <CountBadge count={releases.count} variant="filled" className="count h-4 min-w-4 px-1 leading-4" />
-      <span className="kind">{releases.nextKind}</span>
-    </span>
-  );
-}
-
 /** What the served page was built from (T168): sync writes page.json into the page as it lands; read once, as the page
  *  shown is the one loaded (a new one reloads). Null for a page from before T168, or a demo or preview without one
  *  (beside its index.html there). */
@@ -99,13 +72,13 @@ function usePageBuilt() {
   return built;
 }
 
-export function useNarrow(force = false) {
-  const [narrow, setNarrow] = useState(() => force || narrowQuery().matches);
+export function useNarrow() {
+  const [narrow, setNarrow] = useState(() => narrowQuery().matches);
   useEffect(() => {
-    const q = narrowQuery(), on = () => setNarrow(force || q.matches);
+    const q = narrowQuery(), on = () => setNarrow(q.matches);
     q.addEventListener('change', on);
     return () => q.removeEventListener('change', on);
-  }, [force]);
+  }, []);
   return narrow;
 }
 
@@ -127,26 +100,24 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const pageBuilt = usePageBuilt();
   const reduce = useReducedMotion();
   const narrow = useNarrow();
-  const bar = useRef<HTMLElement>(null);
+  // opened from the chat (its Open): plainly. The dialog takes another id, so it shares nothing with the track's row,
+  // which stays in its place
+  const [plain, setPlain] = useState(false);
+  const plainId = plain ? '-plain' : '';
   const m = useBoardModel(board, state, live);
   // the header's Reload found the new page not there yet (T62): the note stays and says so
   const [notYet, setNotYet] = useState(false);
-  const [tab, setTab] = useState<Tab>(() => tabOf(new URLSearchParams(location.search).get('tab')));
   const shift = motionFor('shift', reduce);
-  // T301: the browser tab's title follows the project and the open tab (laptop and phone share this state)
-  useEffect(() => { document.title = pageTitle(heading, tab); }, [heading, tab]);
   // T62: a part that throws shows a line with Reload in its place; the rest of the board stays (boundary.tsx)
   const g = (where: string, node: ReactNode, float = false) => <Guard where={where} reset={state} float={float}>{node}</Guard>;
 
-  /* ----- To do: the notes ----- */
+  /* ----- a Parked note's dialog (a card still a note, opened from its idea's track) ----- */
   const [openNote, setOpenNote] = useState<string | null>(null);
   const [shownNote, setShownNote] = useState<Todo | null>(null);
   const note = m.todo.find(t => t.id === openNote) ?? null;
   if (note && note !== shownNote) setShownNote(note);
   // T292: an idea queued, started or taken off while open stays, saying where it went; what's typed then isn't saved
   const noteHeld = heldOpen(openNote, note, shownNote, t => t.id);
-  // a note and its dialog share a layoutId; the Queued card a note becomes takes it too (the same T#)
-  const noteMorph = (id: string) => morphId('note-' + id);
   const [draft, setDraft] = useState('');
   const [draftImages, setDraftImages] = useState<string[]>([]);
   const [noteBusy, setNoteBusy] = useState(false);
@@ -164,12 +135,6 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const noteAct = (fn: () => void) => { const saved = saveNote(); setOpenNote(null); if (saved) void saved.then(fn); else fn(); };
 
   /* ----- cards: the faces live in faces.tsx (one place, so a new card design swaps in whole) ----- */
-  // a note is a card a tap opens (its dialog: the text, editable; Queue, Start, Drop); a Queued line is a plain card
-  const noteCard = (t: Todo, i: number) => (
-    <TapCard id={t.id!} i={i} morph={noteMorph(t.id!)} open={openNote === t.id} onOpen={() => setOpenNote(t.id!)} label={`${t.id}: ${t.text}`}>
-      <NoteFace t={t} onQueue={() => void m.queue(t.id!, null)} assessment={m.assessmentOf(t.id!)} onAssessed={id => openQuestion(id)} />
-    </TapCard>
-  );
   // the card in the hand (levain draws it in a portal on the body): the plain face, with no layoutId and no arrival,
   // so it lifts from where it was instead of morphing or rising in
   const held = (face: ReactNode) => <div className="card" data-held style={{ animation: 'none' }}>{face}</div>;
@@ -179,7 +144,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const cards = (id: string, order: number, label: string, items: Todo[], face: (t: Todo) => ReactNode, card: (t: Todo) => ReactNode, className: string, empty?: ReactNode) => narrow
     ? <PlainList label={label} items={items} card={card} className={className} empty={empty} />
     : <SortableList id={id} order={order} label={label} items={items} getKey={t => t.id!} renderItem={(t, s) => s.lifted ? held(face(t)) : card(t)} className={className} empty={empty} />;
-  // a Queued line opens in a plain dialog: its text, and Back to Ideas (so nothing depends on a drag)
+  // a Queued line opens in a plain dialog: its text, Nudge, and Park (T541: back to the Ideas list's Parked)
   const [openTicket, setOpenTicket] = useState<string | null>(null);
   const [shownTicket, setShownTicket] = useState<Todo | null>(null);
   const ticketOpen = m.queued.find(t => t.id === openTicket) ?? null;
@@ -190,7 +155,6 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const target = (id?: string) => (id ? state.releases?.targets[id] : undefined);
   // a held card's "Waiting for" chips (T116): each card's state, and its opener while it's on the board: a queued one
   // opens its dialog, a started or carried one its member's card
-  const waits = (t: Todo) => { const after = afterOf(t.hold); return after.length ? waitingFor(after, state) : undefined; };
   const openCard = (id: string) => {
     if (m.queued.some(t => t.id === id)) return () => setOpenTicket(id);
     const who = state.progress?.stages?.[id]?.who;
@@ -198,17 +162,12 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   };
   // a card's category label (T213): the categories, each card's (a queued card's own, a started one's from `of`), and its
   // change from the label's menu; none on a server before it
-  const cats = state.categories;
   const pickCategory = (id: string) => (category: string) => void board.act({ kind: 'category', id, category }, s => ({
     ...s, next: s.next.map(x => (x.id === id ? { ...x, category } : x)), ...(s.categories ? { categories: { ...s.categories, of: { ...s.categories.of, [id]: category } } } : {}),
   }));
-  // only an open taken card's category changes (the server refuses the rest): a merged card, or one assigned by hand
-  // with no taken.json entry, gets a plain label, and none when it has none
-  const categoryOf = (id?: string) => (!cats || !id ? undefined
-    : !(cats.open ?? []).includes(id) || state.progress?.stages?.[id]?.stage === 'merged' ? (cats.of[id] ? { value: cats.of[id], list: cats.list } : undefined)
-    : { value: cats.of[id], list: cats.list, onPick: pickCategory(id) });
+  const categoryMarker = (id: string | undefined, queued?: Todo) => categoryMarkerOf(state, id, pickCategory, queued);
   const ticket = (t: Todo, i: number) => (
-    <TapCard id={t.id!} i={i} open={false} onOpen={() => setOpenTicket(t.id!)} label={`${t.id}: ${t.text}`}><TicketFace t={t} stage={state.progress?.stages?.[t.id!]} version={target(t.id)} waits={waits(t)} onOpenCard={openCard} category={cats && t.id ? { list: cats.list, onPick: pickCategory(t.id) } : undefined} /></TapCard>
+    <TapCard id={t.id!} i={i} open={false} onOpen={() => setOpenTicket(t.id!)} label={`${t.id}: ${t.text}`}><TicketFace t={t} version={target(t.id)} {...kanbanFace(t)} /></TapCard>
   );
   // In progress: exceptions first (waiting on you, blocked, silent), then the PM's order; a tap opens the agent's dialog.
   // The members only: the PM is the strip above them (T137), its dialog opened from the strip's head
@@ -219,6 +178,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const [openAgent, setOpenAgent] = useState<string | null>(null);
   // Watch (T289): the hidden member whose screen is open, if any
   const [watching, setWatching] = useState<string | null>(null);
+  // Watch on a card (T570): its member's screen while it works on it, else its story
+  const [watchingCard, setWatchingCard] = useState<string | null>(null);
   // the dialog keeps the last agent it showed while it closes (by name: agentOf makes a new object every render)
   const [shownWho, setShownWho] = useState<string | null>(null);
   if (openAgent && openAgent !== shownWho) setShownWho(openAgent);
@@ -252,23 +213,20 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     // answers last: nothing waits on them, and what blocks work keeps the front
     ...m.answered.map(q => ({ key: 'answer-' + q.id, answer: q })),
   ];
-  // a notification's tap (T59): the item it names opens once it is on the board (another project's loads first)
+  // a notification's tap (T59): the item it names opens once it is on the board (another project's loads first), in
+  // its view (T541): a member's dialog over Project; one of Your work's over its idea, as a tap on its card does (T539),
+  // else over the view open (Project from Metrics, where Your work isn't); an idea's own id (a Brainstorm's) picks it
   const [asked, setAsked] = useState<string | null>(null);
   useOpenRequests(setAsked);
-  useEffect(() => {
-    if (!asked) return;
-    if (agents.some(a => a.who === asked)) { setAsked(null); setTab('work'); setOpenAgent(asked); return; }
-    const w = work.find(w => w.alarm?.id === asked || w.it?.id === asked || (w.it?.kind === 'pair' && w.it.decide.id === asked));
-    if (!w) return;
-    setAsked(null);
-    setTab('work');
-    if (w.alarm) setOpenAlarm(w.key); else m.setOpen(w.key);
-  });
+  const askedWork = asked ? work.find(w => w.alarm?.id === asked || w.it?.id === asked || (w.it?.kind === 'pair' && w.it.decide.id === asked)) : undefined;
+  const askedFor: AskedFor | undefined = !asked ? undefined
+    : agents.some(a => a.who === asked) ? { view: 'project', go: () => setOpenAgent(asked) }
+    : askedWork ? { idea: askedWork.it && slotIdea(state, askedWork.it), go: () => (askedWork.alarm ? setOpenAlarm(askedWork.key) : m.setOpen(askedWork.key)) }
+    : (state.ideas ?? []).some(i => i.id === asked) ? { idea: asked, go: () => {} } : undefined;
   // every stack card is one compact size (D241), so the piles read evenly; a tap opens the rest in its dialog
   const workCard = (w: Work) => (w.it ? <SlotFace s={w.it} /> : w.answer ? <AnswerFace q={w.answer} /> : (
     <div className="card compact" style={{ animation: 'none' }}><AlarmFace r={w.alarm!} context={contextOf(w.alarm!)} /></div>
   ));
-  const blocksWork = m.items.some(it => it.kind === 'decide' && !!it.d.blocks) || (state.watch?.runs?.length ?? 0) > 0;
   // the stack's head carries its glyph: the dot ring, amber when an item in it blocks running work
   const stackIcon = <StatusIcon status={m.items.some(it => it.kind === 'decide' && !!it.d.blocks) ? 'stack-blocks' : 'stack'} decorative />;
   const stackEmpty = (
@@ -306,213 +264,36 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     const it = m.slots.find(x => x.id === k);
     if (it) { debugLog(`${k} viewed`); board.view(slotIds(it)); }
   }, state.project.name);
+  const openWork = (k: string) => { if (k.startsWith('alarm-')) setOpenAlarm(k); else if (k.startsWith('answer-')) setOpenAnswer(k.slice(7)); else m.setOpen(k); };
+  // T539 (the new shape): a tap on a card with an idea shows that idea's view behind its dialog; the two start
+  // together and neither waits for the other. PickIdea reads the shape's context, which is drawn round the stack
   const stack = (
-    <CardStack label="Your work" icon={stackIcon} variant={narrow ? 'pile' : 'row'} items={work} getKey={w => w.key} renderItem={workCard}
-      openKey={workOpen} layoutId={k => morphId(k)}
-      onOpen={k => { if (k.startsWith('alarm-')) setOpenAlarm(k); else if (k.startsWith('answer-')) setOpenAnswer(k.slice(7)); else m.setOpen(k); }}
-      cardWidth={340} onEvent={debugLog} empty={stackEmpty} onShown={setFaceUp} />
+    <PickIdea of={k => { const s = m.slots.find(x => x.id === k); return s && slotIdea(state, s); }}>
+      {pick => (
+        <CardStack label="Your work" icon={stackIcon} variant={narrow ? 'pile' : 'row'} items={work} getKey={w => w.key} renderItem={workCard}
+          openKey={workOpen} layoutId={k => morphId(k)} onOpen={k => { pick(k); openWork(k); }}
+          cardWidth={340} onEvent={debugLog} empty={stackEmpty} onShown={setFaceUp} />
+      )}
+    </PickIdea>
   );
   // nothing for the designer: a box the size of one stack card, dashed like To do's ring (D250), in the stack's place
   const hidden = state.queue.hidden && Object.keys(state.queue.hidden).length > 0 && (
     <p className="type-caption text-[var(--color-text-faint)]">Hidden until the PM checks them: {Object.entries(state.queue.hidden).map(([id, why]) => `${id} (${why})`).join('; ')}</p>
   );
 
-  /* ----- the kanban: To do, Queued, In progress ----- */
-  // Questions (T49): under Ideas, in its container, a head of its own with a chevron, as Ideas' is (T136); then New
-  // question and the questions, oldest first. An answered one opens its answer; a waiting one has nothing more to show
-  // an Ideas card in the hand over Queued (T134): levain's group tells where the pointer is (onDragMove); the card was
-  // pressed in Ideas' list (its height kept for the drop box); off when it settles or the drag is off
-  const [overQ, setOverQ] = useState(false);
-  const [dropHeight, setDropHeight] = useState<number>();
-  const queuedRef = useRef<HTMLDivElement>(null);
-  const fromIdeas = useRef(false);
-  const pressed = (e: React.PointerEvent) => {
-    const item = (e.target as Element).closest(`[role="list"][aria-label="${LATER}"] > [role="listitem"]`);
-    fromIdeas.current = !!item;
-    if (item) setDropHeight(item.getBoundingClientRect().height);
-  };
-  const dragAt = (x: number, y: number) => {
-    if (!fromIdeas.current) return;
-    const ideas = document.querySelector(`[role="list"][aria-label="${LATER}"]`);
-    setOverQ(was => overQueued(was, x, y, queuedRef.current?.closest('section')?.getBoundingClientRect() ?? null, ideas?.getBoundingClientRect() ?? null));
-  };
-  const dragChange = (on: boolean) => { if (!on) { fromIdeas.current = false; setOverQ(false); } };
-  const lateCount = m.questions.filter(questionLate).length;
-  const [showArchive, setShowArchive] = useState(false);
-  // each head's chevron collapses its cards, the head and its count kept (T136): the viewer's own, open to start with
-  // Later (T406 step 3): Ideas' cards under their screen name, folded to start with (the stored key stays `ideas`)
-  const [laterShut, toggleLater] = useCollapsed('ideas', true);
-  const [questionsShut, toggleQuestions] = useCollapsed('questions');
-  // on a computer, Ideas (its questions too) folds into a rail at the kanban's left, closed to start with (T268)
-  const [railOpen, toggleRail] = useRailOpen();
-  const [brainstormsShut, toggleBrainstorms] = useCollapsed('brainstorms');
-  const [showBrainstormArchive, setShowBrainstormArchive] = useState(false);
-  const [studiesShut, toggleStudies] = useCollapsed('studies');
-  // Questions and Brainstorms (T339): one shape, each list its own head, cards and archive link
-  // Ask (T406 step 3) is Questions' list under a new name, its box (`top`) above the threads and a read one (`fold`) one line
-  const threadList = ({ name, key, icon, items, archived: away, late, shut, toggle, showAway, setShowAway, top, fold }: {
-    name: 'Ask' | 'Brainstorms'; key: string; icon: ReactNode; items: BoardQuestion[]; archived: BoardQuestion[]; late: number
-    shut: boolean; toggle: () => void; showAway: boolean; setShowAway: (f: (v: boolean) => boolean) => void
-    top?: ReactNode; fold?: (q: BoardQuestion) => boolean
-  }) => (
-    // spaced as the column is (D336): above the head, a column's end and top padding (as if a box ended and the next
-    // began); from the head to the first card, the column's own room; below the last card, the column's end padding
-    <section aria-label={name} data-questions={key === 'questions' || undefined} data-brainstorms={key === 'brainstorms' || undefined} className="pt-[calc(var(--spacing-xs)+var(--spacing-2xs))]">
-      <header className="col-head flex h-8 shrink-0 items-center!" data-questions-head={key === 'questions' || undefined} data-brainstorms-head={key === 'brainstorms' || undefined}>
-        {icon}
-        <h2 className="m-0 font-medium">{name}</h2>
-        <CountBadge count={items.length} className={'count' + (late > 0 ? ' you' : '')} />
-        <span className="ml-auto"><Chevron name={name} collapsed={shut} onToggle={toggle} controls={`${key}-cards`} /></span>
-      </header>
-      <Collapse id={`${key}-cards`} collapsed={shut}>
-      <div className="pt-[calc(var(--spacing-3xs)+4px)]">
-      <div className="space-y-md">
-      {top}
-      {items.length > 0 && (
-        <div className="space-y-md" role="list" aria-label={name}>
-          {items.map((q, i) => (
-            <div key={q.id} role="listitem">
-              {/* a read one (T406 step 3): one line, opening its dialog as the card does */}
-              {fold?.(q) ? <button type="button" className="ask-row" data-id={q.id} aria-label={`${q.id}: ${q.text}, ${lastOf(q).answer ? 'read' : 'waiting'}`} onClick={() => setOpenAnswer(q.id)}><AskLine q={q} /></button> : (
-              /* a waiting one opens too (T80): read only, the question and its images */
-              <TapCard id={q.id} i={i} open={false} onOpen={() => setOpenAnswer(q.id)} label={`${q.id}: ${q.text}, ${q.writing ? 'writing an idea' : lastOf(q).answer ? 'answered' : 'waiting'}`} dim={!!q.done}><QuestionFace q={q} /></TapCard>)}
-            </div>
-          ))}
-        </div>
-      )}
-      </div>
-      {/* the archive (T69): a quiet link at the foot; it opens the archived ones under it, each opening its dialog */}
-      {away.length > 0 && (
-        <div className="pt-xs" data-archive={key}>
-          <button type="button" className="archive-link type-caption" aria-expanded={showAway} aria-controls={`${key}-archive`} onClick={() => setShowAway(v => !v)}>
-            {showAway ? 'Hide archived' : 'Archived'} · {away.length}
-          </button>
-          {showAway && (
-            <div id={`${key}-archive`} className="space-y-md pt-xs" role="list" aria-label={name === 'Ask' ? 'Archived questions' : `Archived ${name.toLowerCase()}`}>
-              {away.map((q, i) => (
-                <div key={q.id} role="listitem">
-                  <TapCard id={q.id} i={i} open={false} onOpen={() => setOpenAnswer(q.id)} label={`${q.id}: ${q.text}, ${q.closed ? 'closed' : 'archived'}`} dim><QuestionFace q={q} /></TapCard>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-      </div>
-      </Collapse>
-    </section>
-  );
-  // Ask (T406 step 3, Q602): the box New question was, its threads under it; a read answer folds to a line; at its third
-  // turn a thread is a brainstorm (the server's addFollowUp) and moves to Brainstorms. Its stored fold key stays `questions`
-  const askBody = threadList({ name: 'Ask', key: 'questions', icon: <StatusIcon status="ask" decorative />, items: m.questions, archived: m.archived, late: lateCount,
-    shut: questionsShut, toggle: toggleQuestions, showAway: showArchive, setShowAway: setShowArchive,
-    top: <AskBox project={state.project.name} ask={m.ask} />, fold: askFolded });
-  // Brainstorms (T339, D-T339): under Questions, each kept until dismissed or archived (a Make never archives one)
-  const brainstormsBody = threadList({ name: 'Brainstorms', key: 'brainstorms', icon: <BrainstormIcon />, items: m.brainstorms, archived: m.brainstormsArchived, late: 0,
-    shut: brainstormsShut, toggle: toggleBrainstorms, showAway: showBrainstormArchive, setShowAway: setShowBrainstormArchive });
-  // Studies (T399): under Brainstorms, every project's study pages (T400: and the studies kept inside the projects),
-  // newest first, each card's title opening its page in a new tab. The same head as Brainstorms' (spaced as it is); while
-  // there are some, or some archived. Each card's menu (T400): New task, New brainstorm, New idea (the add menu's form,
-  // the study named and linked in it), and Archive; the archived ones under "Archived · n" at the foot, each with Restore
-  const [showStudyArchive, setShowStudyArchive] = useState(false);
-  const [preset, setPreset] = useState<Preset | undefined>(undefined);
-  const makeFrom = (make: StudyMake, s: Study) => setPreset(p => ({ noun: make, text: studyText(s.title, s.url), n: (p?.n ?? 0) + 1 }));
-  // an open study's outcome (T406): Needs work and Drop send; Go ahead sends, then offers New task with the study linked
-  // (the menu's form, prefilled: closing it makes nothing)
-  const outcome = async (how: StudyOutcome, s: Study, text: string, images: string[]) => {
-    if (how === 'needs-work') return m.studyNeedsWork(s.name, text, images);
-    if (how === 'drop') return m.studyDrop(s.name, text);
-    const ok = await m.studyGo(s.name, text);
-    if (ok) makeFrom('task', s);
-    return ok;
-  };
-  const studyCard = (s: Study, i: number) => (
-    <div key={s.name} role="listitem"><StudyCard s={s} i={i} onMake={makeFrom} onArchive={n => void m.archiveStudy(n)} onRestore={n => void m.restoreStudy(n)} onOutcome={outcome} /></div>
-  );
-  // the decided ones (T406, Go ahead and Drop) under "Decided · n" below the open ones, collapsed; each still opens its page
-  const [showDecided, setShowDecided] = useState(false);
-  const studiesBody = (m.studies.length > 0 || m.studiesArchived.length > 0 || m.studiesDecided.length > 0) && (
-    <section aria-label="Studies" data-studies="" className="pt-[calc(var(--spacing-xs)+var(--spacing-2xs))]">
-      <header className="col-head flex h-8 shrink-0 items-center!" data-studies-head="">
-        <StudiesIcon />
-        <h2 className="m-0 font-medium">Studies</h2>
-        <CountBadge count={m.studies.length} className="count" />
-        <span className="ml-auto"><Chevron name="Studies" collapsed={studiesShut} onToggle={toggleStudies} controls="studies-cards" /></span>
-      </header>
-      <Collapse id="studies-cards" collapsed={studiesShut}>
-        <div className="pt-[calc(var(--spacing-3xs)+4px)]">
-          {m.studies.length > 0 && (
-            <div className="space-y-md" role="list" aria-label="Studies">
-              {m.studies.map(studyCard)}
-            </div>
-          )}
-          {m.studiesDecided.length > 0 && (
-            <div className="pt-xs" data-decided="studies">
-              <button type="button" className="archive-link type-caption" aria-expanded={showDecided} aria-controls="studies-decided" onClick={() => setShowDecided(v => !v)}>
-                {showDecided ? 'Hide decided' : 'Decided'} · {m.studiesDecided.length}
-              </button>
-              {showDecided && (
-                <div id="studies-decided" className="space-y-md pt-xs" role="list" aria-label="Decided studies">
-                  {m.studiesDecided.map(studyCard)}
-                </div>
-              )}
-            </div>
-          )}
-          {m.studiesArchived.length > 0 && (
-            <div className="pt-xs" data-archive="studies">
-              <button type="button" className="archive-link type-caption" aria-expanded={showStudyArchive} aria-controls="studies-archive" onClick={() => setShowStudyArchive(v => !v)}>
-                {showStudyArchive ? 'Hide archived' : 'Archived'} · {m.studiesArchived.length}
-              </button>
-              {showStudyArchive && (
-                <div id="studies-archive" className="space-y-md pt-xs" role="list" aria-label="Archived studies">
-                  {m.studiesArchived.map(studyCard)}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      </Collapse>
-    </section>
-  );
-  // Later (T406 step 3): Ideas' cards (T136) under their screen name, the last section, folded to its count to start
-  // with; its chevron opens them as Ideas' head's did
-  const laterBody = (
-    <section aria-label={LATER} data-later="" className="pt-[calc(var(--spacing-xs)+var(--spacing-2xs))]">
-      <header className="col-head flex h-8 shrink-0 items-center!" data-later-head="">
-        <StatusIcon status="todo" decorative />
-        <h2 className="m-0 font-medium">{LATER}</h2>
-        <CountBadge count={m.todo.length} className="count" />
-        <span className="ml-auto"><Chevron name={LATER} collapsed={laterShut} onToggle={toggleLater} controls="ideas-cards" /></span>
-      </header>
-      <Collapse id="ideas-cards" collapsed={laterShut}>
-        <div className={'flex flex-col pt-[calc(var(--spacing-3xs)+4px)]' + (m.todo.length ? ' gap-md' : '')}>
-          {cards('todo', 0, LATER, m.todo, t => <NoteFace t={t} onQueue={() => {}} />, t => noteCard(t, m.todo.indexOf(t)), 'gap-md!')}
-        </div>
-      </Collapse>
-    </section>
-  );
-  // the left column (T406 step 3, Q602): the open count, Ask, Brainstorms, Studies, then Later. New task and Save for
-  // later are the board's add menu's (T259, AddMenu)
-  const todoBody = (
-    <div>
-      <OpenCount brainstorms={m.brainstorms.length} studies={m.studies.length} />
-      {askBody}
-      {brainstormsBody}
-      {studiesBody}
-      {laterBody}
-    </div>
-  );
+  /* ----- Project view's Queued (T540 draws the kanban; Shape.tsx, Kanban.tsx) ----- */
   // Queued holds only cards nobody has taken (T127, D-startedCard); a started card is In progress's (its member's card, or
   // its own). Two sections (T136, D-T136split): New, the cards with no brief yet; under a hairline, Briefed: the ready
   // ones, then the held ones (T51). Each reorders among its own cards. With no New cards there's no New, no hairline and
-  // no Briefed label (T134): they come in together when a card arrives in New, or while an Ideas card in the hand is over
-  // Queued (New then opens as a drop target); New's list stays whenever it shows, so an idea can be dropped there
-  const ticketFace = (t: Todo) => <TicketFace t={t} stage={state.progress?.stages?.[t.id!]} version={target(t.id)} waits={waits(t)} />;
+  // no Briefed label (T134): they come in together when a card arrives in New
+  // the kanban's card (T540): the card's idea chip or "quick fix", "Next up" on the first ready card, a held one's line
+  const kanbanFace = (t: Todo) => ({ chip: <IdeaChip id={t.id} />, first: t === m.ready[0], state });
+  const ticketFace = (t: Todo) => <TicketFace t={t} version={target(t.id)} {...kanbanFace(t)} />;
   const queuedBody = (
-    <div className="flex flex-col" ref={queuedRef}>
-      <QueuedSections fresh={m.fresh.length} briefed={m.ready.length + m.waiting.length} over={overQ} dropHeight={dropHeight}
+    <div className="flex flex-col">
+      <QueuedSections fresh={m.fresh.length} briefed={m.ready.length + m.waiting.length}
         newList={empty => cards('queued', 1, 'New', m.fresh, ticketFace, t => ticket(t, m.queued.indexOf(t)), 'gap-md!', empty)}
-        emptyLine={<p className="type-caption py-xs text-[var(--color-text-muted)]">{narrow ? `Nothing queued. Queue an idea from ${LATER}.` : 'Nothing queued. Drag a note here.'}</p>}
+        emptyLine={<p data-empty-line="" className="type-caption py-xs text-[var(--color-text-muted)]">{KANBAN_EMPTY.queued}</p>}
         briefedLists={(
           <div className="flex flex-col gap-md">
             {m.ready.length > 0 && cards('briefed', 1, 'Briefed', m.ready, ticketFace, t => ticket(t, m.queued.indexOf(t)), 'gap-md!')}
@@ -528,24 +309,6 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       )}
     </div>
   );
-  // a started card no member's card carries (T127: briefed, not opened yet; or its member's line cleared) is its own
-  // card here, after the members', with its stage; one card per code
-  const alone = state.progress?.alone ?? [];
-  const progressBody = (
-    <>
-      {/* the PM's strip (T137): its vitals and its last 5 status lines, no card shape; the landing queue's line under them (T517) */}
-      <PmStrip log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} landing={state.landing} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses}
-        onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} onSwitchHarness={board.switchPmHarness}
-        onWatch={state.hidden?.includes(PM_WATCH) ? () => setWatching(PM_WATCH) : undefined} />
-      {agents.map((a, i) => (
-        <TapCard key={a.who} id={a.ticket ?? a.who} i={i} morph={morphId('agent-' + a.who)} open={openAgent === a.who} onOpen={() => setOpenAgent(a.who)} label={`${a.who}: ${a.title}`}>
-          <AgentFace a={a} state={state} onOpenCard={openCard} category={categoryOf(a.ticket ?? undefined)} onWatch={state.hidden?.includes(a.who) ? () => setWatching(a.who) : undefined} />
-        </TapCard>
-      ))}
-      {alone.map((t, i) => <AloneCard key={t.id} t={t} stage={state.progress?.stages?.[t.id]} i={agents.length + i} category={categoryOf(t.id)} state={state} />)}
-      {agents.length === 0 && alone.length === 0 && <p className="type-caption py-xs text-[var(--color-text-muted)]">Nobody's on anything.</p>}
-    </>
-  );
 
   const themeButton = (
     <button type="button" onClick={onTheme} aria-label={dark ? 'Light mode' : 'Dark mode'} title="Light or dark"
@@ -559,7 +322,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const picker = state.projects.length > 1
     ? <Switcher current={heading} projects={state.projects} />
     : <span className="truncate text-[13px]! leading-[20px]! font-semibold!">{heading}</span>;
-  // the desktop's brand; the phone's is PhoneBrand (T112: the logo slides away for the menu icon)
+  // the desktop's brand; the phone's is PhoneBrand (T112: the logo slides away for the menu icon), Shape.tsx's
   const brand = (
     <span className="inline-flex min-w-0 items-center gap-2xs">
       <Logo /> <Wordmark />
@@ -570,7 +333,11 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const ideaOf = (id?: string) => (id ? m.todo.find(t => t.id === id) ?? m.queued.find(t => t.id === id) : undefined);
   // one dialog opens another: this one closes as the other grows (the idea from its question, the question from its idea)
   const openIdea = (id: string) => { setOpenAnswer(null); if (m.todo.some(t => t.id === id)) setOpenNote(id); else setOpenTicket(id); };
-  const openQuestion = (id: string) => { if (openNote) closeNote(); setOpenTicket(null); setOpenAnswer(id); };
+  // a Brainstorm is an idea (T541, step 3): its link picks the idea, its chat in Idea view; an Ask opens its answer
+  const openQuestion = (id: string) => {
+    if (openNote) closeNote(); setOpenTicket(null);
+    if ((state.ideas ?? []).some(i => i.id === id)) setAsked(id); else setOpenAnswer(id);
+  };
   // the card chats (T453): their briefs on the state, their actions the board's
   const chats = state.cardChats as Record<string, ChatBrief> | undefined;
   const cardAct: CardAct = a => board.act(a as unknown as BoardAction);
@@ -579,8 +346,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const shownAssessment = shownNote ? m.assessmentOf(shownNote.id!) : undefined;
   const assessing = !!shownAssessment && !shownAssessment.answer;
   const noteDialog = shownNote && (
-    <StatusCardDialog id={'note-' + shownNote.id} open={noteHeld.open} onClose={closeNote} number={shownNote.id} kind={{ label: <StatusLabel status="todo" /> }}
-      title={shownNote.text.split('\n')[0]} markers={[{ icon: Clock, label: <RelativeTime at={shownNote.at} />, title: 'parked ' + formatSpan(secondsSince(shownNote.at)) + ' ago' }]}>
+    <StatusCardDialog id={'note-' + shownNote.id + plainId} open={noteHeld.open} onClose={closeNote} number={shownNote.id} kind={{ label: <StatusLabel status="todo" /> }}
+      title={shownNote.text.split('\n')[0]} markers={[cardIdeaMarker(state, [shownNote.id]), { icon: Clock, label: <RelativeTime at={shownNote.at} />, title: 'parked ' + formatSpan(secondsSince(shownNote.at)) + ' ago' }]}>
       <CardChat key={'chat-' + shownNote.id} ids={[shownNote.id!]} chats={chats} act={cardAct} narrow={narrow} bodyClass="space-y-sm"
         filed={filedOf(shownNote)}
         footer={noteHeld.gone ? <div data-dialog-actions><GoneNote why={ideaGone(shownNote, state)} /></div> : <IdeaActions ok={fits(draft) && !noteBusy} assessing={assessing} queue={() => noteAct(() => void m.queue(shownNote.id!, null))}
@@ -597,8 +364,9 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // a blocking wait's key only: a wait on a Your work item never repeats, so has no Silence (T222)
   const agentSilence = shownAgent?.wait?.key;
   const agentDialog = shownAgent && (
-    <StatusCardDialog id={'agent-' + shownAgent.who} open={agentHeld.open} onClose={() => setOpenAgent(null)} number={[shownAgent.who, ...shownAgent.codes].join(' · ')}
-      kind={{ label: <StatusLabel status={agentStatus(shownAgent)}>{agentWord(shownAgent)}</StatusLabel> }} title={shownAgent.title || (shownAgent.pm ? 'The PM' : '')}>
+    <StatusCardDialog id={'agent-' + shownAgent.who + plainId} open={agentHeld.open} onClose={() => setOpenAgent(null)} number={[shownAgent.who, ...shownAgent.codes].join(' · ')}
+      kind={{ label: <StatusLabel status={agentStatus(shownAgent)}>{agentWord(shownAgent)}</StatusLabel> }} title={shownAgent.title || (shownAgent.pm ? 'The PM' : '')}
+      markers={!shownAgent.pm ? [cardIdeaMarker(state, shownAgent.codes), ...categoryMarker(shownAgent.ticket ?? undefined)] : undefined}>
       {/* the card's chat (T453): one per code, a switch when the member has two; the PM's own strip has none */}
       <CardChat key={'chat-' + shownAgent.who} ids={shownAgent.pm ? [] : shownAgent.codes} chats={chats} act={cardAct} narrow={narrow}
         footer={<>
@@ -656,13 +424,13 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // kept out of the alarm's dialog so it stays mounted as that dialog closes on success
   const forceConfirm = <RestartConfirm open={forcing && !!(stuckAlarm ?? pm?.stuck)} onClose={() => setForcing(false)} onConfirm={forceFromAlarm} stuck={stuckAlarm ?? pm?.stuck ?? undefined} />;
   const ticketDialog = shownTicket && (
-    <StatusCardDialog id={'ticket-' + shownTicket.id} open={ticketHeld.open} onClose={() => setOpenTicket(null)} number={ticketNumber(shownTicket)} kind={{ label: <StatusLabel status="queued" /> }}
-      title={shownTicket.text.split('\n')[0]} markers={[{ icon: Clock, label: <RelativeTime at={shownTicket.at} />, title: 'queued ' + formatSpan(secondsSince(shownTicket.at)) + ' ago' }]}>
+    <StatusCardDialog id={'ticket-' + shownTicket.id + plainId} open={ticketHeld.open} onClose={() => setOpenTicket(null)} number={ticketNumber(shownTicket)} kind={{ label: <StatusLabel status="queued" /> }}
+      title={shownTicket.text.split('\n')[0]} markers={[cardIdeaMarker(state, [shownTicket.id]), ...categoryMarker(shownTicket.id, shownTicket), { icon: Clock, label: <RelativeTime at={shownTicket.at} />, title: 'queued ' + formatSpan(secondsSince(shownTicket.at)) + ' ago' }]}>
       <CardChat key={'chat-' + shownTicket.id} ids={[shownTicket.id!]} chats={chats} act={cardAct} narrow={narrow} filed={filedOf(shownTicket)}
         footer={ticketHeld.gone ? <div data-dialog-actions><GoneNote why={ticketGone(shownTicket, state)} /></div> : (
       <div className="flex flex-wrap gap-3xs" data-dialog-actions>
         <Button size="sm" variant="primary" onClick={() => { setOpenTicket(null); void m.nudge(shownTicket.id!); }}>Nudge</Button>
-        <Button size="sm" variant="outline" onClick={() => { setOpenTicket(null); void m.unqueue(shownTicket.id!); }}>Back to {LATER}</Button>
+        <Button size="sm" variant="outline" onClick={() => { setOpenTicket(null); void m.unqueue(shownTicket.id!); }}>Park</Button>
       </div>)}>
       {shownTicket.hold && <p className="type-body text-[var(--color-text-secondary)]" data-hold><span className="flag waiting">Waiting</span>: {shownTicket.hold.reason}</p>}
       {shownTicket.text.includes('\n') && <p className="type-body whitespace-pre-wrap text-[var(--color-text-secondary)]">{shownTicket.text.split('\n').slice(1).join('\n').trim()}</p>}
@@ -671,11 +439,12 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       </CardChat>
     </StatusCardDialog>
   );
-  // New task, New idea and New question (T259, D-T259menu): the add menu at the board's bottom-right (AddMenu.tsx)
+  // the + window at the board's bottom-right (AddMenu.tsx): Task and Ask (T259, D-T259menu, T538)
+  // a study's New task (T541, from its chat's bar): the + window opens on Task, the study's line in its draft
+  const [preset, setPreset] = useState<Preset | undefined>(undefined);
+  const newTask = (text: string) => setPreset(p => ({ text, n: (p?.n ?? 0) + 1 }));
   const addMenu = (
-    <AddMenu project={state.project.name} addTask={m.addTask} ask={m.ask} brainstorm={m.brainstorm} preset={preset}
-      pm={pm} pmConfig={state.pmConfig}
-      addIdea={(text, images) => board.act({ kind: 'todo', text, ...(images.length ? { images } : {}) })} />
+    <AddMenu project={state.project.name} addTask={m.addTask} ask={m.ask} pm={pm} pmConfig={state.pmConfig} preset={preset} />
   );
   // the worker count (MP1) and default worker harness (T414): ends the In progress head, on the phone too (T109)
   const savePool = (size: number) => void board.act({ kind: 'pool', size }, s => ({ ...s, pool: size }));
@@ -711,110 +480,94 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       markers={[{ icon: Clock, label: <RelativeTime at={lastAt} />, title: (shownLast?.answer ? 'answered ' : 'responded ') + formatSpan(secondsSince(lastAt)) + ' ago' }]}>
       {/* the thread as a chat (T230), scrolling inside; the header, the actions and the reply box stay on screen (T69) */}
       <QuestionThread key={'thread-' + shownAnswer.id} q={shownAnswer} data-answer data-answer-scroll
-        saveConcept={shownAnswer.brainstorm && !shownAnswer.archived ? m.saveConcept : undefined}
         respond={shownAnswer.archived || shownAnswer.idea || shownAnswer.task || shownAnswer.study ? undefined : text => m.respond(shownAnswer.id, text)}
-        makeTask={shownAnswer.brainstorm ? from => void m.makeTask(shownAnswer.id, from) : () => void m.makeTask(shownAnswer.id)}
-        makes={shownAnswer.brainstorm ? msg => msg.from === 'you'
-          ? <PickMark m={msg} q={shownAnswer} pick={from => void m.pickConclusion(shownAnswer.id, from)} />
-          : <BrainstormMakes m={msg} q={shownAnswer} cardOf={ideaOf} onOpenIdea={openIdea}
-          makeIdea={from => void m.makeIdea(shownAnswer.id, from)} makeTask={from => void m.makeTask(shownAnswer.id, from)} makeStudy={from => void m.makeStudy(shownAnswer.id, from)} /> : undefined} />
+        makeTask={() => void m.makeTask(shownAnswer.id)} />
       <QuestionActions key={shownAnswer.id} q={shownAnswer} idea={ideaOf(shownAnswer.idea)} task={ideaOf(shownAnswer.task)} study={ideaOf(shownAnswer.study)} onOpenIdea={openIdea}
         archive={() => { setOpenAnswer(null); void m.archive(shownAnswer.id); }}
         unarchive={() => { setOpenAnswer(null); void m.unarchive(shownAnswer.id); }}
         dismiss={() => { setOpenAnswer(null); void m.dismissQuestion(shownAnswer.id); }}
         makeIdea={() => void m.makeIdea(shownAnswer.id)}
-        makeTask={from => void m.makeTask(shownAnswer.id, from)}
+        makeTask={() => void m.makeTask(shownAnswer.id)}
         makeStudy={() => void m.makeStudy(shownAnswer.id)}
-        respond={text => m.respond(shownAnswer.id, text)}
-        close={async text => { const ok = await m.closeBrainstorm(shownAnswer.id, text); if (ok) setOpenAnswer(null); return ok; }}
-        startReview={() => void m.startReview(shownAnswer.id)} raiseJobs={() => void m.raiseJobs(shownAnswer.id)}
-        summarize={() => void m.summarize(shownAnswer.id)} />
+        respond={text => m.respond(shownAnswer.id, text)} />
     </StatusCardDialog>
   ) : waitingDialog;
-  const overlays = <>{g('dialog', m.dialog, true)}{tab === 'work' && g('Add', addMenu, true)}{g('Answer', answerDialog, true)}{g('Idea', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('Watch', <WatchPanel member={watching} onClose={() => setWatching(null)} />, true)}{DEBUG && <DebugOverlay />}</>;
-  // the In progress head counts the members operating: not one whose card reported done (D315: waiting on review or
-  // merge), not one whose session has stopped (the watchdog's word), plus each taken card's own card (T127: running, no
-  // member yet), and "/ pool". The PM is its strip, not counted (T137: no "+ PM")
-  const counts = [m.todo.length, m.queued.length, agents.filter(operating).length + alone.length];
-  // the In progress tab and header carry the exceptions' marks, so they're seen from any column
+  /* ----- T539: what the idea's track opens beside today's dialogs: a review, a concept, a done card ----- */
+  // a review or a concept, by its id: a Brainstorm's (its question's), or a saved concept by its file (a look's chip)
+  const [openDoc, setOpenDoc] = useState<IdeaOpen | null>(null);
+  const [shownDoc, setShownDoc] = useState<IdeaOpen | null>(null);
+  if (openDoc && openDoc !== shownDoc) setShownDoc(openDoc);
+  const reviewOf = (id: string) => { for (const q of m.allQuestions) { const review = q.reviews?.find(r => r.id === id); if (review) return { review, of: q.id }; } };
+  const conceptOf = (id: string): ConceptTarget => {
+    for (const q of m.allQuestions) { const concept = q.concepts?.find(c => c.id === id); if (concept) return { id, concept, of: q.id }; }
+    return { id, slug: slugOf(id) };
+  };
+  const shownReview = shownDoc?.kind === 'review' ? reviewOf(shownDoc.id) : undefined;
+  const docDialog = shownReview ? <ReviewDialog plain={plain} review={shownReview.review} of={shownReview.of} open={openDoc === shownDoc} onClose={() => setOpenDoc(null)} />
+    : shownDoc?.kind === 'concept' ? <ConceptDialog plain={plain} target={conceptOf(shownDoc.id)} open={openDoc === shownDoc} onClose={() => setOpenDoc(null)} /> : null;
+  // a done card: its done line's dialog (DoneLine.tsx), for a line with its card's numbers
+  const doneLine = (id: string) => state.completed.lines.find(l => l.stats && (l.stats.id === id || l.id === id));
+  const [openDone, setOpenDone] = useState<string | null>(null);
+  const [shownDone, setShownDone] = useState<string | null>(null);
+  if (openDone && openDone !== shownDone) setShownDone(openDone);
+  const shownDoneLine = state.completed.lines.find(l => l.stats && lineKey(l) === shownDone);
+  const doneDialog = shownDoneLine ? <DoneLineDialog plain={plain} line={shownDoneLine} open={openDone === shownDone} onClose={() => setOpenDone(null)} chat={{ chats, act: cardAct, narrow }} markers={[cardIdeaMarker(state, [shownDoneLine.stats?.id, shownDoneLine.id])]} /> : null;
+  // a card, wherever it is: queued (its ticket), in progress (its member), an idea still a note, done (its done line)
+  const cardAt = (id: string): { key: string; go: () => void } | undefined => {
+    if (m.queued.some(t => t.id === id)) return { key: 'ticket-' + id, go: () => setOpenTicket(id) };
+    const who = state.progress?.stages?.[id]?.who;
+    if (who && m.working.some(p => tag(p) === who)) return { key: 'agent-' + who, go: () => setOpenAgent(who) };
+    if (m.todo.some(t => t.id === id)) return { key: 'note-' + id, go: () => setOpenNote(id) };
+    const l = doneLine(id);
+    return l ? { key: lineKey(l), go: () => setOpenDone(lineKey(l)) } : undefined;
+  };
+  // one of Your work's items, by its own id or as half of a pair
+  const slotOf = (id: string) => m.slots.find(s => s.id === id || (s.kind === 'pair' && (s.look.id === id || s.decide.id === id)));
+  // once its dialog has closed (and gone), the next open is the board's own again
+  const anyOpen = !!(openDoc || openDone || openTicket || openAgent || openNote);
+  useEffect(() => { if (!plain || anyOpen) return; const t = window.setTimeout(() => setPlain(false), 500); return () => window.clearTimeout(t); }, [plain, anyOpen]);
+  const trackOpen: TrackOpen = {
+    opened: plain ? null : openDoc ? (openDoc.kind === 'review' ? reviewKey(openDoc.id) : conceptKey(openDoc.id)) : openDone ?? (openTicket ? 'ticket-' + openTicket : openAgent ? 'agent-' + openAgent : openNote ? 'note-' + openNote : null),
+    // a look or a decide grows from its card in Your work, the release from its own: no key
+    keyOf: t => (t.kind === 'review' ? (reviewOf(t.id) ? reviewKey(t.id) : undefined) : t.kind === 'concept' ? conceptKey(t.id) : t.kind === 'card' ? cardAt(t.id)?.key : undefined),
+    opens: t => (t.kind === 'review' ? !!reviewOf(t.id) : t.kind === 'card' ? !!cardAt(t.id) : t.kind === 'look' || t.kind === 'decide' ? !!slotOf(t.id)
+      // the Release dialog is the next cut's: a release already shipped has nothing to open (plain words)
+      : t.kind === 'release' ? isNextRelease(state.releases?.next, t.id) : true),
+  };
+  const overlays = <>{g('dialog', m.dialog, true)}{g('Review or concept', docDialog, true)}{g('Done card', doneDialog, true)}<NotOnMetrics>{g('Add', addMenu, true)}</NotOnMetrics><Asked to={askedFor} done={() => setAsked(null)} />{g('Answer', answerDialog, true)}{g('Idea', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('Watch', <WatchPanel member={watching} card={watchingCard} state={state} onClose={() => { setWatching(null); setWatchingCard(null); }} />, true)}{DEBUG && <DebugOverlay />}{narrow && <StripDebug />}</>;
+  // In progress's head carries the exceptions' marks, so they're seen from any column
   const marks = (waitingCount || blockedCount) ? <span className="marks" role="img" aria-label={`${waitingCount} waiting on you, ${blockedCount} blocked`}>{waitingCount > 0 && <StatusIcon status="you" decorative />}{blockedCount > 0 && <StatusIcon status="blocked" decorative />}</span> : null;
-  // each column's glyph, on its head and its phone pill (the heads are the legend): In progress turns while anyone is active
-  const glyphs: Status[] = ['todo', 'queued', agents.some(a => a.ring === 'active') ? 'active' : 'idle'];
-  // the three columns' heads, the same on desktop and the phone (T109); each with its cards
-  const columns: (ColumnSpec & { body: ReactNode })[] = [
-    { title: LEFT_TITLE, glyph: glyphs[0]!, count: counts[0]!, body: g('Ideas', todoBody), hideCount: true },
-    { title: 'Queued', glyph: glyphs[1]!, count: counts[1]!, body: g('Queued', queuedBody) },
-    { title: 'In progress', glyph: glyphs[2]!, count: counts[2]!, pool: state.pool ?? 4, marks, action: poolButton, body: g('In progress', progressBody) },
-  ];
 
   // T173: offline, and an action the network lost (until dismissed or the next one goes through): Notices under the header
   const connectionNotices = (pad: string) => <ConnectionNotices offline={offline} lost={board.lost} onDismiss={board.dismissLost} className={pad} />;
 
-  if (narrow) return (
-    <Phone {...{ state, picker, bell, themeButton, overlays, tab, setTab, columns, wipe, heading }} notices={connectionNotices('px-sm pb-2xs')} onRelease={m.openRelease} onDeploy={m.deployGo}
-      chat={{ chats, act: cardAct, narrow }} stack={g('Your work', <>{stack}{hidden}</>)} />
-  );
-
+  // the board's shape (T506 step two; T541 made it the only one) gets what is built above.
+  // T540: its kanban's columns take what only this file builds through KanbanParts: Queued as built above (its sections,
+  // its cards, its dialogs; its drag on a computer, in its own SortableGroup: nothing else drags in the new shape), the
+  // PM's strip without the landing line (In review's), the members, their dialog and Watch, a card's category and
+  // version, In progress's gear and marks, a done card's chat, and the tappable card
+  const parts: KanbanParts = {
+      queued: narrow ? queuedBody : <SortableGroup onMove={m.onMove}>{queuedBody}</SortableGroup>,
+      strip: (
+        <PmStrip log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses}
+          onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} onSwitchHarness={board.switchPmHarness}
+          onWatch={state.hidden?.includes(PM_WATCH) ? () => setWatching(PM_WATCH) : undefined} />
+      ),
+      agents, openAgent, setOpenAgent,
+      watch: who => (state.hidden?.includes(who) ? () => setWatching(who) : undefined),
+      watchCard: code => setWatchingCard(code),
+      target, poolButton, marks, chat: { chats, act: cardAct, narrow }, TapCard,
+  };
   return (
-    // the page scrolls as one (D242): nothing fills the window's height, nothing scrolls inside it
-    <div className="flex min-h-[100dvh] flex-col">
-      {/* the bar stays at the top as the page scrolls (T248), opaque, over the cards (they pass under it) and under the
-          dialogs (z-50) and the pop-overs that open over it */}
-      <header ref={bar} className="sticky top-0 z-30 flex h-[var(--rm-bar)] shrink-0 bg-[var(--color-surface-canvas)] items-center gap-lg border-b border-[var(--color-border-subtle)] px-md">
-        {brand}
-        <LayoutGroup id="ly1-tabs">
-          <nav role="tablist" aria-label="Board" className="flex h-full items-stretch gap-md">
-            {/* a tab centres its word, and Releases' count and pill, on one line; the 1 px on top puts that line on
-                a whole pixel under the bar's hairline, so the count's figure isn't snapped off its centre (T66) */}
-            {(['work', 'done', 'metrics'] as const).map(id => [id, TAB_NAMES[id]] as const).map(([id, label]) => (
-              <button key={id} role="tab" aria-selected={tab === id} aria-label={id === 'done' ? completedName(state.releases) : undefined} onClick={() => setTab(id)}
-                className={'relative inline-flex items-center pt-px text-[13px]! leading-[20px]! font-medium! ' + (tab === id ? 'text-[var(--color-text-default)]' : 'text-[var(--color-text-faint)]')}>
-                {label}{id === 'done' && <NextRelease releases={state.releases} />}
-                {tab === id && <motion.span layoutId="ly1-tab" transition={shift} className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-[var(--color-text-link)]" />}
-              </button>
-            ))}
-          </nav>
-        </LayoutGroup>
-        <nav aria-label="Environments" className="ml-auto flex items-center gap-md">
-          {state.environments.map(e => <a key={e.url} href={e.url} target="_blank" rel="noreferrer" className="text-[13px]! leading-[20px]! text-[var(--color-text-faint)] hover:text-[var(--color-text-default)]">{e.name}</a>)}
-        </nav>
-        {/* the bell beside the theme, a pair (D-T75completed); the usage ring before the bell (T184) */}
-        <span className="flex items-center gap-xs"><UsageButton />{bell}{themeButton}</span>
-      </header>
-      <ProjectWipe phase={wipe.phase} ended={wipe.ended} bar={() => bar.current} className="flex flex-1 flex-col">
-      {connectionNotices('px-lg pt-md')}
-      {tab === 'work' ? (
-        <SortableGroup onMove={m.onMove} onDragMove={dragAt} onDragChange={dragChange}>
-          <div className="flex flex-col" onPointerDownCapture={pressed}>
-            {/* the designer's work, the stack above the kanban (D240): a row whose last cards pile at the right; Show
-                all grows it to its full height. In the columns' container (T135) */}
-            <section aria-label="Your work" className="px-lg pt-md" data-blocks={blocksWork || undefined}>
-              <WorkBox>{g('Your work', <>{stack}{hidden}</>)}</WorkBox>
-            </section>
-            {/* the kanban: three columns, each in its own container (D245), as tall as its own cards; the containers
-                sit as far under the stack as the stack's head sits under the bar, their edges on the stack's cards' */}
-            {/* T268: Ideas is a rail, closed to start with, so Queued and In progress lead; open, it's today's column. The
-                tracks move with levain's shift (none under reduced motion) */}
-            <motion.main className="fab-room relative grid items-start gap-sm px-lg pb-lg pt-md" initial={false}
-              style={{ gridTemplateColumns: gridColumns(railOpen) }} animate={{ gridTemplateColumns: gridColumns(railOpen) }} transition={motionFor('shift', reduce)}>
-              <IdeasRail spec={columns[0]!} body={columns[0]!.body} open={railOpen} onToggle={toggleRail} questions={{ count: m.questions.length, late: lateCount }} brainstorms={m.brainstorms.length} studies={m.studies.length} />
-              {columns.slice(1).map(({ body, ...c }) => <Column key={c.title} {...c}>{body}</Column>)}
-            </motion.main>
-          </div>
-        </SortableGroup>
-      ) : tab === 'metrics' ? (
-        <main className="px-lg py-md"><div className="mx-auto max-w-5xl"><Guard where="Metrics" reset={state}><Metrics list={state.metrics ?? []} lines={state.completed.lines} evals={state.evals} /></Guard></div></main>
-      ) : (
-        <main className="px-lg py-md"><div className="mx-auto max-w-5xl"><Guard where="Releases" reset={state}><Completed data={state.completed} releases={state.releases} onRelease={m.openRelease} onDeploy={m.deployGo} loadPast={pastCards} chat={{ chats, act: cardAct, narrow }} /></Guard></div></main>
-      )}
-      </ProjectWipe>
-      {overlays}
-    </div>
+    <KanbanPartsContext.Provider value={parts}>
+      <TrackOpenContext.Provider value={trackOpen}>
+        <Shape {...{ state, m, narrow, brand, picker, bell, themeButton, overlays, wipe, heading }} notices={connectionNotices(narrow ? 'px-sm pb-2xs' : 'px-lg pt-md')}
+          stack={g('Your work', <>{stack}{hidden}</>)}
+          openers={{ card: id => cardAt(id)?.go, item: id => m.setOpen(slotOf(id)?.id ?? id), thread: setOpenAnswer, release: m.openRelease, doc: setOpenDoc, task: newTask, opens: trackOpen.opens, plain: setPlain }} />
+      </TrackOpenContext.Provider>
+    </KanbanPartsContext.Provider>
   );
 }
-
-/** A member who is operating: neither finished (its card is kept for review or merge, D315) nor stopped. */
-const operating = (a: { done: boolean; word: string }) => !a.done && a.word !== 'done' && a.word !== 'stopped';
 
 /**
  * A card a tap opens in its dialog. With `morph` (a layoutId its dialog shares) the card grows into the dialog and its
@@ -830,44 +583,30 @@ function PlainList({ label, items, card, className, empty }: { label: string; it
   );
 }
 
-/** The left column's head, rail and phone pill (T406 step 3, D-T406name): Ideas, with Later as its last section. */
-export const LEFT_TITLE = 'Ideas';
-/** Ideas' cards' screen name (T406 step 3, Q602); the code and data keep `todo` and `ideas`. */
-export const LATER = 'Later';
-
-/** "Open: 2 brainstorms, 1 study" (T406 step 3): at the top of the left column, none while both are 0. */
-export function OpenCount({ brainstorms, studies }: { brainstorms: number; studies: number }) {
-  if (!brainstorms && !studies) return null;
-  return <p className="type-caption m-0 pt-xs text-[var(--color-text-muted)]" data-open-count="">Open: {brainstorms} {brainstorms === 1 ? 'brainstorm' : 'brainstorms'}, {studies} {studies === 1 ? 'study' : 'studies'}</p>;
+/** Where a notification's tap goes (T59, T541): the idea to show, or the view; then what opens there. */
+type AskedFor = { idea?: string; view?: 'project'; go: () => void };
+/** Takes a notification's tap to its view (it reads the shape's context, drawn round the overlays), then opens it. */
+function Asked({ to, done }: { to?: AskedFor; done: () => void }) {
+  const shape = useContext(ShapeContext);
+  useEffect(() => {
+    if (!to || !shape) return;
+    done();
+    if (to.idea) shape.pickIdea(to.idea);
+    else if (to.view || shape.view === 'metrics') shape.setView('project');
+    to.go();
+  });
+  return null;
 }
 
-/**
- * Ask's box (T406 step 3, Q602): what New question sent, in the column, its draft (and images) kept per project as the
- * add menu's are (its own key, `ask`: the menu's Ask form keeps `add-question`, and two boxes on one key would drift).
- */
-function AskBox({ project, ask }: { project: string; ask: (text: string, images: string[]) => Promise<boolean> }) {
-  const [text, setText, clearText] = useDraft(project, 'ask');
-  const [imagesRaw, setImagesRaw, clearImages] = useDraft(project, 'ask-images');
-  let images: string[] = [];
-  try { const l = JSON.parse(imagesRaw || '[]'); if (Array.isArray(l)) images = l; } catch {}
-  const [busy, setBusy] = useState(false);
-  const ok = !!text.trim() && fits(text) && !busy;
-  const submit = () => {
-    if (!ok) return;
-    const sent = text.trim(), with_ = images;
-    clearText(); clearImages();
-    // lost (T173): the words come back to the box
-    void ask(sent, with_).then(done => { if (!done) { setText(sent); if (with_.length) setImagesRaw(JSON.stringify(with_)); } });
-  };
-  return (
-    <div className="space-y-sm" data-ask-box="" data-paste-focused="">
-      <TodoFields noun="question" id="ask-text" text={text} onText={setText} onSubmit={submit}
-        images={images} onImages={im => setImagesRaw(im.length ? JSON.stringify(im) : '')} onBusy={setBusy} />
-      <div className="flex items-center" data-dialog-actions>
-        <Button size="sm" variant="primary" disabled={!ok} onClick={submit}>Ask</Button>
-      </div>
-    </div>
-  );
+/** The + window's place: Idea and Project view, not Metrics. */
+function NotOnMetrics({ children }: { children: ReactNode }) {
+  return useContext(ShapeContext)?.view === 'metrics' ? null : <>{children}</>;
+}
+
+/** Your work's tap (T539): `pick(key)` shows the idea of the card with that key (none: nothing), in Idea view. */
+function PickIdea({ of, children }: { of: (key: string) => string | undefined; children: (pick: (key: string) => void) => ReactNode }) {
+  const shape = useContext(ShapeContext);
+  return <>{children(key => { const idea = shape && of(key); if (idea && shape) shape.pickIdea(idea); })}</>;
 }
 
 function TapCard({ id, i, morph, open, onOpen, label, dim, children }: { id: string; i: number; morph?: string; open: boolean; onOpen: () => void; label: string; dim?: boolean; children: ReactNode }) {
@@ -887,91 +626,3 @@ function TapCard({ id, i, morph, open, onOpen, label, dim, children }: { id: str
     ? <motion.article ref={box} layoutId={morph} transition={motionFor('collapse', reduce)} {...card}>{children}</motion.article>
     : <article {...card}>{children}</article>;
 }
-
-/* ---------------- the phone ---------------- */
-
-function Phone({ state, picker, bell, themeButton, overlays, columns, tab, setTab, stack, onRelease, onDeploy, notices, wipe, heading, chat }: {
-  /** a done line's card chat (T453) */
-  chat: CompletedChat
-  /** T260: the switch's wipe (useProjectWipe) and the bar's name (the project being switched to, from the pick) */
-  wipe: ReturnType<typeof useProjectWipe>; heading: string
-  onRelease: () => void
-  /** T173: offline and an action the network lost, as Notices under the bar */
-  notices: ReactNode
-  onDeploy: (version: string, command: string) => Promise<boolean>
-  state: BoardState; picker: ReactNode; bell: ReactNode; themeButton: ReactNode; overlays: ReactNode
-  stack: ReactNode; columns: (ColumnSpec & { body: ReactNode })[]; tab: Tab; setTab: (t: Tab) => void
-}) {
-  // the column in view, by its title: ColumnStrip pages to it and reports swipes; kept here so the Releases page and
-  // back return to the same column. It opens on Queued (D-T268start)
-  const [at, setAt] = useState('Queued');
-  // each column keeps its own scroll, and paging never moves the page (T231: columnScroll.ts)
-  const keep = useColumnScroll(at, tab === 'work');
-  const [menu, setMenu] = useState(false);
-  const header = useRef<HTMLElement>(null);
-  // the bar's usage ring and bell, rendered once and moved into the menu while it's open (T237: Spot, PhoneMenu.tsx)
-  const usageSpot = useSpot(), bellSpot = useSpot();
-  return (
-    // no text selection on the phone: iOS selects the nearest text when a hold misses
-    // the page scrolls as one (D242); only the pills stay, pinned, with the columns scrolling cleanly under them
-    <div className="flex min-h-[100dvh] select-none flex-col" style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}>
-      {/* run from the Home Screen, the status bar's strip stays opaque, so nothing scrolls under the clock, nor into the
-          system's blur under it (T83: --rm-top, board.css) */}
-      <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-30 h-[var(--rm-top)] bg-[var(--color-surface-canvas)]" />
-      {/* one 52 px bar (44 before T77's padding), clear of the notch when it runs from the Home Screen; pinned under the
-          status bar's strip as the page scrolls (T248), opaque, the pills pinned right under it. The notices are under
-          it, not in it: they scroll away */}
-      <header ref={header} className="sticky top-0 z-30 shrink-0 bg-[var(--color-surface-canvas)] pt-[var(--rm-top)]">
-        <div className="flex h-[var(--rm-bar)] items-center gap-2xs px-sm">
-          {/* menu icon | picker: the logo shows first and slides away (T112); the icon opens the menu and, an X, closes it (T206) */}
-          <PhoneBrand picker={picker} menuOpen={menu} onMenu={() => setMenu(m => !m)} />
-          {/* the PM's vitals are its strip's, at the top of In progress (T139) */}
-          {/* the usage ring before the bell (T184: UsageButton.tsx; nothing without Omarchy's records); in the menu while it's open (T237) */}
-          <span className="ml-auto inline-flex items-center gap-2xs"><Spot el={usageSpot} on={!menu} /><Spot el={bellSpot} on={!menu} /></span>
-          {usageSpot && createPortal(<UsageButton />, usageSpot)}
-          {bellSpot && createPortal(bell, bellSpot)}
-        </div>
-        {/* the menu grows from the header's menu button over the bar (T206, T237), in a portal; it holds the bar's items */}
-        <PhoneMenu open={menu} onClose={() => setMenu(false)} under={header} release={state.release} releasesName={completedName(state.releases)}
-          projects={state.projects} current={heading} usage={<Spot el={usageSpot} />} bell={<Spot el={bellSpot} />}
-          pill={<NextRelease releases={state.releases} />} themeButton={themeButton} onReleases={() => { setTab('done'); setMenu(false); }}
-          onWork={() => { setTab('work'); setMenu(false); }} onMetrics={() => { setTab('metrics'); setMenu(false); }} />
-      </header>
-      <ProjectWipe phase={wipe.phase} ended={wipe.ended} bar={() => header.current} className="flex flex-1 flex-col">
-      {/* T173: under the bar, so the picker keeps its room */}
-      {notices}
-      {/* the designer's work: a pile above the columns (D240), in the columns' container (T135); Show all grows it to its full height */}
-      {tab === 'work' && <section aria-label="Your work" className="px-sm pb-sm pt-xs"><WorkBox>{stack}</WorkBox></section>}
-      {tab === 'work' ? (
-        // pills over full-width columns (no peek), on levain's ColumnStrip (T109): the columns page sideways (a snap
-        // strip, D226/D228: by swipe or a pill; nothing drags here, T118), its height the column in view, so the page
-        // scrolls it as one; only the pills stay, pinned. A flex column filling the rest of the screen (T157): levain's
-        // strip grows into it, so a swipe under a short or empty column pages too, and the page gains no scroll. A pill is its column's icon and count (blue when current); the
-        // column's head says the rest, with its chevron. Releases is in the menu
-        <ColumnStrip label="Columns" className="flex flex-1 flex-col" current={at} onCurrentChange={setAt}
-          pillsClassName="sticky top-[calc(var(--rm-top)+var(--rm-bar))] z-20 border-b border-[var(--color-border-subtle)] px-sm pb-sm pt-1"
-          columns={columns.map(({ body, ...c }) => ({
-            key: c.title, ...pill(c),
-            content: (
-              // the column's container (D245) with desktop's head: its icon, name, count and its chevron or pool gear (T109, T136).
-              // Positioned, so what's absolute inside (a count's sr-only words, the pool menu) is held, and clipped, by
-              // the strip: unheld, the next pages' ran the page out to 1030 px and an emulated phone laid out that wide.
-              // Its body takes the shift and floor that keep paging from moving the page (T231)
-              <div ref={keep(c.title)}><div className="fab-room relative px-sm pt-sm pb-lg"><Column {...c}>{body}</Column></div></div>
-            ),
-          }))} />
-      ) : (
-        <main className="px-sm pb-lg">
-          <button type="button" onClick={() => setTab('work')} className="type-caption pb-xs text-[var(--color-text-muted)]">← Work board</button>
-          {tab === 'metrics'
-            ? <Guard where="Metrics" reset={state}><Metrics list={state.metrics ?? []} lines={state.completed.lines} evals={state.evals} /></Guard>
-            : <Guard where="Releases" reset={state}><Completed data={state.completed} releases={state.releases} onRelease={onRelease} onDeploy={onDeploy} loadPast={pastCards} chat={chat} /></Guard>}
-        </main>
-      )}
-      </ProjectWipe>
-      {overlays}
-      <StripDebug />
-    </div>
-  );
-}
-

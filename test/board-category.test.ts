@@ -1,4 +1,4 @@
-// T213: the board shows a card's category as a small label on Queued and In progress cards, and the designer changes it
+// T213: the board shows a card's category as a small label (since T541, in its dialog's markers: D-T464), and the designer changes it
 // from the label's menu (the categories), which writes the same field `ringmaster next category` does: next.json for a
 // queued card, taken.json for a started one.
 import fs from "node:fs";
@@ -6,9 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { apply as typed } from "../board/src/apply.mjs";
-import { AloneCard, CategoryLabel, TicketFace } from "../board/src/ly1/faces";
+import { categoryMarker, CategoryLabel } from "../board/src/ly1/faces";
 
 // the strip's tooltip and the menu are portals to document.body, which the server renderer has no use for
 vi.mock("../board/node_modules/react-dom", async (orig) => ({ ...(await orig<object>()), createPortal: () => null }));
@@ -86,13 +86,6 @@ describe("the label (T213)", () => {
     expect(plain).toMatch(/<span[^>]*data-category="polish"[^>]*>polish<\/span>/);
     expect(plain).not.toContain("<button");
   });
-  it("sits on a Queued card's top line and an In progress card's", () => {
-    const t = { at: "2026-01-15T14:00:00.000Z", text: "the rim", id: "T4", category: "fix" };
-    const q = render(createElement(TicketFace, { t, category: { list, onPick: () => {} } }));
-    expect(q).toMatch(/class="meta".*data-category="fix"/);
-    const a = render(createElement(AloneCard, { t: { id: "T9", text: "c", at: t.at }, i: 0, category: { value: "feature", list, onPick: () => {} } }));
-    expect(a).toMatch(/class="meta".*data-category="feature"/);
-  });
 });
 
 describe("the category in memory (T213: the preview build)", () => {
@@ -107,35 +100,38 @@ describe("the category in memory (T213: the preview build)", () => {
   });
 });
 
-describe("a merged card's label (T213)", () => {
+describe("its home: the card's dialog markers (D-T464; T540 took it off the kanban face; T541)", () => {
   // a merged member card's ticket has left taken.json's open cards, so a pick would fail: a plain label, or none
-  const noop = () => {};
   const fixture = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../board/e2e/fixture/state.json"), "utf8"));
-  let Ly1Board: (p: object) => unknown;
-  beforeAll(async () => {
-    Object.assign(globalThis, { window: globalThis, addEventListener: noop, removeEventListener: noop, location: { search: "", href: "http://x/", pathname: "/" },
-      matchMedia: () => ({ matches: false, addEventListener: noop, removeEventListener: noop }),
-      localStorage: { getItem: () => null, setItem: noop, removeItem: noop } });
-    ({ Ly1Board } = await import("../board/src/ly1/Board"));
-    Object.assign(globalThis, { document: { body: {}, documentElement: { classList: { contains: () => false } }, addEventListener: noop, removeEventListener: noop } });
+  const pick = () => () => {};
+  const html = (m: { label: unknown }[]) => m.map(x => renderToStaticMarkup(x.label as never)).join("");
+  const of = (o: Record<string, string>) => ({ ...fixture, categories: { ...fixture.categories, of: o } });
+  it("a queued card's: the menu, its own category or No category", () => {
+    expect(html(categoryMarker(fixture, "T4", pick, { at: "t", text: "b", id: "T4", category: "fix" }))).toMatch(/data-dialog-category=""><button[^>]*data-category="fix"/);
+    expect(html(categoryMarker(fixture, "T3", pick, { at: "t", text: "a", id: "T3" }))).toMatch(/<button[^>]*>No category</);
   });
-  afterAll(() => { for (const k of ["window", "addEventListener", "removeEventListener", "location", "matchMedia", "localStorage", "document"]) delete (globalThis as Record<string, unknown>)[k]; });
-  const progress = (of: Record<string, string>) => {
-    const s = { ...fixture, categories: { ...fixture.categories, of } };
-    const h = String(renderToStaticMarkup(createElement(Ly1Board as never, { board: new Proxy({}, { get: () => async () => ({}) }), state: s, live: null, dark: true, onTheme: noop, updated: false } as never)));
-    const i = h.indexOf('aria-label="In progress" data-column'), j = h.indexOf('data-column=""', i + 40);
-    return h.slice(i, j < 0 ? undefined : j);
-  };
-  const cardOf = (h: string, id: string) => { const i = h.indexOf(`data-id="${id}"`); return i < 0 ? "" : h.slice(i, h.indexOf("data-id=", i + 1) < 0 ? undefined : h.indexOf("data-id=", i + 1)); };
-  it("no button on a card assigned by hand (no open taken entry): its category plain, nothing when it has none", () => {
+  it("an open taken card's: the menu", () => {
+    expect(fixture.categories.open).toContain("B3");
+    expect(html(categoryMarker(of({ B3: "feature" }), "B3", pick))).toMatch(/<button[^>]*data-category="feature"/);
+  });
+  it("a card assigned by hand (no open taken entry): its category plain, nothing when it has none", () => {
     expect(fixture.categories.open).not.toContain("B5");
-    expect(cardOf(progress({ B3: "feature" }), "B5")).not.toMatch(/data-category/);
-    expect(cardOf(progress({ B5: "fix" }), "B5")).toMatch(/<span[^>]*data-category="fix"/);
+    expect(categoryMarker(of({ B3: "feature" }), "B5", pick)).toEqual([]);
+    expect(html(categoryMarker(of({ B5: "fix" }), "B5", pick))).toMatch(/<span[^>]*data-category="fix"/);
+    expect(html(categoryMarker(of({ B5: "fix" }), "B5", pick))).not.toContain("<button");
   });
-  it("no button on a merged card: its category plain, nothing when it has none; an open card keeps its button", () => {
+  it("a merged card: its category plain, nothing when it has none", () => {
     expect(fixture.progress.stages.B2.stage).toBe("merged");
-    expect(cardOf(progress({ B3: "feature" }), "B2")).not.toMatch(/data-category/);
-    expect(cardOf(progress({ B2: "fix" }), "B2")).toMatch(/<span[^>]*data-category="fix"/);
-    expect(cardOf(progress({ B3: "feature" }), "B3")).toMatch(/<button[^>]*data-category="feature"/);
+    expect(categoryMarker(of({ B3: "feature" }), "B2", pick)).toEqual([]);
+    expect(html(categoryMarker(of({ B2: "fix" }), "B2", pick))).toMatch(/<span[^>]*data-category="fix"/);
+  });
+  it("none on a server before categories, or with no card", () => {
+    expect(categoryMarker({ ...fixture, categories: undefined }, "T4", pick, { at: "t", text: "b", id: "T4" })).toEqual([]);
+    expect(categoryMarker(fixture, undefined, pick)).toEqual([]);
+  });
+  it("the Queued card's dialog and the member's dialog both carry it", () => {
+    const src = fs.readFileSync(path.join(import.meta.dirname, "../board/src/ly1/Board.tsx"), "utf8");
+    expect(src).toMatch(/markers=\{\[cardIdeaMarker\(state, \[shownTicket\.id\]\), \.\.\.categoryMarker\(shownTicket\.id, shownTicket\)/);
+    expect(src).toMatch(/cardIdeaMarker\(state, shownAgent\.codes\), \.\.\.categoryMarker\(shownAgent\.ticket/);
   });
 });

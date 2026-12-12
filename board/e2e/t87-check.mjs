@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // T87's checks (with T91): every dialog fits the screen (header and actions on screen, only the body scrolls), the
-// release dialog (layout A, lines whole), Release asking first (Cancel writes nothing), its states, and the Release
-// button on the next version in Upcoming. On the sample preview at 1440×900 (mouse) and 402×874 (touch), dark and light:
+// release dialog (layout A, lines whole), Release asking first (Cancel writes nothing), its states, and Release… on
+// the planned group in the Project view's Done column (T541; it was Releases' Upcoming). On the sample preview at 1440×900 (mouse) and 402×874 (touch), dark and light:
 //   ?unreleased=15&release   the designer's screenshot's case, the release dialog open on load
-//   ?unreleased=15           its "Cut" item in Your work; Releases' Upcoming
+//   ?unreleased=15           its "Cut" item in Your work; Done's planned group
 //   ?long                    a long decide (D90), a long run (R90), a long look-and-decide pair (L91 for D91, T54's stack)
 //   (base)                   v0.4.0 planned with B3 and T6 not landed: the cut moves them on
 // At 402 the phone's insets are stood in for (--rm-top 99 px: a 59 px inset and T83's 40 px band; --rm-bottom 34 px),
@@ -41,6 +41,7 @@ try {
       const TOP = phone ? 99 : 0, BOTTOM = phone ? 34 : 0;
       const go = async q => {
         await p.goto(base + `?${q}${q ? '&' : ''}mode=${mode}`, { waitUntil: 'networkidle' });
+        await p.waitForSelector('#rm-startup', { state: 'detached', timeout: 15_000 }).catch(() => {}); // T541: the startup page (T185) leaves first
         if (phone) await p.evaluate(([t, b]) => { document.body.style.setProperty('--rm-top', t + 'px'); document.body.style.setProperty('--rm-bottom', b + 'px'); }, [TOP, BOTTOM]);
         await pause(1400);
       };
@@ -113,19 +114,17 @@ try {
       await close();
       check('…and the Cut item has left Your work', (await card('R-cut-v0.4.0').count()) === 0);
 
-      // 2. Releases' Upcoming: the next version's Release
+      // 2. Done's planned group (T541: the Releases page went; its Upcoming is the Project view's Done column, T540):
+      // its Release… opens the same dialog. Release… only on the planned group is t540-kanban-dom's.
       const completed = async () => {
-        if (phone) { await tap(p.getByRole('button', { name: 'More' })); await pause(300); await tap(p.getByRole('button', { name: /^Releases/ }).first()); }
-        else await p.getByRole('tab', { name: /^Releases/ }).click();
-        await pause(900);
+        // the board opens in Project view (T541): only the phone pages to Done
+        if (phone) { await tap(p.getByRole('navigation', { name: 'Columns' }).getByRole('button', { name: /^Done/ })); await pause(700); }
       };
+      await go('unreleased=15'); // fresh: the Cut item's release above already took v0.4.0 off Done
       await completed();
-      const heads = await p.locator('[data-version]').evaluateAll(hs => hs.map(h => [h.getAttribute('data-version'), !!h.querySelector('[data-release-open]')]));
-      check('Upcoming: Release only beside the next version (v0.4.0)', JSON.stringify(heads) === JSON.stringify([['v0.4.0', true], ['v0.5.0', false]]), heads);
-      check('…it is green', await p.locator('[data-release-open]').evaluate((e, want) => getComputedStyle(e).backgroundColor === want, green.want));
-      await p.screenshot({ path: `${out}/${tag}-upcoming.png` });
+      await p.screenshot({ path: `${out}/${tag}-done-planned.png` });
       await tap(p.locator('[data-release-open]')); await pause(1200);
-      check('…it opens the same release dialog for v0.4.0', (await dialog.innerText()).includes('Release v0.4.0') && (await dialog.locator('[data-release-line]').count()) === 15);
+      check('Done\'s Release… opens the same release dialog for v0.4.0', (await dialog.innerText()).includes('Release v0.4.0') && (await dialog.locator('[data-release-line]').count()) === 15);
       await close();
       // the base sample: v0.4.0 planned, B3 and T6 not landed
       await go('');
@@ -138,7 +137,7 @@ try {
       await tap(dialog.getByRole('button', { name: 'Release v0.4.0' })); await pause(400);
       await tap(dialog.getByRole('button', { name: 'Release', exact: true })); await pause(900);
       await close();
-      check('…released: its heading says releasing, its button Releasing…', (await p.locator('[data-version="v0.4.0"]').innerText()).includes('releasing') && (await p.locator('[data-release-open]').innerText()) === 'Releasing…');
+      check('…released: its group\'s pill says releasing, its Release… is off', (await p.locator('[data-release="v0.4.0"] [data-release-pill]').innerText()).includes('releasing') && await p.locator('[data-release-open]').isDisabled());
 
       // 2b. a merge lands while the dialog is open, mid-confirm: it stays on what it showed, Release waits for Show what's
       // new, and that starts the confirm over with the new line (the preview's stand-in for a landing: rm-sample-landed)

@@ -3,18 +3,9 @@
 // only for waiting on you or a warning (amber) and blocked or an alarm (red). A column's head carries its column's glyph, so the
 // heads are the legend; a dialog's head shows the glyph with its status word (StatusLabel).
 import type { ReactNode } from 'react';
-import { FlaskConical, ListOrdered, MessagesSquare } from 'lucide-react';
+import { ListOrdered } from 'lucide-react';
 
 /** Brainstorms' glyph (T339): lucide's messages-square, as the rings have no brainstorm (a design-system gap). */
-export const BrainstormIcon = () => <MessagesSquare size={16} strokeWidth={1.75} aria-hidden="true" data-brainstorm-icon />;
-/** Studies' (T399): lucide's flask, the head's and the rail's, as Brainstorms' is. */
-export const StudiesIcon = () => <FlaskConical size={16} strokeWidth={1.75} aria-hidden="true" data-studies-icon />;
-/** …on a study's card, named, as a brainstorm card's is. */
-export const StudyCardIcon = () => <FlaskConical className="ic st" data-status="ask" data-studies-icon role="img" aria-label="Study"><title>Study</title></FlaskConical>;
-/** …on a brainstorm's card: named, with the status glyphs' size, stroke and colour (board.css `.ic.st`), as Queued's is. */
-export const BrainstormCardIcon = ({ label }: { label: string }) =>
-  <MessagesSquare className="ic st" data-status="ask" data-brainstorm-icon role="img" aria-label={label}><title>{label}</title></MessagesSquare>;
-
 export type Status =
   | 'todo'          // a dashed ring: the ring not yet drawn in (D250)
   | 'queued'        // lucide's list-ordered: lined up, not started (D-T109icon, D-T109cards: A)

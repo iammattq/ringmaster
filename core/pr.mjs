@@ -22,6 +22,9 @@
 //       file (conceptOnly) runs no check: "Test suite" is posted passed as "a concept only" (the Save is the go). Its name
 //       check and the GitHub scan run as on any PR. Any other branch, a concept file with anything beside it, or one
 //       changing a knowledge file with no Save, is an ordinary branch.
+//       D-T536pub: a release's notes branch release-notes/<version> (`ringmaster release tagged` makes it) recorded at
+//       its head (<data>/release-notes.json, core/knowledge.mjs notesDiff) and changing only that record's notes files
+//       under knowledge/releases/ runs no check the same way (the designer's Release is the go).
 //   ringmaster pr review <branch> <file>   posts the review in <file> on the PR as a review comment (the PM and the
 //                                          designer share one GitHub account, which can't approve its own PR: the
 //                                          designer's board answer is the approval, which the merge records on it)
@@ -33,6 +36,10 @@
 // and both required checks passed (asked of GitHub once, then). After the local --no-ff merge it comments the approval
 // on the PR and pushes main to the dev repo (`landed`), which GitHub marks as the PR merged.
 // The check-in (core/checkin.mjs) reads each open PR's checks into the record, which the board shows.
+// The PM hears of a PR's checks ending at once: the background run that posts "Test suite" then watches the PR's
+// checks to their end (watchChecks) and asks for the check-in now (STATE/checkin-kick.json), starting the landing queue
+// on a pass. Unwatched, left to the 10-minute check-in as before: a concept-only PR and a release's notes PR (neither
+// has a run to watch from), and a watch that gave up.
 //
 // Record: STATE/prs.json { <branch>: { number, url, head, codes, title, opened, state: open | merged | closed,
 // suite?: { head, state: running | green | red | unrun, at, log?, skipped?: "concept" (D-T508save: no run), rerun?: { files, results, code, green } }, checks?: { state, failed, pending, at, head, passedAt?, failedAt? },
@@ -55,7 +62,8 @@ import { checker, mask } from "./private-check.mjs";
 import { branchNames, namesRefusal, optionsFor, repoKey } from "./pre-push.mjs";
 import { append, refused } from "./metrics-events.mjs";
 import { failedFiles } from "./flaky.mjs";
-import { conceptDiff, saveAt } from "./knowledge.mjs";
+import { conceptDiff, notesDiff, saveAt } from "./knowledge.mjs";
+import { runHeavy } from "./heavy.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = "ringmaster pr open <branch> [--codes T1,T2] [--title '<words>'] | review <branch> <file> | close <branch> [--why '<words>'] | status [<branch>]";
@@ -220,7 +228,11 @@ export function open(branch, { codes: given, title, log = console.log } = {}) {
   // a concept only (D-T508save): a concept branch with the designer's Save at this head, changing its one plain file;
   // no check runs on it. Any other branch, even one changing a knowledge file alone, is ordinary
   const save = saveAt(DATA, branch, sha);
-  const doc = save && conceptDiff(PROJECT, `main...${sha}`) === `knowledge/${save[1].slug}.md` ? `knowledge/${save[1].slug}.md` : "";
+  const concept = save && conceptDiff(PROJECT, `main...${sha}`) === `knowledge/${save[1].slug}.md` ? `knowledge/${save[1].slug}.md` : "";
+  // a release's notes only (D-T536pub): its branch recorded at this head, changing that record's notes files alone
+  const notes = concept ? [] : notesDiff(PROJECT, DATA, branch, sha);
+  const doc = concept ? { file: concept, what: "a concept only", skipped: "concept", by: "D-T508save" }
+    : notes.length ? { file: notes.length === 1 ? notes[0] : `${notes.length} files under knowledge/releases/`, what: "release notes only", skipped: "notes", by: "D-T536pub" } : null;
   const named = namesAt(branch, sha);
   if (named) throw new Error(named);
   const codes = given?.length ? given : branchCodes(branch);
@@ -388,11 +400,12 @@ function checkAt(sha) {
   return prCheck(touchedTests(changed, all), { scripts });
 }
 
-/** D-T508save: a concept-only head's "Test suite", passed with no run, and the record green with `skipped`. */
-function skipSuite(branch, sha, repo, file, log) {
-  postStatus(repo, sha, "success", `a concept only (${file}): no suite, D-T508save`);
-  setPr(branch, { suite: { head: sha, state: "green", at: new Date().toISOString(), skipped: "concept" } });
-  log(`suite: not run: ${branch} changes ${file} only (D-T508save); "${SUITE}" posted passed`);
+/** D-T508save, D-T536pub: a concept-only or release-notes-only head's "Test suite", passed with no run, and the record
+ *  green with `skipped`. `doc`: { file, what, skipped, by }. */
+function skipSuite(branch, sha, repo, doc, log) {
+  postStatus(repo, sha, "success", `${doc.what} (${doc.file}): no suite, ${doc.by}`);
+  setPr(branch, { suite: { head: sha, state: "green", at: new Date().toISOString(), skipped: doc.skipped } });
+  log(`suite: not run: ${branch} changes ${doc.file} only (${doc.by}); "${SUITE}" posted passed`);
 }
 
 /** Starts the PR's check on `sha` on the PC in the background and marks the PR's "Test suite" pending. */
@@ -460,14 +473,15 @@ async function runSuite(branch, sha) {
   const { cmd, words } = checkAt(sha);
   console.log(`pr suite: ${branch} at ${sha.slice(0, 10)} runs ${words}${cmd ? `: ${cmd}` : ""}`);
   const t0 = Date.now();
-  const heavy = (label, c) => spawnSync("node", [`${here}/heavy.mjs`, label, "--kind", "suite", "--on", on, "sh", "-c", c], { cwd: PROJECT, env: { ...harnessEnv(), HEAVY_COMMIT: sha }, encoding: "utf8", maxBuffer: 256 << 20 });
+  // the verdict from heavy's result file (T530, runHeavy): red only for a run that ran to its end; any other ending is
+  // unrun, never a failure
+  const heavy = (label, c) => runHeavy(label, c, { commit: sha, on, cwd: PROJECT, env: harnessEnv() });
   // nothing to run (no touched tests, no fast checks): passed at once; the landing queue runs the whole suite
-  const r = cmd ? heavy(`pr suite ${branch}`, cmd) : { status: 0, stdout: "", stderr: "" };
-  process.stdout.write(r.stdout ?? ""); process.stdout.write(r.stderr ?? "");
-  const unrun = /ringmaster heavy: asked for the pc, but/.test(r.stderr ?? "");
-  let state = r.status === 0 ? "green" : unrun ? "unrun" : "red";
+  const r = cmd ? heavy(`pr suite ${branch}`, cmd) : { state: "green", code: 0, stdout: "", stderr: "", text: "" };
+  process.stdout.write(r.stdout); process.stdout.write(r.stderr);
+  let state = r.state, why = r.why;
   let rerun = null;
-  const files = state === "red" ? rerunFiles(`${r.stdout ?? ""}\n${r.stderr ?? ""}`, r.status) : [];
+  const files = state === "red" ? rerunFiles(r.text, r.code) : [];
   if (files.length) {
     console.log(`pr suite: ${branch} at ${sha.slice(0, 10)} failed ${files.length} file${files.length > 1 ? "s" : ""}; rerunning ${files.length > 1 ? "them" : "it"} once: ${files.join(" ")}`);
     let scripts = {}, rr;
@@ -475,28 +489,66 @@ async function runSuite(branch, sha) {
     // a rerun that can't start leaves the suite red, never stuck running
     // the files runner with just those files (T515: no fast checks)
     try { rr = heavy(`pr rerun ${branch}`, filesCmd(files, scripts)); }
-    catch (e) { console.error(`pr suite: the rerun couldn't start (${e.message})`); rr = { status: null, stdout: "", stderr: String(e.message) }; }
-    process.stdout.write(rr.stdout ?? ""); process.stdout.write(rr.stderr ?? "");
-    const results = rerunResults(files, `${rr.stdout ?? ""}\n${rr.stderr ?? ""}`, rr.status);
-    const green = rr.status === 0 && Object.values(results).every((x) => x === "pass");
-    rerun = { files, results, code: rr.status, green };
-    try { fs.mkdirSync(STATE, { recursive: true }); fs.appendFileSync(RERUNS(), JSON.stringify({ at: new Date().toISOString(), branch, sha, files, results, code: rr.status, green, log: readPrs()[branch]?.suite?.log ?? null }) + "\n"); } catch (e) { console.error(`pr suite: the rerun wasn't logged (${e.message})`); }
+    catch (e) { console.error(`pr suite: the rerun couldn't start (${e.message})`); rr = { state: "unrun", why: `the rerun couldn't start (${e.message})`, code: null, stdout: "", stderr: String(e.message), text: "" }; }
+    process.stdout.write(rr.stdout); process.stdout.write(rr.stderr);
+    const results = rerunResults(files, rr.text, rr.code);
+    const green = rr.state === "green" && Object.values(results).every((x) => x === "pass");
+    rerun = { files, results, code: rr.code, green, ...(rr.state === "unrun" ? { unrun: rr.why } : {}) };
+    try { fs.mkdirSync(STATE, { recursive: true }); fs.appendFileSync(RERUNS(), JSON.stringify({ at: new Date().toISOString(), branch, sha, files, results, code: rr.code, green, log: readPrs()[branch]?.suite?.log ?? null }) + "\n"); } catch (e) { console.error(`pr suite: the rerun wasn't logged (${e.message})`); }
     console.log(`pr suite: the rerun ${green ? "passed" : "failed"}: ${files.map((f) => `${f} ${results[f]}`).join(", ")}`);
     if (green) state = "green";
+    // a rerun that didn't run to its end leaves the check not run, never failed (T530)
+    else if (rr.state === "unrun") { state = "unrun"; why = `the rerun of its failed files didn't run: ${rr.why}`; }
   }
   // the head check and the write in one locked step: a pr open at a newer head in between owns the record
-  const rec = setPr(branch, (x) => (x?.suite?.head === sha ? { suite: { ...x.suite, state, ended: new Date().toISOString(), code: r.status, ...(rerun ? { rerun } : {}) } } : null));
+  const rec = setPr(branch, (x) => (x?.suite?.head === sha ? { suite: { ...x.suite, state, ended: new Date().toISOString(), code: r.code, ...(state === "unrun" && why ? { why } : {}), ...(rerun ? { rerun } : {}) } } : null));
   if (!rec) { console.log(`pr suite: ${branch} moved on; this run at ${sha.slice(0, 10)} (${state}) is left out`); return; }
   const mins = Math.round((Date.now() - t0) / 60000);
   const n = rerun?.files.length;
   try {
     if (state === "green") postStatus(rec.repo, sha, "success", cmd ? `${words}: passed on the PC in ${mins} min` + (rerun ? `, ${n} failed file${n > 1 ? "s" : ""} passing on a rerun` : "") : "no touched tests; the landing queue runs the whole suite");
-    else if (state === "red") postStatus(rec.repo, sha, "failure", `failed on the PC (exit ${r.status})${rerun ? ", and on a rerun of its failed files" : ""}: ${rec.suite.log}`);
-    else postStatus(rec.repo, sha, "pending", "not run: the PC was down; rerun ringmaster pr open");
+    else if (state === "red") postStatus(rec.repo, sha, "failure", `failed on the PC (exit ${r.code})${rerun ? ", and on a rerun of its failed files" : ""}: ${rec.suite.log}`);
+    else postStatus(rec.repo, sha, "pending", `not run: ${why ?? "the PC was down"}; rerun ringmaster pr open`.slice(0, 140));
   } catch (e) { console.error(`pr suite: the status wasn't posted (${e.message})`); }
-  // the checks as GitHub has them now, for the board
-  try { const c = prChecks(gh(), rec.repo, rec.number); setPr(branch, x => ({ checks: checksRecord(x?.checks, c, x?.head) })); } catch {}
   console.log(`pr suite: ${branch} at ${sha.slice(0, 10)}: ${state}`);
+  // the checks as GitHub has them, for the board, watched to their end; an unrun suite stays pending: one read, no wait
+  // RINGMASTER_PR_NO_WATCH (the tests whose own steps start the landing queue): that one read only, nobody asked
+  const ended = await watchChecks(branch, sha, process.env.RINGMASTER_PR_NO_WATCH ? { limit: 0, ask: false } : state === "unrun" ? { limit: 0 } : {});
+  if (ended) console.log(`pr suite: ${branch}'s checks ${ended === "pass" ? "passed" : "failed"}: the PM's check-in is asked for now`);
+}
+
+/** The check-in asked for now (the checks watcher's): { at, why }. The doorbell (doorbell/hooks/routine.ts checkinDue;
+ *  core/pm-interactive.mjs) runs `checkin --ring` on its first idle poll after `at` changes, not at the next 10-minute
+ *  slot. The check-in says what's new and rings as ever, so nothing rings twice. */
+export const KICK = () => `${STATE}/checkin-kick.json`;
+/** How often the watcher asks GitHub (RINGMASTER_PR_WATCH_EVERY_MS, the tests'; never under a second, T546: a typo
+ *  can't hammer GitHub), and how long it waits for the checks to end before leaving them to the timer. */
+const WATCH_EVERY_MS = Math.max(1000, Number(process.env.RINGMASTER_PR_WATCH_EVERY_MS) || 10_000), WATCH_MS = 10 * 60_000;
+
+/** The checks watcher: after the PR's own check ends, the PR's checks are read every `every` ms (each read kept on the
+ *  record, for the board) until they pass or fail, for `limit` ms at most. Then the PM hears at once, not at the next
+ *  10-minute check-in: the check-in is asked for now (KICK), and on a pass the landing queue is started (a Merge given
+ *  while they ran is held there, and the check-in runs only while the PM is idle). Stops quietly, the timer's check-in
+ *  the backstop, when the PR is closed or at another head, or gh fails. Returns "pass" or "fail" when it asked, else null.
+ *  `ask: false` is one read for the board and nothing more: no check-in asked for, no runner started. */
+export async function watchChecks(branch, sha, { every = WATCH_EVERY_MS, limit = WATCH_MS, ask = true } = {}) {
+  const until = Date.now() + limit;
+  for (;;) {
+    const rec = readPrs()[branch];
+    if (!rec?.number || rec.state !== "open" || rec.head !== sha) return null;
+    let c;
+    try { c = prChecks(gh(), rec.repo, rec.number); } catch { return null; }
+    setPr(branch, x => (x?.head === sha ? { checks: checksRecord(x?.checks, c, x?.head) } : null));
+    if (!ask) return null;
+    if (c.state === "pass" || c.state === "fail") {
+      writeJson(KICK(), { at: new Date().toISOString(), why: `${branch}: PR #${rec.number}'s checks ${c.state === "pass" ? "passed" : "failed"}` });
+      // suite.mjs imports this file: loaded here, when needed
+      if (c.state === "pass") try { (await import("./suite.mjs")).kickLanding(); } catch (e) { console.error(`pr suite: the landing queue's runner wasn't started (${e.message})`); }
+      return c.state;
+    }
+    if (Date.now() + every > until) return null;
+    await new Promise((r) => setTimeout(r, every));
+  }
 }
 
 /** `pr review`: the file's text as a review comment on the branch's PR. */
@@ -683,10 +735,14 @@ export const STUCK_MIN = 30;
  *  STUCK_MIN minutes ago or more, with no decide or look on the queue naming its branch. One per branch, W-pr-<branch>;
  *  gone once an item names it, or the PR is merged, closed or moves to a new head. On 2026-11-30 PR #42 sat passed for
  *  55 minutes with nothing asked, until the designer noticed.
+ *  The PM's alone (T571, D-idlewait3): the watchdog keeps them in watch.json's `pm`, off the designer's board, with no
+ *  Not now; the Stop guard refuses every stop while one stands (pmAlarmReason). Each carries its `branch`, `codes` and
+ *  `since` (when it first stood: the pass plus STUCK_MIN). Not for a branch in the landing queue (`landing`, T517): its
+ *  go is given and the harness lands it.
  *  Not while the work is back with its member (T428; two false alarms on 2026-12-04): a branch whose card reads Building
  *  (`building`, sentBackBranches), or one sent back (`backAt`: the branch's latest send-back, ms) at or after its passed
  *  head was made (`headAt(sha)`: the commit's time in ms, or null when unknown). */
-export function stuckPrItems(prs, queue, now = Date.now(), { building = new Set(), backAt = {}, headAt = () => null } = {}) {
+export function stuckPrItems(prs, queue, now = Date.now(), { building = new Set(), backAt = {}, headAt = () => null, landing = new Set(), answered = [] } = {}) {
   const items = [...(Array.isArray(queue?.decide) ? queue.decide : []), ...(Array.isArray(queue?.look) ? queue.look : [])];
   const asks = items.map(i => JSON.stringify(i ?? {}));
   // the card-code fields of each item (D-prsbfollow): only id, title and for, never q/what text; an item with its own other branch is about another PR
@@ -703,7 +759,8 @@ export function stuckPrItems(prs, queue, now = Date.now(), { building = new Set(
     // a review question for the same card may carry no branch: its id, title or for holds a card code as a whole token
     const codes = (Array.isArray(r.codes) ? r.codes : []).filter(c => typeof c === "string" && c);
     if (codes.some(c => { const re = new RegExp(`(^|[^A-Za-z0-9])${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9])`, "i"); return heads.some(h => (!h.branch || h.branch === branch) && re.test(h.text)); })) continue;
-    if (building.has(branch)) continue;
+    if (building.has(branch) || landing.has(branch)) continue;
+    if (heldByAnswer(answered, branch, codes, since, c.head, headAt)) continue;
     const made = headAt(c.head);
     if (Number.isFinite(backAt[branch]) && Number.isFinite(made) && backAt[branch] >= made) continue;
     const card = (Array.isArray(r.codes) && r.codes[0]) || branch;
@@ -714,12 +771,68 @@ export function stuckPrItems(prs, queue, now = Date.now(), { building = new Set(
       title: `${card}: checks passed over ${STUCK_MIN} min ago, nothing on the designer's board`,
       what: `${card}'s PR #${r.number} (${branch}) passed its checks ${mins} minutes ago, and no decide or look on the designer's board names its branch, so the finished work is waiting on nobody. PM: post its merge decide or look, or close the PR if it isn't going in.`,
       commands: [],
-      // one Not now holds while this PR stays passed and unasked
-      snooze: `${branch} passed, nothing asked`,
+      branch,
+      codes: Array.isArray(r.codes) ? r.codes.filter(c => typeof c === "string" && c) : [],
+      since: new Date(since + STUCK_MIN * 60_000).toISOString(),
       auto: "watchdog",
     });
   }
   return out;
+}
+
+/** Whether the designer answered, since this head passed (`since`, ms), a decide or look about the branch without
+ *  approving it (T571 send-back 1: a Hold or Not yet, a Needs work): `ringmaster answer` takes it off the queue, but the
+ *  designer has seen the work and said wait, so the alarm stays cleared until the head moves (new commits pass again
+ *  with a later passedAt; an answer stamped with its asked `head` holds that head only). `answered`: the metrics log's `answered` events. One names the branch by its `branch`, or,
+ *  with none (a stacked branch's branchless decide, or a line from before the field), by its card `code`. */
+export function heldByAnswer(answered, branch, codes, since, head = "", headAt = () => null) {
+  // an answer stamped with the head it was asked at (a decide with branch, or a look) holds only that head; one with no
+  // head (a stacked card's branchless decide, or a line from before the field) holds only when it came after this head
+  // was made (`headAt`, ms, as stuckPrItems'), and never while the head or its time is unknown: it fails toward the alarm
+  const made = head ? headAt(head) : null;
+  const same = (h, at) => !head ? false : h ? head.startsWith(h) || h.startsWith(head) : Number.isFinite(made) && at >= made;
+  return (Array.isArray(answered) ? answered : []).some(e => e?.kind === "answered" && e.approved !== true && Date.parse(e.answered) >= since && same(e.head, Date.parse(e.answered))
+    && (e.branch ? e.branch === branch : codes.some(c => String(c).toLowerCase() === String(e.code ?? "").toLowerCase())));
+}
+
+/** The PM's passed-PR alarms (watch.json `pm`) that still stand now (T571): each one's PR re-read against the queue and
+ *  prs.json as they are at this stop, so a decide or look posted, or the PR closed, since the watchdog's tick clears it at
+ *  once. A `ringmaster say` note changes neither: it never clears one. `opts` as stuckPrItems'. */
+export function standingPrAlarms(alarms, prs, queue, now = Date.now(), opts = {}) {
+  const mine = {};
+  for (const a of Array.isArray(alarms) ? alarms : []) if (a?.branch && prs?.[a.branch]) mine[a.branch] = prs[a.branch];
+  return stuckPrItems(mine, queue, now, opts);
+}
+
+/** The Stop guard's words for the standing alarms (T571), or "". */
+export function pmAlarmReason(items) {
+  if (!items.length) return "";
+  const named = items.map(i => `${(i.codes ?? [])[0] ?? i.branch} (${i.branch})`);
+  return `Finished work is waiting on nobody: ${named.join(", ")} passed ${items.length === 1 ? "its" : "their"} checks over ${STUCK_MIN} min ago and nothing on the designer's board names ${items.length === 1 ? "it" : "them"}. Post each one's merge decide or look (naming the branch; a stacked branch whose base can't merge yet takes a decide with no branch whose id names the card, e.g. D-T537plan), or close its PR (ringmaster pr close <branch> --why "<why>"). A note on the card doesn't clear this: you are sent back at every stop until one of those.`;
+}
+
+/** How long the PM may end no turn while a passed-PR alarm of its stands before the designer hears (T571). */
+export const PM_IDLE_MIN = 15;
+/** The designer's item when the PM sits on its passed-PR alarms (`items`, stuckPrItems') with no turn for PM_IDLE_MIN
+ *  minutes (T571): counted from the later of its last turn's end (`turn`, STATE/pm-turn.json) and the first alarm's
+ *  `since`. null otherwise. One per spell: its Not now key is the last turn's end, and the next turn's end clears it. */
+export function pmIdleItem(items, turn, now = Date.now()) {
+  if (!items?.length) return null;
+  const end = Date.parse(turn?.end) || 0;
+  const first = Math.min(...items.map(i => Date.parse(i.since)).filter(Number.isFinite));
+  const from = Math.max(end, Number.isFinite(first) ? first : now);
+  const mins = Math.floor((now - from) / 60_000);
+  if (mins < PM_IDLE_MIN) return null;
+  const cards = items.map(i => (i.codes ?? [])[0] ?? i.branch);
+  return {
+    id: "W-pm-idle",
+    title: "The PM isn't responding",
+    what: `Finished work is waiting on the PM: ${cards.join(", ")} passed ${cards.length === 1 ? "its" : "their"} checks and nothing about ${cards.length === 1 ? "it" : "them"} is on your board, and the PM hasn't ended a turn for ${mins} minutes${end ? ` (since ${new Date(end).toTimeString().slice(0, 5)})` : ""}. Check its window: it may be stuck at a prompt, at a usage limit, or not running.`,
+    commands: [],
+    cards,
+    snooze: `pm idle ${turn?.end ?? "never"}`,
+    auto: "watchdog",
+  };
 }
 
 /** The branches whose cards read Building again after a send-back (T428; the board's rule, core/board/progress.mjs): in

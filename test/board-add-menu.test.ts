@@ -1,7 +1,7 @@
 // T482 (D-plustabs; before it T259's menu, D-T259menu): the board's + window, one round button at the bottom-right,
-// levain's FabMenu (AddMenu.tsx), that opens one panel: Ask · Task · Idea tabs over one box. The motion, the fill switch
+// levain's FabMenu (AddMenu.tsx), that opens one panel: Task · Ask tabs over one box (T538, T541: an idea starts from New in the Ideas list). The motion, the fill switch
 // and the close are FabMenu's own (levain's tests); here, what the board gives it: the panel and its tabs, the
-// designer's colours (not a levain token), its place on the Work board only, the columns' room under it, the carry rule
+// designer's colours (not a levain token), its place on Idea and Project (not Metrics), the columns' room under it, the carry rule
 // between tabs, and a Task or Idea card's chat starting with its filed words. The DOM's own run: board-add-menu-dom.
 import fs from "node:fs";
 import path from "node:path";
@@ -26,8 +26,7 @@ let chatMessages: (lines: never[], brief?: null, streamed?: string, filed?: { id
 beforeAll(async () => {
   Object.assign(globalThis, { window: globalThis, addEventListener: noop, removeEventListener: noop, location: { get search() { return where.search; }, href: "http://x/", pathname: "/" },
     matchMedia: () => ({ matches: media.matches, addEventListener: noop, removeEventListener: noop }),
-    // Ideas open from its rail on desktop (T268), so its column is there to read
-    localStorage: { getItem: (k: string) => (k === "ringmaster:rail:ideas" ? "1" : null), setItem: noop, removeItem: noop } });
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop } });
   ({ Ly1Board } = await import("../board/src/ly1/Board"));
   ({ FILL, FILL_TEXT, carries } = (await import("../board/src/ly1/AddMenu")) as never);
   ({ chatMessages } = (await import("../board/src/ly1/CardChat")) as never);
@@ -40,14 +39,10 @@ const draw = (phone = false, search = "") => {
   const api = new Proxy({}, { get: () => async () => ({}) });
   return renderToStaticMarkup(createElement(Ly1Board, { board: api, state: fixture, live: null, dark: true, onTheme: noop, updated: false }));
 };
-const column = (h: string, name: string) => { const i = h.indexOf(`aria-label="${name}" data-column`); expect(i).toBeGreaterThan(-1); const j = h.indexOf('data-column=""', i + 30); return h.slice(i, j > i ? j : undefined); };
 const menu = (h: string) => { const i = h.indexOf("data-fab-menu"); return i < 0 ? "" : h.slice(h.lastIndexOf("<div", i)); };
 
 for (const phone of [false, true]) {
   describe(`${phone ? "the phone (402)" : "desktop"}: the add menu`, () => {
-    it("no New task, New idea or New question in the Ideas column", () => {
-      expect(column(draw(phone), "Ideas")).not.toMatch(/data-new=|New task|New idea|New question/);
-    });
     it("one round button, closed, a plus, named Open Add; its contents hidden until it opens", () => {
       const m = menu(draw(phone));
       expect(m).toMatch(/data-fab-menu="" data-open="false"/);
@@ -64,33 +59,32 @@ for (const phone of [false, true]) {
       expect(css).toContain('.rmb [data-fab-menu]:has([data-fab-level="add"]) [data-fab-list] { visibility: hidden !important; }');
       expect(css).toContain('.rmb [data-fab-menu][data-open="true"]:has([data-fab-level="add"]) > [data-fab-content] { transition-delay: 0s !important; }');
     });
-    it("the tabs: Ask, Task, Idea, in that order; Ask chosen the first time", () => {
+    it("the tabs: Task, Ask, in that order (T538: an idea starts from New, as a conversation); Task chosen the first time", () => {
       const m = menu(draw(phone));
       const tabs = [...m.matchAll(/role="radio" aria-checked="(\w+)"[^>]*><span>(\w+)</g)].map(x => [x[2], x[1]]);
-      expect(tabs).toEqual([["Ask", "true"], ["Task", "false"], ["Idea", "false"]]);
+      expect(tabs).toEqual([["Task", "true"], ["Ask", "false"]]);
       expect(m).not.toMatch(/New task|Save for later|New brainstorm|New idea|New question/);
     });
-    it("one box per tab (ChatInput), only Ask's in view; each sends by its verb; each one's line on where it goes", () => {
+    it("one box per tab (ChatInput), only Task's in view; each sends by its verb; each one's line on where it goes", () => {
       const m = menu(draw(phone));
       const form = (noun: string) => { const i = m.indexOf(`data-add-form="${noun}"`); expect(i).toBeGreaterThan(-1); return m.slice(m.lastIndexOf("<div", i), m.indexOf("data-add-form", i + 20) > 0 ? m.indexOf("data-add-form", i + 20) : undefined); };
-      expect(form("question")).not.toMatch(/^<div[^>]*hidden/);
-      expect(form("task")).toMatch(/^<div[^>]*hidden=""/);
-      expect(form("idea")).toMatch(/^<div[^>]*hidden=""/);
+      expect(form("task")).not.toMatch(/^<div[^>]*hidden/);
+      expect(form("question")).toMatch(/^<div[^>]*hidden=""/);
+      expect(m).not.toContain('data-add-form="idea"');
       expect(form("question")).toMatch(/id="add-question-text"[\s\S]*aria-label="Ask"/);
       expect(form("task")).toMatch(/id="add-task-text"[\s\S]*aria-label="Queue"/);
-      expect(form("idea")).toMatch(/id="add-todo-text"[\s\S]*aria-label="Save"/);
-      expect(form("question")).toContain("Answered in Your work, without acting on it. Past two turns, the thread moves to Brainstorms.");
+      expect(form("question")).toContain("Answered in Your work, without acting on it. Past two turns, the thread becomes an idea, Active in Ideas.");
       expect(form("task")).toContain("It goes straight to Queued, for the PM to brief.");
-      expect(form("idea")).toContain("It waits in Later, under the column.");
       // the model and effort pick on Task only
       expect(form("task")).toContain("data-task-pick-trigger");
-      expect(form("idea") + form("question")).not.toContain("data-task-pick-trigger");
+      expect(form("question")).not.toContain("data-task-pick-trigger");
     });
     it("the columns keep room under their last card for it", () => {
-      expect((draw(phone).match(/class="fab-room /g) ?? []).length).toBeGreaterThan(0);
+      expect((draw(phone).match(/class="[^"]*\bfab-room\b/g) ?? []).length).toBeGreaterThan(0);
     });
-    it("only on the Work board: not on Releases or Metrics", () => {
-      expect(menu(draw(phone, "?tab=done"))).toBe("");
+    it("on Idea and Project, not on Metrics (T541: the old ?tab=done opens Project)", () => {
+      expect(menu(draw(phone, "?tab=idea"))).not.toBe("");
+      expect(menu(draw(phone, "?tab=done"))).not.toBe("");
       expect(menu(draw(phone, "?tab=metrics"))).toBe("");
     });
   });

@@ -6,7 +6,9 @@ import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
-import type { MonthDay, MonthReply } from "../core/types";
+import type { Completed, DoneLine, MonthDay, MonthReply } from "../core/types";
+/** T541: Metrics takes the Releases page's data (Completed); a project with these lines and no release yet */
+const done = (lines: DoneLine[]): Completed => ({ releases: [], lines, stats: { releases: 0, averageGapDays: null, unreleased: 0, placed: 0, total: lines.length } });
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t471-month-"));
 process.env.RINGMASTER_STATE_ROOT = dir + "/state";
@@ -333,7 +335,7 @@ describe("the readout (Month.tsx)", () => {
   });
 
   it("Metrics shows Releases | Month, on Releases", () => {
-    const h = renderToStaticMarkup(createElement(Metrics, { list: [], lines: [] }));
+    const h = renderToStaticMarkup(createElement(Metrics, { list: [], completed: done([]) }));
     expect(h).toMatch(/Releases[\s\S]*Month/);
     expect(h).toContain("No release has metrics yet");
   });

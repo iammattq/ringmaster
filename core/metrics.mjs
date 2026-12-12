@@ -440,7 +440,7 @@ const firstAt = (xs, ok) => (xs ?? []).filter(x => x?.at && ok(x)).map(x => x.at
 /**
  * Window `w`'s snapshot (the plan's shape, v 3: T461 adds perCard.pmTurns, perCard.tokens, perCard.wakes and
  * cardsPerDay, the cards merged in the 7 days up to the window's end over those days) from the sources `src`:
- *   { releases, lines, bell, ledger, inbox, events, stats, merges, pmCost, start, bellStart, runs, suite, testScript }
+ *   { releases, lines, bell, ledger, inbox, events, stats, merges, pmCost, start, bellStart, runs, suite, testScript, fast }
  * (sourcesFor reads them for a project). `partial` names each field left null because the data can't fill it.
  */
 export function snapshot(w, src) {
@@ -651,7 +651,7 @@ export function snapshot(w, src) {
     cost: { pm, members },
     perCard,
     categories,
-  }, suiteOf(w, src.runs, src.suite, src.testScript));
+  }, suiteOf(w, src.runs, src.suite, src.testScript, src.fast));
 }
 
 /* ---------------- the whole suite's time on the PC (T340) ---------------- */
@@ -668,20 +668,24 @@ export const unwrapCmd = (cmd) => {
 };
 
 /** True when heavy-times.jsonl's `cmd` runs the whole suite: once unwrapped (unwrapCmd), the config's `suite` ("pnpm
- *  test"), or the package's test script `script` ("vitest run") run bare: as is, or through npx, pnpm exec or pnpm.
- *  Anything more is not: file args or flags (a targeted run), "&&", ";" (an install's time in it) or a pipe (the
- *  recorded exit is the pipe's last command's). */
-export function isWholeSuite(cmd, suite, script) {
+ *  test") exactly as written, the landing queue's whole run (T533: the config's `fastChecks` then its suite, `<fast> &&
+ *  <suite>`, as core/suite.mjs wholeCmd books it), or the package's test script `script` ("vitest run") run bare: as
+ *  is, or through npx, pnpm exec or pnpm. Anything more is not: file args or flags (a targeted run), "&&", ";" (an
+ *  install's time in it) or a pipe (the recorded exit is the pipe's last command's). */
+export function isWholeSuite(cmd, suite, script, fast = "") {
   const c = unwrapCmd(cmd);
-  if (!c || /&&|\|\||[|;]/.test(c)) return false;
+  if (!c) return false;
+  const f = String(fast ?? "").trim();
+  if (suite && (c === suite || (f && !suite.includes(f) && c === `${f} && ${suite}`))) return true;
+  if (/&&|\|\||[|;]/.test(c)) return false;
   const whole = [suite, ...(script ? [script, `npx ${script}`, `pnpm exec ${script}`, `pnpm ${script}`] : [])].filter(Boolean);
   return whole.includes(c);
 }
 
 /** Window `w`'s whole-suite runs that passed on the PC, from heavy's times (`runs`, <state>/heavy-times.jsonl): { avgSecs,
  *  runs }, avgSecs the mean of their secs to one place, null with none. */
-export function suiteOf(w, runs, suite, script) {
-  const ok = (runs ?? []).filter(r => r?.kind === "suite" && r.code === 0 && r.machine === "pc" && isWholeSuite(r.cmd, suite, script)
+export function suiteOf(w, runs, suite, script, fast) {
+  const ok = (runs ?? []).filter(r => r?.kind === "suite" && r.code === 0 && r.machine === "pc" && isWholeSuite(r.cmd, suite, script, fast)
     && Number.isFinite(r.secs) && inWindow(w, r.at));
   return { avgSecs: ok.length ? round(ok.reduce((n, r) => n + r.secs, 0) / ok.length, 1) : null, runs: ok.length };
 }
@@ -696,7 +700,7 @@ export function withSuite(s, suite) {
 
 /** Backfill's change to snapshot `s` (window `w`, written before): its suite from heavy's times in `src` (runs, suite),
  *  every other field as it was. */
-export const fillSuite = (s, w, src) => withSuite(s, suiteOf(w, src.runs, src.suite, src.testScript));
+export const fillSuite = (s, w, src) => withSuite(s, suiteOf(w, src.runs, src.suite, src.testScript, src.fast));
 
 /** A snapshot's suite line for `metrics show`: "average test run: 4.2 min over 12 passing whole-suite runs on the PC". */
 export function suiteLine(s) {
@@ -799,15 +803,22 @@ export function projectStart(root) {
   try { return new Date(execFileSync("git", ["-C", root, "log", "--reverse", "--format=%aI", "--max-parents=0", "main"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n")[0].trim()).toISOString(); } catch { return null; }
 }
 
+/** The harness's own inbox file: bench-later.mjs's BENCH_INBOX (not imported: it would load heavy.mjs here; a test holds the two equal). */
+export const BENCH_INBOX = "bench.jsonl";
+/** The members' inbox lines in folder `dir`, each with `who` (its file's name). The harness's own file (bench.jsonl, a
+ *  later bench's lines for the PM: bench-later.mjs) isn't a member's and is left out (T528). */
+export function inboxOf(dir) {
+  let files = [];
+  try { files = fs.readdirSync(dir).filter(f => f.endsWith(".jsonl") && f !== BENCH_INBOX); } catch {}
+  return files.flatMap(f => lines(`${dir}/${f}`).map(l => ({ ...l, who: f.slice(0, -6) })));
+}
+
 /** Everything snapshot reads, for project paths `p` (projectPaths). */
 export async function sourcesFor(p) {
   const { completedFor, gitFor, readStats } = await import("./board/completed.mjs");
   const { readLedger } = await import("./ledger.mjs");
   const git = gitFor(p.project);
-  const inbox = [];
-  let files = [];
-  try { files = fs.readdirSync(p.inbox).filter(f => f.endsWith(".jsonl")); } catch {}
-  for (const f of files) for (const l of lines(`${p.inbox}/${f}`)) inbox.push({ ...l, who: f.slice(0, -6) });
+  const inbox = inboxOf(p.inbox);
   const bell = lines(p.bell);
   const start = projectStart(p.project);
   // the looks known to have carried a branch: the look heads (looks.mjs) and the merge heads (answer keeps them)
@@ -826,6 +837,8 @@ export async function sourcesFor(p) {
     start,
     // heavy's times (T340): every run this project booked, and the command that's its whole suite
     runs: lines(`${stateFor(p.name)}/heavy-times.jsonl`), suite: p.config.suite || "pnpm test",
+    // T533: the landing queue's whole run books its fast checks before the suite, in one command
+    fast: typeof p.config.fastChecks === "string" ? p.config.fastChecks : "",
     // the sessions' log (T376): slot-task (a card's start) and slot-exit-undone
     agents: lines(`${stateFor(p.name)}/agents.jsonl`),
     testScript: readJson(p.project + "/package.json", {})?.scripts?.test ?? null,

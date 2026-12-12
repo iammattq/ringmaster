@@ -197,6 +197,7 @@ export function ReleaseDialog({ id, open, onClose, number, v, phase, onRelease, 
           </p>
         )}
         <Command command={v.command} />
+        <p data-release-notes className={'type-body-sm ' + muted}>When it's tagged, its notes are saved to knowledge/releases/{v.version}.md and the Done group links there.</p>
       </DialogBody>
       {newer && phase === 'ready' ? (
         <div data-dialog-actions data-release-actions="newer" className="flex flex-wrap items-center gap-x-sm gap-y-2xs">

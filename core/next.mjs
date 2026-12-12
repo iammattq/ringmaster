@@ -40,10 +40,15 @@
 //   ringmaster next unhold <n|id>            clear its hold
 //   ringmaster next close <id> "<why>"       finish a taken card without a merge (PM-only work, a review): its taken.json
 //                                entry keeps {closed: {why, at}} and the board stops listing it as started (T72). It writes
-//                                no done or ledger line: add a done line yourself when the work is a feature or a fix
-//   ringmaster next unqueue <n|id> "<why>"   take a queued card (not taken) off the queue without starting it (T239, PM
-//                                review v0.16.0 finding 9): it goes into unqueued.json in the data folder with its why, and
-//                                on the PM's log
+//                                no done or ledger line: add a done line yourself when the work is a feature or a fix.
+//                                A blocker a member filed on a branch carrying its code is closed with it; an open question
+//                                there is named, never closed (T561)
+//   ringmaster next unqueue <n|id> "<why>" [--answer "<text>"]   take a queued card (not taken) off the queue without
+//                                starting it (T239, PM review v0.16.0 finding 9): it goes into unqueued.json in the data
+//                                folder with its why, and on the PM's log. A card the designer queued (a bell.jsonl `next`
+//                                line with its id) needs --answer (T571 (c): on 2026-12-06 T567 "Are we done?" was answered
+//                                only in the PM's terminal): the answer goes to the board as an answered Ask thread naming
+//                                the card (asker.mjs answerCard; the board's settle pass writes it)
 //   ringmaster next sweep [--dry]            one-off (T114): mark finished every taken card a board done line names in its
 //                                final parenthetical and no merge on main does, as progression used to infer; a card a
 //                                member still carries is skipped and said. --dry lists and writes nothing
@@ -51,6 +56,7 @@
 // Every run first brings the automatic holds up to date (T104, core/tiers.mjs refreshHolds): a queued card whose brief's
 // Touches overlap a running branch's diff or brief is held after it ("after T87, same board/src/ly1/Board.tsx"), and the
 // hold clears once that card is merged or closed.
+import fs from "node:fs";
 import { BOARD, DATA, NEXT, PROJECT, STATE, TAKEN, needProject, projectPaths } from "./paths.mjs";
 import { addCategory, categoryNamed, namesOf, readCategories } from "./categories.mjs";
 import { numberAll } from "./board/ids.mjs";
@@ -60,12 +66,16 @@ import { H_MAX, TIERS, blockerWords, briefOf, harnessBlock, holdFacts, mainMerge
 import { append } from "./metrics-events.mjs";
 import { finalCodes, markFinished, progression } from "./board/progress.mjs";
 import { logPm } from "./pm-log.mjs";
+import { closeAsks } from "./pool.mjs";
+import { branchCodes } from "./board/origins.mjs";
+import { answerCard } from "./asker.mjs";
 
-const USAGE = 'usage: ringmaster next [sweep [--dry] | add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--hold "<reason>" [--after <ids> [--merged]]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids> [--merged]] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>"]';
+const USAGE = 'usage: ringmaster next [sweep [--dry] | add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--hold "<reason>" [--after <ids> [--merged]]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids> [--merged]] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>" [--answer "<text>"]]';
 const ADD_USAGE = 'usage: ringmaster next add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--hold "<reason>" [--after <ids> [--merged]]]';
 // --help or -h, as any argument: the usage, and nothing written (T465: `next add --help` queued a card named "--help")
 if (process.argv.slice(2).some(a => a === "--help" || a === "-h")) { console.log(process.argv[2] === "add" ? ADD_USAGE : USAGE); process.exit(0); }
 needProject();
+const bellLines = (f) => { try { return fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }); } catch { return []; } };
 /** Cards taken off the queue unstarted, each with {unqueued: {why, at}} (T239). */
 const UNQUEUED = `${DATA}/unqueued.json`;
 const list = readJson(NEXT, []);
@@ -96,6 +106,8 @@ const mergedAt = args.indexOf("--merged");
 const merged = mergedAt >= 0 ? !!args.splice(mergedAt, 1) : false;
 const afterAt = args.indexOf("--after");
 const after = afterAt >= 0 ? parseAfter(args.splice(afterAt, 2)[1]) : undefined;
+const answerAt = args.indexOf("--answer");
+const answer = answerAt >= 0 ? String(args.splice(answerAt, 2)[1] ?? "") : undefined;
 const [cmd, n, reason] = args;
 if (merged && cmd !== "hold" && cmd !== "add") { console.error(`ringmaster next${cmd ? ` ${cmd}` : ""}: --merged goes only on a hold (next hold or next add --hold)`); process.exit(2); }
 let block;
@@ -195,18 +207,31 @@ if (!cmd) {
   card.closed = { why: reason.trim(), at: new Date().toISOString() };
   writeJson(TAKEN, taken);
   console.log(`Closed: ${card.id} (${card.closed.why})`);
+  // T561: a blocker a member filed on the card's branch is moot now: closed, saying why; a question is named, left open
+  const asks = closeAsks(b => branchCodes(b).includes(card.id), `${card.id} was closed (${card.closed.why})`);
+  if (asks.closed.length) console.log(`Closed with it: ${asks.closed.map(a => `${a.name}'s blocker (on ${a.branch})`).join(", ")}`);
+  if (asks.open.length) console.log(`Still open, the designer's to answer: ${asks.open.map(a => `${a.name}'s question (on ${a.branch})`).join(", ")}`);
 } else if (cmd === "unqueue") {
   // off the queue unstarted (T239): kept with its why, never into taken.json
   if (index < 0 || !reason?.trim()) {
     console.error(index < 0 ? `ringmaster next unqueue: ${n ?? "(no id)"} isn't a queued card (${list.map(x => x.id).filter(Boolean).join(", ") || "none queued"})` : 'usage: ringmaster next unqueue <n|id> "<why>"');
     process.exit(2);
   }
-  const [item] = list.splice(index, 1);
+  // the designer's own card (T571 (c)): its answer goes where they see it, so it needs one
+  const p = projectPaths(PROJECT);
+  const theirs = !!list[index].id && bellLines(p.bell).some(l => l?.kind === "next" && l.id === list[index].id);
+  if (theirs && !answer?.trim()) {
+    console.error(`ringmaster next unqueue: ${list[index].id} is a card the designer queued: answer it where they see it, with --answer "<text>" (it shows on the board as an answered Ask thread)`);
+    process.exit(2);
+  }
   const why = reason.trim(), at = new Date().toISOString();
+  // the answer first: if the asker's lock can't be had, the card stays queued and the command can be run again
+  if (answer?.trim()) answerCard(p, list[index].id, String(list[index].text ?? ""), answer.trim(), at);
+  const [item] = list.splice(index, 1);
   writeJson(NEXT, list);
-  writeJson(UNQUEUED, [...readJson(UNQUEUED, []), { ...item, unqueued: { why, at } }]);
-  logPm(`Took ${item.id ? item.id + " " : ""}off the queue: ${why}`, "other");
-  console.log(`Unqueued: ${item.id ?? item.text} (${why})`);
+  writeJson(UNQUEUED, [...readJson(UNQUEUED, []), { ...item, unqueued: { why, at, ...(answer?.trim() ? { answer: answer.trim() } : {}) } }]);
+  logPm(`Took ${item.id ? item.id + " " : ""}off the queue: ${why}${answer?.trim() ? ` (answered on the board: ${answer.trim()})` : ""}`, "other");
+  console.log(`Unqueued: ${item.id ?? item.text} (${why})${answer?.trim() ? "; the answer goes on the board as an Ask thread" : ""}`);
 } else if (cmd === "sweep" && args.length <= 2 && (args.length === 1 || args[1] === "--dry")) {
   sweep(args[1] === "--dry");
 } else if (cmd === "take" && index >= 0) {
@@ -216,7 +241,7 @@ if (!cmd) {
   const [item] = list.splice(index, 1);
   writeJson(NEXT, list);
   const id = as || item.id;
-  if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tier ? { tier } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.model ? { model: item.model } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}) }]);
+  if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tier ? { tier } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.model ? { model: item.model } : {}), ...(item.model && item.modelBy ? { modelBy: item.modelBy } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}) }]);
   logPm(`Started ${id ? id + ": " : ""}${item.text.split("\n")[0]}`, "started");
   const holdMins = ready && Number.isFinite(ready.at) ? Math.max(0, Math.round((Date.now() - ready.at) / 60_000)) : undefined;
   append(DATA, { kind: "started", code: id ?? null, ...(holdMins !== undefined ? { holdMins, after: ready.blockers.map(b => b.code) } : {}) });

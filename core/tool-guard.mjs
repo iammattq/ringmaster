@@ -65,11 +65,17 @@
 // PreToolUse on Bash, members only (T428, D-donefix 4): `ringmaster done` (or core/done.mjs run by node) is refused
 // (memberDone): it writes a Done line on the board, the PM's; a member reports with report.sh done. Only a run whose one argument is --help (or -h) passes.
 //
+// PreToolUse on Write/Edit/MultiEdit/NotebookEdit and Bash, members only (T518): a write to a brief (a .md at the top
+// of the main checkout's tasks folder, by any path) is refused (writesBrief): the PM writes its lines, `Bench: close-pc`
+// among them (heavy's closePcRefusal reads it there). Reports (tasks/reports/) and reading a brief stay allowed.
+//
 // PreToolUse on Bash, members only (T117): an unbounded wait is refused, `until …`/`while …` with `sleep`, or `tail -f`,
 // unless it carries `timeout <n>` or the loop has its own deadline (unboundedWait). The refusal names the fix.
 //
 // PreToolUse on Bash, PM only (T48, D324): `git merge … <branch>` is refused if the branch has a recorded head (the newest decide
 // or look naming it, kept by `ringmaster answer`: core/merge-heads.mjs) and has moved since. The message lists the new commits.
+// Reviewed or not (T553): the refusal for a head built on the recorded one points at the review and `ringmaster merge`
+// (no new ask, T548); a rewrite is re-posted.
 // A branch with no recorded head merges, with a note on stderr. Read from the command line: the words after `merge` that aren't
 // flags or flag values; a branch given as a variable or `$(…)` can't be read and isn't checked.
 // The laptop and test-run checks read the commands a line runs (commandText, T120): quoted text and a heredoc's body are
@@ -99,7 +105,8 @@
 // PreToolUse on Bash, PM only (T101): a command that writes the board's team-status.json itself (writeFileSync and the
 // like, `>` onto it, sed -i, tee, mv/cp onto it) is refused: `ringmaster done` adds a done line, `ringmaster status` sets
 // a `now`. Reading it is fine. So is one that writes the release plan, releases.json (T286): `ringmaster release plan`
-// changes it, a ready version's too.
+// changes it, a ready version's too. And one that writes the cards, next.json or taken.json (T562, writesCards): the
+// `ringmaster next` commands change them, so a card's model stays the designer's pick on the board.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -605,7 +612,10 @@ export function mergeBranches(command) {
 }
 
 /** What the PM's `git merge` must not do: { deny } naming the commits the branch gained since its recorded head, or { note }
- *  for a branch with none recorded; null if all is as recorded. */
+ *  for a branch with none recorded; null if all is as recorded. A moved head is denied reviewed or not (T553): a raw
+ *  `git merge` checks no answer, no PR gate and no landing queue, so the reviewed fix that keeps the designer's answer
+ *  (T548, D-T548what) goes through `ringmaster merge`. The words follow merge's: built on the recorded head, review it
+ *  and `ringmaster merge` (no new ask); a rewrite (the recorded head no longer under it) is re-posted. */
 export function mergeCheck(command, cwd = "") {
   const at = cwd || PROJECT, git = (...a) => { try { return execFileSync("git", ["-C", at, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
   const notes = [];
@@ -615,9 +625,13 @@ export function mergeCheck(command, cwd = "") {
     const seen = recordedHead(branch);
     if (!seen) { notes.push(`no recorded head for ${branch}`); continue; }
     if (seen.length >= 7 && head.startsWith(seen)) continue;
+    // a recorded head under 7 characters matches nothing, as in merge
+    const builtOn = seen.length >= 7 && spawnSync("git", ["-C", at, "merge-base", "--is-ancestor", seen, head], { stdio: "ignore" }).status === 0;
+    const short = head.slice(0, 10);
     const gained = git("log", "--oneline", `${seen}..${head}`);
-    const what = gained ? `new commits since ${seen}:\n${gained}` : `it no longer contains ${seen} (rewritten or reset); it is at ${head.slice(0, 10)}`;
-    return { deny: `${branch} has moved since its head was recorded (${what}).\nReview them, then re-post the look/decide (or re-stamp with ringmaster ask / looks add), and merge again.` };
+    const moved = `${branch} has moved since its head was recorded`;
+    if (builtOn) return { deny: `${moved} (new commits since ${seen}:\n${gained}).\nIt builds on the approved head, so the answer stands once the reviewer passes the fix: review it, ringmaster reviewed ${branch} ${short}, then ringmaster merge ${branch} <id> (no new ask). A raw git merge checks no answer, PR or landing queue.` };
+    return { deny: `${moved} (it no longer contains ${seen}: rewritten or reset; it is at ${short}${gained ? `, with:\n${gained}` : ""}).\nReview, re-post the decide or look (or re-stamp with ringmaster ask / looks add), and merge again.` };
   }
   return notes.length ? { note: notes.join("\n") } : null;
 }
@@ -651,6 +665,126 @@ export function handBrief(file, cwd = PROJECT, tasks = TASKS) {
   return BRIEF.test(path.basename(f)) && real(path.dirname(f)) === real(tasks) && !fs.existsSync(f);
 }
 
+/** Whether `file` (from `cwd`) is a brief: a .md file at the top of the tasks folder (not reports/ or reviews/ below it),
+ *  named there (through a linked folder too) or reached by a symlink from anywhere, whatever the link is called (T528). */
+export function isBrief(file, cwd = PROJECT, tasks = TASKS) {
+  if (!file || !tasks) return false;
+  const f = path.resolve(cwd || PROJECT || "/", expandHome(file) || file), t = real(tasks);
+  if (/\.md$/i.test(f) && real(path.dirname(f)) === t) return true;
+  const r = real(f); // the file a link points at; a path that isn't there yet is itself
+  return /\.md$/i.test(r) && path.dirname(r) === t;
+}
+/** Shell commands that write every file they name; that write their last one (the destination); that write with -i. */
+const WRITE_ALL = new Set(["tee", "touch", "truncate", "rm", "unlink", "shred", "mv", "sponge", "ed", "ex", "vi", "vim", "nano"]);
+const WRITE_LAST = new Set(["cp", "install", "rsync", "ln"]);
+const WRITE_IN_PLACE = new Set(["sed", "perl", "gawk", "awk"]);
+const GIT_WRITES = new Set(["checkout", "restore", "rm", "mv", "apply", "stash", "reset"]);
+/** In-code writes (node -e, python -c): a brief named anywhere in the same command counts. */
+const CODE_WRITES = /\b(writeFileSync|writeFile|appendFileSync|appendFile|renameSync|copyFileSync|rmSync|unlinkSync|createWriteStream|write_text|open\([^)]*["'][wa]\+?["'])/;
+/**
+ * The brief a member's tool call would write (T518, so it can't give itself `Bench: close-pc`, heavy's closePcRefusal),
+ * or "": a Write/Edit/MultiEdit/NotebookEdit of one, or a shell line that writes one, by any path, absolute or relative
+ * (the call's cwd, a `cd <dir>` earlier in the line, a `git -C <dir>`). A shell write is a `>`/`>>` onto it, tee, sed -i,
+ * mv/rm/touch/truncate, cp/install/rsync/ln onto it, a git checkout/restore/rm/mv of it, or in-code writes in a line
+ * naming it. A symlink that points at one counts as it (T528: any name for a file tool; in a shell line, a link named
+ * `*.md`). Reading one is fine, and reports (`tasks/reports/`) aren't briefs. A deterrent, not a sandbox: a script
+ * file or a path built at run time gets past it. A line naming no `.md` costs nothing.
+ */
+export function writesBrief(tool, input = {}, tasks = TASKS) {
+  if (!tasks) return "";
+  const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
+  if (FILE_TOOLS.includes(tool) || tool === "NotebookEdit") {
+    const f = String(input.file_path ?? input.notebook_path ?? "");
+    return isBrief(f, cwd, tasks) ? f : "";
+  }
+  if (tool !== "Bash") return "";
+  const line = String(input.command ?? "");
+  if (!/\.md\b/i.test(line)) return "";
+  return briefInLine(line, cwd, tasks, 0);
+}
+/** Splits a shell line into its commands at ; & | and newlines outside quotes. */
+function shellParts(line) {
+  const out = [];
+  let cur = "", q = "";
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "\\" && q !== "'") { cur += c + (line[i + 1] ?? ""); i++; continue; }
+    if (q) { if (c === q) q = ""; cur += c; continue; }
+    if (c === '"' || c === "'") { q = c; cur += c; continue; }
+    if (c === ";" || c === "&" || c === "|" || c === "\n") { if (c === "&" && line[i - 1] === ">") { cur += c; continue; } if (c === "&" && line[i + 1] === ">") { cur += c; continue; } out.push(cur); cur = ""; continue; }
+    cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+const INTERPRETERS = /^(node|python3?|perl|ruby|deno|bun|tsx)$/;
+const MULTILINE_STRINGS = /'''[\s\S]*?'''|"""[\s\S]*?"""|`[^`]*\n[^`]*`/g;
+/** A line with its heredoc bodies taken out: { line, scripts } where scripts are the bodies a shell or an interpreter
+ *  reads (the others, a `cat <<EOF > notes.md` report's text, are only data). */
+function heredocs(line) {
+  const scripts = [];
+  const lines = line.split("\n"), out = [];
+  for (let k = 0; k < lines.length; k++) {
+    const head = lines[k];
+    out.push(head);
+    // Several heredocs on one line (`cmd <<A <<B`) take their bodies one after another.
+    for (const m of head.matchAll(/<<-?\s*(["']?)([A-Za-z_][\w-]*)\1/g)) {
+      const end = lines.findIndex((l, n) => n > k && l.trim() === m[2]);
+      const stop = end < 0 ? lines.length : end;
+      const body = lines.slice(k + 1, stop).join("\n");
+      const reader = (head.slice(0, m.index).split(/[;&|(]/).pop() ?? "").trim().split(/\s+/).map(x => path.basename(x));
+      if (reader.some(x => SHELL_WORD.test(x))) scripts.push({ shell: true, body });
+      else if (reader.some(x => INTERPRETERS.test(x))) scripts.push({ shell: false, body });
+      k = stop;
+    }
+  }
+  return { line: out.join("\n"), scripts };
+}
+function briefInLine(text, cwd, tasks, depth) {
+  const { line, scripts } = heredocs(text);
+  let dir = cwd;
+  const strip = (w) => w.replace(/^(["'])([\s\S]*)\1$/, "$2");
+  const brief = (x, at) => x && isBrief(x.replace(/^of=/, ""), at, tasks) ? x.replace(/^of=/, "") : "";
+  // a multi-line string ('''…''', """…""", a `…` over lines) is text being written, a handoff naming its brief: data, not a target
+  const codeBrief = (code, at) => CODE_WRITES.test(code) ? (code.replace(MULTILINE_STRINGS, "''").match(/[^\s"'`=;&|()<>,]+\.md\b/gi) ?? []).map(x => brief(x, at)).find(Boolean) ?? "" : "";
+  for (const raw of shellParts(line)) {
+    const part = raw.trim().replace(/^[({\s]+|[)}\s]+$/g, "");
+    if (!part) continue;
+    const w = (part.match(/"(\\.|[^"\\])*"|'[^']*'|\S+/g) ?? []).map(strip).filter(x => !/^[A-Za-z_]+=/.test(x));
+    if (w[0] === "cd" && w[1]) { const d = expandHome(w[1]); if (d) dir = path.resolve(dir, d); continue; }
+    // a script a shell or eval runs: its own commands, from here
+    const s = w.findIndex((x, k) => (SHELL_WORD.test(x) && w.slice(k + 1).some(y => /^-[a-zA-Z]*c$/.test(y))) || x === "eval");
+    if (s >= 0 && depth < 3) {
+      const at = w[s] === "eval" ? s + 1 : w.findIndex((y, k) => k > s && /^-[a-zA-Z]*c$/.test(y)) + 1;
+      const b = w[at] ? briefInLine(w[at], dir, tasks, depth + 1) : "";
+      if (b) return b;
+    }
+    // a redirect onto it (`> f`, `>>f`, `2> f`, `&> f`), quoted text that isn't its target only carried
+    const bare = part.replace(/(>\|?\s*)?("(\\.|[^"\\])*"|'[^']*')/g, (m, pre) => pre ? m : "Q");
+    for (const m of bare.matchAll(/(?:^|[^<>&0-9=-])(?:[0-9]|&)?>{1,2}\|?\s*(["']?)([^\s"';&|<>)]+)\1/g)) if (brief(m[2], dir)) return brief(m[2], dir);
+    const args = w.filter(x => !/^[<>&0-9]*[<>]/.test(x));
+    let i = 0;
+    while (i < args.length && ["sudo", "env", "nice", "nohup", "time", "command", "builtin", "exec"].includes(path.basename(args[i]))) i++;
+    const prog = path.basename(args[i] ?? "");
+    const rest = args.slice(i + 1).filter(x => !x.startsWith("-") || x.startsWith("of="));
+    const first = (xs, at = dir) => xs.map(x => brief(x, at)).find(Boolean) ?? "";
+    if (WRITE_ALL.has(prog) || prog === "dd") { const b = first(rest); if (b) return b; }
+    if (WRITE_LAST.has(prog) && rest.length > 1 && brief(rest.at(-1), dir)) return brief(rest.at(-1), dir);
+    if (WRITE_IN_PLACE.has(prog) && args.slice(i + 1).some(x => /^-[A-Za-z]*i/.test(x) || x.startsWith("--in-place"))) { const b = first(rest); if (b) return b; }
+    if (prog === "git") {
+      let at = dir, j = i + 1;
+      while (j < args.length && args[j].startsWith("-")) { if (args[j] === "-C") at = path.resolve(at, expandHome(args[j + 1] ?? "") || "."); j += ["-C", "-c", "--git-dir", "--work-tree"].includes(args[j]) ? 2 : 1; }
+      if (GIT_WRITES.has(args[j])) { const b = first(args.slice(j + 1).filter(x => !x.startsWith("-")), at); if (b) return b; }
+    }
+    if (INTERPRETERS.test(prog)) { const b = codeBrief(part, dir); if (b) return b; }
+  }
+  for (const sc of scripts) {
+    const b = sc.shell ? (depth < 3 ? briefInLine(sc.body, dir, tasks, depth + 1) : "") : codeBrief(sc.body, dir);
+    if (b) return b;
+  }
+  return "";
+}
+
 /** Whether a shell command writes the board file (`name`, team-status.json) itself rather than through ringmaster. */
 export function writesBoard(command, name = path.basename(BOARD || "team-status.json")) {
   const n = name.replace(/[.]/g, "\\.");
@@ -659,6 +793,33 @@ export function writesBoard(command, name = path.basename(BOARD || "team-status.
     || new RegExp(`(>{1,2}|\\b(mv|cp)\\b[^;&|]*)\\s*["']?[^\\s"';&|]*${n}["']?\\s*($|[;&|)<\n])`).test(command);
 }
 
+/** Whether a shell command writes the cards, next.json or taken.json, itself (T562): a node/python write that names the
+ *  file, or sed -i, tee, sponge, a redirect, mv or cp with the file as its target. Stricter than writesBoard about which
+ *  file a tee or sed -i writes, so reading the cards through a pipe into tee elsewhere passes. */
+export function writesCards(command) {
+  for (const name of ["next.json", "taken.json"]) {
+    const n = name.replace(/[.]/g, "\\.");
+    if (!new RegExp(n).test(command)) continue;
+    // a script's write call whose target is the file: its path literal ('…/next.json', R+'next.json') or a name bound to it
+    const lit = `["'\`][^"'\`\\s]*\\b${n}["'\`]`;
+    const names = [...command.matchAll(new RegExp(`\\b([A-Za-z_$][\\w$]*)\\s*=\\s*(?:[\\w.$]+\\s*\\+\\s*)?${lit}`, "g"))].map(m => m[1]);
+    const target = `(?:[\\w.$]+\\s*\\+\\s*)?${lit}` + names.map(v => `|${v.replace(/[$]/g, "\\$")}\\b`).join("");
+    if (new RegExp(`\\b(writeFileSync|writeFile|writeJson|appendFileSync|outputFile)\\(\\s*(${target})|\\b(renameSync|copyFileSync|rename|copyFile)\\([^,()]*,\\s*(${target})|\\bopen\\(\\s*(${target})\\s*,\\s*["'][wa]|Path\\(\\s*(${target})\\s*\\)\\.write_`).test(command)) return name;
+    // the file as a shell word of its own (not the end of some quoted text), then the end of the command
+    const word = `(?:"[^"\\s]*\\b${n}"|'[^'\\s]*\\b${n}'|[^\\s"';&|<>()]*\\b${n})(?=\\s*($|[;&|)<>\\n#]|\\d>))`;
+    if (new RegExp(`(\\bsed\\s+(-\\w*\\s+)*(-\\w*i|--in-place)\\b|\\bperl\\s+(-\\w*\\s+)*-\\w*i|\\btee\\b|\\bsponge\\b)[^;&|\\n]*\\s${word}`).test(command)) return name;
+    if (new RegExp(`(>{1,2}|\\b(mv|cp)\\b[^;&|\\n]*\\s)\\s*${word}`).test(command)) return name;
+  }
+  return "";
+}
+/** A post to the board's /api/action that carries a model on a task: the designer's New task, by hand (T562). */
+export function postsPick(command) {
+  return /\/api\/action\b/.test(command) && /\b(curl|wget|fetch|https?|request)\b/.test(command)
+    && /\btask\b/.test(command) && /["'\\]*model["'\\]*\s*[:=]/.test(command);
+}
+export const PICK_BY_POST = `Don't post a task with a model to the board's /api/action: that is the designer's New task, and a card's model (Fable above all) is the designer's pick on the board (D-T562fable). ringmaster next add "<text>" [--model opus|sonnet|haiku] queues a card; ask the designer on the board for Fable.`;
+export const CARDS_BY_HAND = `Don't write next.json or taken.json by hand (a card's model is the designer's pick on the board, D-T562fable): ringmaster next add|take|hold|unhold|category|close|unqueue changes the queue and the taken cards. Reading them is fine.`;
+
 /** The PM's refusals for a hand write of the board file and of the release plan: a shell write's, and a file tool's
  *  with REPAIR added (T345). */
 export const BOARD_BY_HAND = `Don't write team-status.json by hand (a hand edit put objects in done and broke release tagged): ringmaster done --fix|--feature|--breaking "<line>" adds a done line of that kind, ringmaster status '{"<name>":"<now>"}' sets a now (--park <name> "<why>" parks a member). Reading it is fine.`;
@@ -666,12 +827,14 @@ export const RELEASES_BY_HAND = `Don't write releases.json by hand: ringmaster r
 export const REPAIR = "A repair no command does goes to the designer as a run item with the exact command.";
 const FILE_TOOLS = ["Edit", "Write", "MultiEdit"];
 /** Which of the two files a file tool call (Edit, Write, MultiEdit) writes (T345): "board" for the board file, by its
- *  basename as writesBoard reads it; "releases" for releases.json in the data folder; "" for anything else. */
+ *  basename as writesBoard reads it; "releases" for releases.json in the data folder; "cards" for next.json or
+ *  taken.json there (T562); "" for anything else. */
 export function editsBoardFile(tool, file, cwd = PROJECT, board = BOARD, data = DATA) {
   if (!FILE_TOOLS.includes(tool) || !file) return "";
   const f = path.resolve(cwd || PROJECT || "/", file);
   if (path.basename(f) === path.basename(board || "team-status.json")) return "board";
   if (path.basename(f) === "releases.json" && data && real(path.dirname(f)) === real(data)) return "releases";
+  if ((path.basename(f) === "next.json" || path.basename(f) === "taken.json") && data && real(path.dirname(f)) === real(data)) return "cards";
   return "";
 }
 
@@ -1174,9 +1337,12 @@ async function main() {
   }
   if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""))) return deny("board-by-hand", BOARD_BY_HAND);
   if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""), "releases.json")) return deny("releases-by-hand", RELEASES_BY_HAND);
+  if (input.tool_name === "Bash" && isPm && writesCards(String(t.command ?? ""))) return deny("cards-by-hand", CARDS_BY_HAND);
+  if (input.tool_name === "Bash" && isPm && postsPick(String(t.command ?? ""))) return deny("pick-by-post", PICK_BY_POST);
   if (isPm) {
     const which = editsBoardFile(input.tool_name, String(t.file_path ?? ""), input.cwd ?? "");
-    if (which) return deny(which === "board" ? "board-by-hand" : "releases-by-hand", `${which === "board" ? BOARD_BY_HAND : RELEASES_BY_HAND}\n${REPAIR}`);
+    const rule = { board: "board-by-hand", releases: "releases-by-hand", cards: "cards-by-hand" }[which];
+    if (rule) return deny(rule, `${{ board: BOARD_BY_HAND, releases: RELEASES_BY_HAND, cards: CARDS_BY_HAND }[which]}\n${REPAIR}`);
   }
   // T364: the PM's line as it can run (a pipe into tail cut off), else refused with the calls to send instead
   let fixed = null;
@@ -1211,6 +1377,12 @@ async function main() {
   }
   if (input.tool_name === "Bash" && !isPm && setsPmEnv(String(t.command ?? ""))) {
     return deny("sets-pm-env", "RINGMASTER_PM marks the PM's session; only the PM's own session has it. A member doesn't set it: what it gates (ringmaster codex go, ringmaster reviewed) is the PM's to run. Ask the PM (report.sh question).");
+  }
+  // T518: a member's own brief is the PM's (its `Bench: close-pc` line lets the member close the PC, heavy's closePcRefusal)
+  if (!isPm && process.env.RINGMASTER_ASKER !== "1" && memberMarked(input.cwd)) {
+    let brief = "";
+    try { brief = writesBrief(String(input.tool_name ?? ""), { ...t, cwd: input.cwd }); } catch { /* a line it can't parse passes: a deterrent, never a crash that skips the rules below */ }
+    if (brief) return deny("member-brief", `A brief is the PM's to change (${brief}): its lines (Settled, Touches, Bench: close-pc) are what the PM and the designer agreed. Reading it is fine, and your report goes in the tasks folder's reports/. If the brief is wrong or in your way, ask the PM (report.sh question).`);
   }
   if (input.tool_name === "Bash" && !isPm && process.env.RINGMASTER_ASKER !== "1" && memberMarked(input.cwd) && memberDone(String(t.command ?? ""))) {
     return deny("member-done", `ringmaster done is the PM's: it writes a line on the board's Done list (two members told to run it wrote stray lines, T428). Report your work with ${process.env.RINGMASTER_HARNESS || "~/.local/share/ringmaster"}/current/core/report.sh done "<what landed>", then send the PM the one line it prints.`);

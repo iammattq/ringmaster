@@ -153,33 +153,15 @@ describe("a Your work item's dialog: no Silence (T222: a decide, look, run or pa
   });
 });
 
+// T541: the board is the kanban (T540). A member's card there carries T570's holder line, not the box; the box is in
+// the member's dialog, its Silence row saying until when (the old shape's card, AgentFace, went with it)
 describe("on the board", () => {
-  const drawBoard = (s: unknown) => renderToStaticMarkup(createElement(board.Ly1Board, { board: new Proxy({}, { get: () => async () => "" }) as any, state: s as any, live: null, dark: true, onTheme: noop, updated: false }));
-  const card = (html: string, id: string) => { const i = html.indexOf(`data-id="${id}"`); return i < 0 ? "" : html.slice(i, html.indexOf("</article>", i)); };
-  it("a waiting member's card shows its box in place of the old line; one waiting on nothing shows none", () => {
-    const blockedLine = { kind: "blocked", text: "/w/eng4: the billing API is down", at };
-    const s = { ...fixture, inbox: { ...fixture.inbox, eng4: blockedLine }, waiting: { eng4: { kind: "blocked", text: "the billing API is down", at, key: `blocked:eng4:${at}` } } };
-    const html = drawBoard(s);
-    const eng4 = html.slice(html.indexOf("eng4"));
-    expect(eng4).toContain('data-wait="blocked"');
-    // the old red line is gone: the box carries it
-    expect(eng4.slice(0, eng4.indexOf("</article>"))).not.toContain('class="flag blocked"');
-    expect(card(html, "B3")).toContain("eng1");
-    expect(card(html, "B3")).not.toContain("data-wait=");
-  });
-  it("a card waiting on an item never says silenced, even with a silence stored on that item (T222); a blocked member's does", () => {
-    const until = new Date(Date.now() + 3_600_000).toISOString();
-    const s = { ...fixture, waiting: { eng1: { kind: "you", id: "D12", item: "Decide:D12", text: "Decide D12: Primary button colour" } }, silences: { "Decide:D12": until } };
-    expect(card(drawBoard(s), "B3")).toContain("data-wait=");
-    expect(card(drawBoard(s), "B3")).not.toContain("data-silenced");
-    const key = `blocked:eng1:${at}`;
-    const b = { ...fixture, waiting: { eng1: { kind: "blocked", text: "the billing API is down", at, key } }, silences: { [key]: until } };
-    expect(card(drawBoard(b), "B3")).toContain("data-silenced");
-  });
-  it("no waiting in the state (an older server): the old lines stay", () => {
-    const s = { ...fixture, inbox: { ...fixture.inbox, eng4: { kind: "blocked", text: "/w/eng4: down", at } } };
-    const html = drawBoard(s);
-    expect(html).not.toContain("data-wait=");
-    expect(html).toContain('class="flag blocked"');
+  const src = fs.readFileSync(new URL("../board/src/ly1/Board.tsx", import.meta.url), "utf8");
+  const kanban = fs.readFileSync(new URL("../board/src/ly1/shape/Kanban.tsx", import.meta.url), "utf8");
+  it("a waiting member's dialog shows its box; the kanban's card shows the holder line instead", () => {
+    expect(src).toContain("{shownAgent.wait && <WaitBox wait={shownAgent.wait} state={state} onOpenCard={openCard} />}");
+    expect(src).toMatch(/agentSilence && <SilenceActions key=\{agentSilence\} k=\{agentSilence\} until=\{state\.silences\?\.\[agentSilence\]\}/);
+    expect(kanban).not.toContain("WaitBox");
+    expect(kanban).toContain("<HolderLine code={c.card.id} />");
   });
 });

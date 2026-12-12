@@ -2,7 +2,7 @@
 // T44: release planning on the sample preview, against main's. AFTER is this branch's sample build, BEFORE main's; both
 // served as static files and opened with ?unreleased=12 and ?unreleased=23 (main ignores it). At 1440 and 402, dark and
 // light: Your work at 12 (the warning, with Not now) and at 23 (Not now still, T197; "Cut v0.4.0" beside it), its dialog open,
-// Releases' Upcoming (planned versions, kind marks), and the version tag on the Queued T6 and In progress eng1 cards.
+// and (T541: Releases' Upcoming went with the Releases page; Done's planned group is in test/board-kanban*) the version tag on the Queued T6 and In progress eng1 cards.
 // PASS/FAIL per check (AFTER only); captures into <out>/<name>-<label>-<mode>-<after|before>.png.
 // On the PC (a browser), through t44.sh:  node e2e/t44-check.mjs <out> <after dist> <before dist>
 import { chromium } from 'playwright-core';
@@ -129,21 +129,6 @@ try {
         if (kind === 'after') {
           const fit = await t6.evaluate(c => { const m = c.querySelector('.meta'); return m.scrollWidth <= m.clientWidth + 1; });
           check("the tag fits the Queued card's top line", fit);
-        }
-
-        // ---- Releases: Upcoming by planned version ----
-        await open('unreleased=12&tab=done');
-        await p.screenshot({ path: shot('completed-12'), fullPage: true });
-        if (kind === 'after') {
-          const v = await p.locator('h4[data-version]').evaluateAll(hs => hs.map(h => h.getAttribute('data-version') + ' ' + h.textContent));
-          check('Upcoming lists the planned versions v0.4.0 and v0.5.0', v.length === 2 && /^v0\.4\.0 v0\.4\.0planned· waits on B3, T6/.test(v[0]) && /^v0\.5\.0/.test(v[1]), v);
-          const kinds = await p.locator('[data-kind]').evaluateAll(ks => ks.map(k => k.getAttribute('data-kind')));
-          check(`…each of the 12 lines with its kind (${kinds.filter(k => k === 'fix').length} fixes)`, kinds.length === 12 && kinds.includes('fix') && kinds.includes('feature'), kinds);
-          await open('unreleased=23&tab=done');
-            await p.screenshot({ path: shot('completed-23'), fullPage: true });
-          const v23 = await p.locator('h4[data-version]').evaluateAll(hs => hs.map(h => h.textContent));
-          check('at 23: v0.4.0 ready to cut, then v0.5.0 and v0.6.0 planned; the breaking line marked', /ready to cut/.test(v23[0] ?? '') && v23.length === 3 && (await p.locator('[data-kind="breaking"]').count()) === 1, v23);
-          check('no sideways scroll', await p.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth + 1));
         }
         check('no page errors', errors.length === 0, errors);
         await ctx.close();

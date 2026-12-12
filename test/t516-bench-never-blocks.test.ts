@@ -9,7 +9,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-ignore
-import { acquire, BENCH_BUSY, BENCH_BUSY_MARK, closePcRefusal, holders, parseArgs, trySlot } from "../core/heavy.mjs";
+import { acquire, BENCH_BUSY, BENCH_BUSY_MARK, closePcRefusal, holders, mainBrief, parseArgs, trySlot } from "../core/heavy.mjs";
+// @ts-ignore
+import { briefFile } from "../core/self-review.mjs";
 import { slotLocks } from "./helpers/heavy-slots";
 
 describe("the PC's side: a bench waits for an empty PC (slotLockLines)", () => {
@@ -200,5 +202,22 @@ describe("closePcRefusal: a member's --close-pc needs its brief's Bench: close-p
     expect(await closePcRefusal({ closePc: true }, { branch: "t318-fps", member: true, briefOf, later: "" })).toBe("");
     expect(await closePcRefusal({ closePc: true }, { branch: "t9-speed", member: false, briefOf })).toBe("");
     expect(await closePcRefusal({}, { branch: "t9-speed", member: true, briefOf })).toBe("");
+  });
+  it("reads the brief from the main checkout's tasks folder only: the line, no line, no brief (T518)", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "t518-brief-"));
+    const tasks = path.join(root, "private", "tasks"), tree = path.join(root, "team", "eng1", "private", "tasks");
+    fs.mkdirSync(tasks, { recursive: true }); fs.mkdirSync(tree, { recursive: true });
+    fs.writeFileSync(path.join(tasks, "T318-fps.md"), "# T318\n\nBench: close-pc\n");
+    fs.writeFileSync(path.join(tasks, "T9-speed.md"), "# T9\n\nNo bench line.\n");
+    // a worktree's copy with the line is never read
+    fs.writeFileSync(path.join(tree, "T9-speed.md"), "# T9\n\nBench: close-pc\n");
+    try {
+      expect(mainBrief("T318", briefFile, tasks)).toContain("Bench: close-pc");
+      expect(mainBrief("T7", briefFile, tasks)).toBe("");
+      expect(mainBrief("T318", briefFile, "")).toBe("");
+      expect(await closePcRefusal({ closePc: true }, { branch: "t318-fps", member: true, tasks })).toBe("");
+      expect(await closePcRefusal({ closePc: true }, { branch: "t9-speed", member: true, tasks })).toContain("T9: none");
+      expect(await closePcRefusal({ closePc: true }, { branch: "t7-gone", member: true, tasks })).toContain("T7: none");
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 });

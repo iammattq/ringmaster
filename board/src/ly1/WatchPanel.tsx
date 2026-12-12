@@ -3,10 +3,18 @@
 // Esc or a tap outside closes it. It never scrolls sideways (T299): where the box is wide enough (a large screen, in
 // the dialog's 6xl width) the text is sized so all the pane's columns (160) fit; where it isn't (the phone), the lines
 // wrap. On the laptop, Open terminal attaches a real terminal to it.
+//
+// Watch on a card (T570: a card's holder line, or a hidden member's eye on its card): who has the card now on top (its
+// holder line), then the card's member's screen as above only while that member is working on it now (the card's holder
+// is its member, alive and running hidden), else the card's story (GET /api/story, core/board/holder.mjs cardStory):
+// newest first, each line at its local time. Read again on every state, so once the member reports done or exits the
+// panel turns to the story: never a finished member's screen.
 import { Button, Modal, RelativeTime } from '@levain/ui-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { onLaptop, openTerminal, screenOf, type Screen } from '../api';
+import type { BoardState, StoryLine } from '../../../core/types';
+import { onLaptop, openTerminal, screenOf, storyOf, type Screen } from '../api';
 import { cssOf, parseAnsi } from '../ansi';
+import { HolderWords, useHolder } from './shape/Kanban';
 
 export const WATCH_MS = 3000;
 /** The PM's name in the state's `hidden` and to GET /api/screen (T346; core/board/screen.mjs PM_WATCH). */
@@ -26,11 +34,76 @@ export function fitFont(width: number, cols: number, em: number): number | null 
   return px < FIT.min ? null : Math.min(px, FIT.max);
 }
 
-export function WatchPanel({ member, onClose }: { member: string | null; onClose: () => void }) {
+/** How often a card's story is read again while Watch shows it. */
+export const STORY_MS = 10_000;
+
+/** Whose screen Watch on `card` shows: its member's while it is working on the card now (the card's holder is its
+ *  member, alive and running hidden), else none (the card's story). */
+export function liveMember(card: string, state: Pick<BoardState, 'holders' | 'watch' | 'hidden'>): string | null {
+  const h = state.holders?.[card];
+  if (h?.kind !== 'member') return null;
+  return state.watch?.people?.[h.who]?.alive && state.hidden?.includes(h.who) ? h.who : null;
+}
+
+/** Watch: a hidden member's screen (`member`), or a card (`card`: its member's screen while it works on it, else its story). */
+export function WatchPanel({ member, card, state, onClose }: { member: string | null; card?: string | null; state?: Pick<BoardState, 'holders' | 'watch' | 'hidden'>; onClose: () => void }) {
+  const live = card && state ? liveMember(card, state) : null;
+  const title = card ? (live ? `${card} · ${live}'s screen` : `${card}'s story`) : member ? `${member}'s screen` : undefined;
   return (
-    <Modal isOpen={!!member} onClose={onClose} size="6xl" title={member ? `${member}'s screen` : undefined}>
-      {() => member && <WatchBody member={member} />}
+    <Modal isOpen={!!(member || card)} onClose={onClose} size={card && !live ? '2xl' : '6xl'} title={title}>
+      {() => card && state ? <CardWatch card={card} live={live} state={state} /> : member && <WatchBody member={member} />}
     </Modal>
+  );
+}
+
+/** Watch on a card: its holder's line, then its member's screen (`live`) or its story. */
+function CardWatch({ card, live, state }: { card: string; live: string | null; state: Pick<BoardState, 'holders'> }) {
+  const w = useHolder(card, state);
+  return (
+    <div className="space-y-sm" data-watch-card={card} data-watch-shows={live ? 'screen' : 'story'}>
+      {w && <p className="status-line kb-holder-top" data-holder={w.kind} data-red={w.red || undefined} title={w.text}><HolderWords w={w} /></p>}
+      {live ? <WatchBody member={live} /> : <StoryBody card={card} />}
+    </div>
+  );
+}
+
+/** A line's local time: "14:05" today, "Dec 6, 14:05" before. */
+export function storyTime(at: string, now = new Date()): string {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === now.toDateString() ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+}
+
+/** The card's story (GET /api/story): read when it opens and every STORY_MS while open; newest first, local times. */
+function StoryBody({ card }: { card: string }) {
+  const [story, setStory] = useState<StoryLine[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let stop = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      try { const lines = await storyOf(card); if (!stop) { setStory(lines); setError(''); } }
+      catch { if (!stop) setError("Can't reach the board"); }
+      if (!stop) timer = setTimeout(() => void tick(), STORY_MS);
+    };
+    void tick();
+    return () => { stop = true; clearTimeout(timer); };
+  }, [card]);
+  return (
+    <div data-story={card}>
+      {error && <p className="type-caption text-[var(--color-text-muted)]" data-story-error>{error}</p>}
+      {!story ? !error && <p className="type-caption text-[var(--color-text-muted)]">Reading its story…</p>
+        : !story.length ? <p className="type-caption text-[var(--color-text-muted)]" data-story-empty>Nothing on this card yet.</p>
+        : (
+          <ol className="story m-0 max-h-[65dvh] list-none overflow-y-auto p-0" aria-label={`${card}'s story, newest first`}>
+            {story.map((l, i) => (
+              <li key={i} className="story-line" data-by={l.by}>
+                <time dateTime={l.at} className="story-time">{storyTime(l.at)}</time>
+                <span className="story-text">{l.text}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+    </div>
   );
 }
 

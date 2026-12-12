@@ -6,7 +6,7 @@ import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it } from "vitest";
 import { clipLength, VideoThumb } from "../board/src/VideoThumb";
-import { imagesWord, labelOf, Thumbs } from "../board/src/ly1/TodoDialog";
+import { labelOf, Thumbs } from "../board/src/ly1/TodoDialog";
 import { isRecording, refusal } from "../board/src/api";
 import { pictureLabel } from "../board/src/items";
 
@@ -37,11 +37,7 @@ describe("a recording's thumbnail (T229)", () => {
 });
 
 describe("the attachments' words (T229)", () => {
-  it("counts recordings apart", () => {
-    expect(imagesWord(["a.png", "b.mov"])).toBe("1 image, 1 recording");
-    expect(imagesWord(["a.png", "b.png"])).toBe("2 images");
-    expect(imagesWord(["a.webm", "b.mp4"])).toBe("2 recordings");
-    expect(imagesWord(3)).toBe("3 images");
+  it("labels each attachment by its kind and number", () => {
     expect(labelOf(["a.png", "b.mov", "c.png"], 2)).toBe("Image 2");
   });
   it("an origin numbers its recordings, as its screenshots", () => {

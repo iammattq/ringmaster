@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 // T446: a member compacting its conversation (the watchdog's "compacting") reads "Compacting its conversation" on its
-// card, working, as a plain line: no Waiting for box. A real permission prompt still reads Waiting for you.
+// card, working, as a plain line: no Waiting for box. A real permission prompt still reads as one, waiting on you.
+// T541: the card is the kanban's (StartedFace with its member: MemberLine), the old shape's AgentFace gone.
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { waitOf, waitsOf } from "../core/board/waiting.mjs";
-import { agentOf, agentStatus, agentWord, AgentDetails, AgentFace } from "../board/src/ly1/faces";
+import { agentOf, agentStatus, agentWord, AgentDetails, StartedFace } from "../board/src/ly1/faces";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -30,6 +31,7 @@ describe("the card", () => {
     host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   });
   afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); });
+  const card = (a: ReturnType<typeof agentOf>, s: object) => createElement(StartedFace, { t: { id: "T269", text: "the bake" }, chip: null, state: s as never, member: { a } });
   const render = async (el: ReturnType<typeof createElement>) => { await act(async () => { root.render(el); }); return host.textContent ?? ""; };
 
   it("compacting: a plain line, working, not waiting on you", async () => {
@@ -38,10 +40,9 @@ describe("the card", () => {
     expect(a.compacting).toBe(true);
     expect(agentStatus(a)).toBe("active");
     expect(agentWord(a)).toBe("Compacting its conversation");
-    const text = await render(createElement(AgentFace, { a, state: s }));
-    expect(host.querySelector("[data-compacting]")?.textContent).toBe("Compacting its conversation");
-    expect(host.querySelector("[data-hold-box]")).toBeNull();
-    expect(text).not.toContain("Waiting for");
+    const text = await render(card(a, s));
+    expect(host.querySelector('[data-status-line="compacting"]')?.textContent).toContain("eng3 · Compacting its conversation");
+    expect(host.querySelector('[data-status-line="you"]')).toBeNull();
     expect(text).not.toContain("permission prompt");
     expect(await render(createElement(AgentDetails, { a }))).toContain("StatusCompacting its conversation");
   });
@@ -51,9 +52,8 @@ describe("the card", () => {
     expect(a.waiting).toBe(true);
     expect(a.compacting).toBe(false);
     expect(agentStatus(a)).toBe("you");
-    const text = await render(createElement(AgentFace, { a, state: s }));
-    expect(host.querySelector("[data-compacting]")).toBeNull();
-    expect(text).toContain("Waiting for");
-    expect(text).toContain("A permission prompt in its window");
+    await render(card(a, s));
+    expect(host.querySelector('[data-status-line="compacting"]')).toBeNull();
+    expect(host.querySelector('[data-status-line="you"]')?.textContent).toContain("At a permission prompt");
   });
 });

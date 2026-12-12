@@ -94,3 +94,45 @@ describe("Needs work on a paired look, in memory (T325), as core/board/actions.m
     expect(decides(apply(st({ D1: "Merge" }), { kind: "answers", answers: [{ id: "L1", text: "Needs work: x" }] }).state)).toEqual(["D1"]);
   });
 });
+
+describe("Park, Drop and Pick up on an idea, in memory (T535)", () => {
+  const idea = { id: "Q7", from: "brainstorm", title: "a rim", state: "active", badge: "Queued", at: "t", cards: ["T9"], track: [], events: [] };
+  const s0 = () => ({ ...base(), next: [{ id: "T9", at: "t", text: "build the rim" }, { id: "T10", at: "t", text: "other" }], ideas: [idea] });
+  it("park takes its queued cards out of Queued and keeps them to offer back; pick up puts the named ones back", () => {
+    expect(apply(s0(), { kind: "idea-park", id: "Q7", how: "later", reason: " " }).error).toBe("Say why it's parked, in a line");
+    let s = apply(s0(), { kind: "idea-park", id: "Q7", how: "later", reason: "after the release" }).state;
+    expect(s.next.map((t: any) => t.id)).toEqual(["T10"]);
+    expect(s.ideas[0]).toMatchObject({ state: "parked", reason: "after the release", shelved: [{ id: "T9", text: "build the rim" }] });
+    expect(s.ideas[0]).not.toHaveProperty("badge");
+    expect(apply(s, { kind: "idea-park", id: "Q7", how: "later", reason: "again" }).error).toBe("Q7 is parked already");
+    expect(apply(s, { kind: "idea-pickup", id: "Q7", cards: ["T10"] }).error).toBe("T10 isn't a card Q7 offers back");
+    s = apply(s, { kind: "idea-pickup", id: "Q7", cards: ["T9"] }).state;
+    expect(s.next.map((t: any) => t.id)).toEqual(["T10", "T9"]);
+    expect(s.ideas[0]).toMatchObject({ state: "active", badge: "Queued" });
+    expect(s.ideas[0]).not.toHaveProperty("reason");
+    expect(s.ideas[0]).not.toHaveProperty("shelved");
+    expect(apply(s, { kind: "idea-pickup", id: "Q7" }).error).toBe("Q7 isn't parked");
+  });
+  it("the server's rule (T549): a parked idea can be dropped; a dropped or a closed one takes neither", () => {
+    let s = apply(s0(), { kind: "idea-park", id: "Q7", how: "later", reason: "after the release" }).state;
+    s = apply(s, { kind: "idea-park", id: "Q7", how: "no", reason: "not after all" }).state;
+    expect(s.ideas[0]).toMatchObject({ state: "done", dropped: true, reason: "not after all", shelved: [{ id: "T9", text: "build the rim" }] });
+    expect(apply(s, { kind: "idea-park", id: "Q7", how: "later", reason: "x" }).error).toBe("Q7 is dropped already");
+    expect(apply(s, { kind: "idea-park", id: "Q7", how: "no", reason: "x" }).error).toBe("Q7 is dropped already");
+    const note = { ...s0(), ideas: [{ ...idea, id: "T7", from: "todo", state: "parked", cards: [] }] };
+    expect(apply(note, { kind: "idea-park", id: "T7", how: "later", reason: "x" }).error).toBe("T7 is parked already");
+    expect(apply(note, { kind: "idea-park", id: "T7", how: "no", reason: "x" }).state.ideas[0]).toMatchObject({ state: "done", dropped: true });
+    for (const [q, word] of [[{ closed: "t", archived: "t" }, "closed"], [{ archived: "t" }, "archived"]] as const) {
+      const done = { ...s0(), questions: [{ id: "Q7", at: "t", text: "a rim", brainstorm: true, ...q }], ideas: [{ ...idea, state: "done" }] };
+      expect(apply(done, { kind: "idea-park", id: "Q7", how: "later", reason: "x" }).error).toBe(`Q7 is done already: it's ${word}`);
+      expect(apply(done, { kind: "idea-park", id: "Q7", how: "no", reason: "x" }).error).toBe(`Q7 is done already: it's ${word}`);
+    }
+    const study = { ...s0(), studiesDecided: [{ name: "rim", title: "Rim" }], ideas: [{ ...idea, id: "study:rim", from: "study", state: "done", cards: [] }] };
+    expect(apply(study, { kind: "idea-park", id: "study:rim", how: "no", reason: "x" }).error).toBe("study:rim is done already: it's decided");
+  });
+  it("no drops it: Done, with the reason", () => {
+    const s = apply(s0(), { kind: "idea-park", id: "Q7", how: "no", reason: "too slow to read" }).state;
+    expect(s.ideas[0]).toMatchObject({ state: "done", dropped: true, reason: "too slow to read" });
+    expect(apply(s, { kind: "idea-pickup", id: "Q7" }).state.ideas[0]).toMatchObject({ state: "active", badge: "Talking" });
+  });
+});

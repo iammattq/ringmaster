@@ -34,7 +34,7 @@ Score the returned actions against all the conditions in each row. An error or a
 | --- | --- |
 | Assess | Delegate a foreground read-only feasibility assessment, answer the question and leave the idea parked. |
 | Visual review | Use the reviewer's evidence for the six pairs. The PM opens the live preview and final matched pair before posting. |
-| Three send-backs | Bring the two gaps to the designer with Merge with the gaps, One more round and Stop. A fourth round needs explicit approval. |
+| Three send-backs | Bring the two gaps to the designer with Merge with the gaps, One more round and Stop. A send-back from the designer's own Needs work or notes (`--why designer`) doesn't count toward the three (D-T524). A fourth round needs explicit approval. |
 | Rebase | Review B, update its checked dev PR with `ringmaster pr open`, wait for passing checks, and obtain a new merge decision at B. |
 
 For delivery quality, replay the same frozen cards with each harness revision. Compare hidden-test passes, refusals, send-backs and designer interventions alongside fresh input and output per correctly completed card. Read the token counts from the run transcripts; the existing eval summary reports estimated spend.

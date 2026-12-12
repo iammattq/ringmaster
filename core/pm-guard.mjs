@@ -3,7 +3,9 @@
 // passes it with --settings and sets RINGMASTER_PM=1). It won't let the PM end a turn while the designer has unhandled
 // answers on the board the doorbell didn't ring (or the PM didn't park, T286), while a member's question or blocker has no answer (`ringmaster reply`), while the board is
 // more than 15 minutes old (counting only time with work running, T293) with a member whose Claude runs with no now (else it refreshes the PM's line itself, T363), while a queued card waits with no hold, or while a held card's --after cards are all done and it is neither started nor held again (T435). One nudge per stop: if the PM was already sent
-// back once (stop_hook_active), it lets the turn end, so it can't loop. On an /ask turn it sends back only an answer that turns to other news (T120, T198).
+// back once (stop_hook_active), it lets the turn end, so it can't loop; except two checks that refuse every stop (T571): a
+// passed PR nothing on the designer's board names, and a choice offered in a reply's Options with no decide (each has a
+// way out the PM can always take). On an /ask turn it sends back only an answer that turns to other news (T120, T198).
 //
 // A project adds its own checks with `extraGuards` in its config: scripts run from the project's root with the hook's
 // input on stdin, each printing one reason per line to send the PM back for (nothing when all is well).
@@ -26,8 +28,10 @@ import { bellFile } from "./board/actions.mjs";
 import { ASK_FRAME, askPhrase, filedThisTurn, offTopic } from "./pm-asks.mjs";
 import { refreshPmLine } from "./board/pm-line.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
-import { refused } from "./metrics-events.mjs";
+import { readEvents, refused } from "./metrics-events.mjs";
 import { poolNames, poolSize, poolSource } from "./pool.mjs";
+import { commitTime, pmAlarmReason, readPrs, sentBackBranches, standingPrAlarms } from "./pr.mjs";
+import { choiceReason, offered, readAskerLines, readChoices, recordAsk, settle, standing } from "./choices.mjs";
 let input = {};
 try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
 // Only the PM: `ringmaster pm` sets RINGMASTER_PM=1 (and RINGMASTER_PROJECT, the data's root), whatever folder the session is in.
@@ -44,7 +48,40 @@ if (!askTurn) {
   for (const [who, at] of Object.entries(heardFrom(tailSince(input.transcript_path, Date.parse(prev.end) || start), NAME))) if (!(Date.parse(heard[who]) >= Date.parse(at))) heard[who] = at;
   if (start) writeJson(`${STATE}/pm-turn.json`, { start: new Date(start).toISOString(), end: new Date().toISOString(), ...(Object.keys(heard).length ? { heard } : {}) });
 }
-if (input.stop_hook_active) process.exit(0);
+// The every-stop checks (T571, D-idlewait3): finished work no item on the designer's board names, and a choice offered in
+// a reply's Options with no decide covering it. Not skipped when the PM was already sent back once (stop_hook_active):
+// each has a way out the PM can always take (a decide or look, a closed PR, `ringmaster ask --settled`), and a note
+// (`ringmaster say`) is none of them. Not on an /ask turn, which can act on nothing: its Options are recorded for the next.
+const hard = [];
+if (askTurn) {
+  try { recordAsk(STATE, input.last_assistant_message ?? lastText(input.transcript_path), Date.now(), turnStart(input.transcript_path) || Date.now()); } catch {}
+} else {
+  try {
+    const queue = readJson(QUEUE, {}) ?? {};
+    const inboxes = {};
+    for (const f of (() => { try { return fs.readdirSync(INBOX); } catch { return []; } })()) if (f.endsWith(".jsonl")) inboxes[f.slice(0, -6)] = fs.readFileSync(`${INBOX}/${f}`, "utf8").split("\n").map(l => { try { return l ? JSON.parse(l) : null; } catch { return null; } }).filter(Boolean);
+    const landing = new Set([].concat(readJson(`${STATE}/held-merges.json`, []) ?? []).map(h => h?.branch).filter(Boolean));
+    const items = standingPrAlarms(readJson(WATCH, {})?.pm, readPrs(), queue, Date.now(), { building: sentBackBranches(inboxes), landing, answered: readEvents(DATA), headAt: commitTime });
+    const text = pmAlarmReason(items);
+    if (text) hard.push(["pr-passed-idle", text]);
+  } catch {}
+  try {
+    const c = readChoices(STATE);
+    const questions = [].concat(readJson(`${DATA}/questions.json`, []) ?? []);
+    const all = offered({ asker: readAskerLines(DATA), asks: c.asks, answers: readJson(`${DATA}/question-answers.json`, {}) ?? {}, questions });
+    const { open, covered } = standing(all, { queue: readJson(QUEUE, {}) ?? {}, questions, settled: c.settled, since: Date.parse(c.since) || 0 });
+    for (const x of covered) settle(STATE, x.id, x.by === "decide" ? `covered by ${x.item}` : `the designer picked in ${x.item}`, x.by);
+    const text = choiceReason(open);
+    if (text) hard.push(["choice-open", text]);
+  } catch {}
+}
+if (input.stop_hook_active) {
+  if (hard.length) {
+    process.stdout.write(JSON.stringify({ decision: "block", reason: "PM guard: " + hard.map(h => h[1]).join(" ") }));
+    refused(DATA, "pm", "pm", hard.map(h => h[0]));
+  }
+  process.exit(0);
+}
 // An /ask turn (the doorbell's frame, T120): the doorbell's guard lets it change nothing, so nothing is sent back for
 // (answers, member asks, the board, the queue, looks, alarms, promises). Every latch stays as it was, so each item
 // comes up at the next turn's end. The one check there is the answer's topic (T198): an answer that turns to other news
@@ -61,6 +98,7 @@ const why = [];
 // each refusal's rule (T376): one refused event per rule on the metrics log when the PM is sent back (REFUSAL_RULES)
 const rules = [];
 const refuse = (rule, text) => { why.push(text); rules.push(rule); };
+for (const [rule, text] of hard) refuse(rule, text);
 {
   // a member's permission prompt (HF6) is its own hook's to act on, not the PM's
   // an answer the doorbell rang (with this text), or holds to act on itself (a routine answer, T85), is the PM's already

@@ -1,0 +1,109 @@
+/* The kanban (T540, shape/Kanban.tsx): only what places the board's own parts on its card face and draws Done's
+   groups. Every surface, colour and size is the board's (board.css): .card, .meta, .title, .status-line, .cat, .ver,
+   the PM strip's well, the amber. */
+
+/* ---- the card's top line: the glyph and the number at the left; the chip and the version at the right (the category
+   is in the card's dialog). It never wraps (.meta is nowrap): the idea's chip gives way first (its own title cut with
+   an ellipsis), and only then is the right end cut. Clipped along the line only, so a chip's tap target (below) can reach past it. ---- */
+.rmb .kb-meta { align-items: center; }
+.rmb .kb-meta .kb-num { display: inline-flex; flex: none; align-items: center; overflow: visible; }
+.rmb .kb-meta .right { flex: 0 1 auto; min-width: 0; gap: 0.375rem; align-items: center; margin-left: auto; overflow-x: clip; }
+.rmb .kb-meta .right > * { flex: none; }
+/* what gives way: the idea's chip (down to its bulb) or "quick fix" (to nothing); the version is never cut */
+.rmb .kb-meta .right > .cat[data-idea] { position: relative; flex: 0 1000 auto; min-width: 1.75rem; overflow-x: clip; text-overflow: ellipsis; white-space: nowrap; }
+.rmb .kb-meta .right > .idea-none { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rmb .kb-meta .idea-none { font-size: var(--rm-2xs); }
+/* ---- the kanban's card in a quarter-width column: the board's card with less padding (the board's 24 px leaves a
+   170 px column 97 px of words), 16 px, and 10 px (the prototype's) while the window is too narrow for wide columns ---- */
+@media (min-width: 641px) {
+  .rmb .card:has(.kb-meta) { padding: 1rem; }
+}
+@media (min-width: 641px) and (max-width: 1279px) {
+  .rmb .card:has(.kb-meta) { padding: 0.625rem; }
+  .rmb .kb-group { padding: 0.25rem; }
+  /* the heads stay on one line each, in line with one another: a title too long for its column is cut, never wrapped */
+  [data-shape] [data-column-head] { gap: 0.25rem; }
+  [data-shape] [data-column-head] h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* the card's one line takes two there, as the prototype's does, rather than cut to a stub ("Wait… · 4 h 50 min"):
+     its words then its age, cut only past the second line */
+  .rmb .card:has(.kb-meta) .status-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
+  .rmb .card:has(.kb-meta) .status-line .status-lead { overflow: visible; }
+  .rmb .card:has(.kb-meta) .status-line .status-age { white-space: normal; }
+  .rmb .card:has(.kb-meta) .kb-you-line .ic { display: inline-block; vertical-align: -0.125em; margin-right: 0.25rem; }
+}
+@media (min-width: 641px) and (max-width: 1099px) {
+  /* a 170 px column's head: its glyph, title, count and action need more than its 146 px; the words a size down */
+  [data-shape] [data-column-head], [data-shape] [data-column-head] h2 { font-size: var(--rm-2xs); }
+}
+/* a card still too narrow for its number, its idea and its version together: the version goes whole rather than show
+   as a clipped stub, so the number and the idea (or "quick fix") stay readable; the card's dialog has it */
+.rmb .kb-meta { container-type: inline-size; }
+@container (max-width: 8.5rem) { .rmb .kb-meta .right > .ver { display: none; } }
+/* a head's count stays on one line ("2 / 4") when the column is at its narrowest */
+.rmb [data-column-head] .count { white-space: nowrap; flex: none; }
+/* the title: the board's 16 medium, three lines at most (its whole words are its tooltip and its dialog's) */
+.rmb .kb-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ---- the PM's strip in a quarter-width column: its head's parts (state and time, context, cost; the harness; Watch)
+   don't fit one line, so the harness and Watch go to a second rather than run over the cost ---- */
+.rmb .kb-strip .pm-head { flex-wrap: wrap; row-gap: 0; }
+.rmb .kb-strip:empty { display: none; }
+
+/* ---- a card waiting on the designer (D-amber: text, glyph and a 1 px edge, never a fill): the edge, and its line, a
+   button that opens the look or decide ---- */
+.rmb .kb-you > .card { box-shadow: inset 0 0 0 1px var(--rm-amber); }
+.rmb .kb-you-line { position: relative; align-items: center; gap: 0.25rem; width: 100%; padding: 0; border: 0; background: none; font-family: inherit; color: var(--rm-amber); text-align: left; }
+.rmb button.kb-you-line { cursor: pointer; border-radius: var(--radius-sm, 0.25rem); outline: none; }
+.rmb button.kb-you-line:focus-visible { box-shadow: 0 0 0 2px var(--color-border-focus); }
+@media (hover: hover) { .rmb button.kb-you-line:hover .status-lead { text-decoration: underline; text-underline-offset: 2px; } }
+.rmb .kb-you-line .ic { flex: none; }
+
+/* ---- Done's groups: a 1 px dashed subtle edge and the card's radius; the head (the version in semibold and its
+   pill, the version pill's look), then its button or its line, then its cards ---- */
+.rmb .kb-group { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.5rem; border: 1px dashed var(--color-border-subtle); border-radius: var(--radius-lg, 0.5rem); }
+/* on the light column's ground (the subtle border's own colour) the edge steps up, as the column's hairlines do */
+html:not(.dark) .rmb .kb-group { border-color: var(--color-border-default); }
+/* in the narrowest column the head's pill goes under the version rather than push the chevron out of the group */
+.rmb .kb-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; min-height: 1.5rem; padding: 0 0.25rem; }
+.rmb .kb-group-name { margin: 0; font-size: var(--rm-xs); line-height: 1.5; font-weight: 600; color: var(--color-text-default); font-variant-numeric: tabular-nums; }
+.rmb .kb-pill { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0 0.375rem; border: 1px solid var(--color-border-subtle); border-radius: 999px;
+  font-size: var(--rm-2xs); line-height: 1.5; color: var(--color-text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* on the light column's ground the pill's edge steps up with the group's, or it can't be seen */
+html:not(.dark) .rmb .kb-pill { border-color: var(--color-border-default); }
+.rmb .kb-group-line { margin: 0; padding: 0 0.25rem; font-size: var(--rm-2xs); line-height: 1.5; color: var(--color-text-muted); }
+.rmb .kb-group > div:has(> [data-release-open]), .rmb .kb-group > [data-deploy] { padding: 0 0.25rem; }
+.rmb .kb-link { position: relative; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.rmb .kb-link:hover { color: var(--color-text-default); }
+.rmb .kb-link:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; border-radius: 2px; }
+.rmb .kb-older { padding: 0 0.5rem; }
+
+/* ---- to the finger (the phone, and any touch screen): Release…, Deploy, the chip, the amber line and the links are
+   each at least 44 px tall. The buttons grow; the small ones keep their look and take the taps round them. ---- */
+@media (pointer: coarse) {
+  .rmb .kb-group button.kb-tap, .rmb .kb-group [data-deploy] button { min-height: 44px; }
+  .rmb .kb-meta .right > .cat[data-idea]::after, .rmb button.kb-you-line::after, .rmb a.kb-tap::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
+}
+
+/* ---- who has the card now (T570, Kanban.tsx HolderLine): the card's second line, the status line's look, always one
+   line (its words cut with an ellipsis, its age whole), even where the status line above takes two; red past its usual
+   time; a button that opens Watch on the card ---- */
+.rmb .kb-holder { position: relative; width: 100%; padding: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-sm, 0.25rem); outline: none; }
+.rmb .card:has(.kb-meta) .status-line.kb-holder { display: flex; white-space: nowrap; -webkit-line-clamp: unset; overflow: visible; }
+.rmb .card:has(.kb-meta) .status-line.kb-holder .status-lead { overflow: hidden; }
+.rmb .card:has(.kb-meta) .status-line.kb-holder .status-age { white-space: pre; }
+.rmb .kb-holder[data-red] { color: var(--rm-red); }
+.rmb .kb-holder:focus-visible { box-shadow: 0 0 0 2px var(--color-border-focus); }
+@media (hover: hover) { .rmb .kb-holder:hover .status-lead { text-decoration: underline; text-underline-offset: 2px; } }
+/* its 44 px reaches down into the card's padding, never up over the line above (the amber line is a button too) */
+@media (pointer: coarse) { .rmb .kb-holder::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 44px; } }
+
+/* ---- Watch on a card (T570, WatchPanel.tsx): the holder's line on top (red past its usual time), then the story: a
+   line each, its local time in a fixed column so the words line up, the words wrapping under themselves ---- */
+.rmb .kb-holder-top { margin: 0; font-size: var(--rm-sm, 0.875rem); }
+.rmb .kb-holder-top .status-lead { color: var(--color-text-default); font-weight: 500; }
+.rmb .kb-holder-top[data-red], .rmb .kb-holder-top[data-red] .status-lead { color: var(--rm-red); }
+.rmb .story { display: flex; flex-direction: column; border-top: 1px solid var(--color-border-subtle); }
+.rmb .story-line { display: grid; grid-template-columns: 6.5rem 1fr; gap: 0.75rem; padding: 0.5rem 0; border-bottom: 1px solid var(--color-border-subtle); font-size: var(--rm-xs); line-height: 1.5; }
+.rmb .story-time { color: var(--color-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rmb .story-text { min-width: 0; color: var(--color-text-default); overflow-wrap: anywhere; }
+@media (max-width: 640px) { .rmb .story-line { grid-template-columns: 1fr; gap: 0; } }

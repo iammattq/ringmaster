@@ -40,19 +40,21 @@ describe("the board's skill (T377)", () => {
     for (const l of links) expect(fs.existsSync(`${ROOT}/${l}`), l).toBe(true);
   });
 
-  it("names the board's columns, tabs and the add menu's items as the board does", () => {
-    const board = fs.readFileSync(`${ROOT}/board/src/ly1/Board.tsx`, "utf8");
-    // T406 step 3: the left column's head is LEFT_TITLE
-    expect(board).toContain("export const LEFT_TITLE = 'Ideas';");
-    for (const c of ["Ideas", "Queued", "In progress"]) {
-      if (c !== "Ideas") expect(board).toContain(`title: '${c}'`);
-      expect(text).toContain(`**${c}**`);
-    }
+  it("names the board's views, columns and the add menu's items as the board does", () => {
+    // T541: the new shape's columns (Kanban.tsx) and Idea view's panes (ideaColumns.tsx)
+    const kanban = fs.readFileSync(`${ROOT}/board/src/ly1/shape/Kanban.tsx`, "utf8");
+    for (const c of ["Queued", "In progress", "In review", "Done"]) { expect(kanban).toContain(`title: '${c}'`); expect(text).toContain(`**${c}**`); }
+    const panes = fs.readFileSync(`${ROOT}/board/src/ly1/shape/ideaColumns.tsx`, "utf8");
+    expect(panes).toContain("export const IDEAS = 'Ideas', CHAT = 'Chat', TRACK = 'Where it is';");
+    for (const c of ["Ideas", "Chat", "Where it is"]) expect(text).toContain(`**${c}**`);
+    // the header's tabs (pageTitle.ts VIEW_NAMES); no Work board or Releases tab
     const tabs = fs.readFileSync(`${ROOT}/board/src/ly1/pageTitle.ts`, "utf8");
-    for (const t of ["Work board", "Releases", "Metrics"]) { expect(tabs).toContain(`'${t}'`); expect(text).toContain(`**${t}**`); }
+    for (const t of ["Idea", "Project", "Metrics"]) { expect(tabs).toContain(`'${t}'`); expect(text).toContain(`**${t}**`); }
+    for (const gone of ["Work board", "Releases tab", "**Releases**", "Later**", "Brainstorms"]) expect(text).not.toContain(gone);
     const add = fs.readFileSync(`${ROOT}/board/src/ly1/AddMenu.tsx`, "utf8");
-    // T482: the + window's tabs
-    for (const a of ["Ask", "Task", "Idea"]) { expect(add).toContain(`label: '${a}'`); expect(text).toContain(`**${a}**`); }
+    // T482, T538: the + window's tabs, Task then Ask
+    expect(add).toContain("export type Tab = 'task' | 'question';");
+    for (const a of ["Ask", "Task"]) { expect(add).toContain(`label: '${a}'`); expect(text).toContain(`**${a}**`); }
   });
 });
 

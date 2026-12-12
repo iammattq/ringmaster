@@ -25,7 +25,13 @@
 //                                                 Cut waits on a Mac run on the dev repo first (postCut); the check-in
 //                                                 posts it when that run passes, and tells the PM when it fails
 //   ringmaster release tagged <v>                once the tag exists: mark <v> tagged, write its metrics snapshot (T181), add its release line to done,
-//                                                 take "Cut <v>" and its answer off Your work
+//                                                 take "Cut <v>" and its answer off Your work; its notes go in the
+//                                                 knowledge base (T536, writeNotes: knowledge/releases/<v>.md and the
+//                                                 index; a second run rewrites the same file)
+//   ringmaster release notes <v> [<project>]     <v>'s notes file written again from the record (after a done line was reworded)
+//   ringmaster release notes --backfill [<project>]   a notes file for each tagged version in the plan that has none,
+//                                                 then the index; prints what it wrote, and the versions with no lines
+//                                                 on record (their file says so)
 //   ringmaster release redate <v> [--with-next]  tagged <v>'s `at` from its tag (T347), its PM-cost window banked again
 //                                                 and metrics/<v>.json rewritten; --with-next: the next tagged version
 //                                                 too, whose window starts at <v>'s `at`; without it, a stale next is named
@@ -64,6 +70,8 @@ import { projectPaths } from "./paths.mjs";
 import { taskIds } from "./stats.mjs";
 import { tidy } from "./status.mjs";
 import { evalOffer } from "./eval/score.mjs";
+import { indexOf as notesIndex, notesOf as notesText } from "./release-notes.mjs";
+import { notedVersions, saveNotes } from "./knowledge.mjs";
 
 /** How many features and fixes fill a planned version (D318). */
 export const FILL = 10;
@@ -421,6 +429,39 @@ export function notesOf(v, lines) {
   const part = (k, label) => { const ls = mine.filter(l => kindOf(l.text) === k).map(l => l.text.replace(/^\s*(Fix|Breaking):\s*/i, "")); return ls.length ? `${label}: ${ls.join("; ")}` : ""; };
   return [part("breaking", "Breaking"), part("feature", "Features"), part("fix", "Fixes")].filter(Boolean).join("\n") || v.version;
 }
+/**
+ * Tagged version `v`'s done lines for its notes (T536), oldest first, as text: the lines Completed places in it
+ * (`lines`: Completed's, placed, newest first; by its release line or its merge, as the board's Releases showed them);
+ * with none, its plan items' own lines. Release lines, version bumps and closed windows are never among them.
+ */
+export function versionLines(v, lines) {
+  const work = lines.filter(l => !notWork(l.text) && !windowClosed(l.text));
+  const placed = work.filter(l => l.release === v.version);
+  return (placed.length ? placed : work.filter(l => v.items.some(i => owns(i, l)))).map(l => l.text).reverse();
+}
+/**
+ * Release notes into the knowledge base (T536): knowledge/releases/<version>.md for each of `versions` (tagged
+ * versions of `plan`), and knowledge/releases/index.md over every tagged version that has a file once these are
+ * written. Where and how they're committed is saveNotes's (core/knowledge.mjs: private in the data folder; public on a
+ * branch of their own, merged on the designer's Release, D-T536pub). Returns { wrote: [{ version, count }], empty:
+ * [versions with no lines on record], files, commit, lines }.
+ */
+export function writeNotes(p, plan, lines, versions, deps = {}) {
+  const tagged = plan.filter(v => v.status === "tagged" && parse(v.version)).sort((a, b) => cmp(a.version, b.version));
+  const missing = versions.filter(n => !tagged.some(v => v.version === n));
+  if (missing.length) throw new Error(`${missing.join(", ")} ${missing.length === 1 ? "isn't a tagged version" : "aren't tagged versions"} in the plan: only a released version has notes`);
+  const of = (v) => ({ version: v.version, at: v.at ?? null, lines: versionLines(v, lines), since: tagged[tagged.indexOf(v) - 1]?.version ?? null });
+  const mine = tagged.filter(v => versions.includes(v.version)).map(of);
+  const have = new Set([...notedVersions(p), ...versions]);
+  const files = [
+    ...mine.map(e => ({ name: `${e.version}.md`, text: notesText(e.version, e.lines, { since: e.since, at: e.at, timeZone: deps.timeZone }) })),
+    { name: "index.md", text: notesIndex(tagged.filter(v => have.has(v.version)).map(of), { timeZone: deps.timeZone }) },
+  ];
+  const msg = mine.length === 1 ? `Release notes: ${mine[0].version}` : `Release notes: ${mine.length} versions`;
+  const r = saveNotes(p, files, { versions: mine.map(e => e.version), msg }, deps);
+  return { ...r, wrote: mine.map(e => ({ version: e.version, count: e.lines.length })), empty: mine.filter(e => !e.lines.length).map(e => e.version) };
+}
+
 /** A version's deploy command (T170): the config's `deploy` with {tag} ("v0.11.0") and {version} ("0.11.0") filled in. */
 export const fillDeploy = (cmd, tag) => String(cmd).replaceAll("{tag}", vname(tag)).replaceAll("{version}", vname(tag).slice(1));
 const DEPLOY_KEYS = ["deployedAt", "deploying", "deployFailed"];
@@ -658,9 +699,13 @@ const headWords = (v) => `no commit on main names ${v.version}'s items: ${v.mac?
 /* ---------------- the CLI ---------------- */
 
 async function main() {
-  const { needProject, PROJECT, STATE } = await import("./paths.mjs");
-  needProject();
-  const p = projectPaths(PROJECT);
+  const { needProject, PROJECT, STATE, MACHINE_FILE } = await import("./paths.mjs");
+  // `release notes … [<project>]` (T536) names a registered project, as `concept save` does; else the one here
+  const named = process.argv[2] === "notes" ? process.argv.slice(3).find(a => !a.startsWith("--") && !vname(a)) : undefined;
+  const other = named ? (readJson(MACHINE_FILE, {}).projects ?? []).map(r => projectPaths(r)).find(x => x.name === named) : null;
+  if (named && !other) throw new Error(`no registered project ${named}`);
+  if (!other) needProject();
+  const p = other ?? projectPaths(PROJECT);
   const file = planFile(p);
   const git = gitFor(p.project);
   const c0 = completedFor(p, git, readJson(p.ids, {}).done ?? {});
@@ -766,10 +811,34 @@ async function main() {
       if (gone.length) { for (const id of gone) delete answers[id]; writeJson(p.answers, answers); }
     }
     logPm(`Released ${v.version}`, "released", { file: pmLogFile(p.data) });
+    // its notes in the knowledge base (T536), from the lines as the board places them now (its release line is in):
+    // a failure prints, never throws (the tag stands; `ringmaster release notes <v>` writes them again)
+    const said = []; // printed under the "tagged" line, which stays the first
+    try {
+      const now = completedFor(p, git, readJson(p.ids, {}).done ?? {});
+      // waitMs 0: a public notes PR whose checks still run is left to `ringmaster merge release-notes/<v>`; the tag never waits on it
+      const n = writeNotes(p, plan, placedLines(now.lines, git), [v.version], { waitMs: 0 });
+      said.push(...n.lines);
+      if (n.empty.length) said.push(`notes: ${v.version} has no lines on record; its file says so`);
+    } catch (e) { console.error(`notes: ${v.version}'s notes weren't written (${e instanceof Error ? e.message : e}); ringmaster release notes ${v.version} writes them`); }
     // its metrics snapshot (T181): the PM's cost banked, then <data>/metrics/<v>.json; a failure prints, never throws
     let snap = null;
     try { snap = await (await import("./metrics.mjs")).writeSnapshot(p, v.version); } catch (e) { console.error(`metrics: no snapshot for ${v.version} (${e instanceof Error ? e.message : e})`); }
     console.log(`${v.version} tagged${snap ? `; metrics/${v.version}.json written (ringmaster metrics show ${v.version})` : ""}`);
+    for (const l of said) console.log(l);
+    return;
+  }
+  if (cmd === "notes") {
+    // T536: a version's notes written again, or (--backfill) one file for each tagged version that has none
+    const backfill = rest.includes("--backfill"), want = vname(rest.find(a => vname(a)));
+    if (backfill === !!want) throw new Error("usage: ringmaster release notes <v> [<project>] | notes --backfill [<project>]");
+    const had = new Set(notedVersions(p));
+    const versions = backfill ? plan.filter(v => v.status === "tagged" && vname(v.version) === v.version && !had.has(v.version)).map(v => v.version) : [want];
+    if (!versions.length) { console.log(`every tagged version has its notes already (${had.size}); nothing written`); return; }
+    const n = writeNotes(p, plan, c.lines, versions);
+    for (const w of n.wrote) console.log(`${w.version}: ${w.count ? `${w.count} line${w.count === 1 ? "" : "s"}` : "no lines on record (its file says so)"}`);
+    console.log(`wrote ${n.wrote.length} notes file${n.wrote.length === 1 ? "" : "s"} and the index${n.empty.length ? `; no lines on record for ${n.empty.join(", ")}` : ""}`);
+    for (const l of n.lines) console.log(l);
     return;
   }
   if (cmd === "redate") {
@@ -869,7 +938,7 @@ async function main() {
     if (r.did.some(d => d.startsWith("tagged") || d.startsWith("made the GitHub release"))) logPm(`Published ${v} to ${repo}`, "released", { file: pmLogFile(p.data) });
     return;
   }
-  throw new Error("usage: ringmaster release status | plan [<v> <item…> [--notes \"…\"]] | ready <v> | tagged <v> | redate <v> [--with-next] | review <v> [--close] | publish <v> [--dry] [--finish] | deploy <v> | deployed <v> | deploy-failed <v> \"<why>\"");
+  throw new Error("usage: ringmaster release status | plan [<v> <item…> [--notes \"…\"]] | ready <v> | tagged <v> | notes <v> | notes --backfill [<project>] | redate <v> [--with-next] | review <v> [--close] | publish <v> [--dry] [--finish] | deploy <v> | deployed <v> | deploy-failed <v> \"<why>\"");
 }
 
 if (isMain(import.meta.url)) main().catch(e => { console.error("ringmaster release:", e.message); process.exit(2); });

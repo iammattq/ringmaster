@@ -13,7 +13,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd, isOpen, sendOf } from './add-menu.mjs';
-import { openRail } from './rail.mjs';
 
 const [branchDist, outArg, mainDist] = process.argv.slice(2);
 if (!outArg) { console.error('usage: questions-check.mjs <branch dist> <out> [<main dist>]'); process.exit(2); }
@@ -33,7 +32,6 @@ const servers = [await serve(branchDist), ...(mainDist ? [await serve(mainDist)]
 const [branch, main] = servers.map(s => `http://127.0.0.1:${s.address().port}/`);
 const exe = [process.env.CHROMIUM, '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => p && fs.existsSync(p));
 const b = await chromium.launch({ executablePath: exe, headless: true });
-openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 const pause = ms => new Promise(r => setTimeout(r, ms));
 const results = [], errors = [];
 try {

@@ -1,0 +1,1441 @@
+{
+ "pool": 4,
+ "recordedAt": "2026-12-07T15:00:00.000Z",
+ "at": "2026-12-07T15:00:00.000Z",
+ "project": {
+  "name": "ideas",
+  "root": "/fixture-ideas"
+ },
+ "projects": [
+  {
+   "name": "ideas",
+   "root": "/fixture-ideas",
+   "waiting": 2,
+   "blocked": 0,
+   "working": true
+  }
+ ],
+ "designer": "Sam",
+ "environments": [
+  {
+   "name": "Local",
+   "url": "http://localhost:5173"
+  },
+  {
+   "name": "Staging",
+   "url": "https://staging.example.com"
+  },
+  {
+   "name": "Live",
+   "url": "https://example.com"
+  }
+ ],
+ "queue": {
+  "updated": "2026-12-07T14:40:00.000Z",
+  "decide": [
+   {
+    "id": "D-Q715colour",
+    "title": "Should a stalled mixer keep its colour?",
+    "q": "When a mixer stalls, should it keep showing its last colour, or go grey?",
+    "rec": "Keep its colour",
+    "options": [
+     "Keep its colour",
+     "Go grey"
+    ]
+   }
+  ],
+  "look": [
+   {
+    "id": "L-T520",
+    "title": "T520 · Light fades 10% per tile",
+    "what": "Light loses 10% for each tile it travels along a wire; pools refill at full strength. Play the short route and the long one.",
+    "branch": "t520-light-fades",
+    "concepts": [
+     {
+      "file": "knowledge/light-fading.md",
+      "card": "T520",
+      "status": "updated",
+      "words": "",
+      "diff": "diff --git a/knowledge/light-fading.md b/knowledge/light-fading.md\nindex 3f1c2aa..9be01d4 100644\n--- a/knowledge/light-fading.md\n+++ b/knowledge/light-fading.md\n@@ -4,7 +4,7 @@ type: mechanic\n # Light fading\n \n ## What it is\n-Light loses 10% of its strength for each tile it travels along a wire. A pool takes light in at whatever strength arrives and gives it out at full strength.\n+Light loses 10% of its strength for each tile it travels along a wire, down to a floor of 20%: it never goes out. A pool takes light in at whatever strength arrives and gives it out at full strength.\n \n ## Why\n Nothing made distance cost anything, so a pool beside a far mixer was never worth building. Fading makes the long route a choice.\n@@ -12,3 +12,4 @@ Nothing made distance cost anything, so a pool beside a far mixer was never worth\n ## Still open\n - Whether bridges fade too (Q718).\n - How a wire shows its strength at a glance.\n+- Whether the 20% floor should be lower on the hard levels.\n"
+     },
+     {
+      "file": "knowledge/pools.md",
+      "card": "T520",
+      "status": "unchanged",
+      "words": "pools refill at full strength, as written"
+     }
+    ]
+   }
+  ],
+  "run": [
+   {
+    "id": "R-T519cap",
+    "title": "T519 tests hit their spending limit",
+    "what": "T519's tests on the PC stopped at their spending limit. Rerun with a higher limit?",
+    "commands": []
+   },
+   {
+    "id": "R-cut-v0.37.0",
+    "title": "Cut v0.37.0",
+    "what": "v0.37.0 is ready: 2 features and fixes. Open it to release it: Release is your go, and the PM tags it.",
+    "note": "Features: Mixer input colours (T515); Faster undo (T513)",
+    "commands": [
+     "git -C '/srv/ideas' tag -a v0.37.0 0000000 -m 'v0.37.0\n\nFeatures: Mixer input colours (T515); Faster undo (T513)' && if git -C '/srv/ideas' remote get-url origin >/dev/null 2>&1; then git -C '/srv/ideas' push origin v0.37.0; fi"
+    ]
+   }
+  ]
+ },
+ "answers": {},
+ "work": {
+  "updated": "2026-12-07T14:54:00.000Z",
+  "people": [
+   {
+    "who": "PM",
+    "now": "Reviewing T514; T517 is merging",
+    "since": "2026-12-07T14:25:00.000Z",
+    "next": []
+   },
+   {
+    "who": "eng1",
+    "now": "T522: Show the dry input",
+    "since": "2026-12-07T14:00:00.000Z",
+    "next": [],
+    "tree": "~/ideas-team/eng1"
+   },
+   {
+    "who": "eng2",
+    "now": "T519: Pool glow brightness, in review",
+    "since": "2026-12-07T13:10:00.000Z",
+    "next": [],
+    "tree": "~/ideas-team/eng2"
+   },
+   {
+    "who": "eng3",
+    "now": "T516: Faster level load",
+    "since": "2026-12-07T14:15:00.000Z",
+    "next": [],
+    "tree": "~/ideas-team/eng3"
+   },
+   {
+    "who": "eng4",
+    "now": "T517: Wire hover hint, merging",
+    "since": "2026-12-07T06:40:00.000Z",
+    "next": [],
+    "tree": "~/ideas-team/eng4"
+   }
+  ]
+ },
+ "todo": [],
+ "next": [
+  {
+   "id": "T518",
+   "at": "2026-12-07T11:40:00.000Z",
+   "text": "Bridge tile snaps wrong on rotate",
+   "category": "fix"
+  },
+  {
+   "id": "T523",
+   "at": "2026-12-07T10:10:00.000Z",
+   "text": "Gentle stall",
+   "category": "feature",
+   "hold": {
+    "reason": "waits for T522",
+    "at": "2026-12-07T10:10:00.000Z",
+    "after": [
+     "T522"
+    ]
+   }
+  }
+ ],
+ "questions": [
+  {
+   "id": "Q712",
+   "at": "2026-12-06T15:40:00.000Z",
+   "brainstorm": true,
+   "tasks": [
+    "T520"
+   ],
+   "text": "Pools feel pointless. On short routes I just wire the mixer straight to the source.",
+   "answer": {
+    "at": "2026-12-06T15:41:00.000Z",
+    "text": "Nothing makes distance cost anything. Fading light over long wires is the only option that adds a rule rather than a number."
+   },
+   "reviews": [
+    {
+     "id": "Q712-R1",
+     "at": "2026-12-06T15:56:00.000Z",
+     "cap": 4,
+     "answer": {
+      "at": "2026-12-06T16:00:00.000Z",
+      "text": "**Verdict: build the fade, per tile.**\n\nThree ways to make distance cost something were on the table:\n\n1. **Light fades along a wire** (10% per tile). Adds one rule the player can see; pools become the way to carry light far.\n2. **Wires cost more per tile.** A number, not a rule: the short route is still always right.\n3. **Mixers need full-strength light.** Punishes without explaining.\n\nThe first is the only one that changes what the player does. The risk is tuning: at 10% a twelve-tile run arrives at 28%, which reads as broken unless the wire shows it.\n\n- Show strength on the wire itself, not in a tooltip.\n- Pools refill at full strength, or they are still pointless.\n- Leave bridges out of it for now.",
+      "model": "claude-fable-5-2",
+      "cost": 0.84,
+      "ms": 214000
+     }
+    }
+   ],
+   "concepts": [
+    {
+     "id": "Q712-C1",
+     "at": "2026-12-06T16:08:00.000Z",
+     "slug": "light-fading",
+     "draft": {
+      "at": "2026-12-06T16:10:00.000Z",
+      "text": "---\ntype: mechanic\n---\n# Light fading\n\n## What it is\nLight loses 10% of its strength for each tile it travels along a wire. A pool takes light in at whatever strength arrives and gives it out at full strength.\n\n## Why\nNothing made distance cost anything, so a pool beside a far mixer was never worth building. Fading makes the long route a choice.\n\n## Still open\n- Whether bridges fade too (Q718).\n- How a wire shows its strength at a glance.\n\n## Changes\n- 2026-12-06: first written, from Q712.\n"
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q715",
+   "at": "2026-12-07T09:40:00.000Z",
+   "brainstorm": true,
+   "tasks": [
+    "T522",
+    "T523"
+   ],
+   "text": "When a mixer stalls I can't tell why.",
+   "answer": {
+    "at": "2026-12-07T09:41:00.000Z",
+    "text": "Two parts: show which input ran dry, and stall gently instead of stopping dead."
+   },
+   "concepts": [
+    {
+     "id": "Q715-C1",
+     "at": "2026-12-07T09:58:00.000Z",
+     "slug": "mixers",
+     "draft": {
+      "at": "2026-12-07T09:59:00.000Z",
+      "text": "---\ntype: mechanic\n---\n# Mixers\n\n## What it is\nA mixer takes two inputs and gives their blend. When an input runs dry it stalls gently: it slows over two seconds and shows which input is dry.\n\n## Why\nA mixer that stopped dead read as a bug. The player could not tell which input had failed.\n\n## Still open\n- Whether a stalled mixer keeps its colour.\n\n## Changes\n- 2026-12-07: stalls gently and names the dry input (Q715).\n- 2026-12-01: mixers take one input each side (Q650).\n"
+     },
+     "save": {
+      "slug": "mixers",
+      "at": "2026-12-07T10:00:00.000Z",
+      "saved": {
+       "at": "2026-12-07T10:00:00.000Z",
+       "rel": "knowledge/mixers.md"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q705",
+   "at": "2026-12-02T15:00:00.000Z",
+   "brainstorm": true,
+   "tasks": [
+    "T510"
+   ],
+   "text": "Pools are hard to spot from far away.",
+   "answer": {
+    "at": "2026-12-02T15:01:00.000Z",
+    "text": "A soft glow scaled by how full the pool is."
+   },
+   "thread": [
+    {
+     "id": "Q717",
+     "at": "2026-12-07T12:55:00.000Z",
+     "text": "Glow is too faint on dark tiles."
+    }
+   ],
+   "concepts": [
+    {
+     "id": "Q705-C1",
+     "at": "2026-12-02T16:40:00.000Z",
+     "slug": "pools",
+     "draft": {
+      "at": "2026-12-02T16:41:00.000Z",
+      "text": "---\ntype: mechanic\n---\n# Pools\n\n## What it is\nA pool stores light and gives it out at full strength. Its glow grows with how full it is, and is brighter on dark tiles.\n\n## Why\nA pool has to be found at a glance from across the level.\n\n## Still open\n- None.\n\n## Changes\n- 2026-12-04: the glow scales with how full it is (Q705).\n- 2026-11-28: first written (Q640).\n"
+     },
+     "save": {
+      "slug": "pools",
+      "at": "2026-12-02T16:42:00.000Z",
+      "saved": {
+       "at": "2026-12-02T16:42:00.000Z",
+       "rel": "knowledge/pools.md"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q718",
+   "at": "2026-12-07T14:54:00.000Z",
+   "brainstorm": true,
+   "text": "Should bridges fade too, now that wires do?",
+   "answer": {
+    "at": "2026-12-07T14:55:00.000Z",
+    "text": "It doubles the tuning. Worth a review before deciding."
+   },
+   "reviews": [
+    {
+     "id": "Q718-R1",
+     "at": "2026-12-07T14:57:00.000Z",
+     "cap": 2,
+     "running": true
+    }
+   ]
+  },
+  {
+   "id": "Q701",
+   "at": "2026-11-29T15:00:00.000Z",
+   "brainstorm": true,
+   "text": "Co-op mode",
+   "answer": {
+    "at": "2026-11-29T15:00:00.000Z",
+    "text": "Two options, and the trade between them."
+   }
+  },
+  {
+   "id": "Q690",
+   "at": "2026-11-22T15:00:00.000Z",
+   "brainstorm": true,
+   "text": "Weather affecting light",
+   "answer": {
+    "at": "2026-11-22T15:00:00.000Z",
+    "text": "Two options, and the trade between them."
+   }
+  },
+  {
+   "id": "Q650",
+   "at": "2026-12-04T15:00:00.000Z",
+   "brainstorm": true,
+   "text": "Mixers take one input",
+   "answer": {
+    "at": "2026-12-04T15:00:00.000Z",
+    "text": "Two options, and the trade between them."
+   },
+   "tasks": [
+    "T506"
+   ],
+   "archived": "2026-12-04T15:00:00.000Z"
+  },
+  {
+   "id": "Q662",
+   "at": "2026-12-01T15:00:00.000Z",
+   "brainstorm": true,
+   "text": "Day/night cycle",
+   "answer": {
+    "at": "2026-12-01T15:00:00.000Z",
+    "text": "Two options, and the trade between them."
+   }
+  },
+  {
+   "id": "Q640",
+   "at": "2026-11-28T15:00:00.000Z",
+   "brainstorm": true,
+   "text": "Pools store light",
+   "answer": {
+    "at": "2026-11-28T15:00:00.000Z",
+    "text": "Two options, and the trade between them."
+   },
+   "tasks": [
+    "T501"
+   ],
+   "archived": "2026-11-28T15:00:00.000Z"
+  }
+ ],
+ "ids": {
+  "last": {
+   "T": 523,
+   "Q": 718,
+   "F": 13
+  },
+  "queued": {},
+  "done": {
+   "Mixer input colours (T515)": "F12",
+   "Faster undo (T513)": "F11",
+   "v0.36.0 released: mixers and pool glow": "F10",
+   "Mixers take one input (T512)": "F9",
+   "Mixer input slots snap (T511)": "F8",
+   "Pool glow (T510)": "F7",
+   "Wire colours by strength (T509)": "F6",
+   "Source tiles pulse (T508)": "F5",
+   "Level select remembers the last level (T507)": "F4",
+   "Mixers take one input: the first pass (T506)": "F13",
+   "v0.35.0 released: pools": "F3",
+   "Pools store light (T501)": "F2",
+   "Pools drain when a wire is cut (T502)": "F1"
+  }
+ },
+ "inbox": {},
+ "watch": {
+  "at": "2026-12-07T14:59:00.000Z",
+  "people": {
+   "eng1": {
+    "state": "active",
+    "lastSeen": "2026-12-07T14:59:00.000Z",
+    "alive": true
+   },
+   "eng2": {
+    "state": "active",
+    "lastSeen": "2026-12-07T14:59:00.000Z",
+    "alive": true
+   },
+   "eng3": {
+    "state": "active",
+    "lastSeen": "2026-12-07T14:59:00.000Z",
+    "alive": true
+   },
+   "eng4": {
+    "state": "active",
+    "lastSeen": "2026-12-07T14:59:00.000Z",
+    "alive": true
+   }
+  },
+  "runs": [],
+  "agents": [],
+  "builds": 0
+ },
+ "release": "v0.36.0",
+ "sync": {
+  "hash": "a1b2c3d4e5",
+  "ok": true,
+  "at": "2026-01-15T14:56:00.000Z"
+ },
+ "version": "a1b2c3d4e5",
+ "doorbell": {
+  "version": "a1b2c3d4e5",
+  "current": "a1b2c3d4e5",
+  "behind": false
+ },
+ "completed": {
+  "releases": [
+   {
+    "tag": "v0.36.0",
+    "date": "2026-12-04",
+    "count": 6,
+    "gapDays": 5,
+    "totals": {
+     "tasks": 2,
+     "wallMs": 13620000,
+     "activeMs": 8280000,
+     "tokens": {
+      "input": 953,
+      "output": 219700,
+      "cacheWrite": 720300,
+      "cacheRead": 24350000
+     },
+     "cost": 15.73,
+     "costUnknown": 0
+    },
+    "decisions": {
+     "with": 0,
+     "against": 0,
+     "own": 0,
+     "none": 0
+    }
+   },
+   {
+    "tag": "v0.35.0",
+    "date": "2026-11-28",
+    "count": 2,
+    "gapDays": 5,
+    "totals": {
+     "tasks": 2,
+     "wallMs": 13620000,
+     "activeMs": 8280000,
+     "tokens": {
+      "input": 953,
+      "output": 219700,
+      "cacheWrite": 720300,
+      "cacheRead": 24350000
+     },
+     "cost": 15.73,
+     "costUnknown": 0
+    },
+    "decisions": {
+     "with": 0,
+     "against": 0,
+     "own": 0,
+     "none": 0
+    }
+   }
+  ],
+  "lines": [
+   {
+    "text": "Mixer input colours (T515)",
+    "id": "F12",
+    "release": null,
+    "by": "none"
+   },
+   {
+    "text": "Faster undo (T513)",
+    "id": "F11",
+    "release": null,
+    "by": "none"
+   },
+   {
+    "text": "v0.36.0 released: mixers and pool glow",
+    "id": "F10",
+    "release": "v0.36.0",
+    "by": "position"
+   },
+   {
+    "text": "Mixers take one input (T512)",
+    "id": "F9",
+    "release": "v0.36.0",
+    "by": "position"
+   },
+   {
+    "text": "Mixer input slots snap (T511)",
+    "id": "F8",
+    "release": "v0.36.0",
+    "by": "position"
+   },
+   {
+    "text": "Pool glow (T510)",
+    "id": "F7",
+    "release": "v0.36.0",
+    "by": "position",
+    "stats": {
+     "v": 1,
+     "id": "T510",
+     "members": [
+      "eng2"
+     ],
+     "sessions": 1,
+     "from": "2026-12-02T15:00:00.000Z",
+     "to": "2026-12-02T17:20:00.000Z",
+     "wallMs": 7800000,
+     "activeMs": 5160000,
+     "tokens": {
+      "input": 492,
+      "output": 107500,
+      "cacheWrite": 321600,
+      "cacheRead": 3970000
+     },
+     "models": {
+      "claude-opus-5-5": {
+       "tokens": {
+        "input": 412,
+        "output": 96300,
+        "cacheWrite": 281500,
+        "cacheRead": 3720000
+       },
+       "cost": 3.89
+      },
+      "claude-sonnet-5-5": {
+       "tokens": {
+        "input": 80,
+        "output": 11200,
+        "cacheWrite": 40100,
+        "cacheRead": 250000
+       },
+       "cost": 0.4
+      }
+     },
+     "cost": 4.29,
+     "pricesAt": "2026-11-03",
+     "source": "done",
+     "at": "2026-12-02T17:20:00.000Z"
+    }
+   },
+   {
+    "text": "Wire colours by strength (T509)",
+    "id": "F6",
+    "release": "v0.36.0",
+    "by": "position"
+   },
+   {
+    "text": "Source tiles pulse (T508)",
+    "id": "F5",
+    "release": "v0.36.0",
+    "by": "position"
+   },
+   {
+    "text": "Level select remembers the last level (T507)",
+    "id": "F4",
+    "release": "v0.36.0",
+    "by": "position"
+   },
+   {
+    "text": "Mixers take one input: the first pass (T506)",
+    "id": "F13",
+    "release": "v0.36.0",
+    "by": "position"
+   },
+   {
+    "text": "v0.35.0 released: pools",
+    "id": "F3",
+    "release": "v0.35.0",
+    "by": "position"
+   },
+   {
+    "text": "Pools store light (T501)",
+    "id": "F2",
+    "release": "v0.35.0",
+    "by": "position"
+   },
+   {
+    "text": "Pools drain when a wire is cut (T502)",
+    "id": "F1",
+    "release": "v0.35.0",
+    "by": "position"
+   }
+  ],
+  "stats": {
+   "releases": 2,
+   "averageGapDays": 5,
+   "unreleased": 2,
+   "placed": 11,
+   "total": 13
+  },
+  "unreleasedTotals": {
+   "tasks": 2,
+   "wallMs": 13620000,
+   "activeMs": 8280000,
+   "tokens": {
+    "input": 953,
+    "output": 219700,
+    "cacheWrite": 720300,
+    "cacheRead": 24350000
+   },
+   "cost": 15.73,
+   "costUnknown": 0
+  },
+  "decisions": [],
+  "unreleasedDecisions": {
+   "with": 0,
+   "against": 0,
+   "own": 0,
+   "none": 0
+  }
+ },
+ "releases": {
+  "latest": "v0.36.0",
+  "count": 2,
+  "lines": [
+   {
+    "text": "Mixer input colours (T515)",
+    "id": "F12",
+    "kind": "feature",
+    "version": "v0.37.0"
+   },
+   {
+    "text": "Faster undo (T513)",
+    "id": "F11",
+    "kind": "feature",
+    "version": "v0.37.0"
+   }
+  ],
+  "versions": [
+   {
+    "version": "v0.37.0",
+    "status": "ready",
+    "lines": [
+     {
+      "text": "Mixer input colours (T515)",
+      "id": "F12",
+      "kind": "feature",
+      "version": "v0.37.0"
+     },
+     {
+      "text": "Faster undo (T513)",
+      "id": "F11",
+      "kind": "feature",
+      "version": "v0.37.0"
+     }
+    ],
+    "pending": []
+   }
+  ],
+  "targets": {
+   "T513": "v0.37.0",
+   "T515": "v0.37.0"
+  },
+  "next": "v0.37.0",
+  "nextKind": "minor",
+  "cut": {
+   "version": "v0.37.0",
+   "planned": "v0.37.0",
+   "status": "ready",
+   "lines": [
+    {
+     "text": "Mixer input colours (T515)",
+     "id": "F12",
+     "kind": "feature",
+     "version": "v0.37.0"
+    },
+    {
+     "text": "Faster undo (T513)",
+     "id": "F11",
+     "kind": "feature",
+     "version": "v0.37.0"
+    }
+   ],
+   "moved": [],
+   "to": null,
+   "command": "git -C '/srv/ideas' tag -a v0.37.0 main -m 'v0.37.0\n\nFeatures: Mixer input colours (T515); Faster undo (T513)' && if git -C '/srv/ideas' remote get-url origin >/dev/null 2>&1; then git -C '/srv/ideas' push origin v0.37.0; fi"
+  }
+ },
+ "pmLog": [
+  {
+   "at": "2026-12-07T14:55:00.000Z",
+   "text": "Asked the designer L-T520: T520 · Light fades 10% per tile",
+   "kind": "waiting"
+  },
+  {
+   "at": "2026-12-07T14:00:00.000Z",
+   "text": "Started T522: Show the dry input",
+   "kind": "started"
+  }
+ ],
+ "progress": {
+  "stages": {
+   "T518": {
+    "stage": "queued"
+   },
+   "T523": {
+    "stage": "queued"
+   },
+   "T522": {
+    "stage": "building",
+    "who": "eng1"
+   },
+   "T516": {
+    "stage": "building",
+    "who": "eng3"
+   },
+   "T520": {
+    "stage": "you",
+    "who": "eng2"
+   },
+   "T514": {
+    "stage": "review",
+    "who": "eng4"
+   },
+   "T519": {
+    "stage": "review",
+    "who": "eng2"
+   },
+   "T517": {
+    "stage": "checks",
+    "who": "eng4"
+   }
+  },
+  "started": [
+   {
+    "id": "T522",
+    "text": "Show the dry input",
+    "at": "2026-12-07T14:00:00.000Z"
+   },
+   {
+    "id": "T516",
+    "text": "Faster level load",
+    "at": "2026-12-07T14:15:00.000Z"
+   },
+   {
+    "id": "T520",
+    "text": "Light fades 10% per tile",
+    "at": "2026-12-07T08:20:00.000Z"
+   },
+   {
+    "id": "T514",
+    "text": "Save slot naming",
+    "at": "2026-12-07T08:40:00.000Z"
+   },
+   {
+    "id": "T519",
+    "text": "Pool glow brightness",
+    "at": "2026-12-07T13:10:00.000Z"
+   },
+   {
+    "id": "T517",
+    "text": "Wire hover hint",
+    "at": "2026-12-07T06:40:00.000Z"
+   }
+  ],
+  "members": {
+   "eng1": [
+    "T522"
+   ],
+   "eng3": [
+    "T516"
+   ],
+   "eng2": [
+    "T520",
+    "T519"
+   ],
+   "eng4": [
+    "T514",
+    "T517"
+   ]
+  },
+  "facts": {
+   "T522": {
+    "last": {
+     "text": "writing tests",
+     "at": "2026-12-07T14:56:00.000Z"
+    }
+   },
+   "T516": {
+    "last": {
+     "text": "profiling",
+     "at": "2026-12-07T14:59:00.000Z"
+    }
+   }
+  }
+ },
+ "holders": {
+  "T522": {
+   "kind": "member",
+   "who": "eng1",
+   "lead": "eng1 building",
+   "at": "2026-12-07T14:00:00.000Z"
+  },
+  "T516": {
+   "kind": "member",
+   "who": "eng3",
+   "lead": "eng3 building",
+   "at": "2026-12-07T14:15:00.000Z"
+  },
+  "T520": {
+   "kind": "you",
+   "who": "you",
+   "lead": "Waiting on you · look",
+   "at": "2026-12-07T14:40:00.000Z"
+  },
+  "T514": {
+   "kind": "pm",
+   "who": "PM",
+   "lead": "PM reviewing",
+   "at": "2026-12-07T14:52:00.000Z",
+   "late": 20
+  },
+  "T519": {
+   "kind": "pm",
+   "who": "PM",
+   "lead": "PM reviewing",
+   "at": "2026-12-07T14:46:00.000Z",
+   "late": 20
+  },
+  "T517": {
+   "kind": "landing",
+   "who": "landing",
+   "lead": "Landing · suite",
+   "at": "2026-12-07T14:56:00.000Z",
+   "of": 9,
+   "late": 18
+  }
+ },
+ "stories": {
+  "T514": [
+   {
+    "at": "2026-12-07T14:52:00.000Z",
+    "text": "Reported done: save slots take a name, kept with the save",
+    "by": "member"
+   },
+   {
+    "at": "2026-12-07T14:38:00.000Z",
+    "text": "T514 step 2: the rename dialog",
+    "by": "member"
+   },
+   {
+    "at": "2026-12-07T13:59:00.000Z",
+    "text": "T514 step 1: names stored with the save",
+    "by": "member"
+   },
+   {
+    "at": "2026-12-07T13:25:00.000Z",
+    "text": "PM sent it back to eng4: an empty name must keep the old one",
+    "by": "pm"
+   },
+   {
+    "at": "2026-12-07T13:10:00.000Z",
+    "text": "Review: send back (T514-review.md)",
+    "by": "pm"
+   },
+   {
+    "at": "2026-12-07T12:30:00.000Z",
+    "text": "Reported done: save slots take a name",
+    "by": "member"
+   },
+   {
+    "at": "2026-12-07T08:40:00.000Z",
+    "text": "eng4 started",
+    "by": "member"
+   },
+   {
+    "at": "2026-12-07T08:39:00.000Z",
+    "text": "Taken",
+    "by": "harness"
+   }
+  ],
+  "T519": [
+   {
+    "at": "2026-12-07T14:46:00.000Z",
+    "text": "Reported done: the glow scales with how full the pool is",
+    "by": "member"
+   },
+   {
+    "at": "2026-12-07T14:20:00.000Z",
+    "text": "T519 step 1: glow brightness from the pool's level",
+    "by": "member"
+   },
+   {
+    "at": "2026-12-07T13:10:00.000Z",
+    "text": "eng2 started",
+    "by": "member"
+   }
+  ],
+  "T517": [
+   {
+    "at": "2026-12-07T14:56:00.000Z",
+    "text": "Tests started on the PC",
+    "by": "harness"
+   },
+   {
+    "at": "2026-12-07T14:51:00.000Z",
+    "text": "Checks passed",
+    "by": "harness"
+   },
+   {
+    "at": "2026-12-07T14:48:00.000Z",
+    "text": "Review: PASS, no defects (T517-review.md)",
+    "by": "pm"
+   },
+   {
+    "at": "2026-12-07T14:30:00.000Z",
+    "text": "PR #41 opened",
+    "by": "harness"
+   },
+   {
+    "at": "2026-12-07T14:29:00.000Z",
+    "text": "Reported done: a hint on hover names the wire's strength",
+    "by": "member"
+   },
+   {
+    "at": "2026-12-07T06:40:00.000Z",
+    "text": "eng4 started",
+    "by": "member"
+   }
+  ]
+ },
+ "categories": {
+  "list": [
+   {
+    "name": "feature",
+    "meaning": "new behaviour"
+   },
+   {
+    "name": "fix",
+    "meaning": "something broken"
+   },
+   {
+    "name": "polish",
+    "meaning": "a visual or motion refinement of something that works"
+   },
+   {
+    "name": "harness",
+    "meaning": "how the team and PM work: core, doorbell, playbook"
+   },
+   {
+    "name": "research",
+    "meaning": "a report, no code"
+   }
+  ],
+  "of": {},
+  "open": []
+ },
+ "ideas": [
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [
+    "T520"
+   ],
+   "messages": 7,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "7 messages"
+     }
+    ],
+    "Review": [
+     {
+      "text": "Fable review",
+      "line": "done · $0.84",
+      "open": {
+       "kind": "review",
+       "id": "Q712-R1"
+      }
+     }
+    ],
+    "Concept": [
+     {
+      "text": "light-fading.md",
+      "line": "draft",
+      "open": {
+       "kind": "concept",
+       "id": "Q712-C1"
+      }
+     }
+    ],
+    "Cards": [
+     {
+      "text": "T520 · Light fades 10% per tile",
+      "open": {
+       "kind": "card",
+       "id": "T520"
+      }
+     }
+    ],
+    "Build": [
+     {
+      "text": "T520",
+      "line": "built by eng2 · 22 min",
+      "open": {
+       "kind": "card",
+       "id": "T520"
+      }
+     }
+    ],
+    "In review": [
+     {
+      "text": "T520 · your look",
+      "line": "waiting on you",
+      "open": {
+       "kind": "look",
+       "id": "L-T520"
+      },
+      "you": true
+     }
+    ]
+   },
+   "events": [
+    {
+     "at": "2026-12-06T16:00:00.000Z",
+     "text": "Fable review · $0.84",
+     "open": {
+      "kind": "review",
+      "id": "Q712-R1"
+     }
+    },
+    {
+     "at": "2026-12-06T16:10:00.000Z",
+     "text": "Concept saved: light-fading.md",
+     "open": {
+      "kind": "concept",
+      "id": "Q712-C1"
+     }
+    },
+    {
+     "at": "2026-12-06T16:20:00.000Z",
+     "text": "T520 queued · @light-fading",
+     "open": {
+      "kind": "card",
+      "id": "T520"
+     }
+    },
+    {
+     "at": "2026-12-06T16:30:00.000Z",
+     "text": "Went with the rec on T520: fade per tile, not per wire. Reply to change it."
+    },
+    {
+     "at": "2026-12-07T14:55:00.000Z",
+     "text": "T520 is ready for a look",
+     "open": {
+      "kind": "look",
+      "id": "L-T520"
+     },
+     "you": true
+    }
+   ],
+   "id": "Q712",
+   "title": "Pools feel pointless on short routes",
+   "badge": "Look needs you",
+   "you": true,
+   "at": "2026-12-07T14:55:00.000Z"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [
+    "T522",
+    "T523"
+   ],
+   "messages": 5,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "5 messages"
+     }
+    ],
+    "Concept": [
+     {
+      "text": "mixers.md",
+      "line": "updated",
+      "open": {
+       "kind": "concept",
+       "id": "Q715-C1"
+      }
+     }
+    ],
+    "Cards": [
+     {
+      "text": "T522 · Show the dry input",
+      "open": {
+       "kind": "card",
+       "id": "T522"
+      }
+     },
+     {
+      "text": "T523 · Gentle stall",
+      "line": "queued",
+      "open": {
+       "kind": "card",
+       "id": "T523"
+      }
+     }
+    ],
+    "Build": [
+     {
+      "text": "T522",
+      "line": "eng1 · writing tests · 4 min ago",
+      "open": {
+       "kind": "card",
+       "id": "T522"
+      }
+     }
+    ]
+   },
+   "events": [
+    {
+     "at": "2026-12-07T10:00:00.000Z",
+     "text": "Concept saved: mixers.md (updated)",
+     "open": {
+      "kind": "concept",
+      "id": "Q715-C1"
+     }
+    },
+    {
+     "at": "2026-12-07T10:10:00.000Z",
+     "text": "T522, T523 queued · @mixers",
+     "open": {
+      "kind": "card",
+      "id": "T522"
+     }
+    },
+    {
+     "at": "2026-12-07T14:00:00.000Z",
+     "text": "eng1 took T522",
+     "open": {
+      "kind": "card",
+      "id": "T522"
+     }
+    }
+   ],
+   "id": "Q715",
+   "title": "Mixer stalls feel unfair",
+   "badge": "Building",
+   "at": "2026-12-07T14:56:00.000Z"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [
+    "T510"
+   ],
+   "messages": 5,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "5 messages"
+     }
+    ],
+    "Concept": [
+     {
+      "text": "pools.md",
+      "line": "updated",
+      "open": {
+       "kind": "concept",
+       "id": "Q705-C1"
+      }
+     }
+    ],
+    "Cards": [
+     {
+      "text": "T510 · Pool glow",
+      "open": {
+       "kind": "card",
+       "id": "T510"
+      }
+     }
+    ],
+    "Build": [
+     {
+      "text": "T519 · fainter on dark tiles",
+      "line": "quick fix · in review",
+      "open": {
+       "kind": "card",
+       "id": "T519"
+      }
+     }
+    ],
+    "Done": [
+     {
+      "text": "v0.36.0",
+      "line": "shipped Dec 4",
+      "open": {
+       "kind": "release",
+       "id": "v0.36.0"
+      }
+     }
+    ]
+   },
+   "events": [
+    {
+     "at": "2026-12-04T13:40:00.000Z",
+     "text": "T510 shipped in v0.36.0",
+     "open": {
+      "kind": "card",
+      "id": "T510"
+     }
+    },
+    {
+     "at": "2026-12-07T13:00:00.000Z",
+     "text": "Quick fix T519 attached to this idea",
+     "open": {
+      "kind": "card",
+      "id": "T519"
+     }
+    }
+   ],
+   "id": "Q705",
+   "title": "Pool glow reads at a glance",
+   "badge": "Shipped v0.36.0 · playing it",
+   "at": "2026-12-07T13:00:00.000Z",
+   "release": "v0.36.0"
+  },
+  {
+   "from": "brainstorm",
+   "state": "active",
+   "cards": [],
+   "messages": 3,
+   "track": {
+    "Talk": [
+     {
+      "text": "This chat",
+      "line": "3 messages"
+     }
+    ],
+    "Review": [
+     {
+      "text": "Fable review",
+      "line": "running · 3 min",
+      "open": {
+       "kind": "review",
+       "id": "Q718-R1"
+      }
+     }
+    ]
+   },
+   "events": [
+    {
+     "at": "2026-12-07T14:57:00.000Z",
+     "text": "Fable review running · cap $2.00",
+     "open": {
+      "kind": "review",
+      "id": "Q718-R1"
+     }
+    }
+   ],
+   "id": "Q718",
+   "title": "Bridges and fading",
+   "badge": "Fable review running",
+   "at": "2026-12-07T14:57:00.000Z"
+  },
+  {
+   "from": "brainstorm",
+   "state": "parked",
+   "cards": [],
+   "messages": 6,
+   "track": {},
+   "events": [],
+   "id": "Q701",
+   "title": "Co-op mode",
+   "reason": "waits for netcode",
+   "doc": "knowledge/co-op.md",
+   "at": "2026-11-29T15:00:00.000Z"
+  },
+  {
+   "from": "brainstorm",
+   "state": "parked",
+   "cards": [],
+   "messages": 4,
+   "track": {},
+   "events": [],
+   "id": "Q690",
+   "title": "Weather affecting light",
+   "reason": "after the light rework",
+   "doc": "knowledge/weather.md",
+   "at": "2026-11-22T15:00:00.000Z"
+  },
+  {
+   "from": "brainstorm",
+   "state": "done",
+   "cards": [
+    "T506"
+   ],
+   "messages": 8,
+   "track": {},
+   "events": [],
+   "id": "Q650",
+   "title": "Mixers take one input",
+   "release": "v0.36.0",
+   "doc": "knowledge/mixers.md",
+   "at": "2026-12-04T15:00:00.000Z"
+  },
+  {
+   "from": "brainstorm",
+   "state": "done",
+   "cards": [],
+   "messages": 5,
+   "track": {},
+   "events": [],
+   "id": "Q662",
+   "title": "Day/night cycle",
+   "dropped": true,
+   "reason": "too slow to read",
+   "at": "2026-12-01T15:00:00.000Z"
+  },
+  {
+   "from": "brainstorm",
+   "state": "done",
+   "cards": [
+    "T501"
+   ],
+   "messages": 7,
+   "track": {},
+   "events": [],
+   "id": "Q640",
+   "title": "Pools store light",
+   "release": "v0.35.0",
+   "doc": "knowledge/pools.md",
+   "at": "2026-11-28T15:00:00.000Z"
+  }
+ ],
+ "cardIdea": {
+  "T520": "Q712",
+  "T522": "Q715",
+  "T523": "Q715",
+  "T510": "Q705",
+  "T506": "Q650",
+  "T501": "Q640"
+ },
+ "itemIdea": {
+  "L-T520": "Q712",
+  "D-Q715colour": "Q715"
+ },
+ "inReview": [
+  {
+   "id": "T520",
+   "text": "Light fades 10% per tile",
+   "line": "Look · waiting on you",
+   "who": "eng2",
+   "you": true
+  },
+  {
+   "id": "T514",
+   "text": "Save slot naming",
+   "line": "Reviewer reading · round 1",
+   "who": "eng4"
+  },
+  {
+   "id": "T519",
+   "text": "Pool glow brightness",
+   "line": "Tests on the PC · 212 of 640",
+   "who": "eng2"
+  },
+  {
+   "id": "T517",
+   "text": "Wire hover hint",
+   "line": "Merging · rebased on main",
+   "who": "eng4"
+  }
+ ],
+ "doneGroups": [
+  {
+   "version": "v0.37.0",
+   "status": "planned",
+   "count": 2,
+   "cards": [
+    {
+     "id": "T515",
+     "text": "Mixer input colours",
+     "at": "2026-12-06T15:00:00.000Z"
+    },
+    {
+     "id": "T513",
+     "text": "Faster undo",
+     "at": "2026-12-05T15:00:00.000Z"
+    }
+   ]
+  },
+  {
+   "version": "v0.36.0",
+   "status": "shipped",
+   "at": "2026-12-04",
+   "count": 6,
+   "notes": "knowledge/releases/v0.36.0.md",
+   "cards": [
+    {
+     "id": "T512",
+     "text": "Mixers take one input",
+     "at": "2026-12-03T15:00:00.000Z"
+    },
+    {
+     "id": "T511",
+     "text": "Mixer input slots snap",
+     "at": "2026-12-03T15:00:00.000Z"
+    },
+    {
+     "id": "T510",
+     "text": "Pool glow",
+     "at": "2026-12-03T15:00:00.000Z"
+    },
+    {
+     "id": "T509",
+     "text": "Wire colours by strength",
+     "at": "2026-12-03T15:00:00.000Z"
+    },
+    {
+     "id": "T508",
+     "text": "Source tiles pulse",
+     "at": "2026-12-03T15:00:00.000Z"
+    },
+    {
+     "id": "T507",
+     "text": "Level select remembers the last level",
+     "at": "2026-12-03T15:00:00.000Z"
+    }
+   ]
+  }
+ ],
+ "ideaParts": {
+  "marks": {
+   "Q701": {
+    "parked": {
+     "at": "2026-11-29T15:00:00.000Z",
+     "reason": "waits for netcode"
+    }
+   },
+   "Q690": {
+    "parked": {
+     "at": "2026-11-22T15:00:00.000Z",
+     "reason": "after the light rework"
+    }
+   },
+   "Q662": {
+    "dropped": {
+     "at": "2026-12-01T15:00:00.000Z",
+     "reason": "too slow to read"
+    }
+   }
+  }
+ }
+}

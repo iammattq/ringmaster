@@ -1,6 +1,6 @@
-// T88: the board's counts (column heads, Questions, the phone's Ideas head and tabs, In progress, the Releases tab's
-// next release) are levain's CountBadge, with the board's look kept by className: the board's amber (` you`, D-amber),
-// the filled badge at the board's 16 px (T66), a phone tab's colour inherited. No hand-drawn count is left.
+// T88: the board's counts (column heads, the phone's pills, In progress) are levain's CountBadge, with the board's look
+// kept by className: the board's amber (` you`, D-amber), a phone tab's colour inherited. (T541: the Releases tab's
+// filled 16 px badge went with the tab.) No hand-drawn count is left.
 import fs from "node:fs";
 import path from "node:path";
 import { createElement } from "../board/node_modules/react";
@@ -19,22 +19,13 @@ describe("the board's counts are levain's CountBadge (T88)", () => {
   it("no count is a hand-drawn span any more, and the board's own badge style is gone", () => {
     expect(board).not.toMatch(/<span className=("count"|\{'count' \+)>?/);
     expect(css).not.toMatch(/\.next-release \.count\s*\{/);
-    // Count (two), Questions, Releases; T109 retired the phone's own Ideas head
-    expect(board.match(/<CountBadge /g)?.length).toBeGreaterThanOrEqual(4);
-  });
-  it("the Releases count is the filled badge at 16 px, its className winning over levain's 20 px", () => {
-    const m = board.match(/<CountBadge count=\{releases\.count\} variant="filled" className="([^"]+)"/);
-    expect(m).not.toBeNull();
-    const out = html({ count: 2, variant: "filled", className: m![1] });
-    const cls = out.match(/class="([^"]+)"/)![1].split(" ");
-    expect(cls).toEqual(expect.arrayContaining(["count", "h-4", "min-w-4", "px-1", "leading-4"]));
-    expect(cls).not.toEqual(expect.arrayContaining(["h-[1.25rem]"]));
-    expect(cls.some(c => c.startsWith("min-w-[") || c.startsWith("px-[") || c === "leading-none")).toBe(false);
+    // Count's two (T541: the Questions head and the Releases tab's pill went with the old shape)
+    expect(board.match(/<CountBadge /g)?.length).toBeGreaterThanOrEqual(2);
   });
   it("a plain count told to inherit drops levain's faint colour; one marked ` you` keeps the class board.css turns amber", () => {
     expect(html({ count: 3, className: "count text-inherit" })).not.toContain("text-faint");
     expect(html({ count: 3, className: "count you" })).toMatch(/class="[^"]*\bcount you\b/);
-    expect(css).toMatch(/\.col-head \.count\.you \{[^}]*var\(--rm-amber\)/);
+    expect(css).toMatch(/\[data-column-head\] \.count\.you \{[^}]*var\(--rm-amber\)/);
   });
 });
 

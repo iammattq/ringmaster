@@ -26,11 +26,12 @@ describe("the passed-PR alarm (T387)", () => {
     expect(item.what).toContain("30 minutes ago");
     expect(item.what).not.toContain("what holds it");
     expect(item.what).toContain("post its merge decide or look");
-    // the minutes move on in its words; its title doesn't, so the check-in rings it once (review 1), nor its Not now key
+    // the minutes move on in its words; its title doesn't, so the check-in rings it once (review 1); no Not now (T571)
     const later = stuckPrItems(pr(), empty, min(55))[0];
     expect(later.title).toBe(item.title);
     expect(later.what).toContain("55 minutes ago");
-    expect(later.snooze).toBe(item.snooze);
+    expect(later.snooze).toBeUndefined();
+    expect(later).toMatchObject({ branch: BR, codes: ["T380"], since: iso(min(30)) });
   });
 
   it("stays down when a decide or a look names the branch", () => {
@@ -92,11 +93,13 @@ describe("checksRecord (T387)", () => {
 });
 
 describe("the watchdog's tick (T387)", () => {
-  it("puts the alarm in watch.json from prs.json and the queue", () => {
+  it("puts the alarm in watch.json's pm (T571: the PM's, off the designer's runs) from prs.json and the queue", () => {
     const tick = () => {
       const r = spawnSync("node", [CORE + "/watchdog.mjs", "--dry"], { env: env({ HEAVY_LOCK_DIR: state + "/locks" }), encoding: "utf8" });
       expect(r.status, r.stderr).toBe(0);
-      return (JSON.parse(r.stdout).runs as { id: string; title: string }[]).filter(x => x.id.startsWith("W-pr-"));
+      const w = JSON.parse(r.stdout);
+      expect((w.runs as { id: string }[]).filter(x => x.id.startsWith("W-pr-"))).toEqual([]);
+      return ((w.pm ?? []) as { id: string; title: string }[]).filter(x => x.id.startsWith("W-pr-"));
     };
     const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
     write(state + "/prs.json", pr({ checks: { state: "pass", failed: [], pending: [], at: ago(1), head: "2e77ca77", passedAt: ago(40) } }));

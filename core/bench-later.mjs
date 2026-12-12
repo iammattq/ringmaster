@@ -9,7 +9,8 @@
 //   with the branch it was queued on (HEAVY_BRANCH) so its times line keeps its card. The code that runs it is what was
 //   there too: core/ is copied to <state>/benches/<id>/core when it's queued, the waiter and its heavy run from that copy
 //   (never the queuing worktree's core/, which a reused slot may have switched to another branch: T516 round 2), and the
-//   copy is removed when the bench ends (posted or failed).
+//   copy is removed when the bench ends (posted or failed), or at once when the copy fails partway (T518). A record from
+//   before the copy (no `code`) runs this core/.
 // - The run is `ringmaster heavy … --on pc`: while the PC is down (heavy exits 75) or the link drops (76, times line or
 //   not) the waiter waits RETRY_MS and runs it again; never the laptop. It gives up after GIVE_UP_H hours down in a row,
 //   or LOST_MAX drops, and says so on the thread. A record left "waiting" by a reboot isn't resumed: queue it again.
@@ -17,6 +18,13 @@
 //   queuedAt, code, state: "waiting" | "posted" | "failed", tries, posted?, error? }, its output <id>.log beside it, and heavy's
 //   times line for the run <id>.result.json (HEAVY_RESULT).
 // - The thread's line: "Bench <label>: <its last output lines>, ran <time>, waited <n> min" (with its exit when not 0).
+//   The same line goes to the PM's inbox (T518, D-T518 A): a progress line in <data>/inbox/bench.jsonl, which the PM's
+//   check-in shows ("bench progress: Bench fps: …"). It doesn't ring: nothing waits on a bench's numbers.
+// - Each queue tidies <state>/benches/ first (pruneBenches, T518): a finished record (posted or failed) and its log,
+//   result and copy go KEEP_DAYS after its last write; a record still "waiting" whose waiter is gone (a reboot, a failed
+//   start; no process runs `bench-later.mjs run <record>`, START_MIN after its last write) is marked failed, its copy
+//   removed and the PM told in the same inbox file which card's bench was lost (T528); a copy with no record (a queue
+//   that died) goes START_MIN after it was made; a log or result with no record goes KEEP_DAYS after its last write (T528).
 //
 //   node core/bench-later.mjs run <record>    the waiter (started by queueLater)
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -25,6 +33,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PROJECT, STATE, projectPaths } from "./paths.mjs";
 import { isMain, readJson, writeJson, localIso } from "./queue-lib.mjs";
+import { argvList } from "./proc.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { CARD_ID, onBoard, say } from "./card-chat.mjs";
 import { contentOf, fmt } from "./heavy.mjs";
@@ -37,13 +46,21 @@ export const GIVE_UP_H = 24;
 export const LOST_MAX = 3;
 /** The longest a thread line's output part gets. */
 const OUT_MAX = 1200;
+/** How long a finished bench's record, log and result are kept (pruneBenches). */
+export const KEEP_DAYS = 14;
+/** How long a waiting record (or a copy with no record) may go without a waiter before it's a dead one's: the time a
+ *  waiter takes to start, with room. */
+export const START_MIN = 10;
+/** The inbox file a bench's line goes to for the PM (T518). */
+export const BENCH_INBOX = "bench.jsonl";
 
 /**
- * Queues a later bench (heavy's --later): writes its record, starts its waiter detached, says where its numbers will
- * appear. Returns heavy's exit code: 0 queued, 2 refused (no checkout, no card, a card not on the board).
+ * Queues a later bench (heavy's --later): tidies the benches folder (`prune`), writes its record, starts its waiter
+ * detached, says where its numbers will appear. Returns heavy's exit code: 0 queued, 2 refused (no checkout, no card, a
+ * card not on the board), 1 core/ couldn't be copied.
  * `start(record)`: starts the waiter (tests pass their own); `here`: the core/ copied for it (this one's).
  */
-export async function queueLater(o, top, { cwd = process.cwd(), project = PROJECT, start = startWaiter, branch = null, now = new Date(), here = HERE } = {}) {
+export async function queueLater(o, top, { cwd = process.cwd(), project = PROJECT, start = startWaiter, branch = null, now = new Date(), here = HERE, prune = pruneBenches } = {}) {
   if (!top) { console.error("ringmaster heavy: a --later bench runs a snapshot of a git checkout, and this isn't one"); return 2; }
   const b = branch ?? (git(top, "branch", "--show-current") || "");
   const card = o.card || branchCodes(b)[0] || "";
@@ -53,8 +70,11 @@ export async function queueLater(o, top, { cwd = process.cwd(), project = PROJEC
   const id = `${card}-${now.getTime()}-${process.pid}`;
   const dir = laterDir();
   fs.mkdirSync(dir, { recursive: true });
+  try { prune({ dir }); } catch (e) { console.error(`ringmaster heavy: couldn't tidy ${dir}: ${e.message}`); }
   const code = path.join(dir, id, "core");
-  fs.cpSync(here, code, { recursive: true });
+  // a copy that fails partway leaves no record, so nothing would ever remove it: remove it here (T518)
+  try { fs.cpSync(here, code, { recursive: true }); }
+  catch (e) { fs.rmSync(path.join(dir, id), { recursive: true, force: true }); console.error(`ringmaster heavy: couldn't copy core/ for the bench (${e.message}); nothing was queued`); return 1; }
   const rec = {
     id, card, label: o.label, cmd: o.cmd, out: o.out ? path.resolve(o.out) : null, limit: o.limit ?? null,
     cwd, cwdRel: path.relative(top, cwd), project, commit: snap.commit, branch: b, queuedAt: localIso(now), code, state: "waiting", tries: 0,
@@ -122,11 +142,81 @@ function runOnce(rec, resultFile) {
   });
 }
 
-/** Posts `text` on the card's thread; the record keeps what happened. */
+/** Posts `text` on the card's thread, and the same line in the PM's inbox (noteInbox); the record keeps what happened. */
 function post(file, rec, text, state, speak = say) {
   const error = speak(projectPaths(rec.project), rec.card, text);
   writeJson(file, { ...rec, state: error ? "failed" : state, posted: text, ...(error ? { error } : {}) });
   console.error(error ? `bench-later: couldn't post on ${rec.card}'s thread: ${error}` : `bench-later: posted on ${rec.card}'s thread: ${text}`);
+  try { noteInbox(rec, text, error); } catch (e) { console.error(`bench-later: couldn't write the PM's inbox line: ${e.message}`); }
+}
+
+/** The PM's line for a bench's result (T518): a progress line in the project's inbox/bench.jsonl, not led by the card's
+ *  code (a member's progress led by it counts as work on the card: checkin's stalls, the board's progress). */
+export function noteInbox(rec, text, error = "", at = new Date()) {
+  const where = error ? `couldn't post it on ${rec.card}'s thread: ${error}` : `on ${rec.card}'s thread`;
+  inboxLine(rec, `${text} (${where})`, at);
+}
+/** Writes `text` as a progress line in the PM's bench inbox file; nothing for a record with no project. */
+export function inboxLine(rec, text, at = new Date()) {
+  if (!rec.project) return;
+  const inbox = projectPaths(rec.project).inbox;
+  fs.mkdirSync(inbox, { recursive: true });
+  fs.appendFileSync(path.join(inbox, BENCH_INBOX), JSON.stringify({ at: at.toISOString(), kind: "progress", text }) + "\n");
+}
+
+/** Whether a process runs the waiter for `file` (`node …/bench-later.mjs run <file>`), read through proc.mjs; true where
+ *  there are no processes to read (nothing is swept on a guess). */
+export function waiterRuns(file, root) {
+  const all = argvList(root);
+  if (!all) return true;
+  return all.some((argv) => {
+    const r = argv.indexOf("run");
+    return r > 0 && /bench-later\.mjs$/.test(argv[r - 1]) && path.resolve(argv[r + 1] ?? "") === path.resolve(file);
+  });
+}
+
+/** Tidies the benches folder (T518): see the header. `runs(file)`: whether its waiter runs (waiterRuns); `note(rec,
+ *  text)`: the PM's line for a lost bench (inboxLine, the file noteInbox writes). Returns what it did: { removed: [ids], ended: [ids marked failed],
+ *  copies: [ids whose copy went], orphans: [log and result files removed with no record] }. */
+export function pruneBenches({ dir = laterDir(), now = Date.now(), runs = waiterRuns, note = inboxLine } = {}) {
+  const done = { removed: [], ended: [], copies: [], orphans: [] };
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return done; }
+  const age = (f) => { try { return now - fs.statSync(f).mtimeMs; } catch { return 0; } };
+  const rm = (f) => fs.rmSync(f, { recursive: true, force: true });
+  const ids = new Set(names.filter((n) => n.endsWith(".json") && !n.endsWith(".result.json")).map((n) => n.slice(0, -5)));
+  for (const id of ids) {
+    const file = path.join(dir, `${id}.json`), copy = path.join(dir, id);
+    const rec = readJson(file, null);
+    if (!rec) continue;
+    if (rec.state === "waiting") {
+      if (age(file) < START_MIN * 60_000 || runs(file)) continue;
+      writeJson(file, { ...rec, state: "failed", error: "its waiter ended before the bench ran (a reboot, or it never started): queue it again" });
+      done.ended.push(id);
+      // nothing posts for a waiter that's gone: the PM hears here (T528), on the inbox only (a queue's tidy doesn't write threads)
+      try { note(rec, `Bench ${rec.label ?? id}: lost: its waiter ended before the bench ran (a reboot, or it never started), so ${rec.card ?? "its card"} gets no numbers. Queue it again with ringmaster heavy ${rec.label ?? "<label>"} --kind bench --later …`); } catch { /* the tidy goes on */ }
+      if (fs.existsSync(copy)) { rm(copy); done.copies.push(id); }
+      continue;
+    }
+    if (rec.state !== "posted" && rec.state !== "failed") continue; // not a bench record: leave it be
+    if (age(file) >= KEEP_DAYS * 86_400_000) {
+      for (const f of [file, path.join(dir, `${id}.log`), path.join(dir, `${id}.result.json`), copy]) rm(f);
+      done.removed.push(id);
+    } else if (fs.existsSync(copy)) { rm(copy); done.copies.push(id); }
+  }
+  // a copy with no record: a queue that died between the copy and the record
+  for (const n of names) {
+    const f = path.join(dir, n);
+    if (ids.has(n) || !fs.statSync(f, { throwIfNoEntry: false })?.isDirectory() || age(f) < START_MIN * 60_000) continue;
+    rm(f); done.copies.push(n);
+  }
+  // a log or result with no record beside it (its record removed by hand, a waiter that wrote after its record went)
+  for (const n of names) {
+    const m = n.match(/^(.+?)\.(log|result\.json)$/);
+    if (!m || ids.has(m[1]) || age(path.join(dir, n)) < KEEP_DAYS * 86_400_000) continue;
+    rm(path.join(dir, n)); done.orphans.push(n);
+  }
+  return done;
 }
 
 /** The waiter: runs the bench until it gets a result (the PC down or a dropped link: wait and again), then posts it,
@@ -152,10 +242,9 @@ async function runUntilDone(file, rec, run, speak) {
     fs.rmSync(resultFile, { force: true });
     let { code, output } = await run(rec, resultFile);
     const r = readJson(resultFile, null);
-    // heavy ran it (a times line came back): post what it found, pass or fail; a lost link (76) writes a times line too,
-    // but its result is unknown: run it again
-    if (r && r.code !== 76) { post(file, rec, resultLine(rec, r, output), "posted", speak); return 0; }
-    if (r) code = 76;
+    // heavy ran it to its end (T530: the result says ran): post what it found, pass or fail; any other ending (a lost
+    // link, the PC down) goes by heavy's exit below
+    if (r?.ran === true) { post(file, rec, resultLine(rec, r, output), "posted", speak); return 0; }
     // how long the PC has been down: since the first of this run of 75s, not since it was queued (a bench may wait for
     // an empty PC for days inside heavy)
     downSince = code === 75 ? downSince ?? Date.now() : null;

@@ -67,7 +67,7 @@ describe("ringmaster merge of a release/* branch", () => {
     expect(r.err).toBe("");
     expect(r.code).toBe(0);
     const out = r.out.split("\n");
-    expect(out.map(l => l.split(":")[0])).toEqual(["guard", "merge", "answer", "done", "now", "release", "sync", "rebase", "close"]);
+    expect(out.map(l => l.split(":")[0])).toEqual(["guard", "merge", "answer", "done", "now", "release", "sync", "conflict notice (merge main in)", "close"]);
     expect(out[3]).toBe("done: none for a version bump (release/v0.7.0)");
     expect(git("log", "-1", "--format=%s", "main")).toBe("Merge v0.7.0: the v0.7.0 version bump (T7, D9)");
     expect(read(data("decisions.json")).decide).toEqual([]);

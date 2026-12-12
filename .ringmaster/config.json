@@ -15,5 +15,6 @@
   "pushAllow": [
     "/^someone@elsewhere\\.org$/"
   ],
-  "devRemote": "https://github.com/iammattq/ringmaster-dev"
+  "devRemote": "https://github.com/iammattq/ringmaster-dev",
+  "landingGoToMainMins": 4
 }

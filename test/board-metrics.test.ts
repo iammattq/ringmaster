@@ -6,11 +6,17 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
-import type { DoneLine, EvalSum, MetricsSnapshot, TaskStats } from "../core/types";
-import { Metrics } from "../board/src/metrics/Metrics";
-import { CardStats } from "../board/src/Completed";
+import type { Completed, DoneLine, EvalSum, MetricsSnapshot, TaskStats } from "../core/types";
+import { Metrics, PullRequests, Shipping } from "../board/src/metrics/Metrics";
+import { CardStats } from "../board/src/DoneLine";
 import { readEvals, readMetrics } from "../core/board/state.mjs";
+// @ts-ignore
+import { BENCH_INBOX, inboxOf } from "../core/metrics.mjs";
+// @ts-ignore
+import { BENCH_INBOX as BENCH_FILE } from "../core/bench-later.mjs";
 import { areasOf, changeOf, changeWords, codeOf, isPartial, kTok, ledgerOf, replayLine, sparkline, tilesOf, TILES, valueAt } from "../board/src/metrics/model";
+/** T541: Metrics takes the Releases page's data (Completed); a project with these lines and no release yet */
+const done = (lines: DoneLine[]): Completed => ({ releases: [], lines, stats: { releases: 0, averageGapDays: null, unreleased: 0, placed: 0, total: lines.length } });
 
 const snap = (version: string, o: { merged?: number | null; minutes?: number | null; usd?: number | null; breakages?: number | null; partial?: string[]; suite?: MetricsSnapshot['suite'] } = {}): MetricsSnapshot => ({
   v: 1, version, from: null, to: "2026-11-25T00:00:00.000Z", partial: o.partial ?? [],
@@ -124,11 +130,11 @@ describe("readEvals (T461)", () => {
 });
 
 describe("the tiles", () => {
-  it("show the latest release's numbers in the plan's order, T461's three before the suite's time (T340), last", () => {
+  it("show the latest release's numbers: done to main (T525) first, then the plan's order, T461's three before the suite's time (T340), last", () => {
     const t = tilesOf([snap("v0.1.0"), snap("v0.2.0", { minutes: 1.5, usd: 4.74, merged: 12, suite: { avgSecs: 252, runs: 4 } })]);
-    expect(t.map(x => x.key)).toEqual(["minutes", "breakages", "usd", "merged", "cardsPerDay", "pmTurns", "tokens", "suite"]);
-    // a snapshot before v 3 has none of T461's fields: not recorded
-    expect(t.map(x => x.value)).toEqual([1.5, null, 4.74, 12, null, null, null, 252]);
+    expect(t.map(x => x.key)).toEqual(["doneToMain", "minutes", "breakages", "usd", "merged", "cardsPerDay", "pmTurns", "tokens", "suite"]);
+    // a snapshot before v 3 has none of T461's fields: not recorded; done to main (T525) is joined in from the events
+    expect(t.map(x => x.value)).toEqual([null, 1.5, null, 4.74, 12, null, null, null, 252]);
   });
   it("T461's tiles: cards per day (up is good), PM turns and tokens per card (down is good), tokens in k and M", () => {
     const v3 = (version: string, day: number, turns: number, total: number) => ({ ...snap(version), v: 3 as const, cardsPerDay: day, perCard: { ...snap(version).perCard, pmTurns: turns, tokens: { total, pm: { in: 1, out: 1 }, members: { in: 1, out: 1 } } } });
@@ -159,7 +165,7 @@ describe("the tiles", () => {
     expect(none!.points.map(p => p.value)).toEqual([null, null]);
   });
   it("change since the previous release, better by each tile's direction", () => {
-    const [minutes, , usd, merged] = tilesOf([snap("v0.1.0", { minutes: 2, usd: 5, merged: 10 }), snap("v0.2.0", { minutes: 2.5, usd: 4, merged: 12 })]);
+    const [, minutes, , usd, merged] = tilesOf([snap("v0.1.0", { minutes: 2, usd: 5, merged: 10 }), snap("v0.2.0", { minutes: 2.5, usd: 4, merged: 12 })]);
     expect(minutes!.change).toEqual({ by: 0.5, better: false, against: "v0.1.0" });
     expect(usd!.change).toEqual({ by: -1, better: true, against: "v0.1.0" });
     expect(merged!.change).toEqual({ by: 2, better: true, against: "v0.1.0" });
@@ -171,7 +177,7 @@ describe("the tiles", () => {
     const c = changeOf(snap("v0.2.0"), snap("v0.1.0", { minutes: null, partial: ["perCard.minutes"] }), spec);
     expect(c).toEqual({ none: "partial", against: "v0.1.0", mine: false });
     expect(changeWords(c, spec.format)).toBe("v0.1.0 not recorded yet");
-    const [, breakages] = tilesOf([snap("v0.1.0"), snap("v0.2.0")]);
+    const [, , breakages] = tilesOf([snap("v0.1.0"), snap("v0.2.0")]);
     expect(breakages!.value).toBeNull();
     expect(breakages!.change).toEqual({ none: "partial", against: "v0.1.0", mine: true });
     expect(changeWords(breakages!.change, breakages!.format)).toBe("not recorded yet");
@@ -248,12 +254,12 @@ describe("breakages and the ledger", () => {
 describe("the view, on the real snapshots", () => {
   const real = JSON.parse(fs.readFileSync(path.join(__dirname, "../board/e2e/fixture/metrics.json"), "utf8")) as MetricsSnapshot[];
   const lines = [{ id: "T163", text: "T163: the guard's refusal", release: "v0.11.0" }, { id: "T159", text: "T159: an old line", release: "v0.9.0" }] as DoneLine[];
-  const html = renderToStaticMarkup(createElement(Metrics, { list: real, lines }));
+  const html = renderToStaticMarkup(createElement(Metrics, { list: real, completed: done(lines) }));
   it("shows v0.11.0's tiles, breakages per card and the suite's time (before T340's snapshots) not recorded yet", () => {
     expect(html).toContain('data-metrics="v0.11.0"');
     const tiles = [...html.matchAll(/data-tile="([a-zA-Z]+)"[^>]*><p[^>]*>(.*?)<\/p>/g)].map(m => [m[1], m[2]!.replace(/<[^>]+>/g, "")]);
     const none = "not recorded yet";
-    expect(tiles).toEqual([["minutes", "2"], ["breakages", none], ["usd", "$4.74"], ["merged", "10"], ["cardsPerDay", none], ["pmTurns", none], ["tokens", none], ["suite", none]]);
+    expect(tiles).toEqual([["doneToMain", "reading…"], ["minutes", "2"], ["breakages", none], ["usd", "$4.74"], ["merged", "10"], ["cardsPerDay", none], ["pmTurns", none], ["tokens", none], ["suite", none]]); // T525: read after the first render
     expect(html).toContain("+$0.98 since v0.10.0");
     expect(html).toMatch(/data-tile="breakages"[\s\S]*?<p data-change[^>]*>\u00a0<\/p>/);
     expect(html.match(/not recorded yet/g)).toHaveLength(7); // the five tiles once each, each area's incidents once
@@ -286,11 +292,11 @@ describe("the view, on the real snapshots", () => {
   });
   it("shows the replay test's line under the tiles (T461)", () => {
     const sum = { version: "v0.34.0", at: null, cards: ["T1", "T2"], passed: 2, usd: 10, pmTurns: 50, minutes: 30 };
-    const withEval = renderToStaticMarkup(createElement(Metrics, { list: real, lines, evals: { latest: sum, baseline: sum } }));
+    const withEval = renderToStaticMarkup(createElement(Metrics, { list: real, completed: done(lines), evals: { latest: sum, baseline: sum } }));
     expect(withEval).toMatch(/data-tile="suite"[\s\S]*<p data-replay[^>]*>Replay test v0\.34\.0 \(the baseline\): 2\/2 pass, \$10\.00, 50 PM turns, 30 min<\/p>/);
   });
   it("says so with no snapshot yet", () => {
-    expect(renderToStaticMarkup(createElement(Metrics, { list: [], lines: [] }))).toContain("No release has metrics yet");
+    expect(renderToStaticMarkup(createElement(Metrics, { list: [], completed: done([]) }))).toContain("No release has metrics yet");
   });
 });
 
@@ -299,7 +305,7 @@ describe("the suite's tile, on the real snapshots with suite backfilled (T340)",
   const real = JSON.parse(fs.readFileSync(path.join(__dirname, "../board/e2e/fixture/metrics-t340.json"), "utf8")) as MetricsSnapshot[];
   const tileOf = (html: string) => html.match(/data-tile="suite"[\s\S]*?<\/svg>/)![0];
   it("shows v0.23.0's average in minutes, its change, and a point per release in minutes", () => {
-    const tile = tileOf(renderToStaticMarkup(createElement(Metrics, { list: real, lines: [] })));
+    const tile = tileOf(renderToStaticMarkup(createElement(Metrics, { list: real, completed: done([]) })));
     expect(tile).toMatch(/<p[^>]*>1\.2<\/p><p[^>]*>average test run \(min\)<\/p>/);
     expect(tile).toContain("no change since v0.22.0"); // 68.4 s to 70.4 s: 0.0 min
     expect(tile).toContain("<title>v0.23.0: 1.2 min</title>");
@@ -309,7 +315,7 @@ describe("the suite's tile, on the real snapshots with suite backfilled (T340)",
   });
   it("says not recorded yet for v0.17.0 (no run in its window), its sparkline running dashed to the end", () => {
     const list = real.slice(0, real.findIndex(s => s.version === "v0.17.0") + 1);
-    const tile = tileOf(renderToStaticMarkup(createElement(Metrics, { list, lines: [] })));
+    const tile = tileOf(renderToStaticMarkup(createElement(Metrics, { list, completed: done([]) })));
     expect(tile).toContain("not recorded yet");
     expect(tile).toMatch(/<line data-dashed="true" x1="[\d.]+" y1="[\d.]+" x2="117"/);
   });
@@ -323,5 +329,58 @@ describe("a breakage's dialog", () => {
     const html = renderToStaticMarkup(createElement(CardStats, { s }));
     expect(html).toMatch(/Time[\s\S]*Active[\s\S]*Cost[\s\S]*\$3\.20/);
     expect(html).not.toMatch(/Tokens|Input|Output|Cache|780|Model/);
+  });
+});
+
+describe("the inbox metrics reads (T528)", () => {
+  it("takes each member's lines with who wrote them, and leaves the harness's bench.jsonl out: there's no member called bench", () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "rm-inbox-"));
+    dirs.push(d);
+    fs.writeFileSync(`${d}/eng1.jsonl`, JSON.stringify({ at: "2026-12-06T10:00:00.000Z", kind: "done", text: "T1: x" }) + "\n");
+    fs.writeFileSync(`${d}/${BENCH_FILE}`, JSON.stringify({ at: "2026-12-06T11:00:00.000Z", kind: "progress", text: "Bench fps: p50 61 (on T1's thread)" }) + "\n");
+    fs.writeFileSync(`${d}/notes.txt`, "not an inbox");
+    expect(BENCH_INBOX).toBe(BENCH_FILE);
+    expect(inboxOf(d)).toEqual([{ at: "2026-12-06T10:00:00.000Z", kind: "done", text: "T1: x", who: "eng1" }]);
+    expect(inboxOf(d + "/none")).toEqual([]);
+  });
+});
+
+// T541 (Q13): the Releases page's three numbers moved into Metrics, in its own figures and type
+describe("Shipping (T541)", () => {
+  const data: Completed = {
+    releases: [{ tag: "v0.4.0", date: "2026-12-01", count: 3 }, { tag: "v0.3.0", date: "2026-11-24", count: 2 }] as Completed["releases"],
+    lines: [], stats: { releases: 7, averageGapDays: 3.4, unreleased: 4, placed: 5, total: 9 },
+    unreleasedDecisions: { with: 5, against: 1, own: 2, none: 0 },
+    prs: { counts: [{ label: "Today", opened: 2, merged: 1, releases: 0 }, { label: "This week", opened: 9, merged: 7, releases: 1 }], recent: [] },
+  };
+  const html = renderToStaticMarkup(createElement(Shipping, { data }));
+  const figure = (k: string) => html.match(new RegExp(`data-figure="${k}"[^>]*><p[^>]*>([^<]*)</p><p[^>]*>([^<]*)</p>`))?.slice(1);
+  it("how many releases, and how often; what's done and not released", () => {
+    expect(html).toMatch(/Shipping[\s\S]*v0\.4\.0 · /);
+    expect(figure("releases")).toEqual(["7", "releases so far"]);
+    expect(figure("gap")).toEqual(["3.4 d", "between releases, on average"]);
+    expect(figure("unreleased")).toEqual(["4", "done, not released yet"]);
+  });
+  it("the designer's decisions since the last release, against the PM's rec", () => {
+    expect(html).toContain("Since v0.4.0: Decisions: 5 with the PM · 1 against · 2 your own");
+  });
+  it("PRs, in the tiles' figures: merged per period, opened and releases on its change line; no table", () => {
+    const pr = renderToStaticMarkup(createElement(PullRequests, { prs: data.prs! }));
+    expect(pr).toMatch(/data-pr-period="This week"[^>]*><p[^>]*>7<\/p><p[^>]*>merged this week<\/p><p[^>]*>9 opened · 1 release<\/p>/);
+    expect(pr).toMatch(/data-pr-period="Today"[^>]*><p[^>]*>1<\/p><p[^>]*>merged today<\/p><p[^>]*>2 opened · 0 releases<\/p>/);
+    expect(pr).not.toContain("<table");
+    expect(html).not.toContain("data-pr-counts");
+  });
+  it("with no release yet: no gap, no decisions line or PR table it has no data for", () => {
+    const none = renderToStaticMarkup(createElement(Shipping, { data: { releases: [], lines: [], stats: { releases: 0, averageGapDays: null, unreleased: 0, placed: 0, total: 0 } } }));
+    expect(none).toMatch(/data-figure="gap"[^>]*><p[^>]*>–<\/p>/);
+    expect(none).not.toMatch(/data-decisions-line|data-pr-counts/);
+  });
+  it("Metrics shows it above the releases' tiles", () => {
+    const h = renderToStaticMarkup(createElement(Metrics, { list: [], completed: data }));
+    expect(h.indexOf("data-shipping")).toBeGreaterThan(-1);
+    expect(h.indexOf("data-shipping")).toBeLessThan(h.indexOf("No release has metrics yet"));
+    expect(h.indexOf("data-shipping")).toBeLessThan(h.indexOf("data-pr-counts"));
+    expect(h.indexOf("data-pr-counts")).toBeLessThan(h.indexOf("No release has metrics yet"));
   });
 });

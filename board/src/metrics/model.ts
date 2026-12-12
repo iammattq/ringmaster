@@ -1,23 +1,26 @@
 // The Metrics screen's numbers (T182, the T177 plan's "The screen (M6)"), read only from the release snapshots the
 // state carries (core/metrics.mjs writes them; core/board/state.mjs readMetrics). Nothing here guesses: a field the
 // snapshot left null (it names it in `partial`) stays null, and the screen says "not recorded yet".
-import type { EvalSum, LedgerSplit, MetricsSnapshot } from '../../../core/types';
+import type { EvalSum, LandedReply, LedgerSplit, MetricsSnapshot } from '../../../core/types';
+import { minutes } from './landed-data';
 
 /** A release with fewer merged cards than this isn't compared, and its sparkline point is hollow (as the CLI's deltas). */
 export const SMALL = 3;
 
-export type TileKey = 'minutes' | 'breakages' | 'usd' | 'merged' | 'cardsPerDay' | 'pmTurns' | 'tokens' | 'suite';
+export type TileKey = 'minutes' | 'breakages' | 'usd' | 'merged' | 'cardsPerDay' | 'pmTurns' | 'tokens' | 'suite' | 'doneToMain';
 /** `say`: a sparkline point's value in its tooltip, where the snapshot's unit isn't the tile's (the suite's secs). */
 export type TileSpec = { key: TileKey; label: string; path: string; downIsGood: boolean; format: (n: number) => string; say?: (n: number) => string };
 
 const trim = (n: number, places: number) => String(Number(n.toFixed(places)));
 /** Tokens as "1.2M" / "340k" / "900". */
 export const kTok = (n: number) => (n >= 1e6 ? `${trim(n / 1e6, 1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(Math.round(n)));
-/** The tiles, in the plan's order: your minutes per card, breakages per card, $ per card, merged cards; T461's cards per
+/** The tiles: T525's done to main first, then in the plan's order: your minutes per card, breakages per card, $ per card, merged cards; T461's cards per
  *  day, the PM's own turns per card and tokens per card (PM and members, every prompt token read and output); then the
  *  whole suite's average time on the PC (T340), kept in secs, shown in minutes to one place. A snapshot before v 3 has
  *  no T461 field: its tile reads "not recorded yet". */
 export const TILES: TileSpec[] = [
+  // T525: the testing redesign's headline number leads; not in the snapshot: joined in from GET /api/landed by withLanded
+  { key: 'doneToMain', label: 'done to main (median)', path: 'doneToMain.minutes', downIsGood: true, format: minutes, say: minutes },
   { key: 'minutes', label: 'your minutes per card', path: 'perCard.minutes', downIsGood: true, format: n => trim(n, 1) },
   { key: 'breakages', label: 'breakages per card', path: 'perCard.breakages', downIsGood: true, format: n => trim(n, 2) },
   { key: 'usd', label: '$ per card', path: 'perCard.usd', downIsGood: true, format: n => '$' + n.toFixed(2) },
@@ -27,6 +30,16 @@ export const TILES: TileSpec[] = [
   { key: 'tokens', label: 'tokens per card', path: 'perCard.tokens.total', downIsGood: true, format: kTok },
   { key: 'suite', label: 'average test run (min)', path: 'suite.avgSecs', downIsGood: true, format: n => (n / 60).toFixed(1), say: n => `${(n / 60).toFixed(1)} min` },
 ];
+
+/** A snapshot with its release's done to main (T525), read live from the project's events, not written at the tag. */
+export type WithLanded = MetricsSnapshot & { doneToMain?: { minutes: number | null } };
+/** `list` with each release's done-to-main median from `releases` (GET /api/landed); a release before the first launch,
+ *  or missing, has none: its tile reads "not recorded yet". */
+export const withLanded = (list: MetricsSnapshot[], releases: LandedReply['releases'] | undefined): WithLanded[] =>
+  list.map(s => {
+    const r = releases?.find(x => x.version === s.version);
+    return { ...s, doneToMain: { minutes: r?.recorded ? r.minutes : null } };
+  });
 
 /** A dotted path's value in a snapshot: a number, or null (missing, null, or not a number). */
 export function valueAt(s: MetricsSnapshot, path: string): number | null {

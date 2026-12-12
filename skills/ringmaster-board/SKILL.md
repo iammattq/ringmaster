@@ -14,19 +14,19 @@ person sees on their board, believe the board and say so.
 
 ## The layout
 
-The header has three tabs: **Work board**, **Releases** and **Metrics**. On the Work board:
+The header has three tabs: **Idea**, **Project** and **Metrics**. **Your work** runs across the top of both Idea and
+Project: everything waiting on the designer, as a stack, each card naming its idea. **Show all N** spreads it out;
+**Stack** folds it again.
 
-- **Your work**, across the top: everything waiting on the designer, as a stack. **Show all N** spreads it out;
-  **Stack** folds it again.
-- **Ideas**: the left column. At its top, **Ask** (a box for a question, its threads under it), then Brainstorms,
-  Studies, and **Later** (parked ideas, not approved work, folded to its count). On a computer it folds into a rail at
-  the left.
-- **Queued**: approved work, in order, waiting for a member.
-- **In progress**: one card per member at work, its latest progress line under it, and a count like "3 / 4" (members
-  working / the pool's size). The PM's own strip sits above the columns.
+- **Idea**: **Ideas** at the left (Active open; Parked and Done folded; **New** in its head starts one), the picked
+  idea's **Chat** in the middle, and **Where it is** at the right: its stages, from Talk to Done, and its cards.
+- **Project**: four columns. **Queued** (approved work, in order, waiting for a member), **In progress** (one card per
+  member at work, its latest line under it, and a count like "3 / 4": members working / the pool's size), **In review**
+  and **Done**, grouped by release, the planned one with **Release…** on it.
 
-**Releases** lists the work that landed and isn't released yet, with earlier releases behind a filter; **Metrics**
-shows each release's figures. On a phone, Your work spreads out on top and the columns sit behind tabs, one at a time.
+**Metrics** shows shipping (releases so far, how often, what's done but not released, PRs) and each release's figures.
+On a phone the view switch sits above the column pills, and the columns are swiped one at a time: three in Idea, four
+in Project.
 
 More: [A day with it](https://github.com/iammattq/ringmaster/blob/main/docs/day.md),
 [the README's screenshots](https://github.com/iammattq/ringmaster/blob/main/README.md)
@@ -38,7 +38,7 @@ Plain grey is normal; colour means look now.
 
 | Glyph | Means |
 |---|---|
-| dashed ring | an idea (Ideas has a lightbulb on its head) |
+| dashed ring | an idea (the Ideas head), or a stage not reached yet |
 | numbered list | queued, not started |
 | three arcs, turning / still | a member working / idle |
 | faint ring, one wide gap | a member that's gone silent |
@@ -72,18 +72,18 @@ More: [A day with it](https://github.com/iammattq/ringmaster/blob/main/docs/day.
 
 ## The usual moves
 
-**Ask, make a task or save an idea.** The round button at the bottom right opens the + window: one box with tabs
-at the top. Type, pick a tab, send. It opens on the tab you used last.
+**Start an idea, ask, or make a task.** **New** at the head of Ideas starts an idea as a conversation with the PM,
+in its chat; from there the PM makes its cards (**Make a task**), and they show on its track. **Park** puts an idea
+aside (Later, as Parked; or No, as Done and dropped), with a line of why; **Pick up** brings a Parked one back.
 
-- **Ask** asks the PM about the work (the box at the top of Ideas does too). It answers in Your work and doesn't act
-  on it; once you've read the answer it folds to one line. Reply, and at your third message the thread becomes a
-  brainstorm, in Brainstorms: make ideas and tasks from any answer there.
-- **Task** goes straight to Queued, for the PM to brief.
-- **Idea** parks it in Later. Open the idea for **Queue** (to Queued), **Assess** (the PM's first read on
-  whether it's doable; the answer shows on the card), **Start** (tell the PM to start it now) or **Drop**.
+The round button at the bottom right opens the + window: one box with tabs at the top. Type, pick a tab, send.
+
+- **Ask** asks the PM about the work. It answers in Your work and doesn't act on it. Reply, and at your third message
+  the thread becomes an idea, Active in Ideas.
+- **Task** goes straight to Queued, for the PM to brief. **Park** on a Queued card's dialog makes it a Parked idea.
 
 Paste a screenshot to attach it. Each tab keeps its own draft through a close or a reload until it's sent; switching
-to a tab with nothing in it takes what you typed along. A task or idea's chat starts with the words you filed it with.
+to a tab with nothing in it takes what you typed along. A task's chat starts with the words you filed it with.
 You can also just tell the PM in its terminal. Either way it proposes the task and waits for your go before a member starts.
 
 **Answer a decide.** Open it from Your work, read the options, pick or write, Send.
@@ -96,8 +96,8 @@ shape they open in a slider (drag across to compare); otherwise they sit side by
 itself: a guard, the git merge, the done line, the board. The PM hears about it afterwards. Needs work, notes on a Good,
 or any other answer rings the PM, which acts on your words.
 
-**Release.** When a version is ready, a **Cut** card appears in Your work, and the Releases tab has the next version's Release button too. Pressing
-**Release** is your go; the PM tags it. A project with a deploy command gets a **Deploy** button that asks first.
+**Release.** When a version is ready, a **Cut** card appears in Your work, and Done's planned group has **Release…** too. Pressing
+**Release** is your go; the PM tags it. A project with a deploy command gets a **Deploy** button on the last shipped release that asks first.
 
 More: [A day with it](https://github.com/iammattq/ringmaster/blob/main/docs/day.md),
 [Commands](https://github.com/iammattq/ringmaster/blob/main/docs/commands.md)

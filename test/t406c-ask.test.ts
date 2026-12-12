@@ -1,16 +1,12 @@
 // T406 step 3: Ask. A thread's third turn makes it a brainstorm (core/board/questions.mjs addFollowUp, mirrored in the
-// board's simulator board/src/apply.mjs); a read answer (`read`, the question-read action) leaves Your work (answerOpen)
-// and folds to one line (faces.tsx askFolded, AskLine); a follow-up clears it. The open count line (Board.tsx OpenCount).
+// board's simulator board/src/apply.mjs); a read answer (`read`, the question-read action) leaves Your work (answerOpen);
+// a follow-up clears it. (T541: Ask's folded line and the open count line went with the Ideas column.)
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createElement } from "../board/node_modules/react";
-import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it } from "vitest";
 import { addFollowUp, addQuestion, answerOpen, BRAINSTORM_TURN, questionRead } from "../core/board/questions.mjs";
 import { apply, BRAINSTORM_TURN as PAGE_TURN } from "../board/src/apply.mjs";
-import { AskLine, askFolded } from "../board/src/ly1/faces";
-import { OpenCount } from "../board/src/ly1/Board";
 
 
 /** A project's question files in a temp folder. */
@@ -135,43 +131,5 @@ describe("the board's simulator mirrors it (apply.mjs)", () => {
     s = ok(apply(s, { kind: "question-read", id: f.id }, now));
     expect(s.questions[0].read).toBe(now);
     expect(s.questions[0].thread[0].read).toBeUndefined();
-  });
-});
-
-describe("Ask's folded line (faces.tsx)", () => {
-  const q = (more: Record<string, unknown> = {}) => ({ id: "Q1", at: "2026-12-01T10:00:00Z", text: "which rim?\nmore words", ...more }) as never;
-  const answered = { answer: { at: "2026-12-01T10:05:00Z", text: "Frosted." } };
-
-  it("folds a read answer and a response waiting after one; not an unread answer, a new question or a brainstorm", () => {
-    expect(askFolded(q({ ...answered, read: "t" }))).toBe(true);
-    expect(askFolded(q({ ...answered, thread: [{ id: "Q2", at: "t", text: "more?", followUp: "Q1" }] }))).toBe(true);
-    expect(askFolded(q(answered))).toBe(false);
-    expect(askFolded(q())).toBe(false);
-    expect(askFolded(q({ ...answered, read: "t", brainstorm: true }))).toBe(false);
-  });
-
-  it("the line: the question's first line and where it stands", () => {
-    const read = renderToStaticMarkup(createElement(AskLine, { q: q({ ...answered, read: "t" }) }));
-    expect(read).toContain("data-ask-line");
-    expect(read).toContain("which rim?");
-    expect(read).not.toContain("more words");
-    expect(read).toContain(">Read<");
-    const waiting = renderToStaticMarkup(createElement(AskLine, { q: q({ ...answered, thread: [{ id: "Q2", at: new Date().toISOString(), text: "more?", followUp: "Q1" }] }) }));
-    expect(waiting).toContain("Waiting");
-    // T444: an open ask of the PM: the glyph's label and the line say the same words
-    const asking = renderToStaticMarkup(createElement(AskLine, { q: q({ ...answered, asking: true, thread: [{ id: "Q2", at: new Date().toISOString(), text: "more?", followUp: "Q1" }] }) }));
-    expect(asking).toContain('aria-label="Asking the PM"');
-    expect(asking).toContain("Asking the PM</span>");
-    expect(asking).not.toContain("Waiting");
-  });
-});
-
-describe("the open count line (Board.tsx OpenCount)", () => {
-  const line = (brainstorms: number, studies: number) => renderToStaticMarkup(createElement(OpenCount, { brainstorms, studies }));
-  it("Open: n brainstorms, n studies; none while both are 0", () => {
-    expect(line(0, 0)).toBe("");
-    expect(line(2, 3)).toContain("Open: 2 brainstorms, 3 studies");
-    expect(line(1, 1)).toContain("Open: 1 brainstorm, 1 study");
-    expect(line(0, 1)).toContain("Open: 0 brainstorms, 1 study");
   });
 });

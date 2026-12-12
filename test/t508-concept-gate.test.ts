@@ -2,7 +2,7 @@
 // a branch that changes its one knowledge/<slug>.md only skips both suite runs (the PR's "Test suite", core/pr.mjs, and
 // the one after the merge, core/merge.mjs); its PR and private-data scan still run. Anything else beside it runs the
 // suite as usual. A local bare repo stands in for GitHub and test/helpers/gh-stub.mjs for its CLI (as pr-merge.test.ts).
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -264,6 +264,34 @@ describe("concept save on a public project with no dev repo", () => {
     expect(fs.readFileSync(repo + "/knowledge/the-lantern.md", "utf8")).toBe(CONCEPT);
     expect(read(data("concepts.json")).Q3.saved).toMatchObject({ rel: "knowledge/the-lantern.md" });
     expect(fs.existsSync(`${dir}/gh.log`)).toBe(false);
+  });
+  // T542: the save's merge takes merge.lock, as ringmaster merge and the landing queue do
+  it("with the merge lock held by another process, waits, reports the busy lock and merges nothing; free again, it merges", async () => {
+    put(data("config.json"), { name: "proj", dataDir: ".ringmaster", suite: "true", suiteAfter: "every" });
+    saved();
+    fs.mkdirSync(state, { recursive: true });
+    // another merge, standing in: holds the lock until its stdin closes
+    const holder = spawn("flock", ["-n", `${state}/merge.lock`, "-c", "echo held; read x"], { stdio: ["pipe", "pipe", "inherit"] });
+    const gone = new Promise<void>(done => holder.on("exit", () => done()));
+    await new Promise<void>((done, fail) => { holder.stdout.once("data", () => done()); holder.on("exit", () => fail(new Error("the holder never took merge.lock"))); });
+    const main = head("main");
+    try {
+      const r = run("knowledge", ["save", "proj", "the-lantern"], { RINGMASTER_LOCK_WAIT: "1" });
+      expect(r.code).toBe(1);
+      expect(r.err).toBe("concept: ringmaster merge knowledge/the-lantern stopped: the merge lock was busy for 1s (another merge or the landing queue held it): nothing was merged; run it again");
+      expect(head("main")).toBe(main);
+      expect(fs.existsSync(repo + "/knowledge/the-lantern.md")).toBe(false);
+      expect(at(repo, "status", "--porcelain", "--untracked-files=no")).toBe("");
+      expect(read(data("concepts.json")).Q3.saved).toBeUndefined();
+      expect(read(data("concepts.json")).Q3.error).toContain("the merge lock was busy");
+    } finally { holder.stdin.end(); await gone; }
+    // the lock free: the same save merges, under the lock's default wait
+    const r = run("knowledge", ["save", "proj", "the-lantern"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("merge: knowledge/the-lantern merged into main at");
+    expect(fs.readFileSync(repo + "/knowledge/the-lantern.md", "utf8")).toBe(CONCEPT);
+    expect(read(data("concepts.json")).Q3.saved).toMatchObject({ rel: "knowledge/the-lantern.md" });
+    expect(read(data("concepts.json")).Q3.error).toBeUndefined();
   });
   it("a second save of the slug updates the file on main, keeping its Changes", () => {
     put(data("config.json"), { name: "proj", dataDir: ".ringmaster", suite: "true" });

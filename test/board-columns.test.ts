@@ -35,7 +35,7 @@ describe("the board's columns are levain's Column (T115)", () => {
     expect(head(render({ title: "Ideas", glyph: "todo", count: 2, you: true }))).toMatch(/class="[^"]*\bcount you\b/);
     expect(head(render({ title: "Ideas", glyph: "todo", count: 0, you: true }))).not.toMatch(/\bcount you\b/);
     expect(css).toMatch(/\[data-column-head\] \.count\.you[^{]*\{[^}]*var\(--rm-amber\)/);
-    expect(css).toMatch(/\[data-column-head\] \.count, [^{]*\{[^}]*font-weight: 400; color: var\(--color-text-faint\)/);
+    expect(css).toMatch(/\[data-column-head\] \.count \{[^}]*font-weight: 400; color: var\(--color-text-faint\)/);
   });
   it("In progress keeps N / X, then its marks, then its action at the right end", () => {
     const marks = createElement("span", { className: "marks" }, "1 waiting");

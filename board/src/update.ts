@@ -92,6 +92,16 @@ export function useReloadOnUpdate(loaded: string | null, current: string | null 
   return note;
 }
 
+/** Adds a line to a draft kept in the browser (T541: a study's New brainstorm into New's), once: a draft that holds it
+ *  already is left. Read by the next useDraft that opens it. */
+export function addToDraft(project: string, id: string, text: string) {
+  const key = draftKey(project, id);
+  try {
+    const was = localStorage.getItem(key) ?? '';
+    if (!was.includes(text)) localStorage.setItem(key, was.trim() ? `${was.trimEnd()}\n\n${text}` : text);
+  } catch {}
+}
+
 /** A text field's value kept in the browser per project and item, so it survives a reload; `clear` after sending. */
 export function useDraft(project: string, id: string): [string, (v: string) => void, () => void] {
   const key = draftKey(project, id);

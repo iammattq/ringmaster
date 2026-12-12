@@ -1,0 +1,67 @@
+/* The new shape's shell (T537): what the panes' frame needs beyond the board's classes. Every size is
+   a levain token or one of board.css's --rm-*; nothing here is a new colour or duration. */
+
+/* Idea view's panes share one height, measured in Shape.tsx (--rm-pane-h: the window less the bar, Your work and the
+   paddings, never under 480 px). The list and the track grow past it when they hold more (the page then scrolls as
+   one); the chat keeps it, pinned under the bar, and scrolls inside itself: the one exception to D242. */
+.rmb .rm-shell { --rm-pane-h: 480px; }
+.rmb .rm-shell .rm-pane > .column { min-height: var(--rm-pane-h); }
+.rmb .rm-shell .rm-pane[data-pane='chat'] { position: sticky; top: calc(var(--rm-bar) + var(--spacing-md)); }
+.rmb .rm-shell .rm-pane[data-pane='chat'] > .column { display: flex; flex-direction: column; height: var(--rm-pane-h); }
+.rmb .rm-shell .rm-pane[data-pane='chat'] > .column > :last-child { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+/* ---- the Ideas list ---- */
+/* levain's Column spaces its body's children by gap-md and pads it by xs; the list is one child */
+.rmb .rm-ideas { display: flex; flex-direction: column; gap: var(--spacing-xs); min-width: 0; }
+/* a section's head lines up with the column's head (its px-md, less the body's xs) */
+.rmb .rm-ideas-head { display: flex; align-items: center; justify-content: space-between; min-height: 1.75rem; padding-left: var(--spacing-xs); padding-right: var(--spacing-2xs); }
+.rmb .rm-ideas-rows { display: flex; flex-direction: column; gap: var(--spacing-3xs); margin: 0; padding: 0; list-style: none; }
+/* a row: the title (the button, stretched over the row), then its line; its height is steady: two lines of title at
+   most, one line under */
+.rmb .rm-idea { position: relative; display: flex; flex-direction: column; gap: var(--spacing-3xs); min-width: 0; padding: var(--spacing-xs); border-radius: var(--radius-lg, 0.5rem); isolation: isolate; }
+@media (hover: hover) { .rmb .rm-idea:hover:not(:has(.rm-idea-surface)) { background-color: var(--rm-hover); } }
+/* the current idea's row: the card's surface and edge, sliding from row to row (Shape's `shift`) */
+.rmb .rm-idea-surface { position: absolute; inset: 0; border-radius: inherit; background-color: var(--rm-card); box-shadow: var(--rm-edge); }
+.rmb .rm-idea-title {
+  position: static; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+  margin: 0; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; overflow-wrap: anywhere;
+  font: inherit; font-size: 0.8125rem; /* 13: the bar tabs' size (the brief) */ line-height: 1.4; font-weight: 600; color: var(--color-text-default);
+}
+.rmb .rm-idea-title::after { content: ''; position: absolute; inset: 0; z-index: 1; border-radius: inherit; }
+.rmb .rm-idea-title:focus-visible { outline: none; }
+.rmb .rm-idea-title:focus-visible::after { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.rmb .rm-idea > * { position: relative; }
+.rmb .rm-idea > .rm-idea-surface { position: absolute; z-index: -1; }
+.rmb .rm-idea > .rm-idea-top { position: static; }
+/* Parked and Done: the title in medium weight, muted */
+.rmb .rm-idea:not([data-state='active']) .rm-idea-title { font-weight: 500; color: var(--color-text-muted); }
+.rmb .rm-idea .meta { align-items: center; min-width: 0; }
+.rmb .rm-idea-n { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
+.rmb .rm-idea-badge { display: inline-flex; align-items: center; gap: var(--spacing-3xs); min-width: 0; }
+/* the pill's hairline is lost on the pane's grey in the light theme (it is drawn for a card's white): the next edge up */
+.rmb .rm-idea .meta .ver.rm-idea-badge { border-color: var(--color-border-default); }
+.rmb .rm-idea-badge > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* a Parked or Done row: the number beside the title; the reason and its doc on two lines at most */
+.rmb .rm-idea-top > .rm-idea-title { flex: 1 1 auto; min-width: 0; }
+.rmb .rm-idea-top { display: flex; align-items: baseline; gap: var(--spacing-xs); min-width: 0; position: static; }
+.rmb .rm-idea-top > .rm-idea-n { font-size: var(--rm-2xs); }
+.rmb .rm-idea .meta > .rm-idea-quiet { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; min-width: 0; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
+.rmb .rm-idea-quiet { color: var(--color-text-muted); }
+/* an idea that needs the designer: the board's amber, with the `you` glyph; never a filled pill */
+.rmb .rm-idea-badge[data-you] { color: var(--rm-amber); }
+.rmb .rm-idea-badge[data-you] .ic { flex: none; width: 0.75rem; height: 0.75rem; }
+/* Pick up: over the row's own button */
+.rmb .rm-idea-pick { position: relative; z-index: 2; flex: none; }
+.rmb .rm-idea-more { padding: var(--spacing-3xs) var(--spacing-xs); }
+/* the phone: a row and Pick up are at least 44 px tall */
+@media (max-width: 767.98px) {
+  .rmb .rm-idea { min-height: 2.75rem; justify-content: center; }
+  .rmb .rm-idea-pick { display: inline-flex; align-items: center; min-height: 2.75rem; margin-block: -0.875rem; padding-inline: var(--spacing-xs); }
+  .rmb .rm-idea-more .archive-link { display: inline-flex; align-items: center; min-height: 2.75rem; }
+}
+
+/* ---- the phone's switch ---- */
+/* Idea | Project, right above the pills; the two are pinned together under the bar: the switch at the bar's bottom,
+   the pills (Shape's pillsClassName) one --rm-switch lower. 44 px of hit area in a 52 px row (the bar's height) */
+.rmb [data-shape] { --rm-switch: var(--rm-bar); }
+.rmb .rm-switch { height: var(--rm-switch); }
