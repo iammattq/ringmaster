@@ -1,17 +1,19 @@
 // The board's + window (T482, D-plustabs; before it T259's menu, D-T259menu): one round button at the bottom-right,
-// levain's FabMenu, that opens one panel: Task · Ask tabs over one box (levain's ChatInput). The designer types
-// (images as before), picks a tab and sends: Task queues a card (with its model and effort pick), Ask files a question
-// (an idea starts from New in the Ideas list, as a conversation: T538, T541). Each tab keeps its draft (and its images) per project, through a close and a reload, until
+// levain's FabMenu, that opens one panel: Feature · Task · Ask tabs over one box (levain's ChatInput). The designer types
+// (images as before), picks a tab and sends: Task queues a card (with its model and effort pick), Ask files a question,
+// Feature starts a feature chat as New in the Features list does (T643; T538 had taken it out), then opens it. Each tab keeps its draft (and its images) per project, through a close and a reload, until
 // it's sent; switching to a tab whose draft is empty carries what's typed there. The fill is the designer's, passed
 // here, not a levain token: dark, the word mark's cream with a dark brown mark; light, a soft blue with black. Open, the
 // panel keeps it (levain v0.14.0's openFill, round 4), its contents in light mode's colours (openScheme: the cream is
 // light in a dark page).
 import { Button, ChatInput, FabMenu, Popover, SegmentedControl, type FabMenuColor, type FabMenuItem } from '@levain/ui-react';
 import { Check, ChevronDown } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Effort, PmConfig, PmVitals, Todo } from '../../../core/types';
 import { IMAGE } from '../api';
 import { useDraft } from '../update';
+import { ShapeContext } from './shape/context';
+import { madeBy } from './shape/IdeaChat';
 import { StatusIcon } from './status';
 import { capCount, capError, fits, ImageField, type Noun } from './TodoDialog';
 
@@ -345,20 +347,25 @@ function ModelEffortPicker({
 type Send = (text: string, images: string[], pick?: TaskPick) => Promise<boolean>;
 const imagesOf = (raw: string) => { try { const l = JSON.parse(raw || '[]'); return Array.isArray(l) ? (l as string[]) : []; } catch { return []; } };
 
-/** The + window's tabs (T482, D-plustabs; T538: Task, then Ask). Each keeps its draft under the key its form had
- *  (T259): `add-task`, `add-question`, with `-images` (and Task's `-pick`). */
-export type Tab = 'task' | 'question';
+/** The + window's tabs (T482, D-plustabs; T538: Task, then Ask; T643: Feature first, the designer's order). Each keeps its draft under the
+ *  key its form had (T259): `add-task`, `add-question`, `add-feature`, with `-images` (and Task's `-pick`). */
+export type Tab = 'task' | 'question' | 'feature';
 export const TABS: readonly { id: Tab; label: string; draft: string; noun: Noun; verb: string; placeholder: string }[] = [
+  { id: 'feature', label: 'Feature', draft: 'add-feature', noun: 'idea', verb: 'Send', placeholder: 'What’s on your mind? Paste a screenshot to attach it.' },
   { id: 'task', label: 'Task', draft: 'add-task', noun: 'task', verb: 'Queue', placeholder: "What's the task? Paste a screenshot to attach it." },
   { id: 'question', label: 'Ask', draft: 'add-question', noun: 'question', verb: 'Ask', placeholder: 'Ask about the work. Paste a screenshot to attach it.' },
 ];
 const isTab = (v: string): v is Tab => TABS.some(t => t.id === v);
-/** The tab the window opens on: the one last used, else Task. */
+/** The tab the window opens on: the one last used, else Task (not the leftmost: T643 kept the rule). */
 export const tabOf = (kept: string): Tab => (isTab(kept) ? kept : 'task');
 
 /** The line under the box: where it goes. */
 export const ASK_NOTE = 'Answered in Your work, without acting on it. Past two turns, the thread becomes a feature, Active in Features.';
-export const NOTE: Record<Tab, string> = { question: ASK_NOTE, task: 'It goes straight to Queued, for the PM to brief.' };
+export const NOTE: Record<Tab, string> = {
+  question: ASK_NOTE,
+  task: 'It goes straight to Queued, for the PM to brief.',
+  feature: 'It starts a chat with the PM about a possible feature, in Features.',
+};
 
 /** A tab's draft: its text and images. */
 export type Draft = { text: string; images: string[] };
@@ -386,12 +393,13 @@ export type Preset = { text: string; n: number };
  * Task, the model and effort pick; under it, where it goes. Each tab's box stays mounted (hidden and inert off its tab,
  * so a paste goes to the one in view). Sent, the draft goes once it's in (a lost one stays, T173) and the window closes.
  */
-function AddPanel({ project, addTask, ask, done, menuOpen, preset, pm, pmConfig }: {
-  project: string; addTask: Send; ask: Send; done: () => void; menuOpen: boolean; preset?: Preset; pm?: PmVitals | null; pmConfig?: PmConfig
+function AddPanel({ project, addTask, ask, feature, done, menuOpen, preset, pm, pmConfig }: {
+  project: string; addTask: Send; ask: Send; feature: Send; done: () => void; menuOpen: boolean; preset?: Preset; pm?: PmVitals | null; pmConfig?: PmConfig
 }) {
   const drafts: Record<Tab, ReturnType<typeof useTabDraft>> = {
     task: useTabDraft(project, 'add-task'),
     question: useTabDraft(project, 'add-question'),
+    feature: useTabDraft(project, 'add-feature'),
   };
   // the tab last used opens next time
   const [tabRaw, setTabRaw] = useDraft(project, 'add-tab');
@@ -403,7 +411,7 @@ function AddPanel({ project, addTask, ask, done, menuOpen, preset, pm, pmConfig 
   const latest = useRef({ drafts, pickRaw });
   latest.current = { drafts, pickRaw };
   // an image on its way, per tab: that tab's send waits for it, and its words don't move until it lands
-  const [busy, setBusy] = useState<Record<Tab, boolean>>({ task: false, question: false });
+  const [busy, setBusy] = useState<Record<Tab, boolean>>({ task: false, question: false, feature: false });
   const busyOn = (t: Tab) => (b: boolean) => setBusy(x => (x[t] === b ? x : { ...x, [t]: b }));
   const root = useRef<HTMLDivElement>(null);
   const pointer = useRef(false);
@@ -446,7 +454,7 @@ function AddPanel({ project, addTask, ask, done, menuOpen, preset, pm, pmConfig 
     const text = d.text.trim();
     if (!text || !fits(text) || busy[t]) return;
     const images = d.images;
-    const sending = t === 'task' ? addTask(text, images, hasPick(pick) ? pick : undefined) : ask(text, images);
+    const sending = t === 'task' ? addTask(text, images, hasPick(pick) ? pick : undefined) : t === 'feature' ? feature(text, images) : ask(text, images);
     // gone at once (T498): a clear on the reply wiped a next draft begun meanwhile, its image too. A lost send (T173)
     // comes back, its pick too unless a new one was made; into a tab with a new draft, its words go above that
     // draft's and its images join them within the cap (what you typed is kept: connection.ts lostLine)
@@ -477,12 +485,12 @@ function AddPanel({ project, addTask, ask, done, menuOpen, preset, pm, pmConfig 
         const note = NOTE[t.id];
         const error = capError(d.text, t.noun);
         return (
-          <div key={t.id} className="flex flex-col gap-sm" data-add-form={t.noun} hidden={!here} inert={!here || undefined}>
+          <div key={t.id} className="flex flex-col gap-sm" data-add-form={t.id} hidden={!here} inert={!here || undefined}>
             <ChatInput id={t.draft + '-text'} aria-label={t.label} placeholder={t.placeholder} submitLabel={t.verb} data-add-input=""
               value={d.text} onChange={e => d.setText(e.target.value)} onSubmit={() => submit(t.id)}
               error={error || undefined} helperText={capCount(d.text) || note} />
             <div className="flex flex-wrap items-start justify-between gap-2xs">
-              <ImageField images={d.images} onImages={d.setImages} onBusy={busyOn(t.id)} holds={FIELD_HOLDS[t.id]} recordings={t.noun !== 'question'} />
+              <ImageField images={d.images} onImages={d.setImages} onBusy={busyOn(t.id)} holds={FIELD_HOLDS[t.id]} recordings={t.id === 'task'} />
               {t.id === 'task' && (
                 <ModelEffortPicker id={t.draft + '-pick'} pick={pick} defaultAgent={defaultPick.agent} onChange={p => setPickRaw(serializePickDraft(p))} menuOpen={menuOpen} />
               )}
@@ -493,15 +501,37 @@ function AddPanel({ project, addTask, ask, done, menuOpen, preset, pm, pmConfig 
     </div>
   );
 }
-const FIELD_HOLDS: Record<Tab, string> = { task: 'A task', question: 'A question' };
+// Feature takes images only, as New's box does
+const FIELD_HOLDS: Record<Tab, string> = { task: 'A task', question: 'A question', feature: 'A feature' };
 
-/** The + window (T482, D-plustabs): the round button opens one panel, Task · Ask over one box. levain's FabMenu
+/** The + window (T482, D-plustabs): the round button opens one panel, Feature · Task · Ask over one box. levain's FabMenu
  *  opens on a list (it has no single-panel mode: a design-system gap), so the window is its one item, pressed as the
  *  panel comes up, and that item's back row is hidden (board.css). `project` keys the drafts (another project's board
  *  closes it; its drafts are its own). `preset` (T400) opens it on Task with the text added to its draft. */
 export function AddMenu({ project, addTask, ask, preset, pm, pmConfig }: { project: string; addTask: Send; ask: Send; preset?: Preset; pm?: PmVitals | null; pmConfig?: PmConfig }) {
   const [open, setOpenRaw] = useState(false);
-  useEffect(() => { setOpenRaw(false); }, [project]);
+  // Feature (T643): sent as New's message is (the brainstorm action); the window closes at once, so it's here, mounted
+  // all along, that waits for the board to have the feature this send started (IdeaChat's madeBy, T558) and then shows
+  // its chat (Features view, it picked; the phone's Chat column). A lost send stops the wait
+  const shape = useContext(ShapeContext);
+  const [made, setMade] = useState<{ text: string; before: Set<string> } | null>(null);
+  useEffect(() => { setOpenRaw(false); setMade(null); }, [project]);
+  useEffect(() => {
+    if (!made || !shape) return;
+    const found = madeBy(made, shape.state.ideas ?? [], shape.state.questions);
+    if (!found) return;
+    setMade(null);
+    shape.pickIdea(found.id);
+  }, [made, shape?.state.ideas, shape?.state.questions]); // eslint-disable-line react-hooks/exhaustive-deps
+  const feature: Send = (text, images) => {
+    if (!shape) return Promise.resolve(false);
+    const sent = { text, before: new Set((shape.state.ideas ?? []).map(i => i.id)) };
+    setMade(sent);
+    return shape.m.brainstorm(text, images).then(went => {
+      if (!went) setMade(m => (m === sent ? null : m));
+      return went;
+    });
+  };
   /** Into the panel once it's up: its one row pressed, then the tab's box focused (FabMenu focuses the first control, the tabs). */
   const enter = () => requestAnimationFrame(() => {
     const menu = document.querySelector<HTMLElement>('[data-fab-menu]');
@@ -521,7 +551,7 @@ export function AddMenu({ project, addTask, ask, preset, pm, pmConfig }: { proje
   }, [preset]); // eslint-disable-line react-hooks/exhaustive-deps
   const done = () => setOpen(false);
   const items: FabMenuItem[] = [
-    { id: 'add', label: 'Add', icon: TaskIcon, content: <AddPanel key={project} project={project} addTask={addTask} ask={ask} done={done} menuOpen={open} preset={preset} pm={pm} pmConfig={pmConfig} /> },
+    { id: 'add', label: 'Add', icon: TaskIcon, content: <AddPanel key={project} project={project} addTask={addTask} ask={ask} feature={feature} done={done} menuOpen={open} preset={preset} pm={pm} pmConfig={pmConfig} /> },
   ];
   return <FabMenu items={items} label="Add" glyph="plus" width="28rem" fill={FILL} fillText={FILL_TEXT} openFill openScheme="light" open={open} onOpenChange={setOpen} />;
 }

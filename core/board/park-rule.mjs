@@ -15,3 +15,16 @@ export function parkRefusal(i, how) {
   if (i.done) return `${i.id} is done already: it's ${i.done}`;
   return "";
 }
+
+/**
+ * The word for why a Brainstorm or an Ask question's idea is Done by its own record, for parkRefusal's `done`; "" when
+ * it isn't: closed, or archived (T639: a question archived by a Make, its `idea`, `task` or `study`, is Active by its
+ * cards, not Done).
+ * @param {{ brainstorm?: boolean, closed?: string, archived?: string, idea?: string, task?: string, study?: string } | null | undefined} q
+ */
+export function doneWord(q) {
+  if (!q) return "";
+  if (q.closed) return "closed";
+  if (q.archived && (q.brainstorm || !(q.idea || q.task || q.study))) return "archived";
+  return "";
+}

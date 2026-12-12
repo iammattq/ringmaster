@@ -24,7 +24,7 @@ import { watchKeyboard } from '../../dialog';
 import { useDraft } from '../../update';
 import { kindWord } from '../pageTitle';
 import { jobRows, PickMark, type JobRow } from '../QuestionActions';
-import { atNewest, boxScroller, Jumps, messagesOf, sendResponse, taskOptionOf, ThreadList, useFollow, type Message, type Scroller } from '../QuestionThread';
+import { atNewest, boxScroller, Jumps, messagesOf, sendResponse, actsOf, ThreadList, useFollow, type Message, type Scroller } from '../QuestionThread';
 import { StatusIcon } from '../status';
 import { ThinkingMark } from '../ThinkingMark';
 import { fits, ImageField } from '../TodoDialog';
@@ -38,7 +38,7 @@ export type ChatLine = { at: string; who: 'you' | 'model' | 'event'; text: strin
 /** An idea's chat lines: its Brainstorm's turns (the question, each response, each answer) and its events, by time; a
  *  note's own words; a study's title. (T535's plain list; the pane draws paneMessages.) */
 export function chatLines(i: Idea, questions: BoardQuestion[]): ChatLine[] {
-  const q = i.from === 'brainstorm' ? questions.find(x => x.id === i.id) : undefined;
+  const q = threadOf(i, questions);
   const turns = q ? [q, ...(q.thread ?? [])].flatMap(t => [
     { at: t.at, who: 'you' as const, text: t.text },
     ...(t.answer ? [{ at: t.answer.at, who: 'model' as const, text: t.answer.text }] : []),
@@ -53,6 +53,16 @@ export function chatLines(i: Idea, questions: BoardQuestion[]): ChatLine[] {
 
 /** Who answers a Brainstorm (core/asker.mjs: on Opus). */
 export const ANSWERER = 'Opus';
+/** Who answers a thread: a Brainstorm on Opus, a question the designer asked (T639) on Sonnet (core/asker.mjs). */
+export const answererOf = (q?: BoardQuestion) => (q && !q.brainstorm ? 'Sonnet' : ANSWERER);
+
+/** The thread an idea's chat is: a Brainstorm's, or a question's the designer asked (T639); a note and a study have none. */
+export const threadOf = (i: Idea, questions: BoardQuestion[]) =>
+  i.from === 'brainstorm' || i.from === 'question' ? questions.find(x => x.id === i.id) : undefined;
+
+/** What an Ask question was made into (T639): its one idea, task or study. Ask takes no response after that, so the
+ *  chat takes none either. */
+export const madeInto = (q: BoardQuestion) => (q.brainstorm ? undefined : q.task ?? q.study ?? q.idea);
 
 /** What a review's event says once it's back: the event's words, and what stopped it when something did. */
 const reviewEnd = (r: BoardReview) => (r.answer?.stopped === 'cap' ? ` · stopped at its $${Number.isInteger(r.cap) ? r.cap : r.cap.toFixed(2)} cap` : r.answer?.stopped === 'time' ? ' · stopped at its time limit' : '');
@@ -70,7 +80,7 @@ export function paneMessages(i: Idea, q?: BoardQuestion): Message[] {
   const turns: Message[] = q
     ? messagesOf(q)
       .filter(m => (m.review ? !(m.review.answer && opens('review', m.review.id)) : m.concept ? !((m.concept.save?.saved || m.concept.save?.branch) && opens('concept', m.concept.id)) : true))
-      .map(m => (m.from === 'you' ? { ...m, label: 'You' } : m.from === 'pm' ? { ...m, label: m.label ?? ANSWERER } : m))
+      .map(m => (m.from === 'you' ? { ...m, label: 'You' } : m.from === 'pm' ? { ...m, label: m.label ?? answererOf(q) } : m))
     : [{ key: i.id, from: 'you', at: i.at, text: i.title, label: 'You' }];
   const reviews = new Map((q?.reviews ?? []).map(r => [r.id, r]));
   // an event's key: its time and words, and a count when the same words come again at the same moment (T558)
@@ -343,7 +353,9 @@ const NONE: Message[] = [];
 /** What a reader's hand does to a page: the landing stops holding the thread's end once one of these happens. */
 const HANDS = ['touchstart', 'wheel', 'keydown', 'pointerdown'] as const;
 
-/** The tools' row: Start a job ▾, Summarize to doc, Make a task. One row; on the phone it scrolls sideways. */
+/** The tools' row: Start a job ▾, Summarize to doc, Make a task. One row; on the phone it scrolls sideways. A question
+ *  the designer asked (T639) has Ask's makes alone: A study under Start a job, and Make a task; a Fable review and a
+ *  summary are a Brainstorm's (its third turn makes it one, as in Ask). */
 function Tools({ q }: { q: BoardQuestion }) {
   const { m } = useShapeContext();
   const waiting = !lastOf(q).answer;
@@ -352,9 +364,11 @@ function Tools({ q }: { q: BoardQuestion }) {
   return (
     <div className="chat-tools" data-chat-tools>
       <StartJob q={q} />
-      <Button size="sm" variant="outline" disabled={waiting || summarizing} onClick={() => void m.summarize(q.id)} data-summarize={summarizing ? 'writing' : 'ready'}>
-        {summarizing ? <><ThinkingMark />Summarizing…</> : 'Summarize to doc'}
-      </Button>
+      {q.brainstorm && (
+        <Button size="sm" variant="outline" disabled={waiting || summarizing} onClick={() => void m.summarize(q.id)} data-summarize={summarizing ? 'writing' : 'ready'}>
+          {summarizing ? <><ThinkingMark />Summarizing…</> : 'Summarize to doc'}
+        </Button>
+      )}
       <Button size="sm" variant="outline" disabled={waiting || busy} onClick={() => void m.makeTask(q.id, lastOf(q).id)} data-make-task={q.writingTask ? 'writing' : undefined}>
         {q.writingTask ? <><ThinkingMark />Writing the task…</> : 'Make a task'}
       </Button>
@@ -384,7 +398,7 @@ function StartJob({ q }: { q: BoardQuestion }) {
             <Button size="sm" variant="ghost" onClick={() => setAsking(null)}>Not now</Button>
           </div>
         </div>
-      ) : jobRows(q).map(r => (
+      ) : jobRows(q).filter(r => q.brainstorm || r.value === 'study').map(r => (
         <button key={r.value} type="button" role="menuitem" className="chat-job" disabled={r.disabled} data-job={r.value} onClick={() => pick(r)}>{r.label}</button>
       ))}
     </Popover>
@@ -410,7 +424,7 @@ function Composer({ idea, q }: { idea: Idea; q: BoardQuestion }) {
   return (
     <div className="chat-composer" data-chat-composer>
       <ChatInput id={'idea-chat-' + idea.id} aria-label="Response" submitLabel="Send" data-reply-box
-        placeholder={waiting || sending ? `Waiting for ${ANSWERER}…` : writing ? `Writing the ${kindWord(writing)}…` : 'Respond…'}
+        placeholder={waiting || sending ? `Waiting for ${answererOf(q)}…` : writing ? `Writing the ${kindWord(writing)}…` : 'Respond…'}
         value={text} onChange={e => setText(e.target.value)} disabled={off} onSubmit={send}
         error={fits(text) ? undefined : `This response is ${text.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />
       {q.answer && <Tools q={q} />}
@@ -469,7 +483,7 @@ function useReadWhileShown(unread: boolean, read: () => void) {
 /** An idea's chat: its thread, and its composer (Active, or Done by its cards) or its bar (Parked, Done). */
 function IdeaThread({ idea }: { idea: Idea }) {
   const { state, m, open, chatSeen, picked } = useShapeContext();
-  const q = idea.from === 'brainstorm' ? state.questions.find(x => x.id === idea.id) : undefined;
+  const q = threadOf(idea, state.questions);
   const messages = paneMessages(idea, q);
   // the chat on screen marks its last answer read (T633): the Ideas row's dot goes; one that comes while it's open too.
   // Not the idea the page opened on by itself (T633 review 1): its dot stays until it's picked or its chat touched
@@ -477,21 +491,22 @@ function IdeaThread({ idea }: { idea: Idea }) {
   const unread = chatSeen && (picked || touched) && !!q && idea.state === 'active' && !q.read && !!lastOf(q).answer;
   useReadWhileShown(unread, () => void m.markRead(idea.id));
   // the composer on an Active idea, and on one Done because its cards are (T632: a response brings it back)
-  const active = idea.state === 'active', live = (active || idea.cardsDone) && q ? q : undefined;
+  // (T639: a question made into a card takes no response, as in Ask)
+  const active = idea.state === 'active', made = q && madeInto(q), live = (active || idea.cardsDone) && q && !made ? q : undefined;
   const [parking, setParking] = useState(false), [dropping, setDropping] = useState(false);
   const arrival = useArrivals(idea.id, messages);
-  // under each of the designer's responses in an open Brainstorm: Use as conclusion (T541: D-T541homes2 (a), Q16),
+  // under each of the designer's responses in an open Brainstorm (not a question's, T639): Use as conclusion (T541: D-T541homes2 (a), Q16),
   // which Park's Decided (Done) starts from
-  const pickMark = live && !live.closed && !live.archived ? (msg: Message) => <PickMark m={msg} q={live} pick={from => void m.pickConclusion(live.id, from)} /> : undefined;
+  const pickMark = live?.brainstorm && !live.closed && !live.archived ? (msg: Message) => <PickMark m={msg} q={live} pick={from => void m.pickConclusion(live.id, from)} /> : undefined;
   return (
     <>
       <Frame kind={idea.state} id={idea.id} swap={idea.id} messages={messages}
         head={<Head label={`Feature · ${ideaNumber(idea.id)}`} title={idea.title} action={active && <Button size="sm" variant="outline" onClick={() => setParking(true)} data-park>Park</Button>} />}
-        foot={live ? <Composer idea={idea} q={live} /> : active ? <div className="chat-rest" data-chat-rest="plain"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">This feature has no chat to respond to.</p></div> : <Rest idea={idea} drop={() => setDropping(true)} />}>
+        foot={live ? <Composer idea={idea} q={live} /> : made && (active || idea.cardsDone) ? <div className="chat-rest" data-chat-rest="made"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">Made into {made}: a question takes no response after that.</p></div> : active ? <div className="chat-rest" data-chat-rest="plain"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">This feature has no chat to respond to.</p></div> : <Rest idea={idea} drop={() => setDropping(true)} />}>
         {list => (
           <ThreadList listRef={list} messages={messages} itemClass={arrival}
             respond={live ? text => m.respond(live.id, text) : undefined}
-            task={live ? taskOptionOf(live, from => void m.makeTask(live.id, from)) : undefined} makes={pickMark}
+            acts={live ? actsOf(live, { task: (from, o) => void m.makeTask(live.id, from, o), study: (from, o) => void m.makeStudy(live.id, from, o), idea: (from, o) => void m.makeIdea(live.id, from, o) }) : undefined} makes={pickMark}
             saveConcept={q ? m.saveConcept : undefined}
             line={e => <EventLine m={e} open={open} />} />
         )}

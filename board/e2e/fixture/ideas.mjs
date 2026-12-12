@@ -26,7 +26,7 @@
 //   node board/e2e/fixture/ideas.mjs      rewrites the three files
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { autoPlan, cutRun, releaseState } from "../../../core/release.mjs";
+import { autoPlan, releaseState } from "../../../core/release.mjs";
 import { holdersFor } from "../../../core/board/holder.mjs";
 import { statusLine } from "../../../core/board/status-line.mjs";
 
@@ -44,9 +44,9 @@ const totals = base.completed.releases[0].totals, decisions = { with: 0, against
 /** A whole state named `name`, from the sample's settings and what `o` gives. */
 function board(name, o) {
   const lines = o.lines ?? [], tags = (o.tags ?? []).map(t => ({ tag: t.tag }));
-  // the first open version is ready when anything has landed for it, so Your work has its Cut card
-  let plan = autoPlan(lines, tags, []), cut = null;
-  if (o.ready && plan[0]) { plan[0] = { ...plan[0], status: "ready" }; plan = autoPlan(lines, tags, plan); cut = cutRun(plan[0], lines, "/srv/" + name, [], "/home/sam", "0000000"); }
+  // the first open version is ready when anything has landed for it: its box reads ready (T636: no Cut card in Your work)
+  let plan = autoPlan(lines, tags, []);
+  if (o.ready && plan[0]) { plan[0] = { ...plan[0], status: "ready" }; plan = autoPlan(lines, tags, plan); }
   const releases = releaseState(lines, tags, plan, "/srv/" + name);
   const people = o.people ?? [];
   const watch = { at: ago(1), people: Object.fromEntries(people.map(p => [p.who.split(" ")[0], { state: "active", lastSeen: ago(1), alive: true }])), runs: [], agents: [], builds: 0 };
@@ -61,7 +61,7 @@ function board(name, o) {
     project: { name, root: "/fixture-" + name },
     projects: [{ name, root: "/fixture-" + name, waiting: (o.queue?.look?.length ?? 0) + (o.queue?.decide?.length ?? 0), blocked: 0, working: people.length > 0 }],
     designer: base.designer, environments: base.environments,
-    queue: { updated: ago(20), decide: o.queue?.decide ?? [], look: o.queue?.look ?? [], run: [...(o.queue?.run ?? []), ...(cut ? [cut] : [])] },
+    queue: { updated: ago(20), decide: o.queue?.decide ?? [], look: o.queue?.look ?? [], run: o.queue?.run ?? [] },
     answers: {},
     work: { updated: ago(6), people: [{ who: "PM", now: o.pm ?? "Nothing running", since: ago(35), next: [] }, ...people] },
     todo: o.todo ?? [], next: o.next ?? [], questions: o.questions ?? [],

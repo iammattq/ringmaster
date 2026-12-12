@@ -229,9 +229,6 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   ));
   // the stack's head carries its glyph: the dot ring, amber when an item in it blocks running work
   const stackIcon = <StatusIcon status={m.items.some(it => it.kind === 'decide' && !!it.d.blocks) ? 'stack-blocks' : 'stack'} decorative />;
-  const stackEmpty = (
-    <div className="card compact stack-empty" data-empty-stack>No tasks for you right now</div>
-  );
   const stale = !state.work.updated || olderThan(state.work.updated, 0.25);
   // the bar is gone (T75), and the header's "updated … ago" with its dot (D-T75completed): what's wrong is a card in the
   // bell's popover (NotifyBell.tsx, notices.ts), the bell in the header beside the theme on every tab and the phone's
@@ -272,11 +269,12 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       {pick => (
         <CardStack label="Your work" icon={stackIcon} variant={narrow ? 'pile' : 'row'} items={work} getKey={w => w.key} renderItem={workCard}
           openKey={workOpen} layoutId={k => morphId(k)} onOpen={k => { pick(k); openWork(k); }}
-          cardWidth={340} onEvent={debugLog} empty={stackEmpty} onShown={setFaceUp} />
+          cardWidth={340} onEvent={debugLog} onShown={setFaceUp} />
       )}
     </PickIdea>
   );
-  // nothing for the designer: a box the size of one stack card, dashed like To do's ring (D250), in the stack's place
+  // nothing for the designer (T647): no box in the stack's place; Shape folds Your work away (workEmpty). The hidden
+  // line keeps it open, as it has something to say
   const hidden = state.queue.hidden && Object.keys(state.queue.hidden).length > 0 && (
     <p className="type-caption text-[var(--color-text-faint)]">Hidden until the PM checks them: {Object.entries(state.queue.hidden).map(([id, why]) => `${id} (${why})`).join('; ')}</p>
   );
@@ -403,19 +401,15 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       {shownAlarm.commands.length > 0 && (
         <div className="space-y-3xs">{shownAlarm.commands.map(c => <code key={c} className="type-body-sm block overflow-x-auto whitespace-nowrap rounded-[var(--radius-md)] bg-[var(--color-surface-section)] px-xs py-3xs font-mono">{c}</code>)}</div>
       )}
-      {/* the release warning (T61): Prep next release asks the PM to ready the next version (the dialog stays open to
-          say so); its Not now holds until the next multiple of 10 (T197) */}
-      {shownAlarm.prep?.asked && <p className="type-body-sm text-[var(--color-text-secondary)]" data-prep-asked>Asked the PM to prep {shownAlarm.prep.version}: "Cut {shownAlarm.prep.version}" comes to Your work when it's ready.</p>}
       {forceRefused && shownAlarm.id === 'W-pm-prompt' && <p className="type-body-sm text-[var(--color-text-secondary)]" data-force-refused>Can't restart: {forceRefused}</p>}
       </DialogBody>
       {alarmHeld.gone && <div data-dialog-actions><GoneNote why="This has cleared." /></div>}
       {!alarmHeld.gone && shownAlarm.auto !== 'pm-guard' && <SilenceActions key={'Alarm:' + shownAlarm.id} k={'Alarm:' + shownAlarm.id} until={state.silences?.['Alarm:' + shownAlarm.id]} silence={board.silence} />}
-      {!alarmHeld.gone && (shownAlarm.prep || shownAlarm.auto === 'suite' || shownAlarm.dismiss !== false || stuckAlarm) && (
+      {!alarmHeld.gone && (shownAlarm.auto === 'suite' || shownAlarm.dismiss !== false || stuckAlarm) && (
         <div className="flex flex-wrap gap-3xs" data-dialog-actions>
           {/* the PM stuck at a prompt (T171's alarm, T172): Restart anyway, after the same confirmation as the vitals' */}
           {stuckAlarm && <Button size="sm" variant="danger" onClick={() => { setForceRefused(''); setForcing(true); }}>Restart anyway</Button>}
           {/* Main is red (T156): Rerun runs the suite again as the designer (its words say Rerunning); off while a run is going */}
-          {shownAlarm.prep && <Button size="sm" variant="primary" disabled={!!shownAlarm.prep.asked} onClick={() => void m.prep(shownAlarm.id)}>Prep next release</Button>}
           {shownAlarm.dismiss !== false && <Button size="sm" variant="outline" onClick={() => { setOpenAlarm(null); void m.dismiss(shownAlarm.id); }}>Not now</Button>}
         </div>
       )}
@@ -485,14 +479,14 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       {/* the thread as a chat (T230), scrolling inside; the header, the actions and the reply box stay on screen (T69) */}
       <QuestionThread key={'thread-' + shownAnswer.id} q={shownAnswer} data-answer data-answer-scroll
         respond={shownAnswer.archived || shownAnswer.idea || shownAnswer.task || shownAnswer.study ? undefined : text => m.respond(shownAnswer.id, text)}
-        makeTask={() => void m.makeTask(shownAnswer.id)} />
+        make={{ task: (_, o) => void m.makeTask(shownAnswer.id, shownAnswer.id, o), study: (_, o) => void m.makeStudy(shownAnswer.id, shownAnswer.id, o), idea: (_, o) => void m.makeIdea(shownAnswer.id, shownAnswer.id, o) }} />
       <QuestionActions key={shownAnswer.id} q={shownAnswer} idea={ideaOf(shownAnswer.idea)} task={ideaOf(shownAnswer.task)} study={ideaOf(shownAnswer.study)} onOpenIdea={openIdea}
         archive={() => { setOpenAnswer(null); void m.archive(shownAnswer.id); }}
         unarchive={() => { setOpenAnswer(null); void m.unarchive(shownAnswer.id); }}
         dismiss={() => { setOpenAnswer(null); void m.dismissQuestion(shownAnswer.id); }}
-        makeIdea={() => void m.makeIdea(shownAnswer.id)}
-        makeTask={() => void m.makeTask(shownAnswer.id)}
-        makeStudy={() => void m.makeStudy(shownAnswer.id)}
+        makeIdea={o => void m.makeIdea(shownAnswer.id, shownAnswer.id, o)}
+        makeTask={o => void m.makeTask(shownAnswer.id, shownAnswer.id, o)}
+        makeStudy={o => void m.makeStudy(shownAnswer.id, shownAnswer.id, o)}
         respond={text => m.respond(shownAnswer.id, text)} />
     </StatusCardDialog>
   ) : waitingDialog;
@@ -566,7 +560,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     <KanbanPartsContext.Provider value={parts}>
       <TrackOpenContext.Provider value={trackOpen}>
         <Shape {...{ state, m, narrow, brand, picker, bell, themeButton, overlays, wipe, heading }} notices={connectionNotices(narrow ? 'px-sm pb-2xs' : 'px-lg pt-md')}
-          stack={g('Your work', <>{stack}{hidden}</>)}
+          stack={g('Your work', <>{stack}{hidden}</>)} workEmpty={work.length === 0 && !hidden}
           openers={{ card: id => cardAt(id)?.go, item: id => m.setOpen(slotOf(id)?.id ?? id), thread: setOpenAnswer, release: m.openRelease, doc: setOpenDoc, task: newTask, opens: trackOpen.opens, plain: setPlain }} />
       </TrackOpenContext.Provider>
     </KanbanPartsContext.Provider>

@@ -304,8 +304,7 @@ export function AlarmFace({ r, context }: { r: Run; context?: number | null }) {
     <>
       <Meta left={<><StatusIcon status={alarmStatus(r)} label={warning ? 'Warning' : 'Needs you'} /><Lead>{warning ? 'Warning' : 'Alarm'}</Lead> · {r.id}</>} />
       <h3 className="title" data-card-title>{r.title ?? r.what}</h3>
-      {/* the release warning once Prep next release is pressed (T61) says so until the Cut item lands */}
-      {context ? <p className="line"><PmContextBar n={context} /></p> : <p className="line" {...(r.prep?.asked ? { 'data-prep-asked': '' } : {})}>{r.prep?.asked ? `Asked the PM to prep ${r.prep.version}` : r.title && r.what ? r.what : 'Needs you'}</p>}
+      {context ? <p className="line"><PmContextBar n={context} /></p> : <p className="line">{r.title && r.what ? r.what : 'Needs you'}</p>}
     </>
   );
 }

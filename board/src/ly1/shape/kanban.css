@@ -84,6 +84,11 @@ html:not(.dark) .rmb .kb-group { border-color: var(--color-border-default); }
 /* on the light column's ground the pill's edge steps up with the group's, or it can't be seen */
 html:not(.dark) .rmb .kb-pill { border-color: var(--color-border-default); }
 .rmb .kb-group-line { margin: 0; padding: 0 0.25rem; font-size: var(--rm-2xs); line-height: 1.5; color: var(--color-text-muted); }
+/* a version's count beside its pill (T635); past 10 unreleased lines amber, as the warning glyph beside it is */
+.rmb .kb-count { display: flex; align-items: center; gap: 0.25rem; font-variant-numeric: tabular-nums; }
+.rmb .kb-count[data-caution] { color: var(--rm-amber); }
+.rmb .kb-caution { position: relative; display: inline-flex; align-items: center; padding: 0; border: 0; background: none; color: inherit; cursor: help; border-radius: 999px; outline: none; }
+.rmb .kb-caution:focus-visible { box-shadow: 0 0 0 2px var(--color-border-focus); }
 .rmb .kb-group > div:has(> [data-release-open]), .rmb .kb-group > [data-deploy] { padding: 0 0.25rem; }
 .rmb .kb-link { position: relative; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .rmb .kb-link:hover { color: var(--color-text-default); }
@@ -93,7 +98,9 @@ html:not(.dark) .rmb .kb-pill { border-color: var(--color-border-default); }
 /* ---- to the finger (the phone, and any touch screen): Release…, Deploy, the chip, the amber line and the links are
    each at least 44 px tall. The buttons grow; the small ones keep their look and take the taps round them. ---- */
 @media (pointer: coarse) {
-  .rmb .kb-group button.kb-tap, .rmb .kb-group [data-deploy] button { min-height: 44px; }
+  .rmb .kb-group button.kb-tap:not(.kb-caution), .rmb .kb-group [data-deploy] button { min-height: 44px; }
+  /* the caution glyph keeps its size and takes the 44 px round it */
+  .rmb .kb-caution::after { content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
   .rmb .kb-meta .right > .cat[data-idea]::after, .rmb button.kb-you-line::after, .rmb a.kb-tap::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
 }
 

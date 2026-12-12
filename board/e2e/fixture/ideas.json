@@ -73,15 +73,6 @@
     "title": "T519 tests hit their spending limit",
     "what": "T519's tests on the PC stopped at their spending limit. Rerun with a higher limit?",
     "commands": []
-   },
-   {
-    "id": "R-cut-v0.37.0",
-    "title": "Cut v0.37.0",
-    "what": "v0.37.0 is ready: 2 features and fixes. Open it to release it: Release is your go, and the PM tags it.",
-    "note": "Features: Mixer input colours (T515); Faster undo (T513)",
-    "commands": [
-     "git -C '/srv/ideas' tag -a v0.37.0 0000000 -m 'v0.37.0\n\nFeatures: Mixer input colours (T515); Faster undo (T513)' && if git -C '/srv/ideas' remote get-url origin >/dev/null 2>&1; then git -C '/srv/ideas' push origin v0.37.0; fi"
-    ]
    }
   ]
  },

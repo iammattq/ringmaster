@@ -13,15 +13,17 @@
 //   In review    the landing queue's line (Q8), then every card past its member's done and not merged
 //                (state.inReview), the ones waiting on the designer first, amber, their line a button that opens the
 //                look or decide itself.
-//   Done         state.doneGroups: each planned version (Release… on the first: the one the Release dialog cuts), the
+//   Done         state.doneGroups: each planned version (its count; Release… on the first: the one the Release dialog
+//                cuts; past 10 unreleased lines its count amber with the caution, T635), the
 //                lines no version holds, the last shipped version (folded; its notes; Deploy), "Older releases".
 // Shape.tsx (S2's) calls kanbanColumns(state) and draws each column on the grid or the phone's strip; what Board.tsx
 // alone can build reaches the columns through KanbanParts, a context Board.tsx provides round the shape.
 import { createContext, useContext, useEffect, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
-import { Button, morphId } from '@levain/ui-react';
+import { Button, morphId, Tooltip } from '@levain/ui-react';
 import { Eye } from 'lucide-react';
-import type { BoardState, DoneGroup, DoneLine, InReviewCard } from '../../../../core/types';
+import type { BoardState, DoneGroup, DoneLine, InReviewCard, Releases } from '../../../../core/types';
 import { holderWords } from '../../../../core/board/holder.mjs';
+import { macDown } from '../../../../core/board/release-words.mjs';
 import { knowledgeUrl } from '../../api';
 import { Guard, maybeThrow } from '../../boundary';
 import { DoneLineDialog, lineKey, type CompletedChat } from '../../DoneLine';
@@ -292,28 +294,74 @@ function DoneCards({ g, opened, onOpen }: { g: DoneGroup; opened: string | null;
 const cardsWord = (n: number) => `${n} ${n === 1 ? 'card' : 'cards'}`;
 
 /**
- * One of Done's groups: a 1 px dashed subtle edge and the card's radius. A planned version: its number, a pill
- * ("planned"; "releasing" with the thinking mark while it is being tagged), Release… on the first one (green, at the
- * group's right edge on the same line, T626, T629; the Release dialog, the same one Your work's Cut card opens; off while releasing or with
- * nothing landed to cut), then its merged cards. The lines no version holds: "Not in a release yet", no pill, no
+ * The release caution (T635; once Your work's W-release warning): past 10 unreleased lines the box's count turns amber
+ * with the warning glyph beside it, a button whose levain Tooltip carries the warning's words (hover, keyboard focus,
+ * and a tap on the phone: `toggle`).
+ */
+function Caution({ what }: { what: string }) {
+  return (
+    <Tooltip content={what} toggle data-release-caution-tip="">
+      <button type="button" className="kb-caution kb-tap" aria-label={`Release warning: ${what}`} data-release-caution="">
+        <StatusIcon status="warning" decorative />
+      </button>
+    </Tooltip>
+  );
+}
+
+/** The caution's words for a box: the warning's, plus the box's own number when it holds fewer than the unreleased
+ *  lines the warning counts (a plan needn't hold every merged card; the rest wait in "Not in a release yet"), unless
+ *  the words already name it (the plans and held wordings: "v0.37.0 (2 of them)", "v0.37.0 open (2 of them)"). */
+export function cautionWords(what: string, g: DoneGroup, unreleased: number | undefined): string {
+  if (unreleased === undefined || g.count === unreleased) return what;
+  if (g.version && new RegExp(`${g.version.replace(/\./g, '\\.')}[^.]*\\(${g.count} of them\\)`).test(what)) return what;
+  return `${what} ${g.version ? `${g.version} holds ${g.count} of them.` : `${g.count} of them aren't in a release yet.`}`;
+}
+
+type Planned = Releases['versions'][number];
+/** A version's pill (T636, the Cut card's job since it left Your work): "planned"; "ready" once the PM readied it and
+ *  its Mac check passed (or it has none); "Mac check" with the thinking mark while that runs, "Mac check failed" or
+ *  "Mac check lost" when it went down (the PM fixes it before any tag; `title` says so); "releasing" with the thinking mark once the
+ *  designer said go. `status` is the group's data-release-status. */
+export function pillOf(v: Planned | undefined, releasing: boolean): { status: string; label: string; title?: string; busy?: boolean } {
+  if (releasing) return { status: 'releasing', label: 'releasing', busy: true };
+  if (v?.status !== 'ready') return { status: 'planned', label: 'planned' };
+  if (v.mac?.state === 'running') return { status: 'mac-check', label: 'Mac check', title: 'Its Mac check is running', busy: true };
+  if (macDown(v)) return { status: 'mac-' + v.mac!.state, label: `Mac check ${v.mac!.state}`, title: `Its Mac check ${v.mac!.state === 'failed' ? 'failed' : 'was lost'}: the PM fixes it before the tag` };
+  return { status: 'ready', label: 'ready' };
+}
+
+/**
+ * One of Done's groups: a 1 px dashed subtle edge and the card's radius. A planned version: its number, its pill
+ * (pillOf: planned, ready, its Mac check, releasing), Release… on the first one (green, at the group's right edge on the
+ * same line, T626, T629; the Release dialog, the designer's go since T636 took the Cut card off Your work; off while
+ * releasing or with nothing landed to cut), then its merged cards. The lines no version holds: "Not in a release yet", no pill, no
  * button. The last shipped version: "shipped Dec 4", "6 cards · release notes" (a link when its notes exist), its cards
  * behind the board's chevron, folded to start with, and Deploy (its confirm, its failed state).
  */
-function Group({ g, cut, opened, onOpen }: { g: DoneGroup; cut: boolean; opened: string | null; onOpen: (key: string) => void }) {
+function Group({ g, cut, caution, opened, onOpen }: { g: DoneGroup; cut: boolean; caution?: Releases['warning']; opened: string | null; onOpen: (key: string) => void }) {
   const { state, m, open } = useShapeContext();
   const [shut, toggle] = useCollapsed('done-shipped', true);
   const name = g.version ?? 'Not in a release yet';
-  const releasing = g.status === 'planned' && !!(state.releases?.versions.find(v => v.version === g.version)?.go ?? (cut ? state.releases?.cut?.go : undefined));
+  const pv = g.status === 'planned' ? state.releases?.versions.find(v => v.version === g.version) : undefined;
+  const releasing = g.status === 'planned' && !!(pv?.go ?? (cut ? state.releases?.cut?.go : undefined));
+  const pill = g.status === 'planned' ? pillOf(pv, releasing) : null;
   const id = 'done-group-' + (g.version ?? 'none').replace(/[^A-Za-z0-9]/g, '-');
   return (
-    <section className="kb-group" data-release={g.version ?? 'none'} data-release-status={releasing ? 'releasing' : g.status} aria-label={name}>
+    <section className="kb-group" data-release={g.version ?? 'none'} data-release-status={pill?.status ?? g.status} aria-label={name}>
       <header className="kb-group-head">
         <h3 className="kb-group-name">{name}</h3>
-        {g.status === 'planned' && <span className="kb-pill" data-release-pill="">{releasing ? <><ThinkingMark />releasing</> : 'planned'}</span>}
+        {pill && <span className="kb-pill" data-release-pill="" title={pill.title}>{pill.busy && <ThinkingMark />}{pill.label}</span>}
         {g.status === 'shipped' && <span className="kb-pill" data-release-pill="">shipped{g.at ? ` ${day(g.at)}` : ''}</span>}
         {g.status === 'shipped' && g.cards.length > 0 && <span className="ml-auto"><Chevron name={`${name}'s cards`} collapsed={shut} onToggle={toggle} controls={id} /></span>}
         {g.status === 'planned' && cut && <span className="ml-auto" data-release-slot=""><Button size="sm" variant="primary" className={`kb-tap ${GREEN}`} data-release-open="" disabled={releasing || !m.cut} onClick={() => open({ kind: 'release', id: g.version! })}>Release…</Button></span>}
       </header>
+      {/* the count of a version not shipped yet (T635), on its own line as the shipped box's (the head stays T629's), amber
+          with the caution past 10 unreleased lines */}
+      {(g.status === 'planned' || caution) && (
+        <p className="kb-group-line kb-count" data-release-count="" {...(caution ? { 'data-caution': '' } : {})}>
+          {cardsWord(g.count)}{caution && <Caution what={cautionWords(caution.what, g, state.releases?.count)} />}
+        </p>
+      )}
       {g.status === 'shipped' && (
         <>
           <p className="kb-group-line" data-release-count="">
@@ -340,12 +388,14 @@ function Done() {
   const card = shown ? groups.flatMap(g => g.cards.map((c, i) => [doneKey(state, g, i), c] as const)).find(([k]) => k === shown)?.[1] : undefined;
   const line = card && doneLine(state, card);
   const firstPlanned = groups.find(g => g.status === 'planned');
+  // the release caution (T635) goes on the version Release… cuts, else on the lines no version holds
+  const warned = state.releases?.warning ? firstPlanned ?? groups.find(g => g.status !== 'shipped') : undefined;
   // the release notes' index is written with each version's notes (T536): it exists once any shown version has notes
   const index = groups.some(g => g.notes);
   return (
     <>
       {!groups.some(g => g.status !== 'shipped') && <Empty>{EMPTY.done(state.releases?.latest ?? groups.find(g => g.status === 'shipped')?.version)}</Empty>}
-      {groups.map(g => <Group key={g.version ?? 'none'} g={g} cut={g === firstPlanned} opened={opened} onOpen={openLine} />)}
+      {groups.map(g => <Group key={g.version ?? 'none'} g={g} cut={g === firstPlanned} caution={g === warned ? state.releases!.warning : undefined} opened={opened} onOpen={openLine} />)}
       {groups.some(g => g.status === 'shipped') && (
         <p className="kb-group-line kb-older" data-older="">
           {index ? <a className="kb-link kb-tap" href={knowledgeUrl('releases/index')} target="_blank" rel="noreferrer">Older releases</a> : 'Older releases'}

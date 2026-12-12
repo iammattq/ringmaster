@@ -1,5 +1,5 @@
-// The Ideas list (T537; T535 was its bare data): the pane at the left of both views. Three sections, Active open and
-// Parked and Done folded, each idea a row that shows it in Idea view. The stack is the one place to act, so there is
+// The Ideas list (T537; T535 was its bare data): the pane at the left of both views. Three sections, one open at a time
+// (T648: Active as the page loads), each idea a row that shows it in Idea view. The stack is the one place to act, so there is
 // no "Needs you" section: ideas that need the designer come first in Active, in the board's amber.
 // A Parked or Done row opens its chat too, read only, so an old idea can be read (the prototype's are inert).
 import { useState, type ReactNode } from 'react';
@@ -7,13 +7,13 @@ import { motion as motionFor } from '@levain/tokens';
 import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
 import type { Idea } from '../../../../core/types';
 import { maybeThrow } from '../../boundary';
-import { Chevron, Collapse, useCollapsed } from '../columns';
+import { Chevron, Collapse } from '../columns';
 import { StatusIcon } from '../status';
 import { ThinkingMarkView } from '../ThinkingMark';
 import { useShapeContext } from './context';
 import { ideaNumber, studyName } from './ParkDialog';
 
-/** Done shows its newest ones; the rest are behind Show all (the list never scrolls inside itself). */
+/** Done shows its newest ones; the rest are behind Show all. */
 export const DONE_SHOWN = 20;
 
 /** An idea's quiet line: a Parked one's reason, a Done one's release or why it was dropped, and its doc. */
@@ -30,20 +30,45 @@ export const unreadOf = (i: Idea, questions: { id: string; read?: string }[] = [
 /** Active's order: the ones waiting on the designer first, each group as the board gives it. */
 export const needsYouFirst = (ideas: Idea[]) => [...ideas.filter(i => i.you), ...ideas.filter(i => !i.you)];
 
-/** A section: its caption head ("Active · 4") with the board's chevron, and its rows under the board's Collapse. An
- *  empty one reads "· 0", folded, with no chevron (nothing to open). */
-function Section({ id, name, n, shut, children }: { id: 'active' | 'parked' | 'done'; name: string; n: number; shut?: boolean; children: ReactNode }) {
-  const [collapsed, toggle] = useCollapsed('ideas-' + id, shut);
+type SectionId = 'active' | 'parked' | 'done';
+
+/** A section (T648: the list is an accordion, one section open at a time): its caption head ("Active · 4") with the
+ *  board's chevron, and its body under the board's Collapse. On the desktop the open one fills the list's height and its
+ *  rows scroll in its body, the closed ones' heads below it; switching moves the room from one to the other (their
+ *  flex-grow, with the board's collapse motion) as the rows fade in and out. On the phone the page scrolls as one, as
+ *  before: the sections stack, the open one as tall as its rows. An empty one reads "· 0", shut, with no chevron. */
+function Section({ id, name, n, open, onToggle, children }: { id: SectionId; name: string; n: number; open: boolean; onToggle: () => void; children: ReactNode }) {
+  const reduce = useReducedMotion();
   const body = 'ideas-' + id;
+  const shown = open && n > 0;
   return (
-    <section aria-label={name} data-ideas={id} className="rm-ideas-section">
+    <motion.section aria-label={name} data-ideas={id} data-open={shown || undefined} className="rm-ideas-section"
+      initial={false} animate={{ flexGrow: shown ? 1 : 0 }} transition={motionFor('collapse', reduce)}>
       <div className="rm-ideas-head">
         <h3 className="type-caption m-0 font-medium text-[var(--color-text-muted)]">{name} · {n}</h3>
-        {n > 0 && <Chevron name={name} collapsed={collapsed} onToggle={toggle} controls={body} />}
+        {n > 0 && <Chevron name={name} collapsed={!shown} onToggle={onToggle} controls={body} />}
       </div>
-      <Collapse id={body} collapsed={collapsed || n === 0}><ul className="rm-ideas-rows">{children}</ul></Collapse>
-    </section>
+      <div className="rm-ideas-body" data-ideas-scroll={id}>
+        <Collapse id={body} collapsed={!shown}><ul className="rm-ideas-rows">{children}</ul></Collapse>
+      </div>
+    </motion.section>
   );
+}
+
+const SECTIONS: SectionId[] = ['active', 'parked', 'done'];
+
+/** Which section is open (T648): Active, as the page loads, whatever was open before (nothing is kept); opening one
+ *  closes the others, and its own chevron closes it. When the open one empties (its last Parked idea picked up, Active's
+ *  last one parked), Active opens instead, or, Active being the empty one, the first section with rows: the list never
+ *  sits shut over a blank pane. Closed by its chevron, it stays closed. */
+export function useOpenSection(counts: Record<SectionId, number>): [SectionId | null, (id: SectionId) => void] {
+  const fallback = (from: SectionId | null) => from === null || counts[from] > 0 ? from
+    : from !== 'active' && counts.active > 0 ? 'active' : SECTIONS.find(id => counts[id] > 0) ?? null;
+  const [open, setOpen] = useState<SectionId | null>(() => fallback('active'));
+  const want = fallback(open);
+  // React's adjust-while-rendering: the state itself moves, so the emptied section's rows coming back don't reopen it
+  if (want !== open) setOpen(want);
+  return [want, id => setOpen(o => (o === id ? null : id))];
 }
 
 export function IdeasList() {
@@ -53,6 +78,8 @@ export function IdeasList() {
   const [allDone, setAllDone] = useState(false);
   const ideas = state.ideas ?? [];
   const active = needsYouFirst(ideas.filter(i => i.state === 'active')), parked = ideas.filter(i => i.state === 'parked'), done = ideas.filter(i => i.state === 'done');
+  const [open, toggle] = useOpenSection({ active: active.length, parked: parked.length, done: done.length });
+  const section = (id: SectionId) => ({ open: open === id, onToggle: () => toggle(id) });
   const shift = motionFor('shift', reduce);
 
   /** A row: its title is the button, stretched over the whole row; the current idea's has the card's surface and edge,
@@ -87,7 +114,7 @@ export function IdeasList() {
   return (
     <LayoutGroup id="rm-ideas">
       <div data-pane="ideas" className="rm-ideas">
-        <Section id="active" name="Active" n={active.length}>
+        <Section id="active" name="Active" n={active.length} {...section('active')}>
           {active.map(i => row(i, (
             <div className="meta">
               {/* no badge yet: just started, its first message sent and no answer back; the thinking mark stands in */}
@@ -97,12 +124,12 @@ export function IdeasList() {
             </div>
           ), number(i)))}
         </Section>
-        <Section id="parked" name="Parked" n={parked.length} shut>
+        <Section id="parked" name="Parked" n={parked.length} {...section('parked')}>
           {parked.map(i => quiet(i, i.from !== 'study' && (
             <button type="button" className="text-action rm-idea-pick" onClick={() => { void m.pickUpIdea(i.id); }}>Pick up</button>
           )))}
         </Section>
-        <Section id="done" name="Done" n={done.length} shut>
+        <Section id="done" name="Done" n={done.length} {...section('done')}>
           {(allDone ? done : done.slice(0, DONE_SHOWN)).map(i => quiet(i))}
           {!allDone && done.length > DONE_SHOWN && (
             <li className="rm-idea-more"><button type="button" className="archive-link type-caption" onClick={() => setAllDone(true)}>Show all · {done.length}</button></li>

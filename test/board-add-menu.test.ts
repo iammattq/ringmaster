@@ -59,10 +59,10 @@ for (const phone of [false, true]) {
       expect(css).toContain('.rmb [data-fab-menu]:has([data-fab-level="add"]) [data-fab-list] { visibility: hidden !important; }');
       expect(css).toContain('.rmb [data-fab-menu][data-open="true"]:has([data-fab-level="add"]) > [data-fab-content] { transition-delay: 0s !important; }');
     });
-    it("the tabs: Task, Ask, in that order (T538: an idea starts from New, as a conversation); Task chosen the first time", () => {
+    it("the tabs: Feature, Task, Ask, in that order (T538, T643); Task chosen the first time", () => {
       const m = menu(draw(phone));
       const tabs = [...m.matchAll(/role="radio" aria-checked="(\w+)"[^>]*><span>(\w+)</g)].map(x => [x[2], x[1]]);
-      expect(tabs).toEqual([["Task", "true"], ["Ask", "false"]]);
+      expect(tabs).toEqual([["Feature", "false"], ["Task", "true"], ["Ask", "false"]]);
       expect(m).not.toMatch(/New task|Save for later|New brainstorm|New idea|New question/);
     });
     it("one box per tab (ChatInput), only Task's in view; each sends by its verb; each one's line on where it goes", () => {

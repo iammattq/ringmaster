@@ -328,8 +328,8 @@ describe("Start a job's rows", () => {
 });
 
 describe("the + window's tabs under the switch", () => {
-  it("Task, then Ask a question; no Idea", () => {
-    expect(TABS.map(t => t.id)).toEqual(["task", "question"]);
+  it("Feature, then Task, then Ask a question (T643: the designer's order); no Idea", () => {
+    expect(TABS.map(t => t.id)).toEqual(["feature", "task", "question"]);
   });
   it("a tab kept from the old shape that's gone falls to Task", () => {
     expect(tabOf("idea")).toBe("task");

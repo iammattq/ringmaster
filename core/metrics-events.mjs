@@ -333,7 +333,9 @@ export const alarmType = (id, member = false) => (member ? "member" : String(id)
  * The alarms that ended since the last tick, and what to keep for the next. `prev` is the last keep ({ open: { id:
  * { since, type } } }), `active` the alarms on now ([{ id, type }]), `bell` the bell's lines. An alarm ends when its id
  * leaves `active` (`bell` may be a function returning them, read only when one ended): `acted` when a board action named it while it was up (a bell line with its id other than a dismiss;
- * a release cut for the release warning), else `not-now` when the designer dismissed it, else `cleared`. The first
+ * a release cut for the release warning), else `not-now` when the designer dismissed it, else `cleared`. The release
+ * warning (W-release) is no alarm since T635 (it's the Done column's amber release count): its past alarm-end events keep
+ * type `release` and read as before; a spell still open at the upgrade ends once, and no new ones start. The first
  * reading (no `open` kept) only seeds: alarms already up have no known start. Returns { ends: [{ id, type, outcome,
  * since }], keep }.
  */

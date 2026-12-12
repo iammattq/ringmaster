@@ -132,12 +132,12 @@ export function macRuns(gh = process.env.RINGMASTER_GH || "gh", state = STATE, n
   return out;
 }
 
-/** The finished Mac runs (`mac`, macRuns') settled (T511): the lines to ring, one per run. A pass posts its record's
- *  Cut to `queue` while `plan` (releases.json) has the version ready, or, the designer having said go, rings the tag
- *  command (the Cut's, at the tested commit) for the PM; a fail or a lost run posts none. Each one's record leaves
+/** The finished Mac runs (`mac`, macRuns') settled (T511): the lines to ring, one per run. A pass says the version is
+ *  ready on the board's release box while `plan` (releases.json) has it ready (T636: no Cut item in Your work), or, the
+ *  designer having said go, rings the tag command (its record's Cut, at the tested commit) for the PM. Each one's record leaves
  *  STATE/mac-runs.json, the plan's `mac` says how it ended, and its dev branch is deleted. A verdict read from another
  *  record than the one there now (its `sha` or `at` differ) is skipped: the next check-in reads the new one. */
-export function settleMac(mac, { state = STATE, queue = QUEUE, plan = `${DATA}/releases.json`, gh = process.env.RINGMASTER_GH || "gh", now = Date.now() } = {}) {
+export function settleMac(mac, { state = STATE, plan = `${DATA}/releases.json`, gh = process.env.RINGMASTER_GH || "gh", now = Date.now() } = {}) {
   const file = `${state}/${MAC_RUNS}`, runs = readJson(file, null), out = [];
   if (!runs) return out;
   const list = readJson(plan, null), at = new Date(now).toISOString();
@@ -151,11 +151,11 @@ export function settleMac(mac, { state = STATE, queue = QUEUE, plan = `${DATA}/r
     const url = x.url || rec.url || `${MAC_FILE} on ${rec.repo}, branch ${rec.branch}`;
     if (x.state === "pass") {
       if (pv?.status === "ready" && pv.go) out.push(`release ${v}: Mac run passed (${url}): the designer said go, so tag it now: ${rec.cut?.commands?.[0] ?? "(no tag command kept: ringmaster release ready " + v + ")"}; then ringmaster release tagged ${v}`);
-      else if (pv?.status === "ready" && rec.cut) { addRun(queue, rec.cut); out.push(`release ${v}: Mac run passed (${url}): "Cut ${v}" is in Your work`); }
-      else out.push(`release ${v}: Mac run passed (${url}), but ${v} is no longer ready (held or renumbered): no Cut posted`);
+      else if (pv?.status === "ready") out.push(`release ${v}: Mac run passed (${url}): the board's release box reads ${v} ready; its Release… is the designer's go`);
+      else out.push(`release ${v}: Mac run passed (${url}), but ${v} is no longer ready (held or renumbered): nothing to say ready`);
     }
-    if (x.state === "fail") out.push(`release ${v}: Mac run failed at ${x.failed} (${url}): no Cut posted; the fix is a card: once it lands, ringmaster release plan ${v} <its card> moves the cut to it and starts a new run`);
-    if (x.state === "lost") out.push(`release ${v}: Mac run lost or stalled (${url}, started ${rec.at}): its record is dropped and no Cut posted; ringmaster release ready ${v} starts a new one`);
+    if (x.state === "fail") out.push(`release ${v}: Mac run failed at ${x.failed} (${url}): no tag; the fix is a card: once it lands, ringmaster release plan ${v} <its card> moves the cut to it and starts a new run`);
+    if (x.state === "lost") out.push(`release ${v}: Mac run lost or stalled (${url}, started ${rec.at}): its record is dropped, no tag; ringmaster release ready ${v} starts a new one`);
     if (pv && (!pv.mac || pv.mac.sha === rec.sha)) {
       pv.mac = { state: x.state === "pass" ? "passed" : x.state === "fail" ? "failed" : "lost", sha: rec.sha, url, at };
       planned = true;

@@ -41,15 +41,15 @@ describe("the worker count, in memory (MP1)", () => {
   });
 });
 
-describe("Prep next release, in memory (T61)", () => {
-  const warn = (prep?: object) => ({ ...base(), watch: { runs: [{ id: "W-release", what: "w", commands: [], ...(prep ? { prep } : {}) }] } });
-  it("marks the warning asked once; refused while a version is ready (no prep)", () => {
-    const s = apply(warn({ version: "v0.4.0", count: 10 }), { kind: "release-prep", id: "W-release" }).state;
-    expect(s.watch.runs[0].prep).toEqual({ version: "v0.4.0", count: 10, asked: expect.any(String) });
-    const again = apply(s, { kind: "release-prep", id: "W-release" }).state;
-    expect(again.watch.runs[0].prep.asked).toBe(s.watch.runs[0].prep.asked);
-    expect(apply(warn(), { kind: "release-prep", id: "W-release" }).error).toMatch(/ready/);
-    expect(apply(warn(), { kind: "release-prep", id: "W-x" }).error).toBe("no such alarm");
+describe("Prep next release, in memory (T61, T635)", () => {
+  const warn = (prep?: object) => ({ ...base(), releases: { warning: { title: "t", what: "w", ...(prep ? { prep } : {}) } } });
+  it("marks the release caution asked once; refused while a version is ready (no prep) or under the caution", () => {
+    const s = apply(warn({ version: "v0.4.0", count: 10 }), { kind: "release-prep" }).state;
+    expect(s.releases.warning.prep).toEqual({ version: "v0.4.0", count: 10, asked: expect.any(String) });
+    const again = apply(s, { kind: "release-prep" }).state;
+    expect(again.releases.warning.prep.asked).toBe(s.releases.warning.prep.asked);
+    expect(apply(warn(), { kind: "release-prep" }).error).toMatch(/ready/);
+    expect(apply(base(), { kind: "release-prep" }).error).toMatch(/nothing to prep/);
   });
 });
 

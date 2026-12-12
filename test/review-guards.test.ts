@@ -5,7 +5,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { CORE, PM, ROOT, data, dir, env, guard, state, write } from "./helpers/harness";
-import { releaseState, warningRun } from "../core/release.mjs";
 
 /** The doorbell's /ask guard (doorbell/hooks/ask.ts bashWrites) on each command, run by node itself (it strips the
  *  types; vitest can't load the plugin's tsconfig): what it denies, or null. */
@@ -148,17 +147,3 @@ describe("(5) the older-harness notice", () => {
   });
 });
 
-describe("(6) Not now on the release warning", () => {
-  const at = (count: number, tags: { tag: string }[] = []) => releaseState(Array.from({ length: count }, (_, i) => ({ text: `F ${i} (T${i})`, release: null })), tags, []);
-  it("holds until the next multiple of 10 (T197)", () => {
-    const d = { count: 11, latest: null };
-    for (const n of [11, 12, 16, 17, 19]) expect(warningRun(at(n), d), String(n)).toBeNull();
-    expect(warningRun(at(12), null)).not.toBeNull();
-  });
-  it("at 20 it is back, still dismissable; a new tag brings it back too", () => {
-    const back = warningRun(at(20), { count: 11, latest: null });
-    expect(back).not.toBeNull();
-    expect(back!.dismiss).toBeUndefined();
-    expect(warningRun(at(12, [{ tag: "v0.1.0" }]), { count: 12, latest: null })).toMatchObject({ title: "12 features and fixes since v0.1.0" });
-  });
-});

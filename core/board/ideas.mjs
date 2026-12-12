@@ -4,6 +4,10 @@
 //   an open Brainstorm                          → Active (`unread` while its last answer isn't opened, T633), or Done once its cards are (T632: a card merged, every other
 //                                                 merged, a To do note or closed unmerged, and nothing new since)
 //   an archived or closed Brainstorm            → Done (its conclusion's first line the reason)
+//   a question the designer asked (T639)        → as a Brainstorm (`from: "question"`): Active, Done once its cards are;
+//                                                 archived without making anything, or Done in Ask → Done; one whose
+//                                                 last turn is before QUESTIONS_FROM (the day this landed) → Done, its
+//                                                 cards left as they were (quick tasks, To do notes)
 //   a To do / Later note not made from one      → Parked, "saved for later" (its id the note's T#)
 //   a study                                     → Parked while open, Done once decided or archived (`doc` its page)
 //
@@ -45,17 +49,30 @@ const newest = (...ats) => ats.filter(Boolean).sort().at(-1) ?? "";
 /** A status line's words with plain spaces (its ages keep theirs together for a card face; a list has no need). */
 const plain = (line) => (line ? line.text.replace(/\u00a0/g, " ") : "");
 
+/** Questions whose last turn is before this are Done (T639): answered before questions became features, kept where
+ *  they can be read, out of Active. From here on a question lands in Active. */
+export const QUESTIONS_FROM = "2026-12-12T18:00:00.000Z";
+
+/** A question the designer asked in Ask (T639): a thread's first question that is no Brainstorm, no Make or Summarize
+ *  turn, no Assess (`about`, its idea's), no card's answer (`cardAnswer`, its card's thread) and not dismissed. */
+export const isAsked = (q) => !!q && !q.brainstorm && !q.followUp && !q.makeIdea && !q.makeTask && !q.makeStudy && !q.makeConcept
+  && !q.about && !q.cardAnswer && !q.dismissed;
+
 /** The turns of a Brainstorm's chat: its question and its responses (never a Make turn), each with its answer. */
 const turns = (q) => [q, ...(q.thread ?? []).filter(t => !t.makeIdea && !t.makeTask && !t.makeStudy && !t.makeConcept)];
 const messagesOf = (q) => turns(q).reduce((n, t) => n + 1 + (t.answer ? 1 : 0), 0);
-/** The cards a Brainstorm made: its own and its thread's `ideas`, `tasks` and `studies`, in the order made. */
-const madeBy = (q) => [q, ...(q.thread ?? [])].flatMap(t => [...(t.ideas ?? []), ...(t.tasks ?? []), ...(t.studies ?? [])]);
+/** The cards a Brainstorm made: its own and its thread's `ideas`, `tasks` and `studies`, in the order made; and the one
+ *  idea, task and study an Ask question makes (T639: `idea`, `task`, `study`, kept by a thread grown into a Brainstorm). */
+const madeBy = (q) => [q, ...(q.thread ?? [])].flatMap(t => [...(t.ideas ?? []), ...(t.tasks ?? []), ...(t.studies ?? []), ...[t.idea, t.task, t.study].filter(Boolean)]);
+/** When a thread was last added to: its turns and their answers. */
+const lastTurn = (q) => newest(...turns(q).flatMap(t => [t.at, t.answer?.at]));
 
 /**
  * The board's ideas and what hangs off them.
  * @param {object} f  the state's parts: `questions` (questionsFor: roots with their threads), `todo`, `next`, `taken`
  *   (taken.json), `studies` / `studiesArchived` / `studiesDecided`, `queue`, `answers`, `progress`, `completed`,
- *   `releases`, and `marks` (<data>/ideas.json); `completed.decisions` are the answered looks and decides (decided.md)
+ *   `releases`, and `marks` (<data>/ideas.json); `completed.decisions` are the answered looks and decides (decided.md);
+ *   `questionsFrom` (a capture's or a fixture's, older than the day T639 landed) in place of QUESTIONS_FROM
  * @param {number} now  ms
  * @returns {{ ideas: import("../types").Idea[], cardIdea: Record<string, string>, itemIdea: Record<string, string>, inReview: import("../types").InReviewCard[], doneGroups: import("../types").DoneGroup[] }}
  */
@@ -71,6 +88,7 @@ export function ideasOf(f, now = Date.now()) {
   const inTodo = new Map(todo.filter(t => t.id).map(t => [t.id, t]));
   const inNext = new Map(next.filter(t => t.id).map(t => [t.id, t]));
   const inTaken = new Map(taken.filter(t => t.id).map(t => [t.id, t]));
+  const inUnqueued = new Map((f.unqueued ?? []).filter(t => t.id).map(t => [t.id, t])); // taken off the queue unstarted (T239)
   const shipped = new Map(); // code → its done line (the newest that names it)
   for (const l of lines) for (const c of finalCodes(l.text)) if (!shipped.has(c)) shipped.set(c, l);
   const dateOf = (tag) => tags.find(r => r.tag === tag)?.date ?? null;
@@ -112,8 +130,12 @@ export function ideasOf(f, now = Date.now()) {
   const cardIdea = {};
   const claim = (code, id) => { if (code && !(code in cardIdea)) cardIdea[code] = id; };
   const brainstorms = questions.filter(q => q.brainstorm && !q.followUp);
-  const threadIds = new Map(brainstorms.flatMap(q => [q, ...(q.thread ?? [])].map(t => [t.id, q.id])));
-  for (const q of brainstorms) for (const c of madeBy(q)) claim(c, q.id);
+  // the designer's questions (T639); one from before QUESTIONS_FROM is Done and claims no card
+  const from = f.questionsFrom ?? QUESTIONS_FROM;
+  const asked = questions.filter(isAsked), earlier = new Set(asked.filter(q => lastTurn(q) < from));
+  const talks = [...brainstorms, ...asked.filter(q => !earlier.has(q))];
+  const threadIds = new Map(talks.flatMap(q => [q, ...(q.thread ?? [])].map(t => [t.id, q.id])));
+  for (const q of talks) for (const c of madeBy(q)) claim(c, q.id);
   for (const t of [...todo, ...next, ...taken]) if (t.id && threadIds.has(t.question)) claim(t.id, threadIds.get(t.question));
   for (const [id, m] of Object.entries(marks)) for (const c of m?.cards ?? []) claim(c.id, id);
   const studies = [...(f.studies ?? []), ...(f.studiesDecided ?? []), ...(f.studiesArchived ?? [])].filter((s, i, all) => all.findIndex(x => x.name === s.name) === i);
@@ -201,15 +223,25 @@ export function ideasOf(f, now = Date.now()) {
     const t = inTaken.get(code), tag = shipped.get(code)?.release, d = tag ? dateOf(tag) : null;
     return (t?.finished?.by === "merge" ? t.finished.at : undefined) ?? (d ? `${d}T23:59:59.999Z` : "");
   };
+  /** When a card was taken off without merging (unqueued.json, or taken.json's closed / finished); "" when unknown. */
+  const takenOffAt = (code) => {
+    const t = inTaken.get(code), time = (x) => (typeof x?.at === "string" ? x.at : ""); // a bare string has `.at` too: the method
+    return time(inUnqueued.get(code)?.unqueued) || time(t?.closed) || time(t?.finished);
+  };
   /** Whether an Active idea's work is over (T632): at least one card merged, and every other card merged, a To do note
    *  (D-T632todo: a To do note doesn't hold it) or closed without merging (neither holds it nor counts as done), and
    *  nothing came after the last merge: no message, card or Pick up (`activity`, the idea's own times; null while a
-   *  look or decide of it waits on the designer). A merge whose time isn't known keeps it Active, as before. */
+   *  look or decide of it waits on the designer). A merge whose time isn't known keeps it Active, as before.
+   *  D-T650dropped (T651): an idea whose cards were ALL taken off with none merged, none open (every card done or a To do
+   *  note) is done too, the last take-off standing for the last merge: a message or card after it, or a take-off whose
+   *  time isn't known, keeps it Active. An idea with no cards is unchanged. */
   const cardsDone = (cards, m, activity) => {
     if (!activity) return false;
     const at = cards.map(where), done = cards.filter((c, i) => at[i] === "done" && merged(c));
-    if (!done.length || at.some(w => w !== "done" && w !== "saved")) return false;
-    const landed = done.map(landedAt);
+    if (at.some(w => w !== "done" && w !== "saved")) return false;
+    const off = done.length ? [] : cards.filter((c, i) => at[i] === "done");
+    if (!done.length && !off.length) return false;
+    const landed = done.length ? done.map(landedAt) : off.map(takenOffAt);
     if (landed.some(x => !x)) return false;
     const last = newest(...landed);
     const since = newest(...activity, m?.pickedUp, ...cards.map(c => (inNext.get(c) ?? inTaken.get(c) ?? inTodo.get(c))?.at));
@@ -237,10 +269,15 @@ export function ideasOf(f, now = Date.now()) {
   };
 
   const ideas = [];
-  // ---- Brainstorms ----
-  for (const q of brainstorms) {
+  // ---- Brainstorms, and the designer's questions (T639) ----
+  for (const q of [...brainstorms, ...asked]) {
     const m = marks[q.id], cards = cardsOf(q.id);
-    const was = q.archived || q.closed ? { state: "done", ...(first(q.conclusion?.text) ? { reason: first(q.conclusion.text) } : {}) } : { state: "active" };
+    // a question: archived by a Make stays as its cards say; archived alone, or Done in Ask, is Done
+    const was = q.brainstorm
+      ? (q.archived || q.closed ? { state: "done", ...(first(q.conclusion?.text) ? { reason: first(q.conclusion.text) } : {}) } : { state: "active" })
+      : earlier.has(q) ? { state: "done", reason: "asked before questions were features" }
+        : q.archived && !(q.idea || q.task || q.study) ? { state: "done", reason: "archived" }
+          : q.done ? { state: "done", reason: "done in Ask" } : { state: "active" };
     const { track: cardStages, you: cardYou, release } = cardTrack(cards);
     // a card's look or decide first, then one naming the idea itself
     const you = cardYou ?? waits(q.id);
@@ -275,7 +312,7 @@ export function ideasOf(f, now = Date.now()) {
     ].filter((e, i, all) => all.findIndex(x => x.text === e.text && x.at === e.at && x.open?.id === e.open?.id) === i));
     const shelved = m?.cards?.length ? m.cards.map(c => ({ id: c.id, text: c.text })) : undefined;
     ideas.push({
-      id: q.id, title: first(q.text), ...st, from: "brainstorm",
+      id: q.id, title: first(q.text), ...st, from: q.brainstorm ? "brainstorm" : "question",
       at: newest(q.at, ...turns(q).flatMap(t => [t.at, t.answer?.at]), ...reviews.flatMap(r => [r.at, r.answer?.at]), ...concepts.map(c => c.at), m?.parked?.at, m?.dropped?.at, m?.pickedUp, q.closed, q.archived),
       ...(st.state === "active" ? badgeOf({ you, running: reviews.some(r => r.running && !r.answer), track, cards, reopened, release }) : {}),
       // T633: the PM's last answer in its chat not opened since (`read`, cleared by the designer's next response)
@@ -311,7 +348,7 @@ export function ideasOf(f, now = Date.now()) {
   const itemIdea = {};
   for (const it of [...(queue.look ?? []), ...(queue.decide ?? [])]) {
     if (!it?.id) continue;
-    const of = brainstorms.find(q => names(it, q.id))?.id ?? cardIdea[Object.keys(cardIdea).find(c => names(it, c)) ?? ""];
+    const of = talks.find(q => names(it, q.id))?.id ?? cardIdea[Object.keys(cardIdea).find(c => names(it, c)) ?? ""];
     if (of) itemIdea[it.id] = of;
   }
 

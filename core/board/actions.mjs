@@ -14,12 +14,13 @@ import { askRestart, forceRestart, forceStopped, pmProcess, readRestart, restart
 import { augmentedPath, detectHarnesses, savePmConfig, saveWorkerHarness } from "../pm-config.mjs";
 import { pmSession, pmVitals } from "./pm.mjs";
 import { POOL_MAX, POOL_MIN } from "../pool.mjs";
-import { askedFor, askPrep, cutRun, deployOf, dismissWarning, goPlan, hasTag, holdPlan, macCheck, markDeploy, planFile, readAsked, readPlan, releaseState, releasesFor, vname, warningRun, WARNING_ID } from "../release.mjs";
+import { askedFor, askPrep, cutRun, deployOf, goPlan, hasTag, holdPlan, macCheck, markDeploy, planFile, readAsked, readPlan, releaseState, releasesFor, releaseWarning, SOFT, vname } from "../release.mjs";
 import { MAC_FILE } from "../publish.mjs";
 import { completedFor, gitFor } from "./completed.mjs";
 import { recordWithdrawal, withdraw } from "../withdraw.mjs";
 import { askerOn, dropSession, startAsker } from "../asker.mjs";
-import { ideasOf, parkRefusal } from "./ideas.mjs";
+import { ideasOf, isAsked, parkRefusal } from "./ideas.mjs";
+import { doneWord } from "./park-rule.mjs";
 import { CARD_ID, MAX_MESSAGE, cardJob, onBoard, send } from "../card-chat.mjs";
 import { sendNote, stopMember, wakeNotes } from "../card-note.mjs";
 import { archiveStudy, noteOf, previewUrl, studyDecided, studyRound } from "../previews.mjs";
@@ -743,14 +744,6 @@ export function apply(root, a, { designer = false } = {}) {
       return "";
     }
     case "dismiss": {
-      // the release warning (T44): "Not now" holds until the next multiple of 10 or the next tag (T197)
-      if (a.id === WARNING_ID) {
-        const r = releasesFor(p), run = warningRun(r, null);
-        if (!run) return `${a.id} isn't on the board`;
-        dismissWarning(stateFor(p.name), r);
-        bell(p, { kind: "dismiss", id: a.id, text: run.title });
-        return "";
-      }
       // "Not now" on a watchdog alarm: hidden while it stays the same (id and title); the watchdog forgets the dismissal
       // once the alarm clears, so its next spell shows again
       const run = [...(readJson(p.watch, {}).runs ?? []), ...contextRuns(stateFor(p.name))].find(r => r.id === a.id);
@@ -762,28 +755,27 @@ export function apply(root, a, { designer = false } = {}) {
       return "";
     }
     case "release-prep": {
-      // "Prep next release" on the release warning (T61): asks the PM to plan and ready the next version, once; the
-      // card says so until the "Cut" item lands or the count moves on (askedFor)
-      if (a.id !== WARNING_ID) return `${a.id} has no release to prep`;
+      // "Prep next release" on the Done column's release box while its count is amber (T61, T635): asks the PM to plan
+      // and ready the next version, once; the box says so until a version is ready or the count moves on (askedFor)
       const r = releasesFor(p), state = stateFor(p.name);
-      const asked = askedFor(r, readAsked(state), readJson(p.queue, {}).run);
-      const run = warningRun(r, null, asked);
-      if (!run) return `${a.id} isn't on the board`;
+      const asked = askedFor(r, readAsked(state));
+      const run = releaseWarning(r, asked);
+      if (!run) return `fewer than ${SOFT + 1} lines wait for a release: nothing to prep`;
       if (!run.prep) {
         const ready = r.versions.find(v => v.status === "ready");
-        // T511 r1: a ready version whose Mac run is going has no Cut yet
-        return ready?.mac?.state === "running" ? `${ready.version} is waiting on its Mac check: its "Cut" comes to Your work when that passes`
-          : `${ready?.version} is ready: its "Cut" item is in Your work`;
+        // T511 r1: a ready version whose Mac run is going
+        return ready?.mac?.state === "running" ? `${ready.version} is waiting on its Mac check: Release… is your go once that passes`
+          : `${ready?.version} is ready: Release… on its box is your go`;
       }
       if (asked) return "";
       askPrep(state, r, run.prep);
-      bell(p, { kind: "release-prep", id: a.id, version: run.prep.version, count: run.prep.count, text: run.title });
+      bell(p, { kind: "release-prep", version: run.prep.version, count: run.prep.count, text: run.title });
       return "";
     }
     case "release-go": {
       // Release, confirmed, on the release dialog (T87): the designer's go (D319, as Done on "Cut" was). The next version
-      // is cut at what has landed (unlanded items move on), made ready, and marked `go`; its "Cut" item is answered so it
-      // leaves Your work; the PM is rung to tag it and run `ringmaster release tagged`. Once per version.
+      // is cut at what has landed (unlanded items move on), made ready, and marked `go`; a "Cut" item left from before
+      // T636 is answered so it leaves Your work; the PM is rung to tag it and run `ringmaster release tagged`. Once per version.
       const git = gitFor(p.project), lines = completedFor(p, git, readJson(p.ids, {}).done ?? {}).lines;
       // the go is for what the dialog showed: a merge landing between opening it and confirming changes the cut
       // (a go without them, from a page older than this check, is refused: nothing says what the designer saw)
@@ -893,7 +885,8 @@ export function apply(root, a, { designer = false } = {}) {
       // Make a study (T406), the same way again: its reply is queued as research, saying it is a study
       if (a.makeIdea !== undefined || a.makeTask !== undefined || a.makeStudy !== undefined) {
         const make = a.makeIdea !== undefined ? "idea" : a.makeTask !== undefined ? "task" : "study";
-        const r = addMake(p, ids, String(a.makeIdea ?? a.makeTask ?? a.makeStudy), make);
+        // (T646) an answer's option picked to make it: the card is written from its words
+        const r = addMake(p, ids, String(a.makeIdea ?? a.makeTask ?? a.makeStudy), make, undefined, typeof a.option === "string" ? a.option : "");
         if (r.error) return r.error;
         const on = make === "idea" ? { makeIdea: r.q.makeIdea } : make === "task" ? { makeTask: r.q.makeTask } : { makeStudy: r.q.makeStudy };
         const line = { kind: "question", id: r.q.id, text: r.ring, ...on, ...ring(p, { images: r.root.images }) };
@@ -1003,7 +996,8 @@ export function apply(root, a, { designer = false } = {}) {
       if (!reason) return how === "no" ? "Say why it's dropped, in a line" : "Say why it's parked, in a line";
       if (reason.length > IDEA_REASON_MAX) return `A reason is one line of at most ${IDEA_REASON_MAX} characters (this one is ${reason.length})`;
       const marks = marksOf(p), was = marks[id] ?? {};
-      const root = /^Q\d+$/.test(id) ? list(p.questions).find(q => q.id === id && q.brainstorm && !q.followUp && !q.dismissed) : null;
+      // a Brainstorm, or a question the designer asked (T639)
+      const root = /^Q\d+$/.test(id) ? list(p.questions).find(q => q.id === id && ((q.brainstorm && !q.followUp && !q.dismissed) || isAsked(q))) : null;
       // a note a Brainstorm made is that idea's card, not an idea (T549)
       const note = !root && /^T\d+$/.test(id) && noteIsIdea(p, id, marks) ? list(p.todo).find(t => t.id === id) : null;
       const study = !root && !note && id.startsWith("study:") ? Object.values(studiesOf(p)).flat().find(x => x.name === id.slice(6)) : null;
@@ -1011,7 +1005,7 @@ export function apply(root, a, { designer = false } = {}) {
       // one rule for all three (T549, parkRefusal; the page's apply.mjs reads the same): a parked idea can be dropped, not
       // parked again; a note and an open study are parked by what they are; a Done one (a mark on it would never show, and
       // Pick up couldn't lift it) takes neither
-      const done = root ? (root.closed ? "closed" : root.archived ? "archived" : "") : study ? (study.decided ? "decided" : study.archived ? "archived" : "") : "";
+      const done = root ? doneWord(root) : study ? (study.decided ? "decided" : study.archived ? "archived" : "") : "";
       // a study decided as a drop is dropped, as the page reads it (ideasOf's `dropped`): one wording on both sides (T552)
       const refused = parkRefusal({ id, dropped: !!was.dropped || study?.decided?.how === "drop", parked: !!was.parked || (!root && !done), done }, how);
       if (refused) return refused;
@@ -1055,14 +1049,14 @@ export function apply(root, a, { designer = false } = {}) {
         bell(p, { kind: "idea", id: q.id, how: "pickup", text: `The designer picked up the To do idea ${id} (${note.text.split("\n")[0]}): it is the Brainstorm ${q.id} now, and ${id} is off To do.` });
         return "";
       }
-      const root = /^Q\d+$/.test(id) ? questionsFor(p).find(q => q.id === id && q.brainstorm) : null;
+      const root = /^Q\d+$/.test(id) ? questionsFor(p).find(q => q.id === id && (q.brainstorm || isAsked(q))) : null;
       if (!root) return id.startsWith("study:") ? "A study is picked up from its card: New brainstorm" : `no idea ${id} on this board`;
       const offered = was.cards ?? [], back = offered.filter(c => want.includes(c.id));
       const missing = want.filter(c => !offered.some(x => x.id === c));
       if (missing.length) return `${missing.join(", ")} ${missing.length === 1 ? "isn't a card" : "aren't cards"} ${id} offers back`;
       const fresh = !!(was.parked || was.dropped);
       // one parked before this rule, then archived or closed: Done whatever its mark says, so nothing is picked up
-      if (fresh && (root.archived || root.closed)) return `${id} is done: it's ${root.closed ? "closed" : "archived"}, so it can't be picked up`;
+      if (fresh && doneWord(root)) return `${id} is done: it's ${doneWord(root)}, so it can't be picked up`;
       if (!fresh && !back.length) return `${id} isn't parked`;
       const at = new Date().toISOString(), left = offered.filter(c => !back.includes(c));
       const { parked: _k, dropped: _d, cards: _c, ...rest } = was;

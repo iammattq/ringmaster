@@ -90,13 +90,13 @@ describe("the bare panes' data", () => {
     expect(quietLine(ideas[4] as never)).toBe("shipped v0.35.0 · pools.md");
     await act(async () => (host.querySelector('[data-id="Q715"] button') as HTMLButtonElement).click());
     expect(picked).toEqual(["Q715"]);
-    // T537: Parked and Done are folded to start with; the chevron opens one
+    // T537: Parked and Done are folded to start with; the chevron opens one (T648: one at a time)
     expect(host.querySelector('[data-id="Q701"]')).toBeNull();
     await act(async () => (host.querySelector('button[aria-label="Expand Parked"]') as HTMLButtonElement).click());
-    await act(async () => (host.querySelector('button[aria-label="Expand Done"]') as HTMLButtonElement).click());
     const up = [...host.querySelectorAll('[data-id="Q701"] button')].find(b => b.textContent === "Pick up") as HTMLButtonElement;
     await act(async () => up.click());
     expect(pickedUp).toEqual([["Q701"]]);
+    await act(async () => (host.querySelector('button[aria-label="Expand Done"]') as HTMLButtonElement).click());
     expect([...host.querySelectorAll('[data-id="Q640"] button')].some(b => b.textContent === "Pick up")).toBe(false);
   });
   it("T537 the list's rows: the ones that need you first, the current row only in Idea view, a just-started idea's thinking mark, no Pick up on a dropped one", async () => {

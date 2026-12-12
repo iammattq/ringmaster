@@ -3,7 +3,7 @@
 //   apply(state, action, now?) → { state } | { error }
 import { parseOptions, pickOf } from '../../core/board/options.mjs';
 import { releasingWords } from '../../core/board/release-words.mjs';
-import { parkRefusal } from '../../core/board/park-rule.mjs';
+import { doneWord, parkRefusal } from '../../core/board/park-rule.mjs';
 /** The turn at which an Ask thread becomes a brainstorm (T406 step 3): as core/board/questions.mjs BRAINSTORM_TURN. */
 export const BRAINSTORM_TURN = 3;
 /** A thread's last question (T105): its last response, or the question itself. */
@@ -130,10 +130,10 @@ export function apply(state, a, now = new Date().toISOString()) {
       break;
     }
     case 'release-prep': {
-      // "Prep next release" (T61): the warning says it asked; a second press changes nothing
-      const r = s.watch?.runs?.find(x => x.id === a.id);
-      if (!r) return { error: 'no such alarm' };
-      if (!r.prep) return { error: 'a version is ready: its Cut item is in Your work' };
+      // "Prep next release" on the release box (T61, T635): the box says it asked; a second press changes nothing
+      const r = s.releases?.warning;
+      if (!r) return { error: 'nothing to prep: the release count is under its caution' };
+      if (!r.prep) return { error: 'a version is ready: Release… on its box is your go' };
       r.prep.asked ??= now;
       break;
     }
@@ -245,6 +245,8 @@ export function apply(state, a, now = new Date().toISOString()) {
           s.ids.last.Q++;
           root[flag[make]] = now;
           if (root.brainstorm && id !== root.id && (root.thread ?? []).some(x => x.id === id && x.answer)) root.from = id;
+          // an answer's option picked to make it (T646): its row shows it being written
+          if (typeof a.option === 'string' && a.option) root.picks = [...(root.picks ?? []), { on: root.from === id ? id : lastOf(root).id, option: a.option, make, at: now, writing: true }];
           break;
         }
         const text = String(a.text ?? '').trim();
@@ -359,9 +361,10 @@ export function apply(state, a, now = new Date().toISOString()) {
       if (reason.length > 200) return { error: `A reason is one line of at most 200 characters (this one is ${reason.length})` };
       if (!i) return { error: `no idea ${a.id} on this board` };
       // the server's rule (T549, parkRefusal): a parked idea can be dropped, a Done one takes neither
-      const root = i.from === 'brainstorm' ? (s.questions ?? []).find(q => q.id === i.id) : null;
+      // a Brainstorm, or a question the designer asked (T639: one archived by a Make is Active by its cards)
+      const root = i.from === 'brainstorm' || i.from === 'question' ? (s.questions ?? []).find(q => q.id === i.id) : null;
       const study = i.from === 'study' ? [['decided', s.studiesDecided], ['archived', s.studiesArchived]].find(([, l]) => (l ?? []).some(x => `study:${x.name}` === i.id)) : null;
-      const done = root?.closed ? 'closed' : root?.archived ? 'archived' : study ? study[0] : '';
+      const done = root ? doneWord(root) : study ? study[0] : '';
       const refused = parkRefusal({ id: i.id, dropped: !!i.dropped, parked: i.state === 'parked', done }, a.how);
       if (refused) return { error: refused };
       const { badge: _b, you: _y, ...rest } = i;

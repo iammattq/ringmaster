@@ -2,7 +2,7 @@
 // moves between To do and Queued, and the item dialog. Layouts only arrange these; the cards are ly1/faces.tsx.
 import { StatusCardDialog, type SortableMove } from '@levain/ui-react';
 import { useMemo, useState } from 'react';
-import type { BoardAction, BoardQuestion, BoardState, Decision, Effort, Live, Person, Todo } from '../../core/types';
+import type { BoardAction, BoardQuestion, BoardState, Decision, Effort, Live, OptionPick, Person, Todo } from '../../core/types';
 import { DEMO, type Board } from './api';
 import { GoneNote, ItemBody, itemMarkers, KIND, LOOK_WIDTH, PairDialog, type Item, type Slot } from './items';
 import { followSlot, held, slotGone } from './gone';
@@ -99,8 +99,8 @@ export function withAnswers(list: { id: string; text: string }[], ends = false) 
 export function useBoardModel(board: Board, state: BoardState, live: Live | null) {
   const { act, tell } = board;
   const [open, setOpenRaw] = useState<string | null>(null);
-  // the release dialog (T87): opened from the "Cut" item in Your work (its card's id, so the card grows into it) or from
-  // the next version's Release in Upcoming; it keeps the last cut it showed, so it can say "Released" once tagged
+  // the release dialog (T87): opened from Release… on Done's release box (T626; a pre-T636 "Cut" item in Your
+  // work opens it too, by its card's id, so the card grows into it) or from the next version's Release in Upcoming; it keeps the last cut it showed, so it can say "Released" once tagged
   // (?release in a preview opens it on load, for the checks and captures)
   const [release, setRelease] = useState<string | null>(() => (DEMO && new URLSearchParams(location.search).has('release') ? 'release-sample' : null));
   const cut = useMemo(() => releaseView(state.releases), [state.releases]);
@@ -174,8 +174,6 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   /** "Not now" on a watchdog alarm: hidden until it clears and comes back */
   const dismiss = (id: string) => act({ kind: 'dismiss', id }, s => (s.watch ? { ...s, watch: { ...s.watch, runs: s.watch.runs.filter(r => r.id !== id) } } : s));
 
-  /** "Prep next release" on the release warning (T61): the PM is asked to ready the next version; the card says so */
-  const prep = (id: string) => act({ kind: 'release-prep', id }, s => (s.watch ? { ...s, watch: { ...s.watch, runs: s.watch.runs.map(r => (r.id === id && r.prep ? { ...r, prep: { ...r.prep, asked: r.prep.asked ?? new Date().toISOString() } } : r)) } } : s));
 
 
   /** A question for the PM (T49): it answers in Your work, without acting. */
@@ -195,13 +193,16 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const archive = (id: string) => act({ kind: 'question-archive', id }, setQ(id, q => ({ ...q, archived: q.archived ?? new Date().toISOString() })));
   const unarchive = (id: string) => act({ kind: 'question-unarchive', id }, setQ(id, ({ archived: _, ...q }) => ({ ...q, unarchived: new Date().toISOString() })));
   const dismissQuestion = (id: string) => act({ kind: 'question-dismiss', id }, setQ(id, () => null));
+  // an answer's option picked to make a card (T646), shown being written at once: on the answer it was picked on
+  const pickOn = (q: BoardQuestion, from: string, option: string, make: OptionPick['make']): OptionPick =>
+    ({ on: q.brainstorm && from !== q.id ? from : lastOf(q).id, option, make, at: new Date().toISOString(), writing: true });
   // Make an idea (T105, D-T105): the PM writes it from the thread's last answer; "Writing…" until its reply lands in To do
   // a brainstorm's (T339): `from`, the answered question in its thread the card is made from
-  const makeIdea = (id: string, from = id) => act({ kind: 'question', makeIdea: from }, setQ(id, q => ({ ...q, writing: q.writing ?? new Date().toISOString() })));
+  const makeIdea = (id: string, from = id, option?: string) => act({ kind: 'question', makeIdea: from, ...(option ? { option } : {}) }, setQ(id, q => ({ ...q, writing: q.writing ?? new Date().toISOString(), ...(option ? { picks: [...(q.picks ?? []), pickOn(q, from, option, 'idea')] } : {}) })));
   // Make a task (T251): the same, its reply queued in Queued, linked; "Writing…" on its own button meanwhile
-  const makeTask = (id: string, from = id) => act({ kind: 'question', makeTask: from }, setQ(id, q => ({ ...q, writingTask: q.writingTask ?? new Date().toISOString() })));
+  const makeTask = (id: string, from = id, option?: string) => act({ kind: 'question', makeTask: from, ...(option ? { option } : {}) }, setQ(id, q => ({ ...q, writingTask: q.writingTask ?? new Date().toISOString(), ...(option ? { picks: [...(q.picks ?? []), pickOn(q, from, option, 'task')] } : {}) })));
   /** Make a study (T406): as Make a task, the card queued as research, saying it is a study. */
-  const makeStudy = (id: string, from = id) => act({ kind: 'question', makeStudy: from }, setQ(id, q => ({ ...q, writingStudy: q.writingStudy ?? new Date().toISOString() })));
+  const makeStudy = (id: string, from = id, option?: string) => act({ kind: 'question', makeStudy: from, ...(option ? { option } : {}) }, setQ(id, q => ({ ...q, writingStudy: q.writingStudy ?? new Date().toISOString(), ...(option ? { picks: [...(q.picks ?? []), pickOn(q, from, option, 'study')] } : {}) })));
   // a study's outcome (T406): Needs work (the words and images ring the PM, the card's round goes up), Go ahead (a
   // decided.md line; the board then offers New task) and Drop (with its reason, archived); each shown at once, as the
   // server will have it (the shared apply)
@@ -288,5 +289,5 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
     </StatusCardDialog>
   ));
 
-  return { parkIdea, pickUpIdea, items, slots, todo, queued, fresh, ready, waiting, theirs, working, allQuestions, studies, studiesArchived, studiesDecided, studyNeedsWork, studyGo, studyDrop, pickConclusion, closeBrainstorm, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, prep, answer, answerAll, dialog };
+  return { parkIdea, pickUpIdea, items, slots, todo, queued, fresh, ready, waiting, theirs, working, allQuestions, studies, studiesArchived, studiesDecided, studyNeedsWork, studyGo, studyDrop, pickConclusion, closeBrainstorm, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, answer, answerAll, dialog };
 }

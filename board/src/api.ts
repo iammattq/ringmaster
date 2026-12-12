@@ -3,8 +3,8 @@
 // the new state.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, DoneLine, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, Run, StoryLine, StoryReply, UploadReply } from '../../core/types';
-/** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan, its run items. */
-type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases; runs: Run[] };
+/** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan. */
+type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases };
 import { apply, pmAnswer } from './apply.mjs';
 import { shiftToNow } from './shift';
 import { localDay, sampleMonth, shiftMonth } from './metrics/month-data';
@@ -51,8 +51,8 @@ async function sampleState(name: string): Promise<BoardState> {
     const pair = (await import('../e2e/fixture/pair.json')).default as unknown as Pick<BoardState['queue'], 'decide' | 'look'>;
     s.queue = { ...s.queue, decide: [...s.queue.decide, ...pair.decide], look: [...s.queue.look, ...pair.look] };
   }
-  // the release plan (T44, e2e/fixture/releases.mjs); ?unreleased=12, 22 or 23: more lines landed, and Your work's warning;
-  // ?unreleased=15: the designer's T87 screenshot, fifteen long lines in v0.4.0, ready, its "Cut" item in Your work
+  // the release plan (T44, e2e/fixture/releases.mjs); ?unreleased=12, 22 or 23: more lines landed, and Done's caution (T635);
+  // ?unreleased=15: the designer's T87 screenshot, fifteen long lines in v0.4.0, ready (its box reads ready; no Cut item in Your work since T636)
   if (name !== 'sample-site') {
     const fx = (await import('../e2e/fixture/releases.json')).default as unknown as { base: Releases } & Record<'12' | '15' | '22' | '23', ReleaseSample>;
     const more = new URLSearchParams(location.search).get('unreleased');
@@ -64,10 +64,6 @@ async function sampleState(name: string): Promise<BoardState> {
       s.work = { ...s.work, done: [...x.done, ...(s.work.done ?? [])] };
       s.ids = { ...s.ids, done: { ...s.ids.done, ...x.ids } };
       s.completed = { ...s.completed, lines: [...x.lines, ...s.completed.lines], stats: { ...s.completed.stats, unreleased: s.completed.stats.unreleased + x.lines.length, total: s.completed.stats.total + x.lines.length } };
-      // the warning is an alarm; a Cut item is the PM's run item
-      const [warning, ...cut] = x.runs;
-      s.watch = { ...s.watch, runs: [warning!, ...(s.watch?.runs ?? [])] };
-      s.queue = { ...s.queue, run: [...cut, ...(s.queue.run ?? [])] };
     }
     // Done's groups (T541; the server's are core/board/ideas.mjs ideasOf's): the first planned version and the lines no
     // version holds, from the sample's plan, so the preview's Done column isn't empty

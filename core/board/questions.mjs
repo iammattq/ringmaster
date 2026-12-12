@@ -14,7 +14,7 @@ import { localIso, readJson, writeJson } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
 import { unbrokenSince } from "../pm-compactions.mjs";
 import { featureOf, record } from "../ledger.mjs";
-import { parseOptions, pickOf } from "./options.mjs";
+import { actionOf, letterOf, parseOptions, pickOf } from "./options.mjs";
 import { JOB_MS, asks, lockHeld, openAsks, rekeySession, takeTasks, tasksFile, withLock } from "../asker.mjs";
 import { conceptProblems, draftOf, knowledgeOf, readSaves, savesFile, SLUG, slugOf, titleOf } from "../knowledge.mjs";
 
@@ -279,20 +279,33 @@ const NOUN = { idea: "an idea", task: "a task", study: "a study" };
 /** Make an idea (T105, D-T105) or Make a task (T251, `make` "task"): asks the PM for one To do idea, or one Queued task,
  *  written from thread `id`'s last answer. The question's own text is a short label (the board never shows it); the
  *  PM's reply becomes the card (settleIdeas). A turn of that kind older than WRITING_MS with no answer is given up
- *  (dismissed) when it's asked again. Returns { q, ring, root } or { error }. */
-export function addMake(p, ids, id, make, at = new Date().toISOString()) {
+ *  (dismissed) when it's asked again. Returns { q, ring, root } or { error }.
+ *  `option` (T646): the answer's option the designer picked to make it ("Task: rewrite T370…"), one of that answer's
+ *  Options; the card is written from its words, and the turn keeps it (`option`) and the answer it was picked on (`on`). */
+export function addMake(p, ids, id, make, at = new Date().toISOString(), option = "") {
   const qs = list(p.questions), answers = answersOf(p.questionAnswers);
   const { why, root } = threadRefusal(qs, answers, id, make);
   if (why) return { error: why };
   if (writing(qs, answers, root.id, Date.parse(at), make)) return { error: `${root.id}'s ${make} is being written` };
-  const stale = unsettled(qs, answers, root.id, make);
-  if (stale.length) writeJson(p.questions, qs.map(x => (stale.includes(x) ? { ...x, dismissed: at } : x)));
   // a brainstorm's Make (T339) may name any answered question in it: the card is made from that answer, and listed on it
   const from = root.brainstorm && id !== root.id && answers[id] && threadOf(qs, root.id).some(x => x.id === id) ? id : "";
+  // the picked option (T646): it must be one of the options of the answer it's made from
+  const on = from || threadOf(qs, root.id).at(-1).id;
+  const options = option ? parseOptions(String(answers[on]?.text ?? "")).options : [];
+  const k = options.indexOf(option);
+  if (option && k < 0) return { error: `That option isn't one of ${on}'s` };
+  // one card per option (T646): an option already made (or being made) on that answer isn't made again, whatever the page
+  // shows (a second tab, a stale page)
+  const done = option ? picksOf(qs, answers, root.id, Date.parse(at)).find(x => x.on === on && x.option === option) : null;
+  if (done) return { error: done.card ? `Option ${letterOf(k)} of ${on} is already made into ${NOUN[done.make].replace(/^an? /, "")} ${done.card}` : `Option ${letterOf(k)} of ${on} is being made` };
+  const stale = unsettled(qs, answers, root.id, make);
+  if (stale.length) writeJson(p.questions, qs.map(x => (stale.includes(x) ? { ...x, dismissed: at } : x)));
   const label = `Make ${NOUN[make]} from ${root.id}`;
-  const short = `${label}: ${ASK[make](root.id, from ? `your answer that begins "${String(answers[from].text ?? "").replace(/\s+/g, " ").slice(0, 120)}"` : undefined)}`;
+  const answer = from ? `your answer that begins "${String(answers[from].text ?? "").replace(/\s+/g, " ").slice(0, 120)}"` : undefined;
+  const picked = option ? `option ${letterOf(k)} of ${answer ?? "your last answer"}, which the designer picked ("${actionOf(option).words}"),` : answer;
+  const short = `${label}: ${ASK[make](root.id, picked)}`;
   const ring = `${short}\n\nThe thread, oldest first:\n\n${threadText(qs, answers, root.id)}`;
-  return { q: addQuestion(p, ids, label, at, [], "", { [MAKES[make].turn]: root.id, ...(from ? { from } : {}) }), ring, root, short };
+  return { q: addQuestion(p, ids, label, at, [], "", { [MAKES[make].turn]: root.id, ...(from ? { from } : {}), ...(option ? { option, on } : {}) }), ring, root, short };
 }
 export const addMakeIdea = (p, ids, id, at) => addMake(p, ids, id, "idea", at);
 
@@ -457,8 +470,20 @@ export function questionsFor(p, now = Date.now()) {
       const jobs = q.brainstorm && (q.reviews?.length || q.jobLimit) ? { reviews: reviewsOf(q, answers).map(r => (r.id === running?.id ? { ...r, running: true } : r)), jobs: (({ running: _, ...j }) => j)(jobsOf(q, answers, now)) } : {};
       // its concept drafts (T508)
       const concepts = q.brainstorm && summariesOf(all, q.id).length ? { concepts: conceptsOf(all, answers, q, readSaves(p), now) } : {};
-      return { ...shown(q), ...jobs, ...concepts, ...(thread.length ? { thread } : {}), ...(w ? { writing: w.at } : {}), ...(wt ? { writingTask: wt.at } : {}), ...(ws ? { writingStudy: ws.at } : {}), ...(asking.has(q.id) ? { asking: true } : {}) };
+      const picks = picksOf(all, answers, q.id, now);
+      return { ...shown(q), ...jobs, ...concepts, ...(thread.length ? { thread } : {}), ...(picks.length ? { picks } : {}), ...(w ? { writing: w.at } : {}), ...(wt ? { writingTask: wt.at } : {}), ...(ws ? { writingStudy: ws.at } : {}), ...(asking.has(q.id) ? { asking: true } : {}) };
     });
+}
+
+/** The options picked on thread `id` to make a card (T646), each { on (the answer's question), option, make, at } with
+ *  `card` once made or `writing` while it's being written; one that failed or was given up isn't one: its row is offered
+ *  again. */
+function picksOf(qs, answers, id, now) {
+  return qs.filter(t => t.option && makeOf(t) === id && !t.dismissed && !t.makeConcept).flatMap(t => {
+    const make = t.makeIdea ? "idea" : t.makeTask ? "task" : "study", card = t[MAKES[make].made];
+    const live = !card && !t.failed && !answers[t.id] && now - Date.parse(t.at) < WRITING_MS;
+    return card || live ? [{ on: t.on, option: t.option, make, at: t.at, ...(card ? { card } : { writing: true }) }] : [];
+  });
 }
 
 /* ---------------- a Brainstorm's jobs (T507): the Fable review ---------------- */

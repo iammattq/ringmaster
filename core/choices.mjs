@@ -81,11 +81,16 @@ const token = (ref) => new RegExp(`(^|[^A-Za-z0-9])${ref.replace(/[.*+?^${}()|[\
  *  options' prose (a decide that only mentions "Q760" in passing doesn't cover Q760's choice). */
 const naming = (d) => ["id", "newBecause", "supersedes"].flatMap(k => [].concat(d?.[k] ?? [])).filter(v => typeof v === "string").join("\n");
 /** How a choice is settled now, or null: { by: "decide", item } when a decide on `queue` names one of its refs in its
- *  id, newBecause or supersedes, { by: "designer", text } when a follow-up on its thread after it picks one of its options. */
+ *  id, newBecause or supersedes, { by: "designer", text } when a follow-up on its thread after it picks one of its options, or a Make turn made
+ *  from a picked one (T646). */
 export function coveredBy(choice, queue, questions = []) {
   const decide = (Array.isArray(queue?.decide) ? queue.decide : []).find(d => choice.refs.some(r => token(r).test(naming(d))));
   if (decide) return { by: "decide", item: decide.id };
-  const pick = questions.find(q => q?.followUp && choice.refs.includes(q.followUp) && Date.parse(q.at) > Date.parse(choice.at) && pickOf(choice.options, q.text));
+  // a follow-up that picks an option, or a Make turn made from a picked one (T646: a "Task:" option makes its card)
+  const pick = questions.find(q => {
+    const on = q?.followUp ?? (q?.option ? q.makeTask ?? q.makeIdea ?? q.makeStudy : undefined);
+    return on && choice.refs.includes(on) && Date.parse(q.at) > Date.parse(choice.at) && pickOf(choice.options, q.option ?? q.text);
+  });
   if (pick) return { by: "designer", item: pick.id };
   return null;
 }
