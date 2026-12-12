@@ -27,6 +27,15 @@ export function cgroupOf(pid, root = "/proc") {
   try { return fs.readFileSync(`${root}/${pid}/cgroup`, "utf8"); } catch { return ""; }
 }
 
+/** Every process's argv (/proc/<pid>/cmdline), or null where there is no /proc to read: bench-later's waiterRuns. */
+export function argvList(root = "/proc") {
+  let pids;
+  try { pids = fs.readdirSync(root).filter((n) => /^\d+$/.test(n)); } catch { return null; }
+  const out = [];
+  for (const pid of pids) { try { out.push(fs.readFileSync(`${root}/${pid}/cmdline`, "utf8").split("\0")); } catch { /* gone */ } }
+  return out;
+}
+
 /** The /proc backend, reading under `root` (a scratch folder in tests). */
 export function linuxBackend(root = "/proc") {
   /** /proc/<pid>/stat: the name sits in parentheses (it may hold spaces and parentheses), the fields after it. */

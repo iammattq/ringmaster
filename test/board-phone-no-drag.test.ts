@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 
 const board = fs.readFileSync(new URL("../board/src/ly1/Board.tsx", import.meta.url), "utf8");
-const phone = board.slice(board.indexOf("function Phone("));
+// T541: the phone is the shape's (Shape.tsx, its narrow branch)
+const shape = fs.readFileSync(new URL("../board/src/ly1/shape/Shape.tsx", import.meta.url), "utf8");
+const phone = shape.slice(shape.indexOf("{narrow ? ("));
 const plain = board.slice(board.indexOf("function PlainList("), board.indexOf("function TapCard("));
 const cards = board.slice(board.indexOf("const cards = ("), board.indexOf("// a Queued line opens in a plain dialog"));
 
@@ -18,8 +20,8 @@ describe("the phone has no drag (T118)", () => {
   it("each column's cards are a plain list on the phone and levain's SortableList on desktop", () => {
     expect(cards).toMatch(/narrow\s*\?\s*<PlainList /);
     expect(cards).toMatch(/:\s*<SortableList /);
-    // the three lists go through it: Ideas, Queued, Waiting
-    for (const id of ["todo", "queued", "waiting"]) expect(board).toContain(`cards('${id}'`);
+    // Queued's three lists go through it (T541: Later's went with the old shape): New, Briefed, Waiting
+    for (const id of ["queued", "briefed", "waiting"]) expect(board).toContain(`cards('${id}'`);
     expect(board.match(/<SortableList /g)).toHaveLength(1);
   });
   it("the plain list keeps the roles the checks find cards by, and nothing that lifts", () => {
@@ -27,8 +29,8 @@ describe("the phone has no drag (T118)", () => {
     expect(plain).toContain('role="listitem"');
     expect(plain).not.toMatch(/onPointerDown|onTouchStart|data-sortable-handle|draggable/);
   });
-  it("the desktop keeps its SortableGroup and moves", () => {
-    const desk = board.slice(board.indexOf("if (narrow) return ("), board.indexOf("function Count("));
-    expect(desk).toContain("<SortableGroup onMove={m.onMove} onDragMove={dragAt} onDragChange={dragChange}>");
+  it("the desktop keeps its SortableGroup and moves: Queued's, the one thing that drags (T541)", () => {
+    expect(board).toContain("queued: narrow ? queuedBody : <SortableGroup onMove={m.onMove}>{queuedBody}</SortableGroup>,");
+    expect(board.match(/<SortableGroup /g)).toHaveLength(1);
   });
 });

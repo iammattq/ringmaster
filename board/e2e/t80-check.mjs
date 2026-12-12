@@ -10,7 +10,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd, closeAdd, sendOf, isOpen, FIELD } from './add-menu.mjs';
-import { openRail } from './rail.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname), dist = path.join(here, '..', 'dist-sample');
 const out = path.resolve(process.argv[2] ?? 't80-out');
@@ -28,7 +27,6 @@ const results = [], errors = [], pause = ms => new Promise(r => setTimeout(r, ms
 const shotFile = path.join(here, 'fixture', 'screenshot.jpg'), targetB64 = fs.readFileSync(path.join(here, 'fixture', 'target.jpg')).toString('base64');
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
-openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 try {
   for (const [label, w, h, phone] of [['1440', 1440, 900, false], ['402', 402, 874, true]]) {
     for (const mode of ['dark', 'light']) {

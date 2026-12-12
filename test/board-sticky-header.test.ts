@@ -3,11 +3,11 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 
-const board = fs.readFileSync(new URL("../board/src/ly1/Board.tsx", import.meta.url), "utf8");
+// T541: the bar is the shape's (Shape.tsx): the phone's in its narrow branch, the desktop's after it
+const board = fs.readFileSync(new URL("../board/src/ly1/shape/Shape.tsx", import.meta.url), "utf8");
 const css = fs.readFileSync(new URL("../board/src/ly1/board.css", import.meta.url), "utf8");
-const phoneAt = board.indexOf("function Phone(");
-const desktop = board.slice(board.indexOf("if (narrow) return ("), phoneAt);
-const phone = board.slice(phoneAt);
+const phone = board.slice(board.indexOf("{narrow ? ("));
+const desktop = board.slice(board.indexOf(") : (\n          <header"));
 const tag = (src: string) => src.slice(src.indexOf("<header"), src.indexOf(">", src.indexOf("<header")) + 1);
 
 describe("the pinned bar (T248)", () => {
@@ -30,11 +30,12 @@ describe("the pinned bar (T248)", () => {
     expect(phone.indexOf("{notices}")).toBeGreaterThan(phone.indexOf("</header>"));
     expect(phone).toContain('<div className="flex h-[var(--rm-bar)] items-center');
   });
-  it("phone: the pills pin right under the bar, below its layer", () => {
-    expect(phone).toContain('pillsClassName="sticky top-[calc(var(--rm-top)+var(--rm-bar))] z-20');
+  it("phone: the view switch pins right under the bar, the pills under it (T537), both below its layer", () => {
+    expect(board).toContain('rm-switch sticky top-[calc(var(--rm-top)+var(--rm-bar))] z-[26]');
+    expect(phone).toContain('pillsClassName="sticky top-[calc(var(--rm-top)+var(--rm-bar)+var(--rm-switch))] z-20');
   });
   it("D242 stands: nothing scrolls inside the page", () => {
-    expect(desktop).toContain('<div className="flex min-h-[100dvh] flex-col">');
-    expect(phone).toContain('<div className="flex min-h-[100dvh] select-none flex-col"');
+    expect(board).toContain("<div className={'flex min-h-[100dvh] flex-col' + (narrow ? ' select-none' : '')}");
+    expect(board).not.toMatch(/overflow-(y-)?auto|overflow-(y-)?scroll/);
   });
 });

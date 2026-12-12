@@ -1,6 +1,6 @@
 // T62: a render error never leaves a blank page. Without a boundary React unmounts the whole tree when one component
 // throws, and the phone shows an empty page in the board's colour. A Guard catches it where it is: the page (main.tsx,
-// with a bar of its own, since the board's bar is inside what failed), each column or phone page, the stack, Releases
+// with a bar of its own, since the board's bar is inside what failed), each column or phone page, the stack
 // and the dialogs (ly1/Board.tsx). It shows a plain line with Reload, the error's first line under it, and reports the
 // error to the board's journal (report.ts). A fresh state (`reset` changes) tries the part again.
 import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react';

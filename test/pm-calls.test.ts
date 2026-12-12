@@ -200,11 +200,11 @@ describe("ringmaster merge", () => {
     expect(r.err).toBe("");
     expect(r.code).toBe(0);
     const out = r.out.split("\n");
-    expect(out.map(l => l.split(":")[0])).toEqual(["guard", "merge", "answer", "done", "now", "release", "sync", "rebase", "close"]);
+    expect(out.map(l => l.split(":")[0])).toEqual(["guard", "merge", "answer", "done", "now", "release", "sync", "conflict notice (merge main in)", "close"]);
     expect(out[3]).toBe("done: One command for the whole merge (T65, D346, eng1)");
     expect(out[4]).toBe("now: eng1's now cleared");
     expect(out[8]).toMatch(/^close: /);
-    expect(out[7]).toMatch(/^rebase: eng2 \(feature\/t70-other\) conflicts in app\.txt: told in its inbox; it's idle, so SendMessage proj-eng2: "main moved: feature\/t65-merge merged at \w+ \(D346\); your branch feature\/t70-other conflicts in app\.txt; merge main into your branch \(git merge main, no rebase\)/);
+    expect(out[7]).toMatch(/^conflict notice \(merge main in\): eng2 \(feature\/t70-other\) conflicts in app\.txt: told in its inbox; it's idle, so SendMessage proj-eng2: "main moved: feature\/t65-merge merged at \w+ \(D346\); your branch feature\/t70-other conflicts in app\.txt; merge main into your branch \(git merge main, no rebase\)/);
     // git: a --no-ff merge with the decide's title, id and trailer
     expect(git("log", "-1", "--format=%P", "main").split(" ").length).toBe(2);
     expect(git("log", "-1", "--format=%B", "main")).toBe("Merge t65-merge: one command for the whole merge (T65, D346)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>");
@@ -381,7 +381,7 @@ describe("replay: the HF6 merge (D346) in one command", () => {
       "now: eng7's now cleared",
       expect.stringMatching(/^release: /),
       "sync: skipped (this project isn't the harness's source)",
-      "rebase: eng5 (feature/t59-notifications) conflicts in board/src/api.ts: told in its inbox; its hook shows it on its next tool call",
+      "conflict notice (merge main in): eng5 (feature/t59-notifications) conflicts in board/src/api.ts: told in its inbox; its hook shows it on its next tool call",
       expect.stringMatching(/^close: /),
     ]);
     expect(read(data("releases.json")).flatMap((v: { items: string[] }) => v.items)).toContain("HF6");

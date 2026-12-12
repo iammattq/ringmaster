@@ -7,13 +7,11 @@
 //   merged          a merge on main names it, or it's off every live list: a code the hold accepted (core/tiers.mjs
 //                   knownCodes) that's no longer queued, started or carried was finished (its taken card's finished or
 //                   closed). Never a done line: a code reused in an old one isn't this card finishing (T131)
-import type { BoardState, Todo } from '../../../core/types';
+import type { BoardState } from '../../../core/types';
 
 export type WaitState = 'queued' | 'held' | 'progress' | 'review' | 'checks' | 'merged';
 export type Waiting = { id: string; state: WaitState; who?: string };
 
-/** The cards a hold waits for: its `after`, else an automatic hold's one card; none for a plain hold. */
-export const afterOf = (hold: Todo['hold']): string[] => hold?.after?.length ? hold.after : hold?.auto?.after ? [hold.auto.after] : [];
 
 type From = Pick<BoardState, 'next' | 'progress'>;
 

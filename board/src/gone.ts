@@ -53,11 +53,11 @@ export function slotGone(shown: SlotLike, state: Pick<BoardState, 'answers' | 'q
   return { why, ...(next ? { next: { id: next.id, title: titleOf(next) } } : {}) };
 }
 
-/** Where a Queued card went (T292): started (In progress), back in Later, or off the board. */
+/** Where a Queued card went (T292): started (In progress), parked (a Parked idea), or off the board. */
 export function ticketGone(t: Todo, state: Pick<BoardState, 'todo' | 'progress'>): string {
   const id = t.id ?? '';
   const st = state.progress?.stages?.[id];
-  if (state.todo.some(x => x.id === id)) return 'Moved back to Later.';
+  if (state.todo.some(x => x.id === id)) return "Parked: it's a Parked idea now.";
   if (st?.stage === 'merged') return 'Done: it has merged.';
   if (st && st.stage !== 'queued') return `Started${st.who ? ` by ${st.who}` : ''}: it's in In progress now.`;
   return 'The PM took this off Queued.';
@@ -69,5 +69,5 @@ export function ideaGone(t: Todo, state: Pick<BoardState, 'next' | 'progress'>):
   const st = state.progress?.stages?.[id];
   if (state.next.some(x => x.id === id)) return "Queued: it's in Queued now.";
   if (st && st.stage !== 'queued') return `Started${st.who ? ` by ${st.who}` : ''}: it's in In progress now.`;
-  return 'Taken off Later.';
+  return 'Taken off the board.';
 }

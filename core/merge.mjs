@@ -13,6 +13,13 @@
 //                                                                line, no card; the PR gate and name check as any merge
 //                                                                (D-T508save: its PR's suite was skipped, and so is the one after)
 //
+//   ringmaster merge release-notes/<version>                     a release's notes (T536, D-T536pub; `ringmaster release
+//                                                                tagged` makes the branch): the designer's Release is the
+//                                                                go, so its record (<data>/release-notes.json) must be at
+//                                                                the branch's head, and the branch changes only that
+//                                                                record's files under knowledge/releases/. As a concept's:
+//                                                                no done line, no card, no suite; the PR gate and name check
+//
 // The done line's kind (T163, D-T163kind): the release planner reads it from the line's prefix ("Fix: ", "Breaking: ",
 // none for a feature). It comes from the flag, else from the decide's `kind` (or its paired look's), else from the look
 // merged alone; with none, the merge is refused at the guard, before anything is merged. An S merge needs the flag (one
@@ -40,7 +47,9 @@
 // (refused from the PM's session and from members').
 // The queue merges, never rebases (T517 6b): each card goes onto main as it is, so PR heads don't move and PRs show as
 // merged. A card sent back from the queue (a conflict, a failed test) lands on the go it had once the reviewer passes its
-// fix, when the fix builds on the approved head (the guard below, as T515's held-for-checks fix was).
+// fix, when the fix builds on the approved head (the guard below, as T515's held-for-checks fix was). The same holds
+// before the queue (T548, D-T548what): an answered decide or look whose branch moved by a fix built on the approved head
+// merges (or queues) on that answer once the reviewer passed the fix (`ringmaster reviewed`); only a rewrite is re-asked.
 // A misspelt `landing` or `fingerprintIgnore` is refused at the guard, before anything merges.
 //
 // A look without `for` stands in for the decide (D-T84merge, T85): a bare "Good" on it is the approval. --expect (and
@@ -52,7 +61,7 @@
 //                 base no longer a branch counts as not stacked, and the step says so); when the base has an approved
 //                 decide or look on the queue, the base merges first, on it, with its own kind (T245), and then this one;
 //                 the decide is on the queue with the designer's answer, which approves (Merge, Yes, or the rec's option), the branch has a recorded head (D339: never a
-//                 merge without one; merge-heads.json is only read) and hasn't moved since (T48), and the main checkout
+//                 merge without one; merge-heads.json is only read) and hasn't moved since (T48; a fix built on it that the reviewer passed keeps the answer, T548), and the main checkout
 //                 is on main with no changes to tracked files, no staged changes, no merge in progress, and no local
 //                 change or untracked file at a path the branch changes (T215: a refused or failed merge leaves the
 //                 working tree as it found it; a refusing git merge rewinds the tree itself, and can lose files doing it)
@@ -79,7 +88,8 @@
 //   5. now        the member's `now` cleared (--member, else the member whose worktree is on the branch)
 //   6. release    ringmaster release plan: the new done line into a planned version
 //   7. sync       ringmaster sync in the background when this project is the harness's source (its log in STATE)
-//   8. rebase     each other member whose branch now conflicts with main gets a notice (core/notices.mjs), and so does each
+//   8. notices    each other member whose branch now conflicts with main gets a conflict notice (merge main in, never
+//                 rebase: core/notices.mjs; printed as "conflict notice (merge main in): …"), and so does each
 //                 one stacked on this branch (T125), conflict or not; an idle one is named with the SendMessage line to
 //                 send, as no hook runs in an idle session
 //      site       (T379) a merge whose diff touches site/ (in a project with site/build.sh) rebuilds the site's tailnet
@@ -88,6 +98,9 @@
 //                 STATE/site-preview.log; one line says it started. Its failure never fails the merge. Others: no line
 //      watch      (T374) each merged card whose brief has a `Watch: <signal>` line: the signal kept with the change (a
 //                 `watch` event, core/metrics-events.mjs) for the check-in's comparison a week on; no line without one
+//      asks       (T561) every member's open blocker filed on this branch (its report's branch, else its worktree's)
+//                 gets an answer line saying the branch merged. An open question is never closed (the designer's to
+//                 answer): a second line names it. None, no line
 //   9. close      the member's window, when its worktree is clean (D-close2; `ringmaster close`, never --force)
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -95,7 +108,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ANSWERS, CONFIG, DATA, MACHINE, PROJECT, QUEUE, STATE, TAKEN, memberMarked, needProject, projectPaths, treeAt } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
-import { headOf, recordedHead, stampOf } from "./merge-heads.mjs";
+import { headOf, stampOf } from "./merge-heads.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { finalCodes, leadingCodes } from "./board/progress.mjs";
 import { personOf, readBoardFile, setNow, writeBoardFile } from "./status.mjs";
@@ -108,8 +121,9 @@ import { branchTier, briefOf, diffOf, fixCodes, notSmall, refreshNext } from "./
 import { fullHead, reviewOf } from "./reviewed.mjs";
 import { chain, codesOf, dropHeld, fingerprint, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld } from "./suite.mjs";
 import { AREAS, WATCH_DAYS, append, areaWrong, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
-import { CONCEPT_BRANCH, conceptDiff, markSaved, readSaves, saveAt, titleOf } from "./knowledge.mjs";
+import { CONCEPT_BRANCH, conceptDiff, markNotesSaved, markSaved, NOTES_BRANCH, notesAt, notesDiff, readSaves, saveAt, titleOf } from "./knowledge.mjs";
 import { mergeChanges } from "./concepts.mjs";
+import { closeAsks } from "./pool.mjs";
 /** Card `code`'s category (T213) from taken.json, for its repair event; undefined for none. */
 const categoryOf = (code) => (readJson(TAKEN, []).find(t => t?.id === code)?.category) || undefined;
 
@@ -217,6 +231,40 @@ function prGate(branch, sha) {
   try { return gate(branch, sha); } catch (e) { throw Object.assign(new Stop(`guard: ${e.message}`), { pending: !!e.pending, failed: !!e.failed }); }
 }
 
+/**
+ * A release's notes merge (T536, D-T536pub: the designer, 2026-12-06, "Release is the go for its notes page, as Save is
+ * for a concept"): branch release-notes/<version> (or release-notes/backfill), made by `ringmaster release tagged` or
+ * `release notes` for tagged versions. Its record is in release-notes.json at this exact head, and its diff is only that
+ * record's notes files under knowledge/releases/, so no merge ask and no suite before or after; the PR gate and
+ * private-name check as any merge. Anything else on the branch is refused.
+ */
+function releaseNotes(branch, { say, flagKind, memberArg, words }) {
+  if (flagKind || memberArg || words !== undefined) throw new Stop(`guard: a release's notes merge (${branch}) takes no kind, --member or --done: it writes no done line. Nothing was merged`);
+  const sha = fullHead(branch);
+  if (!sha) throw new Stop(`guard: no branch ${branch}`);
+  const rec = notesAt(DATA, branch, sha);
+  if (!rec) throw new Stop(`guard: no release notes wait on ${branch} at ${sha.slice(0, 10)} (release-notes.json): ringmaster release tagged <v> (or release notes <v>) makes the branch and records its head. Nothing was merged`);
+  const files = notesDiff(PROJECT, DATA, branch, sha);
+  if (!files.length) throw new Stop(`guard: ${branch} changes more than the notes of ${rec.versions?.join(", ") || "its versions"} under knowledge/releases/ (git diff main...${branch}), so it isn't a release's notes merge: give it a decide`);
+  const on = tryGit("symbolic-ref", "--short", "HEAD");
+  if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
+  const ignored = cleanCheckout(sha);
+  const pr = prGate(branch, sha);
+  const what = rec.versions?.length === 1 ? `${rec.versions[0]}'s release notes` : `the release notes of ${rec.versions?.length ?? 0} versions`;
+  say(`guard: ${branch} is at its recorded head ${sha.slice(0, 10)}; ${files.length} notes file${files.length === 1 ? "" : "s"} under knowledge/releases/ only${ignored}`);
+
+  gitMerge(`Merge ${branch}: ${what} (D-T536pub)\n\n${CONFIG.commitTrailer ?? TRAILER}`, sha);
+  const merged = git("rev-parse", "--short=10", "HEAD");
+  say(`merge: ${branch} merged into main at ${merged}`);
+  markNotesSaved(DATA, branch, { at: new Date().toISOString(), commit: merged });
+  if (pr) for (const l of landed(branch, `The designer's Release is the go for a release's notes (D-T536pub); merged into main at ${merged}`)) say(l);
+  say("answer: none (a release's notes)");
+  say("done: none for release notes");
+  // no PM-log line of its own: the notes merge is part of the tag, and "Released <v>" stays the PM's newest line
+  say("suite: not run: the merge changed release notes only (D-T536pub)");
+  return after({ branch, member: undefined, board: readBoardFile(), merged, id: branch, say });
+}
+
 export { approves, baseApproval, lookApproves } from "./stack.mjs";
 
 /** Whether `branch` is a release branch (release/*): a version bump, not a feature or a fix (T129). */
@@ -290,7 +338,7 @@ function usageWrong({ args, branch, id, mi, memberArg, di, words, ei, expect, li
  * The merge (see the header). `mode`, from the flags: "queue" (the go, landing on: the guard, then the card joins the
  * queue), "direct" (landing off, or --direct: git merge now), "check" (--check, the queue's: the guard alone; prints
  * { sha, msg } as JSON, exit 4 while the PR's checks run), "landed" (--landed <commit>, the queue's: main holds the card
- * at <commit> already; the rest of the merge). Returns the rebase notices (direct, landed), or { sha, msg } (check).
+ * at <commit> already; the rest of the merge). Returns the conflict notices (direct, landed), or { sha, msg } (check).
  */
 export function merge(argv, say = console.log) {
   let args, flagKind, tags;
@@ -382,41 +430,52 @@ export function merge(argv, say = console.log) {
     if (mode === "direct" && !inMain(base)) throw new Stop(`guard: ${base} merged on ${ok.id} but isn't in main; ${branch} not merged`);
   }
   if (!id && CONCEPT_BRANCH.test(branch)) return concept(branch, { say, flagKind, memberArg, words });
+  if (!id && NOTES_BRANCH.test(branch)) return releaseNotes(branch, { say, flagKind, memberArg, words });
   if (!id) return small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, settle });
   const { q, given, item, pair } = answered();
   const isLook = !(q.decide ?? []).includes(item);
   const stamp = stampOf(item, q);
   if (stamp && stamp.branch !== branch) throw new Stop(`guard: ${id} is about ${stamp.branch}, not ${branch}`);
-  const recorded = recordedHead(branch, q);
-  if (!recorded) throw new Stop(`guard: ${branch} has no recorded head (D339): post its merge decide with "branch" (or a look), then merge`);
+  // the head the designer approved is the answered item's own (T553): a later item on the same branch, not answered
+  // yet, records a newer head, and that one isn't approved. An item with no head of its own is refused (T555): the
+  // branch's newest recorded head (recordedHead, the tool guard's for a raw git merge) may be a version never answered
+  if (!stamp) throw new Stop(`guard: ${branch} has no recorded head (D339) from ${id}: the item carries no head of its own (no "branch" stamped with its head, no paired look), so its answer approves no version of ${branch}. Re-post its merge decide with "branch" (or a look), so it records the head, then merge on that`);
+  const recorded = stamp.head;
   const head = headOf(PROJECT, branch);
   if (!head) throw new Stop(`guard: no branch ${branch}`);
   // as the tool guard: a recorded head under 7 characters matches nothing
-  // sent back from the landing queue (T517; T515's held-for-checks before it), whose fix moved the head: the designer's
-  // answer stands for the fix's head once the reviewer passed it there (ringmaster reviewed), so it lands without a new ask
+  // a fix that moved the head after the designer's answer (T548, D-T548what; T517's send-back from the landing queue
+  // and T515's held-for-checks before it): the answer stands for the fix's head once the reviewer passed it there
+  // (ringmaster reviewed), queued or not, so it merges or lands without a new ask
   const queued = readHeld().find(h => (h.back || h.fixing) && h.branch === branch && h.id === id);
   const passed = reviewOf(branch)?.head, full = fullHead(branch);
   // the fix builds on the head the designer approved (a rebase that rewrote it is new code: a new ask)
-  const descends = () => { try { git("merge-base", "--is-ancestor", recorded, full); return true; } catch { return false; } };
-  const fixed = queued && passed && full && passed.length >= 7 && full.startsWith(passed) && recorded.length >= 7 && descends();
+  const descends = (to = full) => { try { git("merge-base", "--is-ancestor", recorded, to); return true; } catch { return false; } };
   const atRecorded = recorded.length >= 7 && head.startsWith(recorded.slice(0, head.length));
+  const builtOn = !atRecorded && recorded.length >= 7 && !!full && descends();
   // main merged into the approved head to fix a conflict (T519): the approved commits are unchanged, and when the merge's
   // hand-made part (git show --remerge-diff) touches only files that conflicted, the answer and the review stand
-  const mergedIn = !fixed && !atRecorded && recorded.length >= 7 && full ? mainMergedIn(recorded, full) : null;
+  const mergedIn = !atRecorded && recorded.length >= 7 && full ? mainMergedIn(recorded, full) : null;
   const kept = !!mergedIn?.merges;
+  // a pass stands across merges of main whose fix touches only conflicted files (T519), as the answer does
+  const passedTo = () => passed && passed.length >= 7 && full && (full.startsWith(passed) || !!mainMergedIn(passed, full).merges);
+  // the reviewer's pass is at the fix (itself built on the approved head), the head that commit or only T519's merges
+  // of main past it: a fix that also merged main in follows the same rule
+  const fixed = builtOn && !kept && !!passed && passed.length >= 7 && descends(passed) && !!passedTo();
   // a card sent back whose fix (built on the approved head) isn't reviewed yet waits in the queue, its go standing; a
   // rewrite falls to the moved-head refusal below, and leaves the queue
-  if (mode === "check" && queued && !fixed && !kept && !atRecorded && recorded.length >= 7 && descends()) throw new Held(`guard: ${branch} moved after its send-back (${head}); it lands once the reviewer passes its fix (ringmaster reviewed ${branch} ${head})`);
-  if (fixed && !atRecorded) say(`guard: ${branch} moved past its recorded head ${recorded} after its send-back; the reviewer passed ${full.slice(0, 10)}: the answer stands`);
+  if (mode === "check" && queued && !fixed && !kept && builtOn) throw new Held(`guard: ${branch} moved after its send-back (${head}); it lands once the reviewer passes its fix (ringmaster reviewed ${branch} ${head})`);
+  if (fixed) say(`guard: ${branch} moved past its recorded head ${recorded} ${queued ? "after its send-back" : "by a fix built on it"}; the reviewer passed ${passed.slice(0, 10)}: the answer stands${queued ? "" : " (no new ask)"}`);
   else if (kept) say(`guard: ${branch} merged main in on its recorded head ${recorded} (${mergedIn.merges.map(m => m.slice(0, 10)).join(", ")}), its fix touching only files that conflicted (${mergedIn.fix.join(", ") || "none"}): the answer stands; the reviewer reads the fix only (git show --remerge-diff ${mergedIn.merges.map(m => m.slice(0, 10)).join(" ")})`);
   else if (mode !== "landed" && !atRecorded) {
     const log = tryGit("log", "--oneline", "--no-decorate", `${recorded}..${branch}`).split("\n").filter(Boolean);
-    throw new Stop(`guard: ${branch} has moved since its head was recorded (${recorded} → ${head}${log.length ? `: ${log.slice(0, 5).join("; ")}` : ""})${mergedIn?.why ? `, not only by merging main in (${mergedIn.why})` : ""}; review, re-post the decide or look, and merge again`);
+    const moved = `guard: ${branch} has moved since its head was recorded (${recorded} → ${head}${log.length ? `: ${log.slice(0, 5).join("; ")}` : ""})${mergedIn?.why ? `, not only by merging main in (${mergedIn.why})` : ""}`;
+    // built on the approved head: the designer's answer waits for the reviewer's pass, not a new ask (T548)
+    if (builtOn) throw new Stop(`${moved}; it builds on the approved head, so the answer stands once the reviewer passes the fix${passed ? ` (the review recorded is at ${passed.slice(0, 10)})` : ""}: review it, ringmaster reviewed ${branch} ${head}, and merge again (no new ask)`);
+    throw new Stop(`${moved}; review, re-post the decide or look, and merge again`);
   }
   // with a dev repository (T515 round 2): pr open no longer waits for the review, so the decide or look merges only the
   // head the reviewer passed (ringmaster reviewed): a look posted before the review passes can't merge unreviewed code.
-  // A pass stands across merges of main whose fix touches only conflicted files (T519), as the answer does
-  const passedTo = () => passed && passed.length >= 7 && full && (full.startsWith(passed) || !!mainMergedIn(passed, full).merges);
   if (CONFIG.devRemote && mode !== "landed" && !fixed && !passedTo())
     throw new Stop(`guard: ${branch} has no reviewer pass at its head ${head}${passed ? ` (the review recorded is at ${passed.slice(0, 10)})` : ""}: review it, ringmaster reviewed ${branch} ${head}, then merge`);
   if (mode === "direct") {
@@ -438,7 +497,7 @@ export function merge(argv, say = console.log) {
     if (mode === "check") throw new Held(e.message);
     say(`${e.message}: it waits in the landing queue until they pass`);
   }
-  const how = atRecorded ? "its recorded head" : fixed ? "the fix the reviewer passed after its send-back" : kept ? "its recorded head with main merged in," : "the commit the queue tested";
+  const how = atRecorded ? "its recorded head" : fixed ? `the fix the reviewer passed ${queued ? "after its send-back" : "on its approved head"}` : kept ? "its recorded head with main merged in," : "the commit the queue tested";
   say(`guard: ${branch} is at ${how} ${head}; ${id} answered "${String(given[id]).trim().slice(0, 60)}"${ignored}`);
 
   // 2. merge
@@ -685,7 +744,7 @@ function sitePreview(merged, branch, say) {
   }
 }
 
-/** The steps after the board is written: the release plan, sync, the automatic holds, rebase notices, close. */
+/** The steps after the board is written: the release plan, sync, the automatic holds, conflict notices, close. */
 function after({ branch, member, board, merged, id, say }) {
   // the new done line into a planned version (D318)
   const rp = spawnSync("node", [`${here}/release.mjs`, "plan"], { encoding: "utf8", env: process.env });
@@ -711,13 +770,19 @@ function after({ branch, member, board, merged, id, say }) {
   // the automatic holds (T104): a card held only for this branch's files or its H card is free now
   refreshNext(writeJson);
 
-  // 7. rebase notices
+  // 7. conflict notices: merge main in, never rebase (T519, T520; the notice's kind is still named `rebase`)
   const told = rebaseNotices(`${branch} merged at ${merged} (${id})`, { skip: branch });
-  if (!told.length) say("rebase: no other member's branch conflicts with main");
+  if (!told.length) say("conflict notice (merge main in): no other member's branch conflicts with main");
   for (const t of told) {
-    say(`rebase: ${t.name} (${t.branch}) ${t.base ? `is stacked on ${t.base}${t.files.length ? ` and conflicts in ${t.files.join(", ")}` : ""}` : `conflicts in ${t.files.join(", ")}`}: told in its inbox` +
+    say(`conflict notice (merge main in): ${t.name} (${t.branch}) ${t.base ? `is stacked on ${t.base}${t.files.length ? ` and conflicts in ${t.files.join(", ")}` : ""}` : `conflicts in ${t.files.join(", ")}`}: told in its inbox` +
       (t.idle ? `; it's idle, so SendMessage ${t.session}: "${t.text}"` : "; its hook shows it on its next tool call"));
   }
+
+  // T561: a blocker any member filed on this branch is moot now: closed, with the line saying why. A question stays open
+  // (the designer's to answer) and is named
+  const asks = closeAsks(b => b === branch, `${branch} merged into main (${id})`);
+  if (asks.closed.length) say(`asks: closed ${asks.closed.map(a => `${a.name}'s blocker`).join(", ")} (filed on ${branch})`);
+  if (asks.open.length) say(`asks: still open, the designer's to answer: ${asks.open.map(a => `${a.name}'s question`).join(", ")} (filed on ${branch})`);
 
   // 9. close the member whose work this was, when its worktree is clean (the designer's standing OK, D-close2); a refusal
   // (busy, not opened by ringmaster team) is said, not a failure
@@ -739,7 +804,7 @@ function after({ branch, member, board, merged, id, say }) {
  */
 export function landBatch(fp, branches, say = console.log) {
   if (sessionRole()) throw new Stop(`land: _ff is the landing queue's runner's alone (it moves main to a tested batch): refused from ${sessionRole()}; nothing landed`);
-  if (!hasPassed(fp)) throw new Stop(`land: fingerprint ${String(fp).slice(0, 12)} hasn't passed the whole suite (no landing-passed.json entry): nothing landed`);
+  if (!hasPassed(fp)) throw new Stop(`land: fingerprint ${String(fp).slice(0, 12)} hasn't passed the whole suite with the suite's command as it is now (no landing-passed.json entry): nothing landed`);
   const q = readHeld();
   const cards = branches.map(b => q.find(h => h.branch === b));
   if (cards.some(c => !c)) throw new Again(`land: ${branches.filter((b, i) => !cards[i]).join(", ")} left the landing queue meanwhile: the batch runs again without ${cards.filter(c => !c).length === 1 ? "it" : "them"}`);
@@ -765,12 +830,19 @@ export function landBatch(fp, branches, say = console.log) {
     catch (e) {
       if (!(e instanceof Stop)) throw e;
       dropHeld(m.card.branch);
-      say(`land: ${m.card.branch} is on main at ${m.commit.slice(0, 10)}, but its merge stopped at ${e.message}: finish the rest by hand`);
+      say(stoppedLine(m.card.branch, m.commit, e.message));
       landed.push(...codesOf(m.card));
     }
   }
   say(`landed: ${landed.join(", ")}`);
   return landed;
+}
+/** What the queue says when a landed card's merge stops partway (T526): the step that stopped (the Stop's own first word:
+ *  answer, done, release, …), and whose it is now. The code is on main, so nothing is merged or landed again: the PM
+ *  runs the stopped step and the ones after it. */
+export function stoppedLine(branch, commit, message) {
+  const step = String(message).match(/^([a-z][\w-]*): /)?.[1];
+  return `land: ${branch} is on main at ${String(commit).slice(0, 10)}, but its merge stopped at ${step ? `its ${step} step` : "a later step"} (${message}). Its code has landed, so don't merge it again: the PM fixes what stopped that step, then runs it and the steps after it (in the merge's order: answer, done, release, sync, conflict notices, close)`;
 }
 /** The session that may not run the landing queue's own steps (_ff, --landed): "the PM's session", "a member's session", or "". */
 const sessionRole = () => (process.env.RINGMASTER_PM === "1" ? "the PM's session" : memberMarked() ? "a member's session" : "");

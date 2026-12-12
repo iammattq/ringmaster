@@ -1,5 +1,5 @@
 // The designer's questions from the board (T49). The board server keeps them in questions.json (Question[]: id, at,
-// text, `images` when it has any (T80), `about` on an Assess question (T99: the idea it assesses); `done` once the designer dismissed the answer (T49's Done); `archived` once put away, with `idea` when it was
+// text, `images` when it has any (T80), `about` on an Assess question (T99: the idea it assesses); `cardAnswer` (the card's id) on the PM's answer to a card the designer queued (T571, settleCardAnswers: never `about`, the Assess marker); `done` once the designer dismissed the answer (T49's Done); `archived` once put away, with `idea` when it was
 // made into one, `task` when made into a queued task (T251), and `dismissed` once removed (T69); `followUp` on a response
 // in a thread, `makeIdea` on a Make an idea turn and `makeTask` on a Make a task turn (T251), each naming the thread's
 // first question (T105)); `brainstorm` on a brainstorm's first question (T339: a thread the designer keeps going, on its
@@ -15,7 +15,7 @@ import { numberAll } from "./ids.mjs";
 import { unbrokenSince } from "../pm-compactions.mjs";
 import { featureOf, record } from "../ledger.mjs";
 import { parseOptions, pickOf } from "./options.mjs";
-import { JOB_MS, lockHeld, openAsks, rekeySession, takeTasks, tasksFile } from "../asker.mjs";
+import { JOB_MS, asks, lockHeld, openAsks, rekeySession, takeTasks, tasksFile, withLock } from "../asker.mjs";
 import { conceptProblems, draftOf, knowledgeOf, readSaves, savesFile, SLUG, slugOf, titleOf } from "../knowledge.mjs";
 
 /** A dismissed question stays in the list, muted, this long; then it leaves the board (it stays in questions.json). */
@@ -327,6 +327,7 @@ export function ideaText(t) {
 export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
   // the asker's tasks never stop the board's look: a held lock or a failure leaves them for the next one (round 1)
   try { settleTasks(p); } catch {}
+  try { settleCardAnswers(p); } catch {}
   let qs = list(p.questions);
   const answers = answersOf(p.questionAnswers);
   // (a Summarize turn, T508, is a draft the designer edits and saves, never a card)
@@ -384,6 +385,35 @@ export function settleTasks(p, { number = numberAll } = {}) {
   // after the lock is let go: the move takes it again
   for (const m of made) if (m.thread) rekeySession(p, m.thread, m.id);
   return made.map(m => m.id);
+}
+
+/**
+ * The PM's answers to cards the designer queued and the PM took off unstarted (T571 (c), `ringmaster next unqueue
+ * --answer`, asker.mjs answerCard: asker-asks.jsonl's `answer-card` lines) become answered Ask threads: the question "Your
+ * card <id>: <its text>", `cardAnswer` the card and `at` the line's time (so each line makes one; never `about`, which
+ * marks an Assess: the board would label it one, the asker wouldn't count it the designer's, and the card back in To do
+ * would show it as its assessment), the PM's answer in
+ * question-answers.json. Answered and not yet read, it shows in Your work with the unread dot like any answer. The
+ * answer is written before the question, both under the asker's lock, so neither the asker nor the doorbell ever sees
+ * the question unanswered. A held lock leaves them for the next look. Returns the questions made. `number` is numberAll.
+ */
+export function settleCardAnswers(p, { number = numberAll } = {}) {
+  if (!p.data || lockHeld(p)) return [];
+  const due = (qs) => asks(p).filter(l => l?.kind === "answer-card" && typeof l.id === "string" && l.id && typeof l.answer === "string" && l.answer.trim() && typeof l.at === "string"
+    && !qs.some(q => q?.cardAnswer === l.id && q.at === l.at));
+  if (!due(list(p.questions)).length) return [];
+  return withLock(p, () => {
+    const lines = due(list(p.questions));
+    if (!lines.length) return [];
+    const { ids } = number(p);
+    const made = [];
+    for (const l of lines) {
+      const id = `Q${(ids.last.Q ?? 0) + 1}`;
+      writeJson(p.questionAnswers, { ...answersOf(p.questionAnswers), [id]: { at: l.at, text: l.answer.trim() } });
+      made.push(addQuestion(p, ids, `Your card ${l.id}: ${String(l.text ?? "").trim() || "(no text)"}`, l.at, [], "", { cardAnswer: l.id }).id);
+    }
+    return made;
+  });
 }
 
 /** The questions the board shows, oldest first, each with its answer when it has one: the list and the archive (an

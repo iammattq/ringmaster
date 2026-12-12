@@ -6,8 +6,8 @@
 //     (connections accepted and never answered, the open ones gone silent: a Wi-Fi to cellular switch) and a slow 3G
 //     throttle. Throughout: never blank, the board kept, no reload, and (after 5 s; 12 s dropped) "Offline, reconnecting…" in the
 //     header. Then the network back: the line gone and a change made meanwhile on the board, within 10 s;
-//   - an answer sent offline says it didn't go through, the card comes back, the words stay; an idea added while the
-//     link is aborted the same, its text still in the add menu's New idea (T259);
+//   - an answer sent offline says it didn't go through, the card comes back, the words stay; a task queued while the
+//     link is aborted the same, its text still in the + window's Task tab (T259, T541);
 //   - a relaunch with the network down (a new page, offline, then with every connection reset) shows "Can't reach the
 //     board" with Retry, never a white page, and loads the board by itself when the network is back.
 // Captures into <out> (<viewport>-<step>.png). Prints PASS or FAIL per check; exits 1 on any FAIL. With --before (main's
@@ -18,7 +18,6 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { openAdd, closeAdd, sendOf } from './add-menu.mjs';
-import { openRail } from './rail.mjs';
 
 const base = new URL(process.argv[2] ?? 'http://localhost:4791/');
 const out = process.argv[3] ?? 'out/t173';
@@ -32,7 +31,7 @@ const results = [];
 const check = (name, ok, got) => { const line = `${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ': ' + JSON.stringify(got)}`; results.push(line); console.log(line); };
 const note = line => { results.push(`NOTE ${line}`); console.log(`NOTE ${line}`); };
 /** An action straight to the fixture (not through the proxy): the board changes while the page is cut off. */
-const change = text => fetch(new URL('/api/action', base), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'todo', text }) });
+const change = text => fetch(new URL('/api/action', base), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'task', text }) }); // T541: a task, shown in Queued (Project view)
 
 /**
  * A TCP proxy in front of the fixture: `up` forwards; `abort` resets every connection, open or new (a fetch fails at
@@ -162,17 +161,19 @@ async function run(b, vp) {
       check(tag('…Dismiss puts the line away'), (await p.locator('[data-lost]').count()) === 0, null);
     } }
 
-  // an idea added while every connection is reset: it says so, the text waits in the add menu's New idea (T259)
+  // a task queued while every connection is reset: it says so, the text waits in the + window's Task tab (T259; T541:
+  // the new shape's + holds Task and Ask, a new idea starts from the Ideas list)
   { await prox.set('abort');
-    const idea = await openAdd(p, 'idea').catch(() => p.locator('[data-fab-level="idea"]'));
-    await idea.getByLabel('Idea', { exact: true }).fill('An idea the network lost').catch(() => {});
-    await sendOf(p, 'idea').click().catch(() => {}); await pause(1500);
+    await openAdd(p, 'task').catch(() => {});
+    const field = p.locator('#add-task-text');
+    await field.fill('A task the network lost').catch(() => {});
+    await sendOf(p, 'task').click().catch(() => {}); await pause(1500);
     const alert = await p.locator('[data-lost]').first().innerText().catch(() => '');
-    await shot(p, 'idea-aborted');
-    check(tag('an idea added with the link aborted says it didn\'t go through'), alert.includes("Your new idea didn't go through"), alert);
-    await openAdd(p, 'idea').catch(() => {});
-    const kept = await idea.getByLabel('Idea', { exact: true }).inputValue().catch(() => '');
-    check(tag('…and its text is still in New idea'), kept === 'An idea the network lost', kept);
+    await shot(p, 'task-aborted');
+    check(tag('a task queued with the link aborted says it didn\'t go through'), alert.includes("Your new task didn't go through"), alert);
+    await openAdd(p, 'task').catch(() => {});
+    const kept = await field.inputValue().catch(() => '');
+    check(tag('…and its text is still in the Task tab'), kept === 'A task the network lost', kept);
     await closeAdd(p).catch(() => {});
     prox.set('up'); await pause(3000); }
 
@@ -202,7 +203,6 @@ async function run(b, vp) {
 }
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
-openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 try {
   await Promise.all(Object.keys(VIEWPORTS).map(vp => run(b, vp).catch(e => check(`${vp}: the run finished`, false, String(e)))));
 } finally {

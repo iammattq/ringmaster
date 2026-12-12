@@ -46,9 +46,9 @@ try {
   await p.getByText('Primary button colour').first().click(); await pause(900);
   await p.getByRole('dialog').getByRole('button', { name: 'Teal', exact: true }).click(); await pause(1200);
   check('an answered card collapses out', (await p.getByText('Primary button colour').count()) === 0);
-  // New idea, in the add menu (T259)
-  { const f = await openAdd(p, 'idea'); await f.getByLabel('Idea', { exact: true }).fill('Parked in the preview'); await sendOf(p, 'idea').click(); await pause(1100); }
-  check('parking adds a card', (await p.getByText('Parked in the preview').count()) === 1);
+  // a new task, in the + window (T259; its Idea tab went with the old shape, T541)
+  { const f = await openAdd(p, 'task'); await f.locator('#add-task-text').fill('Parked in the preview'); await sendOf(p, 'task').click(); await pause(1100); }
+  check('queueing adds a card', (await p.getByText('Parked in the preview').count()) === 1);
   await p.getByText('Onboarding, second pass').first().click(); await pause(1200);
   const w = await p.getByRole('dialog').locator('img').evaluateAll(els => els.map(e => e.naturalWidth));
   check('the look shows both images from beside the page', w.length === 2 && w.every(x => x > 0));

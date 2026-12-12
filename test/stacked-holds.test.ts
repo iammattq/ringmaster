@@ -180,7 +180,7 @@ describe("a stacked branch's whole path (T125 2, 3)", () => {
     run("reviewed", ["feature/t105-answer-respond", gitIn(t105, "rev-parse", "HEAD")]);
     const base = merge(["feature/t105-answer-respond"]);
     expect(base.code, base.err).toBe(0);
-    expect(base.out).toContain("rebase: no other member's branch conflicts with main");
+    expect(base.out).toContain("conflict notice (merge main in): no other member's branch conflicts with main");
     expect(fs.existsSync(data("inbox/eng9.jsonl")) ? inboxLines("eng9").filter(l => l.notice === "rebase") : []).toHaveLength(0);
     expect(notices()).toEqual([]);
 
@@ -252,6 +252,8 @@ describe("a stacked branch's whole path (T125 2, 3)", () => {
     const r = teamSh(["eng9", "feature/t116-old", "-", "--base", "feature/t105-x"]);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("feature/t116-old exists and doesn't hold feature/t105-x");
+    expect(r.stderr).toContain("merge feature/t105-x into it first, or use a new branch");
+    expect(r.stderr).not.toContain("rebase");
     expect(spawnSync("git", ["-C", repo, "config", "--get-regexp", "ringmasterBase"], { encoding: "utf8" }).stdout).toBe("");
   });
 });

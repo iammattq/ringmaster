@@ -12,7 +12,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd, closeAdd } from './add-menu.mjs';
-import { openRail } from './rail.mjs';
 
 const [outArg, afterDir, beforeDir] = process.argv.slice(2);
 if (!beforeDir) { console.error('usage: t60-check.mjs <out> <after dist> <before dist>'); process.exit(2); }
@@ -47,7 +46,6 @@ const measure = scope => scope.evaluate(root => [...root.querySelectorAll('input
 }));
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
-openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 // per width and mode: { after: { place: boxes }, before: { place: boxes } }
 try {
   for (const [label, viewport, phone] of [['phone', { width: 402, height: 874 }, true], ['desktop', { width: 1440, height: 900 }, false]]) {
@@ -73,7 +71,7 @@ try {
 
         // the add menu's New idea and New question (T259; were the Add idea and Ask a question dialogs)
         if (phone) { await p.getByRole('button', { name: /^Ideas/ }).first().tap(); await pause(900); }
-        await record('Add idea', await openAdd(p, 'idea', tap)); await closeAdd(p);
+        await record('Add task', await openAdd(p, 'task', tap)); await closeAdd(p);
         await record('Ask a question', await openAdd(p, 'question', tap)); await closeAdd(p);
         // each stack card's dialog, with the stack fanned out (Show all) so every card can be tapped
         const all = p.getByRole('button', { name: /^Show all/ });

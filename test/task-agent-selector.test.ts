@@ -282,3 +282,60 @@ describe("task agent selector data flow", () => {
     expect(taken.find((t: { id: string }) => t.id === "T60")).toMatchObject({ agent: "agy", model: "gemini-4-carbon", effort: "high", tier: "V" });
   });
 });
+
+describe("Fable is the designer's pick on the board only (T562, D-T562fable)", () => {
+  const next = (...a: string[]) => spawnSync("node", [`${CORE}/next.mjs`, ...a], { env: env(), encoding: "utf8", cwd: repo });
+  it("parsePick refuses Fable unless the pick is the designer's", async () => {
+    const { parsePick } = await import("../core/board/actions.mjs");
+    for (const m of ["fable", "claude-fable-5-2", "Fable"]) {
+      expect(parsePick({ model: m }).error).toMatch(/Fable is picked on the board only/);
+      expect(parsePick({ model: m }, { designer: true })).toEqual({ model: m.toLowerCase() });
+    }
+    expect(parsePick({ model: "opus" })).toEqual({ model: "opus" });
+  });
+
+  it("parsePick takes Claude models only (opus, sonnet, haiku, fable, claude-*): best and other aliases are refused, the designer's too", async () => {
+    const { parsePick } = await import("../core/board/actions.mjs");
+    for (const m of ["best", "gpt-5", "o3"]) {
+      expect(parsePick({ model: m }).error, m).toBeTruthy();
+      expect(parsePick({ model: m }, { designer: true }).error, m).toBeTruthy();
+    }
+    expect(parsePick({ model: "best" }).error).toMatch(/isn't a Claude model/);
+    for (const m of ["opus", "sonnet", "haiku", "claude-opus-5-5"]) expect(parsePick({ model: m })).toEqual({ model: m });
+    expect(parsePick({ model: "default" })).toEqual({});
+    expect(parsePick({ agent: "agy", model: "gemini-4-neon" })).toEqual({ agent: "agy", model: "gemini-4-neon" });
+  });
+
+  it("the board's New task takes Fable and records it as the designer's; next take carries the model to taken.json", () => {
+    expect(apply(repo, { kind: "task", text: "Deep review on Fable", model: "fable", effort: "high" })).toBe("");
+    expect(read(data("next.json"))[0]).toMatchObject({ model: "fable", effort: "high", modelBy: "designer" });
+    expect(apply(repo, { kind: "task", text: "No model" })).toBe("");
+    expect(read(data("next.json"))[1]).not.toHaveProperty("modelBy");
+    expect(apply(repo, { kind: "category", id: "T1", category: "feature" })).toBe("");
+    const t = next("take", "T1", "--tier", "L");
+    expect(t.status, t.stderr).toBe(0);
+    expect(read(data("taken.json"))[0]).toMatchObject({ id: "T1", model: "fable", effort: "high", modelBy: "designer" });
+    // a card with no designer's pick carries no modelBy, and tiers.mjs pick reports who picked the model
+    expect(apply(repo, { kind: "category", id: "T2", category: "feature" })).toBe("");
+    expect(next("take", "T2", "--tier", "L").status).toBe(0);
+    expect(read(data("taken.json")).find((x: { id: string }) => x.id === "T2")).not.toHaveProperty("modelBy");
+    const p = spawnSync("node", [`${CORE}/tiers.mjs`, "pick", "feature/t1-fable", "T1: do thing"], { env: env(), encoding: "utf8", cwd: repo });
+    expect(p.stdout.split("\n").slice(0, 4)).toEqual(["", "fable", "high", "designer"]);
+  });
+
+  it("ringmaster next add --model fable is refused, saying Fable is picked on the board", () => {
+    for (const m of ["fable", "claude-fable-5-2"]) {
+      const r = next("add", "Try Fable", "--model", m, "--category", "feature");
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/ringmaster next: Fable is picked on the board only/);
+    }
+    expect(read(data("next.json"))).toEqual([]);
+  });
+
+  it("ringmaster next add --model best is refused: it can resolve to Fable", () => {
+    const r = next("add", "Try best", "--model", "best", "--category", "feature");
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(/isn't a Claude model/);
+    expect(read(data("next.json"))).toEqual([]);
+  });
+});

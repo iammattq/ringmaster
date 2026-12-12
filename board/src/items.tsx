@@ -3,8 +3,8 @@ import { Button, StatusCardDialogStack, TextArea, type ImageCompareImage, type S
 import { motion as motionFor } from '@levain/tokens';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Check, Copy, ExternalLink, Image as ImageIcon, Link2, Pause, Play } from 'lucide-react';
-import { Fragment, useRef, useState, type ReactNode, type Ref } from 'react';
-import type { Decision, Link, Look, Origin, Run } from '../../core/types';
+import { Fragment, useContext, useRef, useState, type ReactNode, type Ref } from 'react';
+import type { BoardState, Decision, Link, Look, Origin, Run } from '../../core/types';
 import { attachmentSrc, imageSrc, isImage, isRecording } from './api';
 import { DialogBody, useKeyboardLift } from './dialog';
 import { ImageThumb } from './ImageViewer';
@@ -18,6 +18,8 @@ import { PrLine } from './pr';
 import { ConceptIntent, LookConcepts } from './concepts';
 import { LetterButtons, OptionList, recOf } from './options';
 import { ImageField } from './ly1/TodoDialog';
+import { ShapeContext } from './ly1/shape/context';
+import { IdeaChip } from './ly1/shape/IdeaChip';
 
 /** `origins`: the designer's cards a decide or look answers (T73, core/board/origins.mjs), from the state. */
 export type Item = (
@@ -91,8 +93,58 @@ export function lookPair(it: Item, from: (src: string) => string = imageSrc): { 
 export const isSample = (x: object) => (x as { sample?: boolean }).sample === true;
 export const SAMPLE: StatusMarker = { label: 'sample', tone: 'muted', title: 'A sample item, not part of this project' };
 
+/* ---------------- an item's idea (T539, the new shape) ---------------- */
+
+const CODE = /[A-Z]{1,4}\d+[a-z]?/g;
+/**
+ * The idea one of Your work's items belongs to: the first card its origins name (T73, core/board/origins.mjs) that has
+ * an idea (`cardIdea`); else the first code in its own id and title that is a card with an idea, or an idea itself
+ * ("L-T520", "T520 · Light fades", "D-Q715colour"): a run and a decide about an idea carry no origins. None: a quick fix.
+ */
+export function itemIdea(state: Pick<BoardState, 'cardIdea' | 'ideas'>, it: { id: string; title?: string; origins?: Origin[] }): string | undefined {
+  const ideas = new Set((state.ideas ?? []).map(i => i.id));
+  const named = (`${it.id} ${it.title ?? ''}`.match(CODE) ?? []).flatMap(c => [c, c.replace(/[a-z]$/, '')]);
+  for (const c of [...(it.origins ?? []).map(o => o.code), ...named]) {
+    const of = state.cardIdea?.[c] ?? (ideas.has(c) ? c : undefined);
+    if (of) return of;
+  }
+  return undefined;
+}
+/** The release Cut (core/release.mjs cutRun): the whole release's, so it names no idea and isn't a quick fix. */
+export const isCut = (it: { kind: string; id: string }) => it.kind === 'run' && it.id.startsWith('R-cut-');
+/** A slot's idea: an item's, or a pair's look's, else its decide's. */
+export const slotIdea = (state: Pick<BoardState, 'cardIdea' | 'ideas'>, s: Slot) =>
+  (s.kind === 'pair' ? itemIdea(state, s.look) ?? itemIdea(state, s.decide) : itemIdea(state, s));
+
+const stopPress = (e: Event) => e.stopPropagation();
+const ownPress = (el: HTMLElement | null) => { el?.addEventListener('pointerdown', stopPress); };
+
+/** An item's idea as its chip (IdeaChip: a tap shows that idea), "quick fix" with none, nothing for the release Cut;
+ *  and nothing on the board without the new shape. `meta`: off a card's top line, where the chip's look has to be given. */
+export function ItemIdea({ it, meta }: { it: Item; meta?: boolean }) {
+  const shape = useContext(ShapeContext);
+  if (!shape || isCut(it)) return null;
+  // the chip's press is its own: a stack card opens on framer's tap (a native pointerdown on the card), which a React
+  // stopPropagation doesn't reach, so the press stops here, natively, before the card hears it
+  const chip = <span className="contents" ref={ownPress}><IdeaChip idea={itemIdea(shape.state, it)} /></span>;
+  return meta ? <span className="meta idea-meta" data-item-idea>{chip}</span> : chip;
+}
+/** Whether an item has an idea whose chat its answer goes to (the new shape only). */
+function useItemIdea(it: Item) {
+  const shape = useContext(ShapeContext);
+  return shape ? itemIdea(shape.state, it) : undefined;
+}
+/** The dialog's last quiet line: where the answer goes. Only on an item with an idea. */
+function ToChat({ item, children }: { item: Item; children: ReactNode }) {
+  return useItemIdea(item) ? <p className={'type-caption m-0 ' + muted} data-to-chat>{children}</p> : null;
+}
+/** The new shape is on the page (its root is drawn before any dialog opens): a marker can't ask the context. */
+const inShape = () => typeof document !== 'undefined' && typeof document.querySelector === 'function' && !!document.querySelector('[data-shape]');
+
 export function itemMarkers(it: Item): StatusMarker[] {
   const m: StatusMarker[] = [];
+  // its idea, first (T539): the chip, or "quick fix"
+  if (inShape() && !isCut(it)) m.push({ label: <ItemIdea it={it} meta /> });
   if (isSample(it.kind === 'decide' ? it.d : it.kind === 'look' ? it.l : it.r)) m.push(SAMPLE);
   if (it.kind === 'decide' && it.d.blocks) m.push({ label: 'blocks ' + it.d.blocks, tone: 'accent', title: 'Blocks ' + it.d.blocks });
   if (it.kind === 'decide' && it.d.options?.length) m.push({ label: it.d.options.length + ' options' });
@@ -312,6 +364,7 @@ function DecideContent({ item, picked, onPick }: { item: DecideItem; picked?: st
       <Media item={item} />
       {item.d.pr && <PrLine pr={item.d.pr} />}
       <Origins origins={item.origins} />
+      <ToChat item={item}>This changes what the game does, so it asks. Your answer and any reply go into the idea’s chat.</ToChat>
     </>
   );
 }
@@ -337,6 +390,7 @@ function LookContent({ item, onPick }: { item: LookItem; onPick?: (o: string) =>
       <LookConcepts concepts={l.concepts} />
       {l.pr && <PrLine pr={l.pr} />}
       <Origins origins={item.origins} />
+      <ToChat item={item}>Your answer posts into the idea’s chat.</ToChat>
     </>
   );
 }

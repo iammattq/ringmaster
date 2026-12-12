@@ -5,10 +5,13 @@
 // https://claude.ai/artifact/Fw7fYvszcFzDBgEv2dTaJQ
 // T495 adds, on the same axis: cards finished per day by project, member cost per card (a dot per card, the window's
 // median and p90), the day's cards in the readout, a picker for earlier calendar months, and what isn't there yet.
+// T525 adds Done to main after Cards finished: the open project's median minutes from a card's done to main per day,
+// with its baseline day dashed, and the day's minutes, rounds and cards landed in the readout (GET /api/landed).
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Select } from '@levain/ui-react';
-import type { MonthDay, MonthReply } from '../../../core/types';
-import { monthOf } from '../api';
+import type { LandedReply, MonthDay, MonthReply } from '../../../core/types';
+import { landedOf, monthOf, project } from '../api';
+import { dayWords, minutes, waitingWords } from './landed-data';
 import { faint, muted } from '../items';
 import {
   cardMedianWords, costPoint, ctxWords, defaultDay, familiesIn, LAST_30, localDay, medianWords, monthChoices, niceTop, p90Words,
@@ -38,6 +41,16 @@ export function Month() {
   // the earliest day file, from the first reply: the picker's months go back to it
   const [since, setSince] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  // T525: done to main for the same window; its chart says so when it couldn't be read, the rest draws regardless
+  // asked again when the board switches project: Month stays mounted across the switch
+  const [landed, setLanded] = useState<LandedReply | 'failed' | null>(null);
+  const name = project();
+  useEffect(() => {
+    let live = true;
+    setLanded(null);
+    landedOf(end, choice === LAST_30 ? undefined : choice).then(d => { if (live) setLanded(d); }, () => { if (live) setLanded('failed'); });
+    return () => { live = false; };
+  }, [end, choice, name]);
   useEffect(() => {
     let live = true;
     setData(null); setError(null);
@@ -54,7 +67,7 @@ export function Month() {
   let body: ReactNode;
   if (error) body = <p data-month="error" className={'type-body-sm ' + muted}>The month couldn’t be read ({error}). It’s asked again the next time Month opens.</p>;
   else if (!data) body = <p data-month="loading" className={'type-body-sm ' + faint}>Reading the month…</p>;
-  else body = <MonthView key={choice} data={data} />;
+  else body = <MonthView key={choice} data={data} landed={landed} />;
   return <div className="space-y-sm">{picker}{body}</div>;
 }
 
@@ -154,7 +167,7 @@ function pathOf(days: MonthDay[], x: XAxis, get: (d: MonthDay) => number | null,
 const yOf = (top: number) => (v: number) => TOP + (H - TOP - BOTTOM) * (1 - Math.min(v, top) / top);
 
 /** The Month view's charts and readout for a reply (`initial`: the day selected first, else the last with a file). */
-export function MonthView({ data, initial }: { data: MonthReply; initial?: string }) {
+export function MonthView({ data, initial, landed }: { data: MonthReply; initial?: string; landed?: LandedReply | 'failed' | null }) {
   const days = data.days;
   const [sel, setSel] = useState(() => { const i = initial ? days.findIndex(d => d.day === initial) : -1; return i >= 0 ? i : defaultDay(days); });
   const box = useRef<HTMLDivElement>(null);
@@ -202,7 +215,7 @@ export function MonthView({ data, initial }: { data: MonthReply; initial?: strin
     <div data-month={data.end} className={'space-y-md ' + PALETTE}>
       <p data-readout aria-live="polite"
         className="type-caption sm:type-body-sm sticky top-[calc(var(--rm-top,0px)+var(--rm-bar,0px))] z-10 m-0 flex flex-wrap items-baseline gap-x-sm gap-y-3xs sm:gap-x-md rounded-md bg-[var(--color-surface-card)] px-sm py-xs tabular-nums shadow-[inset_0_0_0_1px_var(--color-border-subtle)]">
-        {readoutOf(day, data).map(p => (
+        {withLandedPart(readoutOf(day, data), landed, day.day).map(p => (
           <span key={p.key} data-part={p.key} className={p.key === 'day' ? 'font-medium' : p.tone === 'flag' ? 'font-medium text-[var(--color-error-fg)]' : p.tone === 'muted' ? muted : undefined}>{p.text}</span>
         ))}
       </p>
@@ -247,7 +260,7 @@ export function MonthView({ data, initial }: { data: MonthReply; initial?: strin
               r={d.flagged ? 4 : 3} fill={p.hollow ? 'var(--color-surface-canvas)' : color} stroke={color} strokeWidth={p.hollow ? 1.5 : 0} />;
           })}
         </Chart>
-        {data.cards && <CardCharts data={data} common={common} />}
+        {data.cards && <CardCharts data={data} common={common} landed={landed} />}
       </div>
       <p data-month-window className={'type-caption m-0 ' + faint}>
         {data.month ? monthName(data.month) : 'The trailing 30 days'}, {tickDay(days[0]!.day)} to {tickDay(days.at(-1)!.day)}, from this machine’s daily rows{data.since ? ` (kept since ${tickDay(data.since)})` : ''}. Hover, tap or use the arrow keys to pick a day.
@@ -271,7 +284,7 @@ export const NOT_YET = [
 type Common = { x: XAxis; days: MonthDay[]; sel: number; onPick: (i: number) => void; width: number };
 
 /** T495: cards finished per day, stacked by project, and member cost per card with the window's median and p90. */
-function CardCharts({ data, common }: { data: MonthReply; common: Common }) {
+function CardCharts({ data, common, landed }: { data: MonthReply; common: Common; landed?: LandedReply | 'failed' | null }) {
   const { days, x, width } = common;
   const cards = data.cards ?? [], cc = data.cardCost ?? { median: null, p90: null, priced: 0, unknown: 0 };
   const totals = new Map<string, number>();
@@ -295,6 +308,7 @@ function CardCharts({ data, common }: { data: MonthReply; common: Common }) {
       note={`Cards marked finished, by the local day they finished, every project on this machine; closed cards left out.${recordedFrom}`}>
       <Stack days={days} x={x} y={yOf(countTop)} series={projects.map((p, i) => ({ key: p, label: p, color: projectColor(i), get: d => d.cards?.[p] ?? 0 }))} />
     </Chart>
+    {landed !== undefined && <DoneToMainChart landed={landed} common={common} />}
     <Chart id="card-cost" title="Member cost per card" top={costTop} fmt={v => '$' + Math.round(v)} {...common}
       legend={<Legend items={[{ label: 'A card', color: 'var(--m-card)', round: true },
         ...(cc.median !== null ? [{ label: cardMedianWords(cc.median), color: 'var(--color-text-muted)', dashed: MEDIAN_DASH }] : []),
@@ -328,3 +342,45 @@ function stepOf(days: MonthDay[], x: XAxis, y: (v: number) => number) {
   return p;
 }
 
+
+/** T525: the readout's done to main for `day` after its cards, named for its project, as the other parts aren't one
+ *  project's ("Ringmaster: done to main 21 min · 2.5 rounds · 15 landed"). */
+function withLandedPart(parts: ReturnType<typeof readoutOf>, landed: LandedReply | 'failed' | null | undefined, day: string) {
+  if (!landed) return parts;
+  const text = landed === 'failed' ? 'done to main couldn’t be read' : `${title(landed.name)}: ${dayWords(landed.days.find(d => d.day === day))}`;
+  const part = { key: 'landed', text, tone: 'muted' as const };
+  const at = parts.findIndex(p => p.key === 'cards');
+  return at < 0 ? [...parts, part] : [...parts.slice(0, at + 1), part, ...parts.slice(at + 1)];
+}
+
+const title = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** The scale's top in minutes: an even number of hours from an hour up (its half line a whole hour), else niceTop. */
+export const minutesTop = (max: number) => (max > 60 ? 120 * Math.ceil(max / 120) : niceTop(Math.max(1, max)));
+const axisMinutes = (v: number) => (v >= 60 ? `${Math.round(v / 60)}h` : `${Math.round(v)}m`);
+
+/** T525: the open project's median minutes from done to main per day, the baseline day's dashed across. */
+function DoneToMainChart({ landed, common }: { landed?: LandedReply | 'failed' | null; common: Common }) {
+  const { days, x, width } = common;
+  const by = new Map(landed && landed !== 'failed' ? landed.days.filter(d => d.recorded).map(d => [d.day, d]) : []);
+  const base = landed && landed !== 'failed' && landed.baseline.recorded ? landed.baseline : null;
+  const top = minutesTop(Math.max(0, ...[...by.values()].map(d => d.minutes ?? 0), base?.minutes ?? 0));
+  const y = yOf(top);
+  const get = (d: MonthDay) => by.get(d.day)?.minutes ?? null;
+  const first = landed && landed !== 'failed' ? landed.days.find(d => d.recorded)?.day ?? (landed.since ? 'later' : null) : null;
+  const note = landed === 'failed' ? 'Done to main couldn’t be read; it’s asked again the next time Month opens.'
+    : !landed ? 'Reading done to main…'
+    : `This project’s median minutes from each card’s first done to its merge on main, by the day it landed; a day with none breaks the line. Cards with no done time are left out and counted as skipped in the readout.${
+      first === null ? ' No card has been launched yet.' : first === 'later' ? ' Not recorded in these days: a day counts from the first whole day after the first card launched.' : first > days[0]!.day ? ` Recorded from ${tickDay(first)}, the first whole day after the first card launched.` : ''} The readout splits it at your go (done to go, go to main) where the landing queue’s log has the card, with the day’s slowest tenth from 5 cards. ${waitingWords(landed.waiting)}.`;
+  return (
+    <Chart id="landed" title="Done to main" top={top} fmt={axisMinutes} {...common}
+      legend={<Legend items={[{ label: 'Median per day', color: 'var(--m-accent)', round: true },
+        ...(base?.minutes != null ? [{ label: `Baseline ${tickDay(base.day)}: ${minutes(base.minutes)}`, color: 'var(--color-text-muted)', dashed: '3 3' }] : [])]} />}
+      note={note}>
+      {base?.minutes != null &&
+        <line data-landed-baseline x1={PAD_L} x2={width - PAD_R} y1={y(base.minutes)} y2={y(base.minutes)} stroke="var(--color-text-muted)" strokeDasharray="3 3" />}
+      <path d={pathOf(days, x, get, y)} fill="none" stroke="var(--m-accent)" strokeWidth={1.5} strokeLinejoin="round" />
+      {days.map((d, i) => { const v = get(d); return v !== null && <circle key={d.day} data-landed-point={d.day} cx={x.mid(i)} cy={y(v)} r={3} fill="var(--m-accent)" stroke="var(--color-surface-canvas)" strokeWidth={1} />; })}
+    </Chart>
+  );
+}

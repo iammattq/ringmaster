@@ -42,7 +42,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 serve
-node e2e/t62-check.mjs "http://localhost:$port/" "$root/$out/t62"; t62=$?
+node e2e/t62-check.mjs "http://localhost:$port/" "$root/$out/t62" >"$root/$out/t62.txt" 2>&1; t62=$?; cat "$root/$out/t62.txt"
 stop
 
 built=0 pc=0 sample=0 progress=0

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The PM's check-in (T65; the doorbell runs it with --ring every 10 minutes, T85): compares what the team looks like now with the last
+// The PM's check-in (T65; the doorbell runs it with --ring every 10 minutes, T85, and at once when a PR's checks end: core/pr.mjs watchChecks): compares what the team looks like now with the last
 // check-in's snapshot (STATE/checkin.json) and prints only what changed, so a check-in with nothing new costs one line.
 //
 //   ringmaster checkin        "no change since 15:24", or one line per change: member, what, and new commit subjects
@@ -10,7 +10,7 @@
 //
 // The snapshot: each member's inbox (its line count and last line), each worktree's branch and head (team-status people
 // with a `tree`), each person's `now`, whether the board is stale (over 15 minutes), the designer's answers waiting
-// (decisions-answers.json; not those the doorbell already rang, STATE/bell-rung.json and bell-cleared.json), the watchdog's alarms (watch.json runs), and the PC's jobs (heavy-times.jsonl's last 5 lines, pc-down),
+// (decisions-answers.json; not those the doorbell already rang, STATE/bell-rung.json and bell-cleared.json), the watchdog's alarms (watch.json runs, and the PM's own in `pm`, T571), and the PC's jobs (heavy-times.jsonl's last 5 lines, pc-down),
 // and the held cards that can start (T125, `canStart`): one line each, kept in the snapshot so it rings once per state;
 // the asker's open asks to the PM (T339, asker-asks.jsonl: a line, which rings, per new ask the doorbell hasn't rung, T444),
 // and the open release PRs' checks (T309, `publishing`): a line, which rings, when they pass or fail; the same for the
@@ -24,6 +24,9 @@
 // with no live member on its branch (watch.json people) and no commit, progress or done on the card since rings once
 // per send-back, "alarm: <card> sent back <n>m ago and nobody is on it: resume its member (<member>, <branch>)".
 // A parked member, a card waiting on the designer (an open decide, look or run naming it) or a finished card doesn't.
+// A member idle IDLE_FINISHED_MIN minutes after its card landed or closed (T561, `idleWatch`), slot registry or not, gets
+// one run item asking the designer to close it (never twice per member and card; it never closes one itself).
+// `node core/checkin.mjs idle [--dry]` lists who it flags now.
 // Once a day it raises the flaky test files (T490, core/flaky.mjs) as one To do item.
 // The dev Mac runs a Cut waits on (T511, STATE/mac-runs.json, written by `release ready` and the board's Release): a
 // pass posts the Cut to Your work while its version is still ready, or, once the designer said go, rings the tag
@@ -40,7 +43,7 @@ import { addRun, isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { blockerDone, finishedCodes } from "./tiers.mjs";
 import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChecks } from "./publish.mjs";
 import { GH_CALL_MS, pollChecks } from "./pr.mjs";
-import { kickLanding } from "./suite.mjs";
+import { kickLanding, reviveLanding, ringStuck } from "./suite.mjs";
 import { openAsks } from "./asker.mjs";
 import { dueWatches, readEvents } from "./metrics-events.mjs";
 
@@ -78,7 +81,9 @@ export function snapshot(now = Date.now()) {
   const finished = finishedCodes(taken);
   const held = canStart({ list: Array.isArray(list) ? list : [], taken, finished, inbox: boxes, branchOf: who => heads[who]?.branch || "" });
   const age = (now - Date.parse(board.updated)) / 60000;
-  const runs = Object.fromEntries((readJson(WATCH, {}).runs ?? []).map(r => [r.id, r.title ?? r.what ?? r.id]));
+  // the PM's own alarms (watch.json `pm`, T571: the passed-PR ones, off the designer's board) ring like the rest
+  const w = readJson(WATCH, {}) ?? {};
+  const runs = Object.fromEntries([...(Array.isArray(w.runs) ? w.runs : []), ...(Array.isArray(w.pm) ? w.pm : [])].map(r => [r.id, r.title ?? r.what ?? r.id]));
   const answers = readJson(ANSWERS, {}) ?? {};
   const times = lines(`${process.env.HEAVY_STATE || STATE}/heavy-times.jsonl`);
   const down = readJson(`${process.env.HEAVY_STATE || STATE}/pc-down.json`, {}).since ?? null;
@@ -91,11 +96,14 @@ export function snapshot(now = Date.now()) {
 }
 
 /** The open PRs' checks (pollChecks), and the landing queue's runner (T517) started when cards wait and none is
- *  going (a reboot, a PC that was down, checks that passed since): it lands what is ready. Never throws: the check-in
- *  goes on. */
+ *  going (a reboot, a PC that was down, checks that passed since): it lands what is ready. A runner that died mid-round
+ *  is noticed first (T531: set idle, logged, an incident), and a card stuck past the limit rings the PM once. Never
+ *  throws: the check-in goes on. */
 function pulled() {
   const pulls = pollChecks();
+  try { reviveLanding(); } catch (e) { console.error(`checkin: the landing queue's dead runner wasn't checked (${e.message})`); }
   try { kickLanding(); } catch (e) { console.error(`checkin: the landing queue's runner wasn't started (${e.message})`); }
+  try { ringStuck(); } catch (e) { console.error(`checkin: the landing queue's stuck cards weren't checked (${e.message})`); }
   return pulls;
 }
 
@@ -236,6 +244,87 @@ export function stalls({ inboxes = {}, now = Date.now(), people = {}, parked = [
     out[`${branch} ${new Date(back.at).toISOString()}`] = `alarm: ${code ?? branch} sent back ${Math.floor((now - back.at) / 60_000)}m ago and nobody is on it: resume its member (${back.who}, ${branch})`;
   }
   return out;
+}
+
+/** How long a member may sit idle after its card landed or closed before the designer is asked to close it (T561). */
+export const IDLE_FINISHED_MIN = 15;
+/**
+ * The members idle IDLE_FINISHED_MIN minutes after their card landed or closed (T561): a live Claude session in a team
+ * worktree (`sessions`: Claude Code's own session files, so one the slot registry didn't start counts too), idle, whose
+ * worktree's branch (`branchOf(tree)`) carries a card that is finished or closed in `taken`, or merged into main
+ * (`mergedAt(branch)`, ms, else 0: pool.mjs's branchMerge). Idle counts from the later of its last status change and the landing. Never one
+ * waiting on someone: at a permission prompt (`waiting(pid)`), with a question or blocker still open (`asks(name)`: its
+ * latest line's ask, "" for none or a stale blocker; a question is never stale), or with a decide or look about its branch open on the queue
+ * (`designerAbout(branch)`). Returns [{ name, code, branch, pid, idleMin, how, at }]: `how` "merged" or "closed", `at` the
+ * landing (ms).
+ */
+export function idleFinished({ sessions = [], team = "", taken = [], branchOf = () => "", mergedAt = () => 0, waiting = () => false, asks = () => "", designerAbout = () => null, now = Date.now(), min = IDLE_FINISHED_MIN } = {}) {
+  const out = [];
+  if (!team) return out;
+  const root = path.resolve(team) + "/";
+  for (const s of sessions) {
+    const cwd = path.resolve(String(s?.cwd ?? ""));
+    if (!cwd.startsWith(root) || s.status !== "idle") continue;
+    const name = cwd.slice(root.length).split("/")[0], tree = root + name;
+    const branch = branchOf(tree);
+    if (!branch || branch === "main" || branch === "master") continue;
+    const codes = branchCodes(branch);
+    const card = taken.find(t => codes.includes(t?.id) && (t.finished || t.closed));
+    const merged = mergedAt(branch);
+    const at = card ? Date.parse((card.finished ?? card.closed).at) || 0 : merged;
+    if (!card && !merged) continue;
+    const since = Math.max(Number(s.statusUpdatedAt) || 0, at);
+    if (now - since < min * 60_000) continue;
+    if (waiting(s.pid) || asks(name) || designerAbout(branch)) continue;
+    out.push({ name, code: card?.id ?? codes[0] ?? branch, branch, pid: s.pid, idleMin: Math.floor((now - since) / 60_000), how: card?.closed && !card.finished ? "closed" : "merged", at });
+  }
+  return out;
+}
+/** The run item asking the designer to close an idle finished member (T561): `ringmaster close` when the registry
+ *  opened it, else its window by hand (the registry can't close a session it didn't start). */
+export function idleRun(m, { registered = false } = {}) {
+  const landed = new Date(m.at).toISOString().slice(0, 16).replace("T", " ");
+  return {
+    id: `R-idle-${m.name}-${m.code}`,
+    title: `Close ${m.name}: idle ${m.idleMin} min since ${m.code} ${m.how}`,
+    what: `${m.name}'s Claude (pid ${m.pid}) has sat idle since ${m.code} ${m.how} (${landed} UTC, ${m.branch}), holding its slot. ${registered ? "Close it with the command." : "The slot registry didn't start it, so ringmaster close can't: close its window by hand (or end the Claude, pid " + m.pid + ")."} The harness never closes it itself.`,
+    commands: registered ? [`ringmaster close ${m.name}`] : [],
+    checked: `the check-in saw ${m.name}'s session idle in its worktree, its card ${m.how}, nothing open for it`,
+    by: "harness",
+  };
+}
+/**
+ * The idle-finished watch (T561), once per check-in: each member idleFinished names gets one run item on the queue,
+ * never twice for the same member and card (STATE/idle-finished.json keeps the pairs asked). Never closes anything.
+ * `dry` posts and keeps nothing. Returns [{ ...member, run, posted }]. Never throws.
+ */
+export async function idleWatch({ dry = false, now = Date.now() } = {}) {
+  try {
+    const { liveSessions, entries } = await import("./sessions.mjs");
+    const { branchMerge, staleAsk, queueAbout } = await import("./pool.mjs");
+    const { askOf, latestLine } = await import("./board/asks.mjs");
+    const { MACHINE, TEAM } = await import("./paths.mjs");
+    const hookDir = MACHINE.promptStates ?? "";
+    const waiting = (pid) => { if (!hookDir) return false; try { return fs.readdirSync(hookDir).some(f => { const h = readJson(`${hookDir}/${f}`, {}); return h.pid === pid && h.state === "waiting"; }); } catch { return false; } };
+    const asks = (name) => {
+      const l = latestLine(lines(`${INBOX}/${name}.jsonl`).slice(-20).map(parse));
+      return askOf(l, now) && !staleAsk(name, l) ? l.kind : "";
+    };
+    // the time of the merge that brought the branch in (pool's branchMerge, the same read as the pool's stale blocker)
+    const mergedAt = (branch) => branchMerge(branch)?.at ?? 0;
+    const found = idleFinished({ sessions: liveSessions(), team: TEAM, taken: readJson(TAKEN, []), branchOf: (t) => git(t, "branch", "--show-current"), mergedAt, waiting, asks, designerAbout: (b) => queueAbout(b), now });
+    const file = `${STATE}/idle-finished.json`, asked = readJson(file, {}) ?? {};
+    const registered = new Set(entries().map(e => e.name));
+    const out = [];
+    for (const m of found) {
+      const key = `${m.name} ${m.code}`, run = idleRun(m, { registered: registered.has(m.name) });
+      const posted = !dry && !(key in asked) && addRun(QUEUE, run);
+      if (posted) asked[key] = new Date(now).toISOString();
+      out.push({ ...m, run, posted, asked: key in asked });
+    }
+    if (!dry && found.length) writeJson(file, asked);
+    return out;
+  } catch (e) { console.error(`checkin: the idle-finished watch failed (${e.message})`); return []; }
 }
 
 /** The inbox kinds that wake the PM in a check-in (T85). */
@@ -461,12 +550,19 @@ export function tallyRun(file, rang, now = Date.now()) {
   } catch {}
 }
 
-if (isMain(import.meta.url)) {
+if (isMain(import.meta.url) && process.argv[2] === "idle") {
+  // T561: who the idle-finished watch flags now; --dry posts nothing
+  needProject();
+  const dry = process.argv.includes("--dry"), found = await idleWatch({ dry });
+  console.log(found.length ? found.map(m => `${m.name}: ${m.run.title} (${m.branch}, pid ${m.pid})${dry ? "" : m.posted ? ": posted" : ": asked already"}`).join("\n") : "none: no member idle after its card landed or closed");
+} else if (isMain(import.meta.url)) {
   needProject();
   const ring = process.argv.includes("--ring");
   const out = checkin(Date.now(), { ring, watch: await watchLines(DATA, PROJECT) });
   if (ring) tallyRun(`${STATE}/checkin-runs.json`, out.length > 0);
   if (out.length) console.log(out.join("\n"));
+  // T561: a member idle after its card landed or closed gets one run item asking the designer to close it
+  await idleWatch();
   // T490: flaky test files raised as one To do item, at most once a day; never fails the check-in
   try { await (await import("./flaky.mjs")).run(PROJECT, { state: process.env.HEAVY_STATE || STATE }); } catch (e) { console.error(e.message); }
 }

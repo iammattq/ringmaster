@@ -1,0 +1,315 @@
+// Ideas (T506 step two, T535): "the idea owns the conversation; cards hang off it". Nothing is migrated: an idea is read
+// from where it lies today. Pure (no files), so the board's state, the fixtures and the tests share it.
+//
+//   an open Brainstorm                          → Active
+//   an archived or closed Brainstorm            → Done (its conclusion's first line the reason)
+//   a To do / Later note not made from one      → Parked, "saved for later" (its id the note's T#)
+//   a study                                     → Parked while open, Done once decided or archived (`doc` its page)
+//
+// A note, card or study a Brainstorm made (the Brainstorm's or its thread's `tasks` / `ideas` / `studies`, or the
+// card's own `question`) is that idea's card, never an idea of its own; a card belongs to one idea, the oldest that
+// names it. A card no idea names is a quick fix (absent from `cardIdea`).
+//
+// Park, Drop and Pick up (core/board/actions.mjs idea-park, idea-pickup) are kept apart in <data>/ideas.json (`marks`,
+// by idea id), so questions.json, todo.json and the studies files stay as today's board reads them:
+//   { parked?: { at, reason }, dropped?: { at, reason }, pickedUp?: at, seed?: { at, text }, cards?: Todo[] }
+// Parked wins over what the source says; dropped makes it Done with its reason; Pick up clears both. `cards`: the
+// queued cards that left Queued with it (whole, as next.json had them), offered back once it is picked up. `seed`:
+// what its next fresh model session starts from (its concept and conclusion).
+//
+// A look or decide belongs to an idea when it names the idea's Q ("D-Q715colour", decided.md's rule for an item's id, or
+// the Q in its title) or one of its cards: an open one marks the idea as needing the designer, `itemIdea` maps it to the
+// idea (the idea chip on Your work's items), and its event stays on the idea once the item is cleared from the queue,
+// read from the decisions decided.md keeps (`completed.decisions`).
+import { finalCodes, namesCode } from "./progress.mjs";
+import { statusLine, span } from "./status-line.mjs";
+
+/** The track's stages, in order. */
+export const IDEA_STAGES = ["Talk", "Review", "Concept", "Cards", "Build", "In review", "Done"];
+/** A card's words on the track and in an event are cut to this. */
+export const CARD_TITLE = 60;
+/** A Done group shows at most this many cards (`count` says how many it holds). */
+export const DONE_SHOWN = 50;
+
+// parkRefusal: its own module (park-rule.mjs), so the page's apply.mjs reads it without this file's node imports
+export { parkRefusal } from "./park-rule.mjs";
+
+const first = (text) => String(text ?? "").split("\n")[0].trim();
+const cut = (text, n) => { const t = first(text).replace(/\s+/g, " "); return t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t; };
+const dollars = (n) => "$" + (Number.isInteger(n) ? String(n) : (Math.round(n * 100) / 100).toFixed(2));
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "Dec 4" from an ISO date or time; "" for none. */
+export const day = (at) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(at ?? "")); return m ? `${MONTHS[+m[2] - 1]} ${+m[3]}` : ""; };
+const newest = (...ats) => ats.filter(Boolean).sort().at(-1) ?? "";
+/** A status line's words with plain spaces (its ages keep theirs together for a card face; a list has no need). */
+const plain = (line) => (line ? line.text.replace(/\u00a0/g, " ") : "");
+
+/** The turns of a Brainstorm's chat: its question and its responses (never a Make turn), each with its answer. */
+const turns = (q) => [q, ...(q.thread ?? []).filter(t => !t.makeIdea && !t.makeTask && !t.makeStudy && !t.makeConcept)];
+const messagesOf = (q) => turns(q).reduce((n, t) => n + 1 + (t.answer ? 1 : 0), 0);
+/** The cards a Brainstorm made: its own and its thread's `ideas`, `tasks` and `studies`, in the order made. */
+const madeBy = (q) => [q, ...(q.thread ?? [])].flatMap(t => [...(t.ideas ?? []), ...(t.tasks ?? []), ...(t.studies ?? [])]);
+
+/**
+ * The board's ideas and what hangs off them.
+ * @param {object} f  the state's parts: `questions` (questionsFor: roots with their threads), `todo`, `next`, `taken`
+ *   (taken.json), `studies` / `studiesArchived` / `studiesDecided`, `queue`, `answers`, `progress`, `completed`,
+ *   `releases`, and `marks` (<data>/ideas.json); `completed.decisions` are the answered looks and decides (decided.md)
+ * @param {number} now  ms
+ * @returns {{ ideas: import("../types").Idea[], cardIdea: Record<string, string>, itemIdea: Record<string, string>, inReview: import("../types").InReviewCard[], doneGroups: import("../types").DoneGroup[] }}
+ */
+export function ideasOf(f, now = Date.now()) {
+  const questions = f.questions ?? [], todo = f.todo ?? [], next = f.next ?? [], taken = f.taken ?? [];
+  const queue = f.queue ?? {}, answers = f.answers ?? {}, progress = f.progress ?? {}, marks = f.marks ?? {};
+  const lines = f.completed?.lines ?? [], tags = f.completed?.releases ?? [];
+  const stages = progress.stages ?? {};
+  const state = { progress, next };
+
+  // every card the board knows, by its code: where it lies and its words
+  const inTodo = new Map(todo.filter(t => t.id).map(t => [t.id, t]));
+  const inNext = new Map(next.filter(t => t.id).map(t => [t.id, t]));
+  const inTaken = new Map(taken.filter(t => t.id).map(t => [t.id, t]));
+  const shipped = new Map(); // code → its done line (the newest that names it)
+  for (const l of lines) for (const c of finalCodes(l.text)) if (!shipped.has(c)) shipped.set(c, l);
+  const dateOf = (tag) => tags.find(r => r.tag === tag)?.date ?? null;
+  const shelvedText = new Map(Object.values(marks).flatMap(m => (m?.cards ?? []).map(c => [c.id, c.text])));
+  const textOf = (code) => inNext.get(code)?.text ?? inTaken.get(code)?.text ?? inTodo.get(code)?.text ?? shelvedText.get(code) ?? "";
+  const label = (code) => { const t = cut(textOf(code), CARD_TITLE); return t ? `${code} · ${t}` : code; };
+  const decided = f.completed?.decisions ?? [];
+  /** Whether an item's id is one of `code`'s, by decided.md's rule: D-T503chat, L-T498, D-Q715colour. */
+  const idOf = (itemId, code) => new RegExp(String.raw`^[A-Z]+-${code}(?![0-9])[a-z0-9]*$`).test(String(itemId ?? ""));
+  /** Whether a look or decide names a card (as its status line reads it) or an idea's Q (by its id too). */
+  const names = (it, code) => namesCode(it, code) || (/^Q\d+$/.test(code) && idOf(it?.id, code));
+  /** The open look or decide that names a card or an idea's Q (not answered yet), a look first. */
+  const waits = (code) => {
+    for (const kind of ["look", "decide"]) {
+      const it = (queue[kind] ?? []).find(x => !(x.id in answers) && names(x, code));
+      if (it) return { kind, it };
+    }
+    return null;
+  };
+  /** Where a card is: 'saved' (a To do note), 'queued', 'build', 'review', 'done', or 'shelved' (its idea parked). */
+  const where = (code) => {
+    if (shipped.has(code)) return "done";
+    if (shelvedText.has(code) && !inNext.has(code) && !inTaken.has(code)) return "shelved";
+    // a taken card finished or closed is done whatever its last stage says (a closed card keeps a stale "review")
+    const t = inTaken.get(code);
+    if (t && (t.finished || t.closed)) return "done";
+    const s = stages[code]?.stage;
+    if (s === "merged") return "done";
+    if (s === "building") return "build";
+    if (s === "review" || s === "checks" || s === "you") return "review";
+    if (inNext.has(code) || s === "queued" || s === "briefed") return "queued";
+    if (t) return "queued";
+    if (inTodo.has(code)) return "saved";
+    return shelvedText.has(code) ? "shelved" : "done";
+  };
+  const open = (code) => ["queued", "build", "review"].includes(where(code));
+
+  // ---- which idea each card is (one each: the oldest idea that names it) ----
+  const cardIdea = {};
+  const claim = (code, id) => { if (code && !(code in cardIdea)) cardIdea[code] = id; };
+  const brainstorms = questions.filter(q => q.brainstorm && !q.followUp);
+  const threadIds = new Map(brainstorms.flatMap(q => [q, ...(q.thread ?? [])].map(t => [t.id, q.id])));
+  for (const q of brainstorms) for (const c of madeBy(q)) claim(c, q.id);
+  for (const t of [...todo, ...next, ...taken]) if (t.id && threadIds.has(t.question)) claim(t.id, threadIds.get(t.question));
+  for (const [id, m] of Object.entries(marks)) for (const c of m?.cards ?? []) claim(c.id, id);
+  const studies = [...(f.studies ?? []), ...(f.studiesDecided ?? []), ...(f.studiesArchived ?? [])].filter((s, i, all) => all.findIndex(x => x.name === s.name) === i);
+  // a study its Brainstorm's card wrote is that idea's; any other study is an idea, and its card its own
+  const ownStudies = studies.filter(s => !(s.card && s.card in cardIdea));
+  for (const s of ownStudies) claim(s.card, `study:${s.name}`);
+  const cardsOf = (id) => Object.keys(cardIdea).filter(c => cardIdea[c] === id);
+
+  /** The track's card stages, and the idea's needs, from its cards. */
+  const cardTrack = (cards) => {
+    const track = {}, add = (stage, item) => (track[stage] ??= []).push(item);
+    let you = null;
+    const releases = [];
+    for (const code of cards) {
+      const at = where(code), card = { kind: "card", id: code };
+      if (at === "saved") add("Cards", { text: label(code), line: "saved for later", open: card });
+      else if (at === "shelved") add("Cards", { text: label(code), line: "out of Queued", open: card });
+      else if (at === "queued") add("Cards", { text: label(code), line: plain(statusLine({ code }, state, now)) || (stages[code]?.stage === "briefed" ? "briefed" : "queued"), open: card });
+      else if (at === "build") add("Build", { text: label(code), line: plain(statusLine({ code }, state, now)) || "building", open: card });
+      else if (at === "review") {
+        const w = waits(code), line = plain(statusLine({ code }, state, now));
+        if (w) { you ??= w; add("In review", { text: label(code), line: line.includes("waiting on you") ? line : "waiting on you", open: { kind: w.kind, id: w.it.id }, you: true }); }
+        else add("In review", { text: label(code), line: line || "in review", open: card });
+      } else {
+        const tag = shipped.get(code)?.release ?? null;
+        if (tag) { if (!releases.includes(tag)) releases.push(tag); }
+        else add("Done", { text: label(code), line: shipped.has(code) || stages[code]?.stage === "merged" ? "merged, not released yet" : "closed", open: card });
+      }
+    }
+    // the releases first, the newest leading (as `completed.releases` lists them), then the cards no release holds yet
+    releases.sort((a, b) => tags.findIndex(r => r.tag === a) - tags.findIndex(r => r.tag === b));
+    const shippedIn = releases.map(tag => { const d = day(dateOf(tag)); return { text: tag, ...(d ? { line: `shipped ${d}` } : {}), open: { kind: "release", id: tag } }; });
+    if (shippedIn.length) track.Done = [...shippedIn, ...(track.Done ?? [])];
+    return { track, you, release: releases[0] };
+  };
+  /** Cards queued in the same minute are one event: "T522, T523 queued · @mixers" (their @ references), opening the first. */
+  const queuedEvents = (cards) => {
+    const by = new Map();
+    for (const code of cards) {
+      const at = (inNext.get(code) ?? inTaken.get(code))?.at;
+      if (at) by.set(at.slice(0, 16), [...(by.get(at.slice(0, 16)) ?? []), { code, at }]);
+    }
+    return [...by.values()].map(g => {
+      const refs = [...new Set(g.flatMap(c => String(textOf(c.code)).match(/@[\w./-]*\w/g) ?? []))];
+      return { at: g[0].at, text: `${g.map(c => c.code).join(", ")} queued${refs.length ? ` · ${refs.join(" ")}` : ""}`, open: { kind: "card", id: g[0].code } };
+    });
+  };
+  /** The looks and decides of a card or an idea's Q: asked (and its answer) while the item is on the queue (`at`: when
+   *  it was asked, where no time of its own is known), then, once cleared, what decided.md kept of it. */
+  const itemEvents = (code, at) => {
+    const out = [], onQueue = new Set();
+    for (const kind of ["look", "decide"]) for (const it of (queue[kind] ?? []).filter(x => names(x, code))) {
+      const when = it.verifiedAt ?? it.asked ?? at, answered = it.id in answers;
+      const word = kind === "look" ? "Look" : "Decide", o = { kind, id: it.id };
+      onQueue.add(it.id);
+      out.push({ at: when, text: `${word} asked: ${cut(it.title ?? it.what ?? it.q ?? code, CARD_TITLE)}`, open: o, ...(answered ? {} : { you: true }) });
+      if (answered) out.push({ at: when, text: `${word}: ${cut(answers[it.id], CARD_TITLE)}`, open: o });
+    }
+    for (const d of decided) if (!onQueue.has(d.id) && idOf(d.id, code))
+      out.push({ at: d.at ?? d.date ?? "", text: `${d.id.startsWith("L-") ? "Look" : "Decide"}: ${cut(d.title, CARD_TITLE)} — ${cut(d.answer, CARD_TITLE)}` });
+    return out;
+  };
+  /** The cards' events: queued (with its @ references), taken, asked, answered, shipped. */
+  const cardEvents = (cards) => [...queuedEvents(cards), ...cards.flatMap(code => {
+    const out = [], card = { kind: "card", id: code }, t = inNext.get(code) ?? inTaken.get(code);
+    const s = stages[code], started = (progress.started ?? []).find(x => x.id === code);
+    if (s?.who && started?.at) out.push({ at: started.at, text: `${s.who} took ${code}`, open: card });
+    out.push(...itemEvents(code, progress.facts?.[code]?.item?.at ?? t?.at ?? ""));
+    const line = shipped.get(code);
+    if (line?.release) out.push({ at: dateOf(line.release) ? `${dateOf(line.release)}T23:59:59.999Z` : "", text: `${code} shipped in ${line.release}`, open: { kind: "release", id: line.release } });
+    return out;
+    })];
+  const sorted = (events) => events.map((e, i) => ({ e, i })).sort((a, b) => (a.e.at < b.e.at ? -1 : a.e.at > b.e.at ? 1 : a.i - b.i)).map(x => x.e);
+  const markEvents = (m) => [
+    ...(m?.parked ? [{ at: m.parked.at, text: `Parked: ${m.parked.reason}` }] : []),
+    ...(m?.dropped ? [{ at: m.dropped.at, text: `Dropped: ${m.dropped.reason}` }] : []),
+    ...(m?.pickedUp ? [{ at: m.pickedUp, text: "Picked up" }] : []),
+  ];
+  /** An idea's state from its source's (`was`), its mark and its cards: parked wins; a Done idea is Active again while
+   *  a card of it is open. */
+  const settle = (was, m, cards) => {
+    if (m?.parked) return { state: "parked", reason: m.parked.reason };
+    const done = m?.dropped ? { state: "done", dropped: true, reason: m.dropped.reason } : was;
+    if (done.state === "done" && cards.some(open)) return { ...done, state: "active", reopened: true };
+    return done;
+  };
+  const badgeOf = ({ you, running, track, cards, reopened, release }) => {
+    if (you) return { badge: you.kind === "look" ? "Look needs you" : "Decide needs you", you: true };
+    if (running) return { badge: "Fable review running" };
+    // a Done idea a fix reopened says so in place of the fix's own stage: listed after Queued (the brief's order), an
+    // open card would always match Building, In review or Queued first and this would never show
+    if (reopened) return { badge: release ? `Shipped ${release} · fix open` : "Fix open" };
+    if (track.Build?.length) return { badge: "Building" };
+    if (track["In review"]?.length) return { badge: "In review" };
+    if (cards.some(c => where(c) === "queued")) return { badge: "Queued" };
+    return { badge: "Talking" };
+  };
+
+  const ideas = [];
+  // ---- Brainstorms ----
+  for (const q of brainstorms) {
+    const m = marks[q.id], cards = cardsOf(q.id);
+    const was = q.archived || q.closed ? { state: "done", ...(first(q.conclusion?.text) ? { reason: first(q.conclusion.text) } : {}) } : { state: "active" };
+    const { reopened, ...st } = settle(was, m, cards);
+    const { track: cardStages, you: cardYou, release } = cardTrack(cards);
+    // a card's look or decide first, then one naming the idea itself
+    const you = cardYou ?? waits(q.id);
+    const n = messagesOf(q), reviews = q.reviews ?? [], concepts = q.concepts ?? [];
+    const track = { Talk: [{ text: "This chat", line: n === 1 ? "1 message" : `${n} messages` }] };
+    if (reviews.length) track.Review = reviews.map(r => ({
+      text: "Fable review", open: { kind: "review", id: r.id },
+      line: r.answer ? (r.answer.failed ? "failed" : `done · ${dollars(r.answer.cost ?? 0)}`) : r.running ? `running · ${span((now - Date.parse(r.at)) / 60000).replace(/\u00a0/g, " ")}` : "didn't come back",
+    }));
+    const savedSlugs = new Set();
+    const conceptItems = concepts.map(c => {
+      const slug = c.save?.slug ?? c.slug, isSaved = !!(c.save?.saved || c.save?.branch);
+      const line = c.writing ? "writing" : c.lost ? "lost" : isSaved ? (savedSlugs.has(slug) ? "updated" : "saved") : c.save?.error ? "not saved" : "draft";
+      if (isSaved) savedSlugs.add(slug);
+      return { text: slug ? `${slug}.md` : "Concept", line, open: { kind: "concept", id: c.id } };
+    });
+    if (conceptItems.length) track.Concept = conceptItems;
+    Object.assign(track, cardStages);
+    const lastSaved = concepts.findLast(c => c.save?.saved || c.save?.branch);
+    const doc = lastSaved ? lastSaved.save.saved?.rel ?? `${lastSaved.save.slug}.md` : undefined;
+    const events = sorted([
+      ...reviews.flatMap(r => [
+        { at: r.at, text: "Fable review started", open: { kind: "review", id: r.id } },
+        ...(r.answer ? [{ at: r.answer.at, text: r.answer.failed ? "Fable review failed" : `Fable review back · ${dollars(r.answer.cost ?? 0)}`, open: { kind: "review", id: r.id } }] : []),
+      ]),
+      ...concepts.filter(c => c.save?.saved || c.save?.branch).map(c => ({ at: c.save.saved?.at ?? c.save.branch?.at ?? c.save.at, text: `Concept saved: ${c.save.slug}.md`, open: { kind: "concept", id: c.id } })),
+      ...cardEvents(cards), ...itemEvents(q.id, q.at), ...markEvents(m),
+      // an item that names both the idea's Q and one of its cards is said once
+    ].filter((e, i, all) => all.findIndex(x => x.text === e.text && x.at === e.at && x.open?.id === e.open?.id) === i));
+    const shelved = m?.cards?.length ? m.cards.map(c => ({ id: c.id, text: c.text })) : undefined;
+    ideas.push({
+      id: q.id, title: first(q.text), ...st, from: "brainstorm",
+      at: newest(q.at, ...turns(q).flatMap(t => [t.at, t.answer?.at]), ...reviews.flatMap(r => [r.at, r.answer?.at]), ...concepts.map(c => c.at), m?.parked?.at, m?.dropped?.at, m?.pickedUp, q.closed, q.archived),
+      ...(st.state === "active" ? badgeOf({ you, running: reviews.some(r => r.running && !r.answer), track, cards, reopened, release }) : {}),
+      ...(doc ? { doc } : {}), ...(release ? { release } : {}),
+      cards, messages: n, track, events, ...(shelved ? { shelved } : {}),
+    });
+  }
+  // ---- To do and Later notes no Brainstorm made ----
+  for (const t of todo) {
+    if (!t.id || t.id in cardIdea) continue;
+    const m = marks[t.id];
+    const { reopened: _r, ...st } = settle({ state: "parked", reason: "saved for later" }, m, []);
+    ideas.push({ id: t.id, title: first(t.text), ...st, from: "todo", at: newest(t.at, m?.dropped?.at), cards: [], messages: 0, track: {}, events: sorted(markEvents(m)) });
+  }
+  // ---- studies ----
+  for (const s of ownStudies) {
+    const id = `study:${s.name}`, m = marks[id], cards = cardsOf(id);
+    const decided = s.decided, words = first(decided?.words);
+    const was = decided ? { state: "done", ...(decided.how === "drop" ? { dropped: true } : {}), ...(words ? { reason: words } : {}) }
+      : s.archived ? { state: "done", reason: "archived" }
+        : { state: "parked", reason: first(s.note) || "study" };
+    const { reopened, ...st } = settle(was, m, cards);
+    const { track, you, release } = cardTrack(cards);
+    ideas.push({
+      id, title: s.title || s.name, ...st, from: "study", at: newest(s.at, decided?.at, s.archived, m?.parked?.at, m?.dropped?.at),
+      ...(st.state === "active" ? badgeOf({ you, running: false, track, cards, reopened, release }) : {}),
+      doc: s.url, ...(release ? { release } : {}), cards, messages: 0, track, events: sorted([...cardEvents(cards), ...markEvents(m)]),
+    });
+  }
+
+  // ---- which idea each look and decide on the queue is: the one whose Q it names, else its card's ----
+  const itemIdea = {};
+  for (const it of [...(queue.look ?? []), ...(queue.decide ?? [])]) {
+    if (!it?.id) continue;
+    const of = brainstorms.find(q => names(it, q.id))?.id ?? cardIdea[Object.keys(cardIdea).find(c => names(it, c)) ?? ""];
+    if (of) itemIdea[it.id] = of;
+  }
+
+  // ---- In review: every card past its member's done and not merged ----
+  const inReview = Object.entries(stages).filter(([id]) => where(id) === "review").map(([id, s]) => {
+    const line = plain(statusLine({ code: id }, state, now));
+    return { id, text: first(textOf(id)) || id, ...(line ? { line } : {}), ...(s.who ? { who: s.who } : {}), ...(waits(id) ? { you: true } : {}) };
+  });
+
+  // ---- Done by release: the planned version (the next to cut), the last shipped one, and the lines no version holds ----
+  // a card's `at` is when it finished (taken.json); a line with no T code has no card id (its F id is the line's, not a card's)
+  const cardOf = (l) => {
+    const id = finalCodes(l.text)[0], at = id ? inTaken.get(id)?.finished?.at : undefined;
+    return { ...(id ? { id } : {}), text: l.text, ...(at ? { at } : {}) };
+  };
+  const group = (version, status, ls, at) => ({ version, status, ...(at ? { at } : {}), cards: ls.slice(0, DONE_SHOWN).map(cardOf), count: ls.length });
+  const doneGroups = [];
+  // only the first open version: the ones planned after it fill up once it is cut
+  const planned = f.releases?.versions?.[0];
+  if (planned) doneGroups.push(group(planned.version, "planned", planned.lines ?? []));
+  const last = tags[0];
+  if (last) doneGroups.push(group(last.tag, "shipped", lines.filter(l => l.release === last.tag), last.date));
+  const loose = f.releases ? (f.releases.lines ?? []).filter(l => !l.version) : lines.filter(l => !l.release);
+  if (loose.length) doneGroups.push(group(null, "none", loose));
+
+  // Active first (the ones waiting on you, then the newest activity), then Parked, then Done, each newest first
+  const rank = { active: 0, parked: 1, done: 2 };
+  ideas.sort((x, y) => rank[x.state] - rank[y.state] || (x.state === "active" ? (y.you ? 1 : 0) - (x.you ? 1 : 0) : 0) || String(y.at ?? "").localeCompare(String(x.at ?? "")));
+
+  return { ideas, cardIdea, itemIdea, inReview, doneGroups };
+}

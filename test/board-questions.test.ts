@@ -3,7 +3,7 @@
 // doorbell/tests/question.test.tsx.
 import { describe, expect, it } from "vitest";
 import { apply as typed, pmAnswer as pmTyped } from "../board/src/apply.mjs";
-import { AnswerFace, QuestionFace } from "../board/src/ly1/faces";
+import { AnswerFace } from "../board/src/ly1/faces";
 import { blocks, firstLine } from "../board/src/mdBlocks";
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
@@ -104,12 +104,7 @@ describe("the answer's tables (T69)", () => {
 });
 
 describe("a question's images on the page (T80)", () => {
-  it("its card says how many, as an idea's does; none says nothing", async () => {
-    const { QuestionFace } = await import("../board/src/ly1/faces");
-    const q = { id: "Q3", at: new Date().toISOString(), text: "this?" };
-    expect(renderToStaticMarkup(createElement(QuestionFace, { q: { ...q, images: ["attachments/a.png", "attachments/b.png"] } }))).toContain(">2 images</p>");
-    expect(renderToStaticMarkup(createElement(QuestionFace, { q }))).not.toContain("data-question-images");
-  });
+  // T541: the Ask list's card (QuestionFace) went with the old shape's left column; an Ask's thread is its idea's chat
   it("the Ask dialog's fields are Add idea's, as a question: its label, Add image and the thumbnails", async () => {
     const { TodoFields } = await import("../board/src/ly1/TodoDialog");
     const html = renderToStaticMarkup(createElement(TodoFields, { noun: "question", id: "q", text: "", onText: () => {}, images: ["attachments/a.png"], onImages: () => {} }));
@@ -209,52 +204,11 @@ describe("the stand-in's Make a study and a study's outcome (T406)", () => {
   });
 });
 
-describe("a thread's card and its answer in Your work (T105)", () => {
-  const face = (q: object) => renderToStaticMarkup(createElement(QuestionFace, { q: { id: "Q3", at: new Date().toISOString(), text: "why?", answer: { at: "t", text: "because" }, ...q } as any }));
-  it("reads as its last question: waiting on a response, answered once it is, with the responses counted", () => {
-    const waiting = face({ thread: [{ id: "Q4", at: new Date().toISOString(), text: "and?" }] });
-    expect(waiting).toContain('data-question-state="waiting"');
-    expect(waiting).toContain("1 response");
-    const answered = face({ thread: [{ id: "Q4", at: "t", text: "and?", answer: { at: "t", text: "more" } }, { id: "Q5", at: "t", text: "ok", answer: { at: "t", text: "fine" } }] });
-    expect(answered).toContain('data-question-state="answered"');
-    expect(answered).toContain("2 responses");
-  });
-  // T444: the asker waiting on the PM's reply to its ask
-  it("Asking the PM while the asker's ask is open, Waiting without; amber past 15 minutes either way", () => {
-    const q = { answer: undefined, text: "why?" };
-    const asking = face({ ...q, asking: true });
-    expect(asking).toContain('data-question-state="asking"');
-    expect(asking).toContain("Asking the PM");
-    expect(asking).not.toContain("Waiting");
-    const plain = face(q);
-    expect(plain).toContain('data-question-state="waiting"');
-    expect(plain).toContain("Waiting");
-    expect(plain).not.toContain("Asking the PM");
-    const late = face({ ...q, asking: true, at: new Date(Date.now() - 20 * 60_000).toISOString() });
-    expect(late).toMatch(/class="flag you"[^>]*>.*Asking the PM/);
-    // answered: the ask is over
-    expect(face({ asking: true })).toContain('data-question-state="answered"');
-  });
-  it("Writing an idea… while the PM writes it", () => {
-    expect(face({ writing: "t" })).toContain('data-question-state="writing"');
-    expect(face({ writing: "t" })).toContain("Saving for later…");
-  });
+describe("a thread's answer in Your work (T105; T541: its Ask-list card is gone)", () => {
   it("Your work's answer shows the thread's latest answer", () => {
     const h = renderToStaticMarkup(createElement(AnswerFace, { q: { id: "Q3", at: "t", text: "why?", answer: { at: "t", text: "because" }, thread: [{ id: "Q4", at: "t", text: "and?", answer: { at: "t", text: "The rest is cached." } }] } as any }));
     expect(h).toContain("The rest is cached.");
     expect(h).not.toContain("because");
   });
 });
-
-describe("a brainstorm's card glyph (T339 review 1)", () => {
-  it("a brainstorm's card leads with the brainstorm glyph, named; a question's keeps the question ring", () => {
-    const q = { id: "Q3", at: new Date().toISOString(), text: "this?" };
-    const b = renderToStaticMarkup(createElement(QuestionFace, { q: { ...q, brainstorm: true } as any }));
-    expect(b).toContain("data-brainstorm-icon");
-    expect(b).toMatch(/aria-label="Brainstorm"/);
-    expect(b).not.toContain('data-status="ask" viewBox');
-    const plain = renderToStaticMarkup(createElement(QuestionFace, { q }));
-    expect(plain).not.toContain("data-brainstorm-icon");
-    expect(plain).toContain('aria-label="Question"');
-  });
-});
+// T541: a brainstorm's card glyph (T339 review 1) went with the Ask list; a brainstorm is an Active idea now

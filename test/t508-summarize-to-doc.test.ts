@@ -11,7 +11,6 @@ import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { conceptFile, conceptProblems, draftOf, knowledgeOf, saveConcept, slugOf, titleOf, withChanges } from "../core/knowledge.mjs";
 import { conceptState, messagesOf, QuestionThread } from "../board/src/ly1/QuestionThread";
-import { QuestionActions } from "../board/src/ly1/QuestionActions";
 import { apply } from "../board/src/apply.mjs";
 
 type Job = { id: string; thread: string; text: string; brainstorm?: boolean };
@@ -298,13 +297,6 @@ describe("the thread", () => {
     expect(h).toMatch(/<a href="\/api\/knowledge\?(project=[^&]*&amp;)?slug=the-lantern"[^>]*data-concept-link/);
     expect(html(q([{ id: "Q2", at: "t", writing: true }]))).toContain("Writing the concept…");
   });
-  it("Summarize to doc sits on an open brainstorm's foot, off while the thread waits or a concept is written", () => {
-    const foot = (x: any) => renderToStaticMarkup(createElement(QuestionActions, { q: x, onOpenIdea: () => {}, archive: () => {}, unarchive: () => {}, dismiss: () => {}, makeIdea: () => {}, makeTask: () => {}, makeStudy: () => {}, respond: async () => true, summarize: () => {} }));
-    const btn = (h: string) => /<button[^>]*data-summarize="[^"]*"[^>]*>/.exec(h)?.[0] ?? "";
-    expect(foot(q([]))).toContain(">Summarize to doc</span>");
-    expect(btn(foot(q([])))).toContain('data-summarize="ready"');
-    expect(btn(foot(q([])))).not.toContain(' disabled=""');
-    expect(btn(foot(q([{ id: "Q2", at: "t", writing: true }])))).toMatch(/ disabled="".*data-summarize="writing"/);
-    expect(btn(foot(q([], { thread: [{ id: "Q3", at: "t", text: "more?", followUp: "Q1" }] })))).toContain(' disabled=""');
-  });
+  // T541: Summarize to doc on the old Brainstorm dialog's foot went with that dialog; the idea's chat has it
+  // (t538-idea-chat.test.ts: the chat's tools)
 });

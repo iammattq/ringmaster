@@ -11,8 +11,7 @@ import { describe, expect, it } from "vitest";
 import { parseOptions, pickOf } from "../core/board/options.mjs";
 import { featureOf } from "../core/ledger.mjs";
 import { apply } from "../board/src/apply.mjs";
-import { QuestionFace } from "../board/src/ly1/faces";
-import { PickMark, QuestionActions } from "../board/src/ly1/QuestionActions";
+import { PickMark } from "../board/src/ly1/QuestionActions";
 
 const OPTIONS = ["Frosted rim", "Clear rim, thinner", "Leave it"];
 
@@ -93,33 +92,9 @@ describe("the board's simulator (apply.mjs) keeps a brainstorm's conclusion as t
 describe("the markup", () => {
   const q = (o: object = {}) => ({ id: "Q3", at: new Date().toISOString(), text: "which rim?", brainstorm: true, answer: { at: "t", text: "Two.\n\nOptions:\na. Frosted rim\nb. Clear" }, ...o }) as any;
   const noop = () => {};
-  const foot = (o: object = {}) => renderToStaticMarkup(createElement(QuestionActions, { q: q(o), onOpenIdea: noop, archive: noop, unarchive: noop, dismiss: noop, makeIdea: noop, makeTask: noop, makeStudy: noop, respond: async () => true, close: async () => true }));
-  const buttons = (h: string) => [...h.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m => m[1]!.replace(/<[^>]+>/g, ""));
-
-  it("a brainstorm's card shows its conclusion line, or a quiet No conclusion yet; a closed one says Closed", () => {
-    const with_ = renderToStaticMarkup(createElement(QuestionFace, { q: q({ conclusion: { text: "Frosted rim: both sizes", at: "t" } }) }));
-    expect(with_).toContain('data-conclusion="set"');
-    expect(with_.replace(/<[^>]+>/g, "")).toContain("Conclusion: Frosted rim: both sizes");
-    const none = renderToStaticMarkup(createElement(QuestionFace, { q: q() }));
-    expect(none).toContain('class="body conclusion-none" data-conclusion="none">No conclusion yet<');
-    const closed = renderToStaticMarkup(createElement(QuestionFace, { q: q({ archived: "t", closed: "t", conclusion: { text: "Frosted", at: "t" } }) }));
-    expect(closed).toContain('data-question-state="archived">Closed');
-    // a plain question has no conclusion line
-    expect(renderToStaticMarkup(createElement(QuestionFace, { q: q({ brainstorm: undefined }) }))).not.toContain("data-conclusion");
-  });
-  it("an open brainstorm's foot: its conclusion line, the letters, Close with conclusion beside Archive and Dismiss", () => {
-    const h = foot({ conclusion: { text: "Frosted rim", at: "t", from: "Q4" } });
-    expect(h.replace(/<[^>]+>/g, "")).toContain("Conclusion: Frosted rim");
-    expect(buttons(h)).toEqual(["a", "b", "Close with conclusion", "Archive", "Dismiss", ""]);
-    expect(h).toContain('aria-expanded="false" data-close-brainstorm');
-    expect(foot()).toContain('data-conclusion="none">No conclusion yet');
-  });
-  it("a closed brainstorm: its conclusion, read only, no Unarchive; an archived one keeps Unarchive", () => {
-    const h = foot({ archived: "t", closed: "t", conclusion: { text: "Frosted rim", at: "t" } });
-    expect(h.replace(/<[^>]+>/g, "")).toContain("Closed with conclusion: Frosted rim");
-    expect(buttons(h)).toEqual([]);
-    expect(buttons(foot({ archived: "t" }))).toEqual(["Unarchive"]);
-  });
+  // T541: a brainstorm's card in the Ask list (its conclusion line) went with the old shape, and its dialog's foot (the
+  // conclusion line, Close with conclusion, Archive, Dismiss) with the old Brainstorm dialog: Close with conclusion is
+  // Park's Decided (Done) in the idea's chat, prefilled from the pick (t541-homes-dom.test.ts)
   it("the pick mark: under the designer's responses in an open brainstorm, never its first question or a PM answer", () => {
     const mark = (key: string, from: "you" | "pm", o: object = {}) => renderToStaticMarkup(createElement(PickMark, { m: { key, from, at: "t", text: "x" }, q: q(o), pick: noop }));
     expect(mark("Q4", "you")).toContain(">Use as conclusion</button>");

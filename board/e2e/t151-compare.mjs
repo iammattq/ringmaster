@@ -11,7 +11,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd } from './add-menu.mjs';
-import { openRail } from './rail.mjs';
 
 const [beforeDist, afterDist, outArg] = process.argv.slice(2);
 if (!beforeDist || !afterDist || !outArg) { console.error('usage: t151-compare.mjs <before dist> <after dist> <out>'); process.exit(2); }
@@ -34,7 +33,6 @@ const pause = ms => new Promise(r => setTimeout(r, ms));
 const NOW = Date.parse('2026-11-23T12:00:00Z');
 const results = [], errors = [];
 const b = await chromium.launch({ executablePath: exe, headless: true });
-openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 
 async function shoot(build, tag, scene, viewport, phone, mode) {
   const ctx = await b.newContext({ viewport, reducedMotion: 'reduce', ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : { deviceScaleFactor: 2 }) });
@@ -44,8 +42,7 @@ async function shoot(build, tag, scene, viewport, phone, mode) {
   const press = async l => { await (phone ? l.tap() : l.click()); };
   const menu = async () => { await press(p.locator('header').getByRole('button', { name: 'Menu' })); await pause(700); return p.getByRole('dialog', { name: 'Menu' }); };
   if (scene === 'todo') {
-    if (phone) { await p.getByRole('button', { name: /^Ideas/ }).first().tap(); await pause(900); }
-    await openAdd(p, 'idea', press); await pause(800); // the add menu's New idea (T259; was the New idea button and its dialog)
+    await openAdd(p, 'task', press); await pause(800); // the + window's Task (T259; its Idea tab went with the old shape, T541)
   }
   if (scene === 'releases') { await press((await menu()).locator('[data-menu-row="releases"]')); await pause(1200); }
   if (scene === 'toggle') {

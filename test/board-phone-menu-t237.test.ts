@@ -1,5 +1,6 @@
 // T237: the phone menu covers the header bar and holds everything the bar does: the project selector (a Projects row
-// opening a sub menu of projects, with a way back), the usage ring and the bell, beside Work board, Releases, Metrics,
+// opening a sub menu of projects, with a way back), the usage ring and the bell, beside Metrics (T541: Work board and
+// Releases went with the old tabs),
 // Theme and Version. Its own X closes it where the menu button was. No light glow under it in dark; its ground is one
 // token (--rm-menu-bg) so the designer's pick of the background options is a one-line change.
 import { createElement } from "../board/node_modules/react";
@@ -8,10 +9,10 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import { buttonBox, MenuRows, menuMotion } from "../board/src/ly1/PhoneMenu";
 
-const board = fs.readFileSync(new URL("../board/src/ly1/Board.tsx", import.meta.url), "utf8");
+const board = fs.readFileSync(new URL("../board/src/ly1/shape/Shape.tsx", import.meta.url), "utf8");
 const menuSrc = fs.readFileSync(new URL("../board/src/ly1/PhoneMenu.tsx", import.meta.url), "utf8");
 const css = fs.readFileSync(new URL("../board/src/ly1/board.css", import.meta.url), "utf8");
-const phone = board.slice(board.indexOf("function Phone("));
+const phone = board.slice(board.indexOf("{narrow ? ("));
 const header = phone.slice(phone.indexOf("<header"), phone.indexOf("</header>"));
 const shape = menuSrc.slice(menuSrc.indexOf("export function PhoneMenu("), menuSrc.indexOf("export function followEdge("));
 
@@ -20,8 +21,7 @@ const projects = [
   { name: "sample-game", working: false, waiting: 0, blocked: 2 },
 ] as any[];
 const props = (over: Record<string, unknown> = {}) => ({
-  release: "v0.8.0", releasesName: "Releases", pill: null, themeButton: createElement("button", { "data-theme-button": "" }),
-  onReleases: () => {}, onWork: () => {}, onMetrics: () => {},
+  release: "v0.8.0", themeButton: createElement("button", { "data-theme-button": "" }), onMetrics: () => {},
   projects, current: "ringmaster", onPick: () => {}, view: "main" as const, onView: () => {},
   usage: createElement("span", { "data-usage-slot": "" }), bell: createElement("span", { "data-bell-slot": "" }), ...over,
 });
@@ -68,8 +68,8 @@ describe("the menu covers the bar (T237)", () => {
 });
 
 describe("everything the bar holds is a row (T237)", () => {
-  it("main: the bar's row, the divider, Projects, Work board, Releases, Metrics, Usage, Notifications, Theme, Version", () => {
-    expect([...html().matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1])).toEqual(["top", "projects", "work", "releases", "metrics", "usage", "notify", "theme", "version"]);
+  it("main: the bar's row, the divider, Projects, Metrics, Usage, Notifications, Theme, Version", () => {
+    expect([...html().matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1])).toEqual(["top", "projects", "metrics", "usage", "notify", "theme", "version"]);
   });
   it("Usage and Notifications hold the bar's ring and bell, on the right as Theme holds its toggle", () => {
     expect(html()).toMatch(/data-menu-row="usage"[^>]*>[\s\S]*Usage[\s\S]*data-usage-slot/);

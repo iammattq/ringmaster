@@ -1,21 +1,9 @@
-// The stage strip's tooltip (T52): what it says, and where it goes. Pure, so the harness tests cover it; the strip
-// and its tooltip are drawn in faces.tsx.
+// A card's stages in words (T52; the old card's stage strip went with the old shape, T541), checks in plain words (T494),
+// a member's time on its work (D-T334), and where a tooltip goes (RestartPm's). Pure, so the harness tests cover it.
 import type { Progress, Stage } from '../../../core/types';
 
 export const STAGES: Stage[] = ['queued', 'briefed', 'building', 'review', 'checks', 'you', 'merged'];
-export const STAGE_WORD: Record<Stage, string> = { queued: 'Queued', briefed: 'Briefed', building: 'Building', review: 'Review', checks: 'Checks', you: 'For you', merged: 'Merged' };
 export type StageOf = Progress['stages'][string];
-
-/** What each stage means, in one plain line. */
-export const STAGE_MEANS: Record<Stage, string> = {
-  queued: 'In the queue; no one has it yet',
-  briefed: 'Its brief is written; a member starts it next',
-  building: 'A member is building it',
-  review: 'Done; the PM is reviewing it',
-  checks: 'Its pull request’s checks are running',
-  you: 'Waiting on you: a look or a merge',
-  merged: 'Merged; it’s in',
-};
 
 /** A check's name in a sentence: "Test suite" → "test suite"; a name with capitals inside ("CodeRabbit") kept. */
 const inLine = (name: string) => (/[A-Z]/.test(name.slice(1)) ? name : name.charAt(0).toLowerCase() + name.slice(1));
@@ -30,16 +18,6 @@ export function checksWords(s: StageOf): string {
   const c = s.checks, state = checksState(s);
   const names = (state === 'failed' ? c?.failed : state === 'running' ? c?.pending : [])?.map(inLine) ?? [];
   return `Checks ${state}${names.length ? ': ' + names.join(', ') : ''}`;
-}
-
-/** What the stage means now, in one plain line: Checks says how its checks stand, the rest their STAGE_MEANS. */
-export const stageMeans = (s: StageOf): string => checksWords(s) || STAGE_MEANS[s.stage];
-
-/** Building's step in words: "step 2 of 4", "step 2", "none of 3 steps done yet"; '' when nothing is known. */
-export function stepWords(s: StageOf): string {
-  if (s.stage !== 'building') return '';
-  if (s.step) return `step ${s.step}${s.steps ? ` of ${s.steps}` : ''}`;
-  return s.steps ? `none of ${s.steps} steps done yet` : '';
 }
 
 /** A member card's time on its work when its start isn't known (T72): from its now's line, or from the PM's send-back
@@ -61,19 +39,9 @@ export function onItSince(codes: string[], started: { id: string; at?: string }[
   return start ?? sinceOf(since, stages);
 }
 
-/** The tooltip's seven rows, in order: each stage's words and whether it's done, now, or still to come. */
-export function tipRows(s: StageOf): { stage: Stage; text: string; state: 'done' | 'now' | 'later' }[] {
-  const at = STAGES.indexOf(s.stage), step = stepWords(s) || checksState(s);
-  return STAGES.map((x, i) => ({
-    stage: x,
-    text: STAGE_WORD[x] + (i === at && step ? ` · ${step}` : ''),
-    state: i < at ? 'done' : i === at ? 'now' : 'later',
-  }));
-}
-
 type Box = { left: number; top: number; right: number; bottom: number };
 /**
- * Where the tooltip goes, in window pixels: under its strip, lined up with the strip's left edge, `gap` below it; above
+ * Where a tooltip goes, in window pixels: under its anchor, lined up with the anchor's left edge, `gap` below it; above
  * it when there's no room under it and more above; always `margin` inside the window's sides.
  */
 export function placeTip(anchor: Box, tip: { width: number; height: number }, view: { width: number; height: number }, gap = 6, margin = 8) {

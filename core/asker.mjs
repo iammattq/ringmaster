@@ -369,6 +369,10 @@ export const openAsks = (p, now = Date.now()) => {
     && !all.some(r => r.kind === "reply" && r.id === a.id && Date.parse(r.at) >= Date.parse(a.at)));
 };
 const appendAsk = (p, line) => withLock(p, () => { fs.mkdirSync(p.data, { recursive: true }); fs.appendFileSync(asksFile(p), JSON.stringify(line) + "\n"); });
+/** The PM's answer to a card the designer queued and the PM took off unstarted (T571 (c), `ringmaster next unqueue
+ *  --answer`): { at, kind: "answer-card", id: <card>, text: <card's text>, answer }, appended under the lock. The board's
+ *  settle pass (core/board/questions.mjs settleCardAnswers) makes it an answered Ask thread, so it shows like any answer. */
+export const answerCard = (p, id, text, answer, at = new Date().toISOString()) => appendAsk(p, { at, kind: "answer-card", id, text, answer });
 /** The PM's reply to an ask: appended for question `id`, the one open ask (or the one `id` names). Returns "" or why not. */
 export function replyAsk(p, text, id = "", at = new Date().toISOString()) {
   const open = openAsks(p);
@@ -427,6 +431,18 @@ export function takeTasks(p, fn) {
     return r;
   });
 }
+/** Forgets thread `id`'s session (T535, Pick up on a parked idea), under the asker's lock: its next turn starts a fresh
+ *  one, sent what the job gives as `full` (the idea's concept and conclusion, never the old transcript). False when it
+ *  had none. */
+export function dropSession(p, id) {
+  return withLock(p, () => {
+    const all = record(sessionsFile(p));
+    if (!all[id]) return false;
+    const { [id]: _gone, ...rest } = all;
+    writeJson(sessionsFile(p), rest);
+    return true;
+  });
+}
 /** Moves thread `from`'s session to `to` (T442: an Ask thread's to the To do card it made, so the card's chat starts
  *  with the thread), under the asker's lock. False when `from` has none or `to` has one. */
 export function rekeySession(p, from, to) {
@@ -441,7 +457,7 @@ export function rekeySession(p, from, to) {
 
 /**
  * One job, start to end: `job` is { id: the question the answer is for, thread: its thread's first question, text: what
- * a resumed thread is sent, full: what a fresh one is (the thread so far; else text), images, brainstorm }. Resolves the
+ * a resumed thread is sent, full: what a fresh one is (the thread so far; else text), images, brainstorm, since: a session kept before this time isn't resumed (T535), queued: when it was asked (T549) }. Resolves the
  * answer saved, or "" when none could be had. `deps` stubs the call, the clock and the waits for the tests.
  *
  * A card's job (T451: `card` set, its id; `id` and `thread` the same id) is the card chat's: each call is built with the
@@ -459,6 +475,14 @@ export async function answer(p, job, deps = {}) {
   const touch = deps.touch ?? (() => {});
   const images = Array.isArray(job.images) && job.images.length ? `\n\nImages: ${job.images.join(", ")}` : "";
   let kept = threadSession(p, job.thread);
+  // when this job began: a session it starts is kept as of then, not as of its answer, so one begun before a pick-up
+  // and answered after it still reads as older than the pick-up (T535). A job asked before a pick-up can also start
+  // after it (it waited its thread's turn): `queued`, when it was asked, is when it began (T549), so the old chat's
+  // session it starts is older than the pick-up too, and a later seeded turn never resumes it
+  const began = job.queued ? String(job.queued) : now();
+  // a picked-up idea (T535): a session older than the pick-up (`since`) is the old chat's, put back by a turn that was
+  // still running then; this turn starts fresh from `full` instead of resuming it
+  if (kept && job.since && !(String(kept.at) > String(job.since))) kept = null;
   const card = job.card ? String(job.card) : "";
   const model = card ? MODEL.question : kept?.model ?? (job.brainstorm ? MODEL.brainstorm : MODEL.question);
   // a card's turns, summed: cost, time, the first words of the first call, and whether it began the session
@@ -484,7 +508,7 @@ export async function answer(p, job, deps = {}) {
       if (card && r.ok && r.text && !kept) spent.fresh = true;
       if (r.ok && r.text) {
         const session = r.session || a.resume || a.session;
-        if (!kept || kept.session !== session || card) { kept = { session, model, at: now(), ...(card ? { total } : {}) }; keepSession(p, job.thread, session, model, kept.at, card ? { total } : {}); }
+        if (!kept || kept.session !== session || card) { kept = { session, model, at: card ? now() : began, ...(card ? { total } : {}) }; keepSession(p, job.thread, session, model, kept.at, card ? { total } : {}); }
         // a question's session keeps its running total too (T442 round 1): a card it moves to counts only its own spend
         if (!card && Number(r.cost) > 0 && kept.total !== Number(r.cost)) { kept = { ...kept, total: Number(r.cost) }; keepSession(p, job.thread, kept.session, model, kept.at, { total: kept.total }); }
         return r.text;

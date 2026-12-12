@@ -30,6 +30,18 @@
 //            second commit
 // A second save of a slug updates the file: the new text, with the old Changes lines kept above its own (its "created"
 // read as "updated"). The entry gets `saved: { at, rel, file, commit?, branch? }` (or `error`), which the thread shows.
+//
+// Release notes (T536): knowledge/releases/<version>.md and knowledge/releases/index.md, written by `ringmaster release
+// tagged` and `release notes` (core/release.mjs builds the text, core/release-notes.mjs; `saveNotes` here places it).
+// The `releases/` folder holds only those: a concept's slug has no path, so no Save writes there, and CONCEPT_FILE
+// (the concept-only merge) never matches a file in it.
+//   private  <data>/knowledge/releases/, committed as a private concept is
+//   public   D-T536pub (the designer, 2026-12-06): Release is the go for its notes page, as Save is for a concept. The
+//            files go on branch release-notes/<version> (release-notes/backfill for the old ones), committed without
+//            touching any checkout, recorded in <data>/release-notes.json at that head (`notesAt`), then `ringmaster pr
+//            open` where there's a dev repo and `ringmaster merge release-notes/<…>`: no suite before or after, no merge
+//            ask. Only for a branch whose whole diff is notes files of the versions its record names (`notesDiff`):
+//            anything else on it is refused.
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -45,6 +57,11 @@ export const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** A concept's file in a project's repo (public), and its branch. */
 export const CONCEPT_FILE = /^knowledge\/[a-z0-9][a-z0-9-]{0,63}\.md$/;
 export const CONCEPT_BRANCH = /^knowledge\/([a-z0-9][a-z0-9-]{0,63})$/;
+/** A release's notes (T536): the slug the board serves ("releases/v0.38.0", "releases/index"), the file in a public
+ *  project's repo, and the branch a public project's notes merge from (D-T536pub). */
+export const NOTES_SLUG = /^releases\/(index|v\d+\.\d+\.\d+)$/;
+export const NOTES_FILE = /^knowledge\/releases\/(index|v\d+\.\d+\.\d+)\.md$/;
+export const NOTES_BRANCH = /^release-notes\/(v\d+\.\d+\.\d+|backfill)$/;
 /** The longest a concept may be when saved, in characters: the draft is asked for ~1.5k tokens (~6,000 characters);
  *  this leaves room for the designer's edits. */
 export const CONCEPT_MAX = 12_000;
@@ -71,6 +88,45 @@ export function conceptOnly(raw) {
 }
 /** conceptOnly on repo `root`'s diff over `range` (`main...<sha>` for a branch against main: from their merge base). */
 export const conceptDiff = (root, range) => conceptOnly(tryGit(root, "diff", "--raw", "--no-renames", range) ?? "");
+
+/**
+ * D-T536pub: the release notes files a diff changes (knowledge/releases/<version>.md, …/index.md), or [] when it
+ * changes anything else: every line of `git diff --raw --no-renames` one of them, added or changed as a plain file.
+ */
+export function notesOnly(raw) {
+  const lines = String(raw ?? "").split("\n").filter(Boolean);
+  const files = lines.map(l => { const m = /^:\d{6} (\d{6}) [0-9a-f]+(?:\.\.\.)? [0-9a-f]+(?:\.\.\.)? ([AM])\t(.+)$/.exec(l); return m && m[1] === "100644" && NOTES_FILE.test(m[3]) ? m[3] : ""; });
+  return files.length && files.every(Boolean) ? files : [];
+}
+/** <data>/release-notes.json: a public project's notes branches, { <branch>: { commit, versions, at, saved? } }. */
+const notesRecords = (data) => { const r = readJson(path.join(data, "release-notes.json"), {}); return r && typeof r === "object" && !Array.isArray(r) ? r : {}; };
+/**
+ * The notes waiting on branch `branch` at exactly `sha` (D-T536pub: the gate's go, as saveAt is a concept's): its
+ * record from <data>/release-notes.json, or null. `release tagged` and `release notes` write it, for tagged versions only.
+ */
+export function notesAt(data, branch, sha) {
+  if (!NOTES_BRANCH.test(String(branch ?? "")) || !sha) return null;
+  const r = notesRecords(data)[branch];
+  return r && !r.saved && r.commit === sha ? r : null;
+}
+/**
+ * The files notes branch `branch` at `sha` brings onto main in repo `root`, when it is a release-notes merge
+ * (D-T536pub): its record at this head, and a diff of notes files only, each the index or a version its record names.
+ * [] otherwise.
+ */
+export function notesDiff(root, data, branch, sha) {
+  const rec = notesAt(data, branch, sha);
+  if (!rec) return [];
+  const files = notesOnly(tryGit(root, "diff", "--raw", "--no-renames", `main...${sha}`) ?? "");
+  const ok = new Set(["knowledge/releases/index.md", ...(rec.versions ?? []).map(v => `knowledge/releases/${v}.md`)]);
+  return files.every(f => ok.has(f)) ? files : [];
+}
+/** Records notes branch `branch` as on main (its merge, or the save that found it merged). */
+export function markNotesSaved(data, branch, saved) {
+  const all = notesRecords(data);
+  if (!all[branch]) return;
+  writeJson(path.join(data, "release-notes.json"), { ...all, [branch]: { ...all[branch], saved } });
+}
 
 /**
  * The Save waiting on concept branch `branch` at exactly `sha`: [draft id, entry] from <data>/concepts.json, or null.
@@ -203,19 +259,22 @@ const trailer = (p) => (p.config?.commitTrailer ? `\n\n${p.config.commitTrailer}
  *  file the project's repo ignores is never committed (pm-commit.sh's update-index would add it all the same, and it
  *  would be pushed and released). */
 function commitPrivate(p, file, msg, deps) {
+  const files = [file].flat();
   const top = tryGit(p.data, "rev-parse", "--show-toplevel");
   if (!top) return "";
   if (real(top) === real(p.project)) {
-    if (spawnSync("git", ["-C", p.project, "check-ignore", "-q", "--", path.relative(p.project, file)]).status === 0) return "";
-    const r = (deps.spawn ?? spawnSync)(path.join(path.dirname(fileURLToPath(import.meta.url)), "pm-commit.sh"), [msg, path.relative(p.project, file)],
+    const rels = files.map(f => path.relative(p.project, f));
+    if (rels.some(rel => spawnSync("git", ["-C", p.project, "check-ignore", "-q", "--", rel]).status === 0)) return "";
+    const r = (deps.spawn ?? spawnSync)(path.join(path.dirname(fileURLToPath(import.meta.url)), "pm-commit.sh"), [msg, ...rels],
       { cwd: p.project, encoding: "utf8", env: { ...process.env, RINGMASTER_PROJECT: p.project } });
     if (r.status !== 0) throw new Error(`ringmaster commit failed: ${String(r.stderr || r.stdout).trim().split("\n").at(-1)}`);
-    return String(r.stdout).trim().split(" ")[0] ?? "";
+    const said = String(r.stdout).trim();
+    return said === "nothing to commit" ? "" : said.split(" ")[0] ?? "";
   }
-  const rel = path.relative(top, file);
-  git(top, "add", "--", rel);
-  if (tryGit(top, "diff", "--cached", "--quiet", "--", rel) !== null) return "";
-  execFileSync("git", ["-C", top, "commit", "-q", "-m", msg + trailer(p), "--", rel], { stdio: ["ignore", "ignore", "pipe"] });
+  const rels = files.map(f => path.relative(top, f));
+  git(top, "add", "--", ...rels);
+  if (tryGit(top, "diff", "--cached", "--quiet", "--", ...rels) !== null) return "";
+  execFileSync("git", ["-C", top, "commit", "-q", "-m", msg + trailer(p), "--", ...rels], { stdio: ["ignore", "ignore", "pipe"] });
   return git(top, "rev-parse", "--short", "HEAD");
 }
 
@@ -223,25 +282,32 @@ function commitPrivate(p, file, msg, deps) {
  *  without touching a checkout or the index (as pm-commit.sh does). Returns { commit, branch, old: the file's text on
  *  main before }. */
 function commitBranch(p, slug, textFor, msg) {
-  const branch = `knowledge/${slug}`, rel = `knowledge/${slug}.md`;
+  const rel = `knowledge/${slug}.md`;
+  const text = textFor(tryGit(p.project, "show", `main:${rel}`) ?? "");
+  return { ...commitFiles(p, `knowledge/${slug}`, [{ rel, text }], msg), text };
+}
+/** Commits `files` ([{ rel, text }], paths in the repo) on `branch` (from main, or the branch where it is already
+ *  with work main hasn't), without touching a checkout or the index. Returns { commit, sha, branch }: `commit` "" when
+ *  the files are already this text there, `sha` "" when that is main itself. */
+function commitFiles(p, branch, files, msg) {
   // the branch, while it has work main hasn't; else main (a merged branch starts again from main)
   const had = tryGit(p.project, "rev-parse", "--verify", "-q", `refs/heads/${branch}`);
   const main = git(p.project, "rev-parse", "main");
   const base = had && spawnSync("git", ["-C", p.project, "merge-base", "--is-ancestor", had, main]).status !== 0 ? had : main;
-  const old = tryGit(p.project, "show", `main:${rel}`) ?? "";
-  const text = textFor(old);
   const index = path.join(os.tmpdir(), `concept-index-${process.pid}-${Date.now()}`);
   const env = { ...process.env, GIT_INDEX_FILE: index };
   const run = (args, input) => execFileSync("git", ["-C", p.project, ...args], { encoding: "utf8", env, ...(input !== undefined ? { input } : {}) }).trim();
   try {
     run(["read-tree", base]);
-    const blob = run(["hash-object", "-w", "--stdin"], text);
-    run(["update-index", "--add", "--cacheinfo", `100644,${blob},${rel}`]);
+    for (const { rel, text } of files) {
+      const blob = run(["hash-object", "-w", "--stdin"], text);
+      run(["update-index", "--add", "--cacheinfo", `100644,${blob},${rel}`]);
+    }
     const tree = run(["write-tree"]);
-    if (tree === git(p.project, "rev-parse", `${base}^{tree}`)) return { commit: "", sha: base === main ? "" : base, branch, text };
+    if (tree === git(p.project, "rev-parse", `${base}^{tree}`)) return { commit: "", sha: base === main ? "" : base, branch };
     const c = run(["commit-tree", tree, "-p", base], msg + trailer(p));
     git(p.project, "update-ref", `refs/heads/${branch}`, c);
-    return { commit: c.slice(0, 8), sha: c, branch, text };
+    return { commit: c.slice(0, 8), sha: c, branch };
   } finally { fs.rmSync(index, { force: true }); }
 }
 
@@ -291,25 +357,34 @@ export function saveConcept(p, slug, deps = {}) {
   if (!r.sha) { mark({ saved: { at: now(), rel, file: path.join(p.project, rel) }, error: undefined }); return { line: `saved: ${rel} is already this text on main` }; }
   mark({ branch: { at: now(), name: r.branch, commit: r.sha }, error: undefined });
   const out = [`branch: ${r.branch} at ${r.sha.slice(0, 10)}: ${rel}`];
+  const m = openAndMerge(p, r.branch, out, deps);
+  if (m.error) fail(m.error);
+  // the merge marked it saved (merge.mjs concept); recorded here as well, with the same main
+  if (m.merged) mark({ saved: { at: now(), rel, file: path.join(p.project, rel), commit: git(p.project, "rev-parse", "--short=10", "main") }, error: undefined });
+  return { line: out.join("\n") };
+}
+
+/**
+ * A branch whose go is already given (a concept's Save, a release's notes) through the project's normal path: its PR
+ * opened where there's a dev repo, then `ringmaster merge <branch>`, retried while the PR's checks are still to pass
+ * (the scan runs on GitHub). What each step said goes on `out`. Returns { merged: true }, { merged: false } (checks
+ * still to pass after the wait: `out` says what to run) or { error }.
+ */
+function openAndMerge(p, branch, out, deps) {
   const tool = (name, args) => (deps.tool ?? runTool)(p, name, args);
   if (p.config?.devRemote) {
-    const o = tool("pr", ["open", r.branch]);
-    if (o.status !== 0) fail(`ringmaster pr open ${r.branch} failed: ${lastLine(o)}`);
+    const o = tool("pr", ["open", branch]);
+    if (o.status !== 0) return { error: `ringmaster pr open ${branch} failed: ${lastLine(o)}` };
     out.push(...o.out.split("\n").filter(Boolean));
   }
-  // the merge, retried while the PR's checks are still to pass (the scan runs on GitHub)
   const until = Date.now() + (deps.waitMs ?? (Number(process.env.RINGMASTER_CONCEPT_WAIT_MS) >= 0 && process.env.RINGMASTER_CONCEPT_WAIT_MS ? Number(process.env.RINGMASTER_CONCEPT_WAIT_MS) : MERGE_WAIT_MS));
   for (;;) {
-    const m = tool("merge", [r.branch]);
-    if (m.status === 0) {
-      out.push(...m.out.split("\n").filter(Boolean));
-      // the merge marked it saved (merge.mjs concept); recorded here as well, with the same main
-      mark({ saved: { at: now(), rel, file: path.join(p.project, rel), commit: git(p.project, "rev-parse", "--short=10", "main") }, error: undefined });
-      return { line: out.join("\n") };
-    }
+    const m = tool("merge", [branch]);
+    if (m.status === 0) { out.push(...m.out.split("\n").filter(Boolean)); return { merged: true }; }
     if (!/checks still to pass/.test(m.out) || Date.now() >= until) {
-      if (/checks still to pass/.test(m.out)) return { line: [...out, `merge: ${lastLine(m)}; run ringmaster merge ${r.branch} once they pass: the merge marks it saved`].join("\n") };
-      fail(`ringmaster merge ${r.branch} stopped: ${lastLine(m)}`);
+      if (!/checks still to pass/.test(m.out)) return { error: `ringmaster merge ${branch} stopped: ${lastLine(m)}` };
+      out.push(`merge: ${lastLine(m)}; run ringmaster merge ${branch} once they pass: the merge marks it saved`);
+      return { merged: false };
     }
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, deps.pollMs ?? 20_000);
   }
@@ -319,11 +394,24 @@ export function saveConcept(p, slug, deps = {}) {
  *  (RINGMASTER_CONCEPT_WAIT_MS sets it, for tests). */
 const MERGE_WAIT_MS = 5 * 60_000;
 const lastLine = (r) => r.out.trim().split("\n").pop() ?? "";
-/** `ringmaster <name> <args>` (core/<name>.mjs) on project `p`: { status, out } (stdout and stderr together). */
+/** `ringmaster <name> <args>` (core/<name>.mjs) on project `p`: { status, out } (stdout and stderr together). A `merge`
+ *  runs under the project's merge lock, as `ringmaster merge` (bin/ringmaster) and the landing queue (core/suite.mjs)
+ *  run theirs, so it never runs beside one of them (T542): a lock still busy after the wait (RINGMASTER_LOCK_WAIT
+ *  seconds, 120 unless set) is status 75 with one plain line, and nothing merged. */
 function runTool(p, name, args) {
-  const r = spawnSync("node", [path.join(path.dirname(fileURLToPath(import.meta.url)), `${name}.mjs`), ...args], { encoding: "utf8", env: { ...process.env, RINGMASTER_PROJECT: p.project }, cwd: p.project });
-  return { status: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  const node = ["node", path.join(path.dirname(fileURLToPath(import.meta.url)), `${name}.mjs`), ...args];
+  const opts = { encoding: "utf8", env: { ...process.env, RINGMASTER_PROJECT: p.project }, cwd: p.project };
+  if (name !== "merge") return ran(spawnSync(node[0], node.slice(1), opts));
+  const state = stateOf(p), wait = process.env.RINGMASTER_LOCK_WAIT || "120";
+  fs.mkdirSync(state, { recursive: true });
+  const r = spawnSync("flock", ["-w", wait, "-E", "75", `${state}/merge.lock`, ...node], opts);
+  if (r.status === 75) return { status: 75, out: `the merge lock was busy for ${wait === "120" ? "2 minutes" : `${wait}s`} (another merge or the landing queue held it): nothing was merged; run it again` };
+  return ran(r);
 }
+const ran = (r) => ({ status: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` });
+/** The state folder project `p`'s own tools use (core/paths.mjs STATE, as a child started with RINGMASTER_PROJECT set
+ *  to it reads it): where its merge.lock is. */
+const stateOf = (p) => (process.env.RINGMASTER_STATE || `${os.homedir()}/.local/state/ringmaster/${p.name || "_"}`).replace(/\/+$/, "");
 
 /** Whether `file` exists as anything but a plain file (a symlink, a folder): absent is fine. */
 const notPlain = (file) => { try { return !fs.lstatSync(file).isFile(); } catch { return false; } };
@@ -343,6 +431,73 @@ export function conceptFile(p, slug) {
     // inside <project or data>/knowledge itself, not wherever a linked folder points
     return path.dirname(fs.realpathSync(f)) === path.join(fs.realpathSync(path.dirname(dir)), path.basename(dir)) ? f : "";
   } catch { return ""; }
+}
+
+/** The file a release's notes open from (T536; the board's /api/knowledge): <knowledge dir>/releases/<version>.md or
+ *  …/releases/index.md for slug "releases/<version>" or "releases/index", or "" (any other path under the folder, no
+ *  file, or not a plain file inside a plain releases folder: a link is never followed). */
+export function notesFile(p, slug) {
+  const m = NOTES_SLUG.exec(String(slug ?? ""));
+  if (!m) return "";
+  const { dir, error } = knowledgeOf(p);
+  if (error && !dir) return "";
+  const sub = path.join(dir, "releases"), f = path.join(sub, `${m[1]}.md`);
+  try {
+    if (linkedDir(dir) || linkedDir(sub) || !fs.lstatSync(f).isFile()) return "";
+    return path.dirname(fs.realpathSync(f)) === path.join(fs.realpathSync(path.dirname(dir)), path.basename(dir), "releases") ? f : "";
+  } catch { return ""; }
+}
+/** What the board's /api/knowledge serves for `slug`: a concept (a slug, no path) or a release's notes. */
+export const knowledgeFile = (p, slug) => conceptFile(p, slug) || notesFile(p, slug);
+/** The slug version `version`'s notes open by ("releases/v0.38.0") when their file is there to serve, else "". */
+export const releaseNotes = (p, version) => (notesFile(p, `releases/${version}`) ? `releases/${version}` : "");
+/** The versions that have a notes file: in the data folder (private), or on main (public: what a notes branch starts
+ *  from, whatever a checkout holds). */
+export function notedVersions(p) {
+  const { mode, dir } = knowledgeOf(p);
+  let names = [];
+  if (mode === "public") names = (tryGit(p.project, "ls-tree", "--name-only", "main", "knowledge/releases/") ?? "").split("\n").map(n => path.basename(n));
+  else if (dir) { try { names = fs.readdirSync(path.join(dir, "releases")); } catch {} }
+  return names.map(n => /^(v\d+\.\d+\.\d+)\.md$/.exec(n)?.[1]).filter(Boolean);
+}
+
+/**
+ * Release notes files placed where the project keeps its knowledge (T536). `files`: [{ name, text }] with name
+ * "<version>.md" or "index.md"; `versions`: the tagged versions they are for; `msg`: the commit's subject.
+ * Private: written under <data>/knowledge/releases/ and committed as a private concept is. Public (D-T536pub): on
+ * branch release-notes/<version> (one version) or release-notes/backfill, recorded as the go at that head, its PR
+ * opened where there's a dev repo, then merged with no suite. Returns { mode, files: [paths], commit, lines: [what it
+ * did] }; throws with why not.
+ */
+export function saveNotes(p, files, { versions, msg }, deps = {}) {
+  const where = knowledgeOf(p);
+  if (where.error) throw new Error(where.error);
+  const bad = files.find(f => !NOTES_FILE.test(`knowledge/releases/${f.name}`));
+  if (bad) throw new Error(`${JSON.stringify(bad.name)} isn't a release's notes file (<version>.md or index.md)`);
+  if (where.mode === "private") {
+    const sub = path.join(where.dir, "releases");
+    for (const d of [where.dir, sub]) if (linkedDir(d)) throw new Error(`${d} isn't a plain folder (a link or a file): move it away, then run it again`);
+    const paths = files.map(f => path.join(sub, f.name));
+    const linked = paths.find(notPlain);
+    if (linked) throw new Error(`${linked} isn't a plain file (a link or a folder): move it away, then run it again`);
+    fs.mkdirSync(sub, { recursive: true });
+    files.forEach((f, i) => fs.writeFileSync(paths[i], f.text));
+    const commit = commitPrivate(p, paths, msg, deps);
+    return { mode: "private", files: paths, commit, lines: [`notes: ${sub}${commit ? `, commit ${commit}` : " (nothing new to commit)"}`] };
+  }
+  // public (D-T536pub): Release is the go for its notes page, as Save is for a concept
+  const now = deps.now ?? (() => new Date().toISOString());
+  const branch = `release-notes/${versions.length === 1 ? versions[0] : "backfill"}`;
+  const rels = files.map(f => `knowledge/releases/${f.name}`), paths = rels.map(r => path.join(p.project, r));
+  const r = commitFiles(p, branch, files.map((f, i) => ({ rel: rels[i], text: f.text })), msg);
+  if (!r.sha) return { mode: "public", files: paths, commit: "", lines: [`notes: already this text on main (${rels.length === 1 ? rels[0] : "knowledge/releases/"})`] };
+  const file = path.join(p.data, "release-notes.json"), all = notesRecords(p.data);
+  writeJson(file, { ...all, [branch]: { commit: r.sha, versions, at: now() } });
+  const out = [`branch: ${branch} at ${r.sha.slice(0, 10)}: ${rels.length} notes file${rels.length === 1 ? "" : "s"}`];
+  const m = openAndMerge(p, branch, out, deps);
+  if (m.error) throw new Error(m.error);
+  if (m.merged) markNotesSaved(p.data, branch, { at: now(), commit: git(p.project, "rev-parse", "--short=10", "main") });
+  return { mode: "public", files: paths, commit: r.sha.slice(0, 10), lines: out };
 }
 
 /** Project `name`'s paths, from the machine's registered projects. */

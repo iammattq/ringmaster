@@ -85,6 +85,8 @@
 #                                 --as renames it; --tier sets its tier once (T104: S small, V a look, L logic, H harness)
 #   ringmaster reviewed <branch> <head> [--drop <ID>]…   the PM's reviewer passed a branch at that head: an S branch merges on it; a card sent back from the landing queue lands on its fix's head with it (core/reviewed.mjs)
 #   ringmaster suite status       the landing queue (T517): the cards waiting to land, and its last round (core/suite.mjs)
+#   ringmaster suite log [--days n] [--json]   the landing queue's own log (T531): per day, cards landed, go to main,
+#                                 whole runs per card, rounds by outcome, minutes waited on each thing; the spec's limits beside them
 #   ringmaster land <ID> --direct the designer's escape hatch: a queued card merges now, without the whole suite;
 #                                 refused from the PM's session and from members' (core/merge.mjs)
 #   ringmaster next hold <n|id> "<reason>" | unhold <n|id>   why a queued item can't start yet (shown on its card); the PM guard wants one on every unstarted item

@@ -13,13 +13,12 @@
 //   - the add menu's New idea opens its form (T259; was the + on Ideas' head)
 // Captures into <out>: full page and the strip crop per width and mode (before's too, given <before's dist>); each
 // column's phone head beside desktop's head (head-<column>-<mode>.png); the paging in motion, a frame every ~70 ms of a
-// pill tap and of a swipe (motion-*/); the Releases page (releases-<w>-<mode>.png). PASS/FAIL into <out>/results.txt.
+// pill tap and of a swipe (motion-*/) (the Releases page went with the old shape, T541). PASS/FAIL into <out>/results.txt.
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd, closeAdd, isOpen, FIELD } from './add-menu.mjs';
-import { openRail } from './rail.mjs';
 
 const out = path.resolve(process.argv[2] ?? 't109-out'), dist = path.resolve(process.argv[3] ?? 'dist-sample');
 const beforeDist = process.argv[4] ? path.resolve(process.argv[4]) : null;
@@ -76,7 +75,6 @@ const film = async (p, dir, act, ms = 900) => {
 };
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
-openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 const after = await serve(dist), before = beforeDist ? await serve(beforeDist) : null;
 try {
   // desktop's heads, the reference
@@ -155,19 +153,11 @@ try {
       check(`${tag}: a swipe pages to Queued`, (await pills(p)).pills[1].current);
     }
 
-    // the add menu's New idea opens its form (T259; was the + on Ideas' head and its Add idea dialog)
-    await pill(p, 'Ideas').tap(); await pause(1000);
-    const form = await openAdd(p, 'idea', l => l.tap());
-    check(`${tag}: the add menu's New idea opens its form`, await isOpen(p) && await form.locator(FIELD.idea).isVisible());
+    // the + window opens on Task (T259; its Idea tab went with the old shape, T541)
+    const form = await openAdd(p, 'task', l => l.tap());
+    check(`${tag}: the + window opens its Task form`, await isOpen(p) && await form.locator(FIELD.task).isVisible());
     await closeAdd(p);
 
-    // the Releases page: no pills, its "← Work board" link (PM: OK)
-    await p.getByRole('button', { name: 'More' }).tap(); await pause(400);
-    await p.getByText('Releases', { exact: true }).first().tap(); await pause(1000);
-    check(`${tag}: the Releases page has no pills and keeps "← Work board"`, (await p.locator('[data-pill]').count()) === 0 && await p.getByRole('button', { name: '← Work board' }).isVisible());
-    await p.screenshot({ path: `${out}/releases-${w}-${mode}.png` });
-    await p.getByRole('button', { name: '← Work board' }).tap(); await pause(1000);
-    check(`${tag}: back from Releases, the pills and columns return`, (await p.locator('[data-pill]').count()) === 3);
     await ctx.close();
   }
 } finally { await b.close(); after.server.close(); before?.server.close(); }

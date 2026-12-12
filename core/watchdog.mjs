@@ -61,7 +61,12 @@
 // The designer's answers left unrung 5 minutes (T124): one alarm, W-unrung, until each rings or is answered.
 //
 // A merge PR whose checks passed 30 minutes ago with no decide or look on the queue naming its branch (T387): one alarm
-// per branch, W-pr-<branch>, "<card>: checks passed over 30 min ago, nothing on the designer's board".
+// per branch, W-pr-<branch>, "<card>: checks passed over 30 min ago, nothing on the designer's board". The PM's alone
+// (T571, D-idlewait3): kept in watch.json's `pm`, not `runs`, so the designer's board never shows one and it has no Not
+// now; the check-in rings it and the PM's Stop guard refuses every stop while it stands. Not for a branch in the landing
+// queue (held-merges.json): its go is given. While one stands and the PM has ended no turn for PM_IDLE_MIN minutes
+// (STATE/pm-turn.json's end, the Stop guard's stamp), the designer gets one item, W-pm-idle, "The PM isn't responding",
+// naming the cards it sits on: one per spell (its Not now key is the last turn's end), gone once the PM's next turn ends.
 //
 // A member's Bash-tool shell waiting over an hour (until-loops, tail -f) is named once under its card (T117,
 // sessions.mjs flagShells).
@@ -104,7 +109,7 @@ import { PM_LAPSED, asks, callText, cut, pendingCall, pendingUse, pruneDead } fr
 import { watchMain } from "./notices.mjs";
 import { briefCodes, leadingCodes } from "./board/progress.mjs";
 import { unrungAnswers, unrungItem } from "./doorbell-check.mjs";
-import { backTimes, commitTime, readPrs, sentBackBranches, stuckPrItems } from "./pr.mjs";
+import { backTimes, commitTime, pmIdleItem, readPrs, sentBackBranches, stuckPrItems } from "./pr.mjs";
 import { alarmEnds, alarmType, append, boardHandovers, incident, readEvents, watchIncidents } from "./metrics-events.mjs";
 import { releasesFor, warningRun, WARNING_ID } from "./release.mjs";
 import { laptopLoad, pinnedItem, topProcs, twoInARow } from "./load.mjs";
@@ -439,15 +444,20 @@ if (pcDownItem()) {
 
 // Finished work nobody was shown (T387, pr.mjs stuckPrItems): a merge PR passed 30 minutes ago and no decide or look on
 // the queue names its branch. One alarm per branch, rung by the check-in like the others. Not for work back with its
-// member (T428): a card in Building, or a head sent back after it was made.
+// member (T428): a card in Building, or a head sent back after it was made. The PM's own (T571, above): in watch.json's `pm`.
+const pmRuns = [];
 try {
   const inboxes = {};
   for (const f of (() => { try { return fs.readdirSync(INBOX); } catch { return []; } })()) {
     if (!f.endsWith(".jsonl")) continue;
     inboxes[f.slice(0, -6)] = fs.readFileSync(`${INBOX}/${f}`, "utf8").split("\n").map(l => { try { return l ? JSON.parse(l) : null; } catch { return null; } }).filter(Boolean);
   }
-  runs.push(...stuckPrItems(readPrs(), readJson(QUEUE, {}), now, { building: sentBackBranches(inboxes), backAt: backTimes(readEvents(DATA)), headAt: commitTime }));
+  const landing = new Set([].concat(readJson(`${STATE}/held-merges.json`, []) ?? []).map(h => h?.branch).filter(Boolean));
+  const events = readEvents(DATA);
+  pmRuns.push(...stuckPrItems(readPrs(), readJson(QUEUE, {}), now, { building: sentBackBranches(inboxes), backAt: backTimes(events), headAt: commitTime, landing, answered: events }));
 } catch (e) { console.error("watchdog: passed PRs not read:", e); }
+// The PM sitting on them with no turn (T571, above)
+{ const item = pmIdleItem(pmRuns, readJson(`${STATE}/pm-turn.json`, {}), now); if (item) runs.push(item); }
 
 // The project's own watches (config `extraWatch`): scripts run each tick from the project's root, each printing run items
 // for the board, one JSON object a line ({ id, title, what, commands }), nothing when all is well. A script that fails
@@ -506,7 +516,7 @@ if (!dry && SEES) {
 if (!dry && SEES) {
   try {
     const file = `${STATE}/alarms.json`, p = projectPaths(PROJECT);
-    const active = [...all, ...contextRuns(STATE)].map(r => ({ id: r.id, type: alarmType(r.id, memberAlarms.has(r.id)) }));
+    const active = [...all, ...pmRuns, ...contextRuns(STATE)].map(r => ({ id: r.id, type: alarmType(r.id, memberAlarms.has(r.id)) }));
     try { if (warningRun(releasesFor(p), null)) active.push({ id: WARNING_ID, type: alarmType(WARNING_ID) }); } catch { /* no release state: no warning */ }
     const bellLines = () => [p.bell, `${STATE}/bell.jsonl`].flatMap(f => { try { return fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } });
     const { ends, keep } = alarmEnds(readJson(file, {}), active, bellLines, new Date(now).toISOString());
@@ -520,7 +530,7 @@ if (!dry && SEES) {
 // each card's Codex runs and the usage limit while it holds (T195): the card reads "Codex 1 of 3" or the limit's reset
 let codex;
 try { codex = codexSummary({ now }); } catch (e) { console.error("watchdog: codex runs not read:", e); }
-const watch = { at: localIso(new Date(now)), people, runs: notDismissed(all, still), agents, builds, slots: SEES ? heldSlots(heavyJobs, memberOf) : Array.isArray(last.slots) ? last.slots : [], ...(codex && (Object.keys(codex.cards).length || codex.limit) ? { codex } : {}), ...(blindSince ? { blindSince } : {}) };
+const watch = { at: localIso(new Date(now)), people, runs: notDismissed(all, still), ...(pmRuns.length ? { pm: pmRuns } : {}), agents, builds, slots: SEES ? heldSlots(heavyJobs, memberOf) : Array.isArray(last.slots) ? last.slots : [], ...(codex && (Object.keys(codex.cards).length || codex.limit) ? { codex } : {}), ...(blindSince ? { blindSince } : {}) };
 if (dry) console.log(JSON.stringify(watch, null, 2));
 else writeJson(WATCH, watch);
 

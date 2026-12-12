@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { recOption } from "../core/board/rec.mjs";
 import { recOption as ledgerRecOption } from "../core/ledger.mjs";
 import { ItemBody, type Item } from "../board/src/items";
-import { BrainstormMakes, QuestionActions } from "../board/src/ly1/QuestionActions";
+import { QuestionActions } from "../board/src/ly1/QuestionActions";
 import { QuestionThread, ReplyBox, taskOptionOf } from "../board/src/ly1/QuestionThread";
 import { AnswerLetters, AnswerOptions, LetterButtons, OptionList, asksToMakeTask, letterOf, optionReply, parseOptions } from "../board/src/options";
 
@@ -192,15 +192,12 @@ describe("an answer's options read as replies, apart from Make a task (T429)", (
     chips[1].props.onClick();
     expect(respond).toHaveBeenLastCalledWith("b. " + OPTS[1]);
   });
-  it("a Q483-shaped brainstorm: its last answer's options and, ruled off under them, Make a task", () => {
+  // the brainstorm's Makes ruled off under each answer (BrainstormMakes) went with the old Brainstorm dialog (T541): its
+  // Make a task is the idea's chat's (T538, t538-idea-chat.test.ts)
+  it("a Q483-shaped brainstorm: its last answer's options read as replies", () => {
     const q = { id: "Q60", brainstorm: true, at: "2026-12-04T23:38:00Z", text: "the hunt?", answer: { at: "2026-12-04T23:39:00Z", text: ANSWER } } as never;
     const thread = renderToStaticMarkup(createElement(QuestionThread, { q, respond: noop }));
     expect(thread).toContain("Reply with one of these");
-    const m = { key: "Q60-answer", from: "pm", at: "t", text: ANSWER, of: q } as never;
-    const makes = renderToStaticMarkup(createElement(BrainstormMakes, { m, q, cardOf: () => undefined, onOpenIdea: noop, makeIdea: noop, makeTask: noop, makeStudy: noop }));
-    expect(makes).toContain(">Make a task<");
-    expect(makes).toMatch(/data-brainstorm-makes="Q60"/);
-    expect(makes).toContain("border-t");
   });
   it("a plain question ending in Options keeps Make a task beside the Reply with letters", () => {
     const q = { id: "Q65", at: "t", text: "T51?", answer: { at: "t", text: ANSWER } } as never;
@@ -294,14 +291,12 @@ describe("an option asking to make a task presses Make a task (T429, D-T429opt)"
     expect(taskOptionOf({ ...(pq as object), writingTask: "t" } as never, make)!.writing).toBe("task");
     expect(taskOptionOf(pq)).toBeUndefined();
   });
-  it("in the thread and the foot: Q483's option a goes to the same Make a task the button uses", () => {
+  it("in the thread and an Ask's foot: Q483's option a goes to the same Make a task the button uses", () => {
     const makeTask = vi.fn();
     const q = { id: "Q60", brainstorm: true, at: "t", text: "hunt?", answer: { at: "t", text: ANSWER } } as never;
     const thread = renderToStaticMarkup(createElement(QuestionThread, { q, respond: () => {}, makeTask }));
     expect(thread).toMatch(/data-option-row="a"[^>]*data-makes-task/);
     const noop = () => {};
-    const el = createElement(QuestionActions, { q, onOpenIdea: noop, archive: noop, unarchive: noop, dismiss: noop, makeIdea: noop, makeTask, makeStudy: noop, respond: async () => true });
-    expect(renderToStaticMarkup(el)).toContain("data-letter-makes-task");
     // the plain question's foot: its chip calls the same makeTask the Make a task button calls (no answer id)
     const pq = { id: "Q65", at: "t", text: "T51?", answer: { at: "t", text: ANSWER } } as never;
     const pel = createElement(QuestionActions, { q: pq, onOpenIdea: noop, archive: noop, unarchive: noop, dismiss: noop, makeIdea: noop, makeTask, makeStudy: noop, respond: async () => true });

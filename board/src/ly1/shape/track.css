@@ -1,0 +1,51 @@
+/* Where it is (T539; shape/Track.tsx): the idea's seven stages. The prototype's grey box → the board: its rail dots
+   are the status rings (.ic.st), its items the folded Ask line's row (.ask-row), its tan "needs you" the board's amber
+   as text and glyph (D-amber), never a fill. */
+.rmb .track { display: flex; flex-direction: column; padding: var(--spacing-2xs) var(--spacing-2xs) 0; }
+.rmb .track-none { margin: 0; padding: var(--spacing-xs) var(--spacing-2xs); font-size: 0.8125rem; color: var(--color-text-muted); }
+
+/* the head's note (the column's head, at its right): the idea's badge, muted; amber when it waits on the designer */
+.rmb .track-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--rm-2xs); font-weight: 400; color: var(--color-text-muted); }
+.rmb .track-note.you { color: var(--rm-amber); }
+
+/* a stage: a 22 px gutter with its ring, then its name and its items; 44 px at least, 14 px under its last item */
+.rmb .track-stage { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 0.625rem; min-height: 44px; }
+.rmb .track-rail { display: flex; flex-direction: column; align-items: center; }
+/* the ring sits on the name's line (a 21 px line, a 14 px ring) */
+.rmb .track-rail > .ic.st { flex: none; margin: 3.5px 0; }
+/* the line joining the rings: 2 px, subtle, none after Done */
+.rmb .track-rail > i { flex: 1; width: 2px; border-radius: 1px; background: var(--color-border-subtle); }
+html:not(.dark) .rmb .track-rail > i { background: var(--color-border-default); }
+.rmb .track-stage:last-child .track-rail > i { display: none; }
+.rmb .track-body { display: flex; min-width: 0; flex-direction: column; gap: 0.375rem; padding-bottom: 14px; }
+.rmb .track-name { display: flex; align-items: baseline; gap: 0.5rem; margin: 0; font-size: 0.875rem; line-height: 1.5; font-weight: 600; color: var(--color-text-default); }
+.rmb .track-stage[data-glyph='todo'] .track-name { color: var(--color-text-muted); }
+.rmb .track-you { font-size: var(--rm-2xs); font-weight: 400; color: var(--rm-amber); }
+
+/* an item: one line, its words at the left (cut), its live line at the right (whole, muted, smaller) */
+.rmb .track-item { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; min-width: 0; font: inherit; font-size: 0.8125rem; line-height: 1.5;
+  white-space: nowrap; -webkit-touch-callout: none;
+  animation: rm-rise var(--rm-arrival) var(--rm-ease-spring) both, rm-fade var(--rm-travel) var(--rm-ease-out) both; animation-delay: calc(var(--i, 0) * var(--rm-stagger)); }
+.rmb .track-item .track-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rmb .track-item .track-live { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; font-size: var(--rm-2xs); color: var(--color-text-muted); }
+.rmb .track-item .track-live.you { color: var(--rm-amber); }
+/* an item that opens nothing is no button: no pointer, no hover */
+.rmb .track-item[data-plain] { cursor: default; background-image: none; color: var(--color-text-secondary); }
+/* held down on a touch screen (or asked for): the whole of it, wrapped */
+.rmb .track-item.full { display: block; white-space: normal; overflow-wrap: anywhere; }
+.rmb .track-item.full .track-words { overflow: visible; }
+.rmb .track-item.full .track-live { display: block; max-width: none; overflow: visible; white-space: normal; }
+
+/* the phone: the whole row is the target, 44 px at least */
+@media (max-width: 767px) {
+  .rmb .track-item { min-height: 44px; align-items: center; }
+}
+
+/* a chip off a card's top line (T539): an item's idea in its dialog's head, a concept's name in a look. The card's
+   `.meta .cat` pill as it is; only the line it sits on differs (inline, its own width) */
+.rmb .idea-meta, .rmb .concept-chip { display: inline-flex; flex: none; justify-content: flex-start; max-width: 100%; }
+
+/* a concept opened over a look (its chip): the look behind is dimmed and the concept has an edge, so the upper dialog
+   reads as upper on a white look too */
+.rmb > .fixed:has(> [role='dialog']) ~ .fixed:has(> [role='dialog'] [data-concept-dialog]) { background: color-mix(in srgb, #000 22%, transparent); }
+.rmb > .fixed:has(> [role='dialog']) ~ .fixed > [role='dialog']:has([data-concept-dialog]) { outline: 1px solid var(--color-border-default); }

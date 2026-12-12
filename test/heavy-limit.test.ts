@@ -6,7 +6,6 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { endedCard, JOB_LIMIT, LIMIT, limitFor, parseArgs, runLines } from "../core/heavy.mjs";
-import { suiteState } from "../core/suite.mjs";
 import { heavyE2E } from "./helpers/heavy-e2e";
 
 const run = (secs: number, o: Record<string, unknown> = {}) => ({ at: "2026-11-29T00:00:00Z", machine: "pc", kind: "suite", label: "t1-suite", cmd: "pnpm test", secs, code: 0, ...o });
@@ -140,13 +139,3 @@ describe("a PC job at its limit, end to end (T360)", () => {
   });
 });
 
-describe("main's suite stopped at its limit (T360)", () => {
-  it("is unrun with its own words, not red; a command's own 124 is still red", () => {
-    const stop = "ringmaster heavy: stopped at its limit of 93 min: 3× the longest of its kind's last 20 runs (31 min). The PC side is stopped and its slot free.";
-    expect(suiteState(124, stop)).toEqual({ state: "unrun", why: "was stopped at its limit of 93 min" });
-    expect(suiteState(124, "FAIL x.test.ts")).toEqual({ state: "red" });
-    expect(suiteState(1, stop)).toEqual({ state: "red" });
-    expect(suiteState(0, "")).toEqual({ state: "green" });
-    expect(suiteState(1, "ringmaster heavy: asked for the pc, but pc off")).toEqual({ state: "unrun", why: "the PC didn't take it" });
-  });
-});

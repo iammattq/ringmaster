@@ -252,10 +252,18 @@ export function registerRoutine(on: On) {
 // The check-in timer (T85): `ringmaster checkin --ring` at 4, 14, 24… past the hour, from the doorbell; it prints only
 // when the delta has a done, a question, a blocker, a rebase, an alarm or an answer not rung, and only then is the PM
 // woken. A failing check-in rings once, and again only after one has worked.
+// A check-in asked for now (core/pr.mjs's checks watcher writes STATE/checkin-kick.json when a PR's checks end) runs on
+// the first idle poll after its `at` changes, the timer's slots as they were. A kick already there at the start is old news.
 const SLOT = 10 * 60_000, AT = 4 * 60_000
 /** The next check-in time after `now` (ms). */
 export const nextCheckin = (now: number) => Math.floor((now - AT) / SLOT) * SLOT + AT + SLOT
 let due: number | null = null
+/** The kick's `at` last seen ('' for none). */
+let kicked = ''
+async function kickAt($: EngineInterface, p: Paths): Promise<string> {
+  const at = (await readRec<{ at?: unknown }>($, p.kick, {}))?.at
+  return typeof at === 'string' ? at : ''
+}
 /** A failing check-in has rung: kept in $.state so a hot reload of the doorbell (T146) doesn't ring it again. */
 let failing = false
 const KEPT = { plugin: 'ringmaster-doorbell', key: 'routine' } as const
@@ -273,16 +281,18 @@ export async function routineResume($: EngineInterface) {
   // is empty: an old copy's $.state.set still in flight isn't waited for, and one landing after the read below stands
   // in $.state but not in these variables, until this copy's next write replaces it.
   await saving
-  due = null; failing = false; claimed.clear()
+  due = null; kicked = ''; failing = false; claimed.clear()
   const { value } = await $.state.get(KEPT).catch(() => ({ value: undefined }))
   if (value) failing = value.failing
 }
 /** The check-in prompt when one is due and its delta rings, else ''. */
 export async function checkinDue($: EngineInterface, p: Paths): Promise<string> {
   const now = await $.clock.now()
-  if (due === null) { due = nextCheckin(now); return '' }
-  if (now < due) return ''
-  due = nextCheckin(now)
+  const kick = await kickAt($, p)
+  if (due === null) { due = nextCheckin(now); kicked = kick; return '' }
+  if (now < due && kick === kicked) return ''
+  // asked for early, the next slot stays as it was (nextCheckin(now) is `due` again)
+  due = nextCheckin(now); kicked = kick
   let out = '', failed = ''
   try {
     const r = await $.process.run(['node', p.timeout, '-k', '5', '50', p.bin, 'checkin', '--ring'], { cwd: p.project, timeoutMs: 60_000 })

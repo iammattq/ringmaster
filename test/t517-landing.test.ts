@@ -44,8 +44,8 @@ function pc(red: (commit: string, cmd: string) => string[] = () => []) {
   const run = (label: string, cmd: string, commit: string) => {
     calls.push({ label, cmd, commit });
     const failed = red(commit, cmd);
-    if (!failed.length) return { code: 0, text: cmd.split(" ").filter(w => w.endsWith(".test.ts")).map(f => ` ✓ ${f} (1 test)`).join("\n"), stderr: "" };
-    return { code: 1, text: `${failed.map(f => ` FAIL  ${f} > it`).join("\n")}\n Test Files  ${failed.length} failed | 3 passed`, stderr: "" };
+    if (!failed.length) return { state: "green", code: 0, text: cmd.split(" ").filter(w => w.endsWith(".test.ts")).map(f => ` ✓ ${f} (1 test)`).join("\n") };
+    return { state: "red", code: 1, text: `${failed.map(f => ` FAIL  ${f} > it`).join("\n")}\n Test Files  ${failed.length} failed | 3 passed` };
   };
   return { calls, run };
 }
@@ -171,6 +171,63 @@ describe("a round of the runner (T517 steps 2 to 5)", () => {
     expect(landing()).toMatchObject({ cap: 1, last: { split: ["T1", "T2"] } });
   });
 
+  // T530: a run of the round that didn't run to its end (heavy's verdict unrun) ends the round unrun
+  const unrunOn = (label: RegExp, red: (commit: string) => string[]) => {
+    const base = pc((commit) => red(commit));
+    const calls = base.calls;
+    const run = (l: string, cmd: string, commit: string) => (label.test(l) ? (calls.push({ label: l, cmd, commit }), { state: "unrun", taken: true, why: "the link to the PC dropped", code: 76, text: "" }) : base.run(l, cmd, commit));
+    return { calls, run };
+  };
+  const bellText = () => (fs.existsSync(state + "/bell.jsonl") ? fs.readFileSync(state + "/bell.jsonl", "utf8") : "");
+
+  it("a culprit run that didn't run to its end ends the round unrun: no card counted innocent, none sent back (T530)", async () => {
+    const a = card(`a${n}`, "T1", "b1.txt"), b = card(`b${n}`, "T2", "b2.txt");
+    queue([a, b]);
+    const { calls, run } = unrunOn(/T2 alone/, commit => (has(commit, "b2.txt") ? ["test/x.test.ts"] : []));
+    let ffd = false;
+    expect(await S.round(quiet, { checkOf: ok, run, ff: () => { ffd = true; return { ok: true }; } })).toBe(false);
+    expect(calls.map(c => c.label)).toEqual(["landing T1, T2", "landing rerun T1, T2", "landing T1 alone", "landing T2 alone"]);
+    expect(ffd).toBe(false);
+    expect(held().map((h: { back?: object }) => h.back)).toEqual([undefined, undefined]);
+    expect(landing().last).toMatchObject({ landed: [], back: [], waiting: ["T1", "T2"], why: "T2's own run didn't run: the link to the PC dropped" });
+    expect(bellText()).not.toContain("didn't land");
+  });
+
+  it("a rerun that didn't run to its end ends the round unrun: a one-card batch isn't sent back (T530)", async () => {
+    const a = card(`a${n}`, "T1", "b1.txt");
+    queue([a]);
+    const { calls, run } = unrunOn(/rerun/, () => ["test/x.test.ts"]);
+    expect(await S.round(quiet, { checkOf: ok, run, ff: () => { throw new Error("no"); } })).toBe(false);
+    expect(calls.map(c => c.label)).toEqual(["landing T1", "landing rerun T1"]);
+    expect(held()[0].back).toBeUndefined();
+    expect(landing().last).toMatchObject({ landed: [], back: [], why: "the rerun of the failed files didn't run: the link to the PC dropped" });
+    expect(bellText()).toBe("");
+    // the whole suite ran both times, yet the rerun never did: the second round still rings (self-review, T530)
+    expect(await S.round(quiet, { checkOf: ok, run, ff: () => { throw new Error("no"); } })).toBe(false);
+    expect(bellText().match(/twice in a row/g)).toHaveLength(1);
+    expect(bellText()).toContain("the rerun of the failed files didn't run");
+    expect(held()[0]).toMatchObject({ unrun: { n: 2, rung: true } });
+  });
+
+  it("unrun twice in a row at the same head rings the PM once; a run that ran starts the count over (T530)", async () => {
+    const a = card(`a${n}`, "T1", "b1.txt");
+    queue([a]);
+    const unrun = () => ({ state: "unrun", taken: true, why: "the PC side ended (exit 7) without the command's end", code: 7, text: "" });
+    const ff = () => { throw new Error("no"); };
+    await S.round(quiet, { checkOf: ok, run: unrun, ff });
+    expect(bellText()).toBe("");
+    await S.round(quiet, { checkOf: ok, run: unrun, ff });
+    expect(bellText().match(/twice in a row/g)).toHaveLength(1);
+    expect(bellText()).toContain("the whole suite didn't run: the PC side ended (exit 7)");
+    await S.round(quiet, { checkOf: ok, run: unrun, ff });
+    expect(bellText().match(/twice in a row/g)).toHaveLength(1);
+    expect(held()[0]).toMatchObject({ unrun: { head: git("rev-parse", a.branch), n: 3, rung: true } });
+    expect(held()[0].back).toBeUndefined();
+    // a red run in between: the count starts over
+    await S.round(quiet, { checkOf: ok, run: pc(() => ["test/x.test.ts"]).run, ff });
+    expect(held()[0].unrun).toBeUndefined();
+  });
+
   it("a card whose checks still run waits; one whose PR checks failed goes back; a refused guard leaves the queue", async () => {
     const a = card(`a${n}`, "T1", "b1.txt"), b = card(`b${n}`, "T2", "b2.txt"), c = card(`c${n}`, "T3", "b3.txt");
     queue([a, b, c]);
@@ -182,13 +239,84 @@ describe("a round of the runner (T517 steps 2 to 5)", () => {
     expect(fs.readFileSync(state + "/bell.jsonl", "utf8")).toContain("left the landing queue: its merge's guard refuses it now: guard: the designer changed the answer");
   });
 
-  it("unrun (the PC didn't take it): nothing lands, the cards stay queued", async () => {
+  it("a pass is kept for the command that passed: the same code under a changed suite command runs again (T526)", async () => {
     const a = card(`a${n}`, "T1", "b1.txt");
     queue([a]);
-    const run = () => ({ code: 1, text: "", stderr: "ringmaster heavy: asked for the pc, but pc off" });
-    expect(await S.round(quiet, { checkOf: ok, run, ff: () => { throw new Error("no"); } })).toBe(false);
+    const { calls, run } = pc();
+    const ff = () => ({ ok: true });
+    await S.round(quiet, { checkOf: ok, run, ff, cmd: "pnpm lint && pnpm test" });
+    expect(calls.map(c => c.cmd)).toEqual(["pnpm lint && pnpm test"]);
+    // the same code and command (the fake ff moved nothing): no second run
+    await S.round(quiet, { checkOf: ok, run, ff, cmd: "pnpm lint && pnpm test" });
+    expect(calls).toHaveLength(1);
+    // the suite command changed: the old pass doesn't stand for it
+    await S.round(quiet, { checkOf: ok, run, ff, cmd: "pnpm lint && pnpm test:all" });
+    expect(calls.map(c => c.cmd)).toEqual(["pnpm lint && pnpm test", "pnpm lint && pnpm test:all"]);
+    // and both passes are kept, each for its own command
+    const fp = S.fingerprint(git("rev-parse", "refs/landing/tip"));
+    expect(S.hasPassed(fp, "pnpm lint && pnpm test")).toBe(true);
+    expect(S.hasPassed(fp, "pnpm lint && pnpm test:all")).toBe(true);
+    expect(S.hasPassed(fp, "pnpm test")).toBe(false);
+    expect(S.hasPassed(fp)).toBe(false); // the config's own command ("true") never ran on it
+  });
+
+  it("a pass written before the command was part of the key (a bare fingerprint) stands for no command: that code runs once more", async () => {
+    const a = card(`a${n}`, "T1", "b1.txt");
+    queue([a]);
+    const fp = S.fingerprint(S.chain("main", [{ ...a, ...ok(a) }]).tip);
+    fs.writeFileSync(state + "/landing-passed.json", JSON.stringify([fp]));
+    expect(S.hasPassed(fp)).toBe(false);
+    const { calls, run } = pc();
+    await S.round(quiet, { checkOf: ok, run, ff: () => ({ ok: true }) });
+    expect(calls).toHaveLength(1);
+    expect(S.hasPassed(fp)).toBe(true);
+  });
+
+  it("unrun (the PC didn't take it): nothing lands, the cards stay queued, and no round of it rings (T530 ruling)", async () => {
+    const a = card(`a${n}`, "T1", "b1.txt"), b = card(`b${n}`, "T2", "b2.txt");
+    queue([a, b]);
+    const run = () => ({ state: "unrun", taken: false, why: "the PC didn't take it", code: 75, text: "" });
+    for (let i = 0; i < 3; i++) expect(await S.round(quiet, { checkOf: ok, run, ff: () => { throw new Error("no"); } })).toBe(false);
+    expect(held()).toHaveLength(2);
+    expect(held().map((h: { unrun?: object }) => h.unrun)).toEqual([undefined, undefined]);
+    expect(landing().last).toMatchObject({ landed: [], waiting: ["T1", "T2"] });
+    expect(bellText()).toBe("");
+  });
+});
+
+describe("a release from before T517 leaves the queue alone (T529)", () => {
+  // What that release (38b2de28a3, core/suite.mjs runHeld) picked from held-merges.json to run `ringmaster merge` on:
+  // on green, every entry with no `on` ("held while main was red"); when a PR's checks passed, its `on: "checks"` entry.
+  // It needed `id` too (its readHeld), so the cards here have one.
+  const oldRelease = () => held().filter((h: { branch?: string; id?: string; args?: unknown; on?: string }) => h?.branch && h?.id && Array.isArray(h.args) && (!h.on || h.on === "checks"));
+
+  it("a go's entry isn't one its red hold or its check hold would merge", () => {
+    S.holdMerge({ branch: "t1-x", id: "D-T1m", args: ["t1-x", "D-T1m", "--expect", "Merge"], answers: { "D-T1m": "Merge" }, codes: ["T1"] });
     expect(held()).toHaveLength(1);
-    expect(landing().last).toMatchObject({ landed: [], waiting: ["T1"] });
+    expect(oldRelease()).toEqual([]);
+  });
+
+  it("2026-12-06: a card queued with no mark, main green without it: marked before its suite starts, and never the old route's while it's tested", async () => {
+    const h = { ...card(`p${n}`, "T1", "t1.txt"), id: "D-T1m", args: ["t1-x", "D-T1m", "--expect", "Merge"] };
+    queue([h]);
+    expect(oldRelease()).toHaveLength(1); // the entry as T517 wrote it: the old route would merge it
+    const during: object[][] = [];
+    const run = (label: string, cmd: string, commit: string) => { during.push(oldRelease()); return pc().run(label, cmd, commit); };
+    const landed: string[] = [];
+    await S.round(quiet, { checkOf: ok, run, ff: (batch: { codes: string[] }[]) => { during.push(oldRelease()); landed.push(...batch.flatMap(x => x.codes)); return { ok: true, landed }; } });
+    expect(during).toHaveLength(2); // at the whole suite, then at the fast-forward
+    expect(during).toEqual([[], []]);
+    expect(landed).toEqual(["T1"]); // the landing queue's own route still lands it
+  });
+
+  it("a card sent back keeps the mark, and so does the queue after a later go", async () => {
+    queue([{ ...card(`q${n}`, "T1", "t.test.ts"), id: "D-T1m" }]);
+    await S.round(quiet, { checkOf: ok, run: pc(() => ["t.test.ts"]).run, ff: () => { throw new Error("no"); } });
+    expect(held()[0].back).toBeTruthy();
+    expect(oldRelease()).toEqual([]);
+    queue([{ branch: "old", id: "D-old", args: ["old", "D-old"] }]);
+    S.holdMerge({ branch: "new", id: "D-new", args: ["new", "D-new"] });
+    expect(held().map((x: { on: string }) => x.on)).toEqual(["landing", "landing"]);
   });
 });
 
@@ -213,9 +341,16 @@ describe("the queue's file is never written over (T517 self-review)", () => {
     expect(held().map((h: { branch: string }) => h.branch)).toEqual(["late"]);
   });
 
-  it("a killed run (no exit code) blames no card: unrun", () => {
-    expect(S.suiteState(null, "")).toEqual({ state: "unrun", why: "the run was killed before it finished" });
-    expect(S.suiteState(1, "")).toEqual({ state: "red" });
+});
+
+describe("a landed card whose merge stops partway (T526)", () => {
+  it("names the step that stopped and leaves the rest to the PM; never a second merge or the designer's land --direct", async () => {
+    const { stoppedLine } = await import("../core/merge.mjs");
+    const line = stoppedLine("feature/t50-dock", "0123456789abcdef", "answer: ringmaster answer L-T50 failed: no such item (the merge stands at 0123456789)");
+    expect(line).toBe("land: feature/t50-dock is on main at 0123456789, but its merge stopped at its answer step (answer: ringmaster answer L-T50 failed: no such item (the merge stands at 0123456789)). Its code has landed, so don't merge it again: the PM fixes what stopped that step, then runs it and the steps after it (in the merge's order: answer, done, release, sync, conflict notices, close)");
+    expect(stoppedLine("b", "0123456789ab", "release: ringmaster release plan failed: x (the merge, answer and done line stand)")).toContain("stopped at its release step");
+    expect(stoppedLine("b", "0123456789ab", "Something With No Step")).toContain("stopped at a later step (Something With No Step)");
+    for (const l of [line, stoppedLine("b", "0123456789ab", "x")]) expect(l).not.toMatch(/--direct|by hand|ringmaster land/);
   });
 });
 

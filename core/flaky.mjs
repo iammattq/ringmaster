@@ -39,7 +39,8 @@ const failed = (r) => Number.isInteger(r.code) && r.code > 0 && r.code < 124 && 
 const cmdOf = (c) => String(c ?? "").trim().replace(/^--\s+/, "");
 
 /** The trees in `runs` (heavy's times, oldest first) that passed and failed the whole suite on the PC since `since` (ms)
- *  (only a PC run ran the very tree it records, as core/suite.mjs passedRun):
+ *  (only a PC run ran the very tree it records; since T517 the whole suite runs in the landing queue, core/suite.mjs,
+ *  so these are mostly its runs):
  *  [{ tree, passes, fails }], each list the runs themselves. `cmds`: the project's whole-suite commands. */
 export function flakyTrees(runs, cmds, since) {
   const by = new Map();

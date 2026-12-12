@@ -1,0 +1,166 @@
+{
+ "pool": 4,
+ "recordedAt": "2026-12-07T15:00:00.000Z",
+ "at": "2026-12-07T15:00:00.000Z",
+ "project": {
+  "name": "ideas-empty",
+  "root": "/fixture-ideas-empty"
+ },
+ "projects": [
+  {
+   "name": "ideas-empty",
+   "root": "/fixture-ideas-empty",
+   "waiting": 0,
+   "blocked": 0,
+   "working": false
+  }
+ ],
+ "designer": "Sam",
+ "environments": [
+  {
+   "name": "Local",
+   "url": "http://localhost:5173"
+  },
+  {
+   "name": "Staging",
+   "url": "https://staging.example.com"
+  },
+  {
+   "name": "Live",
+   "url": "https://example.com"
+  }
+ ],
+ "queue": {
+  "updated": "2026-12-07T14:40:00.000Z",
+  "decide": [],
+  "look": [],
+  "run": []
+ },
+ "answers": {},
+ "work": {
+  "updated": "2026-12-07T14:54:00.000Z",
+  "people": [
+   {
+    "who": "PM",
+    "now": "Nothing running",
+    "since": "2026-12-07T14:25:00.000Z",
+    "next": []
+   }
+  ]
+ },
+ "todo": [],
+ "next": [],
+ "questions": [],
+ "ids": {
+  "last": {
+   "T": 0,
+   "Q": 0,
+   "F": 0
+  },
+  "queued": {},
+  "done": {}
+ },
+ "inbox": {},
+ "watch": {
+  "at": "2026-12-07T14:59:00.000Z",
+  "people": {},
+  "runs": [],
+  "agents": [],
+  "builds": 0
+ },
+ "release": null,
+ "sync": {
+  "hash": "a1b2c3d4e5",
+  "ok": true,
+  "at": "2026-01-15T14:56:00.000Z"
+ },
+ "version": "a1b2c3d4e5",
+ "doorbell": {
+  "version": "a1b2c3d4e5",
+  "current": "a1b2c3d4e5",
+  "behind": false
+ },
+ "completed": {
+  "releases": [],
+  "lines": [],
+  "stats": {
+   "releases": 0,
+   "averageGapDays": 5,
+   "unreleased": 0,
+   "placed": 0,
+   "total": 0
+  },
+  "unreleasedTotals": {
+   "tasks": 2,
+   "wallMs": 13620000,
+   "activeMs": 8280000,
+   "tokens": {
+    "input": 953,
+    "output": 219700,
+    "cacheWrite": 720300,
+    "cacheRead": 24350000
+   },
+   "cost": 15.73,
+   "costUnknown": 0
+  },
+  "decisions": [],
+  "unreleasedDecisions": {
+   "with": 0,
+   "against": 0,
+   "own": 0,
+   "none": 0
+  }
+ },
+ "releases": {
+  "latest": null,
+  "count": 0,
+  "lines": [],
+  "versions": [],
+  "targets": {},
+  "next": "v0.1.0",
+  "nextKind": "minor",
+  "cut": null
+ },
+ "pmLog": [],
+ "progress": {
+  "stages": {},
+  "started": [],
+  "members": {}
+ },
+ "holders": {},
+ "stories": {},
+ "categories": {
+  "list": [
+   {
+    "name": "feature",
+    "meaning": "new behaviour"
+   },
+   {
+    "name": "fix",
+    "meaning": "something broken"
+   },
+   {
+    "name": "polish",
+    "meaning": "a visual or motion refinement of something that works"
+   },
+   {
+    "name": "harness",
+    "meaning": "how the team and PM work: core, doorbell, playbook"
+   },
+   {
+    "name": "research",
+    "meaning": "a report, no code"
+   }
+  ],
+  "of": {},
+  "open": []
+ },
+ "ideas": [],
+ "cardIdea": {},
+ "itemIdea": {},
+ "inReview": [],
+ "doneGroups": [],
+ "ideaParts": {
+  "marks": {}
+ }
+}

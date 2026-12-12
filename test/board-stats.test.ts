@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { duration, modelName, money, summary, totalsLine, tokensShort } from "../board/src/statsText";
+import { duration, modelName, money, summary, tokensShort } from "../board/src/statsText";
 
 const fixture = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../board/e2e/fixture/state.json"), "utf8"));
 const line = (id: string) => fixture.completed.lines.find((l: { id: string }) => l.id === id);
@@ -18,8 +18,5 @@ describe("stats in words", () => {
   it("gives the sample's card lines and totals (what the sample checks look for)", () => {
     expect(summary(line("F14").stats)).toBe("2h 10m · 4.4M tokens · $4.29");
     expect(summary(line("F13").stats)).toBe("48m · 1.4M tokens · cost unknown");
-    expect(totalsLine(fixture.completed.unreleasedTotals)).toBe("2 tasks · 2h 58m (1h 57m active) · 5.8M tokens · $4.29+ · 1 cost unknown");
-    expect(totalsLine(fixture.completed.releases[0].totals)).toBe("2 tasks · 3h 47m (2h 18m active) · 25.3M tokens · $16");
-    expect(totalsLine({ tasks: 1, wallMs: 0, activeMs: 0, tokens: { input: 1, output: 0, cacheWrite: 0, cacheRead: 0 }, cost: 0, costUnknown: 1 })).toBe("1 task · 0s (0s active) · 1 tokens · 1 cost unknown");
   });
 });

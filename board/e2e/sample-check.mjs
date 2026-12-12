@@ -11,7 +11,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd, closeAdd, isOpen, sendOf } from './add-menu.mjs';
-import { openRail } from './rail.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname), dist = path.join(here, '..', 'dist-sample');
 const out = path.resolve(process.argv[2] ?? 'stack-out');
@@ -27,13 +26,15 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 const exe = [process.env.CHROMIUM, '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => p && fs.existsSync(p));
 const results = [], pause = ms => new Promise(r => setTimeout(r, ms));
 const b = await chromium.launch({ executablePath: exe, headless: true });
-openRail(b); // T268: Ideas' column open on desktop, as these checks read it
 const errors = [];
+// T541: the startup page (#rm-startup, T185) covers the board until a loop's end (T208: up to 4.2 s, then a 0.6 s wipe);
+// a tap or click by position before then lands on it. Every page load waits it out.
+const startup = page => page.waitForSelector('#rm-startup', { state: 'detached', timeout: 15_000 }).catch(() => {});
 const queued = p => p.getByRole('region', { name: 'Queued', exact: true }).innerText();
 const box = async l => { await l.scrollIntoViewIfNeeded(); const r = await l.boundingBox(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, r }; };
 const titleOf = async l => (await l.locator('[data-card-title]').first().innerText()).trim();
 // T126: each scene (a context or two of its own, its own results) is queued with scene() and run SAMPLE_PAGES at a time
-// (default 4) once all are queued; their PASS/FAIL lines print in this file's order. A scene that throws fails the run, as before.
+// (default 4) once all are queued; their PASS/FAIL lines print in this file's order. A scene that throws is a FAIL line (T541).
 // T137: a scene that times animations in real time (solo(), the morphs) runs alone after the others, so its frames don't
 // depend on what its neighbours draw: the phone switcher's close check failed under that load and passes alone, on main
 // and on T137's branch alike (t137-switcher.mjs: 10/10 each).
@@ -44,8 +45,10 @@ async function runScenes(fns, limit) {
   const worker = async () => { while (pool.length) { const i = pool.shift(); try { await fns[i](outs[i]); } catch (e) { thrown[i] = e; } } };
   await Promise.all(Array.from({ length: Math.min(limit, pool.length) }, worker));
   for (const i of soloAt) { try { await fns[i](outs[i]); } catch (e) { thrown[i] = e; } }
-  const first = thrown.find(Boolean);
-  if (first) throw first;
+  // T541: a scene that throws is its own FAIL line; the others' results still print
+  // its line in this file names the scene
+  const at = e => String(e?.stack ?? '').match(/sample-check\.mjs:(\d+)/)?.[1];
+  thrown.forEach((e, i) => e && outs[i].push(`FAIL scene stopped (line ${at(e) ?? '?'}): ` + String(e.message ?? e).split('\n')[0]));
   return outs;
 }
 try {
@@ -54,7 +57,7 @@ try {
     const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${label} (logic only): ${n}`);
     const ctx = await b.newContext({ viewport, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}), recordVideo: { dir: `${out}/video`, size: viewport } });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await pause(1400);
+    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await startup(p); await pause(1400);
     await p.screenshot({ path: `${out}/${label}-board.png` });
     const cdp = await ctx.newCDPSession(p);
     const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
@@ -291,20 +294,21 @@ try {
       check("…and in its dialog", await dialog(p).isVisible() && (await dialog(p).locator('[data-hold]').innerText()).trim() === 'Waiting: after the search index lands, same list');
       await p.screenshot({ path: `${out}/${label}-queued-held.png` });
       await p.keyboard.press('Escape'); await pause(900); }
-    if (phone) { await p.getByRole('button', { name: /^Ideas/ }).tap(); await pause(900); }
-    const idea = await openAdd(p, 'idea', l => (phone ? l.tap() : l.click()));
-    check('New idea (the add menu) opens its form, its text area focused', await isOpen(p) && (await idea.getByLabel('Idea', { exact: true }).evaluate(el => el === document.activeElement)));
-    await p.screenshot({ path: `${out}/${label}-add-todo.png` });
-    await idea.getByLabel('Idea', { exact: true }).fill('Parked by the check'); await sendOf(p, 'idea').click(); await pause(1100);
-    check('Add saves it at the top of Ideas and closes the menu', !(await isOpen(p)) && (await titleOf(todo)) === 'Parked by the check');
+    // the + window's Task tab (the Idea tab went with the old shape, T541: a new idea starts from New in Ideas)
+    if (phone) { await p.getByRole('button', { name: /^Queued/ }).tap(); await pause(900); }
+    const task = await openAdd(p, 'task', l => (phone ? l.tap() : l.click()));
+    check('the + window opens on Task, its text area focused', await isOpen(p) && (await task.locator('#add-task-text').evaluate(el => el === document.activeElement)));
+    await p.screenshot({ path: `${out}/${label}-add-task.png` });
+    await task.locator('#add-task-text').fill('Queued by the check'); await sendOf(p, 'task').click(); await pause(1100);
+    check('Queue puts it in Queued and closes the menu', !(await isOpen(p)) && (await queued(p)).includes('Queued by the check'));
     // an image in the preview (no server: kept in the page): Add image, its thumbnail, the card's "1 image"
-    { await openAdd(p, 'idea', l => (phone ? l.tap() : l.click()));
+    { await openAdd(p, 'task', l => (phone ? l.tap() : l.click()));
       const png = Buffer.from(await p.evaluate(async () => { const c = Object.assign(document.createElement('canvas'), { width: 64, height: 40 }); c.getContext('2d').fillRect(0, 0, 64, 40); const b = await new Promise(r => c.toBlob(r, 'image/png')); return [...new Uint8Array(await b.arrayBuffer())]; }));
-      await idea.getByLabel('Idea', { exact: true }).fill('With a picture');
-      await idea.locator('input[type="file"]').setInputFiles([{ name: 'a.png', mimeType: 'image/png', buffer: png }]); await pause(700);
-      check('Add image shows a thumbnail with an ×', (await idea.getByRole('list', { name: 'Images' }).locator('img').count()) === 1 && await idea.getByRole('button', { name: 'Remove image 1' }).isVisible());
-      await sendOf(p, 'idea').click(); await pause(1100);
-      check('the card says "1 image"', (await todo.locator('[role="listitem"]').first().innerText()).includes('1 image')); }
+      await task.locator('#add-task-text').fill('With a picture');
+      await task.locator('input[type="file"]').setInputFiles([{ name: 'a.png', mimeType: 'image/png', buffer: png }]); await pause(700);
+      check('Add image shows a thumbnail with an ×', (await task.getByRole('list', { name: 'Images' }).locator('img').count()) === 1 && await task.getByRole('button', { name: 'Remove image 1' }).isVisible());
+      await sendOf(p, 'task').click(); await pause(1100);
+      check('the card says "1 image"', (await p.getByRole('region', { name: 'Queued', exact: true }).locator('[role="listitem"]').filter({ hasText: 'With a picture' }).first().innerText()).includes('1 image')); }
     if (phone) {
       // a swipe moves between columns (snap)
       const pg = await box(p.getByRole('region', { name: 'Ideas', exact: true }));
@@ -347,7 +351,7 @@ try {
   scene(async results => { const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} desktop (logic only): ${n}`);
     const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await pause(1500);
+    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await startup(p); await pause(1500);
     const prog = p.getByRole('region', { name: 'In progress', exact: true });
     const order = await prog.locator('article').evaluateAll(els => els.map(e => e.textContent));
     check('In progress puts the exceptions first (waiting on you, then blocked)', /Waiting on you/.test(order[0] ?? '') && /Blocked/.test(order[1] ?? ''));
@@ -373,38 +377,36 @@ try {
     check('on a screen shorter than the dialog, it fits: its top and bottom are on screen (T87)', await d.evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
     await p.screenshot({ path: `${out}/desktop-images-short-screen.png` });
     await p.setViewportSize({ width: 1440, height: 900 }); await p.keyboard.press('Escape'); await pause(900);
-    await p.goto(base + '?mode=light', { waitUntil: 'networkidle' }); await pause(1500);
+    await p.goto(base + '?mode=light', { waitUntil: 'networkidle' }); await startup(p); await pause(1500);
     await p.screenshot({ path: `${out}/desktop-light.png` });
     check('light: the card is lighter than the page, on a hairline', await p.locator('.rmb .card').first().evaluate(e => getComputedStyle(e).boxShadow.includes('inset')));
     await ctx.close();
     const ph = await b.newContext({ viewport: { width: 402, height: 874 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
     const pp = await ph.newPage();
-    await pp.goto(base + '?mode=light', { waitUntil: 'networkidle' }); await pause(1500);
+    await pp.goto(base + '?mode=light', { waitUntil: 'networkidle' }); await startup(pp); await pause(1500);
     await pp.screenshot({ path: `${out}/phone-light.png` });
     await ph.close(); });
 
-  // HF4: a member's question is the PM's for 15 minutes: muted "Asked the PM …", not waiting on the designer; past 15
-  // minutes unanswered it is amber, waiting on you, ranked first; an answered one shows nothing
+  // HF4: a member's question is the PM's for 15 minutes: muted, not waiting on the designer; past 15 minutes unanswered it
+  // is amber ("Asked 22m ago"), waiting on you, ranked first; an answered one shows nothing
   for (const [label, viewport, phone] of [['desktop', { width: 1440, height: 900 }, false], ['phone', { width: 402, height: 874 }, true]]) scene(async results => {
     const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${label} (logic only): ${n}`);
     const ctx = await b.newContext({ viewport, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}) });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await pause(1500);
+    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await startup(p); await pause(1500);
     if (phone) { await p.getByRole('button', { name: /^In progress/ }).tap(); await pause(1000); }
     const prog = p.getByRole('region', { name: 'In progress', exact: true });
-    const card = who => prog.locator('article', { hasText: who }).first();
-    const read = who => card(who).evaluate(c => {
-      const flag = c.querySelector('.body .flag'), body = c.querySelector('.body');
-      return { text: c.textContent, status: c.querySelector('svg.st')?.dataset.status ?? '', flag: flag?.textContent ?? '', flagColour: flag ? getComputedStyle(flag).color : '', bodyColour: body ? getComputedStyle(body).color : '' };
-    });
+    // T541: on the kanban (T510, T540) the card's status line carries it: a card per code, its member in its label
+    const card = who => prog.locator(`article[aria-label*="${who}"]`).first();
+    const read = who => card(who).evaluate(c => { const l = c.querySelector('[data-status-line]'); return { text: c.textContent, kind: l?.getAttribute('data-status-line') ?? '', line: l?.textContent ?? '', colour: l ? getComputedStyle(l.querySelector('.status-lead .flag') ?? l.querySelector('.status-lead') ?? l).color : '' }; });
     const [fresh, old, answered] = [await read('eng4'), await read('eng3'), await read('eng5')];
-    const order = await prog.locator('article').evaluateAll(els => els.map(e => e.textContent));
-    check(`a fresh question reads "Asked the PM 6m ago" in the muted colour, not waiting (${fresh.flag}, ${fresh.status})`,
-      /^Asked the PM 6m ago$/.test(fresh.flag) && fresh.flagColour === fresh.bodyColour && fresh.status !== 'you' && /pricing page/.test(fresh.text));
-    check(`a question 22 minutes unanswered is amber, waiting on you, and first (${old.flag}, ${old.status})`,
-      /^Asked 22m ago$/.test(old.flag) && old.flagColour !== old.bodyColour && old.status === 'you' && /eng3/.test(order[0] ?? ''));
-    check('an answered question shows nothing: no flag, not the answer', !answered.flag && answered.status !== 'you' && !/Asked|every event/.test(answered.text));
-    check('only the old question counts as waiting on you', await prog.locator('article svg.st[data-status="you"]').count() === 1);
+    const order = await prog.locator('article').evaluateAll(els => els.map(e => e.getAttribute('aria-label') ?? ''));
+    check(`a fresh question is the PM's: its line the member's, muted, not waiting on you (${fresh.kind}: ${fresh.line.slice(0, 50)})`,
+      fresh.kind === 'member' && /pricing page/.test(fresh.line) && !/^Asked/.test(fresh.line));
+    check(`a question 22 minutes unanswered is amber, waiting on you, and first (${old.kind}: ${old.line.slice(0, 30)}; ${old.colour} vs ${fresh.colour})`,
+      old.kind === 'you' && /^Asked 22m ago/.test(old.line) && old.colour !== fresh.colour && /eng3/.test(order[0] ?? ''));
+    check('an answered question shows nothing: no Asked, not the answer', answered.kind !== 'you' && !/Asked|every event/.test(answered.text));
+    check('only the old question counts as waiting on you', await prog.locator('[data-status-line="you"]').count() === 1);
     await card('eng4').scrollIntoViewIfNeeded(); await pause(300);
     await prog.screenshot({ path: `${out}/hf4-${label}-in-progress.png` });
     await ctx.close();
@@ -417,7 +419,7 @@ try {
     const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${label} (logic only): ${n}`);
     const ctx = await b.newContext({ viewport, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}) });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await p.goto(base + '?mode=light', { waitUntil: 'networkidle' }); await pause(1200);
+    await p.goto(base + '?mode=light', { waitUntil: 'networkidle' }); await startup(p); await pause(1200);
     // a longer page (the stack shown all), scrolled down to the column
     if (phone) { await p.getByRole('button', { name: /^Show all/ }).click(); await pause(1000); }
     const card = p.getByRole('list', { name: 'Ideas' }).locator('[role="listitem"]', { hasText: 'T4' }).first();
@@ -455,7 +457,7 @@ try {
     const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${label} (logic only): switcher: ${n}`);
     const ctx = await b.newContext({ viewport, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}) });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await pause(1400);
+    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await startup(p); await pause(1400);
     const button = p.locator('header .switcher-button').first(), list = p.getByRole('listbox', { name: 'Project' });
     const tap = async l => { const c = await box(l); return phone ? p.touchscreen.tap(c.x, c.y) : p.mouse.click(c.x, c.y); };
     const focused = () => p.evaluate(() => document.activeElement?.dataset.project ?? (document.activeElement?.classList.contains('switcher-button') ? 'button' : document.activeElement?.tagName));
@@ -524,7 +526,7 @@ try {
     await p.goBack(); await pause(1500);
     check('the Back button returns to the board before (sample-site), in place', (await button.innerText()).trim() === 'sample-site' && await p.evaluate(() => window.__stay === true));
     // the plain address is the default project: nothing remembered (D254)
-    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await pause(1400);
+    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await startup(p); await pause(1400);
     check('the plain address shows the default project again (nothing remembered)', (await button.innerText()).trim() === 'sample-app');
     // the open menu, for the look: settled, then the header's corner close up
     await tap(button); await pause(1200);
@@ -560,7 +562,7 @@ try {
     { const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${label} (logic only): switcher, Reduce Motion: ${n}`);
       const ctx = await b.newContext({ viewport, reducedMotion: 'reduce', ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}) });
       const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-      await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await pause(1400);
+      await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await startup(p); await pause(1400);
       const watch = act => p.evaluate(act => new Promise(done => {
         const m = document.querySelector('[data-switcher-menu]'), forms = new Set(), fades = new Set(), t0 = performance.now();
         if (act === 'open') document.querySelector('header .switcher-button').click();
@@ -644,7 +646,7 @@ try {
     const ctx = await b.newContext({ viewport, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}) });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
     const tap = async (l) => { const r = await box(l); return phone ? p.touchscreen.tap(r.x, r.y) : p.mouse.click(r.x, r.y); };
-    const go = async (q) => { await p.goto(`${base}?${q}`, { waitUntil: 'networkidle' }); await pause(900); if (phone) { await tap(p.locator('[data-pill="In progress"]').first()); await pause(700); } };
+    const go = async (q) => { await p.goto(`${base}?${q}`, { waitUntil: 'networkidle' }); await startup(p); await pause(900); if (phone) { await tap(p.locator('[data-pill="In progress"]').first()); await pause(700); } };
     for (const pm of ['working', 'idle', 'waiting', 'amber', 'red', 'unpriced', 'none']) {
       for (const mode of ['dark', 'light']) {
         await go(`mode=${mode}&pm=${pm}`);
@@ -729,14 +731,14 @@ try {
   scene(async results => { const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} phone (logic only): PM strip, Reduce Motion: ${n}`);
     const ctx = await b.newContext({ viewport: { width: 402, height: 874 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await p.goto(`${base}?mode=dark&pm=red`, { waitUntil: 'networkidle' }); await pause(900);
+    await p.goto(`${base}?mode=dark&pm=red`, { waitUntil: 'networkidle' }); await startup(p); await pause(900);
     const pill = await box(p.locator('[data-pill="In progress"]').first()); await p.touchscreen.tap(pill.x, pill.y); await pause(700);
     const r = await p.evaluate(() => { const b = document.querySelector('[data-pm-head] .pm-restart-icon[data-offered]'); if (!b) return null;
       return { colour: getComputedStyle(b).color, turn: getComputedStyle(b.querySelector('.pm-restart-turn > .lucide')).animationName, rays: [...b.querySelectorAll('[data-restart-rays] .ray')].map(x => getComputedStyle(x).animationName + ' ' + getComputedStyle(x).opacity) }; });
     check(`Restart offered is red and still (${r?.colour}; turn ${r?.turn}; rays ${[...new Set(r?.rays ?? [])].join(', ')})`, !!r && red(r.colour) && r.turn === 'none' && r.rays.every(x => x === 'none 0'));
     const icons = await p.evaluate(() => [...document.querySelectorAll('[data-pm-log] .pm-kind, [data-pm-log] .pm-kind > .lucide')].map(e => getComputedStyle(e).animationName));
     check(`the log's icons don't move: no ease-in, no loop (${[...new Set(icons)].join(', ')}, ${icons.length} elements)`, icons.length === 10 && icons.every(x => x === 'none'));
-    await p.goto(`${base}?mode=dark&pm=working&context`, { waitUntil: 'networkidle' }); await pause(900);
+    await p.goto(`${base}?mode=dark&pm=working&context`, { waitUntil: 'networkidle' }); await startup(p); await pause(900);
     const still = await p.evaluate(() => ({ bar: getComputedStyle(document.querySelector('[data-ctx-bar] [data-part="fill"]')).transitionDuration,
       ring: getComputedStyle(document.querySelector('[data-pm-head] [data-pm-tokens] [data-part="arc"]')).transitionDuration }));
     check(`the ring and the warning's bar don't animate (ring ${still.ring}, bar ${still.bar})`, still.ring === '0s' && still.bar === '0s');
@@ -751,7 +753,7 @@ try {
       for (const reduce of [false, true]) {
         const ctx = await wk.newContext({ viewport: { width: 402, height: 874 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, reducedMotion: reduce ? 'reduce' : 'no-preference' });
         const p = await ctx.newPage(); p.on('pageerror', e => errors.push('webkit: ' + e.message));
-        await p.goto(`${base}?mode=dark&pm=working`, { waitUntil: 'networkidle' }); await pause(900);
+        await p.goto(`${base}?mode=dark&pm=working`, { waitUntil: 'networkidle' }); await startup(p); await pause(900);
         const pill = await box(p.locator('[data-pill="In progress"]').first()); await p.touchscreen.tap(pill.x, pill.y); await pause(700);
         const read = () => p.evaluate(() => [...document.querySelectorAll('[data-pm-log] .pm-lines > li')].map(li => [li.querySelector('.pm-kind'), li.querySelector('.pm-kind > svg')]
           .flatMap(e => e.getAnimations()).map(a => ({ name: a.animationName, state: a.playState, t: Math.round(a.currentTime) }))));
@@ -776,7 +778,7 @@ try {
   for (const [label, viewport, phone] of [['desktop', { width: 1440, height: 900 }, false], ['phone', { width: 402, height: 874 }, true]]) solo(async results => {
     const ctx = await b.newContext({ viewport, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}), recordVideo: { dir: `${out}/morph-video-${label}`, size: viewport } });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await pause(1500);
+    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await startup(p); await pause(1500);
     const press = async (x, y) => (phone ? p.touchscreen.tap(x, y) : p.mouse.click(x, y));
     // samples `sel` every frame for 800 ms while `act` runs: "ms x y w h opacity"
     const trace = async (name, sel, act) => {
@@ -814,7 +816,7 @@ try {
     const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${label} (logic only): workers: ${n}`);
     const ctx = await b.newContext({ viewport, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}), recordVideo: { dir: `${out}/pool-video-${label}`, size: viewport } });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await pause(1400);
+    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await startup(p); await pause(1400);
     const tap = async l => { const c = await box(l); return phone ? p.touchscreen.tap(c.x, c.y) : p.mouse.click(c.x, c.y); };
     const button = p.locator('button[aria-haspopup="dialog"][aria-label="Workers"]'), panel = p.getByRole('dialog', { name: 'Workers' });
     const range = panel.locator('input[type="range"]');
@@ -869,63 +871,10 @@ try {
     await ctx.close();
   });
 
-  // Releases' task stats (T40): a line's quiet summary, its dialog, the release totals; lines without stats as before.
-  // Captures: <out>/completed-stats-*.
-  for (const [label, viewport, phone] of [['desktop', { width: 1440, height: 900 }, false], ['phone', { width: 402, height: 874 }, true]]) scene(async results => {
-    const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${label} (logic only): Releases stats: ${n}`);
-    const ctx = await b.newContext({ viewport, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}) });
-    const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await p.goto(base + '?tab=done', { waitUntil: 'networkidle' }); await pause(1400);
-    const line = p.getByRole('button', { name: /^Settings sections collapse/ });
-    check('a line with stats shows its summary: "2h 10m · 4.4M tokens · $4.29"', (await line.innerText()).includes('2h 10m · 4.4M tokens · $4.29'));
-    check('a line whose model has no price says "cost unknown"', (await p.getByRole('button', { name: /^Empty states/ }).innerText()).includes('cost unknown'));
-    check('the lines not released yet show their totals', await p.getByText('2 tasks · 2h 58m (1h 57m active) · 5.8M tokens · $4.29+ · 1 cost unknown').isVisible());
-    await p.screenshot({ path: `${out}/completed-stats-upcoming-${label}.png`, fullPage: true });
-    await (phone ? line.tap() : line.click()); await pause(1300);
-    const d = dialog(p), text = await d.innerText().catch(() => '');
-    check('the line grows into its dialog: time, active, tokens by kind, each model and its cost, the prices\' date',
-      ['Time', '2h 10m', 'Active', '1h 26m', 'Cache write', '321,600', 'Cache read', '3,970,000', 'Opus 5.5', 'Sonnet 5.5', '$4.29'].every(t => text.includes(t)) && /Nov 3|3 Nov/.test(text));
-    await p.screenshot({ path: `${out}/completed-stats-dialog-${label}.png` });
-    await p.keyboard.press('Escape'); await pause(1000);
-    check('…and Escape closes it, back to the line', (await dialog(p).count()) === 0 && await line.isVisible());
-    await p.getByText(/Earlier releases/).click(); await pause(900);
-    check('a release shows its totals in its own section', await p.getByText('2 tasks · 3h 47m (2h 18m active) · 25.3M tokens · $16').isVisible());
-    check('a line without stats is as before: no summary, not a button', (await p.getByRole('button', { name: /^v0\.3\.1 live/ }).count()) === 0 && await p.getByText('v0.3.1 live on staging and production: the search fix').isVisible());
-    await p.screenshot({ path: `${out}/completed-stats-releases-${label}.png`, fullPage: true });
-    await ctx.close();
-  });
-
-  // Releases' decisions (T42): each window's count against the PM's rec, under its totals; the line opens to the
-  // decisions, each with its bucket quietly. Captures: <out>/completed-decisions-*.
-  for (const [label, viewport, phone] of [['desktop', { width: 1440, height: 900 }, false], ['phone', { width: 402, height: 874 }, true]]) scene(async results => {
-    const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${label} (logic only): Releases decisions: ${n}`);
-    const ctx = await b.newContext({ viewport, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}) });
-    const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await p.goto(base + '?tab=done', { waitUntil: 'networkidle' }); await pause(1400);
-    const up = p.getByRole('button', { name: 'Decisions: 2 with the PM · 0 against · 1 your own' });
-    check('the lines not released show their decisions line, collapsed', await up.isVisible() && (await up.getAttribute('aria-expanded')) === 'false');
-    const totals = await p.getByText('2 tasks · 2h 58m (1h 57m active)').boundingBox(), line = await up.boundingBox();
-    check('…under the totals', !!totals && !!line && line.y > totals.y);
-    await (phone ? up.tap() : up.click()); await pause(700);
-    const list = p.locator('[data-decisions] [role="region"]').first(), text = await list.innerText();
-    check('it opens to the decisions, newest first, each with its bucket', /D39[\s\S]*D38[\s\S]*D37/.test(text) && text.includes('your own · PM: The draft as written') && text.includes('with the PM'));
-    await p.screenshot({ path: `${out}/completed-decisions-upcoming-${label}.png`, fullPage: true });
-    await p.getByText(/Earlier releases/).click(); await pause(900);
-    check('a release shows its decisions line in its own section', await p.getByRole('button', { name: 'Decisions: 2 with the PM · 1 against · 1 your own' }).isVisible());
-    check('decisions with no rec on record say so', await p.getByRole('button', { name: 'Decisions: 2 with no rec on record' }).isVisible());
-    check('a release with no decisions has no line', (await p.locator('section').filter({ hasText: 'v0.2.0 and earlier' }).locator('[data-decisions]').count()) === 0);
-    const rel = p.getByRole('button', { name: 'Decisions: 2 with the PM · 1 against · 1 your own' });
-    await (phone ? rel.tap() : rel.click()); await pause(700);
-    check('…and opens to them: against the PM, with the rec', await p.getByText('against the PM · PM: On the phone').isVisible());
-    await p.screenshot({ path: `${out}/completed-decisions-releases-${label}.png`, fullPage: true });
-    check('no sideways scroll', await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-    await ctx.close();
-  });
-
   // recordings of the desktop row for the check: at 1024 and 1440 wide, peeled to the end and back
   for (const [w, h] of [[1024, 700], [1440, 900]]) scene(async results => { const ctx = await b.newContext({ viewport: { width: w, height: h }, recordVideo: { dir: `${out}/stack-video-${w}`, size: { width: w, height: h } } });
     const p = await ctx.newPage();
-    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await pause(1500);
+    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await startup(p); await pause(1500);
     const rb = await p.locator('[data-stack="row"] [role="list"]').first().boundingBox();
     await p.mouse.move(rb.x + rb.width / 2, rb.y + rb.height / 2); await pause(600);
     for (let i = 0; i < 40; i++) { await p.mouse.wheel(18, 0); await pause(40); }
@@ -934,45 +883,15 @@ try {
     await pause(1000);
     await ctx.close(); });
 
-  // T136 (T259: New idea and New question are the add menu's rows now, not buttons in the column); each head's chevron collapses
-  // its cards (the head and count stay), remembered across a reload; no chevron on Queued or In progress; Queued in two
-  // sections, New (no brief yet: T7) over Briefed (the fixture's briefed ready card, T8, then the held T6 and T9), a hairline between
+  // T136: Queued in two sections, New (no brief yet: T7) over Briefed (the fixture's briefed ready card, T8, then the held
+  // T6 and T9), a hairline between. (T541: the rest of T136 went with the old shape: the Ideas and Questions heads'
+  // chevrons and their memory, New idea and New question in the add menu (Task and Ask now), an idea card's Queue)
   for (const [label, viewport, phone] of [['desktop', { width: 1440, height: 900 }, false], ['phone', { width: 402, height: 874 }, true]]) scene(async results => {
     const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${label} T136: ${n}`);
     const ctx = await b.newContext({ viewport, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}) });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await pause(1400);
-    const press = async l => (phone ? l.tap() : l.click());
-    const ideas = p.locator('section[aria-label="Ideas"]'), head = ideas.locator(':scope > header'), qHead = p.locator('[data-questions-head]');
-    if (phone) { await p.getByRole('button', { name: /^Ideas/ }).tap(); await pause(900); }
-    check('no New idea or New question in the column (T259: the add menu has them)', await ideas.locator('[data-new]').count() === 0);
-    // the phone's only way to queue an idea is its card's Queue (no drag there): it shows, not hidden as a hover reveal
-    if (phone) { const q = await ideas.evaluate(s => { const c = s.querySelector('[role="list"][aria-label="Ideas"] .card'), b = c && [...c.querySelectorAll('button')].find(x => x.textContent === 'Queue');
-        if (!b) return null; const r = b.getBoundingClientRect(), cr = c.getBoundingClientRect(); return { op: getComputedStyle(b).opacity, vis: getComputedStyle(b).visibility, inside: r.width > 0 && r.left >= cr.left && r.right <= cr.right }; });
-      check(`an idea card's Queue shows (${JSON.stringify(q)})`, !!q && q.op === '1' && q.vis === 'visible' && q.inside); }
-    { const f = await openAdd(p, 'idea', press); await pause(400);
-      check('the add menu\'s New idea opens its form', await isOpen(p) && (await f.innerText()).includes('New idea'));
-      await closeAdd(p); await pause(700);
-      check('…and Escape closes it back onto its button', !(await isOpen(p)) && await p.locator('[data-fab-trigger]').isVisible());
-      const q = await openAdd(p, 'question', press); await pause(400);
-      check('its New question opens its form', await isOpen(p) && (await q.innerText()).includes('New question'));
-      await closeAdd(p); await pause(700); }
+    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await startup(p); await pause(1400);
     check('no chevron on Queued or In progress', await p.locator('section[aria-label="Queued"] > header [aria-expanded], section[aria-label="In progress"] > header button[aria-label^="Collapse"]').count() === 0);
-    // collapse Ideas: its cards go, the head and its count stay; Questions stays open
-    const count = async h => (await h.locator('.count').first().innerText()).trim();
-    const n = await count(head);
-    await press(head.getByRole('button', { name: 'Collapse Ideas' })); await pause(900);
-    check(`the chevron collapses Ideas: no cards; the head and its count (${n}) stay; Questions stays`, await ideas.locator('[role="list"][aria-label="Ideas"]').count() === 0
-      && (await count(head)) === n && await head.getByRole('button', { name: 'Expand Ideas' }).getAttribute('aria-expanded') === 'false' && await qHead.getByRole('button', { name: 'Collapse Questions' }).count() === 1);
-    await press(qHead.getByRole('button', { name: 'Collapse Questions' })); await pause(900);
-    check('…and Questions collapses too: its chevron says so, its head stays', await qHead.getByRole('button', { name: 'Expand Questions' }).getAttribute('aria-expanded') === 'false' && await qHead.isVisible());
-    await p.screenshot({ path: `${out}/t136-${label}-collapsed.png`, fullPage: true });
-    await p.reload({ waitUntil: 'networkidle' }); await pause(1400);
-    if (phone) { await p.getByRole('button', { name: /^Ideas/ }).tap(); await pause(900); }
-    check('both stay collapsed after a reload (the viewer\'s own)', await head.getByRole('button', { name: 'Expand Ideas' }).count() === 1 && await qHead.getByRole('button', { name: 'Expand Questions' }).count() === 1);
-    await press(head.getByRole('button', { name: 'Expand Ideas' })); await pause(900);
-    await press(qHead.getByRole('button', { name: 'Expand Questions' })); await pause(900);
-    check('the chevrons open them again', await head.getByRole('button', { name: 'Collapse Ideas' }).count() === 1 && await qHead.getByRole('button', { name: 'Collapse Questions' }).count() === 1 && await ideas.locator('[role="list"][aria-label="Ideas"] .card').count() > 0);
     // Queued: New (no brief yet) over Briefed (a brief: the ready ones, then the held), a hairline between
     if (phone) { await p.getByRole('button', { name: /^Queued/ }).tap(); await pause(900); }
     const q = p.locator('section[aria-label="Queued"]');
@@ -1002,7 +921,7 @@ try {
     for (const reduce of [false, true]) {
       const ctx = await b.newContext({ viewport, reducedMotion: reduce ? 'reduce' : 'no-preference', ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}) });
       const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-      await p.goto(base + '?mode=dark&questions&assess', { waitUntil: 'networkidle' }); await pause(1400);
+      await p.goto(base + '?mode=dark&questions&assess', { waitUntil: 'networkidle' }); await startup(p); await pause(1400);
       const press = async l => { const c = await box(l); return phone ? p.touchscreen.tap(c.x, c.y) : p.mouse.click(c.x, c.y); };
       if (phone) { await p.getByRole('button', { name: /^Ideas/ }).tap(); await pause(900); }
       const card = id => p.locator(`.card[data-id="${id}"]`).first();
@@ -1048,7 +967,7 @@ try {
     const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${label} T134: ${n}`);
     const ctx = await b.newContext({ viewport, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}) });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await pause(1400);
+    await p.goto(base + '?mode=dark', { waitUntil: 'networkidle' }); await startup(p); await pause(1400);
     const press = async l => (phone ? l.tap() : l.click());
     const q = p.locator('section[aria-label="Queued"]');
     const shows = sel => q.evaluate((s, sel) => { const e = s.querySelector(sel); return !!e && e.getBoundingClientRect().height > 0 && +getComputedStyle(e.closest('[data-collapse]') ?? e).opacity > 0.9; }, sel);
@@ -1111,15 +1030,15 @@ try {
 
   // the page errors line sits after the scenes above it, as when they ran one by one (the held-flag scenes' own errors never counted)
   const errorsAt = scenes.length;
-  // T32 revision (L4): the held card's "Waiting" lead is a status flag in levain's --color-info-fg (as red uses --color-error-fg), on the card and in its
-  // dialog, in both modes; the reason keeps the line's colour; info reads apart from amber (needs you) and red (blocked).
+  // T32 revision (L4): the held card's "Waiting" lead is a status flag in levain's --color-info-fg (as red uses --color-error-fg), in its
+  // dialog (on the card, since T510, the status line), in both modes; the reason keeps the line's colour; info reads apart from amber (needs you) and red (blocked).
   // The numbers (contrast on the card, hue gap to amber and red) go in the check's name for the report.
   for (const mode of ['dark', 'light']) scene(async results => {
     const errors = []; // never read: these scenes came after the page errors line (see errorsAt)
     const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} desktop ${mode} (logic only): ${n}`);
     const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await p.goto(base + `?mode=${mode}`, { waitUntil: 'networkidle' }); await pause(1400);
+    await p.goto(base + `?mode=${mode}`, { waitUntil: 'networkidle' }); await startup(p); await pause(1400);
     const held = p.getByRole('list', { name: 'Waiting' }).locator('[role="listitem"]', { hasText: 'T6' }).first();
     // rgb of any CSS colour (oklch included) through a canvas; contrast (WCAG) and HSL hue
     const measure = sel => p.evaluate(sel => {
@@ -1136,9 +1055,10 @@ try {
       return { w, info, amber, red, same: w.join() === info.join(), reasonPlain: getComputedStyle(line).color !== getComputedStyle(flag).color,
         contrast: contrast(w, back).toFixed(2), lineContrast: contrast(rgb(getComputedStyle(line).color), back).toFixed(2), toAmber: gap(w, amber), toRed: gap(w, red), amberContrast: contrast(amber, back).toFixed(2), redContrast: contrast(red, back).toFixed(2) };
     }, sel);
-    const c = await measure('article.card');
-    check(`the held card's "Waiting" lead is --color-info-fg (rgb ${c?.w}); the reason keeps the line colour`, !!c && c.same && c.reasonPlain);
-    check(`…apart from amber and red: hue ${c?.toAmber}° from amber (rgb ${c?.amber}), ${c?.toRed}° from red (rgb ${c?.red}); contrast on the card ${c?.contrast} (amber ${c?.amberContrast}, the line ${c?.lineContrast})`, !!c && c.toAmber >= 60 && c.toRed >= 60 && Number(c.contrast) >= 4.5);
+    // T541: on the kanban (T510, T540) the card's own flag went: its status line says "Waiting: <reason>" in the line's
+    // colour; the flag in levain's info colour is the dialog's (below)
+    const hl = held.locator('[data-status-line="held"]');
+    check('the held card\'s status line says why it waits (T510)', (await hl.count()) === 1 && /^Waiting: after the search index lands/.test(await hl.innerText()));
     await held.screenshot({ path: `${out}/held-flag-${mode}-card.png` });
     await p.screenshot({ path: `${out}/held-flag-${mode}-board.png` });
     const h = await box(held.locator('[data-card-title]').first()); await p.mouse.click(h.x, h.y); await pause(1100);

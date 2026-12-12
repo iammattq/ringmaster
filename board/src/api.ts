@@ -2,12 +2,13 @@
 // The page never writes files; every change is an action the server applies, rings the doorbell for, and answers with
 // the new state.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, DoneLine, Live, LiveMessage, MonthReply, PastCard, PmVitals, Releases, Run, UploadReply } from '../../core/types';
+import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, DoneLine, LandedReply, Live, LiveMessage, MonthReply, PmVitals, Releases, Run, StoryLine, StoryReply, UploadReply } from '../../core/types';
 /** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan, its run items. */
 type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases; runs: Run[] };
 import { apply, pmAnswer } from './apply.mjs';
 import { shiftToNow } from './shift';
-import { sampleMonth, shiftMonth } from './metrics/month-data';
+import { localDay, sampleMonth, shiftMonth } from './metrics/month-data';
+import { shiftLanded } from './metrics/landed-data';
 import { oneCard } from '../../core/board/onecard.mjs';
 import { ACTION_TIMEOUT_MS, keepLive, LOAD_TIMEOUT_MS, lostLine, passDelta, type Lost } from './connection';
 import { silenceUntil } from '../../core/board/silence.mjs';
@@ -55,7 +56,7 @@ async function sampleState(name: string): Promise<BoardState> {
     const fx = (await import('../e2e/fixture/releases.json')).default as unknown as { base: Releases } & Record<'12' | '15' | '22' | '23', ReleaseSample>;
     const more = new URLSearchParams(location.search).get('unreleased');
     const x = more === '12' || more === '15' || more === '22' || more === '23' ? fx[more] : null;
-    // ?unreleased=fixes: only fixes unreleased (a patch); =none: nothing unreleased (the Releases tab shows no count) (T34)
+    // ?unreleased=fixes: only fixes unreleased (a patch); =none: nothing unreleased (T34)
     const fxs = fx as unknown as Record<string, Releases>;
     s.releases = x ? x.releases : more === 'fixes' || more === 'none' ? fxs[more]! : fx.base;
     if (x) {
@@ -67,6 +68,11 @@ async function sampleState(name: string): Promise<BoardState> {
       s.watch = { ...s.watch, runs: [warning!, ...(s.watch?.runs ?? [])] };
       s.queue = { ...s.queue, run: [...cut, ...(s.queue.run ?? [])] };
     }
+    // Done's groups (T541; the server's are core/board/ideas.mjs ideasOf's): the first planned version and the lines no
+    // version holds, from the sample's plan, so the preview's Done column isn't empty
+    const planned = s.releases.versions[0], loose = s.releases.lines.filter(l => !l.version);
+    const group = (version: string | null, status: 'planned' | 'none', ls: Releases['lines']) => ({ version, status, cards: ls.map(l => ({ text: l.text })), count: ls.length });
+    s.doneGroups = [...(planned ? [group(planned.version, 'planned', planned.lines)] : []), ...(loose.length ? [group(null, 'none', loose)] : [])];
   }
   // ?chats: the card chats (T453; e2e/fixture/card-chats.json): their briefs on the state, their threads from cardChat
   if (name !== 'sample-site' && new URLSearchParams(location.search).has('chats')) {
@@ -228,7 +234,8 @@ const addressed = () => new URLSearchParams(location.search).get('project') ?? '
 /** The project the page shows: the address once a switch has gone through, not while it's being asked (T62), so an
  *  action, an upload or an image from the board on screen always goes to that board's project. */
 let shown = typeof location === 'undefined' ? '' : addressed();
-const project = () => shown;
+/** The project shown (T525: Metrics asks done to main again on a switch). */
+export const project = () => shown;
 const qFor = (name: string) => (name ? `?project=${encodeURIComponent(name)}` : '');
 const q = () => qFor(shown);
 const PICKED = 'rm-project';
@@ -286,6 +293,8 @@ export type Board = {
    *  reply replaces it either way, so a refused action snaps back; `revert` takes the change back by itself when a
    *  failure leaves no state to replace it (T319). */
   act: (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => Promise<boolean>;
+  /** `act`, saying why the board refused (`error`; none when the network lost it) */
+  tell: (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => Promise<{ ok: boolean; error?: string }>;
   /** Restart PM (T50): "" when the board took it, else why not, said where it was pressed (no notice). */
   restartPm: () => Promise<string>;
   /** Restart anyway (T172): "" when the board took it, else why not. */
@@ -420,19 +429,21 @@ export function useBoard(): Board {
     return () => { stop = true; end(); };
   }, [name]);
 
-  const act = useCallback(async (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => {
+  /** An action, and why it didn't go: `error` is the board's refusal in its own words; none when the network lost it
+   *  (the header says that). */
+  const tell = useCallback(async (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState): Promise<{ ok: boolean; error?: string }> => {
     if (DEMO) {
       // the preview: the same rules as the server, in memory
       void optimistic;
-      if (!current.current) return false;
+      if (!current.current) return { ok: false };
       const r = apply(current.current, a), next = r.state;
-      if (!next) { setError(r.error ?? 'refused'); return false; }
+      if (!next) { setError(r.error ?? 'refused'); return { ok: false, error: r.error ?? 'refused' }; }
       current.current = next;
       setState(next);
-      return true;
+      return { ok: true };
     }
     // no network: said at once, nothing changed on screen, the text kept by the caller (T173)
-    if (offlineNow()) { setLost(lostLine(a, 'offline')); return false; }
+    if (offlineNow()) { setLost(lostLine(a, 'offline')); return { ok: false }; }
     // the optimistic change, remembered so a lost action can take it back (the item it answered comes back to Your work)
     const undo: { before: BoardState | null; after: BoardState | null } = { before: null, after: null };
     if (optimistic) setState(s => { if (!s) return s; if (s !== undo.before) { undo.before = s; undo.after = optimistic(s); } return undo.after; });
@@ -446,13 +457,13 @@ export function useBoard(): Board {
       if (r.status === 503) { await new Promise(res => setTimeout(res, 1000)); r = await post(); }
       const reply = (await r.json()) as ActionReply;
       // a reply that lands after a switch belongs to the project left behind
-      if (load !== loads.current) return reply.ok;
+      if (load !== loads.current) return { ok: reply.ok === true };
       // a refusal without a state (another origin, a second "updating"): `revert` takes back what this action changed (T319)
       if (isState(reply.state)) setState(reply.state);
       else if (!reply.ok && revert) setState(s => (s ? revert(s) : s));
       if (!reply.ok) setError(revert && !isState(reply.state) ? `${(reply.error ?? notABoard(reply)).replace(/[.\s]+$/, '')}. Your answer didn't go: send it again.` : reply.error ?? notABoard(reply));
       else setLost(null);
-      return reply.ok === true;
+      return reply.ok === true ? { ok: true } : { ok: false, error: reply.error ?? notABoard(reply) };
     } catch (e) {
       // the network lost it (or a proxy answered with its own page): the change is taken back and the header says so
       if (load === loads.current) {
@@ -463,12 +474,13 @@ export function useBoard(): Board {
         else if (after) setState(s => (s === after ? before : s));
         setLost(lostLine(a, why));
       }
-      return false;
+      return { ok: false };
     } finally {
       pending.current--;
       flying--;
     }
   }, []);
+  const act = useCallback(async (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => (await tell(a, optimistic, revert)).ok, [tell]);
 
   /** Restart PM (T50) or Restart anyway (T172): "" when the board took it, else why not. */
   const restartAction = useCallback(async (kind: 'restart' | 'pm-restart-force'): Promise<string> => {
@@ -523,7 +535,7 @@ export function useBoard(): Board {
     void fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'viewed', ids } satisfies BoardAction), signal: timeout(ACTION_TIMEOUT_MS) }).catch(() => {});
   }, []);
 
-  return { state, live, connected, loaded, error, lost, dismissLost, act, restartPm, restartPmForce, switchPmHarness, silence, view, switching: target };
+  return { state, live, connected, loaded, error, lost, dismissLost, act, tell, restartPm, restartPmForce, switchPmHarness, silence, view, switching: target };
 }
 
 /** The preview's Restart PM (no server, no PM): `?restartrefuse` refuses as a member's open question would; else the
@@ -640,21 +652,6 @@ export async function openTerminal(member: string): Promise<{ ok: boolean; error
  *  server listens on 127.0.0.1 only. */
 export const onLaptop = () => ['localhost', '127.0.0.1'].includes(location.hostname);
 
-/** Every past card with its outcome and why (T406 step 4, GET /api/past): the Releases page's search. Asked once a page
- *  load for each project, at the search's first letter, not with the board state (~92 KB on ringmaster's data); a
- *  failed ask is asked again at the next letter. The preview build has none. */
-const pasts = new Map<string, Promise<PastCard[]>>();
-export function pastCards(): Promise<PastCard[]> {
-  const key = project();
-  const had = pasts.get(key);
-  if (had) return had;
-  const asked: Promise<PastCard[]> = DEMO ? Promise.resolve([])
-    : fetch('/api/past' + q(), { signal: timeout(LOAD_TIMEOUT_MS) }).then(r => r.json()).then((r: { past?: PastCard[] }) => (Array.isArray(r.past) ? r.past : []));
-  asked.catch(() => pasts.delete(key));
-  pasts.set(key, asked);
-  return asked;
-}
-
 /** The Month screen's days (T471, GET /api/month): the 30 local days ending on `end`, worked out on the server from the
  *  daily rows; or (T495) the calendar `month` (YYYY-MM). Asked once a page load for each `end` or month; a failed ask
  *  is asked again at the next open. The preview build has the sample's (e2e/fixture/month-t471.json), moved to end
@@ -678,6 +675,25 @@ export function monthOf(end: string, month?: string): Promise<MonthReply> {
   return asked;
 }
 
+/** Done to main for the project open (T525, GET /api/landed): its days for Month's window (the 30 ending `end`, or the
+ *  calendar `month`) and its releases. Asked once a page load for each project and window; a failed ask is asked again
+ *  at the next open. The preview build has the sample's (e2e/fixture/landed-t525.json), moved to end today. */
+const landeds = new Map<string, Promise<LandedReply>>();
+export function landedOf(end = localDay(), month?: string): Promise<LandedReply> {
+  const key = `${project()}|${month ?? end}`;
+  const had = landeds.get(key);
+  if (had) return had;
+  const asked: Promise<LandedReply> = DEMO
+    ? import('../e2e/fixture/landed-t525.json').then(m => shiftLanded(m.default as unknown as LandedReply, end))
+    : fetch(`/api/landed?${project() ? `project=${encodeURIComponent(project())}&` : ''}${month ? `month=${encodeURIComponent(month)}` : `end=${encodeURIComponent(end)}`}`, { signal: timeout(LOAD_TIMEOUT_MS) }).then(r => {
+      if (!r.ok) throw new Error(`the board answered ${r.status}`);
+      return r.json() as Promise<LandedReply>;
+    });
+  asked.catch(() => landeds.delete(key));
+  landeds.set(key, asked);
+  return asked;
+}
+
 /** A card's chat (T453, GET /api/card-chat, T451): its lines, oldest first, and its history (T503). Rejects on a refusal or a lost link (the
  *  chat says so and keeps what it had). The preview has the sample's (e2e/fixture/card-chats.json). */
 export async function cardChat(id: string): Promise<CardThread> {
@@ -690,6 +706,16 @@ export async function cardChat(id: string): Promise<CardThread> {
   const reply = (await r.json()) as CardChatReply;
   if (!reply.ok) throw new Error(reply.error);
   return { lines: Array.isArray(reply.lines) ? reply.lines : [], history: Array.isArray(reply.history) ? reply.history : [] };
+}
+/** A card's story (T570, GET /api/story, core/board/holder.mjs cardStory): its lines, newest first. Rejects on a
+ *  refusal or a lost link (Watch says so and keeps what it had). The preview has none. */
+export async function storyOf(id: string, signal?: AbortSignal): Promise<StoryLine[]> {
+  if (DEMO) return [];
+  const p = project();
+  const r = await fetch(`/api/story?${p ? `project=${encodeURIComponent(p)}&` : ''}id=${encodeURIComponent(id)}`, { signal: signal ?? timeout(LOAD_TIMEOUT_MS) });
+  const reply = (await r.json()) as StoryReply;
+  if (!reply.ok) throw new Error(reply.error);
+  return Array.isArray(reply.lines) ? reply.lines : [];
 }
 /** A card's thread and its history (T503): what cardChat brings. */
 export type CardThread = { lines: CardChatLine[]; history: CardHistoryEntry[] };

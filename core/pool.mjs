@@ -5,6 +5,7 @@
 // Members named for a role (fable, harness, lev…) are outside the pool: the PM opens them by name as before.
 //
 //   ringmaster team pick                 the lowest free pool member's name, or why none is free (exit 1)
+//     [--card <branch> <brief>]          `team auto`'s card (T561): with none free, the reasons become its hold when queued
 //   ringmaster team auto <branch> <brief>    pick, then open that member (core/team.sh)
 //   ringmaster team prune [--dry]        remove team worktrees outside the pool that are merged and clean
 //   node core/pool.mjs rows [--dry]      drop the board's stale people rows (`ringmaster sync` runs it for each project, T121)
@@ -21,8 +22,8 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { BOARD, CONFIG, DATA, INBOX, NAME, PROJECT, QUEUE, SCRATCH, STATE, TAKEN, TEAM, needProject, treeAt } from "./paths.mjs";
-import { isMain, readJson } from "./queue-lib.mjs";
+import { ANSWERS, BOARD, CONFIG, DATA, INBOX, NAME, NEXT, PROJECT, QUEUE, SCRATCH, STATE, TAKEN, TEAM, needProject, treeAt } from "./paths.mjs";
+import { isMain, openItems, readJson, writeJson } from "./queue-lib.mjs";
 import { askOf, latestLine } from "./board/asks.mjs";
 import { branchCodes, itemCodes } from "./board/origins.mjs";
 import { writeBoardFile } from "./status.mjs";
@@ -138,6 +139,117 @@ export const isFinished = (name) => ["done", "rebased"].includes(lastKind(name))
 
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
+/** The branch a member's question or blocker was filed on (T561): the line's own (an agy member's report carries it),
+ *  else the branch its worktree (<team>/<name>) is on now; "" when neither (main, detached, no worktree). */
+export function askBranch(name, line, team = TEAM) {
+  if (line?.branch) return String(line.branch);
+  if (!team) return "";
+  try { const b = git(`${team}/${name}`, "branch", "--show-current").trim(); return b === "main" || b === "master" ? "" : b; } catch { return ""; }
+}
+const reEscape = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * The merge on main's first-parent line that brought `branch` in (T561), { sha, at } (ms), or null: a merge commit whose
+ * second parent is the branch's tip and whose subject names the branch ("Merge <branch>…", its last path segment, or
+ * git's "Merge branch '<branch>'"). The subject check keeps a stacked branch with no commits yet (its tip is its
+ * base's, the base's merge's second parent) and a fresh branch (a main commit) from reading as merged. Looks back 500
+ * merges. A fast-forward isn't seen (ringmaster merges with --no-ff).
+ */
+export function branchMerge(branch, root = PROJECT) {
+  if (!branch) return null;
+  const run = (...a) => execFileSync("git", ["-C", root, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  let tip;
+  try { tip = run("rev-parse", "--verify", "-q", `refs/heads/${branch}^{commit}`).trim(); } catch { return null; }
+  const names = [branch, branch.split("/").pop()].map(reEscape).join("|");
+  const named = new RegExp(String.raw`^Merge (?:branch '(?:${names})'|(?:${names})(?=[:\s]|$))`);
+  let log = "";
+  try { log = run("log", "--first-parent", "--merges", "-n", "500", "--format=%H%x09%P%x09%ct%x09%s", "main"); } catch { return null; }
+  for (const l of log.split("\n")) {
+    const [sha, parents = "", ct, subject = ""] = l.split("\t");
+    if (parents.split(" ")[1] === tip && named.test(subject)) return { sha, at: Number(ct) * 1000 };
+  }
+  return null;
+}
+/** Whether `branch` was merged into main (T561): branchMerge found its merge. */
+export const mergedBranch = (branch, root = PROJECT) => !!branchMerge(branch, root);
+/** An open decide or look on the queue about `branch` (its branch, or one of its codes), or undefined: a member whose
+ *  branch something on the queue still names is waiting on the designer, not idle after its card (T561, checkin). */
+export function queueAbout(branch, { queue = readJson(QUEUE, {}), answers = readJson(ANSWERS, {}) } = {}) {
+  const codes = new Set(branchCodes(branch));
+  return openItems(queue ?? {}, answers ?? {}).filter(x => x.kind === "Decide" || x.kind === "Look")
+    .find(x => x.branch === branch || itemCodes(x).some(c => codes.has(c))
+      || [...codes].some(c => new RegExp(String.raw`(^|[^A-Za-z0-9])${c}(?![0-9])`).test([x.id, x.title, x.q, x.what, x.blocks].filter(Boolean).join(" "))));
+}
+/**
+ * Why a member's open blocker (`line`, its latest) is stale, or "" (T561): it was filed on a branch merged into main
+ * (`merged`, mergedBranch by default). A question is never stale: it is the designer's to answer (amber on the board
+ * once 15 minutes old), whether or not anything on the queue names it.
+ */
+export function staleAsk(name, line, { merged = mergedBranch, team = TEAM } = {}) {
+  if (line?.kind !== "blocked") return "";
+  const branch = askBranch(name, line, team);
+  if (!branch || !merged(branch)) return "";
+  return `its blocker was filed on ${branch}, merged into main`;
+}
+/**
+ * Closes every member's open blocker filed on a branch `match` accepts (T561: `ringmaster merge`, the merged branch;
+ * `ringmaster next close`, a branch carrying the closed card's code): an `answer` line in its inbox saying `why`, which
+ * reads as answered on the board and in the pool. An open question on such a branch is never closed (the designer's to
+ * answer): it is listed in `open` for the caller to say. Returns { closed, open }, each [{ name, kind, branch }]. Never
+ * throws.
+ */
+export function closeAsks(match, why, { inbox = INBOX, team = TEAM } = {}) {
+  const closed = [], open = [];
+  let files = [];
+  try { files = fs.readdirSync(inbox).filter(f => f.endsWith(".jsonl")); } catch { return { closed, open }; }
+  for (const f of files) {
+    try {
+      const name = f.slice(0, -".jsonl".length);
+      const lines = fs.readFileSync(`${inbox}/${f}`, "utf8").trim().split("\n").slice(-20).map(l => { try { return JSON.parse(l); } catch { return null; } });
+      const l = latestLine(lines);
+      if (l?.kind !== "blocked" && l?.kind !== "question") continue;
+      const branch = askBranch(name, l, team);
+      if (!branch || !match(branch)) continue;
+      if (l.kind === "question") { open.push({ name, kind: "question", branch }); continue; }
+      fs.appendFileSync(`${inbox}/${f}`, JSON.stringify({ at: new Date().toISOString(), kind: "answer", by: "harness", branch, text: `harness: ${why}, so this blocker is closed: nothing to answer.` }) + "\n");
+      closed.push({ name, kind: "blocker", branch });
+    } catch {}
+  }
+  return { closed, open };
+}
+/** whyNotFree's reasons in plain words for a card's hold line (T561): no commands to run, quoted excerpts, paths or
+ *  card codes (a code in a hold's reason reads to the PM guard as a card it waits for, T142). */
+export const plainWhy = (w) => String(w)
+  .replace(new RegExp("^" + IN_REVIEW + ".*$"), "its last card can still come back to it")
+  .replace(/: (CONTINUE=1 )?ringmaster \S.*$/, "").replace(/ \([^)]*\)/g, "").replace(/ in \/\S+$/, "")
+  .replace(/ is unanswered$/, " is open").trim();
+/**
+ * `team auto`'s card (T561): the queued card its branch's code or its brief's file name names. With no member free, the
+ * per-member reasons (plainWhy) become its hold, unless the PM's own hold is on it; when a member is free, a hold this
+ * wrote earlier is lifted. A taken card (off the queue) has no hold: its reasons are only printed. Returns
+ * { id, held?, cleared?, taken? } or null when the card isn't found on the queue or among the taken.
+ */
+export function poolHold(branch, brief, why, { next = NEXT, taken = readJson(TAKEN, []), size = poolSize(poolSource(), () => {}) } = {}) {
+  const fromBrief = /^([A-Z]{1,4}\d+[a-z]?)\b/.exec(path.basename(String(brief ?? "")))?.[1];
+  const codes = [...branchCodes(branch), ...(fromBrief ? [fromBrief] : [])];
+  const list = readJson(next, []);
+  const item = Array.isArray(list) ? list.find(x => x?.id && codes.includes(x.id)) : null;
+  if (!item) {
+    const t = (Array.isArray(taken) ? taken : []).find(x => codes.includes(x?.id) && !x.closed && !x.finished);
+    return t ? { id: t.id, taken: true } : null;
+  }
+  if (!why) {
+    if (!item.hold?.pool) return { id: item.id };
+    delete item.hold;
+    writeJson(next, list);
+    return { id: item.id, cleared: true };
+  }
+  if (item.hold && !item.hold.pool) return { id: item.id, kept: item.hold.reason };
+  const reason = `no free member to start it (pool of ${size}): ${why.map(([name, w]) => `${name}: ${plainWhy(w)}`).join("; ")}`;
+  item.hold = { reason, at: item.hold?.reason === reason ? item.hold.at : new Date().toISOString(), pool: true };
+  writeJson(next, list);
+  return { id: item.id, held: reason };
+}
+
 /** The start of whyNotFree's answer for a member kept only because its last card can still come back (T132). */
 export const IN_REVIEW = "its last card can come back: ";
 /**
@@ -192,7 +304,8 @@ export function whyNotFree(name, { now = Date.now(), board = readJson(BOARD, { p
   const slotted = entries().some(x => x.name === name && x.slot && probe(x).unit);
   if (!slotted && / started$/.test(l.text ?? "") && now - Date.parse(l.at) < START_GRACE_MS) return "its window is starting";
   // an unanswered question or blocker belongs to the task in hand: the PM's reply (ringmaster reply) must reach it
-  if (l.kind === "question" || l.kind === "blocked") return `its ${l.kind === "blocked" ? "blocker" : "question"} is unanswered ("${String(l.text).slice(0, 60)}"): ringmaster reply ${name} first`;
+  // one filed on a branch since merged into main (T561) is stale: it doesn't hold the member
+  if ((l.kind === "question" || l.kind === "blocked") && !staleAsk(name, l)) return `its ${l.kind === "blocked" ? "blocker" : "question"} is unanswered ("${String(l.text).slice(0, 60)}"): ringmaster reply ${name} first`;
   if (task && !isFinished(name)) return `has a task on the board (${task}) and no window: CONTINUE=1 ringmaster team ${name} <branch> - resumes it`;
   const d = dirtyCount(tree);
   if (d) return `${plural(d, "uncommitted file")} in ${tree}`;
@@ -210,18 +323,19 @@ export function whyNotFree(name, { now = Date.now(), board = readJson(BOARD, { p
  *  picked and `only` says so. */
 export function pick({ now = Date.now(), dry = false, size = poolSize() } = {}) {
   const board = readJson(BOARD, { people: [] });
-  const why = [], soft = [];
+  const why = [], soft = [], reasons = [];
   for (const name of poolNames(size)) {
     const w = whyNotFree(name, { now, board, dry });
-    if (!w) return { name, why };
+    if (!w) return { name, why, reasons };
     if (w.startsWith(IN_REVIEW)) soft.push([name, w]);
     why.push(`${name}: ${w}`);
+    reasons.push([name, w]);
   }
   for (const [name, w] of soft) {
     if (!whyNotFree(name, { now, board, dry, review: false }))
-      return { name, why, only: `picked ${name} though ${w.slice(IN_REVIEW.length)}: no other member is free` };
+      return { name, why, reasons, only: `picked ${name} though ${w.slice(IN_REVIEW.length)}: no other member is free` };
   }
-  return { name: null, why };
+  return { name: null, why, reasons };
 }
 
 /**
@@ -336,9 +450,17 @@ if (isMain(import.meta.url)) {
   const [cmd, ...a] = process.argv.slice(2);
   needProject();
   if (cmd === "pick") {
-    const size = poolSize();
-    const r = pick({ size, dry: a.includes("--dry") });
-    if (!r.name) { console.error(`ringmaster team: the pool is full (${size}): no member is free.\n  ${r.why.join("\n  ")}\nWait for one to finish, or raise the pool (the board's settings, or "pool" in .ringmaster/config.json, up to ${POOL_MAX}).`); process.exit(1); }
+    const size = poolSize(), dry = a.includes("--dry");
+    // `team auto` names its card (T561): --card <branch> <brief>
+    const ci = a.indexOf("--card"), card = ci >= 0 ? { branch: a[ci + 1], brief: a[ci + 2] } : null;
+    const r = pick({ size, dry });
+    const h = card && !dry ? poolHold(card.branch, card.brief, r.name ? null : r.reasons, { size }) : null;
+    if (!r.name) {
+      const said = !h ? "" : h.held ? `\n${h.id} is held with these reasons (the board shows them on its card).` : h.kept ? `\n${h.id} keeps its hold ("${h.kept}").` : h.taken ? `\n${h.id} is taken (off the queue), so these reasons aren't on the board.` : "";
+      console.error(`ringmaster team: the pool is full (${size}): no member is free.\n  ${r.why.join("\n  ")}${said}\nWait for one to finish, or raise the pool (the board's settings, or "pool" in .ringmaster/config.json, up to ${POOL_MAX}).`);
+      process.exit(1);
+    }
+    if (h?.cleared) console.error(`ringmaster team: ${h.id}'s no-free-member hold is lifted`);
     if (r.only) console.error(`ringmaster team: ${r.only}`);
     console.log(r.name);
   } else if (cmd === "clean-ignored") {

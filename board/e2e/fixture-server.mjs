@@ -3,6 +3,7 @@
 // built page, a sample project's BoardState (fixture/state.json: invented, no real names or text), its images through
 // /api/file, the live socket, and the actions, applied in memory the way core/board/actions.mjs applies them to files.
 // `?project=sample-site` is the sample's second project (fixture/state-site.json), for the switcher.
+// `?fixture=ideas` (ideas-empty, ideas-many) is the new shape's sample board (T535: fixture/ideas.mjs), a project of its own.
 // Times in the fixture are shifted so it reads as recorded just now. The socket carries a pulse every 3 s with no live
 // data (T173), as the real server's does. Hooks for tests:
 //   POST /__fixture/version {"version": "…"}   the harness version changes (the page's reload rules)
@@ -14,9 +15,11 @@
 //   GET  /__fixture/client-errors              what the page posted to /api/client-error (T62)
 //   POST /__fixture/withdraw {"id", "why", "repost"?: {"id", "title"}}   the PM withdraws a decide (its pm-log line, as
 //                                              `ringmaster withdraw` writes it), and re-posts it under a new id (T292)
-//   POST /__fixture/reset                      sample-app's state as it loaded, the actions undone (T213: a check that changes it, then frames)
+//   POST /__fixture/answer {"project", "id", "text"}   the answer to a question's turn still waiting (T538: the idea's chat)
+//   POST /__fixture/reset                    sample-app's state as it loaded, the actions undone (T213: a check that changes it, then frames)
 //   POST /__fixture/card-chat-delta {"id", "text"}   a card host's reply so far, to the open pages as the server's
 //                                              card-chat-delta (T453)
+// GET /api/story?id= answers a card's story (T570) from the state's `stories`.
 // GET /api/card-chat?id= answers a card's thread from fixture/card-chats.json's `lines` (T453) and `history` (T503); its card-chat, card-note,
 // card-wake and card-stop actions change those threads and sample-app's cardChats in memory, as T451/T452's would.
 // A project it doesn't know answers /api/state with 404 { ok: false, error }, as the real server does (T62).
@@ -43,9 +46,18 @@ const raw = process.env.FIXTURE_STATE ? JSON.parse(fs.readFileSync(process.env.F
 const shift = (process.env.FIXTURE_NOW ? Date.parse(process.env.FIXTURE_NOW) : Date.now()) - Date.parse(raw.recordedAt);
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const moved = v => (typeof v === 'string' && ISO.test(v) ? new Date(Date.parse(v) + shift).toISOString() : typeof v === 'string' && DAY.test(v) ? new Date(Date.parse(v + 'T12:00:00Z') + shift).toISOString().slice(0, 10) : Array.isArray(v) ? v.map(moved) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'pricesAt' ? x : moved(x)])) : v);
+const movedBy = (v, shift) => (typeof v === 'string' && ISO.test(v) ? new Date(Date.parse(v) + shift).toISOString() : typeof v === 'string' && DAY.test(v) ? new Date(Date.parse(v + 'T12:00:00Z') + shift).toISOString().slice(0, 10) : Array.isArray(v) ? v.map(x => movedBy(x, shift)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'pricesAt' ? x : movedBy(x, shift)])) : v);
+const moved = v => movedBy(v, shift);
 // each project's state by name; the first is the default, as on the real server
 const states = { 'sample-app': moved(raw), 'sample-site': moved(load('state-site.json')) };
+// T535: the new shape's boards (fixture/ideas.mjs writes them), each a project of its own, its times shifted from its own
+// clock: `?fixture=ideas` (or ideas-empty, ideas-many) on the page's address goes to `?project=<it>`, which is all the
+// page's calls carry
+const FIXTURES = ['ideas', 'ideas-empty', 'ideas-many', 'ideas-chat', 'ideas-track'];
+const loadFixture = name => { const r = load(name + '.json'); return movedBy(r, (process.env.FIXTURE_NOW ? Date.parse(process.env.FIXTURE_NOW) : Date.now()) - Date.parse(r.recordedAt)); };
+for (const name of FIXTURES) states[name] = loadFixture(name);
+// T539: the ideas fixtures' saved concepts, by slug (fixture/ideas.mjs writes them)
+const CONCEPTS = load('concepts.json');
 const nameOf = url => (url.searchParams.get('project') in states ? url.searchParams.get('project') : 'sample-app');
 let failNext = false, assetsBroken = false;
 const clientErrors = [];
@@ -53,6 +65,9 @@ const clientErrors = [];
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fixture-board-'));
 process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0));
+// T538: the picture ideas-chat's image message shows
+fs.mkdirSync(path.join(scratch, '.ringmaster', 'attachments'), { recursive: true });
+fs.copyFileSync(path.join(here, 'fixture', 'screenshot.jpg'), path.join(scratch, '.ringmaster', 'attachments', 'chat-sample.jpg'));
 const bells = [];
 const clients = new Map(); // socket -> project name
 const push = name => { for (const [c, n] of clients) if (n === name) c.send(JSON.stringify({ type: 'state', state: states[name] })); };
@@ -95,17 +110,26 @@ function act(name, a) {
   const r = apply(states[name], a);
   if (r.error) return r.error;
   states[name] = r.state;
-  // what core/board/actions.mjs rings: start and queue carry the images as absolute paths; adding rings nothing
+  // what core/board/actions.mjs rings: start, queue and New task carry the images as absolute paths
   // Needs work on a study (T406) rings the PM: its round from the study, as the server's comes from its record
   if (a.kind === 'study-needs-work') { const st = states[name].studies.find(x => x.name === a.name); bells.push({ kind: 'study', name: a.name, title: st.title, text: a.text, url: st.url, round: st.round, ...(st.card ? { card: st.card } : {}) }); }
+  // New task rings as a queue does, with the images' paths (core/board/actions.mjs case "task")
+  if (a.kind === 'task') { const t = states[name].next.findLast(x => x.text === String(a.text ?? '').trim()); if (t) bells.push({ kind: 'next', id: t.id, text: t.text, ...(t.images?.length ? { images: t.images.map(i => path.join(scratch, '.ringmaster', i)) } : {}) }); }
+  // T535: Park, Drop and Pick up on an idea ring the PM (core/board/actions.mjs)
+  if (a.kind === 'idea-park' || a.kind === 'idea-pickup') bells.push({ kind: 'idea', id: a.id, how: a.kind === 'idea-pickup' ? 'pickup' : a.how, text: a.kind === 'idea-pickup' ? (states[name].ideas ?? []).find(i => i.id === a.id)?.title ?? '' : String(a.reason ?? '').trim() });
   if (item && (a.kind === 'start' || a.kind === 'queue')) bells.push({ kind: a.kind === 'start' ? 'start' : 'next', id: item.id, text: item.text, ...(item.images?.length ? { images: item.images.map(i => path.join(scratch, '.ringmaster', i)) } : {}) });
   return null;
 }
 
-let pastAsked = 0;
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost'), name = nameOf(url);
   const asked = url.searchParams.get('project');
+  // T535: ?fixture=<name> on a page's address shows that board: on to ?project=<name>, the rest of the address kept
+  const fx = url.searchParams.get('fixture');
+  if (fx && FIXTURES.includes(fx) && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/__fixture/') && !path.extname(url.pathname)) {
+    url.searchParams.delete('fixture'); url.searchParams.set('project', fx);
+    res.writeHead(302, { location: url.pathname + url.search }); return res.end();
+  }
   if (url.pathname === '/api/state' && asked && !(asked in states)) { res.writeHead(404, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ ok: false, error: 'no such project' })); }
   if (url.pathname === '/__fixture/client-errors') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(clientErrors)); }
   if (url.pathname === '/api/client-error' && req.method === 'POST') {
@@ -115,11 +139,18 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (assetsBroken && url.pathname.startsWith('/assets/')) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('no such asset'); }
+  // T570: a card's story (core/board/server.mjs /api/story), from the state's `stories` (fixture/ideas.mjs writes them)
+  if (url.pathname === '/api/story') { res.writeHead(200, { 'content-type': 'application/json' }); const id = url.searchParams.get('id') ?? ''; return res.end(JSON.stringify({ ok: true, id, lines: states[name].stories?.[id] ?? [] })); }
   if (url.pathname === '/api/card-chat') { res.writeHead(200, { 'content-type': 'application/json' }); const id = url.searchParams.get('id') ?? ''; return res.end(JSON.stringify({ ok: true, id, lines: chatLines[id] ?? [], history: chatHistory[id] ?? [] })); }
+  // T539: a saved concept's file (core/board/server.mjs /api/knowledge): the ideas fixtures' three; `broken` can't be
+  // read; any other isn't there
+  if (url.pathname === '/api/knowledge') {
+    const slug = url.searchParams.get('slug') ?? '', text = CONCEPTS[slug];
+    if (slug === 'broken') { res.writeHead(500, { 'content-type': 'text/plain' }); return res.end('unreadable'); }
+    if (!text) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('no such concept'); }
+    res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' }); return res.end(text);
+  }
   if (url.pathname === '/api/state') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(states[name])); }
-  // T406 step 4: the past cards (FIXTURE_PAST, a JSON file of { past }; else none), and how many times they were asked
-  if (url.pathname === '/api/past') { pastAsked++; res.writeHead(200, { 'content-type': 'application/json' }); return res.end(process.env.FIXTURE_PAST ? fs.readFileSync(process.env.FIXTURE_PAST, 'utf8') : '{"past":[]}'); }
-  if (url.pathname === '/__fixture/past-asked') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ asked: pastAsked })); }
   if (url.pathname === '/api/file') {
     const f = path.join(here, 'fixture', path.basename(url.searchParams.get('path') ?? ''));
     if (!fs.existsSync(f)) { res.writeHead(404); return res.end(); }
@@ -169,7 +200,13 @@ const server = http.createServer((req, res) => {
         push('sample-app');
       }
       if (url.pathname === '/__fixture/card-chat-delta') { const d = JSON.parse(body || '{}'); for (const [c] of clients) c.send(JSON.stringify({ type: 'card-chat-delta', id: d.id, text: d.text })); }
-      if (url.pathname === '/__fixture/reset') { states['sample-app'] = moved(raw); push('sample-app'); }
+      // T538: the answer to a question's turn still waiting (as the asker's would land), on the project named
+      if (url.pathname === '/__fixture/answer') {
+        const { project, id, text } = JSON.parse(body || '{}'), st = states[project], at = new Date().toISOString();
+        const give = t => (t.answer ? t : { ...t, answer: { at, text } });
+        if (st) { states[project] = { ...st, questions: st.questions.map(q => (q.id !== id ? q : q.thread?.length ? { ...q, thread: q.thread.map((t, k) => (k === q.thread.length - 1 ? give(t) : t)) } : give(q))) }; push(project); }
+      }
+      if (url.pathname === '/__fixture/reset') { states['sample-app'] = moved(raw); push('sample-app'); for (const n of FIXTURES) { states[n] = loadFixture(n); push(n); } }
       if (url.pathname === '/__fixture/solo') for (const n of Object.keys(states)) { states[n] = { ...states[n], projects: states[n].projects.filter(p => p.name === n) }; push(n); }
       res.writeHead(204); res.end();
     });

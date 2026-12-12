@@ -7,10 +7,8 @@ import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import { ThinkingMarkView } from "../board/src/ly1/ThinkingMark";
-import { NoteFace, QuestionFace } from "../board/src/ly1/faces";
 import { QuestionActions } from "../board/src/ly1/QuestionActions";
 import { ReleaseActions } from "../board/src/Release";
-import { VersionHeading } from "../board/src/Completed";
 import { releaseView } from "../board/src/release-lists";
 import fx from "../board/e2e/fixture/releases.json";
 
@@ -60,27 +58,8 @@ describe("the thinking mark (T140)", () => {
 });
 
 describe("where the board waits on the PM (T140)", () => {
-  const idea = { id: "T5", at: "2026-11-24T10:00:00Z", text: "an idea" };
   const q = { id: "Q3", at: new Date().toISOString(), text: "why?" };
-  it("an idea's Assessing… has the mark; Assessed doesn't", () => {
-    const card = (assessment: object) => render(NoteFace, { t: idea, onQueue: noop, assessment, onAssessed: noop });
-    const h = card({ id: "Q9", at: "t", text: "assess" });
-    expect(marks(h)).toBe(1);
-    expect(h).toMatch(/<span class="assessing"><svg class="ic think"[\s\S]*?<\/svg>Assessing…<\/span>/);
-    expect(marks(card({ id: "Q9", at: "t", text: "assess", answer: { at: "t", text: "yes" } }))).toBe(0);
-  });
-  it("a question's card while it waits, and Writing an idea…; none once answered or archived", () => {
-    const face = (o: object) => render(QuestionFace, { q: { ...q, ...o } });
-    expect(face({})).toMatch(/data-question-state="waiting"><svg class="ic think"[\s\S]*?<\/svg>Waiting<\/p>/);
-    expect(face({ writing: "t", answer: { at: "t", text: "a" } })).toMatch(/data-question-state="writing"><svg class="ic think"[\s\S]*?<\/svg>Saving for later…<\/p>/);
-    expect(marks(face({ answer: { at: "t", text: "a" } }))).toBe(0);
-    expect(marks(face({ archived: "t" }))).toBe(0);
-  });
-  it("a question waiting past 15 minutes keeps its amber Waiting and the mark", () => {
-    const h = render(QuestionFace, { q: { ...q, at: "2020-01-01T00:00:00Z" } });
-    expect(h).toMatch(/<span class="flag you"><svg class="ic think"[\s\S]*?<\/svg>Waiting /);
-    expect(marks(h)).toBe(1);
-  });
+  // T541: Later's note card (Assessing…) and the Ask list's card (Waiting, Saving for later…) went with the old shape
   it("Make an idea's (and Make a task's, T251) Writing… has the mark; Make an idea doesn't", () => {
     const actions = (o: object) => render(QuestionActions, {
       q: { ...q, answer: { at: "t", text: "because" }, ...o }, onOpenIdea: noop, archive: noop, unarchive: noop, dismiss: noop, makeIdea: noop, makeTask: noop, respond: noop,
@@ -90,16 +69,13 @@ describe("where the board waits on the PM (T140)", () => {
     expect(marks(actions({ writing: "t" }))).toBe(1);
     expect(marks(actions({}))).toBe(0);
   });
-  it("Release: Releasing… (the dialog's and the Completed tab's button) has the mark; Release and Released don't", () => {
+  it("Release: Releasing… (the dialog's, and Done's planned group's pill, T541) has the mark; Release and Released don't", () => {
     const v = releaseView((fx as any)["15"].releases)!;
     const actions = (phase: string) => render(ReleaseActions, { v, phase, onRelease: async () => true });
     expect(actions("releasing")).toMatch(/<svg class="ic think"[\s\S]*?<\/svg>Releasing v0\.4\.0… the PM is tagging it\./);
     expect(actions("releasing")).not.toContain("release-spinner");
     for (const p of ["ready", "released"]) expect(marks(actions(p))).toBe(0);
-    const cut = { version: "v0.4.0", planned: "v0.4.0" };
-    const head = (go: boolean) => render(VersionHeading, { v: { version: "v0.4.0", status: "ready", go, pending: [], lines: [] }, cut: { ...cut, go }, onRelease: noop });
-    expect(head(true)).toMatch(/data-release-open[^>]*>(<[^>]*>)*<svg class="ic think"[\s\S]*?<\/svg>Releasing…/);
-    expect(marks(head(false))).toBe(0);
+    expect(read("ly1/shape/Kanban.tsx")).toContain("{releasing ? <><ThinkingMark />releasing</> : 'planned'}");
   });
   it("the waiting question's dialog says Waiting for the PM, or Asking the PM (T444), beside the mark", () => {
     // the thread's chat draws it (T230: QuestionThread), for the first question and a response alike
@@ -107,7 +83,10 @@ describe("where the board waits on the PM (T140)", () => {
     const dialog = board.slice(board.indexOf("const waitingDialog"), board.indexOf("</StatusCardDialog>", board.indexOf("const waitingDialog")));
     expect(dialog).toContain("<QuestionThread q={shownAnswer} data-question-waiting />");
     // the label is the PM's unless a card chat names its host (T453); while the asker's ask is open, Asking the PM (T444)
-    expect(read("ly1/QuestionThread.tsx")).toContain("<ThinkingMark />{m.asking ? 'Asking the PM' : `Waiting for the ${m.label ?? 'PM'}`}</p>");
+    // (T538 review 1: a model is named plainly, "Waiting for Opus…"; the PM and a host keep "Waiting for the …")
+    const thread = read("ly1/QuestionThread.tsx");
+    expect(thread).toContain("<ThinkingMark />{m.asking ? 'Asking the PM' : waitingFor(m.label)}</p>");
+    expect(thread).toContain("export const waitingFor = (label = 'PM') => (/^(PM|Host)$/.test(label) ? `Waiting for the ${label}` : `Waiting for ${label}…`);");
   });
   it("Restart PM: the mark beside Waiting… / Waiting for the PM…, the spinner still for the restart's own steps", () => {
     const restart = read("ly1/RestartPm.tsx");

@@ -29,7 +29,8 @@
 # WAIT=1 opens the session without starting task work.
 # REPLACE=1 closes the member's open window first (`ringmaster close --force`); without it, team refuses to open a second
 # session in a worktree that has one.
-# MODEL=<id> opens the session on that model; left out, the card's pick (if any) or Claude Code's default.
+# MODEL=<id> opens the session on that model; left out, the card's pick (if any), else Opus on Claude (T562: never
+# the designer's own Claude Code default) and agy's own Gemini on agy.
 # EFFORT=<level> sets the session's effort (low, medium, high, xhigh, max on Claude; low, medium, high, xhigh on agy),
 # overriding the card's pick (T408).
 # PICK_WHY=<why> says why MODEL=/EFFORT= override the card (T467): it goes on the launch's stamp; an override without it
@@ -83,7 +84,8 @@ case "${1:-}" in
   pick|prune) exec node "$here/pool.mjs" "$@" ;;
   auto)
     shift; [ $# -ge 2 ] || { echo "usage: ringmaster team auto <branch> <brief> [<brief>…]" >&2; exit 2; }
-    picked="$(node "$here/pool.mjs" pick)" || exit 1
+    # its card (T561): with no member free, the reasons go on the card's hold when it is still queued
+    picked="$(node "$here/pool.mjs" pick --card "$1" "$2")" || exit 1
     echo "ringmaster team: picked $picked" >&2
     set -- "$picked" "$@" ;;
 esac
@@ -111,6 +113,8 @@ case "$agent" in claude|agy) ;; *) echo "ringmaster team: AGENT=$agent isn't an 
 # default), or recorded (resume); none is the agent's own default. reply --back's agy resume passes its conversation's
 # model with MODEL_FROM=recorded, so it isn't stamped as the PM's override (T467).
 agent_from=""; [ -z "${AGENT:-}" ] || agent_from=env
+# (MODEL is trimmed first: " best " is best, and a MODEL of spaces is none, T562)
+MODEL="$(printf %s "${MODEL:-}" | tr -d '[:space:]')"
 model_from=""; [ -z "${MODEL:-}" ] || model_from=env
 [ "${MODEL_FROM:-}" != recorded ] || [ -z "${MODEL:-}" ] || model_from=recorded
 effort="${EFFORT:-}"
@@ -122,7 +126,7 @@ if [ -n "$base" ]; then
   git -C "$repo" show-ref --quiet "refs/heads/$base" || { echo "ringmaster team: --base $base isn't a branch in $repo" >&2; exit 1; }
   [ "$base" != "$branch" ] || { echo "ringmaster team: --base can't be the branch itself ($branch)" >&2; exit 1; }
   if git -C "$repo" show-ref --quiet "refs/heads/$branch" && ! git -C "$repo" merge-base --is-ancestor "$base" "$branch"; then
-    echo "ringmaster team: $branch exists and doesn't hold $base: rebase it onto $base first, or use a new branch" >&2; exit 1
+    echo "ringmaster team: $branch exists and doesn't hold $base: merge $base into it first, or use a new branch" >&2; exit 1
   fi
   from="$base"
 fi
@@ -132,10 +136,10 @@ fi
 # Gemini card's conversation never goes to claude --resume; anything else takes the card's pick from taken.json.
 # AGENT=, MODEL= and EFFORT= override the card; changing the agent via AGENT= drops the card's incompatible model/effort.
 # A Claude model (MODEL=opus…) with no AGENT on a Gemini card or conversation is refused: agy would read it as its own.
-card_agent=""; card_model=""; card_effort=""
+card_agent=""; card_model=""; card_effort=""; card_model_by=""
 if [ -z "${RESUME:-}" ] && [ "${CONTINUE:-}" != 1 ] && [ "$task" != - ]; then
   card_pick="$(node "$here/tiers.mjs" pick "$branch" "${given[@]}")" || exit 1
-  { IFS= read -r card_agent || true; IFS= read -r card_model || true; IFS= read -r card_effort || true; } <<<"$card_pick"
+  { IFS= read -r card_agent || true; IFS= read -r card_model || true; IFS= read -r card_effort || true; IFS= read -r card_model_by || true; } <<<"$card_pick"
 fi
 if [ -z "$agent_from" ]; then
   if [ -n "${RESUME:-}" ] || [ "${CONTINUE:-}" = 1 ]; then
@@ -189,6 +193,14 @@ if [ -z "${RESUME:-}" ] && [ "${CONTINUE:-}" != 1 ] && [ "$task" != - ]; then
     if [ -z "$effort_from" ] && [ -n "$card_effort" ]; then effort="$card_effort"; effort_from=card; fi
   fi
 fi
+# A resume of a Claude conversation (none records its model) takes the card's model from taken.json, so a send-back
+# keeps the designer's pick (Fable, Sonnet…) rather than Opus (T562). A card that can't be read leaves it to Opus.
+if { [ -n "${RESUME:-}" ] || [ "${CONTINUE:-}" = 1 ]; } && [ "$agent" = claude ] && [ -z "$model_from" ]; then
+  pick_tasks=("${given[@]}"); [ ${#pick_tasks[@]} -gt 0 ] || pick_tasks=(-)
+  card_pick="$(node "$here/tiers.mjs" pick "$branch" "${pick_tasks[@]}" 2>/dev/null)" || card_pick=""
+  { IFS= read -r card_agent || true; IFS= read -r card_model || true; IFS= read -r card_effort || true; IFS= read -r card_model_by || true; } <<<"$card_pick"
+  if [ "${card_agent:-claude}" = claude ] && [ -n "$card_model" ]; then MODEL="$card_model"; model_from=card; fi
+fi
 # Validate effort (T408): Claude accepts low/medium/high/xhigh/max; Gemini (agy) refuses max
 if [ -n "$effort" ]; then
   effort="$(printf %s "$effort" | tr '[:upper:]' '[:lower:]')"
@@ -231,6 +243,26 @@ if [ "$task" != - ] && [ -z "${CONTINUE:-}${RESUME:-}${WAIT:-}" ]; then
     echo "ringmaster team: only S cards go to one member as a batch (${given[*]})" >&2; exit 1
   fi
 fi
+# A Claude member never opens on the designer's own Claude Code default (T562, D-membermodel): with no model from
+# MODEL=, the card, the S tier or a recorded (agy) conversation, it opens on Opus. A resume of a Claude conversation
+# has no recorded model, so it opens on Opus too. agy picks its own Gemini.
+if [ -z "${MODEL:-}" ] && [ "$agent" != agy ]; then MODEL=opus; model_from=default-opus; fi
+# Fable only when the designer says (T562, D259: "never to fable unless I say"): a Fable model is refused unless it is
+# the card's and the card records the designer's board pick (modelBy: designer, which next take carries over). Only
+# the board's New task records it (core/board/actions.mjs parsePick refuses Fable elsewhere; the tool guard refuses the
+# PM's hand writes to next.json and taken.json and a model posted to /api/action, D-T562fable). The aliases default and
+# best are refused from anywhere, the card too: they resolve to the designer's own default or the newest model, which
+# can be Fable.
+case "$(printf %s "${MODEL:-}" | tr '[:upper:]' '[:lower:]')" in
+  default|best)
+    echo "ringmaster team: the model $MODEL ($model_from) can resolve to Fable, the designer's own default: name opus, sonnet or haiku, set the card's model on the board, or leave MODEL out (Opus)" >&2; exit 2 ;;
+  fable*|claude-fable*)
+    if [ "$model_from" != card ]; then
+      echo "ringmaster team: MODEL=$MODEL is Fable; members run on Fable only when the designer says: set the card's model to Fable on the board, or leave MODEL out (Opus)" >&2; exit 2
+    elif [ "$card_model_by" != designer ]; then
+      echo "ringmaster team: the card's model is $MODEL, but the designer didn't pick it on the board (no modelBy: designer on the card in taken.json): MODEL=opus opens $member on Opus, or ask the designer for Fable on the board" >&2; exit 2
+    fi ;;
+esac
 
 # A new task needs a complete brief (the brief template): refuse one without its Target:, Done =, Stop if: and
 # Settled: lines. Resuming (CONTINUE, RESUME, WAIT, or "-" for the task) skips the check, and so does an S card (above).
@@ -349,7 +381,7 @@ else
   else git -C "$dir" switch -c "$branch" "$from"; fi
 fi
 # the base, where every worktree reads it (the repo's common config): merge refuses the branch until the base is in
-# main, and the base's merge tells this member to rebase (core/notices.mjs)
+# main, and the base's merge sends this member a conflict notice (merge main in, never rebase: core/notices.mjs)
 if [ -n "$base" ]; then git -C "$repo" config "branch.$branch.ringmasterBase" "$base"; echo "ringmaster team: $branch stacked on $base" >&2; fi
 [ -z "$install" ] || (cd "$dir" && bash -c "$install" 8>&-)
 # A member's commits write its progress line and its `now` (T86, core/commit-hook.mjs): a post-commit hook in the repo's
@@ -519,7 +551,7 @@ focused() { command -v hyprctl >/dev/null && hyprctl activewindow -j 2>/dev/null
 # it never fails the launch.
 if [ "${WAIT:-}" != 1 ] && [ "$task" != - ]; then
   jstr() { local v="$1"; v="${v//\\/\\\\}"; v="${v//\"/\\\"}"; v="${v//$'\n'/\\n}"; v="${v//$'\t'/\\t}"; v="${v//$'\r'/\\r}"; printf '"%s"' "$v"; }
-  srcof() { case "$1" in env) echo pm ;; card|tier|recorded) echo "$1" ;; *) echo default ;; esac; }
+  srcof() { case "$1" in env) echo pm ;; card|tier|recorded|default-opus) echo "$1" ;; *) echo default ;; esac; }
   stamp_tasks=""; for t in "${given[@]}"; do stamp_tasks="$stamp_tasks${stamp_tasks:+,}$(jstr "$t")"; done
   # an E1 card: E1, its assigned side, and the side it ran when an override changed it; any other: EXPERIMENT=/SIDE= (T467)
   if [ -n "$e1_exp" ]; then stamp_exp="$e1_exp"; stamp_side="$e1_side"; stamp_ran=""; [ "$e1_ran" = "$e1_side" ] || stamp_ran="$e1_ran"
