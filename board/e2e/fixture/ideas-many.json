@@ -76,17 +76,7 @@
     "branch": "t1071"
    }
   ],
-  "run": [
-   {
-    "id": "R-cut-v0.37.0",
-    "title": "Cut v0.37.0",
-    "what": "v0.37.0 is ready: 10 features and fixes. Open it to release it: Release is your go, and the PM tags it.",
-    "note": "Features: Pools stall without saying why: step 1 (T1091); Wires stall without saying why: step 2 (T1092); Mixers stall without saying why: step 3 (T1093); Bridges stall without saying why: step 4 (T1094); Sources stall without saying why: step 1 (T1095); Prisms stall without saying why: step 2 (T1096); Mirrors stall without saying why: step 3 (T1097); Filters stall without saying why: step 4 (T1098); Gates stall without saying why: step 1 (T1099); Lenses stall without saying why: step 2 (T1100)",
-    "commands": [
-     "git -C '/srv/ideas-many' tag -a v0.37.0 0000000 -m 'v0.37.0\n\nFeatures: Pools stall without saying why: step 1 (T1091); Wires stall without saying why: step 2 (T1092); Mixers stall without saying why: step 3 (T1093); Bridges stall without saying why: step 4 (T1094); Sources stall without saying why: step 1 (T1095); Prisms stall without saying why: step 2 (T1096); Mirrors stall without saying why: step 3 (T1097); Filters stall without saying why: step 4 (T1098); Gates stall without saying why: step 1 (T1099); Lenses stall without saying why: step 2 (T1100)' && if git -C '/srv/ideas-many' remote get-url origin >/dev/null 2>&1; then git -C '/srv/ideas-many' push origin v0.37.0; fi"
-    ]
-   }
-  ]
+  "run": []
  },
  "answers": {},
  "work": {

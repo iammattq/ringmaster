@@ -125,95 +125,76 @@ describe("state", () => {
 
 describe("releases (T44)", () => {
   const lines = (n: number) => Array.from({ length: n }, (_, i) => (i % 5 === 4 ? `Fix: fix ${i} (T${i + 10})` : `Feature ${i} (T${i + 10})`));
-  it("the plan and each item's version are in the state; Your work warns past 10, and a Not now holds until the next multiple of 10 (T197)", async () => {
+  it("the plan and each item's version are in the state; past 10 the releases carry the caution, never Your work or a Not now (T44, T635)", async () => {
     put(data("team-status.json"), { updated: "x", people: [], done: lines(12) });
     put(data("releases.json"), [{ version: "v0.1.0", items: ["T10", "T11", "T99"], status: "planned" }]);
     let s = (await req("GET", "/api/state")).json;
     expect(s.releases).toMatchObject({ latest: null, count: 12, next: "v0.1.0", targets: { T10: "v0.1.0", T99: "v0.1.0" } });
     expect(s.releases.versions[0]).toMatchObject({ version: "v0.1.0", pending: ["T99"] });
     expect(s.releases.versions[0].lines.map((l: { kind: string }) => l.kind)).toEqual(["feature", "feature"]);
-    expect(s.watch.runs[0]).toMatchObject({ id: "W-release", title: "12 features and fixes since the last release", tone: "warning" });
-    expect(s.watch.runs[0].dismiss).toBeUndefined();
-    const r = await act({ kind: "dismiss", id: "W-release" });
-    expect(r.json.ok).toBe(true);
-    expect(r.json.state.watch?.runs ?? []).toEqual([]);
-    expect(bells().at(-1)).toMatchObject({ kind: "dismiss", id: "W-release", text: "12 features and fixes since the last release" });
-    put(data("team-status.json"), { updated: "x", people: [], done: lines(17) });
-    expect((await req("GET", "/api/state")).json.watch?.runs ?? []).toEqual([]);
-    put(data("team-status.json"), { updated: "x", people: [], done: lines(19) });
-    expect((await req("GET", "/api/state")).json.watch?.runs ?? []).toEqual([]);
-    // at 20 it is back, with Not now again; dismissed at 20 it holds until 30
-    put(data("team-status.json"), { updated: "x", people: [], done: lines(20) });
+    expect(s.releases.warning).toMatchObject({ title: "12 features and fixes since the last release", what: expect.stringMatching(/^12 done lines haven't shipped \(no release yet\)\. The PM plans v0\.1\.0/) });
+    expect((s.watch?.runs ?? []).map((r: { id: string }) => r.id)).not.toContain("W-release");
+    // no Not now for it any more: a dismiss of W-release is refused, the caution stays
+    expect((await act({ kind: "dismiss", id: "W-release" })).json.ok).toBe(false);
+    expect((await req("GET", "/api/state")).json.releases.warning).toBeTruthy();
+    // at 10 (the threshold) there's none: the count looks as it always did
+    put(data("team-status.json"), { updated: "x", people: [], done: lines(10) });
     s = (await req("GET", "/api/state")).json;
-    expect(s.watch.runs[0]).toMatchObject({ title: "20 features and fixes since the last release" });
-    expect(s.watch.runs[0].dismiss).toBeUndefined();
-    expect((await act({ kind: "dismiss", id: "W-release" })).json.ok).toBe(true);
-    put(data("team-status.json"), { updated: "x", people: [], done: lines(29) });
-    expect((await req("GET", "/api/state")).json.watch?.runs ?? []).toEqual([]);
-    put(data("team-status.json"), { updated: "x", people: [], done: lines(30) });
-    expect((await req("GET", "/api/state")).json.watch.runs[0]).toMatchObject({ title: "30 features and fixes since the last release" });
+    expect(s.releases.count).toBe(10);
+    expect(s.releases.warning).toBeUndefined();
+    put(data("team-status.json"), { updated: "x", people: [], done: lines(11) });
+    expect((await req("GET", "/api/state")).json.releases.warning).toMatchObject({ title: "11 features and fixes since the last release" });
   });
-  it("at 25 the warning can be dismissed (T197)", async () => {
-    put(data("team-status.json"), { updated: "x", people: [], done: lines(25) });
-    const s = (await req("GET", "/api/state")).json;
-    expect(s.watch.runs[0]).toMatchObject({ id: "W-release", tone: "warning" });
-    expect(s.watch.runs[0].dismiss).toBeUndefined();
-    const r = await act({ kind: "dismiss", id: "W-release" });
-    expect(r.json.ok).toBe(true);
-    expect(r.json.state.watch?.runs ?? []).toEqual([]);
-  });
-  it("Prep next release rings the PM once; the ask stands until a Cut item lands or the count moves on (T61)", async () => {
+  it("Prep next release rings the PM once; the ask stands until a version is ready or the count moves on (T61, T635, T636)", async () => {
     put(data("team-status.json"), { updated: "x", people: [], done: lines(12) });
     let s = (await req("GET", "/api/state")).json;
-    expect(s.watch.runs[0].prep).toEqual({ version: "v0.1.0", count: 12 });
+    expect(s.releases.warning.prep).toEqual({ version: "v0.1.0", count: 12 });
     const before = bells().length;
-    let r = await act({ kind: "release-prep", id: "W-release" });
+    let r = await act({ kind: "release-prep" });
     expect(r.json.ok).toBe(true);
-    expect(r.json.state.watch.runs[0].prep).toMatchObject({ version: "v0.1.0", count: 12, asked: expect.any(String) });
-    expect(bells().slice(before)).toEqual([expect.objectContaining({ v: 1, kind: "release-prep", id: "W-release", version: "v0.1.0", count: 12, text: "12 features and fixes since the last release" })]);
+    expect(r.json.state.releases.warning.prep).toMatchObject({ version: "v0.1.0", count: 12, asked: expect.any(String) });
+    expect(bells().slice(before)).toEqual([expect.objectContaining({ v: 1, kind: "release-prep", version: "v0.1.0", count: 12, text: "12 features and fixes since the last release" })]);
     // a second press while asked: nothing more rings
-    r = await act({ kind: "release-prep", id: "W-release" });
+    r = await act({ kind: "release-prep" });
     expect(r.json.ok).toBe(true);
     expect(bells().length).toBe(before + 1);
-    // Not now still hides it, asked or not
-    expect((await act({ kind: "dismiss", id: "W-release" })).json.state.watch?.runs ?? []).toEqual([]);
-    // (the Not now forgotten, so the warning shows again)
-    for (const f of fs.readdirSync(dir + "/state", { recursive: true }) as string[]) if (f.endsWith("release-warning.json")) fs.rmSync(path.join(dir, "state", f));
-    expect((await req("GET", "/api/state")).json.watch.runs[0].prep.asked).toEqual(expect.any(String));
-    // the PM posts the Cut item (any version: a planned number is a forecast): the ask clears
-    put(data("decisions.json"), { decide: [], look: [], run: [{ id: "R-cut-v0.1.0", title: "Cut v0.1.0", what: "w", commands: [] }] });
+    // the PM readies a version (any: a planned number is a forecast): the box reads it ready, and Prep goes (T636)
+    put(data("releases.json"), [{ version: "v0.1.0", items: ["T10"], status: "ready" }]);
     s = (await req("GET", "/api/state")).json;
-    expect(s.watch.runs.find((x: { id: string }) => x.id === "W-release").prep.asked).toBeUndefined();
-    // and with no Cut item, the count moving on clears it too
-    put(data("decisions.json"), { decide: [], look: [], run: [] });
-    expect((await req("GET", "/api/state")).json.watch.runs[0].prep.asked).toEqual(expect.any(String));
+    expect(s.releases.warning.prep).toBeUndefined();
+    // none ready, the ask stands; the count moving on clears it
+    put(data("releases.json"), []);
+    expect((await req("GET", "/api/state")).json.releases.warning.prep.asked).toEqual(expect.any(String));
     put(data("team-status.json"), { updated: "x", people: [], done: lines(13) });
     s = (await req("GET", "/api/state")).json;
-    expect(s.watch.runs[0].prep).toEqual({ version: "v0.1.0", count: 13 });
+    expect(s.releases.warning.prep).toEqual({ version: "v0.1.0", count: 13 });
     // asked again at 13: it rings again
-    await act({ kind: "release-prep", id: "W-release" });
+    await act({ kind: "release-prep" });
     expect(bells().at(-1)).toMatchObject({ kind: "release-prep", count: 13 });
   });
-  it("Prep asks for the first planned version and its lines; none while a version is ready (T61)", async () => {
+  it("Prep asks for the first planned version and its lines; none while a version is ready, or under the caution (T61, T635)", async () => {
     put(data("team-status.json"), { updated: "x", people: [], done: lines(12) });
     put(data("releases.json"), [{ version: "v0.1.0", items: ["T10", "T11", "T12"], status: "planned" }]);
-    expect((await req("GET", "/api/state")).json.watch.runs[0].prep).toEqual({ version: "v0.1.0", count: 3 });
+    expect((await req("GET", "/api/state")).json.releases.warning.prep).toEqual({ version: "v0.1.0", count: 3 });
     put(data("releases.json"), [{ version: "v0.1.0", items: ["T10", "T11", "T12"], status: "ready" }]);
-    expect((await req("GET", "/api/state")).json.watch.runs[0].prep).toBeUndefined();
+    expect((await req("GET", "/api/state")).json.releases.warning.prep).toBeUndefined();
     const before = bells().length;
-    const r = await act({ kind: "release-prep", id: "W-release" });
+    let r = await act({ kind: "release-prep" });
     expect(r.json.ok).toBe(false);
     expect(r.json.error).toMatch(/v0\.1\.0 is ready/);
+    put(data("releases.json"), []);
+    put(data("team-status.json"), { updated: "x", people: [], done: lines(10) });
+    r = await act({ kind: "release-prep" });
+    expect(r.json.ok).toBe(false);
+    expect(r.json.error).toMatch(/nothing to prep/);
     expect(bells().length).toBe(before);
   });
-  it("past 20 Prep still rings, beside Not now (T61, T197)", async () => {
+  it("past 20 Prep still rings (T61)", async () => {
     put(data("team-status.json"), { updated: "x", people: [], done: lines(23) });
     const s = (await req("GET", "/api/state")).json;
-    expect(s.watch.runs[0]).toMatchObject({ prep: { version: "v0.1.0", count: 23 } });
-    expect(s.watch.runs[0].dismiss).toBeUndefined();
-    expect((await act({ kind: "release-prep", id: "W-release" })).json.ok).toBe(true);
+    expect(s.releases.warning).toMatchObject({ prep: { version: "v0.1.0", count: 23 } });
+    expect((await act({ kind: "release-prep" })).json.ok).toBe(true);
     expect(bells().at(-1)).toMatchObject({ kind: "release-prep", version: "v0.1.0", count: 23 });
-    expect((await act({ kind: "release-prep", id: "W-other" })).json.ok).toBe(false);
   });
   it("Release (T87): the cut is offered for the next version only, its unlanded work moved on; Release cuts it, readies it with the go, answers its Cut item and rings once", async () => {
     put(data("team-status.json"), { updated: "x", people: [], done: lines(4) });

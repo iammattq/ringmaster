@@ -14,8 +14,8 @@ person sees on their board, believe the board and say so.
 
 ## The layout
 
-The header has three tabs: **Features**, **Project** and **Metrics**. **Your work** runs across the top of both Features and
-Project: everything waiting on the designer, as a stack, each card naming its feature. **Show all N** spreads it out;
+The header has two tabs: **Board** and **Metrics** (on a phone, rows in the menu). Board shows the switch **Features** |
+**Project**, and goes back to whichever was last. **Your work** runs across the top of both Features and Project: everything waiting on the designer, as a stack, each card naming its feature. **Show all N** spreads it out;
 **Stack** folds it again.
 
 - **Features**: the **Features** list at the left (Active open; Parked and Done folded; **New** in its head starts one), the picked
@@ -76,11 +76,14 @@ More: [A day with it](https://github.com/iammattq/ringmaster/blob/main/docs/day.
 in its chat; from there the PM makes its cards (**Make a task**), and they show on its track. **Park** puts a feature
 aside (Later, as Parked; or No, as Done and dropped), with a line of why; **Pick up** brings a Parked one back.
 
-The round button at the bottom right opens the + window: one box with tabs at the top. Type, pick a tab, send.
+The round button at the bottom right opens the + window: one box with three tabs at the top, **Feature**, **Task** and
+**Ask**. Type, pick a tab, send.
 
+- **Feature** starts a feature, as **New** does: the board switches to Features with its chat open (on a phone, the
+  Chat column), and the PM's first answer arrives there.
+- **Task** goes straight to Queued, for the PM to brief. **Park** on a Queued card's dialog makes it a Parked feature.
 - **Ask** asks the PM about the work. It answers in Your work and doesn't act on it. Reply, and at your third message
   the thread becomes a feature, Active in Features.
-- **Task** goes straight to Queued, for the PM to brief. **Park** on a Queued card's dialog makes it a Parked feature.
 
 Paste a screenshot to attach it. Each tab keeps its own draft through a close or a reload until it's sent; switching
 to a tab with nothing in it takes what you typed along. A task's chat starts with the words you filed it with.

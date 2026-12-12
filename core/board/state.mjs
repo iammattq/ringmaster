@@ -25,7 +25,7 @@ import { pmLogFile, readPmLog } from "../pm-log.mjs";
 import { questionsFor, settleIdeas } from "./questions.mjs";
 import { bell, isViewed, pruneViewed, viewedFile } from "./actions.mjs";
 import { poolNames, poolSize, poolSource } from "../pool.mjs";
-import { askedFor, readAsked, readDismissed, releasesFor, warningRun } from "../release.mjs";
+import { askedFor, readAsked, releasesFor, releaseWarning } from "../release.mjs";
 import { landingLine } from "../landing-line.mjs";
 import { prsFor, withPrs } from "./prs.mjs";
 import { waitsOf } from "./waiting.mjs";
@@ -315,10 +315,10 @@ export function readState(root, { readOnly = false } = {}) {
   // PRs and releases per day, week and month (T321), shown in Releases
   const prs = prsFor(p, stateFor(p.name), (completed.releases ?? []).map(r => r.date));
   if (prs) completed.prs = prs;
-  // the release plan (T44), and Your work's warning past 10 unreleased lines (its "Not now" and "Prep next release"
-  // memories are its own, T61)
+  // the release plan (T44), and its caution past 10 unreleased lines (T635: the Done column's release count, amber; no
+  // longer a warning in Your work), with the "Prep next release" ask it remembers (T61)
   const releases = releasesFor(p, gits.get(root), completed.lines);
-  const warning = warningRun(releases, readDismissed(stateFor(p.name)), askedFor(releases, readAsked(stateFor(p.name)), queue.run));
+  const warning = releaseWarning(releases, askedFor(releases, readAsked(stateFor(p.name))));
   const sync = readJson(HARNESS + "/sync.json", null);
   const answers = readJson(p.answers, {});
   const watched = readJson(p.watch, null), runs = shownAlarms(p, watched);
@@ -354,10 +354,10 @@ export function readState(root, { readOnly = false } = {}) {
     ...studies,
     // the ideas (T535, core/board/ideas.mjs): read from the Brainstorms, notes and studies where they lie; park, drop and
     // pick up kept in <data>/ideas.json; each Done group's release notes (T536) when the project has that version's file
-    ...withIdeaNotes(p, ideasOf({ questions, todo, next, taken, ...studies, queue, answers, progress, completed, releases, marks: readJson(`${p.data}/ideas.json`, {}) })),
+    ...withIdeaNotes(p, ideasOf({ questions, todo, next, taken, unqueued: readJson(`${p.data}/unqueued.json`, []), ...studies, queue, answers, progress, completed, releases, marks: readJson(`${p.data}/ideas.json`, {}) })),
     ids,
     inbox: lines,
-    watch: warning ? { ...watch, runs: [warning, ...(watch?.runs ?? [])] } : watch,
+    watch,
     sync,
     release: releaseOf(sync?.commit),
     // the landing queue's line (T517, core/landing-line.mjs): "" with nothing landing
@@ -366,7 +366,7 @@ export function readState(root, { readOnly = false } = {}) {
     holders: holdersFor({ progress, waiting, watch, inbox: lines, landing: landingState, held: heldMerges, prs: readJson(`${stateFor(p.name)}/prs.json`, {}) ?? {} }),
     doorbell: doorbellStatus(stateFor(p.name), HARNESS),
     completed,
-    releases,
+    releases: warning ? { ...releases, warning } : releases,
     pm: pmVitals(p),
     pmConfig: pmConfigOf(p.data, machine()),
     harnesses: detectHarnesses(),

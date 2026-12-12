@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 // T634, the desktop: Project is the kanban alone (no Features list beside it); the Features | Project switch is the
 // phone's, in a row under Your work (Metrics stays in the bar); the Features list's width is the designer's: its right
-// edge dragged or keyed, held between 220 px and 30% of the window (never over 420), kept in this browser.
+// edge dragged or keyed, held between 220 px and 30% of the window (it opens at 300, T644) (never over 420), kept in this browser.
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { IDEAS_MAX, IDEAS_W, IDEAS_W_KEY, IdeasEdge, clampIdeas, ideasKey, ideasMax, ideasTrack, storeIdeasW, storedIdeasW } from "../board/src/ly1/shape/ideaColumns";
+import { IDEAS_MAX, IDEAS_MIN, IDEAS_W, IDEAS_W_KEY, IdeasEdge, clampIdeas, ideasKey, ideasMax, ideasTrack, storeIdeasW, storedIdeasW } from "../board/src/ly1/shape/ideaColumns";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const shape = fs.readFileSync(path.join(import.meta.dirname, "../board/src/ly1/shape/Shape.tsx"), "utf8");
@@ -31,29 +31,28 @@ describe("Project on the desktop", () => {
 });
 
 describe("the switch under Your work", () => {
-  it("the desktop draws the phone's switch in a row after Your work, and on Metrics above it", () => {
-    expect(shape).toMatch(/<WorkBox>\{stack\}<\/WorkBox><\/section>\s*\{!narrow && viewSwitch\}/);
-    expect(shape).toMatch(/shown === 'metrics' \? \(\s*<>\s*\{viewSwitch\}/);
+  it("the desktop draws the phone's switch in a row after Your work; Metrics has none (T653)", () => {
+    expect(shape).toMatch(/<WorkBox>\{stack\}<\/WorkBox><\/section><\/WorkReveal>\s*\{!narrow && viewSwitch\}/);
+    expect(shape).toMatch(/shown === 'metrics' \? \(\s*<main /);
     expect(shape.match(/<SegmentedControl aria-label="View"/g)).toHaveLength(1);
     // the phone's is as it was: full width, 44 px rows, pinned under the bar
     expect(shape).toContain("fullWidth={narrow}");
     expect(shape).toContain("className={narrow ? '[&_[role=radio]]:h-11' : undefined}");
   });
-  it("the bar has no Features or Project tab: Metrics alone, lit while open", () => {
+  it("the bar has no Features or Project tab: Board and Metrics (T653, t653-board-tab.test.ts)", () => {
     expect(shape).not.toMatch(/role="tablist"|role="tab"/);
     const bar = shape.slice(shape.lastIndexOf("<header ref={bar}"), shape.indexOf("</header>", shape.lastIndexOf("<header ref={bar}")));
-    expect(bar).toContain("{metricsTab}");
-    expect(shape).toMatch(/const metricsTab = \([\s\S]*?aria-current=\{view === 'metrics' \? 'page' : undefined\} onClick=\{\(\) => setView\('metrics'\)\}/);
+    expect(bar).toContain("<BarTabs view={view} last={last} setView={setView} />");
   });
 });
 
 describe("the Features list's width", () => {
   it("is held between 220 px and 30% of the window, never over 420", () => {
-    expect(IDEAS_W).toBe(220);
+    expect(IDEAS_MIN).toBe(220);
     expect(ideasMax(1440)).toBe(420);
     expect(ideasMax(1280)).toBe(384); // Chat keeps about 380 (376 at the most, read in t634-capture)
     expect(ideasMax(800)).toBe(240);
-    expect(ideasMax(600)).toBe(IDEAS_W);
+    expect(ideasMax(600)).toBe(IDEAS_MIN);
     expect(clampIdeas(100, 1440)).toBe(220);
     expect(clampIdeas(300.4, 1440)).toBe(300);
     expect(clampIdeas(900, 1440)).toBe(420);
@@ -62,21 +61,21 @@ describe("the Features list's width", () => {
     expect(ideasTrack(360)).toBe(`clamp(220px, 360px, min(${IDEAS_MAX}px, 30vw))`);
   });
   it("is kept in this browser; the default isn't written; a bad or missing value is the default", () => {
-    expect(storedIdeasW()).toBe(220);
+    expect(storedIdeasW()).toBe(IDEAS_W);
     storeIdeasW(320);
     expect(localStorage.getItem(IDEAS_W_KEY)).toBe("320");
     expect(storedIdeasW()).toBe(320);
-    storeIdeasW(220);
+    storeIdeasW(IDEAS_W);
     expect(localStorage.getItem(IDEAS_W_KEY)).toBeNull();
-    for (const v of ["wide", "-5", "100"]) { localStorage.setItem(IDEAS_W_KEY, v); expect(storedIdeasW()).toBe(220); }
+    for (const v of ["wide", "-5", "100"]) { localStorage.setItem(IDEAS_W_KEY, v); expect(storedIdeasW()).toBe(IDEAS_W); }
     localStorage.setItem(IDEAS_W_KEY, "9000");
     expect(storedIdeasW()).toBe(IDEAS_MAX);
   });
   it("storage out of reach: the default, and nothing thrown", () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
-    expect(storedIdeasW()).toBe(220);
-    expect(() => storeIdeasW(300)).not.toThrow();
+    expect(storedIdeasW()).toBe(IDEAS_W);
+    expect(() => storeIdeasW(320)).not.toThrow();
   });
   it("the keys: arrows by 16, Home the least, End the most; others aren't taken", () => {
     expect(ideasKey("ArrowRight", 220, 1440)).toBe(236);

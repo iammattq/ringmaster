@@ -42,7 +42,8 @@ describe("Your work in the columns' container (T135)", () => {
   });
   it("the board puts the stack in it on desktop and the phone", () => {
     // one section for both, its padding the phone's or the desktop's
-    expect(shape).toMatch(/<section ref=\{work\} aria-label="Your work"[^>]*><WorkBox>\{stack\}<\/WorkBox><\/section>/);
+    // T647: in the reveal that folds it away when it is empty
+    expect(shape).toMatch(/<WorkReveal open=\{workOpen\} boxRef=\{work\}><section aria-label="Your work"[^>]*><WorkBox>\{stack\}<\/WorkBox><\/section><\/WorkReveal>/);
     expect(board).toContain("stack={g('Your work', <>{stack}{hidden}</>)}");
   });
 });

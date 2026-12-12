@@ -17,17 +17,17 @@
 //                                                 all landed and it's full or was planned ahead (readyPlan)
 //   ringmaster release plan <v> <item…> [--notes "<text>"]   put items in planned version <v> (a new one at the end if
 //                                                 there's none by that name), out of any other planned one; a ready
-//                                                 <v> (not releasing) takes landed items that keep its number, and its
-//                                                 "Cut <v>" in Your work is replaced with the new notes (T286)
+//                                                 <v> (not releasing) takes landed items that keep its number, with
+//                                                 new notes and tag command (T286)
 //   ringmaster release unplan <v> <item…>        take items out of planned version <v> (T627): a landed one is unplanned
 //                                                 until the next plan puts it in the last planned version
-//   ringmaster release ready <v>                 freeze <v> (a held-open one too: no longer held); Your work gets "Cut <v>": its notes and the tag command
-//                                                 (on the version's last merge; pushed only when there's an origin). In a
-//                                                 project with a public copy whose commit holds mac-install.yml (T511), the
-//                                                 Cut waits on a Mac run on the dev repo first (postCut); the check-in
-//                                                 posts it when that run passes, and tells the PM when it fails
+//   ringmaster release ready <v>                 freeze <v> (a held-open one too: no longer held); the board's release box
+//                                                 reads it ready, and its Release… is the designer's go (T636: no "Cut <v>"
+//                                                 item in Your work). In a project with a public copy whose commit holds
+//                                                 mac-install.yml (T511), ready waits on a Mac run on the dev repo first
+//                                                 (postCut); the check-in says when that run passes or fails
 //   ringmaster release tagged <v>                once the tag exists: mark <v> tagged, write its metrics snapshot (T181), add its release line to done,
-//                                                 take "Cut <v>" and its answer off Your work; its notes go in the
+//                                                 take any "Cut <v>" left from before T636 and its answer off Your work; its notes go in the
 //                                                 knowledge base (T536, writeNotes: knowledge/releases/<v>.md and the
 //                                                 index; a second run rewrites the same file)
 //   ringmaster release notes <v> [<project>]     <v>'s notes file written again from the record (after a done line was reworded)
@@ -57,7 +57,7 @@
 // on): goPlan readies it with `go` and the PM is rung to tag. Nothing here tags or pushes on its own: the designer says go
 // (D319), and the tag command the go carries runs `release publish` (T304) for a project with a public repository.
 // Keep adding on the dialog (T307, D-T307: holdPlan) holds the next version open: back to planned with `held` (when),
-// its "Cut" item withdrawn; new lines plan into it however full, and plan never readies it: the designer's Release does,
+// no longer ready; new lines plan into it however full, and plan never readies it: the designer's Release does,
 // or `release ready` (Prep next release asks the PM for that).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -65,7 +65,7 @@ import os from "node:os";
 import path from "node:path";
 import { completedFor, gitFor } from "./board/completed.mjs";
 import { finalCodes } from "./board/progress.mjs";
-import { addRun, isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { dropPrepBranch, holdsMac, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, startMacRun } from "./publish.mjs";
 import { devOf, releaseReview } from "./pr.mjs";
 import { macDown, releasingWords } from "./board/release-words.mjs";
@@ -80,10 +80,9 @@ import { notedVersions, saveNotes } from "./knowledge.mjs";
 
 /** How many features and fixes fill a planned version (D318). */
 export const FILL = 10;
-/** The warning shows past SOFT unreleased lines, always with Not now; a Not now holds until the count reaches the next
- *  multiple of EVERY above the dismissed count, or the next tag (T197). */
-export const SOFT = 10, EVERY = 10;
-export const WARNING_ID = "W-release";
+/** Past SOFT unreleased lines the Done column's release count turns amber with a caution (T635; once Your work's
+ *  W-release warning, T44/T197). */
+export const SOFT = 10;
 
 /** A done line's kind, from its prefix. */
 export const kindOf = (text) => (/^\s*Breaking:/i.test(text) ? "breaking" : /^\s*Fix:/i.test(text) ? "fix" : "feature");
@@ -372,7 +371,7 @@ export function unplanFrom(lines, tags, plan, version, items) {
  * (the PM planned it ahead; kept once set, not recomputed), and the first open version is readied by itself when it is
  * planned, every item has landed, and it is full (FILL) or `waited`: auto-planned versions hold landed lines only, so
  * without that rule each merge would make its own release. Nothing when the first open version is already ready, or
- * its "Cut" item is already in Your work (`runs`). Returns the plan to write and the version readied, or null.
+ * a "Cut" item from before T636 is still in Your work (`runs`). Returns the plan to write and the version readied, or null.
  */
 export function readyPlan(lines, plan, runs = [], at = new Date().toISOString()) {
   const p = structuredClone(dropShipped(plan, lines));
@@ -586,59 +585,46 @@ export function cutRun(v, lines, root, log = [], home = os.homedir(), sha = test
   };
 }
 
-/** The Cut item with the eval offered on it when it's due (T183, evalOffer). */
+/** The Cut (its tag command, for the PM) with the eval offered on it when it's due (T183, evalOffer). */
 function withEval(run, p) {
   const o = evalOffer(p.project, `${p.data}/metrics`);
   return o ? { ...run, what: `${run.what} ${o}` } : run;
 }
 
 /** What "Prep next release" (T61) asks the PM for: the first planned version and its lines, else the next version by
- *  all the unreleased lines; null when a version is ready (its "Cut" item is already in Your work). A version held open
- *  (T307) is offered too: Prep is the designer asking for a Cut, so the PM readies it (`release ready`). */
+ *  all the unreleased lines; null when a version is ready (its box reads ready, with Release…). A version held open
+ *  (T307) is offered too: Prep is the designer asking for a release, so the PM readies it (`release ready`). */
 export function prepOf(state) {
   if (state.versions.some(v => v.status === "ready")) return null;
   const planned = state.versions.find(v => v.status === "planned" && v.lines.length);
   return planned ? { version: planned.version, count: planned.lines.length } : { version: state.next, count: state.count };
 }
 /** The designer's standing ask (release-prep.json: { version, lines, count, latest, at }: the version asked
- *  for and its lines, at that unreleased count and latest tag), or null once it's answered: a "Cut"
- *  item is in Your work (`runs`, the queue's run items; any version, since a planned number is a forecast the PM's
+ *  for and its lines, at that unreleased count and latest tag), or null once it's answered: a version is ready (T636:
+ *  the box reads ready, no Cut item in Your work; any version, since a planned number is a forecast the PM's
  *  `release plan` may change), or the unreleased count or the latest tag has moved on. */
-export function askedFor(state, asked, runs) {
+export function askedFor(state, asked) {
   if (!asked || (asked.latest ?? null) !== state.latest || asked.count !== state.count) return null;
-  return (runs ?? []).some(r => String(r?.id).startsWith("R-cut-")) ? null : asked;
+  return state.versions.some(v => v.status === "ready") ? null : asked;
 }
 
-/** Your work's warning, or null: past SOFT unreleased lines, always dismissable. A Not now (`dismissed`: { count, latest }
- *  as release-warning.json keeps it) holds for the same latest tag while the count stays under the next multiple of
- *  EVERY above the dismissed count (dismissed at 13, back at 20; at 20, back at 30: T197); a new tag clears it. `asked`:
- *  the standing "Prep next release" ask (askedFor). The run's `prep` is what that button asks for (none while a version
- *  is ready), with `asked` (when) once it's been pressed. */
-export function warningRun(state, dismissed, asked = null) {
+/** The release caution (T635), or null: past SOFT unreleased lines, the Done column's release count turns amber with a
+ *  caution icon whose tooltip reads `what` (no Not now: it holds until a release brings the count under SOFT). `asked`:
+ *  the standing "Prep next release" ask (askedFor). `prep` is what the release box's Prep next release asks for (none
+ *  while a version is ready), with `asked` (when) once it's been pressed. */
+export function releaseWarning(state, asked = null) {
   const { count, latest } = state;
   if (count <= SOFT) return null;
-  if (dismissed && (dismissed.latest ?? null) === latest && count < nextStep(dismissed.count)) return null;
   const planned = state.versions.find(v => v.status !== "tagged");
   const prep = prepOf(state);
   const since = latest ? `since ${latest}` : "since the last release";
   return {
-    id: WARNING_ID,
     title: `${count} features and fixes ${since}`,
-    what: `${count} done lines haven't shipped${latest ? ` since ${latest}` : " (no release yet)"}. ${planned?.status === "ready" && planned.mac?.state === "running" ? `${planned.version} is waiting on its Mac check (a new Mac user's install, on GitHub's Mac): ${planned.go ? "the PM tags it when that passes." : `"Cut ${planned.version}" comes to Your work when that passes.`}` : planned?.status === "ready" && (planned.mac?.state === "failed" || planned.mac?.state === "lost") ? `${planned.version}'s Mac check ${planned.mac.state === "failed" ? "failed" : "was lost"}: the PM fixes it and runs it again before any tag.` : planned?.go ? `${planned.version} is releasing: the PM is tagging it.` : planned?.status === "ready" ? `${planned.version} is ready: "Cut ${planned.version}" in Your work tags it on your go.` : planned?.held ? `You're keeping ${planned.version} open (${planned.lines.length} of them): new work joins it; release it from Releases when you choose.` : `${planned ? `The PM plans ${planned.version} (${planned.lines.length} of them)` : `The next would be ${state.next}`}; it asks you to cut it when it's ready.`}`,
-    commands: [],
-    // a warning, not an alarm (D334): amber
-    tone: "warning",
+    what: `${count} done lines haven't shipped${latest ? ` since ${latest}` : " (no release yet)"}. ${planned?.status === "ready" && planned.mac?.state === "running" ? `${planned.version} is waiting on its Mac check (a new Mac user's install, on GitHub's Mac): ${planned.go ? "the PM tags it when that passes." : `it reads ready here when that passes, and Release… is your go.`}` : planned?.status === "ready" && (planned.mac?.state === "failed" || planned.mac?.state === "lost") ? `${planned.version}'s Mac check ${planned.mac.state === "failed" ? "failed" : "was lost"}: the PM fixes it and runs it again before any tag.` : planned?.go ? `${planned.version} is releasing: the PM is tagging it.` : planned?.status === "ready" ? `${planned.version} is ready: Release… is your go, and the PM tags it.` : planned?.held ? `You're keeping ${planned.version} open (${planned.lines.length} of them): new work joins it; release it from Releases when you choose.` : `${planned ? `The PM plans ${planned.version} (${planned.lines.length} of them)` : `The next would be ${state.next}`}; it asks you to cut it when it's ready.`}`,
     ...(prep ? { prep: asked ? { version: asked.version, count: asked.lines ?? prep.count, asked: asked.at } : prep } : {}),
   };
 }
 
-/** The count a Not now at `count` holds until: the next multiple of EVERY above it. */
-const nextStep = (count) => (Math.floor((Number(count) || 0) / EVERY) + 1) * EVERY;
-
-const warnFile = (state) => `${state}/release-warning.json`;
-/** The warning's "Not now" memory. */
-export const readDismissed = (state) => readJson(warnFile(state), null);
-export const dismissWarning = (state, s) => writeJson(warnFile(state), { count: s.count, latest: s.latest, at: new Date().toISOString() });
 const prepFile = (state) => `${state}/release-prep.json`;
 /** The "Prep next release" ask (T61), as written; askedFor says whether it still stands. */
 export const readAsked = (state) => readJson(prepFile(state), null);
@@ -648,11 +634,14 @@ export const askPrep = (state, s, prep) => writeJson(prepFile(state), { version:
 export const readPlan = (file) => { const p = readJson(file, []); return Array.isArray(p) ? p : []; };
 /** A project's plan file (paths from projectPaths). */
 export const planFile = (p) => p.data + "/releases.json";
-/** A project's release state, from its Completed lines (computed when not given). */
+/** A project's release state, from its Completed lines (computed when not given). A ready cut carries the eval offer
+ *  when it's due (`cut.eval`, T183): the Cut item's words until T636, the Release dialog's now. */
 export function releasesFor(p, git = gitFor(p.project), lines = completedFor(p, git, readJson(p.ids, {}).done ?? {}).lines) {
   const log = git.mainLog?.() ?? [];
   const tags = git.tags(), plan = readPlan(planFile(p));
-  return { ...releaseState(placedLines(lines, git, log), tags, plan, p.project, log), deploy: deployOf(p.config?.deploy, tags, plan) };
+  const s = releaseState(placedLines(lines, git, log), tags, plan, p.project, log);
+  const o = s.cut?.status === "ready" ? evalOffer(p.project, `${p.data}/metrics`) : null;
+  return { ...s, ...(o ? { cut: { ...s.cut, eval: o } } : {}), deploy: deployOf(p.config?.deploy, tags, plan) };
 }
 /** `lines` placed by their merges too (placeByMerge), from `git` (gitFor's). A commit no tag contains is asked again
  *  only when the tags change. */
@@ -701,7 +690,7 @@ export function macCheck({ p, v, lines, log = [], state, replace = false, join =
     // the board's go joins a run going, found yet or not (r2); ready refuses only one found
     if (old.sha === sha && r.state === "pending" && !macLost(old, r, now) && (r.id || join)) {
       if (join) return { mac: r.id && !old.id ? { ...old, id: r.id, url: r.url } : old };
-      throw new Error(`${v.version}'s Mac run is still going: ${url}. The check-in posts the Cut when it passes`);
+      throw new Error(`${v.version}'s Mac run is still going: ${url}. The check-in says when it passes`);
     }
   }
   const rec = start({ root: p.project, dev: devOf(p.config, p.project), v: v.version, sha, gh });
@@ -710,21 +699,20 @@ export function macCheck({ p, v, lines, log = [], state, replace = false, join =
   v.mac = { state: "running", sha, url: rec.url || "", at: rec.at };
   return { mac: runs[v.version] };
 }
-/** Post version `v`'s "Cut <v>" to Your work (`queue`), at the commit its Mac run passed, or hold it for one (macCheck,
- *  the same options). A version the designer already said go on gets no Cut (T511 r2): its tag command, for the PM.
- *  Returns { posted: true }, { tag: command } or { mac: record }; throws as macCheck does. */
+/** Version `v` readied (T636: no "Cut <v>" item in Your work; the Done column's release box reads ready and its
+ *  Release… is the go), at the commit its Mac run passed, or held for one (macCheck, the same options). A version the
+ *  designer already said go on (T511 r2): its tag command, for the PM. Returns { ready: true }, { tag: command } or
+ *  { mac: record }; throws as macCheck does. */
 export function postCut(o) {
   const m = macCheck(o);
   if (m.mac) return m;
-  const cut = withEval(cutRun(o.v, o.lines, o.p.project, o.log ?? [], undefined, m.sha ?? undefined), o.p);
-  if (o.v.go) return { tag: cut.commands[0] };
-  addRun(o.queue, cut);
-  return { posted: true };
+  if (!o.v.go) return { ready: true };
+  return { tag: withEval(cutRun(o.v, o.lines, o.p.project, o.log ?? [], undefined, m.sha ?? undefined), o.p).commands[0] };
 }
 /** What postCut did, in a line. */
-const postedWords = (v, r) => r.posted ? `"Cut ${v.version}" is in Your work`
-  : r.tag ? `the designer already said go, so no Cut: tag it now: ${r.tag}; then ringmaster release tagged ${v.version}`
-  : `its Mac run on ${r.mac.repo} started (${r.mac.url || `${r.mac.branch}; the check-in finds its link`}): the check-in ${v.go ? "rings the tag command" : `posts "Cut ${v.version}"`} when it passes, and tells you if it fails`;
+const postedWords = (v, r) => r.ready ? `the board's release box reads ${v.version} ready, and its Release… is the designer's go`
+  : r.tag ? `the designer already said go: tag it now: ${r.tag}; then ringmaster release tagged ${v.version}`
+  : `its Mac run on ${r.mac.repo} started (${r.mac.url || `${r.mac.branch}; the check-in finds its link`}): the check-in ${v.go ? "rings the tag command" : `says when ${v.version} is ready on the board`} when it passes, and tells you if it fails`;
 /** The warning when no commit on main names version `v`'s items (r3 follow-up): the Mac run tested main's head, and the
  *  tag goes on that commit; ungated, the tag command tags main's head. */
 const headWords = (v) => `no commit on main names ${v.version}'s items: ${v.mac?.sha ? `its Mac run tests main's head as it was (${v.mac.sha.slice(0, 12)}), and the tag goes on that commit` : "its tag command tags main's head"}; check it before running`;
@@ -767,17 +755,17 @@ async function main() {
     plan = r.plan;
     writeJson(file, plan);
     show();
-    // into a ready version (T286): its Cut item in Your work is replaced, with the new notes and tag commit
+    // into a ready version (T286): its Mac run starts again at the new commit; a "Cut" item left in Your work from
+    // before T636 goes, its notes and tag command now old
     const into = version && plan.find(x => x.version === (vname(version) ?? version) && x.status === "ready");
     // one readyPlan readied just now is r.ready's below: never two runs (CodeRabbit on #137)
     if (into && into !== r.ready) {
       const q = readJson(p.queue, null), id = `R-cut-${into.version}`;
       if (q?.run?.some(x => x.id === id)) { q.run = q.run.filter(x => x.id !== id); writeJson(p.queue, q); }
       const log = git.mainLog();
-      const done = postCut({ p, v: into, lines: c.lines, log, state: STATE, queue: p.queue, replace: true });
+      const done = postCut({ p, v: into, lines: c.lines, log, state: STATE, replace: true });
       writeJson(file, plan);
-      console.log(done.posted ? `${into.version} is ready: "Cut ${into.version}" in Your work is replaced, with the new notes and tag command`
-        : `${into.version} is ready, with the new notes and tag command: ${postedWords(into, done)}`);
+      console.log(`${into.version} is ready, with the new notes and tag command: ${postedWords(into, done)}`);
       if (!cutCommit(into, c.lines, log)) console.log(headWords(into));
     }
     if (r.ready) {
@@ -785,7 +773,7 @@ async function main() {
       let done;
       // a Mac run that can't start leaves the version planned: the next plan, or release ready, tries again. Said, not
       // thrown: a merge runs this plan, and the merge goes on (sync, holds, close; CodeRabbit on #137)
-      try { done = postCut({ p, v: r.ready, lines: c.lines, log, state: STATE, queue: p.queue }); writeJson(file, plan); }
+      try { done = postCut({ p, v: r.ready, lines: c.lines, log, state: STATE }); writeJson(file, plan); }
       catch (e) {
         const back = readPlan(file).map(x => x.version === r.ready.version ? (({ at, ...rest }) => ({ ...rest, status: "planned" }))(x) : x);
         writeJson(file, back);
@@ -814,7 +802,7 @@ async function main() {
       if (waits.length) throw new Error(`${v.version} still waits on ${waits.join(", ")}: land them first, or move them on (ringmaster release plan <v> ${waits.join(" ")})`);
       // the Mac run (T511) starts before anything is written: one that can't start leaves the plan as it was
       const log = git.mainLog();
-      const done = postCut({ p, v, lines: c.lines, log, state: STATE, queue: p.queue });
+      const done = postCut({ p, v, lines: c.lines, log, state: STATE });
       v.status = "ready"; v.at = new Date().toISOString(); delete v.held;
       writeJson(file, plan);
       console.log(`${v.version} ready: ${postedWords(v, done)}`);

@@ -159,11 +159,15 @@ describe("done lines for small fixes (T156 finding 3)", () => {
     expect(run("done", ["--edit", "T154"]).code).toBe(2);
   });
 
-  it("the release notes read the reworded line: release status, and a Cut item already posted (notes and tag message)", () => {
+  it("the release notes read the reworded line: release status, and a Cut item left from before T636 (notes and tag message)", () => {
     setDone(["PileEmpty below hooks (T154, eng1)"]);
     expect(run("release", ["plan", "v0.1.0", "T154"]).code).toBe(0);
     const ready = run("release", ["ready", "v0.1.0"]);
     expect(ready.code, ready.err).toBe(0);
+    // ready posts no Cut item since T636; one posted before it is still reworded
+    const q = read(data("decisions.json"));
+    q.run.push({ id: "R-cut-v0.1.0", title: "Cut v0.1.0", what: "w", note: "Features: PileEmpty below hooks (T154, eng1)", commands: ["git tag -a v0.1.0 main -m 'v0.1.0\n\nFeatures: PileEmpty below hooks (T154, eng1)'"] });
+    fs.writeFileSync(data("decisions.json"), JSON.stringify(q));
     const cut = () => read(data("decisions.json")).run.find((r: { id: string }) => r.id === "R-cut-v0.1.0");
     expect(cut().note).toContain("PileEmpty below hooks");
     expect(run("done", ["--edit", "T154", "The pile's empty message isn't hidden by its hooks"]).out).toContain("the Cut item's notes and tag message too");

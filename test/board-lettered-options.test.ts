@@ -11,7 +11,7 @@ import { recOption } from "../core/board/rec.mjs";
 import { recOption as ledgerRecOption } from "../core/ledger.mjs";
 import { ItemBody, type Item } from "../board/src/items";
 import { QuestionActions } from "../board/src/ly1/QuestionActions";
-import { QuestionThread, ReplyBox, taskOptionOf } from "../board/src/ly1/QuestionThread";
+import { QuestionThread, ReplyBox, actsOf } from "../board/src/ly1/QuestionThread";
 import { AnswerLetters, AnswerOptions, LetterButtons, OptionList, asksToMakeTask, letterOf, optionReply, parseOptions } from "../board/src/options";
 
 /** Every element under a node, components called (they hold no hooks; the reply box, which does, is left out), depth first. */
@@ -225,7 +225,7 @@ describe("an option asking to make a task presses Make a task (T429, D-T429opt)"
   const OPTS = ["Make the task for the study now, with the reference image to be added.", "Save the paper reference into the project first, then make the task.", "Make a study instead."];
   it("on the live list, that row calls Make a task (no reply) and says so; the others still reply", () => {
     const respond = vi.fn(), make = vi.fn();
-    const el = createElement(AnswerOptions, { options: OPTS, respond, task: { make } });
+    const el = createElement(AnswerOptions, { options: OPTS, respond, acts: { make: { task: make } } });
     const h = renderToStaticMarkup(el);
     expect(h).toMatch(/data-option-row="a"[^>]*data-makes-task/);
     expect(h).toContain('aria-label="Make a task (option a): Make the task');
@@ -240,22 +240,22 @@ describe("an option asking to make a task presses Make a task (T429, D-T429opt)"
     expect(make).toHaveBeenCalledTimes(1);
   });
   it("the Reply with label covers only the reply rows; the action row sits above it, keeping its letter (round 4)", () => {
-    const h = renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS, respond: () => {}, task: { make: () => {} } }));
+    const h = renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS, respond: () => {}, acts: { make: { task: () => {} } } }));
     const at = h.indexOf("data-reply-options");
     expect(h.indexOf('data-option-row="a"')).toBeLessThan(at);
     expect(h.slice(at)).not.toContain("data-makes-task");
     expect(h.slice(at)).toMatch(/data-option-row="b"[\s\S]*data-option-row="c"/);
     // no task option: everything under the label, as before
-    const plain = renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS.slice(1), respond: () => {}, task: { make: () => {} } }));
+    const plain = renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS.slice(1), respond: () => {}, acts: { make: { task: () => {} } } }));
     expect(plain.indexOf("data-reply-options")).toBeLessThan(plain.indexOf('data-option-row="a"'));
   });
   it("while the task is being written the row is off and says Writing the task…", () => {
-    const h = renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS, respond: () => {}, task: { make: () => {}, writing: "task" } }));
+    const h = renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS, respond: () => {}, acts: { make: { task: () => {} }, writing: "task", one: true } }));
     expect(h).toMatch(/aria-label="Make a task \(option a\)[^"]*" disabled=""/);
     expect(h).toContain("Writing the task…");
     // round 4: the word is what's being written, an idea (shown as a feature, T617) or a study too
     for (const [w, shown] of [["idea", "feature"], ["study", "study"]] as const) {
-      const hw = renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS, respond: () => {}, task: { make: () => {}, writing: w } }));
+      const hw = renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS, respond: () => {}, acts: { make: { task: () => {} }, writing: w, one: true } }));
       expect(hw).toContain(`Writing the ${shown}…`);
       expect(hw).not.toContain("Writing the idea…");
       expect(hw).not.toContain("Writing the task…");
@@ -263,12 +263,12 @@ describe("an option asking to make a task presses Make a task (T429, D-T429opt)"
   });
   it("no handler, or an older answer: no task row", () => {
     expect(renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS, respond: () => {} }))).not.toContain("data-makes-task");
-    expect(renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS, task: { make: () => {} } }))).not.toContain("data-makes-task");
+    expect(renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS, acts: { make: { task: () => {} } } }))).not.toContain("data-makes-task");
   });
   it("the foot's letter for it presses Make a task, marked; the others reply", () => {
     const respond = vi.fn(), make = vi.fn();
-    const el = createElement(AnswerLetters, { options: OPTS, respond, task: { make } });
-    expect(renderToStaticMarkup(el)).toMatch(/data-letter="a" data-letter-makes-task/);
+    const el = createElement(AnswerLetters, { options: OPTS, respond, acts: { make: { task: make } } });
+    expect(renderToStaticMarkup(el)).toMatch(/data-letter="a"[^>]*data-letter-makes-task/);
     const chips = pressables(el);
     chips[0].props.onClick();
     expect(make).toHaveBeenCalledTimes(1);
@@ -279,23 +279,23 @@ describe("an option asking to make a task presses Make a task (T429, D-T429opt)"
   it("routing: a brainstorm makes from its last answer, a plain question from the thread, with the button's writing state", () => {
     const make = vi.fn();
     const bq = { id: "Q60", brainstorm: true, at: "t", text: "hunt?", answer: { at: "t", text: "x" }, thread: [{ id: "Q61", followUp: "Q60", at: "t", text: "y", answer: { at: "t", text: ANSWER } }] } as never;
-    taskOptionOf(bq, make)!.make();
-    expect(make).toHaveBeenLastCalledWith("Q61");
-    expect(taskOptionOf(bq, make)!.writing).toBeUndefined();
-    expect(taskOptionOf({ ...(bq as object), writingStudy: "t" } as never, make)!.writing).toBe("study");
-    expect(taskOptionOf({ ...(bq as object), writing: "t" } as never, make)!.writing).toBe("idea");
-    expect(taskOptionOf({ ...(bq as object), writingTask: "t" } as never, make)!.writing).toBe("task");
+    actsOf(bq, { task: make })!.make.task!();
+    expect(make).toHaveBeenLastCalledWith("Q61", undefined);
+    expect(actsOf(bq, { task: make })!.writing).toBeUndefined();
+    expect(actsOf({ ...(bq as object), writingStudy: "t" } as never, { task: make })!.writing).toBe("study");
+    expect(actsOf({ ...(bq as object), writing: "t" } as never, { task: make })!.writing).toBe("idea");
+    expect(actsOf({ ...(bq as object), writingTask: "t" } as never, { task: make })!.writing).toBe("task");
     const pq = { id: "Q65", at: "t", text: "T51?", answer: { at: "t", text: ANSWER } } as never;
-    taskOptionOf(pq, make)!.make();
-    expect(make).toHaveBeenLastCalledWith("Q65");
-    expect(taskOptionOf(pq, make)!.writing).toBeUndefined();
-    expect(taskOptionOf({ ...(pq as object), writingTask: "t" } as never, make)!.writing).toBe("task");
-    expect(taskOptionOf(pq)).toBeUndefined();
+    actsOf(pq, { task: make })!.make.task!();
+    expect(make).toHaveBeenLastCalledWith("Q65", undefined);
+    expect(actsOf(pq, { task: make })!.writing).toBeUndefined();
+    expect(actsOf({ ...(pq as object), writingTask: "t" } as never, { task: make })!.writing).toBe("task");
+    expect(actsOf(pq)).toBeUndefined();
   });
   it("in the thread and an Ask's foot: Q483's option a goes to the same Make a task the button uses", () => {
     const makeTask = vi.fn();
     const q = { id: "Q60", brainstorm: true, at: "t", text: "hunt?", answer: { at: "t", text: ANSWER } } as never;
-    const thread = renderToStaticMarkup(createElement(QuestionThread, { q, respond: () => {}, makeTask }));
+    const thread = renderToStaticMarkup(createElement(QuestionThread, { q, respond: () => {}, make: { task: makeTask } }));
     expect(thread).toMatch(/data-option-row="a"[^>]*data-makes-task/);
     const noop = () => {};
     // the plain question's foot: its chip calls the same makeTask the Make a task button calls (no answer id)
@@ -303,7 +303,7 @@ describe("an option asking to make a task presses Make a task (T429, D-T429opt)"
     const pel = createElement(QuestionActions, { q: pq, onOpenIdea: noop, archive: noop, unarchive: noop, dismiss: noop, makeIdea: noop, makeTask, makeStudy: noop, respond: async () => true });
     const presses = pressables(pel);
     presses.find(b => (b.props as Record<string, unknown>)["data-letter-makes-task"])!.props.onClick();
-    expect(makeTask).toHaveBeenLastCalledWith();
+    expect(makeTask).toHaveBeenLastCalledWith(undefined);
     presses.find(b => text(b.props.children) === "Make a task")!.props.onClick();
     expect(makeTask).toHaveBeenLastCalledWith();
   });

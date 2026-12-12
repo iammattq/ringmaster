@@ -779,7 +779,7 @@ function after({ branch, member, board, merged, id, say }) {
   // the new done line into a planned version (D318)
   const rp = spawnSync("node", [`${here}/release.mjs`, "plan"], { encoding: "utf8", env: process.env });
   if (rp.status !== 0) throw new Stop(`release: ringmaster release plan failed: ${(rp.stderr || rp.stdout).trim().split("\n")[0]} (the merge, answer and done line stand)`);
-  // the plan's first line, and the version it readied by itself, if any (T100: "Cut <v>" is then in Your work), or
+  // the plan's first line, and the version it readied by itself, if any (T100; T636: its Done box then reads ready), or
   // couldn't ready because its Mac run didn't start (T511)
   const out = rp.stdout.trim().split("\n").map(l => l.trim()), readied = out.find(l => / all its work has landed| could be ready, but stays planned/.test(l));
   say(`release: ${out.find(Boolean) ?? "planned"}${readied ? `; ${readied}` : ""}`);

@@ -33,6 +33,8 @@ describe("the phone's header (T112, T149)", () => {
   it("the menu is the phone's drawer: open on the icon's state, closed by its own paths, Metrics switches view and closes", () => {
     expect(phone).toMatch(/<PhoneMenu open=\{menu\} onClose=\{\(\) => setMenu\(false\)\} under=\{bar\}/);
     expect(phone).toMatch(/onMetrics=\{\(\) => \{ setView\('metrics'\); setMenu\(false\); \}\}/);
+    // T653: Board goes back to the last of Features and Project, and closes
+    expect(phone).toMatch(/onBoard=\{\(\) => \{ setView\(last\); setMenu\(false\); \}\}/);
     // T541: no Work board or Releases row: Idea | Project is the switch above the pills, and Releases is gone
     expect(phone).not.toMatch(/onReleases|onWork/);
     expect(phone).toMatch(/release=\{state\.release\}/);
@@ -47,16 +49,16 @@ describe("the phone's header (T112, T149)", () => {
 
 describe("the phone's menu (T149, D-T112)", () => {
   const props = (over: Partial<Parameters<typeof MenuRows>[0]> = {}) => ({
-    release: "v0.8.0", themeButton: createElement("button", { "data-theme-button": "" }), onMetrics: () => {},
+    release: "v0.8.0", themeButton: createElement("button", { "data-theme-button": "" }), onBoard: () => {}, onMetrics: () => {},
     projects: [], current: "ringmaster", usage: null, bell: null, view: "main" as const, onView: () => {}, onPick: () => {}, ...over,
   });
   const rows = (over = {}) => renderToStaticMarkup(createElement(MenuRows, props(over)));
   /** The React elements MenuRows returns, flattened, to press a row's button without a DOM. */
   const elements = (node: any): any[] => node == null || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(elements) : [node, ...elements(node.props?.children)];
 
-  it("holds its rows, top to bottom: the bar's (X, logo with the word, T237), Projects (T237), Metrics (T182), Usage and Notifications (T237), Theme, Version; no Work board or Releases (T541)", () => {
+  it("holds its rows, top to bottom: the bar's (X, logo with the word, T237), Projects (T237), Board (T653), Metrics (T182), Usage and Notifications (T237), Theme, Version; no Work board or Releases (T541)", () => {
     const html = rows();
-    expect([...html.matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1])).toEqual(["top", "projects", "metrics", "usage", "notify", "theme", "version"]);
+    expect([...html.matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1])).toEqual(["top", "projects", "board", "metrics", "usage", "notify", "theme", "version"]);
     expect(renderToStaticMarkup(createElement(MenuTop, { onClose: () => {} }))).toMatch(/class="[^"]*\blogo\b[\s\S]*Ringmaster/);
     expect(html).not.toMatch(/workers|harness|updated/i);
   });
@@ -227,7 +229,7 @@ describe("its motion (T240: it drops down, the X above it; T226: its rows cascad
   const shown = (i: number) => (ROW.shown as (i: number) => { opacity: number; x: number; transition: Record<string, number> })(i);
   /** when the row at step i starts on open, in ms */
   const start = (i: number) => Math.round(shown(i).transition.delay! * 1000);
-  const props = { release: "v0.8.0", themeButton: null, onMetrics: () => {},
+  const props = { release: "v0.8.0", themeButton: null, onBoard: () => {}, onMetrics: () => {},
     projects: [], current: "ringmaster", usage: null, bell: null, view: "main" as const, onView: () => {}, onPick: () => {} };
   const flat = (node: any): any[] => node == null || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(flat) : [node, ...flat(node.props?.children)];
 
@@ -298,7 +300,7 @@ describe("its motion (T240: it drops down, the X above it; T226: its rows cascad
     const all = flat(MenuRows({ ...props, variants: ROW })).filter(e => e.props?.["data-menu-row"] || e.props?.["data-menu-divider"]);
     const [top, divider, ...rows] = all;
     for (const e of [top, divider]) { expect(e.type).toBe("div"); expect(e.props).not.toHaveProperty("variants"); }
-    expect(rows.map(e => [e.props["data-menu-row"], e.props.custom])).toEqual([["projects", 1], ["metrics", 2], ["usage", 3], ["notify", 4], ["theme", 5], ["version", 6]]);
+    expect(rows.map(e => [e.props["data-menu-row"], e.props.custom])).toEqual([["projects", 1], ["board", 2], ["metrics", 3], ["usage", 4], ["notify", 5], ["theme", 6], ["version", 7]]);
     for (const e of rows) expect(e.props).toMatchObject({ initial: "hidden", animate: "shown", exit: "gone", variants: ROW });
   });
   it("closing, the rows leave together and quickly: contentOut, no delay, no stagger", () => {

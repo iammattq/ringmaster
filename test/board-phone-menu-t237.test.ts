@@ -21,7 +21,7 @@ const projects = [
   { name: "sample-game", working: false, waiting: 0, blocked: 2 },
 ] as any[];
 const props = (over: Record<string, unknown> = {}) => ({
-  release: "v0.8.0", themeButton: createElement("button", { "data-theme-button": "" }), onMetrics: () => {},
+  release: "v0.8.0", themeButton: createElement("button", { "data-theme-button": "" }), onBoard: () => {}, onMetrics: () => {},
   projects, current: "ringmaster", onPick: () => {}, view: "main" as const, onView: () => {},
   usage: createElement("span", { "data-usage-slot": "" }), bell: createElement("span", { "data-bell-slot": "" }), ...over,
 });
@@ -68,7 +68,7 @@ describe("the menu covers the bar (T237)", () => {
 
 describe("everything the bar holds is a row (T237)", () => {
   it("main: the bar's row, the divider, Projects, Metrics, Usage, Notifications, Theme, Version", () => {
-    expect([...html().matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1])).toEqual(["top", "projects", "metrics", "usage", "notify", "theme", "version"]);
+    expect([...html().matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1])).toEqual(["top", "projects", "board", "metrics", "usage", "notify", "theme", "version"]);
   });
   it("Usage and Notifications hold the bar's ring and bell, on the right as Theme holds its toggle", () => {
     expect(html()).toMatch(/data-menu-row="usage"[^>]*>[\s\S]*Usage[\s\S]*data-usage-slot/);

@@ -52,9 +52,11 @@ describe("the board's skill (T377)", () => {
     for (const t of ["Features", "Project", "Metrics"]) { expect(tabs).toContain(`'${t}'`); expect(text).toContain(`**${t}**`); }
     for (const gone of ["Work board", "Releases tab", "**Releases**", "Later**", "Brainstorms"]) expect(text).not.toContain(gone);
     const add = fs.readFileSync(`${ROOT}/board/src/ly1/AddMenu.tsx`, "utf8");
-    // T482, T538: the + window's tabs, Task then Ask
-    expect(add).toContain("export type Tab = 'task' | 'question';");
-    for (const a of ["Ask", "Task"]) { expect(add).toContain(`label: '${a}'`); expect(text).toContain(`**${a}**`); }
+    // T482, T538, T643: the + window's tabs, Feature then Task then Ask, named in the skill in that order
+    expect(add).toContain("export type Tab = 'task' | 'question' | 'feature';");
+    const labels = [...add.matchAll(/\{ id: '(?:task|question|feature)', label: '(\w+)'/g)].map(m => m[1]);
+    expect(labels).toEqual(["Feature", "Task", "Ask"]);
+    expect(text).toContain("three tabs at the top, **Feature**, **Task** and\n**Ask**");
   });
 });
 

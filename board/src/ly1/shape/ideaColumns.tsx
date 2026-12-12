@@ -23,28 +23,29 @@ export function ideaColumns(state: BoardState, idea?: { messages: number; you?: 
   ];
 }
 
-// ---- the Features list's width on the desktop (T634) ----
-// The designer drags the list's right edge (or uses the arrow keys on it) so longer titles show. Today's 220 px is the
-// least; the most is 30% of the window, never over 420 px, so Chat keeps about its full 380 px at 1280 (376). The width is kept in
-// this browser; a window made narrower later is clamped in CSS (Shape's grid), the kept width untouched.
-export const IDEAS_W = 220, IDEAS_MAX = 420, IDEAS_STEP = 16;
+// ---- the Features list's width on the desktop (T634, T644) ----
+// The designer drags the list's right edge (or uses the arrow keys on it) so longer titles show. It opens at 300 px
+// (T644: wider than T634's 220, which stays the least); the most is 30% of the window, never over 420 px. The width is
+// kept in this browser (a kept width under the default stays: it was someone's choice); a window made narrower later is
+// clamped in CSS (Shape's grid), the kept width untouched.
+export const IDEAS_W = 300, IDEAS_MIN = 220, IDEAS_MAX = 420, IDEAS_STEP = 16;
 export const IDEAS_W_KEY = 'rm-ideas-width';
 /** The widest the list may be in a window `windowW` wide. */
-export const ideasMax = (windowW: number) => Math.min(IDEAS_MAX, Math.max(IDEAS_W, Math.floor(windowW * 0.3)));
+export const ideasMax = (windowW: number) => Math.min(IDEAS_MAX, Math.max(IDEAS_MIN, Math.floor(windowW * 0.3)));
 /** `w` held between the least and the window's most, in whole pixels. */
-export const clampIdeas = (w: number, windowW: number) => Math.round(Math.min(ideasMax(windowW), Math.max(IDEAS_W, w)));
+export const clampIdeas = (w: number, windowW: number) => Math.round(Math.min(ideasMax(windowW), Math.max(IDEAS_MIN, w)));
 /** The grid's track for a kept width: the same clamp in CSS, so a window resize never needs a render. */
-export const ideasTrack = (w: number) => `clamp(${IDEAS_W}px, ${w}px, min(${IDEAS_MAX}px, 30vw))`;
-/** The kept width (today's default when none, or storage is out of reach). */
+export const ideasTrack = (w: number) => `clamp(${IDEAS_MIN}px, ${w}px, min(${IDEAS_MAX}px, 30vw))`;
+/** The kept width (the default when none, or storage is out of reach). */
 export function storedIdeasW(): number {
-  try { const v = Number(localStorage.getItem(IDEAS_W_KEY)); return Number.isFinite(v) && v >= IDEAS_W ? Math.min(v, IDEAS_MAX) : IDEAS_W; } catch { return IDEAS_W; }
+  try { const v = Number(localStorage.getItem(IDEAS_W_KEY)); return Number.isFinite(v) && v >= IDEAS_MIN ? Math.min(v, IDEAS_MAX) : IDEAS_W; } catch { return IDEAS_W; }
 }
 export function storeIdeasW(w: number) {
   try { if (w === IDEAS_W) localStorage.removeItem(IDEAS_W_KEY); else localStorage.setItem(IDEAS_W_KEY, String(w)); } catch { /* kept for this page only */ }
 }
 /** The key's new width, or undefined for a key the edge doesn't take. */
 export function ideasKey(key: string, w: number, windowW: number): number | undefined {
-  const to = key === 'ArrowLeft' ? w - IDEAS_STEP : key === 'ArrowRight' ? w + IDEAS_STEP : key === 'Home' ? IDEAS_W : key === 'End' ? IDEAS_MAX : undefined;
+  const to = key === 'ArrowLeft' ? w - IDEAS_STEP : key === 'ArrowRight' ? w + IDEAS_STEP : key === 'Home' ? IDEAS_MIN : key === 'End' ? IDEAS_MAX : undefined;
   return to === undefined ? undefined : clampIdeas(to, windowW);
 }
 
@@ -68,7 +69,7 @@ export function IdeasEdge({ width, onWidth }: { width: number; onWidth: (w: numb
   };
   return (
     <div role="separator" aria-orientation="vertical" aria-label={`${IDEAS} width`} tabIndex={0} data-ideas-edge="" data-dragging={dragging || undefined}
-      aria-valuenow={shown} aria-valuemin={IDEAS_W} aria-valuemax={typeof window === 'undefined' ? IDEAS_MAX : ideasMax(window.innerWidth)}
+      aria-valuenow={shown} aria-valuemin={IDEAS_MIN} aria-valuemax={typeof window === 'undefined' ? IDEAS_MAX : ideasMax(window.innerWidth)}
       className="rm-ideas-edge"
       onPointerDown={e => {
         if (e.button !== 0) return;

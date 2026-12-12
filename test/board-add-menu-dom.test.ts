@@ -67,13 +67,13 @@ afterEach(async () => {
 });
 
 describe("the board's + window in a DOM (T482)", () => {
-  it("closed at first; opens on one panel, no list: Task · Ask over one box, on Task the first time", async () => {
+  it("closed at first; opens on one panel, no list: Feature · Task · Ask over one box, on Task the first time", async () => {
     expect(menu().dataset.open).toBe("false");
     await open();
     expect(menu().dataset.open).toBe("true");
     expect(menu().dataset.level).toBe("add");
     expect([...host.querySelectorAll("[data-fab-item]")].map(r => r.getAttribute("data-fab-item"))).toEqual(["add"]);
-    expect([...host.querySelectorAll("[data-add-tabs] [role=radio]")].map(r => r.textContent)).toEqual(["Task", "Ask"]);
+    expect([...host.querySelectorAll("[data-add-tabs] [role=radio]")].map(r => r.textContent)).toEqual(["Feature", "Task", "Ask"]);
     expect(tabButton("Task").getAttribute("aria-checked")).toBe("true");
     expect(shown()).toEqual(["task"]);
     expect(document.activeElement).toBe(box("add-task"));

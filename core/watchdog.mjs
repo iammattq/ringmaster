@@ -114,7 +114,6 @@ import { augmentedPath } from "./pm-config.mjs";
 import { forceStopped, healStarted, pmFile, pmProcess, readRestart } from "./pm-restart.mjs";
 import { backTimes, commitTime, pmIdleItem, readPrs, sentBackBranches, stuckPrItems } from "./pr.mjs";
 import { alarmEnds, alarmType, append, boardHandovers, incident, readEvents, watchIncidents } from "./metrics-events.mjs";
-import { releasesFor, warningRun, WARNING_ID } from "./release.mjs";
 import { laptopLoad, pinnedItem, topProcs, twoInARow } from "./load.mjs";
 import { DATA } from "./paths.mjs";
 import { tail } from "./transcript.mjs";
@@ -575,15 +574,14 @@ if (!dry && SEES) {
   try { fs.mkdirSync(STATE, { recursive: true }); writeJson(file, keep); } catch (e) { console.error("watchdog: incidents.json not written:", e); }
 }
 
-// What happened to each alarm (T376, D-T375b): the alarms up now (this tick's items, the context warnings and the
-// release warning, which the board works out itself); each one gone since the last tick logs one alarm-end event with
-// its outcome, from the bell's dismisses and actions on it. Kept in alarms.json; never in the way of the tick. Not blind
+// What happened to each alarm (T376, D-T375b): the alarms up now (this tick's items and the context warnings; the
+// release warning is no alarm since T635: it's the Done column's release count); each one gone since the last tick
+// logs one alarm-end event with its outcome, from the bell's dismisses and actions on it. Kept in alarms.json; never in the way of the tick. Not blind
 // (T432): an alarm it carried without showing would read as ended.
 if (!dry && SEES) {
   try {
     const file = `${STATE}/alarms.json`, p = projectPaths(PROJECT);
     const active = [...all, ...pmRuns, ...contextRuns(STATE)].map(r => ({ id: r.id, type: alarmType(r.id, memberAlarms.has(r.id)) }));
-    try { if (warningRun(releasesFor(p), null)) active.push({ id: WARNING_ID, type: alarmType(WARNING_ID) }); } catch { /* no release state: no warning */ }
     const bellLines = () => [p.bell, `${STATE}/bell.jsonl`].flatMap(f => { try { return fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } });
     const { ends, keep } = alarmEnds(readJson(file, {}), active, bellLines, new Date(now).toISOString());
     for (const e of ends) append(DATA, { kind: "alarm-end", id: e.id, type: e.type, outcome: e.outcome, since: e.since });

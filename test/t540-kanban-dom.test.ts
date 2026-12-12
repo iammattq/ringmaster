@@ -9,7 +9,7 @@ import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ideasOf } from "../core/board/ideas.mjs";
 import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
-import { EMPTY, KanbanPartsContext, building, doneKey, kanbanColumns, mergedLine, namesCard, progressCards, reviewOrder, unreleased, waitsOn, type KanbanParts, type TapCardProps } from "../board/src/ly1/shape/Kanban";
+import { EMPTY, KanbanPartsContext, building, cautionWords, doneKey, kanbanColumns, mergedLine, namesCard, progressCards, reviewOrder, unreleased, waitsOn, type KanbanParts, type TapCardProps } from "../board/src/ly1/shape/Kanban";
 import { TicketFace, agentOf, rank } from "../board/src/ly1/faces";
 
 // the done line's dialog, down to the id it is given: the dialog grows from the card whose id is the same (levain's
@@ -222,14 +222,14 @@ describe("In review's lines and their ages (T559)", () => {
 
 describe("Done, by release", () => {
   const group = (v: string) => col("Done").querySelector(`[data-release="${v}"]`) as HTMLElement;
-  it("the planned version: its pill, Release… (the Release dialog), its merged cards", async () => {
+  it("the first version, ready (T636): its pill, Release… (the Release dialog), its merged cards", async () => {
     const state = sample();
     opened.length = 0;
     await draw(state);
     const g = group("v0.37.0");
-    expect(g.getAttribute("data-release-status")).toBe("planned");
+    expect(g.getAttribute("data-release-status")).toBe("ready");
     expect(g.querySelector("h3")?.textContent).toBe("v0.37.0");
-    expect(g.querySelector("[data-release-pill]")?.textContent).toBe("planned");
+    expect(g.querySelector("[data-release-pill]")?.textContent).toBe("ready");
     expect([...g.querySelectorAll("[data-kanban-face]")].length).toBe(2);
     expect(g.textContent).toContain("Merged");
     const release = g.querySelector("[data-release-open]") as HTMLButtonElement;
@@ -275,6 +275,114 @@ describe("Done, by release", () => {
     expect((group("v0.37.0").querySelector("[data-release-open]") as HTMLButtonElement).disabled).toBe(true);
     await draw(sample(), { cut: null });
     expect((group("v0.37.0").querySelector("[data-release-open]") as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("a ready version's pill reads ready, its Mac check while that runs or once it's down (T636: the Cut card's job); Release… cuts it", async () => {
+    const pill = () => group("v0.37.0").querySelector("[data-release-pill]")?.textContent;
+    const status = () => group("v0.37.0").getAttribute("data-release-status");
+    const at = (v: object) => { const st = sample(); Object.assign(st.releases.versions[0], v); return st; };
+    await draw(at({ status: "ready" }));
+    expect([pill(), status()]).toEqual(["ready", "ready"]);
+    opened.length = 0;
+    const release = group("v0.37.0").querySelector("[data-release-open]") as HTMLButtonElement;
+    expect(release.disabled).toBe(false);
+    await act(async () => release.click());
+    expect(opened).toEqual([{ kind: "release", id: "v0.37.0" }]);
+    await draw(at({ status: "ready", mac: { state: "passed", sha: "abc", url: "u", at: "t" } }));
+    expect(pill()).toBe("ready");
+    await draw(at({ status: "ready", mac: { state: "running", sha: "abc", url: "u", at: "t" } }));
+    expect([pill(), status()]).toEqual(["Mac check", "mac-check"]);
+    expect(group("v0.37.0").querySelector("[data-release-pill] [data-thinking]")).not.toBeNull();
+    await draw(at({ status: "ready", mac: { state: "failed", sha: "abc", url: "u", at: "t" } }));
+    expect([pill(), status()]).toEqual(["Mac check failed", "mac-failed"]);
+    await draw(at({ status: "ready", mac: { state: "lost", sha: "abc", url: "u", at: "t" } }));
+    expect(pill()).toBe("Mac check lost");
+    // the go wins: releasing
+    await draw(at({ status: "ready", go: "g", mac: { state: "running", sha: "abc", url: "u", at: "t" } }));
+    expect([pill(), status()]).toEqual(["releasing", "releasing"]);
+  });
+  it("a planned version's count (T635): plain under the caution, no icon", async () => {
+    await draw(sample());
+    const count = group("v0.37.0").querySelector("[data-release-count]") as HTMLElement;
+    expect(count.textContent).toBe("2 cards");
+    expect(count.hasAttribute("data-caution")).toBe(false);
+    // on its own line under the head, as the shipped box's: the head stays T629's (version, pill, Release…)
+    expect(count.matches("header + p.kb-group-line.kb-count")).toBe(true);
+    expect(group("v0.37.0").querySelector("header [data-release-count]")).toBeNull();
+    expect(col("Done").querySelector("[data-release-caution]")).toBeNull();
+    expect(col("Done").querySelector("[data-release-prep]")).toBeNull();
+    // the shipped box keeps its own line, and no count in its head
+    expect(group("v0.36.0").querySelector("header [data-release-count]")).toBeNull();
+  });
+  it("past 10 unreleased lines (T635): the count turns amber with the caution glyph; its tooltip carries the warning's words; no Prep next release on the box (D-T635prep)", async () => {
+    const state = sample();
+    const what = "11 done lines haven't shipped since v0.36.0. The PM plans v0.37.0 (2 of them); it asks you to cut it when it's ready.";
+    state.releases.warning = { title: "11 features and fixes since v0.36.0", what, prep: { version: "v0.37.0", count: 2 } };
+    await draw(state);
+    const g = group("v0.37.0");
+    const count = g.querySelector("[data-release-count]") as HTMLElement;
+    expect(count.matches("header + p.kb-count")).toBe(true);
+    expect(count.hasAttribute("data-caution")).toBe(true);
+    expect(count.textContent).toBe("2 cards");
+    const icon = count.querySelector("button[data-release-caution]") as HTMLButtonElement;
+    expect(icon.getAttribute("aria-label")).toBe(`Release warning: ${what}`);
+    expect(icon.querySelector('[data-status="warning"]')).not.toBeNull();
+    // Release… stays on the version's line (T629)
+    expect(g.querySelector("header [data-release-open]")).not.toBeNull();
+    // a tap (or a key) on the glyph shows the words; again hides them
+    expect(document.querySelector("[data-release-caution-tip]")).toBeNull();
+    await act(async () => icon.click());
+    const tip = document.querySelector("[data-release-caution-tip]") as HTMLElement;
+    expect(tip.getAttribute("role")).toBe("tooltip");
+    expect(tip.textContent).toBe(what);
+    expect(icon.getAttribute("aria-describedby")).toBe(tip.id);
+    await act(async () => icon.click());
+    await act(async () => { await new Promise(r => setTimeout(r, 400)); });
+    expect(document.querySelector("[data-release-caution-tip]")).toBeNull();
+    // no Prep next release on the box, asked or not (the designer dropped it, D-T635prep)
+    expect(g.querySelector("[data-release-prep], [data-prep-asked]")).toBeNull();
+    expect(g.textContent).not.toContain("Prep");
+    state.releases.warning.prep.asked = "2026-12-12T10:00:00.000Z";
+    await draw(state);
+    expect(group("v0.37.0").querySelector("[data-release-prep], [data-prep-asked]")).toBeNull();
+    expect(group("v0.37.0").querySelector("[data-release-caution]")).not.toBeNull();
+  });
+  it("the caution is on the first planned version only; with none planned, on the lines no version holds (T635)", async () => {
+    const state = sample();
+    state.releases.warning = { title: "t", what: "w" };
+    state.doneGroups.splice(1, 0, { version: "v0.38.0", status: "planned", count: 0, cards: [] }, { version: null, status: "none", count: 11, cards: [{ text: "A line no version holds" }] });
+    await draw(state);
+    expect([...col("Done").querySelectorAll("[data-release-caution]")].map(b => b.closest("[data-release]")!.getAttribute("data-release"))).toEqual(["v0.37.0"]);
+    expect(group("v0.38.0").querySelector("[data-release-count]")?.textContent).toBe("0 cards");
+    expect(group("none").querySelector("[data-release-count]")).toBeNull();
+    state.doneGroups = state.doneGroups.filter((g: S) => g.status !== "planned");
+    await draw(state);
+    expect(group("none").querySelector("[data-release-count]")?.textContent).toBe("11 cards");
+    expect(group("none").querySelector("[data-release-count]")?.hasAttribute("data-caution")).toBe(true);
+  });
+  it("the caution's words give the box's own number when the plan holds fewer than the unreleased lines (T635)", async () => {
+    const state = sample();
+    // a wording that doesn't name the box's count (a version ready): the box's number is added
+    const what = "11 done lines haven't shipped since v0.36.0. v0.37.0 is ready: \"Cut v0.37.0\" in Your work tags it on your go.";
+    state.releases.count = 11;
+    state.releases.warning = { title: "t", what };
+    await draw(state);
+    const icon = group("v0.37.0").querySelector("[data-release-caution]") as HTMLButtonElement;
+    expect(icon.getAttribute("aria-label")).toBe(`Release warning: ${what} v0.37.0 holds 2 of them.`);
+    // the plans wording already names it: one number, the warning's words alone (review 2)
+    const plans = "11 done lines haven't shipped since v0.36.0. The PM plans v0.37.0 (2 of them); it asks you to cut it when it's ready.";
+    state.releases.warning = { title: "t", what: plans };
+    await draw(state);
+    const tipped = group("v0.37.0").querySelector("[data-release-caution]") as HTMLButtonElement;
+    expect(tipped.getAttribute("aria-label")).toBe(`Release warning: ${plans}`);
+    await act(async () => tipped.click());
+    expect(document.querySelector("[data-release-caution-tip]")?.textContent).toBe(plans);
+    await act(async () => tipped.click());
+    await act(async () => { await new Promise(r => setTimeout(r, 400)); });
+    const held = "11 done lines haven't shipped since v0.36.0. You're keeping v0.37.0 open (2 of them): new work joins it; release it from Releases when you choose.";
+    expect(cautionWords(held, { version: "v0.37.0", status: "planned", count: 2, cards: [] }, 11)).toBe(held);
+    // the same number: the warning's words alone
+    expect(cautionWords(what, { version: "v0.37.0", status: "planned", count: 11, cards: [] }, 11)).toBe(what);
+    expect(cautionWords("w", { version: null, status: "none", count: 3, cards: [] }, 11)).toBe("w 3 of them aren't in a release yet.");
   });
   it("no release ever: only what isn't in a release; nothing merged: the empty line names the last release", async () => {
     const never = sample();

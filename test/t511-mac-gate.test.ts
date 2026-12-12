@@ -1,7 +1,7 @@
 // T511 (D-macfix2): a release reaches the designer only after a Mac passed it. `release ready <v>`, in a project with a
 // public copy whose commit holds mac-install.yml, starts that workflow on the dev repo (workflow_dispatch, at the
-// commit being released, pushed as release-prep/<v>) and holds the Cut; the check-in posts it when the run passes, and
-// on a fail posts none and names the run's link and failed step. A local bare repo stands in for the dev repo and the
+// commit being released, pushed as release-prep/<v>); the check-in says when the run passes (T636: the board's release
+// box reads the version ready, no Cut item in Your work), and on a fail names the run's link and failed step. A local bare repo stands in for the dev repo and the
 // stub gh (test/helpers/gh-stub.mjs) for GitHub.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -13,7 +13,7 @@ import { macVerdict } from "../core/publish.mjs";
 // @ts-ignore
 import { macRuns, RINGS, settleMac } from "../core/checkin.mjs";
 // @ts-ignore
-import { warningRun } from "../core/release.mjs";
+import { releaseWarning } from "../core/release.mjs";
 // @ts-ignore
 import { formatBellLine } from "../core/pm-interactive.mjs";
 // @ts-ignore
@@ -38,6 +38,12 @@ const release = (...a: string[]) => spawnSync("node", [ROOT + "/core/release.mjs
 // the board's action (core/board/actions.mjs apply), as its server runs it: "" or why not
 const act = (a: object) => {
   const r = spawnSync("node", ["--input-type=module", "-e", `import { apply } from ${JSON.stringify(ROOT + "/core/board/actions.mjs")}; console.log(JSON.stringify(apply(${JSON.stringify(repo)}, ${JSON.stringify(a)})));`], { cwd: repo, encoding: "utf8", env: env() });
+  expect(r.status, r.stderr).toBe(0);
+  return JSON.parse(r.stdout.trim().split("\n").at(-1)!);
+};
+// the cut as the board reads it (releasesFor's `cut`, T636): its tag command, once the version is ready
+const cutNow = () => {
+  const r = spawnSync("node", ["--input-type=module", "-e", `const r = await import(${JSON.stringify(ROOT + "/core/release.mjs")}); const { projectPaths } = await import(${JSON.stringify(ROOT + "/core/paths.mjs")}); console.log(JSON.stringify(r.releasesFor(projectPaths(${JSON.stringify(repo)})).cut));`], { cwd: repo, encoding: "utf8", env: env() });
   expect(r.status, r.stderr).toBe(0);
   return JSON.parse(r.stdout.trim().split("\n").at(-1)!);
 };
@@ -126,23 +132,25 @@ describe("release ready waits on a dev Mac run (T511)", () => {
     expect(records()["v0.0.1"]).toBeTruthy();
   });
 
-  it("a version whose commit doesn't hold mac-install.yml posts its Cut at once, asking GitHub nothing", () => {
+  it("a version whose commit doesn't hold mac-install.yml is ready at once, asking GitHub nothing (no Cut item, T636)", () => {
     git("rm", "-q", ".github/workflows/mac-install.yml"); git("commit", "-q", "-m", "Fix: no workflow (T2)");
     put(data("team-status.json"), { people: [], done: ["Fix: no workflow (T2)", "Fix: the tower stands (T1)"] });
     put(data("releases.json"), []);
     expect(release("plan").status).toBe(0);
     const r = release("ready", "v0.0.1");
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain('"Cut v0.0.1" is in Your work');
-    expect(cuts().map((c: { id: string }) => c.id)).toEqual(["R-cut-v0.0.1"]);
+    expect(r.stdout).toContain("the board's release box reads v0.0.1 ready, and its Release… is the designer's go");
+    expect(plan0().status).toBe("ready");
+    expect(cuts()).toEqual([]);
     expect(ghLog()).toBe("");
   });
 
-  it("a project with no public copy posts its Cut at once (D-T505scope)", () => {
+  it("a project with no public copy is ready at once (D-T505scope)", () => {
     put(repo + "/.ringmaster/config.json", { name: "proj" });
     const r = release("ready", "v0.0.1");
     expect(r.status, r.stderr).toBe(0);
-    expect(cuts().length).toBe(1);
+    expect(plan0().status).toBe("ready");
+    expect(cuts()).toEqual([]);
     expect(ghLog()).toBe("");
   });
 
@@ -173,27 +181,28 @@ describe("release ready waits on a dev Mac run (T511)", () => {
 });
 
 describe("the check-in settles the Mac run (T511)", () => {
-  it("a pass posts the Cut and rings a line; the record goes", () => {
+  it("a pass rings a line saying the box reads it ready, and posts no Cut item (T636); the record goes", () => {
     expect(release("ready", "v0.0.1").status).toBe(0);
     expect(checkin().status).toBe(0); // first snapshot: the run going
     expect(macRuns(gh, state)["v0.0.1"]).toMatchObject({ state: "pending", id: 9001 });
     finish(9001, PASSED);
     const r = checkin();
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain('release v0.0.1: Mac run passed (https://github.com/o/n-dev/actions/runs/9001): "Cut v0.0.1" is in Your work');
-    expect(RINGS.test('release v0.0.1: Mac run passed (x): "Cut v0.0.1" is in Your work')).toBe(true);
-    expect(cuts().map((c: { id: string }) => c.id)).toEqual(["R-cut-v0.0.1"]);
+    expect(r.stdout).toContain("release v0.0.1: Mac run passed (https://github.com/o/n-dev/actions/runs/9001): the board's release box reads v0.0.1 ready; its Release… is the designer's go");
+    expect(RINGS.test("release v0.0.1: Mac run passed (x): the board's release box reads v0.0.1 ready")).toBe(true);
+    expect(cuts()).toEqual([]);
+    expect(plan0().mac.state).toBe("passed");
     expect(records()).toEqual({});
     // and once only
     expect(checkin().stdout).not.toContain("Mac run");
   });
 
-  it("a fail posts no Cut and names the link and the failed step", () => {
+  it("a fail names the link and the failed step: no tag", () => {
     expect(release("ready", "v0.0.1").status).toBe(0);
     expect(checkin().status).toBe(0);
     finish(9001, FAILED);
     const r = checkin();
-    expect(r.stdout).toContain("release v0.0.1: Mac run failed at A new Mac user installs Ringmaster: The board answers with its page (https://github.com/o/n-dev/actions/runs/9001): no Cut posted");
+    expect(r.stdout).toContain("release v0.0.1: Mac run failed at A new Mac user installs Ringmaster: The board answers with its page (https://github.com/o/n-dev/actions/runs/9001): no tag; the fix is a card");
     expect(r.stdout).toContain("ringmaster release plan v0.0.1 <its card> moves the cut to it");
     expect(cuts()).toEqual([]);
     expect(records()).toEqual({});
@@ -209,8 +218,8 @@ describe("the check-in settles the Mac run (T511)", () => {
     plan[0].status = "planned"; plan[0].held = "2026-12-06T00:00:00Z";
     put(data("releases.json"), plan);
     finish(9001, PASSED);
-    const lines = settleMac(macRuns(gh, state), { state, queue: data("decisions.json"), plan: data("releases.json"), gh });
-    expect(lines).toEqual(["release v0.0.1: Mac run passed (https://github.com/o/n-dev/actions/runs/9001), but v0.0.1 is no longer ready (held or renumbered): no Cut posted"]);
+    const lines = settleMac(macRuns(gh, state), { state, plan: data("releases.json"), gh });
+    expect(lines).toEqual(["release v0.0.1: Mac run passed (https://github.com/o/n-dev/actions/runs/9001), but v0.0.1 is no longer ready (held or renumbered): nothing to say ready"]);
     expect(cuts()).toEqual([]);
     expect(records()).toEqual({});
   });
@@ -218,7 +227,7 @@ describe("the check-in settles the Mac run (T511)", () => {
   it("gh failing keeps the record and says nothing", () => {
     expect(release("ready", "v0.0.1").status).toBe(0);
     expect(macRuns(dir + "/no-such-gh", state)["v0.0.1"].state).toBe("unknown");
-    expect(settleMac({ "v0.0.1": { state: "unknown" } }, { state, queue: data("decisions.json"), plan: data("releases.json"), gh })).toEqual([]);
+    expect(settleMac({ "v0.0.1": { state: "unknown" } }, { state, plan: data("releases.json"), gh })).toEqual([]);
     expect(records()["v0.0.1"]).toBeTruthy();
   });
 });
@@ -247,7 +256,7 @@ describe("mac-install.yml (T511)", () => {
 });
 
 describe("review r1 (T511)", () => {
-  it("the Cut tags the commit the Mac run tested, not main as it is later", () => {
+  it("the release box's cut tags the commit the Mac run tested, not main as it is later", () => {
     // no commit names T9: the tag goes on main's head as it was when the run started
     put(data("team-status.json"), { people: [], done: ["Fix: the bell (T9)"] });
     put(data("releases.json"), []);
@@ -257,8 +266,8 @@ describe("review r1 (T511)", () => {
     put(repo + "/later.txt", "x\n"); git("add", "-A"); git("commit", "-q", "-m", "later work");
     finish(9001, PASSED);
     const r = checkin();
-    expect(r.stdout).toContain('"Cut v0.0.1" is in Your work');
-    const cmd = cuts()[0].commands[0];
+    expect(r.stdout).toContain("the board's release box reads v0.0.1 ready");
+    const cmd = cutNow().command;
     expect(cmd).toContain(`tag -a v0.0.1 ${tested.slice(0, 12)} `);
     expect(cmd).not.toContain(" main ");
     expect(plan0().mac).toMatchObject({ state: "passed", sha: tested });
@@ -269,7 +278,7 @@ describe("review r1 (T511)", () => {
     expect(onDev("release-prep/v0.0.1")).toBe(true);
     finish(9001, PASSED);
     const r = checkin();
-    expect(r.stdout).toContain('release v0.0.1: Mac run passed (https://github.com/o/n-dev/actions/runs/9001): "Cut v0.0.1" is in Your work');
+    expect(r.stdout).toContain("release v0.0.1: Mac run passed (https://github.com/o/n-dev/actions/runs/9001): the board's release box reads v0.0.1 ready");
     expect(r.stdout).toContain("first check-in");
     expect(onDev("release-prep/v0.0.1")).toBe(false);
     expect(ghLog()).toContain("api -X DELETE repos/o/n-dev/git/refs/heads/release-prep/v0.0.1");
@@ -323,17 +332,17 @@ describe("review r1 (T511)", () => {
     expect(records()["v0.0.1"].id).toBe(9001);
   });
 
-  it("while the run goes, the board's release warning and Prep say it waits on its Mac check, not a Cut in Your work", () => {
+  it("while the run goes, the board's release caution and Prep say it waits on its Mac check, not a Cut in Your work", () => {
     const st = { count: 12, latest: null, next: "v0.0.1", versions: [{ version: "v0.0.1", status: "ready", lines: [], pending: [], mac: { state: "running" } }] };
-    const w = warningRun(st, null);
+    const w = releaseWarning(st);
     expect(w.what).toContain("v0.0.1 is waiting on its Mac check");
     expect(w.what).not.toContain("in Your work tags it");
-    expect(warningRun({ ...st, versions: [{ ...st.versions[0], go: "g" }] }, null).what).toContain("the PM tags it when that passes");
-    // the board: Prep on the warning, with a version ready and its run going
+    expect(releaseWarning({ ...st, versions: [{ ...st.versions[0], go: "g" }] }).what).toContain("the PM tags it when that passes");
+    // the board: Prep on the release box, with a version ready and its run going
     put(data("team-status.json"), { people: [], done: Array.from({ length: 12 }, (_, i) => `Fix: thing ${i + 1} (T${i + 1})`) });
     expect(release("ready", "v0.0.1").status).toBe(0);
     expect(plan0().mac.state).toBe("running");
-    expect(act({ kind: "release-prep", id: "W-release" })).toBe('v0.0.1 is waiting on its Mac check: its "Cut" comes to Your work when that passes');
+    expect(act({ kind: "release-prep" })).toBe("v0.0.1 is waiting on its Mac check: Release… is your go once that passes");
   });
 
   it("Release on the board starts the Mac run and tells the PM to wait; its pass rings the tag command, never a Cut", () => {
@@ -408,7 +417,7 @@ describe("review r2 (T511)", () => {
     expect(r.stderr).toContain("releasing (the designer said go)");
   });
 
-  it("ready on a go version that passed posts no Cut: the tag command, for the PM", () => {
+  it("ready on a go version that passed: the tag command, for the PM", () => {
     expect(release("ready", "v0.0.1").status).toBe(0);
     finish(9001, PASSED);
     const plan = read(data("releases.json"));
@@ -417,7 +426,7 @@ describe("review r2 (T511)", () => {
     // the check-in hasn't settled it yet: ready finds the pass itself
     const r = release("ready", "v0.0.1");
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("the designer already said go, so no Cut: tag it now: git -C");
+    expect(r.stdout).toContain("the designer already said go: tag it now: git -C");
     expect(cuts()).toEqual([]);
   });
 
@@ -465,7 +474,7 @@ describe("CodeRabbit on #137 (T511)", () => {
     expect(release("plan", "v0.0.1", "T2").status).toBe(0);
     const b = records()["v0.0.1"];
     expect(b.sha).toBe(git("rev-parse", "HEAD"));
-    expect(settleMac(seen, { state, queue: data("decisions.json"), plan: data("releases.json"), gh })).toEqual([]);
+    expect(settleMac(seen, { state, plan: data("releases.json"), gh })).toEqual([]);
     expect(records()["v0.0.1"]).toEqual(b);
     expect(cuts()).toEqual([]);
     expect(plan0().mac).toMatchObject({ state: "running", sha: b.sha });

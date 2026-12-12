@@ -4,12 +4,12 @@
 // load: a remount (a tab change, a narrow-wide-narrow resize) starts on the menu icon.
 // The icon opens the menu (T149, T206, T237): a panel over the whole header bar (T237), on its ground (--rm-menu-bg,
 // board.css), holding the bar's own row (an X where the menu button was, the logo with the word), a divider, then
-// everything the bar holds and the rest: Projects (a sub menu of the projects, with a way back), Metrics
-// (T182), Usage (the bar's ring), Notifications (the bar's bell), Theme and Version in the small type.
+// everything the bar holds and the rest: Projects (a sub menu of the projects, with a way back), Board (T653: back to
+// Features or Project, whichever was last; with no switch on Metrics it is the phone's way back), Metrics (T182), Usage (the bar's ring), Notifications (the bar's bell), Theme and Version in the small type.
 // It drops down from the screen's top edge, full width (T240), and its rows cascade in from the left (T226); the bar's
 // row (the X, its divider, the logo) stays at the menu button's spot above it and only fades (T620), the X turning from
 // the three lines as it opens (T240). The menu closes on the X, a tap on the dim, Escape or a swipe up, and the phone closes it
-// on Metrics and a picked project; focus goes back to the icon.
+// on Board, Metrics and a picked project; focus goes back to the icon.
 import { duration, ease, instant, motion as motionFor, recipe } from '@levain/tokens';
 import { AnimatePresence, animate, motion, useDragControls, useIsPresent, useMotionValue, useReducedMotion, type PanInfo, type TargetAndTransition, type Variants } from 'framer-motion';
 import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -104,6 +104,8 @@ type MenuProps = {
   release?: string | null;
   /** the board's light/dark toggle */
   themeButton: ReactNode;
+  /** Board (T653): the phone goes back to the last of Features and Project and closes the menu */
+  onBoard: () => void;
   /** Metrics (T182): the phone shows the Metrics view and closes the menu */
   onMetrics: () => void;
   /** T237: the registered projects and the board's own, for the Projects row and its sub menu */
@@ -141,11 +143,11 @@ export function MenuTop({ onClose }: { onClose: () => void }) {
 /** The menu's rows, top to bottom (D-T112, T153, T182, T237). The bar's own row's place (T237; the row itself, MenuTop,
  *  is drawn above the panel, T620), then a
  *  subtle divider (T151: 1 px of border-subtle, the drawer's row gap above and below it). The menu: Projects (the
- *  current project; with more than one it opens the projects), Metrics (T541: Idea and Project are the switch above the
- *  pills), Usage (the bar's ring), Notifications (the bar's bell), Theme, Version. The projects: a way back, then every
+ *  current project; with more than one it opens the projects), Board (T653: back to Features or Project, the switch
+ *  above the pills, which Metrics doesn't show), Metrics, Usage (the bar's ring), Notifications (the bar's bell), Theme, Version. The projects: a way back, then every
  *  project as the bar's switcher lists them (its working ring, its marks, the current one checked). Each row 44 px or
  *  more. Version is the small type a card's meta uses, its value muted. */
-export function MenuRows({ release, themeButton, onMetrics, projects, current, usage, bell, view, onView, onPick, variants }: MenuProps & {
+export function MenuRows({ release, themeButton, onBoard, onMetrics, projects, current, usage, bell, view, onView, onPick, variants }: MenuProps & {
   /** which list shows (T237): the menu or the projects */
   view: MenuView; onView: (view: MenuView) => void;
   /** a project tapped in the projects list */
@@ -189,13 +191,14 @@ export function MenuRows({ release, themeButton, onMetrics, projects, current, u
             <span className="shrink-0">Projects</span><span className="inline-flex min-w-0 items-center gap-3xs">{name}<ChevronRight aria-hidden size={18} className="shrink-0 text-[var(--color-text-muted)]" /></span>
           </Button>
         : <Div {...v(1)} key="projects" data-menu-row="projects" className={'type-body ' + row}><span className="shrink-0">Project</span>{name}</Div>}
-      <Button {...v(2)} key="metrics" data-menu-row="metrics" type="button" onClick={onMetrics} className={'type-body text-left ' + row}><span>Metrics</span></Button>
+      <Button {...v(2)} key="board" data-menu-row="board" type="button" onClick={onBoard} className={'type-body text-left ' + row}><span>Board</span></Button>
+      <Button {...v(3)} key="metrics" data-menu-row="metrics" type="button" onClick={onMetrics} className={'type-body text-left ' + row}><span>Metrics</span></Button>
       {/* the bar's ring and bell (T237), on the right as Theme's toggle; with no usage records the row isn't shown (board.css) */}
-      <Div {...v(3)} key="usage" data-menu-row="usage" className={row}><span className="type-body">Usage</span>{usage}</Div>
-      <Div {...v(4)} key="notify" data-menu-row="notify" className={row}><span className="type-body">Notifications</span>{bell}</Div>
-      <Div {...v(5)} key="theme" data-menu-row="theme" className={row}><span className="type-body">Theme</span>{themeButton}</Div>
+      <Div {...v(4)} key="usage" data-menu-row="usage" className={row}><span className="type-body">Usage</span>{usage}</Div>
+      <Div {...v(5)} key="notify" data-menu-row="notify" className={row}><span className="type-body">Notifications</span>{bell}</Div>
+      <Div {...v(6)} key="theme" data-menu-row="theme" className={row}><span className="type-body">Theme</span>{themeButton}</Div>
       {/* T227: five taps within 3 s turn the debug readout on or off (phone/Debug.tsx), for the Home Screen app */}
-      <Div {...v(6)} key="version" data-menu-row="version" onClick={versionTap} className={row}>
+      <Div {...v(7)} key="version" data-menu-row="version" onClick={versionTap} className={row}>
         <span className="type-caption">Version</span>
         <span className="type-caption tabular-nums text-[var(--color-text-muted)]">{release ?? 'No release yet'}</span>
       </Div>

@@ -1,9 +1,10 @@
 // The release dialog (T87, D-T89): the next version, its kind and count, its features and fixes as two short lists,
 // and one green Release that asks first. Pressing Release in its confirm is the designer's go (D319): the board rings
 // the PM with a release-go line, and the dialog says "Releasing…" until `ringmaster release tagged` lands, then
-// "Released". The tag command is behind a quiet "Show the command". Opened from the "Cut" item in Your work and from
-// the next version's Release button in Upcoming. Beside Release, Keep adding (T307, D-T307) holds the version open for
-// more work: it goes back to planned, its Cut item leaves Your work, and the dialog closes.
+// "Released". The tag command is behind a quiet "Show the command". Opened from Release… on the Done column's
+// release box (T636: no "Cut" item in Your work; a Cut item left from before opens it too). Beside Release, Keep adding
+// (T307, D-T307) holds the version open for more work: it goes back to planned, and the dialog closes. With an eval due
+// (T183), it says so under the command.
 import { Button, StatusCardDialog } from '@levain/ui-react';
 import { motion as motionFor } from '@levain/tokens';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
@@ -197,6 +198,8 @@ export function ReleaseDialog({ id, open, onClose, number, v, phase, onRelease, 
           </p>
         )}
         <Command command={v.command} />
+        {/* the eval offer (T183), on the Cut item in Your work until T636 */}
+        {v.eval && <p data-release-eval className={'type-body-sm ' + muted}>{v.eval}</p>}
         <p data-release-notes className={'type-body-sm ' + muted}>When it's tagged, its notes are saved to knowledge/releases/{v.version}.md and the Done group links there.</p>
       </DialogBody>
       {newer && phase === 'ready' ? (

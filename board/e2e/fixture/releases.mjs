@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // The sample project's release plan (T44), worked out by core/release.mjs from fixture/state.json so the preview shows
 // what a live board would: `base` for the sample as it is (its two unreleased lines planned into v0.4.0, with B3 in
-// progress and T6 queued), and samples with more lines landed: `12` (the warning, dismissable, with Prep next release),
-// `22` (past 20, Prep and Not now: T61, T197) and `23` (past 20; v0.4.0 is ready, so "Cut v0.4.0" is in Your work and
-// there's no Prep, only Not now). Invented lines, no real names.
+// progress and T6 queued), and samples with more lines landed: `12` (the release caution on Done's count, with Prep next
+// release: T61, T635), `22` (past 20, Prep) and `23` (past 20; v0.4.0 is ready, so its box reads ready and there's no
+// Prep; T636: no Cut item in Your work). Invented lines, no real names.
 //   node board/e2e/fixture/releases.mjs      rewrites fixture/releases.json
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { autoPlan, cutRun, planInto, releaseState, warningRun } from "../../../core/release.mjs";
+import { autoPlan, planInto, releaseState, releaseWarning } from "../../../core/release.mjs";
 
 const here = (f) => fileURLToPath(new URL(f, import.meta.url));
 const state = JSON.parse(fs.readFileSync(here("./state.json"), "utf8"));
@@ -42,21 +42,22 @@ const lineOf = (text) => { if (!ids[text]) ids[text] = "F" + ++n; return { text,
 // numbered oldest first, as the board numbers them
 const extra = [...MORE].reverse().map(lineOf).reverse();
 
+/** The release state with its caution on, as the board's server carries it (core/board/state.mjs, T635). */
+const withWarning = (r) => { const w = releaseWarning(r); return w ? { ...r, warning: w } : r; };
+
 function sample(count, ready = count > 20) {
   const added = extra.slice(extra.length - (count - 2));
   const lines = [...added, ...state.completed.lines];
   // B3 (in progress) and T6 (queued) are planned into the first version, the lines after them
   let plan = autoPlan(lines, tags, [{ version: "", items: ["B3", "T6"], status: "planned" }]);
-  let run = null;
   // past 20 the PM has made v0.4.0 ready: B3 and T6 moved on to the next version first (ready wants its lines landed)
   if (ready) {
     plan = planInto(lines, tags, plan, plan[1].version, ["B3", "T6"], undefined);
     plan[0] = { ...plan[0], status: "ready" };
     plan = autoPlan(lines, tags, plan);
-    run = cutRun(plan[0], lines, "/srv/sample-app");
   }
-  const releases = releaseState(lines, tags, plan, "/srv/sample-app");
-  return { done: added.map(l => l.text), lines: added, ids: Object.fromEntries(added.map(l => [l.text, l.id])), releases, runs: [warningRun(releases, null), run].filter(Boolean) };
+  const releases = withWarning(releaseState(lines, tags, plan, "/srv/sample-app"));
+  return { done: added.map(l => l.text), lines: added, ids: Object.fromEntries(added.map(l => [l.text, l.id])), releases };
 }
 
 // T87: the designer's screenshot's case, fifteen long lines in one ready version (13 features, 2 fixes), as merge notes
@@ -82,8 +83,8 @@ function long15() {
   const added = LONG.map(lineOf), lines = [...added, ...state.completed.lines];
   let plan = autoPlan(lines, tags, [{ version: "", items: [...LONG].reverse().map(t => /\(T(\d+)/.exec(t) ? "T" + /T(\d+)/.exec(t)[1] : ids[t]).filter(Boolean), status: "planned" }]);
   plan[0] = { ...plan[0], status: "ready" };
-  const releases = releaseState(lines, tags, plan, "/srv/sample-app");
-  return { done: added.map(l => l.text), lines: added, ids: Object.fromEntries(added.map(l => [l.text, l.id])), releases, runs: [warningRun(releases, null), cutRun(plan[0], lines, "/srv/sample-app")].filter(Boolean) };
+  const releases = withWarning(releaseState(lines, tags, plan, "/srv/sample-app"));
+  return { done: added.map(l => l.text), lines: added, ids: Object.fromEntries(added.map(l => [l.text, l.id])), releases };
 }
 
 const base = sample(2);
@@ -92,4 +93,4 @@ const released = state.completed.lines.filter(l => l.release !== null);
 const fixOnly = ["Fix: the rim on a focused tab (B31)", "Fix: a long title no longer wraps under the badge (B30)", "Fix: the menu closes on a route change (B29)"].map(text => ({ text, release: null, by: "none" }));
 const out = { base: base.releases, 12: sample(12), 22: sample(22, false), 23: sample(23), 15: long15(), fixes: releaseState([...fixOnly, ...released], tags, []), none: releaseState(released, tags, []) };
 fs.writeFileSync(here("./releases.json"), JSON.stringify(out, null, 2) + "\n");
-console.log(`releases.json: base ${base.releases.count} unreleased; 12: ${out[12].releases.count} (${out[12].runs.length} item); 22: ${out[22].releases.count} (${out[22].runs.length} item); 23: ${out[23].releases.count} (${out[23].runs.length} items)`);
+console.log(`releases.json: base ${base.releases.count} unreleased; 12: ${out[12].releases.count}; 22: ${out[22].releases.count}; 23: ${out[23].releases.count}`);

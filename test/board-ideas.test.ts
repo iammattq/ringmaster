@@ -52,8 +52,10 @@ describe("which things are ideas", () => {
     expect(idea(f, "Q3").state).toBe("done");
     expect(idea(f, "Q3").reason).toBeUndefined();
   });
-  it("a plain question is no idea", () => {
-    expect(read({ questions: [{ id: "Q9", at: ago(5), text: "what time is it", task: "T9" }], next: [{ id: "T9", at: ago(4), text: "a fix" }] })).toMatchObject({ ideas: [], cardIdea: {} });
+  it("a question asked before questions were features (T639) is a Done idea that claims no card", () => {
+    const r = read({ questions: [{ id: "Q9", at: ago(5), text: "what time is it", task: "T9" }], next: [{ id: "T9", at: ago(4), text: "a fix" }] });
+    expect(r.ideas).toMatchObject([{ id: "Q9", from: "question", state: "done", cards: [] }]);
+    expect(r.cardIdea).toEqual({});
   });
   it("a To do note no Brainstorm made is Parked, saved for later, under its own number", () => {
     const i = idea({ todo: [{ id: "T7", at: ago(50), text: "A thought\nwith more" }] }, "T7");
@@ -367,12 +369,34 @@ describe("an idea whose cards are done moves to Done (T632)", () => {
   });
   it("a card closed without merging neither holds it nor counts as done", () => {
     const closed = { id: "T6", at: ago(300), text: "Card T6", closed: { why: "landed inside T5", at: ago(150) } };
-    // its only card closed: nothing shipped, it stays Active
-    expect(idea({ questions: [brainstorm("Q1", { tasks: ["T6"] })], taken: [closed] }, "Q1")).toMatchObject({ state: "active", badge: "Talking" });
+    // its only card closed: nothing shipped, but all taken off and nothing since is Done too (D-T650dropped, below)
     // beside a merged card: Done, by the merged card's landing (the close, later, doesn't count)
     expect(idea({ questions: [brainstorm("Q1", { tasks: ["T5", "T6"] })], taken: [merged("T5", 300), { ...closed, closed: { why: "x", at: ago(100) } }] }, "Q1")).toMatchObject({ state: "done", reason: "its cards are done" });
-    // finished by a sweep, not a merge: not merged either
-    expect(idea({ questions: [brainstorm("Q1", { tasks: ["T6"] })], taken: [{ id: "T6", at: ago(300), text: "Card T6", finished: { by: "sweep", at: ago(150) } }] }, "Q1").state).toBe("active");
+  });
+  describe("every card taken off, none merged (D-T650dropped, T651)", () => {
+    const off = (at: number) => ({ id: "T6", text: "Card T6", question: "Q1", unqueued: { why: "test card", at: ago(at) } });
+    const q = (over = {}) => ({ questions: [brainstorm("Q1", { tasks: ["T6"], ...over })] });
+    it("all taken off, nothing after: Done (unqueued, closed or swept)", () => {
+      expect(idea({ ...q(), unqueued: [off(150)] } as Parts, "Q1")).toMatchObject({ state: "done", reason: "its cards are done", cardsDone: true });
+      expect(idea({ ...q(), taken: [{ id: "T6", at: ago(300), text: "Card T6", closed: { why: "x", at: ago(150) } }] }, "Q1").state).toBe("done");
+      expect(idea({ ...q(), taken: [{ id: "T6", at: ago(300), text: "Card T6", finished: { by: "sweep", at: ago(150) } }] }, "Q1").state).toBe("done");
+    });
+    it("a message after the last take-off keeps it Active", () => {
+      const f = { ...q({ thread: [{ id: "Q2", at: ago(100), text: "more", followUp: "Q1" }] }), unqueued: [off(150)] } as Parts;
+      expect(idea(f, "Q1")).toMatchObject({ state: "active", badge: "Talking" });
+    });
+    it("a new queued card keeps it Active", () => {
+      const f = { questions: [brainstorm("Q1", { tasks: ["T6", "T9"] })], unqueued: [off(150)], next: [{ id: "T9", at: ago(50), text: "Card T9" }] } as Parts;
+      expect(idea(f, "Q1")).toMatchObject({ state: "active", badge: "Queued" });
+    });
+    it("no take-off time known: Active", () => {
+      expect(idea({ ...q(), taken: [{ id: "T6", at: ago(300), text: "Card T6", closed: { why: "x" } }] } as Parts, "Q1").state).toBe("active");
+    });
+    it("no cards: unchanged; one merged + one taken off: Done by the merge as before", () => {
+      expect(idea({ questions: [brainstorm("Q1")] }, "Q1").state).toBe("active");
+      const f = { questions: [brainstorm("Q1", { tasks: ["T5", "T6"] })], taken: [merged("T5", 300)], unqueued: [off(100)] } as Parts;
+      expect(idea(f, "Q1").state).toBe("done");
+    });
   });
   it("only To do cards: still Active, nothing has landed", () => {
     const f = { questions: [brainstorm("Q1", { ideas: ["T396"] })], todo: [{ id: "T396", at: ago(590), text: "Later" }] };

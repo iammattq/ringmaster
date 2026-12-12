@@ -30,8 +30,7 @@ export type Look = { id: string; title?: string; what: string; link?: string; li
 /** A concept on a look (T509, core/concepts.mjs lookConcepts): its diff on the branch, or the member's report line. `intent`: a change to what the game does, called out at the top of the look. */
 export type LookConcept = { file: string; card: string; status: 'updated' | 'unchanged' | 'proposed' | 'not updated'; words: string; intent?: boolean; diff?: string; changesEdited?: true; private?: true }
 /** Something only the designer can run: the commands, in order, each copied with one press. */
-export type Run = { id: string; title?: string; what: string; commands: string[]; note?: string; links?: Link[]; auto?: string; /** The PM's context warning (W-pm-context, T47): its context in tokens when it was raised; the board shows the live reading when it has one. */ context?: number; /** false: an alarm the designer can't answer "Not now" (the PM's context card at red, T101) */ dismiss?: false; /** The Not now key in place of the title (a member's silence alarm, T101): a dismissal holds while this stays the same. */ snooze?: string; /** "warning": amber, a warning not an alarm (the release warning, D334); else an alarm, red */ tone?: "warning";
-  /** The release warning's "Prep next release" (T61): the version it asks the PM for and its lines; `asked` (when) once pressed, until the Cut item lands or the count moves on. Absent while a version is ready. */ prep?: { version: string; count: number; asked?: string };
+export type Run = { id: string; title?: string; what: string; commands: string[]; note?: string; links?: Link[]; auto?: string; /** The PM's context warning (W-pm-context, T47): its context in tokens when it was raised; the board shows the live reading when it has one. */ context?: number; /** false: an alarm the designer can't answer "Not now" (the PM's context card at red, T101) */ dismiss?: false; /** The Not now key in place of the title (a member's silence alarm, T101): a dismissal holds while this stays the same. */ snooze?: string; /** "warning": amber, a warning not an alarm (D334); else an alarm, red */ tone?: "warning";
   /** Answer buttons in place of Done: a member's permission prompt (auto "permission", core/permission.mjs, HF6) has Allow / Deny. */ options?: string[];
   /** The member a permission prompt is from. */ member?: string
   /** Nothing follows the designer's Done (D-T85run): the doorbell clears it with `ringmaster answer` and the PM hears in its digest; unmarked, Done wakes the PM. */ routine?: true
@@ -86,6 +85,7 @@ export type Question = { id: string; at: string; text: string; done?: string
   /** The ideas and tasks made from this answer of a brainstorm (T339; on the thread's question it answers, the first
    *  question for its own; a brainstorm sets no `idea` or `task`; T406: `studies` the same). */ ideas?: string[]; tasks?: string[]; studies?: string[]
   /** A brainstorm's Make turn (T339): the answered question in the thread it makes the card from. */ from?: string
+  /** A Make turn from a picked option (T646): the option's text ("Task: rewrite T370…") and the answer's question it was picked on. */ option?: string; on?: string
   /** A brainstorm's conclusion line (T406 step 2): the option the designer's last pick named (and their notes), or their
    *  own response marked as the pick (`from`: the response), or what Close with conclusion wrote. */ conclusion?: { text: string; at: string; from?: string }
   /** Closed with its conclusion (T406 step 2): out of the open list (archived too), its decided.md line B-<id>. */ closed?: string
@@ -109,7 +109,10 @@ export type BoardQuestion = Question & { answer?: { at: string; text: string }
   /** A Make a study turn on it is being written (T406): when it was asked. */ writingStudy?: string
   /** The asker has asked the PM on this thread and waits on the reply (T444, an open ask in asker-asks.jsonl). */ asking?: true
   /** A Brainstorm's jobs' spend (T507): the finished reviews' real cost, its limit, and what's left. */ jobs?: { spent: number; limit: number; left: number }
-  /** A Brainstorm's concept drafts (T508, Summarize to doc), oldest first. */ concepts?: BoardConcept[] }
+  /** A Brainstorm's concept drafts (T508, Summarize to doc), oldest first. */ concepts?: BoardConcept[]
+  /** The answers' options picked to make a card (T646): made (`card`) or being written. */ picks?: OptionPick[] }
+/** An answer's option picked to make a card (T646): `on` the answer's question, `option` its text. */
+export type OptionPick = { on: string; option: string; make: 'idea' | 'task' | 'study'; at: string; card?: string; writing?: true }
 /** A concept draft as the board shows it (T508): being written, back (`draft`, shaped by core/knowledge.mjs draftOf, and
  *  `slug` from its title), or lost (never came back); `save` once Saved (<data>/concepts.json's entry): waiting on the
  *  PM, then `saved` (private: in <data>/knowledge/) or `branch` (public: on knowledge/<slug>), or `error`. */
@@ -153,7 +156,7 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
     /** a Make a study turn on this question's thread (T406): `text` asks for the study */ makeStudy?: string }
   /** pressed "Prep next release" on the release warning `id` (T61): plan and ready `version` (`count` lines), or say why
    *  not; `text` is the warning's title */
-  | { kind: 'release-prep'; id: string; text: string; version: string; count: number }
+  | { kind: 'release-prep'; /** before T635: the warning's id (W-release) */ id?: string; text: string; version: string; count: number }
   /** pressed Release (confirmed) on the release dialog (T87): the designer's go for `version` (`count` lines). Its
    *  unlanded items were moved on to `to` (`moved`) and it is ready: tag it on main, push the tag, then run
    *  `ringmaster release tagged <version>` (D319); `planned` is the number it had in the plan if the cut changed it */
@@ -458,7 +461,7 @@ export type Progress = {
 }
 /** One version in the PM's release plan, releases.json (core/release.mjs). Items are task IDs, done-line card numbers
  * (F12) or commit hashes. A planned version's number is a forecast, renumbered from its items (D278); ready freezes it
- * and puts "Cut <version>" in Your work; tagged once the designer's go has tagged it. */
+ * and its Done box reads ready (T636: no "Cut <version>" in Your work); tagged once the designer's go has tagged it. */
 export type PlannedRelease = { version: string; items: string[]; notes?: string; status: 'planned' | 'ready' | 'tagged'; at?: string
   /** Held open (Keep adding, T307): a planned version new work joins however full, never readied by `release plan`; when. */
   held?: string } & DeployState
@@ -471,8 +474,13 @@ export type ReleaseKind = 'feature' | 'fix' | 'breaking'
 export type Releases = {
   /** The newest v* tag, or null before the first release. */
   latest: string | null
-  /** Unreleased done lines (release lines left out): Your work warns past 10, dismissable each time until the next multiple of 10 (T197). */
+  /** Unreleased done lines (release lines left out): past 10, `warning` (T635). */
   count: number
+  /** The release caution (T635, core/release.mjs releaseWarning): past 10 unreleased lines the Done column's release
+   *  count turns amber with a caution icon whose tooltip reads `what`. `prep`: the release box's "Prep next release"
+   *  (T61), the version it asks the PM for and its lines; `asked` (when) once pressed, until the Cut item lands or the
+   *  count moves on; absent while a version is ready. Absent under the threshold. */
+  warning?: { title: string; what: string; prep?: { version: string; count: number; asked?: string } }
   /** Those lines, newest first, each with its kind (a "Fix:" or "Breaking:" prefix, else a feature) and planned version. */
   lines: { text: string; id?: string; kind: ReleaseKind; version: string | null }[]
   /** The versions not yet tagged, in order: their done lines, and the items no line names yet (work still to land). */
@@ -505,6 +513,8 @@ export type Releases = {
     go?: string
     /** Its Mac run (T511 r2): while it goes or after it failed, a go waits */
     mac?: MacCheck
+    /** A ready cut's eval offer when one is due (T183, core/eval/score.mjs evalOffer): the Release dialog says it (T636). */
+    eval?: string
   } | null
 }
 
@@ -550,19 +560,19 @@ export type IdeaOpen = { kind: 'review' | 'concept' | 'card' | 'look' | 'decide'
 export type IdeaItem = { text: string; line?: string; open?: IdeaOpen; you?: true }
 /** Something that happened to an idea, from what is already recorded: the chat's boxed lines, oldest first. */
 export type IdeaEvent = { at: string; text: string; open?: IdeaOpen; you?: true }
-/** An idea (T506: "the idea owns the conversation; cards hang off it"). `id`: a Brainstorm's Q number, a To do or Later
+/** An idea (T506: "the idea owns the conversation; cards hang off it"). `id`: a Brainstorm's or an Ask question's (T639) Q number, a To do or Later
  *  note's T number, a study's "study:<name>". `at`: its newest activity (ISO). `from`: what it is read from. `badge`: an
  *  Active idea's one-line need. `reason`: a Parked idea's why, a Done idea's conclusion or drop reason. `doc`: its study
  *  page's address, or its saved concept's file. `release`: the newest release its cards shipped in. `cards`: its cards'
  *  codes, oldest first. `messages`: the designer's and the model's turns in its chat. */
 export type Idea = {
-  id: string; title: string; state: 'active' | 'parked' | 'done'; at: string; from: 'brainstorm' | 'todo' | 'study'
+  id: string; title: string; state: 'active' | 'parked' | 'done'; at: string; from: 'brainstorm' | 'question' | 'todo' | 'study'
   badge?: string; you?: true; reason?: string; doc?: string; release?: string; dropped?: true
   cards: string[]; messages: number; track: Partial<Record<IdeaStage, IdeaItem[]>>; events: IdeaEvent[]
   /** Done because its cards are (T632): its Brainstorm is still open, so its chat keeps the composer, and a response
    *  (or a new card) brings it back to Active. */
   cardsDone?: true
-  /** An Active Brainstorm whose last answer the designer hasn't opened (T633): its question's `read` unset. Opening
+  /** An Active Brainstorm (or question, T639) whose last answer the designer hasn't opened (T633): its question's `read` unset. Opening
    *  the chat sets it; the designer's next response clears it, so the answer to that is unread again. */
   unread?: true
   /** A parked Brainstorm's queued cards (T535): out of Queued, still the idea's, offered back at Pick up. */
@@ -806,15 +816,15 @@ export type CardChatReply = { ok: true; id: string; lines: CardChatLine[]; /** T
  *   question-dismiss  answered question `id` removed, no archive (T69)  no bell
  *   study-archive / study-unarchive  study `name` into or out of <data>/studies-archived.json (T400)   no bell
  *   question-idea  a new to-do from `text`, linked to answered question `id`; the question archived, linked to it (T69)   no bell
- *   release-prep   "Prep next release" on the release warning `id`: <state>/release-prep.json, once while it stands   bell: release-prep
+ *   release-prep   "Prep next release" on the release box (T635): <state>/release-prep.json, once while it stands   bell: release-prep
  *   restart  Restart PM (T50): <state>/pm-restart.json `asked`, for the doorbell to carry out; refused while a member's
  *            question or blocker is unanswered, with no PM or an old doorbell, or while one runs   no bell
  *   pm-restart-force  Restart anyway (T172): a stuck PM's Claude ended and a fresh `ringmaster pm` window opened, its steps in
  *            <state>/pm-restart.json (forced); refused unless the PM is stuck, its pid is its Claude, and a terminal is set   no bell
  *   release-go     Release on the release dialog (T87): `version` must be the cut (Releases.cut), with the `lines` it showed; releases.json cut and
- *                  made ready with `go`, its "Cut" item answered; once per version   bell: release-go
+ *                  made ready with `go`, a pre-T636 "Cut" item answered; once per version   bell: release-go
  *   release-hold   Keep adding on the release dialog (T307): `version` (the next version's number in the plan) back to planned and
- *                  held open, its "Cut" item and answer gone; not while releasing; again changes nothing   no bell
+ *                  held open, a pre-T636 "Cut" item and its answer gone; not while releasing; again changes nothing   no bell
  *   deploy-go      Deploy on a released version (T170): `version` must be the newest tag, the project must name a `deploy`
  *                  command, and it mustn't be deploying already; `command` must be the one the confirm showed (Releases.deploy.next);
  *                  releases.json marks it `deploying`   bell: deploy-go
@@ -854,7 +864,7 @@ export type BoardAction =
   /** a Queued or In progress card's category (T213): next.json or taken.json; no bell */
   | { kind: 'category'; id: string; category: string }
   /** "Prep next release" on the release warning (T61): asks the PM to ready the next version */
-  | { kind: 'release-prep'; id: string }
+  | { kind: 'release-prep' }
   /** Rerun on the Main is red card (T156): `ringmaster suite run` as the designer; refused unless main is red with no run going */
   /** `lines`: the done lines the dialog showed (Releases.cut.lines' text); refused without them, or if the cut has changed since */
   | { kind: 'release-go'; version: string; lines: string[] }
@@ -878,11 +888,11 @@ export type BoardAction =
   | { kind: 'question'; text: string; followUp: string }
   /** Make an idea (T105): the PM writes a To do idea from the thread's last answer; its reply lands in To do, linked */
   /** (on a brainstorm, T339, `makeIdea`/`makeTask` may name any answered question in its thread: the card is made from that answer) */
-  | { kind: 'question'; makeIdea: string }
+  | { kind: 'question'; makeIdea: string; /** the answer's option picked to make it (T646): the card is written from its words */ option?: string }
   /** Make a task (T251): as Make an idea, its reply queued (the end of Queued), linked */
-  | { kind: 'question'; makeTask: string }
+  | { kind: 'question'; makeTask: string; /** the answer's option picked to make it (T646): the card is written from its words */ option?: string }
   /** Make a study (T406): as Make a task, its reply queued as a research card that says it is a study */
-  | { kind: 'question'; makeStudy: string }
+  | { kind: 'question'; makeStudy: string; /** the answer's option picked to make it (T646): the card is written from its words */ option?: string }
   /** Summarize to doc (T508): the Brainstorm's session writes a concept draft from the thread */
   | { kind: 'question'; makeConcept: string }
   /** Save on a concept draft (T508): the (edited) text as knowledge/<slug>.md, through the PM */

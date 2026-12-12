@@ -10,11 +10,11 @@
 import { Button, ChatInput, TextArea, TextInput } from '@levain/ui-react';
 import { ArrowDown, ArrowUp, ExternalLink } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import type { BoardConcept, BoardQuestion, BoardReview, IdeaEvent } from '../../../core/types';
+import type { BoardConcept, BoardQuestion, BoardReview, IdeaEvent, OptionPick } from '../../../core/types';
 import { knowledgeUrl } from '../api';
 import { DialogBody } from '../dialog';
 import { Markdown } from '../markdown';
-import { AnswerOptions, parseOptions, type TaskOption } from '../options';
+import { AnswerOptions, parseOptions, type MakeKind, type OptionActs } from '../options';
 import { lastOf } from '../apply.mjs';
 import { day } from '../time';
 import { kindWord } from './pageTitle';
@@ -28,6 +28,7 @@ export type Message = { key: string; from: 'you' | 'pm' | 'review' | 'concept' |
   /** something that happened to an idea (T538), drawn by the thread's host (ThreadList's `line`), never as a bubble */ event?: IdeaEvent
   /** a waiting turn whose answerer has asked the PM and waits on the reply (T444) */ asking?: boolean
   /** an answer's question (the thread's first, or the response it answers) */ of?: BoardQuestion
+  /** an answer's options picked to make a card (T646) */ picks?: OptionPick[]
   /** a Brainstorm's Fable review (T507): its line in the thread, running or back */ review?: BoardReview
   /** a Brainstorm's concept draft (T508, Summarize to doc): being written, back, saving or saved */ concept?: BoardConcept };
 
@@ -57,10 +58,13 @@ const reviewMessages = (q: BoardQuestion): Message[] => (q.reviews ?? []).map(r 
 const conceptMessages = (q: BoardQuestion): Message[] => (q.concepts ?? []).map(c => ({ key: c.id, from: 'concept', at: c.draft?.at ?? c.at, text: c.draft?.text ?? '', concept: c, ...(c.writing ? { waiting: true } : {}) }));
 
 /** The thread, oldest first: the question, its answer (or the wait for it), then each response and its answer. */
+/** The options picked on answer `id` to make a card (T646), as a message's field. */
+const picksOn = (q: BoardQuestion, id: string) => { const picks = q.picks?.filter(p => p.on === id); return picks?.length ? { picks } : {}; };
+
 export function messagesOf(q: BoardQuestion): Message[] {
   const turns = [q, ...(q.thread ?? [])].flatMap((t): Message[] => [
     { key: t.id, from: 'you', at: t.at, text: t.text, ...(t.images?.length ? { images: t.images } : {}) },
-    t.answer ? { key: t.id + '-answer', from: 'pm', at: t.answer.at, text: t.answer.text, of: t } : { key: t.id + '-waiting', from: 'pm', at: t.at, text: '', waiting: true },
+    t.answer ? { key: t.id + '-answer', from: 'pm', at: t.answer.at, text: t.answer.text, of: t, ...picksOn(q, t.id) } : { key: t.id + '-waiting', from: 'pm', at: t.at, text: '', waiting: true },
   ]);
   // a review (T507) or a concept (T508) goes in before the first turn that came after it; a turn still waiting stays last
   return [...reviewMessages(q), ...conceptMessages(q)].reduce((l, r) => {
@@ -82,13 +86,13 @@ const Time = ({ at, className = '' }: { at: string; className?: string }) =>
 
 /** A PM answer: its Markdown, and an `Options:` block at its end as the lettered list (T238), what follows the block
  *  after it. `respond` (the thread's last answer, while it takes a response) makes the rows send their letter. */
-export function Answer({ text, respond, task }: { text: string; respond?: (text: string) => unknown; task?: TaskOption }) {
+export function Answer({ text, respond, acts, picks }: { text: string; respond?: (text: string) => unknown; acts?: OptionActs; picks?: OptionPick[] }) {
   const { body, options, after } = parseOptions(text);
   if (!options.length) return <Markdown text={text} />;
   return (
     <div className="space-y-xs">
       {body && <Markdown text={body} />}
-      <AnswerOptions options={options} respond={respond} task={task} />
+      <AnswerOptions options={options} respond={respond} acts={acts} picks={picks} />
       {after && <Markdown text={after} />}
     </div>
   );
@@ -199,7 +203,7 @@ export const waitingFor = (label = 'PM') => (/^(PM|Host)$/.test(label) ? `Waitin
 export const TEXT = 'select-text [-webkit-touch-callout:default]';
 export const TEXT_MD = '[&_.md]:select-text [&_.md]:[-webkit-touch-callout:default]';
 
-export function Bubble({ m, respond, makes, task, saveConcept }: { m: Message; respond?: (text: string) => unknown; makes?: (m: Message) => ReactNode; task?: TaskOption; saveConcept?: SaveConcept }) {
+export function Bubble({ m, respond, makes, acts, saveConcept }: { m: Message; respond?: (text: string) => unknown; makes?: (m: Message) => ReactNode; acts?: OptionActs; saveConcept?: SaveConcept }) {
   if (m.from === 'review') return <ReviewLine m={m} />;
   if (m.from === 'concept') return <ConceptLine m={m} save={saveConcept} />;
   if (m.from === 'you') return (
@@ -222,19 +226,24 @@ export function Bubble({ m, respond, makes, task, saveConcept }: { m: Message; r
       {/* a waiting turn shows the thinking mark until its first words arrive, then the words as they grow (T453) */}
       {m.waiting && !m.text
         ? <p className="type-body-sm m-0 text-[var(--color-text-muted)]"><ThinkingMark />{m.asking ? 'Asking the PM' : waitingFor(m.label)}</p>
-        : <div data-streaming={m.waiting || undefined} className={TEXT_MD}><Answer text={m.text} respond={m.waiting ? undefined : respond} task={task} /></div>}
+        : <div data-streaming={m.waiting || undefined} className={TEXT_MD}><Answer text={m.text} respond={m.waiting ? undefined : respond} acts={acts} picks={m.picks} /></div>}
       {!m.waiting && makes?.(m)}
     </div>
   );
 }
 
-/** The live answer's Make a task (T429, D-T429opt), as the thread's own button does it: a brainstorm's makes from its last
- *  answer and is off while any card is being written (BrainstormMakes); a plain question's makes from the thread, off while
- *  its task is being written. None without the handler. */
-export function taskOptionOf(q: BoardQuestion, makeTask?: (from: string) => void): TaskOption | undefined {
-  if (!makeTask) return undefined;
+/** A thread's Make handlers, by kind: each given the answer's question it's made from, and the option picked (T646). */
+export type ThreadMakes = Partial<Record<MakeKind, (from: string, option?: string) => void>>;
+/** The live answer's Makes (T429, D-T429opt; T646: a task, a study or an idea from a picked option), as the thread's own
+ *  buttons do them: a brainstorm's makes from its last answer and waits while any card is being written (BrainstormMakes);
+ *  a plain question's makes from the thread, each kind waiting while its own is written. None without a handler. */
+export function actsOf(q: BoardQuestion, makes: ThreadMakes = {}): OptionActs | undefined {
+  const kinds = (Object.keys(makes) as MakeKind[]).filter(k => makes[k]);
+  if (!kinds.length) return undefined;
   const from = q.brainstorm ? lastOf(q).id : q.id;
-  return { make: () => makeTask(from), writing: q.writingTask ? 'task' : !q.brainstorm ? undefined : q.writing ? 'idea' : q.writingStudy ? 'study' : undefined };
+  const make = Object.fromEntries(kinds.map(k => [k, (option?: string) => makes[k]!(from, option)]));
+  const writing: MakeKind | undefined = q.writingTask ? 'task' : q.writing ? 'idea' : q.writingStudy ? 'study' : undefined;
+  return { make, ...(writing ? { writing } : {}), ...(q.brainstorm ? { one: true } : {}) };
 }
 
 /** Whether a change to the thread brings the newest message into view: when the reader is already at the newest, or
@@ -464,8 +473,8 @@ export function Jumps({ behind, above, toEnd, toReply, newest = true, dock = fal
  * The thread's messages, oldest first, as a list (T538: the dialog's body and the chat pane both hold it). `line` draws
  * what a Bubble doesn't (the idea chat's events); `itemClass` adds to a message's row (its arrival).
  */
-export function ThreadList({ messages, listRef, respond, makes, task, saveConcept, line, itemClass }: {
-  messages: Message[]; listRef?: RefObject<HTMLDivElement | null>; respond?: (text: string) => unknown; makes?: (m: Message) => ReactNode; task?: TaskOption; saveConcept?: SaveConcept
+export function ThreadList({ messages, listRef, respond, makes, acts, saveConcept, line, itemClass }: {
+  messages: Message[]; listRef?: RefObject<HTMLDivElement | null>; respond?: (text: string) => unknown; makes?: (m: Message) => ReactNode; acts?: OptionActs; saveConcept?: SaveConcept
   line?: (m: Message) => ReactNode; itemClass?: (m: Message) => string | undefined
 }) {
   // the answer that takes a response: the thread's last turn
@@ -474,7 +483,7 @@ export function ThreadList({ messages, listRef, respond, makes, task, saveConcep
     <div ref={listRef} className="flex flex-col gap-md" role="list" aria-label="Messages">
       {messages.map(m => (
         <div key={m.key} role="listitem" className={'flex flex-col' + (itemClass?.(m) ? ' ' + itemClass(m) : '')}>
-          {m.from === 'event' ? line?.(m) : <Bubble m={m} respond={m === live && m.from === 'pm' && !m.waiting ? respond : undefined} makes={makes} task={task} saveConcept={saveConcept} />}
+          {m.from === 'event' ? line?.(m) : <Bubble m={m} respond={m === live && m.from === 'pm' && !m.waiting ? respond : undefined} makes={makes} acts={acts} saveConcept={saveConcept} />}
         </div>
       ))}
     </div>
@@ -486,10 +495,10 @@ export function ThreadList({ messages, listRef, respond, makes, task, saveConcep
  * images load, until the designer scrolls up to read; a response sent goes to the top with its answer filling in under
  * it (T619), and the arrows (Jumps) sit at the body's foot.
  */
-export function QuestionThread({ q, respond, makes, makeTask, saveConcept, ...data }: { q: BoardQuestion; respond?: (text: string) => unknown
+export function QuestionThread({ q, respond, makes, make, saveConcept, ...data }: { q: BoardQuestion; respond?: (text: string) => unknown
   /** Save on a Brainstorm's concept draft (T508) */ saveConcept?: SaveConcept
-  /** the thread's Make a task (T429, D-T429opt), given the answer's question: a live answer's option asking to make a task
-   *  presses it */ makeTask?: (from: string) => void
+  /** the thread's Makes (T429, D-T429opt; T646), given the answer's question and the option picked: a live answer's option
+   *  that makes a card presses its kind's */ make?: ThreadMakes
   /** under each answer (a brainstorm's, T339): its Make an idea and Make a task, and the cards made from it; under each of
    *  the designer's responses, its pick mark (T406 step 2) */ makes?: (m: Message) => ReactNode } & Record<`data-${string}`, unknown>) {
   const messages = messagesOf(q);
@@ -497,7 +506,7 @@ export function QuestionThread({ q, respond, makes, makeTask, saveConcept, ...da
   const follow = useFollow(list, el => boxScroller(el.closest<HTMLElement>('[data-dialog-scroll]')), messages);
   return (
     <DialogBody className="flex flex-col" aria-label="Thread" {...data}>
-      <ThreadList messages={messages} listRef={list} respond={respond} makes={makes} task={taskOptionOf(q, makeTask)} saveConcept={saveConcept} />
+      <ThreadList messages={messages} listRef={list} respond={respond} makes={makes} acts={actsOf(q, make)} saveConcept={saveConcept} />
       <Jumps {...follow} dock />
     </DialogBody>
   );

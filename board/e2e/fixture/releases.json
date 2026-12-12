@@ -332,21 +332,16 @@
         ],
         "to": "v0.5.0",
         "command": "git -C '/srv/sample-app' tag -a v0.4.0 main -m 'v0.4.0\n\nFeatures: Comments on invoices (B7); Read receipts in the inbox (B4); Dark mode follows the system setting (B2); Settings sections collapse and remember their state (2c91a7e); Empty states for search, inbox and settings\nFixes: the onboarding checklist keeps its ticks after a reload (B8); avatar crops keep the face centred (B6); the session survives a laptop sleep (B1)' && if git -C '/srv/sample-app' remote get-url origin >/dev/null 2>&1; then git -C '/srv/sample-app' push origin v0.4.0; fi"
-      }
-    },
-    "runs": [
-      {
-        "id": "W-release",
+      },
+      "warning": {
         "title": "12 features and fixes since v0.3.1",
         "what": "12 done lines haven't shipped since v0.3.1. The PM plans v0.4.0 (8 of them); it asks you to cut it when it's ready.",
-        "commands": [],
-        "tone": "warning",
         "prep": {
           "version": "v0.4.0",
           "count": 8
         }
       }
-    ]
+    }
   },
   "15": {
     "done": [
@@ -820,26 +815,12 @@
         "moved": [],
         "to": null,
         "command": "git -C '/srv/sample-app' tag -a v0.4.0 main -m 'v0.4.0\n\nFeatures: T41: the invoice table, its totals row pinned under the scroll, with a currency per line and a quiet tax note (PR #59); PR #57 merged: live \"12m ago\" times on every comment in the board'\\''s format, turning amber past a threshold (T38); PR #56 merged: inbox rows can carry reply buttons; pressing one replies without opening or dragging the row (T37); PR #55 merged: the theme is set up on <html> before the first paint, so call order no longer matters (T35); PR #53 merged: progress ring and progress bar for uploads, sizes and status tones, contrast-tested (T33); PR #52 merged: stacked notifications drawn as a pile, the newest on top (T34); PR #51 merged (T32): dark status colours now pass contrast on every surface and against a progress track; PR #50 merged: dialog stack, tooltip, progress ring and bar, caution hue gaps written up; popover hit twice; PR #49 merged (T30): the client no longer needs Node types; CI typechecks it without them; PR #48 merged: a sunken surface for the settings sidebar, with its gap written up (T29); PR #47 merged: three onboarding gaps written up (dark dialog contrast, paste-or-pick images, plain dialog); PR #46 merged: team config committed, private folders and the inbox ignored, five gaps written up; Saved searches: name one, pin it to the sidebar and share it with the team (T28)\nFixes: stacked notifications show the one behind 10 px below the front again, and a row grows out of its card and back, words fading in as the box grows (PR #58, T39+T40); the caution colour is a true amber, apart from error, light and dark (PR #54, T36)' && if git -C '/srv/sample-app' remote get-url origin >/dev/null 2>&1; then git -C '/srv/sample-app' push origin v0.4.0; fi"
-      }
-    },
-    "runs": [
-      {
-        "id": "W-release",
-        "title": "17 features and fixes since v0.3.1",
-        "what": "17 done lines haven't shipped since v0.3.1. v0.4.0 is ready: \"Cut v0.4.0\" in Your work tags it on your go.",
-        "commands": [],
-        "tone": "warning"
       },
-      {
-        "id": "R-cut-v0.4.0",
-        "title": "Cut v0.4.0",
-        "what": "v0.4.0 is ready: 15 features and fixes. Open it to release it: Release is your go, and the PM tags it.",
-        "note": "Features: T41: the invoice table, its totals row pinned under the scroll, with a currency per line and a quiet tax note (PR #59); PR #57 merged: live \"12m ago\" times on every comment in the board's format, turning amber past a threshold (T38); PR #56 merged: inbox rows can carry reply buttons; pressing one replies without opening or dragging the row (T37); PR #55 merged: the theme is set up on <html> before the first paint, so call order no longer matters (T35); PR #53 merged: progress ring and progress bar for uploads, sizes and status tones, contrast-tested (T33); PR #52 merged: stacked notifications drawn as a pile, the newest on top (T34); PR #51 merged (T32): dark status colours now pass contrast on every surface and against a progress track; PR #50 merged: dialog stack, tooltip, progress ring and bar, caution hue gaps written up; popover hit twice; PR #49 merged (T30): the client no longer needs Node types; CI typechecks it without them; PR #48 merged: a sunken surface for the settings sidebar, with its gap written up (T29); PR #47 merged: three onboarding gaps written up (dark dialog contrast, paste-or-pick images, plain dialog); PR #46 merged: team config committed, private folders and the inbox ignored, five gaps written up; Saved searches: name one, pin it to the sidebar and share it with the team (T28)\nFixes: stacked notifications show the one behind 10 px below the front again, and a row grows out of its card and back, words fading in as the box grows (PR #58, T39+T40); the caution colour is a true amber, apart from error, light and dark (PR #54, T36)",
-        "commands": [
-          "git -C '/srv/sample-app' tag -a v0.4.0 main -m 'v0.4.0\n\nFeatures: T41: the invoice table, its totals row pinned under the scroll, with a currency per line and a quiet tax note (PR #59); PR #57 merged: live \"12m ago\" times on every comment in the board'\\''s format, turning amber past a threshold (T38); PR #56 merged: inbox rows can carry reply buttons; pressing one replies without opening or dragging the row (T37); PR #55 merged: the theme is set up on <html> before the first paint, so call order no longer matters (T35); PR #53 merged: progress ring and progress bar for uploads, sizes and status tones, contrast-tested (T33); PR #52 merged: stacked notifications drawn as a pile, the newest on top (T34); PR #51 merged (T32): dark status colours now pass contrast on every surface and against a progress track; PR #50 merged: dialog stack, tooltip, progress ring and bar, caution hue gaps written up; popover hit twice; PR #49 merged (T30): the client no longer needs Node types; CI typechecks it without them; PR #48 merged: a sunken surface for the settings sidebar, with its gap written up (T29); PR #47 merged: three onboarding gaps written up (dark dialog contrast, paste-or-pick images, plain dialog); PR #46 merged: team config committed, private folders and the inbox ignored, five gaps written up; Saved searches: name one, pin it to the sidebar and share it with the team (T28)\nFixes: stacked notifications show the one behind 10 px below the front again, and a row grows out of its card and back, words fading in as the box grows (PR #58, T39+T40); the caution colour is a true amber, apart from error, light and dark (PR #54, T36)' && if git -C '/srv/sample-app' remote get-url origin >/dev/null 2>&1; then git -C '/srv/sample-app' push origin v0.4.0; fi"
-        ]
+      "warning": {
+        "title": "17 features and fixes since v0.3.1",
+        "what": "17 done lines haven't shipped since v0.3.1. v0.4.0 is ready: Release… is your go, and the PM tags it."
       }
-    ]
+    }
   },
   "22": {
     "done": [
@@ -1391,21 +1372,16 @@
         ],
         "to": "v0.5.0",
         "command": "git -C '/srv/sample-app' tag -a v0.4.0 main -m 'v0.4.0\n\nFeatures: Comments on invoices (B7); Read receipts in the inbox (B4); Dark mode follows the system setting (B2); Settings sections collapse and remember their state (2c91a7e); Empty states for search, inbox and settings\nFixes: the onboarding checklist keeps its ticks after a reload (B8); avatar crops keep the face centred (B6); the session survives a laptop sleep (B1)' && if git -C '/srv/sample-app' remote get-url origin >/dev/null 2>&1; then git -C '/srv/sample-app' push origin v0.4.0; fi"
-      }
-    },
-    "runs": [
-      {
-        "id": "W-release",
+      },
+      "warning": {
         "title": "22 features and fixes since v0.3.1",
         "what": "22 done lines haven't shipped since v0.3.1. The PM plans v0.4.0 (8 of them); it asks you to cut it when it's ready.",
-        "commands": [],
-        "tone": "warning",
         "prep": {
           "version": "v0.4.0",
           "count": 8
         }
       }
-    ]
+    }
   },
   "23": {
     "done": [
@@ -1975,26 +1951,12 @@
         "moved": [],
         "to": null,
         "command": "git -C '/srv/sample-app' tag -a v0.4.0 main -m 'v0.4.0\n\nFeatures: Comments on invoices (B7); Read receipts in the inbox (B4); Dark mode follows the system setting (B2); Settings sections collapse and remember their state (2c91a7e); Empty states for search, inbox and settings\nFixes: the onboarding checklist keeps its ticks after a reload (B8); avatar crops keep the face centred (B6); the session survives a laptop sleep (B1)' && if git -C '/srv/sample-app' remote get-url origin >/dev/null 2>&1; then git -C '/srv/sample-app' push origin v0.4.0; fi"
-      }
-    },
-    "runs": [
-      {
-        "id": "W-release",
-        "title": "23 features and fixes since v0.3.1",
-        "what": "23 done lines haven't shipped since v0.3.1. v0.4.0 is ready: \"Cut v0.4.0\" in Your work tags it on your go.",
-        "commands": [],
-        "tone": "warning"
       },
-      {
-        "id": "R-cut-v0.4.0",
-        "title": "Cut v0.4.0",
-        "what": "v0.4.0 is ready: 8 features and fixes. Open it to release it: Release is your go, and the PM tags it.",
-        "note": "Features: Comments on invoices (B7); Read receipts in the inbox (B4); Dark mode follows the system setting (B2); Settings sections collapse and remember their state (2c91a7e); Empty states for search, inbox and settings\nFixes: the onboarding checklist keeps its ticks after a reload (B8); avatar crops keep the face centred (B6); the session survives a laptop sleep (B1)",
-        "commands": [
-          "git -C '/srv/sample-app' tag -a v0.4.0 main -m 'v0.4.0\n\nFeatures: Comments on invoices (B7); Read receipts in the inbox (B4); Dark mode follows the system setting (B2); Settings sections collapse and remember their state (2c91a7e); Empty states for search, inbox and settings\nFixes: the onboarding checklist keeps its ticks after a reload (B8); avatar crops keep the face centred (B6); the session survives a laptop sleep (B1)' && if git -C '/srv/sample-app' remote get-url origin >/dev/null 2>&1; then git -C '/srv/sample-app' push origin v0.4.0; fi"
-        ]
+      "warning": {
+        "title": "23 features and fixes since v0.3.1",
+        "what": "23 done lines haven't shipped since v0.3.1. v0.4.0 is ready: Release… is your go, and the PM tags it."
       }
-    ]
+    }
   },
   "base": {
     "latest": "v0.3.1",

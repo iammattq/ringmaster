@@ -75,3 +75,18 @@ export function pickOf(options, text) {
   notes = notes.replace(/^[\s.!:,;—–-]+/, "").trim();
   return notes ? `${option}: ${notes}` : option;
 }
+
+/** What an option does when picked (T646): its prefix, "Task:", "Study:" or "Idea:" (any case, bold or not), names the
+ *  card the board makes from its words in one press; an option with none is a reply. */
+const ACTION = /^\s*(?:\*\*|__)?(task|study|idea)(?:\*\*|__)?\s*:(?:\*\*|__)?\s*(\S[\s\S]*?)\s*$/i;
+
+/**
+ * An option's action (T646): { kind: "task" | "study" | "idea", words } for a prefixed one ("Task: rewrite T370" is a
+ * task whose words are "rewrite T370"), { kind: null, words: <the whole option> } for a reply.
+ * @param {string} option
+ * @returns {{ kind: "task" | "study" | "idea" | null, words: string }}
+ */
+export function actionOf(option) {
+  const m = ACTION.exec(String(option ?? ""));
+  return m ? { kind: /** @type {"task" | "study" | "idea"} */ (m[1].toLowerCase()), words: m[2] } : { kind: null, words: String(option ?? "").trim() };
+}

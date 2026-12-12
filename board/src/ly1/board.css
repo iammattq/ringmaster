@@ -315,7 +315,12 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 .rmb .pair > .pair-under { position: relative; z-index: 0; margin: -0.75rem 0.5rem 0; padding: 1.25rem 1rem 0.5rem; animation: none; }
 .rmb .pair > .pair-under .meta .title-inline { color: var(--color-text-muted); }
 /* the empty Your work: one card's size, dashed outline, muted centred text (no hover, no entrance) */
-.rmb .card.stack-empty { display: flex; align-items: center; justify-content: center; max-width: 100%; border: 1px dashed var(--color-border-emphasis); background: none; box-shadow: none; animation: none; color: var(--color-text-muted); font-size: var(--rm-xs); }
+/* T647: Your work opening (Shape.tsx WorkReveal): its cards rise in a beat behind the box, 28 ms apart (levain's
+   stagger), on a strong ease-out (no overshoot), each done before the box comes to rest (360 ms) and the rule stops
+   matching. Only while it opens: a card coming back from its dialog never replays it. Reduced motion: none (above) */
+.rmb [data-work-reveal='opening'] [data-stack-card] { animation: rm-rise 200ms cubic-bezier(0.23, 1, 0.32, 1) 80ms both, rm-fade 200ms var(--rm-ease-out) 80ms both; }
+.rmb [data-work-reveal='opening'] [role='listitem']:nth-child(2) [data-stack-card] { animation-delay: 108ms; }
+.rmb [data-work-reveal='opening'] [role='listitem']:nth-child(n + 3) [data-stack-card] { animation-delay: 136ms; }
 
 /* ---- a dialog is never cut off at the top (BOARD.md, "Opening"). levain centres it in a fixed, scrolling layer
    from md up, and a centred box taller than the screen loses its top above the scroll. Centre it with auto margins

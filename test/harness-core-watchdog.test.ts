@@ -740,6 +740,19 @@ if (fs.existsSync(process.env.RINGMASTER_STATE + "/pc-down.json")) console.log(J
   });
 });
 
+describe("watchdog: the release warning is no alarm (T635)", () => {
+  const events = () => { try { return fs.readFileSync(data("metrics/events.jsonl"), "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
+  it("past 10 unreleased lines nothing is raised or kept open; a W-release spell from before ends once, as type release", () => {
+    write(data("team-status.json"), { people: [], done: Array.from({ length: 12 }, (_, i) => `Feature ${i} (T${i + 10})`) });
+    write(state + "/alarms.json", { open: { "W-release": { since: "2026-12-01T00:00:00.000Z", type: "release" } } });
+    execFileSync("node", [CORE + "/watchdog.mjs"], { env: env() });
+    expect(Object.keys(read(state + "/alarms.json").open)).not.toContain("W-release");
+    expect((read(data("watch.json")).runs ?? []).map((r: { id: string }) => r.id)).not.toContain("W-release");
+    execFileSync("node", [CORE + "/watchdog.mjs"], { env: env() });
+    expect(events().filter(e => e.kind === "alarm-end")).toEqual([expect.objectContaining({ id: "W-release", type: "release", outcome: "cleared" })]);
+  });
+});
+
 describe("watchdog: the PM at a prompt (T171)", () => {
   let claude: ReturnType<typeof spawn> | null = null;
   afterEach(() => { claude?.kill(); claude = null; });

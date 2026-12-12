@@ -5,7 +5,7 @@ import { Button } from '@levain/ui-react';
 import type { BoardQuestion, Todo } from '../../../core/types';
 import { lastOf } from '../apply.mjs';
 import { AnswerLetters, parseOptions } from '../options';
-import { ReplyBox, taskOptionOf, type Message } from './QuestionThread';
+import { actsOf, ReplyBox, type Message } from './QuestionThread';
 import { kindWord } from './pageTitle';
 import { ThinkingMark } from './ThinkingMark';
 
@@ -60,8 +60,9 @@ export function PickMark({ m, q, pick }: { m: Message; q: BoardQuestion; pick: (
  */
 export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, unarchive, dismiss, makeIdea, makeTask, makeStudy, respond }: {
   q: BoardQuestion; idea?: Todo; task?: Todo; study?: Todo; onOpenIdea: (id: string) => void
-  archive: () => void; unarchive: () => void; dismiss: () => void; makeIdea: () => void
-  makeTask: () => void; makeStudy: () => void; respond: (text: string) => Promise<boolean>
+  archive: () => void; unarchive: () => void; dismiss: () => void
+  /** each Make, given the answer's option picked to make it (T646), or none (its button) */ makeIdea: (option?: string) => void
+  makeTask: (option?: string) => void; makeStudy: (option?: string) => void; respond: (text: string) => Promise<boolean>
 }) {
   // made into an idea, a task or a study (T406) already: the link to each, never its Make again; `card` is it while it's on the board
   const link = (kind: 'idea' | 'task' | 'study', id: string | undefined, card: Todo | undefined) => id && (
@@ -71,10 +72,10 @@ export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, una
   );
   const madeInto = <>{link('idea', q.idea, idea)}{link('task', q.task, task)}{link('study', q.study, study)}</>;
   const made = !!(q.idea || q.task || q.study);
-  const ideaButton = !q.idea && <Button size="sm" variant="primary" disabled={!!q.writing} onClick={makeIdea} data-make-idea={q.writing ? 'writing' : undefined}>{q.writing ? <><ThinkingMark />Writing…</> : 'Save for later'}</Button>;
+  const ideaButton = !q.idea && <Button size="sm" variant="primary" disabled={!!q.writing} onClick={() => makeIdea()} data-make-idea={q.writing ? 'writing' : undefined}>{q.writing ? <><ThinkingMark />Writing…</> : 'Save for later'}</Button>;
   const taskButton = !q.task && <Button size="sm" variant={q.idea ? 'primary' : 'outline'} disabled={!!q.writingTask} onClick={() => makeTask()} data-make-task={q.writingTask ? 'writing' : undefined}>{q.writingTask ? <><ThinkingMark />Writing…</> : 'Make a task'}</Button>;
   // Make a study (T406), beside Make a task: a research card that publishes a page
-  const studyButton = !q.study && <Button size="sm" variant="outline" disabled={!!q.writingStudy} onClick={makeStudy} data-make-study={q.writingStudy ? 'writing' : undefined}>{q.writingStudy ? <><ThinkingMark />Writing…</> : 'Make a study'}</Button>;
+  const studyButton = !q.study && <Button size="sm" variant="outline" disabled={!!q.writingStudy} onClick={() => makeStudy()} data-make-study={q.writingStudy ? 'writing' : undefined}>{q.writingStudy ? <><ThinkingMark />Writing…</> : 'Make a study'}</Button>;
   const writingWhat = q.writing ? 'idea' : q.writingTask ? 'task' : q.writingStudy ? 'study' : undefined;
   // archived: Unarchive; the other Makes while one was made (a plain Archive offers neither: unarchive first)
   if (q.archived) return (
@@ -86,11 +87,12 @@ export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, una
   );
   // a response waiting on the PM: nothing to make an idea from yet, but the thread can still be put away
   const last = lastOf(q), waiting = !last.answer;
-  // the last answer's Options block (T238): its letter buttons send "b. <text>" as a response, while the thread takes one
+  // the last answer's Options block (T238): its letter buttons send "b. <text>" as a response, while the thread takes one;
+  // a Task:, Study: or Idea: option's (T646) presses that Make with the option
   const options = !waiting && !made ? parseOptions(last.answer!.text).options : [];
   return (
     <div className="space-y-xs" data-question-foot>
-      {options.length > 0 && <AnswerLetters options={options} respond={respond} task={taskOptionOf(q, () => makeTask())} />}
+      {options.length > 0 && <AnswerLetters options={options} respond={respond} acts={actsOf(q, { task: (_, o) => makeTask(o), study: (_, o) => makeStudy(o), idea: (_, o) => makeIdea(o) })} />}
       {waiting ? (
         <div className="flex flex-wrap items-center gap-3xs" data-question-actions="waiting">
           <Button size="sm" variant="outline" onClick={archive}>Archive</Button>
