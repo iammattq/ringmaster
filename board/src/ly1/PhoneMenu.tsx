@@ -6,8 +6,9 @@
 // board.css), holding the bar's own row (an X where the menu button was, the logo with the word), a divider, then
 // everything the bar holds and the rest: Projects (a sub menu of the projects, with a way back), Metrics
 // (T182), Usage (the bar's ring), Notifications (the bar's bell), Theme and Version in the small type.
-// It drops down from the screen's top edge, full width (T240), and its rows cascade in from the left (T226); the X stays
-// at the menu button's spot above it, turning from the three lines as it opens (T240). The menu closes on the X, a tap on the dim, Escape or a swipe up, and the phone closes it
+// It drops down from the screen's top edge, full width (T240), and its rows cascade in from the left (T226); the bar's
+// row (the X, its divider, the logo) stays at the menu button's spot above it and only fades (T620), the X turning from
+// the three lines as it opens (T240). The menu closes on the X, a tap on the dim, Escape or a swipe up, and the phone closes it
 // on Metrics and a picked project; focus goes back to the icon.
 import { duration, ease, instant, motion as motionFor, recipe } from '@levain/tokens';
 import { AnimatePresence, animate, motion, useDragControls, useIsPresent, useMotionValue, useReducedMotion, type PanInfo, type TargetAndTransition, type Variants } from 'framer-motion';
@@ -60,7 +61,9 @@ export function PhoneBrand({ picker, menuOpen = false, onMenu }: { picker: React
           </motion.button>
         )}
       </AnimatePresence>
-      <motion.span layout="position" transition={t} className="inline-flex min-w-0 items-center gap-2xs">
+      {/* it moves only for the logo's slide (T623): the header is sticky, so any other render while the page's scroll
+          changes (a view switch) would read as the picker's move down the page and fly it there */}
+      <motion.span layout="position" layoutDependency={logo} transition={t} data-phone-picker className="inline-flex min-w-0 items-center gap-2xs">
         <span aria-hidden className="mx-2xs h-5 w-px shrink-0 bg-[var(--color-border-subtle)]" />
         {picker}
       </motion.span>
@@ -120,8 +123,23 @@ function CloseIcon() {
   return <MenuIcon open={present && turned} />;
 }
 
-/** The menu's rows, top to bottom (D-T112, T153, T182, T237). The bar's own row (T237): the X's spot (the X itself is
- *  drawn above the panel, T240: PhoneMenu), a divider as the header's, the logo with the word; then a
+/** The bar's own row in the menu (T237, T240, T620): the X where the menu button is, a divider as the header's, the logo
+ *  with the word. It's drawn above the panel at the menu button's spot (PhoneMenu), so it never drops or cascades: it
+ *  fades in place (TOP). The X is the button's 44 px with the button's own -xs on its right, so the divider and the logo
+ *  sit where they would in the header's row. */
+export function MenuTop({ onClose }: { onClose: () => void }) {
+  return (
+    <>
+      <button type="button" data-menu-close aria-label="Close menu" onClick={e => { e.stopPropagation(); onClose(); }}
+        className="-mr-xs grid size-11 shrink-0 place-items-center rounded-full text-[var(--color-text-default)]"><CloseIcon /></button>
+      <span aria-hidden className="mx-2xs h-5 w-px shrink-0 bg-[var(--color-border-subtle)]" />
+      <span className="inline-flex items-center gap-2xs"><Logo /> <Wordmark /></span>
+    </>
+  );
+}
+
+/** The menu's rows, top to bottom (D-T112, T153, T182, T237). The bar's own row's place (T237; the row itself, MenuTop,
+ *  is drawn above the panel, T620), then a
  *  subtle divider (T151: 1 px of border-subtle, the drawer's row gap above and below it). The menu: Projects (the
  *  current project; with more than one it opens the projects), Metrics (T541: Idea and Project are the switch above the
  *  pills), Usage (the bar's ring), Notifications (the bar's bell), Theme, Version. The projects: a way back, then every
@@ -140,15 +158,10 @@ export function MenuRows({ release, themeButton, onMetrics, projects, current, u
   const Button = (variants ? motion.button : 'button') as typeof motion.button;
   // its step in the cascade (custom), top first; the divider goes with the bar's row above it
   const v = (step: number) => (variants ? { variants, custom: step, initial: 'hidden', animate: 'shown', exit: 'gone' } : {});
-  const top = (
-    <Div {...v(0)} key="top" data-menu-row="top" className="flex h-[52px] shrink-0 items-center gap-2xs">
-      {/* the X's spot, the header's menu button's 44 px on the 16 px edge: the X is above the panel (T240) */}
-      <span aria-hidden data-menu-x-spot className="-mx-xs size-11 shrink-0" />
-      <span aria-hidden className="mx-2xs h-5 w-px shrink-0 bg-[var(--color-border-subtle)]" />
-      <span className="inline-flex items-center gap-2xs"><Logo /> <Wordmark /></span>
-    </Div>
-  );
-  const divider = <Div {...v(0)} key="divider" data-menu-divider aria-hidden className="h-px w-full shrink-0 bg-[var(--color-border-subtle)]" />;
+  // the bar's row's place (T620): the row itself (MenuTop) is drawn above the panel, still while it drops; the divider
+  // under it rides the panel, out of the cascade
+  const top = <div key="top" data-menu-row="top" aria-hidden className="h-[52px] shrink-0" />;
+  const divider = <div key="divider" data-menu-divider aria-hidden className="h-px w-full shrink-0 bg-[var(--color-border-subtle)]" />;
   if (view === 'projects') return (
     <>
       {top}{divider}
@@ -240,8 +253,8 @@ export const buttonBox = (header: HTMLElement | null | undefined): Box => {
  * board dimming below it (levain's darker backdrop, D-T149m). Its ground is --rm-menu-bg (board.css); in dark it has no
  * shadow (levain's dark --elevation-3 is a light glow round it, T237). It drops down from the screen's top edge, full
  * width, on levain's spring (T240: no longer grown from the menu button's corner), the rows following once it has room.
- * Its first row is the bar's own; the X (the close) is drawn above the panel at the menu button's spot (T240), so it
- * stays in place and in reach as the panel drops or a swipe moves it. Closes on the X, a tap on the dim, a row that navigates,
+ * Its first row is the bar's own, drawn above the panel at the menu button's spot (T240's X, T620's whole row), so it
+ * stays in place (fading in and out) and the X in reach as the panel drops or a swipe moves it. Closes on the X, a tap on the dim, a row that navigates,
  * a picked project, Escape or a swipe up; focus goes back to the button. Tab keeps to the X and the panel. The page under it doesn't scroll. The Projects row swaps the rows for the projects (T237), a way back on top.
  * Built here: levain's Drawer has only a left side, runs the screen's height over everything and can't stagger its
  * children, and its focus hook isn't exported (a levain gap, T206's report); levain's Popover grows from its trigger but
@@ -331,10 +344,14 @@ export function PhoneMenu({ open, onClose, under, ...rows }: MenuProps & {
               </div>
             </motion.div>
           </motion.div>
-          {/* the X (T240): the menu button turning into it, above the menu at the button's own spot, still while the menu
-              drops and swipes; nothing else of the header shows above the menu */}
-          <button type="button" data-menu-close aria-label="Close menu" onClick={e => { e.stopPropagation(); onClose(); }} style={{ left: x.left, top: x.top }}
-            className="absolute z-10 grid size-11 place-items-center rounded-full text-[var(--color-text-default)]"><CloseIcon /></button>
+          {/* the bar's row (T240, T620): the X (the menu button turning into it), its divider and the logo, above the menu at
+              the button's own spot, still while the menu drops and swipes, fading in and out in place (TOP). A tap on
+              it stays in the menu; a swipe from it moves the panel, as from the panel's own rows */}
+          <motion.div data-menu-top {...mo.top} style={{ left: x.left, top: x.top, height: x.height }} onClick={e => e.stopPropagation()}
+            onPointerDown={e => { if (!reduce && !(e.target as Element).closest?.(INTERACTIVE)) controls.start(e); }}
+            className="absolute z-10 flex touch-pan-x touch-pinch-zoom items-center gap-2xs">
+            <MenuTop onClose={onClose} />
+          </motion.div>
         </div>
       )}
     </AnimatePresence>,
@@ -369,6 +386,12 @@ export const ROW: Variants = {
   gone: { opacity: 0, transition: recipe.contentOut },
 };
 
+/** The bar's row (T620): it fades in on contentOut (90 ms, eased out), with the panel's own opacity, so it's whole as
+ *  the panel's ground comes up to full over the header's picker; closing, it fades out on contentOut where it is, as
+ *  the rows do, while the panel slides up under it. */
+export const TOP_IN = recipe.contentOut;
+export const TOP_OUT = recipe.contentOut;
+
 type Parts = { initial: Record<string, number | string>; animate: TargetAndTransition; exit: TargetAndTransition };
 
 /**
@@ -381,11 +404,11 @@ type Parts = { initial: Record<string, number | string>; animate: TargetAndTrans
  * out with the collapse. Under Reduce Motion a plain fade (levain's arrival opacity in, contentOut out), the panel in
  * place, the rows still.
  */
-export function menuMotion(reduce: boolean, height?: number): { drop: Parts; panel: { animate?: TargetAndTransition }; dim: Parts; row?: Variants } {
+export function menuMotion(reduce: boolean, height?: number): { drop: Parts; panel: { animate?: TargetAndTransition }; dim: Parts; top: Parts; row?: Variants } {
   const sized = height === undefined ? {} : { animate: { height, transition: reduce ? instant : PANEL_IN } };
   if (reduce) {
     const fade: Parts = { initial: { opacity: 0 }, animate: { opacity: 1, transition: recipe.fadeIn }, exit: { opacity: 0, transition: recipe.contentOut } };
-    return { drop: fade, panel: sized, dim: fade };
+    return { drop: fade, panel: sized, dim: fade, top: fade };
   }
   const up = { y: '-100%', opacity: 0 };
   const quickAfter = { ...recipe.quick, delay: duration.contentOut / 1000 };
@@ -397,6 +420,7 @@ export function menuMotion(reduce: boolean, height?: number): { drop: Parts; pan
     },
     panel: sized,
     dim: { initial: { opacity: 0 }, animate: { opacity: 1, transition: recipe.fadeIn }, exit: { opacity: 0, transition: PANEL_OUT } },
+    top: { initial: { opacity: 0 }, animate: { opacity: 1, transition: TOP_IN }, exit: { opacity: 0, transition: TOP_OUT } },
     row: ROW,
   };
 }

@@ -33,7 +33,7 @@ describe("a pipe into tail or head is cut off", () => {
     [`node core/looks.mjs add '{}' | grep x | tail -1`, `node core/looks.mjs add '{}'`],
     // merge too: its exit was tail's the same way (T356: merge chained after a cd, into tail)
     [`cd /x && ringmaster merge feature/x D1 --feature 2>&1 | tail -20`, `cd /x && ringmaster merge feature/x D1 --feature 2>&1`],
-    [`cat > /tmp/d.json <<'EOF'\n{"q":"x | tail; y"}\nEOF\nringmaster ask "$(cat /tmp/d.json)" 2>&1 | tail -2`, `cat > /tmp/d.json <<'EOF'\n{"q":"x | tail; y"}\nEOF\nringmaster ask "$(cat /tmp/d.json)" 2>&1`],
+    [`cat > /tmp/d.json <<'EOF'\n{"q":"x | tail; y"}\nEOF\nringmaster ask "$(cat /tmp/d.json)" 2>&1 | tail -2`, `cat > /tmp/d.json <<'EOF' &&\n{"q":"x | tail; y"}\nEOF\nringmaster ask "$(cat /tmp/d.json)" 2>&1`],
   ];
   for (const [sent, ran] of cases) it(`runs: ${sent.split("\n").at(-1)}`, () => {
     const f = fixInPlace(sent);
@@ -60,10 +60,11 @@ describe("a chain runs when its one gate is its last command", () => {
     `cd ~/x && ringmaster merge fix/t325 D-T325m --member eng3`,
     `S=/tmp/s && ringmaster ask "$(cat $S/d.json)" --look "$(cat $S/l.json)" --capture x.png`,
     `f=/tmp/d.json && sed -i 's/a/b/' $f && ringmaster ask "$(cat $f)"`,
-    `cat > /tmp/d.json <<'EOF'\n{"id":"D1","q":"one; two"}\nEOF\nringmaster ask "$(cat /tmp/d.json)"`,
+    // a heredoc is joined by an && on its first line (T624: its closing new line is no &&)
+    `cat > /tmp/d.json <<'EOF' &&\n{"id":"D1","q":"one; two"}\nEOF\nringmaster ask "$(cat /tmp/d.json)"`,
     `F=$(mktemp) && ringmaster ask "$(cat $F)"`,
     `ringmaster next category T304 feature && ringmaster next hold T304 "waiting" && ringmaster ask "$(cat d.json)"`,
-    `S=/tmp/s && cat > /tmp/s/m.txt <<'EOF'\nnotes; more\nEOF\nringmaster merge feature/x D1`,
+    `S=/tmp/s && cat > /tmp/s/m.txt <<'EOF' &&\nnotes; more\nEOF\nringmaster merge feature/x D1`,
     `echo "a | tail; b" && ringmaster ask "x; y | head"`,
     `(cd /x && ls) && ringmaster ask d`,
     `ringmaster ask <<'EOF'\n{"a": 1}; echo\nEOF`,
@@ -84,7 +85,7 @@ describe("what stays refused names the calls to send", () => {
     expect(f.deny).toMatch(/auto mode denies a chained withdraw and merge/);
     expect(f.deny).toContain(`Call 1:\ncd /x && S=/tmp/s && ringmaster withdraw L1 'reposting'\n\n`);
     // the tail is cut off here too; `looks add` after the ask is a call of its own
-    expect(f.deny).toContain(`Call 2:\ncd /x && S=/tmp/s && cat > /tmp/s/d.json <<'EOF'\n{"id":"D1"}\nEOF\nringmaster ask "$(cat $S/d.json)" 2>&1\n\n`);
+    expect(f.deny).toContain(`Call 2:\ncd /x && S=/tmp/s && cat > /tmp/s/d.json <<'EOF' &&\n{"id":"D1"}\nEOF\nringmaster ask "$(cat $S/d.json)" 2>&1\n\n`);
     expect(f.deny).toContain(`Call 3:\ncd /x && S=/tmp/s && ringmaster looks add "$(cat $S/l.json)"`);
     expect(fixInPlace(`ringmaster withdraw D1 'stale' && ringmaster merge feature/x L-T1`).deny).toContain(`Call 1:\nringmaster withdraw D1 'stale'\n\nCall 2:\nringmaster merge feature/x L-T1`);
   });

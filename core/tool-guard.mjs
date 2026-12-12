@@ -1220,14 +1220,16 @@ const HELP = /(^|\s)(--help|-h)(\s|$)/;
 
 /**
  * T364: a line's top-level commands, read from its raw text, as { start, end, stages: [[start, end], …], bg (ended by a
- * lone `&`), sep (what ended it: "&&", "||", ";", "\n", "&", or "" for the last) }. Split at `&&`, `||`, `;`, a lone `&` and new lines outside quotes, `$(…)`, backquotes and `( … )`; a
+ * lone `&`), sep (what ended it: "&&", "||", ";", "\n", "&", or "" for the last), cuts: [[start, end], …] }. Split at `&&`, `||`, `;`, a lone `&` and new lines outside quotes, `$(…)`, backquotes and `( … )`; a
  * heredoc's body stays with its command; the stages split at `|` and `|&`. Positions index `s`, so a command can be cut
- * out of the line as typed.
+ * out of the line as typed. T624: `cuts` are the spans of the command's text that aren't its command: a `# comment`, and
+ * the `&&` (`||`, `;`) typed at the end of a heredoc's first line, which is then the command's sep (its body still
+ * follows), so partText gives the command alone and a joined line never lands after a comment.
  */
 export function lineCommands(s) {
   const parts = [], docs = [];
-  let a = 0, sa = 0, stages = [];
-  const endPart = (i, n, bg = false) => { stages.push([sa, i]); parts.push({ start: a, end: i, stages, bg, sep: s.slice(i, i + n) }); a = sa = i + n; stages = []; };
+  let a = 0, sa = 0, stages = [], cuts = [], docSep = null;
+  const endPart = (i, n, bg = false, sep = s.slice(i, i + n)) => { stages.push([sa, i]); parts.push({ start: a, end: i, stages, bg, sep, cuts }); a = sa = i + n; stages = []; cuts = []; };
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (c === "\\") { i++; continue; }
@@ -1246,7 +1248,7 @@ export function lineCommands(s) {
     if (s.startsWith("$(", i)) { i = closing(s, i + 1) - 1; continue; }
     if (c === "(") { i = closing(s, i) - 1; continue; }
     if (c === "`") { const e = s.indexOf("`", i + 1); i = e < 0 ? s.length : e; continue; }
-    if (c === "#" && (i === 0 || /[\s;&|(]/.test(s[i - 1]))) { while (i + 1 < s.length && s[i + 1] !== "\n") i++; continue; }
+    if (c === "#" && (i === 0 || /[\s;&|(]/.test(s[i - 1]))) { const h = i; while (i + 1 < s.length && s[i + 1] !== "\n") i++; cuts.push([h, i + 1]); continue; }
     if (c === "<" && s[i + 1] === "<" && s[i + 2] !== "<") {
       const m = /^<<(-?)\s*(?:'([^']*)'|"([^"]*)"|\\?([A-Za-z_][\w.-]*))/.exec(s.slice(i));
       if (m) { docs.push({ strip: !!m[1], tag: m[2] ?? m[3] ?? m[4] }); i += m[0].length - 1; }
@@ -1266,9 +1268,17 @@ export function lineCommands(s) {
       }
       docs.length = 0;
       const end = Math.min(k - 1, s.length);
-      endPart(end, 1);
+      endPart(end, 1, false, docSep ?? "\n");
+      docSep = null;
       i = end;
       continue;
+    }
+    // a heredoc's first line ending in && (or ||, ;): the command goes on through its body, and that is its sep (T624)
+    const op = s.startsWith("&&", i) || s.startsWith("||", i) ? s.slice(i, i + 2) : c === ";" ? ";" : "";
+    if (op && docs.length) {
+      let e = s.indexOf("\n", i);
+      if (e < 0) e = s.length;
+      if (/^\s*(#.*)?$/.test(s.slice(i + op.length, e))) { docSep = op; cuts.push([i, e]); i = e - 1; continue; }
     }
     if (s.startsWith("&&", i) || s.startsWith("||", i)) { endPart(i, 2); i++; continue; }
     if (c === ";" || c === "\n") { endPart(i, 1); continue; }
@@ -1276,7 +1286,14 @@ export function lineCommands(s) {
     if (c === "&" && !/[<>]/.test(s[i - 1] ?? "") && s[i + 1] !== ">") { endPart(i, 1, true); continue; }
   }
   endPart(s.length, 0);
-  return parts.filter(p => commandText(s.slice(p.start, p.end), false).trim());
+  return parts.filter(p => commandText(partText(s, p), false).trim());
+}
+
+/** A lineCommands part's text as typed, less its cuts (a comment, a heredoc header's operator): the command alone (T624). */
+export function partText(s, p) {
+  let out = "", at = p.start;
+  for (const [a, b] of p.cuts ?? []) { if (a < at || b > p.end) continue; out += s.slice(at, a); at = b; }
+  return out + s.slice(at, p.end);
 }
 
 /** What a pipeline stage pipes into may only read and trim the output (T364): these, as a stage's first word. */
@@ -1293,7 +1310,8 @@ const gateWord = (t) => { const m = t.match(ONE_PER_CALL); if (m) return m[3] ??
  *   own exit, and a refusal, is the call's. One inside a `$(…)` or backquote is still refused (gatePipedToTail): its output
  *   is the point there.
  * - A chain whose one gate is its last command runs, the gate's exit and output being the call's (T364 review 1):
- *   before `ask`, any command, each joined by && (a heredoc's closing new line counts); before `merge`
+ *   before `ask`, any command, each joined by && (a heredoc's at the end of its first line, T624: its closing new line
+ *   is no &&); before `merge`
  *   or `withdraw`, only setup (a cd, a plain variable, a heredoc written to a file), each joined by &&.
  * - Still refused, with the calls to send instead (each joined by &&, each passing as sent): a chain that breaks those
  *   rules, a gate with a command after it (`… && ringmaster next hold …`: that command's output follows a refusal and `;`
@@ -1321,7 +1339,7 @@ export function fixInPlace(command) {
   if (piped) return { deny: `Don't pipe ringmaster looks add or ringmaster ask into ${piped}: the pipeline's exit code is ${piped}'s, so a refusal (exit 1, its reason on stderr) reads as success. L-T201b, L-T203 and L-T208 were refused unseen that way. The guard cuts a plain pipe into ${piped} off itself, but not this one (inside a $(…) or backquote, or through another command). Run it bare, in a call of its own: its output is short.` };
 
   const parts = lineCommands(line);
-  const texts = parts.map(p => line.slice(p.start, p.end));
+  const texts = parts.map(p => partText(line, p));
   // a gate a part runs inside a script (`bash -c "ringmaster ask …; ls"`) can't be cut out of the line: refused as before
   const inner = texts.map(chainedGate).find(Boolean);
   if (inner) return { deny: `Run ringmaster ${inner} on its own, one per call, not chained with another command inside a script (bash -c, eval): a refusal inside a chain goes unseen ("harness card" in D-T183run). Send it as a call of its own.` };
@@ -1340,13 +1358,14 @@ export function fixInPlace(command) {
   // T596: a write only into the scratchpad (/tmp) or a report (tasks/reports/), its target typed out in full
   const scratch = (i) => parts[i].stages.length === 1 && scratchWrite(texts[i]);
   const prep = (i) => setup(i) || heredoc(i) || scratch(i);
-  // a heredoc's closing line can only end in a new line, and that counts as &&
-  const joined = (i) => parts[i].sep === "&&" || (heredoc(i) && parts[i].sep === "\n");
-  // another command with a heredoc (python3 - <<EOF) is joined by an && at the end of its first line: its closing line
-  // can't carry one
-  const doc = (i) => !heredoc(i) && /<<-?\s*["']?[A-Za-z_]/.test(texts[i]) && texts[i].trim().includes("\n");
-  const piece = (i, last) => { const t = texts[i].trim(), n = t.indexOf("\n"); return last || !doc(i) ? t : t.slice(0, n) + " &&" + t.slice(n); };
-  const join = (ix) => ix.map((i, k) => piece(i, k === ix.length - 1) + (k === ix.length - 1 ? "" : heredoc(i) || doc(i) ? "\n" : " && ")).join("");
+  // T624: a heredoc's closing new line is no && (a failed write still runs the next line): a heredoc is joined by an &&
+  // at the end of its first line, which lineCommands reads as its sep
+  const joined = (i) => parts[i].sep === "&&";
+  // any command with a heredoc (cat > f <<EOF, python3 - <<EOF) is joined by an && at the end of its first line: its
+  // closing line can't carry one
+  const doc = (i) => /<<-?\s*["']?[A-Za-z_]/.test(texts[i]) && texts[i].trim().includes("\n");
+  const piece = (i, last) => { const t = texts[i].trim(), n = t.indexOf("\n"); return last || !doc(i) ? t : t.slice(0, n).trimEnd() + " &&" + t.slice(n); };
+  const join = (ix) => ix.map((i, k) => piece(i, k === ix.length - 1) + (k === ix.length - 1 ? "" : doc(i) ? "\n" : " && ")).join("");
   const wordAt = new Map(gates.map(([w, i]) => [i, w]));
   // the calls to send instead, each joined by && so each passes as sent: every call ends at a gate, and what follows the
   // last gate is a call of its own. A later call starts with the line's earlier `cd`s and plain assignments (`S=/tmp/x`): a
@@ -1381,7 +1400,9 @@ export function fixInPlace(command) {
     };
     if (word === "ask") {
       if (before.every(joined)) return fixed();
-      if (rejoins) return rejoin();
+      // a heredoc write closed by its new line among commands joined by && (T624 review): passed before T624 (that new
+      // line counted as &&), so it runs rewritten, the && on the heredoc's first line, rather than refused
+      if (rejoins || before.every(i => joined(i) || (heredoc(i) && parts[i].sep === "\n"))) return rejoin();
       return { deny: `Join each command before ringmaster ask to the next with && (T364): with ; or a new line the ask is posted even when the command before it failed (a failed cd posts it on the wrong project's board). Send ${list}` };
     }
     if (before.every(i => prep(i) && joined(i))) return fixed();

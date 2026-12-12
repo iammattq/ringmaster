@@ -19,7 +19,7 @@ const fmt = (n: number) => n.toLocaleString('en-CA');
 export const fits = (text: string) => text.trim().length <= TODO_MAX;
 /** The cap's line: the error past it, a quiet count near it, nothing otherwise. A question's cap is the same 2,000
  *  (core/board/questions.mjs MAX_QUESTION). */
-export const capError = (text: string, noun: Noun) => { const n = text.trim().length; return n > TODO_MAX ? `This ${noun} is ${fmt(n)} characters; the most is ${fmt(TODO_MAX)}.` : ''; };
+export const capError = (text: string, noun: Noun) => { const n = text.trim().length; return n > TODO_MAX ? `This ${noun === 'idea' ? 'feature' : noun} is ${fmt(n)} characters; the most is ${fmt(TODO_MAX)}.` : ''; };
 export const capCount = (text: string) => { const n = text.trim().length; return n > TODO_MAX * 0.9 && n <= TODO_MAX ? `${fmt(n)} / ${fmt(TODO_MAX)}` : ''; };
 const muted = 'text-[var(--color-text-muted)]';
 const frame = 'h-24 w-32 rounded-[var(--radius-md)] border border-[var(--color-border-subtle)]';
@@ -27,7 +27,7 @@ const frame = 'h-24 w-32 rounded-[var(--radius-md)] border border-[var(--color-b
 /** What the fields hold: an idea (Add idea, an idea's dialog), a task (Add task, T251) or a question (Ask a question, T80). */
 export type Noun = 'idea' | 'task' | 'question' | 'brainstorm';
 const FIELD: Record<Noun, { label: string; placeholder: string; rows: number; holds: string }> = {
-  idea: { label: 'Idea', placeholder: "What's the idea? Paste a screenshot to attach it.", rows: 8, holds: 'An idea' },
+  idea: { label: 'Feature', placeholder: "What's the feature? Paste a screenshot to attach it.", rows: 8, holds: 'A feature' },
   task: { label: 'Task', placeholder: "What's the task? Paste a screenshot to attach it.", rows: 8, holds: 'A task' },
   question: { label: 'Question', placeholder: 'Ask about the work. Paste a screenshot to attach it.', rows: 5, holds: 'A question' },
   brainstorm: { label: 'Brainstorm', placeholder: 'What do you want to think through? Paste a screenshot to attach it.', rows: 5, holds: 'A brainstorm' },

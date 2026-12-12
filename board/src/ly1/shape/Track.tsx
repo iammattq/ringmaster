@@ -135,10 +135,16 @@ function Stages({ idea }: { idea: Idea }) {
   const { opened, keyOf, opens } = useContext(TrackOpenContext);
   const reduce = useReducedMotion();
   maybeThrow('track');
-  // Talk's item: the idea's chat at its newest message (the phone pages to Chat: pickIdea)
+  // Talk's item: the idea's chat at its newest message (the phone pages to Chat: pickIdea), the page to the pane's end
+  // and the pane's own box to the thread's end (T619: out of a pinned send too, the way a thread reopens)
   const toChat = () => {
     pickIdea(idea.id);
-    requestAnimationFrame(() => document.querySelector('[data-pane="chat"]')?.lastElementChild?.scrollIntoView({ block: 'end', behavior: reduce ? 'auto' : 'smooth' }));
+    requestAnimationFrame(() => {
+      const behavior = reduce ? 'auto' : 'smooth';
+      document.querySelector('[data-pane="chat"]')?.lastElementChild?.scrollIntoView({ block: 'end', behavior });
+      const box = document.querySelector<HTMLElement>('[data-pane="chat"]:not([data-phone]) [data-chat-scroll]');
+      box?.scrollTo({ top: box.scrollHeight, behavior });
+    });
   };
   // one item for each dialog grows into it: a card listed under two stages has one dialog
   const morphs = new Set<string>();
@@ -169,6 +175,6 @@ function Stages({ idea }: { idea: Idea }) {
 
 export function Track() {
   const { idea } = useShapeContext();
-  if (!idea) return <p className="track-none" data-pane="track">Pick an idea to see where it is.</p>;
+  if (!idea) return <p className="track-none" data-pane="track">Pick a feature to see where it is.</p>;
   return <Guard where="Where it is" reset={idea}><Stages idea={idea} /></Guard>;
 }

@@ -81,6 +81,7 @@ describe("where an idea's card lies, for a closed sentence record (T581)", () =>
   it("closed under its sentence id, T336 is done: not In review, the idea no longer waits on it", () => {
     const r = ideasOf({ questions: [brainstorm], taken: [sentence({ closed: at })], progress }, T0);
     expect(r.inReview).toEqual([]);
+    // closed without merging, nothing shipped: it stays Active and Talking (T632 needs a merged card)
     expect(r.ideas.find(i => i.id === "Q1")?.badge).toBe("Talking");
   });
   it("open under its sentence id, its review stage shows it In review", () => {

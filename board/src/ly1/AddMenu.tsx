@@ -357,7 +357,7 @@ const isTab = (v: string): v is Tab => TABS.some(t => t.id === v);
 export const tabOf = (kept: string): Tab => (isTab(kept) ? kept : 'task');
 
 /** The line under the box: where it goes. */
-export const ASK_NOTE = 'Answered in Your work, without acting on it. Past two turns, the thread becomes an idea, Active in Ideas.';
+export const ASK_NOTE = 'Answered in Your work, without acting on it. Past two turns, the thread becomes a feature, Active in Features.';
 export const NOTE: Record<Tab, string> = { question: ASK_NOTE, task: 'It goes straight to Queued, for the PM to brief.' };
 
 /** A tab's draft: its text and images. */

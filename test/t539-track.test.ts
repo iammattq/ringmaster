@@ -113,7 +113,7 @@ describe("the track", () => {
     await draw(createElement(Track), value(of("Q805", states), states));
     expect(host.querySelector('[data-stage="Cards"] [data-track-item]')?.getAttribute("title")).toMatch(/^T620 · Light that has travelled .{100,} · queued$/);
     await draw(createElement(Track), value(undefined));
-    expect(host.textContent).toBe("Pick an idea to see where it is.");
+    expect(host.textContent).toBe("Pick a feature to see where it is.");
   });
 });
 

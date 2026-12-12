@@ -30,7 +30,7 @@ export const ideaNumber = (id: string) => (studyName(id) ? 'Study' : id);
 
 /** The dialog's title (T576): it follows the choice, as the button does (Park, Drop, Close), and names a study a study. */
 export const parkTitle = (how: ParkHow, id: string, drop = false) =>
-  `${drop || how === 'no' ? 'Drop' : how === 'decided' ? 'Close' : 'Park'} this ${studyName(id) ? 'study' : 'idea'}`;
+  `${drop || how === 'no' ? 'Drop' : how === 'decided' ? 'Close' : 'Park'} this ${studyName(id) ? 'study' : 'feature'}`;
 
 /** What Park sends for this idea: Decided is the Brainstorm's Close with conclusion; a study's No is its own Drop. */
 export const parkAction = (id: string, how: ParkHow, reason: string): BoardAction =>
@@ -56,7 +56,7 @@ export const parkFailure = (error?: string): string =>
 const WORDS: Record<ParkHow, string> = {
   later: 'Parking stops work on it. Picking it up later keeps this chat; the model starts fresh from the summary.',
   no: 'Dropping says no: it goes to Done with its reason.',
-  decided: 'Decided: the conclusion goes in decided.md and the idea is Done, nothing more to build.',
+  decided: 'Decided: the conclusion goes in decided.md and the feature is Done, nothing more to build.',
 };
 
 export function ParkDialog({ idea, open, onClose, drop = false }: { idea: Idea; open: boolean; onClose: () => void
@@ -112,7 +112,7 @@ export function ParkDialog({ idea, open, onClose, drop = false }: { idea: Idea; 
               value={reason} onChange={e => { setReason(e.target.value); setError(null); }}
               onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void park(); } }} data-park-why="" />}
         {canSummarize && <Checkbox id={'park-summarize-' + idea.id} checked={summarize} onChange={setSummarize} label="Summarize to doc first (recommended)" data-park-summarize="" />}
-        {how !== 'decided' && !drop && <p className="type-body-sm m-0 text-[var(--color-text-muted)]">Cards from this idea still in Queued leave Queued with it. Cards in progress finish.</p>}
+        {how !== 'decided' && !drop && <p className="type-body-sm m-0 text-[var(--color-text-muted)]">Cards from this feature still in Queued leave Queued with it. Cards in progress finish.</p>}
         {error && <Notice tone="error" role="alert" data-park-refused="">{error}</Notice>}
       </DialogBody>
       <div data-dialog-actions className="flex flex-wrap items-center gap-3xs">

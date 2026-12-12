@@ -18,13 +18,15 @@ const pm = (o: Partial<PmVitals> = {}): PmVitals => ({ state: "idle", since: Dat
 const css = fs.readFileSync(path.join(__dirname, "../board/src/ly1/board.css"), "utf8");
 
 describe("the PM's strip", () => {
-  it("is a quiet section named PM statuses: the head (PM, glyph, word, timer, ring, cost) as the dialog's button", () => {
+  it("is a quiet section named PM statuses: the head (PM, glyph, word, timer, ring; no cost, T625) as the dialog's button", () => {
     const h = draw(pm());
     expect(h).toMatch(/^<section class="pm-log" aria-label="PM statuses" data-pm-log/);
     expect(h).toMatch(/<button type="button" class="pm-open"[^>]*aria-haspopup="dialog"[^>]*aria-label="The PM is idle, for [^"]+"/);
     expect(h).toContain('<span class="pm-name">PM</span>');
     expect(h).toContain("data-pm-timer");
-    expect(h).toContain("data-pm-cost");
+    expect(h).not.toContain("data-pm-cost");
+    expect(h).not.toMatch(/>\$2\.50</);
+    expect(h).toContain("this conversation has cost about $2.50");
   });
   it("is a recessed well (L-T137b): a hairline and a ground below the column's, in levain tokens, no shadow", () => {
     const rule = css.match(/\.rmb \.pm-log \{[^}]*\}/)![0];
@@ -113,7 +115,7 @@ describe("Restart PM in the head (T139)", () => {
   it("hides when not offered and nothing runs", () => {
     expect(draw(pm())).not.toContain("pm-restart-icon");
   });
-  it("offered (red context, T150: only then): red, turning, with rays; the cost leaves the line", () => {
+  it("offered (red context, T150: only then): red, turning, with rays; no cost on the line", () => {
     for (const h of [draw(pm({ tokens: 320_000 })), draw(pm({ tokens: 320_000, compactions: 2 }))]) {
       expect(h).toMatch(/class="pm-restart-icon"[^>]*data-offered="true"/);
       expect(h).toContain('class="pm-restart-turn"');

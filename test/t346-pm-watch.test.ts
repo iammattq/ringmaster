@@ -82,7 +82,7 @@ describe("the PM's strip: Watch", () => {
   const draw = (p: PmVitals | null, onWatch?: () => void) => renderToStaticMarkup(createElement(PmStrip, { log: [], pm: p, onOpen: () => {}, onWatch }));
   it("shows the members' Watch button after the vitals when the PM runs in tmux, before Restart's place", () => {
     const h = draw(pm(), () => {});
-    expect(h).toMatch(/data-pm-cost[\s\S]*data-watch-button[^>]*aria-label="Watch the PM&#x27;s screen"[\s\S]*class="pm-head-end"/);
+    expect(h).toMatch(/data-pm-vitals[\s\S]*data-watch-button[^>]*aria-label="Watch the PM&#x27;s screen"[\s\S]*class="pm-head-end"/);
     expect(draw(null, () => {})).toContain("data-watch-button");
   });
   it("none otherwise", () => {

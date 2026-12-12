@@ -14,9 +14,10 @@
 //   - the limit: a run that fails (non-zero exit) with Codex's usage-limit message on stderr ("You've hit your usage limit … try again at
 //     6:15 PM.") is logged with that reset time (local), the member is told to stop and report, and every card's run is
 //     refused until the time passes (the limit is the account's, not the card's). A run that hit the limit used no budget;
-//   - a failed start (T615, D-codexfail): a run that exits non-zero having printed nothing on stdout (e.g. the model in
+//   - a failed start (T615, D-codexfail): a run that exits non-zero having printed nothing on stdout and done no other work (e.g. the model in
 //     ~/.codex/config.toml isn't offered on the account) is logged `failedAtStart: true`, used no budget either and
-//     leaves the gate as it was; the member is told the reason (stderr's last lines). Non-zero after output still counts.
+//     leaves the gate as it was; the member is told the reason (stderr's last lines). Non-zero after output still counts,
+//     and so does one that made its picture or changed the folder's commits or files (T624, workMark).
 // The tool guard (core/tool-guard.mjs) refuses a bare `codex exec` / `codex e` in any session, naming this command.
 //
 //   ringmaster codex go <card>        the PM's: open the card's gate (refused outside the PM's session)
@@ -288,7 +289,7 @@ function member() {
 
 /** Runs codex exec, its output streamed through; the last 64 KB of its stderr is kept for the limit check (Codex prints
  *  its errors there; stdout carries the model's answer, which may say anything). `printed`: whether anything came on
- *  stdout (T615: a run that fails having printed nothing failed at start). */
+ *  stdout (T615: a run that fails having printed nothing, and done no other work (T624, workMark), failed at start). */
 function runCodex(effort, args, { stdin = "inherit" } = {}) {
   return new Promise((resolve) => {
     const bin = process.env.CODEX_BIN || "codex";
@@ -409,12 +410,14 @@ async function main(argv) {
   console.error(`ringmaster codex: ${card} run ${s.used} of ${s.budget}, at ${effort} reasoning.`);
   const t0 = Date.now();
   const execArgs = plan ? [...args, ...plan.inputs.flatMap(i => ["--image", i.path]), "--", fs.readFileSync(path.join(DATA, image.prompt), "utf8")] : args;
+  const before = workMark();
   const { exit, stderr, printed } = await runCodex(effort, execArgs, plan ? { stdin: "ignore" } : {});
   // a limit hit is Codex failing with its message on stderr; a run that exits 0 did its work, whatever it printed
   const { limitHit, resetsAt } = exit !== 0 ? limitOf(stderr) : { limitHit: false, resetsAt: null };
-  // a failed start: Codex exited non-zero having printed nothing on stdout, so it did no work (T615)
-  const failedAtStart = exit !== 0 && !printed;
   const outcome = plan ? imageOutcome(plan.out, t0) : null;
+  // a failed start: Codex exited non-zero having printed nothing on stdout, so it did no work (T615). Stdout alone isn't
+  // proof (T624): a run that made its picture, or changed the folder's files or commits, did work, and counts
+  const failedAtStart = exit !== 0 && !printed && outcome !== "image" && workMark() === before;
   fs.appendFileSync(runsFile(), JSON.stringify({ run, finished: localIso(), exit, limitHit, resetsAt, ...(failedAtStart ? { failedAtStart } : {}), ...(outcome ? { outcome } : {}) }) + "\n");
   if (limitHit) {
     console.error(`Codex limit hit: resets ${resetsAt ? resetWords(resetsAt) : "at a time Codex didn't give"}. Stop and report.sh question with what you have.`);
@@ -430,6 +433,15 @@ async function main(argv) {
   const next = after.used >= after.budget ? "That was the last run of its budget." : after.gate === "closed" ? `Stop for the designer's pick: report what it explored (report.sh question); the PM runs ringmaster codex go ${card} after the pick.` : `${after.budget - after.used} run${after.budget - after.used === 1 ? "" : "s"} left.`;
   console.error(`ringmaster codex: ${card} has used ${after.used} of ${after.budget} Codex runs. ${next}`);
   return exit;
+}
+
+/** The caller's folder's work, as one string: its git head, its changed and untracked files, and its diff (T624), so a
+ *  run that changed any of them shows a different mark. "" outside a git repository (no work can be seen there). */
+export function workMark(cwd = process.cwd()) {
+  const git = (...a) => execFileSync("git", ["-C", cwd, ...a], { encoding: "buffer", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 30 });
+  const part = (...a) => { try { return crypto.createHash("sha1").update(git(...a)).digest("hex"); } catch { return "-"; } };
+  try { git("rev-parse", "--git-dir"); } catch { return ""; }
+  return [part("rev-parse", "-q", "--verify", "HEAD"), part("status", "--porcelain", "-uall"), part("diff", "HEAD", "--binary")].join(" ");
 }
 
 /** Why Codex failed at start, from its stderr: the last one or two non-empty lines, colours stripped, or "". */

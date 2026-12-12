@@ -27,7 +27,7 @@ const same = vals => new Set(vals.map(v => JSON.stringify(v))).size <= 1;
 const startup = p => p.waitForSelector('#rm-startup', { state: 'detached', timeout: 15000 }).catch(() => {});
 
 async function view(p, v) {
-  const name = v === 'idea' ? 'Idea' : 'Project';
+  const name = v === 'idea' ? 'Features' : 'Project';
   await p.locator('[role="tablist"][aria-label="Board"] [role="tab"], [data-view-switch] [role="radio"]').filter({ hasText: new RegExp(`^${name}$`) }).first().click();
   await pause(1600);
 }

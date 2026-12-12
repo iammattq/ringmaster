@@ -71,12 +71,12 @@ export const questionUnarchive = (p, id, at = new Date().toISOString()) =>
 export const answerOpen = (q) => !q.done && !q.read && !q.archived && !q.unarchived && !q.dismissed;
 /** Read (T406 step 3): the designer has opened the answer to Ask thread `id` (its dialog closed). It leaves Your work and
  *  folds to one line in Ask; `read` is the time, cleared by the next response (addFollowUp), so that answer is unread
- *  again. A brainstorm's answers never sit in Your work, so it has none. Returns "" or why it couldn't be. */
+ *  again. A brainstorm's is read when its idea's chat is opened (T633: the Ideas row's unread dot goes). Returns "" or
+ *  why it couldn't be. */
 export const questionRead = (p, given, at = new Date().toISOString()) => {
   // a follow-up's id reads its thread: read sits on the thread's first question, where answerOpen looks
   const asked = byId(list(p.questions), given), id = asked?.followUp ?? given;
   const q = byId(list(p.questions), id);
-  if (q?.brainstorm) return `${id} is a brainstorm`;
   const qs = list(p.questions), last = q && threadOf(qs, q.id).at(-1);
   if (q && last && !answersOf(p.questionAnswers)[last.id]) return `${id}'s thread is waiting on its answer`;
   return mark(p, id, x => ({ ...x, read: x.read ?? at }));

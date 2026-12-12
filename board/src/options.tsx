@@ -11,6 +11,7 @@ import { Button, Tag } from '@levain/ui-react';
 import { ListPlus, Reply } from 'lucide-react';
 import { recOption } from '../../core/board/rec.mjs';
 import { letterOf, parseOptions } from '../../core/board/options.mjs';
+import { kindWord } from './ly1/pageTitle';
 
 export { letterOf };
 
@@ -56,7 +57,7 @@ export function OptionList({ options, rec, picked, onPick, label = 'Options', re
               {isRec && <Tag size="sm" variant="muted">Recommended</Tag>}
               {/* the cue: this option is the board's Make a task, not a reply */}
               {makes && <span className="type-label-compact inline-flex items-center gap-3xs font-medium text-[var(--color-primary)]" data-option-makes-task>
-                <ListPlus aria-hidden size={14} strokeWidth={2} className="shrink-0" />{task!.writing ? `Writing the ${task!.writing}…` : 'Make a task'}
+                <ListPlus aria-hidden size={14} strokeWidth={2} className="shrink-0" />{task!.writing ? `Writing the ${kindWord(task!.writing)}…` : 'Make a task'}
               </span>}
             </span>
           </>

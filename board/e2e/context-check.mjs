@@ -53,6 +53,8 @@ try {
       const p = await b.newPage({ viewport: { width, height: phone ? 844 : 900 }, deviceScaleFactor: phone ? 2 : 1, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
       const errors = []; p.on('pageerror', e => errors.push(e.message));
       await p.goto(base, { waitUntil: 'networkidle' });
+      // T611: the startup page (#rm-startup) covers the board for its first seconds; a click by position lands on it
+      await p.waitForSelector('#rm-startup', { state: 'detached', timeout: 15_000 }).catch(() => {});
       await pause(1200); await settled(p);
       const section = p.locator('section[aria-label="Your work"]').first();
       const id = kind === 'before' ? 'R-pm-restart' : 'alarm-W-pm-context';

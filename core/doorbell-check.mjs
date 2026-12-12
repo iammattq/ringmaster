@@ -16,6 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readJson } from "./queue-lib.mjs";
 import { restartRunning } from "./pm-restart.mjs";
+import { proc } from "./proc.mjs";
 import { HARNESS, MACHINE, STATE, projectPaths, stateFor } from "./paths.mjs";
 import { currentVersion } from "./version.mjs";
 
@@ -122,6 +123,27 @@ export function doorbellsInUse(projects = MACHINE.projects ?? []) {
   }
   return [...out];
 }
+
+/** The releases the landing runners run from (T622): each registered project's (and this process's) <state>/landing.lock
+ *  names its runner's pid, and a live runner's command line names its release (`node …/releases/<hash>/core/suite.mjs
+ *  _land`: kickLanding spawns it from the release's real path). A landing spawns merge.mjs and its suite from that
+ *  folder for as long as it runs, so sync's prune keeps it; a dead runner (or a pid another process took since) names
+ *  none, so a stale lock never keeps a release. */
+export function landingsInUse(projects = MACHINE.projects ?? [], info = proc.info) {
+  const states = [STATE, ...projects.map(p => stateFor(projectPaths(p).name))];
+  const out = new Set();
+  for (const s of new Set(states)) {
+    const pid = Number(String(readJson(`${s}/landing.lock`, {})?.pid ?? ""));
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    const p = info(pid);
+    if (!p || p.state === "Z") continue;
+    const m = /\/releases\/([0-9a-f]+)\/core\/suite\.mjs _land\b/.exec(p.args ?? "");
+    if (m) out.add(m[1]);
+  }
+  return [...out];
+}
+/** Every release sync's prune keeps whatever its age: the doorbells' (T124) and the running landings' (T622). */
+export const releasesInUse = (projects = MACHINE.projects ?? []) => [...new Set([...doorbellsInUse(projects), ...landingsInUse(projects)])];
 
 /** The board's answer lines in the last `bytes` of bell file `file` (T124; T605's answer time): [{ id, text, at }],
  *  oldest first, `text` trimmed and `at` in ms. A missing or unreadable file has none. */

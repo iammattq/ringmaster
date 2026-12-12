@@ -57,7 +57,7 @@ export function slotGone(shown: SlotLike, state: Pick<BoardState, 'answers' | 'q
 export function ticketGone(t: Todo, state: Pick<BoardState, 'todo' | 'progress'>): string {
   const id = t.id ?? '';
   const st = state.progress?.stages?.[id];
-  if (state.todo.some(x => x.id === id)) return "Parked: it's a Parked idea now.";
+  if (state.todo.some(x => x.id === id)) return "Parked: it's a Parked feature now.";
   if (st?.stage === 'merged') return 'Done: it has merged.';
   if (st && st.stage !== 'queued') return `Started${st.who ? ` by ${st.who}` : ''}: it's in In progress now.`;
   return 'The PM took this off Queued.';

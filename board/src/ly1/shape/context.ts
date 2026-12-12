@@ -20,6 +20,11 @@ export interface ShapeValue {
   /** the + window's Task tab, opened with `text` added to its draft (a study's New task, T541) */
   newTask: (text: string) => void
   view: ShapeView
+  /** the chat is on screen (T633): Idea view, and on the phone its Chat column; opening it marks its answer read */
+  chatSeen: boolean
+  /** the idea in view was picked (its row, or the address's ?idea), not opened on load as the first idea (T633 review
+   *  1): only a picked chat, or one the designer touches, reads its answer */
+  picked: boolean
   setView: (v: ShapeView) => void
   /** opens what a track item, an event or a card names, in today's dialogs; `plain`: opened plainly, not grown from
    *  the track's item (the chat's Open) */

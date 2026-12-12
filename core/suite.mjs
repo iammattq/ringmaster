@@ -434,18 +434,37 @@ export function kickLanding() {
 }
 
 const bin = () => process.env.RINGMASTER_BIN || `${here}/../bin/ringmaster`;
+const STOPPED = "ringmaster merge stopped at ";
+/** What a merge.mjs run (`_ff`, `--check`) that failed says (T622): { why, crash }. A guard's refusal is merge.mjs's own
+ *  "ringmaster merge stopped at …" line on stderr (its Stop, whatever the exit code): `why` is that line's reason. Any
+ *  other failure is a crash (it didn't start, a module not found, a throw, a signal, a timeout): `why` is the real
+ *  error line (node's "Error: Cannot find module …"), never the trailing "Node.js vNN" line, a stack line or a blank. */
+export function mergeFailure(r, limitS = null) {
+  const lines = (r.stderr ?? "").split("\n").map(l => l.trimEnd()).filter(l => l.trim());
+  const stop = lines.filter(l => l.startsWith(STOPPED)).pop();
+  if (stop && !r.signal && !r.error) return { why: stop.slice(STOPPED.length), crash: false };
+  const error = lines.find(l => /^(?:[\w.]*Error|Uncaught\b)[\w ]*(?:\[[\w-]+\])?:/.test(l));
+  const last = lines.filter(l => !/^Node\.js v\d/.test(l) && !/^\s+at /.test(l) && !/^\s*[\^{}]\s*$/.test(l)).pop();
+  const how = r.error?.code === "ETIMEDOUT" ? `it ran past its limit${limitS ? ` of ${limitS} s` : ""} and was stopped`
+    : r.error ? `it didn't start (${r.error.message})`
+    : r.signal ? `it was killed by ${r.signal}` : null;
+  const said = error ?? last;
+  return { why: [how, said].filter(Boolean).join(": ") || `it exited ${r.status} and said nothing`, crash: true };
+}
 /** A queued card's guard, now (`merge … --check`): { ok, sha, msg } when it can land; { pending } while its PR's checks
  *  run; else { why }. */
-function check(h) {
-  const r = spawnSync("node", [`${here}/merge.mjs`, ...h.args, "--check"], { cwd: PROJECT, env: { ...process.env, RINGMASTER_PROJECT: PROJECT }, encoding: "utf8", timeout: 120_000 });
+export function check(h, script = `${here}/merge.mjs`) {
+  const r = spawnSync("node", [script, ...h.args, "--check"], { cwd: PROJECT, env: { ...process.env, RINGMASTER_PROJECT: PROJECT }, encoding: "utf8", timeout: 120_000 });
   if (r.status === 0) {
     try { const j = JSON.parse((r.stdout ?? "").trim().split("\n").pop()); if (j?.sha && j?.msg) return { ok: true, sha: j.sha, msg: j.msg }; } catch {}
     return { why: `its check printed no commit (${(r.stdout ?? "").trim().split("\n").pop()})` };
   }
-  const err = (r.stderr ?? "").trim().split("\n").filter(Boolean).pop() ?? (r.error ? r.error.message : `exit ${r.status}`);
-  if (r.status === 4) return { pending: true, why: err.replace(/^ringmaster merge stopped at /, "") };
-  if (r.status === 5) return { back: true, why: err.replace(/^ringmaster merge stopped at (?:guard: )?/, "") };
-  return { why: err.replace(/^ringmaster merge stopped at /, "") };
+  const f = mergeFailure(r, 120);
+  // a check that crashed (T622) refuses nothing: the card stays queued and the PM is rung once (round)
+  if (f.crash) return { crash: true, why: `its merge check failed: ${f.why}` };
+  if (r.status === 4) return { pending: true, why: f.why };
+  if (r.status === 5) return { back: true, why: f.why.replace(/^guard: /, "") };
+  return { why: f.why };
 }
 
 /** Runs `cmd` on the PC at `commit` through ringmaster heavy (kind suite), with its verdict from heavy's result file
@@ -571,7 +590,7 @@ async function roundOf(say, deps, ctx) {
     }
   }
   // 1. the ready cards, in order; what each waits on (T531)
-  const ready = [];
+  const ready = [], crashed = [];
   for (const h of queued) {
     let head = null;
     const headNow = () => { if (head === null) { head = ""; try { head = git("rev-parse", `refs/heads/${h.branch}^{commit}`); } catch {} } return head; };
@@ -581,6 +600,9 @@ async function roundOf(say, deps, ctx) {
     // a standing refusal stays. Once the round's end is known it may wait on a refusal instead (round)
     if (ready.length >= cap) { ctx.behind.push(h); if (!STANDING.includes(h.waiting?.on)) setWait(h, runsOn()); continue; }
     const c = checkOf(h);
+    // its check crashed (T622: merge.mjs gone with a pruned release, a throw, a timeout): no guard refused it, so it stays
+    // queued, waiting on the landing itself; the PM is rung once for the round's crashes (checkCrashed, below)
+    if (c.crash) { crashed.push({ h, why: c.why }); continue; }
     if (c.pending) {
       // stacked on a base the queue sent back (merge's guard, T532 step 2): it waits behind that card
       const base = STACK_HELD.exec(c.why ?? "")?.[1];
@@ -608,6 +630,7 @@ async function roundOf(say, deps, ctx) {
     if (!STANDING.includes(h.waiting?.on)) setWait(h, runsOn());
     ready.push({ ...h, sha: c.sha, msg: c.msg });
   }
+  checkCrashed(crashed, say);
   ringStuck();
   if (!ready.length) {
     setLanding({ state: "idle", cards: [], step: undefined });
@@ -758,7 +781,8 @@ async function roundOf(say, deps, ctx) {
   setLanding({ step: "landing" });
   const res = ff(batch, fp);
   if (!res.ok) {
-    setLanding({ state: "idle", cards: [], step: undefined, last: { at: new Date().toISOString(), landed: [], back: [], why: res.why } });
+    // the cards stay queued, waiting on this: the board's line says why (landing-line.mjs reads `waiting` and `why`, T622)
+    setLanding({ state: "idle", cards: [], step: undefined, last: { at: new Date().toISOString(), landed: [], back: [], waiting: codes, why: res.why } });
     // T578: a refusal the next round won't clear by itself (a guard: the main checkout's uncommitted files, not a main
     // that moved) rings the PM, once per fingerprint and reason; the cards stay queued and land on a later round. The
     // same refusal again (each check-in retries it) is said and logged once too (T582), and the cards wait on its cause
@@ -814,17 +838,34 @@ export function notLanded(batch, fp, why, say = console.log) {
   say(`landing: rang the PM: ${codes.join(", ")} tested green but didn't land`);
 }
 
+/** The cards whose merge check crashed this round (T622), [{ h, why }]: each waits on the landing (a
+ *  standing wait: no stuck ring), and the PM is rung once per reason (landing.json's `checkCrashed`), so a check-in that
+ *  meets the same crash every round doesn't ring every round. A round with no crash (an empty queue too) clears it. */
+function checkCrashed(crashed, say) {
+  if (!crashed.length) { if (readLanding().checkCrashed) setLanding({ checkCrashed: undefined }); return; }
+  for (const { h } of crashed) setWait(h, "landing", { rung: true });
+  // the board's line names the crash while the cards wait on it (landing-line.mjs: `waiting` and `why`)
+  setLanding({ last: { at: new Date().toISOString(), landed: [], back: [], waiting: crashed.flatMap(x => codesOf(x.h)), why: crashed[0].why } });
+  const why = crashed[0].why, names = crashed.map(x => heldName(x.h)).join(", ");
+  say(`landing: ${names} stay queued: ${why}`);
+  if (readLanding().checkCrashed === why) return;
+  setLanding({ checkCrashed: why });
+  ring(crashed[0].h.id ?? codesOf(crashed[0].h)[0], `${names} stay in the landing queue, but ${crashed.length > 1 ? "their merge checks" : "its merge check"} didn't run: ${why}. No guard refused ${crashed.length > 1 ? "them" : "it"}, so nothing was dropped; fix what broke the check (see ${STATE}/landing.log) and the next round checks ${crashed.length > 1 ? "them" : "it"} again.`);
+}
+
 /** Lands a tested batch (`merge.mjs _ff`, under merge.lock, as `ringmaster merge` runs): { ok, landed } or { ok:
- *  false, why, again }. */
-function fastForward(batch, fp) {
-  const r = spawnSync("flock", ["-w", "120", "-E", "75", `${STATE}/merge.lock`, "node", `${here}/merge.mjs`, "_ff", fp, ...batch.map(c => c.branch)], { cwd: PROJECT, env: { ...process.env, RINGMASTER_PROJECT: PROJECT }, encoding: "utf8", timeout: 900_000 });
+ *  false, why, again, crash? }. `script`: merge.mjs, another only in a test. */
+export function fastForward(batch, fp, script = `${here}/merge.mjs`) {
+  const r = spawnSync("flock", ["-w", "120", "-E", "75", `${STATE}/merge.lock`, "node", script, "_ff", fp, ...batch.map(c => c.branch)], { cwd: PROJECT, env: { ...process.env, RINGMASTER_PROJECT: PROJECT }, encoding: "utf8", timeout: 900_000 });
   process.stdout.write(r.stdout ?? ""); process.stdout.write(r.stderr ?? "");
   const last = (r.stdout ?? "").trim().split("\n").filter(l => l.startsWith("landed: ")).pop();
   if (r.status === 0) return { ok: true, landed: last ? last.slice(8).split(", ") : undefined };
-  const why = (r.stderr ?? "").trim().split("\n").filter(Boolean).pop() ?? `exit ${r.status}`;
   if (r.status === 75) return { ok: false, why: "the merge lock was busy for 2 minutes", again: true };
+  const f = mergeFailure(r, 900);
+  // a crash (T622) keeps the batch queued, rung once (notLanded), as a refusal that stands does
+  if (f.crash) return { ok: false, why: `its fast-forward failed: ${f.why}`, crash: true, again: false };
   // main moved to other code: the batch runs again on it
-  return { ok: false, why: why.replace(/^ringmaster merge stopped at /, ""), again: r.status === 3 };
+  return { ok: false, why: f.why, again: r.status === 3 };
 }
 
 /** The runner: rounds until nothing is ready, one runner per project (landing.lock). `deps`: round's, for the tests. */

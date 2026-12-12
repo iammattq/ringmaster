@@ -98,7 +98,8 @@ try {
     const openPair = async () => { await press(section.locator('[data-stack-card="L8"] .pair > .card.compact [data-card-title]')); await pause(1100); await settled(p); };
     const dialog = p.getByRole('dialog');
     const look = dialog.getByRole('region', { name: 'Step 1 of 2: Look L8' }), decide = dialog.getByRole('region', { name: 'Step 2 of 2: Decide D14' });
-    const focusIn = () => p.evaluate(() => { const a = document.activeElement, d = document.querySelector('[role="dialog"]'); return { inside: !!d && d.contains(a), name: a?.getAttribute('aria-label') ?? a?.tagName }; });
+    // inside the dialog the focus is in (the first [role=dialog] in the page needn't be the pair's)
+    const focusIn = () => p.evaluate(() => { const a = document.activeElement; return { inside: !!a?.closest('[data-dialog-stack] [role="dialog"]'), name: a?.getAttribute('aria-label') ?? a?.tagName, dialogs: [...document.querySelectorAll('[role="dialog"]')].map(d => d.getAttribute('aria-label')) }; });
     // the stack's panels, front first: which step each holds, where it is, how it's drawn
     const panels = () => p.evaluate(() => [...document.querySelectorAll('[data-dialog-stack] [data-stack-depth]')].map(e => {
       // the panel; its surface (levain's cardId layer: what grows out of the card and collapses into it); its content
@@ -109,7 +110,7 @@ try {
         words: +getComputedStyle(e.lastElementChild).opacity, holds: sf?.getAttribute('data-stack-surface') ?? null, sw: sr.width, sh: sr.height };
     }));
     // frames through a motion: a capture and the panels every ~60 ms
-    const frames = async (name, n = 7) => { const got = []; for (let i = 0; i < n; i++) { await p.screenshot({ path: `${out}/${name}-${label}-${i}.png` }); got.push(await panels()); await pause(30); } return got; };
+    const frames = async (name, n = 7) => { const got = []; for (let i = 0; i < n; i++) { got.push(await panels()); await p.screenshot({ path: `${out}/${name}-${label}-${i}.png` }); await pause(30); } return got; };
 
     // opening at the look: its surface grows out of the pair's card (levain's cardId)
     const cardBox = await section.locator('[data-stack-card="L8"]').boundingBox();
@@ -126,7 +127,8 @@ try {
     check(`${label}: the pair opens as a stack of 2, the look in front (one dialog), step 1 of 2`, ps.length === 2 && ps[0].step === 'Step 1 of 2' && ps[0].role === 'dialog' && ps[1].step === 'Step 2 of 2' && (await dialog.count()) === 1 && (await look.count()) === 1 && /L8 · 1 of 2/.test(await dialog.innerText()), ps);
     check(`${label}: the decide sits behind, inert and word-less, its edge showing ${phone ? 'above' : 'below'} the look`, ps[1].inert && ps[1].role === null && ps[1].words === 0
       && (phone ? ps[1].top < ps[0].top - 4 : ps[1].bottom > ps[0].bottom + 4) && ps[1].width < ps[0].width, ps);
-    check(`${label}: the look's step shows its screenshot and target, and one notes box of its own`, (await look.locator('img').count()) === 2 && (await dialog.locator('textarea').count()) === 1);
+    // T242 (items.tsx:53-57): the screenshot is the look's one After thumbnail; the target opens from it in the viewer
+    check(`${label}: the look's step shows its screenshot (the target opens from it), and one notes box of its own`, (await look.locator('img').count()) === 1 && (await dialog.locator('textarea').count()) === 1);
     check(`${label}: focus moves into the dialog`, (await focusIn()).inside, await focusIn());
     await p.screenshot({ path: `${out}/pair-pile-${label}.png` });
     const next = dialog.getByRole('button', { name: 'Next', exact: true });

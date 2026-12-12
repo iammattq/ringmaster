@@ -7,7 +7,7 @@ import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
-import { buttonBox, MenuRows, menuMotion } from "../board/src/ly1/PhoneMenu";
+import { buttonBox, MenuRows, menuMotion, MenuTop } from "../board/src/ly1/PhoneMenu";
 
 const board = fs.readFileSync(new URL("../board/src/ly1/shape/Shape.tsx", import.meta.url), "utf8");
 const menuSrc = fs.readFileSync(new URL("../board/src/ly1/PhoneMenu.tsx", import.meta.url), "utf8");
@@ -43,13 +43,12 @@ describe("the menu covers the bar (T237)", () => {
     expect(shape).toMatch(/data-menu-drop[\s\S]*?className="absolute inset-x-0 top-0/);
     expect(buttonBox(null)).toEqual({ left: 0, top: 0, width: 44, height: 44 });
   });
-  it("its first row is the bar's: the X's spot where the menu button was, then the logo with the word", () => {
-    const top = html().match(/data-menu-row="top"[\s\S]*?data-menu-divider/)![0];
-    expect(top).toMatch(/h-\[52px\]/);
-    expect(top).toMatch(/data-menu-x-spot[\s\S]*Ringmaster/);
-    // the spot is the header's menu button's: a 44 px target on the 16 px edge
-    expect(top).toMatch(/data-menu-x-spot[^>]*class="-mx-xs size-11/);
-    expect(top).not.toMatch(/data-menu-close/);
+  it("its first row is the bar's place (52 px); the bar's row itself, the X then the logo with the word, is drawn above it (T620)", () => {
+    expect(html()).toMatch(/^<div data-menu-row="top" aria-hidden="true" class="h-\[52px\] shrink-0"><\/div>/);
+    const top = renderToStaticMarkup(createElement(MenuTop, { onClose: () => {} }));
+    expect(top).toMatch(/data-menu-close[\s\S]*Ringmaster/);
+    // the X is the header's menu button's: a 44 px target, the button's -xs on its right so the logo sits as in the header
+    expect(top).toMatch(/data-menu-close[^>]*class="-mr-xs grid size-11 shrink-0/);
   });
   it("the rows start under the status bar's strip, as the header does", () => {
     expect(shape).toMatch(/pt-\[var\(--rm-top\)\]/);

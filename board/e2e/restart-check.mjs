@@ -104,7 +104,7 @@ for (const [label, viewport, phone] of [['desktop', { width: 1440, height: 900 }
     check('offered at red', offered(o3), o3);
     if (!phone) {
       const cost = await within(15_000, 'the line read', p.evaluate(() => { const l = document.querySelector('header [data-pm-centre] > [data-pm-vitals]'); return { cost: !!l?.querySelector('[data-pm-cost]'), title: l?.getAttribute('title') ?? '' }; }));
-      check(`the line drops its cost while Restart shows; its title keeps it ("${cost.title}")`, !cost.cost && cost.title.includes('$148'), cost);
+      check(`the line shows no cost (T625); its title keeps it ("${cost.title}")`, !cost.cost && cost.title.includes('$148'), cost);
       await button.l.hover(); await pause(700);
       const tip = (await p.locator('[role="tooltip"][data-restart-tip]').innerText({ timeout: 2000 }).catch(() => '')).trim();
       check(`hovering the icon shows the tooltip "${tip}"`, tip === 'Restart PM');

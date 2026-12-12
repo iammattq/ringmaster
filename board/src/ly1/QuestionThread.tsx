@@ -8,7 +8,7 @@
 // keeps to its newest message (useFollow, given the box that scrolls) are apart from the dialog's body, so the dialog
 // and the pane draw the same thread.
 import { Button, ChatInput, TextArea, TextInput } from '@levain/ui-react';
-import { ExternalLink } from 'lucide-react';
+import { ArrowDown, ArrowUp, ExternalLink } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { BoardConcept, BoardQuestion, BoardReview, IdeaEvent } from '../../../core/types';
 import { knowledgeUrl } from '../api';
@@ -17,8 +17,10 @@ import { Markdown } from '../markdown';
 import { AnswerOptions, parseOptions, type TaskOption } from '../options';
 import { lastOf } from '../apply.mjs';
 import { day } from '../time';
+import { kindWord } from './pageTitle';
 import { ThinkingMark } from './ThinkingMark';
 import { fits, Thumbs } from './TodoDialog';
+import './shape/chat.css';
 
 /** One message in the thread: the designer's (`you`) or the PM's; a PM turn not answered yet is `waiting` (its `text`, when
  *  any, the words streamed so far: T453). `label` names the left side when it isn't the PM (a card chat's "Host"). */
@@ -101,7 +103,7 @@ function ReviewLine({ m }: { m: Message }) {
         {/* on the phone it breaks only between its parts ("· stopped at its $4 cap" whole), and the time never splits */}
         {r.running && <ThinkingMark />}<span className="font-medium min-w-0">{reviewLabel(r).split(' · ').map((part, i) => <Fragment key={i}>{i > 0 && ' · '}<span className="whitespace-nowrap">{part}</span></Fragment>)}</span>{r.answer && <Time at={r.answer.at} className="whitespace-nowrap" />}
       </p>
-      {r.answer && <div className="border-l-2 border-[var(--color-border-default)] pl-sm"><Markdown text={r.answer.text} /></div>}
+      {r.answer && <div className={`border-l-2 border-[var(--color-border-default)] pl-sm ${TEXT}`}><Markdown text={r.answer.text} /></div>}
     </div>
   );
 }
@@ -191,6 +193,12 @@ function ConceptLine({ m, save }: { m: Message; save?: SaveConcept }) {
 /** The waiting line: a role takes "the" (the PM, the Host); a model is named plainly ("Waiting for Opus…"). */
 export const waitingFor = (label = 'PM') => (/^(PM|Host)$/.test(label) ? `Waiting for the ${label}` : `Waiting for ${label}…`);
 
+/** Selectable text in a thread (T628): the phone's page turns selection off (Shape.tsx, so a hold on a button selects
+ *  nothing); a message's words turn it back on, with iOS's copy menu. `TEXT_MD`: only the Markdown inside (an answer's
+ *  option buttons stay unselectable). */
+export const TEXT = 'select-text [-webkit-touch-callout:default]';
+export const TEXT_MD = '[&_.md]:select-text [&_.md]:[-webkit-touch-callout:default]';
+
 export function Bubble({ m, respond, makes, task, saveConcept }: { m: Message; respond?: (text: string) => unknown; makes?: (m: Message) => ReactNode; task?: TaskOption; saveConcept?: SaveConcept }) {
   if (m.from === 'review') return <ReviewLine m={m} />;
   if (m.from === 'concept') return <ConceptLine m={m} save={saveConcept} />;
@@ -199,7 +207,7 @@ export function Bubble({ m, respond, makes, task, saveConcept }: { m: Message; r
       {/* the idea chat names both sides (T538); a dialog's thread names only the answerer */}
       {m.label && <span className="type-caption pr-2xs font-medium text-[var(--color-text-muted)]">{m.label}</span>}
       <div className="space-y-xs rounded-[var(--radius-xl)] rounded-br-[var(--radius-xs)] bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-surface-elevated))] px-sm py-xs">
-        <p className="type-body m-0 whitespace-pre-wrap text-[var(--color-text-default)]">{m.text}</p>
+        <p className={`type-body m-0 whitespace-pre-wrap text-[var(--color-text-default)] ${TEXT}`}>{m.text}</p>
         <Thumbs images={m.images} />
       </div>
       {/* a brainstorm's response (T406 step 2): its pick mark beside its time */}
@@ -214,7 +222,7 @@ export function Bubble({ m, respond, makes, task, saveConcept }: { m: Message; r
       {/* a waiting turn shows the thinking mark until its first words arrive, then the words as they grow (T453) */}
       {m.waiting && !m.text
         ? <p className="type-body-sm m-0 text-[var(--color-text-muted)]"><ThinkingMark />{m.asking ? 'Asking the PM' : waitingFor(m.label)}</p>
-        : <div data-streaming={m.waiting || undefined}><Answer text={m.text} respond={m.waiting ? undefined : respond} task={task} /></div>}
+        : <div data-streaming={m.waiting || undefined} className={TEXT_MD}><Answer text={m.text} respond={m.waiting ? undefined : respond} task={task} /></div>}
       {!m.waiting && makes?.(m)}
     </div>
   );
@@ -239,44 +247,218 @@ export function follows(atNewest: boolean, messages: Message[]) {
 /** The messages that take a response: the thread's turns, a review (T507), a concept (T508) or an event (T538) aside. */
 const isTurn = (m: Message) => m.from === 'you' || m.from === 'pm';
 
-/**
- * Keeps a thread at its newest message (T230; T538: for whichever box scrolls it, a dialog's body or the chat pane). It
- * lands there when it opens and when `swap` changes (another idea: before the paint, so no scroll is seen), and stays
- * there as messages arrive or images load, until the reader scrolls up; then a new message leaves the place alone
- * (follows) and `behind` says there is something newer below. `toEnd` goes there.
- */
-export function useFollow(list: RefObject<HTMLElement | null>, boxOf: (el: HTMLElement) => HTMLElement | null, messages: Message[], swap = '') {
-  const stick = useRef(true), top = useRef(0);
-  const [behind, setBehind] = useState(false);
-  const toEnd = () => {
-    const box = list.current && boxOf(list.current);
-    if (box) { box.scrollTop = box.scrollHeight; top.current = box.scrollTop; }
-    stick.current = true;
-    setBehind(false);
-  };
+/** How a thread holds its place (T619, as ChatGPT and Claude do): `end` keeps the newest in view (on open, while the
+ *  thread settles: images, fonts, the sheet's rise); `pin` keeps the designer's just-sent message at the top while the
+ *  answer fills in under it; `free` is wherever the reader left it. Only `end` ever follows the thread's growth, and
+ *  never while an answer streams in. */
+export type FollowMode = 'end' | 'pin' | 'free';
+
+/** The designer's newest message, when it is the newest one not waiting (a response just sent, its answer to come). */
+export const sentKey = (messages: Message[]) => { const m = messages.filter(x => !x.waiting).at(-1); return m?.from === 'you' ? m.key : undefined; };
+
+/** The latest reply: the thread's last PM (or host) turn, waiting or answered. */
+export const latestReply = (messages: Message[]) => messages.filter(m => m.from === 'pm').at(-1)?.key;
+
+/** What a change to the thread's messages does (T619). A response the designer just sent (one not `seen` before) goes
+ *  to the top; once pinned it stays pinned. An answer or a waiting turn never moves the thread (the view doesn't chase
+ *  it) and takes it off the end, so the answer's growth can't drag it down. Anything else (an event, a review) comes
+ *  into view only from the end (follows). */
+export function onMessages(mode: FollowMode, atEnd: boolean, messages: Message[], seen?: string): { mode: FollowMode; move?: 'pin' | 'end' } {
+  const sent = sentKey(messages);
+  if (sent && sent !== seen) return { mode: 'pin', move: 'pin' };
+  if (mode === 'pin') return { mode };
   const last = messages.at(-1);
-  useLayoutEffect(() => { toEnd(); }, [swap]); // eslint-disable-line react-hooks/exhaustive-deps
-  // a new message brings the newest into view only when the reader is there already or it's their own (follows)
-  useLayoutEffect(() => { if (follows(stick.current, messages)) toEnd(); else setBehind(true); }, [messages.length, last?.key, last?.waiting]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    const el = list.current, box = el && boxOf(el);
-    if (!el || !box) return;
-    // the reader left the newest only by scrolling up from where the thread was put: its own scroll's event can land
-    // after the thread grew under it (a font, an image, the pane's height settling), which is not the reader leaving
-    const onScroll = () => {
-      stick.current = atNewest(box.scrollHeight, box.scrollTop, box.clientHeight) || (stick.current && box.scrollTop >= top.current - 1);
-      if (stick.current) { top.current = box.scrollTop; setBehind(false); }
-    };
-    box.addEventListener('scroll', onScroll, { passive: true });
-    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { if (stick.current) toEnd(); });
-    ro?.observe(el); ro?.observe(box);
-    return () => { box.removeEventListener('scroll', onScroll); ro?.disconnect(); };
-  }, [swap]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { behind, toEnd };
+  if (last && (last.from === 'pm' || last.waiting)) return { mode: mode === 'end' ? 'free' : mode };
+  return follows(atEnd, messages) ? { mode: 'end', move: 'end' } : { mode };
 }
+
+/** What the thread growing under the reader does (T619): from the end it goes to the new end, unless an answer is
+ *  streaming in; pinned, it puts the sent message back at the top (something above it settled); free, nothing. */
+export const onGrow = (mode: FollowMode, streaming: boolean): 'end' | 'pin' | undefined =>
+  mode === 'end' ? (streaming ? undefined : 'end') : mode === 'pin' ? 'pin' : undefined;
+
+/** The mode after a scroll the thread didn't make (T619). `set` is where the thread last put itself: a scroll event
+ *  still on it is the thread's own (or the thread grew under it: a font, an image), which is not the reader leaving. */
+export function afterScroll(mode: FollowMode, top: number, set: number, atEnd: boolean): FollowMode {
+  if (mode === 'pin' && Math.abs(top - set) <= 1) return 'pin';
+  if (atEnd || (mode === 'end' && top >= set - 1)) return 'end';
+  return 'free';
+}
+
+/** Where a message pins (T619): the scroll that puts its top at the visible top, and the room under the thread (`pad`,
+ *  its bottom padding) that lets it get there when the thread below it is shorter than the box. `max` is the furthest
+ *  the box scrolls now, `pad` included. */
+export function pinPlace({ top, itemTop, viewTop, max, pad }: { top: number; itemTop: number; viewTop: number; max: number; pad: number }) {
+  const to = Math.max(0, Math.round(top + itemTop - viewTop));
+  return { to, pad: Math.max(0, Math.ceil(to - (max - pad))) };
+}
+
+/** Whether the latest reply's start is above the visible area (T619's "↑ Top of reply" shows). */
+export const replyAbove = (replyTop: number, viewTop: number) => replyTop < viewTop - 4;
 
 /** Whether a scrolling box rests on its newest message: within 24 px of its end. */
 export const atNewest = (scrollHeight: number, scrollTop: number, clientHeight: number) => scrollHeight - scrollTop - clientHeight < 24;
+
+/** Whatever scrolls a thread (T619): a box (a dialog's body, the idea chat's pane) or, on the phone's idea chat, the
+ *  page. `max` is how far it scrolls; `viewTop` is where its visible area starts on the screen. */
+export type Scroller = { on: EventTarget; pos: () => number; max: () => number; viewTop: () => number; set: (top: number, smooth: boolean) => void };
+
+/** A scrolling box as a Scroller: its visible area starts inside its top padding. */
+export const boxScroller = (box: HTMLElement | null | undefined): Scroller | null => box ? {
+  on: box, pos: () => box.scrollTop, max: () => Math.max(0, box.scrollHeight - box.clientHeight),
+  viewTop: () => box.getBoundingClientRect().top + (parseFloat(getComputedStyle(box).paddingTop) || 0),
+  set: (top, smooth) => { if (smooth && typeof box.scrollTo === 'function') box.scrollTo({ top, behavior: 'smooth' }); else box.scrollTop = top; },
+} : null;
+
+/** The keys that scroll a box: one pressed mid-glide is the reader taking over (T619). */
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+
+/** Under Reduce Motion every scroll the thread makes is instant (T619). */
+const glides = () => !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+/** A message's row in the list (its label and time with it), by its key. */
+const rowOf = (list: HTMLElement | null, key?: string) => {
+  if (!list || !key) return null;
+  const m = [...list.querySelectorAll<HTMLElement>('[data-message-id]')].find(e => e.dataset.messageId === key);
+  return m?.closest<HTMLElement>('[role="listitem"]') ?? m ?? null;
+};
+
+/**
+ * How a thread scrolls (T230, T538; T619: as ChatGPT and Claude do), for whichever thing scrolls it (a dialog's body, the
+ * chat pane's box, the phone's page). It lands on the newest message when it opens and when `swap` changes (another idea,
+ * a loaded chat: before the paint, so no scroll is seen), and stays there while the thread settles, until the reader
+ * scrolls up. A response the designer sends goes to the top of the view, with room below it (the list's bottom padding)
+ * even when the thread is short, and stays there while the answer fills in under it: the view never chases a streaming
+ * answer. `behind` says the newest is below the view (`toEnd` goes there); `above` says the latest reply's start is above
+ * it (`toReply` puts that start at the top). `lands: false` leaves landing and following the end to the caller (the
+ * phone's page, IdeaChat's Frame); `settle` holds the end through a sheet's first moments (its focus, its rise).
+ */
+export function useFollow(list: RefObject<HTMLElement | null>, scrollerOf: (el: HTMLElement) => Scroller | null, messages: Message[], swap = '', { lands = true, settle = 0 }: { lands?: boolean; settle?: number } = {}) {
+  const mode = useRef<FollowMode>('end'), set = useRef(0), moving = useRef(0), pad = useRef(0), seen = useRef<string | undefined>(undefined), pinned = useRef<string | undefined>(undefined), sig = useRef('');
+  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [behind, setBehind] = useState(false), [above, setAbove] = useState(false);
+  const now = useRef(messages); now.current = messages;
+  const scroller = () => (list.current ? scrollerOf(list.current) : null);
+  const last = messages.at(-1);
+  const signature = `${messages.length}|${last?.key}|${last?.waiting}`;
+  // the thread puts itself somewhere: a glide's own scroll events are not the reader's until it gets there
+  const go = (s: Scroller, top: number, glide = false) => {
+    const to = Math.max(0, Math.min(top, s.max()));
+    set.current = to;
+    if (Math.abs(s.pos() - to) <= 1) return;
+    moving.current = glide ? performance.now() + 900 : 0;
+    const from = s.pos();
+    s.set(to, glide);
+    // when the glide's window ends: one something cut off where it began (the phone page's viewport nudge, an instant
+    // scroll of its own) is finished at once; one that ended anywhere else was taken by the reader, and is theirs
+    clearTimeout(retry.current);
+    if (glide) retry.current = setTimeout(() => {
+      moving.current = 0;
+      const pos = s.pos();
+      if (set.current !== to || Math.abs(pos - to) <= 1) return;
+      if (mode.current === 'pin' && Math.abs(pos - from) <= 2) s.set(to, false);
+      else { mode.current = afterScroll(mode.current, pos, set.current, s.max() - pos < 24); if (mode.current !== 'free') set.current = pos; look(); }
+    }, 950);
+  };
+  // the reader's own hand (a wheel, a touch, a scrolling key) ends a glide's window: what it scrolls is theirs
+  const taken = () => { if (moving.current) { moving.current = 0; clearTimeout(retry.current); } };
+  // the arrows: something newer below, the latest reply's start above
+  const look = () => {
+    const s = scroller();
+    if (!s) return;
+    setBehind(s.max() - s.pos() >= 24);
+    const reply = rowOf(list.current, latestReply(now.current));
+    setAbove(!!reply && replyAbove(reply.getBoundingClientRect().top, s.viewTop()));
+  };
+  // the room under the thread that lets the pinned message reach the top; `move` puts it there
+  const pin = (move: boolean, glide = false) => {
+    const s = scroller(), row = rowOf(list.current, pinned.current), el = list.current;
+    if (!s || !row || !el) return;
+    const p = pinPlace({ top: s.pos(), itemTop: row.getBoundingClientRect().top, viewTop: s.viewTop(), max: s.max(), pad: pad.current });
+    if (p.pad !== pad.current) { pad.current = p.pad; el.style.paddingBottom = p.pad ? `${p.pad}px` : ''; }
+    if (move) go(s, p.to, glide);
+  };
+  const toEnd = (glide = false) => {
+    const s = scroller();
+    mode.current = 'end';
+    if (s) go(s, s.max(), glide);
+    setBehind(false);
+  };
+  const toReply = () => {
+    const s = scroller(), row = rowOf(list.current, latestReply(now.current));
+    if (!s || !row) return;
+    mode.current = 'free';
+    go(s, s.pos() + row.getBoundingClientRect().top - s.viewTop(), glides());
+  };
+  const streaming = () => now.current.some(m => m.waiting);
+
+  // open (or another idea, a loaded chat): on the newest, nothing pinned, no room added
+  useLayoutEffect(() => {
+    mode.current = 'end'; moving.current = 0; pinned.current = undefined; seen.current = sentKey(messages); sig.current = signature;
+    if (list.current && pad.current) list.current.style.paddingBottom = '';
+    pad.current = 0;
+    if (lands) toEnd(); else { const s = scroller(); set.current = s ? s.pos() : 0; }
+    look();
+  }, [swap]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a message comes or an answer lands: onMessages says what the thread does
+  useLayoutEffect(() => {
+    if (sig.current === signature) return;
+    sig.current = signature;
+    const s = scroller();
+    const d = onMessages(mode.current, !!s && s.max() - s.pos() < 24, messages, seen.current);
+    seen.current = sentKey(messages);
+    mode.current = d.mode;
+    if (d.move === 'pin') { pinned.current = seen.current; pin(true, glides()); }
+    else if (d.move === 'end' && lands) toEnd();
+    look();
+  }, [signature]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const el = list.current, s = el && scroller();
+    if (!el || !s) return;
+    const until = performance.now() + settle;
+    const onScroll = () => {
+      const pos = s.pos();
+      if (moving.current && performance.now() < moving.current && Math.abs(pos - set.current) > 1) return look();
+      moving.current = 0;
+      // the sheet's first moments scroll its body too (its focus, its rise): held at the end through them
+      if (lands && mode.current === 'end' && performance.now() < until) { toEnd(); return look(); }
+      mode.current = afterScroll(mode.current, pos, set.current, s.max() - pos < 24);
+      if (mode.current !== 'free') set.current = pos;
+      look();
+    };
+    s.on.addEventListener('scroll', onScroll, { passive: true });
+    const keyed = (e: Event) => { if (SCROLL_KEYS.has((e as KeyboardEvent).key) && !(e.target instanceof HTMLElement && e.target.closest('textarea, input, [contenteditable]'))) taken(); };
+    s.on.addEventListener('wheel', taken, { passive: true }); s.on.addEventListener('touchstart', taken, { passive: true }); s.on.addEventListener('keydown', keyed);
+    // the thread growing (an answer streaming in, an image loading) or the box resizing
+    const grew = () => {
+      const g = onGrow(mode.current, streaming());
+      if (g === 'end' && lands) toEnd();
+      else pin(g === 'pin' && !(moving.current && performance.now() < moving.current));
+      look();
+    };
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(grew);
+    ro?.observe(el); if (s.on instanceof HTMLElement) ro?.observe(s.on);
+    const late = settle ? setTimeout(() => { if (lands && mode.current === 'end') toEnd(); }, settle + 50) : undefined;
+    return () => { s.on.removeEventListener('scroll', onScroll); s.on.removeEventListener('wheel', taken); s.on.removeEventListener('touchstart', taken); s.on.removeEventListener('keydown', keyed); ro?.disconnect(); clearTimeout(late); clearTimeout(retry.current); };
+  }, [swap]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** whether the caller's own following (the phone's page) holds off: pinned, read up, or an answer streaming */
+  const held = () => mode.current !== 'end' || streaming();
+  return { behind, above, toEnd: () => toEnd(glides()), toReply, held };
+}
+
+/** The thread's arrows (T619), over its foot: "↑ Top of reply" while the latest reply's start is above the view,
+ *  beside "Newest ↓" while something newer is below (`newest: false` leaves that one out: the phone's idea chat). In a
+ *  dialog's body they ride a sticky dock at the box's foot (`dock`); the idea chat's pane places them itself. */
+export function Jumps({ behind, above, toEnd, toReply, newest = true, dock = false }: { behind: boolean; above: boolean; toEnd: () => void; toReply: () => void; newest?: boolean; dock?: boolean }) {
+  const down = newest && behind;
+  const jumps = (above || down) && (
+    <div className="chat-jumps" data-chat-jumps>
+      {above && <button type="button" className="chat-jump" data-chat-top-of-reply onClick={toReply}><ArrowUp size={12} aria-hidden /> Top of reply</button>}
+      {down && <button type="button" className="chat-jump" data-chat-newest onClick={toEnd}>Newest <ArrowDown size={12} aria-hidden /></button>}
+    </div>
+  );
+  return dock ? <div className="chat-dock" data-chat-dock>{jumps}</div> : jumps || null;
+}
 
 /**
  * The thread's messages, oldest first, as a list (T538: the dialog's body and the chat pane both hold it). `line` draws
@@ -301,7 +483,8 @@ export function ThreadList({ messages, listRef, respond, makes, task, saveConcep
 
 /**
  * The thread in the dialog's scrolling body, oldest first. It opens scrolled to the newest message and stays there as
- * messages arrive or images load, until the designer scrolls up to read.
+ * images load, until the designer scrolls up to read; a response sent goes to the top with its answer filling in under
+ * it (T619), and the arrows (Jumps) sit at the body's foot.
  */
 export function QuestionThread({ q, respond, makes, makeTask, saveConcept, ...data }: { q: BoardQuestion; respond?: (text: string) => unknown
   /** Save on a Brainstorm's concept draft (T508) */ saveConcept?: SaveConcept
@@ -311,10 +494,11 @@ export function QuestionThread({ q, respond, makes, makeTask, saveConcept, ...da
    *  the designer's responses, its pick mark (T406 step 2) */ makes?: (m: Message) => ReactNode } & Record<`data-${string}`, unknown>) {
   const messages = messagesOf(q);
   const list = useRef<HTMLDivElement>(null);
-  useFollow(list, el => el.closest<HTMLElement>('[data-dialog-scroll]'), messages);
+  const follow = useFollow(list, el => boxScroller(el.closest<HTMLElement>('[data-dialog-scroll]')), messages);
   return (
     <DialogBody className="flex flex-col" aria-label="Thread" {...data}>
       <ThreadList messages={messages} listRef={list} respond={respond} makes={makes} task={taskOptionOf(q, makeTask)} saveConcept={saveConcept} />
+      <Jumps {...follow} dock />
     </DialogBody>
   );
 }
@@ -360,7 +544,7 @@ export function ReplyBox({ id, respond, waiting, writing, turns = 0 }: { id: str
   const off = !!waiting || !!writing || sending;
   return (
     <ChatInput ref={box} id={'respond-to-' + id} aria-label="Response" submitLabel="Send" data-reply-box
-      placeholder={waiting || sending ? 'Waiting for the PM…' : writing ? `Writing the ${writing}…` : 'Respond to the PM'}
+      placeholder={waiting || sending ? 'Waiting for the PM…' : writing ? `Writing the ${kindWord(writing)}…` : 'Respond to the PM'}
       value={text} onChange={e => setText(e.target.value)} disabled={off}
       onSubmit={() => { if (!off) sendResponse(text, respond, setText, setSending); }}
       error={fits(text) ? undefined : `This response is ${text.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />

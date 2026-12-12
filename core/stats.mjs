@@ -554,12 +554,16 @@ export function fastLane(events, firstDone = {}) {
     return { code: r.code, launched: r.launched, done, merged: r.merged, buildMs: ms(r.launched, done), doneToMergedMs: ms(done, r.merged), rounds: done || r.backs ? r.backs + 1 : null };
   }).sort((a, b) => String(a.launched).localeCompare(String(b.launched)));
 }
-/** The first done of each card with a rounds file: its first `source: "done"` line's end (T515). */
-export function firstDones(statsDir, codes) {
+/** The first done of each card: its rounds file's first `source: "done"` line's end (T515); a card with no rounds file
+ *  (a member on agy writes none, T631) falls back to its first `done` line in `inbox` (readInbox's lines) leading with
+ *  its code. */
+export function firstDones(statsDir, codes, inbox = []) {
   const out = {};
+  const dones = inbox.filter(l => l?.kind === "done" && l.at);
   for (const c of codes) {
-    let text = "";
-    try { text = fs.readFileSync(roundsFile(statsDir, c), "utf8"); } catch { continue; }
+    let text = null;
+    try { text = fs.readFileSync(roundsFile(statsDir, c), "utf8"); } catch {}
+    if (text === null) { const at = donesOf(dones, c)[0]; if (at) out[c] = at; continue; }
     for (const l of text.split("\n")) {
       let r = null;
       try { r = l ? JSON.parse(l) : null; } catch {}
@@ -655,7 +659,7 @@ async function main() {
     const events = readEvents(P.DATA);
     const codes = [...new Set(events.filter(e => e?.kind === "launched").flatMap(e => e.codes ?? []))];
     const since = new Date(Date.now() - days * 86_400_000).toISOString();
-    const rows = fastLane(events, firstDones(statsDir, codes)).filter(r => (pick ? pick.includes(r.code) : String(r.launched) >= since));
+    const rows = fastLane(events, firstDones(statsDir, codes, readInbox(P.INBOX))).filter(r => (pick ? pick.includes(r.code) : String(r.launched) >= since));
     if (args.includes("--json")) { console.log(JSON.stringify(rows, null, 2)); return; }
     if (!rows.length) { console.log(pick ? "None of those cards was launched." : `No cards launched in the last ${days} days.`); return; }
     const d = (x) => (x === null ? "?" : duration(x));

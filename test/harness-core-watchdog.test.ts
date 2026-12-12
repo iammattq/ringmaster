@@ -291,6 +291,30 @@ cat ${dir}/print
       expect(tick().runs.map((r: { title: string }) => r.title)).toEqual([expect.stringMatching(/^eng3 silent \d+ min/)]);
     });
 
+    it("a park on queue items that have all gone (answered or withdrawn) no longer holds off the silence alarm (T628)", async () => {
+      const t = tree("eng3", 40);
+      write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "eng3", tree: t, now: "T50: the restart", park: "waiting on your pick, Q12" }], done: [] });
+      write(data("decisions.json"), { decide: [{ id: "Q12", title: "Which one?" }], look: [], run: [] });
+      session(t);
+      await new Promise(r => setTimeout(r, 100));
+      // Q12 still up: parked
+      let w = tick();
+      expect(w.runs).toEqual([]);
+      expect(w.people.eng3).toMatchObject({ state: "parked", parked: "waiting on your pick, Q12" });
+      expect(w.people.eng3.parkGone).toBeUndefined();
+      // withdrawn (off the queue, its id in bell-cleared.json): the park is stale, the alarm names it
+      write(data("decisions.json"), { decide: [], look: [], run: [] });
+      write(`${state}/bell-cleared.json`, ["Q12"]);
+      w = tick();
+      expect(w.people.eng3).toMatchObject({ parkGone: ["Q12"] });
+      expect(w.people.eng3.parked).toBeUndefined();
+      expect(w.runs.map((r: { id: string }) => r.id)).toEqual(["W-eng3"]);
+      expect(w.runs[0].what).toContain(`its park ("waiting on your pick, Q12") waits on Q12, no longer on the board: unpark it (ringmaster status --park eng3 "") or give it its next step`);
+      // a park naming a card, not an item, still holds
+      write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "eng3", tree: t, now: "T50: the restart", park: "held until T49 merges" }], done: [] });
+      expect(tick().runs).toEqual([]);
+    });
+
     it("keeps a Not now on a member's silence alarm while its minutes change, until the alarm clears (T101)", async () => {
       const t = tree("eng5", 40);
       write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "eng5", tree: t, now: "a task" }], done: [] });
@@ -580,11 +604,12 @@ if (fs.existsSync(process.env.RINGMASTER_STATE + "/pc-down.json")) console.log(J
       const t = await member();
       card({ tree: t, state: "limit", limit: "stopped at its 20 min limit" }, 5, 999999999);
       const w = tick();
-      expect(w.people.eng1).toMatchObject({ job: "stopped at its 20 min limit", lost: true });
+      expect(w.people.eng1).toMatchObject({ job: "stopped at its 20 min limit", lost: true, limit: true });
       expect(w.people.eng1.busy).toBeUndefined();
       expect(w.runs.map((r: { title: string }) => r.title)).toEqual(["eng1 silent 40 min: its job t96-suite stopped at its 20 min limit"]);
       expect(w.runs[0].what).toContain("its suite job t96-suite was stopped at its 20 min limit (ringmaster heavy exited 124), so it ran far longer than usual");
       expect(w.runs[0].what).not.toContain("check the PC answers");
+      expect(w.runs[0].what).toContain("Nothing runs it again on its own: see why, then run it again, with a longer --limit <min> if it needs longer");
     });
 
     it("never hides a closed window", () => {

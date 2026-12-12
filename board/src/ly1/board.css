@@ -653,6 +653,8 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 /* the release dialog's "Releasing…" line (T144): the Release button's green, the mark following the text colour */
 .rmb .releasing-line { color: var(--color-success-fg); }
 .rmb .release-go { background-color: var(--color-success-fg); border-color: var(--color-success-fg); color: var(--color-text-inverted); }
+/* Done's Release… (T626, T629): on the planned version's line, its right edge out past the head's inset onto the cards' */
+.rmb .kb-group-head > [data-release-slot] { margin-right: -0.25rem; }
 
 /* an answer's Markdown table (T69): hairline rows, the head muted; wider than the answer, it scrolls sideways */
 .md .md-table { overflow-x: auto; }

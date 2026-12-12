@@ -106,7 +106,7 @@ export function startNow(name, file, text, t = new Date().toISOString()) {
   if (String(p.now ?? "").startsWith(`${brief.id}:`)) return null;
   p.now = `${brief.id}: ${brief.title || "started"}`;
   p.since = t;
-  delete p.park; delete p.parkOn;
+  delete p.park; delete p.parkOn; delete p.parkSince;
   writeBoard(board);
   return { now: p.now };
 }

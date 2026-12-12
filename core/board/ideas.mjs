@@ -1,7 +1,8 @@
 // Ideas (T506 step two, T535): "the idea owns the conversation; cards hang off it". Nothing is migrated: an idea is read
 // from where it lies today. Pure (no files), so the board's state, the fixtures and the tests share it.
 //
-//   an open Brainstorm                          → Active
+//   an open Brainstorm                          → Active (`unread` while its last answer isn't opened, T633), or Done once its cards are (T632: a card merged, every other
+//                                                 merged, a To do note or closed unmerged, and nothing new since)
 //   an archived or closed Brainstorm            → Done (its conclusion's first line the reason)
 //   a To do / Later note not made from one      → Parked, "saved for later" (its id the note's T#)
 //   a study                                     → Parked while open, Done once decided or archived (`doc` its page)
@@ -192,10 +193,33 @@ export function ideasOf(f, now = Date.now()) {
     ...(m?.dropped ? [{ at: m.dropped.at, text: `Dropped: ${m.dropped.reason}` }] : []),
     ...(m?.pickedUp ? [{ at: m.pickedUp, text: "Picked up" }] : []),
   ];
-  /** An idea's state from its source's (`was`), its mark and its cards: parked wins; a Done idea is Active again while
-   *  a card of it is open. */
-  const settle = (was, m, cards) => {
+  /** Whether a card merged (T632): on a done line, its stage merged, or finished by a merge (taken.json). A card closed
+   *  or swept without one is done but not merged. */
+  const merged = (code) => shipped.has(code) || stages[code]?.stage === "merged" || inTaken.get(code)?.finished?.by === "merge";
+  /** When a merged card landed: its merge (taken.json), else the end of the day its release shipped; "" when unknown. */
+  const landedAt = (code) => {
+    const t = inTaken.get(code), tag = shipped.get(code)?.release, d = tag ? dateOf(tag) : null;
+    return (t?.finished?.by === "merge" ? t.finished.at : undefined) ?? (d ? `${d}T23:59:59.999Z` : "");
+  };
+  /** Whether an Active idea's work is over (T632): at least one card merged, and every other card merged, a To do note
+   *  (D-T632todo: a To do note doesn't hold it) or closed without merging (neither holds it nor counts as done), and
+   *  nothing came after the last merge: no message, card or Pick up (`activity`, the idea's own times; null while a
+   *  look or decide of it waits on the designer). A merge whose time isn't known keeps it Active, as before. */
+  const cardsDone = (cards, m, activity) => {
+    if (!activity) return false;
+    const at = cards.map(where), done = cards.filter((c, i) => at[i] === "done" && merged(c));
+    if (!done.length || at.some(w => w !== "done" && w !== "saved")) return false;
+    const landed = done.map(landedAt);
+    if (landed.some(x => !x)) return false;
+    const last = newest(...landed);
+    const since = newest(...activity, m?.pickedUp, ...cards.map(c => (inNext.get(c) ?? inTaken.get(c) ?? inTodo.get(c))?.at));
+    return !(since > last);
+  };
+  /** An idea's state from its source's (`was`), its mark and its cards: parked wins; an Active one whose cards are
+   *  done is Done (cardsDone, given its `activity`); a Done idea is Active again while a card of it is open. */
+  const settle = (was, m, cards, activity = null) => {
     if (m?.parked) return { state: "parked", reason: m.parked.reason };
+    if (was.state === "active" && !m?.dropped && cardsDone(cards, m, activity)) return { state: "done", reason: "its cards are done", cardsDone: true };
     const done = m?.dropped ? { state: "done", dropped: true, reason: m.dropped.reason } : was;
     if (done.state === "done" && cards.some(open)) return { ...done, state: "active", reopened: true };
     return done;
@@ -217,10 +241,12 @@ export function ideasOf(f, now = Date.now()) {
   for (const q of brainstorms) {
     const m = marks[q.id], cards = cardsOf(q.id);
     const was = q.archived || q.closed ? { state: "done", ...(first(q.conclusion?.text) ? { reason: first(q.conclusion.text) } : {}) } : { state: "active" };
-    const { reopened, ...st } = settle(was, m, cards);
     const { track: cardStages, you: cardYou, release } = cardTrack(cards);
     // a card's look or decide first, then one naming the idea itself
     const you = cardYou ?? waits(q.id);
+    // what came after its cards landed holds it Active (T632): a message, a review, a concept; a look or decide waiting
+    const activity = you ? null : [...turns(q).flatMap(t => [t.at, t.answer?.at]), ...(q.reviews ?? []).map(r => r.at), ...(q.concepts ?? []).map(c => c.at)];
+    const { reopened, ...st } = settle(was, m, cards, activity);
     const n = messagesOf(q), reviews = q.reviews ?? [], concepts = q.concepts ?? [];
     const track = { Talk: [{ text: "This chat", line: n === 1 ? "1 message" : `${n} messages` }] };
     if (reviews.length) track.Review = reviews.map(r => ({
@@ -252,6 +278,8 @@ export function ideasOf(f, now = Date.now()) {
       id: q.id, title: first(q.text), ...st, from: "brainstorm",
       at: newest(q.at, ...turns(q).flatMap(t => [t.at, t.answer?.at]), ...reviews.flatMap(r => [r.at, r.answer?.at]), ...concepts.map(c => c.at), m?.parked?.at, m?.dropped?.at, m?.pickedUp, q.closed, q.archived),
       ...(st.state === "active" ? badgeOf({ you, running: reviews.some(r => r.running && !r.answer), track, cards, reopened, release }) : {}),
+      // T633: the PM's last answer in its chat not opened since (`read`, cleared by the designer's next response)
+      ...(st.state === "active" && turns(q).at(-1).answer && !q.read ? { unread: true } : {}),
       ...(doc ? { doc } : {}), ...(release ? { release } : {}),
       cards, messages: n, track, events, ...(shelved ? { shelved } : {}),
     });
@@ -293,7 +321,7 @@ export function ideasOf(f, now = Date.now()) {
     return { id, text: first(textOf(id)) || id, ...(line ? { line } : {}), ...(s.who ? { who: s.who } : {}), ...(waits(id) ? { you: true } : {}) };
   });
 
-  // ---- Done by release: the planned version (the next to cut), the last shipped one, and the lines no version holds ----
+  // ---- Done by release: each planned version (oldest first; the first is the next to cut), the last shipped one, and the lines no version holds ----
   // a card's `at` is when it finished (taken.json); a line with no T code has no card id (its F id is the line's, not a card's)
   const cardOf = (l) => {
     const id = finalCodes(l.text)[0], at = id ? inTaken.get(id)?.finished?.at : undefined;
@@ -301,9 +329,11 @@ export function ideasOf(f, now = Date.now()) {
   };
   const group = (version, status, ls, at) => ({ version, status, ...(at ? { at } : {}), cards: ls.slice(0, DONE_SHOWN).map(cardOf), count: ls.length });
   const doneGroups = [];
-  // only the first open version: the ones planned after it fill up once it is cut
-  const planned = f.releases?.versions?.[0];
-  if (planned) doneGroups.push(group(planned.version, "planned", planned.lines ?? []));
+  // every open version, oldest first by semver (T627: v0.9 before v0.10), not the plan file's order; the board's
+  // Release… is on the first
+  const semver = (v) => (/^v?(\d+)\.(\d+)\.(\d+)/.exec(String(v ?? "")) ?? []).slice(1).map(Number);
+  const older = (a, b) => { const x = semver(a.version), y = semver(b.version); if (!x.length || !y.length) return y.length - x.length; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
+  for (const v of [...(f.releases?.versions ?? [])].sort(older)) doneGroups.push(group(v.version, "planned", v.lines ?? []));
   const last = tags[0];
   if (last) doneGroups.push(group(last.tag, "shipped", lines.filter(l => l.release === last.tag), last.date));
   const loose = f.releases ? (f.releases.lines ?? []).filter(l => !l.version) : lines.filter(l => !l.release);

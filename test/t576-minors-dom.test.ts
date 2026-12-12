@@ -45,22 +45,22 @@ describe("3: the dialog head reads each word once", () => {
 
 describe("4: Park's title follows the choice", () => {
   it("by the choice: Park, Drop, Close", () => {
-    expect(parkTitle("later", "Q925")).toBe("Park this idea");
-    expect(parkTitle("no", "Q925")).toBe("Drop this idea");
-    expect(parkTitle("decided", "Q925")).toBe("Close this idea");
-    expect(parkTitle("no", "Q910", true)).toBe("Drop this idea");
+    expect(parkTitle("later", "Q925")).toBe("Park this feature");
+    expect(parkTitle("no", "Q925")).toBe("Drop this feature");
+    expect(parkTitle("decided", "Q925")).toBe("Close this feature");
+    expect(parkTitle("no", "Q910", true)).toBe("Drop this feature");
   });
-  it("in the dialog: Park this idea, then Close this idea with Decided picked, Drop this idea with No", async () => {
+  it("in the dialog: Park this feature, then Close this feature with Decided picked, Drop this feature with No", async () => {
     await draw(value(chat, "Q925"));
     await press($("[data-park]"));
-    expect($("[data-park-dialog]")!.getAttribute("aria-label")).toBe("Park this idea");
-    expect(dialogText()).toContain("Park this idea");
+    expect($("[data-park-dialog]")!.getAttribute("aria-label")).toBe("Park this feature");
+    expect(dialogText()).toContain("Park this feature");
     await press(segment("Decided (Done)"));
-    expect($("[data-park-dialog]")!.getAttribute("aria-label")).toBe("Close this idea");
-    expect(dialogText()).toContain("Close this idea");
-    expect(dialogText()).not.toContain("Park this idea");
+    expect($("[data-park-dialog]")!.getAttribute("aria-label")).toBe("Close this feature");
+    expect(dialogText()).toContain("Close this feature");
+    expect(dialogText()).not.toContain("Park this feature");
     await press(segment("No (Done, dropped)"));
-    expect(dialogText()).toContain("Drop this idea");
+    expect(dialogText()).toContain("Drop this feature");
   });
 });
 

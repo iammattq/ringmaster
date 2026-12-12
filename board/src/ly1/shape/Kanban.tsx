@@ -26,7 +26,7 @@ import { knowledgeUrl } from '../../api';
 import { Guard, maybeThrow } from '../../boundary';
 import { DoneLineDialog, lineKey, type CompletedChat } from '../../DoneLine';
 import type { Item } from '../../items';
-import { DeployActions } from '../../Release';
+import { DeployActions, GREEN } from '../../Release';
 import { day } from '../../time';
 import { Chevron, Collapse, useCollapsed, type ColumnSpec } from '../columns';
 import { agentOf, CardLine, JOIN, KanbanFace, StartedFace, StatusLine, useStatusLine, type Agent } from '../faces';
@@ -293,11 +293,11 @@ const cardsWord = (n: number) => `${n} ${n === 1 ? 'card' : 'cards'}`;
 
 /**
  * One of Done's groups: a 1 px dashed subtle edge and the card's radius. A planned version: its number, a pill
- * ("planned"; "releasing" with the thinking mark while it is being tagged), Release… on the first one (the Release
- * dialog, the same one Your work's Cut card opens; off while releasing or with nothing landed to cut), then its merged
- * cards. The lines no version holds: "Not in a release yet", no pill, no button. The last shipped version: "shipped Dec
- * 4", "6 cards · release notes" (a link when its notes exist), its cards behind the board's chevron, folded to start
- * with, and Deploy (its confirm, its failed state).
+ * ("planned"; "releasing" with the thinking mark while it is being tagged), Release… on the first one (green, at the
+ * group's right edge on the same line, T626, T629; the Release dialog, the same one Your work's Cut card opens; off while releasing or with
+ * nothing landed to cut), then its merged cards. The lines no version holds: "Not in a release yet", no pill, no
+ * button. The last shipped version: "shipped Dec 4", "6 cards · release notes" (a link when its notes exist), its cards
+ * behind the board's chevron, folded to start with, and Deploy (its confirm, its failed state).
  */
 function Group({ g, cut, opened, onOpen }: { g: DoneGroup; cut: boolean; opened: string | null; onOpen: (key: string) => void }) {
   const { state, m, open } = useShapeContext();
@@ -312,10 +312,8 @@ function Group({ g, cut, opened, onOpen }: { g: DoneGroup; cut: boolean; opened:
         {g.status === 'planned' && <span className="kb-pill" data-release-pill="">{releasing ? <><ThinkingMark />releasing</> : 'planned'}</span>}
         {g.status === 'shipped' && <span className="kb-pill" data-release-pill="">shipped{g.at ? ` ${day(g.at)}` : ''}</span>}
         {g.status === 'shipped' && g.cards.length > 0 && <span className="ml-auto"><Chevron name={`${name}'s cards`} collapsed={shut} onToggle={toggle} controls={id} /></span>}
+        {g.status === 'planned' && cut && <span className="ml-auto" data-release-slot=""><Button size="sm" variant="primary" className={`kb-tap ${GREEN}`} data-release-open="" disabled={releasing || !m.cut} onClick={() => open({ kind: 'release', id: g.version! })}>Release…</Button></span>}
       </header>
-      {g.status === 'planned' && cut && (
-        <div><Button size="sm" variant="outline" className="kb-tap" data-release-open="" disabled={releasing || !m.cut} onClick={() => open({ kind: 'release', id: g.version! })}>Release…</Button></div>
-      )}
       {g.status === 'shipped' && (
         <>
           <p className="kb-group-line" data-release-count="">

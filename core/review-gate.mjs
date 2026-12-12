@@ -11,6 +11,7 @@
 //        ask's turned-down check (T202) weighs only this card's earlier answers: after a Stop on it, `--meets "<D-id>:
 //        <how>"` (passed through) says how this round differs. --look and its flags go through to ask's own --look (T293):
 //        the send-back's screenshots go up with it as one look (for the decide), checked as `ringmaster looks add` checks.
+//        In a project with the switch off it refuses (T642): its send-backs go straight to the member, so nothing is asked.
 //   ringmaster review-ask --dry-run              each registered project: whether its send-backs wait on the designer,
 //        and its review files read against the shape below (passes, would refuse and why, findings needing --look)
 //
@@ -278,7 +279,8 @@ if (isMain(import.meta.url)) {
   if (given && !card) { console.error(`ringmaster review-ask: "${given}" isn't a card's code (T90, T57m)`); process.exit(2); }
   if (!card || !file || args.length > 2) { console.error(`usage: ringmaster review-ask <card> <review file> [--meets "<D-id>: <how>"] [--look '<look json>' [--capture <p>] [--relook <L-id>] [--sizes-differ <why>]]  |  ringmaster review-ask --dry-run`); process.exit(2); }
   if (!flags.look && (flags.capture || flags.relook || flags["sizes-differ"])) { console.error("ringmaster review-ask: --capture, --relook and --sizes-differ go with --look '<look json>'"); process.exit(2); }
-  if (!gateOn(CONFIG)) console.log(`Note: this project's send-backs don't wait on the designer ("reviewApproval" is off in .ringmaster/config.json); asking anyway.`);
+  // T642: with the switch off a send-back has no ask to wait on (D-T640how), so nothing goes up: no decide, no look
+  if (!gateOn(CONFIG)) { console.error(`ringmaster review-ask: this project's send-backs go straight to the member ("reviewApproval" is off in .ringmaster/config.json, D-T640how). Send the work back with ringmaster reply --back <member> --why <reason> "<what to fix>". Nothing asked.`); process.exit(1); }
   let text;
   try { text = fs.readFileSync(path.resolve(file), "utf8"); } catch (e) { console.error(`ringmaster review-ask: can't read ${file} (${e.code ?? e.message})`); process.exit(1); }
   const review = readReview(text), shape = reviewShape(text);

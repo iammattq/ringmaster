@@ -19,6 +19,8 @@
 //                                                 there's none by that name), out of any other planned one; a ready
 //                                                 <v> (not releasing) takes landed items that keep its number, and its
 //                                                 "Cut <v>" in Your work is replaced with the new notes (T286)
+//   ringmaster release unplan <v> <item…>        take items out of planned version <v> (T627): a landed one is unplanned
+//                                                 until the next plan puts it in the last planned version
 //   ringmaster release ready <v>                 freeze <v> (a held-open one too: no longer held); Your work gets "Cut <v>": its notes and the tag command
 //                                                 (on the version's last merge; pushed only when there's an origin). In a
 //                                                 project with a public copy whose commit holds mac-install.yml (T511), the
@@ -32,9 +34,12 @@
 //   ringmaster release notes --backfill [<project>]   a notes file for each tagged version in the plan that has none,
 //                                                 then the index; prints what it wrote, and the versions with no lines
 //                                                 on record (their file says so)
-//   ringmaster release redate <v> [--with-next]  tagged <v>'s `at` from its tag (T347), its PM-cost window banked again
-//                                                 and metrics/<v>.json rewritten; --with-next: the next tagged version
-//                                                 too, whose window starts at <v>'s `at`; without it, a stale next is named
+//   ringmaster release redate <v> [--with-next] [--recount]   tagged <v>'s `at` from its tag (T347), its PM-cost window
+//                                                 banked again and metrics/<v>.json rewritten; --with-next: the next
+//                                                 tagged version too, whose window starts at <v>'s `at`; without it, a
+//                                                 stale next is named. --recount (T638): rebuild the named versions even
+//                                                 when their windows match (agy's lines added since, T631), each one's
+//                                                 PM turns, tokens and $ printed before → after
 //   ringmaster release review <v> [--close]       CodeRabbit once per release (T515, core/pr.mjs releaseReview): the
 //                                                 release's diff since the tag before it as one PR on the dev repo,
 //                                                 "@coderabbitai full review" asked on it; its findings make one cleanup
@@ -114,17 +119,21 @@ export function bump(base, kinds) {
 /** The newest v* tag of [{ tag }], or null. */
 export const latestTag = (tags) => tags.map(t => t.tag).filter(parse).sort(cmp).at(-1) ?? null;
 
-/** Whether plan item `item` names done line `l` ({ text, id?, hash? }). */
-export function names(item, l) {
-  if (!item) return false;
-  if (l.id === item || taskIds(l.text).includes(item)) return true;
-  return !!l.hash && /^[0-9a-f]{7,40}$/.test(item) && (l.hash.startsWith(item) || item.startsWith(l.hash));
-}
-/** The item a done line is planned by: its first task ID, else its hash, else its card number. */
-export const refOf = (l) => taskIds(l.text)[0] ?? l.hash ?? l.id ?? null;
-
 /** Text with codes joined by "-" (D-T130, a decision; L-T112) blanked: they name no card. */
 const undash = (text) => String(text ?? "").replace(/[A-Za-z0-9]-[A-Z]{1,4}\d+[a-z]?\b/g, " ");
+/** A done line's own task codes (T627): its final parenthetical's ("… as Ringmaster did in T515 (T384, eng2)" → [T384]),
+ *  or with none its first code; a code the text only mentions isn't the line's, and dash-joined ones (D-T132) never are. */
+const ownCodes = (text) => { const t = undash(text), own = finalCodes(t); return own.length ? own : taskIds(t).slice(0, 1); };
+
+/** Whether plan item `item` names done line `l` ({ text, id?, hash? }): the line is the item's own (T627), by its card
+ *  number, its own codes (ownCodes) or its hash; a line that only mentions the item ("after T132") isn't its. */
+export function names(item, l) {
+  if (!item) return false;
+  if (l.id === item || ownCodes(l.text).includes(item)) return true;
+  return !!l.hash && /^[0-9a-f]{7,40}$/.test(item) && (l.hash.startsWith(item) || item.startsWith(l.hash));
+}
+/** The item a done line is planned by: its own first code (T627), else its hash, else its card number. */
+export const refOf = (l) => ownCodes(l.text)[0] ?? l.hash ?? l.id ?? null;
 
 /**
  * Completed's lines with the ones it left unreleased placed by their merge (T132): a line with no hash goes by its
@@ -136,8 +145,8 @@ const undash = (text) => String(text ?? "").replace(/[A-Za-z0-9]-[A-Z]{1,4}\d+[a
 export function placeByMerge(lines, log, firstTag) {
   return lines.map(l => {
     if (l.release !== null || isReleaseLine(l.text)) return l;
-    const id = taskIds(l.text)[0];
-    // a code joined by "-" (D-T130, a decision) names no card
+    // the line's own code (T627): a card it only mentions isn't its merge
+    const id = ownCodes(l.text)[0];
     const merge = id && log.find(c => finalCodes(undash(c.subject)).includes(id));
     const tag = merge ? firstTag(merge.hash) : null;
     return tag ? { ...l, release: tag, by: "merge" } : l;
@@ -146,17 +155,7 @@ export function placeByMerge(lines, log, firstTag) {
 
 /** An item already shipped (T132): done lines name it and every one is in a release. An item no line names yet is
  *  work still to land, not shipped. */
-const shipped = (item, lines) => { const ls = lines.filter(l => owns(item, l)); return ls.length > 0 && ls.every(l => l.release !== null); };
-/** Whether done line `l` is item `item`'s own line, not one that only mentions it ("after T132", "per D-T132"): its card
- *  number or hash, its final parenthetical's codes, or with none its first code; dash-joined codes (D-T132) never count. */
-function owns(item, l) {
-  if (!item) return false;
-  if (l.id === item) return true;
-  const text = undash(l.text);
-  const own = finalCodes(text);
-  if (own.length ? own.includes(item) : taskIds(text)[0] === item) return true;
-  return !!l.hash && /^[0-9a-f]{7,40}$/.test(item) && (l.hash.startsWith(item) || item.startsWith(l.hash));
-}
+const shipped = (item, lines) => { const ls = lines.filter(l => names(item, l)); return ls.length > 0 && ls.every(l => l.release !== null); };
 /** A done line the harness wrote when it closed a window: housekeeping, never counted (completed.mjs drops it too). */
 const windowClosed = (text) => /^\S+'s window closed( by the harness\b|$)/.test(String(text ?? "").trim());
 
@@ -185,10 +184,10 @@ export const releaseLineText = (version, count) => `${version} released: ${count
 export function inTagOf(v, ids, log, isAncestor) {
   return (text) => {
     const l = { text, id: ids[text] };
-    if (v.items.some(i => owns(i, l))) return true;
+    if (v.items.some(i => names(i, l))) return true;
     const hash = (text.match(/\b[0-9a-f]{7,40}\b/g) ?? []).find(h => /[a-f]/.test(h));
     if (hash && isAncestor(hash, v.version)) return true;
-    const t = undash(text), own = finalCodes(t).length ? finalCodes(t) : taskIds(t).slice(0, 1);
+    const own = ownCodes(text);
     const merge = own.length && log.find(c => finalCodes(undash(c.subject)).some(x => own.includes(x)));
     return !!merge && isAncestor(merge.hash, v.version);
   };
@@ -238,6 +237,19 @@ export function redatePlan(plan, tags, version, { withNext = false, windows }) {
   return { plan: p, dated, targets, next, moved: changed.filter(x => !targets.includes(x) && x !== next) };
 }
 
+/**
+ * A recount's one line for `version` (T638): the PM's turns, tokens (every prompt token read plus the output) and $ in
+ * its PM-cost window before (`was`) and after (`now`), each a bank entry (metrics.mjs bankPmCost) or undefined: the
+ * totals its snapshot's PM figures come from. A figure the entry doesn't hold reads "unknown" ($ once a Gemini reply is
+ * in the window: Gemini isn't priced).
+ */
+export function recountLine(version, was, now) {
+  const num = (n) => (Number.isFinite(n) ? n.toLocaleString("en-US") : "unknown");
+  const tokens = (e) => (e && Number.isFinite(e.in) && Number.isFinite(e.out) ? e.in + e.out : null);
+  const usd = (e) => (e && Number.isFinite(e.usd) ? `$${e.usd.toFixed(2)}` : "$ unknown");
+  return `${version}: PM turns ${num(was?.turns)} → ${num(now?.turns)}, tokens ${num(tokens(was))} → ${num(tokens(now))}, ${usd(was)} → ${usd(now)}`;
+}
+
 /** The plan with shipped items out of its open versions (a planned version left empty goes); tagged ones are history. */
 export function dropShipped(plan, lines) {
   return plan.map(v => (v.status === "tagged" ? v : { ...v, items: v.items.filter(i => !shipped(i, lines)) }))
@@ -277,7 +289,8 @@ function stateOf(lines, tags, plan) {
   return { latest, count: out.length, lines: out, versions, targets, next: bump(latest, kinds), nextKind: releaseKind(latest, kinds) };
 }
 
-/** Renumbers the planned versions from their items' kinds, after the newest tag or frozen (ready/tagged) version. */
+/** Renumbers the planned versions from their items' kinds, after the newest tag or frozen (ready/tagged) version, and
+ *  puts the plan in version order. */
 function renumber(plan, lines, tags) {
   let base = [latestTag(tags), ...plan.filter(v => v.status !== "planned").map(v => v.version)].filter(parse).sort(cmp).at(-1) ?? null;
   for (const v of plan) {
@@ -287,7 +300,9 @@ function renumber(plan, lines, tags) {
     v.version = bump(base, kinds);
     base = v.version;
   }
-  return plan;
+  // oldest first by number (T627): the first open version is the one cut, so a planned version renumbered past a ready
+  // one comes after it
+  return plan.map((v, i) => [v, i]).sort(([a, i], [b, j]) => (parse(a.version) && parse(b.version) ? cmp(a.version, b.version) : 0) || i - j).map(([v]) => v);
 }
 
 /** `plan` with no items: every unreleased line no open version names goes into the last planned version, a new one
@@ -333,6 +348,23 @@ export function planInto(lines, tags, plan, version, items, notes) {
   if (notes !== undefined) v.notes = notes;
   // a planned version left empty goes
   return renumber(p.filter(x => x.status !== "planned" || x.items.length || x === v), lines, tags);
+}
+
+/** `unplan <v> <items…>` (T627): the items out of planned version `v`, back to unplanned (a planned version left empty
+ *  goes; the rest renumbered). A landed item's line is loose again, so the next `release plan` (each merge runs it) puts
+ *  it in the last planned version, as any new line; one still to land is simply off the plan. Throws for a version not
+ *  in the plan, one that isn't planned (a ready or tagged one's number is frozen), or an item it doesn't hold. */
+export function unplanFrom(lines, tags, plan, version, items) {
+  const p = structuredClone(dropShipped(plan, lines));
+  const v0 = vname(version) ?? version;
+  const v = p.find(x => x.version === v0);
+  if (!v) throw new Error(`no version ${version ?? ""} in the plan (ringmaster release status)`);
+  if (v.status !== "planned") throw new Error(`${v0} is ${v.status}: unplan takes items out of a planned version only`);
+  if (!items.length) throw new Error(`name the items to take out of ${v0}: ringmaster release unplan ${v0} <item…>`);
+  const missing = items.filter(i => !v.items.includes(i));
+  if (missing.length) throw new Error(`${v0} doesn't hold ${missing.join(", ")} (it holds ${v.items.join(", ") || "nothing"})`);
+  v.items = v.items.filter(i => !items.includes(i));
+  return renumber(p.filter(x => x.status !== "planned" || x.items.length), lines, tags);
 }
 
 /**
@@ -437,7 +469,7 @@ export function notesOf(v, lines) {
 export function versionLines(v, lines) {
   const work = lines.filter(l => !notWork(l.text) && !windowClosed(l.text));
   const placed = work.filter(l => l.release === v.version);
-  return (placed.length ? placed : work.filter(l => v.items.some(i => owns(i, l)))).map(l => l.text).reverse();
+  return (placed.length ? placed : work.filter(l => v.items.some(i => names(i, l)))).map(l => l.text).reverse();
 }
 /**
  * Release notes into the knowledge base (T536): knowledge/releases/<version>.md for each of `versions` (tagged
@@ -511,15 +543,16 @@ export function rootArg(root, home = os.homedir()) {
 }
 /**
  * The commit a version's tag goes on (T100): the newest commit on main's own line (`log`: gitFor's mainLog, newest
- * first; a merge brings a branch in) whose subject names one of its items, as `names` reads a line, or a task its
+ * first; a merge brings a branch in) whose subject's own codes (ownCodes, T627: not a card it only mentions) name one
+ * of its items, or a task its
  * card-number or hash items' done lines name. By the time the designer says go, main's head can carry the next
  * version's merges, so the tag isn't main. Null when no commit names it (then the command falls back to main).
  */
 export function cutCommit(v, lines, log = []) {
   const tasks = new Set(v.items.filter(i => taskIds(i).length === 1 && taskIds(i)[0] === i));
-  for (const l of lines) if (v.items.some(i => !tasks.has(i) && names(i, l))) for (const t of taskIds(l.text)) tasks.add(t);
+  for (const l of lines) if (v.items.some(i => !tasks.has(i) && names(i, l))) for (const t of ownCodes(l.text)) tasks.add(t);
   const hashes = v.items.filter(i => /^[0-9a-f]{7,40}$/.test(i) && /[a-f]/.test(i));
-  return log.find(c => taskIds(c.subject).some(t => tasks.has(t)) || hashes.some(h => c.hash.startsWith(h)))?.hash ?? null;
+  return log.find(c => ownCodes(c.subject).some(t => tasks.has(t)) || hashes.some(h => c.hash.startsWith(h)))?.hash ?? null;
 }
 /** The project at `root`'s public repository (config `publicRepo`, T257), or "". */
 const publicOf = (root) => { const r = projectPaths(root).config?.publicRepo; return typeof r === "string" ? r.trim() : ""; };
@@ -764,6 +797,14 @@ async function main() {
     }
     return;
   }
+  if (cmd === "unplan") {
+    const [version, ...items] = rest;
+    plan = unplanFrom(c.lines, tags, plan, version, items);
+    writeJson(file, plan);
+    console.log(`out of ${vname(version) ?? version}: ${items.join(" ")}`);
+    show();
+    return;
+  }
   if (cmd === "ready" || cmd === "tagged") {
     const v = find(rest[0]);
     if (!v) throw new Error(`no version ${rest[0] ?? ""} in the plan (ringmaster release status)`);
@@ -843,9 +884,9 @@ async function main() {
   }
   if (cmd === "redate") {
     // T347 (D-redate): a tagged version's `at` from its tag, its PM-cost window banked again and its snapshot rewritten
-    const withNext = rest.includes("--with-next");
-    const want = rest.find(a => a !== "--with-next");
-    if (!want) throw new Error("usage: ringmaster release redate <v> [--with-next]");
+    const withNext = rest.includes("--with-next"), recount = rest.includes("--recount");
+    const want = rest.find(a => a !== "--with-next" && a !== "--recount");
+    if (!want) throw new Error("usage: ringmaster release redate <v> [--with-next] [--recount]");
     const metrics = await import("./metrics.mjs");
     const r = redatePlan(plan, tags, want, { withNext, windows: metrics.windows });
     const v = vname(want) ?? want;
@@ -853,11 +894,18 @@ async function main() {
     if (r.dated.length) writeJson(file, r.plan);
     // what to rebuild comes from the bank and the snapshots against the windows, not from what this run dated: a rerun
     // after a plain run, or after a rebuild that failed once `at` was written, still finds them stale and rebuilds them
-    const rebuild = metrics.staleWindows(p, r.plan, r.targets);
+    // --recount (T638): every named version, stale or not (agy's lines, T631, banked into a window that matches)
+    const rebuild = recount ? r.targets : metrics.staleWindows(p, r.plan, r.targets);
     if (!r.dated.length && !rebuild.length) console.log(`${r.targets.join(" and ")}: already at the tag's date, window and snapshot matching; nothing changed`);
     if (rebuild.length) {
+      const bankNow = () => readJson(metrics.pmCostFile(p.data), null)?.windows ?? {};
+      const was = recount ? bankNow() : {};
       const snaps = await metrics.rebuildWindows(p, rebuild);
-      for (const s of snaps) console.log(`${s.version}: PM-cost window banked again (${s.from ?? "the start"} → ${s.to}); metrics/${s.version}.json rewritten`);
+      const now = recount ? bankNow() : {};
+      for (const s of snaps) {
+        console.log(`${s.version}: PM-cost window banked again (${s.from ?? "the start"} → ${s.to}); metrics/${s.version}.json rewritten`);
+        if (recount) console.log(recountLine(s.version, was[s.version], now[s.version]));
+      }
     }
     if (!withNext && r.next && metrics.staleWindows(p, r.plan, [r.next]).length) console.log(`${r.next}'s window starts at ${v}'s date and its bank window or snapshot doesn't match it: run ringmaster release redate ${v} --with-next`);
     if (r.moved.length) console.log(`also moved, not rebuilt: ${r.moved.join(", ")}'s window (ringmaster release redate <v> --with-next for the version before each)`);
@@ -938,7 +986,7 @@ async function main() {
     if (r.did.some(d => d.startsWith("tagged") || d.startsWith("made the GitHub release"))) logPm(`Published ${v} to ${repo}`, "released", { file: pmLogFile(p.data) });
     return;
   }
-  throw new Error("usage: ringmaster release status | plan [<v> <item…> [--notes \"…\"]] | ready <v> | tagged <v> | notes <v> | notes --backfill [<project>] | redate <v> [--with-next] | review <v> [--close] | publish <v> [--dry] [--finish] | deploy <v> | deployed <v> | deploy-failed <v> \"<why>\"");
+  throw new Error("usage: ringmaster release status | plan [<v> <item…> [--notes \"…\"]] | ready <v> | tagged <v> | notes <v> | notes --backfill [<project>] | redate <v> [--with-next] [--recount] | review <v> [--close] | publish <v> [--dry] [--finish] | deploy <v> | deployed <v> | deploy-failed <v> \"<why>\"");
 }
 
 if (isMain(import.meta.url)) main().catch(e => { console.error("ringmaster release:", e.message); process.exit(2); });

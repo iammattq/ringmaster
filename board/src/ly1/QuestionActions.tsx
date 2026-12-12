@@ -6,6 +6,7 @@ import type { BoardQuestion, Todo } from '../../../core/types';
 import { lastOf } from '../apply.mjs';
 import { AnswerLetters, parseOptions } from '../options';
 import { ReplyBox, taskOptionOf, type Message } from './QuestionThread';
+import { kindWord } from './pageTitle';
 import { ThinkingMark } from './ThinkingMark';
 
 /** An idea's link back to the question it was made from (T69): a tap opens the question and its answer. */
@@ -31,7 +32,7 @@ export type JobRow = { value: 'review' | 'raise' | 'study'; label: string; disab
 export function jobRows(q: BoardQuestion): JobRow[] {
   const j = q.jobs ?? { spent: 0, limit: JOBS.limit, left: JOBS.limit };
   const review: JobRow = q.reviews?.some(r => r.running) ? { value: 'review', label: 'Fable review running', disabled: true }
-    : j.left < JOBS.floor ? { value: 'raise', label: 'Raise the limit…', asks: { line: `${usd(j.spent)} of this idea’s ${usd(j.limit)} for jobs is spent. Raise the limit to ${usd(j.limit + JOBS.raise)}?`, go: `Raise to ${usd(j.limit + JOBS.raise)}` } }
+    : j.left < JOBS.floor ? { value: 'raise', label: 'Raise the limit…', asks: { line: `${usd(j.spent)} of this feature’s ${usd(j.limit)} for jobs is spent. Raise the limit to ${usd(j.limit + JOBS.raise)}?`, go: `Raise to ${usd(j.limit + JOBS.raise)}` } }
       : { value: 'review', label: `Fable review · cap ${usd(Math.min(JOBS.cap, j.left))}` };
   return [review, { value: 'study', label: 'A study', disabled: !lastOf(q).answer || !!(q.writing || q.writingTask || q.writingStudy) }];
 }
@@ -65,7 +66,7 @@ export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, una
   // made into an idea, a task or a study (T406) already: the link to each, never its Make again; `card` is it while it's on the board
   const link = (kind: 'idea' | 'task' | 'study', id: string | undefined, card: Todo | undefined) => id && (
     <p className="type-body-sm ml-xs text-[var(--color-text-muted)]" data-question-made={kind}>
-      Made into {card ? <button type="button" className="ref-button" onClick={() => onOpenIdea(id)}>{kind} {id}</button> : <>{kind} {id}</>}
+      Made into {card ? <button type="button" className="ref-button" onClick={() => onOpenIdea(id)}>{kindWord(kind)} {id}</button> : <>{kindWord(kind)} {id}</>}
     </p>
   );
   const madeInto = <>{link('idea', q.idea, idea)}{link('task', q.task, task)}{link('study', q.study, study)}</>;

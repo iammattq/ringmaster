@@ -57,10 +57,11 @@ const ppProjCol = name => async p => { await ppView('project')(p); await ppTab('
 // --- the board's side -------------------------------------------------------------------------------------------
 /** How long a view's wipe takes, out and in (ProjectWipe's WIPE_MS twice), with room. */
 const WIPE = 1500;
-// the view's control: the bar's tab on the desktop, the switch above the pills on the phone (T537)
+// the view's control: the switch (above the pills on the phone, under Your work on the desktop, T634), and Metrics in
+// the desktop's bar (the bar's tabs before T634)
 const viewControl = (p, v) => {
-  const name = v === 'idea' ? 'Idea' : v === 'metrics' ? 'Metrics' : 'Project';
-  return p.locator(`[role="tablist"][aria-label="Board"] [role="tab"], [data-view-switch] [role="radio"]`).filter({ hasText: new RegExp(`^${name}$`) }).first();
+  const name = v === 'idea' ? 'Features' : v === 'metrics' ? 'Metrics' : 'Project';
+  return p.locator(`[role="tablist"][aria-label="Board"] [role="tab"], [data-view-switch] [role="radio"], [data-metrics-tab]`).filter({ hasText: new RegExp(`^${name}$`) }).first();
 };
 const bView = v => async p => {
   const on = await p.getAttribute('[data-shape]', 'data-view');

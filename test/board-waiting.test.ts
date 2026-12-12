@@ -55,6 +55,8 @@ describe("one member's wait", () => {
     expect(waitOf({ person, w: { busy: true }, now: NOW })).toBeNull();
     // a job whose link to the PC dropped (T284): not busy, but the box says so for the PM
     expect(waitOf({ person, w: { state: "silent", lost: true, job: "lost the PC after 41 min" }, now: NOW })).toEqual({ kind: "pc", to: "the PC", text: "Lost the PC after 41 min" });
+    // T628: a job stopped at its limit says nothing reruns it, and how to give it longer
+    expect(waitOf({ person, w: { state: "silent", lost: true, limit: true, job: "stopped at its 20 min limit" }, now: NOW })).toEqual({ kind: "pc", to: "the PC", text: "Stopped at its 20 min limit. Nothing runs it again on its own: if it needs longer, run it again with --limit <min>" });
   });
   it("a PC job (T329): running, Working on the PC with its line, no chip; waiting, the chip PC with its place", () => {
     const run = { kind: "suite", label: "t327-ci", state: "running", since: ago(2), est: 360 };
@@ -64,6 +66,8 @@ describe("one member's wait", () => {
   });
   it("a plain park: its reason", () => {
     expect(waitOf({ person: { ...person, park: "held until T50 merges" }, now: NOW })).toEqual({ kind: "parked", text: "held until T50 merges" });
+    // T628: a park whose items have gone (the watchdog's parkGone) says so
+    expect(waitOf({ person: { ...person, park: "waiting on your pick, Q12" }, w: { state: "silent", parkGone: ["Q12"] }, now: NOW })).toEqual({ kind: "parked", text: "waiting on your pick, Q12 (Q12 is off the board: nothing to wait on)" });
   });
   it("the first that holds wins: blocker, question, you, project, card, PC, park", () => {
     const all = { person: { ...person, park: "p", parkOn: "levain" }, w: { busy: true, job: "waiting for the PC" }, stacked: { base: "b" }, codes: ["T187"], open: [{ kind: "Decide", id: "D-T187", title: "x" }], now: NOW };

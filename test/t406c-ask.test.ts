@@ -97,11 +97,19 @@ describe("read: an Ask answer opened (the server, questionRead)", () => {
     expect(answerOpen(root())).toBe(false);
   });
 
-  it("refuses a brainstorm (its answers never sit in Your work)", () => {
-    const { p, ids, answer } = files();
+  it("reads a brainstorm too (T633: its idea's chat opened); its next response makes the answer to it unread", () => {
+    const { p, ids, root, answer } = files();
     addQuestion(p, ids, "which rim?", undefined, [], "", { brainstorm: true });
     answer("Q1");
-    expect(questionRead(p, "Q1")).toBe("Q1 is a brainstorm");
+    expect(questionRead(p, "Q1", "2026-12-01T11:00:00Z")).toBe("");
+    expect(root().read).toBe("2026-12-01T11:00:00Z");
+    addFollowUp(p, ids, "Q1", "and on the phone?");
+    expect(root().read).toBeUndefined();
+    expect(questionRead(p, "Q1")).toBe("Q1's thread is waiting on its answer");
+    answer("Q2");
+    expect(root().read).toBeUndefined();
+    expect(questionRead(p, "Q2", "2026-12-01T12:00:00Z")).toBe("");
+    expect(root().read).toBe("2026-12-01T12:00:00Z");
   });
 });
 
@@ -110,7 +118,7 @@ describe("the board's simulator mirrors it (apply.mjs)", () => {
   const now = "2026-12-01T11:00:00Z";
   const ok = (r: { state?: any; error?: string }) => { expect(r.error).toBeUndefined(); return r.state; };
 
-  it("question-read sets read; a follow-up clears it; the third turn is a brainstorm", () => {
+  it("question-read sets read; a follow-up clears it; the third turn is a brainstorm, which reads too", () => {
     let s = ok(apply(base(), { kind: "question-read", id: "Q1" }, now));
     expect(s.questions[0].read).toBe(now);
     s = ok(apply(s, { kind: "question", text: "say more", followUp: "Q1" }, now));
@@ -121,7 +129,9 @@ describe("the board's simulator mirrors it (apply.mjs)", () => {
     s = ok(apply(s, { kind: "question", text: "and thinner?", followUp: "Q1" }, now));
     expect(s.questions[0].brainstorm).toBe(true);
     s.questions[0].thread[1].answer = { at: "t", text: "Thinner." };
-    expect(apply(s, { kind: "question-read", id: "Q1" }, now)).toEqual({ error: "Q1 is a brainstorm" });
+    // a brainstorm reads too (T633: its idea's chat opened)
+    s = ok(apply(s, { kind: "question-read", id: "Q1" }, now));
+    expect(s.questions[0].read).toBe(now);
   });
 
   it("a follow-up's id reads its thread (review 1)", () => {

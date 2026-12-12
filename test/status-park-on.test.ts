@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parkArgs, setNow, setPark } from "../core/status.mjs";
+import { longParks, PARK_LONG_MIN, parkArgs, parkGone, setNow, setPark } from "../core/status.mjs";
 
 const CORE = path.resolve(__dirname, "..") + "/core";
 let dir: string, repo: string;
@@ -71,5 +71,56 @@ describe("--park … --on <project>", () => {
     expect(s.status).toBe(2);
     expect(s.stderr).toContain("--on needs a why");
     expect(eng3().park).toBeUndefined();
+  });
+});
+
+describe("a park's start and its items (T628)", () => {
+  it("a park records when it began; the same why keeps it, a new why, a new now or an unpark resets it", () => {
+    const b = { people: [{ who: "eng3", now: "T50: x" }] } as any;
+    setPark(b, "eng3", "waiting on Q12", undefined, "", "2026-12-01T10:00:00.000Z");
+    expect(b.people[0].parkSince).toBe("2026-12-01T10:00:00.000Z");
+    setPark(b, "eng3", "waiting on Q12", undefined, "", "2026-12-01T11:00:00.000Z");
+    expect(b.people[0].parkSince).toBe("2026-12-01T10:00:00.000Z");
+    setPark(b, "eng3", "held for T51", undefined, "", "2026-12-01T12:00:00.000Z");
+    expect(b.people[0].parkSince).toBe("2026-12-01T12:00:00.000Z");
+    setPark(b, "eng3", "");
+    expect(b.people[0].parkSince).toBeUndefined();
+    setPark(b, "eng3", "p");
+    setNow(b, "eng3", "T51: y", "t");
+    expect(b.people[0].parkSince).toBeUndefined();
+  });
+  it("the CLI stamps it", () => {
+    expect(status("--park", "eng3", "waiting on Q12").status).toBe(0);
+    expect(Date.parse(eng3().parkSince)).toBeGreaterThan(Date.now() - 60_000);
+  });
+  it("parkGone: the words that were items (answered or withdrawn) and aren't on the queue now", () => {
+    const cleared = ["Q12", "D-T112drawer", "L-T50"];
+    expect(parkGone("waiting on your pick (Q12)", new Set(), cleared)).toEqual(["Q12"]);
+    expect(parkGone("waiting on D-T112drawer, then L-T50.", new Set(), cleared)).toEqual(["D-T112drawer", "L-T50"]);
+    // one named item still up: it still waits on that one, so not stale
+    expect(parkGone("waiting on D-T112drawer, then L-T50.", new Set(["L-T50"]), cleared)).toEqual([]);
+    // a card code, an item still up, or no ids at all: none
+    expect(parkGone("held until T50 merges", new Set(), cleared)).toEqual([]);
+    expect(parkGone("waiting on Q12", new Set(["Q12"]), cleared)).toEqual([]);
+    expect(parkGone("waiting on your pick", new Set(), cleared)).toEqual([]);
+    expect(parkGone("waiting on Q12", new Set(), null)).toEqual([]);
+  });
+  it("longParks: one line per park past PARK_LONG_MIN, keyed by its start; not a park with no start or whose card waits on the designer", () => {
+    expect(PARK_LONG_MIN).toBe(60);
+    const now = Date.parse("2026-12-01T12:00:00.000Z");
+    const b = { people: [
+      { who: "eng1", now: "T50: x", park: "waiting on the PC", parkSince: "2026-12-01T10:47:00.000Z" },
+      { who: "eng2", now: "T51: y", park: "held", parkSince: "2026-12-01T11:30:00.000Z" },
+      { who: "eng3", now: "T52: z", park: "old park" },
+      { who: "eng4", now: "x", park: "waiting on your pick", parkSince: "2026-12-01T09:00:00.000Z" },
+    ] };
+    const out = longParks(b, { now, designer: (codes: string[]) => codes.includes("T53"), branchOf: (w: string) => (w === "eng4" ? "feature/t53-a" : ""), branchCodes: (br: string) => (br ? ["T53"] : []) });
+    expect(out).toEqual({ "eng1 2026-12-01T10:47:00.000Z": 'alarm: eng1 parked 73m: waiting on the PC: is it still waiting on that? Unpark it (ringmaster status --park eng1 "") or give it its next step' });
+    // eng4's card on the designer's board no more: it rings
+    expect(Object.keys(longParks(b, { now }))).toEqual(["eng1 2026-12-01T10:47:00.000Z", "eng4 2026-12-01T09:00:00.000Z"]);
+    // a park naming an open designer item that doesn't name the card: no ring while it's open, a ring once it's gone
+    const named = { people: [{ who: "eng5", now: "T60: w", park: "waiting on your pick, D-foo.", parkSince: "2026-12-01T09:00:00.000Z" }] };
+    expect(longParks(named, { now, open: new Set(["D-foo"]) })).toEqual({});
+    expect(Object.keys(longParks(named, { now, open: new Set(["D-bar"]) }))).toEqual(["eng5 2026-12-01T09:00:00.000Z"]);
   });
 });

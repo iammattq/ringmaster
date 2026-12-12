@@ -134,7 +134,11 @@ try {
     check('queueing rings the doorbell with the images\' paths', rung?.kind === 'next' && rung.images?.length === 2 && rung.images.every(i => i.startsWith('/') && i.endsWith('.png')), rung);
     await openCard(added.id);
     const d = p.getByRole('dialog');
-    check("the card's dialog shows the two images", (await thumbs(d).count()) === 2 && (await thumbs(d).evaluateAll(is => is.every(i => i.naturalWidth > 0))),
+    // the queued card's dialog shows its images twice: under its details (Thumbs, Board.tsx:437) and on its filed words,
+    // the chat's first bubble (CardChat.tsx:84 firstWords, QuestionThread.tsx:203): each list holds the two
+    const lists = d.getByRole('list', { name: 'Images' });
+    const each = await lists.evaluateAll(ls => ls.map(l => [...l.querySelectorAll('img')].filter(i => i.naturalWidth > 0).length));
+    check("the card's dialog shows the two images", each.length >= 1 && each.every(n => n === 2),
       { dialogs: await d.count(), lists: await d.getByRole('list', { name: 'Images' }).count(), imgs: await thumbs(d).evaluateAll(is => is.map(i => i.getAttribute('src'))) });
     check('a thumbnail opens in a new tab', (await d.locator('a[data-thumb]').first().getAttribute('target')) === '_blank', null);
     await p.keyboard.press('Escape'); await pause(900);
@@ -166,10 +170,11 @@ try {
     check('decide answered', (await state()).answers.D12 === 'Teal', (await state()).answers);
     check('…and its card is gone', (await p.getByText('Primary button colour').count()) === 0, null); }
 
-  // the look's dialog: both images, loaded through /api/file
+  // the look's dialog: its After image, loaded through /api/file
   { await p.getByText('Onboarding, second pass').first().click(); await pause(1200);
+    // T242 (items.tsx:53-57): the screenshot is the look's one After thumbnail; its target opens from it in the viewer
     const w = await p.getByRole('dialog').locator('img').evaluateAll(els => els.map(e => e.naturalWidth));
-    check('look dialog shows both images', w.length === 2 && w.every(x => x > 0), w);
+    check('look dialog shows its After image (the target opens from it)', w.length === 1 && w[0] > 0, w);
     await p.keyboard.press('Escape'); await pause(900); }
 
   // a run answered Done

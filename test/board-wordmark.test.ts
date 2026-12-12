@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { Wordmark } from "../board/src/ly1/Wordmark";
-import { MenuRows } from "../board/src/ly1/PhoneMenu";
+import { MenuTop } from "../board/src/ly1/PhoneMenu";
 import { Logo } from "../board/src/ly1/faces";
 
 /** A path's ink bounds (M, C and Z only, as the word mark's), its curves sampled. */
@@ -56,12 +56,9 @@ describe("the word mark (T201)", () => {
     expect(src("ly1/Board.tsx")).toContain("<Logo /> <Wordmark />");
     expect((src("ly1/PhoneMenu.tsx").match(/<Logo \/> <Wordmark \/>/g) ?? []).length).toBe(2);
   });
-  it("the menu's bar row (T237): after its X's spot (the X is above the panel, T240), the ring, then the word mark", () => {
-    const rows = renderToStaticMarkup(createElement(MenuRows, {
-      release: null, releasesName: "Releases", pill: null, themeButton: null, onReleases: () => {}, onWork: () => {}, onMetrics: () => {},
-      projects: [], current: "ringmaster", usage: null, bell: null, view: "main", onView: () => {}, onPick: () => {},
-    }));
-    expect(rows).toMatch(/data-menu-row="top"[\s\S]*?data-menu-x-spot[\s\S]*?<span class="inline-flex items-center gap-2xs"><svg class="ic rm-ring logo"[\s\S]*?<\/svg> <svg class="wordmark"[^>]*aria-label="Ringmaster"/);
+  it("the menu's bar row (T237, T620: drawn above the panel): after its X, the ring, then the word mark", () => {
+    const top = renderToStaticMarkup(createElement(MenuTop, { onClose: () => {} }));
+    expect(top).toMatch(/data-menu-close[\s\S]*?<span class="inline-flex items-center gap-2xs"><svg class="ic rm-ring logo"[\s\S]*?<\/svg> <svg class="wordmark"[^>]*aria-label="Ringmaster"/);
   });
   it("cream in dark, the light text in light", () => {
     const rmb = css.slice(css.indexOf(".rmb {"), css.indexOf("}", css.indexOf(".rmb {")));

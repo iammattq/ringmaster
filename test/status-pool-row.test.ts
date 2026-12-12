@@ -65,7 +65,7 @@ describe("setNow on a pool member with no row", () => {
   it("--park on a missing in-range member adds its row and parks it", () => {
     const b = four();
     expect(setPark(b, "eng5", "waiting on T36", { size: 5, team: "/team" })).toBe(true);
-    expect(b.people[5]).toEqual({ who: "eng5", tree: "/team/eng5", park: "waiting on T36" });
+    expect(b.people[5]).toEqual({ who: "eng5", tree: "/team/eng5", park: "waiting on T36", parkSince: expect.any(String) });
     expect(setPark(four(), "eng5", "w", { size: 4, team: "/team" })).toBe(false);
   });
 

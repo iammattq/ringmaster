@@ -14,7 +14,7 @@ const check = (args = ARGS) => { const r = spawnSync("node", [`${CORE}/merge.mjs
 const head = () => git("rev-parse", "--short=10", BRANCH).trim();
 const look = (verifiedAt: string) => ({ id: "L-T50", for: "D-T50m", title: "The dock (T50)", what: "open it", branch: BRANCH, verifiedAt });
 /** The metrics log's line for `ringmaster answer` clearing `id` (core/answer.mjs), at `when` (now unless given). */
-const answered = (id: string, approved: boolean, when = new Date().toISOString()) => fs.appendFileSync(data("metrics/events.jsonl"), JSON.stringify({ at: when, kind: "answered", id, answered: when, cleared: when, approved }) + "\n");
+const answered = (id: string, approved: boolean, when = new Date().toISOString(), head?: string) => fs.appendFileSync(data("metrics/events.jsonl"), JSON.stringify({ at: when, kind: "answered", id, answered: when, cleared: when, approved, ...(head ? { head } : {}) }) + "\n");
 const QUEUED = new Date(Date.now() - 60_000).toISOString();
 
 describe("(A) a queued card whose paired look left the queue", () => {
@@ -61,10 +61,9 @@ describe("(A) a queued card whose paired look left the queue", () => {
     expect(r.err).toContain("no answer logged since the card was queued");
   });
 
-  it("takes the decide's head from the one ringmaster answer kept, when the decide has none of its own", () => {
+  it("takes the decide's head from the look's logged clear, when the decide has none of its own (T624: not merge-heads.json)", () => {
     queue(false, {});
-    write(`${state}/merge-heads.json`, { [BRANCH]: { head: head(), id: "L-T50", at: new Date().toISOString() } });
-    answered("L-T50", true);
+    answered("L-T50", true, undefined, head());
     const r = check();
     expect(r.code, r.err).toBe(0);
   });

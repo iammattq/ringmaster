@@ -146,7 +146,7 @@ describe("the composer", () => {
   it("an Active idea: Respond…, then Start a job, Summarize to doc, Make a task, in that order; Park in the head", async () => {
     await draw(value(chat, "Q925"));
     expect($("[data-pane=chat]")!.getAttribute("data-chat")).toBe("active");
-    expect($("[data-chat-label]")!.textContent).toBe("Idea · Q925");
+    expect($("[data-chat-label]")!.textContent).toBe("Feature · Q925");
     expect($("[data-chat-title]")!.textContent).toBe("Is the fade rule sound?");
     expect(box()!.placeholder).toBe("Respond…");
     expect(box()!.disabled).toBe(false);
@@ -211,7 +211,7 @@ describe("New, and no idea picked", () => {
   it("no idea picked says so, with no box", async () => {
     await draw(value(chat));
     expect($("[data-pane=chat]")!.getAttribute("data-chat")).toBe("none");
-    expect($("[data-chat-empty]")!.textContent).toBe("No idea picked. Pick one from Ideas, or press New.");
+    expect($("[data-chat-empty]")!.textContent).toBe("No feature picked. Pick one from Features, or press New.");
     expect(box()).toBeNull();
   });
 });
@@ -243,6 +243,23 @@ describe("Parked and Done: read only", () => {
     await draw(value(chat, "Q908"));
     expect($("[data-chat-rest]")!.textContent).toBe("Dropped: too slow to read");
     expect($("[data-chat-composer]")).toBeNull();
+  });
+});
+
+describe("Done by its cards (T632): the composer stays", () => {
+  const cardsDone = () => ({ ...chat, ideas: chat.ideas.map((i: Any) => (i.id === "Q925" ? { ...i, state: "done", reason: "its cards are done", cardsDone: true, badge: undefined } : i)) });
+  it("no bar in the composer's place", () => {
+    expect(restLine(ideaOf(cardsDone(), "Q925"))).toBeNull();
+  });
+  it("its thread and the composer, no Park; a response goes to its Brainstorm", async () => {
+    await draw(value(cardsDone(), "Q925"));
+    expect($("[data-pane=chat]")!.getAttribute("data-chat")).toBe("done");
+    expect($("[data-chat-rest]")).toBeNull();
+    expect($("[data-park]")).toBeNull();
+    expect(box()).not.toBeNull();
+    await type(box()!, "One more thing about the rail");
+    await act(async () => { box()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(calls.at(-1)).toEqual(["respond", "Q925", "One more thing about the rail"]);
   });
 });
 
@@ -303,7 +320,7 @@ describe("Start a job's rows", () => {
   });
   it("the idea's job money spent: Raise the limit…, which asks first", () => {
     const [raise] = jobRows(qOf(chat, "Q924"));
-    expect(raise).toMatchObject({ value: "raise", label: "Raise the limit…", asks: { line: "$9.52 of this idea’s $10 for jobs is spent. Raise the limit to $20?", go: "Raise to $20" } });
+    expect(raise).toMatchObject({ value: "raise", label: "Raise the limit…", asks: { line: "$9.52 of this feature’s $10 for jobs is spent. Raise the limit to $20?", go: "Raise to $20" } });
   });
   it("a study is off while the thread waits on its answer", () => {
     expect(jobRows(qOf(chat, "Q930"))[1]).toMatchObject({ value: "study", disabled: true });
