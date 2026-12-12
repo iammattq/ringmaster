@@ -21,7 +21,7 @@
 // the Q in its title) or one of its cards: an open one marks the idea as needing the designer, `itemIdea` maps it to the
 // idea (the idea chip on Your work's items), and its event stays on the idea once the item is cleared from the queue,
 // read from the decisions decided.md keeps (`completed.decisions`).
-import { finalCodes, namesCode } from "./progress.mjs";
+import { byCode, finalCodes, namesCode } from "./progress.mjs";
 import { statusLine, span } from "./status-line.mjs";
 
 /** The track's stages, in order. */
@@ -59,7 +59,8 @@ const madeBy = (q) => [q, ...(q.thread ?? [])].flatMap(t => [...(t.ideas ?? []),
  * @returns {{ ideas: import("../types").Idea[], cardIdea: Record<string, string>, itemIdea: Record<string, string>, inReview: import("../types").InReviewCard[], doneGroups: import("../types").DoneGroup[] }}
  */
 export function ideasOf(f, now = Date.now()) {
-  const questions = f.questions ?? [], todo = f.todo ?? [], next = f.next ?? [], taken = f.taken ?? [];
+  // cards by their real codes (T575): a card taken under a sentence ("Sliders snap…", was T336) is T336, with its words
+  const questions = f.questions ?? [], todo = f.todo ?? [], next = byCode(f.next), taken = byCode(f.taken);
   const queue = f.queue ?? {}, answers = f.answers ?? {}, progress = f.progress ?? {}, marks = f.marks ?? {};
   const lines = f.completed?.lines ?? [], tags = f.completed?.releases ?? [];
   const stages = progress.stages ?? {};
@@ -170,7 +171,8 @@ export function ideasOf(f, now = Date.now()) {
       out.push({ at: when, text: `${word} asked: ${cut(it.title ?? it.what ?? it.q ?? code, CARD_TITLE)}`, open: o, ...(answered ? {} : { you: true }) });
       if (answered) out.push({ at: when, text: `${word}: ${cut(answers[it.id], CARD_TITLE)}`, open: o });
     }
-    for (const d of decided) if (!onQueue.has(d.id) && idOf(d.id, code))
+    // by its id, or (T552) by its title, as the queue's item was found: one named only in its title keeps its event
+    for (const d of decided) if (!onQueue.has(d.id) && (idOf(d.id, code) || namesCode({ title: d.title }, code)))
       out.push({ at: d.at ?? d.date ?? "", text: `${d.id.startsWith("L-") ? "Look" : "Decide"}: ${cut(d.title, CARD_TITLE)} — ${cut(d.answer, CARD_TITLE)}` });
     return out;
   };

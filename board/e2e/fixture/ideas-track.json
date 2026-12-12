@@ -160,6 +160,34 @@
       "stopped": "time"
      }
     }
+   ],
+   "concepts": [
+    {
+     "id": "Q802-C1",
+     "at": "2026-11-29T15:12:00.000Z",
+     "slug": "netcode",
+     "draft": {
+      "at": "2026-11-29T15:13:00.000Z",
+      "text": "# Netcode\n\nTwo boards kept in step."
+     },
+     "save": {
+      "slug": "netcode",
+      "at": "2026-11-29T15:14:00.000Z",
+      "saved": {
+       "at": "2026-11-29T15:14:00.000Z",
+       "rel": "knowledge/netcode.md"
+      }
+     }
+    },
+    {
+     "id": "Q802-C2",
+     "at": "2026-11-29T15:20:00.000Z",
+     "slug": "co-op",
+     "draft": {
+      "at": "2026-11-29T15:21:00.000Z",
+      "text": "# Co-op mode\n\nTwo players share one board, each with a cursor of their own.\n\n## Why\n\nWaits for netcode."
+     }
+    }
    ]
   },
   {
@@ -839,11 +867,19 @@
       }
      },
      {
+      "text": "netcode.md",
+      "line": "saved",
+      "open": {
+       "kind": "concept",
+       "id": "Q802-C1"
+      }
+     },
+     {
       "text": "co-op.md",
       "line": "draft",
       "open": {
        "kind": "concept",
-       "id": "knowledge/co-op.md"
+       "id": "Q802-C2"
       }
      }
     ],

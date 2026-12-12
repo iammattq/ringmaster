@@ -311,3 +311,14 @@ describe("doneGroups", () => {
     expect(read({})).toEqual({ ideas: [], cardIdea: {}, itemIdea: {}, inReview: [], doneGroups: [] });
   });
 });
+
+describe("In review for a card taken under a sentence (T575)", () => {
+  it("one T336 card with its real title, no codeless one", async () => {
+    const { progression } = await import("../core/board/progress.mjs");
+    const taken = [{ id: "Sliders snap to the grid", text: "The sliders should snap to the grid when dragged", at: ago(60), was: "T336" }];
+    const queue = { look: [], decide: [{ id: "D-T336sb1", feature: "T336 review", title: "T336 Sliders snap to the grid: send back?", q: "send back?", at: ago(5) }] };
+    const progress = progression({ next: [], taken, people: [{ who: "eng3", now: "T336 review fix: the sliders snap" }], registry: [], inbox: {}, queue, briefs: {}, merges: [] });
+    const r = read({ taken, queue, progress });
+    expect(r.inReview.map(c => [c.id, c.text])).toEqual([["T336", "The sliders should snap to the grid when dragged"]]);
+  });
+});

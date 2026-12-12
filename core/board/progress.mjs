@@ -46,6 +46,25 @@ export function namesCode(it, code) {
   return word(code).test([it?.id, it?.title].filter(Boolean).join(" ")) || (!!it?.branch && String(it.branch).toLowerCase().split(/[/_-]/).includes(code.toLowerCase()));
 }
 
+/** A queued or taken card's code (T575): its id when that is a code, else the code it was taken as (`was`: `ringmaster next
+ *  take <n> --as <id>` keeps the queued id there), else null. A sentence for an id ("Sliders snap to the grid",
+ *  one project's T336 taken --as its title) is no card code, so it makes no card of its own. */
+export function cardCode(t) {
+  const code = (c) => typeof c === "string" && new RegExp(`^${CODE}$`).test(c);
+  return code(t?.id) ? t.id : code(t?.was) ? t.was : null;
+}
+
+/** The cards of a queued or taken list by their real codes (cardCode): one taken under a sentence goes back under its
+ *  code, unless a record of that code is already there; one with no code is left out. */
+export function byCode(list) {
+  const own = new Set((list ?? []).map(t => t?.id).filter(Boolean));
+  return (list ?? []).flatMap(t => {
+    const id = cardCode(t);
+    if (!id) return [];
+    return id === t.id ? [t] : own.has(id) ? [] : (own.add(id), [{ ...t, id }]);
+  });
+}
+
 /** The task codes in a line's final parenthetical: "Fix: … pinned to levain's T80 (T70, D358)" → [T70]; none without one. */
 export function finalCodes(line) {
   const m = /\(([^()]*)\)[\s.]*$/.exec(String(line ?? ""));
@@ -53,14 +72,17 @@ export function finalCodes(line) {
 }
 
 /** Marks the taken cards `codes` names finished (`finished: {by, at}`, T114): `ringmaster merge` and `ringmaster done`
- *  write it, and progression reads it. A card already finished or closed is left as it is. Returns the ids marked. */
+ *  write it, and progression reads it. A card is named by its id or its real code (cardCode, T581: one taken under a
+ *  sentence is named by its `was`). A card already finished or closed is left as it is. Returns the codes marked (a
+ *  card's real code, else its id). */
 export function markFinished(taken, codes, by, at = new Date().toISOString()) {
   const want = new Set(codes);
   const marked = [];
   for (const t of taken) {
-    if (!t.id || !want.has(t.id) || t.finished || t.closed) continue;
+    const code = cardCode(t);
+    if (!t.id || !(want.has(t.id) || (code && want.has(code))) || t.finished || t.closed) continue;
     t.finished = { by, at };
-    marked.push(t.id);
+    if (!marked.includes(code ?? t.id)) marked.push(code ?? t.id);
   }
   return marked;
 }
@@ -135,6 +157,8 @@ export function checksOf(r) {
  *        each card's review files (round, written at). Returns `facts` too: each card's status facts (factsOf, T510)
  */
 export function progression(f) {
+  // a card's stage key is its real code (T575): never a sentence a card was taken under, nor a decide's title
+  f = { ...f, next: byCode(f.next), taken: byCode(f.taken) };
   const briefOf = typeof f.briefs === "function" ? f.briefs : (c) => f.briefs?.[c] ?? null;
   const tag = (who) => String(who).split(" ")[0];
   // each member on the board's codes: its brief's, then its now's run. `members` (carrying, so Building) are those with a

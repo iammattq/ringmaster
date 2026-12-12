@@ -406,8 +406,9 @@ export type LandedSum = {
   /** T533: done to main's slowest tenth (nearest-rank p90, minutes); null under 5 measured cards. */
   tenth: number | null
   /** T533: the split at the designer's go (the card's queuedAt on the landing queue's log): medians of done to go and go
-   *  to main over the measured cards with a go (`measured`); `noGo`: measured cards with none (landed before the log). */
-  split: { measured: number; noGo: number; doneToGo: number | null; goToMain: number | null }
+   *  to main over the measured cards with a go (`measured`); `noGo`: measured cards with none (landed before the log);
+   *  `badGo` (T550): measured cards whose go is before their done or after their merge (no usable go time). */
+  split: { measured: number; noGo: number; badGo: number; doneToGo: number | null; goToMain: number | null }
 }
 export type LandedDay = LandedSum & { day: string }
 /** GET /api/landed?project= (T525): the project's days (Month's window), its releases oldest first, its baseline day,

@@ -8,7 +8,7 @@
 // and the ledger is read only when a code misses the rest); else nothing. A card no longer in taken.json (archived) still resolves from the last two.
 import { readLedger } from "../ledger.mjs";
 import { taskIds } from "../stats.mjs";
-import { finalCodes, leadingCodes } from "./progress.mjs";
+import { byCode, finalCodes, leadingCodes } from "./progress.mjs";
 
 export const notTask = (id) => /^(D|F|Q)\d+$/.test(id);
 
@@ -46,8 +46,10 @@ export function originsOf(f) {
   const decides = new Map((f.queue?.decide ?? []).map(d => [d.id, d]));
   let ledger;
   const entries = () => (ledger ??= (typeof f.ledger === "function" ? f.ledger() : f.ledger ?? []).flatMap(s => s.entries));
+  // cards by their real codes (T581): one taken under a sentence ("Sliders snap…", was T336) answers T336
+  const taken = byCode(f.taken), next = byCode(f.next);
   const resolve = (code) => {
-    const card = (f.taken ?? []).find(t => t.id === code) ?? (f.next ?? []).find(t => t.id === code);
+    const card = taken.find(t => t.id === code) ?? next.find(t => t.id === code);
     if (card) return { code, text: card.text, at: card.at, ...(card.images?.length ? { images: card.images } : {}), from: "card" };
     const done = (f.done ?? []).find(l => finalCodes(l).includes(code));
     if (done) return { code, text: done, from: "done" };

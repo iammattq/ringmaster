@@ -23,7 +23,8 @@ describe("the collector's daily rows", () => {
     expect(rows.scan).toHaveBeenCalledTimes(1);
     expect(rows.scan).toHaveBeenCalledWith(NOW);
     await vi.advanceTimersByTimeAsync(900_000);
-    expect(rows.scan).toHaveBeenCalledTimes(2);
+    // The tick's ring scans do real file reads before the rows scan: fake timers don't wait for those (D-flake468, T584)
+    await vi.waitFor(() => expect(rows.scan).toHaveBeenCalledTimes(2));
     await vi.advanceTimersByTimeAsync(899_000);
     expect(rows.scan).toHaveBeenCalledTimes(2);
     c.stop();

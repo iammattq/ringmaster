@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { CORE, BIN, dir, repo, state, env, PM, data, write, read, config, guard, transcript } from "./helpers/harness";
+import { CORE, BIN, dir, repo, state, env, PM, data, write, read, config, guard, transcript, git } from "./helpers/harness";
 
 describe("pm-guard", () => {
   it("does nothing outside the PM, or on a second stop", () => {
@@ -47,6 +47,37 @@ describe("pm-guard", () => {
     expect(guard({})).toBe("");
     write(data("decisions-answers.json"), { D7: "Not yet", L7: "Good", L9: "Good" });
     expect(guard({})).toContain('The designer answered on the board: D7 "Not yet".');
+  });
+
+  it("passes an answered-Good look whose card waits in the landing queue at a moved head; a stale unanswered look still fails the gate (T544)", () => {
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    git("checkout", "-q", "-b", "feature/t7");
+    git("commit", "-q", "--allow-empty", "-m", "the look's head");
+    const checked = git("rev-parse", "HEAD").trim();
+    // a landing send-back's fix moves the branch past the head the look was checked at
+    git("commit", "-q", "--allow-empty", "-m", "T7 landing fix");
+    const look = (id: string) => ({ id, title: "The header", branch: "feature/t7", verifiedAt: checked, screenshot: "shot.png", target: "before.png" });
+    write(data("decisions.json"), { decide: [], look: [look("L7"), look("L8")], run: [] });
+    const held = (answers: Record<string, string>) => write(state + "/held-merges.json", [{ branch: "feature/t7", id: "L7", args: ["feature/t7", "L7", "--expect", answers.L7 ?? "Good"], answers, on: "landing", at: new Date().toISOString() }]);
+    // L7 answered Good and queued: passes; L8, on the same branch but not answered, still fails as stale
+    held({ L7: "Good" });
+    let g = guard({});
+    expect(g).toContain("Looks that fail the gate");
+    expect(g).toContain("L8 (stale: feature/t7");
+    expect(g).not.toContain("L7 (");
+    // Good with notes passes too; with L8 gone, the stop goes through
+    write(data("decisions.json"), { decide: [], look: [look("L7")], run: [] });
+    held({ L7: "Good: tighten the gap later" });
+    expect(guard({})).toBe("");
+    // a queue entry from before `answers`: its --expect stands for the answer
+    write(state + "/held-merges.json", [{ branch: "feature/t7", id: "L7", args: ["feature/t7", "L7", "--expect", "Good"], at: new Date().toISOString() }]);
+    expect(guard({})).toBe("");
+    // a look the queue holds on another answer (Needs work), or with no queued card, gets the gate as before
+    held({ L7: "Needs work: the gap" });
+    expect(guard({})).toContain("L7 (stale: feature/t7");
+    write(state + "/held-merges.json", []);
+    expect(guard({})).toContain("L7 (stale: feature/t7");
   });
 
   it("leaves an answer to a member's permission prompt to its hook (HF6)", () => {

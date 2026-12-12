@@ -1,5 +1,7 @@
-/* The new shape's shell (T537): what the panes' frame needs beyond the board's classes. Every size is
-   a levain token or one of board.css's --rm-*; nothing here is a new colour or duration. */
+/* The new shape's shell (T537): what the panes' frame needs beyond the board's classes. Spacing, colours and radii are
+   levain tokens or board.css's --rm-*; nothing here is a new colour or duration. Some sizes are plain numbers, not
+   tokens: the panes' 480 px floor, the section head's row height, the title's 13 px type and line height, the badge
+   icon's 12 px, the focus ring's 2 px, the phone's 44 px rows and Pick up's pull into the row, and the 768 px break. */
 
 /* Idea view's panes share one height, measured in Shape.tsx (--rm-pane-h: the window less the bar, Your work and the
    paddings, never under 480 px). The list and the track grow past it when they hold more (the page then scrolls as

@@ -7,14 +7,14 @@
 // one is not recorded, never zero. Served as GET /api/landed.
 // T533 adds, beside it: the split at the designer's go (done to go, go to main: the go is the card's `queuedAt` on the
 // landing queue's landed round line, T531's <state>/landing-rounds.jsonl; a card with none is out of the split and
-// counted as `noGo`), the slowest tenth (done to main's nearest-rank 90th percentile, none under TENTH_MIN measured
+// counted as `noGo`, one whose go falls outside its done to merge as `badGo`, T550), the slowest tenth (done to main's nearest-rank 90th percentile, none under TENTH_MIN measured
 // cards), and waiting now (the live queue's cards whose wait is past the config's `landingStuckMins`).
 import { projectPaths, stateFor } from "../paths.mjs";
 import { readJson } from "../queue-lib.mjs";
 import { windows } from "../metrics.mjs";
 import { fastLane, firstDones } from "../stats.mjs";
 import { readEvents } from "../stamps.mjs";
-import { readRounds, stuckMins } from "../suite.mjs";
+import { codesOf, readRounds, stuckMins } from "../suite.mjs";
 import { DAYS, daysEnding, median, monthWindow, percentile } from "./month.mjs";
 import { localDate } from "./usage-collect.mjs";
 
@@ -29,16 +29,18 @@ export const baselineOf = (config) => (typeof config?.doneToMainBaseline === "st
 export const TENTH_MIN = 5;
 const mins = (xs) => { const m = median(xs); return m === null ? null : Math.round(m); };
 /** Medians over a set of fastLane rows (each with its `go`, null when it has none): { landed, measured, minutes, rounds,
- *  skipped, tenth, split: { measured, noGo, doneToGo, goToMain } }. `split.measured`: the measured cards with a go
- *  between their done and their merge; the rest of the measured are `noGo`. */
+ *  skipped, tenth, split: { measured, noGo, badGo, doneToGo, goToMain } }. `split.measured`: the measured cards with a go
+ *  between their done and their merge; of the rest, `noGo` have no go in the log and `badGo` a go before their done or
+ *  after their merge (no usable go time, T550). */
 function sumOf(all) {
   const ok = all.filter(r => r.doneToMergedMs !== null && r.rounds !== null);
   const times = ok.map(r => r.doneToMergedMs / 60_000);
   const tenth = times.length >= TENTH_MIN ? Math.round(percentile(times, 90)) : null;
   const go = ok.filter(r => r.go && r.done && Date.parse(r.go) >= Date.parse(r.done) && Date.parse(r.go) <= Date.parse(r.merged));
+  const noGo = ok.filter(r => !r.go).length;
   return {
     landed: all.length, measured: ok.length, minutes: mins(times), rounds: median(ok.map(r => r.rounds)), skipped: all.length - ok.length, tenth,
-    split: { measured: go.length, noGo: ok.length - go.length, doneToGo: mins(go.map(r => (Date.parse(r.go) - Date.parse(r.done)) / 60_000)), goToMain: mins(go.map(r => (Date.parse(r.merged) - Date.parse(r.go)) / 60_000)) },
+    split: { measured: go.length, noGo, badGo: ok.length - go.length - noGo, doneToGo: mins(go.map(r => (Date.parse(r.go) - Date.parse(r.done)) / 60_000)), goToMain: mins(go.map(r => (Date.parse(r.merged) - Date.parse(r.go)) / 60_000)) },
   };
 }
 
@@ -58,12 +60,13 @@ export const withGo = (rows, go) => rows.map(r => ({ ...r, go: go[r.code] ?? nul
 
 /** Waiting now (T533 step 3): the queued cards (held-merges.json's entries) whose wait began more than `limit` minutes
  *  before `now`, longest first: { limit, cards: [{ code, on, since, mins }] }. A card with no `waiting` (queued before
- *  T531) isn't counted. */
+ *  T531) isn't counted. A card is named as the board's line names it (suite.mjs codesOf: its codes, else its branch's,
+ *  never a decide's ID while its branch names the card, T550). */
 export function waitingNow(queue, limit, now = Date.now()) {
   const cards = (Array.isArray(queue) ? queue : []).flatMap(h => {
     const since = h?.waiting?.since, t = Date.parse(since);
     if (!h?.waiting?.on || !Number.isFinite(t) || now - t <= limit * 60_000) return [];
-    const code = (h.codes?.length ? h.codes : [h.id ?? h.branch]).join(", ");
+    const code = codesOf(h).join(", ");
     return [{ code, on: h.waiting.on, since, mins: Math.round((now - t) / 60_000) }];
   });
   return { limit, cards: cards.sort((a, b) => b.mins - a.mins) };

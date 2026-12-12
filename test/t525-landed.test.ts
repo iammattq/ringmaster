@@ -26,7 +26,7 @@ const NB = " ";
 type Row = { code: string; merged: string | null; doneToMergedMs: number | null; rounds: number | null };
 const row = (code: string, merged: string | null, mins: number | null, rounds: number | null): Row => ({ code, merged, doneToMergedMs: mins === null ? null : mins * M, rounds });
 // T533's fields: no slowest tenth under 5 cards; no go time with no landing log
-const NOSPLIT = (noGo = 0) => ({ measured: 0, noGo, doneToGo: null, goToMain: null });
+const NOSPLIT = (noGo = 0) => ({ measured: 0, noGo, badGo: 0, doneToGo: null, goToMain: null });
 const day = (d: string, o: Partial<LandedDay> = {}): LandedDay => ({ day: d, recorded: true, landed: 0, measured: 0, minutes: null, rounds: null, skipped: 0, tenth: null, split: NOSPLIT(), ...o });
 const SINCE = "2026-12-01T12:00:00Z";
 

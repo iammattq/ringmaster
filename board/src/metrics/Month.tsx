@@ -83,9 +83,9 @@ export function MonthPicker({ since, today, value, onChange }: { since: string |
 
 type Series = { key: string; label: string; color: string; get: (d: MonthDay) => number };
 
-/** One chart: its head (title, legend), its plot on the shared axis, its note. */
-function Chart({ id, title, legend, note, x, days, sel, onPick, width, top, fmt, right, children }: {
-  id: string; title: string; legend?: ReactNode; note?: string; x: XAxis; days: MonthDay[]; sel: number; onPick: (i: number) => void
+/** One chart: its head (title, legend), its plot on the shared axis, its note, and `after` (lines under the note). */
+function Chart({ id, title, legend, note, after, x, days, sel, onPick, width, top, fmt, right, children }: {
+  id: string; title: string; legend?: ReactNode; note?: string; after?: ReactNode; x: XAxis; days: MonthDay[]; sel: number; onPick: (i: number) => void
   width: number; top: number; fmt: (v: number) => string; right?: { top: number; fmt: (v: number) => string }; children: ReactNode
 }) {
   const y = (v: number) => TOP + (H - TOP - BOTTOM) * (1 - v / top);
@@ -115,6 +115,7 @@ function Chart({ id, title, legend, note, x, days, sel, onPick, width, top, fmt,
         </g>
       </svg>
       {note && <p className={'type-caption m-0 ' + faint}>{note}</p>}
+      {after}
     </figure>
   );
 }
@@ -371,12 +372,13 @@ function DoneToMainChart({ landed, common }: { landed?: LandedReply | 'failed' |
   const note = landed === 'failed' ? 'Done to main couldn’t be read; it’s asked again the next time Month opens.'
     : !landed ? 'Reading done to main…'
     : `This project’s median minutes from each card’s first done to its merge on main, by the day it landed; a day with none breaks the line. Cards with no done time are left out and counted as skipped in the readout.${
-      first === null ? ' No card has been launched yet.' : first === 'later' ? ' Not recorded in these days: a day counts from the first whole day after the first card launched.' : first > days[0]!.day ? ` Recorded from ${tickDay(first)}, the first whole day after the first card launched.` : ''} The readout splits it at your go (done to go, go to main) where the landing queue’s log has the card, with the day’s slowest tenth from 5 cards. ${waitingWords(landed.waiting)}.`;
+      first === null ? ' No card has been launched yet.' : first === 'later' ? ' Not recorded in these days: a day counts from the first whole day after the first card launched.' : first > days[0]!.day ? ` Recorded from ${tickDay(first)}, the first whole day after the first card launched.` : ''} The readout splits it at your go (done to go, go to main) where the landing queue’s log has the card, with the day’s slowest tenth from 5 cards.`;
+  // T550: waiting now goes on its own line under the note, not at the end of its paragraph
   return (
     <Chart id="landed" title="Done to main" top={top} fmt={axisMinutes} {...common}
       legend={<Legend items={[{ label: 'Median per day', color: 'var(--m-accent)', round: true },
         ...(base?.minutes != null ? [{ label: `Baseline ${tickDay(base.day)}: ${minutes(base.minutes)}`, color: 'var(--color-text-muted)', dashed: '3 3' }] : [])]} />}
-      note={note}>
+      note={note} after={landed && landed !== 'failed' && <p data-landed-waiting className={'type-caption m-0 tabular-nums ' + muted}>{waitingWords(landed.waiting)}.</p>}>
       {base?.minutes != null &&
         <line data-landed-baseline x1={PAD_L} x2={width - PAD_R} y1={y(base.minutes)} y2={y(base.minutes)} stroke="var(--color-text-muted)" strokeDasharray="3 3" />}
       <path d={pathOf(days, x, get, y)} fill="none" stroke="var(--m-accent)" strokeWidth={1.5} strokeLinejoin="round" />

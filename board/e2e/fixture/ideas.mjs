@@ -34,6 +34,8 @@ const base = JSON.parse(fs.readFileSync(here("./state.json"), "utf8"));
 
 // the fixture's clock: the prototype's "Dec 6" look and "Dec 7" build are around it (the server shifts every time to now)
 const NOW = "2026-12-07T15:00:00.000Z";
+// how long Q718's review has run (its track row and its dialog both read it)
+const Q718_RAN = 3;
 const ago = (min) => new Date(Date.parse(NOW) - min * 60_000).toISOString();
 const dayAgo = (d) => new Date(Date.parse(NOW) - d * 86_400_000).toISOString().slice(0, 10);
 const totals = base.completed.releases[0].totals, decisions = { with: 0, against: 0, own: 0, none: 0 };
@@ -175,9 +177,10 @@ const proto = {
         { at: ago(4400), text: "T510 shipped in v0.36.0", open: open("card", "T510") },
         { at: ago(120), text: "Quick fix T519 attached to this idea", open: open("card", "T519") },
       ] }),
-    idea({ id: "Q718", title: "Bridges and fading", badge: "Fable review running", at: ago(3), messages: 3,
-      track: { Talk: [{ text: "This chat", line: "3 messages" }], Review: [{ text: "Fable review", line: "running · 3 min", open: open("review", "Q718-R1") }] },
-      events: [{ at: ago(3), text: "Fable review running · cap $2.00", open: open("review", "Q718-R1") }] }),
+    idea({ id: "Q718", title: "Bridges and fading", badge: "Fable review running", at: ago(Q718_RAN), messages: 3,
+      // T560: the row's age from the review's own start (the board words it again as it draws, as the dialog does)
+      track: { Talk: [{ text: "This chat", line: "3 messages" }], Review: [{ text: "Fable review", line: `running · ${Q718_RAN} min`, open: open("review", "Q718-R1") }] },
+      events: [{ at: ago(Q718_RAN), text: "Fable review running · cap $2.00", open: open("review", "Q718-R1") }] }),
     idea({ id: "Q701", title: "Co-op mode", state: "parked", reason: "waits for netcode", doc: "knowledge/co-op.md", at: ago(8 * 1440), messages: 6 }),
     idea({ id: "Q690", title: "Weather affecting light", state: "parked", reason: "after the light rework", doc: "knowledge/weather.md", at: ago(15 * 1440), messages: 4 }),
     idea({ id: "Q650", title: "Mixers take one input", state: "done", release: "v0.36.0", cards: ["T506"], doc: "knowledge/mixers.md", at: ago(3 * 1440), messages: 8 }),
@@ -198,7 +201,7 @@ const proto = {
       answer: { at: ago(7199), text: "A soft glow scaled by how full the pool is." },
       thread: [{ id: "Q717", at: ago(125), text: "Glow is too faint on dark tiles." }], concepts: [saved("Q705-C1", "pools", 7100)] },
     { id: "Q718", at: ago(6), brainstorm: true, text: "Should bridges fade too, now that wires do?",
-      answer: { at: ago(5), text: "It doubles the tuning. Worth a review before deciding." }, reviews: [{ id: "Q718-R1", at: ago(3), cap: 2, running: true }] },
+      answer: { at: ago(5), text: "It doubles the tuning. Worth a review before deciding." }, reviews: [{ id: "Q718-R1", at: ago(Q718_RAN), cap: 2, running: true }] },
   ],
   next: [
     { id: "T518", at: ago(200), text: "Bridge tile snaps wrong on rotate", category: "fix" },
@@ -280,7 +283,7 @@ const proto = {
     line(13, "Mixers take one input: the first pass (T506)", "v0.36.0"),
     line(3, "v0.35.0 released: pools", "v0.35.0"), line(2, "Pools store light (T501)", "v0.35.0"), line(1, "Pools drain when a wire is cut (T502)", "v0.35.0"),
   ],
-  tags: [{ tag: "v0.36.0", date: dayAgo(3), count: 6 }, { tag: "v0.35.0", date: dayAgo(9), count: 2 }],
+  tags: [{ tag: "v0.36.0", date: dayAgo(3), count: 7 }, { tag: "v0.35.0", date: dayAgo(9), count: 2 }],
   ready: true, lastT: 523, lastQ: 718,
 };
 const quiet = proto.ideas.filter(i => i.state !== "active");
@@ -434,7 +437,9 @@ write("ideas-track.json", board("ideas-track", {
       track: {
         Talk: [{ text: "This chat", line: "6 messages" }],
         Review: [{ text: "Fable review", line: "done · $1.20", open: open("review", "Q802-R1") }],
-        Concept: [{ text: "pools.md", line: "saved", open: open("concept", "knowledge/pools.md") }, { text: "co-op.md", line: "draft", open: open("concept", "knowledge/co-op.md") }],
+        // T560: each row opens its concept by id, as core/board/ideas.mjs builds them: a draft opens its draft, a saved
+        // one its file (netcode.md's isn't there: the concept-missing frame)
+        Concept: [{ text: "pools.md", line: "saved", open: open("concept", "knowledge/pools.md") }, { text: "netcode.md", line: "saved", open: open("concept", "Q802-C1") }, { text: "co-op.md", line: "draft", open: open("concept", "Q802-C2") }],
         Cards: [{ text: "T630 · Two cursors on one board", line: "shelved", open: open("card", "T630") }],
       } }),
     idea({ id: "Q803", title: "Mixers take one input", state: "done", release: "v0.36.0", doc: "knowledge/mixers.md", at: ago(3 * 1440), cards: ["T512"], messages: 8,
@@ -450,7 +455,9 @@ write("ideas-track.json", board("ideas-track", {
   questions: [
     { id: "Q801", at: ago(2), brainstorm: true, text: "What if a prism split white light into its colours?" },
     { id: "Q802", at: ago(8 * 1440), brainstorm: true, text: "Two players on one board.", answer: { at: ago(8 * 1440 - 1), text: "It needs netcode first." },
-      reviews: [{ id: "Q802-R1", at: ago(8 * 1440 - 5), cap: 2, answer: { at: ago(8 * 1440 - 9), text: "Stopped before it finished: the netcode question comes first.", cost: 1.2, ms: 400000, stopped: "time" } }] },
+      reviews: [{ id: "Q802-R1", at: ago(8 * 1440 - 5), cap: 2, answer: { at: ago(8 * 1440 - 9), text: "Stopped before it finished: the netcode question comes first.", cost: 1.2, ms: 400000, stopped: "time" } }],
+      concepts: [{ id: "Q802-C1", at: ago(8 * 1440 - 12), slug: "netcode", draft: { at: ago(8 * 1440 - 13), text: "# Netcode\n\nTwo boards kept in step." }, save: { slug: "netcode", at: ago(8 * 1440 - 14), saved: { at: ago(8 * 1440 - 14), rel: "knowledge/netcode.md" } } },
+        { id: "Q802-C2", at: ago(8 * 1440 - 20), slug: "co-op", draft: { at: ago(8 * 1440 - 21), text: "# Co-op mode\n\nTwo players share one board, each with a cursor of their own.\n\n## Why\n\nWaits for netcode." } }] },
     { id: "Q804", at: ago(600), brainstorm: true, text: "Wires are free, so nothing is ever far.", answer: { at: ago(599), text: "Fourteen small cards, in two rounds." } },
     { id: "Q805", at: ago(300), brainstorm: true, text: LONG, answer: { at: ago(299), text: "One card, and a second that waits for it." } },
   ],

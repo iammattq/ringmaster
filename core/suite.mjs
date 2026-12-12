@@ -547,6 +547,9 @@ export async function round(say = console.log, deps = {}) {
     setLanding({ state: "idle", cards: [], step: undefined, last: { at: new Date().toISOString(), landed: [], back: [], why: res.why } });
     say(`landing: ${codes.join(", ")} tested green, but didn't land: ${res.why}`);
     ended("tested green but not landed", { cards: batch, culprits: conflicted, flake, why: res.why });
+    // T578: a refusal the next round won't clear by itself (a guard: the main checkout's uncommitted files, not a main
+    // that moved) rings the PM, once per fingerprint and reason; the cards stay queued and land on a later round
+    if (!res.again) notLanded(batch, fp, res.why, say);
     return res.again ?? false;
   }
   const landed = res.landed ?? codes;
@@ -556,6 +559,24 @@ export async function round(say = console.log, deps = {}) {
   digest(`landed ${landed.join(", ")} on main${flake ? ` (a flake on the way: ${flake.join(", ")})` : ""}`);
   say(`landing: landed ${landed.join(", ")}`);
   return readHeld().some(h => !h.back);
+}
+
+/** A batch tested green that its fast-forward refused, not to run again by itself (T578): rings the PM with the cards,
+ *  the guard's reason and what to do, once per fingerprint and reason (landing.json's `notLanded`), so a check-in that
+ *  retries the same refusal every round doesn't ring every round. The cards stay queued: the next round finds their
+ *  fingerprint passed and lands them once the cause is gone. */
+export function notLanded(batch, fp, why, say = console.log) {
+  const key = `${fp} ${why}`;
+  if (readLanding().notLanded === key) return;
+  setLanding({ notLanded: key });
+  const names = batch.map(heldName).join(", "), codes = batch.flatMap(codesOf);
+  // the main checkout's state (a guard, or the checkout not on main): the PM can clear it; anything else (a timeout, a
+  // crash, an error after main moved) is the landing itself failing, said as it is (review 1)
+  const checkout = /^(guard: |land: the main checkout )/.test(why);
+  ring(batch[0].id ?? codes[0], checkout
+    ? `${names} tested green but didn't land: ${why}. Clean or commit the files it names in the main checkout (${PROJECT}); the cards stay queued and land on the next round, with no new run. Nothing to send back.`
+    : `${names} tested green, but landing failed: ${why}. The cards stay queued and the next round tries again; look at ${STATE}/landing.log before it does.`);
+  say(`landing: rang the PM: ${codes.join(", ")} tested green but didn't land`);
 }
 
 /** Lands a tested batch (`merge.mjs _ff`, under merge.lock, as `ringmaster merge` runs): { ok, landed } or { ok:

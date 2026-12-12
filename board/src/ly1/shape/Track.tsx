@@ -10,10 +10,11 @@ import { createContext, useContext, useRef, useState, type CSSProperties, type R
 import { motion, useReducedMotion } from 'framer-motion';
 import { morphId } from '@levain/ui-react';
 import { motion as motionFor } from '@levain/tokens';
-import type { Idea, IdeaItem, IdeaOpen, IdeaStage } from '../../../../core/types';
+import type { BoardQuestion, Idea, IdeaItem, IdeaOpen, IdeaStage } from '../../../../core/types';
 import { Guard, maybeThrow } from '../../boundary';
 import { StatusIcon, type Status } from '../status';
 import { useShapeContext } from './context';
+import { runningAge } from './ReviewDialog';
 import './track.css';
 
 export const STAGES: IdeaStage[] = ['Talk', 'Review', 'Concept', 'Cards', 'Build', 'In review', 'Done'];
@@ -63,6 +64,15 @@ export function stageGlyph(idea: Pick<Idea, 'state' | 'track' | 'messages'>, sta
   if (states.includes('you')) return 'you';
   if (states.every(s => s === 'done')) return 'done';
   return states.includes('running') && idea.state === 'active' ? 'active' : 'idle';
+}
+/**
+ * A running review's row says how long it has run from the review's own start, as its dialog does (runningAge, T560):
+ * the state's line was worded when the state was read, the dialog's when it is drawn. Any other item as it comes.
+ */
+export function liveItem(item: IdeaItem, questions: Pick<BoardQuestion, 'reviews'>[] = [], now = Date.now()): IdeaItem {
+  if (item.open?.kind !== 'review') return item;
+  const r = questions.flatMap(q => q.reviews ?? []).find(x => x.id === item.open!.id);
+  return r?.running && !r.answer ? { ...item, line: runningAge(r, now) } : item;
 }
 const GLYPH_WORD: Record<ReturnType<typeof stageGlyph>, string> = { todo: 'nothing yet', you: 'needs you', done: 'finished', active: 'running', idle: 'here now' };
 
@@ -121,7 +131,7 @@ function Item({ item, i, morph, open, onOpen }: { item: IdeaItem; i: number; mor
 }
 
 function Stages({ idea }: { idea: Idea }) {
-  const { open, pickIdea } = useShapeContext();
+  const { open, pickIdea, state } = useShapeContext();
   const { opened, keyOf, opens } = useContext(TrackOpenContext);
   const reduce = useReducedMotion();
   maybeThrow('track');
@@ -136,7 +146,7 @@ function Stages({ idea }: { idea: Idea }) {
   return (
     <div className="track" data-pane="track" data-idea={idea.id} data-idea-state={idea.state}>
       {STAGES.map(s => {
-        const items = stageItems(idea, s), glyph = stageGlyph(idea, s);
+        const items = stageItems(idea, s).map(x => liveItem(x, state.questions)), glyph = stageGlyph(idea, s);
         return (
           <section key={s} className="track-stage" aria-label={s} data-stage={s} data-glyph={glyph}>
             <div className="track-rail" aria-hidden><StatusIcon status={glyph} decorative /><i /></div>

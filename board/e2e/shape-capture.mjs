@@ -162,8 +162,13 @@ export const FRAMES = [
   { name: 'dialog-dismiss', prototype: pDialog('dismiss', 'Q712'), by: 'nobody: not in step two' },
   { name: 'dialog-look', prototype: pDialog('look'), board: bStack('L-T520') },
   { name: 'dialog-decide', prototype: pDialog('decide'), board: bStack('D-Q715colour') },
-  { name: 'dialog-run', prototype: pDialog('run'), board: bStack('R-T519cap') },
-  { name: 'dialog-concept', prototype: pDialog('concept', 'Q712'), board: bItem('Q712', 'concept') },
+  // T560: as the prototype has them. Its run opens over Project (a quick fix has no idea to show); its concept is
+  // light-fading.md saved (the chat's "Concept saved", the file in the dialog) while the track's row still says draft:
+  // the frame saves the fixture's draft on its way to the page, so the dialog shows the file
+  // (this state is staged for the prototype: the live server never shows a saved concept under a draft row)
+  { name: 'dialog-run', prototype: pDialog('run'), board: seq(bView('project'), bStack('R-T519cap')) },
+  { name: 'dialog-concept', prototype: pDialog('concept', 'Q712'), board: async p => { await bItem('Q712', 'concept')(p); await p.waitForSelector('[data-concept-dialog="ready"]'); },
+    tweak: s => { const c = s.questions.find(q => q.id === 'Q712').concepts[0]; c.save = { slug: c.slug, at: c.draft.at, saved: { at: c.draft.at, rel: `knowledge/${c.slug}.md` } }; } },
   { name: 'dialog-review', prototype: pDialog('review', 'Q712'), board: bItem('Q712', 'review') },
   { name: 'dialog-card', prototype: pDialog('card', 'Q712'), board: bItem('Q712', 'card', 'Cards') },
   // T540: Release… on Done's planned group opens the Release dialog (the one Your work's Cut card opens)
@@ -234,11 +239,13 @@ export const FRAMES = [
   { name: 'track-done', fixture: 'ideas-track', board: bTrackOf('Q803') },
   { name: 'track-none', fixture: 'ideas-empty', board: async p => { await bView('idea')(p); await bTrack(p); } },
   { name: 'track-throws', search: '&throw=track', board: async p => { await bView('idea')(p); await bTrack(p, '[data-guard]'); } },
-  // the dialogs' other states: a review running and one stopped; a concept saved, a draft's file not there; a done card
+  // the dialogs' other states: a review running and one stopped; a concept saved, one whose file isn't there, a draft; a done card
   { name: 'review-running', board: bItem('Q718', 'review') },
   { name: 'review-stopped', fixture: 'ideas-track', board: bItem('Q802', 'review') },
   { name: 'concept-saved', board: bItem('Q715', 'concept') },
+  // T560: a saved concept whose file isn't there (Q802's netcode.md); its draft row (co-op.md) opens the draft
   { name: 'concept-missing', fixture: 'ideas-track', board: async p => { await bTrackOf('Q802')(p); await p.locator(item('concept')).nth(1).click(); await p.waitForSelector('[data-concept-dialog="missing"]'); } },
+  { name: 'concept-draft', fixture: 'ideas-track', board: async p => { await bTrackOf('Q802')(p); await p.locator(item('concept')).nth(2).click(); await p.waitForSelector('[data-concept-dialog="draft"]'); } },
   { name: 'card-queued', board: async p => { await bTrackOf('Q715')(p); await p.locator(item('card', 'Cards')).nth(1).click(); await dialogUp(p); } },
   { name: 'card-done', board: bItem('Q705', 'card', 'Cards') },
   // the look's Concepts as Was and Now, and the concept opened over the look from its chip

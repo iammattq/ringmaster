@@ -109,7 +109,7 @@ export function addDone(board, text) {
   return true;
 }
 
-/** Marks the taken cards `codes` names finished, by `by` ("merge", "done"), in taken.json; returns the ids marked. */
+/** Marks the taken cards `codes` names finished, by `by` ("merge", "done"), in taken.json; returns the codes marked. */
 export function finishTaken(codes, by) {
   const taken = readJson(TAKEN, []);
   if (!Array.isArray(taken)) return [];

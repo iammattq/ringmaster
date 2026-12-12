@@ -8,6 +8,15 @@ const apply = typed as (s: unknown, a: unknown) => any;
 
 const base = () => ({ todo: [{ at: "t", text: "fix the rim", id: "T1" }], next: [], ids: { last: { T: 1, Q: 0, F: 0 }, queued: {}, done: {} }, answers: {}, watch: null });
 
+describe("the category pick on an In progress card, in memory (T583)", () => {
+  // `open` holds the cards' real codes (a card taken under a sentence is listed as its code, T581)
+  const st = () => ({ ...base(), categories: { list: [{ name: "fix", meaning: "m" }], of: {}, open: ["T40"] } });
+  it("finds the card by its code; an unknown code is refused", () => {
+    expect(apply(st(), { kind: "category", id: "T40", category: "Fix" }).state.categories.of).toEqual({ T40: "fix" });
+    expect(apply(st(), { kind: "category", id: "T41", category: "fix" }).error).toMatch(/no Queued or In progress card T41/);
+  });
+});
+
 describe("a to-do's images, in memory", () => {
   it("todo keeps them (none: no key); 5 are refused", () => {
     const s = apply(base(), { kind: "todo", text: "see these", images: ["attachments/a.png", "attachments/b.png"] }).state;

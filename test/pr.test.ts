@@ -231,7 +231,8 @@ describe("the PR's check: touched tests, not the whole suite (T515)", () => {
   it("pr open runs only the touched tests on the PR, and passes at once with none", async () => {
     put(repo + "/.ringmaster/config.json", { name: "proj", dataDir: ".ringmaster", suite: "pnpm test", touchedTests: "sh run.sh", devRemote: DEV });
     at(repo, "checkout", "-q", "feature/t50-dock");
-    put(repo + "/run.sh", 'echo "ran $*"\n');
+    put(repo + "/run.sh", 'echo "ran $*"\n'); // committed: the check runs the PR's head (T578)
+    at(repo, "add", "run.sh");
     commit("dock.test.mjs", "x\n", "T50 step 2: its test");
     const sha = at(repo, "rev-parse", "HEAD");
     at(repo, "checkout", "-q", "main");
