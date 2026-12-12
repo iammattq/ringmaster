@@ -2,7 +2,8 @@
 // (GET /api/screen, tmux capture-pane with colours) when it opens and every 3 s while it stays open, never otherwise.
 // Esc or a tap outside closes it. It never scrolls sideways (T299): where the box is wide enough (a large screen, in
 // the dialog's 6xl width) the text is sized so all the pane's columns (160) fit; where it isn't (the phone), the lines
-// wrap. On the laptop, Open terminal attaches a real terminal to it.
+// wrap. On the laptop, Open terminal attaches a real terminal to it. On the phone, the PM's (T618) offers Open in Termius
+// (an ssh:// link to the laptop, with the tmux attach command to paste) while the laptop takes SSH, else how to turn it on.
 //
 // Watch on a card (T570: a card's holder line, or a hidden member's eye on its card): who has the card now on top (its
 // holder line), then the card's member's screen as above only while that member is working on it now (the card's holder
@@ -12,7 +13,8 @@
 import { Button, Modal, RelativeTime } from '@levain/ui-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { BoardState, StoryLine } from '../../../core/types';
-import { onLaptop, openTerminal, screenOf, storyOf, type Screen } from '../api';
+import { Copy, ExternalLink } from 'lucide-react';
+import { onLaptop, openTerminal, screenOf, storyOf, type Screen, type Ssh } from '../api';
 import { cssOf, parseAnsi } from '../ansi';
 import { HolderWords, useHolder } from './shape/Kanban';
 
@@ -46,8 +48,16 @@ export function liveMember(card: string, state: Pick<BoardState, 'holders' | 'wa
 }
 
 /** Watch: a hidden member's screen (`member`), or a card (`card`: its member's screen while it works on it, else its story). */
-export function WatchPanel({ member, card, state, onClose }: { member: string | null; card?: string | null; state?: Pick<BoardState, 'holders' | 'watch' | 'hidden'>; onClose: () => void }) {
+export function WatchPanel({ member, card, state, onClose }: { member: string | null; card?: string | null; state?: Pick<BoardState, 'holders' | 'watch' | 'hidden'> & { project?: { name: string } }; onClose: () => void }) {
   const live = card && state ? liveMember(card, state) : null;
+  // a card's Watch is its own project's (T590): its story and screen are read from the project in view, so a switch to
+  // another (the browser's Back) closes it, never showing that project's card of the same id
+  const project = state?.project?.name, openedOn = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!card) { openedOn.current = undefined; return; }
+    if (openedOn.current === undefined) openedOn.current = project;
+    else if (openedOn.current !== project) { openedOn.current = undefined; onClose(); }
+  }, [card, project, onClose]);
   const title = card ? (live ? `${card} · ${live}'s screen` : `${card}'s story`) : member ? `${member}'s screen` : undefined;
   return (
     <Modal isOpen={!!(member || card)} onClose={onClose} size={card && !live ? '2xl' : '6xl'} title={title}>
@@ -147,6 +157,7 @@ function WatchBody({ member }: { member: string }) {
           {term === 'opened' ? 'Opened in a terminal window. Closing it leaves the member running.' : term}
         </p>
       )}
+      {member === PM_WATCH && screen?.ok && screen.attach && screen.ssh && !onLaptop() && <Termius attach={screen.attach} ssh={screen.ssh} />}
       {/* its own box scrolls down, never sideways: the text fits its width or the lines wrap */}
       <div className="relative">
         {/* one column's width, measured: 20 of them at 10 px, in the screen's font */}
@@ -159,6 +170,36 @@ function WatchBody({ member }: { member: string }) {
           </pre>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The ssh:// link Termius opens (T618): the OS user at the laptop's tailnet name. */
+export const sshHref = (s: Pick<Ssh, 'user' | 'host'>) => `ssh://${encodeURIComponent(s.user)}@${s.host}`;
+
+/** The phone's way into the PM's terminal (T618): while the laptop takes SSH, Open in Termius, the command to attach to
+ *  the PM's tmux session (Copy) and what closing Termius does; else one line on how to turn SSH on. */
+function Termius({ attach, ssh }: { attach: string; ssh: Ssh }) {
+  const [copied, setCopied] = useState(false);
+  if (!ssh.on) {
+    return (
+      <p className="type-caption text-[var(--color-text-muted)]" data-termius="off">
+        To open the PM in Termius, turn SSH on on the laptop: <code>sudo tailscale set --ssh</code>, or start sshd.
+      </p>
+    );
+  }
+  const copy = () => { void navigator.clipboard?.writeText(attach).then(() => setCopied(true), () => {}); };
+  return (
+    <div className="watch-termius" data-termius="on">
+      <div><Button size="sm" variant="outline" Icon={ExternalLink} href={sshHref(ssh)} data-termius-open>Open in Termius</Button></div>
+      {/* the command and Copy on one row; the command never breaks, it scrolls sideways in its own box */}
+      <div className="watch-termius-row">
+        <code className="watch-termius-cmd type-caption" data-termius-attach>{attach}</code>
+        <Button size="sm" variant="ghost" Icon={Copy} onClick={copy} data-termius-copy>{copied ? 'Copied' : 'Copy'}</Button>
+      </div>
+      <p className="type-caption text-[var(--color-text-muted)]" data-termius-warning>
+        Run the command once connected. If the laptop&rsquo;s PM window is closed, closing Termius ends the PM.
+      </p>
     </div>
   );
 }

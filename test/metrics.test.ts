@@ -135,7 +135,7 @@ describe("the PM's cost", () => {
 
 // ---------------- the snapshot ----------------
 // @ts-expect-error plain .mjs
-import { activeMinutes, cardsOf, covers, deltas, ledgerEntries, lookBranch, pastRepairs, placed, sendBacks, snapshot } from "../core/metrics.mjs";
+import { activeMinutes, askAndFollowUps, askOf, cardsOf, covers, deltas, heldSpans, ledgerEntries, lookBranch, pastRepairs, placed, sendBacks, snapshot, spanMinutes } from "../core/metrics.mjs";
 
 const H = (h: number, m = 0) => new Date(Date.UTC(2026, 10, 24, h, m)).toISOString();
 /** Two windows: v0.1.0 up to 10:00 (the project began at 01:00), v0.2.0 from 10:00 to 20:00. */
@@ -340,6 +340,79 @@ describe("your load", () => {
     const none = snapshot(w, src({ events: events.slice(0, 1).concat(go("D-z", H(9), H(9, 5))) }));
     expect(none.you.approvalToMainMin).toBeNull();
     expect(none.partial).not.toContain("you.approvalToMainMin");
+  });
+});
+
+describe("ask to main and follow-ups (T607)", () => {
+  // T3: queued 11:00, held on the designer 11:10 to 11:40 (lifted on the board: its queue-state turns free), taken 12:00,
+  // a decide on it 12:20 to 12:40, done 13:00, a look 13:05 to 13:35, merged 14:00. T4: a follow-up from T3, held on
+  // another card (stays in the wait), queued 11:00, taken 11:30, done 12:30, merged 13:00. T6: merged, no take recorded.
+  const events = [
+    { kind: "started", at: H(9), code: "T0", queued: H(8) }, // the first take that kept `queued`: recorded since
+    { kind: "held", at: H(11, 5), code: "T4", on: "other" },
+    { kind: "held", at: H(11, 10), code: "T3", on: "designer" },
+    { kind: "queue-state", at: H(11, 15), code: "T3", state: "blocked" },
+    { kind: "started", at: H(11, 30), code: "T4", queued: H(11), from: "T3" },
+    { kind: "queue-state", at: H(11, 40), code: "T3", state: "free" },
+    { kind: "started", at: H(12), code: "T3", queued: H(11) },
+    { kind: "answered", at: H(12, 41), id: "D-T3x", code: "T3", asked: H(12, 20), answered: H(12, 40) },
+    { kind: "answered", at: H(13, 40), id: "L-T3", asked: H(13, 5), answered: H(13, 35) },
+  ];
+  const inbox = [
+    { kind: "done", at: H(12, 30), who: "eng2", text: "T4 done", branch: "fix/t4-dot" },
+    { kind: "done", at: H(13), who: "eng1", text: "T3 done", branch: "feature/t3-queue" },
+    { kind: "done", at: H(13, 50), who: "eng1", text: "T3 recheck", branch: "feature/t3-queue" },
+  ];
+  const merges = [{ codes: ["T4"], at: H(13), hash: "a", size: 1 }, { codes: ["T3"], at: H(14), hash: "b", size: 1 }, { codes: ["T6"], at: H(15), hash: "c", size: 1 }];
+  const mergeOf = (c: string) => merges.find(m => m.codes.includes(c));
+  const w = { version: "v0.2.0", from: H(10), to: H(20), items: [] as string[] };
+
+  it("counts overlapping spans once, inside the part only", () => {
+    const m = (x: number) => x * 60_000;
+    expect(spanMinutes([[m(0), m(10)], [m(5), m(20)], [m(30), Infinity]], m(2), m(40))).toBe(18 + 10);
+  });
+  it("leaves a card's holds on the designer out of each part; a hold on another card stays in", () => {
+    expect(heldSpans("T3", events)).toEqual([[Date.parse(H(11, 10)), Date.parse(H(11, 40))], [Date.parse(H(12, 20)), Date.parse(H(12, 40))], [Date.parse(H(13, 5)), Date.parse(H(13, 35))]]);
+    expect(askOf("T3", { events, inbox, merge: mergeOf("T3") })).toEqual({ queue: 30, building: 40, landing: 30, total: 100 });
+    expect(askOf("T4", { events, inbox, merge: mergeOf("T4") })).toEqual({ queue: 30, building: 60, landing: 30, total: 120 });
+  });
+  it("a hold on a release runs to the take", () => {
+    const es = [{ kind: "held", at: H(11, 10), code: "T7", on: "release" }, { kind: "started", at: H(12), code: "T7", queued: H(11) }];
+    const a = askOf("T7", { events: es, inbox: [{ kind: "done", at: H(13), text: "T7: x" }], merge: { at: H(13, 10) } });
+    expect(a).toEqual({ queue: 10, building: 60, landing: 10, total: 80 });
+  });
+  it("is partial, and null, when a card lacks its take: no median of the rest; a follow-up counts", () => {
+    const r = askAndFollowUps(w, src({ events, inbox, merges }), new Set(["T3", "T4", "T6"]), mergeOf);
+    expect(r).toEqual({ askToMain: null, followUps: null, partial: ["askToMain", "followUps"] });
+    // every card with its events: whole, nothing partial; each part its own median
+    const whole = askAndFollowUps(w, src({ events, inbox, merges }), new Set(["T3", "T4"]), mergeOf);
+    expect(whole.askToMain).toEqual({ medianMin: 110, queueMin: 30, buildingMin: 50, landingMin: 30, of: 2 });
+    expect(whole.followUps).toEqual({ share: 0.5, count: 1, of: 2 });
+    expect(whole.partial).toEqual([]);
+  });
+  it("finds the holds of a card taken --as under the code it was queued as", () => {
+    const es = [{ kind: "held", at: H(11, 10), code: "T8", on: "designer" }, { kind: "held", at: H(11, 40), code: "T8", on: null },
+      { kind: "started", at: H(12), code: "QC1", queued: H(11), was: "T8" }];
+    expect(askOf("QC1", { events: es, inbox: [{ kind: "done", at: H(13), text: "QC1: x" }], merge: { at: H(13, 10) } }))
+      .toEqual({ queue: 30, building: 60, landing: 10, total: 100 });
+  });
+  it("a card with no done line, or none after its take, is missing", () => {
+    expect(askOf("T3", { events, inbox: inbox.filter(l => l.who !== "eng1"), merge: mergeOf("T3") })).toBeNull();
+    expect(askOf("T3", { events, inbox: [{ kind: "done", at: H(11), text: "T3 early", branch: "feature/t3-queue" }], merge: mergeOf("T3") })).toBeNull();
+  });
+  it("a release before the takes kept `queued` shows both partial and null, nothing guessed", () => {
+    const old = { version: "v0.1.0", from: null, to: H(10), items: [] as string[] };
+    expect(askAndFollowUps(old, src({ events, inbox, merges }), new Set(["T1"]), mergeOf)).toEqual({ askToMain: null, followUps: null, partial: ["askToMain", "followUps"] });
+  });
+  it("goes in the snapshot as askToMain and followUps", () => {
+    // v0.2.0's cards: T3, T4, T6 and V0's T5 (no take recorded for T5 and T6)
+    const s = snapshot(windows(rel)[1], src({ events, inbox, merges }));
+    expect(s.askToMain).toBeNull();
+    expect(s.followUps).toBeNull();
+    expect(s.partial).toEqual(expect.arrayContaining(["askToMain", "followUps"]));
+    const before = snapshot(windows(rel)[0], src({ events, inbox, merges }));
+    expect(before.askToMain).toBeNull();
+    expect(before.partial).toEqual(expect.arrayContaining(["askToMain", "followUps"]));
   });
 });
 

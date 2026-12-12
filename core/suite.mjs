@@ -298,11 +298,26 @@ export function ringStuck(now = Date.now(), limit = stuckMins()) {
     }
     if (changed) writeJson(HELD(), l);
   });
-  for (const h of due) {
+  // each alert on its own (T590): one whose bell append fails gets its mark back off, so the next check-in rings it
+  // again, and the others still ring; the mark taken first, under the lock, keeps two check-ins from ringing one twice
+  const rung = rings(due, (h) => {
     const mins = Math.round((now - Date.parse(h.waiting.since)) / 60_000);
     ring(h.id ?? codesOf(h)[0], `${heldName(h)} has waited in the landing queue on ${waitWords(h.waiting)} for ${mins} min (since ${h.waiting.since}): ${DO[h.waiting.on](h)}.`);
+  }, (h) => patchHeld(h.branch, (x) => (x.waiting?.rung && x.waiting.since === h.waiting.since && x.waiting.on === h.waiting.on ? { ...x, waiting: { ...x.waiting, rung: false } } : x)));
+  return rung;
+}
+/** Rings each of `cards` with `fn` (T590): one whose ring throws is handed to `unmark` (its rung mark taken back off,
+ *  so it rings again next time) and the rest still ring; the first error is thrown once all have had their turn.
+ *  Returns the cards rung. */
+function rings(cards, fn, unmark) {
+  const rung = [];
+  let error = null;
+  for (const h of cards) {
+    try { fn(h); rung.push(h); }
+    catch (e) { error ??= e; try { unmark(h); } catch {} }
   }
-  return due;
+  if (error) throw error;
+  return rung;
 }
 
 /** About how long a whole run takes here, in seconds: the middle of the last 5 passing `landing` runs on the PC, else
@@ -341,6 +356,7 @@ export function sendBack(h, why, head, say = console.log) {
  *  took count (round's unrun): a PC down or a wait given up rings nothing. A run that ran
  *  (ranAgain) starts the count over. */
 export function noteUnrun(batch, why) {
+  const due = [];
   for (const card of batch) {
     let rung = false;
     patchHeld(card.branch, (x) => {
@@ -349,8 +365,11 @@ export function noteUnrun(batch, why) {
       rung = n >= 2 && !already;
       return { ...x, unrun: { head: card.sha, n, why, ...(already || rung ? { rung: true } : {}) } };
     });
-    if (rung) ring(card.id ?? codesOf(card)[0], `${heldName(card)} is still in the landing queue, but its run didn't run to its end twice in a row at ${String(card.sha).slice(0, 10)}: ${why}. Nothing was sent back; the queue keeps trying. Look at why (a failing install at that commit, the PC) and act on it.`);
+    if (rung) due.push(card);
   }
+  // a ring that fails takes its mark back off (T590): the next unrun at that head rings it
+  rings(due, (card) => ring(card.id ?? codesOf(card)[0], `${heldName(card)} is still in the landing queue, but its run didn't run to its end twice in a row at ${String(card.sha).slice(0, 10)}: ${why}. Nothing was sent back; the queue keeps trying. Look at why (a failing install at that commit, the PC) and act on it.`),
+    (card) => patchHeld(card.branch, (x) => (x.unrun?.head === card.sha && x.unrun.rung ? { ...x, unrun: { ...x.unrun, rung: false } } : x)));
 }
 const ranAgain = (batch) => { for (const card of batch) patchHeld(card.branch, ({ unrun, ...x }) => x); };
 

@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
-import type { Completed, DoneLine, EvalSum, MetricsSnapshot, TaskStats } from "../core/types";
+import type { Completed, DoneLine, EvalSum, LandedReply, MetricsSnapshot, TaskStats } from "../core/types";
 import { Metrics, PullRequests, Shipping } from "../board/src/metrics/Metrics";
 import { CardStats } from "../board/src/DoneLine";
 import { readEvals, readMetrics } from "../core/board/state.mjs";
@@ -14,7 +14,7 @@ import { readEvals, readMetrics } from "../core/board/state.mjs";
 import { BENCH_INBOX, inboxOf } from "../core/metrics.mjs";
 // @ts-ignore
 import { BENCH_INBOX as BENCH_FILE } from "../core/bench-later.mjs";
-import { areasOf, changeOf, changeWords, codeOf, isPartial, kTok, ledgerOf, replayLine, sparkline, tilesOf, TILES, valueAt, waitsLine } from "../board/src/metrics/model";
+import { areasOf, askLine, changeOf, changeWords, codeOf, followUpLine, isPartial, KEY, kTok, ledgerOf, replayLine, sparkline, tilesOf, TILES, valueAt, waitsLine, withLanded } from "../board/src/metrics/model";
 /** T541: Metrics takes the Releases page's data (Completed); a project with these lines and no release yet */
 const done = (lines: DoneLine[]): Completed => ({ releases: [], lines, stats: { releases: 0, averageGapDays: null, unreleased: 0, placed: 0, total: lines.length } });
 
@@ -130,11 +130,12 @@ describe("readEvals (T461)", () => {
 });
 
 describe("the tiles", () => {
-  it("show the latest release's numbers: done to main (T525) first, then the plan's order, T461's three before the suite's time (T340), last", () => {
+  it("show the latest release's numbers: the key five first (T608), then the plan's order, T461's three before the suite's time (T340), last", () => {
     const t = tilesOf([snap("v0.1.0"), snap("v0.2.0", { minutes: 1.5, usd: 4.74, merged: 12, suite: { avgSecs: 252, runs: 4 } })]);
-    expect(t.map(x => x.key)).toEqual(["doneToMain", "minutes", "breakages", "usd", "merged", "cardsPerDay", "pmTurns", "tokens", "suite"]);
-    // a snapshot before v 3 has none of T461's fields: not recorded; done to main (T525) is joined in from the events
-    expect(t.map(x => x.value)).toEqual([null, 1.5, null, 4.74, 12, null, null, null, 252]);
+    expect(t.map(x => x.key)).toEqual(["askToMain", "followUps", "doneToMain", "minutes", "breakages", "usd", "merged", "cardsPerDay", "pmTurns", "tokens", "suite"]);
+    expect(t.slice(0, 5).map(x => x.key)).toEqual(KEY);
+    // a snapshot before v 3 has none of T461's fields, one before T607 neither of its two: not recorded; done to main (T525) is joined in from the events
+    expect(t.map(x => x.value)).toEqual([null, null, null, 1.5, null, 4.74, 12, null, null, null, 252]);
   });
   it("T461's tiles: cards per day (up is good), PM turns and tokens per card (down is good), tokens in k and M", () => {
     const v3 = (version: string, day: number, turns: number, total: number) => ({ ...snap(version), v: 3 as const, cardsPerDay: day, perCard: { ...snap(version).perCard, pmTurns: turns, tokens: { total, pm: { in: 1, out: 1 }, members: { in: 1, out: 1 } } } });
@@ -165,7 +166,7 @@ describe("the tiles", () => {
     expect(none!.points.map(p => p.value)).toEqual([null, null]);
   });
   it("change since the previous release, better by each tile's direction", () => {
-    const [, minutes, , usd, merged] = tilesOf([snap("v0.1.0", { minutes: 2, usd: 5, merged: 10 }), snap("v0.2.0", { minutes: 2.5, usd: 4, merged: 12 })]);
+    const [, , , minutes, , usd, merged] = tilesOf([snap("v0.1.0", { minutes: 2, usd: 5, merged: 10 }), snap("v0.2.0", { minutes: 2.5, usd: 4, merged: 12 })]);
     expect(minutes!.change).toEqual({ by: 0.5, better: false, against: "v0.1.0" });
     expect(usd!.change).toEqual({ by: -1, better: true, against: "v0.1.0" });
     expect(merged!.change).toEqual({ by: 2, better: true, against: "v0.1.0" });
@@ -177,7 +178,7 @@ describe("the tiles", () => {
     const c = changeOf(snap("v0.2.0"), snap("v0.1.0", { minutes: null, partial: ["perCard.minutes"] }), spec);
     expect(c).toEqual({ none: "partial", against: "v0.1.0", mine: false });
     expect(changeWords(c, spec.format)).toBe("v0.1.0 not recorded yet");
-    const [, , breakages] = tilesOf([snap("v0.1.0"), snap("v0.2.0")]);
+    const [, , , , breakages] = tilesOf([snap("v0.1.0"), snap("v0.2.0")]);
     expect(breakages!.value).toBeNull();
     expect(breakages!.change).toEqual({ none: "partial", against: "v0.1.0", mine: true });
     expect(changeWords(breakages!.change, breakages!.format)).toBe("not recorded yet");
@@ -264,6 +265,83 @@ describe("the waits on you (T605)", () => {
   });
 });
 
+describe("ask to main and cards from reviews in words (T607)", () => {
+  it("says the median, its three parts (each its own median, the last not named like the tile) and what's left out", () => {
+    const s = snap("v0.40.0");
+    expect(askLine(s)).toBe("From ask to main: not recorded yet");
+    s.askToMain = { medianMin: 382.5, queueMin: 41, buildingMin: 236, landingMin: 0.4, of: 9 };
+    expect(askLine(s)).toBe("From ask to main: 6\u00a0h 23\u00a0min (median) · waiting in the queue 41\u00a0min, building 3\u00a0h 56\u00a0min, done to merged <1\u00a0min, each part its own median; time waiting on you or a release left out");
+    expect(askLine(s)).not.toContain("done to main");
+    s.askToMain = null;
+    expect(askLine(s)).toBe("From ask to main: not recorded yet");
+  });
+  it("says the cards from reviews as a count and a share", () => {
+    const s = snap("v0.40.0");
+    expect(followUpLine(s)).toBe("Cards from reviews: not recorded yet");
+    s.followUps = { share: 0.2, count: 2, of: 10 };
+    expect(followUpLine(s)).toBe("Cards from reviews: 2 of 10 (20%), queued as a follow-up to another card");
+  });
+});
+
+describe("better, worse or flat (T608)", () => {
+  const spec = (k: string) => TILES.find(t => t.key === k)!;
+  /** two releases of 10 cards each with `path` set to `a` then `b`; `partial` names it in the latest's partial list */
+  const pair = (path: string, a: number | null, b: number | null, o: { partial?: boolean; merged?: number } = {}) => {
+    const set = (s: MetricsSnapshot, v: number | null) => {
+      const keys = path.split("."), last = keys.pop()!;
+      let o2 = s as unknown as Record<string, unknown>;
+      for (const k of keys) o2 = (o2[k] ??= {}) as Record<string, unknown>;
+      o2[last] = v;
+      return s;
+    };
+    return [set(snap("v0.1.0"), a), set(snap("v0.2.0", { merged: o.merged, partial: o.partial ? [path.split(".")[0]!] : [] }), b)] as const;
+  };
+  const mark = (k: string, a: number | null, b: number | null, o?: { partial?: boolean; merged?: number }) => tilesOf([...pair(spec(k).path, a, b, o)]).find(t => t.key === k)!.mark;
+  // each figure kind: [key, before, after better, after worse, after flat]; down is good for all five key figures
+  const cases: [string, number, number, number, number][] = [
+    ["askToMain", 400, 340, 460, 390], // minutes, flat under 15
+    ["followUps", 0.2, 0.1, 0.3, 0.17], // a share, flat under 5 points
+    ["minutes", 2.7, 2.3, 3.1, 2.9], // flat under 0.25
+    ["breakages", 0.5, 0.4, 0.6, 0.54], // flat under 0.05: the designer's "+0.04" is flat
+    ["usd", 7, 6, 8, 7.4],
+    ["pmTurns", 60, 50, 70, 61],
+    ["tokens", 16e6, 12e6, 20e6, 16.5e6],
+    ["suite", 150, 130, 170, 145],
+  ];
+  for (const [k, before, better, worse, flat] of cases) {
+    it(`${k}: better down, worse up, flat under ${spec(k).flat}`, () => {
+      expect([mark(k, before, better), mark(k, before, worse), mark(k, before, flat), mark(k, before, before)]).toEqual(["better", "worse", "flat", "flat"]);
+    });
+  }
+  it("done to main (joined in from the events) is marked as the others: flat under 5 min", () => {
+    const rel = (version: string, minutes: number) => ({ version, recorded: true, minutes }) as LandedReply["releases"][number];
+    const at = (m: number) => tilesOf(withLanded([snap("v0.1.0"), snap("v0.2.0")], [rel("v0.1.0", 52), rel("v0.2.0", 52 + m)])).find(t => t.key === "doneToMain")!.mark;
+    expect([at(-14), at(8), at(-4)]).toEqual(["better", "worse", "flat"]);
+  });
+  it("none: the first release, a figure missing on either side, one named partial, a release under 3 cards", () => {
+    expect(tilesOf([pair("askToMain.medianMin", 400, 300)[1]]).find(t => t.key === "askToMain")!.mark).toBeNull();
+    expect(mark("askToMain", 400, null)).toBeNull();
+    expect(mark("minutes", Number.NaN, 2)).toBeNull();
+    // a median over some of the cards (askToMain in partial) keeps its words, but no mark
+    expect(mark("askToMain", 400, 300, { partial: true })).toBeNull();
+    expect(mark("minutes", 3, 2, { merged: 2 })).toBeNull();
+  });
+  it("merged cards and cards per day have no good direction: never marked", () => {
+    expect([spec("merged").flat, spec("cardsPerDay").flat]).toEqual([null, null]);
+    expect(mark("merged", 10, 20)).toBeNull();
+    expect(mark("cardsPerDay", 10, 4)).toBeNull();
+  });
+  it("draws a marked change with its arrow and its word, in levain's colour; an unmarked one plain", () => {
+    const list = [...pair("perCard.minutes", 2.7, 3.1)];
+    list[1]!.perCard.usd = 5.2; // flat against 5
+    const html = renderToStaticMarkup(createElement(Metrics, { list, completed: done([]) }));
+    expect(html).toMatch(/data-tile="minutes"[\s\S]*?<p data-change="true" data-mark="worse" class="[^"]*color-error-fg[^"]*"><span data-mark-word[^>]*><svg[^>]*lucide-arrow-up[\s\S]*?<\/svg><span class="[^"]*color-error-bg[^"]*">worse<\/span><\/span>\+0\.4 since v0\.1\.0<\/p>/);
+    expect(html).toMatch(/data-tile="usd"[\s\S]*?data-mark="flat"[^>]*><span data-mark-word[^>]*><svg[^>]*lucide-arrow-right[\s\S]*?<\/svg><span[^>]*>flat<\/span><\/span>\+\$0\.20 since v0\.1\.0<\/p>/);
+    expect(html).toMatch(/data-tile="merged"[\s\S]*?<p data-change="true" class="[^"]*">no change since v0\.1\.0<\/p>/);
+    expect(html).toMatch(/data-key-figures[\s\S]*data-tile="breakages"[\s\S]*data-supporting[\s\S]*data-tile="usd"/);
+  });
+});
+
 describe("the view, on the real snapshots", () => {
   const real = JSON.parse(fs.readFileSync(path.join(__dirname, "../board/e2e/fixture/metrics.json"), "utf8")) as MetricsSnapshot[];
   const lines = [{ id: "T163", text: "T163: the guard's refusal", release: "v0.11.0" }, { id: "T159", text: "T159: an old line", release: "v0.9.0" }] as DoneLine[];
@@ -272,7 +350,7 @@ describe("the view, on the real snapshots", () => {
     expect(html).toContain('data-metrics="v0.11.0"');
     const tiles = [...html.matchAll(/data-tile="([a-zA-Z]+)"[^>]*><p[^>]*>(.*?)<\/p>/g)].map(m => [m[1], m[2]!.replace(/<[^>]+>/g, "")]);
     const none = "not recorded yet";
-    expect(tiles).toEqual([["doneToMain", "reading…"], ["minutes", "2"], ["breakages", none], ["usd", "$4.74"], ["merged", "10"], ["cardsPerDay", none], ["pmTurns", none], ["tokens", none], ["suite", none]]); // T525: read after the first render
+    expect(tiles).toEqual([["askToMain", "6\u00a0h 23\u00a0min"], ["followUps", "20%"], ["doneToMain", "reading…"], ["minutes", "2"], ["breakages", none], ["usd", "$4.74"], ["merged", "10"], ["cardsPerDay", none], ["pmTurns", none], ["tokens", none], ["suite", none]]); // T525: read after the first render
     expect(html).toContain("+$0.98 since v0.10.0");
     expect(html).toMatch(/data-tile="breakages"[\s\S]*?<p data-change[^>]*>\u00a0<\/p>/);
     expect(html.match(/not recorded yet/g)).toHaveLength(7); // the five tiles once each, each area's incidents once
@@ -295,12 +373,18 @@ describe("the view, on the real snapshots", () => {
     expect(html).toMatch(/data-ledger="merges"[\s\S]*6 with · 0 against · 0 own/);
     expect(html).toMatch(/data-ledger="choices"[\s\S]*4 with · 1 against · 1 own/);
   });
+  it("says ask to main and the cards from reviews under the tiles (T607)", () => {
+    expect(html).toMatch(/data-key-figures[\s\S]*data-tile="breakages"[\s\S]*<p data-ask-line[^>]*>From ask to main: 6\u00a0h 23\u00a0min \(median\)[^<]*done to merged 1\u00a0h 15\u00a0min, each part its own median; time waiting on you or a release left out<\/p>/);
+    expect(html).toMatch(/<p data-follow-ups[^>]*>Cards from reviews: 2 of 10 \(20%\)[\s\S]*data-supporting/);
+  });
   it("says the two waits under the ledger (T605)", () => {
     expect(html).toMatch(/data-ledger="choices"[\s\S]*<p data-waits[^>]*>Your answer time: &lt;1\u00a0min \(median\) · from your go to main: 3\u00a0min \(median\)<\/p>/);
   });
-  it("runs on a fixture holding only what the screen reads (no cost, of you.* only the latest's two waits, no other card counts)", () => {
+  it("runs on a fixture holding only what the screen reads (no cost, of you.* only the latest's two waits, no other card counts, T607's two on the latest)", () => {
     for (const s of real) {
-      expect(Object.keys(s).filter(k => k !== "you").sort()).toEqual(["breakages", "cards", "cost", "ledger", "partial", "perCard", "to", "version"]);
+      // T607: the latest two carry ask to main and the follow-ups (synthetic: they predate them; T608 needs the one before to compare), whole
+      const t607 = real.slice(-2).includes(s) ? ["askToMain", "followUps"] : [];
+      expect(Object.keys(s).filter(k => k !== "you").sort()).toEqual([...t607, "breakages", "cards", "cost", "ledger", "partial", "perCard", "to", "version"].sort());
       expect(Object.keys(s.you ?? {}).sort()).toEqual(s === real.at(-1) ? ["answerMedianMin", "approvalToMainMin"] : []);
       expect(Object.keys(s.cards)).toEqual(["merged"]);
       expect(s.cost).toBeNull();
@@ -320,7 +404,7 @@ describe("the view, on the real snapshots", () => {
 describe("the suite's tile, on the real snapshots with suite backfilled (T340)", () => {
   // v0.1.0–v0.23.0, each one's suite from heavy-times.jsonl as `metrics backfill` fills it; v0.10.0 and v0.15.0–v0.17.0 had no run
   const real = JSON.parse(fs.readFileSync(path.join(__dirname, "../board/e2e/fixture/metrics-t340.json"), "utf8")) as MetricsSnapshot[];
-  const tileOf = (html: string) => html.match(/data-tile="suite"[\s\S]*?<\/svg>/)![0];
+  const tileOf = (html: string) => html.match(/data-tile="suite"[\s\S]*?data-spark[\s\S]*?<\/svg>/)![0];
   it("shows v0.23.0's average in minutes, its change, and a point per release in minutes", () => {
     const tile = tileOf(renderToStaticMarkup(createElement(Metrics, { list: real, completed: done([]) })));
     expect(tile).toMatch(/<p[^>]*>1\.2<\/p><p[^>]*>average test run \(min\)<\/p>/);

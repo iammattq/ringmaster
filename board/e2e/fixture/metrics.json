@@ -454,7 +454,19 @@
     ]
    }
   },
-  "cost": null
+  "cost": null,
+  "askToMain": {
+   "medianMin": 395,
+   "queueMin": 44,
+   "buildingMin": 250,
+   "landingMin": 80,
+   "of": 10
+  },
+  "followUps": {
+   "share": 0.18,
+   "count": 2,
+   "of": 11
+  }
  },
  {
   "version": "v0.11.0",
@@ -508,6 +520,18 @@
     ]
    }
   },
-  "cost": null
+  "cost": null,
+  "askToMain": {
+   "medianMin": 382.5,
+   "queueMin": 41,
+   "buildingMin": 236,
+   "landingMin": 74.5,
+   "of": 10
+  },
+  "followUps": {
+   "share": 0.2,
+   "count": 2,
+   "of": 10
+  }
  }
 ]

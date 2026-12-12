@@ -288,10 +288,12 @@ function commitBranch(p, slug, textFor, msg) {
 }
 /** Commits `files` ([{ rel, text }], paths in the repo) on `branch` (from main, or the branch where it is already
  *  with work main hasn't), without touching a checkout or the index. Returns { commit, sha, branch }: `commit` "" when
- *  the files are already this text there, `sha` "" when that is main itself. */
-function commitFiles(p, branch, files, msg) {
+ *  the files are already this text there, `sha` "" when that is main itself. `fromMain` (T590: release notes, whose
+ *  files are made whole each time): always from current main, so a branch made before another notes branch merged is
+ *  made again on top of it, never left to conflict with it. */
+function commitFiles(p, branch, files, msg, { fromMain = false } = {}) {
   // the branch, while it has work main hasn't; else main (a merged branch starts again from main)
-  const had = tryGit(p.project, "rev-parse", "--verify", "-q", `refs/heads/${branch}`);
+  const had = fromMain ? null : tryGit(p.project, "rev-parse", "--verify", "-q", `refs/heads/${branch}`);
   const main = git(p.project, "rev-parse", "main");
   const base = had && spawnSync("git", ["-C", p.project, "merge-base", "--is-ancestor", had, main]).status !== 0 ? had : main;
   const index = path.join(os.tmpdir(), `concept-index-${process.pid}-${Date.now()}`);
@@ -305,6 +307,9 @@ function commitFiles(p, branch, files, msg) {
     }
     const tree = run(["write-tree"]);
     if (tree === git(p.project, "rev-parse", `${base}^{tree}`)) return { commit: "", sha: base === main ? "" : base, branch };
+    // made from main again, and the branch is this very change on this main already: it stands, unmoved
+    const was = fromMain && tryGit(p.project, "rev-parse", "--verify", "-q", `refs/heads/${branch}`);
+    if (was && tryGit(p.project, "rev-parse", `${was}^{tree}`) === tree && tryGit(p.project, "rev-parse", `${was}^`) === main) return { commit: "", sha: was, branch };
     const c = run(["commit-tree", tree, "-p", base], msg + trailer(p));
     git(p.project, "update-ref", `refs/heads/${branch}`, c);
     return { commit: c.slice(0, 8), sha: c, branch };
@@ -489,7 +494,9 @@ export function saveNotes(p, files, { versions, msg }, deps = {}) {
   const now = deps.now ?? (() => new Date().toISOString());
   const branch = `release-notes/${versions.length === 1 ? versions[0] : "backfill"}`;
   const rels = files.map(f => `knowledge/releases/${f.name}`), paths = rels.map(r => path.join(p.project, r));
-  const r = commitFiles(p, branch, files.map((f, i) => ({ rel: rels[i], text: f.text })), msg);
+  // from current main (T590): the notes and the whole index are made again on it, so a branch left behind by another
+  // version's notes merging first doesn't conflict with them (an add/add on the index); its PR's checks run on the new head
+  const r = commitFiles(p, branch, files.map((f, i) => ({ rel: rels[i], text: f.text })), msg, { fromMain: true });
   if (!r.sha) return { mode: "public", files: paths, commit: "", lines: [`notes: already this text on main (${rels.length === 1 ? rels[0] : "knowledge/releases/"})`] };
   const file = path.join(p.data, "release-notes.json"), all = notesRecords(p.data);
   writeJson(file, { ...all, [branch]: { commit: r.sha, versions, at: now() } });

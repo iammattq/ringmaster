@@ -30,7 +30,7 @@ import { AgentDetails, agentOf, agentStatus, agentWord, AlarmFace, categoryMarke
 import { StatusIcon, StatusLabel } from './status';
 import { QueuedSections } from './columns';
 import { Switcher } from './Switcher';
-import { useProjectWipe } from './ProjectWipe';
+import { fabShown, fabStyle, useProjectWipe } from './ProjectWipe';
 import { Shape, ShapeContext } from './shape/Shape';
 import { ConceptDialog, conceptKey, slugOf, type ConceptTarget } from './shape/ConceptDialog';
 import { ReviewDialog, reviewKey } from './shape/ReviewDialog';
@@ -443,8 +443,12 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // a study's New task (T541, from its chat's bar): the + window opens on Task, the study's line in its draft
   const [preset, setPreset] = useState<Preset | undefined>(undefined);
   const newTask = (text: string) => setPreset(p => ({ text, n: (p?.n ?? 0) + 1 }));
+  // T621: the + hides while the board under it is gone (a switch's wipe-out, its loader, a wipe-in turned back), and
+  // comes back with the board wiping in (ProjectWipe.tsx fabShown/fabStyle); hidden, it's inert
   const addMenu = (
-    <AddMenu project={state.project.name} addTask={m.addTask} ask={m.ask} pm={pm} pmConfig={state.pmConfig} preset={preset} />
+    <div data-fab-wrap={fabShown(wipe.phase) ? 'shown' : 'hidden'} style={fabStyle(wipe.phase, !!reduce)} inert={!fabShown(wipe.phase) || undefined} aria-hidden={!fabShown(wipe.phase) || undefined}>
+      <AddMenu project={state.project.name} addTask={m.addTask} ask={m.ask} pm={pm} pmConfig={state.pmConfig} preset={preset} />
+    </div>
   );
   // the worker count (MP1) and default worker harness (T414): ends the In progress head, on the phone too (T109)
   const savePool = (size: number) => void board.act({ kind: 'pool', size }, s => ({ ...s, pool: size }));

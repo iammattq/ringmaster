@@ -84,7 +84,7 @@ describe("heavy's result file (T530)", () => {
 describe("the PC side's end line (T530)", () => {
   it("is written after the command's wait with the token, never exported to the command", () => {
     const l = runLines(["x"], 0, "tok123").join("\n");
-    expect(l).toContain(`printf '\\n%s %s rc=%s\\n' "ringmaster heavy: the job ended" "tok123" "$rc" >&2`);
+    expect(l).toContain(`printf '\\n%s %s rc=%s%s\\n' "ringmaster heavy: the job ended" "tok123" "$rc" "\${sig:+ sig=$sig}" >&2`);
     expect(l).not.toMatch(/export[^\n]*tok123/);
     expect(runLines(["x"], 0).join("\n")).not.toContain("the job ended");
   });

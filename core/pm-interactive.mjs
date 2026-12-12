@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HANDOFF, HARNESS, PROJECT, QUEUE, STATE, projectPaths } from "./paths.mjs";
 import { bellFile } from "./board/actions.mjs";
+import { BEAT_MS } from "./doorbell-check.mjs";
 import { pmFile, readRestart } from "./pm-restart.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
 import { currentVersion } from "./version.mjs";
@@ -104,7 +105,10 @@ export function startDoorbell({ harness = "agy", state = STATE, bell = bellFile(
 
   // Stamp doorbell.json so board health & restartRefusal see a live, up-to-date doorbell
   const ver = currentVersion(HARNESS) || harness;
-  writeJson(doorbellFile, { version: ver, live: true, harness, at: new Date().toISOString() });
+  // and its beat (T614), every BEAT_MS: the watchdog reads a beat gone stale as a doorbell that can't ring
+  const stamp = { version: ver, live: true, harness, at: new Date().toISOString() };
+  let beatAt = Date.now();
+  writeJson(doorbellFile, { ...stamp, beat: stamp.at });
 
   // Initialize offset to end of bell.jsonl on first ever start
   const saved = readJson(offsetFile, {});
@@ -207,6 +211,7 @@ export function startDoorbell({ harness = "agy", state = STATE, bell = bellFile(
 
   const tick = () => {
     try {
+      if (Date.now() - beatAt >= BEAT_MS) { beatAt = Date.now(); writeJson(doorbellFile, { ...stamp, beat: new Date(beatAt).toISOString() }); }
       pollBell();
       pollRestart();
       // 10-minute check-in when idle and nothing else queued, or sooner when one is asked for

@@ -240,10 +240,11 @@ describe("tool-guard", () => {
     expect(bash("pnpm test:all", "/tmp/claude-1000/rel-main-other")).toContain("No whole-suite");
   });
 
-  it("lets the PM start a reviewer on any model, and keeps its Bash to looking", () => {
+  it("lets the PM start a reviewer on any model; its Bash isn't read by its text (T596: its repo is compared at its stop)", () => {
     expect(hook({ tool_name: "Agent", tool_input: { subagent_type: "reviewer", model: "fable", description: "r" } })).toBe("");
     const rb = (command: string) => hook({ tool_name: "Bash", agent_type: "reviewer", tool_input: { command } });
-    for (const c of ["git diff main..HEAD", "git log --oneline -5", "cat a | grep b", "ls 2>/dev/null"]) expect(rb(c), c).toBe("");
-    for (const c of ["git commit -m x", "echo x > f", "sed -i s/a/b/ f", "cd x && rm f", "pnpm test test/a.test.ts"]) expect(rb(c), c).toContain("read-only");
+    for (const c of ["git diff main..HEAD", "git log --oneline -5", "cat a | grep b", "ls 2>/dev/null", "echo x > f", "sed -i s/a/b/ f"]) expect(rb(c), c).toBe("");
+    // the other checks still apply to it
+    expect(rb("pnpm test test/a.test.ts")).not.toBe("");
   });
 });

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { budgetOf, cardRefusal, cardState, limitOf, readRuns, refusal, resetTime, resetWords, summary } from "../core/codex.mjs";
+import { budgetOf, cardRefusal, cardState, limitOf, readGates, readRuns, refusal, resetTime, resetWords, startError, summary } from "../core/codex.mjs";
 import { bareCodex, setsPmEnv } from "../core/tool-guard.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -28,8 +28,8 @@ const runs = () => readRuns(path.join(repo, ".ringmaster"));
 const codex = (args: string[], extra: Record<string, string> = {}) => spawnSync("node", [CORE + "/codex.mjs", ...args], { env: env(extra), encoding: "utf8", cwd: repo });
 /** The stand-in prints `say` (to stderr, as codex exec prints its errors, or to stdout, the model's answer), after
  *  `sleep` seconds, and logs its arguments. */
-function codexSays(say: string, exit = 0, { to = "stderr", sleep = 0 }: { to?: "stderr" | "stdout"; sleep?: number } = {}) {
-  write(fake, `#!/bin/sh\necho "$@" >> "${dir}/args.log"\n${sleep ? `sleep ${sleep}\n` : ""}echo "working"\nprintf '%s\\n' ${JSON.stringify(say)}${to === "stderr" ? " >&2" : ""}\nexit ${exit}\n`);
+function codexSays(say: string, exit = 0, { to = "stderr", sleep = 0, silent = false }: { to?: "stderr" | "stdout"; sleep?: number; silent?: boolean } = {}) {
+  write(fake, `#!/bin/sh\necho "$@" >> "${dir}/args.log"\n${sleep ? `sleep ${sleep}\n` : ""}${silent ? "" : 'echo "working"\n'}printf '%s\\n' ${JSON.stringify(say)}${to === "stderr" ? " >&2" : ""}\nexit ${exit}\n`);
   fs.chmodSync(fake, 0o755);
 }
 
@@ -204,6 +204,64 @@ describe("ringmaster codex: the usage limit", () => {
     const s = summary({ runs: rows, gates: {}, tasks: data("tasks"), now: Date.parse("2026-11-25T17:00:00Z") });
     expect(s).toEqual({ cards: { T5: { used: 2, budget: 3 }, T6: { used: 0, budget: 3 } }, limit: { resetsAt: "2026-11-25T18:15:00+00:00", card: "T6" } });
     expect(summary({ runs: rows, gates: {}, tasks: data("tasks"), now: Date.parse("2026-11-25T19:00:00Z") }).limit).toBeUndefined();
+  });
+});
+
+describe("ringmaster codex: a failed start (T615)", () => {
+  const state = (card = "T5") => cardState(card, { runs: runs(), gates: {}, tasks: data("tasks") });
+  const MODEL = "ERROR: unexpected status 400 Bad Request: {\"detail\":\"The 'gpt-9' model is not supported when using Codex with a ChatGPT account.\"}";
+
+  it("a run that exits non-zero with nothing on stdout uses no run and leaves the gate at none", () => {
+    codexSays(MODEL, 1, { silent: true });
+    const r = codex(["T5", "--", "explore"]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("Codex failed at start (exit 1, nothing on stdout): " + MODEL);
+    expect(r.stderr).toContain("This run wasn't counted: T5 has used 0 of 3 Codex runs");
+    expect(r.stderr).not.toContain("Stop for the designer's pick");
+    expect(runs()[0]).toMatchObject({ card: "T5", exit: 1, limitHit: false, failedAtStart: true });
+    expect(state()).toMatchObject({ used: 0, gate: "none" });
+    // the next run starts without a go, and is the card's first
+    codexSays("done");
+    const again = codex(["T5", "--", "explore"]);
+    expect(again.status).toBe(0);
+    expect(again.stderr).toContain("T5 run 1 of 3");
+    expect(state()).toMatchObject({ used: 1, gate: "closed" });
+  });
+
+  it("a run that exits non-zero after printing output still counts: it did work", () => {
+    codexSays("ERROR: stream disconnected", 1);
+    const r = codex(["T5", "--", "explore"]);
+    expect(r.stdout).toContain("working");
+    expect(r.stderr).not.toContain("failed at start");
+    expect(runs()[0].failedAtStart).toBeUndefined();
+    expect(state()).toMatchObject({ used: 1, gate: "closed" });
+  });
+
+  it("a run that exits 0 with nothing on stdout still counts", () => {
+    codexSays("", 0, { silent: true });
+    expect(codex(["T5", "--", "explore"]).status).toBe(0);
+    expect(runs()[0].failedAtStart).toBeUndefined();
+    expect(state()).toMatchObject({ used: 1, gate: "closed" });
+  });
+
+  it("counts only the runs that did work, beside a limit hit and a failed start", () => {
+    codexSays("ERROR: You've hit your usage limit. Try again at Dec 1st, 2000 6:15 PM.", 1);
+    codex(["T5", "--", "a"]);
+    codexSays(MODEL, 1, { silent: true });
+    codex(["T5", "--", "b"]);
+    codexSays("done");
+    codex(["T5", "--", "c"]);
+    codex(["go", "T5"], { RINGMASTER_PM: "1" });
+    codexSays(MODEL, 2, { silent: true });
+    codex(["T5", "--", "d"]);
+    expect(runs().map(r => [!!r.limitHit, !!r.failedAtStart])).toEqual([[true, false], [false, true], [false, false], [false, true]]);
+    expect(cardState("T5", { runs: runs(), gates: readGates(path.join(repo, ".ringmaster")), tasks: data("tasks") })).toMatchObject({ used: 1, gate: "open" });
+    expect(summary({ runs: runs(), gates: {}, tasks: data("tasks"), now: Date.now() }).cards).toEqual({ T5: { used: 1, budget: 3 } });
+  });
+
+  it("names the reason from stderr's last line or two", () => {
+    expect(startError("OpenAI Codex v0.80\n--------\n\x1b[31mERROR\x1b[0m: model not offered\n\n")).toBe("-------- / ERROR: model not offered");
+    expect(startError("")).toBe("");
   });
 });
 

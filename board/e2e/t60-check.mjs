@@ -69,8 +69,8 @@ try {
         if (kind === 'after') results.push(`${(await p.evaluate(() => matchMedia('(pointer: coarse)').matches)) === phone ? 'PASS' : 'FAIL'} ${label} ${mode}: pointer is ${phone ? 'coarse' : 'fine'}`);
         await record('page', p.locator('body'));
 
-        // the add menu's New idea and New question (T259; were the Add idea and Ask a question dialogs)
-        if (phone) { await p.getByRole('button', { name: /^Ideas/ }).first().tap(); await pause(900); }
+        // the add menu's New idea and New question (T259; were the Add idea and Ask a question dialogs); the + is on every
+        // column, so no column is picked first (T590: the phone's Ideas column went with the old shape)
         await record('Add task', await openAdd(p, 'task', tap)); await closeAdd(p);
         await record('Ask a question', await openAdd(p, 'question', tap)); await closeAdd(p);
         // each stack card's dialog, with the stack fanned out (Show all) so every card can be tapped

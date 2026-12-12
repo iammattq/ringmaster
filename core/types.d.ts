@@ -717,6 +717,15 @@ export type MetricsSnapshot = {
   }
   /** v 3 (T461): merged cards per day of the window. Absent before v 3. */
   cardsPerDay?: number | null
+  /** Ask to main (T607): the median minutes from a card queued to its merge on main, and each part's median (queued to
+   *  taken, taken to the member's first done, done to merged), each its own median, the card's holds on the designer or
+   *  a release left out; `of` the cards it's over. Null (and "askToMain" in `partial`) before it was recorded or when a
+   *  merged card lacks an event; absent from a snapshot written before T607. */
+  askToMain?: { medianMin: number | null; queueMin: number | null; buildingMin: number | null; landingMin: number | null; of: number } | null
+  /** Follow-up share (T607): of the cards with a recorded take, how many were queued from another card's review
+   *  (`next add --from`). Null (and "followUps" in `partial`) before it was recorded or when a merged card has no
+   *  recorded take; absent before T607. */
+  followUps?: { share: number | null; count: number; of: number } | null
   /** Per category (T213): the merged cards, the designer's answers and minutes, and the repairs, by the card's category;
    *  "uncategorised" for cards with none. Absent from a snapshot before it. */
   categories?: Record<string, { merged: number | null; answered: number | null; minutes: number | null; repairs: number | null }>

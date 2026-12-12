@@ -7,29 +7,41 @@ import { minutes } from './landed-data';
 /** A release with fewer merged cards than this isn't compared, and its sparkline point is hollow (as the CLI's deltas). */
 export const SMALL = 3;
 
-export type TileKey = 'minutes' | 'breakages' | 'usd' | 'merged' | 'cardsPerDay' | 'pmTurns' | 'tokens' | 'suite' | 'doneToMain';
-/** `say`: a sparkline point's value in its tooltip, where the snapshot's unit isn't the tile's (the suite's secs). */
-export type TileSpec = { key: TileKey; label: string; path: string; downIsGood: boolean; format: (n: number) => string; say?: (n: number) => string };
+export type TileKey = 'askToMain' | 'followUps' | 'minutes' | 'breakages' | 'usd' | 'merged' | 'cardsPerDay' | 'pmTurns' | 'tokens' | 'suite' | 'doneToMain';
+/** `say`: a sparkline point's value in its tooltip, where the snapshot's unit isn't the tile's (the suite's secs).
+ *  `flat` (T608): the smallest change that means something, in the snapshot's own unit; a change under it is marked
+ *  flat. Null: the figure has no good direction (merged cards, cards per day), its change is never marked. */
+export type TileSpec = { key: TileKey; label: string; path: string; downIsGood: boolean; flat: number | null; format: (n: number) => string; say?: (n: number) => string };
 
 const trim = (n: number, places: number) => String(Number(n.toFixed(places)));
 /** Tokens as "1.2M" / "340k" / "900". */
 export const kTok = (n: number) => (n >= 1e6 ? `${trim(n / 1e6, 1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(Math.round(n)));
-/** The tiles: T525's done to main first, then in the plan's order: your minutes per card, breakages per card, $ per card, merged cards; T461's cards per
- *  day, the PM's own turns per card and tokens per card (PM and members, every prompt token read and output); then the
- *  whole suite's average time on the PC (T340), kept in secs, shown in minutes to one place. A snapshot before v 3 has
- *  no T461 field: its tile reads "not recorded yet". */
+const pct = (n: number) => `${Math.round(n * 100)}%`;
+/** The tiles (T608): the key five the designer steers by first, in KEY's order (T607's ask to main and follow-up share,
+ *  T525's done to main, your minutes per card, breakages per card), then the supporting ones in the plan's order: $ per
+ *  card, merged cards; T461's cards per day, the PM's own turns per card and tokens per card (PM and members, every prompt
+ *  token read and output); then the whole suite's average time on the PC (T340), kept in secs, shown in minutes to one
+ *  place. A snapshot before v 3 has no T461 field, one before T607 no ask to main or follow-ups: those read "not recorded
+ *  yet". Each `flat` is the report's (T608): about a tenth of a usual release's value, or one card's worth. */
 export const TILES: TileSpec[] = [
-  // T525: the testing redesign's headline number leads; not in the snapshot: joined in from GET /api/landed by withLanded
-  { key: 'doneToMain', label: 'done to main (median)', path: 'doneToMain.minutes', downIsGood: true, format: minutes, say: minutes },
-  { key: 'minutes', label: 'your minutes per card', path: 'perCard.minutes', downIsGood: true, format: n => trim(n, 1) },
-  { key: 'breakages', label: 'breakages per card', path: 'perCard.breakages', downIsGood: true, format: n => trim(n, 2) },
-  { key: 'usd', label: '$ per card', path: 'perCard.usd', downIsGood: true, format: n => '$' + n.toFixed(2) },
-  { key: 'merged', label: 'merged cards', path: 'cards.merged', downIsGood: false, format: n => String(n) },
-  { key: 'cardsPerDay', label: 'cards per day', path: 'cardsPerDay', downIsGood: false, format: n => trim(n, 1) },
-  { key: 'pmTurns', label: 'PM turns per card', path: 'perCard.pmTurns', downIsGood: true, format: n => trim(n, 1) },
-  { key: 'tokens', label: 'tokens per card', path: 'perCard.tokens.total', downIsGood: true, format: kTok },
-  { key: 'suite', label: 'average test run (min)', path: 'suite.avgSecs', downIsGood: true, format: n => (n / 60).toFixed(1), say: n => `${(n / 60).toFixed(1)} min` },
+  // T607: queued to main, its median, minutes; a usual release's is hours, so under 15 min is noise
+  { key: 'askToMain', label: 'ask to main (median)', path: 'askToMain.medianMin', downIsGood: true, flat: 15, format: minutes, say: minutes },
+  // T607: the share of cards queued from another card's review; fewer is better (reviews made less work); one card in 20 is 5 points
+  { key: 'followUps', label: 'cards from reviews', path: 'followUps.share', downIsGood: true, flat: 0.05, format: pct, say: pct },
+  // T525: not in the snapshot: joined in from GET /api/landed by withLanded; tens of minutes, so under 5 min is noise
+  { key: 'doneToMain', label: 'done to main (median)', path: 'doneToMain.minutes', downIsGood: true, flat: 5, format: minutes, say: minutes },
+  { key: 'minutes', label: 'your minutes per card', path: 'perCard.minutes', downIsGood: true, flat: 0.25, format: n => trim(n, 1) },
+  // one breakage over 20 cards is 0.05: anything less isn't a breakage's worth
+  { key: 'breakages', label: 'breakages per card', path: 'perCard.breakages', downIsGood: true, flat: 0.05, format: n => trim(n, 2) },
+  { key: 'usd', label: '$ per card', path: 'perCard.usd', downIsGood: true, flat: 0.5, format: n => '$' + n.toFixed(2) },
+  { key: 'merged', label: 'merged cards', path: 'cards.merged', downIsGood: false, flat: null, format: n => String(n) },
+  { key: 'cardsPerDay', label: 'cards per day', path: 'cardsPerDay', downIsGood: false, flat: null, format: n => trim(n, 1) },
+  { key: 'pmTurns', label: 'PM turns per card', path: 'perCard.pmTurns', downIsGood: true, flat: 2, format: n => trim(n, 1) },
+  { key: 'tokens', label: 'tokens per card', path: 'perCard.tokens.total', downIsGood: true, flat: 1e6, format: kTok },
+  { key: 'suite', label: 'average test run (min)', path: 'suite.avgSecs', downIsGood: true, flat: 10, format: n => (n / 60).toFixed(1), say: n => `${(n / 60).toFixed(1)} min` },
 ];
+/** The key figures (D-keymetrics): the five the designer steers by, set apart at the top of the release. */
+export const KEY: TileKey[] = ['askToMain', 'followUps', 'doneToMain', 'minutes', 'breakages'];
 
 /** A snapshot with its release's done to main (T525), read live from the project's events, not written at the tag. */
 export type WithLanded = MetricsSnapshot & { doneToMain?: { minutes: number | null } };
@@ -71,7 +83,19 @@ export function changeOf(now: MetricsSnapshot, prev: MetricsSnapshot | undefined
   return { by, better: by === 0 ? null : spec.downIsGood ? by < 0 : by > 0, against: prev.version };
 }
 
-export type Tile = TileSpec & { value: number | null; change: Change; points: Point[] };
+/** A change's mark (T608): better or worse by the figure's direction, flat under its threshold. */
+export type Mark = 'better' | 'worse' | 'flat';
+
+/** `change`'s mark: none when the figure has no good direction, the change has none (first, partial, small), or either
+ *  release names the figure in its partial list (a median over some of the cards isn't steered by); flat when the
+ *  change is under the figure's threshold, or too small to show at its places. */
+export function markOf(change: Change, spec: Pick<TileSpec, 'path' | 'flat' | 'format'>, now: MetricsSnapshot | undefined, prev: MetricsSnapshot | undefined): Mark | null {
+  if (spec.flat === null || 'none' in change || !now || !prev || isPartial(now, spec.path) || isPartial(prev, spec.path)) return null;
+  if (Math.abs(change.by) < spec.flat || spec.format(Math.abs(change.by)) === spec.format(0)) return 'flat';
+  return change.better ? 'better' : 'worse';
+}
+
+export type Tile = TileSpec & { value: number | null; change: Change; mark: Mark | null; points: Point[] };
 
 /** A sparkline point per release, oldest first: its value (null: partial, the line bridges it dashed), hollow when the
  *  release had under SMALL merged cards. */
@@ -80,15 +104,13 @@ export type Point = { version: string; value: number | null; hollow: boolean };
 export const pointsOf = (list: MetricsSnapshot[], path: string): Point[] =>
   list.map(s => ({ version: s.version, value: valueAt(s, path), hollow: small(s) }));
 
-/** The latest release's tiles, each with its change since the release before and its sparkline. */
+/** The latest release's tiles, each with its change since the release before, that change's mark and its sparkline. */
 export function tilesOf(list: MetricsSnapshot[]): Tile[] {
   const now = list.at(-1), prev = list.at(-2);
-  return TILES.map(spec => ({
-    ...spec,
-    value: now ? valueAt(now, spec.path) : null,
-    change: now ? changeOf(now, prev, spec) : { none: 'first' },
-    points: pointsOf(list, spec.path),
-  }));
+  return TILES.map(spec => {
+    const change: Change = now ? changeOf(now, prev, spec) : { none: 'first' };
+    return { ...spec, value: now ? valueAt(now, spec.path) : null, change, mark: markOf(change, spec, now, prev), points: pointsOf(list, spec.path) };
+  });
 }
 
 /** What a tile without a value says in its place. */
@@ -192,3 +214,21 @@ const waitWords = (m: number | null | undefined) => (typeof m !== 'number' || !N
  *  go to main (your answer to its landing), each a median, "not recorded yet" when the snapshot has none. */
 export const waitsLine = (s: MetricsSnapshot | undefined) =>
   `Your answer time: ${waitWords(s?.you?.answerMedianMin)} · from your go to main: ${waitWords(s?.you?.approvalToMainMin)}`;
+
+const partWords = (m: number | null) => (typeof m !== 'number' || !Number.isFinite(m) ? '–' : m < 1 ? `<1${NB}min` : minutes(m));
+/** Ask to main in words (T607), one line: the median from queued to main, then its three parts, each its own median
+ *  (so they needn't add up); time waiting on your answer or a release is left out of each, said once. "not recorded
+ *  yet" when the snapshot has none (before it was recorded, or a card missing a step). The last part is "done to
+ *  merged", not "done to main": that's the tile's name for another figure (T605). */
+export function askLine(s: MetricsSnapshot | undefined): string {
+  const a = s?.askToMain;
+  if (!a || a.medianMin === null) return `From ask to main: ${NOT_RECORDED}`;
+  return `From ask to main: ${partWords(a.medianMin)} (median) · waiting in the queue ${partWords(a.queueMin)}, building ${partWords(a.buildingMin)}, done to merged ${partWords(a.landingMin)}, each part its own median; time waiting on you or a release left out`;
+}
+/** The follow-up share in words (T607): how many of the release's cards came from reviewing another card. */
+export function followUpLine(s: MetricsSnapshot | undefined): string {
+  const f = s?.followUps;
+  if (!f || f.share === null) return `Cards from reviews: ${NOT_RECORDED}`;
+  return `Cards from reviews: ${f.count} of ${f.of} (${Math.round(f.share * 100)}%), queued as a follow-up to another card`;
+}
+

@@ -161,13 +161,19 @@ const titleWords = bareTitle.match(/\p{L}[\p{L}'’-]*/gu) ?? [];
 if (titleWords.length < 3 && /(?<![\p{L}\d.])\d+(?![\p{L}\d])/u.test(bareTitle)) { console.error(`${item.id} not added: its title, "${item.title}", is a code name ("${bareTitle.replace(/[\s?:()·,]+/g, " ").trim()}") once its codes and "Merge" are gone. The designer reads the title first: say what the work is or does ("Merge: the Mac build signs in offline (T290)")`); process.exit(1); }
 // T223: the team's own words, refused in what the designer reads (whole words, any case)
 // T239 (PM review v0.16.0, finding 3): "trust bypassed" in a rec; the rest are the same kind of word
-const INTERNAL = ["harness card", "H card", "tier", "look gate", "decide item", "Stop guard", "doorbell", "trust", "bypass", "hook", "guard", "worktree"];
+// T596: each with a word to say instead, named in the refusal
+const INTERNAL = {
+  "harness card": "a change to how I work", "H card": "a change to how I work", tier: "size", "look gate": "your look at the pictures",
+  "decide item": "question", "Stop guard": "the check when I stop", doorbell: "the notice that wakes me", trust: "allowed",
+  bypass: "skip", hook: "the check that runs before each of my commands", guard: "the check that runs before each of my commands",
+  worktree: "the member's copy of the code",
+};
 const shown = [item.title, item.q, item.rec, ...(Array.isArray(item.options) ? item.options : [item.options])]
   .map(x => (typeof x === "string" ? x : x === undefined ? "" : JSON.stringify(x))).join("\n");
-const internal = INTERNAL.filter(w => new RegExp(`\\b${w.replace(/ /g, "\\s+")}\\b`, "i").test(shown));
+const internal = Object.keys(INTERNAL).filter(w => new RegExp(`\\b${w.replace(/ /g, "\\s+")}\\b`, "i").test(shown));
 if (internal.length) {
   const said = internal.map(w => `"${w}"`), list = said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said.at(-1)}` : said[0];
-  console.error(`${item.id} not added: it says ${list}, the team's own ${internal.length > 1 ? "words" : "word"}, which the designer doesn't know. Put ${internal.length > 1 ? "them" : "it"} in plain words (what the work is or does) in the title, q, options and rec.`);
+  console.error(`${item.id} not added: it says ${list}, the team's own ${internal.length > 1 ? "words" : "word"}, which the designer doesn't know. Put ${internal.length > 1 ? "them" : "it"} in plain words (what the work is or does) in the title, q, options and rec: ${internal.map(w => `for "${w}", say "${INTERNAL[w]}"`).join("; ")}.`);
   process.exit(1);
 }
 // T245 (PM review v0.17.0, finding 1: "at most $75" read as the price): a "$" limit never stands alone in what the designer reads.

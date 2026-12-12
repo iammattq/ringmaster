@@ -882,7 +882,10 @@ export const guardLines = () => [
  *  another process's by then); its trap says so and exits LIMIT, so the EXIT trap stops the command's group (and the timer, on any end)
  *  and the slot's lock goes with the script. */
 export const runLines = (cmd, limit = 0, token = "") => [
-  `( for n in $locks \${hin:-}; do eval "exec $n>&-"; done; export RINGMASTER_HEAVY_TAG="$tag"; exec setsid ${cmd.map(q).join(" ")} ) </dev/null & job=$!`,
+  // with perl there (T590), the command runs under SIG_WAIT, which says in $sigf when a signal ended it: bash's own
+  // wait gives 143 both for `exit 143` and for a SIGTERM, and only the second is a run that didn't run to its end
+  ...(token ? ['sigf=; if command -v perl >/dev/null 2>&1; then sigf=$(mktemp); fi'] : []),
+  `( for n in $locks \${hin:-}; do eval "exec $n>&-"; done; export RINGMASTER_HEAVY_TAG="$tag"; ${token ? `if [ -n "$sigf" ]; then exec setsid perl -e ${q(SIG_WAIT)} "$sigf" ${cmd.map(q).join(" ")}; fi; ` : ""}exec setsid ${cmd.map(q).join(" ")} ) </dev/null & job=$!`,
   'for i in ${mine:-}; do echo "$jobid $$ ${mest:-} $job" > "$d/$i.job"; done',
   ...(limit > 0 ? [
     `trap 'echo "ringmaster heavy: the job ran past its limit (${minWords(limit)}); stopping it" >&2; exit ${LIMIT}' USR1`,
@@ -893,10 +896,26 @@ export const runLines = (cmd, limit = 0, token = "") => [
   ...(limit > 0 ? ["trap '' USR1"] : []),
   // the command ran to its end (T530): the line with this run's token, which only this script's text holds (never exported)
   // on a line of its own: printf's leading newline ends a last stderr write that had none, or the mark would be glued to it
-  ...(token ? [`printf '\\n%s %s rc=%s\\n' "${JOB_END_MARK}" "${token}" "$rc" >&2`] : []),
+  // and, when a signal ended it, which one (T590: " sig=TERM"): the laptop counts that run as not run to its end
+  ...(token ? [
+    'sig=; if [ -n "${sigf:-}" ]; then [ ! -s "$sigf" ] || sig=$(kill -l "$(cat "$sigf")" 2>/dev/null || cat "$sigf"); rm -f "$sigf"; fi',
+    `printf '\\n%s %s rc=%s%s\\n' "${JOB_END_MARK}" "${token}" "$rc" "\${sig:+ sig=$sig}" >&2`,
+  ] : []),
   "stopjob",
   'exit "$rc"',
 ];
+
+/** The command's parent on the PC (T590), run as `perl -e SIG_WAIT <file> <command…>`: it ignores the stop signals
+ *  itself (the command keeps the default ones), waits for the command and exits with its code, 128 + the signal's
+ *  number when a signal ended it, after writing that number to <file>. A command it can't start is 127 (not found) or
+ *  126, as the shell's exec. */
+export const SIG_WAIT = [
+  "my $f = shift; my @s = qw(INT TERM HUP QUIT); $SIG{$_} = 'IGNORE' for @s;",
+  "my $p = fork; if (!defined $p) { print STDERR \"ringmaster heavy: couldn't start the command: $!\\n\"; exit 126 }",
+  "if (!$p) { $SIG{$_} = 'DEFAULT' for @s; exec { $ARGV[0] } @ARGV; print STDERR \"ringmaster heavy: $ARGV[0]: $!\\n\"; exit($!{ENOENT} ? 127 : 126) }",
+  "1 while waitpid($p, 0) < 0 && $!{EINTR};",
+  "my $w = $?; if ($w & 127) { if (open(my $h, '>', $f)) { print $h ($w & 127); close $h } exit 128 + ($w & 127) } exit($w >> 8);",
+].join(" ");
 
 /** The line the PC side writes once the command has ended by itself (T530), with the run's token (endToken: made by
  *  heavy, written into the script's text, never exported, so a test's output won't hold it by chance; a command set on
@@ -908,10 +927,19 @@ export const endToken = () => crypto.randomBytes(12).toString("hex");
  *  The last one counts. */
 export function pcEnded(text, token) {
   if (!token) return null;
-  const re = new RegExp(`^${JOB_END_MARK} ${token} rc=(\\d+)$`, "gm");
+  const re = new RegExp(`^${JOB_END_MARK} ${token} rc=(\\d+)(?: sig=\\w+)?$`, "gm");
   let m, rc = null;
   while ((m = re.exec(text))) rc = Number(m[1]);
   return rc;
+}
+/** The signal that ended the command, by the PC side's end line for `token` in `text` ("TERM"), or null: it ended by
+ *  itself, or no end line (T590). The last line counts, as pcEnded's. */
+export function pcSignal(text, token) {
+  if (!token) return null;
+  const re = new RegExp(`^${JOB_END_MARK} ${token} rc=\\d+(?: sig=(\\w+))?$`, "gm");
+  let m, sig = null;
+  while ((m = re.exec(text))) sig = m[1] ?? null;
+  return sig;
 }
 
 /** The line the PC side writes right before the command starts (T493 round 2): the laptop stops watching for marks
@@ -1072,9 +1100,19 @@ function run(bin, args, { onMarks, onEnd, ...opts } = {}) {
     }
     if (onEnd && c.stderr) c.stderr.on("data", (b) => onEnd(b.toString("utf8")));
     c.on("error", (e) => { if (running === c) running = null; lastEnd = { error: e.message }; console.error(`ringmaster heavy: ${bin}: ${e.message}`); resolve(127); });
-    c.on("exit", (code, sig) => { if (running === c) running = null; lastEnd = { code, sig }; resolve(code ?? (sig ? 128 + (os.constants.signals[sig] ?? 0) : 1)); });
+    // settled once its piped stderr has ended too (T590): `exit` can come before the last of it is read, and the PC
+    // side's end line is in that last of it. A stream something else still holds open is waited for STDERR_GRACE_MS
+    const done = (code, sig) => { if (running === c) running = null; lastEnd = { code, sig }; resolve(code ?? (sig ? 128 + (os.constants.signals[sig] ?? 0) : 1)); };
+    c.on("exit", (code, sig) => {
+      if (!c.stderr || c.stderr.readableEnded || c.stderr.destroyed) return done(code, sig);
+      const t = setTimeout(() => done(code, sig), STDERR_GRACE_MS);
+      const end = () => { clearTimeout(t); done(code, sig); };
+      c.stderr.once("end", end); c.stderr.once("close", end);
+    });
   });
 }
+/** How long run() waits past a child's exit for its piped stderr to end (T590). */
+const STDERR_GRACE_MS = 2000;
 
 /** A feed for a stream's text in chunks (T493): calls each [text, fn] pair's fn once, at the first whole line holding
  *  its text, in the order the lines come; stops for good at a line holding `stop` (JOB_START_MARK: what follows is the
@@ -1138,13 +1176,13 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   const link = linkOpts(spawnSync(sshBin(), ["-G", host()], { encoding: "utf8" }).stdout ?? "");
   pcLinkAt = Date.now();
   // the PC side's end line (JOB_END_MARK with this run's token): the command ran to its end there
-  let errTail = "", endRc = null, taken = false;
+  let errTail = "", endRc = null, endSig = null, taken = false;
   let code = await run(sshBin(), [...SSH_OPTS, ...link, "-E", sshLog, host(), "bash -c " + q(script)], { stdio: ["pipe", "inherit", "pipe"], onMarks: [
     [PC_SLOT_MARK, () => { pcSlotAt = Date.now(); taken = true; }],
     [QUIET_WAIT_MARK, () => { pcQuietAt = Date.now(); }],
     ...QUIET_END_MARKS.map((m) => [m, () => { pcQuietEnd ??= Date.now(); }]),
     [BENCH_BUSY_MARK, () => { benchBusy = true; }],
-  ], onEnd: (t) => { errTail = (errTail + t).slice(-8192); const rc = pcEnded(errTail, token); if (rc !== null) endRc = rc; } });
+  ], onEnd: (t) => { errTail = (errTail + t).slice(-8192); const rc = pcEnded(errTail, token); if (rc !== null) { endRc = rc; endSig = pcSignal(errTail, token); } } });
   let said = "";
   try { said = fs.readFileSync(sshLog, "utf8"); } catch {}
   rm(sshLog);
@@ -1168,7 +1206,9 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   }
   // ran to its end only on the PC side's end line with the exit ssh brought back (T530); anything else (a step before
   // the command failed, the script was killed, the link broke in a way ssh didn't name) didn't
-  if (endRc === code) ranTo(code, "pc");
+  // a signal that ended it there (T590) is a run that didn't run to its end, as on the laptop; its own `exit 143` ran
+  if (endRc === code && endSig) notRun(`the command was ended by SIG${endSig} on the PC`, true);
+  else if (endRc === code) ranTo(code, "pc");
   else notRun(endRc === null ? `the PC side ended (exit ${code}) without the command's end: a step before it failed (the checkout or the install), or the job was ended there` : `the PC side said the command ended ${endRc}, but it exited ${code}`, taken);
   if (out) {
     fs.mkdirSync(out.local, { recursive: true });

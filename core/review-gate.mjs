@@ -90,10 +90,26 @@ export function approval(card, { why = "review", config = {}, queue, answers, le
   return { ok: true, id: latest.id };
 }
 
-/** The review's blocking findings: { findings: [what], fixes: [what to do] }, or { pass: true } for a review that sends
- *  nothing back. */
-export function readReview(text) {
+/**
+ * The latest round of a review file (T616): a file the reviewer answered several times (a recheck appended below the
+ * first review) is read by its last round only, so round 1's "Defects: none" can't pass round 2's list, nor its list come
+ * back after a later pass. A round's verdict comes before its Defects list (playbook/reviewer.md), so the latest round
+ * reads from the last "Defects:" line, or from the last "Verdict:" line when one follows it (a round with no Defects
+ * line, read by its Verdict: a pass passes, anything else has no list). A file with at most one of each is one round,
+ * read whole, as before.
+ */
+export function latestRound(text) {
   const t = String(text ?? "").replace(/\r/g, "");
+  const starts = (re) => [...t.matchAll(re)].map(m => m.index);
+  const defects = starts(/^[ \t]*Defects:/gim), verdicts = starts(/^[ \t]*Verdict:/gim);
+  if (defects.length <= 1 && verdicts.length <= 1) return t;
+  return t.slice(Math.max(defects.at(-1) ?? -1, verdicts.at(-1) ?? -1));
+}
+
+/** The review's blocking findings, by its latest round (latestRound): { findings: [what], fixes: [what to do] }, or
+ *  { pass: true } for a review that sends nothing back. */
+export function readReview(text) {
+  const t = latestRound(text);
   const defects = /^\s*Defects:[ \t]*(.*)$/im.exec(t);
   if (defects && /^none\b/i.test(defects[1].trim())) return { pass: true };
   if (!defects && /^\s*Verdict:\s*pass\b/im.test(t)) return { pass: true };
@@ -125,10 +141,11 @@ const markIn = (s) => (s.includes("**") ? "**" : /(?:^|\s)(#{1,6})\s/.exec(s)?.[
  * lines] } (a passing review is ok, with none: main refuses it for having nothing to send back), or { why, line } naming
  * the first line that isn't, with its reason (a short label the dry run counts by). Each Defects item (continuation
  * lines joined, as readReview reads them) must be
- * "<where>: <problem> → <fix>", problem and fix together at most MAX_FINDING characters, with no markdown marks.
+ * "<where>: <problem> → <fix>", problem and fix together at most MAX_FINDING characters, with no markdown marks. A file
+ * of several rounds is checked by its latest (latestRound, T616).
  */
 export function reviewShape(text) {
-  const t = String(text ?? "").replace(/\r/g, "");
+  const t = latestRound(text);
   const defects = /^\s*Defects:[ \t]*(.*)$/im.exec(t);
   if (defects && /^none\b/i.test(defects[1].trim())) return { ok: true, visible: [] };
   if (!defects) return /^\s*Verdict:\s*pass\b/im.test(t) ? { ok: true, visible: [] }

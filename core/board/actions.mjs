@@ -324,13 +324,13 @@ const ring = (p, line) => ({
  *  member's question or blocker the PM hasn't answered (it would be lost in the restart). */
 export function restartRefusal(p) {
   const state = stateFor(p.name);
+  // first: the watchdog's restart (T614) runs on a PM that is down or has no doorbell
+  if (restartRunning(readRestart(state))) return "A restart is already running";
   const v = pmVitals(p);
   if (!v || v.state === "down") return "The PM isn't running: start it with ringmaster pm";
   const bell = doorbellStatus(state);
   if (!bell.version) return "The PM's doorbell isn't running, so the board can't restart it: restart the PM in its window (ringmaster pm --continue)";
   if (bell.behind) return "The PM's doorbell is older than this board and can't restart it: restart the PM in its window once (ringmaster pm --continue)";
-  const r = readRestart(state);
-  if (restartRunning(r)) return "A restart is already running";
   const open = openAsks(p);
   if (open.length) {
     const a = open[0], more = open.length > 1 ? ` (and ${open.length - 1} more)` : "";

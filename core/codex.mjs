@@ -13,7 +13,10 @@
 //     the designer has picked from what the first run explored). One go opens the rest of the budget;
 //   - the limit: a run that fails (non-zero exit) with Codex's usage-limit message on stderr ("You've hit your usage limit â€¦ try again at
 //     6:15 PM.") is logged with that reset time (local), the member is told to stop and report, and every card's run is
-//     refused until the time passes (the limit is the account's, not the card's). A run that hit the limit used no budget.
+//     refused until the time passes (the limit is the account's, not the card's). A run that hit the limit used no budget;
+//   - a failed start (T615, D-codexfail): a run that exits non-zero having printed nothing on stdout (e.g. the model in
+//     ~/.codex/config.toml isn't offered on the account) is logged `failedAtStart: true`, used no budget either and
+//     leaves the gate as it was; the member is told the reason (stderr's last lines). Non-zero after output still counts.
 // The tool guard (core/tool-guard.mjs) refuses a bare `codex exec` / `codex e` in any session, naming this command.
 //
 //   ringmaster codex go <card>        the PM's: open the card's gate (refused outside the PM's session)
@@ -60,7 +63,7 @@ export function readRuns(data = DATA) {
   // by a later line ({run, finished, exit, limitHit, resetsAt}); one never finished (killed) still counts as used
   const out = [], byId = new Map();
   for (const l of lines) {
-    if (l.finished && byId.has(l.run)) { const r = byId.get(l.run); delete r.state; Object.assign(r, { exit: l.exit, limitHit: l.limitHit, resetsAt: l.resetsAt }, l.outcome ? { outcome: l.outcome } : {}); continue; }
+    if (l.finished && byId.has(l.run)) { const r = byId.get(l.run); delete r.state; Object.assign(r, { exit: l.exit, limitHit: l.limitHit, resetsAt: l.resetsAt }, l.failedAtStart ? { failedAtStart: true } : {}, l.outcome ? { outcome: l.outcome } : {}); continue; }
     if (l.finished) continue;
     const r = { ...l };
     if (r.run) byId.set(r.run, r);
@@ -108,10 +111,13 @@ export function limitHolds(runs, now = Date.now()) {
   return hit?.resetsAt && Date.parse(hit.resetsAt) > now ? hit : null;
 }
 
+/** Whether a run used budget: not one that hit the limit, nor one that failed at start (T615). */
+export const spent = (r) => !r.limitHit && !r.failedAtStart;
+
 /** A card's state: { used, budget, effort, from, gate: "none" | "closed" | "open", lastLimit }. Runs that hit the limit
- *  don't count as used. */
+ *  or failed at start don't count as used. */
 export function cardState(card, { runs = readRuns(), gates = readGates(), tasks = TASKS } = {}) {
-  const mine = runs.filter(r => r.card === card), used = mine.filter(r => !r.limitHit).length, b = budgetOf(card, tasks);
+  const mine = runs.filter(r => r.card === card), used = mine.filter(spent).length, b = budgetOf(card, tasks);
   const gate = used === 0 ? "none" : gates[card] ? "open" : "closed";
   return { used, budget: b.runs, effort: b.effort, from: b.from, gate, lastLimit: [...mine].reverse().find(r => r.limitHit) ?? null };
 }
@@ -249,7 +255,7 @@ export function imagePlan(card, brief, opts, args, { runs = readRuns(), ledger =
   if (fs.existsSync(out)) return no(`--out ${opts.out} exists already: name a new file, so each round's picture stays on record`);
   if (opts.edit !== undefined && opts.fresh !== undefined) return no("--edit and --fresh together: a run edits the closest picture, or (with a reason) starts fresh, not both");
   if (opts.fresh !== undefined && !String(opts.fresh).trim()) return no('--fresh needs its reason: --fresh "<why the composition can\'t take the edit, or the designer\'s new direction>"');
-  const earlier = runs.filter(r => r.card === card && !r.limitHit);
+  const earlier = runs.filter(r => r.card === card && spent(r));
   let edit;
   if (opts.edit !== undefined) {
     edit = path.resolve(cwd, opts.edit);
@@ -281,16 +287,17 @@ function member() {
 }
 
 /** Runs codex exec, its output streamed through; the last 64 KB of its stderr is kept for the limit check (Codex prints
- *  its errors there; stdout carries the model's answer, which may say anything). */
+ *  its errors there; stdout carries the model's answer, which may say anything). `printed`: whether anything came on
+ *  stdout (T615: a run that fails having printed nothing failed at start). */
 function runCodex(effort, args, { stdin = "inherit" } = {}) {
   return new Promise((resolve) => {
     const bin = process.env.CODEX_BIN || "codex";
     const child = spawn(bin, ["exec", "-c", `model_reasoning_effort=${effort}`, ...args], { stdio: [stdin, "pipe", "pipe"] });
-    let stderr = "";
-    child.stdout.on("data", (chunk) => process.stdout.write(chunk));
+    let stderr = "", printed = false;
+    child.stdout.on("data", (chunk) => { if (chunk.length) printed = true; process.stdout.write(chunk); });
     child.stderr.on("data", (chunk) => { process.stderr.write(chunk); stderr = (stderr + chunk.toString()).slice(-65536); });
-    child.on("error", (e) => { process.stderr.write(`ringmaster codex: couldn't start ${bin}: ${e.message}\n`); resolve({ exit: 127, stderr }); });
-    child.on("close", (code, signal) => resolve({ exit: code ?? (signal ? 128 : 1), stderr }));
+    child.on("error", (e) => { process.stderr.write(`ringmaster codex: couldn't start ${bin}: ${e.message}\n`); resolve({ exit: 127, stderr, printed }); });
+    child.on("close", (code, signal) => resolve({ exit: code ?? (signal ? 128 : 1), stderr, printed }));
   });
 }
 
@@ -304,7 +311,7 @@ const IMAGE_USAGE = "usage on an image card: ringmaster codex <card> [--effort â
  * the newest picture a run made, with its inputs.
  */
 export function imageMetrics(card, { runs = readRuns(), ledger = LEDGER, data = DATA } = {}) {
-  const mine = runs.filter(r => r.card === card && !r.limitHit);
+  const mine = runs.filter(r => r.card === card && spent(r));
   const accepted = acceptedLooks(card, { data, file: ledger });
   const last = [...mine].reverse().find(r => r.image?.out && r.outcome === "image") ?? null;
   return {
@@ -402,20 +409,33 @@ async function main(argv) {
   console.error(`ringmaster codex: ${card} run ${s.used} of ${s.budget}, at ${effort} reasoning.`);
   const t0 = Date.now();
   const execArgs = plan ? [...args, ...plan.inputs.flatMap(i => ["--image", i.path]), "--", fs.readFileSync(path.join(DATA, image.prompt), "utf8")] : args;
-  const { exit, stderr } = await runCodex(effort, execArgs, plan ? { stdin: "ignore" } : {});
+  const { exit, stderr, printed } = await runCodex(effort, execArgs, plan ? { stdin: "ignore" } : {});
   // a limit hit is Codex failing with its message on stderr; a run that exits 0 did its work, whatever it printed
   const { limitHit, resetsAt } = exit !== 0 ? limitOf(stderr) : { limitHit: false, resetsAt: null };
+  // a failed start: Codex exited non-zero having printed nothing on stdout, so it did no work (T615)
+  const failedAtStart = exit !== 0 && !printed;
   const outcome = plan ? imageOutcome(plan.out, t0) : null;
-  fs.appendFileSync(runsFile(), JSON.stringify({ run, finished: localIso(), exit, limitHit, resetsAt, ...(outcome ? { outcome } : {}) }) + "\n");
+  fs.appendFileSync(runsFile(), JSON.stringify({ run, finished: localIso(), exit, limitHit, resetsAt, ...(failedAtStart ? { failedAtStart } : {}), ...(outcome ? { outcome } : {}) }) + "\n");
   if (limitHit) {
     console.error(`Codex limit hit: resets ${resetsAt ? resetWords(resetsAt) : "at a time Codex didn't give"}. Stop and report.sh question with what you have.`);
     return exit || 3;
+  }
+  if (failedAtStart) {
+    const why = startError(stderr), now = cardState(card);
+    console.error(`ringmaster codex: Codex failed at start (exit ${exit}, nothing on stdout)${why ? `: ${why}` : ""}. This run wasn't counted: ${card} has used ${now.used} of ${now.budget} Codex runs. Fix the cause (e.g. the model in ~/.codex/config.toml) and run again, or report.sh question.`);
+    return exit;
   }
   if (outcome) console.error(outcome === "image" ? `ringmaster codex: the picture is ${plan.out} (on record: the next run edits it with --edit).` : `ringmaster codex: no image at ${plan.out}: this run made no picture (on record as "no image").`);
   const after = cardState(card);
   const next = after.used >= after.budget ? "That was the last run of its budget." : after.gate === "closed" ? `Stop for the designer's pick: report what it explored (report.sh question); the PM runs ringmaster codex go ${card} after the pick.` : `${after.budget - after.used} run${after.budget - after.used === 1 ? "" : "s"} left.`;
   console.error(`ringmaster codex: ${card} has used ${after.used} of ${after.budget} Codex runs. ${next}`);
   return exit;
+}
+
+/** Why Codex failed at start, from its stderr: the last one or two non-empty lines, colours stripped, or "". */
+export function startError(stderr) {
+  const lines = String(stderr ?? "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").split("\n").map(l => l.trim()).filter(Boolean);
+  return lines.slice(-2).join(" / ").slice(0, 400);
 }
 
 /** Whether an image run made its picture: --out a readable image written since the run began. */

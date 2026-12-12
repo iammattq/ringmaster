@@ -47,6 +47,9 @@ describe("defaultTaskPick (T414)", () => {
     expect(defaultTaskPick({ state: "idle", since: 1, harness: "agy", model: "gemini-4-neon-high", tokens: null, cost: null }, { harness: "agy" })).toEqual({ agent: "agy", model: "gemini-4-neon", effort: "high" });
     expect(defaultTaskPick(null, { harness: "agy", model: "gemini-4-carbon", effort: "high" })).toEqual({ agent: "agy", model: "gemini-4-carbon", effort: "high" });
     expect(defaultTaskPick(null, { harness: "agy", model: "gemini-4-neon", effort: "xhigh" })).toEqual({ agent: "agy", model: "gemini-4-neon", effort: "xhigh" });
+    // never Fable by default (T590): a Fable PM's Task starts at Claude · Default, Fable only from the picker
+    expect(defaultTaskPick({ state: "idle", since: 1, harness: "claude", model: "claude-fable-5-2", tokens: null, cost: null }, { harness: "claude" })).toEqual({});
+    expect(defaultTaskPick(null, { harness: "claude", model: "fable", effort: "high" })).toEqual({ effort: "high" });
     expect(pickTag({ agent: "claude" })).toBe("Claude");
   });
 });

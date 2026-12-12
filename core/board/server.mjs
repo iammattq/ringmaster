@@ -29,7 +29,9 @@
 //                                     none (core/board/usage.mjs)
 //   GET  /api/story?project=&id=     a card's story (T570, core/board/holder.mjs cardStory): { ok, id, lines }, newest first
 //   GET  /api/screen?project=&member= a hidden member's screen (T289, core/board/screen.mjs): { ok, text, cols, at }, its tmux
-//                                     pane's lines with their ANSI colours; 404 for a member not running hidden
+//                                     pane's lines with their ANSI colours; 404 for a member not running hidden. The PM's also
+//                                     has `attach` (its tmux attach command) and `ssh` ({ on, via, user, host } or null while
+//                                     unread: whether the laptop takes SSH, T618, read at most once per 30 s)
 //   POST /api/terminal?project=&member=   Open terminal (T289): a terminal window attached to that member's tmux session;
 //                                     from the laptop itself only (localhost Host and Origin, no proxy headers), else 403
 //   GET  /…                           the page, built into <harness copy>/board/dist by `ringmaster sync`; a missing
@@ -72,7 +74,7 @@ import { readLanded } from "./landed.mjs";
 import { rowsScanner } from "./usage-days.mjs";
 import { currentVersion, ownVersion } from "../version.mjs";
 import { spawn } from "node:child_process";
-import { capture, fromLaptop, openTerminal } from "./screen.mjs";
+import { capture, fromLaptop, openTerminal, PM_WATCH, sshCache } from "./screen.mjs";
 import { CARD_ID, cardHistory, chatsDir, parsedLines, streamDir, threadOf } from "../card-chat.mjs";
 import { cardStory, verdictOf } from "./holder.mjs";
 import { leadingCodes } from "./progress.mjs";
@@ -84,6 +86,8 @@ export const VERSION = ownVersion(import.meta.url);
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2", ".json": "application/json", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json" };
 const IMAGES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".avif": "image/avif" };
 const VIDEOS = { ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm" };
+/** Whether the laptop takes SSH, for the PM's Watch (T618): cached, at most one read per 30 s. */
+const ssh = sshCache();
 
 /** The file at `asked` when a current queue item names it (a look's screenshot, target or recording, any item's link or links,
  *  as a path or file:// URL, absolute or from the project) and it is an image or a video; else null. */
@@ -375,7 +379,9 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       }
       // a hidden member's screen (T289, core/board/screen.mjs): only a member the registry has in tmux
       if (url.pathname === "/api/screen" && req.method === "GET") {
-        capture(proj.name, url.searchParams.get("member") ?? "").then((r) => json(res, r.error ? 404 : 200, r.error ? { ok: false, error: r.error } : { ok: true, ...r }));
+        // the PM's carries whether the laptop takes SSH (T618, cached: never waits on the read)
+        const member = url.searchParams.get("member") ?? "";
+        capture(proj.name, member).then((r) => json(res, r.error ? 404 : 200, r.error ? { ok: false, error: r.error } : { ok: true, ...r, ...(member === PM_WATCH ? { ssh: ssh() } : {}) }));
         return;
       }
       // Open terminal (T289): from the laptop itself only, never the phone through tailscale serve

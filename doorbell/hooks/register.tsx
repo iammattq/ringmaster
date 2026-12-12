@@ -1,4 +1,4 @@
-import type { Register } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
 import { askRegister, askResume, askTurnEnded, askTurnStarted, registerAsk, setAnswers } from './ask'
 import { bellResume, pollBell } from './bell'
@@ -7,6 +7,21 @@ import { loginTurnEnded } from './login'
 import { findPaths, type Paths } from './paths'
 import { restarting, restartResume, restartSessionStarted, restartTurnEnded, restartTurnStarted, tickRestart } from './restart'
 import { registerRoutine, routineResume, setRoutinePaths } from './routine'
+
+/** How often the doorbell rewrites its beat in doorbell.json (T614; core/doorbell-check.mjs BEAT_MS, the same). */
+const BEAT_MS = 30_000
+// doorbell.json as this load wrote it, and when its beat was last written
+let running: Record<string, unknown> | null = null
+let beatAt = 0
+/** The beat: doorbell.json rewritten with the time, every BEAT_MS, from the session's 1 s timer. $.fs has no rename, so
+ *  a reader may catch it mid-write: the watchdog counts a doorbell.json that doesn't parse as unknown, never as hooks gone
+ *  (core/doorbell-check.mjs pmRings). */
+async function beat($: EngineInterface, p: Paths) {
+  const now = await $.clock.now()
+  if (!running || now - beatAt < BEAT_MS) return
+  beatAt = now
+  await $.fs.write(p.running, JSON.stringify({ ...running, beat: new Date(now).toISOString() }) + '\n').catch(() => undefined)
+}
 
 // The doorbell: a mod with no panel, loaded into the PM's session by `ringmaster pm`. It wakes the PM when the designer
 // acts on the web board (bell.ts), compacts the PM at finishing points (compact.tsx), raises an alarm when the PM's
@@ -34,10 +49,15 @@ export const register: Register = on => {
       // which version this session's doorbell runs, rewritten at each load: from the live folder (T146) a sync's reload
       // moves it on; from a release folder a newer doorbell reaches the PM only when it restarts, and the board and the
       // PM's guard say so (core/doorbell-check.mjs)
-      await $.fs.write(p.running, JSON.stringify({ version: p.version, ...(p.live ? { live: true } : {}), at: new Date(await $.clock.now()).toISOString() }) + '\n')
+      // with its beat (T614), rewritten every BEAT_MS: the watchdog reads a stale beat as hooks that no longer run
+      const at = await $.clock.now()
+      running = { version: p.version, ...(p.live ? { live: true } : {}), at: new Date(at).toISOString() }
+      beatAt = at
+      await $.fs.write(p.running, JSON.stringify({ ...running, beat: running.at }) + '\n')
       if (!ticking) {
         ticking = true
         $.clock.every(1000, () => {
+          void beat($, p)
           void tickRestart($, p)
           // the bell, board questions and their re-rings (T49) all go out through pollBell: none while restarting
           if (!restarting()) void pollBell($, p)

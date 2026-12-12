@@ -1347,6 +1347,10 @@ describe("the PM's vitals for the header (T31)", () => {
     const restart = () => (fs.existsSync(dir + "/state/proj/pm-restart.json") ? read(dir + "/state/proj/pm-restart.json") : null);
     let r = await act({ kind: "restart" });
     expect(r.json).toMatchObject({ ok: false, error: "The PM isn't running: start it with ringmaster pm" });
+    // the watchdog's restart (T614) of a PM that is down: already running, whatever else holds
+    put(dir + "/state/proj/pm-restart.json", { at: new Date().toISOString(), updated: new Date().toISOString(), step: "ending", forced: true, by: "watchdog" });
+    expect((await act({ kind: "restart" })).json.error).toBe("A restart is already running");
+    fs.rmSync(dir + "/state/proj/pm-restart.json");
     session();
     r = await act({ kind: "restart" });
     expect(r.json.error).toContain("The PM's doorbell isn't running");

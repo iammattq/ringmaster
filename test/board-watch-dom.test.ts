@@ -103,6 +103,15 @@ describe("Watch on a card (T570)", () => {
     expect(liveMember("T5", state(building, undefined, []))).toBeNull();
     expect(liveMember("T6", state(building))).toBeNull();
   });
+  it("closes when the board switches to another project (T590): a card's Watch is its own project's", async () => {
+    let closed = 0;
+    const on = (name: string) => act(async () => { root.render(createElement(WatchPanel, { member: null, card: "T5", state: { ...(state(reviewing) as object), project: { name } } as never, onClose: () => { closed++; } })); });
+    await on("alpha"); await tick(0);
+    await on("alpha"); await tick(0);
+    expect(closed).toBe(0);
+    await on("beta"); await tick(0);
+    expect(closed).toBe(1);
+  });
   it("a working card shows the screen; once its member reports done, the story, and never the screen again", async () => {
     await drawCard(state(building)); await tick(0);
     expect(calls).toEqual(["GET /api/screen?member=eng2"]);
