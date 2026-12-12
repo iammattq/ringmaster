@@ -15,6 +15,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { readJson } from "./queue-lib.mjs";
+import { restartRunning } from "./pm-restart.mjs";
 import { HARNESS, MACHINE, STATE, projectPaths, stateFor } from "./paths.mjs";
 import { currentVersion } from "./version.mjs";
 
@@ -183,6 +184,140 @@ export function unrungItem(left, now = Date.now()) {
     commands: [],
     // one Not now holds while answers stay unrung, whatever the minutes and ids say
     snooze: "unrung answers",
+    auto: "watchdog",
+  };
+}
+
+// The unrung alarm heals itself (T614). Past UNRUNG_MIN the watchdog decides, for the answers still unrung:
+// - an answer whose item has left the queue (the PM took it off by hand, the answer left behind) has nothing to ring:
+//   its mark clears, no alarm, no restart;
+// - a PM that can ring (its process alive, its doorbell loaded and beating) is slow, never restarted: W-unrung as before;
+// - a PM that can't (its process gone, or its doorbell not loaded, behind, or silent) is restarted: the restart goes
+//   through pm-restart.json (core/pm-restart.mjs, healRestart), so the board's Restart PM is refused while it runs, and
+//   the watchdog starts none while any restart runs. One restart per answer id, two an hour across all answers, both
+//   kept in <state>/unrung-heal.json (the watchdog's and the heal's own file, never the board's).
+// When healing fails (the restart stopped or went silent, the fresh PM never came up or is logged out, the answer still
+// unrung HEAL_WAIT_MIN after a done restart, or a cap or the machine stops a restart), one alarm, W-unrung-heal, says
+// what was tried and why it failed; it goes once each of its answers rings or is answered.
+
+/** How often the doorbell rewrites its beat in doorbell.json (doorbell/hooks/register.tsx, core/pm-interactive.mjs). */
+export const BEAT_MS = 30_000;
+/** A beat older than this: the doorbell's hooks aren't running (unloaded mid-session, or the process is hung). */
+export const BEAT_STALE_MS = 2 * 60_000;
+/** How long an answer may stay unrung after a done restart before W-unrung-heal goes up. */
+export const HEAL_WAIT_MIN = 5;
+/** The most watchdog restarts in any rolling hour, across all answers. */
+export const HOUR_CAP = 2;
+export const healFile = (state) => `${state}/unrung-heal.json`;
+const HOUR = 60 * 60_000;
+
+/** The ids on the queue (decide, look, run): an answer whose id isn't among them has nothing left to ring. */
+export function queueIds(queue) {
+  const q = readJson(queue, {}) ?? {};
+  return new Set(["decide", "look", "run"].flatMap(k => (Array.isArray(q[k]) ? q[k] : []).map(i => i?.id)).filter(Boolean));
+}
+
+/**
+ * Whether the PM can ring an answer: { can: true } or { can: false, gone, why, pm }. `pm` is pm.json (the PM's process as
+ * `ringmaster pm` recorded it). Gone: no record, or its process has ended. A beat under BEAT_STALE_MS can ring, behind
+ * or not; an older one can't. With no `beat` (a doorbell from before the beat): no version, a doorbell behind the
+ * harness, or a doorbell.json written before this PM process started can't ring. A doorbell.json that doesn't parse (read
+ * mid-write) is unknown: counted as able to ring, so nothing is restarted on it.
+ * @param {{ alive: (pid: number, start?: string) => boolean }} p
+ */
+export function pmRings(state, p, now = Date.now(), harness = HARNESS) {
+  const pm = readJson(`${state}/pm.json`, null);
+  if (!pm?.pid) return { can: false, gone: true, why: "there is no record of the PM's process (pm.json)", pm: null };
+  if (!p.alive(pm.pid, pm.start)) return { can: false, gone: true, why: `the PM's process (pid ${pm.pid}) is gone`, pm };
+  const hookless = (why) => ({ can: false, gone: false, why, pm });
+  // read as text first: a doorbell.json caught mid-write (empty, or half a line) is unknown, never hookless, so a live
+  // PM is never restarted on a torn read
+  let raw = null;
+  try { raw = fs.readFileSync(`${state}/doorbell.json`, "utf8"); } catch { /* none: never loaded */ }
+  let running = {};
+  if (raw !== null) {
+    try { running = JSON.parse(raw) ?? {}; } catch { return { can: true, unknown: true }; }
+    if (typeof running !== "object") return { can: true, unknown: true };
+  }
+  // a fresh beat means its hooks run, behind or not (a release-folder doorbell beats until the PM restarts onto the live one)
+  if (running.beat !== undefined) {
+    const beat = Date.parse(running.beat);
+    if (!(now - beat < BEAT_STALE_MS)) return hookless(`its doorbell's last beat was ${Number.isFinite(beat) ? `${Math.round((now - beat) / 60_000)} min ago` : "unreadable"}`);
+    return { can: true };
+  }
+  // a doorbell from before the beat: no version, or behind the harness, can't ring; else loaded in this process when
+  // doorbell.json was written after the process started
+  if (!running.version) return hookless("its doorbell isn't running (no version in doorbell.json)");
+  if (doorbellStatus(state, harness).behind) return hookless("its doorbell is older than the harness");
+  if (!(Date.parse(running.at) >= Date.parse(pm.at))) return hookless("its doorbell hasn't loaded since the PM started");
+  return { can: true };
+}
+
+/** The heal's own record: { tried: { id: ms }, restarts: [ms], last: { at, ids, why } | null }. */
+export function readHeal(state) {
+  const h = readJson(healFile(state), {}) ?? {};
+  return {
+    tried: h.tried && typeof h.tried === "object" ? h.tried : {},
+    restarts: Array.isArray(h.restarts) ? h.restarts.filter(Number.isFinite) : [],
+    last: h.last && Array.isArray(h.last.ids) ? h.last : null,
+  };
+}
+
+const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
+
+/**
+ * The watchdog's heal decision (T614, above), pure. `left`: unrungAnswers' list; `onQueue`: queueIds; `heal`: readHeal;
+ * `restart`: the newest pm-restart.json (readRestart); `rings`: pmRings; `login`: the PM-logged-out run (pm-login.json's
+ * `run`) or null; `terminal`: the machine's. Returns { left (the answers still marked, for W-unrung), alarm (W-unrung-heal
+ * or null), launch ({ ids, why, gone } or null), heal (the record to keep) }.
+ */
+export function healPlan({ left, onQueue, heal, restart, rings, login = null, terminal = "", now = Date.now() }) {
+  const marked = left.filter(a => onQueue.has(a.id));
+  const kept = {
+    // an answer's one restart is kept a day (an id asked again later is a new question)
+    tried: Object.fromEntries(Object.entries(heal.tried).filter(([, t]) => now - t < 24 * HOUR)),
+    restarts: heal.restarts.filter(t => now - t < HOUR),
+    last: heal.last,
+  };
+  const out = (alarm = null, launch = null, h = kept) => ({ left: marked, alarm, launch, heal: h });
+  if (!marked.length || restartRunning(restart, now)) return out();
+  const ids = marked.map(a => a.id);
+  const alarm = (tried, why) => healItem(ids, tried, why);
+  const last = kept.last, covered = last ? ids.filter(id => last.ids.includes(id)) : [];
+  // how the last restart went, while any answer it was for is still unrung
+  const rec = covered.length && restart?.by === "watchdog" && Date.parse(restart.at) >= last.at ? restart : null;
+  if (rec) {
+    const tried = `restarted the PM at ${clock(last.at)} because ${last.why}${rec.handoff ? ` (handoff: ${rec.handoff})` : ""}`;
+    if (rec.step === "stopped") return out(alarm(tried, `the restart stopped: ${rec.why ?? "no reason given"}`));
+    if (rec.step !== "done") return out(alarm(tried, `the restart went silent at its ${rec.step} step (no word from it in over a minute)`));
+    if (login) return out(alarm(tried, `the fresh PM is logged out: run /login in its window`));
+    if (rings.gone) return out(alarm(tried, `the fresh PM came up, then its process ended (${rings.why}): its window says why, e.g. a usage limit or a login`));
+    const mins = Math.floor((now - Date.parse(rec.updated ?? rec.at)) / 60_000);
+    if (mins >= HEAL_WAIT_MIN) return out(alarm(tried, `${covered.join(", ")} still unrung ${mins} min after the restart finished`));
+    // done, and the fresh PM has a few minutes to ring
+    return out();
+  }
+  if (rings.can) return out();
+  const fresh = ids.filter(id => !(id in kept.tried));
+  if (!fresh.length) return out(alarm("no restart", `each of these answers has had its one restart, and the PM still can't ring: ${rings.why}`));
+  if (kept.restarts.length >= HOUR_CAP) return out(alarm("no restart", `the watchdog has restarted the PM ${kept.restarts.length} times in the last hour, its most; the PM can't ring: ${rings.why}`));
+  if (!terminal) return out(alarm("no restart", `the machine config has no terminal to open a fresh PM in; the PM can't ring: ${rings.why}`));
+  return out(null, { ids, why: rings.why, gone: rings.gone }, {
+    tried: { ...kept.tried, ...Object.fromEntries(ids.map(id => [id, now])) },
+    restarts: [...kept.restarts, now],
+    last: { at: now, ids, why: rings.why },
+  });
+}
+
+/** W-unrung-heal: the self-heal failed for answers `ids`; `tried` what the watchdog did, `why` why it didn't ring them. */
+export function healItem(ids, tried, why) {
+  const list = ids.join(", ");
+  return {
+    id: "W-unrung-heal",
+    title: `The PM couldn't be restarted to ring ${list}`,
+    what: `${ids.length === 1 ? "An answer" : "Answers"} (${list}) stayed unrung and the watchdog tried to heal it. Tried: ${tried}. Failed: ${why}. Look at the PM's window, or start it with ringmaster pm --continue. This clears once ${ids.length === 1 ? "the answer rings or is answered" : "each answer rings or is answered"}.`,
+    commands: [],
+    snooze: "unrung heal",
     auto: "watchdog",
   };
 }

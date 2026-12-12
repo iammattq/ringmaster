@@ -95,7 +95,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ANSWERS, BOARD, CLAUDE_PROJECTS, CONFIG, DISMISSED, INBOX, MACHINE, PM_NAME, PROJECT, QUEUE, STATE, WATCH, needProject, projectPaths, treeAt } from "./paths.mjs";
+import { ANSWERS, BOARD, CLAUDE_PROJECTS, CONFIG, DISMISSED, HANDOFF, HARNESS, INBOX, MACHINE, PM_NAME, PROJECT, QUEUE, STATE, WATCH, needProject, projectPaths, treeAt } from "./paths.mjs";
 import { notDismissed, readJson, runKey, writeJson, localIso } from "./queue-lib.mjs";
 import { endedCard, freeMerged, heldSlots, jobs, line as pcLine, longSlots, notePc, pastRuns, pcDownItem, probePc } from "./heavy.mjs";
 import { estimateSecs } from "./board/waiting.mjs";
@@ -108,7 +108,9 @@ import { running } from "./tool-guard.mjs";
 import { PM_LAPSED, asks, callText, cut, pendingCall, pendingUse, pruneDead } from "./permission.mjs";
 import { watchMain } from "./notices.mjs";
 import { briefCodes, leadingCodes } from "./board/progress.mjs";
-import { unrungAnswers, unrungItem } from "./doorbell-check.mjs";
+import { healFile, healItem, healPlan, pmRings, queueIds, readHeal, unrungAnswers, unrungItem } from "./doorbell-check.mjs";
+import { augmentedPath } from "./pm-config.mjs";
+import { forceStopped, healStarted, pmFile, pmProcess, readRestart } from "./pm-restart.mjs";
 import { backTimes, commitTime, pmIdleItem, readPrs, sentBackBranches, stuckPrItems } from "./pr.mjs";
 import { alarmEnds, alarmType, append, boardHandovers, incident, readEvents, watchIncidents } from "./metrics-events.mjs";
 import { releasesFor, warningRun, WARNING_ID } from "./release.mjs";
@@ -440,7 +442,62 @@ if (pcDownItem()) {
 
 // Answers the doorbell hasn't rung for 5 minutes (T124, core/doorbell-check.mjs): one alarm, gone once each rings or is
 // answered. It catches a doorbell gone deaf (a sync removed its folder at 11:05 on 2026-11-24) or a PM that isn't running.
-{ const item = unrungItem(unrungAnswers({ answers: ANSWERS, queue: QUEUE, bell: projectPaths(PROJECT).bell, state: STATE, now }), now); if (item) runs.push(item); }
+// T614 heals it (core/doorbell-check.mjs, healPlan): an answer whose item left the queue clears; a PM that can't ring (gone,
+// or its doorbell not loaded or silent) is restarted, a slow one never; W-unrung-heal when healing fails. Blind (T432) it
+// can't tell a gone PM from one it can't see, so it only raises W-unrung.
+{
+  const left = unrungAnswers({ answers: ANSWERS, queue: QUEUE, bell: projectPaths(PROJECT).bell, state: STATE, now });
+  let marked = left;
+  if (SEES && left.length) {
+    try { marked = unrungHeal(left); } catch (e) { console.error("watchdog: unrung heal failed:", e); }
+  }
+  const item = unrungItem(marked, now);
+  if (item) runs.push(item);
+}
+
+/** The heal's decision for answers unrung UNRUNG_MIN (T614), acted on: its record kept, a restart started (detached, in a
+ *  scope of its own under the timer's service, as the board page's build: the service's end kills what's left in its
+ *  control group), W-unrung-heal raised. Returns the answers still marked unrung. --dry decides and writes nothing. */
+function unrungHeal(left) {
+  const terminal = MACHINE.terminal ?? "";
+  const plan = healPlan({
+    left, onQueue: queueIds(QUEUE), heal: readHeal(STATE), restart: readRestart(STATE), rings: pmRings(STATE, proc, now),
+    login: readJson(`${STATE}/pm-login.json`, {})?.run ?? null, terminal, now,
+  });
+  let alarm = plan.alarm;
+  const dryRun = process.argv.includes("--dry");
+  if (plan.launch && !dryRun) {
+    const pm = readJson(pmFile(STATE), null) ?? {};
+    // a live PM is ended only when it is the PM's own process (as Restart anyway checks); the fresh window gets the
+    // board's PATH, never pm.json's
+    const own = plan.launch.gone ? {} : pmProcess(pm.pid, PROJECT, PM_NAME, STATE);
+    if (typeof own === "string") alarm = healItem(plan.launch.ids, "no restart", own);
+    else {
+      fs.mkdirSync(STATE, { recursive: true });
+      writeJson(healFile(STATE), plan.heal);
+      const tmux = plan.launch.gone ? null : pm.tmux ?? null;
+      healStarted(STATE, Boolean(tmux), now);
+      const o = { state: STATE, project: PROJECT, name: projectPaths(PROJECT).name, pid: Number(pm.pid) || 0, start: String(pm.start ?? ""), path: augmentedPath(), terminal, ringmaster: `${HARNESS}/current/bin/ringmaster`, gone: plan.launch.gone, tmux, handoff: HANDOFF, handoffRel: path.relative(PROJECT, HANDOFF) };
+      const why = launchHeal(o);
+      if (why) forceStopped(STATE, new Error(`the watchdog couldn't start it: ${why}`));
+    }
+  } else if (!dryRun && JSON.stringify(plan.heal) !== JSON.stringify(readHeal(STATE))) {
+    try { fs.mkdirSync(STATE, { recursive: true }); writeJson(healFile(STATE), plan.heal); } catch (e) { console.error("watchdog: unrung-heal.json not written:", e); }
+  }
+  if (alarm) runs.push(alarm);
+  return plan.left;
+}
+/** Starts `node core/pm-restart.mjs heal <o>` detached (core/detach.mjs), in a scope of its own under a systemd service.
+ *  "" once started, else why not. */
+function launchHeal(o) {
+  // tests: the heal's arguments written to this file, nothing started
+  if (process.env.RINGMASTER_HEAL_STUB) { writeJson(process.env.RINGMASTER_HEAL_STUB, o); return ""; }
+  const core = path.dirname(new URL(import.meta.url).pathname);
+  const cmd = [process.execPath, `${core}/pm-restart.mjs`, "heal", JSON.stringify(o)];
+  const scope = process.env.INVOCATION_ID && spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "true"], { encoding: "utf8", timeout: 10_000 }).status === 0;
+  const r = spawnSync(process.execPath, [`${core}/detach.mjs`, ...(scope ? ["systemd-run", "--user", "--scope", "--quiet", "--collect"] : []), ...cmd], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "ignore", "pipe"] });
+  return r.status === 0 ? "" : (String(r.stderr ?? "").trim().split("\n")[0] || r.error?.message || `exit ${r.status}`);
+}
 
 // Finished work nobody was shown (T387, pr.mjs stuckPrItems): a merge PR passed 30 minutes ago and no decide or look on
 // the queue names its branch. One alarm per branch, rung by the check-in like the others. Not for work back with its

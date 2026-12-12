@@ -120,7 +120,7 @@ import { gate, landed, namesAt, readPrs } from "./pr.mjs";
 import { branchTier, briefOf, commentOnlyAt, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
 import { chain, codesOf, dropHeld, fingerprint, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld } from "./suite.mjs";
-import { AREAS, WATCH_DAYS, append, areaWrong, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
+import { AREAS, WATCH_DAYS, append, areaWrong, readEvents, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
 import { CONCEPT_BRANCH, conceptDiff, markNotesSaved, markSaved, NOTES_BRANCH, notesAt, notesDiff, readSaves, saveAt, titleOf } from "./knowledge.mjs";
 import { mergeChanges } from "./concepts.mjs";
 import { closeAsks } from "./pool.mjs";
@@ -390,12 +390,28 @@ export function merge(argv, say = console.log) {
     const changed = (x, want) => { if (want !== undefined && String(given[x] ?? "").trim() !== want) throw new Stop(`guard: the designer's answer to ${x} is now "${String(given[x] ?? "").trim()}", not "${want}"`); };
     changed(id, expect);
     const pair = isLook ? undefined : (q.look ?? []).find(l => l.for === id);
-    if (lookExpect !== undefined) {
-      if (!pair) throw new Stop(`guard: ${id} has no paired look for --look-expect`);
-      changed(pair.id, lookExpect);
-    }
+    if (lookExpect !== undefined && pair) changed(pair.id, lookExpect);
     if (!(isLook ? lookApproves(given[id]) : approves(given[id], item))) throw new Stop(`guard: the designer's answer to ${id} doesn't approve the merge: "${String(given[id]).trim()}"`);
-    return { q, given, item, pair };
+    return { q, given, item, pair: lookExpect !== undefined && !pair && !isLook ? goneLook() : pair };
+  };
+  // a queued card's paired look gone from the queue before it lands (T616: `ringmaster answer` cleared it): the card
+  // lands on the look's answer its entry recorded (heldArgs' answers) only when the metrics log holds that clear,
+  // approving (an answered event for the look, approved, logged after the card joined the queue). With none (a look
+  // withdrawn, or only an earlier round's Good) or one that doesn't approve, it leaves the queue, as before.
+  // Outside the landing queue's own runs (--check, --landed) a missing look is refused, as before.
+  const goneLook = () => {
+    const entry = (mode === "check" || mode === "landed") ? readHeld().find(h => h.branch === branch && h.id === id) : null;
+    const answers = entry?.answers ?? {};
+    const lookId = Object.keys(answers).find(k => k !== id && String(answers[k] ?? "").trim() === lookExpect);
+    if (!lookId) throw new Stop(`guard: ${id} has no paired look for --look-expect`);
+    const since = Date.parse(entry.at);
+    const cleared = readEvents(DATA).filter(e => e?.kind === "answered" && e.id === lookId && Date.parse(e.cleared ?? e.at) >= since).pop();
+    if (!cleared) throw new Stop(`guard: ${id}'s paired look ${lookId} left the queue with no answer logged since the card was queued (${entry.at}): it was withdrawn, not answered. ${id} has no paired look for --look-expect`);
+    if (cleared.approved !== true) throw new Stop(`guard: ${id}'s paired look ${lookId} left the queue on an answer that doesn't approve the merge, but the card was queued on "${lookExpect}"`);
+    say(`guard: ${id}'s paired look ${lookId} was cleared approving since the card was queued: the card lands on the answer its landing entry recorded ("${lookExpect.slice(0, 60)}")`);
+    // its head, when the decide has none of its own: the one `ringmaster answer` kept as it cleared the look (core/merge-heads.mjs)
+    const kept = readJson(`${STATE}/merge-heads.json`, {})?.[branch];
+    return { id: lookId, gone: true, ...(kept?.id === lookId && kept.head ? { branch, verifiedAt: kept.head } : {}) };
   };
   // a queued card's entry (T517): this merge again, with the answers it was approved on (--expect), so an answer the
   // designer changes meanwhile takes it off the queue
@@ -446,7 +462,7 @@ export function merge(argv, say = console.log) {
   if (!id) return small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, settle });
   const { q, given, item, pair } = answered();
   const isLook = !(q.decide ?? []).includes(item);
-  const stamp = stampOf(item, q);
+  const stamp = stampOf(item, q) ?? (pair?.gone && pair.verifiedAt ? { branch, head: pair.verifiedAt } : null);
   if (stamp && stamp.branch !== branch) throw new Stop(`guard: ${id} is about ${stamp.branch}, not ${branch}`);
   // the head the designer approved is the answered item's own (T553): a later item on the same branch, not answered
   // yet, records a newer head, and that one isn't approved. An item with no head of its own is refused (T555): the

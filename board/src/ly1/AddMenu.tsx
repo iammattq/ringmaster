@@ -124,7 +124,10 @@ export function defaultTaskPick(pm?: PmVitals | null, pmConfig?: PmConfig): Task
     return { agent: 'agy', model, effort };
   }
   const rawModel = ((cfgMatches ? pmConfig?.model : '') || pm?.model || '').trim();
-  const model = normalizeClaudeModel(rawModel);
+  // never Fable by default (T590): the server stamps a Task's model as the designer's own pick, so Fable comes only
+  // from choosing it in the picker; a Fable PM's Task starts at Claude · Default
+  const inherited = normalizeClaudeModel(rawModel);
+  const model = inherited === 'fable' ? '' : inherited;
   const candidateEffort = cfgMatches ? pmConfig?.effort : undefined;
   const effort = candidateEffort && EFFORT_SET.has(candidateEffort) ? candidateEffort : undefined;
   const out: TaskPick = {};

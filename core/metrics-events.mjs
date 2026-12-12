@@ -26,7 +26,16 @@
 // Starts (T435): each card taken off the queue (`ringmaster next take`); a card held --after others that were all done
 // carries the minutes from the last one's done to its take, and those cards.
 //
-//   {at, kind: "started", code, holdMins?, after?}
+//   {at, kind: "started", code, holdMins?, after?, queued?, from?, was?}   queued (T607): when the card was queued
+//                                                     (next.json's `at`); from: the card whose review it follows up
+//                                                     (`next add --from`); was: the code it was queued and held as, when
+//                                                     taken under another (`take --as`)
+//
+// Holds (T607): each hold the PM writes or lifts with `ringmaster next` (hold, add --hold, unhold): what it waits on,
+// holdOn (null: lifted). A span on the designer or a release runs to the card's next held, its next queue-state other
+// than blocked (the board's Nudge lifts a hold too), or its started; ask to main (core/metrics.mjs) leaves it out.
+//
+//   {at, kind: "held", code, on: "designer" | "release" | "other" | null}
 //
 // Queue states (T603, D-effq D): each change of a queued card's state, as `ringmaster next` and the PM's stop check
 // work out its holds (core/tiers.mjs refreshHolds): "blocked" (a real dependency: the PM's hold, a Touches overlap),
@@ -105,6 +114,14 @@ export function freeMinutes(events, { from = 0, until = Date.now() } = {}) {
   return { total: Math.round(Object.values(mins).reduce((a, b) => a + b, 0) * 10) / 10, cards };
 }
 
+/** What a hold's `reason` waits on (T607): "designer" when it names a decide or look ("D-T501base", "L-T4"), "release"
+ *  when it names a version ("v0.38.0"), else "other" (another card, a step). The same test as the PM guard's
+ *  idle-beside-held, which lets these two stand. */
+export const holdOn = (reason) => {
+  const r = String(reason ?? "");
+  return /\b[DL]-[A-Za-z0-9]+/.test(r) ? "designer" : /\bv\d+\.\d+/.test(r) ? "release" : "other";
+};
+
 /** Why work went round again (T376, T375's metric 2): `ringmaster reply --back --why <one>`, required (T467). */
 export const BACK_WHY = ["review", "conflict", "pictures", "designer", "checks"];
 
@@ -142,7 +159,6 @@ export const REFUSAL_RULES = {
   "agents-max": "the PM over its running sub-agents",
   "ask-in-terminal": "the PM's AskUserQuestion",
   "idle-notice": "the PM asking for idle notices",
-  "reviewer-writes": "the reviewer writing",
   "brief-by-hand": "a new brief written by hand, not ringmaster new-task",
   "board-by-hand": "team-status.json written by hand",
   "releases-by-hand": "releases.json written by hand",

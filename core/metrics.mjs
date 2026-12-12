@@ -23,6 +23,12 @@
 //   out. Each new number is partial for a window that starts before its recording's first line. D-T375b adds status
 //   questions (the asker's `question` events: tagged and status, status per merged card) and alarms (the watchdog's
 //   `alarm-end` events by type: ended, not-now, cleared, acted, and the waved-off share).
+// - Ask to main and follow-ups (T607, D-effqM; askAndFollowUps): `askToMain`, the median minutes from a card queued to
+//   its merge on main, and its parts (queued to taken, taken to the member's first done, done to main), each less the
+//   card's spans on the designer or a release (`held` events, decides and looks asked to answered); `followUps`, the
+//   share of the window's cards queued with `--from` (from another card's review). Both from the events log, since its
+//   first `started` carrying `queued`; null (and partial) when a card lacks an event, and before. Each part is its own
+//   median, so the parts needn't add up to the total.
 // - Changes (T374, D-T374): a change watches a signal (its brief's `Watch:` line, kept by the merge as a `watch` event);
 //   a week after its merge, watchResult compares it per merged card for the week before against the week after, with
 //   card time and PM replies per card beside it, and the check-in keeps each result once (`watch-result`). `metrics
@@ -437,6 +443,88 @@ export function checksOf(w, runs, codes) {
 /** The first `at` among `xs` matching `ok`, or null: when a recording began. */
 const firstAt = (xs, ok) => (xs ?? []).filter(x => x?.at && ok(x)).map(x => x.at).sort()[0] ?? null;
 
+/* ---------------- ask to main and follow-ups (T607, D-effqM) ---------------- */
+
+/** Minutes of `spans` ([[a, b]] ms) inside [from, to), overlaps counted once. */
+export function spanMinutes(spans, from, to) {
+  const cut = spans.map(([a, b]) => [Math.max(a, from), Math.min(b, to)]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+  let ms = 0, end = -Infinity;
+  for (const [a, b] of cut) { if (b <= end) continue; ms += b - Math.max(a, end); end = b; }
+  return ms / 60_000;
+}
+
+/**
+ * Card `code`'s spans on the designer or a release (T607), [[a, b]] ms: a `held` event on either until its next held,
+ * its next queue-state other than blocked, or its started (held under the code it was queued as, when taken `--as`); and each decide or look on it, asked to answered.
+ */
+export function heldSpans(code, events) {
+  const spans = [];
+  // taken under another code (`take --as`), its holds were logged under the one it was queued as: `was` on started
+  const was = events.find(e => e?.kind === "started" && e.code === code && e.was)?.was;
+  const mine = events.filter(e => (e?.code === code || (was && e?.code === was && e.kind !== "started")) && ["held", "queue-state", "started"].includes(e.kind)).map(e => ({ e, t: Date.parse(e.at) })).filter(x => Number.isFinite(x.t)).sort((a, b) => a.t - b.t);
+  let open = null;
+  for (const { e, t } of mine) {
+    if (open !== null && (e.kind !== "queue-state" || e.state !== "blocked")) { spans.push([open, t]); open = null; }
+    if (e.kind === "held" && (e.on === "designer" || e.on === "release")) open = t;
+  }
+  if (open !== null) spans.push([open, Infinity]);
+  for (const e of events) {
+    if (e?.kind !== "answered" || !answerKind(e.id ?? "")) continue;
+    if ((e.code ?? /^[DL]-([A-Z]{1,4}\d+)/.exec(e.id)?.[1]) !== code) continue;
+    const a = Date.parse(e.asked ?? ""), b = Date.parse(e.answered ?? e.at ?? "");
+    if (Number.isFinite(a) && Number.isFinite(b) && b > a) spans.push([a, b]);
+  }
+  return spans;
+}
+
+/**
+ * One merged card's ask to main (T607) in minutes, its holds on the designer or a release left out of each part:
+ * { queue (queued to taken), building (taken to the member's first done), landing (done to its merge on main), total },
+ * or null when an event is missing (no started with its `queued`, no done line after it, no merge) or they're out of
+ * order. `merge` is the card's merge ({ at }), `inbox` the members' lines.
+ */
+export function askOf(code, { events, inbox, merge }) {
+  const started = events.find(e => e?.kind === "started" && e.code === code && e.queued);
+  const q = Date.parse(started?.queued ?? ""), t = Date.parse(started?.at ?? ""), m = Date.parse(merge?.at ?? "");
+  if (![q, t, m].every(Number.isFinite)) return null;
+  const done = inbox.filter(l => l?.kind === "done" && Date.parse(l.at) >= t && (l.branch ? branchCodes(l.branch).includes(code) : leadingId(l.text) === code))
+    .map(l => Date.parse(l.at)).sort((a, b) => a - b)[0];
+  if (!Number.isFinite(done) || !(q <= t && t <= done && done <= m)) return null;
+  const spans = heldSpans(code, events);
+  const part = (a, b) => Math.max(0, (b - a) / 60_000 - spanMinutes(spans, a, b));
+  const queue = part(q, t), building = part(t, done), landing = part(done, m);
+  return { queue, building, landing, total: queue + building + landing };
+}
+
+/**
+ * Window `w`'s ask to main and follow-up share (T607) over its merged card `codes`, from the events log (recorded
+ * since the first started carrying `queued`; a window before it gives null for both). Each is null and named in
+ * `partial` when any of the window's cards lacks an event (snapshot()'s rule: a median of the rest would be a guess):
+ *   askToMain: { medianMin, queueMin, buildingMin, landingMin, of }   each its own median over the cards, minutes, so
+ *     the parts needn't add up to the total
+ *   followUps: { share, count, of }   count: cards queued with --from (from another card's review)
+ * `mergeOf(code)` gives a card's merge on main. Returns { askToMain, followUps, partial: [field names] }.
+ */
+export function askAndFollowUps(w, src, codes, mergeOf) {
+  codes = [...codes];
+  const since = firstAt(src.events, e => e.kind === "started" && !!e.queued);
+  if (!covers(w, since, src)) return { askToMain: null, followUps: null, partial: ["askToMain", "followUps"] };
+  const asks = [], askMissing = [], starts = [], startMissing = [];
+  for (const code of codes) {
+    const a = askOf(code, { events: src.events, inbox: src.inbox ?? [], merge: mergeOf(code) });
+    if (a) asks.push(a); else askMissing.push(code);
+    const s = src.events.find(e => e?.kind === "started" && e.code === code && e.queued);
+    if (s) starts.push(s); else startMissing.push(code);
+  }
+  const med = (k) => round(median(asks.map(a => a[k])), 1);
+  const askToMain = asks.length && !askMissing.length ? { medianMin: med("total"), queueMin: med("queue"), buildingMin: med("building"), landingMin: med("landing"), of: asks.length } : null;
+  const count = starts.filter(s => s.from).length;
+  const followUps = starts.length && !startMissing.length ? { share: round(count / starts.length), count, of: starts.length } : null;
+  const partial = [...(!askToMain ? ["askToMain"] : []), ...(!followUps ? ["followUps"] : [])];
+  // a window with no merged cards has nothing to give and nothing missing
+  return codes.length ? { askToMain, followUps, partial } : { askToMain: null, followUps: null, partial: [] };
+}
+
 /**
  * Window `w`'s snapshot (the plan's shape, v 3: T461 adds perCard.pmTurns, perCard.tokens, perCard.wakes and
  * cardsPerDay, the cards merged in the 7 days up to the window's end over those days) from the sources `src`:
@@ -649,9 +737,14 @@ export function snapshot(w, src) {
   const lately = new Set(src.merges.filter(m => { const t = Date.parse(m.at); return t > from && t <= to; }).flatMap(m => m.codes ?? []).filter(c => !closed.has(c)));
   const cardsPerDay = round(lately.size / Math.max(1, (to - from) / 86_400_000));
 
+  // ask to main and follow-ups (T607, D-effqM)
+  const af = askAndFollowUps(w, src, codes, mergeOf);
+  partial.push(...af.partial);
+
   return withSuite({
     v: 3, version: w.version, from: w.from, to: w.to, partial,
     cards: { merged, feature, fix, firstPass, sizeMedian }, cardsPerDay,
+    askToMain: af.askToMain, followUps: af.followUps,
     you: { answered, decides, looks, needsWork, minutes, answerMedianMin, approvalToMainMin, runItems },
     ledger, breakages, incidents: incidentsByType,
     refusals, sendBacks: backCount === null ? null : sendBacksByWhy, checks, cardTime, sessions: { undone },
@@ -813,11 +906,13 @@ export function projectStart(root) {
 
 /** The harness's own inbox file: bench-later.mjs's BENCH_INBOX (not imported: it would load heavy.mjs here; a test holds the two equal). */
 export const BENCH_INBOX = "bench.jsonl";
+/** tool-guard.mjs's REVIEWER_INBOX (T596): the reviewer comparisons, the harness's too (a test holds the two equal). */
+export const REVIEWER_INBOX = "reviewer.jsonl";
 /** The members' inbox lines in folder `dir`, each with `who` (its file's name). The harness's own file (bench.jsonl, a
  *  later bench's lines for the PM: bench-later.mjs) isn't a member's and is left out (T528). */
 export function inboxOf(dir) {
   let files = [];
-  try { files = fs.readdirSync(dir).filter(f => f.endsWith(".jsonl") && f !== BENCH_INBOX); } catch {}
+  try { files = fs.readdirSync(dir).filter(f => f.endsWith(".jsonl") && f !== BENCH_INBOX && f !== REVIEWER_INBOX); } catch {}
   return files.flatMap(f => lines(`${dir}/${f}`).map(l => ({ ...l, who: f.slice(0, -6) })));
 }
 

@@ -583,6 +583,21 @@ describe('doorbell', () => {
     expect(w.out.prompts.length).toBe(1)
   })
 
+  test('it beats (T614): doorbell.json\'s beat is rewritten every 30 s, its load time kept, so the watchdog can tell hooks that stopped', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    const first = JSON.parse(w.files['/state/doorbell.json']!)
+    expect(first.beat).toBe(first.at)
+    await w.tick(29)
+    expect(JSON.parse(w.files['/state/doorbell.json']!).beat).toBe(first.at)
+    await w.tick(1)
+    const next = JSON.parse(w.files['/state/doorbell.json']!)
+    expect(next).toMatchObject({ version: first.version, at: first.at })
+    expect(Date.parse(next.beat) - Date.parse(first.at)).toBe(30_000)
+    await w.tick(30)
+    expect(Date.parse(JSON.parse(w.files['/state/doorbell.json']!).beat) - Date.parse(first.at)).toBe(60_000)
+  })
+
   test('from the live folder (T146) it records the release the folder holds, as live', async ($, on) => {
     const w = world(on, { bell: '' })
     w.files['*/.release'] = 'b2b2b2b2b2\n'

@@ -3,7 +3,8 @@
 // removed) and the two dialogs the PM named, before and after, pixels and text, so the board.css change (the dialog
 // layer skipping levain's Drawer) and the levain bump show no change outside the drawer. Scenes, at 1440 x 900 and
 // 402 x 874, dark and light: the add menu's New idea form (T259; was the To do dialog, Add idea), the release dialog (the sample's
-// ?release); on the phone only: the Releases tab and the theme toggled, both through the menu (closed before the shot).
+// ?release); on the phone only: the theme toggled through the menu (closed before the shot). (Its phone Releases scene
+// went with the menu's Releases row, T590: the menu has Metrics in its place.)
 // Shots, diffs (red where any channel differs) and differing text into <out>; PASS/FAIL per scene; exits non-zero on
 // any difference. Run by t151-pc.sh: node e2e/t151-compare.mjs <before dist> <after dist> <out>
 import { chromium } from 'playwright-core';
@@ -44,7 +45,6 @@ async function shoot(build, tag, scene, viewport, phone, mode) {
   if (scene === 'todo') {
     await openAdd(p, 'task', press); await pause(800); // the + window's Task (T259; its Idea tab went with the old shape, T541)
   }
-  if (scene === 'releases') { await press((await menu()).locator('[data-menu-row="releases"]')); await pause(1200); }
   if (scene === 'toggle') {
     await press((await menu()).getByRole('button', { name: /^(Light|Dark) mode$/ })); await pause(400);
     await p.keyboard.press('Escape'); await pause(1200);
@@ -93,7 +93,7 @@ try {
   for (const [label, viewport, phone] of [['desktop', { width: 1440, height: 900 }, false], ['phone', { width: 402, height: 874 }, true]]) {
     for (const mode of ['dark', 'light']) {
       const tag = `${label}-${mode}`;
-      for (const scene of phone ? ['todo', 'release', 'releases', 'toggle'] : ['todo', 'release']) {
+      for (const scene of phone ? ['todo', 'release', 'toggle'] : ['todo', 'release']) {
         let before, after;
         try { before = await shoot('before', tag, scene, viewport, phone, mode); after = await shoot('after', tag, scene, viewport, phone, mode); }
         catch (e) { results.push(`FAIL ${tag} ${scene}: couldn't take the shots (${String(e.message).split('\n')[0]})`); continue; }

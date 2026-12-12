@@ -161,13 +161,14 @@ export const realWorld = {
  * T172: Restart anyway, carried out by the board (see the top). Writes each step to pm-restart.json; resolves when it
  * has ended (`done` or `stopped`).
  * @param {{ state: string, project: string, name: string, pid: number, start?: string, path: string, terminal: string,
- *   ringmaster: string, fresh: () => boolean }} o the PM's process (its pid, start time and PATH); the machine's terminal;
+ *   ringmaster: string, fresh: () => boolean, extra?: object }} o the PM's process (its pid, start time and PATH); the machine's terminal;
  *   the ringmaster to run; `fresh`: whether a fresh PM session is live (another pid named pmName)
  * @param {typeof realWorld} w
  */
 export async function forceRestart(o, w = realWorld) {
   const at = new Date(w.now()).toISOString();
-  const rec = { at, updated: at, step: "ending", forced: true };
+  // `o.extra`: fields the watchdog's heal (T614) keeps on the record: `by`, and how its handoff went
+  const rec = { at, updated: at, step: "ending", forced: true, ...(o.extra ?? {}) };
   // anything thrown on the way (a write, the world) still ends the record, saying why, so the board doesn't wait on it
   try { await steps(o, w, rec); } catch (e) { forceStopped(o.state, e, w.now()); }
 }
@@ -213,7 +214,67 @@ async function steps(o, w, rec) {
   write("done");
 }
 
-if (isMain(import.meta.url)) {
+/** T614: the heal's handoff: how long a live PM may take to bring PM-HANDOFF.md up to date before the restart goes on. */
+export const HEAL_HANDOFF_MS = 3 * 60_000;
+export const healHandoffPrompt = (rel) => `Your doorbell isn't ringing the designer's answers, so the watchdog is restarting you. Bring ${rel} up to date with everything in flight right now, then stop.`;
+
+/** The watchdog's first write of its heal (T614), before the heal process starts: a running record, `by: "watchdog"`,
+ *  so from this moment the board's Restart PM is refused and no second restart starts. */
+export function healStarted(state, handoff, now = Date.now()) {
+  const at = new Date(now).toISOString();
+  writeJson(file(state), { at, updated: at, step: handoff ? "handoff" : "ending", forced: true, by: "watchdog" });
+}
+
+/**
+ * T614: the watchdog's restart of a PM that can't ring. A live PM in a tmux session is asked for its handoff first (the
+ * prompt pasted in, as the agy PM's poller does), and given HEAL_HANDOFF_MS to write PM-HANDOFF.md; after that the restart
+ * goes on with or without it. A gone PM (or one with no tmux) skips the handoff. Then forceRestart, as Restart anyway:
+ * for a gone PM with no signal sent (its pid may be another process's by now).
+ * @param {{ state: string, project: string, name: string, pid: number, start?: string, path: string, terminal: string,
+ *   ringmaster: string, fresh: () => boolean, gone: boolean, tmux: { server: string, session: string } | null,
+ *   handoff: string, handoffRel?: string }} o
+ * @param {typeof realWorld & { mtime: (f: string) => number, paste: (tmux: object, text: string) => boolean | Promise<boolean> }} w
+ */
+export async function healRestart(o, w) {
+  const extra = { by: "watchdog" };
+  try {
+    if (!o.gone && o.tmux) {
+      const at = new Date(w.now()).toISOString(), start = w.now(), before = w.mtime(o.handoff);
+      const rec = { at, updated: at, step: "handoff", forced: true, by: "watchdog" };
+      writeJson(file(o.state), rec);
+      if (!(await w.paste(o.tmux, healHandoffPrompt(o.handoffRel ?? "PM-HANDOFF.md")))) extra.handoff = "the prompt couldn't be sent to its window";
+      else {
+        const written = () => w.mtime(o.handoff) > Math.max(before, start - 1);
+        while (!written() && w.now() - start < HEAL_HANDOFF_MS) {
+          await w.sleep(TICK_MS);
+          rec.updated = new Date(w.now()).toISOString();
+          writeJson(file(o.state), rec);
+        }
+        extra.handoff = written() ? "written" : `not written within ${HEAL_HANDOFF_MS / 60_000} min, so the restart went on without it`;
+      }
+    } else extra.handoff = o.gone ? "skipped, the PM was gone" : "skipped, the PM has no tmux session to ask in";
+  } catch (e) { extra.handoff = `failed (${e?.message ?? e}), so the restart went on without it`; }
+  // the PM's process checked again after the handoff (up to HEAL_HANDOFF_MS since the watchdog checked it): ended
+  // meanwhile, its pid may be another process's, so it gets no signal
+  const gone = o.gone || !w.alive(o.pid, o.start);
+  const world = gone ? { ...w, kill: () => {}, alive: () => false } : w;
+  await forceRestart({ ...o, extra }, world);
+}
+
+/** The real world for healRestart: forceRestart's, a file's mtime, and the paste into the PM's tmux (pm-interactive). */
+export const realHealWorld = {
+  ...realWorld,
+  mtime: (f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } },
+  paste: async (tmux, text) => (await import("./pm-interactive.mjs")).sendToTmux(tmux, text),
+};
+
+if (isMain(import.meta.url) && process.argv[2] === "heal") {
+  // the watchdog's heal (T614), detached: node core/pm-restart.mjs heal '<json>' (healRestart's o, without fresh)
+  const o = JSON.parse(process.argv[3]);
+  // the fresh PM: `ringmaster pm` records its new process in pm.json before it execs claude
+  const fresh = () => { const r = readJson(pmFile(o.state), null); return Boolean(r?.pid && r.pid !== o.pid && proc.alive(r.pid, r.start)); };
+  healRestart({ ...o, fresh }, realHealWorld).catch(e => { try { forceStopped(o.state, e); } catch { /* nothing more to write to */ } });
+} else if (isMain(import.meta.url)) {
   // ringmaster pm, just before it execs claude or pm-agy: node core/pm-restart.mjs record <state> <pid>
   const [cmd, state, pid] = process.argv.slice(2);
   if (cmd !== "record" || !state || !Number(pid)) { console.error("usage: pm-restart.mjs record <state> <pid>"); process.exit(2); }

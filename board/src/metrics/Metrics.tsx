@@ -4,8 +4,10 @@
 // its card; the ledger split as two small bars. Read only from the snapshots on the state (model.ts); a field the
 // snapshot left partial reads "not recorded yet", never a guess. Above them (T541, Q13: the Releases page's three
 // numbers, moved here when that page went): how many releases and how often, the decisions since the last one against
-// the PM's rec, and PRs opened and merged.
+// the PM's rec, and PRs opened and merged. Under the tiles (T607): from ask to main and its parts, and the cards that
+// came from reviews. T608: the five key figures set apart at the top, each change marked better, worse or flat.
 import { SegmentedControl, StatusCardDialog } from '@levain/ui-react';
+import { ArrowDown, ArrowRight, ArrowUp } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { BoardState, Completed, DoneLine, LandedReply, MetricsSnapshot, PrCounts } from '../../../core/types';
 import { landedOf, project } from '../api';
@@ -18,7 +20,7 @@ import { StatusLabel } from '../ly1/status';
 import { day } from '../time';
 import { releaseWords, waitingWords } from './landed-data';
 import { Month } from './Month';
-import { areasOf, changeWords, ledgerOf, NOT_RECORDED, replayLine, SMALL, sparkline, tilesOf, waitsLine, withLanded, type Area, type LedgerBar, type Point, type Tile } from './model';
+import { areasOf, askLine, changeWords, followUpLine, KEY, ledgerOf, NOT_RECORDED, replayLine, SMALL, sparkline, tilesOf, waitsLine, withLanded, type Area, type LedgerBar, type Mark, type Point, type Tile } from './model';
 
 /** The sparkline's box, in px: fixed, so its dots stay round (a stretched viewBox would draw ovals). */
 const W = 120, H = 28;
@@ -44,14 +46,42 @@ function Spark({ points, label, say = String }: { points: Point[]; label: string
   );
 }
 
-/** `empty`: what a tile without a value says in its place (done to main's while it's read, T525). */
-function TileView({ t, lead = false, empty = NOT_RECORDED, later = false }: { t: Tile; lead?: boolean; empty?: string; later?: boolean }) {
+/** A mark's look in levain's tokens (T608): the arrow in the status colour, the words in its text colour, the mark's word
+ *  in a tinted pill. The arrow follows the value (up, down, level when flat), the word says whether that's good, so
+ *  colour is never the only signal. Levain's -fg colours sit close to muted text, so the pill carries the tone. */
+const MARK: Record<Mark, { arrow: string; text: string; pill: string }> = {
+  better: { arrow: 'text-[var(--color-success)]', text: 'text-[var(--color-success-fg)]', pill: 'bg-[var(--color-success-bg)] text-[var(--color-success-fg)]' },
+  worse: { arrow: 'text-[var(--color-error)]', text: 'text-[var(--color-error-fg)]', pill: 'bg-[var(--color-error-bg)] text-[var(--color-error-fg)]' },
+  flat: { arrow: faint, text: muted, pill: 'bg-[var(--color-surface-subtle)] ' + muted },
+};
+
+/** A tile's change line: its words, and (T608) with a mark the arrow and the mark's word before them. */
+function ChangeLine({ t }: { t: Tile }) {
+  if (t.value === null) return <p data-change className={'type-caption tabular-nums ' + faint}>{'\u00a0'}</p>;
+  const words = changeWords(t.change, t.format);
+  if (!t.mark || 'none' in t.change) return <p data-change className={'type-caption tabular-nums ' + faint}>{words}</p>;
+  const m = MARK[t.mark], Arrow = t.mark === 'flat' ? ArrowRight : t.change.by > 0 ? ArrowUp : ArrowDown;
   return (
-    <div data-tile={t.key} className={'min-w-0 space-y-3xs' + (lead ? ' col-span-2 sm:col-span-1' : '') + (later ? ' sm:order-2' : '')}>
+    <p data-change data-mark={t.mark} className={'type-caption m-0 tabular-nums ' + m.text}>
+      {/* the arrow and the word lead, kept together, so every mark sits on the change line's first line on the phone;
+          the words after it wrap if they must */}
+      <span data-mark-word className="mr-3xs inline-flex items-center gap-3xs whitespace-nowrap align-[1px]">
+        <Arrow size={12} strokeWidth={2.5} aria-hidden className={m.arrow} />
+        <span className={'rounded-sm px-3xs font-medium ' + m.pill}>{t.mark}</span>
+      </span>
+      {words}
+    </p>
+  );
+}
+
+/** `empty`: what a tile without a value says in its place (done to main's while it's read, T525). */
+function TileView({ t, lead = false, empty = NOT_RECORDED }: { t: Tile; lead?: boolean; empty?: string }) {
+  return (
+    <div data-tile={t.key} className={'min-w-0 space-y-3xs' + (lead ? ' col-span-2 sm:col-span-1' : '')}>
       <p className="type-heading-4 tabular-nums">{t.value === null ? <span className={'type-caption ' + faint}>{empty}</span> : t.format(t.value)}</p>
       <p className={'type-caption ' + muted}>{t.label}</p>
       {/* no value: "not recorded yet" said once, in its place; the change line stays, empty, so the sparklines line up */}
-      <p data-change className={'type-caption tabular-nums ' + faint}>{t.value === null ? '\u00a0' : changeWords(t.change, t.format)}</p>
+      <ChangeLine t={t} />
       <div className="pt-2xs"><Spark points={t.points} label={t.label} say={t.say} /></div>
     </div>
   );
@@ -217,25 +247,36 @@ function ReleaseMetrics({ list, lines, evals }: { list: MetricsSnapshot[]; lines
     return () => { live = false; };
   }, [name]);
   const landedEmpty = landed === 'reading' ? 'reading…' : landed === 'failed' ? 'couldn’t be read' : undefined;
+  const tiles = tilesOf(withLanded(list, typeof landed === 'object' ? landed.releases : undefined));
+  const key = KEY.map(k => tiles.find(t => t.key === k)!), rest = tiles.filter(t => !KEY.includes(t.key));
   if (!latest) return <p className={'type-body-sm ' + muted}>No release has metrics yet. Each release writes them when it's tagged.</p>;
   return (
     <div className="space-y-lg" data-metrics={latest.version}>
       <section className="space-y-sm">
         <Head title={`Latest release, ${latest.version}`} aside={[latest.to && day(latest.to), latest.cards.merged !== null && latest.cards.merged < SMALL ? `under ${SMALL} cards` : ''].filter(Boolean).join(' · ')} />
-        {/* nine tiles, three rows of three; on the phone's two columns the lead (done to main) takes a row of its own.
-            T533: done to main's split at the designer's go, slowest tenth and cards waiting now sit with it: right under
-            the lead on the phone, under the first row (the lead's) on the desktop, the later tiles ordered after them */}
-        <div className="grid grid-cols-2 gap-x-sm gap-y-md sm:grid-cols-3">
-          {tilesOf(withLanded(list, typeof landed === 'object' ? landed.releases : undefined)).flatMap((t, i) => {
-            const tile = <TileView key={t.key} t={t} lead={i === 0} later={i >= 3} empty={t.key === 'doneToMain' ? landedEmpty : undefined} />;
-            if (i !== 0 || typeof landed !== 'object') return [tile];
-            return [tile, (
-              <div key="landed-more" data-landed-more className="col-span-2 space-y-3xs sm:order-1 sm:col-span-3">
-                <p data-landed-split className={'type-body-sm m-0 tabular-nums ' + muted}>Done to main in {latest.version}: {releaseWords(landed.releases.find(r => r.version === latest.version))}</p>
-                <p data-landed-waiting className={'type-body-sm m-0 tabular-nums ' + muted}>{waitingWords(landed.waiting)}</p>
-              </div>
-            )];
-          })}
+        {/* T608: the five key figures in a panel of their own, ask to main leading (a row of its own on the phone),
+            with what details them under it: done to main's split and cards waiting (T525, T533), ask to main's parts and
+            the cards from reviews (T607); the supporting figures below */}
+        <div data-key-figures className="space-y-sm rounded-md bg-[var(--color-surface-card)] p-sm shadow-[inset_0_0_0_1px_var(--color-border-default)]">
+          <p className="type-label m-0 pb-2xs">Key figures</p>
+          <div className="grid grid-cols-2 gap-x-sm gap-y-md sm:grid-cols-3">
+            {key.map((t, i) => <TileView key={t.key} t={t} lead={i === 0} empty={t.key === 'doneToMain' ? landedEmpty : undefined} />)}
+          </div>
+          <div className="space-y-3xs">
+            {typeof landed === 'object' && <>
+              <p data-landed-split className={'type-body-sm m-0 tabular-nums ' + muted}>Done to main in {latest.version}: {releaseWords(landed.releases.find(r => r.version === latest.version))}</p>
+              <p data-landed-waiting className={'type-body-sm m-0 tabular-nums ' + muted}>{waitingWords(landed.waiting)}</p>
+            </>}
+            <p data-ask-line className={'type-body-sm m-0 tabular-nums ' + muted}>{askLine(latest)}</p>
+            <p data-follow-ups className={'type-body-sm m-0 tabular-nums ' + muted}>{followUpLine(latest)}</p>
+          </div>
+        </div>
+        {/* inset by the key panel's padding, so the two grids' columns line up */}
+        <div data-supporting className="space-y-sm px-sm pt-xs">
+          <p className={'type-label m-0 pb-2xs ' + muted}>Supporting figures</p>
+          <div className="grid grid-cols-2 gap-x-sm gap-y-md sm:grid-cols-3">
+            {rest.map(t => <TileView key={t.key} t={t} />)}
+          </div>
         </div>
         <p className={'type-caption m-0 ' + faint}>
           Trends across {list.length} releases, {list[0]!.version} to {latest.version}. A dashed line crosses releases the data couldn’t fill; a hollow point is a release under {SMALL} cards.

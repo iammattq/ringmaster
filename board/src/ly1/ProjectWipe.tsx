@@ -23,7 +23,7 @@
 // Ideas list): the gradient and the blurred band are laid on that box, and only what the wrapper holds is masked.
 import { duration, ease } from '@levain/tokens';
 import { animate, cubicBezier, useMotionValue, useReducedMotion } from 'framer-motion';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { RingLoader } from './RingLoader';
 
 /** Each wipe's length: levain's arrival (620), not morph (460): the designer found morph too fast for the project switch,
@@ -96,6 +96,26 @@ export function onEnd<S extends Named>(w: WipeState<S>, i: WipeInput<S>): WipeSt
 
 /** How long the loader must still stay (0: it may go). */
 export const loaderLeft = (w: WipeState<Named>, now: number) => (w.phase === 'loader' && w.loaderAt !== null ? Math.max(0, LOADER_MIN_MS - (now - w.loaderAt)) : 0);
+
+/** T621: the + (the board's fab) shows only over a board: hidden while one wipes away, through the loader, and while a
+ *  wipe-in turns back (retreat); shown again as a board wipes in, or back in (a refused switch). */
+export const fabShown = (p: Phase) => p === 'idle' || p === 'in' || p === 'back';
+/** The +'s wrapper, per phase: it leaves with levain's contentOut and comes back with contentIn; on a wipe-in, held so it
+ *  lands as the edge reaches the bottom-right corner, where the + is. Hidden, it can't be pressed. Mid switch it's
+ *  lifted over the wiped area (which rises to z 1 then; the + is z-40 inside), so its fade isn't drawn under the board.
+ *  Reduce Motion: at once. */
+export function fabStyle(p: Phase, reduce: boolean): CSSProperties {
+  const shown = fabShown(p);
+  const fade = shown
+    ? `opacity var(--duration-content-in) var(--ease-out)${p === 'in' ? ` ${WIPE_MS - duration.contentIn}ms` : ''}`
+    : 'opacity var(--duration-content-out) var(--ease-out)';
+  return {
+    opacity: shown ? 1 : 0,
+    transition: reduce ? 'none' : fade,
+    ...(shown ? {} : { pointerEvents: 'none' as const }),
+    ...(p === 'idle' ? {} : { position: 'relative' as const, zIndex: 40 }),
+  };
+}
 
 /** Each phase's wipe: which way the mask reads ('out': the board after the edge shows; 'in': before it) and where the
  *  edge is going (0: the board all shown in 'out', all hidden in 'in'; 1: the reverse). */

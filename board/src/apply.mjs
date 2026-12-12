@@ -268,6 +268,9 @@ export function apply(state, a, now = new Date().toISOString()) {
       if (images.length > 4) return { error: 'A question holds 4 images at most' };
       s.ids.last.Q++;
       s.questions = [...(s.questions ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, ...(images.length ? { images } : {}), ...(a.brainstorm === true ? { brainstorm: true } : {}) }];
+      // a Brainstorm is an idea from its first message (T590), as the server's ideasOf (core/board/ideas.mjs) lists it:
+      // Active, Talking; the New idea chat waits for it to show (IdeaChat madeBy), then opens it
+      if (a.brainstorm === true) s.ideas = [...(s.ideas ?? []), { id: 'Q' + s.ids.last.Q, title: text.split('\n')[0].trim(), state: 'active', from: 'brainstorm', at: now, badge: 'Talking', cards: [], messages: 1, track: {}, events: [] }];
       break;
     }
     case 'question-read': {

@@ -41,6 +41,9 @@
     ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/member-notes.mjs\"" }] }
+    ],
+    "SubagentStop": [
+      { "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/tool-guard.mjs\"" }] }
     ]
   }
 }

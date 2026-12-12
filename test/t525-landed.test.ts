@@ -175,7 +175,7 @@ describe("Releases: the done to main tile", () => {
   it("not recorded: none read, or the latest release before the records", () => {
     expect(tile(undefined).value).toBeNull();
     expect(tile([sum("v3", false, 20)]).value).toBeNull();
-    expect(tilesOf(withLanded(list, undefined))).toHaveLength(9);
+    expect(tilesOf(withLanded(list, undefined))).toHaveLength(11);
   });
 });
 

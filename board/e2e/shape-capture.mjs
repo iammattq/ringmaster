@@ -690,13 +690,15 @@ async function kanban({ browser, out, proto, phoneProto, names, errors }) {
   };
   const ctxOf = (size, theme, more = {}) => browser.newContext({ viewport: size, colorScheme: theme, deviceScaleFactor: size.width > 500 ? 1 : 2, ...more });
   const step = async (label, fn) => { try { await fn(); } catch (e) { errors.push(`${label}: ${String(e.message).split('\n')[0]}`); } };
+  // each state's server lives only while its pictures are taken (T590): stopped on any way out, a thrown context's too
+  const served = async (file, fn) => { const server = await serve(file); try { return await fn(server); } finally { server.stop(); } };
   // (T568: and past its startup screen, which the joined page keeps up longer: the 1440 column cuts caught it)
   const ready = async p => { await p.waitForSelector('[data-shape]', { timeout: 10000 }); await p.getByText('Connecting to your agents').waitFor({ state: 'detached', timeout: 20000 }).catch(() => {}); await bView('project')(p); await pause(400); await settled(p); };
 
+  try {
   // ---- the pairs: each column close up, the look card, the Done groups, 1024 wide ----
-  if (want('pairs')) {
-    // the prototype's board, with its first queued card briefed, so it is the first ready one and reads "Next up" as the prototype's does
-    const server = await serve(stateFile(dir, 'pairs', { make: s => { s.progress.stages.T518 = { stage: 'briefed' }; } }));
+  if (want('pairs')) await served(stateFile(dir, 'pairs', { make: s => { s.progress.stages.T518 = { stage: 'briefed' }; } }), async server => {
+    // (the prototype's board, with its first queued card briefed, so it is the first ready one and reads "Next up" as the prototype's does)
     const pairUrl = theme => `${server.base}/?mode=${theme}`;
     for (const size of [...SIZES, { width: 1024, height: 900 }]) for (const theme of THEMES) {
       const ctx = await ctxOf(size, theme), tag = `${size.width}-${theme}`, phone = size.width < 500;
@@ -767,13 +769,11 @@ async function kanban({ browser, out, proto, phoneProto, names, errors }) {
       });
       await ctx.close();
     }
-    server.stop();
-  }
+  });
 
   // ---- every state (board only) ----
   const states = Object.entries(KANBAN_STATES).filter(([n]) => want('states') || names.includes(n));
-  for (const [name, st] of states) {
-    const server = await serve(stateFile(dir, name, st));
+  for (const [name, st] of states) await served(stateFile(dir, name, st), async server => {
     for (const size of st.viewports ?? SIZES.filter(z => !st.sizes || st.sizes.includes(z.width))) for (const theme of st.themes ?? THEMES) {
       const ctx = await ctxOf(size, theme, st.context), tag = `${size.width}-${theme}`;
       await step(`state ${name} ${tag}`, async () => {
@@ -793,12 +793,10 @@ async function kanban({ browser, out, proto, phoneProto, names, errors }) {
       });
       await ctx.close();
     }
-    server.stop();
-  }
+  });
 
   // ---- the member's dialog with its Codex and Allowance rows (they were lines on the old member card) ----
-  if (want('member')) {
-    const server = await serve(stateFile(dir, 'member', { make: exceptions }));
+  if (want('member')) await served(stateFile(dir, 'member', { make: exceptions }), async server => {
     for (const size of SIZES) {
       const ctx = await ctxOf(size, 'light'), tag = `${size.width}-light`;
       await step(`member ${tag}`, async () => {
@@ -812,12 +810,10 @@ async function kanban({ browser, out, proto, phoneProto, names, errors }) {
       });
       await ctx.close();
     }
-    server.stop();
-  }
+  });
 
   // ---- recordings ----
-  if (want('recordings')) {
-    const many = await serve(stateFile(dir, 'rec-many', { from: 'ideas-many' })), plain = await serve();
+  if (want('recordings')) await served(stateFile(dir, 'rec-many', { from: 'ideas-many' }), many => served(undefined, async plain => {
     const rec = async (name, fn, opts) => { const to = await record({ browser, out, base: opts.base, proto }, name, fn, { ...opts, fixture: opts.fixture ?? null }).catch(e => { errors.push(`recording ${name}: ${String(e.message).split('\n')[0]}`); return null; }); if (to) console.log(`recorded ${path.basename(to)}`); };
     // the phone: In progress scrolled deep, a swipe through all four columns and back: it returns to the same place
     await rec('kanban-swipe-402-light-board', async p => {
@@ -853,8 +849,7 @@ async function kanban({ browser, out, proto, phoneProto, names, errors }) {
       for (let i = 1; i <= 24; i++) { await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + (a.y - b.y - 12) * i / 24); await pause(30); }
       await pause(500); await p.mouse.up(); await pause(1200);
     }, { size: SIZES[0], base: many.base });
-    many.stop(); plain.stop();
-  }
+  }));
 
   // ---- step 11: a real board's state on this tree's page (SHAPE_STATE_B64: gzipped, base64'd; never in git) ----
   // the real state: SHAPE_STATE_B64 (gzipped, base64'd), or SHAPE_STATE_FILE (a JSON file: a state too big for the
@@ -864,7 +859,7 @@ async function kanban({ browser, out, proto, phoneProto, names, errors }) {
     const file = path.join(dir, 'live.json');
     // a real state has no recordedAt (the fixture server shifts its times from it): read as of now, so nothing moves
     fs.writeFileSync(file, JSON.stringify({ recordedAt: new Date().toISOString(), ...JSON.parse(live) }));
-    const server = await serve(file);
+    await served(file, async server => {
     for (const size of SIZES) {
       const ctx = await ctxOf(size, 'light'), tag = `${size.width}-light`;
       await step(`live ${tag}`, async () => {
@@ -941,9 +936,12 @@ async function kanban({ browser, out, proto, phoneProto, names, errors }) {
       });
       await ctx.close();
     }
-    server.stop();
+    });
   }
-  fs.rmSync(dir, { recursive: true, force: true });
+  } finally {
+    // the states' scratch folder goes on any way out (T590)
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
   return saved;
 }
 

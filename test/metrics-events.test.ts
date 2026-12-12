@@ -3,7 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { append, areaWrong, boardHandovers, countHandover, eventsFile, freeMinutes, hasRepair, incident, repairEvent, sourceData, takeArea, watchIncidents } from "../core/metrics-events.mjs";
+import { spawnSync } from "node:child_process";
+import { append, areaWrong, boardHandovers, countHandover, eventsFile, freeMinutes, hasRepair, holdOn, incident, readEvents, repairEvent, sourceData, takeArea, watchIncidents } from "../core/metrics-events.mjs";
+import { heldSpans } from "../core/metrics.mjs";
+import { CORE, PM, data, env, read, write } from "./helpers/harness";
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "ringmaster-metrics-")); });
@@ -163,3 +166,71 @@ describe("freeMinutes (T603)", () => {
     expect(freeMinutes([], { until: ms(20) })).toEqual({ total: 0, cards: {} });
   });
 });
+
+describe("the follow-up marker and the holds (T607)", () => {
+  const next = (...a: string[]) => {
+    const r = spawnSync("node", [CORE + "/next.mjs", ...a], { env: env(PM), encoding: "utf8" });
+    return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
+  };
+  const logged = (kind: string) => readEvents(data("")).filter((e: { kind: string }) => e.kind === kind);
+
+  it("holdOn reads a hold's reason: a decide or look is the designer, a version a release, the rest other", () => {
+    expect(holdOn("waits on D-T501base")).toBe("designer");
+    expect(holdOn("after the look L-T4")).toBe("designer");
+    expect(holdOn("goes in v0.38.0")).toBe("release");
+    expect(holdOn("after T87, same core/x.mjs")).toBe("other");
+    expect(holdOn(undefined)).toBe("other");
+  });
+
+  it("next add --from marks a follow-up, kept on its take (taken.json and the started event, with when it was queued)", () => {
+    write(data("taken.json"), [{ id: "T1", text: "the first", at: "2026-12-01T00:00:00.000Z" }]);
+    let r = next("add", "rename the helper", "--from", "t1", "--category", "polish");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("a follow-up from T1");
+    const [card] = read(data("next.json"));
+    expect(card).toMatchObject({ text: "rename the helper", from: "T1" });
+    r = next("take", card.id);
+    expect(r.code, r.err).toBe(0);
+    expect(read(data("taken.json")).find((t: { id: string }) => t.id === card.id)).toMatchObject({ from: "T1" });
+    expect(logged("started").at(-1)).toMatchObject({ code: card.id, from: "T1", queued: card.at });
+  });
+
+  it("--from needs a known card, and goes only on add", () => {
+    write(data("next.json"), []);
+    expect(next("add", "x", "--from", "T999").code).toBe(2);
+    expect(next("add", "x", "--from").code).toBe(2);
+    expect(next("hold", "1", "why", "--from", "T1").code).toBe(2);
+    expect(read(data("next.json"))).toEqual([]);
+  });
+
+  it("logs what each hold waits on: add --hold, hold and unhold", () => {
+    write(data("taken.json"), [{ id: "T1", text: "the first", at: "2026-12-01T00:00:00.000Z" }]);
+    let r = next("add", "the second", "--category", "feature", "--hold", "waits on D-T1m");
+    expect(r.code, r.err).toBe(0);
+    const id = read(data("next.json"))[0].id;
+    expect(next("hold", id, "goes in v0.4.0").code).toBe(0);
+    expect(next("hold", id, "after T1").code).toBe(0);
+    expect(next("unhold", id).code).toBe(0);
+    expect(logged("held").map((e: { code: string; on: string | null }) => [e.code, e.on])).toEqual([[id, "designer"], [id, "release"], [id, "other"], [id, null]]);
+  });
+
+  it("take --as logs the code it was queued and held as (was), so ask to main still finds its holds", () => {
+    write(data("taken.json"), [{ id: "T1", text: "the first", at: "2026-12-01T00:00:00.000Z" }]);
+    expect(next("add", "the second", "--category", "feature", "--hold", "waits on D-T1m").code).toBe(0);
+    const id = read(data("next.json"))[0].id;
+    expect(next("unhold", id).code).toBe(0);
+    const r = next("take", id, "--as", "QC9");
+    expect(r.code, r.err).toBe(0);
+    const started = logged("started").at(-1);
+    expect(started).toMatchObject({ code: "QC9", was: id });
+    // the designer hold under the old code counts against the new one
+    const all = readEvents(data(""));
+    const held = all.find((e: { kind: string }) => e.kind === "held");
+    expect(heldSpans("QC9", all)).toEqual([[Date.parse(held.at), Date.parse(all.find((e: { kind: string; on?: unknown }) => e.kind === "held" && e.on === null).at)]]);
+    // a take under its own code logs no was
+    expect(next("add", "the third", "--category", "feature").code).toBe(0);
+    expect(next("take", read(data("next.json"))[0].id).code).toBe(0);
+    expect(logged("started").at(-1).was).toBeUndefined();
+  });
+});
+

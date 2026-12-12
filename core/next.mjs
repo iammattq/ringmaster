@@ -10,8 +10,10 @@
 //                                is <ID>-…), with its screenshots (`images`), so a merge decide can show the card it came from (T73),
 //                                and its tier (T104, core/tiers.mjs: set once, here; `team` and `merge` read it). An H card is refused
 //                                while two run, or one whose Touches overlap its own, naming them, and held after it
-//   ringmaster next add '<text>' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--hold "<reason>" [--after <ids> [--merged]]]   a queued
-//                                card from the PM (T65), numbered at once like the board's; --hold holds it with its reason
+//   ringmaster next add '<text>' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]]   a queued
+//                                card from the PM (T65), numbered at once like the board's; --from <ID> marks it a follow-up
+//                                from card <ID>'s review (T607: a minors sweep, a send-back split off as its own card), kept
+//                                on it when taken (taken.json and its started event), for the release's follow-up share; --hold holds it with its reason
 //                                (the PM guard wants one on every unstarted card); --category gives its category (T213);
 //                                --agent agy|claude sets the worker harness, as New task's pick does (T407, T414; omitted uses the project/PM default);
 //                                --model and --effort set the model and effort (T408; max is Claude-only)
@@ -61,6 +63,9 @@
 // the rest are held "no free member (pool of 5, all busy)", and the run after one frees lifts it. Each card's state
 // (blocked, startable, free) goes on the metrics log as it changes ({kind: "queue-state"}); an unqueue, a take under
 // another code (--as) and a card gone by any other route log "gone".
+// Each hold the PM writes or lifts here (hold, add --hold, unhold) logs what it waits on ({kind: "held", on}, T607,
+// metrics-events.mjs holdOn): the designer (its reason names a decide or look), a release (a version), or other work;
+// the take ends it. Ask to main leaves the designer's and the release's spans out of a card's wait.
 import fs from "node:fs";
 import { BOARD, DATA, NEXT, PROJECT, STATE, TAKEN, needProject, projectPaths } from "./paths.mjs";
 import { addCategory, categoryNamed, namesOf, readCategories } from "./categories.mjs";
@@ -68,7 +73,7 @@ import { numberAll } from "./board/ids.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
 import { formatPick, parsePick, unhold } from "./board/actions.mjs";
 import { H_MAX, TIERS, blockerWords, briefOf, harnessBlock, holdFacts, mainMerges, harnessHold, holdDrift, knownCodes, parseAfter, queueGone, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
-import { append } from "./metrics-events.mjs";
+import { append, holdOn } from "./metrics-events.mjs";
 import { cardCode, finalCodes, markFinished, progression } from "./board/progress.mjs";
 import { logPm } from "./pm-log.mjs";
 import { closeAsks } from "./pool.mjs";
@@ -78,8 +83,8 @@ import { answerCard, asks } from "./asker.mjs";
 /** An answer-card line already written for queued card `card` (T597): one naming its id, made since it was queued. */
 const priorAnswer = (lines, card) => [...lines].reverse().find(l => l?.kind === "answer-card" && card?.id && l.id === card.id && !(Date.parse(l.at) < (Date.parse(card.at) || 0))) ?? null;
 
-const USAGE = 'usage: ringmaster next [sweep [--dry] | add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--hold "<reason>" [--after <ids> [--merged]]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids> [--merged]] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>" [--answer "<text>"]]';
-const ADD_USAGE = 'usage: ringmaster next add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--hold "<reason>" [--after <ids> [--merged]]]';
+const USAGE = 'usage: ringmaster next [sweep [--dry] | add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids> [--merged]] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>" [--answer "<text>"]]';
+const ADD_USAGE = 'usage: ringmaster next add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]]';
 // --help or -h, as any argument: the usage, and nothing written (T465: `next add --help` queued a card named "--help")
 if (process.argv.slice(2).some(a => a === "--help" || a === "-h")) { console.log(process.argv[2] === "add" ? ADD_USAGE : USAGE); process.exit(0); }
 needProject();
@@ -114,9 +119,13 @@ const mergedAt = args.indexOf("--merged");
 const merged = mergedAt >= 0 ? !!args.splice(mergedAt, 1) : false;
 const afterAt = args.indexOf("--after");
 const after = afterAt >= 0 ? parseAfter(args.splice(afterAt, 2)[1]) : undefined;
+// --from (T607): the card whose review this one came from
+const fromAt = args.indexOf("--from");
+const fromGiven = fromAt >= 0 ? String(args.splice(fromAt, 2)[1] ?? "").trim().toUpperCase() : undefined;
 const answerAt = args.indexOf("--answer");
 const answer = answerAt >= 0 ? String(args.splice(answerAt, 2)[1] ?? "") : undefined;
 const [cmd, n, reason] = args;
+if (fromAt >= 0 && cmd !== "add") { console.error(`ringmaster next${cmd ? ` ${cmd}` : ""}: --from goes only on next add (the card a follow-up came from)`); process.exit(2); }
 if (merged && cmd !== "hold" && cmd !== "add") { console.error(`ringmaster next${cmd ? ` ${cmd}` : ""}: --merged goes only on a hold (next hold or next add --hold)`); process.exit(2); }
 let block;
 // by its card number (T12), or by its place in the list as it stands now; -1 if neither
@@ -164,13 +173,17 @@ if (!cmd) {
 } else if (cmd === "add") {
   const text = args.slice(1).join(" ").replace(/\s+/g, " ").trim();
   if (!text || (holdAt >= 0 && !holdWhy?.trim()) || (afterAt >= 0 && holdAt < 0)) { console.error(ADD_USAGE); process.exit(2); }
+  // a follow-up's card (T607): a known card, the one whose review it came from
+  if (fromAt >= 0 && (!fromGiven || !knownCodes({ list }).has(fromGiven))) { console.error(`ringmaster next add: --from needs the card this one came from (--from T87)${fromGiven ? `: ${fromGiven} isn't a known card (looked on the queue, the taken cards, the members' work and main's merges)` : ""}`); process.exit(2); }
   const links = holdWhy?.trim() ? linksFor(holdWhy) : checkAfter();
   const at = new Date().toISOString();
-  writeJson(NEXT, [...list, { text, at, ...(category ? { category } : {}), ...pick, ...(holdWhy?.trim() ? { hold: { reason: holdWhy.trim(), at, ...links } } : {}) }]);
+  writeJson(NEXT, [...list, { text, at, ...(category ? { category } : {}), ...(fromGiven ? { from: fromGiven } : {}), ...pick, ...(holdWhy?.trim() ? { hold: { reason: holdWhy.trim(), at, ...links } } : {}) }]);
   // its card number now, as the board gives one (core/board/ids.mjs)
   const added = numberAll(projectPaths(PROJECT)).next.at(-1);
   const id = added?.id ?? "<id>";
-  console.log(`Queued: ${added?.id ? added.id + " " : ""}${category ? `[${category}] ` : ""}${pickWord(pick)}${text}${holdWhy?.trim() ? ` (held: ${holdWhy.trim()}${afterWords(links)})${harnessHint(holdWhy, id)}` : ""}${category ? "" : `\nNo category yet: ringmaster next category ${id} <${namesOf(categories)}>`}`);
+  // what it waits on (T607): a hold on the designer or a release is left out of ask to main
+  if (added?.id && holdWhy?.trim()) append(DATA, { kind: "held", code: added.id, on: holdOn(holdWhy) });
+  console.log(`Queued: ${added?.id ? added.id + " " : ""}${category ? `[${category}] ` : ""}${pickWord(pick)}${text}${fromGiven ? ` (a follow-up from ${fromGiven})` : ""}${holdWhy?.trim() ? ` (held: ${holdWhy.trim()}${afterWords(links)})${harnessHint(holdWhy, id)}` : ""}${category ? "" : `\nNo category yet: ringmaster next category ${id} <${namesOf(categories)}>`}`);
 } else if (cmd === "category" && n === "--new") {
   try { addCategory(DATA, reason, args.slice(3).join(" ")); }
   catch (e) { console.error(`ringmaster next category: ${e.message}`); process.exit(2); }
@@ -243,8 +256,12 @@ if (!cmd) {
   const earlier = answer?.trim() ? priorAnswer(asks(p), list[index]) : null;
   if (answer?.trim() && !earlier) answerCard(p, list[index].id, String(list[index].text ?? ""), answer.trim(), at);
   if (earlier) console.log(`ringmaster next unqueue: ${list[index].id} was answered on the board already (${earlier.at}): that answer stands`);
-  const [item] = list.splice(index, 1);
-  writeJson(NEXT, list);
+  // the queue as it is now (T590): the board may have added or changed a card while the answer waited for the asker's
+  // lock, so the card comes off a fresh read, found by its id; the list read at the start is never written back over it
+  const id = list[index].id, now = id ? readJson(NEXT, []) : list;
+  const from = Array.isArray(now) ? now : list, at2 = id ? from.findIndex(x => x?.id === id) : index;
+  const [item] = at2 >= 0 ? from.splice(at2, 1) : [list[index]];
+  if (at2 >= 0) writeJson(NEXT, from);
   writeJson(UNQUEUED, [...readJson(UNQUEUED, []), { ...item, unqueued: { why, at, ...(answer?.trim() ? { answer: answer.trim() } : {}) } }]);
   // its last state ends here (T603): a release's free minutes stop counting it
   queueGone(item.id);
@@ -259,12 +276,14 @@ if (!cmd) {
   const [item] = list.splice(index, 1);
   writeJson(NEXT, list);
   const id = as || item.id;
-  if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tier ? { tier } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.model ? { model: item.model } : {}), ...(item.model && item.modelBy ? { modelBy: item.modelBy } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}) }]);
+  if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tier ? { tier } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.model ? { model: item.model } : {}), ...(item.model && item.modelBy ? { modelBy: item.modelBy } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}), ...(item.from ? { from: item.from } : {}) }]);
   logPm(`Started ${id ? id + ": " : ""}${item.text.split("\n")[0]}`, "started");
   const holdMins = ready && Number.isFinite(ready.at) ? Math.max(0, Math.round((Date.now() - ready.at) / 60_000)) : undefined;
   // its kept state goes; taken under another code (--as), its last state ends here too: no started names it (T603 review 1)
   queueGone(item.id, { gone: !!item.id && item.id !== id });
-  append(DATA, { kind: "started", code: id ?? null, ...(holdMins !== undefined ? { holdMins, after: ready.blockers.map(b => b.code) } : {}) });
+  // when it was queued (T607: ask to main's queue wait starts there), the card it follows up, if any, and the code it
+  // was queued (and held) as when taken --as
+  append(DATA, { kind: "started", code: id ?? null, ...(Date.parse(item.at) ? { queued: item.at } : {}), ...(item.from ? { from: item.from } : {}), ...(item.id && id && item.id !== id ? { was: item.id } : {}), ...(holdMins !== undefined ? { holdMins, after: ready.blockers.map(b => b.code) } : {}) });
   console.log(item.text);
   if (tier === "V" && process.env.RINGMASTER_PM === "1") console.error("For the visual brief and final preview: ringmaster guide looks");
 } else if (cmd === "hold" && index >= 0 && after?.includes("HARNESS")) {
@@ -276,6 +295,7 @@ if (!cmd) {
   if (!b) { console.error(`ringmaster next hold: the harness line has room for ${item.id ?? item.text} now (fewer than ${H_MAX} H cards being built, no unmerged one overlapping): take it, ringmaster next take ${item.id ?? n} --tier H`); process.exit(1); }
   item.hold = harnessHold(b);
   writeJson(NEXT, list);
+  if (item.id) append(DATA, { kind: "held", code: item.id, on: "other" });
   console.log(`Held: ${item.id ?? item.text} on the harness line (${b.reason}); it lifts itself when the line has room`);
 } else if (cmd === "hold" && index >= 0 && reason?.trim()) {
   const links = linksFor(reason, list[index].id);
@@ -284,10 +304,14 @@ if (!cmd) {
   const at = was && !was.auto && was.reason === reason.trim() && was.at ? was.at : new Date().toISOString();
   list[index].hold = { reason: reason.trim(), at, ...links };
   writeJson(NEXT, list);
+  // what it waits on now (T607), as each hold is written: the designer, a release, or other work
+  if (list[index].id) append(DATA, { kind: "held", code: list[index].id, on: holdOn(reason) });
   console.log(`Held: ${list[index].id ?? list[index].text}${afterWords(links)}${harnessHint(reason, list[index].id ?? n)}`);
 } else if (cmd === "unhold" && index >= 0) {
+  const had = !!list[index].hold;
   unhold(list[index]);
   writeJson(NEXT, list);
+  if (had && list[index].id) append(DATA, { kind: "held", code: list[index].id, on: null });
   console.log(`Unheld: ${list[index].id ?? list[index].text}`);
 } else if ((cmd === "hold" || cmd === "unhold") && index < 0 && readJson(TAKEN, []).some(t => t.id && t.id.toUpperCase() === String(n).toUpperCase())) {
   // a taken card has no hold (T435): another project's T251 was taken, then its hold was refused with the usage, unread

@@ -355,11 +355,27 @@ export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
     const on = root.brainstorm ? (qs.find(x => turn.from && x.id === turn.from && x.followUp === root.id) ?? root) : null;
     qs = qs.map(x => (x === on ? listed(x) : x === root ? (root.brainstorm ? x : { ...x, archived: x.archived ?? at, ...(id ? { [field]: id } : {}) }) : x.id === turn.id ? { ...x, ...(id ? { [field]: id } : {}), archived: at } : x));
     made.push(id);
+    // a Make that comes back after its idea was parked or dropped (T590): its card stays on the idea, as Park keeps the
+    // queued ones (actions.mjs idea-park), offered back at Pick up; never in Queued, and no `next` ring
+    if (make !== "idea" && id && keptOn(p, root.id, id)) continue;
     if (make !== "idea") bells.push({ kind: "next", text, ...(id ? { id } : {}), question: root.id, ...(make === "study" ? { study: true } : {}), ...(images.length ? { images: images.map(i => path.join(p.data, i)) } : {}) });
   }
   if (due.length) writeJson(p.questions, qs);
   if (bells.length) ring(bells);
   return made;
+}
+
+/** Moves card `id` out of Queued onto idea `root`'s mark (ideas.json `cards`) when that idea is parked or dropped
+ *  (T590); true when it did. */
+function keptOn(p, root, id) {
+  const file = path.join(p.data, "ideas.json"), marks = readJson(file, {});
+  const m = marks && typeof marks === "object" && !Array.isArray(marks) ? marks[root] : null;
+  if (!m?.parked && !m?.dropped) return false;
+  const next = list(p.next), card = next.find(c => c.id === id);
+  if (!card) return false;
+  writeJson(p.next, next.filter(c => c !== card));
+  writeJson(file, { ...marks, [root]: { ...m, cards: [...(Array.isArray(m.cards) ? m.cards : []).filter(c => c.id !== id), card] } });
+  return true;
 }
 
 /**

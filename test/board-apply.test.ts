@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { apply as typed } from "../board/src/apply.mjs";
 
 // the fixtures are partial states
-const apply = typed as (s: unknown, a: unknown) => any;
+const apply = typed as (s: unknown, a: unknown, now?: string) => any;
 
 const base = () => ({ todo: [{ at: "t", text: "fix the rim", id: "T1" }], next: [], ids: { last: { T: 1, Q: 0, F: 0 }, queued: {}, done: {} }, answers: {}, watch: null });
 
@@ -143,5 +143,15 @@ describe("Park, Drop and Pick up on an idea, in memory (T535)", () => {
     const s = apply(s0(), { kind: "idea-park", id: "Q7", how: "no", reason: "too slow to read" }).state;
     expect(s.ideas[0]).toMatchObject({ state: "done", dropped: true, reason: "too slow to read" });
     expect(apply(s, { kind: "idea-pickup", id: "Q7" }).state.ideas[0]).toMatchObject({ state: "active", badge: "Talking" });
+  });
+});
+
+describe("a Brainstorm is an idea from its first message, in memory (T590), as the server's ideasOf lists it", () => {
+  it("New idea's question adds an Active, Talking idea of the same id; a plain question adds none", () => {
+    const s0 = () => ({ ...base(), questions: [], ideas: [] });
+    const s = apply(s0(), { kind: "question", text: "a rim light\nmore words", brainstorm: true }, "2026-12-12T00:00:00Z").state;
+    expect(s.questions.map((q: { id: string }) => q.id)).toEqual(["Q1"]);
+    expect(s.ideas).toEqual([expect.objectContaining({ id: "Q1", title: "a rim light", state: "active", from: "brainstorm", badge: "Talking", cards: [] })]);
+    expect(apply(s0(), { kind: "question", text: "just asking" }).state.ideas).toEqual([]);
   });
 });

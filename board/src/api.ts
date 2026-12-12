@@ -646,7 +646,9 @@ export function attachmentSrc(image: string) {
 }
 
 /** A hidden member's screen (T289: Watch): its tmux pane's lines with their ANSI colours, `cols` wide. */
-export type Screen = { ok: true; text: string; cols: number | null; at: string } | { ok: false; error: string };
+export type Screen = { ok: true; text: string; cols: number | null; at: string; attach?: string; ssh?: Ssh | null } | { ok: false; error: string };
+/** Whether the laptop takes SSH (T618, on the PM's screen only; null until the server's first read lands). */
+export type Ssh = { on: boolean; via: 'tailscale' | 'sshd' | null; user: string; host: string };
 /** One read gives up after SCREEN_TIMEOUT_MS (or when `signal` aborts), so a hung request never stops Watch's refresh. */
 export const SCREEN_TIMEOUT_MS = 5000;
 export async function screenOf(member: string, signal?: AbortSignal): Promise<Screen> {

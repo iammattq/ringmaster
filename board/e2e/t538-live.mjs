@@ -41,10 +41,11 @@ try {
     const ctx = await b.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: scale, colorScheme: 'light', reducedMotion: 'reduce', ...(phone ? { isMobile: true, hasTouch: true } : {}) });
     const p = await ctx.newPage();
     p.on('pageerror', e => errors.push(`${at}: ${e.message}`));
-    await p.goto(base + '?mode=light', { waitUntil: 'networkidle' }); await pause(1500);
-    // Idea view, then the idea's row in Ideas (shape-capture's bView and bIdea)
-    const tab = p.getByRole('tab', { name: 'Idea', exact: true });
-    if (await tab.count()) { await tab.first().click(); await pause(600); }
+    // Idea view by its address (T590: the phone has a segmented switch, not the computer's Idea tab), then the idea's
+    // row in Ideas (shape-capture's bView and bIdea)
+    await p.goto(base + '?tab=idea&mode=light', { waitUntil: 'networkidle' }); await pause(1500);
+    // phase b's idea is Parked: that section starts folded and draws no rows until it's opened (T590)
+    if (phase === 'b') { const open = p.locator('[data-pane="ideas"] button[aria-label="Expand Parked"]'); if (await open.count()) { await open.first().click(); await pause(600); } }
     const row = p.locator(`[data-pane="ideas"] [data-id="${id}"] button`).first();
     await row.waitFor({ timeout: 20000 }).catch(() => {});
     if (!(await row.count())) { check(`${at}: ${id} in Ideas`, false); await p.screenshot({ path: `${out}/live-${at}-${phase}-missing.png` }); await ctx.close(); continue; }

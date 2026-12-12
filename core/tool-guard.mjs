@@ -7,6 +7,10 @@
 // spawn, and every sub-agent's end (SubagentStop), is logged to STATE/agents.jsonl; the watchdog puts the running ones
 // in watch.json and the board shows them with their age.
 //
+// A reviewer sub-agent, the PM's or a member's (T596, D-effqH): no check on its command text. Its first Bash call records
+// its repo's HEAD, branch and git status (noteReviewerStart); its SubagentStop (wired for the PM and for team sessions)
+// compares them, and a difference goes to the PM's inbox as a progress line in inbox/reviewer.jsonl (reviewerChanges).
+//
 // On an /ask turn (the doorbell's frame, ASK_FRAME), a background sub-agent is refused (T239, PM review v0.16.0, finding
 // 1): the board keeps only the /ask turn's own reply, so an answer that comes on a later turn never reaches the designer.
 //
@@ -111,7 +115,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BOARD, CONFIG, DATA, PROJECT, STATE, TASKS, TEAM, memberMarked } from "./paths.mjs";
+import { BOARD, CONFIG, DATA, INBOX, PROJECT, STATE, TASKS, TEAM, memberMarked } from "./paths.mjs";
 export { memberMarked };
 import { isMain } from "./queue-lib.mjs";
 import { pcDown } from "./heavy.mjs";
@@ -119,13 +123,83 @@ import { recordedHead } from "./merge-heads.mjs";
 import { turnPrompt } from "./transcript.mjs";
 import { ASK_FRAME } from "./pm-asks.mjs";
 import { refused } from "./metrics-events.mjs";
-import { saveReview } from "./review-save.mjs";
+import { saveReview, agentTranscript, transcriptEnd, cardOf } from "./review-save.mjs";
 
 /** Kinds the PM may start: read-only. `reviewer` (.claude/agents/reviewer.md) takes a model override for design reviews. */
 export const READ_ONLY = ["Explore", "Plan", "claude-code-guide", "reviewer"];
-/** Shell writes the reviewer may not make (it has Bash only to look). */
+/** Shell writes a command reads as making (writesAgents, the .agents/ rule). Once the reviewer's rule too (T596, D-effqH:
+ *  it refused ~26 reads in 28 in v0.39.0); the reviewer's repo is now compared at its start and stop (reviewerChanges). */
 const WRITES = /(^|[;&|]\s*)(git\s+(commit|checkout|switch|reset|stash|push|merge|rebase|add|rm|mv|restore|clean)|rm|mv|cp|tee|touch|mkdir|pnpm|npm|node|python3?)\b|sed\s+-i|(^|[^0-9&>])>{1,2}\s*[^&\s]/;
 export const MAX_RUNNING = 2;
+
+/** A repository's state at `dir`: its top folder, HEAD, branch, `git status --porcelain` lines and every local branch's
+ *  commit (refs/heads: a `git -C <worktree> commit` or a `git branch -f` moves one, T596 review 1); null outside one. */
+export function repoState(dir) {
+  const git = (...a) => { try { return execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; } };
+  const top = git("rev-parse", "--show-toplevel")?.trim();
+  if (!top || !dir) return null;
+  return { repo: top, head: git("rev-parse", "HEAD")?.trim() ?? "", branch: git("symbolic-ref", "--short", "-q", "HEAD")?.trim() ?? "", status: (git("status", "--porcelain") ?? "").split("\n").filter(Boolean),
+    refs: Object.fromEntries((git("for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads") ?? "").split("\n").filter(Boolean).map(l => l.split(" "))) };
+}
+/** Where a reviewer's start state is kept, one file per sub-agent (agent_id). */
+const REVIEWER_STATE = () => path.join(STATE, "reviewer-state");
+/**
+ * T596 (D-effqH): a reviewer sub-agent's start. Its first Bash call (the hook input names agent_type and agent_id; a
+ * reviewer has no other tool that writes) records the repository it works in: HEAD, branch and git status. Before the
+ * command runs, so nothing it does is in the record. Later calls keep the first record.
+ */
+export function noteReviewerStart(input = {}, dir = REVIEWER_STATE()) {
+  if (input.agent_type !== "reviewer" || !input.agent_id) return false;
+  const file = path.join(dir, `${String(input.agent_id).replace(/[^\w.-]/g, "_")}.json`);
+  if (fs.existsSync(file)) return false;
+  const st = repoState(input.cwd || process.cwd());
+  if (!st) return false;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), ...st }));
+  return true;
+}
+/**
+ * T596: at a reviewer's SubagentStop, what changed in the repository since its start record: the branch, HEAD, and git
+ * status lines new or gone; [] when nothing did; null with no record (a reviewer that ran no Bash wrote nothing). The
+ * record is removed. A change may be someone else's (the PM's merge, a member's commit while a background reviewer
+ * ran), so it is reported as a change while the reviewer ran, never as the reviewer's write.
+ */
+export function reviewerChanges(input = {}, dir = REVIEWER_STATE()) {
+  if (input.agent_type !== "reviewer" || !input.agent_id) return null;
+  const file = path.join(dir, `${String(input.agent_id).replace(/[^\w.-]/g, "_")}.json`);
+  let was;
+  try { was = JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
+  try { fs.rmSync(file); } catch {}
+  const now = repoState(was.repo) ?? { head: "", branch: "", status: [] };
+  const out = [];
+  if (was.branch !== now.branch) out.push(`branch ${was.branch || "(detached)"} → ${now.branch || "(detached)"}`);
+  if (was.head !== now.head) out.push(`HEAD ${was.head.slice(0, 10)} → ${now.head.slice(0, 10)}`);
+  const added = now.status.filter(l => !was.status.includes(l)), gone = was.status.filter(l => !now.status.includes(l));
+  const few = xs => xs.slice(0, 8).map(l => `"${l.trim()}"`).join(", ") + (xs.length > 8 ? ` and ${xs.length - 8} more` : "");
+  if (added.length) out.push(`git status gained ${few(added)}`);
+  if (gone.length) out.push(`git status lost ${few(gone)}`);
+  // every local branch (worktrees share them): moved, made or deleted
+  const wasRefs = was.refs ?? {}, nowRefs = now.refs ?? {};
+  const moved = [...new Set([...Object.keys(wasRefs), ...Object.keys(nowRefs)])].filter(b => wasRefs[b] !== nowRefs[b])
+    .map(b => `${b} ${wasRefs[b]?.slice(0, 10) ?? "(new)"} → ${nowRefs[b]?.slice(0, 10) ?? "(deleted)"}`);
+  if (moved.length) out.push(`branches moved: ${moved.slice(0, 8).join(", ")}${moved.length > 8 ? ` and ${moved.length - 8} more` : ""}`);
+  return out.length ? { repo: was.repo, at: was.at, changes: out } : [];
+}
+/** The PM's inbox file for reviewer comparisons: progress lines only, left out of inboxOf (metrics) as bench.jsonl is, so
+ *  "reviewer" is never read as a member with an open ask holding the PM's stop (T596 review 1). */
+export const REVIEWER_INBOX = "reviewer.jsonl";
+/** The PM's inbox line for a repository that changed while a reviewer ran (T596): a progress line in
+ *  <data>/inbox/reviewer.jsonl, shown in the PM's check-in without waking it or holding its stop. `who` is the session
+ *  the reviewer ran in. Returns the text written. */
+export function noteReviewerChanges(input, found, { inbox = INBOX, who = "the PM", now = new Date() } = {}) {
+  if (!found || !found.changes?.length || !inbox) return "";
+  let card = null;
+  try { card = cardOf(transcriptEnd(agentTranscript(input)).prompt); } catch {}
+  const text = `${card ? card + ": " : ""}the repo changed while ${who === "the PM" ? "your" : who + "'s"} reviewer ran (agent ${input.agent_id}, ${found.repo}, since ${found.at}): ${found.changes.join("; ")}. The reviewer is read-only: check whether the change was its write or someone else's in that time (a merge, a member's commit).`;
+  fs.mkdirSync(inbox, { recursive: true });
+  fs.appendFileSync(path.join(inbox, REVIEWER_INBOX), JSON.stringify({ at: now.toISOString(), kind: "progress", text }) + "\n");
+  return text;
+}
 /** Why the PM's AskUserQuestion is refused (T171). */
 export const ASK_ON_BOARD = `Asks never go in the terminal: the designer isn't watching this window, and a dialog here stops the doorbell reaching you. Put the question on the board instead: ringmaster ask (a decide, with its options and your recommendation), or a run item for something the designer must do. Then carry on with other work; the answer rings the doorbell.`;
 /** Why a background sub-agent is refused on an /ask turn (T239). */
@@ -368,6 +442,33 @@ export const scriptKind = (name = "") => {
  *  ~/.local/bin, where its Claude Code is, on the job's PATH). */
 const PLUGIN_TEST = /(^|[\s;&|(])claude\s+plugin\s+test\b/;
 
+/** Node's flags that take the next word, so it isn't read as the script. */
+const NODE_VALUE_FLAGS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file", "--input-type", "--title", "--inspect-port"]);
+/** The file a `node|tsx|bun|deno|sh|bash …` command (its words, the program first) runs as its script: the first word
+ *  past the flags (and bun's or deno's `run`); "" when it runs none from a file: code it is given (`-e`, `-p`, `sh -c`),
+ *  a syntax check (`node --check`/`-c`, `sh -n`), stdin. (T596: `node --check e2e/x.mjs` was refused as a browser run.) */
+function runsFile(words) {
+  const prog = words[0] ?? "", shell = /^(sh|bash)$/.test(prog);
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if (/^(bun|deno)$/.test(prog) && w === "run") continue;
+    if (w === "--") return words[i + 1] ?? "";
+    if (!w.startsWith("-") || w === "-") return w === "-" ? "" : w;
+    if (shell ? /^-[a-zA-Z]*[cn]/.test(w) && !/^-o$/.test(w) : /^(-e|-p|-c|--eval|--print|--check)$/.test(w)) return "";
+    // a flag cluster ending in o takes the option's name (sh -euo pipefail x.sh, review 1)
+    if (shell ? /^[-+][a-zA-Z]*o$/.test(w) : NODE_VALUE_FLAGS.has(w)) i++;
+  }
+  return "";
+}
+/** A line's code, for the playwright check: the line with every heredoc body a shell or interpreter doesn't read taken
+ *  out, and the bodies they read added (T596: a cat heredoc writing a capture script named playwright). */
+function codeText(command) {
+  // a heredoc whose line pipes into a shell or interpreter (cat <<EOF | bash) is its script: keep every body (review 1)
+  if (String(command).split("\n").some(l => /<</.test(l) && l.split("|").slice(1).some(p => { const w = path.basename(p.trim().split(/\s+/)[0] ?? ""); return SHELL_WORD.test(w) || INTERPRETERS.test(w); }))) return String(command);
+  const { line, scripts } = heredocs(command);
+  return [line, ...scripts.map(d => d.body)].join("\n");
+}
+
 /** Why a shell command must not run as it is on the laptop under `rules` (the config's `wholeSuite`, which may be
  *  absent): { kind, why }, or null if it may. Each `&&`/`;`/`|` part is judged on its own. Kinds: "pm" (D261), "suite" |
  *  "build" | "browser" | "config" (heavy, for the PC), "test" (a test run, files or not: the PC, T298) and "slot" (the
@@ -495,11 +596,14 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
     if (p2) heavy ??= p2.endsWith("suite.sh") ? no("suite", `${p2} (the vitest suite)`) : no("build", p2);
     if (e2eScript(lead, "sh") && !plain(lead)) heavy ??= no("browser", lead);
     if (/^(node|tsx|bun|deno|sh|bash)$/.test(lead)) {
-      const e2e = words.find(w => e2eScript(w, "m?js|ts|sh") && !plain(w));
-      if (e2e) heavy ??= no("browser", e2e);
-      // a script it reads (`-e '…'`, a heredoc or stdin) is code, not text: its own words count
+      // only the file it runs (T596): not one it syntax-checks (`node --check`, `sh -n`) or an argument after the script
+      // (`node tools/fix.mjs e2e/x.mjs` edits it)
+      const ran = runsFile(words.slice(words.indexOf(lead)));
+      if (ran && e2eScript(ran, "m?js|ts|sh") && !plain(ran)) heavy ??= no("browser", ran);
+      // a script it reads (`-e '…'`, a heredoc or stdin) is code, not text: its own words count, but not the text of a
+      // heredoc no shell or interpreter reads (a file written with cat, T596)
       const code = words.some(w => /^(-e|-p|--eval|--print|<<H|-)$/.test(w));
-      if (/\b(playwright|puppeteer)\b/.test(code ? command : part)) heavy ??= no("browser", `${lead} with playwright`);
+      if (/\b(playwright|puppeteer)\b/.test(code ? codeText(command) : part)) heavy ??= no("browser", `${lead} with playwright`);
     }
     const d = deny.findIndex(r => r.test(part));
     if (d >= 0) heavy ??= no("config", `the config's wholeSuite.deny: ${rules.deny[d]}`);
@@ -794,10 +898,195 @@ export function writesBoard(command, name = path.basename(BOARD || "team-status.
     || new RegExp(`(>{1,2}|\\b(mv|cp)\\b[^;&|]*)\\s*["']?[^\\s"';&|]*${n}["']?\\s*($|[;&|)<\n])`).test(command);
 }
 
+/** What a shell runs of a command (T609), for finding a cp or mv that is a command and not a mention: `code`, with each
+ *  quoted span that holds whitespace (a message, a pattern) blanked to "_" inside its kept quotes, and each one that
+ *  doesn't ("mv", '/bin/cp', $'mv', m""v) read as its letters, quotes dropped; an escaped letter outside quotes (\cp) as
+ *  the letter, any other escaped mark blanked. A $( ) or backquote inside double quotes is code and stays. Any mark a
+ *  quote or escape kept from the shell (; | & ( ) < > ` $) is blanked. `pos[k]` is where code[k] stands in the command;
+ *  `spans` are the blanked quoted spans (where the opening quote stands in code, its quote, and where it opens and closes in
+ *  the command); `quoted` holds the code positions read out of a quote or an escape. */
+function codeView(command) {
+  const code = [], pos = [], spans = [], quoted = new Set();
+  const put = (c, at, q = false) => { if (q) quoted.add(code.length); code.push(c); pos.push(at); };
+  const plain = (c) => /[;|&()<>`$\s"'\\]/.test(c) ? "_" : c;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === "\\") { const d = command[i + 1] ?? ""; put(/[A-Za-z0-9]/.test(d) ? d : "_", i + 1, true); i++; continue; }
+    if (c === "'" || (c === "$" && command[i + 1] === "'")) {
+      const open = c === "$" ? i + 1 : i;
+      let close = command.indexOf("'", open + 1);
+      if (c === "$") while (close > 0 && command[close - 1] === "\\") close = command.indexOf("'", close + 1);
+      if (close < 0) close = command.length;
+      const body = command.slice(open + 1, close);
+      if (/\s/.test(body)) { put("'", open); spans.push({ open: code.length - 1, quote: "'", at: open, end: close }); for (let k = open + 1; k < close; k++) put("_", k); if (close < command.length) put("'", close); }
+      else for (let k = open + 1; k < close; k++) put(plain(command[k]), k, true);
+      i = close;
+      continue;
+    }
+    if (c === '"') {
+      // the span to the closing quote, a $( ) or backquote in it read as code
+      let k = i + 1, depth = 0, bq = false;
+      for (; k < command.length; k++) {
+        const d = command[k];
+        if (d === "\\") { k++; continue; }
+        if (d === "`") bq = !bq;
+        else if (!bq && d === "$" && command[k + 1] === "(") { depth++; k++; }
+        else if (!bq && depth && d === ")") depth--;
+        else if (d === '"' && !depth && !bq) break;
+      }
+      const body = command.slice(i + 1, k);
+      if (/\s/.test(body)) {
+        put('"', i);
+        spans.push({ open: code.length - 1, quote: '"', at: i, end: k });
+        // text blanked, each $( ) or backquote in it kept as code
+        for (let j = i + 1; j < k; j++) {
+          const sub = command[j] === "`" ? "`" : command[j] === "$" && command[j + 1] === "(" ? "$(" : "";
+          if (!sub) { put("_", j); if (command[j] === "\\") put("_", ++j); continue; }
+          let e = j + sub.length, depth = 0;
+          for (; e < k; e++) {
+            if (command[e] === "\\") { e++; continue; }
+            if (sub === "`") { if (command[e] === "`") break; continue; }
+            if (command[e] === "(") depth++;
+            else if (command[e] === ")") { if (!depth) break; depth--; }
+          }
+          for (let x = 0; x < sub.length; x++) put(sub[x], j + x);
+          const inner = codeView(command.slice(j + sub.length, e));
+          inner.code.split("").forEach((x, y) => put(x, j + sub.length + inner.pos[y]));
+          if (e < k) put(command[e], e);
+          j = e;
+        }
+        if (k < command.length) put('"', k);
+      }
+      else for (let j = i + 1; j < k; j++) put(plain(command[j]), j, true);
+      i = k;
+      continue;
+    }
+    put(c, i);
+  }
+  return { code: code.join(""), pos, spans, quoted };
+}
+/** Where a command that starts at `from` in a code view ends: the next ; newline | or & that isn't part of a redirect (>|
+ *  >& &> 2>&1), the backquote or ) that closes what it stands in, outside any $( ), ( ) or backquote opened after it. */
+function commandEnd(code, from) {
+  let depth = 0, nested = false;
+  const inBq = ((code.slice(0, from).match(/`/g) ?? []).length % 2) === 1;
+  for (let i = from; i < code.length; i++) {
+    const c = code[i];
+    if (c === "`") { if (nested) nested = false; else if (inBq && !depth) return i; else nested = true; continue; }
+    if (nested) continue;
+    if (c === "(") depth++;
+    else if (c === ")") { if (!depth) return i; depth--; }
+    else if (depth) continue;
+    else if (c === ";" || c === "\n") return i;
+    else if (c === "|" && code[i - 1] !== ">") return i;
+    else if (c === "&" && !/[<>]/.test(code[i - 1] ?? "") && code[i + 1] !== ">") return i;
+  }
+  return code.length;
+}
+const CARDS_NAME = /\b(next|taken)\.json\b/;
+/** Whether a token (as typed) is the data folder itself, or another project's (its basename as the last part); after a
+ *  cd into it, "." too. */
+const unquote = (t) => t.replace(/\$'/g, "'").replace(/["'\\]/g, "");
+function dataDir(tok, data, inData) {
+  const t = unquote(tok).replace(/\/+$/, "").replace(/^(\.\/)+/, "");
+  if (inData && (t === "." || t === "")) return true;
+  return !!data && (t === data || t === path.basename(data) || t.endsWith("/" + path.basename(data)));
+}
+/** Whether a token (as typed) is in the data folder (any path with its basename as a part, or under it), or the folder. */
+const underData = (tok, data) => !!data && ("/" + unquote(tok) + "/").includes("/" + path.basename(data) + "/");
+/** Whether code position `k` starts a command: only wrappers, keywords, assignments or a folder path stand between it and
+ *  the start of its command (self-review: rg "cp" private and echo cd private only mention them). */
+const COMMAND_PREFIX = /^\s*(((sudo|env|command|builtin|exec|time|nohup|nice|xargs|then|do|else|if|while|until|!|\{)(\s+-\S+)*|[A-Za-z_]\w*=\S*)\s+)*(\S*\/)?$/;
+const atCommand = (code, k) => COMMAND_PREFIX.test(code.slice(0, k).split(/[;&|\n(`{]/).pop() ?? "");
+/** A command's words as typed, a quoted span with spaces kept whole ("my private notes" is one word). */
+const shellWords = (text) => text.match(/(?:"(?:\\.|[^"\\])*"?|'[^']*'?|\\.|[^\s"'\\])+/g) ?? [];
+const SHELL_RUN = /(?<![\w.-])(ba|z|da|k|fi)?sh(?![\w.-])/;
+/** The cards a cp or mv in a command writes or moves (T596 send-back 3, T609), "" if none. Each cp and mv outside quoted
+ *  text is read, from its name to the end of its command. A cp naming the cards must end in a /tmp copy out, with no -t.
+ *  A cp into the data folder as a directory (or ".", after a cd into it) refuses when its sources could be the cards: a
+ *  glob, a variable, a cards name, a recursive copy, or none seen (xargs). An mv refuses when it names the cards, or a
+ *  source is the data folder (or "." after a cd into it) or a glob or variable at its root (mv -t /tmp private/*,
+ *  cd private && mv *.json /tmp/x, mv ../x/private/* /tmp). A
+ *  command word in quotes or escaped ("mv", $'cp', m\v) counts (codeView), and so does a quoted script a shell runs
+ *  (T609 security review). */
+function copyOrMove(command, data) {
+  const { code, pos, spans, quoted } = codeView(command);
+  const at = (k) => k < pos.length ? pos[k] : command.length;
+  const word = /(?<![\w.-])(cd|pushd|cp|mv)(?=\s)/g;
+  let inData = false;
+  for (const m of code.matchAll(word)) {
+    // a quoted or escaped word, and a cd, count only as a command; a bare cp or mv anywhere (as main reads it)
+    if ((quoted.has(m.index) || m[1] === "cd" || m[1] === "pushd") && !atCommand(code, m.index)) continue;
+    const from = m.index + m[0].length, end = commandEnd(code, from);
+    const raw = command.slice(at(from), at(end));
+    const toks = shellWords(raw.replace(/\s*(\d*|&)[<>]{1,2}[&|]?\s*\S+/g, ""));
+    if (m[1] === "cd" || m[1] === "pushd") { const to = toks.find(t => !t.startsWith("-")) ?? ""; if (underData(to, data) || dataDir(to, data, inData)) inData = true; continue; }
+    const named = toks.map(unquote).join(" ").match(CARDS_NAME)?.[0] ?? "";
+    const xargs = /(?<![\w.-])xargs(?![\w.-])/.test(code.slice(0, m.index).split(/[;&|\n(`]/).pop() ?? "");
+    let target = "", flags = [], args = [], i = 0;
+    for (; i < toks.length && toks[i].startsWith("-") && toks[i] !== "--"; i++) {
+      const t = toks[i];
+      flags.push(t);
+      if (/^-[A-Za-z]*t$/.test(t) || t === "--target-directory") target = toks[++i] ?? "";
+      else if (/^-[A-Za-z]*t./.test(t)) target = t.slice(t.indexOf("t") + 1);
+      else if (t.startsWith("--target-directory=")) target = t.slice("--target-directory=".length);
+    }
+    args = toks.slice(toks[i] === "--" ? i + 1 : i);
+    const hasT = flags.some(t => /^-[A-Za-z]*t/.test(t) || t.startsWith("--target-directory"));
+    if (!hasT) target = args.pop() ?? "";
+    // mv onto the file, /tmp or not: the copy-out exemption is cp's and a redirect's (mv next.json /tmp/next.json deletes
+    // the cards, review 1); any mv naming the file, as its source or its target; a source that is the data folder itself
+    // (or ".", after a cd into it), or a glob or variable at its root (send-back 2: mv private/* /tmp/x; T609 review 1:
+    // mv /tmp/a.md private/tasks/ and cd private && git mv tasks/a.md tasks/b.md pass)
+    if (m[1] === "mv") {
+      const sources = hasT ? [...args] : args;
+      const atRoot = (s) => dataDir(s, data, inData) || (/[*?[{$`]/.test(path.basename(unquote(s))) && dataDir(path.dirname(unquote(s)), data, inData));
+      if (named || sources.some(atRoot)) return named || "next.json";
+      continue;
+    }
+    // a substitution among its words may be a -t (cp $(echo -t private) /tmp/next.json)
+    if (named && (hasT || /\$\(|`/.test(raw) || !outsideData(target, command, data))) return named;
+    // a glob or brace in the data folder may be the cards (cp /tmp/x private/nex?.json)
+    if (underData(target, data) && /[*?[{]/.test(target)) return "next.json";
+    if (dataDir(target, data, inData) && ((!args.length && (hasT || xargs)) || flags.some(f => /^-[A-Za-z]*[rRa]/.test(f) || f === "--recursive" || f === "--archive")
+      || args.some(a => /[*?[{$`~]/.test(a) || CARDS_NAME.test(path.basename(unquote(a)))))) return named || "next.json";
+  }
+  // a quoted script a shell runs: after sh -c (any flags between), eval or <<<, in a pipeline that ends in a shell or
+  // xargs sh (echo 'mv private/next.json /tmp/x' | cat | sh), or in a command that also runs a shell on a file (a script
+  // written then run); words after a -c script are its $0 $1 $@, read with it
+  const runsFile = segments(command).some(x => /^\s*(sudo\s+)?((\S*\/)?(ba|z|da|k)?sh\s+(-\S+\s+)*[^-\s]|source\s|\.\s)/.test(x) && !/\s-[A-Za-z]*c\b/.test(x));
+  for (const q of spans) {
+    const end = commandEnd(code, q.open + 1);
+    const before = code.slice(0, q.open).split(/[;&|\n(`]/).pop() ?? "";
+    const dashC = new RegExp(SHELL_RUN.source + "[^;&|\\n]*\\s-[A-Za-z]*c(\\s+-\\S+)*\\s+$").test(before) || /(?<![\w.-])(eval|<<<)\s*$/.test(code.slice(0, q.open));
+    let piped = false;
+    for (let e = end; code[e] === "|" && !piped;) {
+      const next = code.slice(e + 1).replace(/^&/, "");
+      piped = /^\s*((sudo|env|xargs)(\s+-\S+)*\s+)*(\S*\/)?((ba|z|da|k|fi)?sh|eval)(?![\w.-])/.test(next);
+      e = commandEnd(code, e + 1 + (code[e + 1] === "&" ? 1 : 0));
+    }
+    if (!dashC && !piped && !runsFile) continue;
+    let body = command.slice(q.at + 1, q.end);
+    if (q.quote === '"') body = body.replace(/\\(["\\$`])/g, "$1");
+    if (dashC) body += " " + command.slice(Math.min(q.end + 1, command.length), at(end));
+    const hit = writesCards(body, data);
+    if (hit) return hit;
+  }
+  return "";
+}
+/** Whether a shell target `word` (as typed) is a copy taken out of the cards (T565): one whole token under /tmp in the
+ *  characters [A-Za-z0-9_./-] only, no ".." segment (T596 send-back 2: no variable, ~, quote, brace, bracket or glob is
+ *  read, so /tmp/"../…", /tmp/{.,.}./… and /tmp/.[.]/… are the cards). Another project's board is still its cards. */
+function outsideData(word, command, data = DATA) {
+  return !!data && TMP_TARGET(word);
+}
 /** Whether a shell command writes the cards, next.json or taken.json, itself (T562): a node/python write that names the
  *  file, or sed -i, tee, sponge, a redirect, mv or cp with the file as its target. Stricter than writesBoard about which
- *  file a tee or sed -i writes, so reading the cards through a pipe into tee elsewhere passes. */
-export function writesCards(command) {
+ *  file a tee or sed -i writes, so reading the cards through a pipe into tee elsewhere passes. T565: a heredoc's body
+ *  that no shell or interpreter reads (a brief's text) is only data, and a target that is an absolute path under /tmp
+ *  (the scratchpad) (`cp next.json /tmp/next.json`, `git show main:next.json > $S/next.json`) is a copy taken out. */
+export function writesCards(command, data = DATA) {
+  command = codeText(command);
   for (const name of ["next.json", "taken.json"]) {
     const n = name.replace(/[.]/g, "\\.");
     if (!new RegExp(n).test(command)) continue;
@@ -807,11 +1096,18 @@ export function writesCards(command) {
     const target = `(?:[\\w.$]+\\s*\\+\\s*)?${lit}` + names.map(v => `|${v.replace(/[$]/g, "\\$")}\\b`).join("");
     if (new RegExp(`\\b(writeFileSync|writeFile|writeJson|appendFileSync|outputFile)\\(\\s*(${target})|\\b(renameSync|copyFileSync|rename|copyFile)\\([^,()]*,\\s*(${target})|\\bopen\\(\\s*(${target})\\s*,\\s*["'][wa]|Path\\(\\s*(${target})\\s*\\)\\.write_`).test(command)) return name;
     // the file as a shell word of its own (not the end of some quoted text), then the end of the command
-    const word = `(?:"[^"\\s]*\\b${n}"|'[^'\\s]*\\b${n}'|[^\\s"';&|<>()]*\\b${n})(?=\\s*($|[;&|)<>\\n#]|\\d>))`;
-    if (new RegExp(`(\\bsed\\s+(-\\w*\\s+)*(-\\w*i|--in-place)\\b|\\bperl\\s+(-\\w*\\s+)*-\\w*i|\\btee\\b|\\bsponge\\b)[^;&|\\n]*\\s${word}`).test(command)) return name;
-    if (new RegExp(`(>{1,2}|\\b(mv|cp)\\b[^;&|\\n]*\\s)\\s*${word}`).test(command)) return name;
+    // the whole token as typed, quotes and braces in it or adjoining it included (T596 send-back 2: /tmp/"../…/"next.json)
+    const word = `(?<t>[^\\s;&|<>()]*\\b${n}["'}\\]]*)(?=\\s*($|[;&|)<>\\n#]|\\d>))`;
+    // a token whose quotes don't pair is the end of some quoted text (a commit message naming the file), not a target
+    const paired = t => (t.match(/"/g) ?? []).length % 2 === 0 && (t.match(/'/g) ?? []).length % 2 === 0;
+    const hit = re => [...command.matchAll(new RegExp(re, "g"))].some(m => paired(m.groups.t) && !outsideData(m.groups.t, command, data));
+    if (hit(`(\\bsed\\s+(-\\w*\\s+)*(-\\w*i|--in-place)\\b|\\bperl\\s+(-\\w*\\s+)*-\\w*i|\\btee\\b|\\bsponge\\b)[^;&|\\n]*\\s${word}`)) return name;
+    // T609: >| and >& write the file too
+    if (hit(`(>{1,2}[|&]?|\\bcp\\b[^;&|\\n]*\\s)\\s*${word}`)) return name;
   }
-  return "";
+  // T596 send-backs 2 and 3, T609: each cp or mv outside quoted text, wherever it stands (env cp, $(cp …), /usr/bin/cp,
+  // \cp, after then, do, {, time, nohup, xargs, VAR=1 or !); a quoted script a shell's -c or eval runs is read too
+  return copyOrMove(command, data);
 }
 /** A post to the board's /api/action that carries a model on a task: the designer's New task, by hand (T562). A first
  *  warning only (T566): the board server refuses a model without the page's key whatever the shape (a body from a
@@ -1038,12 +1334,19 @@ export function fixInPlace(command) {
   const fixed = () => line === s ? {} : { command: line.trim(), note: `The tool guard ran this without ${cut.map(c => `"${c}"`).join(" and ")} (T364): a pipe after ringmaster ${gateWord(commandText(line, false)) || "ask"} makes the pipeline's exit the last stage's, so a refusal would read as success. Its output is short; run it bare next time.` };
   // setup: a `cd`, a plain assignment (`S=/tmp/x`, no `$(…)`), or (heredoc) a cat that writes a heredoc to a file
   const setup = (i) => { const c = commandText(texts[i], false).trim(); return /^cd(\s+\S+)?$/.test(c) || (/^(export\s+)?[A-Za-z_]\w*=\S*$/.test(c) && !/\$\(|`/.test(texts[i])); };
-  const heredoc = (i) => /^\s*cat\s+(>\s*\S+\s+<<-?\s*\S+|<<-?\s*\S+\s+>\s*\S+)\s*\n/.test(texts[i]);
+  // T596 send-back 3: only into the scratchpad or a report, read by scratchWrite (no other file, no $( body, no trailing \)
+  const heredoc = (i) => /^\s*cat\s+(>\s*\S+\s+<<-?\s*\S+|<<-?\s*\S+\s+>\s*\S+)\s*\n/.test(texts[i]) && scratchWrite(texts[i]);
   if (!gates.length) return fixed();
-  const prep = (i) => setup(i) || heredoc(i);
+  // T596: a write only into the scratchpad (/tmp) or a report (tasks/reports/), its target typed out in full
+  const scratch = (i) => parts[i].stages.length === 1 && scratchWrite(texts[i]);
+  const prep = (i) => setup(i) || heredoc(i) || scratch(i);
   // a heredoc's closing line can only end in a new line, and that counts as &&
   const joined = (i) => parts[i].sep === "&&" || (heredoc(i) && parts[i].sep === "\n");
-  const join = (ix) => ix.map((i, k) => texts[i].trim() + (k === ix.length - 1 ? "" : heredoc(i) ? "\n" : " && ")).join("");
+  // another command with a heredoc (python3 - <<EOF) is joined by an && at the end of its first line: its closing line
+  // can't carry one
+  const doc = (i) => !heredoc(i) && /<<-?\s*["']?[A-Za-z_]/.test(texts[i]) && texts[i].trim().includes("\n");
+  const piece = (i, last) => { const t = texts[i].trim(), n = t.indexOf("\n"); return last || !doc(i) ? t : t.slice(0, n) + " &&" + t.slice(n); };
+  const join = (ix) => ix.map((i, k) => piece(i, k === ix.length - 1) + (k === ix.length - 1 ? "" : heredoc(i) || doc(i) ? "\n" : " && ")).join("");
   const wordAt = new Map(gates.map(([w, i]) => [i, w]));
   // the calls to send instead, each joined by && so each passes as sent: every call ends at a gate, and what follows the
   // last gate is a call of its own. A later call starts with the line's earlier `cd`s and plain assignments (`S=/tmp/x`): a
@@ -1068,17 +1371,106 @@ export function fixInPlace(command) {
     // ask only posts an item for the designer, which can be withdrawn, and its output and exit are the call's, so its own
     // refusal is seen. merge and withdraw change what can't be taken back: before them only setup, each joined by &&, so
     // a failed cd never merges from the wrong tree and nothing that changes state runs ahead of them unseen.
+    // T596: setup and scratchpad or report writes before it, joined by ; or a new line: run with && between them, so the
+    // gate runs only once they worked and its exit is the call's
+    // (only with such a write among them, and never over a ||, which runs the next command only when one fails)
+    const rejoins = before.every(prep) && before.some(i => !setup(i) && scratch(i)) && before.every(i => !["||", "&"].includes(parts[i].sep));
+    const rejoin = () => {
+      const was = fixed();
+      return { command: join([...before, at]), note: `${was.note ? was.note + " " : ""}The tool guard joined the commands before ringmaster ${word} with && (T596): it runs only once they worked, and its exit is the call's. Join them with && yourself next time.` };
+    };
     if (word === "ask") {
       if (before.every(joined)) return fixed();
+      if (rejoins) return rejoin();
       return { deny: `Join each command before ringmaster ask to the next with && (T364): with ; or a new line the ask is posted even when the command before it failed (a failed cd posts it on the wrong project's board). Send ${list}` };
     }
     if (before.every(i => prep(i) && joined(i))) return fixed();
-    return { deny: `Before ringmaster ${word}, only a cd, variables or a heredoc written to a file, each joined by && (T364): with ; a failed cd still runs it, and a command that changes something must be seen working first. Send ${list}` };
+    if (rejoins) return rejoin();
+    return { deny: `Before ringmaster ${word}, only a cd, variables or a heredoc written to a file, each joined by && (T364), and writes into the scratchpad or a report (T596): with ; a failed cd still runs it, and a command that changes something must be seen working first. Send ${list}` };
   }
   const names = [...new Set(gates.map(([w]) => `ringmaster ${w}`))].join(" and ");
   const why = gates.length > 1 ? "two in one call: each refusal must be seen before the next runs, and auto mode denies a chained withdraw and merge as destructive"
     : "a command after it hides its refusal (D-T183run): with ; or || it runs anyway, and its output comes last";
   return { deny: `${names} must be the last command of its call, one per call (${why}). Send ${list}` };
+}
+
+/**
+ * A shell part's words as typed (T596 send-back 2): `raw` the token with its quotes, `lt` whether it holds a < or > outside
+ * quotes and escapes. null for an unclosed quote. Whitespace outside quotes splits; nothing else is interpreted.
+ */
+function lexTokens(part) {
+  const out = [];
+  let raw = "", lt = false, q = "", any = false;
+  const push = () => { if (any) out.push({ raw, lt }); raw = ""; lt = false; any = false; };
+  for (let i = 0; i < part.length; i++) {
+    const c = part[i];
+    if (q) { raw += c; if (c === q) q = ""; else if (c === "\\" && q === '"') raw += part[++i] ?? ""; continue; }
+    if (c === "\\") { raw += c + (part[i + 1] ?? ""); i++; any = true; continue; }
+    if (/\s/.test(c)) { push(); continue; }
+    if (c === '"' || c === "'") q = c;
+    if (c === "<" || c === ">") lt = true;
+    raw += c; any = true;
+  }
+  if (q) return null;
+  push();
+  return out;
+}
+/** A write target the gate chain and the cards copy-out accept (T596 send-back 2): one whole token as typed, under /tmp,
+ *  or a tasks/reports/ (relative, or the data folder's), in the characters [A-Za-z0-9_./-] only (no quote, brace,
+ *  bracket, $, backquote, glob, ~ or backslash), with no ".." segment. */
+const SAFE_CHARS = /^[A-Za-z0-9_./-]+$/;
+const noDots = (p) => !/(^|\/)\.\.(\/|$)/.test(p);
+const TMP_TARGET = (p) => /^\/tmp\/[A-Za-z0-9_./-]+$/.test(p) && noDots(p);
+const SCRATCH_TARGET = (p) => SAFE_CHARS.test(p) && noDots(p) && (TMP_TARGET(p) || /^([A-Za-z0-9_.-]+\/)?tasks\/reports\/[A-Za-z0-9_./-]+$/.test(p)
+  || (!!TASKS && p.startsWith(path.join(TASKS, "reports") + "/")));
+/**
+ * Whether a command (its raw text, a heredoc's body included) only writes text into the scratchpad or a report (T596, the
+ * PM's gate-chain refusals: a draft written just before ringmaster ask, a review file written before ringmaster merge):
+ * cat, printf or echo redirected there (a heredoc or arguments), or tee onto files there. Read by characters, not shapes
+ * (send-backs 1 and 2): each target is one whole token SCRATCH_TARGET takes; a token with a < or > outside quotes that
+ * isn't a redirect operator (`a>core/x`, `{fd}>x`) refuses; no `$(`, backquote, `<(` or `>(`, nor a head ending in a
+ * backslash; a heredoc's quoting is read from its own operator, and an unquoted one's body may hold no `$(` or backquote.
+ */
+export function scratchWrite(text) {
+  const lines = String(text ?? "").trim().split("\n"), head = lines[0];
+  if (/\\\s*$/.test(head) || /\$\(|`|[<>]\(/.test(head)) return false;
+  const toks = lexTokens(head);
+  if (!toks) return false;
+  let doc = null;
+  const targets = [], words = [];
+  for (let i = 0; i < toks.length; i++) {
+    const { raw, lt } = toks[i];
+    if (!lt) { words.push(raw); continue; }
+    const h = raw.match(/^<<-?(?:(["']?)([A-Za-z_]\w*)\1)?$/);
+    if (h) {
+      if (doc) return false;
+      if (h[2]) doc = { quoted: !!h[1], end: h[2] };
+      else {
+        const d = toks[++i], m = d && !d.lt && d.raw.match(/^(["']?)([A-Za-z_]\w*)\1$/);
+        if (!m) return false;
+        doc = { quoted: !!m[1], end: m[2] };
+      }
+      continue;
+    }
+    const r = raw.match(/^(\d?>>?|&>)(.*)$/);
+    if (!r || /[<>]/.test(r[2])) return false;
+    if (/^&\d$/.test(r[2])) continue;
+    const f = r[2] ? r[2] : toks[++i];
+    if (!f || (typeof f !== "string" && f.lt)) return false;
+    targets.push(typeof f === "string" ? f : f.raw);
+  }
+  if (doc) {
+    const end = lines.findIndex((l, k) => k > 0 && l === doc.end);
+    if (end !== lines.length - 1) return false;
+    if (!doc.quoted && /\$\(|`/.test(lines.slice(1, end).join("\n"))) return false;
+  } else if (lines.length > 1) return false;
+  if (!targets.every(SCRATCH_TARGET)) return false;
+  const prog = words[0] ?? "", args = words.slice(1);
+  // printf -v sets a variable (PATH, BASH_ENV) for the gate the && rejoin runs next (send-back 3)
+  if (prog === "printf" && args.some(a => /^-\w*v/.test(a.replace(/^["']|["']$/g, "")))) return false;
+  if (["cat", "printf", "echo"].includes(prog)) return targets.length > 0;
+  if (prog === "tee") { const files = args.filter(a => a !== "-a" && a !== "--append"); return files.length > 0 && files.every(SCRATCH_TARGET); }
+  return false;
 }
 
 /** The git options before a subcommand that take the next word. */
@@ -1340,6 +1732,9 @@ async function main() {
     if (isPm) log({ event: "end", type: input.agent_type ?? "" });
     // a reviewer's hand-back goes to its card's -review.md by itself (T588); a failure is one log line
     if (isPm && DATA) saveReview(input, TASKS, why => log({ event: "review-save-failed", why }));
+    // the PM's and a member's reviewer (T596): what changed in its repo while it ran goes to the PM's inbox
+    try { noteReviewerChanges(input, reviewerChanges(input), { who: isPm ? "the PM" : whoseSession(input.cwd) || "a member" }); }
+    catch (e) { try { log({ event: "reviewer-state-failed", why: String(e?.message ?? e) }); } catch {} }
     return;
   }
   const t = input.tool_input ?? {};
@@ -1362,10 +1757,8 @@ async function main() {
   if (input.tool_name === "SendMessage" && isPm && t.notify_when_idle) {
     return deny("idle-notice", "No idle notices for the PM: members report done, blocked and questions themselves (core/report.sh), and the watchdog flags anyone silent. Send it again without notify_when_idle.");
   }
-  // Inside a reviewer sub-agent (when the hook input names it): Bash only to look.
-  if (input.tool_name === "Bash" && input.agent_type === "reviewer" && WRITES.test(String(t.command ?? ""))) {
-    return deny("reviewer-writes", "The reviewer is read-only: Bash only to look (git log/diff/show, ls, cat). Put what you'd change in your findings.");
-  }
+  // Inside a reviewer sub-agent: its repo's state before its first command, compared at its SubagentStop (T596, D-effqH)
+  if (input.tool_name === "Bash" && input.agent_type === "reviewer") { try { noteReviewerStart(input); } catch {} }
   if (input.tool_name === "Write" && isPm && handBrief(String(t.file_path ?? ""), input.cwd ?? "")) {
     return deny("brief-by-hand", `A new brief starts from ringmaster new-task <ID> <slug> "<title>" [feature…] (it fills Settled from the ledger and refuses a duplicate), not a Write. Run it, then edit the file it prints.`);
   }

@@ -186,8 +186,11 @@ export function prChecks(gh, repo, pr, required = REQUIRED, ms = 30000) {
  *  workflow (pull_request_target) and from the PR's release-check.yml (which the PR can edit), and "Test suite" is the
  *  PC's status beside a skipped job. A required name passes only when every run of it that ran passed, and at least one
  *  did: a PR's run edited into a trivial pass never outvotes main's run failing or still going. A skipped run ran
- *  nothing and counts for neither side (the private repo's skipped "Test suite" job). */
+ *  nothing and counts for neither side (the private repo's skipped "Test suite" job). A check named CodeRabbit is
+ *  dropped first: advisory since T515, its run stuck queued held one project's PR for hours (T610). */
 export function checksState(list, required = REQUIRED) {
+  // CodeRabbit is advisory (T515): its check, in any bucket, never holds or fails a landing (T610, D-crgate)
+  list = list.filter(c => String(c.name ?? "").trim().toLowerCase() !== "coderabbit");
   const failed = list.filter(c => c.bucket === "fail" || c.bucket === "cancel").map(c => ({ name: c.name, link: c.link ?? "" }));
   const pending = [...new Set(list.filter(c => c.bucket === "pending").map(c => c.name))];
   for (const n of required) {
