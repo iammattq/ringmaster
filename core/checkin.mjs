@@ -26,6 +26,9 @@
 // with no live member on its branch (watch.json people) and no commit, progress or done on the card since rings once
 // per send-back, "alarm: <card> sent back <n>m ago and nobody is on it: resume its member (<member>, <branch>)".
 // A parked member, a card waiting on the designer (an open decide, look or run naming it) or a finished card doesn't.
+// A park past PARK_LONG_MIN (60) minutes (T628, status.mjs longParks; `parks`): its line, "alarm: eng1 parked 73m: <why>: …",
+// rings once per park (keyed by its parkSince). Not a park from before T628 (no start), nor one whose card waits on the
+// designer (an open decide, look or run naming its now's or branch's code).
 // A member idle IDLE_FINISHED_MIN minutes after its card landed or closed (T561, `idleWatch`), slot registry or not, gets
 // one run item asking the designer to close it (never twice per member and card; it never closes one itself).
 // `node core/checkin.mjs idle [--dry]` lists who it flags now.
@@ -48,6 +51,7 @@ import { GH_CALL_MS, pollChecks, retryUnrun } from "./pr.mjs";
 import { kickLanding, reviveLanding, ringStuck } from "./suite.mjs";
 import { openAsks } from "./asker.mjs";
 import { dueWatches, readEvents } from "./metrics-events.mjs";
+import { longParks } from "./status.mjs";
 
 const FILE = () => `${STATE}/checkin.json`;
 const STALE_MIN = 15;
@@ -94,7 +98,9 @@ export function snapshot(now = Date.now()) {
   const designer = ["decide", "look", "run"].flatMap(k => Array.isArray(queue[k]) ? queue[k] : []).filter(it => it?.id && !(it.id in answers));
   const parked = (board.people ?? []).filter(p => typeof p.park === "string" && p.park).map(p => short(p.who));
   const stalled = stalls({ inboxes: boxes, now, people: readJson(WATCH, {})?.people ?? {}, parked, designer, finished, commitAt: b => Number(git(PROJECT, "log", "-1", "--format=%ct", b, "--")) * 1000 || 0 });
-  return { at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, publishing: publishing(), pulls: pulled(), stalls: stalled };
+  // a park past PARK_LONG_MIN (T628): once per park, not while its card waits on the designer
+  const parks = longParks(board, { now, designer: codes => designer.some(it => codes.some(c => names(it, c))), branchOf: who => heads[who]?.branch || "", branchCodes, open: new Set(designer.map(it => it.id)) });
+  return { at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, publishing: publishing(), pulls: pulled(), stalls: stalled, parks };
 }
 
 /** The open PRs' checks (pollChecks), and the landing queue's runner (T517) started when cards wait and none is
@@ -402,6 +408,8 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
   for (const [id, title] of Object.entries(b.runs)) if (a.runs?.[id] !== title) out.push(`alarm: ${cut(title)}`);
   // a sent-back card nobody is on (T463): once per send-back
   for (const [key, line] of Object.entries(b.stalls ?? {})) if (!(key in (a.stalls ?? {}))) out.push(line);
+  // a park past an hour (T628): once per park, by its start
+  for (const [key, line] of Object.entries(b.parks ?? {})) if (!(key in (a.parks ?? {}))) out.push(line);
   for (const id of Object.keys(a.runs ?? {})) if (!(id in b.runs)) out.push(`alarm cleared: ${cut(a.runs[id])}`);
   // a job is its line (label and start time, T119): only those the last snapshot's lines don't hold are new. (A count
   // of lines once did this, and with none new, slice(-0) showed every old line again: D-checkinNoise.)

@@ -10,6 +10,7 @@
 // The list is a layout child, so framer undoes the surface's scale on it: the rows never stretch with the shape; while
 // leaving, it keeps its size (board.css) and the collapsing surface clips it.
 // Reduce Motion: the menu fades in and out where it is; nothing moves.
+// Only an open or a close runs the layout animation (layoutDependency, T623): never a view switch under the sticky bar.
 // levain has no Popover or Menu surface: this one is the board's own (a design-system gap).
 // Just before the name, the other projects' mark (T76, others.ts; L-T76: left of the name): an empty circle when nothing happens there, the ring turning
 // when a member works in one, a blue dot bursting into a little sun every 4 s while one has something for you. It sits
@@ -122,6 +123,9 @@ export function Switcher({ current, projects }: { current: string; projects: Pro
   };
 
   const shown = reduce ? open : grown;
+  // the morph's layout animation runs only when the menu opens or closes (T623): the bar is sticky, so a render while
+  // the page's scroll changes (a view switch) would otherwise read as a move down the page and fly the surface there
+  const morph = `${open}:${grown}`;
   const others = othersOf(projects, current);
   return (<>
     {others && (
@@ -138,7 +142,7 @@ export function Switcher({ current, projects }: { current: string; projects: Pro
         <ChevronDown aria-hidden size={14} className="chev" />
       </button>
       {/* the one surface: the button's shape at rest (unseen), the menu's when grown */}
-      <motion.div data-switcher-menu data-grown={grown || undefined} className="switcher-menu" layout={!reduce}
+      <motion.div data-switcher-menu data-grown={grown || undefined} className="switcher-menu" layout={!reduce} layoutDependency={morph}
         style={{ borderRadius: RADIUS, maxWidth: grown ? room : undefined }}
         initial={false} animate={{ opacity: shown ? 1 : 0 }}
         transition={reduce ? { duration: s(duration.quick), ease: ease.out } : {
@@ -149,7 +153,7 @@ export function Switcher({ current, projects }: { current: string; projects: Pro
         onAnimationComplete={() => { if (reduce) shrink(); }}>
         <AnimatePresence onExitComplete={shrink}>
           {(reduce ? grown : open) && (
-            <motion.div key="list" ref={list} id={id} role="listbox" aria-label="Project" className="switcher-list" layout={!reduce}
+            <motion.div key="list" ref={list} id={id} role="listbox" aria-label="Project" className="switcher-list" layout={!reduce} layoutDependency={morph}
               initial={{ opacity: 1 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: reduce ? { duration: 0 } : recipe.contentOut }}>
               {projects.map((p, i) => (
                 <motion.button key={p.name} type="button" role="option" aria-selected={p.name === current} tabIndex={-1} data-project={p.name}

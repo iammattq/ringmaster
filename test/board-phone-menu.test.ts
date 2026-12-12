@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import { duration, ease, instant, motion, recipe, springEase, stagger } from "../board/node_modules/@levain/tokens";
 import { Menu } from "../board/node_modules/lucide-react";
-import { buttonBox, closesMenu, followEdge, LOGO_HOLD, MenuIcon, MenuRows, menuMotion, PANEL_IN, PANEL_OUT, PhoneBrand, ROW, ROW_GAP, ROW_SLIDE, SLIDE, slide } from "../board/src/ly1/PhoneMenu";
+import { buttonBox, closesMenu, followEdge, LOGO_HOLD, MenuIcon, MenuRows, menuMotion, MenuTop, PANEL_IN, PANEL_OUT, PhoneBrand, ROW, ROW_GAP, ROW_SLIDE, SLIDE, slide } from "../board/src/ly1/PhoneMenu";
 
 // T541: the board's bar is the shape's (Shape.tsx): its narrow branch is the phone, the other the desktop
 const board = fs.readFileSync(new URL("../board/src/ly1/shape/Shape.tsx", import.meta.url), "utf8");
@@ -57,7 +57,7 @@ describe("the phone's menu (T149, D-T112)", () => {
   it("holds its rows, top to bottom: the bar's (X, logo with the word, T237), Projects (T237), Metrics (T182), Usage and Notifications (T237), Theme, Version; no Work board or Releases (T541)", () => {
     const html = rows();
     expect([...html.matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1])).toEqual(["top", "projects", "metrics", "usage", "notify", "theme", "version"]);
-    expect(html).toMatch(/data-menu-row="top"[\s\S]*class="[^"]*\blogo\b[\s\S]*Ringmaster/);
+    expect(renderToStaticMarkup(createElement(MenuTop, { onClose: () => {} }))).toMatch(/class="[^"]*\blogo\b[\s\S]*Ringmaster/);
     expect(html).not.toMatch(/workers|harness|updated/i);
   });
   it("every row is at least 44 px tall", () => {
@@ -259,11 +259,15 @@ describe("its motion (T240: it drops down, the X above it; T226: its rows cascad
   });
   it("the X is above the panel at the menu button's own spot (T240): it closes the menu and doesn't move with the drop or the swipe", () => {
     const shape = menuSrc.slice(menuSrc.indexOf("export function PhoneMenu("), menuSrc.indexOf("export function followEdge("));
-    const x = shape.slice(shape.indexOf("data-menu-close"));
-    expect(x).toMatch(/^data-menu-close aria-label="Close menu" onClick=\{e => \{ e\.stopPropagation\(\); onClose\(\); \}\} style=\{\{ left: x\.left, top: x\.top \}\}/);
-    expect(x).toMatch(/className="absolute z-10 grid size-11 place-items-center[^"]*"><CloseIcon \/><\/button>/);
+    // T620: the X is the first of the bar's row (MenuTop), drawn above the panel at the button's box
+    expect(menuSrc).toMatch(/data-menu-close aria-label="Close menu" onClick=\{e => \{ e\.stopPropagation\(\); onClose\(\); \}\}/);
+    expect(menuSrc).toMatch(/className="-mr-xs grid size-11 shrink-0 place-items-center[^"]*"><CloseIcon \/><\/button>/);
+    const top = shape.slice(shape.indexOf("<motion.div data-menu-top"));
+    expect(top).toMatch(/^<motion\.div data-menu-top \{\.\.\.mo\.top\} style=\{\{ left: x\.left, top: x\.top, height: x\.height \}\}/);
+    expect(top).toMatch(/className="absolute z-10 [^"]*"[^]*?<MenuTop onClose=\{onClose\} \/>/);
     // a sibling of the drop, not inside it: its place is the button's box, found in the header by data-menu-button
-    expect(shape.indexOf("data-menu-close")).toBeGreaterThan(shape.lastIndexOf("</motion.div>"));
+    expect(shape.indexOf("<motion.div data-menu-top")).toBeGreaterThan(shape.indexOf("data-menu-rows"));
+    expect(shape.slice(shape.indexOf("<motion.div data-menu-drop"), shape.indexOf("<motion.div data-menu-top"))).not.toMatch(/<MenuTop/);
     expect(shape).toMatch(/const x = geo\?\.x \?\? buttonBox\(under\.current\)/);
     expect(menuSrc).toMatch(/querySelector\('\[data-menu-button\]'\)/);
     expect(menuSrc).toMatch(/<motion\.button key="menu" type="button" data-menu-button aria-label="Menu"/);
@@ -290,9 +294,11 @@ describe("its motion (T240: it drops down, the X above it; T226: its rows cascad
     expect(shown(3)).toMatchObject({ opacity: 1, x: 0, transition: { ...recipe.contentIn } });
     expect(m.row).toBe(ROW);
   });
-  it("the rows' steps run top to bottom, the divider with the bar's row, and each row starts hidden and leaves on gone", () => {
-    const rows = flat(MenuRows({ ...props, variants: ROW })).filter(e => e.props?.["data-menu-row"] || e.props?.["data-menu-divider"]);
-    expect(rows.map(e => [e.props["data-menu-row"] ?? "divider", e.props.custom])).toEqual([["top", 0], ["divider", 0], ["projects", 1], ["metrics", 2], ["usage", 3], ["notify", 4], ["theme", 5], ["version", 6]]);
+  it("the rows' steps run top to bottom from Projects, and each row starts hidden and leaves on gone; the bar's place and the divider ride the panel (T620)", () => {
+    const all = flat(MenuRows({ ...props, variants: ROW })).filter(e => e.props?.["data-menu-row"] || e.props?.["data-menu-divider"]);
+    const [top, divider, ...rows] = all;
+    for (const e of [top, divider]) { expect(e.type).toBe("div"); expect(e.props).not.toHaveProperty("variants"); }
+    expect(rows.map(e => [e.props["data-menu-row"], e.props.custom])).toEqual([["projects", 1], ["metrics", 2], ["usage", 3], ["notify", 4], ["theme", 5], ["version", 6]]);
     for (const e of rows) expect(e.props).toMatchObject({ initial: "hidden", animate: "shown", exit: "gone", variants: ROW });
   });
   it("closing, the rows leave together and quickly: contentOut, no delay, no stagger", () => {

@@ -74,7 +74,7 @@ export function setNow(board, key, value, t, pool) {
   const p = clear ? personOf(board, key) : personOrPoolRow(board, key, pool);
   if (!p) return false;
   if (clear) { delete p.now; delete p.since; } else { p.now = value; p.since = t; }
-  delete p.park; delete p.parkOn;
+  delete p.park; delete p.parkOn; delete p.parkSince;
   return true;
 }
 
@@ -91,15 +91,57 @@ export function mergedWarnings(nows, merges) {
 }
 
 /** Parks (why) or unparks ("", null) a person; false when `key` names no one person. Parking a pool member with no row
- *  adds the row, as setNow does. `on`: the project it waits on (T187), kept as `parkOn`; a park without one drops it. */
-export function setPark(board, key, why, pool, on = "") {
+ *  adds the row, as setNow does. `on`: the project it waits on (T187), kept as `parkOn`; a park without one drops it.
+ *  `parkSince` is when the park began (`t`, T628); a re-park with the same why keeps it. */
+export function setPark(board, key, why, pool, on = "", t = new Date().toISOString()) {
   const w = String(why ?? "").replace(/\s+/g, " ").trim();
   const o = String(on ?? "").trim();
   const p = w ? personOrPoolRow(board, key, pool) : personOf(board, key);
   if (!p) return false;
+  // when it began (T628: a long one rings the PM once); the same why again keeps its start
+  if (w && (p.park !== w || !p.parkSince)) p.parkSince = t;
+  if (!w) delete p.parkSince;
   if (w) p.park = w; else delete p.park;
   if (w && o) p.parkOn = o; else delete p.parkOn;
   return true;
+}
+
+/** A park's words, split on anything but letters, digits, "-" and "_" (ids like D-T112drawer). */
+const parkWords = park => String(park ?? "").split(/[^A-Za-z0-9_-]+/).map(w => w.replace(/^-+|-+$/g, "")).filter(Boolean);
+
+/** The queue items a park names that have gone (T628): each word of `park` that was an item (answered or withdrawn:
+ *  `cleared`, STATE/bell-cleared.json's ids) and isn't on the queue now (`onQueue`, ids). A park naming only cards, or
+ *  any item still up (it still waits on that one), has none. */
+export function parkGone(park, onQueue, cleared) {
+  const was = new Set(Array.isArray(cleared) ? cleared : []);
+  const words = parkWords(park);
+  if (words.some(w => onQueue.has(w))) return [];
+  return [...new Set(words.filter(w => was.has(w)))];
+}
+
+/** How long a park may sit before it rings the PM (T628), in minutes. */
+export const PARK_LONG_MIN = 60;
+
+/**
+ * The long parks (T628): { "<who> <parkSince>": "alarm: <who> parked <n>m: <why>: …" } for each person on `board` whose
+ * park began PARK_LONG_MIN or more minutes before `now`, keyed by its start so each park rings once. Not a park with no
+ * start (one from before T628), nor one whose card waits on the designer: `designer(codes)` true for its codes (its
+ * `now`'s leading codes and its branch's, `branchOf(who)`), nor one whose words name an open designer item (`open`, ids).
+ */
+export function longParks(board, { now = Date.now(), designer = () => false, branchOf = () => "", branchCodes = () => [], open = new Set() } = {}) {
+  const out = {};
+  for (const p of board?.people ?? []) {
+    const park = typeof p.park === "string" ? p.park.trim() : "";
+    const at = Date.parse(p.parkSince ?? "");
+    if (!park || !Number.isFinite(at) || now - at < PARK_LONG_MIN * 60_000) continue;
+    const who = String(p.who).split(" ")[0];
+    const codes = [...new Set([...leadingCodes(p.now ?? ""), ...branchCodes(branchOf(who))])];
+    if (codes.length && designer(codes)) continue;
+    // a park naming an open designer item ("waiting on your pick, D-foo") waits on the designer too
+    if (parkWords(park).some(w => open.has(w))) continue;
+    out[`${who} ${p.parkSince}`] = `alarm: ${who} parked ${Math.floor((now - at) / 60_000)}m: ${park}: is it still waiting on that? Unpark it (ringmaster status --park ${who} "") or give it its next step`;
+  }
+  return out;
 }
 
 /** `--park`'s arguments: the name, the why (the rest, joined) and `--on <project>` from anywhere after the name, or

@@ -126,10 +126,10 @@ describe("the PM's cost", () => {
     expect(b.bank.windows["v0.2.0"].partial).toBe(false);
   });
 
-  it("leaves the cost unknown and partial for a model with no price", () => {
+  it("leaves the cost unknown for a model with no price, naming it; the window isn't partial for that (T631: its turns count)", () => {
     const lines = [reply("2026-11-23T09:30:00.000Z", "x", u(1, 1), "claude-new-9")];
     const c = pmCostIn(windows(releases)[0], lines, { oldest: "2026-11-23T09:00:00.000Z", start: "2026-11-23T09:00:00.000Z" });
-    expect(c).toMatchObject({ usd: null, partial: true, why: "a reply's model isn't priced" });
+    expect(c).toMatchObject({ usd: null, partial: false, turns: 1, why: "a reply's model isn't priced (claude-new-9)" });
   });
 });
 

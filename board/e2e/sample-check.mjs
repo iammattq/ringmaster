@@ -88,15 +88,18 @@ try {
           size: all.every(s => getComputedStyle(s).width === '14px' && getComputedStyle(s).height === '14px'),
           colour: all.every(s => { const st = s.dataset.status, c = tone(s); return st === 'you' || st === 'stack-blocks' ? c === amber : st === 'blocked' ? c === red : c !== amber && c !== red; }),
           kinds: [...new Set(all.map(s => s.dataset.status))].sort().join(' '),
-          heads: ['Ideas', 'Queued', 'In progress'].map(n => document.querySelector(`section[aria-label="${n}"] > header svg.st`)?.dataset.status ?? '').join(' '),
+          // T611: the kanban's columns as T540 made them (Kanban.tsx); Project view has no Features list (IdeasList is
+          // Features view's; T634 took it off the desktop's Project too)
+          heads: ['Features', 'Queued', 'In progress', 'In review', 'Done'].map(n => document.querySelector(`section[aria-label="${n}"] > header svg.st`)?.dataset.status).filter(Boolean).join(' '),
           pills: [...document.querySelectorAll('[data-pill]')].map(t => t.querySelector('svg.st')?.dataset.status ?? '').join(' '),
-          pillsFit: (() => { const n = document.querySelector('nav[aria-label="Columns"]'); return !n || n.scrollWidth <= n.clientWidth + 1; })(),
+          pillsFit: (() => { const n = document.querySelector('[data-pills]'); return !n || n.scrollWidth <= n.clientWidth + 1; })(),
           stackHead: document.querySelector('[data-stack] > div svg.st')?.dataset.status ?? '',
           flags: document.querySelectorAll('.card .state, .card .flag svg').length,
         };
       });
-      // To do's glyph (D250, a dashed ring), close up: its column's head and first card
-      { const r = await p.evaluate(() => { const c = document.querySelector('[role="list"][aria-label="Ideas"] .card').getBoundingClientRect(); return { x: Math.max(0, c.x - 8), y: Math.max(0, c.y - 60), width: Math.min(c.width + 16, innerWidth), height: 130 }; });
+      // the first column's glyph, close up: Project view has no Features list (T634: on the desktop either), so its first
+      // column (Queued) and first card
+      { const r = await p.evaluate(() => { const c = document.querySelector('section[aria-label="Queued"] .card').getBoundingClientRect(); return { x: Math.max(0, c.x - 8), y: Math.max(0, c.y - 90), width: Math.min(c.width + 16, innerWidth), height: 160 }; });
         await p.screenshot({ path: `${out}/todo-glyph-${label}.png`, clip: r }); }
       check(`every card leads its top line with exactly one status glyph (${g.n} cards: ${g.kinds})`, g.n > 5 && g.one);
       check('the glyphs are 14 px', g.size);
@@ -104,20 +107,22 @@ try {
       check('no flag line: the glyph carries the colour', g.flags === 0);
       check(`the stack's head carries its glyph (${g.stackHead})`, /^stack/.test(g.stackHead));
       if (phone) check('the pills fit their row (nothing cut off)', g.pillsFit);
-      if (phone) check(`each pill is its column's glyph (T109: ${g.pills})`, /^todo queued (active|idle)$/.test(g.pills));
+      if (phone) check(`each pill is its column's glyph (T109: ${g.pills})`, /^queued (active|idle) idle done$/.test(g.pills));
       // the phone's columns have desktop's heads too (T109)
-      check(`the columns' heads carry their glyph (${g.heads})`, /^todo queued (active|idle)$/.test(g.heads)); }
+      check(`the columns' heads carry their glyph (${g.heads})`, /^queued (active|idle) idle done$/.test(g.heads)); }
     check('the stack is "Your work"', (await stack.getByRole('heading').first().innerText()).startsWith('Your work'));
     // T259: New task, New idea and New question are the add menu's rows (one button, bottom-right), not buttons in Ideas;
     // no head has a + (T136) and the pills' row has none (T109)
-    check('the add menu is the board\'s one New: no New buttons in Ideas, no head has a +', await p.locator('[data-fab-menu]').count() === 1 && await p.locator('section[aria-label="Ideas"] [data-new]').count() === 0 && await p.locator('header button[aria-label="Add idea"], header button[aria-label="Ask a question"]').count() === 0);
+    check('the add menu is the board\'s one New: no New buttons in Features, no head has a +', await p.locator('[data-fab-menu]').count() === 1 && await p.locator('section[aria-label="Features"] [data-new]').count() === 0 && await p.locator('header button[aria-label="Add idea"], header button[aria-label="Ask a question"]').count() === 0);
     check('the bar is one 52 px row (44 before T77)', (await p.locator('header').first().evaluate(h => h.lastElementChild?.getBoundingClientRect().height ?? h.getBoundingClientRect().height)) <= 54);
     check('no theme debug line without ?debug', (await p.getByText(/^Theme Cobalt/).count()) === 0);
     check('no "2h 0m" anywhere (one age format)', !/\b\d+h 0m\b/.test(await p.locator('body').innerText()));
     // the designer's stack: their work, above the kanban
     const n0 = await cards.count();
-    check(`the designer's work is the stack (${phone ? 'a pile' : 'a row'}), above three columns`, n0 >= 4 && (await stack.getAttribute('data-expanded')) === 'false'
-      && JSON.stringify(await p.locator('section[aria-label]').evaluateAll(els => els.map(e => e.getAttribute('aria-label')).filter(n => ['Ideas', 'Queued', 'In progress'].includes(n)))) === '["Ideas","Queued","In progress"]');
+    // T611: the columns are T540's kanban (Kanban.tsx); T634: Project view leaves the Features list to Features view on the desktop too
+    { const cols = await p.locator('section[data-column][aria-label]').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
+      check(`the designer's work is the stack (${phone ? 'a pile' : 'a row'}), above the columns (${cols.join(', ')})`, n0 >= 4 && (await stack.getAttribute('data-expanded')) === 'false'
+        && JSON.stringify(cols) === JSON.stringify(['Queued', 'In progress', 'In review', 'Done'])); }
     if (phone) check('a taller card behind the pile never shows below it (only the edges, 10 px each)', await stack.locator('[role="list"]').first().evaluate(l => {
       const items = [...l.querySelectorAll(':scope > [role="listitem"]')].map(e => e.getBoundingClientRect());
       return items.slice(1, 4).every(r => r.bottom <= items[0].bottom + 3 * 10 + 2);
@@ -126,29 +131,26 @@ try {
       check('at rest both piles show only edges (no clipped words)', await clean());
       check('every card in the row is one height', new Set(await cards.evaluateAll(els => els.map(e => e.offsetHeight))).size === 1);
     }
-    if (!phone) {
-      // the columns' heads sit over their first card as the stack's head sits over its first card (Ideas': its first idea, T259)
-      const gap = (head, card) => p.evaluate(([h, c]) => Math.round((document.querySelector(c).getBoundingClientRect().top - document.querySelector(h).getBoundingClientRect().bottom) * 10) / 10,
-        [head, card]);
-      const sg = await gap('[data-stack] h2', '[data-stack] [data-stack-card]'), cg = await gap('section[aria-label="Ideas"] h2', 'section[aria-label="Ideas"] [role="list"][aria-label="Ideas"] .card');
-      check(`a column's first card sits as far under its head as the stack's does (stack ${sg} px, Ideas' first idea ${cg} px)`, Math.abs(sg - cg) <= 3);
-    }
-    // T135: Your work's container lines up with the Ideas column's container, and so its row's first card with Ideas' first card
-    if (!phone) { const ideas = p.getByRole('region', { name: 'Ideas', exact: true }), wb = await p.locator('[data-work-box]').boundingBox();
-      check('at rest the row\'s first card lines up with the Ideas column\'s first card, and Your work\'s container with Ideas\'', Math.abs((await cards.first().boundingBox()).x - (await ideas.locator('.card').first().boundingBox()).x) < 2
-        && Math.abs(wb.x - (await ideas.boundingBox()).x) < 2); }
+    // (T611: the check that a column's first card sits as far under its head as the stack's went with the old shape's
+    // Ideas cards: Ideas is IdeasList.tsx's sections now, its first row under a section's head, and Queued opens on its New label)
+    // T135: Your work's container lines up with the first column's container (T634: Queued, Project's first on the desktop)
+    if (!phone) { const first = p.getByRole('region', { name: 'Queued', exact: true }), wb = await p.locator('[data-work-box]').boundingBox(), ib = await first.boundingBox();
+      check(`at rest Your work's container lines up with the Queued column's (${Math.round(wb.x)} / ${Math.round(ib.x)})`, Math.abs(wb.x - ib.x) < 2); }
     // D245, T135: each column, and Your work, sits in its own container, a quiet surface behind its cards (and, on desktop, its head), as tall as they are
     { const c = await p.evaluate(() => { const page = getComputedStyle(document.body).backgroundColor;
-        return [...document.querySelectorAll('.column, [data-work-box]')].map(el => { const r = el.getBoundingClientRect(), cards = [...el.querySelectorAll('.card')].map(x => x.getBoundingClientRect()), bg = getComputedStyle(el).backgroundColor, card = el.querySelector('.card');
+        return [...document.querySelectorAll('[data-work-box], section[data-column][aria-label]')].map(el => { const r = el.getBoundingClientRect(), cards = [...el.querySelectorAll('.card')].map(x => x.getBoundingClientRect()), bg = getComputedStyle(el).backgroundColor, card = el.querySelector('.card');
           return { name: el.getAttribute('aria-label') ?? 'Your work', own: bg !== page && (!card || bg !== getComputedStyle(card).backgroundColor), head: !!el.querySelector(':scope > header, [data-stack] h2'), holds: cards.every(k => k.left >= r.left - 1 && k.right <= r.right + 1 && k.top >= r.top && k.bottom <= r.bottom + 1), scroll: /auto|scroll/.test(getComputedStyle(el).overflowY) }; }); });
       const bad = c.filter(x => !(x.own && x.holds && !x.scroll && (phone || x.head))).map(x => `${x.name}: ${JSON.stringify(x)}`);
-      check(`each column and Your work sits in its own container, a quiet surface behind its cards${phone ? '' : ' and its head'}, with no scroll of its own${bad.length ? ` (${bad.join('; ')})` : ''}`, c.length === 4 && c[0].name === 'Your work' && !bad.length); }
+      // (T611: the columns are levain's Column sections, section[data-column] in columns.tsx: the kanban's four, Kanban.tsx; T634
+      // took the Features list off the desktop's Project view, so five on both)
+      check(`each column and Your work sits in its own container, a quiet surface behind its cards${phone ? '' : ' and its head'}, with no scroll of its own${bad.length ? ` (${bad.join('; ')})` : ''}`, c.length === 5 && c[0].name === 'Your work' && !bad.length); }
     // T135 (over D-T67margin's heads): every head's glyph starts on its cards' left edge and its action (+, settings) ends on their right edge
     // (the glyph's box as laid out, not its turning bounds: In progress's ring orbits; the cards' right edge: a column's first card's; Your work's, its container's padding edge, as its row may end in a pile)
-    { const h = await p.evaluate(() => [...document.querySelectorAll('.column, [data-work-box], [data-questions]')].map(el => {
+    { const h = await p.evaluate(() => [...document.querySelectorAll('[data-work-box], section[data-column][aria-label]')].map(el => {
         const q = el.matches('[data-questions]'), work = el.matches('[data-work-box]');
         const head = el.querySelector(q ? '[data-questions-head]' : work ? '[data-stack] > div' : '[data-column-head]');
-        const card = [...el.querySelectorAll('.card')].find(k => q || !k.closest('[data-questions]'));
+        // Done's cards sit inside their release group's box (Kanban.tsx:309, .kb-group): that box is what lines up
+        const found = [...el.querySelectorAll('.card')].find(k => q || !k.closest('[data-questions]')), card = found?.closest('.kb-group') ?? found;
         if (!head || !card) return null;
         const svg = head.querySelector('svg'), sr = svg.getBoundingClientRect(), g = { left: sr.left + (sr.width - parseFloat(getComputedStyle(svg).width)) / 2 }, k = card.getBoundingClientRect(), act = head.querySelector(':scope > .ml-auto');
         const inner = el.firstElementChild, right = work ? inner.getBoundingClientRect().right - parseFloat(getComputedStyle(inner).paddingRight) : k.right;
@@ -220,7 +222,8 @@ try {
     const dec = stack.locator('[data-stack-card="D12"]').first();
     if (phone) { while ((await stack.locator('[role="list"]').first().getAttribute('data-top')) !== 'D12') { const s0 = await box(stack.locator(`[data-stack-card="${await stack.locator('[role="list"]').first().getAttribute('data-top')}"]`).first()); await drag(s0, { x: s0.x - 220, y: s0.y + 2 }, 8); } }
     { const t = await box(dec.locator('[data-card-title]')); await tap(t.x, t.y); await pause(1100); }
-    await dialog(p).getByRole('button', { name: 'Teal', exact: true }).click(); await pause(1300);
+    // T238: a decide's options are lettered buttons, "A: Teal" (options.tsx:86, data-letter-buttons)
+    await dialog(p).locator('[data-letter-buttons]').getByRole('button', { name: /: Teal$/ }).click(); await pause(1300);
     check("a decide is answered in its dialog, and leaves the stack", (await cards.count()) === n0 - 1 && (await stack.locator('[data-stack-card="D12"]').count()) === 0);
     // Show all fans the stack out; nothing drags then; Stack piles it again
     await stack.getByRole('button', { name: /^Show all/ }).click(); await pause(1100);
@@ -264,32 +267,15 @@ try {
       await drag(s0, { x: s0.x - 220, y: s0.y + 2 }, 8);
       check('a swipe on the top card steps to the next, and opens nothing', (await stack.locator('[role="list"]').first().getAttribute('data-top')) !== top0 && (await dialog(p).count()) === 0);
     }
-    // the kanban: a note opens in its dialog; Queue there makes it a ticket (in Queued's New, T136: no brief yet); the add menu's New idea opens its form (T259)
-    if (phone) { await p.getByRole('button', { name: /^Ideas/ }).tap(); await pause(900); }
-    const todo = p.getByRole('list', { name: 'Ideas' }), note = todo.locator('[data-card-title]').first(), noteText = (await note.innerText()).trim();
-    const nb = await box(note); await tap(nb.x, nb.y); await pause(1100);
-    check('a tap on a note opens its dialog', await dialog(p).isVisible() && (await dialog(p).getByLabel('Idea', { exact: true }).inputValue()) === noteText);
-    await dialog(p).getByRole('button', { name: 'Queue', exact: true }).click(); await pause(1300);
-    if (phone) { await p.getByRole('button', { name: /^Queued/ }).tap(); await pause(900); }
-    check("the dialog's Queue moves the note to Queued", (await queued(p)).includes(noteText));
-    // a Queued card opens too (a tap opens any card): its dialog gives it back to To do, so nothing depends on a drag
-    { const q = await box(p.getByRole('list', { name: 'New', exact: true }).locator('[data-card-title]', { hasText: noteText }).first()); await tap(q.x, q.y); await pause(1100);
-      check('a tap on a Queued card opens its dialog, with Back to Ideas', await dialog(p).isVisible() && (await dialog(p).innerText()).includes(noteText) && await dialog(p).getByRole('button', { name: 'Back to Ideas' }).isVisible());
-      await p.screenshot({ path: `${out}/${label}-queued-open.png` });
-      // T30: Nudge in that dialog closes it and moves the card to the top of Queued
-      check('the Queued dialog has a Nudge button', await dialog(p).getByRole('button', { name: 'Nudge', exact: true }).isVisible());
-      await dialog(p).getByRole('button', { name: 'Nudge', exact: true }).click(); await pause(1300);
-      { const titles = await p.getByRole('list', { name: 'New', exact: true }).locator('[data-card-title]').allInnerTexts();
-        check(`Nudge closes the dialog and the card moves to the top of Queued's New (${JSON.stringify(titles.slice(0, 2))})`, (await dialog(p).count()) === 0 && titles[0]?.trim() === noteText); }
-      const q2 = await box(p.getByRole('list', { name: 'New', exact: true }).locator('[data-card-title]', { hasText: noteText }).first()); await tap(q2.x, q2.y); await pause(1100);
-      await dialog(p).getByRole('button', { name: 'Back to Ideas' }).click(); await pause(1300);
-      check('…and Back to Ideas returns it', (await dialog(p).count()) === 0 && !(await queued(p)).includes(noteText) && (await todo.innerText()).includes(noteText)); }
+    // (T611: the old shape's note (a To do card opened, Queued from its dialog, Back to Ideas) went with T541: Ideas is
+    // IdeasList.tsx's rows, an idea's chat, and a Queued card's dialog has Nudge and Park, Board.tsx:432-433, checked below)
     // T32: a held Queued card (T6) says why it waits, as its one supporting line and in its dialog
     { if (phone) { await p.getByRole('button', { name: /^Queued/ }).tap(); await pause(900); }
       const held = p.getByRole('list', { name: 'Waiting' }).locator('[role="listitem"]', { hasText: 'T6' }).first();
-      // T147: its held box, "Waiting" over the reason, and no other supporting line
-      const lines = await held.locator('.line').allInnerTexts(), heldBox = await held.locator('[data-hold-box]').innerText();
-      check(`a held Queued card shows its held box, "Waiting" and the reason, no other line (${JSON.stringify([heldBox, lines])})`, lines.length === 0 && heldBox.replace(/\s+/g, ' ').trim() === 'Waiting after the search index lands, same list');
+      // T510 (T611: the kanban card's one status line, CardLine's [data-status-line] (faces.tsx:78) of kind "held"
+      // (core/board/status-line.mjs:68), was T147's held box)
+      const lines = await held.locator('[data-status-line]').allInnerTexts();
+      check(`a held Queued card's one status line says why it waits (${JSON.stringify(lines)})`, lines.length === 1 && /after the search index lands/.test(lines[0]) && await held.locator('[data-status-line="held"]').count() === 1);
       const h = await box(held.locator('[data-card-title]').first()); await tap(h.x, h.y); await pause(1100);
       check("…and in its dialog", await dialog(p).isVisible() && (await dialog(p).locator('[data-hold]').innerText()).trim() === 'Waiting: after the search index lands, same list');
       await p.screenshot({ path: `${out}/${label}-queued-held.png` });
@@ -308,12 +294,34 @@ try {
       await task.locator('input[type="file"]').setInputFiles([{ name: 'a.png', mimeType: 'image/png', buffer: png }]); await pause(700);
       check('Add image shows a thumbnail with an ×', (await task.getByRole('list', { name: 'Images' }).locator('img').count()) === 1 && await task.getByRole('button', { name: 'Remove image 1' }).isVisible());
       await sendOf(p, 'task').click(); await pause(1100);
-      check('the card says "1 image"', (await p.getByRole('region', { name: 'Queued', exact: true }).locator('[role="listitem"]').filter({ hasText: 'With a picture' }).first().innerText()).includes('1 image')); }
+      // T611: T540's kanban face (TicketFace, faces.tsx:189) carries no image count, so the image is checked where it
+      // shows now: the card's dialog, its details' Images (Thumbs, Board.tsx:437)
+      const pic = p.getByRole('region', { name: 'Queued', exact: true }).locator('[role="listitem"]').filter({ hasText: 'With a picture' }).first();
+      await pic.scrollIntoViewIfNeeded(); await (phone ? pic.tap() : pic.click()); await pause(900);
+      const imgs = await p.getByRole('dialog').getByRole('list', { name: 'Images' }).first().locator('img').count().catch(() => -1);
+      check(`the card's dialog shows its 1 image (${imgs})`, imgs === 1);
+      await p.keyboard.press('Escape'); await pause(900); }
+    // a Queued card opens in its dialog (Board.tsx:425-438): Nudge moves it to the top of New, Park sends it to the Ideas
+    // list's Parked (T541; was Back to Ideas)
+    { if (phone) { await p.getByRole('button', { name: /^Queued/ }).tap(); await pause(900); }
+      const newList = p.getByRole('list', { name: 'New', exact: true }), ids = () => newList.locator('[data-id]').evaluateAll(els => els.map(e => e.dataset.id));
+      const was = await ids(), last = was.at(-1), lastText = (await newList.locator(`[data-id="${last}"] [data-card-title]`).innerText()).trim();
+      const q = await box(newList.locator(`[data-id="${last}"] [data-card-title]`)); await tap(q.x, q.y); await pause(1100);
+      check(`a tap on a Queued card opens its dialog, with Nudge and Park (${last})`, await dialog(p).isVisible() && (await dialog(p).innerText()).includes(lastText)
+        && await dialog(p).getByRole('button', { name: 'Nudge', exact: true }).isVisible() && await dialog(p).getByRole('button', { name: 'Park', exact: true }).isVisible());
+      await p.screenshot({ path: `${out}/${label}-queued-open.png` });
+      await dialog(p).getByRole('button', { name: 'Nudge', exact: true }).click(); await pause(1300);
+      const now = await ids();
+      check(`Nudge closes the dialog and the card moves to the top of Queued's New (${JSON.stringify(was)} → ${JSON.stringify(now)})`, was.length >= 2 && (await dialog(p).count()) === 0 && now[0] === last);
+      const q2 = await box(newList.locator(`[data-id="${last}"] [data-card-title]`)); await tap(q2.x, q2.y); await pause(1100);
+      await dialog(p).getByRole('button', { name: 'Park', exact: true }).click(); await pause(1300);
+      check('…and Park takes it off Queued', (await dialog(p).count()) === 0 && !(await queued(p)).includes(lastText)); }
     if (phone) {
-      // a swipe moves between columns (snap)
-      const pg = await box(p.getByRole('region', { name: 'Ideas', exact: true }));
+      // a swipe moves between columns (snap): the Project view's strip opens on Queued (T611: Ideas is the Idea view's, T537)
+      await p.evaluate(() => scrollTo(0, 0)); await p.getByRole('button', { name: /^Queued/ }).tap(); await pause(1000);
+      const pg = await box(p.getByRole('region', { name: 'Queued', exact: true }).locator('[data-column-head]'));
       await touch('touchStart', 300, pg.y + 60); for (let i = 1; i <= 10; i++) { await touch('touchMove', 300 - i * 25, pg.y + 62); await pause(16); } await touch('touchEnd', 0, 0); await pause(1000);
-      check('a swipe moves to the next column', (await p.getByRole('region', { name: 'Queued', exact: true }).boundingBox()).x < 60);
+      check('a swipe moves to the next column', (await p.getByRole('region', { name: 'In progress', exact: true }).boundingBox()).x < 60);
       // T118: nothing drags on the phone: no grip, and a queued card held then moved to the left edge lifts nothing,
       // shows no edge cue and stays queued
       await p.getByRole('button', { name: /^Queued/ }).tap(); await pause(1000);
@@ -324,9 +332,9 @@ try {
       const lifted = await p.locator('[data-held]').count(), cue = await p.locator('[data-page-cue]').count();
       await pause(1300); await touch('touchEnd', 0, 0); await pause(1000);
       check(`a held queued card lifts nothing and shows no edge cue (held ${lifted}, cue ${cue})`, lifted === 0 && cue === 0);
-      check('…and stays in Queued', (await todo.locator('[role="listitem"]', { hasText: 'T6' }).count()) === 0);
-      { await p.evaluate(() => scrollTo(0, 0)); await p.getByRole('button', { name: /^Ideas/ }).tap(); await pause(900);
-        const bar = await p.locator('[data-pills]').boundingBox(), first = await p.getByRole('list', { name: 'Ideas' }).locator('[role="listitem"]').first().boundingBox();
+      check('…and stays in Queued', (await p.getByRole('region', { name: 'Queued', exact: true }).locator('[data-id="T6"]').count()) === 1);
+      { await p.evaluate(() => scrollTo(0, 0)); await p.getByRole('button', { name: /^Queued/ }).tap(); await pause(900);
+        const bar = await p.locator('[data-pills]').boundingBox(), first = await p.getByRole('region', { name: 'Queued', exact: true }).locator('[role="listitem"]').first().boundingBox();
         check('the columns have room above their first card, under the pills', first.y - (bar.y + bar.height) >= 10); }
       // a long In progress list, the page scrolled: it scrolls as one, the pills stay pinned, the cards pass cleanly under
       await p.evaluate(() => scrollTo(0, 0)); await p.getByRole('button', { name: /^In progress/ }).tap(); await pause(1000);
@@ -338,11 +346,17 @@ try {
       await p.evaluate(() => scrollTo(0, document.scrollingElement.scrollHeight)); await pause(700);
       await p.screenshot({ path: `${out}/phone-progress-scrolled.png` });
       check('the page scrolls as one (no inner panes)', (await p.evaluate(() => scrollY)) > 300 && JSON.stringify(await panes()) === '[]');
-      check('the pills stay pinned at the top, opaque, with nothing showing through', await p.locator('[data-pills]').evaluate(el => {
-        const r = el.getBoundingClientRect(), bg = getComputedStyle(el).backgroundColor;
+      // T611: the new shape's phone header stacks three sticky rows (Shape.tsx): the app bar at the top (:206), the
+      // Idea/Project switch under it ([data-view-switch], :189), the pills under that (:247): pinned means each stays put,
+      // the pills' top on the switch's bottom; opaque is the pills' own fill or the strip inside them
+      const pinned = await p.locator('[data-pills]').evaluate(el => {
+        const r = el.getBoundingClientRect(), sw = document.querySelector('[data-view-switch]')?.getBoundingClientRect(), bar = document.querySelector('header')?.getBoundingClientRect();
+        const clear = c => /rgba\(.*, 0\)|transparent/.test(c), bg = [el, el.firstElementChild].filter(Boolean).map(e => getComputedStyle(e).backgroundColor);
         const hits = [0.15, 0.5, 0.85].flatMap(fx => [0.3, 0.9].map(fy => document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy)));
-        return Math.abs(r.top) <= 1 && !/rgba\(.*, 0\)|transparent/.test(bg) && hits.every(h => h && el.contains(h) || h === el);
-      }));
+        const ok = !!sw && !!bar && Math.abs(bar.top) <= 1 && Math.abs(sw.top - bar.bottom) <= 1 && Math.abs(r.top - sw.bottom) <= 1 && bg.some(c => !clear(c)) && hits.every(h => h && el.contains(h) || h === el);
+        return ok ? '' : JSON.stringify({ pills: [r.top, r.bottom], sw: sw && [sw.top, sw.bottom], bar: bar && [bar.top, bar.bottom], bg, hits: hits.map(h => h?.tagName + (el.contains(h) ? '' : ' outside')) });
+      });
+      check('the pills stay pinned at the top, opaque, with nothing showing through' + (pinned ? ': ' + pinned : ''), !pinned);
     }
     await ctx.close();
   });
@@ -363,15 +377,28 @@ try {
     await p.screenshot({ path: `${out}/desktop-agent-open.png` });
     await p.keyboard.press('Escape'); await pause(900);
     check('…and closes back into its card', (await d.count()) === 0);
-    // a dialog's images are thumbnails that open the full image in a new tab; a dialog is never cut off at the top
+    // a look's dialog's picture, labelled; a tap opens the full image (T611: in the board's
+    // viewer, ImageViewer.tsx's ImageThumb, a button; a link to a new tab only where the board can't show it); a dialog is
+    // never cut off at the top
     await p.locator('[data-stack-card="L7"] [data-card-title]').first().click(); await pause(1200);
-    { const t = await d.locator('a[data-thumb]').evaluateAll(as => as.map(a => { const i = a.querySelector('img').getBoundingClientRect(); return { w: i.width, h: i.height, blank: a.target === '_blank', href: a.getAttribute('href'), label: a.innerText.trim() }; }));
-      check(`a dialog's images are small thumbnails of one size, each with its label, opening in a new tab (${t.map(x => `${x.label} ${x.w}x${x.h}`).join(', ')})`,
-        t.length >= 2 && t.every(x => x.w === t[0].w && x.h === t[0].h && x.w <= 160 && x.h <= 120 && x.blank && x.href && x.label));
+    { const t = await d.locator('[data-thumb]').evaluateAll(as => as.map(a => { const i = a.querySelector('img, video')?.getBoundingClientRect() ?? { width: 0, height: 0 }; return { w: Math.round(i.width), h: Math.round(i.height), link: a.tagName === 'A', blank: a.target === '_blank', href: a.getAttribute('href'), label: (a.getAttribute('aria-label') ?? a.innerText).trim() }; }));
+      // T611: a look's dialog draws one picture, its After (T242, items.tsx:53; its target opens from it in the viewer), and
+      // at 1440 (xl) the After is the image whole, as wide as the window allows (T302, items.tsx:173), not a 6rem thumbnail
+      const dw = Math.round((await d.boundingBox())?.width ?? 0);
+      check(`a look's dialog shows its one After picture, whole and labelled, inside the window (${t.map(x => `${x.label} ${x.w}x${x.h}${x.link ? ' link' : ''}`).join(', ')} in ${dw})`,
+        t.length === 1 && t[0].w > 160 && t[0].w <= dw && t[0].h > 0 && !!t[0].label && (!t[0].link || (t[0].blank && t[0].href)));
       await p.screenshot({ path: `${out}/desktop-images-open.png` });
-      const [tab] = await Promise.all([ctx.waitForEvent('page', { timeout: 5000 }).catch(() => null), d.locator('a[data-thumb]').first().click()]);
-      check('a tap on a thumbnail opens the full image in a new tab', !!tab && /\.(png|jpe?g|webp)/i.test(tab.url()));
-      await tab?.close(); }
+      if (t[0]?.link) {
+        const [tab] = await Promise.all([ctx.waitForEvent('page', { timeout: 5000 }).catch(() => null), d.locator('[data-thumb]').first().click()]);
+        check('a tap on a thumbnail opens the full image in a new tab', !!tab && /\.(png|jpe?g|webp)/i.test(tab.url()));
+        await tab?.close();
+      } else if (t.length) {
+        const dialogs = await p.getByRole('dialog').count();
+        await d.locator('[data-thumb]').first().click(); await pause(900);
+        check(`a tap on a thumbnail opens the full image over the dialog (${dialogs} → ${await p.getByRole('dialog').count()} dialogs)`, await p.getByRole('dialog').count() > dialogs);
+        await p.screenshot({ path: `${out}/desktop-image-viewer.png` });
+        await p.keyboard.press('Escape'); await pause(700);
+      } }
     await p.setViewportSize({ width: 1440, height: 360 }); await pause(700);
     // T87: every dialog fits the screen, its column scrolling inside it, so on a short screen it's held to the screen
     check('on a screen shorter than the dialog, it fits: its top and bottom are on screen (T87)', await d.evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
@@ -422,7 +449,8 @@ try {
     await p.goto(base + '?mode=light', { waitUntil: 'networkidle' }); await startup(p); await pause(1200);
     // a longer page (the stack shown all), scrolled down to the column
     if (phone) { await p.getByRole('button', { name: /^Show all/ }).click(); await pause(1000); }
-    const card = p.getByRole('list', { name: 'Ideas' }).locator('[role="listitem"]', { hasText: 'T4' }).first();
+    // (T611: a Queued card, Board.tsx's SortableList; the old shape's Ideas cards (T4) went with T541, its ideas don't drag)
+    const card = p.getByRole('list', { name: 'Waiting', exact: true }).locator('[role="listitem"]', { hasText: 'T9' }).first();
     await card.evaluate(e => scrollTo(0, e.getBoundingClientRect().top + scrollY - innerHeight / 2)); await pause(500);
     const was = await card.boundingBox(), sy = await p.evaluate(() => scrollY);
     const at = { x: was.x + was.width / 3, y: was.y + was.height / 2 };
@@ -438,9 +466,12 @@ try {
       // levain v0.3.1 (D246): the held card leans with its sideways speed (up to 6° at 600 px/s), and straightens at rest
       const lean = () => p.locator('[data-held]').first().evaluate(e => { const m = new DOMMatrix(getComputedStyle(e.parentElement).transform); return Math.round(Math.atan2(m.b, m.a) * 1800 / Math.PI) / 10; }).catch(() => null);
       const sweep = (async () => { for (let i = 1; i <= 60; i++) { await p.mouse.move(at.x + 10 + i * 8, at.y + 8); await pause(12); } })();
-      await pause(350);
-      const mid = await lean();
-      await p.screenshot({ path: `${out}/desktop-held-leaning.png` });
+      // T611: the lean is set each frame from the pointer's speed, smoothed (levain SortableList.tsx useLean): a frame with no
+      // pointer event halves it, so one reading can land in a gap between the sweep's moves; the most it leaned through
+      // the sweep is the reading
+      await pause(150);
+      let mid = 0;
+      for (let i = 0; i < 25; i++) { const l = await lean(); if (l !== null && Math.abs(l) > Math.abs(mid)) mid = l; if (i === 10) await p.screenshot({ path: `${out}/desktop-held-leaning.png` }); }
       await sweep; await pause(900);
       const rest = await lean();
       check(`a held card leans with its sideways speed (${mid}° mid-drag) and straightens at rest (${rest}°)`, mid !== null && Math.abs(mid) >= 1.5 && Math.abs(mid) <= 6.5 && rest !== null && Math.abs(rest) < 0.5);
@@ -613,7 +644,9 @@ try {
       !!r.ring && r.ring.fill === fill && r.ring.name === name && r.ring.title === name && Math.abs(r.ring.h - r.ring.glyph) < 0.5);
     // D-T50fit: while Restart shows (red: offered) the head drops its cost, which stays in the button's title
     if (pm === 'red') check(`red: the head drops its cost while Restart shows, the title keeps it ("${r.title}")`, r.cost === null && r.title.includes(costs.red));
-    else check(`${pm}: cost ${costs[pm] ?? 'none (unpriced)'}`, r.cost === costs[pm] && (costs[pm] === null || r.text.endsWith(costs[pm])));
+    // T625 (the PM's ask, for T611): the line carries no cost (PmVitals.tsx's [data-pm-cost] span goes); it's in the
+    // button's title only, none for an unpriced model. Fails on a board before T625 lands
+    else check(`${pm}: no cost on the line, ${costs[pm] ?? 'none (unpriced)'} in the title ("${r.title}")`, r.cost === null && (costs[pm] === null ? !r.title.includes('$') : r.title.includes(costs[pm])));
   };
   /** The strip's shape and place in its column, and its lines. */
   const stripShape = (p) => p.evaluate(() => {
@@ -812,7 +845,9 @@ try {
   // the worker count (MP1, D-T46-settings): a settings button ends the In progress head and grows into a popover with
   // the count, as the switcher grows into its menu; on the phone the same gear (T109), and no row in the menu (T149). Captures:
   // <out>/<label>-pool-*; the motion per frame in <out>/morph-trace-pool-<label>.txt, beside the switcher's.
-  for (const [label, viewport, phone] of [['desktop', { width: 1440, height: 900 }, false], ['phone', { width: 402, height: 874 }, true]]) scene(async results => {
+  // T611: run alone (solo) as the switcher's morph is (T137): its close is timed in real time, and beside three other
+  // scenes it ran late (gone by 356 ms)
+  for (const [label, viewport, phone] of [['desktop', { width: 1440, height: 900 }, false], ['phone', { width: 402, height: 874 }, true]]) solo(async results => {
     const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${label} (logic only): workers: ${n}`);
     const ctx = await b.newContext({ viewport, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}), recordVideo: { dir: `${out}/pool-video-${label}`, size: viewport } });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
@@ -829,11 +864,12 @@ try {
       await ctx.close(); return;
     }
     check('one Workers button', (await button.count()) === 1);
-    check('it ends the In progress head, inset as the Ideas head\'s chevron', await p.evaluate(() => {
+    // (T634: the Features head, whose New this was measured against, is Features view's alone now: the button ends the
+    // head, inset by the head's own right padding, as a head's action is)
+    check('it ends the In progress head, inset by the head\'s padding', await p.evaluate(() => {
       const head = document.querySelector('section[aria-label="In progress"] > header'), b = head?.querySelector('button[aria-label="Workers"]');
-      const ideas = document.querySelector('section[aria-label="Ideas"] > header'), plus = ideas?.querySelector('button[aria-label="Collapse Ideas"]');
-      if (!b || !plus) return false; const h = head.getBoundingClientRect(), r = b.getBoundingClientRect(), ih = ideas.getBoundingClientRect(), pr = plus.getBoundingClientRect();
-      return Math.abs((h.right - r.right) - (ih.right - pr.right)) <= 2 && r.top >= h.top - 1 && r.bottom <= h.bottom + 1;
+      if (!b) return false; const h = head.getBoundingClientRect(), r = b.getBoundingClientRect(), pad = parseFloat(getComputedStyle(head).paddingRight) || 0;
+      return Math.abs((h.right - r.right) - pad) <= 2 && r.top >= h.top - 1 && r.bottom <= h.bottom + 1;
     }));
     await p.screenshot({ path: `${out}/${label}-pool-closed.png` });
     await tap(button); await pause(900);
@@ -904,10 +940,11 @@ try {
     await ctx.close();
   });
 
-  // T140: the thinking mark wherever the board waits on the PM, before the words, at their size and in their colour, hidden
-  // from screen readers: an idea's Assessing… (?assess: T10), a waiting question's card (Q4) and its dialog's "Waiting for
-  // the PM", and Make an idea's Writing… (Q3: the preview has no PM, so it stays writing) on the button and the card. It
-  // moves (its CSS animations run); with Reduce Motion it's the still ring. None on an answered question or Assessed.
+  // T140: the thinking mark where the board waits on the PM, before the words, at their size and in their colour, hidden
+  // from screen readers: an answer's Save for later while its idea is being written (Q3: the preview has no PM, so it
+  // stays writing; QuestionActions.tsx:73, data-make-idea), and the dialog's "Waiting for the PM" (QuestionThread.tsx:216). It moves (its CSS animations run); with Reduce Motion it's the
+  // still ring. (T611: the old shape's marks on an idea card's Assessing… (T10) and a waiting question's card (Q4) went
+  // with T541: Ideas are IdeasList's rows and questions come back as answers in Your work)
   for (const [label, viewport, phone] of [['desktop', { width: 1440, height: 900 }, false], ['phone', { width: 402, height: 874 }, true]]) scene(async results => {
     const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${label} T140: ${n}`);
     const marked = (l, words) => l.evaluate((el, words) => {
@@ -921,16 +958,19 @@ try {
     for (const reduce of [false, true]) {
       const ctx = await b.newContext({ viewport, reducedMotion: reduce ? 'reduce' : 'no-preference', ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}) });
       const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-      await p.goto(base + '?mode=dark&questions&assess', { waitUntil: 'networkidle' }); await startup(p); await pause(1400);
+      await p.goto(base + '?mode=dark&questions', { waitUntil: 'networkidle' }); await startup(p); await pause(1400);
       const press = async l => { const c = await box(l); return phone ? p.touchscreen.tap(c.x, c.y) : p.mouse.click(c.x, c.y); };
-      if (phone) { await p.getByRole('button', { name: /^Ideas/ }).tap(); await pause(900); }
-      const card = id => p.locator(`.card[data-id="${id}"]`).first();
       const want = reduce ? 'still' : 'moving';
       const look = async (name, l, words) => {
         const r = await marked(l, words);
         check(`${name}${reduce ? ' (Reduce Motion)' : ''}: the mark before "${words}", 1em, the text's colour, aria-hidden, ${want}`, r.ok && r.state === want && (reduce ? r.moving === 0 : r.moving > 0) || (console.log(name, JSON.stringify(r)), false));
       };
-      await look('Assessing… (T10)', card('T10').locator('[data-assess="assessing"]'), 'Assessing…');
+      // the answer to Q3 in Your work: Show all first (Board.tsx's stack: the phone's pile, and the desktop row's pile at its
+      // end, where Q3's card sits under the others' edges with ?questions)
+      await press(p.getByRole('button', { name: /^Show all/ }).first()); await pause(1200);
+      await press(p.locator('[data-stack-card="answer-Q3"] [data-card-title]').first()); await pause(1100);
+      await press(p.getByRole('dialog').getByRole('button', { name: 'Save for later' })); await pause(700);
+      await look('Save for later\'s Writing… (Q3)', p.locator('[data-make-idea="writing"]'), 'Writing…');
       if (reduce) {
         // the still ring draws as the Logo does: the same computed stroke and vector-effect as the mark (the Logo's markup,
         // faces.tsx, put beside it: the phone's header shows no Logo until its menu opens)
@@ -940,29 +980,31 @@ try {
           still?.parentElement.append(probe); const r = { still: k(still?.querySelector('circle')), logo: k(probe.querySelector('circle')) }; probe.remove(); return r; });
         check(`the still ring's stroke is the Logo's (${s.still?.w} ${s.still?.v} / ${s.logo?.w} ${s.logo?.v})`, !!s.still && !!s.logo && s.still.w === s.logo.w && s.still.v === s.logo.v);
       }
-      check(`…Assessed (T4) has none${reduce ? ' (Reduce Motion)' : ''}`, (await card('T4').locator('svg[data-thinking]').count()) === 0);
-      await look('a waiting question\'s card (Q4)', card('Q4').locator('[data-question-state="waiting"]'), 'Waiting');
-      check(`…an answered one (Q3) has none${reduce ? ' (Reduce Motion)' : ''}`, (await card('Q3').locator('svg[data-thinking]').count()) === 0);
-      if (!reduce) await p.screenshot({ path: `${out}/t140-${label}-board.png` });
-      await press(card('Q4').locator('[data-card-title]')); await pause(1100);
-      await look('Q4\'s dialog', p.locator('[role="dialog"] [data-question-waiting] p').last(), 'Waiting for the PM');
-      if (!reduce) await p.screenshot({ path: `${out}/t140-${label}-waiting-dialog.png` });
-      await p.keyboard.press('Escape'); await pause(1100);
-      await press(card('Q3').locator('[data-card-title]')); await pause(1100);
-      await press(p.locator('[role="dialog"]').getByRole('button', { name: 'Make an idea' })); await pause(700);
-      await look('Make an idea\'s Writing… (Q3)', p.locator('[data-make-idea="writing"]'), 'Writing…');
       if (!reduce) await p.screenshot({ path: `${out}/t140-${label}-writing.png` });
       await p.keyboard.press('Escape'); await pause(1100);
-      await look('…Q3\'s card', card('Q3').locator('[data-question-state="writing"]'), 'Writing an idea…');
+      // T611 (T140's Q4 mark, ported): "Waiting for the PM" with the mark in a question's dialog (QuestionThread.tsx:216).
+      // Q4's own waiting dialog (Board.tsx:466-472) can't be reached in the sample: only answered questions get a card
+      // (Board.tsx:214) and a waiting one opens only from a card's "from Q…" link (Board.tsx:359/438), which no sample
+      // card carries. Q3's thread draws the same line once a response waits on the PM (the preview never answers it):
+      // a fresh page, so Save for later's writing above doesn't turn the reply box off
+      await p.goto(base + '?mode=dark&questions', { waitUntil: 'networkidle' }); await startup(p); await pause(1400);
+      await press(p.getByRole('button', { name: /^Show all/ }).first()); await pause(1200);
+      await press(p.locator('[data-stack-card="answer-Q3"] [data-card-title]').first()); await pause(1100);
+      await p.getByRole('dialog').getByRole('textbox', { name: 'Response' }).fill('Split the fixture now, please');
+      await press(p.getByRole('dialog').getByRole('button', { name: 'Send' }).last()); await pause(900);
+      await look('Q3\'s dialog, its response waiting', p.locator('[role="dialog"] [data-thread-waiting] p').last(), 'Waiting for the PM');
+      if (!reduce) await p.screenshot({ path: `${out}/t140-${label}-waiting-dialog.png` });
+      await p.keyboard.press('Escape'); await pause(1100);
       check(`no sideways scroll${reduce ? ' (Reduce Motion)' : ''}`, await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await ctx.close();
     }
   });
 
-  // T134: Queued's divider only when it divides. With New empty (T7 sent back to Ideas), Queued is any column: no labels,
-  // no hairline, its first card as far under its head as Ideas' first is. Desktop: an Ideas card dragged over Queued opens
-  // New (its label, the hairline, a dashed box a card's height); back over Ideas it goes; dropped in the box it lands in
-  // New. The phone (nothing drags, T118): Queue from an idea's dialog and New comes in with its hairline
+  // T134: Queued's divider only when it divides. With New empty (T7 parked from its dialog, Board.tsx:433; was Back to
+  // Ideas), Queued is any column: no labels, no hairline, its first card right under its head. A task queued from the +
+  // window (AddMenu.tsx) lands in New, and New comes in with its label and hairline. (T611: the old shape's Ideas card
+  // dragged over Queued went with T541; Ideas' rows don't drag.) Desktop: a Briefed card dragged into the band under the
+  // hairline still aims at Briefed
   for (const [label, viewport, phone] of [['desktop', { width: 1440, height: 900 }, false], ['phone', { width: 402, height: 874 }, true]]) scene(async results => {
     const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${label} T134: ${n}`);
     const ctx = await b.newContext({ viewport, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}) });
@@ -971,38 +1013,22 @@ try {
     const press = async l => (phone ? l.tap() : l.click());
     const q = p.locator('section[aria-label="Queued"]');
     const shows = sel => q.evaluate((s, sel) => { const e = s.querySelector(sel); return !!e && e.getBoundingClientRect().height > 0 && +getComputedStyle(e.closest('[data-collapse]') ?? e).opacity > 0.9; }, sel);
-    const parts = async () => ({ line: await shows('[data-queued-hairline]'), label: await shows('[data-queued-label="new"]'), box: await shows('[data-queued-drop]') });
+    const parts = async () => ({ line: await shows('[data-queued-hairline]'), label: await shows('[data-queued-label="new"]') });
     const newIds = () => q.getByRole('list', { name: 'New', exact: true }).locator('[data-id]').evaluateAll(els => els.map(e => e.dataset.id)).catch(() => []);
     if (phone) { await p.getByRole('button', { name: /^Queued/ }).tap(); await pause(900); }
     await press(q.locator('[data-id="T7"]').first()); await pause(1100);
-    await press(dialog(p).getByRole('button', { name: 'Back to Ideas' })); await pause(1400);
+    await press(dialog(p).getByRole('button', { name: 'Park', exact: true })); await pause(1400);
     const empty = await parts();
-    check(`New empty: no hairline, no New label, no drop box (${JSON.stringify(empty)})`, !empty.line && !empty.label && !empty.box && await q.locator('[data-queued-label]').count() === 0);
-    { const gap = (head, card) => p.evaluate(([h, c]) => Math.round((document.querySelector(c).getBoundingClientRect().top - document.querySelector(h).getBoundingClientRect().bottom) * 10) / 10, [head, card]);
-      const qg = await gap('section[aria-label="Queued"] h2', 'section[aria-label="Queued"] [data-id]');
-      if (!phone) { const ig = await gap('section[aria-label="Ideas"] h2', 'section[aria-label="Ideas"] [role="list"][aria-label="Ideas"] .card');
-        check(`…its first card as far under its head as Ideas' first (Queued ${qg} px, Ideas ${ig} px)`, Math.abs(qg - ig) <= 3); }
-      else check(`…its first card right under its head (${qg} px)`, qg < 24); }
+    check(`New empty: no hairline, no New label (${JSON.stringify(empty)})`, !empty.line && !empty.label && await q.locator('[data-queued-label]').count() === 0);
+    { const qg = await p.evaluate(() => Math.round((document.querySelector('section[aria-label="Queued"] [data-id]').getBoundingClientRect().top - document.querySelector('section[aria-label="Queued"] h2').getBoundingClientRect().bottom) * 10) / 10);
+      check(`…its first card right under its head (${qg} px)`, qg < 24); }
     await q.screenshot({ path: `${out}/t134-${label}-queued-empty.png` });
+    const form = await openAdd(p, 'task', press);
+    await form.locator('#add-task-text').fill('A fresh task'); await sendOf(p, 'task').click(); await pause(1500);
+    const fresh = await newIds(), after = await parts();
+    check(`a task queued from the + window lands in New and New comes in with its label and hairline (New ${JSON.stringify(fresh)}, ${JSON.stringify(after)})`, fresh.length === 1 && after.line && after.label);
     if (!phone) {
-      const idea = p.getByRole('list', { name: 'Ideas' }).locator('[role="listitem"]').first(), id = await idea.locator('[data-id]').first().getAttribute('data-id');
-      const ib = await idea.boundingBox(), qb = await q.boundingBox();
-      const from = { x: ib.x + ib.width / 2, y: ib.y + 20 }, over = { x: qb.x + qb.width / 2, y: qb.y + 70 };
       const glide = async (a, z, n = 16) => { for (let i = 1; i <= n; i++) { await p.mouse.move(a.x + (z.x - a.x) * i / n, a.y + (z.y - a.y) * i / n); await pause(16); } };
-      await p.mouse.move(from.x, from.y); await p.mouse.down(); await glide(from, over); await pause(700);
-      const on = await parts(), boxH = await q.locator('[data-queued-drop], [data-sortable-placeholder]').first().evaluate(e => e.getBoundingClientRect().height).catch(() => 0);
-      check(`an idea over Queued opens New: the hairline, its label and the drop box, ${Math.round(boxH)} px for a ${Math.round(ib.height)} px card (${JSON.stringify(on)})`, on.line && on.label && Math.abs(boxH - ib.height) <= 2
-        && (on.box || await q.locator('[role="list"][aria-label="New"] [data-sortable-placeholder]').count() === 1));
-      await q.screenshot({ path: `${out}/t134-${label}-queued-over.png` });
-      await glide(over, from); await pause(900);
-      const off = await parts();
-      check(`…back over Ideas it goes again (${JSON.stringify(off)})`, !off.line && !off.label && !off.box);
-      await glide(from, over); await pause(700);
-      const nb = await q.locator('[role="list"][aria-label="New"]').boundingBox();
-      await glide(over, { x: nb.x + nb.width / 2, y: nb.y + nb.height / 2 }, 6); await pause(300);
-      await p.mouse.up(); await pause(1500);
-      const fresh = await newIds(), after = await parts();
-      check(`…dropped there it lands in New (${id}: New ${JSON.stringify(fresh)}), the hairline kept, the drop box gone (${JSON.stringify(after)})`, fresh.includes(id) && after.line && after.label && !after.box);
       // the T134 review: New emptied and filled again, a Briefed card dragged up into the band between the hairline and
       // its first card still aims at Briefed (New's list stays mounted before Briefed's, so Briefed wins the band), and
       // dropped there it stays first in Briefed; nothing moves to New
@@ -1015,14 +1041,6 @@ try {
       const [newAfter, briefedAfter] = [await newIds(), await q.getByRole('list', { name: 'Briefed', exact: true }).locator('[data-id]').evaluateAll(els => els.map(e => e.dataset.id)).catch(() => [])];
       check(`New emptied and filled again, a Briefed card dragged up to the band under the hairline (y ${Math.round(band.y)}) aims at Briefed (${aim}) and drops first in Briefed (Briefed ${JSON.stringify(briefedAfter)}, New ${JSON.stringify(newAfter)})`,
         aim === 'Briefed' && briefedAfter[0] === 'T8' && JSON.stringify(newAfter) === JSON.stringify(fresh));
-    } else {
-      await p.getByRole('button', { name: /^Ideas/ }).tap(); await pause(900);
-      const note = p.getByRole('list', { name: 'Ideas' }).locator('[data-id]').first(), id = await note.getAttribute('data-id');
-      await note.tap(); await pause(1100);
-      await dialog(p).getByRole('button', { name: 'Queue', exact: true }).click(); await pause(1300);
-      await p.getByRole('button', { name: /^Queued/ }).tap(); await pause(1200);
-      const fresh = await newIds(), after = await parts();
-      check(`queued from its dialog, ${id} lands in New and New comes in with its hairline (New ${JSON.stringify(fresh)}, ${JSON.stringify(after)})`, fresh.includes(id) && after.line && after.label);
     }
     await q.screenshot({ path: `${out}/t134-${label}-queued-after.png` });
     await ctx.close();

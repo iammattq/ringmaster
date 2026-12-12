@@ -37,12 +37,19 @@
 
 .rmb .chat-empty { margin: auto; padding: var(--spacing-lg) var(--spacing-sm); text-align: center; font-size: var(--rm-xs); color: var(--color-text-muted); }
 
-/* "Newest ↓": over the thread's foot, while something newer is below */
-.rmb .chat-newest { position: absolute; bottom: var(--spacing-xs); left: 50%; display: inline-flex; align-items: center; gap: 0.25rem; transform: translateX(-50%);
+/* the thread's arrows (T619, QuestionThread's Jumps): "↑ Top of reply" beside "Newest ↓", over the thread's foot */
+/* one capsule under both pills: nothing of the thread shows between them */
+.rmb .chat-jumps { position: absolute; bottom: var(--spacing-xs); left: 50%; z-index: 2; display: flex; gap: 2px; padding: 2px; transform: translateX(-50%); white-space: nowrap;
+  border-radius: 999px; background: var(--color-surface-elevated); box-shadow: 0 1px 4px rgb(0 0 0 / 0.14); animation: rm-fade var(--rm-quick) var(--rm-ease-out) both; }
+.rmb .chat-jump { display: inline-flex; align-items: center; gap: 0.25rem;
   padding: 0.25rem 0.625rem; border: 1px solid var(--color-border-default); border-radius: 999px; background: var(--color-surface-elevated);
-  color: var(--color-text-default); font: inherit; font-size: var(--rm-2xs); cursor: pointer; box-shadow: 0 1px 4px rgb(0 0 0 / 0.14);
+  color: var(--color-text-default); font: inherit; font-size: var(--rm-2xs); cursor: pointer;
   animation: rm-fade var(--rm-quick) var(--rm-ease-out) both; }
-.rmb .chat-newest:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.rmb .chat-jump:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+/* in a dialog's body (a question's thread, a card's chat): a dock of no height stuck to the body's foot carries them */
+.rmb .chat-dock { position: sticky; bottom: 0; z-index: 2; height: 0; margin: 0 !important; }
+/* the phone's idea chat: over its pinned foot */
+.rmb .chat-foot[data-phone] > .chat-jumps { bottom: calc(100% + var(--spacing-xs)); }
 
 /* ---- an event: one boxed line, never a bubble, never a grey log line ---- */
 .rmb .chat-event { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-xs);

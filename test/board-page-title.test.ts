@@ -1,12 +1,12 @@
 // T301, T537: the browser tab's title names the project and the open view, as the header names them.
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
-import { viewOf, viewTitle, VIEW_NAMES } from "../board/src/ly1/pageTitle";
+import { kindWord, viewOf, viewTitle, VIEW_NAMES } from "../board/src/ly1/pageTitle";
 
 describe("the page title and views (T537, T541)", () => {
-  it("reads Idea, Project, Metrics, in that order, and titles the page by the view", () => {
-    expect(Object.values(VIEW_NAMES)).toEqual(["Idea", "Project", "Metrics"]);
-    expect(viewTitle("ringmaster", "idea")).toBe("ringmaster: Idea | Ringmaster");
+  it("reads Features, Project, Metrics, in that order, and titles the page by the view", () => {
+    expect(Object.values(VIEW_NAMES)).toEqual(["Features", "Project", "Metrics"]);
+    expect(viewTitle("ringmaster", "idea")).toBe("ringmaster: Features | Ringmaster");
     expect(viewTitle("ringmaster", "project")).toBe("ringmaster: Project | Ringmaster");
     expect(viewTitle("other", "metrics")).toBe("other: Metrics | Ringmaster");
   });
@@ -22,5 +22,13 @@ describe("the page title and views (T537, T541)", () => {
     const src = (f: string) => fs.readFileSync(new URL(`../board/src/ly1/${f}`, import.meta.url), "utf8");
     expect(src("Board.tsx")).not.toContain("document.title");
     expect(src("shape/Shape.tsx")).toContain("document.title = viewTitle(heading, view)");
+  });
+});
+
+describe("the board's word for a kind of card (T617)", () => {
+  it("an idea shows as a feature; task and study keep their word", () => {
+    expect(kindWord("idea")).toBe("feature");
+    expect(kindWord("task")).toBe("task");
+    expect(kindWord("study")).toBe("study");
   });
 });

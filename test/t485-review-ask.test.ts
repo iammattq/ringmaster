@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { CORE, ROOT, dir, repo, env, data, write, read, git } from "./helpers/harness";
+import { CORE, ROOT, dir, repo, env, data, write, read, git, config } from "./helpers/harness";
 import { MAX_FINDING, reviewShape, shapeDryRun } from "../core/review-gate.mjs";
 
 const ask = (...a: string[]) => spawnSync("node", [CORE + "/review-gate.mjs", ...a], { env: env(), encoding: "utf8", cwd: repo });
@@ -63,6 +63,7 @@ describe("1. reviewShape", () => {
 
 describe("2-3. review-ask: the refusals, the print, --look", () => {
   beforeEach(() => {
+    config({ reviewApproval: true }); // T642: review-ask asks only where send-backs wait on the designer
     git("init", "-q", "-b", "main");
     write(repo + "/shots/board-before.png", "before");
     git("add", "-A"); git("commit", "-qm", "init");
@@ -147,6 +148,48 @@ describe("2-3. review-ask: the refusals, the print, --look", () => {
   it("--capture without --look is a usage error", () => {
     write(`${dir}/r.md`, "Defects:\n- a.md: x → y\n");
     expect(ask("T90", `${dir}/r.md`, "--capture", "a.png").status).toBe(2);
+  });
+});
+
+describe("2b. T642: with reviewApproval off, review-ask refuses and posts nothing", () => {
+  beforeEach(() => {
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "init");
+    write(repo + "/shots/board-after.png", "after");
+  });
+
+  for (const [label, extra] of [["false", { reviewApproval: false }], ["missing", {}]] as const) {
+    it(`reviewApproval ${label}: refused with the straight-to-the-member words, with and without --look; nothing goes up`, () => {
+      config(extra);
+      const before = fs.readFileSync(data("decisions.json"), "utf8");
+      write(`${dir}/r.md`, "Defects:\n- shots/board-after.png: the bell is clipped → move it in\n");
+      const look = JSON.stringify({ id: "L-T90sb1", title: "The clipped bell", what: "The bell", branch: "main", kind: "feature" });
+      for (const extraArgs of [[], ["--look", look, "--capture", "shots/board-after.png"]]) {
+        const r = ask("T90", `${dir}/r.md`, ...extraArgs);
+        expect(r.status, r.stdout + r.stderr).toBe(1);
+        expect(r.stderr).toContain("this project's send-backs go straight to the member");
+        expect(r.stderr).toContain('"reviewApproval" is off in .ringmaster/config.json, D-T640how');
+        expect(r.stderr).toContain('ringmaster reply --back <member> --why <reason> "<what to fix>"');
+        expect(r.stderr).toContain("Nothing asked.");
+        expect(r.stdout).not.toContain("Title:");
+        expect(r.stdout + r.stderr).not.toContain("asking anyway");
+      }
+      // refused before the review file is read: a file that isn't there gets the same refusal
+      const gone = ask("T90", `${dir}/nowhere.md`);
+      expect(gone.status).toBe(1);
+      expect(gone.stderr).toContain("go straight to the member");
+      expect(fs.readFileSync(data("decisions.json"), "utf8")).toBe(before);
+    });
+  }
+
+  it("--dry-run is unchanged: it still lists the switched-off project and reads its review files", () => {
+    write(`${dir}/machine.json`, { projects: [repo] });
+    write(data("reviews/T1.md"), T292);
+    const r = ask("--dry-run");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stderr).not.toContain("go straight to the member");
+    expect(r.stdout).toContain(`off     proj  ${repo}`);
+    expect(r.stdout).toContain("proj: 1 files, 0 pass, 0 would post, 1 would refuse (no Defects list 1), 0 findings need --look");
   });
 });
 

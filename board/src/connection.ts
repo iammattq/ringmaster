@@ -50,14 +50,14 @@ function what(a: BoardAction): { it: string; typed: boolean } {
   switch (a.kind) {
     case 'answer': return { it: `Your answer to ${a.id}`, typed: true };
     case 'answers': return { it: `Your answers to ${a.answers.map(x => x.id).join(' and ')}`, typed: true };
-    case 'todo': return { it: 'Your new idea', typed: true };
+    case 'todo': return { it: 'Your new feature', typed: true };
     case 'task': return { it: 'Your new task', typed: true };
     // the edit dialog has closed with its text: nothing kept to claim
     case 'edit': return { it: `Your edit to ${a.id}`, typed: false };
     case 'question':
       if ('followUp' in a) return { it: `Your response on ${a.followUp}`, typed: true };
       if ('about' in a) return { it: `Assess on ${a.about}`, typed: false };
-      if ('makeIdea' in a) return { it: `Make an idea from ${a.makeIdea}`, typed: false };
+      if ('makeIdea' in a) return { it: `Make a feature from ${a.makeIdea}`, typed: false };
       if ('makeTask' in a) return { it: `Make a task from ${a.makeTask}`, typed: false };
       if ('makeStudy' in a) return { it: `Make a study from ${a.makeStudy}`, typed: false };
       return { it: 'Your question', typed: true };

@@ -19,14 +19,14 @@ describe("an answered question's actions (T69)", () => {
   });
   it("back from the archive after it was made into an idea: no Make an idea, the link to the idea instead; Make a task stays", () => {
     const h = html({ idea: "T80", unarchived: "t" }, { id: "T80", at: "t", text: "do it" });
-    expect(buttons(h)).toEqual(["Make a task", "Make a study", "Archive", "Dismiss", "idea T80"]);
+    expect(buttons(h)).toEqual(["Make a task", "Make a study", "Archive", "Dismiss", "feature T80"]);
     expect(h).not.toContain("<textarea");
     expect(h).toContain("Made into");
   });
   it("archived: Unarchive and its idea, read only, with the other Make while only one was made (T251)", () => {
-    expect(buttons(html({ archived: "t", idea: "T80" }, { id: "T80" }))).toEqual(["Make a task", "Make a study", "Unarchive", "idea T80"]);
+    expect(buttons(html({ archived: "t", idea: "T80" }, { id: "T80" }))).toEqual(["Make a task", "Make a study", "Unarchive", "feature T80"]);
     expect(buttons(html({ archived: "t", task: "T81" }, undefined, { id: "T81" }))).toEqual(["Save for later", "Make a study", "Unarchive", "task T81"]);
-    expect(buttons(html({ archived: "t", idea: "T80", task: "T81" }, { id: "T80" }, { id: "T81" }))).toEqual(["Make a study", "Unarchive", "idea T80", "task T81"]);
+    expect(buttons(html({ archived: "t", idea: "T80", task: "T81" }, { id: "T80" }, { id: "T81" }))).toEqual(["Make a study", "Unarchive", "feature T80", "task T81"]);
     // archived by hand: Unarchive only
     expect(buttons(html({ archived: "t" }))).toEqual(["Unarchive"]);
   });
@@ -46,7 +46,7 @@ describe("the reply box and the PM's Make an idea (T105, T230)", () => {
     expect(b.map(x => x.label)).toEqual(["Writing…", "Make a task", "Make a study", "Archive", "Dismiss", ""]);
     expect(b.map(x => x.attrs.includes(" disabled=\"\""))).toEqual([true, false, false, false, false, true]);
     expect(b[0]!.attrs).toContain('data-make-idea="writing"');
-    expect(html({ writing: "t" })).toContain('placeholder="Writing the idea…"');
+    expect(html({ writing: "t" })).toContain('placeholder="Writing the feature…"');
   });
   it("while the PM writes the task (T251): its own Writing…, off; Make an idea stays; the box says the task", () => {
     const b = tags(html({ writingTask: "t" }));

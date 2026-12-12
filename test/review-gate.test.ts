@@ -158,6 +158,7 @@ describe("review-ask and reply --back together", () => {
   });
 
   it("refuses a review that passes the work", () => {
+    config({ reviewApproval: true }); // T642: with the switch off review-ask refuses before it reads the file
     write(`${dir}/pass.md`, "Verdict: pass\nDefects: none\n");
     const r = ask("T90", `${dir}/pass.md`);
     expect(r.status).toBe(1);

@@ -10,7 +10,7 @@
 //   has no phone sheet of its own (a design-system gap). A refusal says why in place, beside the offer.
 // - While the doorbell carries it out, a status in place of the offer: a spinner and the step, short in the header's
 //   line (Waiting…, Handoff…, Restarting…, D-T50words) with the full words as its title and name, full in the popover's
-//   row; then the outcome for two minutes. The line drops its cost while Restart shows (PmVitals.tsx, D-T50fit).
+//   row; then the outcome for two minutes. The line shows no cost at all (T625, PmVitals.tsx).
 // - Restart anyway (T172): a stuck PM (pm.stuck: 5 minutes at a prompt or dialog, or an `asked` nobody picked up) is
 //   offered "Restart anyway" in place of the offer, red with its words beside the icon (at 402 too), still: no turn, no
 //   rays. Its confirmation (danger) says why the PM is stuck, what happens and what is lost (vitals.ts, forceWords); the

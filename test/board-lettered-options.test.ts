@@ -253,10 +253,11 @@ describe("an option asking to make a task presses Make a task (T429, D-T429opt)"
     const h = renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS, respond: () => {}, task: { make: () => {}, writing: "task" } }));
     expect(h).toMatch(/aria-label="Make a task \(option a\)[^"]*" disabled=""/);
     expect(h).toContain("Writing the task…");
-    // round 4: the word is what's being written, an idea or a study too
-    for (const w of ["idea", "study"] as const) {
+    // round 4: the word is what's being written, an idea (shown as a feature, T617) or a study too
+    for (const [w, shown] of [["idea", "feature"], ["study", "study"]] as const) {
       const hw = renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS, respond: () => {}, task: { make: () => {}, writing: w } }));
-      expect(hw).toContain(`Writing the ${w}…`);
+      expect(hw).toContain(`Writing the ${shown}…`);
+      expect(hw).not.toContain("Writing the idea…");
       expect(hw).not.toContain("Writing the task…");
     }
   });

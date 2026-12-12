@@ -380,7 +380,7 @@ function DecideContent({ item, picked, onPick }: { item: DecideItem; picked?: st
       <Media item={item} />
       {item.d.pr && <PrLine pr={item.d.pr} />}
       <Origins origins={item.origins} />
-      <ToChat item={item}>This changes what the game does, so it asks. Your answer and any reply go into the idea’s chat.</ToChat>
+      <ToChat item={item}>This changes what the game does, so it asks. Your answer and any reply go into the feature’s chat.</ToChat>
     </>
   );
 }
@@ -406,7 +406,7 @@ function LookContent({ item, onPick }: { item: LookItem; onPick?: (o: string) =>
       <LookConcepts concepts={l.concepts} />
       {l.pr && <PrLine pr={l.pr} />}
       <Origins origins={item.origins} />
-      <ToChat item={item}>Your answer posts into the idea’s chat.</ToChat>
+      <ToChat item={item}>Your answer posts into the feature’s chat.</ToChat>
     </>
   );
 }

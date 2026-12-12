@@ -48,7 +48,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
-import { PRICES_AT, doneCode, leadingId, measure, taskIds, transcriptDir } from "./stats.mjs";
+import { PRICES_AT, doneCode, eachLine, leadingId, measure, taskIds, transcriptDir } from "./stats.mjs";
 import { AREAS, INCIDENT_TYPES, WATCH_DAYS, WATCH_SIGNALS, append, dueWatches, eventsFile, incidentType, readEvents, repairEvent } from "./metrics-events.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { approves, lookApproves } from "./merge.mjs";
@@ -170,6 +170,124 @@ export async function pmLines(dir, { since = -Infinity } = {}) {
   return { lines, oldest: Number.isFinite(min) ? new Date(min).toISOString() : null };
 }
 
+/* ---------------- the PM and members on Gemini (agy, T631) ---------------- */
+
+/** agy's conversations folder: one <id>/.system_generated/logs/transcript_full.jsonl each (core/agy-member.mjs
+ *  transcriptOf). RINGMASTER_AGY_BRAIN moves it (tests). */
+export const agyBrain = () => process.env.RINGMASTER_AGY_BRAIN || os.homedir() + "/.gemini/antigravity-cli/brain";
+/** The PM's SessionStart message (core/pm-agy.mjs injects playbook/PM.md): marks a conversation as the PM's, or one of
+ *  its sub-agents' (they run its hooks too). */
+const PM_START = "SessionStart hook:\n# The PM";
+/** How many times `root` is named in `text` as a path of its own ("/x/game", not "/x/game-team"). */
+const mentions = (text, root) => {
+  let n = 0, i = 0;
+  while ((i = text.indexOf(root, i)) !== -1) { i += root.length; if (!/[\w.-]/.test(text[i] ?? "")) n++; }
+  return n;
+};
+
+/**
+ * One agy transcript, read a line at a time: { pm, main, subs, lines, named }. `pm`: it opened with the PM's
+ * SessionStart message; `main`: someone typed into it (a USER_EXPLICIT input; a sub-agent's has none); `subs`: the
+ * sub-agents it created; `named`: { root: times named } for each of `roots`. `lines` are reduced as Claude's are
+ * (`reduce`): each model call (PLANNER_RESPONSE) a reply, a compaction (CHECKPOINT) a reply on the side (its tokens
+ * count, it isn't a turn), each typed input a wake; a sub-agent's all on the side. agy's input_tokens leave the cached
+ * part out (cache_read_tokens), as Claude's do; it records no thinking tokens per call.
+ */
+export function agyTranscript(file, id, roots = []) {
+  const out = { pm: false, main: false, subs: [], lines: [], named: Object.fromEntries(roots.map(r => [r, 0])) };
+  let model = null;
+  eachLine(file, (raw) => {
+    for (const r of roots) out.named[r] += mentions(raw, r);
+    if (raw.includes("Created the following subagent")) for (const m of raw.matchAll(/\\"conversationId\\":\s*\\"([0-9a-f-]{36})\\"/g)) out.subs.push(m[1]);
+    let l = null;
+    try { l = JSON.parse(raw); } catch { return; }
+    const at = l.created_at;
+    if (l.type === "SYSTEM_MESSAGE" && String(l.content ?? "").includes(PM_START)) out.pm = true;
+    else if (l.type === "USER_INPUT" && l.source === "USER_EXPLICIT") {
+      out.main = true;
+      const text = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/.exec(String(l.content ?? ""))?.[1] ?? String(l.content ?? "");
+      out.lines.push({ type: "wake", agy: true, timestamp: at, session: id, wake: wakeTrigger(text), message: { id: `wake:${id}:${l.step_index}` } });
+    } else if (Number.isFinite(l.input_tokens) && (l.type === "PLANNER_RESPONSE" || l.type === "CHECKPOINT")) {
+      if (l.model) model = l.model;
+      const usage = { input_tokens: l.input_tokens, output_tokens: l.output_tokens ?? 0, cache_read_input_tokens: l.cache_read_tokens ?? 0 };
+      out.lines.push({ type: "assistant", agy: true, timestamp: at, session: id, ...(l.type === "CHECKPOINT" ? { sidechain: true } : {}), message: { id: `${id}:${l.step_index}`, model: l.model ?? model ?? "gemini", usage } });
+    }
+  });
+  if (!out.main) out.lines = out.lines.filter(l => l.type === "assistant").map(l => ({ ...l, sidechain: true }));
+  return out;
+}
+
+/**
+ * The PM's replies on agy for the project at `root`, as pmLines gives Claude's: { lines, oldest }. Its conversations are
+ * the agy transcripts opened with the PM's SessionStart message (pm-agy.mjs keeps only the current one's id, in
+ * <state>/pm.json); a typed-into one is `root`'s when it names `root` more than any other of `roots` (the registered
+ * projects: its commands run there), a sub-agent goes with the conversation that created it (or, with none found, by
+ * the same count). Every transcript is read (agy keeps them all in one folder, every project's and member's: a skipped
+ * one couldn't say whose it was), so `oldest` is the oldest of `root`'s own lines.
+ */
+export function agyPmLines(root, roots = [root], { brain = agyBrain() } = {}) {
+  let ids = [];
+  try { ids = fs.readdirSync(brain); } catch { return { lines: [], oldest: null }; }
+  const all = [...new Set([root, ...roots])];
+  const read = [];
+  for (const id of ids) {
+    const file = `${brain}/${id}/.system_generated/logs/transcript_full.jsonl`;
+    if (!fs.existsSync(file)) continue;
+    const t = agyTranscript(file, id, all);
+    if (t.pm) read.push({ id, ...t });
+  }
+  const owner = (t) => { const best = Math.max(...all.map(r => t.named[r])); const top = all.filter(r => t.named[r] === best); return best > 0 && top.length === 1 ? top[0] : null; };
+  const mine = new Set(read.filter(t => t.main && owner(t) === root).map(t => t.id));
+  const parentOf = new Map(read.filter(t => t.main).flatMap(t => t.subs.map(s => [s, t.id])));
+  for (const t of read) if (!t.main && (parentOf.has(t.id) ? mine.has(parentOf.get(t.id)) : owner(t) === root)) mine.add(t.id);
+  const lines = read.filter(t => mine.has(t.id)).flatMap(t => t.lines);
+  const ts = lines.map(l => Date.parse(l.timestamp ?? "")).filter(Number.isFinite);
+  return { lines, oldest: ts.length ? new Date(ts.reduce((a, b) => Math.min(a, b))).toISOString() : null };
+}
+
+/**
+ * The tokens each card's members used on agy, from the runs' logs in `agyDir` (<state>/agy/<member>.log,
+ * agy-member.mjs): { <code>: { input, output, cacheWrite, cacheRead, fresh, conversations } }. A run's `start` line names
+ * its branch (hence its card, branchCodes' first), its `exit` line the conversation and agy's running totals for it
+ * (each resume's are larger), so a conversation's largest exit is all of it. Output counts the thinking tokens, as
+ * Claude's does. agy's own transcripts hold the same per call; the log is read since it names the branch.
+ */
+export function agyCardTokens(agyDir) {
+  let files = [];
+  try { files = fs.readdirSync(agyDir).filter(f => f.endsWith(".log")); } catch { return {}; }
+  const convs = new Map();
+  for (const f of files) {
+    let branch = null;
+    for (const l of lines(`${agyDir}/${f}`)) {
+      if (l.event === "start") branch = l.branch ?? null;
+      if (l.event !== "exit" || !l.conversation || !l.usage || !branch) continue;
+      const u = l.usage, t = { input: u.input_tokens ?? 0, output: (u.output_tokens ?? 0) + (u.thinking_tokens ?? 0), cacheWrite: 0, cacheRead: u.cache_read_tokens ?? 0 };
+      const had = convs.get(l.conversation);
+      if (!had || t.input + t.output + t.cacheRead >= had.t.input + had.t.output + had.t.cacheRead) convs.set(l.conversation, { branch, t });
+    }
+  }
+  const out = {};
+  for (const { branch, t } of convs.values()) {
+    const code = branchCodes(branch)[0];
+    if (!code) continue;
+    const c = (out[code] ??= { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, fresh: 0, conversations: 0 });
+    c.input += t.input; c.output += t.output; c.cacheRead += t.cacheRead; c.fresh += t.input; c.conversations++;
+  }
+  return out;
+}
+
+/** Card stats (readStats) with each card's agy tokens (agyCardTokens) added: its tokens grow by them, and its cost is
+ *  unknown (null), since Gemini has no price here (stats.mjs PRICES: never a guess). A card worked only on agy gets
+ *  { tokens, cost: null }. `agy` keeps what was added. */
+export function withAgy(stats, agy) {
+  const out = { ...stats };
+  for (const [code, a] of Object.entries(agy)) {
+    const s = out[code], t = s?.tokens ?? { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, fresh: 0 };
+    out[code] = { ...(s ?? { id: code }), tokens: { input: t.input + a.input, output: t.output + a.output, cacheWrite: t.cacheWrite + a.cacheWrite, cacheRead: t.cacheRead + a.cacheRead, fresh: t.fresh + a.fresh }, cost: null, agy: a };
+  }
+  return out;
+}
+
 /** The distinct replies (assistant lines with usage, by message id) in `lines`. */
 const replyIds = (lines) => new Set(lines.filter(l => l.type === "assistant" && l.message?.usage && l.message.model && l.message.model !== "<synthetic>").map(l => l.message.id ?? l.uuid));
 
@@ -191,10 +309,10 @@ export function pmCostIn(w, lines, { oldest, start }) {
   const out = {
     usd: m.cost, out: m.tokens.output, fresh: m.tokens.fresh, in: m.tokens.input + m.tokens.cacheWrite + m.tokens.cacheRead,
     replies: replyIds(inside).size, turns: replyIds(inside.filter(l => !l.sidechain)).size, wakes,
-    sessions: new Set(inside.filter(l => l.type === "assistant").map(l => l.session)).size, partial: lost || m.cost === null,
+    sessions: new Set(inside.filter(l => l.type === "assistant").map(l => l.session)).size, partial: lost,
   };
   if (lost) out.why = oldest ? `the oldest PM transcript line left is ${oldest}, after the window's start` : "no PM transcripts left";
-  else if (m.cost === null) out.why = "a reply's model isn't priced";
+  else if (m.cost === null) out.why = `a reply's model isn't priced (${Object.keys(m.models).filter(k => m.models[k].cost === null).join(", ")})`;
   return out;
 }
 
@@ -209,7 +327,8 @@ export const pmCostFile = (dataDir) => `${dataDir}/metrics/pm-cost.json`;
  * when some are gone its turns are null (not recoverable) and it is left. Returns { bank, changed: [version] }.
  */
 export function bankPmCost(bank, wins, lines, { start, now = new Date(), oldest: given } = {}) {
-  const ts = lines.map(l => l.timestamp).filter(t => Number.isFinite(Date.parse(t ?? ""))).sort();
+  // T631: agy's lines (`agy`) add to a window, never vouch it complete: how far back transcripts go is Claude's
+  const ts = lines.filter(l => !l.agy).map(l => l.timestamp).filter(t => Number.isFinite(Date.parse(t ?? ""))).sort();
   const oldest = [given, ts[0]].filter(Boolean).sort()[0] ?? null;
   const next = { v: 1, pricesAt: bank?.pricesAt ?? PRICES_AT, windows: { ...(bank?.windows ?? {}) } };
   const changed = [];
@@ -249,8 +368,14 @@ export async function bankFor(p, { start, now, only } = {}) {
     wins = wins.filter(w => only.includes(w.version));
     if (bank?.windows) bank = { ...bank, windows: Object.fromEntries(Object.entries(bank.windows).filter(([v]) => !only.includes(v))) };
   }
-  const { lines, oldest } = await pmLines(pmDir(p.project), { since: unbankedSince(bank, wins) });
-  const r = bankPmCost(bank, wins, lines, { start, now, oldest });
+  const since = unbankedSince(bank, wins);
+  // T631: the PM's turns on Gemini (agy) too, beside Claude's. Only from `since` on, as Claude's files are skipped
+  // before it: a window already banked is never worked out again from agy alone (release redate's `only` does that).
+  // Whether a window lost transcripts stays Claude's call (its `oldest`): agy adds to a window, never vouches it complete.
+  const { MACHINE } = await import("./paths.mjs");
+  const claude = await pmLines(pmDir(p.project), { since });
+  const agy = since === Infinity ? [] : agyPmLines(p.project, MACHINE.projects ?? []).lines.filter(l => Date.parse(l.timestamp ?? "") >= since);
+  const r = bankPmCost(bank, wins, [...claude.lines, ...agy], { start, now, oldest: claude.oldest });
   if (r.changed.length || !fs.existsSync(file)) writeJson(file, r.bank);
   return r;
 }
@@ -933,7 +1058,8 @@ export async function sourcesFor(p) {
     bell, bellStart: bell.map(b => b.at).filter(Boolean).sort()[0] ?? null,
     ledger: ledgerEntries(readLedger(p.ledger), bell),
     inbox, events: lines(eventsFile(p.data)),
-    stats: readStats(p.data + "/stats"),
+    // T631: each card's members' tokens on agy added (Gemini's cost unknown)
+    stats: withAgy(readStats(p.data + "/stats"), agyCardTokens(`${stateFor(p.name)}/agy`)),
     merges: mergesOf(p.project),
     pmCost: readJson(pmCostFile(p.data), null),
     taken: readJson(p.taken, []), lookBranches, categories: readCategories(p.data),
@@ -1223,7 +1349,7 @@ async function main() {
   if (cmd === "bank") {
     const r = await bankFor(p, { start: projectStart(p.project) });
     console.log(`PM cost: ${r.changed.length ? `banked ${r.changed.join(", ")}` : "nothing new"} in ${pmCostFile(p.data)}`);
-    for (const [v, c] of Object.entries(r.bank.windows)) console.log(`  ${v}: ${money(c.usd)}, ${short(c.out)} out, ${short(c.fresh)} fresh in, ${c.replies} replies, ${c.sessions} sessions${c.partial ? ` (partial: ${c.why})` : ""}`);
+    for (const [v, c] of Object.entries(r.bank.windows)) console.log(`  ${v}: ${money(c.usd)}, ${short(c.out)} out, ${short(c.fresh)} fresh in, ${c.replies} replies, ${c.sessions} sessions${c.why ? ` (${c.partial ? "partial" : "no $"}: ${c.why})` : ""}`);
     return;
   }
   if (cmd === "show") {

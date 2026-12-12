@@ -21,7 +21,7 @@ export type Status =
   | 'done';         // completed: the closed ring with a check, faint
 
 export const STATUS_WORD: Record<Status, string> = {
-  todo: 'Idea', queued: 'Queued', active: 'Active', idle: 'Idle', silent: 'Silent', you: 'Waiting on you', blocked: 'Blocked', warning: 'Warning',
+  todo: 'Feature', queued: 'Queued', active: 'Active', idle: 'Idle', silent: 'Silent', you: 'Waiting on you', blocked: 'Blocked', warning: 'Warning',
   stack: 'Waiting on you', 'stack-blocks': 'Blocks work', ask: 'Question', done: 'Completed',
 };
 

@@ -20,7 +20,7 @@ import { cardChat } from '../api';
 import { CARD_DELTA, type CardDelta } from '../connection';
 import { DialogBody, useKeyboardLift } from '../dialog';
 import { money } from '../statsText';
-import { Bubble, follows, when, type Message } from './QuestionThread';
+import { boxScroller, Bubble, Jumps, useFollow, when, type Message } from './QuestionThread';
 
 /** The member's state on a card (T452's memberState): running and busy, idle at its prompt, its session ended, or none
  *  (not started, or merged). */
@@ -270,41 +270,19 @@ export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', fo
   useEffect(() => { setSending(false); }, [brief?.n, brief?.waiting]);
   useKeyboardLift();
   const list = useRef<HTMLDivElement>(null);
-  // open on the newest message (QuestionThread's): stuck to the end until the reader scrolls up
-  const stick = useRef(true);
-  // another card's chat (a member's switch): it opens on its newest message too
-  // (a layout effect, before the one below that follows the newest)
-  useLayoutEffect(() => { setStopping(false); stick.current = true; }, [id]);
-  const toEnd = () => { const box = list.current?.closest<HTMLElement>('[data-dialog-scroll]'); if (box) box.scrollTop = box.scrollHeight; };
-  // the newest in view when the reader is there already or the designer just sent (QuestionThread's follows); the words
-  // streaming in keep it there
-  const last = said.at(-1);
-  useLayoutEffect(() => { if (follows(stick.current, said)) { stick.current = true; toEnd(); } }, [messages.length, last?.key, last?.waiting]); // eslint-disable-line react-hooks/exhaustive-deps
-  useLayoutEffect(() => { if (stick.current && streamed) toEnd(); }, [streamed]);
-  useEffect(() => {
-    const el = list.current, box = el?.closest<HTMLElement>('[data-dialog-scroll]');
-    if (!el || !box) return;
-    // the sheet's first moments (its focus on open, its rise) scroll the body too: held at the end through them
-    const settled = performance.now() + 600;
-    const onScroll = () => {
-      if (performance.now() < settled) { if (stick.current) toEnd(); return; }
-      stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
-    };
-    box.addEventListener('scroll', onScroll, { passive: true });
-    // the thread loading, a draft opening, the sheet resizing: still at the end while stuck there
-    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { if (stick.current) toEnd(); });
-    ro?.observe(el); ro?.observe(box);
-    const late = setTimeout(() => { if (stick.current) toEnd(); }, 650);
-    return () => { box.removeEventListener('scroll', onScroll); ro?.disconnect(); clearTimeout(late); };
-  }, [open, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // QuestionThread's scrolling (T619): it opens on the newest message (again on another card's chat, a member's switch,
+  // and once the chat has loaded), held there through the sheet's first moments (its focus on open, its rise); a message
+  // sent goes to the top and the host's answer fills in under it, never chased
+  useLayoutEffect(() => { setStopping(false); }, [id]);
+  const follow = useFollow(list, el => boxScroller(el.closest<HTMLElement>('[data-dialog-scroll]')), said, `${open}|${id}|${lines === null}`, { settle: 600 });
   // the phone's tap: the chat comes into view under the details
-  const openChat = useCallback(() => { setShown(true); stick.current = true; requestAnimationFrame(toEnd); }, []);
+  const openChat = useCallback(() => { setShown(true); }, []);
   const waiting = !!brief?.waiting || sending;
   const tooLong = text.trim().length > MAX_MESSAGE;
   const send = async () => {
     const words = text.trim();
     if (!words || waiting || tooLong) return;
-    setSending(true); stick.current = true;
+    setSending(true);
     setText('');
     const ok = await act({ kind: 'card-chat', id, text: words });
     if (!ok) { setSending(false); setText(t => t || words); }
@@ -358,6 +336,7 @@ export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', fo
         {lines === null && !error && <p className="type-body-sm m-0 text-[var(--color-text-muted)]">Loading the chat…</p>}
         {error && <p className="type-body-sm m-0 text-[var(--color-text-muted)]" data-card-chat-error>The chat didn't load: {error}</p>}
       </div>
+      <Jumps {...follow} dock />
     </section>
   );
   return (

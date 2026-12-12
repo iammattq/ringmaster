@@ -27,11 +27,15 @@ describe("limitFor: a PC job's limit from its project's past runs (T360)", () =>
     expect(limitFor(runs, { label: "t1-suite", kind: "suite", cmd: "pnpm test" }, null, cfg)).toEqual({ secs: 2400, words: "40 min: 3× the longest of its label's last 5 runs (13 min)" });
     expect(limitFor([run(60)], { label: "t1-suite", kind: "suite", cmd: "pnpm test" }, null, cfg)).toEqual({ secs: 1200, words: "20 min: 3× the longest of its label's last 1 run (1 min), raised to the 20 min floor" });
   });
-  it("a new label goes by its command's runs, then its kind's last 20; a kind of its own only", () => {
+  it("a new label goes by its command's runs; with none of its own, the default, never its kind's (T628)", () => {
     const runs = [run(900, { label: "a" }), run(1500, { label: "b", cmd: "pnpm test:all" }), run(100, { label: "c", kind: "capture", cmd: "x" })];
     expect(limitFor(runs, { label: "new", kind: "suite", cmd: "pnpm test" }, null, cfg)?.words).toBe("45 min: 3× the longest of its command's last 1 run (15 min)");
-    expect(limitFor(runs, { label: "new", kind: "suite", cmd: "vitest run x.test.ts" }, null, cfg)?.words).toBe("75 min: 3× the longest of the last 2 suite runs (25 min)");
-    expect(limitFor(runs, { label: "new", kind: "build", cmd: "pnpm build" }, null, cfg)?.words).toBe("60 min, the default: no build runs to go by");
+    expect(limitFor(runs, { label: "new", kind: "suite", cmd: "vitest run x.test.ts" }, null, cfg)?.words).toBe("60 min, the default: no runs of its own to go by");
+    expect(limitFor(runs, { label: "new", kind: "build", cmd: "pnpm build" }, null, cfg)?.words).toBe("60 min, the default: no runs of its own to go by");
+    // the T628 case: a new kind of capture beside short captures got the 20 min floor; now 60
+    const caps = [100, 200, 300].map((s, i) => run(s, { label: `cap${i}`, kind: "capture", cmd: `bash e2e/c${i}.sh` }));
+    expect(limitFor(caps, { label: "capture-new", kind: "capture", cmd: "bash e2e/new.sh" }, null, cfg)?.secs).toBe(3600);
+    expect(limitFor(caps, { label: "capture-new", kind: "capture", cmd: "bash e2e/new.sh" }, 25, cfg)?.secs).toBe(1500);
     // a job with no kind never goes by another kindless job's runs
     expect(limitFor([run(5000, { kind: null, label: "z", cmd: "y" })], { label: "new", kind: null, cmd: "q" }, null, cfg)?.secs).toBe(3600);
   });
@@ -100,6 +104,8 @@ describe("a PC job at its limit, end to end (T360)", () => {
       expect(r.err).toContain("ringmaster heavy: limit 3 s, from --limit (--limit <min> or --limit none to change it)");
       expect(r.err).toContain("ringmaster heavy: the job ran past its limit (3 s); stopping it");
       expect(r.err).toContain("ringmaster heavy: stopped at its limit of 3 s, from --limit. The PC side is stopped and its slot free.");
+      // T628: nothing reruns it, and the rerun with a longer limit
+      expect(r.err).toContain("Nothing runs it again on its own. See why it ran long; if it needs longer, run it again with a longer limit, e.g. --limit 1 (minutes; or --limit none).");
       expect(r.err).toContain("Exit 124.");
       expect(alive(server)).toBe(false);
       expect(free(home + "/.heavy-slots/0.lock")).toBe(true);
@@ -110,7 +116,7 @@ describe("a PC job at its limit, end to end (T360)", () => {
       fs.writeFileSync(laptop + "/ok.sh", "echo ok\n");
       const next = h.heavy(["t360", "--kind", "suite", "--on", "pc", "bash", "ok.sh"]);
       expect(next.code).toBe(0);
-      expect(next.err).toContain("ringmaster heavy: limit 60 min, the default: no suite runs to go by");
+      expect(next.err).toContain("ringmaster heavy: limit 60 min, the default: no runs of its own to go by");
       expect(cards()).toEqual([]);
     } finally { try { process.kill(server, "SIGKILL"); } catch {} }
   });

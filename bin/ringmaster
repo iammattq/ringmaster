@@ -104,7 +104,7 @@
 #   ringmaster eval --version <v> [--cards T154,…] [--runs 2] [--cap <$>]  the frozen cards run by a scratch team, scored
 #                                 against the last eval (core/eval/run.mjs; T183)
 #   ringmaster release status | plan [<v> <item…> [--notes "…"]] | ready <v> | tagged <v> | redate <v> [--with-next]
-#                    | publish <v> [--dry] | deploy <v> | review <v> [--close]
+#                    | unplan <v> <item…> | publish <v> [--dry] | deploy <v> | review <v> [--close]
 #                                                        the release plan (<data>/releases.json): the PM forecasts versions
 #                                                        (D278), ready puts "Cut <v>" in Your work, tagged marks it once the
 #                                                        designer's go has tagged it; nothing here tags; redate sets a
@@ -199,15 +199,17 @@ sync_status() {
 }
 
 # Keeps the five newest releases, and every release a PM's doorbell is loaded from (its doorbell.json): removing that
-# folder unloads the doorbell mid-session (T124: "hooks.json changed — names no hooks module now"). When that list can't
+# folder unloads the doorbell mid-session (T124: "hooks.json changed — names no hooks module now"), and every release a
+# live landing runner runs from (its landing.lock's pid, T622: a landing spawns merge.mjs from its release, and a prune
+# mid-landing failed its fast-forward with "Cannot find module"; core/doorbell-check.mjs releasesInUse). When that list can't
 # be read, nothing is removed this time (one line to sync's log says so). current's release always stays. The list is
 # read only when there is something to remove (a node start counts against pm's 5 s launch, HF9). Run inside sync's lock (`ringmaster __prune` runs it alone, for its test).
 prune_releases() {
   local inuse olds old live
   olds="$(ls -1t "$harness/releases" | tail -n +6)"
   [ -n "$olds" ] || return 0
-  if ! inuse="$(node --input-type=module -e 'const m = await import(process.argv[1]); for (const v of m.doorbellsInUse()) console.log(v)' "$core/doorbell-check.mjs" 2>/dev/null)"; then
-    echo "ringmaster sync: couldn't read which releases the doorbells run, so no old release was removed this time" >&2
+  if ! inuse="$(node --input-type=module -e 'const m = await import(process.argv[1]); for (const v of m.releasesInUse()) console.log(v)' "$core/doorbell-check.mjs" 2>/dev/null)"; then
+    echo "ringmaster sync: couldn't read which releases the doorbells run (or the landings), so no old release was removed this time" >&2
     return 0
   fi
   # current's release stays whatever the folders' times say

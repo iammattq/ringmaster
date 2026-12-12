@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // T60: no text box on the phone is under 16 px, so focusing one never zooms the page (iOS Safari zooms into a focused
 // box under 16 px). On the sample preview with ?questions, AFTER this branch's build, BEFORE main's. Every text box
-// reachable on the board: Add idea, Ask a question, each stack card's dialog (the decides, the look, the run: their
+// reachable on the board: the + window's Task and Ask tabs, each stack card's dialog (the decides, the look, the run: their
 // notes and comment boxes), the Workers popover. At 402 (touch: pointer coarse) each must compute to 16 px or more and
 // keep its height (± 2 px) against main; at 1440 (mouse) each must compute exactly as main's (desktop unchanged).
-// Range, checkbox, file and button inputs never zoom and are listed, not sized. PASS/FAIL per check; captures of Add idea,
+// Range, checkbox, file and button inputs never zoom and are listed, not sized. PASS/FAIL per check; captures of Add task,
 // the D12 decide and Ask at 402, dark and light, after and before, into <out>/<dialog>-<mode>-<after|before>.png.
 // On the PC (a browser), through t60.sh:  node e2e/t60-check.mjs <out> <after dist> <before dist>
 import { chromium } from 'playwright-core';
@@ -35,7 +35,10 @@ if (!exe) throw new Error('no Chromium found (set CHROMIUM)');
 const pause = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
 const STACK = ['D12', 'D13', 'L7', 'R4'];
-const CAPTURE = new Set(['Add idea', 'D12', 'Ask a question']);
+const CAPTURE = new Set(['Add task', 'D12', 'Ask a question']);
+// T541: the startup page (#rm-startup, T185) covers the board for up to ~5 s; a tap by position before then lands on it
+// (T611: the + was tapped there, so the Task tab never showed)
+const startup = page => page.waitForSelector('#rm-startup', { state: 'detached', timeout: 15_000 }).catch(() => {});
 
 // every input, textarea and select in scope: its type, whether it can zoom (a text box), its computed size and height
 const measure = scope => scope.evaluate(root => [...root.querySelectorAll('input, textarea, select')].map(e => {
@@ -65,7 +68,7 @@ try {
           if (phone && place === 'D12' && seen[place]) { await scope.first().locator('textarea').first().fill('Ink, but only on the settings pages'); await pause(200); }
           if (phone && CAPTURE.has(place)) await p.screenshot({ path: `${out}/${place.replaceAll(' ', '-').toLowerCase()}-${mode}-${kind}.png` });
         };
-        await p.goto(base(kind) + `?questions&mode=${mode}`, { waitUntil: 'networkidle' }); await pause(1400);
+        await p.goto(base(kind) + `?questions&mode=${mode}`, { waitUntil: 'networkidle' }); await startup(p); await pause(1400);
         if (kind === 'after') results.push(`${(await p.evaluate(() => matchMedia('(pointer: coarse)').matches)) === phone ? 'PASS' : 'FAIL'} ${label} ${mode}: pointer is ${phone ? 'coarse' : 'fine'}`);
         await record('page', p.locator('body'));
 
@@ -82,8 +85,10 @@ try {
           await tap(card.locator('[data-card-title]').first()); await pause(1200);
           await record(id, dialog); await close();
         }
-        // the Workers popover
-        const workers = p.getByRole('button', { name: 'Workers' });
+        // the Workers popover: its button ends In progress's head (T149); on the phone that column shows once its pill is
+        // picked (T611: the phone's Project view shows one column at a time, [data-pill])
+        if (phone) { const pill = p.locator('[data-pill]', { hasText: 'In progress' }); if (await pill.count()) { await tap(pill.first()); await pause(900); } }
+        const workers = p.locator('section[aria-label="In progress"] > header button[aria-label="Workers"]');
         if (await workers.count()) { await tap(workers.first()); await pause(900); await record('Workers', p.getByRole('dialog', { name: 'Workers' })); await p.keyboard.press('Escape'); await pause(500); }
         if (kind === 'after') results.push(`${errors.length ? 'FAIL' : 'PASS'} ${label} ${mode}: no page errors${errors.length ? ' (' + errors.join('; ').slice(0, 200) + ')' : ''}`);
         await ctx.close();

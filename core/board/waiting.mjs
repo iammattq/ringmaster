@@ -30,7 +30,7 @@ const words = (text) => String(text ?? "").replace(/^[a-z0-9/._-]+:\s*/i, "");
  * @param {{
  *   person: { who: string, now?: string, park?: string, parkOn?: string },
  *   line?: { kind?: string, text?: string, at?: string } | null,
- *   w?: { state?: string, busy?: boolean, job?: string, lost?: boolean, pcJob?: { kind?: string | null, label?: string, state: string, since: string, est?: number | null, place?: number } } | null,
+ *   w?: { state?: string, busy?: boolean, job?: string, lost?: boolean, limit?: boolean, parkGone?: string[], pcJob?: { kind?: string | null, label?: string, state: string, since: string, est?: number | null, place?: number } } | null,
  *   codes?: string[],
  *   open?: { kind: string, id: string, title?: string, q?: string, what?: string, blocks?: string, branch?: string }[],
  *   stacked?: { base: string, card?: string } | null,
@@ -46,6 +46,8 @@ export const ordinal = (n) => (n === 1 ? "next in line" : `${n}${["th", "st", "n
 
 /** How many of a label's (or kind's) latest good runs the estimate takes the median of. */
 export const RECENT_RUNS = 5;
+/** A PC job stopped at its limit's next step (T628): no one reruns it. */
+export const LIMIT_RERUN = "Nothing runs it again on its own: if it needs longer, run it again with --limit <min>";
 /**
  * A PC job's usual run, in seconds, from heavy's record of past runs (heavy-times.jsonl, oldest first): the median of
  * the latest RECENT_RUNS that ran on the PC and exited 0 with the same label and kind, else with the same kind; null
@@ -102,10 +104,13 @@ export function waitOf({ person, line = null, w = null, codes = [], open = [], s
   if (on) return { kind: "project", project: on, text: park || `Waiting on ${on}` };
   if (onPm) return onPm;
   if (stacked?.base) return { kind: "card", branch: stacked.base, ...(stacked.card ? { card: stacked.card } : {}), text: `Stacked on ${stacked.base}: merges after it` };
-  if (w?.lost && w.job) return { kind: "pc", to: "the PC", text: w.job[0].toUpperCase() + w.job.slice(1) };
+  // stopped at its limit (T628): nothing reruns it, so the line says how to give it longer
+  if (w?.lost && w.job) return { kind: "pc", to: "the PC", text: w.job[0].toUpperCase() + w.job.slice(1) + (w.limit ? `. ${LIMIT_RERUN}` : "") };
   if (w?.busy && w.job && w.pcJob) return w.pcJob.state === "running" ? { kind: "pc", working: true, text: jobLine(w.pcJob, now) } : { kind: "pc", to: "PC", text: jobLine(w.pcJob, now) };
   if (w?.busy && w.job) return { kind: "pc", to: /laptop/i.test(w.job) ? "the laptop" : "the PC", text: w.job[0].toUpperCase() + w.job.slice(1) };
-  if (park) return { kind: "parked", text: park };
+  // a park on items that have gone (T628, the watchdog's parkGone): it says so, not that it still waits
+  const gone = Array.isArray(w?.parkGone) ? w.parkGone : [];
+  if (park) return { kind: "parked", text: gone.length ? `${park} (${gone.join(", ")} ${gone.length > 1 ? "are" : "is"} off the board: nothing to wait on)` : park };
   return null;
 }
 

@@ -274,11 +274,10 @@ export function apply(state, a, now = new Date().toISOString()) {
       break;
     }
     case 'question-read': {
-      // an Ask answer opened (T406 step 3), as questions.mjs questionRead
+      // an Ask answer opened (T406 step 3), or an idea's chat (T633), as questions.mjs questionRead
       // a follow-up's id reads its thread (its first question), as on the server
       const q = (s.questions ?? []).find(x => x.id === a.id || (x.thread ?? []).some(f => f.id === a.id));
       if (!q) return { error: 'no such question' };
-      if (q.brainstorm) return { error: `${q.id} is a brainstorm` };
       if (!lastOf(q).answer) return { error: `${q.id}'s thread is waiting on its answer` };
       q.read ??= now;
       break;

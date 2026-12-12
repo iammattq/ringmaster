@@ -115,7 +115,7 @@ describe("the bare panes' data", () => {
   });
   it("T537 the list's states: none; an empty section reads \u00b7 0 with no chevron; many: Done shows its newest 20, then Show all", async () => {
     await draw(createElement(IdeasList), value({ state: { ...state, ideas: [] } as never, idea: undefined }));
-    expect(host.textContent).toBe("No ideas yet. New starts one.");
+    expect(host.textContent).toBe("No features yet. New starts one.");
     expect(host.querySelector("h3")).toBeNull();
     const many = [ideas[0], ...Array.from({ length: 45 }, (_, n) => idea({ id: `Q${100 + n}`, title: `Old ${n}`, state: "done", release: "v0.1.0" }))];
     await draw(createElement(IdeasList), value({ state: { ...state, ideas: many } as never }));

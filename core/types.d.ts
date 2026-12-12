@@ -43,7 +43,7 @@ export type Kind = 'decide' | 'run' | 'look'
 export type Answers = Record<string, string>
 
 /** Who is doing what: the task in hand, what's queued behind it, and the worktree the board watches for live activity. */
-export type Person = { who: string; now?: string; next?: string[]; tree?: string; /** For a helper that is a program, not a worktree: a pattern of its command line; it is active while such a process runs. */ proc?: string; /** When the task in hand was started, as a date the PM writes ("2026-11-12T22:35:00-05:00"). */ since?: string; /** Parked on purpose by the PM (ringmaster status --park, T101): why. No silence alarm while set. */ park?: string; /** The project a park waits on (`--park … --on <project>`, T187): its card's Waiting box names it; alerts repeat hourly. */ parkOn?: string }
+export type Person = { who: string; now?: string; next?: string[]; tree?: string; /** For a helper that is a program, not a worktree: a pattern of its command line; it is active while such a process runs. */ proc?: string; /** When the task in hand was started, as a date the PM writes ("2026-11-12T22:35:00-05:00"). */ since?: string; /** Parked on purpose by the PM (ringmaster status --park, T101): why. No silence alarm while set. */ park?: string; /** The project a park waits on (`--park … --on <project>`, T187): its card's Waiting box names it; alerts repeat hourly. */ parkOn?: string; /** When the park began (T628): one past PARK_LONG_MIN rings the PM once. */ parkSince?: string }
 export type Work = { updated?: string; people: Person[]; done?: string[]; error?: string }
 
 /** Effort level for a task card (T408): Claude offers all five; Gemini (agy) offers low through xhigh (no max). */
@@ -74,7 +74,7 @@ export type Question = { id: string; at: string; text: string; done?: string
   /** The task (a Queued card's T#) it was made into (T251, Make a task); a question takes one idea and one task. */ task?: string
   /** Dismissed (T69): removed from the board, no archive; kept in questions.json. */ dismissed?: string
   /** Unarchived (T69): back in the Questions list, its answer read (not in Your work again). */ unarchived?: string
-  /** Read (T406 step 3): its last answer opened; out of Your work, a line in Ask; cleared by a response. */ read?: string
+  /** Read (T406 step 3): its last answer opened; out of Your work, a line in Ask; cleared by a response; a Brainstorm's when its idea's chat is opened (T633). */ read?: string
   /** Assess (T99): the To do idea (T#) this question asks a feasibility read on; its text was built by the server. */ about?: string
   /** Respond (T105): a response in the thread of this question (always the thread's first); it shows under it. */ followUp?: string
   /** Make an idea (T105): a turn asking the PM for an idea from this thread's last answer (the thread's first question);
@@ -195,7 +195,7 @@ export type InboxLine = { at: string; kind: 'progress' | 'done' | 'rebased' | 'b
 export type Agent = { type: string; description: string; at: string }
 /** What the watchdog saw (core/watchdog.mjs): each person's state, the run items it raises for the silent ones, the
  * PM's running sub-agents and how many team builds run. */
-export type Watch = { at?: string; people?: Record<string, { state: string; lastSeen: string | null; alive: boolean; branch?: string; busy?: true; job?: string; /** Its job on the PC (T329): what the board's box needs for its line (core/board/waiting.mjs jobLine). */ pcJob?: PcJob; /** Its job's link to the PC dropped (T284): `job` says "lost the PC after 41 min". */ lost?: true; /** Parked by the PM (ringmaster status --park, T101): why. */ parked?: string; /** On Antigravity (T235): its agent, and the weekly Gemini allowance left ("Gemini 72% left"). */ agent?: 'agy'; allowance?: string }>; runs: Run[]; agents?: Agent[]; builds?: number; /** The slots `ringmaster heavy` jobs hold now (T121). */ slots?: HeldSlot[]; /** Codex runs by card, and the usage limit while it holds (T195, core/codex.mjs summary): absent when no card has run Codex. */ codex?: CodexWatch }
+export type Watch = { at?: string; people?: Record<string, { state: string; lastSeen: string | null; alive: boolean; branch?: string; busy?: true; job?: string; /** Its job on the PC (T329): what the board's box needs for its line (core/board/waiting.mjs jobLine). */ pcJob?: PcJob; /** Its job's link to the PC dropped (T284): `job` says "lost the PC after 41 min". */ lost?: true; /** Parked by the PM (ringmaster status --park, T101): why. */ parked?: string; /** A park naming queue items that have all gone (answered or withdrawn, T628): their ids; it no longer counts as parked. */ parkGone?: string[]; /** Its ended job was stopped at its limit (T628). */ limit?: true; /** On Antigravity (T235): its agent, and the weekly Gemini allowance left ("Gemini 72% left"). */ agent?: 'agy'; allowance?: string }>; runs: Run[]; agents?: Agent[]; builds?: number; /** The slots `ringmaster heavy` jobs hold now (T121). */ slots?: HeldSlot[]; /** Codex runs by card, and the usage limit while it holds (T195, core/codex.mjs summary): absent when no card has run Codex. */ codex?: CodexWatch }
 /** T195: each card's Codex runs used of its budget, and the account's usage limit while it holds (`resetsAt` ISO; `card` the run that hit it). */
 export type CodexWatch = { cards: Record<string, { used: number; budget: number }>; limit?: { resetsAt: string; card: string } }
 /** A slot held by a `ringmaster heavy` job (T121): its label, kind, machine, since when, and the member whose worktree started it. */
@@ -559,6 +559,12 @@ export type Idea = {
   id: string; title: string; state: 'active' | 'parked' | 'done'; at: string; from: 'brainstorm' | 'todo' | 'study'
   badge?: string; you?: true; reason?: string; doc?: string; release?: string; dropped?: true
   cards: string[]; messages: number; track: Partial<Record<IdeaStage, IdeaItem[]>>; events: IdeaEvent[]
+  /** Done because its cards are (T632): its Brainstorm is still open, so its chat keeps the composer, and a response
+   *  (or a new card) brings it back to Active. */
+  cardsDone?: true
+  /** An Active Brainstorm whose last answer the designer hasn't opened (T633): its question's `read` unset. Opening
+   *  the chat sets it; the designer's next response clears it, so the answer to that is unread again. */
+  unread?: true
   /** A parked Brainstorm's queued cards (T535): out of Queued, still the idea's, offered back at Pick up. */
   shelved?: { id: string; text: string }[]
 }

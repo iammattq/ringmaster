@@ -61,7 +61,7 @@
 //                 base no longer a branch counts as not stacked, and the step says so); when the base has an approved
 //                 decide or look on the queue, the base merges first, on it, with its own kind (T245), and then this one;
 //                 the decide is on the queue with the designer's answer, which approves (Merge, Yes, or the rec's option), the branch has a recorded head (D339: never a
-//                 merge without one; merge-heads.json is only read) and hasn't moved since (T48; a fix built on it that the reviewer passed keeps the answer, T548), and the main checkout
+//                 merge without one; a gone look's head is the one its logged clear carries, T624) and hasn't moved since (T48; a fix built on it that the reviewer passed keeps the answer, T548), and the main checkout
 //                 is on main with no changes to tracked files, no staged changes, no merge in progress, and no local
 //                 change or untracked file at a path the branch changes (T215: a refused or failed merge leaves the
 //                 working tree as it found it; a refusing git merge rewinds the tree itself, and can lose files doing it)
@@ -409,9 +409,10 @@ export function merge(argv, say = console.log) {
     if (!cleared) throw new Stop(`guard: ${id}'s paired look ${lookId} left the queue with no answer logged since the card was queued (${entry.at}): it was withdrawn, not answered. ${id} has no paired look for --look-expect`);
     if (cleared.approved !== true) throw new Stop(`guard: ${id}'s paired look ${lookId} left the queue on an answer that doesn't approve the merge, but the card was queued on "${lookExpect}"`);
     say(`guard: ${id}'s paired look ${lookId} was cleared approving since the card was queued: the card lands on the answer its landing entry recorded ("${lookExpect.slice(0, 60)}")`);
-    // its head, when the decide has none of its own: the one `ringmaster answer` kept as it cleared the look (core/merge-heads.mjs)
-    const kept = readJson(`${STATE}/merge-heads.json`, {})?.[branch];
-    return { id: lookId, gone: true, ...(kept?.id === lookId && kept.head ? { branch, verifiedAt: kept.head } : {}) };
+    // its head, when the decide has none of its own: the one that clear logged, so the approval and the head it approved
+    // come from the same answer (T624). Never merge-heads.json's: the look id may have been posted again at a newer head
+    // and answered once more, and that later answer's head kept there with no event of its own
+    return { id: lookId, gone: true, ...(cleared.head ? { branch, verifiedAt: String(cleared.head) } : {}) };
   };
   // a queued card's entry (T517): this merge again, with the answers it was approved on (--expect), so an answer the
   // designer changes meanwhile takes it off the queue

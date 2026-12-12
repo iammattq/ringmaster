@@ -9,7 +9,7 @@ import { pill, type ColumnSpec } from "../board/src/ly1/columns";
 
 const marks = createElement("span", { className: "marks", role: "img", "aria-label": "1 waiting on you, 0 blocked" });
 const specs = (extra: Partial<ColumnSpec> = {}): ColumnSpec[] => [
-  { title: "Ideas", glyph: "todo", count: 2 },
+  { title: "Features", glyph: "todo", count: 2 },
   { title: "Queued", glyph: "queued", count: 7 },
   { title: "In progress", glyph: "idle", count: 3, pool: 8, ...extra },
 ];
@@ -43,8 +43,8 @@ const nameOf = (inner: string) => {
 describe("the phone's pills: icon and count, named in full (T109)", () => {
   it("each pill's accessible name is the column's name and its count", () => {
     const ps = pills(strip(specs()));
-    expect(ps.map(p => p.key)).toEqual(["Ideas", "Queued", "In progress"]);
-    expect(ps.map(p => nameOf(p.inner))).toEqual(["Ideas, 2", "Queued, 7", "In progress, 3 workers working, pool of 8"]);
+    expect(ps.map(p => p.key)).toEqual(["Features", "Queued", "In progress"]);
+    expect(ps.map(p => nameOf(p.inner))).toEqual(["Features, 2", "Queued, 7", "In progress, 3 workers working, pool of 8"]);
   });
   it("shows no words: the icon (decorative) and the count; In progress keeps 3 / 8, no + PM (T137)", () => {
     const ps = pills(strip(specs()));
@@ -69,13 +69,13 @@ describe("the phone's pills: icon and count, named in full (T109)", () => {
     expect(ps[1]!.inner).not.toContain("rm-ring");
     expect(ps[2]!.inner).toContain("rm-ring");
   });
-  it("Ideas' pill draws lucide's lightbulb (same size and colour classes); the other pills are unchanged (T141)", () => {
+  it("Features' pill draws lucide's lightbulb (same size and colour classes); the other pills are unchanged (T141)", () => {
     const ps = pills(strip(specs()));
     expect(ps[0]!.inner).toContain("lucide-lightbulb");
     expect(ps[0]!.inner).toMatch(/^<svg [^>]*class="[^"]*\bic st\b/);
     expect(ps[0]!.inner).not.toContain("<circle");
-    expect(ps[0]!.inner).toContain('<span class="sr-only">Ideas, </span>');
-    expect(nameOf(ps[0]!.inner)).toBe("Ideas, 2");
+    expect(ps[0]!.inner).toContain('<span class="sr-only">Features, </span>');
+    expect(nameOf(ps[0]!.inner)).toBe("Features, 2");
     for (const p of ps.slice(1)) expect(p.inner).not.toContain("lucide-lightbulb");
     expect(ps[1]!.inner).toContain("lucide-list-ordered");
     expect(ps[2]!.inner).toContain("<circle");
@@ -89,7 +89,7 @@ describe("the phone's pills: icon and count, named in full (T109)", () => {
     const ps = pills(strip(specs()));
     expect(ps.map(p => p.open.includes('aria-current="true"'))).toEqual([false, true, false]);
   });
-  it("the strip has no + of its own: the + is in the Ideas head", () => {
+  it("the strip has no + of its own: the + is in the Features head", () => {
     const h = strip(specs());
     expect(h).not.toContain("Add idea");
   });

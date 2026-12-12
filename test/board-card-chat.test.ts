@@ -394,7 +394,8 @@ describe("the chat in a sheet (DOM)", () => {
     await act(async () => { box.dispatchEvent(new Event("scroll")); });
     await press(button(/^B4/));
     expect(host.querySelector("[data-card-chat]")?.getAttribute("data-card-chat")).toBe("B4");
-    expect(top).toBe(1000);
+    // the end: as far as the box scrolls, its height less the view (T619's useFollow; a browser clamps 1000 to it)
+    expect(top).toBe(800);
   });
   it("a note's mark on its own row under its bubble, not beside the time", async () => {
     await draw(["B6"]);

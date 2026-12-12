@@ -43,12 +43,20 @@ try {
     p.on('pageerror', e => errors.push(`${at}: ${e.message}`));
     // Idea view by its address (T590: the phone has a segmented switch, not the computer's Idea tab), then the idea's
     // row in Ideas (shape-capture's bView and bIdea)
-    await p.goto(base + '?tab=idea&mode=light', { waitUntil: 'networkidle' }); await pause(1500);
+    // T611: on live data the page never goes network-idle (it keeps requests going); 'load', then the startup page
+    // (#rm-startup) gone, and the requests of the next 3 s counted by path, for the record
+    const asked = [];
+    p.on('request', r => asked.push(new URL(r.url()).pathname));
+    await p.goto(base + '?tab=idea&mode=light', { waitUntil: 'load' });
+    await p.locator('#rm-startup').waitFor({ state: 'detached', timeout: 15000 }).catch(() => {});
+    asked.length = 0; await pause(3000);
+    const byPath = {}; for (const a of asked) byPath[a] = (byPath[a] ?? 0) + 1;
+    console.log(`requests ${at} ${phase}, 3 s after the page settled: ${JSON.stringify(byPath)}`);
     // phase b's idea is Parked: that section starts folded and draws no rows until it's opened (T590)
     if (phase === 'b') { const open = p.locator('[data-pane="ideas"] button[aria-label="Expand Parked"]'); if (await open.count()) { await open.first().click(); await pause(600); } }
     const row = p.locator(`[data-pane="ideas"] [data-id="${id}"] button`).first();
     await row.waitFor({ timeout: 20000 }).catch(() => {});
-    if (!(await row.count())) { check(`${at}: ${id} in Ideas`, false); await p.screenshot({ path: `${out}/live-${at}-${phase}-missing.png` }); await ctx.close(); continue; }
+    if (!(await row.count())) { check(`${at}: ${id} in Features`, false); await p.screenshot({ path: `${out}/live-${at}-${phase}-missing.png` }); await ctx.close(); continue; }
     await row.scrollIntoViewIfNeeded();
     if (phone) await row.tap(); else await row.click();
     const pane = p.locator(`[data-pane="chat"][data-idea="${id}"]`);

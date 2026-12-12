@@ -289,6 +289,8 @@ export const LOST_PC = 76;
 export const LOST_KEEP_H = 12;
 /** heavy's exit when the job ran past its limit and was stopped (T360): timeout(1)'s code. */
 export const LIMIT = 124;
+/** What a stop at the limit leaves to its member (T628): no one runs it again. */
+export const LIMIT_HINT = "Nothing runs it again on its own.";
 /** A card kept after its job ended, for the board: its link to the PC dropped ("lost", T284) or it was stopped at its
  *  limit ("limit", T360). Its words are under the state's own key. */
 export const endedCard = (j) => j?.state === "lost" || j?.state === "limit";
@@ -1199,7 +1201,7 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   // stopped at its limit on the PC (T360): the PC side said so and has stopped it and freed its slot. Its own exit 124
   // before the limit could have passed (this side's time includes the PC's slot wait and install) keeps its code.
   if (limit && code === LIMIT && endRc === null && mono() - t0 >= limit.secs * 1000) {
-    console.error(`ringmaster heavy: stopped at its limit of ${limit.words}. The PC side is stopped and its slot free. See why it ran long; if it needs longer, run it again with --limit <min> (or --limit none). Exit ${LIMIT}.`);
+    console.error(`ringmaster heavy: stopped at its limit of ${limit.words}. The PC side is stopped and its slot free. ${LIMIT_HINT} See why it ran long; if it needs longer, run it again with a longer limit, e.g. --limit ${Math.ceil(limit.secs / 30)} (minutes; or --limit none). Exit ${LIMIT}.`);
     endCard?.("limit", `stopped at its ${minWords(limit.secs)} limit`);
     notRun(`heavy stopped it at its limit of ${limit.words}`, true);
     return LIMIT;
@@ -1232,9 +1234,8 @@ export const JOB_LIMIT = { times: 3, floorMin: 20, defaultMin: 60 };
 const minWords = (secs) => (secs < 60 ? `${Math.round(secs)} s` : `${Math.round(secs / 60)} min`);
 /**
  * A PC job's time limit (T360), from its project's past runs (pastRuns: oldest first): `times` the longest of the last
- * 5 PC runs with its label and kind, else with its command and kind, else the longest of its kind's last 20 (a kind
- * mixes one-file runs with whole suites, so its longest, not its middle), at least `floorMin`; `defaultMin` with none
- * (a job with no kind, or a new one). A run counts when it ran to its end: not lost (255, 76), stopped (124, 128 and up)
+ * 5 PC runs with its label and kind, else with its command and kind, at least `floorMin`; `defaultMin` with none of its
+ * own (T628: a new job never borrows a limit from other, shorter jobs of its kind; one was cut off at the floor). A run counts when it ran to its end: not lost (255, 76), stopped (124, 128 and up)
  * or unrun (126, 127). The longest, not the median: under load the same suite runs 3 to 5 times its quiet length, and a
  * limit from its quiet runs would stop good ones (the T360 report). `--limit` (`limit`): minutes, or "none".
  * Returns { secs, words } or null for none.
@@ -1247,12 +1248,11 @@ export function limitFor(runs, { label, kind = null, cmd = "" }, limit = null, c
   const pools = [
     [done.filter((r) => r.label === label && sameKind(r)).slice(-5), "its label's last"],
     [done.filter((r) => r.cmd === cmd && sameKind(r)).slice(-5), "its command's last"],
-    [kind ? done.filter(sameKind).slice(-20) : [], `the last`],
   ];
   const [pool, whose] = pools.find(([p]) => p.length) ?? [[], ""];
-  if (!pool.length) return { secs: cfg.defaultMin * 60, words: `${cfg.defaultMin} min, the default: no ${kind ?? "kindless"} runs to go by` };
+  if (!pool.length) return { secs: cfg.defaultMin * 60, words: `${cfg.defaultMin} min, the default: no runs of its own to go by` };
   const longest = Math.max(...pool.map((r) => r.secs)), secs = Math.max(cfg.floorMin * 60, cfg.times * longest);
-  const of = `${whose} ${pool.length}${whose === "the last" ? ` ${kind}` : ""} run${pool.length > 1 ? "s" : ""}`;
+  const of = `${whose} ${pool.length} run${pool.length > 1 ? "s" : ""}`;
   return { secs, words: `${minWords(secs)}: ${cfg.times}× the longest of ${of} (${minWords(longest)})${secs > cfg.times * longest ? `, raised to the ${cfg.floorMin} min floor` : ""}` };
 }
 

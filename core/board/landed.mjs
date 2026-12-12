@@ -12,7 +12,7 @@
 import { projectPaths, stateFor } from "../paths.mjs";
 import { readJson } from "../queue-lib.mjs";
 import { windows } from "../metrics.mjs";
-import { fastLane, firstDones } from "../stats.mjs";
+import { fastLane, firstDones, readInbox } from "../stats.mjs";
 import { readEvents } from "../stamps.mjs";
 import { codesOf, readRounds, stuckMins } from "../suite.mjs";
 import { DAYS, daysEnding, median, monthWindow, percentile } from "./month.mjs";
@@ -112,7 +112,7 @@ export function readLanded({ root, end = localDate(Date.now()), month = null }) 
   const since = launches.map(e => e.at).filter(Boolean).sort()[0] ?? null;
   const codes = [...new Set(launches.flatMap(e => e.codes ?? []))];
   const state = stateFor(p.name);
-  const rows = withGo(fastLane(events, firstDones(p.data + "/stats", codes)), goTimes(readRounds(state + "/landing-rounds.jsonl")));
+  const rows = withGo(fastLane(events, firstDones(p.data + "/stats", codes, readInbox(p.inbox))), goTimes(readRounds(state + "/landing-rounds.jsonl")));
   const baseline = baselineOf(p.config);
   return {
     name: p.name, today: localDate(Date.now()), since, baseline: landedDays(rows, [baseline], since)[0],

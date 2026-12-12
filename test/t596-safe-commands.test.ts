@@ -223,7 +223,7 @@ describe("T596 (4): a scratchpad or report write before a gate is joined to it, 
       ["printf '# T9 review\\n' > private/tasks/reports/T9-review.md; ringmaster merge fix/t9-x",
         "printf '# T9 review\\n' > private/tasks/reports/T9-review.md && ringmaster merge fix/t9-x"],
       [`cd /tmp; cat > ${S}/a.json <<'EOF'\n{"id":"D-x2"}\nEOF\nringmaster withdraw D-x "why"`,
-        `cd /tmp && cat > ${S}/a.json <<'EOF'\n{"id":"D-x2"}\nEOF\nringmaster withdraw D-x "why"`],
+        `cd /tmp && cat > ${S}/a.json <<'EOF' &&\n{"id":"D-x2"}\nEOF\nringmaster withdraw D-x "why"`],
       [`echo '{"id":"D-z2"}' > ${S}/z2.json; ringmaster ask "$(cat ${S}/z2.json)"`,
         `echo '{"id":"D-z2"}' > ${S}/z2.json && ringmaster ask "$(cat ${S}/z2.json)"`],
     ];
@@ -276,8 +276,8 @@ describe("T596 (4): a scratchpad or report write before a gate is joined to it, 
       `printf -v BASH_ENV /tmp/evil.sh > /tmp/a && ringmaster merge fix/x`,
     ]) expect((fixInPlace(c) as { deny?: string }).deny, c).toBeTruthy();
   });
-  it("runs a quoted heredoc into /tmp before a gate as sent (send-back 3)", () => {
-    expect(fixInPlace(`cat > ${S}/r.md <<'EOF'\nThe review; $(not run)\nEOF\nringmaster merge fix/x`)).toEqual({});
+  it("runs a quoted heredoc into /tmp before a gate as sent (send-back 3), joined by && on its first line (T624)", () => {
+    expect(fixInPlace(`cat > ${S}/r.md <<'EOF' &&\nThe review; $(not run)\nEOF\nringmaster merge fix/x`)).toEqual({});
   });
   it("scratchWrite: writes only into /tmp or tasks/reports/", () => {
     for (const c of [`cat > ${S}/a <<'EOF'\nx\nEOF`, "echo x >> /tmp/a", "tee /tmp/a /tmp/b", "printf x > tasks/reports/T9.md", "printf x > private/tasks/reports/T9.md",

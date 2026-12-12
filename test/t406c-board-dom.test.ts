@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { act, createElement, useState } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -85,8 +85,9 @@ describe("closing an Ask answer's dialog reads it (closeAnswer → markRead)", (
 // T541 (step 3): a ticket made from a Brainstorm opens its idea, not the old Brainstorm dialog (QuestionActions' brainstorm
 // foot, removed)
 describe("FromQuestion on a Brainstorm picks its idea", () => {
-  it("T7 made from Q3 (a Brainstorm, an idea): Q3 and its answer opens Q3's chat, no answer dialog", async () => {
-    const idea = (id: string, title: string) => ({ id, title, state: "active", at, from: "brainstorm", cards: [], messages: 0, track: {}, events: [] });
+  const idea = (id: string, title: string) => ({ id, title, state: "active", at, from: "brainstorm", cards: [], messages: 0, track: {}, events: [] });
+  /** Opens T7's card (made from Q3) and picks "Q3 and its answer". */
+  const fromQ3 = async () => {
     made = "Q3"; more = { ideas: [idea("Q2", "Another"), idea("Q3", "Which rim?")] };
     await draw();
     await act(async () => { document.querySelector<HTMLElement>('[data-open-on-tap][data-id="T7"]')!.click(); });
@@ -95,8 +96,13 @@ describe("FromQuestion on a Brainstorm picks its idea", () => {
     await act(async () => { from.click(); });
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
     expect(document.querySelector("[data-answer]")).toBeNull();
+  };
+  it("T7 made from Q3 (a Brainstorm, an idea): Q3 and its answer opens Q3's chat, no answer dialog", async () => {
+    await fromQ3();
+    // from Project: Features is asked for, and once the view's wipe ends the Features list (drawn in Features view
+    // alone since T634) marks Q3 as the picked idea
     expect(document.querySelector("[data-shape]")?.getAttribute("data-want")).toBe("idea");
-    // Q3 is the picked idea: the Ideas list (in both views, never in the view's wipe, which jsdom doesn't finish) marks it
+    await vi.waitFor(() => expect(document.querySelector("[data-shape]")?.getAttribute("data-view")).toBe("idea"), { timeout: 3000, interval: 50 });
     expect(document.querySelector('[aria-current="true"]')?.textContent).toBe("Which rim?");
   });
 });

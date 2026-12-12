@@ -22,6 +22,11 @@ export const quietLine = (i: Idea) => [
   !studyName(i.id) && i.doc?.split('/').pop(), // a study's doc is its page's address: the bar links it
 ].filter(Boolean).join(' · ');
 
+/** Whether an idea's row shows the unread dot (T633): the board says its last answer is unread, and the page hasn't
+ *  just opened it (its question's `read`, set at once as its chat opens, ahead of the board's next state). */
+export const unreadOf = (i: Idea, questions: { id: string; read?: string }[] = []) =>
+  !!i.unread && !questions.find(q => q.id === i.id)?.read;
+
 /** Active's order: the ones waiting on the designer first, each group as the board gives it. */
 export const needsYouFirst = (ideas: Idea[]) => [...ideas.filter(i => i.you), ...ideas.filter(i => !i.you)];
 
@@ -54,10 +59,13 @@ export function IdeasList() {
    *  only while Idea view is shown, and the surface slides from row to row. */
   const row = (i: Idea, under: ReactNode, beside?: ReactNode) => {
     const current = view === 'idea' && idea?.id === i.id;
+    const unread = unreadOf(i, state.questions);
     return (
-      <li key={i.id} data-id={i.id} data-state={i.state} className="rm-idea">
+      <li key={i.id} data-id={i.id} data-state={i.state} data-unread={unread || undefined} className="rm-idea">
         {current && <motion.span layoutId="rm-idea-current" transition={shift} aria-hidden className="rm-idea-surface" />}
         <div className="rm-idea-top">
+          {/* T633: Your work's dot for an unread answer, leading the title it belongs to */}
+          {unread && <span className="rm-idea-unread"><StatusIcon status="stack" label="Unread answer" /></span>}
           <button type="button" aria-current={current ? 'true' : undefined} onClick={() => pickIdea(i.id)} className="rm-idea-title">{i.title}</button>
           {beside}
         </div>
@@ -75,7 +83,7 @@ export function IdeasList() {
     </div>
   ), number(i));
 
-  if (ideas.length === 0) return <p data-pane="ideas" data-ideas-none className="type-caption m-0 px-xs py-xs text-[var(--color-text-muted)]">No ideas yet. New starts one.</p>;
+  if (ideas.length === 0) return <p data-pane="ideas" data-ideas-none className="type-caption m-0 px-xs py-xs text-[var(--color-text-muted)]">No features yet. New starts one.</p>;
   return (
     <LayoutGroup id="rm-ideas">
       <div data-pane="ideas" className="rm-ideas">

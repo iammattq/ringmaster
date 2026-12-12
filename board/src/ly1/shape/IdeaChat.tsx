@@ -6,22 +6,25 @@
 // one; a study's outcomes and makes on a study's, T541). New is the same pane with no idea yet: its first message starts one.
 //
 // Desktop: the thread scrolls inside the pane, the head and the composer fixed (the recorded exception to D242); it
-// lands on its newest message and follows it only from the bottom ("Newest ↓" otherwise).
+// lands on its newest message and follows it only from the bottom ("Newest ↓" otherwise). T619: a message sent goes to
+// the top of the pane (the page on the phone) and its answer fills in under it, never chased; "↑ Top of reply" brings
+// the answer's start back (useFollow and Jumps, QuestionThread's).
 // Phone: the page scrolls (D242 holds); the composer is pinned to the screen's bottom, above the home indicator and the
 // keyboard, and travels with its column as the strip is swiped (a transform from the column's place, on the strip's
 // scroll); the + is hidden while Chat is the column in view. levain's ColumnStrip has no hook for a column's place
 // during a swipe (a design-system gap): the strip's own scroll events are read here.
 import './chat.css';
 import { Button, ChatInput, Popover } from '@levain/ui-react';
-import { ArrowDown, ChevronDown } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { BoardQuestion, BoardReview, Idea, IdeaEvent, IdeaOpen } from '../../../../core/types';
 import { lastOf } from '../../apply.mjs';
 import { watchKeyboard } from '../../dialog';
 import { useDraft } from '../../update';
+import { kindWord } from '../pageTitle';
 import { jobRows, PickMark, type JobRow } from '../QuestionActions';
-import { atNewest, follows, messagesOf, sendResponse, taskOptionOf, ThreadList, useFollow, type Message } from '../QuestionThread';
+import { atNewest, boxScroller, Jumps, messagesOf, sendResponse, taskOptionOf, ThreadList, useFollow, type Message, type Scroller } from '../QuestionThread';
 import { StatusIcon } from '../status';
 import { ThinkingMark } from '../ThinkingMark';
 import { fits, ImageField } from '../TodoDialog';
@@ -105,7 +108,8 @@ export const draftId = (idea?: string) => 'idea-chat-' + (idea ?? 'new');
  *  up; a study has its own bar, StudyBar), a shipped one's release, a dropped one's reason. */
 export function restLine(i: Idea): { text: string; pickUp?: true; drop?: true } | null {
   if (i.state === 'parked') return { text: `Parked: ${i.reason ?? 'no reason given'}`, ...(i.from === 'study' ? {} : { drop: true as const, pickUp: true as const }) };
-  if (i.state !== 'done') return null;
+  // a Done idea whose cards are done (T632) keeps its composer: writing in it brings it back to Active
+  if (i.state !== 'done' || i.cardsDone) return null;
   if (i.dropped) return { text: `Dropped: ${i.reason ?? 'no reason given'}` };
   return { text: i.release ? `Shipped in ${i.release}` : i.reason ? `Done: ${i.reason}` : 'Done' };
 }
@@ -178,7 +182,14 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', children }: {
   // (T568: the page moves for the chat only once its column is at rest and T537's column memory has swapped it in, its
   // shift gone; mid-swipe a scroll here would be saved as the column it is leaving's place)
   const here = useRef(false);
-  const { behind, toEnd } = useFollow(list, () => box.current, messages, swap);
+  // T619: the box scrolls the thread on the desktop, the page on the phone (whose landing and end stay this Frame's own)
+  const pageScroller = (): Scroller => {
+    const pills = pane.current?.closest<HTMLElement>('[data-strip]')?.parentElement?.querySelector<HTMLElement>('[data-pills]');
+    return { on: window, pos: () => window.scrollY, max: () => Math.max(0, paneEnd() - window.innerHeight),
+      viewTop: () => (pills ? (parseFloat(getComputedStyle(pills).top) || 0) + pills.offsetHeight : 0),
+      set: (top, smooth) => window.scrollTo({ top, behavior: (smooth ? 'smooth' : 'instant') as ScrollBehavior }) };
+  };
+  const follow = useFollow(list, () => (phone ? pageScroller() : boxScroller(box.current)), messages, `${swap}|${phone}`, { lands: !phone });
   // phone: where the pane ends on the page, and the page put there (only ever down to it: a short thread stays put)
   const stick = useRef(false), landed = useRef(false), settling = useRef(false), settled = useRef(() => {});
   const paneEnd = () => (pane.current ? pane.current.getBoundingClientRect().bottom + window.scrollY : 0);
@@ -281,7 +292,7 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', children }: {
         settled.current = () => { settling.current = false; window.clearTimeout(timer); for (const k of HANDS) window.removeEventListener(k, settled.current); settled.current = () => {}; };
         for (const k of HANDS) window.addEventListener(k, settled.current, { passive: true });
       }
-      else if (here.current && stick.current) toPaneEnd();
+      else if (here.current && stick.current && !follow.held()) toPaneEnd();
     };
     place();
     strip.addEventListener('scroll', place, { passive: true });
@@ -307,11 +318,14 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', children }: {
     return () => window.removeEventListener('scroll', onScroll);
   }, [phone]); // eslint-disable-line react-hooks/exhaustive-deps
   const last = messages.at(-1);
+  // (T619: a response sent is useFollow's to pin, an answer never chased: held)
   useLayoutEffect(() => {
-    if (phone && here.current && follows(stick.current, messages)) toPaneEnd();
+    if (phone && here.current && stick.current && !follow.held()) toPaneEnd();
   }, [messages.length, last?.key, last?.waiting]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const footEl = foot && <div ref={footBox} className="chat-foot" data-chat-foot data-phone={phone || undefined} role={phone ? 'group' : undefined} aria-label={phone ? 'Chat: respond' : undefined}>{foot}</div>;
+  const footEl = foot && <div ref={footBox} className="chat-foot" data-chat-foot data-phone={phone || undefined} role={phone ? 'group' : undefined} aria-label={phone ? 'Chat: respond' : undefined}>
+    {/* the phone's "↑ Top of reply" (T619) rides over the pinned foot; no "Newest ↓" there */}
+    {phone && <Jumps {...follow} newest={false} />}{foot}</div>;
   return (
     <section ref={pane} className="chat-pane" data-pane="chat" data-chat={kind} data-idea={id} data-phone={phone || undefined} aria-label="Chat">
       {head && <header className="chat-head" data-chat-head>{head}</header>}
@@ -319,7 +333,7 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', children }: {
         <div ref={box} className="chat-scroll" data-chat-scroll data-scrolls={scrolls || undefined} tabIndex={scrolls && !phone ? 0 : undefined}>
           {children(list)}
         </div>
-        {behind && !phone && <button type="button" className="chat-newest" data-chat-newest onClick={toEnd}>Newest <ArrowDown size={12} aria-hidden /></button>}
+        {!phone && <Jumps {...follow} />}
       </div>
       {footEl && (phone ? createPortal(footEl, document.body) : footEl)}
     </section>
@@ -396,7 +410,7 @@ function Composer({ idea, q }: { idea: Idea; q: BoardQuestion }) {
   return (
     <div className="chat-composer" data-chat-composer>
       <ChatInput id={'idea-chat-' + idea.id} aria-label="Response" submitLabel="Send" data-reply-box
-        placeholder={waiting || sending ? `Waiting for ${ANSWERER}…` : writing ? `Writing the ${writing}…` : 'Respond…'}
+        placeholder={waiting || sending ? `Waiting for ${ANSWERER}…` : writing ? `Writing the ${kindWord(writing)}…` : 'Respond…'}
         value={text} onChange={e => setText(e.target.value)} disabled={off} onSubmit={send}
         error={fits(text) ? undefined : `This response is ${text.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />
       {q.answer && <Tools q={q} />}
@@ -420,12 +434,50 @@ function Rest({ idea, drop }: { idea: Idea; drop: () => void }) {
   );
 }
 
-/** An idea's chat: its thread, and its composer (Active) or its bar (Parked, Done). */
+/** Whether the designer has touched idea `id`'s chat (T633 review 1): a press or a key in its pane, or in its composer
+ *  (the phone's is a portal on the body). Listened for on the page, so the pane's layout stays as it is. */
+function useTouched(id: string) {
+  const [touched, setTouched] = useState(false);
+  useEffect(() => {
+    if (touched) return;
+    const on = (e: Event) => {
+      const t = e.target instanceof Element ? e.target : null;
+      if (t?.closest('[data-pane="chat"]')?.getAttribute('data-idea') === id || t?.closest('[data-chat-composer]')) setTouched(true);
+    };
+    // not focus: a chat that focuses its own box would read itself
+    const kinds = ['pointerdown', 'keydown'] as const;
+    for (const k of kinds) document.addEventListener(k, on, true);
+    return () => { for (const k of kinds) document.removeEventListener(k, on, true); };
+  }, [id, touched]);
+  return touched;
+}
+
+/** Runs `read` while `unread`, the page in front: at once, or when the page comes back in front (a board left open in
+ *  another tab doesn't read an answer that comes meanwhile). */
+function useReadWhileShown(unread: boolean, read: () => void) {
+  const latest = useRef(read);
+  latest.current = read;
+  useEffect(() => {
+    if (!unread) return;
+    const go = () => { if (document.visibilityState === 'visible') latest.current(); };
+    go();
+    document.addEventListener('visibilitychange', go);
+    return () => document.removeEventListener('visibilitychange', go);
+  }, [unread]);
+}
+
+/** An idea's chat: its thread, and its composer (Active, or Done by its cards) or its bar (Parked, Done). */
 function IdeaThread({ idea }: { idea: Idea }) {
-  const { state, m, open } = useShapeContext();
+  const { state, m, open, chatSeen, picked } = useShapeContext();
   const q = idea.from === 'brainstorm' ? state.questions.find(x => x.id === idea.id) : undefined;
   const messages = paneMessages(idea, q);
-  const active = idea.state === 'active', live = active && q ? q : undefined;
+  // the chat on screen marks its last answer read (T633): the Ideas row's dot goes; one that comes while it's open too.
+  // Not the idea the page opened on by itself (T633 review 1): its dot stays until it's picked or its chat touched
+  const touched = useTouched(idea.id);
+  const unread = chatSeen && (picked || touched) && !!q && idea.state === 'active' && !q.read && !!lastOf(q).answer;
+  useReadWhileShown(unread, () => void m.markRead(idea.id));
+  // the composer on an Active idea, and on one Done because its cards are (T632: a response brings it back)
+  const active = idea.state === 'active', live = (active || idea.cardsDone) && q ? q : undefined;
   const [parking, setParking] = useState(false), [dropping, setDropping] = useState(false);
   const arrival = useArrivals(idea.id, messages);
   // under each of the designer's responses in an open Brainstorm: Use as conclusion (T541: D-T541homes2 (a), Q16),
@@ -434,8 +486,8 @@ function IdeaThread({ idea }: { idea: Idea }) {
   return (
     <>
       <Frame kind={idea.state} id={idea.id} swap={idea.id} messages={messages}
-        head={<Head label={`Idea · ${ideaNumber(idea.id)}`} title={idea.title} action={active && <Button size="sm" variant="outline" onClick={() => setParking(true)} data-park>Park</Button>} />}
-        foot={live ? <Composer idea={idea} q={live} /> : active ? <div className="chat-rest" data-chat-rest="plain"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">This idea has no chat to respond to.</p></div> : <Rest idea={idea} drop={() => setDropping(true)} />}>
+        head={<Head label={`Feature · ${ideaNumber(idea.id)}`} title={idea.title} action={active && <Button size="sm" variant="outline" onClick={() => setParking(true)} data-park>Park</Button>} />}
+        foot={live ? <Composer idea={idea} q={live} /> : active ? <div className="chat-rest" data-chat-rest="plain"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">This feature has no chat to respond to.</p></div> : <Rest idea={idea} drop={() => setDropping(true)} />}>
         {list => (
           <ThreadList listRef={list} messages={messages} itemClass={arrival}
             respond={live ? text => m.respond(live.id, text) : undefined}
@@ -497,13 +549,13 @@ function NewIdea() {
   ] : NONE;
   return (
     // (swap: the thread's list is drawn only once the message is sent, so useFollow binds to it then, T558)
-    <Frame kind="new" head={<Head title="New idea" />} messages={messages} swap={sent ? 'sent' : ''}
+    <Frame kind="new" head={<Head title="New feature" />} messages={messages} swap={sent ? 'sent' : ''}
       foot={(
         <div className="chat-composer" data-chat-composer="new">
-          <ChatInput ref={box} id="idea-chat-new" aria-label="A new idea" submitLabel="Send" data-reply-box
+          <ChatInput ref={box} id="idea-chat-new" aria-label="A new feature" submitLabel="Send" data-reply-box
             placeholder={sent ? `Waiting for ${ANSWERER}…` : 'What’s on your mind?'} value={text} onChange={e => setText(e.target.value)} disabled={!!sent} onSubmit={send}
             error={fits(text) ? undefined : `This is ${text.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />
-          {!sent && <ImageField images={images} onImages={setImages} onBusy={setBusy} holds="An idea" />}
+          {!sent && <ImageField images={images} onImages={setImages} onBusy={setBusy} holds="A feature" />}
         </div>
       )}>
       {list => (sent
@@ -518,7 +570,7 @@ export function IdeaChat() {
   if (fresh) return <NewIdea />;
   if (!idea) return (
     <Frame kind="none">
-      {() => <p className="chat-empty" data-chat-empty>No idea picked. Pick one from Ideas, or press New.</p>}
+      {() => <p className="chat-empty" data-chat-empty>No feature picked. Pick one from Features, or press New.</p>}
     </Frame>
   );
   // keyed by the idea: its box, its Park dialog and its arrivals are its own

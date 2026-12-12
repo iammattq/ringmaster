@@ -28,7 +28,7 @@ const card = async p => { await view(p, 'Project'); await pause(1500); await p.l
 
 const FRAMES = [
   ['metrics', 'tab=metrics', async () => {}],
-  ['ideas', '', async p => { await view(p, 'Idea'); await pause(1500); }],
+  ['ideas', '', async p => { await view(p, 'Features'); await pause(1500); }],
   ['kanban', '', async p => { await view(p, 'Project'); await pause(1500); }],
   ['card-head', '', card],
   ['category-menu', '', async p => { await card(p); await p.click('[data-dialog-category] button'); await pause(600); }],

@@ -1,21 +1,22 @@
 // The board's shape (T506 step two; T541 made it the board, with no switch). T535 was the frame;
-// T537 is the shell: the bar's tabs (Idea, Project, Metrics), the grid, the wipe between the views, the Ideas list
+// T537 is the shell: the bar's tabs (Idea, Project, Metrics; T634 left Metrics alone there), the grid, the wipe between the views, the Ideas list
 // (IdeasList.tsx) and the phone's switch and columns. The panes' insides are S3 (chat), S4 (track), S5 (kanban).
 //
-// Desktop: the bar, Your work, then one grid: the Ideas list (220 px, in both views, never in a wipe), and beside it
-// the idea's chat and its track (Idea) or the kanban (Project). In Idea view the panes share one height, measured: the
+// Desktop: the bar, Your work, the switch Features | Project (T634: the phone's, in a row of its own), then one grid:
+// the Ideas list (Features view alone, its width the designer's: IdeasEdge, ideaColumns.tsx) and beside it the idea's
+// chat and its track, or the kanban at the full width (Project). In Idea view the panes share one height, measured: the
 // window less the bar, Your work and the paddings (--rm-pane-h, shell.css); the chat scrolls inside itself.
 // Phone: the bar as today's (menu, project, usage, bell; Metrics is a row in the menu), Your work's pile, then the
 // switch Idea | Project (levain's SegmentedControl) right above the column pills, the two pinned together under the bar,
 // and levain's ColumnStrip: Ideas, Chat, Where it is (Idea) or the kanban's four (Project), one useColumnScroll each, so
 // each view keeps its column and each column its scroll.
 // The wipe is ProjectWipe's, three deep: a project switch (everything under the bar, Board's), a switch to or from
-// Metrics (the same box), and Idea <-> Project (the panes right of the Ideas list alone).
+// Metrics (the same box), and Features <-> Project (the grid under Your work).
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { motion as motionFor } from '@levain/tokens';
 import { Button, ColumnStrip, SegmentedControl } from '@levain/ui-react';
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import type { BoardState, IdeaOpen } from '../../../../core/types';
 import type { useBoardModel } from '../../model';
 import { Guard } from '../../boundary';
@@ -29,7 +30,7 @@ import { UsageButton } from '../UsageButton';
 import { addToDraft } from '../../update';
 import { ShapeContext, type ShapeValue, type ShapeView } from './context';
 import { draftId } from './IdeaChat';
-import { CHAT, IDEAS, ideaColumns, ideasColumn } from './ideaColumns';
+import { CHAT, IDEAS, IdeasEdge, ideaColumns, ideasColumn, ideasTrack, useIdeasWidth } from './ideaColumns';
 import { kanbanColumns } from './Kanban';
 import './shell.css';
 
@@ -55,7 +56,6 @@ export interface ShapeProps {
     opens: (t: IdeaOpen) => boolean; plain: (on: boolean) => void }
 }
 
-const VIEWS = ['idea', 'project', 'metrics'] as const;
 /** New was pressed: no idea is in view until the chat starts one. */
 const FRESH = '\u0000new';
 
@@ -64,6 +64,10 @@ export const firstIdea = (state: BoardState) => {
   const ideas = state.ideas ?? [];
   return ideas.find(i => i.state === 'active' && i.you) ?? ideas.find(i => i.state === 'active') ?? ideas[0];
 };
+
+/** Whether the idea in view was picked (T633 review 1): its row, or the address's ?idea. With none picked the page
+ *  shows firstIdea by itself, and that isn't the designer opening it. */
+export const isPicked = (picked: string | null, idea: { id: string } | undefined) => !!idea && picked === idea.id;
 
 /** The least height Idea view's panes share (the brief: never under 480 px). */
 export const PANE_MIN = 480;
@@ -88,6 +92,8 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
   // list; Project on Queued (D-T268start)
   const [ideaAt, setIdeaAt] = useState(() => (picked ? CHAT : IDEAS)), [projectAt, setProjectAt] = useState('Queued');
   const [menu, setMenu] = useState(false);
+  // the desktop's Features list: its width, the designer's (dragged or keyed on its edge), kept in this browser
+  const [ideasW, setIdeasW] = useIdeasWidth();
   // the bar's usage ring and bell, rendered once and moved into the menu while it's open (T237: Spot, PhoneMenu.tsx)
   const usageSpot = useSpot(), bellSpot = useSpot();
   const fresh = picked === FRESH;
@@ -119,7 +125,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
   }, [narrow, shown === 'metrics']); // eslint-disable-line react-hooks/exhaustive-deps
 
   const value: ShapeValue = {
-    state, m, idea, view, setView, fresh,
+    state, m, idea, view, setView, fresh, chatSeen: shown === 'idea' && (!narrow || ideaAt === CHAT), picked: isPicked(picked, idea),
     // another idea's chat is another column's worth: it lands at its end, not at the last one's place
     pickIdea: id => { if (id !== idea?.id) keepIdea.forget(CHAT); setPicked(id); setView('idea'); setIdeaAt(CHAT); },
     newIdea: text => {
@@ -148,27 +154,20 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
   const stripCols = shown === 'project' ? kanban : [ideaCols[0], ideaCols[1], { ...ideaCols[2], glyph: trackGlyph }];
   const at = shown === 'project' ? projectAt : ideaAt, setAt = shown === 'project' ? setProjectAt : setIdeaAt;
   const keep = shown === 'project' ? keepProject : keepIdea;
-  const shift = motionFor('shift', reduce);
-  const tabs = (
-    <LayoutGroup id="ly1-tabs">
-      <nav role="tablist" aria-label="Board" className="flex h-full items-stretch gap-md">
-        {VIEWS.map(id => (
-          <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
-            className={'relative inline-flex items-center pt-px text-[13px]! leading-[20px]! font-medium! ' + (view === id ? 'text-[var(--color-text-default)]' : 'text-[var(--color-text-faint)]')}>
-            {VIEW_NAMES[id]}
-            {view === id && <motion.span layoutId="ly1-tab" transition={shift} className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-[var(--color-text-link)]" />}
-          </button>
-        ))}
-      </nav>
-    </LayoutGroup>
+  // the bar keeps Metrics alone (T634: Features | Project is the row under Your work, as on the phone, where Metrics is
+  // the menu's row): today's tab look, lit while it is open
+  const metricsTab = (
+    <button type="button" aria-current={view === 'metrics' ? 'page' : undefined} onClick={() => setView('metrics')} data-metrics-tab=""
+      className={'relative inline-flex h-full items-center pt-px text-[13px]! leading-[20px]! font-medium! ' + (view === 'metrics' ? 'text-[var(--color-text-default)]' : 'text-[var(--color-text-faint)] hover:text-[var(--color-text-default)]')}>
+      {VIEW_NAMES.metrics}
+      {view === 'metrics' && <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-[var(--color-text-link)]" />}
+    </button>
   );
   const metrics = <Guard where="Metrics" reset={state}><Metrics list={state.metrics ?? []} completed={state.completed} evals={state.evals} /></Guard>;
   // a pane that throws shows the board's Guard line in its place, under its own head; the other panes stay
   const column = ({ body, ...c }: ColumnSpec & { body: ReactNode }) => <Column key={c.title} {...c}><Guard where={c.title} reset={state}>{body}</Guard></Column>;
-  /** a pane of Idea view: the board's column, at the panes' shared height (shell.css) */
-  const pane = (name: string, c: ColumnSpec & { body: ReactNode }) => <div className="rm-pane min-w-0" data-pane={name}>{column(c)}</div>;
-  // the part an Idea <-> Project wipe is laid on: the panes right of the Ideas list, from their top edge (or the
-  // bar's, once they have scrolled under it) to the window's bottom
+  // the part a Features <-> Project wipe is laid on: the grid (the Features list with Features' panes, or the kanban),
+  // from its top edge (or the bar's, once it has scrolled under it) to the window's bottom
   const panesBox = (): Box | null => {
     const r = panes.current?.getBoundingClientRect();
     if (!r) return null;
@@ -183,11 +182,12 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
     const top = Math.max(r.top, switchRow.current?.getBoundingClientRect().bottom ?? 0, bar.current?.getBoundingClientRect().bottom ?? 0);
     return { top, left: 0, width: document.documentElement.clientWidth, height: Math.max(1, window.innerHeight - top) };
   };
-  // Idea | Project, full width, right above the pills and pinned with them. On Metrics (the menu's row) neither is
-  // chosen: it is the way back
+  // Features | Project. The phone's: full width, right above the pills and pinned with them. The desktop's (T634): a row
+  // under Your work, not pinned. On Metrics (the menu's row, or the bar's on the desktop) neither is chosen: it is the
+  // way back
   const viewSwitch = (
-    <div ref={switchRow} data-view-switch="" className="rm-switch sticky top-[calc(var(--rm-top)+var(--rm-bar))] z-[26] flex items-center bg-[var(--color-surface-canvas)] px-sm">
-      <SegmentedControl aria-label="View" fullWidth size="md" className="[&_[role=radio]]:h-11" value={view === 'metrics' ? '' : view} onChange={v => setView(v as ShapeView)}
+    <div ref={switchRow} data-view-switch="" className={narrow ? 'rm-switch sticky top-[calc(var(--rm-top)+var(--rm-bar))] z-[26] flex items-center bg-[var(--color-surface-canvas)] px-sm' : 'flex items-center px-lg pt-md'}>
+      <SegmentedControl aria-label="View" fullWidth={narrow} size="md" className={narrow ? '[&_[role=radio]]:h-11' : undefined} value={view === 'metrics' ? '' : view} onChange={v => setView(v as ShapeView)}
         options={[{ value: 'idea', label: VIEW_NAMES.idea }, { value: 'project', label: VIEW_NAMES.project }]} />
     </div>
   );
@@ -195,7 +195,8 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
 
   return (
     <ShapeContext.Provider value={value}>
-      {/* the phone: no text selection (iOS selects the nearest text when a hold misses), no callout */}
+      {/* the phone: no text selection (iOS selects the nearest text when a hold misses), no callout; a chat's words turn
+          it back on (T628, QuestionThread's TEXT) */}
       <div className={'flex min-h-[100dvh] flex-col' + (narrow ? ' select-none' : '')} style={narrow ? { WebkitUserSelect: 'none', WebkitTouchCallout: 'none' } : undefined}
         data-shape="" data-view={shown} data-want={view}>
         {narrow ? (
@@ -218,7 +219,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
         ) : (
           <header ref={bar} className="sticky top-0 z-30 flex h-[var(--rm-bar)] shrink-0 items-center gap-lg border-b border-[var(--color-border-subtle)] bg-[var(--color-surface-canvas)] px-md">
             {brand}
-            {tabs}
+            {metricsTab}
             <nav aria-label="Environments" className="ml-auto flex items-center gap-md">
               {state.environments.map(e => <a key={e.url} href={e.url} target="_blank" rel="noreferrer" className="text-[13px]! leading-[20px]! text-[var(--color-text-faint)] hover:text-[var(--color-text-default)]">{e.name}</a>)}
             </nav>
@@ -230,12 +231,13 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
           <ProjectWipe phase={page.current ? vw.phase : 'idle'} ended={vw.ended} bar={() => bar.current} className="flex flex-1 flex-col">
             {shown === 'metrics' ? (
               <>
-                {narrow && viewSwitch}
+                {viewSwitch}
                 <main className={narrow ? 'fab-room px-sm pb-lg pt-xs' : 'px-lg py-md'}><div className="mx-auto max-w-5xl">{metrics}</div></main>
               </>
             ) : (
               <>
                 <section ref={work} aria-label="Your work" className={narrow ? 'px-sm pb-sm pt-xs' : 'px-lg pt-md'}><WorkBox>{stack}</WorkBox></section>
+                {!narrow && viewSwitch}
                 {narrow ? (
                   <>
                     {viewSwitch}
@@ -244,7 +246,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
                     <ProjectWipe phase={page.current ? 'idle' : vw.phase} ended={vw.ended} area={stripBox} className="flex flex-1 flex-col">
                       <div ref={panes} className="flex flex-1 flex-col">
                         <ColumnStrip key={shown} label="Columns" className="flex flex-1 flex-col" current={at} onCurrentChange={setAt}
-                          pillsClassName="sticky top-[calc(var(--rm-top)+var(--rm-bar)+var(--rm-switch))] z-20 border-b border-[var(--color-border-subtle)] px-sm pb-sm pt-1"
+                          pillsClassName="sticky top-[calc(var(--rm-top)+var(--rm-bar)+var(--rm-switch))] z-20 border-b border-[var(--color-border-subtle)] px-sm pb-sm pt-xs"
                           columns={stripCols.map(({ body, ...c }) => ({
                             // Where it is has nothing to count (pill() keeps a hidden head count for today's Ideas,
                             // D-T406count); Ideas' count is the board's amber while an Active idea waits on the designer
@@ -255,22 +257,26 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
                     </ProjectWipe>
                   </>
                 ) : (
-                  <main ref={grid} className="rm-shell fab-room grid items-start gap-sm px-lg pb-lg pt-md" data-shell={shown} style={{ gridTemplateColumns: '220px minmax(0, 1fr)' }}>
-                    {/* the Ideas list: in both views, in the same place; never in a wipe */}
-                    {pane('ideas', ideasPane)}
-                    <ProjectWipe phase={page.current ? 'idle' : vw.phase} ended={vw.ended} area={panesBox} className="grid min-w-0 self-stretch">
-                      {/* as tall as the row (the list when it is the tall one): the room the pinned chat travels in */}
-                      <div ref={panes} className="grid items-start gap-sm"
-                        style={{ gridTemplateColumns: shown === 'project' ? 'repeat(4, minmax(0, 1fr))' : 'clamp(300px, calc(100% - 440px), 380px) minmax(0, 1fr)' }}>
-                        {shown === 'project' ? kanban.map(column) : (
-                          // another idea picked: its chat and its track swap in with levain's contentIn, as the Ideas
-                          // rail's contents do; none on the wipe-in (the panes are first drawn under its mask)
-                          <AnimatePresence initial={false}>
-                            <motion.div key={'chat ' + (idea?.id ?? '')} className="rm-pane min-w-0" data-pane="chat" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={contentIn}>{column(ideaCols[1])}</motion.div>
-                            <motion.div key={'track ' + (idea?.id ?? '')} className="rm-pane min-w-0" data-pane="track" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={contentIn}>{column(ideaCols[2])}</motion.div>
-                          </AnimatePresence>
-                        )}
-                      </div>
+                  <main ref={grid} className="rm-shell fab-room px-lg pb-lg pt-md" data-shell={shown}>
+                    {/* the wipe's part: the whole grid. The Features list is Features view's alone (T634: Project is the
+                        kanban, full width), so it wipes with the panes beside it */}
+                    <ProjectWipe phase={page.current ? 'idle' : vw.phase} ended={vw.ended} area={panesBox} className="grid min-w-0">
+                      {shown === 'project' ? (
+                        <div ref={panes} className="grid items-start gap-sm" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>{kanban.map(column)}</div>
+                      ) : (
+                        <div ref={panes} className="grid items-start gap-sm" style={{ gridTemplateColumns: `${ideasTrack(ideasW)} minmax(0, 1fr)` }}>
+                          <div className="rm-pane relative min-w-0" data-pane="ideas">{column(ideasPane)}<IdeasEdge width={ideasW} onWidth={setIdeasW} /></div>
+                          {/* as tall as the row (the list when it is the tall one): the room the pinned chat travels in */}
+                          <div className="grid items-start gap-sm self-stretch" style={{ gridTemplateColumns: 'clamp(300px, calc(100% - 440px), 380px) minmax(0, 1fr)' }}>
+                            {/* another idea picked: its chat and its track swap in with levain's contentIn, as the Ideas
+                                rail's contents do; none on the wipe-in (the panes are first drawn under its mask) */}
+                            <AnimatePresence initial={false}>
+                              <motion.div key={'chat ' + (idea?.id ?? '')} className="rm-pane min-w-0" data-pane="chat" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={contentIn}>{column(ideaCols[1])}</motion.div>
+                              <motion.div key={'track ' + (idea?.id ?? '')} className="rm-pane min-w-0" data-pane="track" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={contentIn}>{column(ideaCols[2])}</motion.div>
+                            </AnimatePresence>
+                          </div>
+                        </div>
+                      )}
                     </ProjectWipe>
                   </main>
                 )}
