@@ -29,7 +29,7 @@ import type { Item } from '../../items';
 import { DeployActions } from '../../Release';
 import { day } from '../../time';
 import { Chevron, Collapse, useCollapsed, type ColumnSpec } from '../columns';
-import { agentOf, CardLine, KanbanFace, StartedFace, StatusLine, useStatusLine, type Agent } from '../faces';
+import { agentOf, CardLine, JOIN, KanbanFace, StartedFace, StatusLine, useStatusLine, type Agent } from '../faces';
 import { LandingLine } from '../PmLog';
 import { StatusIcon } from '../status';
 import { ThinkingMark } from '../ThinkingMark';
@@ -149,7 +149,7 @@ export function useHolder(code: string | undefined, state: Pick<BoardState, 'hol
 
 /** The holder's words in a line's parts: the words cut with an ellipsis, the age kept whole at the end. */
 export const HolderWords = ({ w }: { w: NonNullable<ReturnType<typeof useHolder>> }) => (
-  <><span className="status-lead">{w.lead}</span>{w.age && <span className="status-age">{w.sep + w.age}</span>}</>
+  <><span className="status-lead">{w.lead}{w.age && JOIN}</span>{w.age && <span className="status-age">{w.sep.trimStart() + w.age}</span>}</>
 );
 
 /** The card's second line (T570): who has it now and for how long ("eng2 building · 12 min", "PM reviewing · 5 min"),
@@ -229,7 +229,7 @@ function YouLine({ id }: { id: string }) {
   const line = useStatusLine({ code: id }, state);
   const item = waitsOn(m.items, id);
   const lead = line?.lead ?? 'Waiting on you', text = line?.text ?? lead;
-  const inside = <><StatusIcon status="you" decorative /><span className="status-lead">{lead}</span>{line?.age && <span className="status-age">{' · ' + line.age}</span>}</>;
+  const inside = <><StatusIcon status="you" decorative /><span className="status-lead">{lead}{line?.age && JOIN}</span>{line?.age && <span className="status-age">{'· ' + line.age}</span>}</>;
   return item
     ? <button type="button" className="status-line kb-you-line" data-you-line={item.kind} data-status-line="you" title={text} onClick={e => { e.stopPropagation(); open(item); }}>{inside}</button>
     : <p className="status-line kb-you-line" data-you-line="" data-status-line="you" title={text}>{inside}</p>;

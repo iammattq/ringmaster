@@ -112,7 +112,7 @@ const idCode = (id: string) => /^(?:[A-Z]+-)?([A-Z]{1,4}\d+)([a-z]*)/.exec(id);
  * an idea (`cardIdea`); else the code its id carries, or a code its title leads with, that is a card with an idea, or
  * an idea itself ("L-T520", "T520 · Light fades", "D-Q715colour"): a run and a decide about an idea carry no origins.
  * A code inside the title's sentence names nothing (T560): "Should bridges fade like T520?" is about the bridges.
- * None: a quick fix.
+ * None: a quick task.
  */
 export function itemIdea(state: Pick<BoardState, 'cardIdea' | 'ideas'>, it: { id: string; title?: string; origins?: Origin[] }): string | undefined {
   const ideas = new Set((state.ideas ?? []).map(i => i.id));
@@ -124,7 +124,7 @@ export function itemIdea(state: Pick<BoardState, 'cardIdea' | 'ideas'>, it: { id
   }
   return undefined;
 }
-/** The release Cut (core/release.mjs cutRun): the whole release's, so it names no idea and isn't a quick fix. */
+/** The release Cut (core/release.mjs cutRun): the whole release's, so it names no idea and isn't a quick task. */
 export const isCut = (it: { kind: string; id: string }) => it.kind === 'run' && it.id.startsWith('R-cut-');
 /** A slot's idea: an item's, or a pair's look's, else its decide's. */
 export const slotIdea = (state: Pick<BoardState, 'cardIdea' | 'ideas'>, s: Slot) =>
@@ -133,7 +133,7 @@ export const slotIdea = (state: Pick<BoardState, 'cardIdea' | 'ideas'>, s: Slot)
 const stopPress = (e: Event) => e.stopPropagation();
 const ownPress = (el: HTMLElement | null) => { el?.addEventListener('pointerdown', stopPress); };
 
-/** An item's idea as its chip (IdeaChip: a tap shows that idea), "quick fix" with none, nothing for the release Cut;
+/** An item's idea as its chip (IdeaChip: a tap shows that idea), "quick task" with none, nothing for the release Cut;
  *  and nothing on the board without the new shape. `meta`: off a card's top line, where the chip's look has to be given. */
 export function ItemIdea({ it, meta }: { it: Item; meta?: boolean }) {
   const shape = useContext(ShapeContext);
@@ -157,7 +157,7 @@ const inShape = () => typeof document !== 'undefined' && typeof document.querySe
 
 export function itemMarkers(it: Item): StatusMarker[] {
   const m: StatusMarker[] = [];
-  // its idea, first (T539): the chip, or "quick fix"
+  // its idea, first (T539): the chip, or "quick task"
   if (inShape() && !isCut(it)) m.push({ label: <ItemIdea it={it} meta /> });
   if (isSample(it.kind === 'decide' ? it.d : it.kind === 'look' ? it.l : it.r)) m.push(SAMPLE);
   if (it.kind === 'decide' && it.d.blocks) m.push({ label: 'blocks ' + it.d.blocks, tone: 'accent', title: 'Blocks ' + it.d.blocks });

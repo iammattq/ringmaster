@@ -28,7 +28,7 @@ const draw = (el: unknown, v: ShapeValue) => act(async () => root.render(createE
 
 describe("a stage's ring is what is true of its own items", () => {
   it("the sample's four ideas", () => {
-    expect(glyphs(of("Q712"))).toEqual(["done", "done", "idle", "done", "done", "you", "todo"]);
+    expect(glyphs(of("Q712"))).toEqual(["done", "done", "done", "done", "done", "you", "todo"]);
     expect(glyphs(of("Q715"))).toEqual(["done", "todo", "done", "idle", "active", "todo", "todo"]);
     // its fix is built and waits on its review: Build is here, and still
     expect(glyphs(of("Q705"))).toEqual(["done", "todo", "done", "done", "idle", "todo", "done"]);
@@ -81,9 +81,9 @@ describe("the track", () => {
   it("always seven stages; an item's words and live line; needs you; every item a button", async () => {
     await draw(createElement(Track), value(of("Q712")));
     expect([...host.querySelectorAll("[data-stage]")].map(s => `${s.getAttribute("data-stage")}:${s.getAttribute("data-glyph")}`))
-      .toEqual(["Talk:done", "Review:done", "Concept:idle", "Cards:done", "Build:done", "In review:you", "Done:todo"]);
+      .toEqual(["Talk:done", "Review:done", "Concept:done", "Cards:done", "Build:done", "In review:you", "Done:todo"]);
     const rows = [...host.querySelectorAll("[data-track-item]")];
-    expect(rows.map(r => r.getAttribute("title"))).toEqual(["This chat · 7 messages", "Fable review · done · $0.84", "light-fading.md · draft",
+    expect(rows.map(r => r.getAttribute("title"))).toEqual(["This chat · 7 messages", "Fable review · done · $0.84", "light-fading.md · saved",
       "T520 · Light fades 10% per tile", "T520 · built by eng2 · 22 min", "T520 · your look · waiting on you"]);
     expect(rows.every(r => r.tagName === "BUTTON")).toBe(true);
     expect([...host.querySelectorAll(".track-you")].map(e => e.closest("[data-stage]")?.getAttribute("data-stage"))).toEqual(["In review"]);

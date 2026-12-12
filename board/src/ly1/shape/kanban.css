@@ -9,7 +9,7 @@
 .rmb .kb-meta .kb-num { display: inline-flex; flex: none; align-items: center; overflow: visible; }
 .rmb .kb-meta .right { flex: 0 1 auto; min-width: 0; gap: 0.375rem; align-items: center; margin-left: auto; overflow-x: clip; }
 .rmb .kb-meta .right > * { flex: none; }
-/* what gives way: the idea's chip (down to its bulb) or "quick fix" (to nothing); the version is never cut */
+/* what gives way: the idea's chip (down to its bulb) or "quick task" (to nothing); the version is never cut */
 .rmb .kb-meta .right > .cat[data-idea] { position: relative; flex: 0 1000 auto; min-width: 1.75rem; overflow-x: clip; text-overflow: ellipsis; white-space: nowrap; }
 .rmb .kb-meta .right > .idea-none { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rmb .kb-meta .idea-none { font-size: var(--rm-2xs); }
@@ -21,24 +21,24 @@
 @media (min-width: 641px) and (max-width: 1279px) {
   .rmb .card:has(.kb-meta) { padding: 0.625rem; }
   .rmb .kb-group { padding: 0.25rem; }
-  /* the heads stay on one line each, in line with one another: a title too long for its column is cut, never wrapped */
   [data-shape] [data-column-head] { gap: 0.25rem; }
-  [data-shape] [data-column-head] h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* the card's one line takes two there, as the prototype's does, rather than cut to a stub ("Wait… · 4 h 50 min"):
      its words then its age, cut only past the second line */
   .rmb .card:has(.kb-meta) .status-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
   .rmb .card:has(.kb-meta) .status-line .status-lead { overflow: visible; }
   .rmb .card:has(.kb-meta) .status-line .status-age { white-space: normal; }
-  .rmb .card:has(.kb-meta) .kb-you-line .ic { display: inline-block; vertical-align: -0.125em; margin-right: 0.25rem; }
 }
 @media (min-width: 641px) and (max-width: 1099px) {
   /* a 170 px column's head: its glyph, title, count and action need more than its 146 px; the words a size down */
   [data-shape] [data-column-head], [data-shape] [data-column-head] h2 { font-size: var(--rm-2xs); }
 }
 /* a card still too narrow for its number, its idea and its version together: the version goes whole rather than show
-   as a clipped stub, so the number and the idea (or "quick fix") stay readable; the card's dialog has it */
+   as a clipped stub, so the number and the idea (or "quick task") stay readable; the card's dialog has it */
 .rmb .kb-meta { container-type: inline-size; }
 @container (max-width: 8.5rem) { .rmb .kb-meta .right > .ver { display: none; } }
+/* the heads stay on one line each, in line with one another, at every width (T564: a 170 px column at 1440 wrapped
+   "In progress"): a title too long for its column is cut with an ellipsis, never wrapped */
+[data-shape] [data-column-head] h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* a head's count stays on one line ("2 / 4") when the column is at its narrowest */
 .rmb [data-column-head] .count { white-space: nowrap; flex: none; }
 /* the title: the board's 16 medium, three lines at most (its whole words are its tooltip and its dialog's) */
@@ -47,16 +47,29 @@
 /* ---- the PM's strip in a quarter-width column: its head's parts (state and time, context, cost; the harness; Watch)
    don't fit one line, so the harness and Watch go to a second rather than run over the cost ---- */
 .rmb .kb-strip .pm-head { flex-wrap: wrap; row-gap: 0; }
+/* its lines take two each, as the phone's do (T564: "Started T…" and "Asked the …" at 1024): they break between words,
+   so a line still too long ends on a whole word and its ellipsis; the whole line is its tooltip (PmLog's title) */
+.rmb .kb-strip .pm-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 .rmb .kb-strip:empty { display: none; }
 
 /* ---- a card waiting on the designer (D-amber: text, glyph and a 1 px edge, never a fill): the edge, and its line, a
    button that opens the look or decide ---- */
 .rmb .kb-you > .card { box-shadow: inset 0 0 0 1px var(--rm-amber); }
-.rmb .kb-you-line { position: relative; align-items: center; gap: 0.25rem; width: 100%; padding: 0; border: 0; background: none; font-family: inherit; color: var(--rm-amber); text-align: left; }
+/* one gap only before the age, whether the lead is cut or not (T559): the age carries its own " · ", so the line's
+   flex gap is the glyph's margin, not a gap between every part */
+.rmb .kb-you-line { position: relative; align-items: center; width: 100%; padding: 0; border: 0; background: none; font-family: inherit; color: var(--rm-amber); text-align: left; }
 .rmb button.kb-you-line { cursor: pointer; border-radius: var(--radius-sm, 0.25rem); outline: none; }
 .rmb button.kb-you-line:focus-visible { box-shadow: 0 0 0 2px var(--color-border-focus); }
 @media (hover: hover) { .rmb button.kb-you-line:hover .status-lead { text-decoration: underline; text-underline-offset: 2px; } }
-.rmb .kb-you-line .ic { flex: none; }
+.rmb .kb-you-line .ic { flex: none; margin-right: 0.25rem; }
+/* the amber line reads whole at every width (T564: "Look · waiting on y…" at 1440): it takes a second line, as the status
+   line does under 1280, rather than cut its words; the age stays whole (glued to the last word by the join), and only
+   past the second line is it cut. The line is a .status-line too, so the narrow block's overflow-wrap: anywhere reaches it
+   under 1280: this rule, after it at the same weight, takes the break back to between words (T599) */
+.rmb .card:has(.kb-meta) .kb-you-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; overflow-wrap: normal; }
+.rmb .card:has(.kb-meta) .kb-you-line .status-lead { overflow: visible; }
+.rmb .card:has(.kb-meta) .kb-you-line .status-age { white-space: nowrap; }
+.rmb .card:has(.kb-meta) .kb-you-line .ic { display: inline-block; vertical-align: -0.125em; }
 
 /* ---- Done's groups: a 1 px dashed subtle edge and the card's radius; the head (the version in semibold and its
    pill, the version pill's look), then its button or its line, then its cards ---- */
@@ -103,7 +116,7 @@ html:not(.dark) .rmb .kb-pill { border-color: var(--color-border-default); }
 .rmb .kb-holder-top .status-lead { color: var(--color-text-default); font-weight: 500; }
 .rmb .kb-holder-top[data-red], .rmb .kb-holder-top[data-red] .status-lead { color: var(--rm-red); }
 .rmb .story { display: flex; flex-direction: column; border-top: 1px solid var(--color-border-subtle); }
-.rmb .story-line { display: grid; grid-template-columns: 6.5rem 1fr; gap: 0.75rem; padding: 0.5rem 0; border-bottom: 1px solid var(--color-border-subtle); font-size: var(--rm-xs); line-height: 1.5; }
+.rmb .story-line { display: grid; grid-template-columns: 8rem 1fr; gap: 0.75rem; padding: 0.5rem 0; border-bottom: 1px solid var(--color-border-subtle); font-size: var(--rm-xs); line-height: 1.5; }
 .rmb .story-time { color: var(--color-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rmb .story-text { min-width: 0; color: var(--color-text-default); overflow-wrap: anywhere; }
 @media (max-width: 640px) { .rmb .story-line { grid-template-columns: 1fr; gap: 0; } }

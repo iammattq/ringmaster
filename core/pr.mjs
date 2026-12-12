@@ -42,10 +42,14 @@
 // has a run to watch from), and a watch that gave up.
 //
 // Record: STATE/prs.json { <branch>: { number, url, head, codes, title, opened, state: open | merged | closed,
-// suite?: { head, state: running | green | red | unrun, at, log?, skipped?: "concept" (D-T508save: no run), rerun?: { files, results, code, green } }, checks?: { state, failed, pending, at, head, passedAt?, failedAt? },
+// suite?: { head, state: running | green | red | unrun, at, log?, skipped?: "concept" (D-T508save: no run), rerun?: { files, results, code, green }, why?, firstUnrun?, retried?, ring?: { why, retried }, pid? }, checks?: { state, failed, pending, at, head, passedAt?, failedAt? },
 // findings?: { at, head, list: [{ id, kind?, file, line, severity, title, commit, older, outdated, at, url }] } } }
 // (`findings`: CodeRabbit's open ones, as the check-in last read them, T486: its unresolved threads, then the ones only in
 // its review bodies, `kind` "outside the diff" or "architecture"; cleared when the branch gets another PR).
+// (`suite.firstUnrun`: the why of the first not-run check at its head, kept through a restart at that head, so the check-in
+// rings it once per head; `retried`: when the check-in started it again for that, once per head, T543; `ring`: the not-run
+// check the PM is rung for, once per head: after its retry also didn't run, or at once when no retry is possible, T592;
+// `pid`: the background run's process, so a "running" record whose process is gone is stale, T592.)
 // `checks.head` is the head they were read on; `passedAt`, when they were first read passed on it (T387, checksRecord):
 // the watchdog's passed-PR alarm counts its 30 minutes from there (stuckPrItems).
 // Metrics: a `pr` event per PR opened, merged and closed (core/metrics-events.mjs).
@@ -63,7 +67,7 @@ import { branchNames, namesRefusal, optionsFor, repoKey } from "./pre-push.mjs";
 import { append, refused } from "./metrics-events.mjs";
 import { failedFiles } from "./flaky.mjs";
 import { conceptDiff, notesDiff, saveAt } from "./knowledge.mjs";
-import { runHeavy } from "./heavy.mjs";
+import { pcDown, runHeavy } from "./heavy.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = "ringmaster pr open <branch> [--codes T1,T2] [--title '<words>'] | review <branch> <file> | close <branch> [--why '<words>'] | status [<branch>]";
@@ -131,8 +135,10 @@ export function devOf(config = CONFIG, root = PROJECT) {
 }
 
 /** Runs gh; its stdout trimmed, or throws with its first line of complaint. */
+/** How long one of `pr open`'s gh calls may take before it's given up (ghOk). */
+export const GH_TIMEOUT_MS = 120_000;
 function ghOk(what, args) {
-  const r = spawnSync(gh(), args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000 });
+  const r = spawnSync(gh(), args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_TIMEOUT_MS });
   if (r.error) throw new Error(`gh ${what} failed (${r.error.message})`);
   if (r.status !== 0) throw new Error(`gh ${what} failed: ${(r.stderr || r.stdout || "").trim().split("\n")[0]}`);
   return r.stdout.trim();
@@ -270,10 +276,8 @@ export function open(branch, { codes: given, title, log = console.log } = {}) {
   const rec = setPr(branch, { number: pr.number, url: pr.url, repo: dev.repo, head: sha, codes, title: text.title, state: "open", ...openReset(was, pr.number, sha) });
   if (fresh) prEvent("opened", branch, rec);
 
-  // the suite on the PC at this head, unless one is running or passed there already
-  const s = rec.suite;
+  // the suite on the PC at this head, unless one is running or passed there already (startSuite checks it under the lock)
   if (doc) skipSuite(branch, sha, dev.repo, doc, log);
-  else if (s?.head === sha && (s.state === "running" || s.state === "green")) log(`suite: ${s.state === "green" ? "passed" : "running"} at this head already (${s.log})`);
   else startSuite(branch, sha, dev.repo, log);
   return readPrs()[branch];
 }
@@ -408,17 +412,67 @@ function skipSuite(branch, sha, repo, doc, log) {
   log(`suite: not run: ${branch} changes ${doc.file} only (${doc.by}); "${SUITE}" posted passed`);
 }
 
-/** Starts the PR's check on `sha` on the PC in the background and marks the PR's "Test suite" pending. */
+/** Whether a "running" suite record is still running (T592): its background run's process (`pid`) is alive. One with
+ *  no pid is live only for its first STALE_NO_PID_MS: between the mark and the spawn startSuite posts the pending status,
+ *  a gh call of up to GH_TIMEOUT_MS, so the window outlasts it (a gh hang never lets a second run claim the head); after
+ *  that, a run killed there (or one from before pids were kept) is stale, so `pr open` starts it again instead of
+ *  refusing forever. */
+export const STALE_NO_PID_MS = GH_TIMEOUT_MS + 60_000;
+export function suiteLive(s, now = Date.now()) {
+  if (s?.state !== "running") return false;
+  if (!s.pid) return now - Date.parse(s.at) < STALE_NO_PID_MS;
+  try { process.kill(s.pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+}
+
+/** Starts the PR's check on `sha` on the PC in the background and marks the PR's "Test suite" pending, unless one is
+ *  running (suiteLive) or passed at that head already: the check and the running mark in one locked step (T592), so a
+ *  `pr open` racing the check-in's retry starts one run, not two. Returns whether it started. A check that ended not
+ *  run at this head before keeps that on its new record (T543: `firstUnrun`, its why, and `retried`; T592: `ring`), so
+ *  the PM is rung once per head and the check-in retries it once per head, however often it is started again. */
 function startSuite(branch, sha, repo, log) {
   const id = Date.now().toString(36);
   const logFile = `${STATE}/pr-suite-${id}.log`;
-  postStatus(repo, sha, "pending", "the touched tests, running on the PC");
-  setPr(branch, { suite: { head: sha, state: "running", at: new Date().toISOString(), log: logFile } });
-  const out = fs.openSync(logFile, "w");
-  const env = harnessEnv();
-  spawn("node", [`${here}/pr.mjs`, "_suite", branch, sha], { detached: true, stdio: ["ignore", out, out], env, cwd: PROJECT }).unref();
+  let was = null, prev;
+  const rec = setPr(branch, (x) => {
+    prev = x?.suite;
+    const s = x?.suite?.head === sha ? x.suite : {};
+    if (s.state === "green" || suiteLive(s)) { was = s; return null; }
+    const keep = Object.fromEntries(["firstUnrun", "retried", "ring"].filter((k) => s[k]).map((k) => [k, s[k]]));
+    return { suite: { head: sha, state: "running", at: new Date().toISOString(), log: logFile, ...keep } };
+  });
+  if (!rec) { log(`suite: ${was?.state === "green" ? "passed" : "running"} at this head already (${was?.log})`); return false; }
+  let child;
+  try {
+    postStatus(repo, sha, "pending", "the touched tests, running on the PC");
+    const out = fs.openSync(logFile, "w");
+    child = spawn("node", [`${here}/pr.mjs`, "_suite", branch, sha], { detached: true, stdio: ["ignore", out, out], env: harnessEnv(), cwd: PROJECT });
+    child.unref();
+    fs.closeSync(out);
+  } catch (e) {
+    // nothing started (gh down, no log file): the record goes back to what it was, never a "running" with no run
+    setPr(branch, (x) => (x?.suite?.log === logFile ? { suite: prev } : null));
+    throw e;
+  }
+  if (child.pid) notePid(branch, logFile, child.pid);
   log(`suite: the touched tests started on the PC at ${sha.slice(0, 10)} (its output: ${logFile}); its result goes on the PR as "${SUITE}"`);
+  return true;
 }
+
+/** Records a started run's `pid` on its record (T592), while the record is still that run's (`logFile`) and running.
+ *  Never throws: prs.json locked (setPr's 10 s wait) is tried `tries` times, then logged. startSuite calls it after the
+ *  spawn, and the run itself as it starts (runSuite), so a write that failed here is made there. Returns whether written. */
+export function notePid(branch, logFile, pid, { set = setPr, tries = 3, log = (l) => console.error(l) } = {}) {
+  for (let i = 1; i <= tries; i++) {
+    try { set(branch, (x) => (x?.suite?.log === logFile && x.suite.state === "running" && x.suite.pid !== pid ? { suite: { ...x.suite, pid } } : null)); return true; }
+    catch (e) { if (i === tries) log(`pr suite: ${branch}'s run (pid ${pid}) wasn't recorded on its record (${e.message})`); }
+  }
+  return false;
+}
+
+/** Whether the check-in retries a not-run check by itself (T592): only with a PC set up (heavy's host: RINGMASTER_PC,
+ *  the project's heavy.pc, the machine's pc) and the check run there, not on the laptop (RINGMASTER_SUITE_ON); else the
+ *  PM is rung at once, with just `ringmaster pr open`. */
+export const retries = () => Boolean(process.env.RINGMASTER_PC || CONFIG.heavy?.pc || MACHINE.pc) && process.env.RINGMASTER_SUITE_ON !== "laptop";
 
 /** The most failed files a red PR suite reruns (T514): more is a real break, which stays red at once. */
 export const RERUN_MAX = 10;
@@ -427,7 +481,9 @@ export const RERUN_MAX = 10;
 export const RERUNS = () => `${STATE}/pr-reruns.jsonl`;
 
 /** The files a red PR suite reruns (T514): the failing test files its output names (core/flaky.mjs failedFiles), when
- *  it ended on a test failure (exit 1 to 123: not a lost link 76, a stop at the limit 124 and up, unrun 126/127) and
+ *  it ended on a test failure (exit 1 to 123: not 76, heavy's LOST_PC, its exit when the link to the PC dropped mid-job
+ *  (a run that lost it is unrun since T530, so a red 76 is the command's own, and still not a test failure); not a stop
+ *  at the limit 124 and up, nor unrun 126/127) and
  *  names 1 to RERUN_MAX of them; else none (no rerun). Also none when it failed some other way too: an Unhandled
  *  Errors section (vitest), a coverage threshold, or a summary counting other failed files than it names (a global
  *  teardown, --bail): rerunning the named files couldn't clear those. */
@@ -448,7 +504,8 @@ export function passedFiles(text) {
   return [...out];
 }
 /** Each rerun file's result (T514): a file passes only when the output shows it passed and doesn't name it failing,
- *  on exit 0 or a test failure (1 to 123, not 76); any other end fails them all. A file the rerun never ran (a runner
+ *  on exit 0 or a test failure (1 to 123, not 76: heavy's LOST_PC, the link to the PC dropped mid-job); any other end
+ *  fails them all. A file the rerun never ran (a runner
  *  that took it as some other argument, or passWithNoTests) isn't shown as passed, so it fails: never a wrong green. */
 export function rerunResults(files, text, code) {
   const ran = code === 0 || (Number.isInteger(code) && code > 0 && code < 124 && code !== 76);
@@ -469,6 +526,9 @@ export function rerunCmd(cmds, files) {
  *  reruns those files once, on their own (T514, D-pcload2): all passing makes the suite green; each rerun is logged
  *  (RERUNS). */
 async function runSuite(branch, sha) {
+  // this run's own pid on its record (T592), in case startSuite's write after the spawn didn't land
+  const mine = readPrs()[branch]?.suite;
+  if (mine?.head === sha && mine.state === "running") notePid(branch, mine.log, process.pid);
   const on = process.env.RINGMASTER_SUITE_ON || "pc";
   const { cmd, words } = checkAt(sha);
   console.log(`pr suite: ${branch} at ${sha.slice(0, 10)} runs ${words}${cmd ? `: ${cmd}` : ""}`);
@@ -501,20 +561,48 @@ async function runSuite(branch, sha) {
     else if (rr.state === "unrun") { state = "unrun"; why = `the rerun of its failed files didn't run: ${rr.why}`; }
   }
   // the head check and the write in one locked step: a pr open at a newer head in between owns the record
-  const rec = setPr(branch, (x) => (x?.suite?.head === sha ? { suite: { ...x.suite, state, ended: new Date().toISOString(), code: r.code, ...(state === "unrun" && why ? { why } : {}), ...(rerun ? { rerun } : {}) } } : null));
+  // T543: the first not-run at this head is kept (`firstUnrun`); the check-in retries it once. T592: the PM is rung
+  // (`ring`, once per head) when the retry didn't run either, or at once when there's no retry (retries())
+  const rec = setPr(branch, (x) => {
+    if (x?.suite?.head !== sha) return null;
+    const unrun = state === "unrun", ring = unrun && !x.suite.ring && (x.suite.retried || !retries());
+    return { suite: { ...x.suite, state, ended: new Date().toISOString(), code: r.code, ...(unrun && why ? { why } : {}), ...(unrun && !x.suite.firstUnrun ? { firstUnrun: why ?? "the PC was down" } : {}),
+      ...(ring ? { ring: { why: why ?? "the PC was down", retried: Boolean(x.suite.retried) } } : {}), ...(rerun ? { rerun } : {}) } };
+  });
   if (!rec) { console.log(`pr suite: ${branch} moved on; this run at ${sha.slice(0, 10)} (${state}) is left out`); return; }
   const mins = Math.round((Date.now() - t0) / 60000);
   const n = rerun?.files.length;
   try {
     if (state === "green") postStatus(rec.repo, sha, "success", cmd ? `${words}: passed on the PC in ${mins} min` + (rerun ? `, ${n} failed file${n > 1 ? "s" : ""} passing on a rerun` : "") : "no touched tests; the landing queue runs the whole suite");
     else if (state === "red") postStatus(rec.repo, sha, "failure", `failed on the PC (exit ${r.code})${rerun ? ", and on a rerun of its failed files" : ""}: ${rec.suite.log}`);
-    else postStatus(rec.repo, sha, "pending", `not run: ${why ?? "the PC was down"}; rerun ringmaster pr open`.slice(0, 140));
+    else postStatus(rec.repo, sha, "pending", `not run: ${why ?? "the PC was down"}; ${rec.suite.retried || !retries() ? "rerun ringmaster pr open" : `it reruns by itself ${pcDown() ? "once the PC answers" : "at the next check-in"}, or ringmaster pr open`}`.slice(0, 140));
   } catch (e) { console.error(`pr suite: the status wasn't posted (${e.message})`); }
   console.log(`pr suite: ${branch} at ${sha.slice(0, 10)}: ${state}`);
   // the checks as GitHub has them, for the board, watched to their end; an unrun suite stays pending: one read, no wait
   // RINGMASTER_PR_NO_WATCH (the tests whose own steps start the landing queue): that one read only, nobody asked
   const ended = await watchChecks(branch, sha, process.env.RINGMASTER_PR_NO_WATCH ? { limit: 0, ask: false } : state === "unrun" ? { limit: 0 } : {});
   if (ended) console.log(`pr suite: ${branch}'s checks ${ended === "pass" ? "passed" : "failed"}: the PM's check-in is asked for now`);
+}
+
+/** The open PRs whose check ended not run at their head (T543: the PC down, a rerun that didn't start) and wasn't
+ *  retried there: each started again (startSuite), once per head, while the PC answers (`down`: heavy's pcDown, which
+ *  the watchdog's probe clears within a tick of the PC answering), and only where a retry is possible (retries(), T592).
+ *  The check-in calls it. The retry is claimed on the record before it starts, so a start that fails (gh down) is never
+ *  tried again at that head: the PM is rung for it then, with `ringmaster pr open` (T592). Returns the branches retried. */
+export function retryUnrun({ down = pcDown(), log = console.log } = {}) {
+  if (down || !retries()) return [];
+  const out = [];
+  for (const [b, r] of Object.entries(readPrs())) {
+    if (r.state !== "open" || !r.number || !r.repo || r.suite?.state !== "unrun" || r.suite.head !== r.head || r.suite.retried) continue;
+    const claimed = setPr(b, (x) => (x?.suite?.state === "unrun" && x.suite.head === r.head && !x.suite.retried ? { suite: { ...x.suite, retried: new Date().toISOString() } } : null));
+    if (!claimed) continue;
+    try { if (startSuite(b, r.head, r.repo, log)) { out.push(b); log(`suite: ${b}'s check didn't run at ${r.head.slice(0, 10)} (${r.suite.why ?? "the PC was down"}); the PC answers, so it runs again, once`); } }
+    catch (e) {
+      console.error(`pr suite: ${b}'s not-run check wasn't started again (${e.message}); ringmaster pr open ${b}`);
+      setPr(b, (x) => (x?.suite?.head === r.head && x.suite.state === "unrun" && !x.suite.ring ? { suite: { ...x.suite, ring: { why: `its retry couldn't start (${e.message})`, retried: true } } } : null));
+    }
+  }
+  return out;
 }
 
 /** The check-in asked for now (the checks watcher's): { at, why }. The doorbell (doorbell/hooks/routine.ts checkinDue;
@@ -582,7 +670,9 @@ export function pollChecks(ghBin = gh(), { start = Date.now() - process.uptime()
     let f = r.findings;
     if (Date.now() - start < budget) try { const got = findings(r.repo, r.number, ghBin, ms); f = { at: new Date().toISOString(), ...got }; setPr(b, { findings: f }); } catch {}
     // the head the checks ran on (T387): a new head passing after an earlier one passed is a new result
-    out[b] = { pr: r.number, url: r.url, head: r.head, state: c.state, failed: c.failed.map(f => f.name),
+    // the not-run check at this head the PM is rung for (T543, T592: after its retry, or with no retry): once per head
+    const unrun = r.suite?.head && r.suite.head === r.head && r.suite.ring ? { unrun: { head: r.head, why: r.suite.ring.why, retried: Boolean(r.suite.ring.retried) } } : {};
+    out[b] = { pr: r.number, url: r.url, head: r.head, state: c.state, failed: c.failed.map(f => f.name), ...unrun,
       ...(f ? { findings: f.list.map(x => ({ id: x.id, text: findingLine(x) })) } : {}) };
   }
   return out;

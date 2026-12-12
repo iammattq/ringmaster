@@ -28,6 +28,10 @@ export const studyName = (id: string) => (id.startsWith('study:') ? id.slice(6) 
 /** The number a row and a chat head show: a study's id is its page's name, so it shows as Study. */
 export const ideaNumber = (id: string) => (studyName(id) ? 'Study' : id);
 
+/** The dialog's title (T576): it follows the choice, as the button does (Park, Drop, Close), and names a study a study. */
+export const parkTitle = (how: ParkHow, id: string, drop = false) =>
+  `${drop || how === 'no' ? 'Drop' : how === 'decided' ? 'Close' : 'Park'} this ${studyName(id) ? 'study' : 'idea'}`;
+
 /** What Park sends for this idea: Decided is the Brainstorm's Close with conclusion; a study's No is its own Drop. */
 export const parkAction = (id: string, how: ParkHow, reason: string): BoardAction =>
   how === 'decided' ? { kind: 'brainstorm-close', id, text: reason }
@@ -67,8 +71,9 @@ export function ParkDialog({ idea, open, onClose, drop = false }: { idea: Idea; 
   const [sending, setSending] = useState(false);
   const q = idea.from === 'brainstorm' ? state.questions.find(x => x.id === idea.id) : undefined;
   // only a Brainstorm has a session to write the summary; a Decided one writes its conclusion instead, and a Parked
-  // one was summarized when it was parked (Drop offers no box, so it sends none)
-  const canSummarize = !!q && how !== 'decided' && !drop;
+  // one was summarized when it was parked (Drop offers no box, so it sends none). A No is a drop: no model picks it up
+  // from a summary, so the box is Later's alone (T558)
+  const canSummarize = !!q && how === 'later' && !drop;
   const decides = !drop && canDecide(state, idea);
   const words = how === 'decided' ? conclusion ?? q?.conclusion?.text ?? '' : reason;
   const line = words.replace(/\s+/g, ' ').trim();
@@ -86,10 +91,10 @@ export function ParkDialog({ idea, open, onClose, drop = false }: { idea: Idea; 
     setError(null); setReason(''); setConclusion(null);
     onClose();
   };
-  const title = drop ? 'Drop this idea' : 'Park this idea';
+  const title = parkTitle(how, idea.id, drop);
   const options = [{ value: 'later', label: 'Later (Parked)' }, { value: 'no', label: 'No (Done, dropped)' }, ...(decides ? [{ value: 'decided', label: 'Decided (Done)' }] : [])];
   return (
-    <StatusCardDialog id={(drop ? 'drop-' : 'park-') + idea.id} open={open} onClose={onClose} number={idea.id.replace(/^study:/, '')} title={title} width={decides ? '34rem' : '30rem'}>
+    <StatusCardDialog id={(drop ? 'drop-' : 'park-') + idea.id} open={open} onClose={onClose} number={ideaNumber(idea.id)} title={title} width={decides ? '34rem' : '30rem'}>
       <DialogBody className="flex flex-col gap-sm" data-park-dialog={drop ? 'drop' : 'park'} aria-label={title}>
         <p className="type-body-sm m-0" data-park-words={how}>{WORDS[how]}</p>
         {!drop && (

@@ -28,6 +28,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { autoPlan, cutRun, releaseState } from "../../../core/release.mjs";
 import { holdersFor } from "../../../core/board/holder.mjs";
+import { statusLine } from "../../../core/board/status-line.mjs";
 
 const here = (f) => fileURLToPath(new URL(f, import.meta.url));
 const base = JSON.parse(fs.readFileSync(here("./state.json"), "utf8"));
@@ -49,7 +50,12 @@ function board(name, o) {
   const releases = releaseState(lines, tags, plan, "/srv/" + name);
   const people = o.people ?? [];
   const watch = { at: ago(1), people: Object.fromEntries(people.map(p => [p.who.split(" ")[0], { state: "active", lastSeen: ago(1), alive: true }])), runs: [], agents: [], builds: 0 };
-  const progress = o.progress ?? { stages: {}, started: [], members: {} }, hp = o.holderParts ?? {};
+  const hp = o.holderParts ?? {}, given = o.progress ?? { stages: {}, started: [], members: {} };
+  // the done reports' times and the looks' are in the state's facts too, as the real board's progress has them (T559),
+  // so the cards' status lines carry their ages
+  const progress = { ...given, facts: { ...given.facts, ...hp.facts } };
+  // In review's lines as the real board writes them (core/board/ideas.mjs): each card's status line, its age with it
+  const inReview = (o.inReview ?? []).map(c => { const l = statusLine({ code: c.id }, { progress, next: o.next ?? [] }, Date.parse(NOW)); return l ? { ...c, line: l.text.replace(/\u00a0/g, " ") } : c; });
   return {
     pool: 4, recordedAt: NOW, at: NOW,
     project: { name, root: "/fixture-" + name },
@@ -70,10 +76,10 @@ function board(name, o) {
     },
     releases, pmLog: o.pmLog ?? [],
     progress,
-    holders: holdersFor({ ...hp, progress: { ...progress, facts: { ...progress.facts, ...hp.facts } }, watch }),
+    holders: holdersFor({ ...hp, progress, watch }),
     stories: o.stories ?? {},
     categories: { list: base.categories.list, of: {}, open: [] },
-    ideas: o.ideas ?? [], cardIdea: o.cardIdea ?? {}, itemIdea: o.itemIdea ?? {}, inReview: o.inReview ?? [], doneGroups: o.doneGroups ?? [],
+    ideas: o.ideas ?? [], cardIdea: o.cardIdea ?? {}, itemIdea: o.itemIdea ?? {}, inReview, doneGroups: o.doneGroups ?? [],
     ideaParts: { marks: o.marks ?? {} },
   };
 }
@@ -141,7 +147,7 @@ const proto = {
       track: {
         Talk: [{ text: "This chat", line: "7 messages" }],
         Review: [{ text: "Fable review", line: "done · $0.84", open: open("review", "Q712-R1") }],
-        Concept: [{ text: "light-fading.md", line: "draft", open: open("concept", "Q712-C1") }],
+        Concept: [{ text: "light-fading.md", line: "saved", open: open("concept", "Q712-C1") }],
         Cards: [{ text: "T520 · Light fades 10% per tile", open: open("card", "T520") }],
         Build: [{ text: "T520", line: "built by eng2 · 22 min", open: open("card", "T520") }],
         "In review": [{ text: "T520 · your look", line: "waiting on you", open: open("look", "L-T520"), you: true }],
@@ -194,7 +200,8 @@ const proto = {
     { id: "Q712", at: ago(1400), brainstorm: true, tasks: ["T520"], text: "Pools feel pointless. On short routes I just wire the mixer straight to the source.",
       answer: { at: ago(1399), text: "Nothing makes distance cost anything. Fading light over long wires is the only option that adds a rule rather than a number." },
       reviews: [{ id: "Q712-R1", at: ago(1384), cap: 4, answer: { at: ago(1380), text: REVIEW, model: "claude-fable-5-2", cost: 0.84, ms: 214000 } }],
-      concepts: [{ id: "Q712-C1", at: ago(1372), slug: "light-fading", draft: { at: ago(1370), text: CONCEPT_FILES["light-fading"] } }] },
+      // saved, as its event says (T573): a saved concept is its event, so the chat offers no Save above it
+      concepts: [saved("Q712-C1", "light-fading", 1372)] },
     { id: "Q715", at: ago(320), brainstorm: true, tasks: ["T522", "T523"], text: "When a mixer stalls I can't tell why.",
       answer: { at: ago(319), text: "Two parts: show which input ran dry, and stall gently instead of stopping dead." }, concepts: [saved("Q715-C1", "mixers", 302)] },
     { id: "Q705", at: ago(7200), brainstorm: true, tasks: ["T510"], text: "Pools are hard to spot from far away.",
@@ -246,7 +253,7 @@ const proto = {
   // T570: T514 and T519 reported done 8 and 14 minutes ago, T520's look was asked 20 minutes ago, T517 is in the landing
   // round (its suite 4 minutes in, about 9)
   holderParts: {
-    facts: { T514: { doneAt: ago(8) }, T519: { doneAt: ago(14) }, T520: { item: { kind: "look", at: ago(20) } } },
+    facts: { T514: { doneAt: ago(8) }, T519: { doneAt: ago(14) }, T520: { item: { kind: "look", at: ago(20) } }, T517: { doneAt: ago(30), at: ago(12) } },
     landing: { state: "running", cards: ["T517"], at: ago(4), about: 9 * 60 },
   },
   stories: {
@@ -335,6 +342,7 @@ write("ideas-many.json", board("ideas-many", {
     stages: Object.fromEntries([...queued.map(c => [c.id, { stage: "queued" }]), ...build.map((c, k) => [c.id, { stage: "building", who: who(k) }]), ...review.map((c, k) => [c.id, { stage: k % 5 === 0 ? "you" : "review", who: who(k) }])]),
     started: [...build, ...review].map((c, k) => ({ id: c.id, text: c.text, at: ago(900 - k) })),
     members: Object.fromEntries([0, 1, 2, 3].map(m => ["eng" + (m + 1), [...build, ...review].filter((_, k) => k % 4 === m).map(c => c.id)])),
+    facts: Object.fromEntries(review.map((c, k) => [c.id, k % 5 === 0 ? { item: { kind: "look", at: ago(10 + k) } } : { doneAt: ago(5 + k * 3) }])),
   },
   inReview: review.map((c, k) => ({ id: c.id, text: c.text, who: who(k), line: ["Look · waiting on you", "Reviewer reading · round 1", "Tests on the PC · 212 of 640", "Merging · rebased on main", "Reviewer reading · round 3"][k % 5], ...(k % 5 === 0 ? { you: true } : {}) })),
   doneGroups: [
@@ -387,11 +395,12 @@ write("ideas-many.json", board("ideas-many", {
     [say("Q920", 63, "The hum, not saved", "Wires hum, pitch by strength.", { concepts: [concept("Q920", 20, { save: { slug: "wire-hum", at: ago(10), error: "knowledge/wire-hum.md changed on main since this draft. Open it and save again." } })] }), {}],
     [say("Q919", 64, "The hum, being written", "Wires hum, pitch by strength.", { concepts: [{ id: "Q919-C1", at: ago(1), writing: true }] }), {}],
     [say("Q910", 8 * 1440, "Co-op mode", "Two players on one grid needs netcode first: shared wires, one clock.",
-      { thread: [{ id: "Q911", at: ago(8 * 1440 - 20), followUp: "Q910", brainstorm: true, text: "Park it until then.", answer: { at: ago(8 * 1440 - 19), text: "Parked. The summary is in co-op.md." } }] }),
-      { state: "parked", reason: "waits for netcode", doc: "knowledge/co-op.md", shelved: [{ id: "T530", text: "Second cursor" }] }],
+      { thread: [{ id: "Q911", at: ago(8 * 1440 - 20), followUp: "Q910", brainstorm: true, text: "Park it until then.", answer: { at: ago(8 * 1440 - 21), text: "Parked. The summary is in co-op.md." } }] }),
+      // its Park as the live board has it (core/board/ideas.mjs): the event, after the turn that asked for it (T558)
+      { state: "parked", reason: "waits for netcode", doc: "knowledge/co-op.md", shelved: [{ id: "T530", text: "Second cursor" }], events: [{ at: ago(8 * 1440 - 22), text: "Parked: waits for netcode" }] }],
     [say("Q909", 9 * 1440, "Pools store light", "A pool fills while light passes and gives it back when the wire runs dry."), { state: "done", release: "v0.35.0", doc: "knowledge/pools.md",
       events: [{ at: ago(9 * 1440 - 60), text: "T501 queued", open: open("card", "T501") }, { at: ago(9 * 1440 - 600), text: "T501 shipped in v0.35.0", open: open("card", "T501") }] }],
-    [say("Q908", 6 * 1440, "Day/night cycle", "It would halve what the player can read at night."), { state: "done", dropped: true, reason: "too slow to read" }],
+    [say("Q908", 6 * 1440, "Day/night cycle", "It would halve what the player can read at night."), { state: "done", dropped: true, reason: "too slow to read", events: [{ at: ago(6 * 1440 - 30), text: "Dropped: too slow to read" }] }],
   ];
   // only an Active idea has a badge
   const quiet = ({ badge, ...i }) => (i.state === "active" ? { ...i, badge } : i);

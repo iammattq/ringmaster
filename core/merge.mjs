@@ -132,6 +132,15 @@ const TRAILER = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>";
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 class Stop extends Error {}
+/** The starts of the refusals `_ff` (landBatch) gives for the main checkout's own state, which the PM can clear (T582):
+ *  cleanCheckout's guard lines and the checkout not on main. core/suite.mjs's notLanded rings them with the checkout's
+ *  advice (checkoutRefusal); the refusals below are built from these, so a rewording here moves both. */
+const DIRTY = "guard: the main checkout has ", IN_WAY = "guard: the merge changes files that have local changes in the main checkout", NOT_MAIN = "land: the main checkout is on ";
+export const CHECKOUT_REFUSALS = [DIRTY, IN_WAY, NOT_MAIN];
+/** The checkout on another branch: suite.mjs's ring says to check out main, not to clean files (T591). */
+export const NOT_MAIN_REFUSAL = NOT_MAIN;
+/** Whether `why` (a Stop's message) is a refusal for the main checkout's state (CHECKOUT_REFUSALS). */
+export function checkoutRefusal(why) { return CHECKOUT_REFUSALS.some(p => String(why ?? "").startsWith(p)); }
 /** A queued card not ready to land yet (T517, --check): its PR's checks still run. Exit 4. */
 class Held extends Stop {}
 /** A tested batch that can't land as tested (T517, _ff): main moved to other code, or a card changed: it runs again. Exit 3. */
@@ -156,10 +165,10 @@ const tryGit = (...a) => { try { return git(...a); } catch { return ""; } };
  */
 function cleanCheckout(ref) {
   // a merge in progress would make git merge fail, and aborting it (reset --merge) deletes files staged as new
-  if (tryGit("rev-parse", "-q", "--verify", "MERGE_HEAD")) throw new Stop(`guard: the main checkout has a merge in progress (MERGE_HEAD ${tryGit("rev-parse", "--short=10", "MERGE_HEAD")}): finish it or abort it by hand, then merge again`);
+  if (tryGit("rev-parse", "-q", "--verify", "MERGE_HEAD")) throw new Stop(`${DIRTY}a merge in progress (MERGE_HEAD ${tryGit("rev-parse", "--short=10", "MERGE_HEAD")}): finish it or abort it by hand, then merge again`);
   // git merge won't run over staged changes, the data folder's included
   const staged = git("diff", "--cached", "--name-only", "-z").split("\0").filter(Boolean);
-  if (staged.length) throw new Stop(`guard: the main checkout has staged changes, which git merge won't run over: ${staged.slice(0, 5).join(", ")}${staged.length > 5 ? ` and ${staged.length - 5} more` : ""}; commit or unstage them, then merge again`);
+  if (staged.length) throw new Stop(`${DIRTY}staged changes, which git merge won't run over: ${staged.slice(0, 5).join(", ")}${staged.length > 5 ? ` and ${staged.length - 5} more` : ""}; commit or unstage them, then merge again`);
   // untrimmed: an entry starts with its status's space; its paths are from the repo's top folder
   const out = execFileSync("git", ["-C", PROJECT, "status", "--porcelain", "-z", "--untracked-files=no"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).split("\0").filter(Boolean);
   const real = (f) => { try { return fs.realpathSync(f); } catch { return f; } };
@@ -174,7 +183,7 @@ function cleanCheckout(ref) {
     if (files.every(inData)) board++;
     else other.push(files[0]);
   }
-  if (other.length) throw new Stop(`guard: the main checkout has uncommitted changes to tracked files: ${other.slice(0, 5).join(", ")}${other.length > 5 ? ` and ${other.length - 5} more` : ""}`);
+  if (other.length) throw new Stop(`${DIRTY}uncommitted changes to tracked files: ${other.slice(0, 5).join(", ")}${other.length > 5 ? ` and ${other.length - 5} more` : ""}`);
   // the files the merge changes (from the merge base), against the local ones: edited, or untracked on disk
   // a branch with no merge base with main (an orphan) fails here: a plain refusal, never a stack trace (T505 round 2)
   let diff;
@@ -183,7 +192,7 @@ function cleanCheckout(ref) {
   const changes = new Set(diff.split("\0").filter(Boolean));
   const local = execFileSync("git", ["-C", PROJECT, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).split("\0").filter(Boolean);
   const inWay = local.map(e => e.slice(3)).filter(f => changes.has(f));
-  if (inWay.length) throw new Stop(`guard: the merge changes files that have local changes in the main checkout: ${inWay.slice(0, 5).join(", ")}${inWay.length > 5 ? ` and ${inWay.length - 5} more` : ""}; commit, move or discard them, then merge again`);
+  if (inWay.length) throw new Stop(`${IN_WAY}: ${inWay.slice(0, 5).join(", ")}${inWay.length > 5 ? ` and ${inWay.length - 5} more` : ""}; commit, move or discard them, then merge again`);
   return board ? `; ignoring ${board} changed board file${board === 1 ? "" : "s"} in ${rel}/` : "";
 }
 
@@ -815,7 +824,7 @@ export function landBatch(fp, branches, say = console.log) {
     return { ...h, sha: c.sha, msg: c.msg };
   });
   const on = tryGit("symbolic-ref", "--short", "HEAD");
-  if (on !== "main") throw new Stop(`land: the main checkout is on ${on || "a detached head"}, not main: nothing landed`);
+  if (on !== "main") throw new Stop(`${NOT_MAIN}${on || "a detached head"}, not main: nothing landed`);
   const { tip, merged, conflicts } = chain(git("rev-parse", "main"), ready);
   if (conflicts.length) throw new Again(`land: main moved, and ${conflicts.map(c => c.card.branch).join(", ")} now conflict${conflicts.length === 1 ? "s" : ""} with it: the batch runs again`);
   if (fingerprint(tip) !== fp) throw new Again(`land: main moved to other code since the run (not only board files): the batch runs again on it`);

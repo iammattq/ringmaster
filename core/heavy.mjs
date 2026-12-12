@@ -1316,7 +1316,7 @@ const LOCKFILES = ["pnpm-lock.yaml", "package-lock.json"];
 /**
  * A laptop job's own checkout of `commit` (T578): a detached worktree of `top` under the lock folder, named for this
  * process (a leftover of a killed heavy is removed by the next one, sweepTrees). Dependencies as the PC's checkout has
- * them, by the lockfiles in the root and one folder down: `top`'s node_modules linked where `top` has them and its
+ * them, by the lockfiles in the root and one folder down: `top`'s node_modules linked (linkMods: entry by entry, its own caches) where `top` has them and its
  * lockfile there is the commit's; where the lockfile differs, installed in the worktree (the config's `heavy.install`
  * at the root, else pnpm or npm by the lockfile), so the run never uses packages the commit didn't ask for. A folder
  * `top` has no node_modules for gets none (the laptop ran without them before). `out` (--out) inside the repo is
@@ -1347,10 +1347,10 @@ export function commitTree(top, commit, out = null, install = CONFIG.heavy?.inst
     // so it installs here, whole, never linked from the checkout
     if (isWorkspace(dir)) {
       const lock = LOCKFILES.find((f) => fs.existsSync(path.join(dir, f)));
-      if (install || lock) {
-        console.error(`ringmaster heavy: installing at ${commit.slice(0, 10)} (a workspace: its packages link to each other)`);
-        sh(install || byLock(lock), ".");
-      }
+      // neither (T582): it would run with no node_modules at all, a false red; not run, saying why
+      if (!install && !lock) throw new Error(`${commit.slice(0, 10)} is a workspace with no lockfile (${LOCKFILES.join(", ")}) and the config has no heavy.install, so it can't be installed in the laptop's worktree`);
+      console.error(`ringmaster heavy: installing at ${commit.slice(0, 10)} (a workspace: its packages link to each other)`);
+      sh(install || byLock(lock), ".");
     } else {
       const dirs = ["."];
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) if (e.isDirectory() && e.name !== ".git" && e.name !== "node_modules") dirs.push(e.name);
@@ -1370,7 +1370,7 @@ export function commitTree(top, commit, out = null, install = CONFIG.heavy?.inst
         sh(install, ".");
       } else {
         for (const p of plan) {
-          if (p.same) { fs.symlinkSync(p.mods, path.join(dir, p.d, "node_modules")); continue; }
+          if (p.same) { linkMods(p.mods, path.join(dir, p.d, "node_modules")); continue; }
           console.error(`ringmaster heavy: installing in ${p.d}/ (what the checkout installed isn't its lockfile at ${commit.slice(0, 10)})`);
           sh(byLock(p.lock), p.d);
         }
@@ -1380,26 +1380,90 @@ export function commitTree(top, commit, out = null, install = CONFIG.heavy?.inst
   // the same folder in the commit; its root when the folder isn't there (or isn't inside the checkout)
   return { dir, cwd: (from) => { const rel = path.relative(top, from), to = path.join(dir, rel); return rel && !rel.startsWith("..") && !path.isAbsolute(rel) && fs.existsSync(to) ? to : dir; }, done };
 }
+/** The checkout's node_modules for a worktree (T582): a folder of its own holding a link to each entry of `mods`, less
+ *  the tools' caches (.vite, .vite-temp, vitest's, .cache), so a run in the worktree caches beside its own code and
+ *  never reads or writes the checkout's. */
+export function linkMods(mods, to) {
+  fs.mkdirSync(to);
+  for (const n of fs.readdirSync(mods)) if (!isCache(n)) fs.symlinkSync(path.join(mods, n), path.join(to, n));
+}
+const isCache = (n) => /^\.(vite|vitest|cache)\b/.test(n);
+/** `env` for a run in the worktree `dir` of the checkout `top` (T582): each path in it (a value, or a part of a
+ *  :-separated list) at or under `top` points at the same place in `dir` when that's there (RINGMASTER_PROJECT, PWD,
+ *  node_modules/.bin on PATH), so nothing in the run reaches back into the checkout. A path to what the worktree
+ *  hasn't (an ignored data folder) stays. */
+export function pointEnv(env, top, dir) {
+  const tops = [...new Set([top, (() => { try { return fs.realpathSync(top); } catch { return top; } })()])];
+  const one = (p) => {
+    for (const t of tops) {
+      if (p !== t && !p.startsWith(t + "/")) continue;
+      const to = dir + p.slice(t.length);
+      return p === t || fs.existsSync(to) ? to : p;
+    }
+    return p;
+  };
+  const out = {};
+  for (const [k, v] of Object.entries(env)) out[k] = typeof v === "string" && tops.some(t => v.includes(t)) ? v.split(":").map(one).join(":") : v;
+  return out;
+}
 /** A pnpm workspace (pnpm-workspace.yaml naming packages) or an npm/yarn one (package.json "workspaces") at `dir`. */
 export function isWorkspace(dir) {
   try { if (/^packages\s*:/m.test(fs.readFileSync(path.join(dir, "pnpm-workspace.yaml"), "utf8"))) return true; } catch {}
   try { return !!JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).workspaces; } catch { return false; }
 }
 /** Whether the packages installed in `mods` are those of the lockfile at `lockPath` (review 1), by the install's own
- *  record: pnpm's node_modules/.pnpm/lock.yaml (a copy of the lockfile it installed), npm's node_modules/.package-lock.json
- *  (the lockfile's packages, less the root's). No record, or a different one: not. */
+ *  record: pnpm's node_modules/.pnpm/lock.yaml (a copy of the lockfile it installed, compared whole), npm's
+ *  node_modules/.package-lock.json. npm's isn't a copy (T582): it is the tree npm put in node_modules, with no root entry
+ *  and none for an optional package skipped on this machine, so it is compared package by package on what decides the
+ *  files installed: the same packages, each at the same version, integrity (its contents), resolved (its source: a git
+ *  dependency's commit) and link (a workspace link), less the lockfile's optional packages not installed. No record, or
+ *  a different one: not. A package the record lacks is fine only when npm would skip it here (T591 round 2): marked
+ *  optional or devOptional and its os, cpu or libc excluding this machine (skippedHere). devOptional alone isn't enough:
+ *  npm writes it for a dev dependency that is also an optional peer (typescript, @types/node), installed in every dev
+ *  install, so a branch adding one must reinstall. */
 export function installedIs(mods, lock, lockPath) {
   try {
     if (lock === "pnpm-lock.yaml") return fs.readFileSync(path.join(mods, ".pnpm/lock.yaml"), "utf8") === fs.readFileSync(lockPath, "utf8");
     const { "": _root, ...want } = JSON.parse(fs.readFileSync(lockPath, "utf8")).packages ?? {};
     const have = JSON.parse(fs.readFileSync(path.join(mods, ".package-lock.json"), "utf8")).packages ?? {};
-    return JSON.stringify(Object.keys(want).sort().map((k) => [k, want[k]?.version, want[k]?.integrity])) === JSON.stringify(Object.keys(have).sort().map((k) => [k, have[k]?.version, have[k]?.integrity]));
+    const of = (p) => JSON.stringify([p?.version, p?.integrity, p?.resolved, !!p?.link]);
+    return Object.keys(have).every((k) => k in want && of(want[k]) === of(have[k])) && Object.keys(want).every((k) => k in have || skippedHere(want[k]));
   } catch { return false; }
 }
+/** Whether npm skips the lockfile entry `p` on this machine: an optional (or devOptional) package whose os, cpu or libc
+ *  list excludes this platform, arch or C library, read as npm reads them (npm-install-checks): a list matches when it
+ *  names the value, is ["any"], or holds only "!" entries none of which names it; libc is checked on Linux only. */
+export function skippedHere(p, { platform = process.platform, arch = process.arch, libc = libcHere() } = {}) {
+  if (p?.optional !== true && p?.devOptional !== true) return false;
+  const fits = (value, list) => {
+    if (!Array.isArray(list) || !list.length || (list.length === 1 && list[0] === "any")) return true;
+    if (list.includes("!" + value)) return false;
+    return list.includes(value) || list.every((e) => e.startsWith("!"));
+  };
+  return !fits(platform, p.os) || !fits(arch, p.cpu) || (platform === "linux" && !fits(libc, p.libc));
+}
+/** This machine's C library as npm names it: glibc when node reports a glibc runtime, else musl (Linux only). */
+function libcHere() {
+  try { return process.report?.getReport?.().header?.glibcVersionRuntime ? "glibc" : "musl"; } catch { return "glibc"; }
+}
+/** Removes the worktree `dir` from the repository it belongs to (T582: the lock folder is every project's, so a swept
+ *  tree can be another project's; its .git file names that repository), else from `top`'s; then prunes that
+ *  repository's worktree entries, which drops only those whose folder is gone, never a live one. */
 function removeTree(top, dir) {
-  try { git(["worktree", "remove", "--force", dir], { cwd: top, stdio: ["ignore", "pipe", "pipe"] }); } catch {}
+  const owner = treeOwner(dir);
+  const g = (a) => { try { git(owner ? ["--git-dir", owner, ...a] : a, { cwd: top, stdio: ["ignore", "pipe", "pipe"] }); } catch {} };
+  g(["worktree", "remove", "--force", dir]);
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
-  try { git(["worktree", "prune"], { cwd: top, stdio: ["ignore", "pipe", "pipe"] }); } catch {}
+  g(["worktree", "prune"]);
+}
+/** The git folder of the repository that worktree `dir` belongs to, from its .git file ("gitdir: <repo's
+ *  git folder>/worktrees/<name>"); null when it can't be read. */
+export function treeOwner(dir) {
+  try {
+    const m = fs.readFileSync(path.join(dir, ".git"), "utf8").match(/^gitdir: (.+)$/m);
+    const wt = m && path.resolve(dir, m[1].trim());
+    return wt && path.basename(path.dirname(wt)) === "worktrees" ? path.dirname(path.dirname(wt)) : null;
+  } catch { return null; }
 }
 /** Removes the laptop worktrees (commitTree) whose heavy is gone: killed before its own cleanup ran. */
 export function sweepTrees(top) {
@@ -1423,7 +1487,9 @@ async function laptopRun(o, top = "") {
   }
   const cwd = wt?.cwd(process.cwd());
   let code;
-  try { code = await run(o.cmd[0], o.cmd.slice(1), { env: { ...process.env, HEAVY_MACHINE: "laptop", ...(cwd ? { PWD: cwd } : {}) }, ...(cwd ? { cwd } : {}) }); }
+  // in the worktree, paths in the env that name the checkout name the worktree (T582: RINGMASTER_PROJECT and the like)
+  const env = { ...(wt ? pointEnv(process.env, top, wt.dir) : process.env), HEAVY_MACHINE: "laptop", ...(cwd ? { PWD: cwd } : {}) };
+  try { code = await run(o.cmd[0], o.cmd.slice(1), { env, ...(cwd ? { cwd } : {}) }); }
   finally { wt?.done(); }
   if (lastEnd?.error) notRun(`the command couldn't start: ${lastEnd.error}`);
   else if (lastEnd?.sig) notRun(`the command was ended by ${lastEnd.sig}`, true);

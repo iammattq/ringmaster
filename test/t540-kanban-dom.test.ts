@@ -99,7 +99,7 @@ describe("In progress", () => {
     const t522 = col("In progress").querySelector('[data-card="T522"]') as HTMLElement;
     expect(t522.querySelector("[data-kanban-face]")).not.toBeNull();
     expect(t522.querySelector("button.cat")?.getAttribute("data-idea")).toBe("Q715");
-    expect(col("In progress").querySelector('[data-card="T516"]')?.textContent).toContain("quick fix");
+    expect(col("In progress").querySelector('[data-card="T516"]')?.textContent).toContain("quick task");
     await act(async () => t522.click());
     expect(members).toEqual(["eng1"]);
   });
@@ -186,6 +186,37 @@ describe("In review", () => {
     await draw(none);
     expect(col("In review").querySelector("[data-empty-line]")?.textContent).toBe(EMPTY.review);
     expect(col("In review").querySelector("[data-landing-strip]")).toBeNull();
+  });
+});
+
+describe("In review's lines and their ages (T559)", () => {
+  it("every In review card's status line ends in its age, as the real board's do (the fixture's facts carry the times)", async () => {
+    const state = sample();
+    for (const c of state.inReview) expect(c.line).toMatch(/ · \d+ (min|h|d)$/);
+    await draw(state);
+    for (const id of ["T514", "T519", "T517"]) {
+      const age = col("In review").querySelector(`[data-review-card="${id}"] [data-status-line] .status-age`);
+      expect(age?.textContent, id).toMatch(/^· \d/);
+    }
+  });
+  it("one gap before the age: the space is the words' last (a narrow no-break space a cut drops), the line has no flex gap (the glyph keeps a margin)", async () => {
+    const state = sample();
+    await draw(state);
+    const you = col("In review").querySelector('[data-review-card="T520"] [data-you-line]') as HTMLElement;
+    const [lead, age] = [you.querySelector(".status-lead")!, you.querySelector(".status-age")!];
+    expect(lead.textContent).toBe("Look · waiting on you\u202f");
+    expect(age.textContent).toMatch(/^· \d/);
+    // the holder's line joins the same way
+    const holder = col("In review").querySelector('[data-review-card="T514"] [data-holder]') as HTMLElement;
+    expect(holder.querySelector(".status-lead")!.textContent).toMatch(/\u202f$/);
+    expect(holder.querySelector(".status-age")!.textContent).toMatch(/^· \d/);
+    const css = fs.readFileSync(path.resolve("board/src/ly1/shape/kanban.css"), "utf8");
+    const rule = /\.rmb \.kb-you-line \{([^}]*)\}/.exec(css)![1];
+    expect(rule).not.toMatch(/(^|;)\s*gap\s*:/);
+    expect(/\.rmb \.kb-you-line \.ic \{([^}]*)\}/.exec(css)![1]).toMatch(/margin-right:\s*0\.25rem/);
+    // the age's own small lead (board.css), so a cut with no slack still has a gap
+    const board = fs.readFileSync(path.resolve("board/src/ly1/board.css"), "utf8");
+    expect(/\.rmb \.status-line \.status-age \{([^}]*)\}/.exec(board)![1]).toMatch(/padding-left:\s*0\.12em/);
   });
 });
 
@@ -303,19 +334,19 @@ describe("Queued and the columns together", () => {
     expect(dialog.getAttribute("data-done-dialog")).toBe(card.getAttribute("data-card"));
     expect(dialog.getAttribute("data-done-dialog")).toContain("@");
   });
-  it("Queued's face: the number and the chip (or quick fix), no category; Next up on the first ready card, a held card's reason", async () => {
+  it("Queued's face: the number and the chip (or quick task), no category; Next up on the first ready card, a held card's reason", async () => {
     const state = sample();
     const [t518, t523] = state.next;
     const face = async (props: S) => {
       await act(async () => root.render(createElement("div", { "data-face": "" }, createElement(TicketFace, { state, ...props } as never))));
       return host.querySelector("[data-face]") as HTMLElement;
     };
-    const quick = createElement("span", { className: "idea-none" }, "quick fix");
+    const quick = createElement("span", { className: "idea-none" }, "quick task");
     // the first ready card: "Next up"
     let f = await face({ t: t518, chip: quick, first: true, version: "v0.40.0" });
     expect(f.querySelector("[data-kanban-face]")).not.toBeNull();
     expect(f.textContent).toContain("T518");
-    expect(f.textContent).toContain("quick fix");
+    expect(f.textContent).toContain("quick task");
     expect(f.textContent).toContain("v0.40.0");
     expect(f.textContent).toContain("Next up");
     expect(f.textContent).toContain(t518.text);
@@ -352,12 +383,12 @@ describe("who has the card now (T570)", () => {
       T518: { kind: "pm", who: "PM", lead: "never drawn", at: ago(1) },
     };
     await draw(state);
-    expect(holder("T522")!.textContent!.replace(/\u00a0/g, " ")).toBe("eng1 building · 12 min");
+    expect(holder("T522")!.textContent!.replace(/[\u00a0\u202f]/g, " ")).toBe("eng1 building · 12 min");
     expect(holder("T522")!.hasAttribute("data-red")).toBe(false);
     expect(holder("T516")!.hasAttribute("data-red")).toBe(true);
-    expect(holder("T514")!.textContent!.replace(/\u00a0/g, " ")).toBe("PM reviewing · 25 min");
+    expect(holder("T514")!.textContent!.replace(/[\u00a0\u202f]/g, " ")).toBe("PM reviewing · 25 min");
     expect(holder("T514")!.hasAttribute("data-red")).toBe(true);
-    expect(holder("T519")!.textContent!.replace(/\u00a0/g, " ")).toBe("Landing · suite 4 of 9 min");
+    expect(holder("T519")!.textContent!.replace(/[\u00a0\u202f]/g, " ")).toBe("Landing · suite 4 of 9 min");
     // under T510's line, not in its place
     const t514 = host.querySelector('[data-card="T514"]')!;
     expect(t514.querySelectorAll(".status-line").length).toBe(2);
@@ -371,7 +402,7 @@ describe("who has the card now (T570)", () => {
     await draw(state);
     expect(holder("T514")!.hasAttribute("data-red")).toBe(false);
     await act(async () => { vi.setSystemTime(T + 6 * 60_000); vi.advanceTimersByTime(30_000); });
-    expect(holder("T514")!.textContent!.replace(/\u00a0/g, " ")).toBe("PM reviewing · 21 min");
+    expect(holder("T514")!.textContent!.replace(/[\u00a0\u202f]/g, " ")).toBe("PM reviewing · 21 min");
     expect(holder("T514")!.hasAttribute("data-red")).toBe(true);
   });
   it("a tap on it opens Watch on the card, not the card", async () => {

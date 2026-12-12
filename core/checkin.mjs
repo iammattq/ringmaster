@@ -14,7 +14,9 @@
 // and the held cards that can start (T125, `canStart`): one line each, kept in the snapshot so it rings once per state;
 // the asker's open asks to the PM (T339, asker-asks.jsonl: a line, which rings, per new ask the doorbell hasn't rung, T444),
 // and the open release PRs' checks (T309, `publishing`): a line, which rings, when they pass or fail; the same for the
-// open merge PRs on the dev repo (T321, `pulls`), with CodeRabbit's open findings on each (T486).
+// open merge PRs on the dev repo (T321, `pulls`), with CodeRabbit's open findings on each (T486), and a PR's own check that
+// didn't run (T543: started again once per head when the PC answers; T592: a line, which rings, once per head, after that
+// retry didn't run either, or at once when there's no retry: no PC set up, or the check run on the laptop).
 // A watched change (T374, D-T374) whose week is up is compared here (core/metrics.mjs, loaded only then), its result kept
 // as a `watch-result` event so it's shown once: a worse one is a line that rings ("watch: T374 back conflict: worse,
 // …"); better, same and too few go to the log only.
@@ -42,7 +44,7 @@ import { leadingCodes } from "./board/progress.mjs";
 import { addRun, isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { blockerDone, finishedCodes } from "./tiers.mjs";
 import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChecks } from "./publish.mjs";
-import { GH_CALL_MS, pollChecks } from "./pr.mjs";
+import { GH_CALL_MS, pollChecks, retryUnrun } from "./pr.mjs";
 import { kickLanding, reviveLanding, ringStuck } from "./suite.mjs";
 import { openAsks } from "./asker.mjs";
 import { dueWatches, readEvents } from "./metrics-events.mjs";
@@ -101,6 +103,9 @@ export function snapshot(now = Date.now()) {
  *  throws: the check-in goes on. */
 function pulled() {
   const pulls = pollChecks();
+  // a PR check that didn't run, run again once per head now that the PC answers (T543)
+  // its words to stderr: the check-in's lines are what changed, and the retry's own result rings as the checks do
+  try { retryUnrun({ log: (l) => console.error(`checkin: ${l}`) }); } catch (e) { console.error(`checkin: the not-run PR checks weren't retried (${e.message})`); }
   try { reviveLanding(); } catch (e) { console.error(`checkin: the landing queue's dead runner wasn't checked (${e.message})`); }
   try { kickLanding(); } catch (e) { console.error(`checkin: the landing queue's runner wasn't started (${e.message})`); }
   try { ringStuck(); } catch (e) { console.error(`checkin: the landing queue's stuck cards weren't checked (${e.message})`); }
@@ -404,6 +409,12 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
     if (was?.state === x.state && (!was.head || !x.head || was.head === x.head)) continue;
     if (x.state === "pass") out.push(`pr ${br}: PR #${x.pr}'s checks passed (${x.url}): it merges on the designer's answer`);
     if (x.state === "fail") out.push(`pr ${br}: PR #${x.pr}'s checks failed (${x.failed.join(", ")}; ${x.url}): back to its member`);
+  }
+  // a merge PR's own check that didn't run (T543: the PC down, its rerun not started): once per head, with the why and
+  // what to do; T592: only after the check-in's retry (pr.mjs retryUnrun) didn't run either, or with no retry possible
+  for (const [br, x] of Object.entries(b.pulls ?? {})) {
+    if (!x.unrun?.head || x.unrun.head === a.pulls?.[br]?.unrun?.head) continue;
+    out.push(`pr ${br}: PR #${x.pr}'s check didn't run at ${x.unrun.head.slice(0, 10)}${x.unrun.retried ? ", nor on the check-in's retry" : ""}: ${cut(x.unrun.why, 140)}; run it again: ringmaster pr open ${br}`);
   }
   // CodeRabbit's open findings the PM hasn't seen (T486; one project's PR #5 had two nobody read): one line per PR whose
   // findings grew since the last snapshot, naming each new one

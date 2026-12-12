@@ -37,6 +37,9 @@ function card(b: string, code: string, file: string, body = `${code}\n`) {
 const queue = (cards: object[]) => { fs.mkdirSync(state, { recursive: true }); fs.writeFileSync(state + "/held-merges.json", JSON.stringify(cards)); };
 const held = () => (fs.existsSync(state + "/held-merges.json") ? read(state + "/held-merges.json") : []);
 const landing = () => read(state + "/landing.json");
+const jsonl = () => (fs.existsSync(state + "/landing-rounds.jsonl") ? fs.readFileSync(state + "/landing-rounds.jsonl", "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)) : []);
+const rounds = () => jsonl().filter(l => l.kind === "round");
+const waits = () => jsonl().filter(l => l.kind === "wait");
 const ok = (h: { branch: string }) => ({ ok: true, sha: git("rev-parse", h.branch), msg: `Merge ${h.branch}` });
 /** A fake PC run: `red(files, commit)` says which test files fail at that commit (none: green). Records each call. */
 function pc(red: (commit: string, cmd: string) => string[] = () => []) {
@@ -296,19 +299,91 @@ describe("a round of the runner (T517 steps 2 to 5)", () => {
     const rings = bellText().trim().split("\n").filter(Boolean).map(l => JSON.parse(l));
     expect(rings).toHaveLength(1);
     expect(rings[0].text).toContain(`${S.heldName(a)}, ${S.heldName(b)} tested green but didn't land`);
-    expect(rings[0].text).toContain(why);
-    expect(rings[0].text).toContain("Clean or commit the files it names in the main checkout");
+    expect(rings[0].text).toContain(`the main checkout (${repo}) has uncommitted changes to tracked files: RELEASED, deno.lock. Clean or commit the files it names; `);
+    expect(rings[0].text.match(/main checkout/g)).toHaveLength(1); // said once (T591)
+    expect(rings[0].text).toContain("usually no new run. Nothing to send back.");
     expect(held().map((h: { branch: string }) => h.branch)).toEqual([a.branch, b.branch]);
     expect(held().some((h: { back?: object }) => h.back)).toBe(false);
-    // a different reason rings again
+    // T582: the same refusal on the second round is logged once too, and the cards wait on the checkout, already rung
+    expect(rounds().filter(l => l.outcome === "tested green but not landed")).toHaveLength(1);
+    expect(held().map((h: { waiting: object }) => h.waiting)).toEqual([expect.objectContaining({ on: "checkout", rung: true }), expect.objectContaining({ on: "checkout", rung: true })]);
+    expect(S.ringStuck(Date.now() + 10 * 3600_000)).toEqual([]);
+    // a different reason rings (and is logged) again; a guard line that says what to do gets no second advice, and no
+    // "merge again" (T582: the cards land by themselves)
     const other = "guard: the merge changes files that have local changes in the main checkout: docs/x.md; commit, move or discard them, then merge again";
     await S.round(quiet, { checkOf: ok, run, ff: () => ({ ok: false, why: other, again: false }) });
-    expect(bellText().trim().split("\n")).toHaveLength(2);
+    const second = bellText().trim().split("\n");
+    expect(second).toHaveLength(2);
+    const text = JSON.parse(second[1]).text;
+    expect(text).toContain(`local changes in the main checkout (${repo}): docs/x.md; commit, move or discard them; no need`);
+    expect(text.match(/main checkout/g)).toHaveLength(1); // said once (T591 item 4)
+    expect(text).toContain("no need to merge again: the cards stay queued and land on the next round, usually no new run. Nothing to send back.");
+    expect(text).not.toContain("Clean or commit");
+    expect(text).not.toMatch(/, then merge again/);
+    expect(rounds().filter(l => l.outcome === "tested green but not landed")).toHaveLength(2);
     // the cause gone: the next round lands both, still with no new run
     let landed: string[] = [];
     await S.round(quiet, { checkOf: ok, run, ff: (batch: { codes: string[] }[]) => { landed = batch.flatMap(x => x.codes); return { ok: true, landed }; } });
     expect(landed).toEqual(["T1", "T2"]);
     expect(calls).toHaveLength(1);
+    expect(waits().map(w => w.on)).toEqual(["pc", "pc", "checkout", "checkout", "landed", "landed"]);
+  });
+
+  it("a standing refusal and then a new run (main moved to other code): the cards wait on the run again, and on the laptop when the suite runs there (T582)", async () => {
+    const a = card(`a${n}`, "T1", "b1.txt");
+    queue([a]);
+    const { calls, run } = pc();
+    const why = "guard: the main checkout has uncommitted changes to tracked files: x.txt";
+    await S.round(quiet, { checkOf: ok, run, ff: () => ({ ok: false, why, again: false }) });
+    expect(held()[0].waiting).toMatchObject({ on: "checkout", rung: true });
+    commit("other.txt", "other\n", "main moves");
+    process.env.RINGMASTER_SUITE_ON = "laptop";
+    try { await S.round(quiet, { checkOf: ok, run, ff: () => ({ ok: false, why: "land: main moved", again: true }) }); }
+    finally { delete process.env.RINGMASTER_SUITE_ON; }
+    expect(calls).toHaveLength(2);
+    expect(held()[0].waiting).toEqual({ on: "laptop", since: expect.any(String) });
+    expect(waits().map(w => w.on)).toEqual(["pc", "checkout", "laptop"]);
+  });
+
+  it("a card waiting on a standing refusal that falls past the cap waits on the PC again, so a real stall still rings (T591 item 1)", async () => {
+    const a = card(`a${n}`, "T1", "b1.txt"), b = card(`b${n}`, "T2", "b2.txt");
+    queue([a, b]);
+    const { calls, run } = pc();
+    await S.round(quiet, { checkOf: ok, run, ff: () => ({ ok: false, why: "guard: the main checkout has uncommitted changes to tracked files: x.txt", again: false }) });
+    expect(held().map((h: { waiting: object }) => h.waiting)).toEqual([expect.objectContaining({ on: "checkout", rung: true }), expect.objectContaining({ on: "checkout", rung: true })]);
+    // the cap drops to one: T1 runs alone and lands; T2, past the cap, waits on the PC with a fresh, unrung wait
+    fs.writeFileSync(state + "/landing.json", JSON.stringify({ ...landing(), cap: 1 }));
+    await S.round(quiet, { checkOf: ok, run, ff: (batch: { codes: string[] }[]) => ({ ok: true, landed: batch.flatMap(x => x.codes) }) });
+    expect(calls).toHaveLength(2);
+    const t2 = () => held().find((h: { branch: string }) => h.branch === b.branch);
+    expect(t2().waiting).toEqual({ on: "pc", since: expect.any(String) });
+    expect(S.ringStuck(Date.now() + 2 * 3600_000).map((h: { branch: string }) => h.branch)).toContain(b.branch);
+  });
+
+  it("the checkout on another branch: the ring says to check out main, not to clean files, and names the main checkout once (T591 item 3)", async () => {
+    const a = card(`a${n}`, "T1", "b1.txt");
+    queue([a]);
+    const { run } = pc();
+    await S.round(quiet, { checkOf: ok, run, ff: () => ({ ok: false, why: "land: the main checkout is on dev, not main: nothing landed", again: false }) });
+    const text = JSON.parse(bellText().trim()).text;
+    expect(text).toContain(`${S.heldName(a)} tested green but didn't land: land: the main checkout (${repo}) is on dev, not main: nothing landed. Check out main there; the cards stay queued`);
+    expect(text).not.toContain("Clean or commit");
+    expect(text.match(/main checkout/g)).toHaveLength(1);
+    expect(held()[0].waiting).toMatchObject({ on: "checkout", rung: true });
+  });
+
+  it("checkoutRefusal (merge.mjs) knows each refusal _ff gives for the main checkout, and nothing else (T582)", async () => {
+    const { checkoutRefusal, CHECKOUT_REFUSALS } = await import("../core/merge.mjs");
+    expect(CHECKOUT_REFUSALS).toHaveLength(3);
+    for (const why of [
+      "guard: the main checkout has a merge in progress (MERGE_HEAD abc): finish it or abort it by hand, then merge again",
+      "guard: the main checkout has staged changes, which git merge won't run over: a; commit or unstage them, then merge again",
+      "guard: the main checkout has uncommitted changes to tracked files: a",
+      "guard: the merge changes files that have local changes in the main checkout: a; commit, move or discard them, then merge again",
+      "land: the main checkout is on dev, not main: nothing landed",
+    ]) expect(checkoutRefusal(why), why).toBe(true);
+    for (const why of ["exit null", "land: git merge --ff-only failed: x; nothing landed", "guard: x can't be compared with main (y): a branch with no history in common with main isn't merged. Nothing was merged", "land: main moved", undefined])
+      expect(checkoutRefusal(why), String(why)).toBe(false);
   });
 
   it("green but the landing itself failed (a timeout, a crash): rings 'landing failed', not the checkout's advice (T578 review 1)", async () => {

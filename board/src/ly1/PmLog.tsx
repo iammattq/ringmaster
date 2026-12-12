@@ -10,6 +10,7 @@
 // pinned under them as its own kind, CI queue, outside the 5 and with no age (its words carry the minutes): LandingLine,
 // its own component so the new shape's In review can show it (T540).
 import { RelativeTime } from '@levain/ui-react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Dot, Eye, GitMerge, Hourglass, ListOrdered, Play, Reply, Tag, Undo2, type LucideIcon } from 'lucide-react';
 import type { Harnesses, PmConfig, PmLogKind, PmLogLine, PmVitals } from '../../../core/types';
 import type { OnSwitchPm } from './PmHarnessPicker';
@@ -51,7 +52,7 @@ export function PmStrip({ log, now, since, landing, pm, pmConfig, harnesses, onO
             return (
               <li key={l.at + l.text} data-kind={l.kind}>
                 <span className="pm-kind" role="img" aria-label={word} title={word}><Icon aria-hidden size={14} /></span>
-                <span className="pm-text" title={l.text}>{l.text}</span>
+                <LineText text={l.text} />
                 {l.at && <span className="pm-age"><RelativeTime at={l.at} /></span>}
               </li>
             );
@@ -61,6 +62,52 @@ export function PmStrip({ log, now, since, landing, pm, pmConfig, harnesses, onO
       <LandingLine landing={landing} />
     </section>
   );
+}
+
+/**
+ * A PM line's words (T564). Where its box takes two lines (the kanban's strip, the phone: kanban.css, board.css), a line
+ * too long for them ends on its last whole word that fits, then an ellipsis, never part of a word or an id
+ * ("designer L…"); the whole line is its tooltip. A hidden copy of the box, as wide, finds that word; again when the box's
+ * width changes. A one-line box (nothing clamps it) keeps the CSS's own ellipsis.
+ */
+function LineText({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [shown, setShown] = useState(text);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => setShown(wholeWords(el, text));
+    fit();
+    if (typeof ResizeObserver === 'undefined') return;
+    let width = el.clientWidth;
+    const ro = new ResizeObserver(() => { if (el.clientWidth !== width) { width = el.clientWidth; fit(); } });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [text]);
+  return <span ref={ref} className="pm-text" title={text}>{shown}</span>;
+}
+
+/** The most whole words of `text` (and an ellipsis) that fit `el`'s box, tried in a hidden copy of it; the whole text
+ *  when it fits, or when not even its first word does (the CSS cuts that). */
+export function wholeWords(el: HTMLElement, text: string): string {
+  const width = el.clientWidth;
+  if (!width || !el.parentElement) return text;
+  const probe = el.cloneNode(false) as HTMLElement;
+  probe.removeAttribute('title');
+  probe.setAttribute('aria-hidden', 'true');
+  Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', pointerEvents: 'none', left: '0', top: '0', width: `${width}px`, flex: 'none' });
+  el.parentElement.appendChild(probe);
+  const fits = (t: string) => { probe.textContent = t; return probe.scrollHeight <= probe.clientHeight + 1; };
+  try {
+    if (fits(text)) return text;
+    const words = text.split(' ');
+    const cut = (n: number) => words.slice(0, n).join(' ').replace(/[\s,;:·—–-]+$/u, '') + '…';
+    let lo = 0, hi = words.length - 1;
+    while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (fits(cut(mid))) lo = mid; else hi = mid - 1; }
+    return lo ? cut(lo) : text;
+  } finally {
+    probe.remove();
+  }
 }
 
 /**

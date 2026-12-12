@@ -2,7 +2,7 @@
 // T62: the board never goes blank on the phone. At 402 px with touch, against the fixture server (fixture-server.mjs):
 //   - an unknown project's reply ({ ok: false, error }, a 404) neither blanks a fresh page nor the board shown when a
 //     switch lands on it: the cause found (an error reply stored as the state);
-//   - a column that throws (?throw=kanban-Queued, boundary.tsx) leaves its message, Reload and the error's first line; the
+//   - a card that throws (?throw=T7, a Queued card, boundary.tsx) leaves its column's message, Reload and the error's first line; the
 //     bar, Your work and the other columns stay; the error reaches /api/client-error with the page's version;
 //   - a new version while a dialog is open shows the note and waits; closed, the page reloads onto the new one;
 //   - a refused switch keeps the project shown: its address, its socket (a change still arrives), a note;
@@ -69,15 +69,15 @@ try {
     check('…and that push clears the "no such project" card', !(await pending()).split(' ').includes('error'), await pending());
     await shot('switch-unknown'); }
 
-  // a column that throws (T541: Queued, the column Project view opens on; ?throw=kanban-<title>, Kanban.tsx Body): its
-  // message; the rest stays
-  { await go('?throw=kanban-Queued');
+  // a card that throws (T576: T7, a Queued card, Queued being the column Project view opens on; ?throw=<id>, Board.tsx
+  // TapCard): its column's message; the rest stays
+  { await go('?throw=T7');
     // the startup page fades out over the board once its ring's loop ends (handoff.ts): the picture waits it out
     check('…the startup page leaves', await p.waitForSelector('#rm-startup', { state: 'detached', timeout: 10000 }).then(() => true, () => false), null);
-    const t = await notBlank('a throwing column');
+    const t = await notBlank('a throwing card');
     const guard = p.locator('[data-guard="Queued"]');
     check('…its column shows the message with Reload', (await guard.count()) === 1 && (await guard.innerText()).includes(GUARD) && (await guard.getByRole('button', { name: 'Reload' }).count()) === 1, await guard.count());
-    check('…and the error\'s first line', (await guard.count()) === 1 && (await guard.locator('[data-guard-error]').innerText()).includes('Forced render error on kanban-Queued'), null);
+    check('…and the error\'s first line', (await guard.count()) === 1 && (await guard.locator('[data-guard-error]').innerText()).includes('Forced render error on T7'), null);
     check('…the bar and Your work stay', t.includes('sample-app') && t.includes('Your work'), t.slice(0, 120));
     await shot('throwing-card');
     if (await p.getByRole('navigation', { name: 'Columns' }).count()) { await p.getByRole('navigation', { name: 'Columns' }).getByRole('button', { name: /^In progress/ }).first().click(); await pause(900); }
@@ -86,7 +86,7 @@ try {
     await pause(500);
     const sent = await (await api('/__fixture/client-errors')).json();
     const r = sent.find(e => e.kind === 'render' && e.where === 'Queued');
-    check('…the error reached /api/client-error with the page\'s version and the browser', !!r && /Forced render error on kanban-Queued/.test(r.message) && !!r.version && /t62-check/.test(r.ua ?? ''), sent);
+    check('…the error reached /api/client-error with the page\'s version and the browser', !!r && /Forced render error on T7/.test(r.message) && !!r.version && /t62-check/.test(r.ua ?? ''), sent);
   }
 
   // a new version while a dialog is open: the note, no reload; closed, the reload onto the new version

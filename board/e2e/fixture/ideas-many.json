@@ -6318,6 +6318,98 @@
     "T1069",
     "T1073"
    ]
+  },
+  "facts": {
+   "T1051": {
+    "item": {
+     "kind": "look",
+     "at": "2026-12-07T14:50:00.000Z"
+    }
+   },
+   "T1052": {
+    "doneAt": "2026-12-07T14:52:00.000Z"
+   },
+   "T1053": {
+    "doneAt": "2026-12-07T14:49:00.000Z"
+   },
+   "T1054": {
+    "doneAt": "2026-12-07T14:46:00.000Z"
+   },
+   "T1055": {
+    "doneAt": "2026-12-07T14:43:00.000Z"
+   },
+   "T1056": {
+    "item": {
+     "kind": "look",
+     "at": "2026-12-07T14:45:00.000Z"
+    }
+   },
+   "T1057": {
+    "doneAt": "2026-12-07T14:37:00.000Z"
+   },
+   "T1058": {
+    "doneAt": "2026-12-07T14:34:00.000Z"
+   },
+   "T1059": {
+    "doneAt": "2026-12-07T14:31:00.000Z"
+   },
+   "T1060": {
+    "doneAt": "2026-12-07T14:28:00.000Z"
+   },
+   "T1061": {
+    "item": {
+     "kind": "look",
+     "at": "2026-12-07T14:40:00.000Z"
+    }
+   },
+   "T1062": {
+    "doneAt": "2026-12-07T14:22:00.000Z"
+   },
+   "T1063": {
+    "doneAt": "2026-12-07T14:19:00.000Z"
+   },
+   "T1064": {
+    "doneAt": "2026-12-07T14:16:00.000Z"
+   },
+   "T1065": {
+    "doneAt": "2026-12-07T14:13:00.000Z"
+   },
+   "T1066": {
+    "item": {
+     "kind": "look",
+     "at": "2026-12-07T14:35:00.000Z"
+    }
+   },
+   "T1067": {
+    "doneAt": "2026-12-07T14:07:00.000Z"
+   },
+   "T1068": {
+    "doneAt": "2026-12-07T14:04:00.000Z"
+   },
+   "T1069": {
+    "doneAt": "2026-12-07T14:01:00.000Z"
+   },
+   "T1070": {
+    "doneAt": "2026-12-07T13:58:00.000Z"
+   },
+   "T1071": {
+    "item": {
+     "kind": "look",
+     "at": "2026-12-07T14:30:00.000Z"
+    }
+   },
+   "T1072": {
+    "doneAt": "2026-12-07T13:52:00.000Z"
+   },
+   "T1073": {
+    "doneAt": "2026-12-07T13:49:00.000Z"
+   },
+   "T1074": {
+    "doneAt": "2026-12-07T13:46:00.000Z"
+   },
+   "T1075": {
+    "doneAt": "2026-12-07T13:43:00.000Z"
+   }
   }
  },
  "holders": {
@@ -6474,166 +6566,171 @@
   "T1051": {
    "kind": "you",
    "who": "you",
-   "lead": "Waiting on you · look"
+   "lead": "Waiting on you · look",
+   "at": "2026-12-07T14:50:00.000Z"
   },
   "T1052": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:26:00.000Z",
+   "at": "2026-12-07T14:52:00.000Z",
    "late": 20
   },
   "T1053": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:27:00.000Z",
+   "at": "2026-12-07T14:49:00.000Z",
    "late": 20
   },
   "T1054": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:28:00.000Z",
+   "at": "2026-12-07T14:46:00.000Z",
    "late": 20
   },
   "T1055": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:29:00.000Z",
+   "at": "2026-12-07T14:43:00.000Z",
    "late": 20
   },
   "T1056": {
    "kind": "you",
    "who": "you",
-   "lead": "Waiting on you · look"
+   "lead": "Waiting on you · look",
+   "at": "2026-12-07T14:45:00.000Z"
   },
   "T1057": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:31:00.000Z",
+   "at": "2026-12-07T14:37:00.000Z",
    "late": 20
   },
   "T1058": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:32:00.000Z",
+   "at": "2026-12-07T14:34:00.000Z",
    "late": 20
   },
   "T1059": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:33:00.000Z",
+   "at": "2026-12-07T14:31:00.000Z",
    "late": 20
   },
   "T1060": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:34:00.000Z",
+   "at": "2026-12-07T14:28:00.000Z",
    "late": 20
   },
   "T1061": {
    "kind": "you",
    "who": "you",
-   "lead": "Waiting on you · look"
+   "lead": "Waiting on you · look",
+   "at": "2026-12-07T14:40:00.000Z"
   },
   "T1062": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:36:00.000Z",
+   "at": "2026-12-07T14:22:00.000Z",
    "late": 20
   },
   "T1063": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:37:00.000Z",
+   "at": "2026-12-07T14:19:00.000Z",
    "late": 20
   },
   "T1064": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:38:00.000Z",
+   "at": "2026-12-07T14:16:00.000Z",
    "late": 20
   },
   "T1065": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:39:00.000Z",
+   "at": "2026-12-07T14:13:00.000Z",
    "late": 20
   },
   "T1066": {
    "kind": "you",
    "who": "you",
-   "lead": "Waiting on you · look"
+   "lead": "Waiting on you · look",
+   "at": "2026-12-07T14:35:00.000Z"
   },
   "T1067": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:41:00.000Z",
+   "at": "2026-12-07T14:07:00.000Z",
    "late": 20
   },
   "T1068": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:42:00.000Z",
+   "at": "2026-12-07T14:04:00.000Z",
    "late": 20
   },
   "T1069": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:43:00.000Z",
+   "at": "2026-12-07T14:01:00.000Z",
    "late": 20
   },
   "T1070": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:44:00.000Z",
+   "at": "2026-12-07T13:58:00.000Z",
    "late": 20
   },
   "T1071": {
    "kind": "you",
    "who": "you",
-   "lead": "Waiting on you · look"
+   "lead": "Waiting on you · look",
+   "at": "2026-12-07T14:30:00.000Z"
   },
   "T1072": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:46:00.000Z",
+   "at": "2026-12-07T13:52:00.000Z",
    "late": 20
   },
   "T1073": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:47:00.000Z",
+   "at": "2026-12-07T13:49:00.000Z",
    "late": 20
   },
   "T1074": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:48:00.000Z",
+   "at": "2026-12-07T13:46:00.000Z",
    "late": 20
   },
   "T1075": {
    "kind": "pm",
    "who": "PM",
    "lead": "PM reviewing",
-   "at": "2026-12-07T00:49:00.000Z",
+   "at": "2026-12-07T13:43:00.000Z",
    "late": 20
   }
  },
@@ -11644,156 +11741,156 @@
    "id": "T1051",
    "text": "Prisms feel pointless on short routes: step 2",
    "who": "eng1",
-   "line": "Look · waiting on you",
+   "line": "Look · waiting on you · 10 min",
    "you": true
   },
   {
    "id": "T1052",
    "text": "Mirrors feel pointless on short routes: step 3",
    "who": "eng2",
-   "line": "Reviewer reading · round 1"
+   "line": "Waiting for review · 8 min"
   },
   {
    "id": "T1053",
    "text": "Filters feel pointless on short routes: step 4",
    "who": "eng3",
-   "line": "Tests on the PC · 212 of 640"
+   "line": "Waiting for review · 11 min"
   },
   {
    "id": "T1054",
    "text": "Gates feel pointless on short routes: step 1",
    "who": "eng4",
-   "line": "Merging · rebased on main"
+   "line": "Waiting for review · 14 min"
   },
   {
    "id": "T1055",
    "text": "Lenses feel pointless on short routes: step 2",
    "who": "eng1",
-   "line": "Reviewer reading · round 3"
+   "line": "Waiting for review · 17 min"
   },
   {
    "id": "T1056",
    "text": "Pools are hard to read at a glance: step 3",
    "who": "eng2",
-   "line": "Look · waiting on you",
+   "line": "Look · waiting on you · 15 min",
    "you": true
   },
   {
    "id": "T1057",
    "text": "Wires are hard to read at a glance: step 4",
    "who": "eng3",
-   "line": "Reviewer reading · round 1"
+   "line": "Waiting for review · 23 min"
   },
   {
    "id": "T1058",
    "text": "Mixers are hard to read at a glance: step 1",
    "who": "eng4",
-   "line": "Tests on the PC · 212 of 640"
+   "line": "Waiting for review · 26 min"
   },
   {
    "id": "T1059",
    "text": "Bridges are hard to read at a glance: step 2",
    "who": "eng1",
-   "line": "Merging · rebased on main"
+   "line": "Waiting for review · 29 min"
   },
   {
    "id": "T1060",
    "text": "Sources are hard to read at a glance: step 3",
    "who": "eng2",
-   "line": "Reviewer reading · round 3"
+   "line": "Waiting for review · 32 min"
   },
   {
    "id": "T1061",
    "text": "Prisms are hard to read at a glance: step 4",
    "who": "eng3",
-   "line": "Look · waiting on you",
+   "line": "Look · waiting on you · 20 min",
    "you": true
   },
   {
    "id": "T1062",
    "text": "Mirrors are hard to read at a glance: step 1",
    "who": "eng4",
-   "line": "Reviewer reading · round 1"
+   "line": "Waiting for review · 38 min"
   },
   {
    "id": "T1063",
    "text": "Filters are hard to read at a glance: step 2",
    "who": "eng1",
-   "line": "Tests on the PC · 212 of 640"
+   "line": "Waiting for review · 41 min"
   },
   {
    "id": "T1064",
    "text": "Gates are hard to read at a glance: step 3",
    "who": "eng2",
-   "line": "Merging · rebased on main"
+   "line": "Waiting for review · 44 min"
   },
   {
    "id": "T1065",
    "text": "Lenses are hard to read at a glance: step 4",
    "who": "eng3",
-   "line": "Reviewer reading · round 3"
+   "line": "Waiting for review · 47 min"
   },
   {
    "id": "T1066",
    "text": "Pools stall without saying why: step 1",
    "who": "eng4",
-   "line": "Look · waiting on you",
+   "line": "Look · waiting on you · 25 min",
    "you": true
   },
   {
    "id": "T1067",
    "text": "Wires stall without saying why: step 2",
    "who": "eng1",
-   "line": "Reviewer reading · round 1"
+   "line": "Waiting for review · 53 min"
   },
   {
    "id": "T1068",
    "text": "Mixers stall without saying why: step 3",
    "who": "eng2",
-   "line": "Tests on the PC · 212 of 640"
+   "line": "Waiting for review · 56 min"
   },
   {
    "id": "T1069",
    "text": "Bridges stall without saying why: step 4",
    "who": "eng3",
-   "line": "Merging · rebased on main"
+   "line": "Waiting for review · 59 min"
   },
   {
    "id": "T1070",
    "text": "Sources stall without saying why: step 1",
    "who": "eng4",
-   "line": "Reviewer reading · round 3"
+   "line": "Waiting for review · 1 h 2 min"
   },
   {
    "id": "T1071",
    "text": "Prisms stall without saying why: step 2",
    "who": "eng1",
-   "line": "Look · waiting on you",
+   "line": "Look · waiting on you · 30 min",
    "you": true
   },
   {
    "id": "T1072",
    "text": "Mirrors stall without saying why: step 3",
    "who": "eng2",
-   "line": "Reviewer reading · round 1"
+   "line": "Waiting for review · 1 h 8 min"
   },
   {
    "id": "T1073",
    "text": "Filters stall without saying why: step 4",
    "who": "eng3",
-   "line": "Tests on the PC · 212 of 640"
+   "line": "Waiting for review · 1 h 11 min"
   },
   {
    "id": "T1074",
    "text": "Gates stall without saying why: step 1",
    "who": "eng4",
-   "line": "Merging · rebased on main"
+   "line": "Waiting for review · 1 h 14 min"
   },
   {
    "id": "T1075",
    "text": "Lenses stall without saying why: step 2",
    "who": "eng1",
-   "line": "Reviewer reading · round 3"
+   "line": "Waiting for review · 1 h 17 min"
   }
  ],
  "doneGroups": [

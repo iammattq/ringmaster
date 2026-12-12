@@ -49,6 +49,10 @@ const pDialog = (kind, idea) => async p => {
 // its view switch and its two strips' tabs. A frame's `phone` drives it at 402; one with none keeps the desktop's there
 const ppView = v => async p => { await p.click(v === 'idea' ? '#vIdea' : '#vProj'); await pause(900); };
 const ppTab = (strip, name) => async p => { await p.locator(`[data-strip="${strip}"] button`).filter({ hasText: new RegExp(`^${name}`) }).first().click(); await pause(900); };
+// (T573) the phone prototype's columns a frame's 402 half shows: it draws no dialogs, so a dialog's half is the screen
+// the dialog opens from (Your work's pile, the chat's Park, the track's item, Done's Release…)
+const ppIdeaCol = name => async p => { await ppView('idea')(p); await ppTab('ideaStrip', name)(p); };
+const ppProjCol = name => async p => { await ppView('project')(p); await ppTab('projStrip', name)(p); };
 
 // --- the board's side -------------------------------------------------------------------------------------------
 /** How long a view's wipe takes, out and in (ProjectWipe's WIPE_MS twice), with room. */
@@ -94,6 +98,10 @@ const phone = p => (p.viewportSize()?.width ?? 1440) < 500;
 const bTrack = async (p, pane = '[data-pane="track"]') => { if (phone(p)) await p.locator('[role="tab"], [role="tablist"] button, nav button').filter({ hasText: /^Where it is/ }).first().click(); await p.waitForSelector(pane);
   // the phone's strip has come to rest on the column: its pane's left edge at the screen's
   if (phone(p)) await p.waitForFunction(sel => { const r = document.querySelector(sel)?.getBoundingClientRect(); return !!r && Math.abs(r.left) < 24; }, pane, { timeout: 5000 }).catch(() => {});
+  // (T573) and the page at the strip's top, the pane just under the pinned pills, wherever the chat or the column's
+  // memory left it (T568's live Q596 was left part-scrolled, Your work over half the track)
+  if (phone(p)) { await p.evaluate(() => { const strip = document.querySelector('[data-strip]'), pills = document.querySelector('[data-pills]');
+    if (strip && pills) window.scrollTo({ top: Math.max(0, strip.getBoundingClientRect().top + window.scrollY - (parseFloat(getComputedStyle(pills).top) || 0) - pills.offsetHeight), behavior: 'instant' }); }); await pause(300); }
   await pause(600); };
 const bTrackOf = id => async p => { await bIdea(id)(p); await bTrack(p); };
 // an item of the track in view, by its kind (and its stage)
@@ -157,22 +165,20 @@ export const FRAMES = [
     } },
   { name: 'phone-metrics', noBefore: true, board: async p => { await p.click('[data-menu-button]'); await pause(700); await p.click('[data-menu-row="metrics"]'); await pause(WIPE); }, sizes: PHONE },
   // the dialogs: the board's side is each pane card's to fill in
-  { name: 'dialog-park', prototype: pDialog('park', 'Q712'), board: bPark('Q712') },
+  { name: 'dialog-park', prototype: pDialog('park', 'Q712'), phone: ppIdeaCol('Chat'), board: bPark('Q712') },
   // left over from an earlier round of the prototype (T538's brief): the board has no Dismiss dialog
   { name: 'dialog-dismiss', prototype: pDialog('dismiss', 'Q712'), by: 'nobody: not in step two' },
-  { name: 'dialog-look', prototype: pDialog('look'), board: bStack('L-T520') },
-  { name: 'dialog-decide', prototype: pDialog('decide'), board: bStack('D-Q715colour') },
+  { name: 'dialog-look', prototype: pDialog('look'), phone: ppView('idea'), board: bStack('L-T520') },
+  { name: 'dialog-decide', prototype: pDialog('decide'), phone: ppView('idea'), board: bStack('D-Q715colour') },
   // T560: as the prototype has them. Its run opens over Project (a quick fix has no idea to show); its concept is
-  // light-fading.md saved (the chat's "Concept saved", the file in the dialog) while the track's row still says draft:
-  // the frame saves the fixture's draft on its way to the page, so the dialog shows the file
-  // (this state is staged for the prototype: the live server never shows a saved concept under a draft row)
-  { name: 'dialog-run', prototype: pDialog('run'), board: seq(bView('project'), bStack('R-T519cap')) },
-  { name: 'dialog-concept', prototype: pDialog('concept', 'Q712'), board: async p => { await bItem('Q712', 'concept')(p); await p.waitForSelector('[data-concept-dialog="ready"]'); },
-    tweak: s => { const c = s.questions.find(q => q.id === 'Q712').concepts[0]; c.save = { slug: c.slug, at: c.draft.at, saved: { at: c.draft.at, rel: `knowledge/${c.slug}.md` } }; } },
-  { name: 'dialog-review', prototype: pDialog('review', 'Q712'), board: bItem('Q712', 'review') },
-  { name: 'dialog-card', prototype: pDialog('card', 'Q712'), board: bItem('Q712', 'card', 'Cards') },
+  // light-fading.md saved (the chat's "Concept saved", the file in the dialog): the sample's own since T573, its track
+  // row "saved" too (the prototype's row still says draft)
+  { name: 'dialog-run', prototype: pDialog('run'), phone: ppView('idea'), board: seq(bView('project'), bStack('R-T519cap')) },
+  { name: 'dialog-concept', prototype: pDialog('concept', 'Q712'), phone: ppIdeaCol('Where it is'), board: async p => { await bItem('Q712', 'concept')(p); await p.waitForSelector('[data-concept-dialog="ready"]'); } },
+  { name: 'dialog-review', prototype: pDialog('review', 'Q712'), phone: ppIdeaCol('Where it is'), board: bItem('Q712', 'review') },
+  { name: 'dialog-card', prototype: pDialog('card', 'Q712'), phone: ppIdeaCol('Where it is'), board: bItem('Q712', 'card', 'Cards') },
   // T540: Release… on Done's planned group opens the Release dialog (the one Your work's Cut card opens)
-  { name: 'dialog-cut', prototype: pDialog('cut'), board: async p => { await bView('project')(p); await bPill(p, 'Done'); await p.click('[data-release-open]'); await pause(1200); } },
+  { name: 'dialog-cut', prototype: pDialog('cut'), phone: ppProjCol('Done'), board: async p => { await bView('project')(p); await bPill(p, 'Done'); await p.click('[data-release-open]'); await pause(1200); } },
   // the chat pane's states (T538), each on the ideas-chat fixture
   state('chat-new', bNew),
   state('chat-new-waiting', then(bNew, bType('Mirrors could split a beam in two'))),
@@ -201,6 +207,15 @@ export const FRAMES = [
   state('chat-jobs-running', bJobs('Q926')),
   state('chat-jobs-raise', then(bJobs('Q924'), async p => { await p.click('[data-job="raise"]'); await p.waitForSelector('[data-chat-raise]'); })),
   state('chat-concept-draft', bChat('Q923')),
+  // T558: a long file name, set through Edit: the Save button keeps to the pane
+  state('chat-concept-long', then(bChat('Q923'), async p => {
+    const pane = '[data-pane="chat"]';
+    await p.locator(`${pane} [data-concept-edit-toggle]`).first().click();
+    await p.locator(`${pane} input[aria-label="File name"]`).first().fill('how-the-wire-hum-rises-with-the-strength-of-its-light');
+    await p.locator(`${pane} [data-concept-edit-toggle]`).first().click();
+    // the pane's end on both sides (T558 review): Save with Edit below it, above the composer
+    await p.evaluate(() => { const b = document.querySelector('[data-chat-scroll]'); if (b.scrollHeight > b.clientHeight + 1) b.scrollTop = b.scrollHeight; else window.scrollTo(0, document.documentElement.scrollHeight); }); await pause(400);
+  })),
   state('chat-concept-saving', bChat('Q922')),
   state('chat-concept-saved', bChat('Q921')),
   state('chat-concept-failed', bChat('Q920')),
@@ -225,12 +240,12 @@ export const FRAMES = [
   state('homes-c-parked', bChat('Q910')),
   state('homes-c-drop', then(bChat('Q910'), async p => { await p.click('[data-drop]'); await p.waitForSelector('[data-park-dialog="drop"]'); await p.fill('[data-park-why]', 'netcode is years off'); await pause(400); })),
   // T541 (D-T464): a card's category in its dialog's markers, its menu open (the kanban's face leaves it to the dialog)
-  { name: 'dialog-category', noBefore: true, board: async p => { await bView('project')(p); await pause(600); await p.locator('[data-id="T518"]').first().click(); await dialogUp(p); await pause(900); await p.click('[data-dialog-category] button'); await pause(500); } },
+  { name: 'dialog-category', noBefore: true, scale: 2, board: async p => { await bView('project')(p); await pause(600); await p.locator('[data-id="T518"]').first().click(); await dialogUp(p); await pause(900); await p.click('[data-dialog-category] button'); await pause(500); } },
   // T539: the track on each sample idea (the phone's side is its column), and its states the prototype has none of
-  { name: 'track-q712', prototype: pIdea('Q712'), board: bTrackOf('Q712') },
-  { name: 'track-q715', prototype: pIdea('Q715'), board: bTrackOf('Q715') },
-  { name: 'track-q705', prototype: pIdea('Q705'), board: bTrackOf('Q705') },
-  { name: 'track-q718', prototype: pIdea('Q718'), board: bTrackOf('Q718') },
+  { name: 'track-q712', prototype: pIdea('Q712'), phone: ppIdeaCol('Where it is'), board: bTrackOf('Q712') },
+  { name: 'track-q715', prototype: pIdea('Q715'), phone: ppIdeaCol('Where it is'), board: bTrackOf('Q715') },
+  { name: 'track-q705', prototype: pIdea('Q705'), phone: ppIdeaCol('Where it is'), board: bTrackOf('Q705') },
+  { name: 'track-q718', prototype: pIdea('Q718'), phone: ppIdeaCol('Where it is'), board: bTrackOf('Q718') },
   { name: 'track-new', fixture: 'ideas-track', board: bTrackOf('Q801') },
   { name: 'track-many', fixture: 'ideas-track', board: bTrackOf('Q804'), full: true },
   { name: 'track-long', fixture: 'ideas-track', board: bTrackOf('Q805') },
@@ -310,6 +325,8 @@ const TRACK_RECORDINGS = [
 ];
 
 export const SIZES = [{ width: 1440, height: 900 }, { width: 402, height: 874 }];
+/** T564's widths: the computer, the 1024 window (the columns at their narrowest) and the phone. */
+const T564_SIZES = [{ width: 1440, height: 900 }, { width: 1024, height: 900 }, SIZES_PHONE];
 export const THEMES = ['light', 'dark'];
 
 /** The board's address for a fixture, in a theme. */
@@ -381,6 +398,15 @@ export async function record(run, name, fn, { size = SIZES[0], theme = 'light', 
 const KCOLS = ['Queued', 'In progress', 'In review', 'Done'];
 const isPhone = p => p.viewportSize().width < 500;
 /** A column's container on a computer, by its head. */
+/** The pointer moved to a spot with no card, link or button under it (a corner, the bar's middle), so no hover tint shows. */
+async function restPointer(p) {
+  const { width, height } = p.viewportSize();
+  for (const [x, y] of [[2, height - 2], [width / 2, height - 2], [width - 2, height - 2], [width / 2, 26], [2, 26]]) {
+    const free = await p.evaluate(([x, y]) => { const el = document.elementFromPoint(x, y); return !!el && !el.closest('button, a, [role="button"], .card, input, select, textarea'); }, [x, y]);
+    if (free) { await p.mouse.move(x, y); return; }
+  }
+  await p.mouse.move(width / 2, 26);
+}
 const bColumn = (p, title) => p.locator('.column').filter({ has: p.getByRole('heading', { name: title, exact: true }) }).first();
 /** On the phone, the strip's pill for a column (nothing to do on a computer: all four are on the page). */
 async function bPill(p, title) {
@@ -398,8 +424,8 @@ const copy = s => JSON.parse(JSON.stringify(s));
  * `css`: a style the capture adds (the 170 px columns). `sizes`: the widths it is taken at (both, when not said);
  * `themes` the themes (both, when not said). `holders` (T570): who has each card, made again from the changed state and
  * what else the server reads (holder.mjs holdersFor's other parts). `act`: what the capture does on the page before the
- * picture (Watch opened on a card).
- * @type {Record<string, { from?: string, make?: (s: any, ago: (min: number) => string) => void, holders?: (s: any, ago: (min: number) => string) => object, act?: (p: any) => Promise<void>, col?: string, query?: string, css?: string, sizes?: number[], themes?: string[] }>}
+ * picture (Watch opened on a card). `context`: more of the browser context's options (T574: a locale and time zone).
+ * @type {Record<string, { from?: string, make?: (s: any, ago: (min: number) => string) => void, holders?: (s: any, ago: (min: number) => string) => object, act?: (p: any) => Promise<void>, context?: object, col?: string, query?: string, css?: string, sizes?: number[], themes?: string[] }>}
  */
 export const KANBAN_STATES = {
   // each column empty
@@ -463,7 +489,66 @@ export const KANBAN_STATES = {
     css: '[data-review-card="T514"] .status-line:not(.kb-holder) { display: none !important; }' },
   // the held card's line on the phone (T521), its reason cut with an ellipsis
   'holders-held': { col: 'In progress', make: holderStates, holders: holderParts, sizes: [402], center: '[data-id="T521"]' },
+  // T574: the held member (eng5) has a card In review too (T525): its hold is on T521 only, T525 reads "PM reviewing"
+  // (1440 shows both columns; the phone In review, T525 centred)
+  't574-review': { col: 'In review', make: t574States, holders: t574Parts, themes: ['light'], viewports: [{ width: 1440, height: 1300 }, SIZES_PHONE], clear: true, center: '[data-review-card="T525"]' },
+  // a stopped member (eng3 on T516): its age from its session's end (lastSeen, 3 h ago), not the card's start (6 h 40 min)
+  't574-stopped': { col: 'In progress', make: t574States, holders: t574Parts, themes: ['light'], center: '[data-id="T516"]' },
+  // Watch's story with 12-hour times ("Dec 6, 11:49 PM"): en-US in UTC, two lines pinned to Dec 6 (their times end in
+  // +00:00, not Z, so the fixture server leaves them unshifted)
+  't574-watch-story': { col: 'In review', make: t574States, holders: t574Parts, themes: ['light'], context: { locale: 'en-US', timezoneId: 'UTC' }, act: watchOn('T514') },
+  // T559: the amber line's lead cut ("Look · waiting on y…") with one gap before its age, and In review's ages (T520 centred)
+  't559-cut-lead': { col: 'In review', make: exceptions, themes: ['light'], viewports: [{ width: 1440, height: 1300 }, SIZES_PHONE], clear: true, center: '[data-review-card="T520"]' },
+  // T559: a member building nothing (eng6, its only card T526 in review) asks the designer: the question on T526
+  't559-review-question': { col: 'In review', make: t559States, holders: t559Parts, themes: ['light'], viewports: [{ width: 1440, height: 1300 }, SIZES_PHONE], clear: true, center: '[data-review-card="T526"]' },
+  // T594: eng6's only card, T526, waits on the designer's look while eng6 asks the designer a question: where it shows
+  't594-you-question': { col: 'In review', make: t594States, holders: t594Parts, themes: ['light'], viewports: [{ width: 1440, height: 1300 }, SIZES_PHONE], clear: true, center: '[data-review-card="T526"]' },
+  // T564: the T540 recheck's three spots, each at 1440, 1024 and 402 (light). The stress frame: the four columns forced
+  // to 170 px (T540's first narrow-170) at every width, its heads on one line; In review's amber lines whole (T520's look
+  // and T514's decide); the PM strip's lines, two lines each
+  't564-stress': { make: exceptions, themes: ['light'], viewports: T564_SIZES, css: 'main[data-shell="project"] div.grid.items-start.gap-sm { grid-template-columns: repeat(4, 170px) !important; }' },
+  't564-you': { col: 'In review', make: exceptions, themes: ['light'], viewports: T564_SIZES, center: '[data-review-card="T520"]' },
+  't564-strip': { col: 'In progress', make: exceptions, themes: ['light'], viewports: T564_SIZES, center: '[data-kanban-strip]' },
 };
+/** T594's board: T559's, with T526 waiting on the designer's look (stage you). */
+function t594States(s, ago) {
+  t559States(s, ago);
+  s.progress.stages.T526 = { stage: 'you', who: 'eng6' };
+  s.progress.facts.T526 = { item: { kind: 'look', at: ago(10) } };
+  s.inReview = s.inReview.map(c => (c.id === 'T526' ? { ...c, line: 'Look · waiting on you', you: true } : c));
+}
+/** t559Parts, with T526's look. */
+function t594Parts(s, ago) { const hp = t559Parts(s, ago); return { ...hp, facts: { ...hp.facts, T526: { item: { kind: 'look', at: ago(10) } } } }; }
+/** T559's board: the holder states, with eng6 on one card, T526, in review and nothing building. */
+function t559States(s, ago) {
+  holderStates(s, ago);
+  s.work.people.push({ who: 'eng6', now: 'T526: Quieter mixer clicks, in review', since: ago(40), next: [], tree: '~/ideas-team/eng6' });
+  s.watch.people.eng6 = { state: 'active', lastSeen: ago(1), alive: true };
+  s.progress.started.push({ id: 'T526', text: 'Quieter mixer clicks', at: ago(40) });
+  s.progress.stages.T526 = { stage: 'review', who: 'eng6' };
+  s.progress.members.eng6 = ['T526'];
+  s.progress.facts.T526 = { doneAt: ago(15) };
+  s.inReview.push({ id: 'T526', text: 'Quieter mixer clicks', line: 'Waiting for review · 15 min', who: 'eng6' });
+}
+/** holderParts, with eng6's question to the designer (6 minutes ago). */
+function t559Parts(s, ago) { const hp = holderParts(s, ago); return { ...hp, facts: { ...hp.facts, T526: { doneAt: ago(15) } }, waiting: { ...hp.waiting, eng6: { kind: 'question', to: 'you', at: ago(6), text: 'Should the click fade or stop?' } } }; }
+/** T574's board: the holder states, with eng5 (held on T521) owning an In review card (T525), eng3 stopped on T516, and
+ *  T514's story's first lines on Dec 6 at 11:48 and 11:49 PM. */
+function t574States(s, ago) {
+  holderStates(s, ago);
+  s.progress.started.push({ id: 'T525', text: 'Bridge glow on the map', at: ago(300) });
+  s.progress.stages.T525 = { stage: 'review', who: 'eng5' };
+  s.progress.members.eng5 = [...s.progress.members.eng5, 'T525'];
+  s.inReview.push({ id: 'T525', text: 'Bridge glow on the map', line: 'Reviewer reading · round 1', who: 'eng5' });
+  // eng3's last report 5 minutes before its session ended (as a member's last act usually is): the status line's
+  // "no word for 3 h" and the holder's "stopped · 3 h" agree
+  s.watch.people.eng3 = { state: 'stopped', lastSeen: ago(180), alive: false };
+  s.progress.facts.T516 = { last: { text: 'profiling', at: ago(185) } };
+  s.progress.started = s.progress.started.map(c => (c.id === 'T516' ? { ...c, at: ago(400) } : c));
+  s.stories.T514 = s.stories.T514.map(l => (l.text === 'Taken' ? { ...l, at: '2026-12-06T23:48:00.000+00:00' } : l.text === 'eng4 started' ? { ...l, at: '2026-12-06T23:49:00.000+00:00' } : l));
+}
+/** holderParts, with T525's done. */
+function t574Parts(s, ago) { const hp = holderParts(s, ago); return { ...hp, facts: { ...hp.facts, T525: { doneAt: ago(8) } } }; }
 /** The holder states' board (T570): one card in each. */
 function holderStates(s, ago) {
   // a third member, its card held by the PM; a decide on a fifth card in review
@@ -538,12 +623,51 @@ function exceptions(s, ago) {
   s.landing = 'Landing: T517 tested alone · 6 of about 11 min';
 }
 
+/**
+ * No card half under the sticky bar (T594). On a computer the page at its top (the bar cuts nothing there; the 1440
+ * frames are taken tall enough for In review's last card). On the phone, after the centring, the cards the bar cuts (on
+ * the column in view): shown whole below the bar when the centred card still fits below them, else put under it with
+ * the first card below them just under the bar (room added below the column so the page can scroll that far); again
+ * until nothing is cut, as the pills pin or unpin with the scroll. The bar's end: the lowest bottom of the fixed boxes
+ * and the pinned sticky ones at the page's top (the header, the phone's pills once pinned). SHAPE_NO_CLEAR=1 leaves the
+ * centring alone (t594.sh's before).
+ */
+async function clearBar(p, center) {
+  const at = await p.evaluate(([phone, center]) => {
+    const steps = [];
+    if (!phone) { steps.push(-window.scrollY); window.scrollTo({ top: 0, behavior: 'instant' }); return steps; }
+    document.body.style.paddingBottom = '100vh';
+    for (let k = 0; k < 4; k++) {
+      const bar = Math.max(0, ...[...document.querySelectorAll('body *')].flatMap(el => {
+        const cs = getComputedStyle(el), r = el.getBoundingClientRect();
+        if (!(r.height > 0 && r.height < 200 && r.top < 150)) return [];
+        if (cs.position === 'fixed') return [r.bottom];
+        // a sticky box counts only where it is pinned (at its own top), not at its place in the flow
+        return cs.position === 'sticky' && Math.abs(r.top - (parseFloat(cs.top) || 0)) < 1 ? [r.bottom] : [];
+      }));
+      const cards = [...document.querySelectorAll('.card')].map(c => c.getBoundingClientRect())
+        .filter(r => r.height > 0 && r.right > 0 && r.left < window.innerWidth && r.bottom > bar);
+      const cut = cards.filter(r => r.top < bar);
+      if (!cut.length) break;
+      const target = center ? document.querySelector(center)?.getBoundingClientRect() : null;
+      const up = Math.min(...cut.map(r => r.top)) - bar - 12;
+      const below = Math.max(...cut.map(r => r.bottom)), first = cards.filter(r => r.top >= below).sort((a, b) => a.top - b.top)[0];
+      const by = !target || target.bottom - up <= window.innerHeight - 8 || !first ? up : first.top - bar - 12;
+      steps.push(Math.round(by));
+      window.scrollTo({ top: window.scrollY + by, behavior: 'instant' });
+    }
+    return steps;
+  }, [isPhone(p), center ?? null]);
+  console.log(`clear of the bar: ${JSON.stringify(at)}, y ${await p.evaluate(() => Math.round(window.scrollY))}`);
+}
+
 /** A kanban state's file, written to a temp folder: its sample board, changed by `make`. */
 function stateFile(dir, name, st) {
   const s = copy(JSON.parse(fs.readFileSync(path.join(here, 'fixture', (st.from ?? 'ideas') + '.json'), 'utf8')));
   const ago = min => new Date(Date.parse(s.recordedAt) - min * 60_000).toISOString();
   st.make?.(s, ago);
-  if (st.holders) { const hp = st.holders(s, ago); s.holders = holdersFor({ ...hp, progress: { ...s.progress, facts: { ...s.progress.facts, ...hp.facts } }, watch: s.watch }); }
+  // the holder parts' facts are the state's too, as the real board's progress has them (T559: the status lines' ages)
+  if (st.holders) { const hp = st.holders(s, ago); s.progress.facts = { ...s.progress.facts, ...hp.facts }; s.holders = holdersFor({ ...hp, progress: s.progress, watch: s.watch }); }
   const file = path.join(dir, name + '.json');
   fs.writeFileSync(file, JSON.stringify(s));
   return file;
@@ -552,7 +676,7 @@ function stateFile(dir, name, st) {
 /** The kanban's pictures the pairs above don't hold: `names` picks among "pairs", "states" (or one state by name),
  *  "member", "recordings" and "live"; none named, all of them (live only when SHAPE_STATE_B64 or SHAPE_STATE_FILE is given). */
 export const KANBAN_SETS = ['pairs', 'states', 'member', 'recordings', 'live'];
-async function kanban({ browser, out, proto, names, errors }) {
+async function kanban({ browser, out, proto, phoneProto, names, errors }) {
   const want = n => !names.length || names.includes(n);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanban-states-'));
   let saved = 0;
@@ -564,7 +688,7 @@ async function kanban({ browser, out, proto, names, errors }) {
     await page.goto(url, { waitUntil: 'networkidle' });
     return page;
   };
-  const ctxOf = (size, theme) => browser.newContext({ viewport: size, colorScheme: theme, deviceScaleFactor: size.width > 500 ? 1 : 2 });
+  const ctxOf = (size, theme, more = {}) => browser.newContext({ viewport: size, colorScheme: theme, deviceScaleFactor: size.width > 500 ? 1 : 2, ...more });
   const step = async (label, fn) => { try { await fn(); } catch (e) { errors.push(`${label}: ${String(e.message).split('\n')[0]}`); } };
   // (T568: and past its startup screen, which the joined page keeps up longer: the 1440 column cuts caught it)
   const ready = async p => { await p.waitForSelector('[data-shape]', { timeout: 10000 }); await p.getByText('Connecting to your agents').waitFor({ state: 'detached', timeout: 20000 }).catch(() => {}); await bView('project')(p); await pause(400); await settled(p); };
@@ -582,7 +706,17 @@ async function kanban({ browser, out, proto, names, errors }) {
         await ctx.close();
         continue;
       }
-      if (proto) await step(`kanban ${tag} prototype`, async () => {
+      // (T573) at 402 the phone's prototype, a column at a time by its tab, when it is given
+      if (phone && phoneProto) await step(`kanban ${tag} phone prototype`, async () => {
+        const p = await ctx.newPage();
+        await p.goto(pathToFileURL(phoneProto).href); await ppView('project')(p);
+        for (const title of KCOLS) { await ppTab('projStrip', title)(p); await shot(p, `kanban-${title.toLowerCase().replace(/ /g, '-')}-${tag}-prototype.png`); }
+        // the look card: the In review column's card waiting on you
+        await ppTab('projStrip', 'In review')(p);
+        await shot(p.locator('#projStrip .col:nth-child(3) .card').filter({ has: p.locator('.live.you') }).first(), `kanban-look-card-${tag}-prototype.png`);
+        await p.close();
+      });
+      else if (proto) await step(`kanban ${tag} prototype`, async () => {
         const p = await ctx.newPage();
         await p.goto(pathToFileURL(proto).href); await pView('project')(p); await pause(150);
         for (const [n, title] of KCOLS.entries()) {
@@ -606,7 +740,29 @@ async function kanban({ browser, out, proto, names, errors }) {
         // the shipped group opened (board only: the prototype's doesn't open)
         await bPill(p, 'Done');
         await p.click('[data-release="v0.36.0"] button[aria-controls]'); await pause(600); await settled(p);
-        await shot(phone ? p : bColumn(p, 'Done'), `kanban-done-open-${tag}-board.png`);
+        // clear of the sticky bar and of the click's hover (T559): the pointer to a spot no card or button is under,
+        // the phone's group just below the bar, the computer's whole column from the page's top
+        if (phone) {
+          // room below the column, so the page can scroll the group up to the pills (the fixture's Done ends too soon)
+          const at = await p.locator('[data-release="v0.36.0"]').evaluate(el => {
+            document.body.style.paddingBottom = '100vh';
+            // where the sticky pills end once pinned (as columnScroll.ts): their box before the scroll is their place in the flow
+            const pills = document.querySelector('[data-pills]');
+            const bar = pills ? (parseFloat(getComputedStyle(pills).top) || 0) + pills.offsetHeight : 52;
+            const to = window.scrollY + el.getBoundingClientRect().top - bar - 12;
+            window.scrollTo({ top: to, behavior: 'instant' });
+            return { bar: Math.round(bar), to: Math.round(to), y: Math.round(window.scrollY), group: Math.round(el.getBoundingClientRect().top) };
+          });
+          console.log(`done-open ${tag}: ${JSON.stringify(at)}`);
+          await pause(300); await restPointer(p); await shot(p, `kanban-done-open-${tag}-board.png`);
+        } else {
+          await p.evaluate(() => window.scrollTo(0, 0)); await pause(200); await restPointer(p);
+          const box = await bColumn(p, 'Done').boundingBox();
+          // the fixed + (and anything else fixed) hidden: a full-page shot paints it at the viewport's place, over the
+          // group's cards (T594)
+          await p.evaluate(() => { for (const el of document.querySelectorAll('body *')) if (getComputedStyle(el).position === 'fixed') el.style.visibility = 'hidden'; });
+          await p.screenshot({ path: path.join(out, `kanban-done-open-${tag}-board.png`), fullPage: true, clip: box }); saved++;
+        }
         await p.close();
       });
       await ctx.close();
@@ -619,7 +775,7 @@ async function kanban({ browser, out, proto, names, errors }) {
   for (const [name, st] of states) {
     const server = await serve(stateFile(dir, name, st));
     for (const size of st.viewports ?? SIZES.filter(z => !st.sizes || st.sizes.includes(z.width))) for (const theme of st.themes ?? THEMES) {
-      const ctx = await ctxOf(size, theme), tag = `${size.width}-${theme}`;
+      const ctx = await ctxOf(size, theme, st.context), tag = `${size.width}-${theme}`;
       await step(`state ${name} ${tag}`, async () => {
         const p = await open(ctx, `${server.base}/?mode=${theme}${st.query ?? ''}`, `state ${name} ${tag}`);
         await ready(p);
@@ -627,6 +783,7 @@ async function kanban({ browser, out, proto, names, errors }) {
         if (st.col) await bPill(p, st.col);
         if (st.scroll) await p.locator(st.scroll).first().scrollIntoViewIfNeeded();
         if (st.center) await p.locator(st.center).first().evaluate(e => e.scrollIntoView({ block: 'center' }));
+        if (st.clear && !process.env.SHAPE_NO_CLEAR) await clearBar(p, st.center);
         if (st.act) await st.act(p);
         // the pointer off the cards (a pill's press leaves it over one: hover greys it, T570 send-back 1)
         await p.mouse.move(1, 1);
@@ -817,6 +974,18 @@ async function main() {
         const stem = path.join(out, `${f.name}-${size.width}-${theme}`);
         // at the phone's size, the phone's prototype when the frame drives it (T568)
         const onPhone = size.width < 500 && phoneProto && f.phone;
+        // (T573) a whole-page frame's two halves are one size: the prototype's page kept open until the board's height
+        // is known, then both taken at the taller of the two
+        let protoPage = null, protoTall = 0;
+        const protoShot = async (height) => {
+          if (!protoPage) return;
+          try {
+            if (height) { await protoPage.setViewportSize({ width: size.width, height }); await pause(300); }
+            await protoPage.screenshot({ path: `${stem}-prototype.png` });
+            saved++;
+          } catch (e) { errors.push(`${f.name} ${size.width} ${theme} prototype: ${String(e.message).split('\n')[0]}`); }
+          await protoPage.close(); protoPage = null;
+        };
         if (proto && f.prototype && !f.noBefore) {
           const page = await ctx.newPage();
           try {
@@ -824,13 +993,15 @@ async function main() {
             await page.goto(pathToFileURL(onPhone ? phoneProto : proto).href, { waitUntil: 'load' });
             await (onPhone ? f.phone : f.prototype)(page);
             await pause(150);
-            await page.screenshot({ path: `${stem}-prototype.png` });
-            saved++;
-          } catch (e) { errors.push(`${f.name} ${size.width} ${theme} prototype: ${String(e.message).split('\n')[0]}`); }
-          await page.close();
+            protoPage = page;
+            if (f.full && f.board) protoTall = await page.evaluate(() => document.documentElement.scrollHeight);
+            else await protoShot();
+          } catch (e) { errors.push(`${f.name} ${size.width} ${theme} prototype: ${String(e.message).split('\n')[0]}`); await page.close(); protoPage = null; }
         }
         if (!f.board) continue;
-        const page = await ctx.newPage();
+        // a frame with its own `scale` (the desktop's dialog-category, T593) is taken in a context of that scale
+        const fctx = f.scale && f.scale !== (size.width > 500 ? 1 : 2) ? await browser.newContext({ viewport: size, colorScheme: theme, deviceScaleFactor: f.scale }) : ctx;
+        const page = await fctx.newPage();
         page.on('pageerror', e => errors.push(`${f.name} ${size.width} ${theme} board: ${e.message}`));
         page.setDefaultTimeout(8000);
         try {
@@ -852,7 +1023,7 @@ async function main() {
           // T539: the whole page: the window grown to the page's height, the frame's steps again (a resize moves the phone's
           // strip off its column; a full-page shot resizes too, and caught it mid-way), then a plain shot
           if (f.full) {
-            const tall = await page.evaluate(() => document.documentElement.scrollHeight);
+            const tall = Math.max(await page.evaluate(() => document.documentElement.scrollHeight), protoTall);
             await page.setViewportSize({ width: size.width, height: Math.max(size.height, tall) });
             await pause(500); await f.board(page); await pause(400); await settled(page);
             const taller = await page.evaluate(() => document.documentElement.scrollHeight);
@@ -864,8 +1035,11 @@ async function main() {
           await pause(300);
           await page.screenshot({ path: `${stem}-board.png` });
           saved++;
+          if (protoPage) await protoShot(page.viewportSize().height);
         } catch (e) { errors.push(`${f.name} ${size.width} ${theme} board: ${String(e.message).split('\n')[0]}`); }
+        await protoShot();
         await page.close();
+        if (fctx !== ctx) await fctx.close();
       }
       await ctx.close();
     }
@@ -918,7 +1092,7 @@ async function main() {
       const to = await record({ browser, out, base: server.base, proto }, name, fn, o).catch(e => { errors.push(`recording ${name}: ${String(e.message).split('\n')[0]}`); return null; });
       if (to) console.log(`recorded ${path.basename(to)}`);
     }
-    if (!names.length || kNames.length) saved += await kanban({ browser, out, proto, names: !names.length || kAll ? [] : kNames, errors });
+    if (!names.length || kNames.length) saved += await kanban({ browser, out, proto, phoneProto, names: !names.length || kAll ? [] : kNames, errors });
   } finally {
     // whatever happened (a server or browser that didn't start too), the unpacked prototype leaves the PC's /tmp
     await browser?.close();

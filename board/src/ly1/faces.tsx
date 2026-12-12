@@ -66,6 +66,10 @@ export function useStatusLine({ code, who, held }: { code?: string; who?: string
  * whole line on hover (its title) and, on a touch screen, a long press (which then doesn't open the card). `text`: the
  * whole line in plain words, for the hover.
  */
+/** The space between a status line's words and its age (T559): a narrow no-break space at the end of the words (with
+ *  the age's own small lead, board.css, about one space), never a space at the start of the age, so a lead cut with an
+ *  ellipsis drops it: the age then sits the ellipsis's slack and that small lead after it, one gap, not two. */
+export const JOIN = '\u202f';
 export function CardLine({ lead, age, text, kind, phase }: { lead: ReactNode; age?: string; text: string; kind?: string; phase?: string }) {
   const [full, setFull] = useState(false);
   const timer = useRef<number>(undefined), pressed = useRef(false);
@@ -77,9 +81,9 @@ export function CardLine({ lead, age, text, kind, phase }: { lead: ReactNode; ag
       onContextMenu={e => { if (pressed.current) e.preventDefault(); }}
       // the long press's own click: never the card's tap
       onClickCapture={e => { if (pressed.current) { pressed.current = false; e.stopPropagation(); } }}>
-      {/* the words cut, never the age (T510 r1) */}
-      <span className="status-lead">{lead}</span>
-      {age && <span className="status-age">{' · ' + age}</span>}
+      {/* the words cut, never the age (T510 r1); the join's space ends the words (JOIN), so a cut takes it with them */}
+      <span className="status-lead">{lead}{age && JOIN}</span>
+      {age && <span className="status-age">{'· ' + age}</span>}
     </p>
   );
 }
@@ -96,7 +100,7 @@ export function StatusLine({ code, who, held, state }: { code?: string; who?: st
 /**
  * The kanban's card face (T540, the new shape), the same in all four columns, from the board's own card parts: the top
  * line (`.meta`): the status glyph and the card's number at the left (`after`: a hidden member's Watch), at the right
- * its idea's chip or "quick fix" (`chip`) and its planned version (no category: the card's dialog has it); the title, three lines at most; then
+ * its idea's chip or "quick task" (`chip`) and its planned version (no category: the card's dialog has it); the title, three lines at most; then
  * one status line (`children`). The top line never wraps: the chip gives way first, then the right end cuts (kanban.css).
  */
 export function KanbanFace({ status, word, icon, number, after, chip, version, title, children }: {
@@ -179,7 +183,7 @@ export const ticketNumber = (t: Todo) => {
   return pick ? `${t.id} · ${pick}` : t.id;
 };
 
-/** A Queued card, the kanban's face (T540, KanbanFace): the number, `chip` (the card's idea chip or "quick fix") and the
+/** A Queued card, the kanban's face (T540, KanbanFace): the number, `chip` (the card's idea chip or "quick task") and the
  *  version on the top line (the category is the dialog's), the title, and one line: a held card's "Waiting:
  *  <reason>" (T510, from `state`), "Next up" on the first ready card (`first`), none on the rest. */
 export const TicketFace = ({ t, version, chip = null, first, state }: { t: Todo; version?: string; chip?: ReactNode; first?: boolean; state?: Pick<BoardState, 'next' | 'progress'> }) => {
@@ -326,7 +330,7 @@ export function ItemFace({ it }: { it: Item }) {
   // a merge card's PR (T321): its number and checks, quietly
   const pr = it.kind === 'decide' ? it.d.pr : it.kind === 'look' ? it.l.pr : undefined;
   const mark = blocks ?? (pr ? <PrMark pr={pr} /> : null);
-  // its idea, at the right of its top line (T539: the new shape only): the chip, "quick fix", nothing for the release Cut
+  // its idea, at the right of its top line (T539: the new shape only): the chip, "quick task", nothing for the release Cut
   const chip = useContext(ShapeContext) && !isCut(it) ? <ItemIdea it={it} /> : null;
   return (
     <>

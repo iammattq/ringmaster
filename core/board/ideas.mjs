@@ -8,7 +8,7 @@
 //
 // A note, card or study a Brainstorm made (the Brainstorm's or its thread's `tasks` / `ideas` / `studies`, or the
 // card's own `question`) is that idea's card, never an idea of its own; a card belongs to one idea, the oldest that
-// names it. A card no idea names is a quick fix (absent from `cardIdea`).
+// names it. A card no idea names is a quick task (absent from `cardIdea`).
 //
 // Park, Drop and Pick up (core/board/actions.mjs idea-park, idea-pickup) are kept apart in <data>/ideas.json (`marks`,
 // by idea id), so questions.json, todo.json and the studies files stay as today's board reads them:

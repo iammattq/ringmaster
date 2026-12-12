@@ -170,8 +170,11 @@ function ConceptLine({ m, save }: { m: Message; save?: SaveConcept }) {
         </div>
       ) : <ConceptText text={words} />)}
       {canSave && (
-        <div className="flex flex-wrap items-center gap-3xs">
-          <Button size="sm" variant="primary" disabled={badSlug || sending} onClick={() => void send()} data-concept-save>Save as knowledge/{name}.md</Button>
+        <div className="flex flex-wrap items-center gap-3xs [&>span]:min-w-0 [&>span]:max-w-full">
+          {/* one line at the pane's width: a long file name ends in … (its whole name in the tip), T558. levain's Button
+              sits in a wrapper span (the row's item), so the row holds that to its width; the label's span shrinks */}
+          <Button size="sm" variant="primary" disabled={badSlug || sending} onClick={() => void send()} title={`Save as knowledge/${name}.md`}
+            className="min-w-0 max-w-full [&>span]:min-w-0 [&>span]:max-w-full" data-concept-save><span className="min-w-0 truncate">Save as knowledge/{name}.md</span></Button>
           <Button size="sm" variant="outline" aria-expanded={editing} onClick={() => setEditing(v => !v)} data-concept-edit-toggle>{editing ? 'Done editing' : 'Edit'}</Button>
         </div>
       )}
