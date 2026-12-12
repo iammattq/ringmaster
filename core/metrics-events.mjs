@@ -28,6 +28,16 @@
 //
 //   {at, kind: "started", code, holdMins?, after?}
 //
+// Queue states (T603, D-effq D): each change of a queued card's state, as `ringmaster next` and the PM's stop check
+// work out its holds (core/tiers.mjs refreshHolds): "blocked" (a real dependency: the PM's hold, a Touches overlap),
+// "startable" (ready, but no free pool member or no H slot: a capacity or harness-line hold), "free" (ready, a member
+// free beside it); "gone" when it leaves the queue with no `started` of its own (unqueued, taken under another code,
+// gone by any other route). Its `started` ends the last one. A card held for want of a member is "free" from when its
+// member got free (its done line), so that `at` can be earlier than the run that logged it, never before the card's
+// last state. freeMinutes counts the "free" minutes.
+//
+//   {at, kind: "queue-state", code, state: "blocked" | "startable" | "free" | "gone"}
+//
 // Launches (T467, core/stamps.mjs): each `ringmaster team` start or resume of a task, with the model and effort it
 // was opened with and where each came from.
 //
@@ -69,6 +79,30 @@ export function sendBacks(dataDir, branch) {
   let lines = [];
   try { lines = fs.readFileSync(eventsFile(dataDir), "utf8").split("\n"); } catch {}
   return lines.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(e => e?.kind === "back" && e.branch === branch && !e.notice);
+}
+
+/**
+ * The minutes each card stood ready with a pool member free beside it (T603, D-effq D), from `events` (readEvents):
+ * a "free" queue-state until the card's next queue-state, its `started`, or `until` (ms), counted only inside
+ * [from, until). { total, cards: { <code>: minutes } }, minutes rounded to one decimal; a card with none is left out.
+ */
+export function freeMinutes(events, { from = 0, until = Date.now() } = {}) {
+  const open = {}, mins = {};
+  const close = (code, end) => {
+    const start = open[code];
+    delete open[code];
+    if (start === undefined) return;
+    const ms = Math.min(end, until) - Math.max(start, from);
+    if (ms > 0) mins[code] = (mins[code] ?? 0) + ms / 60_000;
+  };
+  const sorted = (events ?? []).filter(e => e?.code && (e.kind === "queue-state" || e.kind === "started")).map(e => ({ e, t: Date.parse(e.at) })).filter(x => Number.isFinite(x.t)).sort((a, b) => a.t - b.t);
+  for (const { e, t } of sorted) {
+    close(e.code, t);
+    if (e.kind === "queue-state" && e.state === "free") open[e.code] = t;
+  }
+  for (const code of Object.keys(open)) close(code, until);
+  const cards = Object.fromEntries(Object.entries(mins).map(([c, m]) => [c, Math.round(m * 10) / 10]));
+  return { total: Math.round(Object.values(mins).reduce((a, b) => a + b, 0) * 10) / 10, cards };
 }
 
 /** Why work went round again (T376, T375's metric 2): `ringmaster reply --back --why <one>`, required (T467). */
@@ -114,6 +148,7 @@ export const REFUSAL_RULES = {
   "releases-by-hand": "releases.json written by hand",
   "cards-by-hand": "next.json or taken.json written by hand",
   "pick-by-post": "a task with a model posted to the board's /api/action",
+  "board-key": "the board's live socket opened, or its page key sent, from a shell",
   "gate-chain": "ringmaster ask, looks add, merge or withdraw piped or chained",
   "push-other-main": "a push onto another project's main",
   "push-private": "a push the private-data check refuses",

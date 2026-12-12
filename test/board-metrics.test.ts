@@ -14,7 +14,7 @@ import { readEvals, readMetrics } from "../core/board/state.mjs";
 import { BENCH_INBOX, inboxOf } from "../core/metrics.mjs";
 // @ts-ignore
 import { BENCH_INBOX as BENCH_FILE } from "../core/bench-later.mjs";
-import { areasOf, changeOf, changeWords, codeOf, isPartial, kTok, ledgerOf, replayLine, sparkline, tilesOf, TILES, valueAt } from "../board/src/metrics/model";
+import { areasOf, changeOf, changeWords, codeOf, isPartial, kTok, ledgerOf, replayLine, sparkline, tilesOf, TILES, valueAt, waitsLine } from "../board/src/metrics/model";
 /** T541: Metrics takes the Releases page's data (Completed); a project with these lines and no release yet */
 const done = (lines: DoneLine[]): Completed => ({ releases: [], lines, stats: { releases: 0, averageGapDays: null, unreleased: 0, placed: 0, total: lines.length } });
 
@@ -251,6 +251,19 @@ describe("breakages and the ledger", () => {
   });
 });
 
+describe("the waits on you (T605)", () => {
+  it("gives your answer time and from your go to main as medians: whole minutes, hours past one, <1 min under a minute", () => {
+    const s = snap("v0.39.1");
+    s.you = { ...s.you, answerMedianMin: 0.2, approvalToMainMin: 14.4 };
+    expect(waitsLine(s)).toBe("Your answer time: <1\u00a0min (median) · from your go to main: 14\u00a0min (median)");
+    s.you = { ...s.you, answerMedianMin: 3.5, approvalToMainMin: 95 };
+    expect(waitsLine(s)).toBe("Your answer time: 4\u00a0min (median) · from your go to main: 1\u00a0h 35\u00a0min (median)");
+    s.you = { ...s.you, answerMedianMin: null };
+    delete s.you.approvalToMainMin;
+    expect(waitsLine(s)).toBe("Your answer time: not recorded yet · from your go to main: not recorded yet");
+  });
+});
+
 describe("the view, on the real snapshots", () => {
   const real = JSON.parse(fs.readFileSync(path.join(__dirname, "../board/e2e/fixture/metrics.json"), "utf8")) as MetricsSnapshot[];
   const lines = [{ id: "T163", text: "T163: the guard's refusal", release: "v0.11.0" }, { id: "T159", text: "T159: an old line", release: "v0.9.0" }] as DoneLine[];
@@ -282,9 +295,13 @@ describe("the view, on the real snapshots", () => {
     expect(html).toMatch(/data-ledger="merges"[\s\S]*6 with · 0 against · 0 own/);
     expect(html).toMatch(/data-ledger="choices"[\s\S]*4 with · 1 against · 1 own/);
   });
-  it("runs on a fixture holding only what the screen reads (no cost, no you.*, no other card counts)", () => {
+  it("says the two waits under the ledger (T605)", () => {
+    expect(html).toMatch(/data-ledger="choices"[\s\S]*<p data-waits[^>]*>Your answer time: &lt;1\u00a0min \(median\) · from your go to main: 3\u00a0min \(median\)<\/p>/);
+  });
+  it("runs on a fixture holding only what the screen reads (no cost, of you.* only the latest's two waits, no other card counts)", () => {
     for (const s of real) {
-      expect(Object.keys(s).sort()).toEqual(["breakages", "cards", "cost", "ledger", "partial", "perCard", "to", "version"]);
+      expect(Object.keys(s).filter(k => k !== "you").sort()).toEqual(["breakages", "cards", "cost", "ledger", "partial", "perCard", "to", "version"]);
+      expect(Object.keys(s.you ?? {}).sort()).toEqual(s === real.at(-1) ? ["answerMedianMin", "approvalToMainMin"] : []);
       expect(Object.keys(s.cards)).toEqual(["merged"]);
       expect(s.cost).toBeNull();
       expect(s.partial.filter(p => !/^(cards\.merged|perCard|ledger|breakages)(\.|$)/.test(p))).toEqual([]);

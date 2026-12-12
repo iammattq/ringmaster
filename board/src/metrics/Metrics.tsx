@@ -18,7 +18,7 @@ import { StatusLabel } from '../ly1/status';
 import { day } from '../time';
 import { releaseWords, waitingWords } from './landed-data';
 import { Month } from './Month';
-import { areasOf, changeWords, ledgerOf, NOT_RECORDED, replayLine, SMALL, sparkline, tilesOf, withLanded, type Area, type LedgerBar, type Point, type Tile } from './model';
+import { areasOf, changeWords, ledgerOf, NOT_RECORDED, replayLine, SMALL, sparkline, tilesOf, waitsLine, withLanded, type Area, type LedgerBar, type Point, type Tile } from './model';
 
 /** The sparkline's box, in px: fixed, so its dots stay round (a stretched viewBox would draw ovals). */
 const W = 120, H = 28;
@@ -249,6 +249,7 @@ function ReleaseMetrics({ list, lines, evals }: { list: MetricsSnapshot[]; lines
       <section className="space-y-sm">
         <Head title="Your answers against the PM’s rec" aside={latest.version} />
         <Ledger bars={ledgerOf(latest)} />
+        <p data-waits className={'type-body-sm m-0 tabular-nums ' + muted}>{waitsLine(latest)}</p>
       </section>
       {line && (
         <StatusCardDialog id={'metrics-' + shown} open={open === shown} onClose={() => setOpen(null)} number={[...new Set([line.id, line.stats?.id].filter(Boolean))].join(' · ')}

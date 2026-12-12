@@ -134,9 +134,9 @@ export function devOf(config = CONFIG, root = PROJECT) {
   return { url, repo: ghRepo(url), remote };
 }
 
-/** Runs gh; its stdout trimmed, or throws with its first line of complaint. */
 /** How long one of `pr open`'s gh calls may take before it's given up (ghOk). */
 export const GH_TIMEOUT_MS = 120_000;
+/** Runs gh; its stdout trimmed, or throws with its first line of complaint. */
 function ghOk(what, args) {
   const r = spawnSync(gh(), args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_TIMEOUT_MS });
   if (r.error) throw new Error(`gh ${what} failed (${r.error.message})`);
@@ -590,7 +590,16 @@ async function runSuite(branch, sha) {
  *  The check-in calls it. The retry is claimed on the record before it starts, so a start that fails (gh down) is never
  *  tried again at that head: the PM is rung for it then, with `ringmaster pr open` (T592). Returns the branches retried. */
 export function retryUnrun({ down = pcDown(), log = console.log } = {}) {
-  if (down || !retries()) return [];
+  // no retry from here: the run (another process, whose env may have said a retry was coming) set no ring, so a not-run
+  // check at its head is marked to ring now, once, else nothing ever rings (T595)
+  if (!retries()) {
+    for (const [b, r] of Object.entries(readPrs())) {
+      if (r.state !== "open" || r.suite?.state !== "unrun" || r.suite.head !== r.head || r.suite.ring) continue;
+      setPr(b, (x) => (x?.suite?.head === r.head && x.suite.state === "unrun" && !x.suite.ring ? { suite: { ...x.suite, ring: { why: x.suite.why ?? "the PC was down", retried: Boolean(x.suite.retried) } } } : null));
+    }
+    return [];
+  }
+  if (down) return [];
   const out = [];
   for (const [b, r] of Object.entries(readPrs())) {
     if (r.state !== "open" || !r.number || !r.repo || r.suite?.state !== "unrun" || r.suite.head !== r.head || r.suite.retried) continue;
@@ -873,7 +882,8 @@ export function stuckPrItems(prs, queue, now = Date.now(), { building = new Set(
 /** Whether the designer answered, since this head passed (`since`, ms), a decide or look about the branch without
  *  approving it (T571 send-back 1: a Hold or Not yet, a Needs work): `ringmaster answer` takes it off the queue, but the
  *  designer has seen the work and said wait, so the alarm stays cleared until the head moves (new commits pass again
- *  with a later passedAt; an answer stamped with its asked `head` holds that head only). `answered`: the metrics log's `answered` events. One names the branch by its `branch`, or,
+ *  with a later passedAt; an answer stamped with its asked `head` holds that head only). `answered`: the metrics log's `answered` events,
+ *  timed by when the answer was cleared (`cleared`; `answered` on a line from before T605, when the two were one). One names the branch by its `branch`, or,
  *  with none (a stacked branch's branchless decide, or a line from before the field), by its card `code`. */
 export function heldByAnswer(answered, branch, codes, since, head = "", headAt = () => null) {
   // an answer stamped with the head it was asked at (a decide with branch, or a look) holds only that head; one with no
@@ -881,7 +891,7 @@ export function heldByAnswer(answered, branch, codes, since, head = "", headAt =
   // was made (`headAt`, ms, as stuckPrItems'), and never while the head or its time is unknown: it fails toward the alarm
   const made = head ? headAt(head) : null;
   const same = (h, at) => !head ? false : h ? head.startsWith(h) || h.startsWith(head) : Number.isFinite(made) && at >= made;
-  return (Array.isArray(answered) ? answered : []).some(e => e?.kind === "answered" && e.approved !== true && Date.parse(e.answered) >= since && same(e.head, Date.parse(e.answered))
+  return (Array.isArray(answered) ? answered : []).some(e => e?.kind === "answered" && e.approved !== true && Date.parse(e.cleared ?? e.answered) >= since && same(e.head, Date.parse(e.cleared ?? e.answered))
     && (e.branch ? e.branch === branch : codes.some(c => String(c).toLowerCase() === String(e.code ?? "").toLowerCase())));
 }
 

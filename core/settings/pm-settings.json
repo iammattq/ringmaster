@@ -1,5 +1,7 @@
 {
   "disableClaudeAiConnectors": true,
+  "syncClaudeAiSkills": false,
+  "syncClaudeAiPlugins": false,
   "permissions": {
     "allow": ["Bash(ringmaster checkin)", "Bash(ringmaster guide *)", "Bash(ringmaster merge *)", "Bash(ringmaster done *)", "Bash(ringmaster next *)", "Bash(ringmaster looks *)", "Bash(ringmaster status *)", "Bash(ringmaster answer *)", "Bash(ringmaster reply *)", "Bash(git merge --no-ff feature/*)"]
   },

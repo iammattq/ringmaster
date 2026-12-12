@@ -1,9 +1,9 @@
 // A choice the PM offered the designer in a reply (T571 (b), D-idlewait3): an /ask answer, or a board-thread reply the PM
 // sent through the asker (`ringmaster reply asker`, asker-asks.jsonl), that ends in an `Options:` block (core/board/
-// options.mjs parseOptions). Such a reply has no buttons: the board shows it as a thread, and nothing comes back to the
+// options.mjs parseOptions, with nothing after it). Such a reply has no buttons: the board shows it as a thread, and nothing comes back to the
 // PM when the designer doesn't answer. On 2026-12-06 the PM waited 85 minutes on Q760's Options while four cards sat
 // finished. So the choice has to go on the board as a decide: the PM's Stop guard refuses every normal turn's end while
-// a choice stands that no decide on the queue covers (its id, title, q, newBecause … name the thread as a whole word,
+// a choice stands that no decide on the queue covers (its id, newBecause or supersedes name the thread as a whole word,
 // "Q760"), the designer hasn't picked in a later follow-up on the thread (pickOf), and the PM hasn't marked it settled,
 // with why (`ringmaster ask --settled <id> "<why>"`). Once covered or picked, it stays settled, so a decide answered and
 // cleared later doesn't bring it back.
@@ -19,6 +19,12 @@ import { readJson, writeJson } from "./queue-lib.mjs";
 export const FILE = (state) => `${state}/choices.json`;
 const lines = (f) => { try { return fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
 export const readAskerLines = (data) => lines(`${data}/asker-asks.jsonl`);
+/** The options a reply ends in (T597): parseOptions' block, only when no text follows it ("Options: … Or tell me
+ *  more" offers no buttons-shaped choice to hold the PM on); [] otherwise. */
+export function endingOptions(text) {
+  const p = parseOptions(text);
+  return p.after ? [] : p.options;
+}
 
 /** The choices file, made with `since` = now when it's missing (written then, so the first run sets it). */
 export function readChoices(state, now = Date.now(), write = true) {
@@ -32,7 +38,7 @@ export function readChoices(state, now = Date.now(), write = true) {
 /** Records an /ask turn's answer when it ends in options (the Stop guard, on the /ask turn). A second stop in the same
  *  turn (`turnStart`, ms: an answer sent back for its topic) replaces what that turn recorded. Returns whether it did. */
 export function recordAsk(state, text, now = Date.now(), turnStart = now) {
-  const options = parseOptions(text).options;
+  const options = endingOptions(text);
   const c = readChoices(state, now);
   const before = c.asks.filter(a => !(Date.parse(a.at) >= turnStart));
   if (!options.length) { if (before.length !== c.asks.length) writeJson(FILE(state), { ...c, asks: before }); return false; }
@@ -54,7 +60,7 @@ export function offered({ asker = [], asks = [], answers = {}, questions = [] })
   const out = [];
   for (const r of asker) {
     if (r?.kind !== "reply" || !r.id) continue;
-    const options = parseOptions(r.text).options;
+    const options = endingOptions(r.text);
     if (!options.length) continue;
     const ask = [...asker].reverse().find(a => a?.kind === "ask" && a.id === r.id && Date.parse(a.at) <= Date.parse(r.at));
     const refs = [...new Set([r.id, ask?.thread, root(questions, r.id)].filter(Boolean))];
@@ -71,10 +77,13 @@ export function offered({ asker = [], asks = [], answers = {}, questions = [] })
 
 const token = (ref) => new RegExp(`(^|[^A-Za-z0-9])${ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9])`);
 
-/** How a choice is settled now, or null: { by: "decide", item } when a decide on `queue` names one of its refs, { by:
- *  "designer", text } when a follow-up on its thread after it picks one of its options. */
+/** The decide fields that name the thread it covers (T597): its id, newBecause and supersedes, never its question or
+ *  options' prose (a decide that only mentions "Q760" in passing doesn't cover Q760's choice). */
+const naming = (d) => ["id", "newBecause", "supersedes"].flatMap(k => [].concat(d?.[k] ?? [])).filter(v => typeof v === "string").join("\n");
+/** How a choice is settled now, or null: { by: "decide", item } when a decide on `queue` names one of its refs in its
+ *  id, newBecause or supersedes, { by: "designer", text } when a follow-up on its thread after it picks one of its options. */
 export function coveredBy(choice, queue, questions = []) {
-  const decide = (Array.isArray(queue?.decide) ? queue.decide : []).find(d => choice.refs.some(r => token(r).test(JSON.stringify(d ?? {}))));
+  const decide = (Array.isArray(queue?.decide) ? queue.decide : []).find(d => choice.refs.some(r => token(r).test(naming(d))));
   if (decide) return { by: "decide", item: decide.id };
   const pick = questions.find(q => q?.followUp && choice.refs.includes(q.followUp) && Date.parse(q.at) > Date.parse(choice.at) && pickOf(choice.options, q.text));
   if (pick) return { by: "designer", item: pick.id };

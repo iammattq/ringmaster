@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { HARNESS, MACHINE_FILE, lookAt, projectPaths, stateFor } from "../paths.mjs";
-import { checkLooks } from "../looks.mjs";
+import { gateFailures } from "../looks.mjs";
 import { readArchived, readOutcomes, splitArchived, studiesIndex } from "../previews.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { notDismissed, openItems, readJson } from "../queue-lib.mjs";
@@ -107,10 +107,10 @@ function forYou(p) {
   const queue = { decide: [], look: [], run: [], ...readJson(p.queue, {}) };
   const seen = stateFor(p.name) + "/look-screenshots.json";
   const shots = (Array.isArray(queue.look) ? queue.look : []).map(l => lookAt(String(l.screenshot ?? ""), p.project));
-  const key = [p.queue, p.answers, seen, viewedFile(p.name), ...shots].map(stamp).join(",") + "|" + shots.join(",");
+  const key = [p.queue, p.answers, seen, viewedFile(p.name), stateFor(p.name) + "/held-merges.json", ...shots].map(stamp).join(",") + "|" + shots.join(",");
   const had = stacks.get(p.project);
   if (had?.key === key) return had.n;
-  const answers = readJson(p.answers, {}), { bad } = checkLooks(queue, { root: p.project, seen });
+  const answers = readJson(p.answers, {}), bad = gateFailures(queue, { root: p.project, seen, state: stateFor(p.name) });
   const open = (l) => (Array.isArray(l) ? l : []).filter(x => !(x.id in answers));
   const decides = open(queue.decide), looks = open(queue.look).filter(l => !(l.id in bad)), runs = open(queue.run);
   const ids = new Set(decides.map(d => d.id)), paired = new Set();
@@ -304,8 +304,8 @@ export function readState(root, { readOnly = false } = {}) {
   const { ids, todo, next } = numberAll(p, { write: !readOnly });
   if (!gits.has(root)) gits.set(root, gitFor(root));
   const queue = { decide: [], look: [], run: [], ...readJson(p.queue, {}) };
-  // a look that fails the gate (core/looks.mjs) isn't shown: the board says why instead
-  const { bad } = checkLooks(queue, { root: p.project, seen: stateFor(p.name) + "/look-screenshots.json" });
+  // a look that fails the gate (core/looks.mjs gateFailures, the PM guard's rule too) isn't shown: the board says why instead
+  const bad = gateFailures(queue, { root: p.project, seen: stateFor(p.name) + "/look-screenshots.json", state: stateFor(p.name) });
   if (Object.keys(bad).length) { queue.hidden = bad; queue.look = queue.look.filter(l => !(l.id in bad)); }
   // each merge card's PR (T321)
   Object.assign(queue, withPrs(queue, stateFor(p.name)));

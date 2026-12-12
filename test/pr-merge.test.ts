@@ -292,7 +292,9 @@ describe("the landing queue: the go queues, the runner lands (T517)", () => {
     // what it waited on, from merge's own guard words (T531): its checks, its member, its reviewer, a round (on the laptop
     // here, T582); then landed
     expect(log().filter(l => l.kind === "wait").map(l => l.on)).toEqual(["checks", "member", "reviewer", "laptop", "landed"]);
-    expect(log().filter(l => l.kind === "round").map(l => l.outcome)).toEqual(["nothing ready", "nothing ready", "nothing ready", "nothing ready", "landed"]);
+    // a "nothing ready" round the same as the last (waiting on its member twice) is logged once (T595)
+    expect(log().filter(l => l.kind === "round").map(l => l.outcome)).toEqual(["nothing ready", "nothing ready", "nothing ready", "landed"]);
+    expect(log().filter(l => l.kind === "round" && l.outcome === "nothing ready").map(l => l.why)).toEqual(["T50 on checks", "T50 on member", "T50 on reviewer"]);
   });
 
   it("a runner that died mid-round is noticed by the next one: logged, an incident, and the queue lands (T531)", { timeout: 60_000 }, async () => {

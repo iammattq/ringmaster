@@ -15,10 +15,10 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ANSWERS, BOARD, CONFIG, DATA, HANDOFF, INBOX, NAME, NEXT, PROJECT, QUEUE, STATE, TAKEN, WATCH, projectPaths, rel } from "./paths.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
-import { blockerWords, holdDrift, holdFacts, knownCodes, readyHolds, refreshNext, startWords } from "./tiers.mjs";
+import { blockerWords, freeMembers, holdDrift, holdFacts, isCapacityHold, knownCodes, readyHolds, refreshNext, startWords } from "./tiers.mjs";
 import { namesOf, readCategories } from "./categories.mjs";
 import { clearContextWarning, setContextWarning } from "./context-warning.mjs";
-import { checkLooks } from "./looks.mjs";
+import { gateFailures, heldAnswers } from "./looks.mjs";
 import { doorbellStatus } from "./doorbell-check.mjs";
 import { openAsks } from "./open-asks.mjs";
 import { entries, ours, probe } from "./sessions.mjs";
@@ -30,7 +30,7 @@ import { refreshPmLine } from "./board/pm-line.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
 import { readEvents, refused } from "./metrics-events.mjs";
 import { poolNames, poolSize, poolSource } from "./pool.mjs";
-import { commitTime, pmAlarmReason, readPrs, sentBackBranches, standingPrAlarms } from "./pr.mjs";
+import { commitTime, pmAlarmReason, readPrs, sentBackBranches, setPr, standingPrAlarms } from "./pr.mjs";
 import { choiceReason, offered, readAskerLines, readChoices, recordAsk, settle, standing } from "./choices.mjs";
 let input = {};
 try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
@@ -62,9 +62,11 @@ if (askTurn) {
     for (const f of (() => { try { return fs.readdirSync(INBOX); } catch { return []; } })()) if (f.endsWith(".jsonl")) inboxes[f.slice(0, -6)] = fs.readFileSync(`${INBOX}/${f}`, "utf8").split("\n").map(l => { try { return l ? JSON.parse(l) : null; } catch { return null; } }).filter(Boolean);
     const landing = new Set([].concat(readJson(`${STATE}/held-merges.json`, []) ?? []).map(h => h?.branch).filter(Boolean));
     const items = standingPrAlarms(readJson(WATCH, {})?.pm, readPrs(), queue, Date.now(), { building: sentBackBranches(inboxes), landing, answered: readEvents(DATA), headAt: commitTime });
-    const text = pmAlarmReason(items);
+    // watch.json's pm and prs.json are only as fresh as the last tick (T597): before refusing, each PR is read again, so
+    // one merged or closed outside ringmaster since doesn't refuse until the next tick
+    const text = pmAlarmReason(items.filter(stillOpen));
     if (text) hard.push(["pr-passed-idle", text]);
-  } catch {}
+  } catch (e) { console.error(`pm-guard: the passed-PR check failed (${e?.message ?? e})`); }
   try {
     const c = readChoices(STATE);
     const questions = [].concat(readJson(`${DATA}/questions.json`, []) ?? []);
@@ -73,7 +75,25 @@ if (askTurn) {
     for (const x of covered) settle(STATE, x.id, x.by === "decide" ? `covered by ${x.item}` : `the designer picked in ${x.item}`, x.by);
     const text = choiceReason(open);
     if (text) hard.push(["choice-open", text]);
-  } catch {}
+  } catch (e) { console.error(`pm-guard: the open-choice check failed (${e?.message ?? e})`); }
+}
+/**
+ * Whether a passed-PR alarm's PR is still open now (T597), read again at the refusal: its branch's tip is in main (a
+ * merge by hand, a fast-forward included), or GitHub says the PR isn't open (merged or closed there), clears it; the
+ * record is updated so the watchdog's next tick agrees. A read that fails leaves the alarm standing.
+ */
+function stillOpen(item) {
+  const git = (...a) => spawnSync("git", ["-C", PROJECT, ...a], { encoding: "utf8", timeout: 5_000 });
+  const tip = git("rev-parse", "--verify", "-q", `refs/heads/${item.branch}^{commit}`).stdout?.trim();
+  const rec = readPrs()[item.branch];
+  if (tip && rec?.head && tip === rec.head && git("merge-base", "--is-ancestor", tip, "main").status === 0) return false;
+  if (!rec?.number || !rec.repo) return true;
+  const r = spawnSync(process.env.RINGMASTER_GH || "gh", ["pr", "view", String(rec.number), "--repo", rec.repo, "--json", "state"], { encoding: "utf8", timeout: 10_000 });
+  let state = "";
+  try { state = String(JSON.parse(r.stdout).state ?? ""); } catch { return true; }
+  if (r.status !== 0 || !state || state === "OPEN") return true;
+  try { setPr(item.branch, { state: state.toLowerCase() }); } catch {}
+  return false;
 }
 if (input.stop_hook_active) {
   if (hard.length) {
@@ -98,14 +118,6 @@ const why = [];
 // each refusal's rule (T376): one refused event per rule on the metrics log when the PM is sent back (REFUSAL_RULES)
 const rules = [];
 const refuse = (rule, text) => { why.push(text); rules.push(rule); };
-/** The answers the cards in the landing queue (T517, STATE/held-merges.json) were approved on, as [id, words] pairs; an
- *  entry from before `answers` stands by its --expect. */
-function heldAnswers() {
-  return [].concat(readJson(`${STATE}/held-merges.json`, []) ?? []).flatMap(h => {
-    const a = h?.answers ?? (h?.id && Array.isArray(h.args) ? { [h.id]: h.args[h.args.indexOf("--expect") + 1] } : {});
-    return Object.entries(a ?? {}).map(([id, t]) => [id, String(t ?? "").trim()]);
-  });
-}
 for (const [rule, text] of hard) refuse(rule, text);
 {
   // a member's permission prompt (HF6) is its own hook's to act on, not the PM's
@@ -216,7 +228,8 @@ function liveMember() {
 }
 // The queue (D275, no cap): a card in next.json is waiting until it's taken; one with no hold has no reason to wait.
 {
-  // the automatic holds (T104: Touches overlaps, one H card) brought up to date first, so they count as held
+  // the automatic holds (T104: Touches overlaps, the H line; T603: no free member) brought up to date first, so they
+  // count as held: a ready card past the free members' count waits "no free member", and queued-no-reason leaves it be
   const list = refreshNext(writeJson);
   const waiting = (Array.isArray(list) ? list : []).filter(x => !x.hold);
   // every queued card gets its category for the metrics (T213): the PM classifies it, the board can't
@@ -224,13 +237,16 @@ function liveMember() {
   if (unclassed.length) refuse("no-category", `${unclassed.length} queued card${unclassed.length === 1 ? " has" : "s have"} no category: ${unclassed.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Classify each: ringmaster next category <id> <${namesOf(readCategories(DATA))}>.`);
   if (waiting.length) refuse("queued-no-reason", `${waiting.length} queued card${waiting.length === 1 ? " is" : "s are"} waiting with no reason: ${waiting.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Start each one that doesn't conflict with running work (ringmaster next take <id>), or hold it: ringmaster next hold <id> "<reason>".`);
   // a hold's links match its words (T116): a known card its reason names that --after doesn't list
-  const held = (Array.isArray(list) ? list : []).filter(x => x.hold && !x.hold.auto);
+  const held = (Array.isArray(list) ? list : []).filter(x => x.hold && !x.hold.auto && !isCapacityHold(x.hold));
   const known = held.length ? knownCodes({ list }) : new Set();
   const drift = held.map(x => ({ x, codes: holdDrift(x.hold, known, x.id) })).filter(d => d.codes.length);
   if (drift.length) refuse("hold-drift", `A hold's reason names cards its --after doesn't list: ${drift.map(({ x, codes }) => `${x.id ?? JSON.stringify(x.text)} names ${codes.join(", ")}`).join("; ")}. Re-hold each with them linked, so the board shows their state: ringmaster next hold <id> "<reason>" --after <ids>.`);
   // a hold that outlived its blocker (T435, another project's T262 fix 3): every --after card is done, and the card is neither
   // taken nor held again with new words since. Raised at every stop until one of those; nothing starts it itself (D-T116)
-  const ready = held.some(x => x.hold.after?.length) ? readyHolds(list, holdFacts()).filter(r => !r.reheld) : [];
+  // quiet while no member is left to start one (T603, D-effq D): every free one goes to a card with no hold, which
+  // queued-no-reason asks for already; the ready card waits as a capacity-held one would
+  const room = () => freeMembers().free.length > waiting.length;
+  const ready = held.some(x => x.hold.after?.length) && room() ? readyHolds(list, holdFacts()).filter(r => !r.reheld) : [];
   if (ready.length) refuse("hold-ready", `${ready.length === 1 ? "A held card is" : "Held cards are"} ready, their blockers done: ${ready.map(r => `${r.id ?? JSON.stringify(r.item.text)} (${r.blockers.map(blockerWords).join("; ")}): ${startWords(r)}`).join("; ")}. Start each now, or hold it again with a new reason if it must still wait: ${ready.some(r => r.item.hold.merged) && !ready.every(r => r.item.hold.merged) ? `ringmaster next hold <id> "<reason>" --after <ids> (add --merged on ${ready.filter(r => r.item.hold.merged).map(r => r.id).join(", ")}, as now)` : `ringmaster next hold <id> "<reason>" --after <ids>${ready.every(r => r.item.hold.merged) ? " --merged" : ""}`}.`);
   // no idle member beside a startable card (T515): while a pool member sits idle, a hold must name the card whose code
   // it needs (--after); "step 3 of 5" or "after the look" isn't one. A --merged hold whose blockers are all done stacks
@@ -260,13 +276,13 @@ function idleMembers() {
   } catch { return []; }
 }
 // The look gate: no look on the board that wasn't checked against its target at its branch's head.
-// A look answered Good (or Good with notes) whose card waits in the landing queue on that answer (T544) is past the gate:
-// a landing send-back moves the branch past the look's head, and re-adding it (same id) is refused while removing it
-// would drop the approval the queued merge reads (D-T548what). An unanswered look still gets the gate.
+// A look answered a bare Good whose card waits in the landing queue on that answer (T544) is past the gate while it only
+// reads stale: a landing send-back moves the branch past the look's head, and re-adding it (same id) is refused while
+// removing it would drop the approval the queued merge reads (D-T548what). Any other reason, or an unanswered look,
+// still gets the gate (looks.mjs gateFailures, the board's rule too, T597).
 {
-  const { bad } = checkLooks(readJson(QUEUE, {}));
-  const good = new Set(heldAnswers().filter(([, t]) => /^good\b/i.test(t)).map(([id]) => id));
-  const ids = Object.keys(bad).filter(id => !good.has(id));
+  const bad = gateFailures(readJson(QUEUE, {}));
+  const ids = Object.keys(bad);
   if (ids.length) refuse("look-gate", `Looks that fail the gate (the board hides them): ${ids.map(id => `${id} (${bad[id]})`).join("; ")}. Open each link, compare it with its target, take a fresh screenshot and re-add it with ringmaster looks add, or remove it.`);
 }
 

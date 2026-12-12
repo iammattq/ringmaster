@@ -315,6 +315,32 @@ describe("your load", () => {
     // answers on the bell but none on the log: partial
     expect(snapshot(w, src({ events: events.slice(0, 1), bell: [{ kind: "answer", at: H(12), id: "D-a", text: "Yes" }] })).partial).toContain("you.answerMedianMin");
   });
+  it("gives approval to main (T605): the median from the designer's go on an approved merge to its landing, placed by the landing", () => {
+    const go = (id: string, answered: string, cleared: string, more = {}) => ({ kind: "answered", at: cleared, id, asked: H(11), answered, cleared, merge: true, approved: true, ...more });
+    const events = [
+      go("D-early", H(10, 30), H(10, 40)), // the log's first cleared, landed before the window
+      go("D-a", H(12), H(12, 10)), // 10 min
+      go("L-b", H(13), H(13, 30)), // 30 min
+      go("D-c", H(14), H(16)), // 120 min
+      go("D-held", H(14), H(14, 1), { approved: false }), // a Hold: not a go
+      go("D-choice", H(14), H(14, 1), { merge: false }), // not a merge
+      go("R-x", H(14), H(15)), // a run item
+      go("D-late", H(19), H(21)), // landed after the window
+      go("D-typed", H(15), H(15)), // the PM typed it: no board answer, no wait on the designer's go
+    ];
+    const w = { version: "v0.2.0", from: H(11), to: H(20), items: [] as string[] };
+    const s = snapshot(w, src({ events }));
+    expect(s.you.approvalToMainMin).toBe(30);
+    // the answer time is the board's (asked to answered), apart from the landing
+    expect(s.you.answerMedianMin).toBe(180);
+    // before the log kept `cleared`: partial; a go missing it once it did: partial; covered with no goes: null, nothing missing
+    expect(snapshot(windows(rel)[1], src({ events })).partial).toContain("you.approvalToMainMin");
+    const old = { kind: "answered", at: H(12, 5), id: "D-old", asked: H(11), answered: H(12, 5), merge: true, approved: true };
+    expect(snapshot(w, src({ events: [events[1], old] })).partial).toContain("you.approvalToMainMin");
+    const none = snapshot(w, src({ events: events.slice(0, 1).concat(go("D-z", H(9), H(9, 5))) }));
+    expect(none.you.approvalToMainMin).toBeNull();
+    expect(none.partial).not.toContain("you.approvalToMainMin");
+  });
 });
 
 describe("the ledger split", () => {

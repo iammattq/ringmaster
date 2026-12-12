@@ -813,12 +813,43 @@ export function writesCards(command) {
   }
   return "";
 }
-/** A post to the board's /api/action that carries a model on a task: the designer's New task, by hand (T562). */
+/** A post to the board's /api/action that carries a model on a task: the designer's New task, by hand (T562). A first
+ *  warning only (T566): the board server refuses a model without the page's key whatever the shape (a body from a
+ *  file, a script file, a split URL), so this reads the plain shapes, /api/./action too. */
 export function postsPick(command) {
-  return /\/api\/action\b/.test(command) && /\b(curl|wget|fetch|https?|request)\b/.test(command)
+  return /\/api\/(\.\/)*action\b/.test(command) && /\b(curl|wget|fetch|https?|request)\b/.test(command)
     && /\btask\b/.test(command) && /["'\\]*model["'\\]*\s*[:=]/.test(command);
 }
+/** A shell command that opens the board's live socket or sends its page key (T566): the one way left to a task with a
+ *  model, since the key comes only over /api/live. It must name a live target (localhost, 127.0.0.1, a host:port or a
+ *  ws:// URL) and either a request naming x-board-key or a WebSocket client naming api/live. A command whose every
+ *  segment (split on ; && || | and newlines, outside quotes) starts with git, gh, ringmaster, grep or rg only mentions
+ *  them (a commit message, a say, a search) and goes through. A target held outside the command ($BOARD, a script
+ *  file) isn't seen: the board server refuses a keyless model anyway. */
+const MENTIONS = /^\s*(git|gh|ringmaster|grep|rg)\b/;
+const LIVE_TARGET = /\bwss?:\/\/|\b(localhost|127\.0\.0\.1)\b|\b[a-z0-9-]+(\.[a-z0-9-]+)*:\d{2,5}\b/i;
+/** A command line's segments: split on ; & | and newlines outside single and double quotes. */
+function segments(command) {
+  const out = [];
+  let cur = "", q = "";
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (q) { if (c === q) q = ""; else if (c === "\\" && q === '"') { cur += c + (command[++i] ?? ""); continue; } cur += c; continue; }
+    if (c === "'" || c === '"') { q = c; cur += c; continue; }
+    if (c === "\\") { cur += c + (command[++i] ?? ""); continue; }
+    if (c === ";" || c === "&" || c === "|" || c === "\n") { out.push(cur); cur = ""; continue; }
+    cur += c;
+  }
+  out.push(cur);
+  return out.filter(x => x.trim());
+}
+export function takesBoardKey(command) {
+  if (segments(command).every(x => MENTIONS.test(x)) || !LIVE_TARGET.test(command)) return false;
+  return (/x-board-key/i.test(command) && /\b(curl|wget|fetch|https?|request|xh|httpie)\b/.test(command))
+    || (/api\/(\.\/)*live\b/.test(command) && /\bwss?:|\bWebSocket\b|\bwebsocat\b|\bwscat\b|\bwebsockets?\b|\bupgrade\b|sec-websocket/i.test(command));
+}
 export const PICK_BY_POST = `Don't post a task with a model to the board's /api/action: that is the designer's New task, and a card's model (Fable above all) is the designer's pick on the board (D-T562fable). ringmaster next add "<text>" [--model opus|sonnet|haiku] queues a card; ask the designer on the board for Fable.`;
+export const BOARD_KEY = `Don't open the board's live socket or send its page key (x-board-key) from a shell: the key is the board page's proof that New task's model is the designer's pick (T566, D-T562fable). ringmaster next add "<text>" [--model opus|sonnet|haiku] queues a card; ask the designer on the board for Fable.`;
 export const CARDS_BY_HAND = `Don't write next.json or taken.json by hand (a card's model is the designer's pick on the board, D-T562fable): ringmaster next add|take|hold|unhold|category|close|unqueue changes the queue and the taken cards. Reading them is fine.`;
 
 /** The PM's refusals for a hand write of the board file and of the release plan: a shell write's, and a file tool's
@@ -1341,7 +1372,9 @@ async function main() {
   if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""))) return deny("board-by-hand", BOARD_BY_HAND);
   if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""), "releases.json")) return deny("releases-by-hand", RELEASES_BY_HAND);
   if (input.tool_name === "Bash" && isPm && writesCards(String(t.command ?? ""))) return deny("cards-by-hand", CARDS_BY_HAND);
-  if (input.tool_name === "Bash" && isPm && postsPick(String(t.command ?? ""))) return deny("pick-by-post", PICK_BY_POST);
+  // the PM's and every member's (T566): the board server refuses a model without the page's key anyway
+  if (input.tool_name === "Bash" && postsPick(String(t.command ?? ""))) return deny("pick-by-post", PICK_BY_POST);
+  if (input.tool_name === "Bash" && takesBoardKey(String(t.command ?? ""))) return deny("board-key", BOARD_KEY);
   if (isPm) {
     const which = editsBoardFile(input.tool_name, String(t.file_path ?? ""), input.cwd ?? "");
     const rule = { board: "board-by-hand", releases: "releases-by-hand", cards: "cards-by-hand" }[which];

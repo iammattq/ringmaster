@@ -123,7 +123,7 @@ describe("tiers at take (T104 step 1)", () => {
     expect(run("next", ["take", "T20", "--tier", "H"]).code).toBe(0);
     const r = run("next", ["take", "T21", "--tier", "H"]);
     expect(r.code).toBe(1);
-    expect(r.err).toContain('T20 ("the doorbell") is the harness card running; H cards run 2 at most, never overlapping. Held: after T20, same core/next.mjs');
+    expect(r.err).toContain('T20 ("the doorbell") is the unmerged harness card; H cards build 2 at once at most, never overlapping an unmerged one. Held: after T20, same core/next.mjs');
     expect(read(data("next.json"))[0].hold).toMatchObject({ reason: "after T20, same core/next.mjs", auto: { after: "T20", why: "H" } });
     expect(ids("taken.json")).toEqual(["T20"]);
     // the branch's diff counts too: T20's member changes core/merge.mjs, which T22's brief names
@@ -156,9 +156,9 @@ describe("tiers at take (T104 step 1)", () => {
     expect(run("next", ["take", "T21", "--tier", "H"]).code).toBe(0);
     const r = run("next", ["take", "T22", "--tier", "H"]);
     expect(r.code).toBe(1);
-    expect(r.err).toContain('T20 ("the doorbell") and T21 ("the guard") are the harness cards running');
-    expect(r.err).toContain("Held: after T20, two harness cards at a time");
-    expect(read(data("next.json"))[0].hold).toMatchObject({ reason: "after T20, two harness cards at a time", auto: { after: "T20", why: "H" } });
+    expect(r.err).toContain('T20 ("the doorbell") and T21 ("the guard") are the unmerged harness cards');
+    expect(r.err).toContain("Held: after T20, two harness cards being built");
+    expect(read(data("next.json"))[0].hold).toMatchObject({ reason: "after T20, two harness cards being built", auto: { after: "T20", why: "H" } });
     expect(ids("taken.json")).toEqual(["T20", "T21"]);
   });
 
@@ -180,6 +180,79 @@ describe("tiers at take (T104 step 1)", () => {
     expect(run("next").out).not.toContain("held");
     expect(read(data("next.json"))[0].hold).toBeUndefined();
     expect(run("next", ["take", "T21", "--tier", "H"]).code).toBe(0);
+  });
+
+  // D-effq2 (T604): only H cards being built count against the two; a built one (its member's done, no send-back since)
+  // frees its place, but still holds any card whose Touches overlap it
+  const inbox = (who: string, ...ls: object[]) => {
+    fs.mkdirSync(data("inbox"), { recursive: true });
+    fs.appendFileSync(data(`inbox/${who}.jsonl`), ls.map(l => JSON.stringify(l) + "\n").join(""));
+  };
+  const later = (min: number) => new Date(Date.now() + min * 60_000).toISOString();
+  const done = (who: string, code: string, branch: string, min = 1) => inbox(who, { at: later(min), kind: "done", text: `${code}: built`, branch });
+  const back = (who: string, branch: string, min = 2, extra: object = {}) => inbox(who, { at: later(min), kind: "answer", text: "fix the test", back: true, branch, ...extra });
+
+  it("a built, unmerged H card doesn't count against the two: a third, unrelated H card starts (T604)", () => {
+    queue();
+    brief("T20", "doorbell/");
+    brief("T21", "bin/");
+    brief("T22", "systemd/");
+    expect(run("next", ["take", "T20", "--tier", "H"]).code).toBe(0);
+    expect(run("next", ["take", "T21", "--tier", "H"]).code).toBe(0);
+    done("eng1", "T20", "feature/t20-doorbell");
+    const r = run("next", ["take", "T22", "--tier", "H"]);
+    expect(r.code, r.err).toBe(0);
+    expect(ids("taken.json")).toEqual(["T20", "T21", "T22"]);
+  });
+
+  it("a built, unmerged H card still holds a card whose Touches overlap it, named built (T604)", () => {
+    queue();
+    brief("T20", "core/next.mjs");
+    brief("T21", "core/next.mjs, core/tiers.mjs");
+    expect(run("next", ["take", "T20", "--tier", "H"]).code).toBe(0);
+    done("eng1", "T20", "feature/t20-doorbell");
+    const r = run("next", ["take", "T21", "--tier", "H"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('T20 ("the doorbell", built) is the unmerged harness card');
+    expect(r.err).toContain("Held: after T20, same core/next.mjs");
+  });
+
+  it("a send-back makes a built H card count again until its next done; another card's send-back or a rebase notice doesn't (T604)", () => {
+    queue();
+    brief("T20", "doorbell/");
+    brief("T21", "bin/");
+    brief("T22", "systemd/");
+    expect(run("next", ["take", "T20", "--tier", "H"]).code).toBe(0);
+    expect(run("next", ["take", "T21", "--tier", "H"]).code).toBe(0);
+    done("eng1", "T20", "feature/t20-doorbell", 1);
+    // a rebase notice on T20's branch, and a send-back for another card in the same pool slot's inbox: still built
+    back("eng1", "feature/t20-doorbell", 2, { notice: "rebase" });
+    back("eng1", "feature/t30-other", 3);
+    const held = { reason: "after T20, two harness cards being built", at: "t", auto: { after: "T20", why: "H" } };
+    write(data("next.json"), [{ ...read(data("next.json"))[0], hold: held }, ...read(data("next.json")).slice(1)]);
+    expect(run("next").code).toBe(0);
+    expect(read(data("next.json"))[0].hold).toBeUndefined();
+    // T20 is sent back: two are being built again, and the hold comes back on the next take
+    back("eng1", "feature/t20-doorbell", 4);
+    const r = run("next", ["take", "T22", "--tier", "H"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("Held: after T20, two harness cards being built");
+    // its next done frees the place again
+    done("eng1", "T20", "feature/t20-doorbell", 5);
+    expect(run("next").code).toBe(0);
+    expect(read(data("next.json"))[0].hold).toBeUndefined();
+    expect(run("next", ["take", "T22", "--tier", "H"]).code).toBe(0);
+  });
+
+  it("a done line older than the card's take (a reused code) doesn't make it built (T604)", () => {
+    queue();
+    brief("T20", "doorbell/");
+    brief("T21", "bin/");
+    brief("T22", "systemd/");
+    done("eng1", "T20", "feature/t20-old", -60);
+    expect(run("next", ["take", "T20", "--tier", "H"]).code).toBe(0);
+    expect(run("next", ["take", "T21", "--tier", "H"]).code).toBe(0);
+    expect(run("next", ["take", "T22", "--tier", "H"]).err).toContain("Held: after T20, two harness cards being built");
   });
 
   it("a folder in an H card's Touches holds it only against files a running card touches there, not the same folder (T245)", () => {
@@ -213,7 +286,7 @@ describe("tiers at take (T104 step 1)", () => {
     // T22 isn't stacked on T20: still refused
     const other = run("next", ["take", "T22", "--tier", "H"]);
     expect(other.code).toBe(1);
-    expect(other.err).toContain("Held: after T20, two harness cards at a time");
+    expect(other.err).toContain("Held: after T20, two harness cards being built");
   });
 
   it("a hold whose reason only names the running H card (no --after) isn't stacked: still refused (T245 review)", () => {

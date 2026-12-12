@@ -168,7 +168,10 @@ describe("a retry that can't start (T592 self-review)", () => {
     checkin({ ...PC, RINGMASTER_GH: bad }, "--ring");
     const s = suiteRec();
     expect(s).toMatchObject({ state: "unrun", retried: expect.any(String), ring: { retried: true, why: expect.stringMatching(/^its retry couldn't start/) } });
-    expect(checkin(PC, "--ring")).toContain(`PR #1's check didn't run at ${sha.slice(0, 10)}, nor on the check-in's retry: its retry couldn't start`);
+    // said once (T595): not "nor on the check-in's retry: its retry couldn't start"
+    const rung = checkin(PC, "--ring");
+    expect(rung).toContain(`PR #1's check didn't run at ${sha.slice(0, 10)}, and its retry couldn't start`);
+    expect(rung).not.toContain("nor on the check-in's retry");
   });
 });
 
@@ -204,6 +207,17 @@ describe("no retry possible: a not-run PR check rings at once, with just the com
     checkin(laptop, "--ring");
     expect(suiteRec().retried).toBeUndefined();
     expect(suiteRec().state).toBe("unrun");
+  });
+
+  it("the run expected a retry (its env had a PC) but the check-in has none: the check-in marks it to ring, once (T595)", () => {
+    const sha = at(repo, "rev-parse", BR);
+    // the record as runSuite left it with retries() true: unrun, no ring
+    put(state + "/prs.json", { [BR]: { number: 1, url: "u", repo: "o/proj-dev", head: sha, state: "open", suite: { head: sha, state: "unrun", at: new Date().toISOString(), why: "the PC didn't take it", firstUnrun: "the PC didn't take it" } } });
+    checkin(NO_PC, "--ring");
+    expect(suiteRec()).toMatchObject({ state: "unrun", ring: { why: "the PC didn't take it", retried: false } });
+    expect(suiteRec().retried).toBeUndefined();
+    expect(checkin(NO_PC, "--ring")).toContain(`pr ${BR}: PR #1's check didn't run at ${sha.slice(0, 10)}: the PC didn't take it; run it again: ringmaster pr open ${BR}`);
+    expect(checkin(NO_PC, "--ring")).toBe("");
   });
 });
 
@@ -282,14 +296,23 @@ describe("a live run always holds pr open off (T592 review)", () => {
     all[BR].suite = { head: sha, state: "running", at: new Date().toISOString(), log: dir + "/by-hand.log" };
     put(state + "/prs.json", all);
     fs.writeFileSync(dir + "/by-hand.log", "");
-    // the record is read as the run starts; slow the run (laptop, a 2 s check) so it's still running when read here
-    at(repo, "checkout", "-q", BR); commit("suite.sh", "sleep 2\n", "T50 step 2: slow"); at(repo, "checkout", "-q", "main");
+    // the run's check waits on a gate file, so it's still running when its record is read here; no fixed sleep (T595)
+    const gate = dir + "/gate";
+    at(repo, "checkout", "-q", BR); commit("suite.sh", `while [ ! -f '${gate}' ]; do sleep 0.05; done\n`, "T50 step 2: gated"); at(repo, "checkout", "-q", "main");
     const sha2 = at(repo, "rev-parse", BR);
     all[BR].head = sha2; all[BR].suite.head = sha2; put(state + "/prs.json", all);
     const c = spawn("node", [`${CORE}/pr.mjs`, "_suite", BR, sha2], { cwd: repo, env: env({ RINGMASTER_SUITE_ON: "laptop", RINGMASTER_PR_NO_WATCH: "1" }), stdio: "ignore" });
-    for (let i = 0; i < 50 && !suiteRec().pid; i++) await new Promise((r) => setTimeout(r, 100));
-    expect(suiteRec()).toMatchObject({ state: "running", pid: c.pid });
-    await new Promise((r) => c.on("exit", r));
+    const exited = new Promise((r) => c.on("exit", r));
+    try {
+      // wait on the record itself: its pid written while it runs (the test's own timeout bounds it)
+      while (!suiteRec().pid) await new Promise((r) => setTimeout(r, 50));
+      expect(suiteRec()).toMatchObject({ state: "running", pid: c.pid });
+    } finally {
+      // the gate opened and the run ended whatever happened above, so a pid never written can't leave it spinning
+      fs.writeFileSync(gate, "");
+      if (c.exitCode === null) setTimeout(() => c.kill(), 5_000).unref();
+    }
+    await exited;
     expect(suiteRec().state).toBe("green");
   });
 });

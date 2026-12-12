@@ -5,7 +5,8 @@
 //   V  a visible product change: a look; Good merges.
 //   L  product logic with no look: a merge decide.
 //   H  harness: anything under the harness paths below; the guard files are H at any size. At most two H cards
-//      at once (H_MAX), never two whose Touches overlap (D-harnessLine).
+//      being built at once (H_MAX; a built one waiting on review, the designer or the landing frees its place, D-effq2),
+//      never one whose Touches overlap an unmerged H card's, built or not (D-harnessLine).
 // The path lists live here, in code, until a second project needs different ones (the PM, T104).
 //
 // Also here: the cards still running (taken, not closed, not finished), the paths a card touches (its brief's
@@ -14,11 +15,14 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { BOARD, DATA, INBOX, NEXT, PROJECT, TAKEN, TASKS } from "./paths.mjs";
-import { isMain, readJson } from "./queue-lib.mjs";
+import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { briefCodes, finalCodes, leadingCodes } from "./board/progress.mjs";
 import { memberBranches } from "./notices.mjs";
 import { taskIds } from "./stats.mjs";
+import { IN_REVIEW, poolNames, poolSize, poolSource, whyNotFree } from "./pool.mjs";
+import { append } from "./metrics-events.mjs";
+import { readEvents } from "./stamps.mjs";
 
 export const TIERS = ["S", "V", "L", "H"];
 /** Harness paths: a diff touching any is H. */
@@ -109,9 +113,20 @@ export function briefOf(id) {
 /** The files a branch changes against main (`git diff --name-only main...<branch>`). */
 export const branchFiles = (branch) => git("diff", "--name-only", `main...${branch}`).split("\n").filter(Boolean);
 
-/** The fixes a branch carries: the codes its name gives, then those leading its commits since main (a batch's branch
- *  names only its first and last, fix/t160-t162; each fix's commits start with its code). */
-export function fixCodes(branch, ref = branch) {
+/** The cards dispatch gave a branch (T602, D-effq B): the codes of its latest `launched` event, the stamp `ringmaster
+ *  team` puts on the metrics log at each start or resume (core/stamps.mjs: each brief's own codes, so
+ *  fix/t585-t560-comment-minors given T585's brief is T585 alone). null when the branch has no launch on record. */
+export function assignedCodes(branch, events = readEvents(DATA)) {
+  const l = events.filter(e => e?.kind === "launched" && e.branch === branch && Array.isArray(e.codes) && e.codes.length).at(-1);
+  return l ? [...new Set(l.codes)] : null;
+}
+
+/** The fixes a branch carries: the cards dispatch gave it (assignedCodes, T602); for a branch with no launch on record,
+ *  the codes its name gives, then those leading its commits since main (a batch's branch names only its first and last,
+ *  fix/t160-t162; each fix's commits start with its code). */
+export function fixCodes(branch, ref = branch, events = undefined) {
+  const assigned = assignedCodes(branch, events);
+  if (assigned) return assigned;
   let subjects = "";
   try { subjects = git("log", "--reverse", "--format=%s", `main..${ref}`); } catch { /* no such branch */ }
   const codes = [...branchCodes(branch)];
@@ -119,16 +134,17 @@ export function fixCodes(branch, ref = branch) {
   return codes;
 }
 
-/** The tier of the cards a branch carries (its codes in taken.json): the one tier they share, else null (untiered, or
- *  mixed). */
-export function branchTier(branch, taken = readJson(TAKEN, [])) {
-  const tiers = [...new Set(fixCodes(branch).map(c => takenCard(c, taken)?.tier))];
+/** The tier of the cards a branch carries (fixCodes: the cards assigned to it, T602; their tiers in taken.json): the
+ *  one tier they share, else null (untiered, or mixed). */
+export function branchTier(branch, taken = readJson(TAKEN, []), events = undefined) {
+  const tiers = [...new Set(fixCodes(branch, branch, events).map(c => takenCard(c, taken)?.tier))];
   return tiers.length === 1 && tiers[0] ? tiers[0] : null;
 }
 
 /* ---------------- holds ---------------- */
 
-/** The most H cards running at once (D-harnessLine), and never two whose Touches overlap. The hold's words say "two". */
+/** The most H cards being built at once (D-harnessLine, D-effq2), and never one whose Touches overlap an unmerged H
+ *  card's. The hold's words say "two". */
 export const H_MAX = 2;
 
 /** The paths a running card touches: its member's branch's diff against main, and its brief's Touches. */
@@ -138,20 +154,52 @@ function touchesOf(t, branches) {
 }
 
 /**
- * Why H card `id` can't start now, or null if it can (D-harnessLine): H_MAX H cards already run, or a running one's
- * Touches (its branch's diff, its brief's line) overlap `id`'s (its brief's line, plus `touches`); a card with no
- * Touches line, new or running, can't show it's separate, so it overlaps every one. { after, cards, why, reason }: `after` is the card the
- * hold waits for (with H_MAX running, the earliest taken; the take is checked again once it finishes), `cards` every
- * running H card, `why` the words after the code ("two harness cards at a time", "same core/next.mjs").
+ * Whether running card `t` (its taken entry) is built (T604, D-effq2): a member reported it done since it was taken (a
+ * `done` line in any inbox, led by its code, or led by none on a branch named for it), and no send-back for it came after
+ * that done (an `answer` with `back: true`: `ringmaster reply --back`). A send-back is the card's when its branch names
+ * the code; one with no branch (before T433) when the last done before it in that inbox is the card's. A pool slot's
+ * inbox holds many cards' lines, so another card's send-back there never makes this one count again. Neither a rebase
+ * notice (also an `answer` with `back`) nor the member's `rebased` line changes it: merging main in is a repair, not a
+ * round of building, and a member still building may get one. Not blockerDone, which counts a `rebased` line as done.
  */
-export function harnessBlock(id, { touches = [], stackedOn = [], taken = readJson(TAKEN, []), board = readJson(BOARD, { people: [] }) } = {}) {
+export function isBuilt(t, inbox = readInboxes()) {
+  const since = Date.parse(t.at ?? "") || 0;
+  const forCard = (branch) => !!branch && branchCodes(branch).includes(t.id);
+  const led = (l) => { const lead = leadingCodes(l.text); return lead.length ? lead.includes(t.id) : forCard(l.branch); };
+  let done = 0, back = 0;
+  for (const box of Object.values(inbox)) {
+    let lastDoneMine = false; // whether this inbox's latest done is this card's
+    for (const l of box) {
+      const at = Date.parse(l.at) || 0;
+      if (l.kind === "done") {
+        lastDoneMine = led(l);
+        if (lastDoneMine && at >= since) done = Math.max(done, at);
+      } else if (l.kind === "answer" && l.back === true && l.notice !== "rebase" && (l.branch ? forCard(l.branch) : lastDoneMine)) back = Math.max(back, at);
+    }
+  }
+  return done > 0 && done > back;
+}
+
+/**
+ * Why H card `id` can't start now, or null if it can (D-harnessLine, D-effq2): H_MAX H cards are being built (taken,
+ * not merged or closed, and not built: isBuilt), or an unmerged one's Touches (its branch's diff, its brief's line),
+ * built or not, overlap `id`'s (its brief's line, plus `touches`); a card with no Touches line, new or unmerged, can't
+ * show it's separate, so it overlaps every one. A built card waiting on review, the designer or the landing no longer
+ * takes a place (D-effq2, T604: the designer accepted that a new H card may start from a main without a reviewed,
+ * unlanded harness change); a send-back makes it count again until its next done.
+ * { after, cards, building, why, reason }: `after` is the card the hold waits for (with H_MAX being built, the earliest
+ * taken of them; the take is checked again once one is done), `cards` every unmerged H card, `building` those being
+ * built, `why` the words after the code ("two harness cards being built", "same core/next.mjs").
+ */
+export function harnessBlock(id, { touches = [], stackedOn = [], taken = readJson(TAKEN, []), board = readJson(BOARD, { people: [] }), inbox = readInboxes() } = {}) {
   // a card stacked on a running H card (held after it, D-T130) builds on that card's branch: it neither counts against
   // the line nor overlaps it (T245)
   const cards = runningCards(taken, finishedCodes(taken)).filter(t => t.tier === "H" && t.id !== id && !stackedOn.includes(t.id))
     .sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
   if (!cards.length) return null;
-  const block = (after, why) => ({ after, cards, why, reason: `after ${after.id}, ${why}` });
-  if (cards.length >= H_MAX) return block(cards[0], "two harness cards at a time");
+  const building = cards.filter(t => !isBuilt(t, inbox));
+  const block = (after, why) => ({ after, cards, building, why, reason: `after ${after.id}, ${why}` });
+  if (building.length >= H_MAX) return block(building[0], "two harness cards being built");
   const mine = [...touches, ...parseTouches(briefOf(id))];
   if (!mine.length) return block(cards[0], "no Touches line to show it's separate");
   const branches = memberBranches(board);
@@ -168,26 +216,93 @@ export function harnessBlock(id, { touches = [], stackedOn = [], taken = readJso
 
 /** The hold an H card gets when it can't start (harnessBlock's answer), and the one `ringmaster next hold <id> --after
  *  harness` writes: it follows the harness line, not one card (T132). Every `next` run checks it again: its words follow
- *  whichever H cards run, and it clears once fewer than H_MAX run and none overlaps. */
+ *  whichever H cards run, and it clears once fewer than H_MAX are being built and no unmerged one overlaps. */
 export const harnessHold = (block) => ({ reason: block.reason, at: new Date().toISOString(), auto: { after: block.after.id, why: "H" } });
+
+/**
+ * The pool members free to take a card now (T603, D-effq D, review 1): the ones `team auto`'s pick would take, by its
+ * own test (pool.mjs whyNotFree, dry: nothing closed), so a hold this lifts is never one team auto puts back: a member
+ * with nothing in hand, or one kept only because its last card can come back (in review), which pick takes when no
+ * other is free. A parked member is busy besides (it waits on something; idle-beside-held reads it so too). The card's
+ * agent and model don't narrow it: any slot runs either agent. { size, free, busy, since }: busy as [name, why];
+ * `since` (ms) when each free member got free, its last own report's time when that is a done or rebased (the slot's
+ * card finished then), else none known.
+ */
+export function freeMembers({ size = poolSize(poolSource(), () => {}), board = readJson(BOARD, { people: [] }), why = (name, o = {}) => whyNotFree(name, { board, dry: true, ...o }), inbox = null } = {}) {
+  const free = [], busy = [], since = {};
+  for (const name of poolNames(size)) {
+    const row = (board.people ?? []).find(p => String(p?.who ?? "").split(" ")[0] === name);
+    if (row?.park) { busy.push([name, `parked: ${row.park}`]); continue; }
+    let w = why(name);
+    if (w.startsWith(IN_REVIEW) && !why(name, { review: false })) w = "";
+    if (w) { busy.push([name, w]); continue; }
+    free.push(name);
+    // its last own report, past the PM's plain answers and the harness's notes (as pool.mjs lastKind reads it)
+    const last = [...((inbox ??= readInboxes())[name] ?? [])].reverse().find(l => !((l.kind === "answer" && !l.back) || (l.kind === "progress" && /^harness: /.test(l.text ?? ""))));
+    const at = Date.parse(last?.at ?? "");
+    if ((last?.kind === "done" || last?.kind === "rebased") && Number.isFinite(at)) since[name] = at;
+  }
+  return { size, free, busy, since };
+}
+
+/** A capacity hold (T603): the card is ready, but no pool member is free for it. `pool` marks it, as `team auto`'s
+ *  own no-free-member hold (core/pool.mjs poolHold) is marked; both are the harness's, lifted by refreshHolds. */
+export const isCapacityHold = (hold) => !!hold && (hold.pool === true || hold.auto?.why === "pool");
+/** The capacity hold's words: "no free member (pool of 5, all busy)", or naming the cards ahead that the free ones go to. */
+function capacityReason({ size, free }, ahead) {
+  if (!free.length) return `no free member (pool of ${size}, all busy)`;
+  return `no free member (pool of ${size}: ${free.length === 1 ? "the free one goes" : `the ${free.length} free go`} to ${ahead.join(", ")}, ahead of it)`;
+}
+
+/**
+ * A queued card's state (T603, Done 1): "blocked" (a real dependency: a hold the PM wrote, on a card, the designer or a
+ * release, or a Touches overlap), "startable" (ready, but no free member or no H slot: a capacity or harness-line
+ * hold), or "free" (ready, with a member free beside it). A hold the PM wrote whose blockers are all done (T435, ready)
+ * still reads blocked here: its wait once ready goes on its `started` event (holdMins).
+ */
+export const queueState = (hold) => (!hold ? "free" : isCapacityHold(hold) || hold.auto?.why === "H" ? "startable" : "blocked");
+
+/** Each queued card's state as last logged (T603): { <code>: "blocked" | "startable" | "free" }. */
+const QUEUE_STATES = `${DATA}/metrics/queue-states.json`;
+/**
+ * A card leaves the queue (next.mjs take or unqueue, T603 review 1): its kept state goes, so the next refresh doesn't log
+ * it gone again; `gone` logs its last state's end now (an unqueue, a take under another code: no started of its own).
+ */
+export function queueGone(code, { gone = true } = {}) {
+  if (!code) return;
+  const was = readJson(QUEUE_STATES, {});
+  if (code in was) { delete was[code]; writeJson(QUEUE_STATES, was); }
+  if (gone) append(DATA, { kind: "queue-state", code, state: "gone" });
+}
 
 /**
  * The holds `ringmaster next` writes itself (T104), on `list` (next.json's items) in place: a queued card whose Touches
  * (its brief's line, or its own `touches`) overlap a running card's (its branch's diff against main, and its brief's
  * Touches) is held after it, naming the file ("after T87, same board/src/ly1/Board.tsx"); a hold written this way
  * clears when the card it waits for is no longer running (merged, closed or finished). A hold the PM wrote is never
- * touched. Returns whether anything changed.
+ * touched. Then the capacity holds (T603): the cards left with no hold are ready; in queue order, the first ones get
+ * the free members (freeMembers), one each, and the rest are held "no free member" until one frees, when the next run
+ * lifts it (team auto's poolHold too, whose words stand while it holds). Every change of a card's state (queueState)
+ * logs {kind: "queue-state", code, state} on the metrics log (`log`): a card that was held for want of a member is
+ * logged free from when its member got free (freeMembers' `since`), not from this run; a card off the queue logs
+ * "gone". The last ones, and when each was logged, are kept in metrics/queue-states.json
+ * (`states`, `saveStates`), so a release can count the minutes a card stood ready with a member free (metrics-events.mjs
+ * freeMinutes). Returns whether next.json's holds changed.
  */
-export function refreshHolds(list, { taken = readJson(TAKEN, []), board = readJson(BOARD, { people: [] }) } = {}) {
+export function refreshHolds(list, { taken = readJson(TAKEN, []), board = readJson(BOARD, { people: [] }), members = () => freeMembers({ board }), log = (e) => append(DATA, e), states = () => readJson(QUEUE_STATES, {}), saveStates = (m) => writeJson(QUEUE_STATES, m) } = {}) {
   const running = runningCards(taken, finishedCodes(taken));
   const branches = memberBranches(board);
+  let inbox; // read once, and only when an H hold needs it
   const theirs = running.map(t => ({ id: t.id, touches: touchesOf(t, branches) }));
   let changed = false;
+  const ready = []; // the cards left with no hold but a capacity one, in queue order
+  const wasCapacity = new Map(list.filter(x => isCapacityHold(x.hold)).map(x => [x, Date.parse(x.hold.at ?? "")]));
+  const freeAt = new Map(); // when each card's free spell began, when that is earlier than now (review 1, Done 4)
   for (const item of list) {
-    if (item.hold && !item.hold.auto) continue;
+    if (item.hold && !item.hold.auto && !isCapacityHold(item.hold)) continue;
     // the harness line's hold (T132): held while harnessBlock says so, its words following the running H cards
     if (item.hold?.auto?.why === "H") {
-      const b = harnessBlock(item.id, { touches: Array.isArray(item.touches) ? item.touches : [], taken, board });
+      const b = harnessBlock(item.id, { touches: Array.isArray(item.touches) ? item.touches : [], taken, board, inbox: inbox ??= readInboxes() });
       if (b) {
         if (item.hold.reason !== b.reason || item.hold.auto.after !== b.after.id) { item.hold = harnessHold(b); changed = true; }
         continue;
@@ -205,10 +320,46 @@ export function refreshHolds(list, { taken = readJson(TAKEN, []), board = readJs
     }
     if (hold) {
       if (item.hold?.reason !== hold.reason) { item.hold = { ...hold, at: new Date().toISOString() }; changed = true; }
-    } else if (item.hold?.auto) { delete item.hold; changed = true; }
+    } else ready.push(item);
   }
+  // the capacity holds (T603): the free members go to the first ready cards; the rest wait for one
+  if (ready.length) {
+    const m = members();
+    // the earliest freed member to the first card: a card held for want of one is free from when it got its member
+    const sinces = m.free.map(n => m.since?.[n]).map(t => (Number.isFinite(t) ? t : Infinity)).sort((a, b) => a - b);
+    ready.forEach((item, i) => {
+      if (i < m.free.length) {
+        const held = wasCapacity.get(item);
+        if (wasCapacity.has(item) && Number.isFinite(sinces[i])) freeAt.set(item, Math.min(Date.now(), Math.max(Number.isFinite(held) ? held : 0, sinces[i])));
+        if (item.hold) { delete item.hold; changed = true; }
+        return;
+      }
+      const reason = capacityReason(m, ready.slice(0, m.free.length).map(x => x.id ?? JSON.stringify(x.text)));
+      // team auto's own (poolHold, no auto) names each busy member's reason: its words stand while the pool is full
+      if (isCapacityHold(item.hold) && (item.hold.reason === reason || !item.hold.auto)) return;
+      // one wait, however its words change: a capacity hold keeps its time
+      item.hold = { reason, at: isCapacityHold(item.hold) && item.hold.at ? item.hold.at : new Date().toISOString(), pool: true, auto: { why: "pool" } };
+      changed = true;
+    });
+  }
+  // each card's state, and its changes on the metrics log; the last ones logged kept beside it (states/saveStates)
+  // ({ <code>: { state, at } }: at when that state was logged, so a backdated free never lands before it)
+  const was = states() ?? {}, now = {}, stamp = new Date().toISOString();
+  for (const item of list) {
+    if (!item.id) continue;
+    const state = queueState(item.hold), before = was[item.id];
+    if (before?.state === state) { now[item.id] = before; continue; }
+    const from = state === "free" && freeAt.has(item) ? Math.max(freeAt.get(item), Date.parse(before?.at ?? "") || 0) : NaN;
+    const at = Number.isFinite(from) && from < Date.now() ? new Date(from).toISOString() : null;
+    now[item.id] = { state, at: at ?? stamp };
+    log({ kind: "queue-state", code: item.id, state, ...(at ? { at } : {}) });
+  }
+  // a card gone from the queue by any route (a take under another code, the board's own removal): its last state ends
+  for (const code of Object.keys(was)) if (!(code in now)) log({ kind: "queue-state", code, state: "gone" });
+  if (JSON.stringify(was) !== JSON.stringify(now)) saveStates(now);
   return changed;
 }
+
 
 /**
  * The codes a hold may wait for (T116, `ringmaster next hold … --after`): the cards on the queue, the taken ones, the
@@ -434,12 +585,105 @@ export function diffOf(ref) {
   });
 }
 
+/* ---------------- comment-only changes (T602, D-effq B) ---------------- */
+
+/** The languages whose comments codeLines tells apart. */
+export const COMMENT_LANGS = /\.(mjs|js|ts|tsx)$/;
+const TEST_FILE = /(^|\/)(test|tests|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$/;
+/**
+ * A JS/TS file's code with its comments taken out, line by line (a comment's newlines kept, so lines stay lines; a
+ * one-line block comment stands as a space), each line's end trimmed. Strings and templates (with their ${…}) are
+ * read as code. null when the scan can't be sure where the comments are (T602 review 3: no regex/division guessing):
+ * any `/` in code that doesn't start `//` or `/*` (a division or a regex alike), JSX in a .tsx (its text can hold `//`),
+ * a \r, U+2028 or U+2029 anywhere (they end lines too), something left open, or a stray brace.
+ */
+export function codeLines(text, file = "x.mjs") {
+  const src = String(text ?? ""), n = src.length, out = [];
+  if (/[\r\u2028\u2029]/.test(src)) return null;
+  const tsx = /\.tsx$/.test(file);
+  let line = "", i = 0;
+  const stack = [];                  // per open template: the depth of `{` inside its current ${…}
+  const push = (c) => { if (c === "\n") { out.push(line.trimEnd()); line = ""; } else line += c; };
+  if (src.startsWith("#!")) { while (i < n && src[i] !== "\n") push(src[i++]); }
+  // a template's literal part, from i (just past its ` or }), to its end (`) or its next ${; false when left open
+  const template = () => {
+    while (i < n) {
+      const c = src[i];
+      if (c === "\\") { push(c); push(src[i + 1] ?? ""); i += 2; continue; }
+      if (c === "`") { push(c); i++; return true; }
+      if (c === "$" && src[i + 1] === "{") { push("$"); push("{"); i += 2; stack.push(0); return true; }
+      push(c); i++;
+    }
+    return false;
+  };
+  while (i < n) {
+    const c = src[i], d = src[i + 1];
+    if (c === "/" && d === "/") { while (i < n && src[i] !== "\n") i++; continue; }
+    if (c === "/" && d === "*") {
+      const end = src.indexOf("*/", i + 2);
+      if (end < 0) return null;
+      const body = src.slice(i + 2, end);
+      if (body.includes("\n")) { for (const ch of body) if (ch === "\n") push("\n"); } else push(" ");
+      i = end + 2; continue;
+    }
+    // any other / is a division or a regex, and a regex can hold // or /*: can't tell
+    if (c === "/") return null;
+    if (c === "'" || c === '"') {
+      push(c); i++;
+      for (;;) {
+        if (i >= n || src[i] === "\n") return null;
+        if (src[i] === "\\") { push(src[i]); push(src[i + 1] ?? ""); i += 2; continue; }
+        const ch = src[i++]; push(ch);
+        if (ch === c) break;
+      }
+      continue;
+    }
+    if (c === "`") { push(c); i++; if (!template()) return null; continue; }
+    if (tsx && c === "<" && /[A-Za-z>]/.test(d ?? "")) return null;
+    if (c === "{") { if (stack.length) stack[stack.length - 1]++; push(c); i++; continue; }
+    if (c === "}") {
+      if (stack.length && stack[stack.length - 1] === 0) { stack.pop(); push(c); i++; if (!template()) return null; continue; }
+      if (stack.length) stack[stack.length - 1]--;
+      push(c); i++; continue;
+    }
+    push(c); i++;
+  }
+  if (stack.length) return null;
+  out.push(line.trimEnd());
+  return out;
+}
+
+/** Whether a file's change from `before` to `after` is only comments and blank lines (T602): the same code lines, in
+ *  order, once comments and blank lines are gone. false when either side can't be scanned (codeLines' null). */
+export function commentOnly(before, after, file) {
+  if (!COMMENT_LANGS.test(file)) return false;
+  const a = codeLines(before, file), b = codeLines(after, file);
+  if (!a || !b) return false;
+  const code = (ls) => ls.filter(l => l.trim());
+  const x = code(a), y = code(b);
+  return x.length === y.length && x.every((l, k) => l === y[k]);
+}
+
+/** Whether a harness file may change by comments alone and still be S (T602): a JS/TS file outside GUARD_PATHS and
+ *  HARNESS_FILES, not a test. */
+export const commentable = (f) => COMMENT_LANGS.test(f) && !isGuard(f) && !HARNESS_FILES.test(path.basename(f)) && !TEST_FILE.test(f) && !f.includes(" => ");
+
+/** A file's change on `ref` against its merge base with main is comment-only (commentOnly; a file missing on a side
+ *  reads as empty). */
+export function commentOnlyAt(ref, file) {
+  if (!commentable(file)) return false;
+  const base = git("merge-base", "main", ref);
+  if (!base) return false;
+  return commentOnly(git("show", `${base}:${file}`), git("show", `${ref}:${file}`), file);
+}
+
 /** Why a branch's real diff isn't an S merge (T104: the diff, not the label): a harness path, a guard file or a
- *  lockfile in it, or more than S_LINES changed lines per fix. [] when it is small. */
-export function notSmall(diff, fixes = 1) {
+ *  lockfile in it, or more than S_LINES changed lines per fix. [] when it is small. A harness file whose change is only
+ *  comments (`isComments(file)`, T602: commentOnlyAt) doesn't count as a harness path; its lines still count. */
+export function notSmall(diff, fixes = 1, isComments = () => false) {
   const why = [];
   const guard = diff.filter(d => isGuard(d.file)).map(d => d.file);
-  const harness = diff.filter(d => isHarness(d.file) && !isGuard(d.file)).map(d => d.file);
+  const harness = diff.filter(d => isHarness(d.file) && !isGuard(d.file) && !(commentable(d.file) && isComments(d.file))).map(d => d.file);
   const locks = diff.filter(d => isLockfile(d.file)).map(d => d.file);
   if (guard.length) why.push(`it touches guard files (${guard.join(", ")}), H at any size`);
   if (harness.length) why.push(`it touches harness paths (${harness.join(", ")})`);

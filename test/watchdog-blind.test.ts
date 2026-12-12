@@ -2,6 +2,7 @@
 // minutes: W-blind, from `blindSince` in watch.json, kept across blind ticks and dropped by the first tick that sees.
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
+import { localIso } from "../core/queue-lib.mjs";
 import { CORE, data, dir, env, read, write } from "./helpers/harness";
 
 const tick = (sees: boolean) => {
@@ -15,7 +16,12 @@ const blindFor = (mins: number) => {
   write(data("watch.json"), { at: "x", people: {}, runs: [], slots: [], blindSince: since });
   return since;
 };
-const hhmm = (iso: string) => { const d = new Date(iso); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+/** How W-blind names `since`, by watchdog.mjs's rule (localIso; its day too when not today's), today read now: a run
+ *  that crosses local midnight names the day (T595: was a bare hh:mm, so the test failed after midnight). */
+const when = (since: string) => {
+  const at = localIso(new Date(Date.parse(since))), today = localIso(new Date()).slice(0, 10);
+  return at.slice(0, 10) === today ? at.slice(11, 16) : `${at.slice(0, 10)} ${at.slice(11, 16)}`;
+};
 
 describe("the watchdog blind on the board (T440)", () => {
   it("records when blindness began, keeps it across blind ticks, and raises nothing under 10 minutes", () => {
@@ -32,14 +38,20 @@ describe("the watchdog blind on the board (T440)", () => {
   it("blind 10 minutes or more raises W-blind once, naming the start time", () => {
     write(data("team-status.json"), { people: [] });
     const since = blindFor(10);
+    // named as the tick's clock saw it: read either side of the ticks, so midnight between them passes too
+    const titles = new Set([when(since)]);
     const w = tick(false);
     expect(w.blindSince).toBe(since);
     expect(ids(w)).toEqual(["W-blind"]);
-    expect(w.runs[0]).toMatchObject({ title: `Watchdog blind since ${hhmm(since)}: members' status may be out of date`, snooze: `blind ${since}`, auto: "watchdog", commands: [] });
+    expect(w.runs[0]).toMatchObject({ snooze: `blind ${since}`, auto: "watchdog", commands: [] });
     // the next blind tick: still one, same title
     const again = tick(false);
+    titles.add(when(since));
+    const named = [...titles].map(t => `Watchdog blind since ${t}: members' status may be out of date`);
+    expect(named).toContain(w.runs[0].title);
     expect(ids(again)).toEqual(["W-blind"]);
-    expect(again.runs[0].title).toBe(w.runs[0].title);
+    expect(named).toContain(again.runs[0].title);
+    if (titles.size === 1) expect(again.runs[0].title).toBe(w.runs[0].title);
   });
 
   it("names the day too when the blindness began on an earlier one", () => {

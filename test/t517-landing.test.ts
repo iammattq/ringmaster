@@ -124,7 +124,7 @@ describe("a round of the runner (T517 steps 2 to 5)", () => {
     await S.round(quiet, { checkOf: ok, run, ff: (batch: { codes: string[] }[]) => { ff.push(...batch); return { ok: true, landed: batch.flatMap(x => x.codes) }; } });
     expect(calls.map(c => c.label)).toEqual(["landing T1, T3"]);
     expect(ff.map(x => x.codes[0])).toEqual(["T1", "T3"]);
-    expect(held().find((h: { branch: string }) => h.branch === b.branch).back).toMatchObject({ why: expect.stringMatching(/conflicts with main .* in a\.txt: merge main into it \(don't rebase/) });
+    expect(held().find((h: { branch: string }) => h.branch === b.branch).back).toMatchObject({ why: expect.stringMatching(/conflicts with main in a\.txt: merge main into it \(don't rebase/) });
     expect(landing()).toMatchObject({ state: "idle", last: { landed: ["T1", "T3"], back: [] } });
     // the same code again (a board commit aside): no second run
     const again = pc();
@@ -366,7 +366,7 @@ describe("a round of the runner (T517 steps 2 to 5)", () => {
     const { run } = pc();
     await S.round(quiet, { checkOf: ok, run, ff: () => ({ ok: false, why: "land: the main checkout is on dev, not main: nothing landed", again: false }) });
     const text = JSON.parse(bellText().trim()).text;
-    expect(text).toContain(`${S.heldName(a)} tested green but didn't land: land: the main checkout (${repo}) is on dev, not main: nothing landed. Check out main there; the cards stay queued`);
+    expect(text).toContain(`${S.heldName(a)} tested green but didn't land: the main checkout (${repo}) is on dev, not main: nothing landed. Check out main there; the cards stay queued`);
     expect(text).not.toContain("Clean or commit");
     expect(text.match(/main checkout/g)).toHaveLength(1);
     expect(held()[0].waiting).toMatchObject({ on: "checkout", rung: true });
@@ -433,7 +433,8 @@ describe("a release from before T517 leaves the queue alone (T529)", () => {
 
   it("a card sent back keeps the mark, and so does the queue after a later go", async () => {
     queue([{ ...card(`q${n}`, "T1", "t.test.ts"), id: "D-T1m" }]);
-    await S.round(quiet, { checkOf: ok, run: pc(() => ["t.test.ts"]).run, ff: () => { throw new Error("no"); } });
+    // red with the card only (T532: main alone passes, so the card is the one sent back)
+    await S.round(quiet, { checkOf: ok, run: pc(c => (has(c, "t.test.ts") ? ["t.test.ts"] : [])).run, ff: () => { throw new Error("no"); } });
     expect(held()[0].back).toBeTruthy();
     expect(oldRelease()).toEqual([]);
     queue([{ branch: "old", id: "D-old", args: ["old", "D-old"] }]);
@@ -479,6 +480,14 @@ describe("a landed card whose merge stops partway (T526)", () => {
 describe("the board's landing line (T517 step 8)", () => {
   const now = Date.parse("2026-12-06T12:00:00Z");
   const ago = (min: number) => new Date(now - min * 60_000).toISOString();
+  it("paused on a broken main (T532): says so, the files and how many cards wait; a sent-back card isn't counted", () => {
+    const mainRed = { fp: "f", files: ["test/a.test.ts", "test/b.test.ts"], at: ago(30) };
+    expect(landingLine({ state: "idle", mainRed, last: { at: ago(30), landed: [], back: [], why: "main fails" } }, [{ branch: "fix/t2", codes: ["T2"] }, { branch: "fix/t3", codes: ["T3"] }, { branch: "fix/t4", codes: ["T4"], back: { why: "x" } }], now)).toBe("Landing paused: main fails test/a.test.ts, test/b.test.ts · 2 cards wait");
+    expect(landingLine({ state: "idle", mainRed: { ...mainRed, files: [] } }, [{ branch: "fix/t2", codes: ["T2"] }], now)).toBe("Landing paused: main fails the whole suite · 1 card waits");
+    // the round that finds main's code changed runs as usual
+    expect(landingLine({ state: "running", mainRed, cards: ["T2"], at: ago(1) }, [], now)).toBe("Landing: T2 · 1 min");
+  });
+
   it("says what runs, what landed and what went back, in plain words", () => {
     expect(landingLine({ state: "running", cards: ["T310", "T311", "T313"], at: ago(6), about: 660 }, [], now)).toBe("Landing: T310, T311, T313 tested together · 6 of about 11 min");
     expect(landingLine({ state: "running", cards: ["T310"], at: ago(2), step: "rerun" }, [], now)).toBe("Landing: T310 (rerun) · 2 min");

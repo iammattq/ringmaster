@@ -20,7 +20,9 @@ const ROOT = path.resolve(__dirname, "..");
 const CORE = path.join(ROOT, "core");
 
 let dir: string, repo: string, state: string, machine: string;
-let apply: (root: string, a: Record<string, unknown>) => string;
+let apply: (root: string, a: Record<string, unknown>, opts?: { designer?: boolean }) => string;
+/** The board page's own action (T566: the server saw its socket's key): the one place a task's model is taken. */
+const BOARD = { designer: true };
 let bellFile: (p: unknown) => string;
 let projectPaths: (root: string) => { bell: string };
 
@@ -217,8 +219,8 @@ describe("task agent selector data flow", () => {
 
   it("T408: task action persists model and effort, rings bell with them, rejects invalid combinations, and Unqueue drops them", () => {
     const bf = bellFile(projectPaths(repo));
-    expect(apply(repo, { kind: "task", text: "Opus High", model: "opus", effort: "high" })).toBe("");
-    expect(apply(repo, { kind: "task", text: "Gemini Medium", agent: "agy", model: "gemini-4-neon", effort: "medium" })).toBe("");
+    expect(apply(repo, { kind: "task", text: "Opus High", model: "opus", effort: "high" }, BOARD)).toBe("");
+    expect(apply(repo, { kind: "task", text: "Gemini Medium", agent: "agy", model: "gemini-4-neon", effort: "medium" }, BOARD)).toBe("");
     expect(apply(repo, { kind: "task", text: "Claude Max", effort: "max" })).toBe("");
     expect(apply(repo, { kind: "task", text: "Default values", model: "default", effort: "" })).toBe("");
     expect(apply(repo, { kind: "task", text: "Bad effort", effort: "turbo" })).toMatch(/unknown effort/i);
@@ -307,7 +309,7 @@ describe("Fable is the designer's pick on the board only (T562, D-T562fable)", (
   });
 
   it("the board's New task takes Fable and records it as the designer's; next take carries the model to taken.json", () => {
-    expect(apply(repo, { kind: "task", text: "Deep review on Fable", model: "fable", effort: "high" })).toBe("");
+    expect(apply(repo, { kind: "task", text: "Deep review on Fable", model: "fable", effort: "high" }, BOARD)).toBe("");
     expect(read(data("next.json"))[0]).toMatchObject({ model: "fable", effort: "high", modelBy: "designer" });
     expect(apply(repo, { kind: "task", text: "No model" })).toBe("");
     expect(read(data("next.json"))[1]).not.toHaveProperty("modelBy");

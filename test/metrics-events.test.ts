@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { append, areaWrong, boardHandovers, countHandover, eventsFile, hasRepair, incident, repairEvent, sourceData, takeArea, watchIncidents } from "../core/metrics-events.mjs";
+import { append, areaWrong, boardHandovers, countHandover, eventsFile, freeMinutes, hasRepair, incident, repairEvent, sourceData, takeArea, watchIncidents } from "../core/metrics-events.mjs";
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "ringmaster-metrics-")); });
@@ -138,4 +138,28 @@ describe("incidents", () => {
     } finally { if (was === undefined) delete process.env.RINGMASTER_STATE_ROOT; else process.env.RINGMASTER_STATE_ROOT = was; }
   });
 
+});
+
+describe("freeMinutes (T603)", () => {
+  const at = (min: number) => new Date(Date.UTC(2026, 11, 12, 10, min)).toISOString();
+  const ms = (min: number) => Date.UTC(2026, 11, 12, 10, min);
+  it("counts each 'free' spell to the card's next state, its start, or the end of the window", () => {
+    const events = [
+      { at: at(0), kind: "queue-state", code: "T1", state: "free" },
+      { at: at(10), kind: "queue-state", code: "T1", state: "startable" },
+      { at: at(20), kind: "queue-state", code: "T1", state: "free" },
+      { at: at(25), kind: "started", code: "T1" },
+      { at: at(30), kind: "queue-state", code: "T2", state: "free" },
+      { at: at(5), kind: "queue-state", code: "T3", state: "blocked" },
+      { at: at(40), kind: "queue-state", code: "T4", state: "free" },
+      { at: at(45), kind: "queue-state", code: "T4", state: "gone" },
+      { at: at(1), kind: "refused", rule: "x" },
+    ];
+    expect(freeMinutes(events, { until: ms(50) })).toEqual({ total: 15 + 20 + 5, cards: { T1: 15, T2: 20, T4: 5 } });
+  });
+  it("counts only inside the window", () => {
+    const events = [{ at: at(0), kind: "queue-state", code: "T1", state: "free" }, { at: at(30), kind: "started", code: "T1" }];
+    expect(freeMinutes(events, { from: ms(10), until: ms(20) })).toEqual({ total: 10, cards: { T1: 10 } });
+    expect(freeMinutes([], { until: ms(20) })).toEqual({ total: 0, cards: {} });
+  });
 });

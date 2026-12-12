@@ -502,6 +502,14 @@ export function snapshot(w, src) {
   // partial (a median of the rest would be a guess)
   const answerMedianMin = covers(w, eventsFrom(src), src) && !asked.length && !answers.length ? null
     : fill("you.answerMedianMin", covers(w, eventsFrom(src), src) && asked.length > 0 && waits.every(Number.isFinite), round(median(waits.filter(Number.isFinite)), 1));
+  // approval to main (T605): an approved merge's wait from the designer's go on the board (answered) to its landing on
+  // main (cleared: `ringmaster merge` answers it once landed), placed by the landing; recorded since the log kept cleared.
+  // A go with no board answer (the PM typed it: answered fell back to cleared) isn't a wait on the designer's go
+  const goes = src.events.filter(e => e.kind === "answered" && e.merge && e.approved === true && answerKind(e.id ?? "") && inWindow(w, e.cleared ?? e.answered ?? e.at) && !(e.cleared && e.cleared === e.answered));
+  const toMain = goes.map(e => (Date.parse(e.cleared ?? "") - Date.parse(e.answered ?? "")) / 60_000);
+  const goesOk = covers(w, firstAt(src.events, e => e.kind === "answered" && !!e.cleared), src);
+  const approvalToMainMin = goesOk && !goes.length ? null
+    : fill("you.approvalToMainMin", goesOk && goes.length > 0 && toMain.every(Number.isFinite), round(median(toMain.filter(Number.isFinite)), 1));
 
   // ledger
   const split = { merge: { with: 0, against: 0, own: 0 }, choice: { with: 0, against: 0, own: 0 } }, lost = { merge: false, choice: false };
@@ -644,7 +652,7 @@ export function snapshot(w, src) {
   return withSuite({
     v: 3, version: w.version, from: w.from, to: w.to, partial,
     cards: { merged, feature, fix, firstPass, sizeMedian }, cardsPerDay,
-    you: { answered, decides, looks, needsWork, minutes, answerMedianMin, runItems },
+    you: { answered, decides, looks, needsWork, minutes, answerMedianMin, approvalToMainMin, runItems },
     ledger, breakages, incidents: incidentsByType,
     refusals, sendBacks: backCount === null ? null : sendBacksByWhy, checks, cardTime, sessions: { undone },
     questions, alarms,

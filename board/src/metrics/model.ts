@@ -184,3 +184,11 @@ export function ledgerOf(s: MetricsSnapshot | undefined): LedgerBar[] {
   const bar = (label: string, split: LedgerSplit | null | undefined): LedgerBar => ({ label, split: split ?? null, total: split ? split.with + split.against + split.own : 0 });
   return [bar('Merges', s?.ledger.merge), bar('Choices', s?.ledger.choice)];
 }
+
+const NB = '\u00a0';
+/** A median wait in words (T605): whole minutes (hours past one, as done to main), "<1 min" under a minute. */
+const waitWords = (m: number | null | undefined) => (typeof m !== 'number' || !Number.isFinite(m) ? NOT_RECORDED : `${m < 1 ? `<1${NB}min` : minutes(m)} (median)`);
+/** The release's two waits on you (T605), one line: your answer time (asked to your answer on the board) and from your
+ *  go to main (your answer to its landing), each a median, "not recorded yet" when the snapshot has none. */
+export const waitsLine = (s: MetricsSnapshot | undefined) =>
+  `Your answer time: ${waitWords(s?.you?.answerMedianMin)} · from your go to main: ${waitWords(s?.you?.approvalToMainMin)}`;

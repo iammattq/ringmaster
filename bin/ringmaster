@@ -608,9 +608,35 @@ case "$cmd" in
     elif [ -d "$cur/doorbell" ]; then extra+=(--plugin-dir "$cur/doorbell"); fi
     [ -n "$pm_model" ] && extra+=(--model "$pm_model")
     [ -n "$pm_effort" ] && extra+=(--effort "$pm_effort")
+    # T589 (D-pmstart): a lighter start. The PM's settings plus, for this session only, the designer's own skills
+    # (~/.claude/skills) and user-enabled plugins turned off (skillOverrides "off", enabledPlugins false: --settings sits
+    # above the user's file). Read at each start, so a skill installed later is off too. The PM's playbook names none of
+    # them; the doorbell (--plugin-dir), the hooks, the built-in skills and Claude in Chrome stay. On a failure, the
+    # plain file. Members (team.sh, team-settings.json) are untouched.
+    pm_settings="$cur/core/settings/pm-settings.json"
+    if node -e '
+      const fs = require("fs"), path = require("path");
+      const [base, out, cfg] = process.argv.slice(1);
+      const s = JSON.parse(fs.readFileSync(base, "utf8"));
+      const skills = {}, plugins = {};
+      let dirs = []; try { dirs = fs.readdirSync(path.join(cfg, "skills"), { withFileTypes: true }); } catch {}
+      for (const d of dirs) {
+        if (!d.isDirectory() && !d.isSymbolicLink()) continue;
+        let md; try { md = fs.readFileSync(path.join(cfg, "skills", d.name, "SKILL.md"), "utf8"); } catch { continue; }
+        const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(md), m = fm && /^name:\s*["\x27]?(.+?)["\x27]?\s*$/m.exec(fm[1]);
+        skills[m ? m[1] : d.name] = "off";
+      }
+      let user = {}; try { user = JSON.parse(fs.readFileSync(path.join(cfg, "settings.json"), "utf8")); } catch {}
+      for (const [k, on] of Object.entries(user.enabledPlugins || {})) if (on) plugins[k] = false;
+      s.skillOverrides = { ...skills, ...s.skillOverrides };
+      s.enabledPlugins = { ...plugins, ...s.enabledPlugins };
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      fs.writeFileSync(out + ".tmp", JSON.stringify(s, null, 2)); fs.renameSync(out + ".tmp", out);
+    ' "$pm_settings" "$state/pm-settings.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; then pm_settings="$state/pm-settings.json"
+    else echo "ringmaster pm: couldn't turn the designer's skills and plugins off for this session (starting with them)" >&2; fi
     # The PM's session name, pm-<project> unless the config's pmName says otherwise (D252); members are told it (team.sh).
     exec claude --name "$pm_name" \
-      --permission-mode auto "${extra[@]}" --settings "$cur/core/settings/pm-settings.json" "${pm_args[@]}" ;;
+      --permission-mode auto "${extra[@]}" --settings "$pm_settings" "${pm_args[@]}" ;;
   team) exec "$core/team.sh" "$@" ;;
   watchdog)
     # --project <dir>: that project alone, registered or not (with --dry: print what it sees, write and close nothing)

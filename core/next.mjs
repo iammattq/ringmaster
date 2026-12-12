@@ -34,8 +34,9 @@
 //                                Both link every known card the reason names by themselves (T142), the set the PM guard
 //                                checks; a reason naming the harness line or a harness card gets a line suggesting --after harness
 //   ringmaster next hold <n|id> --after harness   hold an H card on the harness line (T132): the automatic H hold, which
-//                                follows whichever H cards run and lifts itself once fewer than two run and none overlaps
-//                                its Touches (D-harnessLine), so it is never re-held by hand when the running pair changes;
+//                                follows whichever H cards run and lifts itself once fewer than two are being built (a
+//                                built one waiting on review or the designer doesn't count, D-effq2) and no unmerged one
+//                                overlaps its Touches (D-harnessLine), so it is never re-held by hand when the pair changes;
 //                                refused when the line has room now (take it with --tier H)
 //   ringmaster next unhold <n|id>            clear its hold
 //   ringmaster next close <id> "<why>"       finish a taken card without a merge (PM-only work, a review): its taken.json
@@ -55,20 +56,27 @@
 //
 // Every run first brings the automatic holds up to date (T104, core/tiers.mjs refreshHolds): a queued card whose brief's
 // Touches overlap a running branch's diff or brief is held after it ("after T87, same board/src/ly1/Board.tsx"), and the
-// hold clears once that card is merged or closed.
+// hold clears once that card is merged or closed. Then the capacity holds (T603, D-effq D): the ready cards (no hold
+// left) get the free pool members in queue order, one each (tiers.mjs freeMembers: the ones team auto's pick would take);
+// the rest are held "no free member (pool of 5, all busy)", and the run after one frees lifts it. Each card's state
+// (blocked, startable, free) goes on the metrics log as it changes ({kind: "queue-state"}); an unqueue, a take under
+// another code (--as) and a card gone by any other route log "gone".
 import fs from "node:fs";
 import { BOARD, DATA, NEXT, PROJECT, STATE, TAKEN, needProject, projectPaths } from "./paths.mjs";
 import { addCategory, categoryNamed, namesOf, readCategories } from "./categories.mjs";
 import { numberAll } from "./board/ids.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
 import { formatPick, parsePick, unhold } from "./board/actions.mjs";
-import { H_MAX, TIERS, blockerWords, briefOf, harnessBlock, holdFacts, mainMerges, harnessHold, holdDrift, knownCodes, parseAfter, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
+import { H_MAX, TIERS, blockerWords, briefOf, harnessBlock, holdFacts, mainMerges, harnessHold, holdDrift, knownCodes, parseAfter, queueGone, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
 import { append } from "./metrics-events.mjs";
 import { cardCode, finalCodes, markFinished, progression } from "./board/progress.mjs";
 import { logPm } from "./pm-log.mjs";
 import { closeAsks } from "./pool.mjs";
 import { branchCodes } from "./board/origins.mjs";
-import { answerCard } from "./asker.mjs";
+import { answerCard, asks } from "./asker.mjs";
+
+/** An answer-card line already written for queued card `card` (T597): one naming its id, made since it was queued. */
+const priorAnswer = (lines, card) => [...lines].reverse().find(l => l?.kind === "answer-card" && card?.id && l.id === card.id && !(Date.parse(l.at) < (Date.parse(card.at) || 0))) ?? null;
 
 const USAGE = 'usage: ringmaster next [sweep [--dry] | add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--hold "<reason>" [--after <ids> [--merged]]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids> [--merged]] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>" [--answer "<text>"]]';
 const ADD_USAGE = 'usage: ringmaster next add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--hold "<reason>" [--after <ids> [--merged]]]';
@@ -192,11 +200,12 @@ if (!cmd) {
   console.error("usage: ringmaster next take <n|id> --tier S|V|L|H (S small, V a look, L logic, H harness)");
   process.exit(2);
 } else if (cmd === "take" && index >= 0 && tier === "H" && (block = harnessBlock(as || list[index].id, { touches: Array.isArray(list[index].touches) ? list[index].touches : [], stackedOn: list[index].hold?.auto ? [] : list[index].hold?.stacked ?? [] }))) {
-  // at most H_MAX H cards at once, never two whose Touches overlap (D-harnessLine): refused, and held after the one it waits for
+  // at most H_MAX H cards being built at once (D-effq2), never one overlapping an unmerged H card's Touches
+  // (D-harnessLine): refused, and held after the one it waits for
   list[index].hold = harnessHold(block);
   writeJson(NEXT, list);
-  const running = block.cards.map(t => `${t.id} ("${t.text}")`).join(" and ");
-  console.error(`ringmaster next take: ${block.cards.length === 1 ? `${running} is the harness card running` : `${running} are the harness cards running`}; H cards run ${H_MAX} at most, never overlapping. Held: ${list[index].hold.reason}`);
+  const named = block.cards.map(t => `${t.id} ("${t.text}"${block.building.includes(t) ? "" : ", built"})`).join(" and ");
+  console.error(`ringmaster next take: ${named} ${block.cards.length === 1 ? "is the unmerged harness card" : "are the unmerged harness cards"}; H cards build ${H_MAX} at once at most, never overlapping an unmerged one. Held: ${list[index].hold.reason}`);
   process.exit(1);
 } else if (cmd === "close") {
   const taken = readJson(TAKEN, []);
@@ -209,7 +218,9 @@ if (!cmd) {
   writeJson(TAKEN, taken);
   console.log(`Closed: ${card.id} (${card.closed.why})`);
   // T561: a blocker a member filed on the card's branch is moot now: closed, saying why; a question is named, left open
-  const asks = closeAsks(b => branchCodes(b).includes(card.id), `${card.id} was closed (${card.closed.why})`);
+  // a branch carrying other codes too (t561-t562-x) keeps its blocker while one of them is a card still running (T597)
+  const running = (c) => taken.some(t => t.id === c && !t.closed && !t.finished);
+  const asks = closeAsks(b => { const codes = branchCodes(b); return codes.includes(card.id) && !codes.some(c => c !== card.id && running(c)); }, `${card.id} was closed (${card.closed.why})`);
   if (asks.closed.length) console.log(`Closed with it: ${asks.closed.map(a => `${a.name}'s blocker (on ${a.branch})`).join(", ")}`);
   if (asks.open.length) console.log(`Still open, the designer's to answer: ${asks.open.map(a => `${a.name}'s question (on ${a.branch})`).join(", ")}`);
 } else if (cmd === "unqueue") {
@@ -226,11 +237,17 @@ if (!cmd) {
     process.exit(2);
   }
   const why = reason.trim(), at = new Date().toISOString();
-  // the answer first: if the asker's lock can't be had, the card stays queued and the command can be run again
-  if (answer?.trim()) answerCard(p, list[index].id, String(list[index].text ?? ""), answer.trim(), at);
+  // the answer first: if the asker's lock can't be had, the card stays queued and the command can be run again. A run
+  // that stopped after the answer and before the queue's write (T597) left its answer-card line: the rerun reuses it, so
+  // the board makes one thread, not two
+  const earlier = answer?.trim() ? priorAnswer(asks(p), list[index]) : null;
+  if (answer?.trim() && !earlier) answerCard(p, list[index].id, String(list[index].text ?? ""), answer.trim(), at);
+  if (earlier) console.log(`ringmaster next unqueue: ${list[index].id} was answered on the board already (${earlier.at}): that answer stands`);
   const [item] = list.splice(index, 1);
   writeJson(NEXT, list);
   writeJson(UNQUEUED, [...readJson(UNQUEUED, []), { ...item, unqueued: { why, at, ...(answer?.trim() ? { answer: answer.trim() } : {}) } }]);
+  // its last state ends here (T603): a release's free minutes stop counting it
+  queueGone(item.id);
   logPm(`Took ${item.id ? item.id + " " : ""}off the queue: ${why}${answer?.trim() ? ` (answered on the board: ${answer.trim()})` : ""}`, "other");
   console.log(`Unqueued: ${item.id ?? item.text} (${why})${answer?.trim() ? "; the answer goes on the board as an Ask thread" : ""}`);
 } else if (cmd === "sweep" && args.length <= 2 && (args.length === 1 || args[1] === "--dry")) {
@@ -245,6 +262,8 @@ if (!cmd) {
   if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tier ? { tier } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.model ? { model: item.model } : {}), ...(item.model && item.modelBy ? { modelBy: item.modelBy } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}) }]);
   logPm(`Started ${id ? id + ": " : ""}${item.text.split("\n")[0]}`, "started");
   const holdMins = ready && Number.isFinite(ready.at) ? Math.max(0, Math.round((Date.now() - ready.at) / 60_000)) : undefined;
+  // its kept state goes; taken under another code (--as), its last state ends here too: no started names it (T603 review 1)
+  queueGone(item.id, { gone: !!item.id && item.id !== id });
   append(DATA, { kind: "started", code: id ?? null, ...(holdMins !== undefined ? { holdMins, after: ready.blockers.map(b => b.code) } : {}) });
   console.log(item.text);
   if (tier === "V" && process.env.RINGMASTER_PM === "1") console.error("For the visual brief and final preview: ringmaster guide looks");
@@ -254,7 +273,7 @@ if (!cmd) {
   if (merged) { console.error("ringmaster next hold: --merged doesn't go with --after harness (the harness line's hold lifts itself)"); process.exit(2); }
   if (after.length > 1) { console.error("ringmaster next hold: --after harness stands alone (the harness line's hold follows whichever H cards run)"); process.exit(2); }
   const b = harnessBlock(item.id, { touches: Array.isArray(item.touches) ? item.touches : [] });
-  if (!b) { console.error(`ringmaster next hold: the harness line has room for ${item.id ?? item.text} now (fewer than ${H_MAX} H cards run, none overlapping): take it, ringmaster next take ${item.id ?? n} --tier H`); process.exit(1); }
+  if (!b) { console.error(`ringmaster next hold: the harness line has room for ${item.id ?? item.text} now (fewer than ${H_MAX} H cards being built, no unmerged one overlapping): take it, ringmaster next take ${item.id ?? n} --tier H`); process.exit(1); }
   item.hold = harnessHold(b);
   writeJson(NEXT, list);
   console.log(`Held: ${item.id ?? item.text} on the harness line (${b.reason}); it lifts itself when the line has room`);

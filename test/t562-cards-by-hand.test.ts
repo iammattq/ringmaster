@@ -93,9 +93,9 @@ describe("T562: a task with a model posted to the board's /api/action", () => {
     for (const c of POSTS) expect(postsPick(c), c).toBe(true);
     for (const c of OTHERS) expect(postsPick(c), c).toBe(false);
   });
-  it("the PM's post is refused, pointing to ringmaster next add and the board; a member's goes through", () => {
+  it("the PM's post is refused, pointing to ringmaster next add and the board; a member's too (T566)", () => {
     for (const command of POSTS) expect(call("Bash", { command }), command).toBe(PICK_BY_POST);
     for (const command of OTHERS) expect(call("Bash", { command }), command).not.toContain("/api/action");
-    expect(call("Bash", { command: POSTS[0] }, {})).not.toBe(PICK_BY_POST);
+    expect(call("Bash", { command: POSTS[0] }, {})).toBe(PICK_BY_POST);
   });
 });
