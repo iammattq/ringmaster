@@ -10,12 +10,12 @@
 //                                is <ID>-…), with its screenshots (`images`), so a merge decide can show the card it came from (T73),
 //                                and its tier (T104, core/tiers.mjs: set once, here; `team` and `merge` read it). An H card is refused
 //                                while two run, or one whose Touches overlap its own, naming them, and held after it
-//   ringmaster next add '<text>' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]]   a queued
+//   ringmaster next add '<text>' [--category <name>] [--agent agy|codex|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]]   a queued
 //                                card from the PM (T65), numbered at once like the board's; --from <ID> marks it a follow-up
 //                                from card <ID>'s review (T607: a minors sweep, a send-back split off as its own card), kept
 //                                on it when taken (taken.json and its started event), for the release's follow-up share; --hold holds it with its reason
 //                                (the PM guard wants one on every unstarted card); --category gives its category (T213);
-//                                --agent agy|claude sets the worker harness, as New task's pick does (T407, T414; omitted uses the project/PM default);
+//                                --agent agy|codex|claude sets the worker harness, as New task's pick does (T407, T414; omitted uses the project/PM default);
 //                                --model and --effort set the model and effort (T408; max is Claude-only)
 //   ringmaster next category                 the categories, each with its meaning (T213, core/categories.mjs)
 //   ringmaster next category <n|id> <name>   a queued card's category (the PM classifies every card queued, by the designer
@@ -83,8 +83,8 @@ import { answerCard, asks } from "./asker.mjs";
 /** An answer-card line already written for queued card `card` (T597): one naming its id, made since it was queued. */
 const priorAnswer = (lines, card) => [...lines].reverse().find(l => l?.kind === "answer-card" && card?.id && l.id === card.id && !(Date.parse(l.at) < (Date.parse(card.at) || 0))) ?? null;
 
-const USAGE = 'usage: ringmaster next [sweep [--dry] | add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids> [--merged]] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>" [--answer "<text>"]]';
-const ADD_USAGE = 'usage: ringmaster next add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]]';
+const USAGE = 'usage: ringmaster next [sweep [--dry] | add \'<text>\' [--category <name>] [--agent agy|codex|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids> [--merged]] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>" [--answer "<text>"]]';
+const ADD_USAGE = 'usage: ringmaster next add \'<text>\' [--category <name>] [--agent agy|codex|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]]';
 // --help or -h, as any argument: the usage, and nothing written (T465: `next add --help` queued a card named "--help")
 if (process.argv.slice(2).some(a => a === "--help" || a === "-h")) { console.log(process.argv[2] === "add" ? ADD_USAGE : USAGE); process.exit(0); }
 needProject();
@@ -103,7 +103,7 @@ const catGiven = catAt >= 0 ? args.splice(catAt, 2)[1] : undefined;
 const categories = readCategories(DATA);
 const agentAt = args.indexOf("--agent");
 const agentGiven = agentAt >= 0 ? String(args.splice(agentAt, 2)[1] ?? "") : undefined;
-if (agentGiven !== undefined && agentGiven !== "agy" && agentGiven !== "claude") { console.error(`ringmaster next: --agent is agy (Gemini) or claude, not ${JSON.stringify(agentGiven)}`); process.exit(2); }
+if (agentGiven !== undefined && !["agy", "codex", "claude"].includes(agentGiven)) { console.error(`ringmaster next: --agent is agy (Gemini), codex or claude, not ${JSON.stringify(agentGiven)}`); process.exit(2); }
 const modelAt = args.indexOf("--model");
 const modelGiven = modelAt >= 0 ? String(args.splice(modelAt, 2)[1] ?? "") : undefined;
 if (modelAt >= 0 && !modelGiven?.trim()) { console.error("ringmaster next: --model needs a model id (e.g. opus, sonnet, gemini-4-neon)"); process.exit(2); }

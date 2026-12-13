@@ -15,6 +15,9 @@ export let dir: string, repo: string, state: string, tree: string, fake: string;
 export function env(extra: Record<string, string> = {}) {
   const e: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_") && !k.startsWith("GIT_") && !k.startsWith("AGY") && k !== "REPORT_NAME") e[k] = v;
+  // Keep the ordinary "claude" command in slot assertions, independent of the host installation.
+  e.PATH = dir + "/claude-bin" + path.delimiter + e.PATH;
+  delete e.CLAUDE_BIN;
   return { ...e, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: state, RINGMASTER_HARNESS: dir + "/h", RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_TMP: dir + "/tmp", AGY_BIN: fake, FAKE_DIR: dir, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", ...extra };
 }
 export const data = (rel: string) => path.join(repo, ".ringmaster", rel);
@@ -44,6 +47,8 @@ export const agyRuns = () => lines(dir + "/agy-args.jsonl");
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "ringmaster-t235-"));
   repo = dir + "/proj"; state = dir + "/state"; fake = dir + "/bin/agy";
+  write(dir + "/claude-bin/claude", "#!/bin/sh\nexit 1\n");
+  fs.chmodSync(dir + "/claude-bin/claude", 0o755);
   fs.mkdirSync(repo, { recursive: true });
   execFileSync("git", ["init", "-q", "-b", "main", repo]);
   write(path.join(repo, ".gitignore"), ".ringmaster/\n");

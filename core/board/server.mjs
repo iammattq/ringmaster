@@ -15,10 +15,11 @@
 //   POST /api/upload?project=         a to-do's image (D257; a question's, any answer's in Your work, T382, T396), its bytes as the body (image/png, image/jpeg, image/webp or
 //                                     image/svg+xml): 5 MB at most, PNG, JPEG, WebP or SVG (T200) by its bytes; or a screen
 //                                     recording (T229: video/mp4, video/quicktime or video/webm), 30 MB at most, MP4, MOV or
-//                                     WebM by its bytes; kept in <data>/attachments/; replies
+//                                     WebM by its bytes; or a long paste (T654: text/plain or text/markdown), 1 MB at most,
+//                                     UTF-8 with no NUL; kept in <data>/attachments/; replies
 //                                     { ok, image } with its path from the data folder, for a `todo` or `edit` action's `images`
 //   GET  /api/attachment?project=&path=   a to-do's image or recording, by that path (a recording in ranges); an SVG with a CSP
-//                                     that runs and loads nothing
+//                                     that runs and loads nothing; a pasted text (T654) as text/plain
 //   POST /api/client-error            an open page's error (T62: board/src/report.ts), written to this server's journal
 //                                     with the page's version and user agent; JSON, 8 KB at most, 30 a minute a page
 //                                     (core/board/client-error.mjs), and an incident on the metrics log of the machine's
@@ -57,7 +58,7 @@ import http from "node:http";
 import path from "node:path";
 import { HARNESS, MACHINE, PROJECT, lookAt, projectPaths, stateFor } from "../paths.mjs";
 import { isMain, readJson } from "../queue-lib.mjs";
-import { IMAGE, RECORDING, SVG_CSP, TAKES, apply, imageFile, imageKind, saveImage, tooBig, videoKind } from "./actions.mjs";
+import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, apply, imageFile, imageKind, isPlainText, isText, saveImage, saveText, tooBig, videoKind } from "./actions.mjs";
 import { pulse } from "./pulse.mjs";
 import { check as notifyCheck, checkRepeats, silence, silenceUntil } from "./notify.mjs";
 import { desktopOn, desktopSender } from "./desktop.mjs";
@@ -211,6 +212,9 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     const ws = [];
     for (const d of [p.data, p.inbox]) { try { if (!readOnly) fs.mkdirSync(d, { recursive: true }); ws.push(fs.watch(d, soon)); } catch {} }
     try { ws.push(fs.watch(HARNESS, (_e, f) => { if (f === "sync.json") soon(); })); } catch {}
+    // Launcher activity changes independently of the inbox, including during a PC job.
+    const activity = path.join(stateFor(p.name), "codex/activity");
+    try { fs.mkdirSync(activity, { recursive: true }); ws.push(fs.watch(activity, soon)); } catch {}
     // a study published (T399): its folder renamed into the previews folder, or the manifest written
     // made first (even read-only: it is ours, not the project's) so a missing folder doesn't drop the watch for good
     try { fs.mkdirSync(previewsDir(), { recursive: true }); ws.push(fs.watch(previewsDir(), soon)); } catch {}
@@ -338,6 +342,11 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       }
       if (url.pathname === "/api/attachment" && (req.method === "GET" || req.method === "HEAD")) {
         const file = imageFile(proj.root, url.searchParams.get("path") ?? "");
+        // a pasted text (T654): plain UTF-8 by its bytes, sent as text that never renders as a page
+        if (file && isText(file)) {
+          if (!isPlainText(fs.readFileSync(file))) return json(res, 404, { ok: false, error: "no such text" });
+          return sendFile(req, res, file, "text/plain; charset=utf-8", { "content-security-policy": SVG_CSP });
+        }
         // a recording (T229): its first bytes say which, and it is sent in ranges as a video element asks
         const video = file && /\.(mp4|mov|webm)$/.test(file) ? videoKind(firstBytes(file, 64)) : "";
         if (video) return sendFile(req, res, file, VIDEOS["." + video]);
@@ -355,24 +364,28 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         // a screen recording (T229) is sent as video/mp4, video/quicktime or video/webm, and has its own limit
         const type = String(req.headers["content-type"] ?? "").split(";")[0].trim();
         const recording = /^video\/(mp4|quicktime|webm)$/.test(type);
-        if (!recording && !/^image\/(png|jpeg|webp|svg\+xml)$/.test(type)) return json(res, 400, { ok: false, error: type.startsWith("video/") ? TAKES.video : TAKES.image });
-        const most = recording ? RECORDING.bytes : IMAGE.bytes;
+        // a long paste kept as a file (T654): text/plain or text/markdown, 1 MB at most
+        const text = /^text\/(plain|markdown)$/.test(type);
+        if (!recording && !text && !/^image\/(png|jpeg|webp|svg\+xml)$/.test(type)) return json(res, 400, { ok: false, error: type.startsWith("video/") ? TAKES.video : type.startsWith("text/") ? TAKES.text : TAKES.image });
+        const most = text ? TEXT.bytes : recording ? RECORDING.bytes : IMAGE.bytes;
+        const what = text ? "text" : recording ? "recording" : "image";
         if (readOnly) return json(res, 403, { ok: false, error: "the board is read-only" });
         if (draining) return json(res, 503, { ok: false, error: "the board is updating: try again in a moment" });
         const told = Number(req.headers["content-length"]);
-        if (tooBig(told, recording)) { res.setHeader("connection", "close"); return json(res, 413, { ok: false, error: tooBig(told, recording) }); }
+        if (tooBig(told, recording, text)) { res.setHeader("connection", "close"); return json(res, 413, { ok: false, error: tooBig(told, recording, text) }); }
         inFlight++;
         res.on("close", () => inFlight--);
         const parts = []; let size = 0, over = false;
         req.on("data", (d) => {
           if (over) return;
           size += d.length;
-          if (size > most) { over = true; parts.length = 0; res.setHeader("connection", "close"); json(res, 413, { ok: false, error: `That ${recording ? "recording" : "image"} is over ${most / 1024 / 1024} MB, the most` }); res.once("finish", () => req.destroy()); return; }
+          if (size > most) { over = true; parts.length = 0; res.setHeader("connection", "close"); json(res, 413, { ok: false, error: `That ${what} is over ${most / 1024 / 1024} MB, the most` }); res.once("finish", () => req.destroy()); return; }
           parts.push(d);
         });
         req.on("end", () => {
           if (over) return;
-          const r = saveImage(proj.root, Buffer.concat(parts), recording);
+          const body = Buffer.concat(parts);
+          const r = text ? saveText(proj.root, body, type === "text/markdown" ? "md" : "txt") : saveImage(proj.root, body, recording);
           json(res, r.error ? 400 : 200, r.error ? { ok: false, error: r.error } : { ok: true, image: r.image });
         });
         return;

@@ -23,7 +23,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { INBOX, PROJECT, STATE } from "./paths.mjs";
+import { INBOX, PROJECT, STATE, projectPaths } from "./paths.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
 import { logDrop, staleWhy, voidLine } from "./notices.mjs";
 import { pidFile } from "./slots.mjs";
@@ -80,33 +80,38 @@ const onBranch = () => {
   try { return execFileSync("git", ["-C", cwd, "symbolic-ref", "-q", "--short", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch {}
   return readJson(`${STATE}/sessions.json`, {})?.last?.[name]?.branch ?? "";
 };
+const all = parsed(), here = onBranch(), session = input.session_id ?? "";
+const void_ = supersededAts(all, here);
+const notes = [];
+if (process.env.RINGMASTER_CODEX_RUN && process.env.RINGMASTER_CODEX_NAME === name && all.some(l => l?.target || l?.targets)) {
+  const { takeCodexNotes } = await import("./card-note.mjs");
+  notes.push(...takeCodexNotes(projectPaths(PROJECT), name, here, session, process.env.RINGMASTER_CODEX_RUN, all, void_));
+}
 if (input.hook_event_name === "SessionStart") {
-  const note = stopNote(parsed(), onBranch());
+  const note = [stopNote(all, here), ...notes].filter(Boolean).join("\n\n");
   if (note) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: note } }));
   process.exit(0);
 }
 
 const markFile = `${STATE}/member-notes/${name}.json`;
-const mark = readJson(markFile, null);
-const session = input.session_id ?? "";
-if (!mark || mark.session !== session) { writeJson(markFile, { session, n: lines.length }); finish(); }
+const previous = readJson(markFile, null);
+const mark = previous?.session === session ? previous : { session, n: lines.length };
 // a stop shows only in a session on its card (T433 round 3), as at SessionStart: one for another card waits for that
 // card's next session start, whose note gives it. Other lines show wherever the member is (hiding one would lose it).
 // With no branch to go by, every stop shows.
-const all = parsed(), here = onBranch(), onCard = here ? onCardAt(all, here) : () => true;
+const onCard = here ? onCardAt(all, here) : () => true;
 const fresh = all.slice(mark.n).filter((l, k) => {
-  if (l?.kind !== "answer" || typeof l.text !== "string") return false;
+  if (l?.kind !== "answer" || l.target || typeof l.text !== "string") return false;
   if (l.stop && !onCard(l, mark.n + k)) return false;
   const why = staleWhy(l);
   if (why && voidLine(file, mark.n + k)) logDrop(name, l, why);
   return !why;
 });
-if (lines.length !== mark.n) writeJson(markFile, { session, n: lines.length });
-if (!fresh.length) finish();
+if (mark !== previous || lines.length !== mark.n) writeJson(markFile, { session, n: lines.length });
+if (!fresh.length && !notes.length) finish();
 
 // an instruction a later stop voided shows as void, never as one to act on (T433)
-const void_ = supersededAts(all, here);
-const said = fresh.map(l => `- ${label(l, void_)}: ${l.text}`).join("\n");
+const said = [...fresh.map(l => `- ${label(l, void_)}: ${l.text}`), ...notes].join("\n");
 const text = `New in your inbox (${path.relative(PROJECT, file) || file}):\n${said}`;
 if (input.hook_event_name === "Stop") {
   process.stdout.write(JSON.stringify({ decision: "block", reason: `${text}\nAct on it before you finish.` }));

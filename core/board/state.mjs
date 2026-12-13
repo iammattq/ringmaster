@@ -29,6 +29,7 @@ import { askedFor, readAsked, releasesFor, releaseWarning } from "../release.mjs
 import { landingLine } from "../landing-line.mjs";
 import { prsFor, withPrs } from "./prs.mjs";
 import { waitsOf } from "./waiting.mjs";
+import { workersFor } from "./worker.mjs";
 import { holdersFor } from "./holder.mjs";
 import { readRepeat } from "./notify.mjs";
 import { versionCompare } from "../eval/score.mjs";
@@ -323,7 +324,8 @@ export function readState(root, { readOnly = false } = {}) {
   const answers = readJson(p.answers, {});
   const watched = readJson(p.watch, null), runs = shownAlarms(p, watched);
   const watch = watched || runs.length ? { ...watched, runs } : watched;
-  const progress = progressFor(p, { work, queue, answers, next, taken, registry: readJson(stateFor(p.name) + "/sessions.json", {}).members ?? [], git: gits.get(root) });
+  const sessions = readJson(stateFor(p.name) + "/sessions.json", {}) ?? {};
+  const progress = progressFor(p, { work, queue, answers, next, taken, registry: sessions.members ?? [], git: gits.get(root) });
   // what each member in progress waits on (T187), and the alerts silenced now
   const codes = progress.members ?? {};
   const lines = inbox(p.inbox);
@@ -357,6 +359,7 @@ export function readState(root, { readOnly = false } = {}) {
     ...withIdeaNotes(p, ideasOf({ questions, todo, next, taken, unqueued: readJson(`${p.data}/unqueued.json`, []), ...studies, queue, answers, progress, completed, releases, marks: readJson(`${p.data}/ideas.json`, {}) })),
     ids,
     inbox: lines,
+    workers: workersFor(progress, sessions, watch, code => readJson(`${stateFor(p.name)}/codex/activity/${code}.json`, null)),
     watch,
     sync,
     release: releaseOf(sync?.commit),

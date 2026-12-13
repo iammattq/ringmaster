@@ -16,16 +16,14 @@
 import fs from "node:fs";
 import { PROJECT, SCRATCH, STATE } from "./paths.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
-import { lastContext } from "./transcript.mjs";
+import { lastContext, memberLimits } from "./transcript.mjs";
 import { briefOf, memberAt } from "./member.mjs";
 
 let input = {};
 try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
 if (!PROJECT || process.env.RINGMASTER_PM === "1" || input.agent_id || input.agent_type) process.exit(0);
 const event = input.hook_event_name;
-let limits = {};
-try { limits = JSON.parse(fs.readFileSync(new URL("./settings/context-limits.json", import.meta.url), "utf8")).members ?? {}; } catch {}
-const { askAt, compactAt } = { askAt: 185_000, compactAt: 200_000, ...limits };
+const { askAt, compactAt } = memberLimits();
 // every tool call runs this: under the line, stop before any git or registry work
 const used = event === "PostToolUse" ? lastContext(input.transcript_path) : 0;
 if (event === "PostToolUse" && used < askAt) process.exit(0);

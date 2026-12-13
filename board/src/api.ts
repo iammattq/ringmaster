@@ -592,6 +592,14 @@ export const isImage = (s?: string) => !!s && /\.(png|jpe?g|webp|gif|avif)$/i.te
 export const IMAGE = { most: 4, bytes: 5 * 1024 * 1024, types: ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'] };
 /** A to-do's screen recordings (T229), within the same 4 (core/board/actions.mjs RECORDING): MP4, MOV or WebM, 30 MB. */
 export const RECORDING = { bytes: 30 * 1024 * 1024, types: ['video/mp4', 'video/quicktime', 'video/webm'] };
+/** A long paste kept as a file (T654, core/board/actions.mjs TEXT): a paste over 1,500 characters or 30 lines becomes a
+ *  .txt attachment beside the images (in their 4), 1 MB at most; it never counts toward the box's cap. */
+export const TEXT = { chars: 1500, lines: 30, bytes: 1024 * 1024 };
+/** Whether a paste goes as a file rather than into the box (T654). */
+export const pastesAsFile = (t: string) => t.length > TEXT.chars || t.split('\n').length > TEXT.lines;
+/** A stored path (or its attachment URL, whose path= comes last) is a pasted text's (T654), or the preview's blob: URL
+ *  marked #text. */
+export const isText = (s?: string) => !!s && (/\.(txt|md)$/i.test(s.split('#')[0]) || /^blob:.*#text$/.test(s));
 /** A recording's type by its name, for a file the browser gives no type (a .mov on some desktops). */
 const VIDEO_EXT: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
 /** The type a file is sent as: its own, or a recording's by its name when the browser gives none. */
@@ -631,6 +639,21 @@ export async function upload(f: Blob, recordings = false): Promise<UploadReply> 
     return (await r.json()) as UploadReply;
   } catch (e) {
     return { ok: false, error: `The ${recording ? 'recording' : 'image'} didn't reach the board (${String(e)})` };
+  } finally {
+    flying--;
+  }
+}
+/** Sends a long paste (T654) to the server, which keeps it as a .txt; its path, for the item's `images`. */
+export async function uploadText(text: string): Promise<UploadReply> {
+  const f = new Blob([text], { type: 'text/plain' });
+  if (f.size > TEXT.bytes) return { ok: false, error: `That text is ${mb(f.size)}; the most is 1 MB` };
+  if (DEMO) return { ok: true, image: URL.createObjectURL(f) + '#text' };
+  flying++;
+  try {
+    const r = await fetch('/api/upload' + q(), { method: 'POST', headers: { 'content-type': 'text/plain; charset=utf-8' }, body: f });
+    return (await r.json()) as UploadReply;
+  } catch (e) {
+    return { ok: false, error: `The text didn't reach the board (${String(e)})` };
   } finally {
     flying--;
   }

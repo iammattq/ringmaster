@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // T44: release planning on the sample preview, against main's. AFTER is this branch's sample build, BEFORE main's; both
 // served as static files and opened with ?unreleased=12 and ?unreleased=23 (main ignores it). At 1440 and 402, dark and
-// light: Your work at 12 (the warning, with Not now) and at 23 (Not now still, T197; "Cut v0.4.0" beside it), its dialog open,
+// light: Your work at 12 (the warning, with Dismiss) and at 23 (Dismiss still, T197; "Cut v0.4.0" beside it), its dialog open,
 // and (T541: Releases' Upcoming went with the Releases page; Done's planned group is in test/board-kanban*) the version tag on the Queued T6 and In progress eng1 cards.
 // PASS/FAIL per check (AFTER only); captures into <out>/<name>-<label>-<mode>-<after|before>.png.
 // On the PC (a browser), through t44.sh:  node e2e/t44-check.mjs <out> <after dist> <before dist>
@@ -65,15 +65,15 @@ try {
           await warning.screenshot({ path: shot('warning-12-card') });
           await tap(warning.locator('[data-card-title]').first());
           const dlg = p.getByRole('dialog'), text = await dlg.innerText();
-          check('…opens with what it means and a Not now', /v0\.4\.0/.test(text) && (await dlg.getByRole('button', { name: 'Not now' }).count()) === 1, text);
+          check('…opens with what it means and a Dismiss', /v0\.4\.0/.test(text) && (await dlg.getByRole('button', { name: 'Dismiss' }).count()) === 1, text);
           const dg = await amber(dlg);
           check('…its head says Warning, in amber', /Warning/.test(text) && !/Needs you/.test(text) && isAmber(dg), { text: text.slice(0, 80), ...dg });
           await p.screenshot({ path: shot('warning-12-open') });
-          await dlg.getByRole('button', { name: 'Not now' }).click(); await pause(1200); await settled(p);
-          check('…and Not now hides it', (await stack.locator('[data-stack-card="alarm-W-release"]').count()) === 0);
+          await dlg.getByRole('button', { name: 'Dismiss' }).click(); await pause(1200); await settled(p);
+          check('…and Dismiss hides it', (await stack.locator('[data-stack-card="alarm-W-release"]').count()) === 0);
         }
 
-        // ---- 23: past 20, Not now still (T197); v0.4.0 ready, its Cut item in Your work ----
+        // ---- 23: past 20, Dismiss still (T197); v0.4.0 ready, its Cut item in Your work ----
         await open('unreleased=23');
         await p.screenshot({ path: shot('yourwork-23') });
         check('at 23 the release warning leads Your work', (await first()) === 'alarm-W-release', await first());
@@ -83,7 +83,7 @@ try {
           check('…still the amber warning mark past 20', isAmber(g) && /Warning/.test(await warning.innerText()), g);
           await tap(warning.locator('[data-card-title]').first());
           const dlg = p.getByRole('dialog'), text = await dlg.innerText();
-          check('…opens with a Not now and no "past 20" note (T197)', /23 features and fixes/.test(text) && !/stays until a release goes out/.test(text) && (await dlg.getByRole('button', { name: 'Not now' }).count()) === 1, text);
+          check('…opens with a Dismiss and no "past 20" note (T197)', /23 features and fixes/.test(text) && !/stays until a release goes out/.test(text) && (await dlg.getByRole('button', { name: 'Dismiss' }).count()) === 1, text);
           const dg = await amber(dlg);
           check('…its head says Warning, in amber', /Warning/.test(text) && !/Needs you/.test(text) && isAmber(dg), { text: text.slice(0, 80), ...dg });
           await p.screenshot({ path: shot('warning-23-open') });

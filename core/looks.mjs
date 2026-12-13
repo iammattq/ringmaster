@@ -85,7 +85,7 @@ import { briefPath, imageCardOf } from "./image-card.mjs";
 import { formatEntry, isUnknown, lineage, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { fileLink, isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { KINDS } from "./done.mjs";
-import { AREAS } from "./metrics-events.mjs";
+import { AREAS, AREA_QUOTED } from "./metrics-events.mjs";
 import { previewOf, published } from "./previews.mjs";
 import { mainMergedIn } from "./notices.mjs";
 import { lookApproves, stackRefusal } from "./stack.mjs";
@@ -567,10 +567,10 @@ export function prepareLook(json, { capture, relook, sizesDiffer, q = readJson(Q
     throw new Error(`${look.id} not added: a look with "branch" needs "kind": "fix", "feature" or "breaking", the kind of the done line its merge writes${look.for !== undefined ? ` (or ${look.for} carries it)` : ""}`);
   // T180: its merge refuses a fix without an area: a fix look with a branch carries a valid one, or (with `for`) its decide does
   const decideArea = look.for !== undefined ? (q.decide ?? []).find(d => d.id === look.for)?.area : undefined;
-  if (look.area !== undefined && !AREAS.includes(look.area)) throw new Error(`${look.id}'s area is "harness" or "board", not ${JSON.stringify(look.area)}`);
+  if (look.area !== undefined && !AREAS.includes(look.area)) throw new Error(`${look.id}'s area is ${AREA_QUOTED}, not ${JSON.stringify(look.area)}`);
   if (look.area !== undefined && decideArea !== undefined && look.area !== decideArea) throw new Error(`${look.id}'s area is ${look.area}, but its decide ${look.for}'s is ${decideArea}: leave the look's out, it takes its decide's`);
   if (look.branch && (look.kind ?? decideKind) === "fix" && look.area === undefined && !AREAS.includes(decideArea))
-    throw new Error(`${look.id} not added: a fix look with "branch" needs "area": "harness" or "board", what broke (its merge logs the repair)${look.for !== undefined ? ` (or ${look.for} carries it)` : ""}`);
+    throw new Error(`${look.id} not added: a fix look with "branch" needs "area": ${AREA_QUOTED}, what broke (its merge logs the repair)${look.for !== undefined ? ` (or ${look.for} carries it)` : ""}`);
   if (study) delete look.verifiedAt;
   else look.verifiedAt = git("rev-parse", "--short=10", "--verify", "--quiet", `${look.branch ?? ""}^{commit}`);
   delete look.relook;

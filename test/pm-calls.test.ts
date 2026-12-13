@@ -371,13 +371,30 @@ describe("replay: the HF6 merge (D346) in one command", () => {
     write(data("team-status.json"), b);
     write(data("watch.json"), { people: { eng5: { state: "active" }, eng7: { state: "done" } }, runs: [] });
 
-    const r = run("merge", ["feature/hf6-permission-prompts", "D346", "--done", "A member's permission prompt goes on the board as Allow / Deny"]);
-    expect(r.code).toBe(0);
+    // HF6 changes core/permission.mjs. Replay the missing-card refusal, then
+    // give the fixture a cross-provider review and the PM's verdict (T677).
+    const args = ["feature/hf6-permission-prompts", "D346", "--done", "A member's permission prompt goes on the board as Allow / Deny"];
+    expect(run("merge", args).err).toContain("no matching taken card");
+    write(data("taken.json"), [{ id: "HF6", agent: "codex" }]);
+    const claude = dir + "/claude";
+    write(claude, `#!/bin/sh
+echo '{"result":"No findings","total_cost_usd":0}'
+`);
+    fs.chmodSync(claude, 0o755);
+    const head = gitIn(hf6, "rev-parse", "HEAD");
+    for (const flags of [[], ["--verdict", head, "clear", "No findings"]]) {
+      const review = spawnSync("node", [CORE + "/security-review.mjs", "HF6", ...flags],
+        { cwd: hf6, env: env({ CLAUDE_BIN: claude, RINGMASTER_PM: "1" }), encoding: "utf8" });
+      expect(review.status, review.stderr).toBe(0);
+    }
+
+    const r = run("merge", args);
+    expect(r.code, r.err).toBe(0);
     expect(r.out.split("\n")).toEqual([
       expect.stringMatching(/^guard: feature\/hf6-permission-prompts is at its recorded head \w{10}; D346 answered "Merge"$/),
       expect.stringMatching(/^merge: feature\/hf6-permission-prompts merged into main at \w{10}$/),
       "answer: D346 recorded and cleared",
-      "done: A member's permission prompt goes on the board as Allow / Deny (HF6, D346, eng7)",
+      "done: A member's permission prompt goes on the board as Allow / Deny (HF6, D346, eng7); finished: HF6",
       "now: eng7's now cleared",
       expect.stringMatching(/^release: /),
       "sync: skipped (this project isn't the harness's source)",

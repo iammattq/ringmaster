@@ -6,7 +6,7 @@
 import { Button, formatSpan, Menu, RelativeTime, type StatusMarker } from '@levain/ui-react';
 import { Eye } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { BoardQuestion, BoardState, Category, Live, Person, Run, Study, Todo, Wait, Watch } from '../../../core/types';
+import type { BoardQuestion, BoardState, Category, Live, Person, Run, Study, Todo, Wait, Watch, WorkerActivity } from '../../../core/types';
 import { askOf } from '../../../core/board/asks.mjs';
 import { statusLine } from '../../../core/board/status-line.mjs';
 import { imagesOf, isCut, isSample, ItemIdea, type Item, type Slot } from '../items';
@@ -188,7 +188,7 @@ export const ticketNumber = (t: Todo) => {
  *  <reason>" (T510, from `state`), "Next up" on the first ready card (`first`), none on the rest. */
 export const TicketFace = ({ t, version, chip = null, first, state }: { t: Todo; version?: string; chip?: ReactNode; first?: boolean; state?: Pick<BoardState, 'next' | 'progress'> }) => {
   const pick = pickTag(t);
-  const tag = pick ? (t.agent === 'agy' ? <span data-card-agent="agy"> · {pick}</span> : <span data-card-pick=""> · {pick}</span>) : null;
+  const tag = pick ? (t.agent === 'agy' || t.agent === 'codex' ? <span data-card-agent={t.agent}> · {pick}</span> : <span data-card-pick=""> · {pick}</span>) : null;
   return (
     <KanbanFace status="queued" number={<>{t.id}{tag}{isSample(t) ? ' · sample' : ''}</>} chip={chip} version={version} title={t.text}>
       {t.hold ? state && <StatusLine code={t.id} state={state} /> : first ? <CardLine lead="Next up" text="Next up" kind="next" /> : null}
@@ -283,6 +283,12 @@ export function MemberLine({ a, code, state }: { a: Agent; code?: string; state:
     return <CardLine kind="blocked" text={`Blocked: ${why}`} lead={<><span className="flag blocked">Blocked <RelativeTime at={a.line.at} /></span>: {why}</>} />;
   }
   if (a.compacting) return <CardLine kind="compacting" text={`${a.who} · ${COMPACTING}`} lead={`${a.who} · ${COMPACTING}`} />;
+  const worker = code ? a.workers?.[code] : a.worker;
+  if (worker && worker.who === a.who && !a.parked) {
+    // A fresh question is still the PM's. Show its words without the designer's amber flag.
+    const text = a.asked && a.line ? `${workerLine(worker)}: ${a.line.text}` : workerLine(worker);
+    return <CardLine kind="member" text={text} lead={text} />;
+  }
   if (line) return <CardLine lead={line.lead} age={line.age} text={line.text} kind={line.kind} phase={line.phase} />;
   const word = a.line && a.line.kind !== 'done' && a.line.kind !== 'answer' ? a.line.text.replace(/^[A-Z]+\d+ /, '') : agentWord(a);
   return <CardLine kind="member" text={`${a.who} · ${word}`} lead={`${a.who} · ${word}`} />;
@@ -398,7 +404,8 @@ export function agentOf(p: Person, state: BoardState, live: Live | null) {
   const since = onItSince(pm ? [] : codes, state.progress?.started, p.since, stages.map(x => x.s));
   // what it waits on (T187): the server's reading (core/board/waiting.mjs), for its box
   const wait = state.waiting?.[who];
-  return { who, p, since, codes, stages, line, w, s, nowS, wait, tree, proc, pm, moving, turn, lastChange, word, blocked, waiting, asked, done, parked, compacting, ring, ticket, title, version, agents: pm ? state.watch?.agents ?? [] : [], slots: (state.watch?.slots ?? []).filter(x => pm || x.member === who), codex: codexLine(codes, state.watch?.codex), allowance: w?.allowance || null, next: p.next?.length ?? 0 };
+  const worker = codes.filter(code => state.progress?.stages?.[code]?.stage === 'building').map(code => state.workers?.[code]).find(w => w?.who === who);
+  return { who, p, since, worker, workers: state.workers, codes, stages, line, w, s, nowS, wait, tree, proc, pm, moving, turn, lastChange, word, blocked, waiting, asked, done, parked, compacting, ring, ticket, title, version, agents: pm ? state.watch?.agents ?? [] : [], slots: (state.watch?.slots ?? []).filter(x => pm || x.member === who), codex: codexLine(codes, state.watch?.codex), allowance: w?.allowance || null, next: p.next?.length ?? 0 };
 }
 export type Agent = ReturnType<typeof agentOf>;
 
@@ -439,6 +446,15 @@ export const WatchButton = ({ who, onWatch, icon }: { who: string; onWatch: () =
   </div>
 );
 
+export const workerLine = (worker: WorkerActivity) => `${worker.who} · ${worker.agent} · ${worker.action}`;
+
+export function WorkerDetails({ worker }: { worker: WorkerActivity }) {
+  return <div data-worker={worker.who} className="break-words">
+    <div>{workerLine(worker)}</div>
+    <div className="type-caption text-[var(--color-text-muted)]">{worker.model} · {worker.effort} effort</div>
+  </div>;
+}
+
 /** An agent's details, in its dialog: status, last edit, progress, time on it, tokens, branch, commit and files, next, sub-agents. */
 export function AgentDetails({ a }: { a: Agent }) {
   const status = a.blocked ? <>Blocked <N><RelativeTime at={a.line!.at} /></N> ago</>
@@ -449,9 +465,10 @@ export function AgentDetails({ a }: { a: Agent }) {
     : a.pm && (a.turn ?? a.moving) ? 'Active, mid-turn'
     : a.word[0]!.toUpperCase() + a.word.slice(1);
   const rows: [string, ReactNode][] = [
+    ...(a.worker ? [['Worker', <WorkerDetails worker={a.worker} />] as [string, ReactNode]] : []),
     ['Status', status],
     ...(a.lastChange !== null && Number.isFinite(a.lastChange) ? [['Last edit', <><N><RelativeTime at={(a.nowS - a.lastChange) * 1000} /></N> ago</>] as [string, ReactNode]] : a.w?.lastSeen ? [['Last seen', <><N><RelativeTime at={a.w.lastSeen} /></N> ago</>] as [string, ReactNode]] : []),
-    ...(a.line && a.line.kind !== 'done' ? [['Latest', <>{a.line.kind}, <N><RelativeTime at={a.line.at} /></N> ago: {a.line.text}</>] as [string, ReactNode]] : []),
+    ...(a.line && a.line.kind !== 'done' && !(a.worker && a.line.kind === 'answer') ? [['Latest', <>{a.line.kind}, <N><RelativeTime at={a.line.at} /></N> ago: {a.line.text}</>] as [string, ReactNode]] : []),
     ...(a.since ? [['On it', <N><RelativeTime at={a.since} /></N>] as [string, ReactNode]] : []),
     ...(a.s?.tokens ? [['Tokens', <><N>{count(a.s.tokens)}</N>{a.pm ? ' this session' : ''}</>] as [string, ReactNode]] : []),
     ...(a.tree?.branch || a.w?.branch ? [['Branch', <span className="mono">{a.tree?.branch ?? a.w?.branch}</span>] as [string, ReactNode]] : []),

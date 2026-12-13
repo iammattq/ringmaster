@@ -4,6 +4,7 @@
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { agentOf, MemberLine } from "../board/src/ly1/faces";
 import { FIT, fitFont, liveMember, storyTime, WatchPanel } from "../board/src/ly1/WatchPanel";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -22,6 +23,24 @@ beforeEach(() => {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); });
+
+describe("MemberLine with Codex activity", () => {
+  it.each([
+    ["blocked", 3, "PC down", "blocked", "Blocked"],
+    ["question", 16, "Should the click fade?", "you", "Asked"],
+    ["question", 3, "Should the click fade?", "member", "Awaiting an answer"],
+  ] as const)("keeps the %s words at %i minutes", async (kind, minutes, text, style, label) => {
+    const line = { kind, text, at: new Date(Date.now() - minutes * 60000).toISOString() };
+    const worker = { who: "eng1", agent: "Codex", action: kind === "blocked" ? "PC down" : "Awaiting an answer" };
+    const state = { inbox: { eng1: line }, workers: { T5: worker }, next: [] } as never;
+    const a = agentOf({ who: "eng1", now: "T5: Mixer" }, state, null);
+    await act(async () => root.render(createElement(MemberLine, { a, code: "T5", state })));
+    const row = q(`[data-status-line="${style}"]`)!;
+    expect(row.textContent).toContain(text);
+    if (style === "member") expect(row.textContent).toContain(label);
+    else expect(row.querySelector(".flag." + style)?.textContent).toContain(label);
+  });
+});
 
 describe("Watch (T289)", () => {
   it("reads the screen when it opens and every 3 s while open, never once closed", async () => {
@@ -96,6 +115,18 @@ describe("Watch on a card (T570)", () => {
   const reviewing = { kind: "pm", who: "PM", lead: "PM reviewing", at: ago(3), late: 20 };
   const state = (holder: object, people: object = { eng2: { state: "active", alive: true } }, hidden = ["eng2"]) => ({ holders: { T5: holder }, watch: { people, runs: [] }, hidden }) as never;
   const drawCard = (s: unknown) => act(async () => { root.render(createElement(WatchPanel, { member: null, card: "T5", state: s as never, onClose: () => {} })); });
+  it("uses the story for a hidden Codex worker and separates the timed PM answer from activity", async () => {
+    const worker = { who: "eng2", agent: "Codex", model: "gpt-6.3-astra", effort: "medium", action: "Editing" };
+    reply = { ok: true, id: "T5", lines: [{ at: ago(5), text: "PM to eng2: use blue", by: "pm" }] };
+    await drawCard({ ...(state(building) as object), workers: { T5: worker } }); await tick(0);
+    expect(calls).toEqual(["GET /api/story?id=T5"]);
+    expect(q("[data-worker]")!.textContent).toBe("eng2 · Codex · Editinggpt-6.3-astra · medium effort");
+    expect(q('[data-by="pm"] time')!.getAttribute("datetime")).toBe(ago(5));
+    expect(q('[data-by="pm"]')!.textContent).toContain("PM to eng2: use blue");
+    await drawCard({ ...(state(reviewing) as object), workers: { T5: { ...worker, action: "Ready for review" } } });
+    expect(q("[data-worker]")!.textContent).toContain("Ready for review");
+    expect(q("[data-watch-screen]")).toBeNull();
+  });
   it("its member's screen only while the member works on it: the card's holder, alive and running hidden", () => {
     expect(liveMember("T5", state(building))).toBe("eng2");
     expect(liveMember("T5", state(reviewing))).toBeNull();

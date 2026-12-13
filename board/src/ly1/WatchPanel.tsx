@@ -16,6 +16,7 @@ import type { BoardState, StoryLine } from '../../../core/types';
 import { Copy, ExternalLink } from 'lucide-react';
 import { onLaptop, openTerminal, screenOf, storyOf, type Screen, type Ssh } from '../api';
 import { cssOf, parseAnsi } from '../ansi';
+import { WorkerDetails } from './faces';
 import { HolderWords, useHolder } from './shape/Kanban';
 
 export const WATCH_MS = 3000;
@@ -41,14 +42,19 @@ export const STORY_MS = 10_000;
 
 /** Whose screen Watch on `card` shows: its member's while it is working on the card now (the card's holder is its
  *  member, alive and running hidden), else none (the card's story). */
-export function liveMember(card: string, state: Pick<BoardState, 'holders' | 'watch' | 'hidden'>): string | null {
+export function liveMember(card: string, state: Pick<BoardState, 'holders' | 'watch' | 'hidden' | 'workers'>): string | null {
   const h = state.holders?.[card];
-  if (h?.kind !== 'member') return null;
+  if (h?.kind !== 'member' || state.workers?.[card] || state.watch?.people?.[h.who]?.agent === 'codex') return null;
   return state.watch?.people?.[h.who]?.alive && state.hidden?.includes(h.who) ? h.who : null;
 }
 
 /** Watch: a hidden member's screen (`member`), or a card (`card`: its member's screen while it works on it, else its story). */
-export function WatchPanel({ member, card, state, onClose }: { member: string | null; card?: string | null; state?: Pick<BoardState, 'holders' | 'watch' | 'hidden'> & { project?: { name: string } }; onClose: () => void }) {
+export function WatchPanel({ member, card, state, onClose }: { member: string | null; card?: string | null; state?: Pick<BoardState, 'holders' | 'watch' | 'hidden' | 'workers' | 'progress'> & { project?: { name: string } }; onClose: () => void }) {
+  // A member-only eye can also point at a Codex slot. Never show its raw terminal.
+  const workerCard = member && Object.keys(state?.workers ?? {}).find(code =>
+    state?.workers?.[code]?.who === member && state.progress?.stages?.[code]?.stage === 'building');
+  card = card ?? workerCard;
+  const privateScreen = member && state?.watch?.people?.[member]?.agent === 'codex';
   const live = card && state ? liveMember(card, state) : null;
   // a card's Watch is its own project's (T590): its story and screen are read from the project in view, so a switch to
   // another (the browser's Back) closes it, never showing that project's card of the same id
@@ -61,18 +67,19 @@ export function WatchPanel({ member, card, state, onClose }: { member: string | 
   const title = card ? (live ? `${card} · ${live}'s screen` : `${card}'s story`) : member ? `${member}'s screen` : undefined;
   return (
     <Modal isOpen={!!(member || card)} onClose={onClose} size={card && !live ? '2xl' : '6xl'} title={title}>
-      {() => card && state ? <CardWatch card={card} live={live} state={state} /> : member && <WatchBody member={member} />}
+      {() => card && state ? <CardWatch card={card} live={live} state={state} /> : privateScreen ? <p>No current card.</p> : member && <WatchBody member={member} />}
     </Modal>
   );
 }
 
 /** Watch on a card: its holder's line, then its member's screen (`live`) or its story. */
-function CardWatch({ card, live, state }: { card: string; live: string | null; state: Pick<BoardState, 'holders'> }) {
+function CardWatch({ card, live, state }: { card: string; live: string | null; state: Pick<BoardState, 'holders' | 'workers'> }) {
   const w = useHolder(card, state);
   return (
     <div className="space-y-sm" data-watch-card={card} data-watch-shows={live ? 'screen' : 'story'}>
+      {state.workers?.[card] && <WorkerDetails worker={state.workers[card]} />}
       {w && <p className="status-line kb-holder-top" data-holder={w.kind} data-red={w.red || undefined} title={w.text}><HolderWords w={w} /></p>}
-      {live ? <WatchBody member={live} /> : <StoryBody card={card} />}
+      {live ? <WatchBody member={live} /> : <StoryBody key={card} card={card} />}
     </div>
   );
 }

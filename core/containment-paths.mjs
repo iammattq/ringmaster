@@ -1,0 +1,21 @@
+// Repository-relative names. A trailing slash covers new files in a policy directory.
+export const containmentPaths = [
+  // Project tool permissions, push exceptions, landing checks and CI policy.
+  ".ringmaster/config.json", "core/env.mjs", ".github/workflows/",
+  // Hook settings, worker and PM launchers, command permissions and isolation.
+  "bin/ringmaster", "core/settings/", "core/team.sh", "core/permission.mjs",
+  "core/tool-guard.mjs", "core/pm-guard.mjs", "core/codex-guard.mjs",
+  "core/codex-worker-config.mjs", "core/codex-member.mjs", "core/codex-commit.mjs",
+  "core/codex.mjs", "core/agy-member.mjs", "core/asker.mjs", "core/pm-agy.mjs",
+  "core/pm-codex.mjs", "core/paths.mjs", "core/heavy.mjs", "core/laptop.mjs",
+  // Designer-only actions, file access and private-data checks.
+  "core/board/actions.mjs", "core/board/server.mjs", "core/pre-push.mjs", "core/private-check.mjs",
+  // Review and merge refusals. The queue calls merge --check to enforce them.
+  "core/tiers.mjs", "core/review-gate.mjs", "core/reviewed.mjs", "core/security-review.mjs",
+  "core/containment-paths.mjs", "core/merge.mjs", "core/merge-heads.mjs", "core/stack.mjs",
+  "core/pr.mjs", "core/version-gate.mjs",
+];
+
+export function needsReview(files) {
+  return files.some(file => containmentPaths.some(p => p.endsWith("/") ? file.startsWith(p) : file === p));
+}

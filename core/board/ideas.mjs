@@ -93,7 +93,7 @@ export function ideasOf(f, now = Date.now()) {
   for (const l of lines) for (const c of finalCodes(l.text)) if (!shipped.has(c)) shipped.set(c, l);
   const dateOf = (tag) => tags.find(r => r.tag === tag)?.date ?? null;
   const shelvedText = new Map(Object.values(marks).flatMap(m => (m?.cards ?? []).map(c => [c.id, c.text])));
-  const textOf = (code) => inNext.get(code)?.text ?? inTaken.get(code)?.text ?? inTodo.get(code)?.text ?? shelvedText.get(code) ?? "";
+  const textOf = (code) => inNext.get(code)?.text ?? inTaken.get(code)?.text ?? inTodo.get(code)?.text ?? shelvedText.get(code) ?? inUnqueued.get(code)?.text ?? "";
   const label = (code) => { const t = cut(textOf(code), CARD_TITLE); return t ? `${code} · ${t}` : code; };
   const decided = f.completed?.decisions ?? [];
   /** Whether an item's id is one of `code`'s, by decided.md's rule: D-T503chat, L-T498, D-Q715colour. */
@@ -136,7 +136,8 @@ export function ideasOf(f, now = Date.now()) {
   const talks = [...brainstorms, ...asked.filter(q => !earlier.has(q))];
   const threadIds = new Map(talks.flatMap(q => [q, ...(q.thread ?? [])].map(t => [t.id, q.id])));
   for (const q of talks) for (const c of madeBy(q)) claim(c, q.id);
-  for (const t of [...todo, ...next, ...taken]) if (t.id && threadIds.has(t.question)) claim(t.id, threadIds.get(t.question));
+  // an unqueued card (unqueued.json, T239) keeps the feature its Make a task linked it to (T660)
+  for (const t of [...todo, ...next, ...taken, ...(f.unqueued ?? [])]) if (t.id && threadIds.has(t.question)) claim(t.id, threadIds.get(t.question));
   for (const [id, m] of Object.entries(marks)) for (const c of m?.cards ?? []) claim(c.id, id);
   const studies = [...(f.studies ?? []), ...(f.studiesDecided ?? []), ...(f.studiesArchived ?? [])].filter((s, i, all) => all.findIndex(x => x.name === s.name) === i);
   // a study its Brainstorm's card wrote is that idea's; any other study is an idea, and its card its own
@@ -321,12 +322,13 @@ export function ideasOf(f, now = Date.now()) {
       cards, messages: n, track, events, ...(shelved ? { shelved } : {}),
     });
   }
-  // ---- To do and Later notes no Brainstorm made ----
+  // ---- To do and Later notes: every one its own Parked row (T661), wherever it came from. One a Brainstorm or a
+  // question made (`of`: that idea) stays on that idea's track too, and is no idea to park or pick up: Start and Drop ----
   for (const t of todo) {
-    if (!t.id || t.id in cardIdea) continue;
-    const m = marks[t.id];
+    if (!t.id || ideas.some(i => i.id === t.id)) continue;
+    const of = cardIdea[t.id], m = of ? undefined : marks[t.id];
     const { reopened: _r, ...st } = settle({ state: "parked", reason: "saved for later" }, m, []);
-    ideas.push({ id: t.id, title: first(t.text), ...st, from: "todo", at: newest(t.at, m?.dropped?.at), cards: [], messages: 0, track: {}, events: sorted(markEvents(m)) });
+    ideas.push({ id: t.id, title: first(t.text), ...st, from: "todo", ...(of ? { of } : {}), at: newest(t.at, m?.dropped?.at), cards: [], messages: 0, track: {}, events: sorted(markEvents(m)) });
   }
   // ---- studies ----
   for (const s of ownStudies) {

@@ -2,7 +2,7 @@
 # T61's checks, in one job on the PC (browsers never run on the laptop):
 #   ringmaster heavy t61 --kind capture --on pc --out <out> sh board/e2e/t61-pc.sh <out>
 # 1. the whole harness suite (vitest) into <out>/suite.txt;
-# 2. t61-check.mjs (the release warning's Prep next release and Not now) into <out>/t61;
+# 2. t61-check.mjs (the release warning's Prep next release and Dismiss) into <out>/t61;
 # 3. the board's sample checks (sample-check.mjs) into <out>/board-sample;
 # 4. the sample preview built with relative paths into <out>/preview, for the previews folder.
 # Exits non-zero if any failed. T61_ONLY=1 skips 1 and 3.

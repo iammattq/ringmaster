@@ -468,6 +468,7 @@ describe("breakages", () => {
     expect(s.breakages).toEqual({
       harness: { repairs: 0, breaks: 0, oldFixes: 0, incidents: 1, items: ["main red after T6"] },
       board: { repairs: 1, breaks: 1, oldFixes: 0, incidents: 1, items: ["T4 fixes T2", "ringmaster-board.service restarted once"] },
+      project: { repairs: 0, breaks: 0, oldFixes: 0, incidents: 0, items: [] },
     });
     expect(s.perCard.breakages).toBe(0.75);
   });

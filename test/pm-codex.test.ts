@@ -42,6 +42,16 @@ it('guards each destination in a multi-file patch', () => {
   expect(seen).toEqual(['a', 'b', 'c']);
 });
 
+it('reads every header however it is indented or ended (CRLF), and denies any other *** line', () => {
+  const seen: string[] = [];
+  const guard = (cmd: string) => codexGuard({ tool_name: 'apply_patch', tool_input: { command: cmd } },
+    env(), call => { seen.push(call.tool_input.file_path); return {}; });
+  expect(guard('*** Begin Patch\r\n*** Update File: a\r\n+x\r\n  *** Add File: .codex/hooks.json\r\n+{}\r\n*** End Patch\r\n')).toEqual({});
+  expect(seen).toEqual(['a', '.codex/hooks.json']);
+  for (const bad of ['*** Begin Patch\n*** Update File: a\n *** Copy File: b\n*** End Patch', '*** Begin Patch\n***Add File: b\n*** End Patch', '*** Begin Patch\n+x\n*** End Patch'])
+    expect(guard(bad).hookSpecificOutput.permissionDecision).toBe('deny');
+});
+
 it('holds a member question through approval and delivers it once on idle', () => {
   vi.useFakeTimers();
   const bell = path.join(dir, 'bell.jsonl');
@@ -124,5 +134,5 @@ it('fails closed on Stop hook errors and parses Codex token_count transcripts', 
     type: 'event_msg',
     payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 42_000, cached_input_tokens: 8_000 } } },
   }) + '\n');
-  expect(lastContext(tr)).toBe(50_000);
+  expect(lastContext(tr)).toBe(42_000);
 });

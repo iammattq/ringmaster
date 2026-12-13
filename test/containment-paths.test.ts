@@ -1,0 +1,18 @@
+import fs from "node:fs";
+import path from "node:path";
+import { expect, it } from "vitest";
+import { containmentPaths, needsReview } from "../core/containment-paths.mjs";
+import { GUARD_PATHS } from "../core/tiers.mjs";
+
+it("lists real paths and covers the guard set, sandbox launchers, permissions and enforcement", () => {
+  for (const p of containmentPaths) expect(fs.existsSync(path.resolve(__dirname, "..", p)), p).toBe(true);
+  const policy = fs.readdirSync(path.resolve(__dirname, "../core"))
+    .filter(f => /guard|permission|sandbox|worker-config|gate|enforce/.test(f)).map(f => "core/" + f);
+  for (const file of [...GUARD_PATHS, ...policy, "core/codex-member.mjs", "core/codex-commit.mjs",
+    ".ringmaster/config.json", "core/env.mjs", ".github/workflows/private-data-scan.yml",
+    ".github/workflows/new-check.yml", "core/agy-member.mjs", "core/pm-codex.mjs", "core/pm-agy.mjs", "core/team.sh",
+    "core/settings/new-hook.json", "core/heavy.mjs", "core/laptop.mjs", "core/pre-push.mjs",
+    "core/private-check.mjs", "core/reviewed.mjs", "core/merge-heads.mjs", "core/security-review.mjs",
+    "core/containment-paths.mjs"]) expect(needsReview([file]), file).toBe(true);
+  expect(needsReview(["test/tool-guard.test.ts", "core/merge.mjs.old", "core/settings-ui/x", "core/suite.mjs", "README.md"])).toBe(false);
+});
