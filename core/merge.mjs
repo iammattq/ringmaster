@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The PM's whole merge in one command (T65): what it did by hand in 6 to 10 calls.
 //
-//   ringmaster merge <branch> <D###|L###> [--fix|--feature|--breaking] [--area harness|board] [--fixes <code>|old] [--member <name>] [--done '<words>']
-//   ringmaster merge <branch> --fix|--feature|--breaking [--area harness|board] [--fixes <code>|old] [--member <name>] [--done '<words>']
+//   ringmaster merge <branch> <D###|L###> [--fix|--feature|--breaking] [--area harness|board|project] [--fixes <code>|old] [--member <name>] [--done '<words>']
+//   ringmaster merge <branch> --fix|--feature|--breaking [--area harness|board|project] [--fixes <code>|old] [--member <name>] [--done '<words>']
 //                                                                an S card's branch (T104): no decide or look; --done's
 //                                                                words replace its first commit's subject as the done
 //                                                                line (one fix only: a batch refuses it, T156)
@@ -24,7 +24,7 @@
 // none for a feature). It comes from the flag, else from the decide's `kind` (or its paired look's), else from the look
 // merged alone; with none, the merge is refused at the guard, before anything is merged. An S merge needs the flag (one
 // kind for every fix in a batch). A release/* branch writes no done line, so needs no kind.
-// A fix's area (T180, M3 of the metrics plan): --area harness|board, else the decide's `area` (or its paired look's, or
+// A fix's area (T180, M3 of the metrics plan): --area harness|board|project, else the decide's `area` (or its paired look's, or
 // the look's merged alone); with none, a fix is refused at the guard, as a missing kind is. What it repairs comes the
 // same way (--fixes, else `fixes`: a card's code, or old), and may be left out. Both go to the metrics log as a `repair`
 // event per fix line (core/metrics-events.mjs), not on the line; a feature or breaking merge takes neither flag.
@@ -120,14 +120,15 @@ import { gate, landed, namesAt, readPrs } from "./pr.mjs";
 import { branchTier, briefOf, commentOnlyAt, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
 import { chain, codesOf, dropHeld, fingerprint, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld } from "./suite.mjs";
-import { AREAS, WATCH_DAYS, append, areaWrong, readEvents, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
+import { AREAS, AREA_WORDS, WATCH_DAYS, append, areaWrong, readEvents, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
 import { CONCEPT_BRANCH, conceptDiff, markNotesSaved, markSaved, NOTES_BRANCH, notesAt, notesDiff, readSaves, saveAt, titleOf } from "./knowledge.mjs";
 import { mergeChanges } from "./concepts.mjs";
 import { closeAsks } from "./pool.mjs";
+import { waitsFor, waitsWords } from "./version-gate.mjs";
 /** Card `code`'s category (T213) from taken.json, for its repair event; undefined for none. */
 const categoryOf = (code) => (readJson(TAKEN, []).find(t => t?.id === code)?.category) || undefined;
 
-const USAGE = "ringmaster merge <branch> [<D###|L###>] [--fix|--feature|--breaking] [--area harness|board] [--fixes <code>|old] [--member <name>] [--done '<words>'] [--expect '<answer>'] [--look-expect '<answer>'] [--direct]";
+const USAGE = "ringmaster merge <branch> [<D###|L###>] [--fix|--feature|--breaking] [--area harness|board|project] [--fixes <code>|old] [--member <name>] [--done '<words>'] [--expect '<answer>'] [--look-expect '<answer>'] [--direct]";
 const TRAILER = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>";
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -304,7 +305,7 @@ export function kindFor(flag, item, pair) {
 
 /**
  * A fix's area and what it repairs (T180): the flags', else the decide's `area` and `fixes` (or its paired look's).
- * Throws a Stop when a fix has no area (or one that isn't harness or board), or a feature or breaking merge is given the
+ * Throws a Stop when a fix has no area (or one that isn't harness, board or project), or a feature or breaking merge is given the
  * flags. Returns { area, fixes } for a fix, {} for the rest.
  */
 export function areaFor(kind, tags, item, pair) {
@@ -315,7 +316,7 @@ export function areaFor(kind, tags, item, pair) {
   }
   const area = tags.area ?? item?.area ?? pair?.area, fixes = tags.fixes ?? item?.fixes ?? pair?.fixes;
   if (!area) throw new Stop(`guard: ${areaWrong("fix", {})}, or post the decide (or look) with "area". ${NO_KIND}`);
-  if (!AREAS.includes(area)) throw new Stop(`guard: ${item?.id ?? "the merge"}'s area is harness or board, not ${JSON.stringify(area)}. ${NO_KIND}`);
+  if (!AREAS.includes(area)) throw new Stop(`guard: ${item?.id ?? "the merge"}'s area is ${AREA_WORDS}, not ${JSON.stringify(area)}. ${NO_KIND}`);
   return { area, ...(fixes ? { fixes: String(fixes) } : {}) };
 }
 /** The flags that give `tags` again, for a held merge's args. */
@@ -431,10 +432,16 @@ export function merge(argv, say = console.log) {
       const second = tryGit("rev-parse", "-q", "--verify", `${landedAt}^2^{commit}`);
       if (second !== String(sha)) throw new Stop(`guard: --landed ${landedAt} doesn't merge ${branch}'s approved commit ${String(sha).slice(0, 10)} (its second parent is ${second ? second.slice(0, 10) : "none"}): nothing is answered, done or closed`);
     }
+    // the version gate (T658, D-versiongate2): planned in a version after one still untagged, it waits for that release.
+    // Queued, it waits in the queue and lands by itself after `ringmaster release tagged`; with landing off there's no
+    // queue to wait in, so it's refused. The designer's --direct lands it as ever
+    const gated = mode === "check" || mode === "landed" || direct ? [] : waitsFor(readJson(`${DATA}/releases.json`, []), codes?.length ? codes : branchCodes(branch));
+    if (gated.length && mode === "direct") throw new Stop(`guard: ${branch} ${waitsWords(gated)}: merge again after ringmaster release tagged ${gated.at(-1)}. Nothing was merged`);
     if (mode !== "queue") return null;
     const l = holdMerge({ ...heldArgs(id ? answered() : null), codes });
     const started = kickLanding();
-    say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting): it lands on main with the cards beside it once the whole suite passes on them together${started ? "" : " (the queue's runner is going)"}. Nothing was merged now`);
+    if (gated.length) say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting) and ${waitsWords(gated)}: it lands by itself once ringmaster release tagged ${gated.at(-1)} has run, with no new answer. Nothing was merged now`);
+    else say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting): it lands on main with the cards beside it once the whole suite passes on them together${started ? "" : " (the queue's runner is going)"}. Nothing was merged now`);
     return [];
   };
   // stacked (T125): the base goes in first, then the branch, as it is (T519: never rebased)

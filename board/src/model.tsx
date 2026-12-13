@@ -169,8 +169,10 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   /** Nudge on a Queued line: to the top, hold cleared, the PM woken */
   const nudge = (id: string) => act({ kind: 'nudge', id }, s => moves.nudge(s, id));
   const move = (id: string, before: string | null) => act({ kind: 'move', id, before }, s => moves.move(s, id, before));
-  const start = (id: string) => act({ kind: 'start', id }, s => ({ ...s, todo: s.todo.filter(x => x.id !== id) }));
-  const drop = (id: string) => act({ kind: 'drop', id }, s => ({ ...s, todo: s.todo.filter(x => x.id !== id) }));
+  // off To do, and its Features row (T661) with it, at once
+  const offTodo = (id: string) => (s: BoardState) => ({ ...s, todo: s.todo.filter(x => x.id !== id), ...(s.ideas ? { ideas: s.ideas.filter(i => !(i.from === 'todo' && i.id === id)) } : {}) });
+  const start = (id: string) => act({ kind: 'start', id }, offTodo(id));
+  const drop = (id: string) => act({ kind: 'drop', id }, offTodo(id));
   /** "Not now" on a watchdog alarm: hidden until it clears and comes back */
   const dismiss = (id: string) => act({ kind: 'dismiss', id }, s => (s.watch ? { ...s, watch: { ...s.watch, runs: s.watch.runs.filter(r => r.id !== id) } } : s));
 
@@ -230,7 +232,7 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   };
   const pickUpIdea = (id: string, cards?: string[]) => outcome({ kind: 'idea-pickup', id, ...(cards?.length ? { cards } : {}) });
   /** New task (T251, T408, T414): straight to Queued's New, numbered; never in Ideas. */
-  const addTask = (text: string, images: string[] = [], pick?: { agent?: 'claude' | 'agy'; model?: string; effort?: Effort }) => act({
+  const addTask = (text: string, images: string[] = [], pick?: { agent?: 'claude' | 'agy' | 'codex'; model?: string; effort?: Effort }) => act({
     kind: 'task',
     text,
     ...(images.length ? { images } : {}),

@@ -117,6 +117,8 @@ export const draftId = (idea?: string) => 'idea-chat-' + (idea ?? 'new');
 /** What stands in the composer's place on an idea that takes no response: a Parked one's reason (with Drop and Pick
  *  up; a study has its own bar, StudyBar), a shipped one's release, a dropped one's reason. */
 export function restLine(i: Idea): { text: string; pickUp?: true; drop?: true } | null {
+  // a To do note an idea made (T661) is that idea's card: no Park or Pick up of its own (its row has Start and Drop)
+  if (i.state === 'parked' && i.of) return { text: `Parked: ${i.reason ?? 'no reason given'} · a card of ${i.of}` };
   if (i.state === 'parked') return { text: `Parked: ${i.reason ?? 'no reason given'}`, ...(i.from === 'study' ? {} : { drop: true as const, pickUp: true as const }) };
   // a Done idea whose cards are done (T632) keeps its composer: writing in it brings it back to Active
   if (i.state !== 'done' || i.cardsDone) return null;

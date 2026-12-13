@@ -321,12 +321,13 @@ export function ideasOf(f, now = Date.now()) {
       cards, messages: n, track, events, ...(shelved ? { shelved } : {}),
     });
   }
-  // ---- To do and Later notes no Brainstorm made ----
+  // ---- To do and Later notes: every one its own Parked row (T661), wherever it came from. One a Brainstorm or a
+  // question made (`of`: that idea) stays on that idea's track too, and is no idea to park or pick up: Start and Drop ----
   for (const t of todo) {
-    if (!t.id || t.id in cardIdea) continue;
-    const m = marks[t.id];
+    if (!t.id || ideas.some(i => i.id === t.id)) continue;
+    const of = cardIdea[t.id], m = of ? undefined : marks[t.id];
     const { reopened: _r, ...st } = settle({ state: "parked", reason: "saved for later" }, m, []);
-    ideas.push({ id: t.id, title: first(t.text), ...st, from: "todo", at: newest(t.at, m?.dropped?.at), cards: [], messages: 0, track: {}, events: sorted(markEvents(m)) });
+    ideas.push({ id: t.id, title: first(t.text), ...st, from: "todo", ...(of ? { of } : {}), at: newest(t.at, m?.dropped?.at), cards: [], messages: 0, track: {}, events: sorted(markEvents(m)) });
   }
   // ---- studies ----
   for (const s of ownStudies) {

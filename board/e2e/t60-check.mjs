@@ -90,6 +90,7 @@ try {
         if (phone) { const pill = p.locator('[data-pill]', { hasText: 'In progress' }); if (await pill.count()) { await tap(pill.first()); await pause(900); } }
         const workers = p.locator('section[aria-label="In progress"] > header button[aria-label="Workers"]');
         if (await workers.count()) { await tap(workers.first()); await pause(900); await record('Workers', p.getByRole('dialog', { name: 'Workers' })); await p.keyboard.press('Escape'); await pause(500); }
+        else results.push(`FAIL ${label} ${mode}: the Workers button is missing from In progress's head`);
         if (kind === 'after') results.push(`${errors.length ? 'FAIL' : 'PASS'} ${label} ${mode}: no page errors${errors.length ? ' (' + errors.join('; ').slice(0, 200) + ')' : ''}`);
         await ctx.close();
       }

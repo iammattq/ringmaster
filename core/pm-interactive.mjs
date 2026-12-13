@@ -35,7 +35,9 @@ export function formatBellLine(b, items = {}) {
       const rec = info?.rec ? `your rec: ${info.rec}` : "";
       const about = [title, rec].filter(Boolean).join("; ");
       const ended = typeof b.withdrew === "string" ? ` Its decide ${b.withdrew} was withdrawn with it.` : "";
-      const imgs = Array.isArray(b.images) && b.images.length ? `\nImages: ${b.images.join(", ")}` : "";
+      // a pasted text (T654) on its own line, as bell.ts says it
+      const all = Array.isArray(b.images) ? b.images : [], texts = all.filter(i => /\.(txt|md)$/i.test(i)), stills = all.filter(i => !texts.includes(i));
+      const imgs = (stills.length ? `\nImages: ${stills.join(", ")}` : "") + (texts.length ? `\nPasted text (the designer's words, read it whole): ${texts.join(", ")}` : "");
       return `The designer answered ${b.id}${about ? ` (${about})` : ""} on the board: "${txt}".${ended} Act on it, then clear it with ringmaster answer ${b.id}.${imgs}`;
     }
     case "next": return `Queued by the designer: ${b.text ?? ""}`;

@@ -185,6 +185,7 @@ export const REFUSAL_RULES = {
   "build-on-laptop": "a build on the laptop",
   "browser-on-laptop": "a headless browser on the laptop",
   "config-deny": "a run the project's wholeSuite.deny names",
+  "codex-folder": "a member writing a .codex/ folder (Codex hooks and config outside the guard, T656)",
   // the release's name check at the pull request (T505, core/pr.mjs namesAt): ringmaster pr open and merge; role pm
   "pr-private-name": "a branch bringing a private project's name onto main (pr open or merge)",
 };
@@ -213,13 +214,17 @@ export function hasRepair(dataDir, code) {
   return text.split("\n").some(l => { try { const e = JSON.parse(l); return e?.kind === "repair" && e.code === code; } catch { return false; } });
 }
 
-/** A breakage's areas (T180): harness = core/, doorbell/, bin/, playbook/…; board = board/ and what the designer sees. */
-export const AREAS = ["harness", "board"];
+/** A breakage's areas (T180): harness = core/, doorbell/, bin/, playbook/…; board = board/ and what the designer sees;
+ *  project = the project's own code, a game's or an app's (T652). */
+export const AREAS = ["harness", "board", "project"];
+/** The areas in words, for messages: "harness, board or project", and quoted, as a JSON field takes them. */
+export const AREA_WORDS = `${AREAS.slice(0, -1).join(", ")} or ${AREAS.at(-1)}`;
+export const AREA_QUOTED = `${AREAS.slice(0, -1).map(a => JSON.stringify(a)).join(", ")} or ${JSON.stringify(AREAS.at(-1))}`;
 const FIXES = /^(old|[A-Z][A-Za-z0-9-]{0,23})$/;
 
 /**
  * --area and --fixes taken out of `args` (T180): { area, fixes, rest }. Throws on a value that's missing or isn't one
- * (an area is harness or board; fixes is a card code, "T156", or "old").
+ * (an area is harness, board or project; fixes is a card code, "T156", or "old").
  */
 export function takeArea(args) {
   const rest = [...args], out = {};
@@ -227,12 +232,12 @@ export function takeArea(args) {
     const i = rest.indexOf(flag);
     if (i < 0) continue;
     const v = rest[i + 1];
-    if (v === undefined || v.startsWith("-")) throw new Error(`${flag} needs ${key === "area" ? "harness or board" : "the code it fixes, or old"}`);
+    if (v === undefined || v.startsWith("-")) throw new Error(`${flag} needs ${key === "area" ? AREA_WORDS : "the code it fixes, or old"}`);
     rest.splice(i, 2);
     if (rest.includes(flag)) throw new Error(`one ${flag} only`);
     out[key] = v;
   }
-  if (out.area !== undefined && !AREAS.includes(out.area)) throw new Error(`--area is harness or board, not ${JSON.stringify(out.area)}`);
+  if (out.area !== undefined && !AREAS.includes(out.area)) throw new Error(`--area is ${AREA_WORDS}, not ${JSON.stringify(out.area)}`);
   if (out.fixes !== undefined && !FIXES.test(out.fixes)) throw new Error(`--fixes is the code the fix repairs (T156) or old, not ${JSON.stringify(out.fixes)}`);
   return { ...out, rest };
 }
@@ -240,7 +245,7 @@ export function takeArea(args) {
 /** What's wrong with a done line's `area` and `fixes` for its `kind` (T180), or "": a fix needs an area; a feature or
  *  breaking line takes neither. */
 export function areaWrong(kind, { area, fixes } = {}) {
-  if (kind === "fix" && !area) return "a fix needs its area: --area harness (core/, doorbell/, bin/, playbook/…) or --area board (board/, what the designer sees)";
+  if (kind === "fix" && !area) return "a fix needs its area: --area harness (core/, doorbell/, bin/, playbook/…) or --area board (board/, what the designer sees) or --area project (the project's own code: a game's, an app's)";
   if (kind !== "fix" && (area || fixes)) return `${area ? "--area" : "--fixes"} is for a fix, and this line is a ${kind ?? "feature"}`;
   return "";
 }

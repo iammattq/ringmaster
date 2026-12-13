@@ -463,6 +463,25 @@ describe('doorbell', () => {
     ])
   })
 
+  test('a long paste kept as a file (T654) rides on a line of its own after the images, to read whole', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'decisions.json'] = JSON.stringify({ look: [{ id: 'L1' }] })
+    await start($)
+    await w.tick()
+    w.append({ ...ans('L1', 'Needs work: see the report'), images: ['/d/attachments/a-1.png', '/d/attachments/r-2.txt'] })
+    await w.tick(2)
+    expect(w.out.prompts[0]).toBe(`The designer answered L1 on the board: "Needs work: see the report". Act on it, then clear it with ringmaster answer L1. Open the images below before acting on it.\nImages: /d/attachments/a-1.png\nPasted text (the designer's words, read it whole): /d/attachments/r-2.txt`)
+  })
+
+  test('a to-do queued with a long paste kept as a file (T654) names it after its words, to read whole', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    w.append({ at: 't', kind: 'next', text: 'fix the report', id: 'T3', images: ['/d/attachments/r-2.txt'] })
+    await w.tick(2)
+    expect(w.out.prompts[0]).toBe(`Queued by the designer: fix the report\nPasted text (the designer's words, read it whole): /d/attachments/r-2.txt`)
+  })
+
   test('an answer from before T396 (T382: a Needs work with its images as the text\'s last line) still names their paths on a line after the answer\'s, whole even when the words are cut', async ($, on) => {
     const w = world(on, { bell: '' })
     w.files[DATA + 'decisions.json'] = JSON.stringify({ look: [{ id: 'L1' }, { id: 'L2' }] })

@@ -18,7 +18,7 @@ import { DATA } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 
 export const PM_HARNESSES = ["claude", "agy", "codex"];
-export const WORKER_HARNESSES = ["pm", "claude", "agy"];
+export const WORKER_HARNESSES = ["pm", "claude", "agy", "codex"];
 export const PM_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const PM_AGY_EFFORTS = ["low", "medium", "high", "xhigh"];
 const CLAUDE_MODEL_RE = /^(opus|sonnet|haiku|fable|claude-)/i;
@@ -79,13 +79,13 @@ export function savePmConfig(dataDir, config) {
   return parsed;
 }
 
-/** Validates and normalizes the default worker harness setting (`"pm"` / omitted = match PM, `"claude"`, `"agy"`). */
+/** Validates and normalizes the default worker harness setting (`"pm"` / omitted = match PM, `"claude"`, `"agy"`, `"codex"`). */
 export function parseWorkerHarness(raw) {
   if (raw === undefined || raw === null || raw === "") return { workerHarness: "pm" };
   if (typeof raw !== "string") return { error: `unknown worker harness ${JSON.stringify(raw)} (expected ${WORKER_HARNESSES.join(", ")})` };
   const h = raw.trim().toLowerCase();
   if (!h || h === "pm") return { workerHarness: "pm" };
-  if (h === "claude" || h === "agy") return { workerHarness: h };
+  if (h === "claude" || h === "agy" || h === "codex") return { workerHarness: h };
   return { error: `unknown worker harness ${JSON.stringify(raw)} (expected ${WORKER_HARNESSES.join(", ")})` };
 }
 
@@ -107,13 +107,13 @@ export function saveWorkerHarness(dataDir, harness) {
 }
 
 /**
- * Resolves the default worker agent (`"claude"` | `"agy"`) from project `settings.json` `workerHarness`
+ * Resolves the default worker agent (`"claude"` | `"agy"` | `"codex"`) from project `settings.json` `workerHarness`
  * and the PM harness (`pmHarness` env override, else `pmConfigOf(dataDir, machine).harness`).
- * Codex PM maps to `"claude"` (workers run on `claude` or `agy`).
+ * Codex PM still maps to `"claude"`: a Codex worker (T645) is the setting's or a card's pick, never matched from the PM.
  */
 export function resolveWorkerHarness({ dataDir = DATA, pmHarness = "", machine = readMachine() } = {}) {
   const workerHarness = workerHarnessOf(dataDir);
-  if (workerHarness === "claude" || workerHarness === "agy") {
+  if (workerHarness !== "pm") {
     return { workerHarness, agent: workerHarness, source: "setting" };
   }
   const pm = (String(pmHarness || "").trim().toLowerCase()) || pmConfigOf(dataDir, machine).harness;

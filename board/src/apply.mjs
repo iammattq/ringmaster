@@ -359,7 +359,8 @@ export function apply(state, a, now = new Date().toISOString()) {
       if (a.how !== 'later' && a.how !== 'no') return { error: 'Park it for later, or say no' };
       if (!reason) return { error: a.how === 'no' ? "Say why it's dropped, in a line" : "Say why it's parked, in a line" };
       if (reason.length > 200) return { error: `A reason is one line of at most 200 characters (this one is ${reason.length})` };
-      if (!i) return { error: `no idea ${a.id} on this board` };
+      // a To do note a Brainstorm, question or study made (T661: its own row, `of` that idea) is its card, not an idea
+      if (!i || i.of) return { error: `no idea ${a.id} on this board` };
       // the server's rule (T549, parkRefusal): a parked idea can be dropped, a Done one takes neither
       // a Brainstorm, or a question the designer asked (T639: one archived by a Make is Active by its cards)
       const root = i.from === 'brainstorm' || i.from === 'question' ? (s.questions ?? []).find(q => q.id === i.id) : null;
@@ -377,7 +378,8 @@ export function apply(state, a, now = new Date().toISOString()) {
     }
     case 'idea-pickup': {
       const i = (s.ideas ?? []).find(x => x.id === a.id);
-      if (!i) return { error: `no idea ${a.id} on this board` };
+      // a To do note a Brainstorm, question or study made (T661: its own row, `of` that idea) is its card, not an idea
+      if (!i || i.of) return { error: `no idea ${a.id} on this board` };
       if (i.from === 'study') return { error: 'A study is picked up from its card: New brainstorm' };
       const want = Array.isArray(a.cards) ? a.cards : [];
       const missing = want.filter(c => !(i.shelved ?? []).some(x => x.id === c));

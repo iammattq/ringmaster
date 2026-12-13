@@ -47,6 +47,9 @@
 # only, one headless `agy -p` turn per start or resume, with MODEL/EFFORT resolved against `agy models` (default: newest
 # Gemini version at medium, or the next effort up). The conversation id is agy's own, recorded by the launcher once its
 # hooks answer. No WAIT.
+# AGENT=codex runs the member on OpenAI's Codex CLI (T645, core/codex-member.mjs), as agy does: in a slot only, one
+# headless `codex exec` turn per start or resume, on MODEL (default gpt-6.3-astra, Astra 6.3) at EFFORT (low, medium,
+# high, xhigh; default medium). The conversation id is Codex's thread id, recorded by the launcher. No WAIT.
 # AGY_PAST_FLOOR=<decide id> (T294, D-agyfloor) is the designer's one-off go for this start to run under the 30% allowance
 # floor: the id must be a decide they answered (decided.md, or on the board) and not used before; it's checked here and
 # again by the launcher, which marks it used only when the allowance is under the floor. The run's resumes need no go.
@@ -108,7 +111,7 @@ if ! git -C "$repo" rev-parse --verify -q "refs/heads/main^{commit}" >/dev/null;
   exit 1
 fi
 agent="${AGENT:-claude}"
-case "$agent" in claude|agy) ;; *) echo "ringmaster team: AGENT=$agent isn't an agent here (claude or agy)" >&2; exit 2 ;; esac
+case "$agent" in claude|agy|codex) ;; *) echo "ringmaster team: AGENT=$agent isn't an agent here (claude, agy or codex)" >&2; exit 2 ;; esac
 # where the agent/model/effort came from: env (AGENT=/MODEL=/EFFORT=), card (taken.json, T407/T408), tier (the S
 # default), or recorded (resume); none is the agent's own default. reply --back's agy resume passes its conversation's
 # model with MODEL_FROM=recorded, so it isn't stamped as the PM's override (T467).
@@ -119,6 +122,7 @@ model_from=""; [ -z "${MODEL:-}" ] || model_from=env
 [ "${MODEL_FROM:-}" != recorded ] || [ -z "${MODEL:-}" ] || model_from=recorded
 effort="${EFFORT:-}"
 effort_from=""; [ -z "${EFFORT:-}" ] || effort_from=env
+[ "${EFFORT_FROM:-}" != recorded ] || [ -z "${EFFORT:-}" ] || effort_from=recorded
 dir="$team/$member"
 # A stacked card (T125): its base must be a branch here; an existing branch must already hold it
 from=main
@@ -150,13 +154,19 @@ if [ -z "$agent_from" ]; then
       const { TEAM_MOD: mod, TEAM_NAME: name, TEAM_BRANCH: branch, TEAM_SID: sid } = process.env;
       const { lastAll, recordedFor } = await import(mod);
       const r = [recordedFor(name, branch), lastAll()[name]].find(x => x?.session === sid);
-      console.log(r?.agent === "agy" ? "agy\t" + (r.model ?? "") : "");')" || exit 1
-    if [ "${rec%%$'\t'*}" = agy ]; then agent=agy; agent_from=recorded; rec_model="${rec#*$'\t'}"; fi
-    what="the conversation $rsid ran on Gemini (agy)"
+      console.log(["agy", "codex"].includes(r?.agent) ? [r.agent, r.model ?? "", r.effort ?? ""].join("\t") : "");')" || exit 1
+    rec_agent=""; rec_model=""; rec_effort=""; [ -z "$rec" ] || IFS=$'\t' read -r rec_agent rec_model rec_effort <<<"$rec"
+    case "$rec_agent" in
+      agy) agent=agy; agent_from=recorded; what="the conversation $rsid ran on Gemini (agy)" ;;
+      codex) agent=codex; agent_from=recorded; what="the conversation $rsid ran on Codex" ;;
+    esac
   else
     if [ "$card_agent" = agy ]; then
       agent=agy; agent_from=card
       what="the card asks for Gemini"
+    elif [ "$card_agent" = codex ]; then
+      agent=codex; agent_from=card
+      what="the card asks for Codex"
     elif [ "$card_agent" = claude ]; then
       agent=claude; agent_from=card
     else
@@ -172,6 +182,10 @@ if [ -z "$agent_from" ]; then
           what="the PM harness is Gemini (agy)"
           echo "ringmaster team: defaulting to AGENT=agy (matching PM harness; pass AGENT=claude to force Claude)" >&2
         fi
+      elif [ "$wh_agent" = codex ]; then
+        agent=codex; agent_from="$wh_src"
+        what="the project default worker harness is Codex"
+        echo "ringmaster team: defaulting to AGENT=codex (project workerHarness setting; pass AGENT=claude to force Claude)" >&2
       else
         agent=claude; agent_from="$wh_src"
       fi
@@ -183,7 +197,14 @@ if [ -z "$agent_from" ]; then
         echo "ringmaster team: MODEL=$MODEL is a Claude model, but $what: AGENT=claude MODEL=$MODEL opens $member on Claude (or leave MODEL out for agy's default Gemini)" >&2; exit 2 ;;
     esac
   fi
+  if [ "$agent" = codex ] && [ -n "${MODEL:-}" ]; then
+    case "$(printf %s "$MODEL" | tr '[:upper:]' '[:lower:]')" in
+      claude*|opus*|sonnet*|haiku*|fable*|default|best|gemini*)
+        echo "ringmaster team: MODEL=$MODEL isn't a Codex model, but $what: AGENT=claude (or AGENT=agy for Gemini) opens $member on that model, or leave MODEL out for Astra 6.3" >&2; exit 2 ;;
+    esac
+  fi
   if [ "$agent_from" = recorded ] && [ -z "${MODEL:-}" ] && [ -n "$rec_model" ]; then MODEL="$rec_model"; model_from=recorded; fi
+  if [ "$agent_from" = recorded ] && [ -z "$effort" ] && [ -n "${rec_effort:-}" ]; then effort="$rec_effort"; effort_from=recorded; fi
 fi
 # Apply the card's model and effort when they belong to the chosen agent and weren't overridden by env
 if [ -z "${RESUME:-}" ] && [ "${CONTINUE:-}" != 1 ] && [ "$task" != - ]; then
@@ -201,7 +222,7 @@ if { [ -n "${RESUME:-}" ] || [ "${CONTINUE:-}" = 1 ]; } && [ "$agent" = claude ]
   { IFS= read -r card_agent || true; IFS= read -r card_model || true; IFS= read -r card_effort || true; IFS= read -r card_model_by || true; } <<<"$card_pick"
   if [ "${card_agent:-claude}" = claude ] && [ -n "$card_model" ]; then MODEL="$card_model"; model_from=card; fi
 fi
-# Validate effort (T408): Claude accepts low/medium/high/xhigh/max; Gemini (agy) refuses max
+# Validate effort (T408): Claude accepts low/medium/high/xhigh/max; Gemini (agy) and Codex refuse max
 if [ -n "$effort" ]; then
   effort="$(printf %s "$effort" | tr '[:upper:]' '[:lower:]')"
   case "$effort" in
@@ -215,6 +236,9 @@ if [ -n "$effort" ]; then
           echo "ringmaster team: EFFORT=max isn't offered for Gemini (agy offers low, medium, high, xhigh): AGENT=claude EFFORT=max opens $member on Claude, or use EFFORT=xhigh" >&2
         fi
         exit 2
+      fi
+      if [ "$agent" = codex ]; then
+        echo "ringmaster team: Max effort isn't offered on Codex (low, medium, high, xhigh): AGENT=claude EFFORT=max opens $member on Claude, or EFFORT=xhigh on Codex" >&2; exit 2
       fi
       ;;
     *)
@@ -238,15 +262,15 @@ if [ "$task" != - ] && [ -z "${CONTINUE:-}${RESUME:-}${WAIT:-}" ]; then
       fi
     done
     task="${small_files[0]}"; task_ref="$(printf '%s, then ' "${small_files[@]}")"; task_ref="${task_ref%, then }"
-    if [ -z "${MODEL:-}" ] && [ "$agent" != agy ]; then MODEL=sonnet; model_from=tier; fi
+    if [ -z "${MODEL:-}" ] && [ "$agent" = claude ]; then MODEL=sonnet; model_from=tier; fi
   elif [ ${#given[@]} -gt 1 ]; then
     echo "ringmaster team: only S cards go to one member as a batch (${given[*]})" >&2; exit 1
   fi
 fi
 # A Claude member never opens on the designer's own Claude Code default (T562, D-membermodel): with no model from
 # MODEL=, the card, the S tier or a recorded (agy) conversation, it opens on Opus. A resume of a Claude conversation
-# has no recorded model, so it opens on Opus too. agy picks its own Gemini.
-if [ -z "${MODEL:-}" ] && [ "$agent" != agy ]; then MODEL=opus; model_from=default-opus; fi
+# has no recorded model, so it opens on Opus too. agy picks its own Gemini; Codex opens on Astra 6.3 (codex-member.mjs).
+if [ -z "${MODEL:-}" ] && [ "$agent" = claude ]; then MODEL=opus; model_from=default-opus; fi
 # Fable only when the designer says (T562, D259: "never to fable unless I say"): a Fable model is refused unless it is
 # the card's and the card records the designer's board pick (modelBy: designer, which next take carries over). Only
 # the board's New task records it (core/board/actions.mjs parsePick refuses Fable elsewhere; the tool guard refuses the
@@ -312,22 +336,25 @@ fi
 sessions="$here/sessions.mjs"
 # a pool member works in its slot window (T103); SLOT=1 gives one to a member outside the pool
 slot=""; if [ "${SLOT:-}" = 1 ] || node "$here/pool.mjs" slot-keep "$member" 2>/dev/null; then slot=1; fi
-# an agy member (T235) runs one headless turn at a time, which only a slot runs; it has no window to wait in
-if [ "$agent" = agy ]; then
+# an agy or Codex member (T235, T645) runs one headless turn at a time, which only a slot runs; it has no window to wait in
+if [ "$agent" != claude ]; then
+  agent_word=Gemini; a_member="an agy member"; [ "$agent" = agy ] || { agent_word=Codex; a_member="a Codex member"; }
   if [ -z "$slot" ]; then
     case "$agent_from" in
-      card) echo "ringmaster team: the card asks for Gemini, which runs only on a pool member (ringmaster team auto …), and $member isn't one: AGENT=claude opens $member on Claude" >&2 ;;
+      card) echo "ringmaster team: the card asks for $agent_word, which runs only on a pool member (ringmaster team auto …), and $member isn't one: AGENT=claude opens $member on Claude" >&2 ;;
       recorded) echo "ringmaster team: $what, which runs only on a pool member, and $member isn't one: AGENT=claude opens $member on Claude, in a new conversation" >&2 ;;
       setting|pm) echo "ringmaster team: $what, which runs only on a pool member (ringmaster team auto …), and $member isn't one: AGENT=claude opens $member on Claude" >&2 ;;
-      *) echo "ringmaster team: AGENT=agy runs only in a slot (a pool member, or SLOT=1): $member has none" >&2 ;;
+      *) echo "ringmaster team: AGENT=$agent runs only in a slot (a pool member, or SLOT=1): $member has none" >&2 ;;
     esac
     exit 2
   fi
   if [ "${WAIT:-}" = 1 ]; then
-    if [ "$agent_from" = env ]; then echo "ringmaster team: AGENT=agy has no WAIT: an agy member runs only with a task" >&2
-    else echo "ringmaster team: $what, and an agy member has no WAIT (it runs only with a task): AGENT=claude WAIT=1 opens $member on Claude to wait" >&2; fi
+    if [ "$agent_from" = env ]; then echo "ringmaster team: AGENT=$agent has no WAIT: $a_member runs only with a task" >&2
+    else echo "ringmaster team: $what, and $a_member has no WAIT (it runs only with a task): AGENT=claude WAIT=1 opens $member on Claude to wait" >&2; fi
     exit 2
   fi
+fi
+if [ "$agent" = agy ]; then
   if [ -n "${AGY_PAST_FLOOR:-}" ]; then node "$here/agy-member.mjs" go "$AGY_PAST_FLOOR" || exit 1; fi
 elif [ -n "${AGY_PAST_FLOOR:-}" ]; then
   echo "ringmaster team: AGY_PAST_FLOOR is a go for a Gemini member's allowance floor: it needs AGENT=agy" >&2; exit 2
@@ -515,6 +542,13 @@ if [ "$agent" = agy ]; then
   go=(); [ -z "${AGY_PAST_FLOOR:-}" ] || go=(--past-floor "$AGY_PAST_FLOOR")
   cmd=(node "$acore/agy-member.mjs" run --name "$member" --branch "$branch" --task "$task" --core "$acore" "${conv[@]}" "${model[@]}" "${go[@]}" -- "$prompt")
 fi
+# a Codex member (T645): its launcher runs the turn (the limits, the hooks, codex exec, the heartbeat, the thread id)
+if [ "$agent" = codex ]; then
+  ccore="$harness/current/core"; [ -f "$ccore/codex-member.mjs" ] || ccore="$here"
+  conv=(); [ "${CONTINUE:-}" = 1 ] && conv=(--conversation "$sid")
+  ceffort=(); [ -z "${effort:-}" ] || ceffort=(--effort "$effort")
+  cmd=(node "$ccore/codex-member.mjs" run --name "$member" --branch "$branch" --task "$task" --core "$ccore" "${conv[@]}" "${model[@]}" "${ceffort[@]}" -- "$prompt")
+fi
 wrapped=(sh -c '"$@"; code=$?; printf "\n[claude exited with %s] Press Enter to close.\n" "$code"; read _' sh "${cmd[@]}")
 
 # Hidden (T289): a tmux session per member, when the machine says so and tmux is here
@@ -590,7 +624,7 @@ if [ -n "$slot" ]; then
   # the conversation first, whatever fails after (T428: a failed assign under set -e skipped it for a day); an agy
   # member's launcher records its own (agy picks the id, the run's heartbeat brings it); a Claude's SessionStart hook
   # records it again as it starts (sessions.mjs started)
-  [ "$agent" = agy ] || node "$sessions" remember "$member" "$sid" "$branch" "$task" || echo "ringmaster team: WARNING: $member's conversation $sid wasn't recorded; its SessionStart hook records it as it starts" >&2
+  [ "$agent" != claude ] || node "$sessions" remember "$member" "$sid" "$branch" "$task" || echo "ringmaster team: WARNING: $member's conversation $sid wasn't recorded; its SessionStart hook records it as it starts" >&2
   node "$sessions" assign "$member" "$branch" "$task" || echo "ringmaster team: WARNING: $member's slot wasn't given $branch in the registry (sessions assign failed); the task went to its slot all the same" >&2
   [ -z "${opened:-}" ] || [ -n "$hidden" ] || to_workspace "$full · *" "$prev"
   if [ -n "${opened:-}" ]; then if [ -n "$hidden" ]; then echo "Opened $member in $dir on $branch (its slot, opened now$where)"; else echo "Opened $member in $dir on $branch (its slot window, opened now)"; fi

@@ -76,6 +76,8 @@ export function IdeasList() {
   const reduce = useReducedMotion();
   maybeThrow('Ideas'); // ?throw=Ideas: the captures' way to show the pane's error state
   const [allDone, setAllDone] = useState(false);
+  // a To do row's Drop asks once, in the row (T661): the row asking, if any
+  const [dropping, setDropping] = useState<string | null>(null);
   const ideas = state.ideas ?? [];
   const active = needsYouFirst(ideas.filter(i => i.state === 'active')), parked = ideas.filter(i => i.state === 'parked'), done = ideas.filter(i => i.state === 'done');
   const [open, toggle] = useOpenSection({ active: active.length, parked: parked.length, done: done.length });
@@ -125,9 +127,27 @@ export function IdeasList() {
           ), number(i)))}
         </Section>
         <Section id="parked" name="Parked" n={parked.length} {...section('parked')}>
-          {parked.map(i => quiet(i, i.from !== 'study' && (
-            <button type="button" className="text-action rm-idea-pick" onClick={() => { void m.pickUpIdea(i.id); }}>Pick up</button>
-          )))}
+          {parked.map(i => i.from === 'todo' && dropping === i.id
+            ? row(i, (
+              <div className="meta" data-drop-confirm>
+                <span className="rm-idea-quiet">Drop {i.id} from To do?</span>
+                <span className="rm-idea-acts">
+                  <button type="button" className="text-action rm-idea-pick rm-idea-danger" onClick={() => { setDropping(null); void m.drop(i.id); }} data-todo-drop-confirm>Drop</button>
+                  <button type="button" className="text-action rm-idea-pick" onClick={() => setDropping(null)}>Keep</button>
+                </span>
+              </div>
+            ), number(i))
+            : quiet(i, i.from === 'todo' ? (
+              // T661: every To do note, one a Brainstorm or a question made (`of`) too: Start (to the PM) and Drop (off
+              // To do, after one ask); Pick up (a Brainstorm from its words) is a plain note's only
+              <span className="rm-idea-acts">
+                <button type="button" className="text-action rm-idea-pick" onClick={() => { void m.start(i.id); }} data-todo-start>Start</button>
+                <button type="button" className="text-action rm-idea-pick" onClick={() => setDropping(i.id)} data-todo-drop>Drop</button>
+                {!i.of && <button type="button" className="text-action rm-idea-pick" onClick={() => { void m.pickUpIdea(i.id); }}>Pick up</button>}
+              </span>
+            ) : i.from !== 'study' && (
+              <button type="button" className="text-action rm-idea-pick" onClick={() => { void m.pickUpIdea(i.id); }}>Pick up</button>
+            )))}
         </Section>
         <Section id="done" name="Done" n={done.length} {...section('done')}>
           {(allDone ? done : done.slice(0, DONE_SHOWN)).map(i => quiet(i))}

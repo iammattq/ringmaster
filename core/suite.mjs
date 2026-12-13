@@ -11,6 +11,8 @@
 //      reviewed one, the PR's checks passed). Checks still running, or a sent-back card's fix not reviewed yet: it waits
 //      in the queue. Failed PR checks: sent back to its member, the go standing. Any other refusal (the designer changed
 //      the answer, a new head with no new go) leaves the queue and rings the PM.
+//      A card planned in a version after one still untagged (T658, core/version-gate.mjs) isn't taken: it waits for that
+//      release, never rung as stuck, and `ringmaster release tagged` starts the runner again.
 //   2. merge them onto main in a scratch ref (refs/landing/tip; `git merge-tree` and `git commit-tree`, never the
 //      checkout), in order. A conflict with main sends that card back to its member to merge main in (never rebase: the
 //      go stands only for a fix built on the head it approved, T517 6b); the others go on. One that conflicts only with a
@@ -55,6 +57,7 @@ import { RERUNS, filesCmd, rerunFiles, rerunResults } from "./pr.mjs";
 import { incident } from "./metrics-events.mjs";
 import { checkoutRefusal, NOT_MAIN } from "./merge.mjs";
 import { pausedLine } from "./landing-line.mjs";
+import { waitsFor, waitsWords } from "./version-gate.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -248,10 +251,11 @@ export function logRound({ started, cards = [], outcome, why = null, runs = [], 
  *  main (T532: main fails on its own, the queue paused), pc, or laptop where
  *  the queue's suite runs there (T582) (ready: waiting for a round, or in one), checkout or landing (T582: tested green,
  *  its fast-forward refused for the main checkout's state or another reason; rung already), checks (its PR's checks run), reviewer (its fix is pushed, not reviewed yet), member (sent back,
- *  its branch not moved). A change appends a wait line. The first one a card gets starts at its go (or its send-back),
+ *  its branch not moved), release (T658: planned in a version after one still untagged; `versions` names those, and it
+ *  never rings stuck: ringStuck's DO has no entry for it). A change appends a wait line. The first one a card gets starts at its go (or its send-back),
  *  so its minutes count from there. `landed` and `left` end it (no entry left to mark). `fresh` (a send-back) always
  *  starts a new wait at the send-back, even on the same thing: a second send-back is its own wait, rung on its own. */
-function setWait(h, on, { fresh = false, rung = false, card = null } = {}) {
+function setWait(h, on, { fresh = false, rung = false, card = null, versions = null } = {}) {
   const now = new Date().toISOString();
   if (on === "landed" || on === "left") {
     appendLog({ kind: "wait", code: codesOf(h).join(", "), branch: h.branch, on, since: now });
@@ -259,10 +263,11 @@ function setWait(h, on, { fresh = false, rung = false, card = null } = {}) {
   }
   let line = null;
   patchHeld(h.branch, (x) => {
-    if (x.waiting?.on === on && (x.waiting.card ?? null) === card && !fresh) return x;
+    const vs = versions?.length ? versions : null;
+    if (x.waiting?.on === on && (x.waiting.card ?? null) === card && String(x.waiting.versions ?? "") === String(vs ?? "") && !fresh) return x;
     const since = fresh ? x.back?.at ?? now : x.waiting ? now : (on === "member" || on === "reviewer") && x.back?.at ? x.back.at : x.at ?? now;
-    line = { kind: "wait", code: codesOf(x).join(", "), branch: x.branch, on, ...(card ? { card } : {}), since };
-    return { ...x, waiting: { on, ...(card ? { card } : {}), since, ...(rung ? { rung } : {}) } };
+    line = { kind: "wait", code: codesOf(x).join(", "), branch: x.branch, on, ...(card ? { card } : {}), ...(vs ? { versions: vs } : {}), since };
+    return { ...x, waiting: { on, ...(card ? { card } : {}), ...(vs ? { versions: vs } : {}), since, ...(rung ? { rung } : {}) } };
   });
   if (line) appendLog(line);
 }
@@ -591,10 +596,20 @@ async function roundOf(say, deps, ctx) {
   }
   // 1. the ready cards, in order; what each waits on (T531)
   const ready = [], crashed = [];
+  // the release plan, for the version gate (T658): read once a round
+  const plan = deps.plan ?? readJson(`${DATA}/releases.json`, []);
   for (const h of queued) {
     let head = null;
     const headNow = () => { if (head === null) { head = ""; try { head = git("rev-parse", `refs/heads/${h.branch}^{commit}`); } catch {} } return head; };
     if (h.back && (!headNow() || headNow() === h.back.head)) { setWait(h, "member"); continue; } // a sent-back card waits until its branch moves (the fix)
+    // planned in a version after one still untagged (T658): it waits for that release, taking no place in the batch and
+    // no guard check; `ringmaster release tagged` starts the queue again
+    const gate = waitsFor(plan, codesOf(h));
+    if (gate.length) {
+      if (h.waiting?.on !== "release" || String(h.waiting.versions) !== String(gate)) say(`landing: ${heldName(h)} ${waitsWords(gate)}`);
+      setWait(h, "release", { versions: gate });
+      continue;
+    }
     // past the cap: not checked this round, so what it waited on when last checked (its checks, say) may be stale: it
     // waits on the round at once, before ringStuck reads it here or the check-in reads it during the run (T595 review);
     // a standing refusal stays. Once the round's end is known it may wait on a refusal instead (round)
@@ -635,7 +650,7 @@ async function roundOf(say, deps, ctx) {
   if (!ready.length) {
     setLanding({ state: "idle", cards: [], step: undefined });
     const w = readHeld();
-    ended("nothing ready", { why: w.length ? w.map(h => `${codesOf(h).join(", ")} on ${h.waiting?.on === "card" ? h.waiting.card : h.waiting?.on ?? "?"}`).join("; ") : "the queue is empty" });
+    ended("nothing ready", { why: w.length ? w.map(h => (h.waiting?.on === "release" ? `${codesOf(h).join(", ")} ${waitsWords(h.waiting.versions ?? [])}` : `${codesOf(h).join(", ")} on ${h.waiting?.on === "card" ? h.waiting.card : h.waiting?.on ?? "?"}`)).join("; ") : "the queue is empty" });
     return false;
   }
   // 2. onto main, in a scratch ref
@@ -906,6 +921,24 @@ const dayOf = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${S
 const mid = (s) => (!s.length ? null : s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2);
 const tenth = (s) => (s.length ? s[Math.min(s.length - 1, Math.ceil(s.length * 0.9) - 1)] : null);
 const one = (n) => Math.round(n * 10) / 10;
+/** The minutes a card waited for an earlier version's release (T658's `release` wait lines) between `from` and `to`
+ *  (ISO or ms), from the log's `lines` (T659): each release wait runs from its since to the card's next wait line's since
+ *  (to `to` when none follows), clipped to from..to. `key`: the card's branch, or one of its codes (a wait line's code
+ *  can be several, "T525, T526"). Go to main leaves these minutes out; they stay in `waited.release`. */
+export function releaseMins(lines, key, from, to) {
+  const a = typeof from === "number" ? from : Date.parse(from), b = typeof to === "number" ? to : Date.parse(to);
+  if (!key || !(b > a)) return 0;
+  const mine = (w) => w?.kind === "wait" && (w.branch === key || String(w.code ?? "").split(/,\s*/).includes(key));
+  const ws = lines.filter(mine).sort((x, y) => Date.parse(x.at) - Date.parse(y.at));
+  let ms = 0;
+  ws.forEach((w, i) => {
+    if (w.on !== "release") return;
+    const end = i + 1 < ws.length ? Date.parse(ws[i + 1].since) : b;
+    const start = Math.max(Date.parse(w.since), a), stop = Math.min(end, b);
+    if (stop > start) ms += stop - start;
+  });
+  return ms / 60_000;
+}
 /** The go-to-main median limit, in minutes: the config's `landingGoToMainMins` (the spec's per-project target), else
  *  none. */
 export const goToMainMins = (config = CONFIG) => { const v = Number(config?.landingGoToMainMins); return Number.isFinite(v) && v > 0 ? v : null; };
@@ -930,7 +963,8 @@ export function summary(lines, { days = 7, now = Date.now(), queued = [], goLimi
       if (whole.length) for (const c of l.cards ?? []) d.tested.add(c.branch ?? c.code);
       if (LANDED.has(l.outcome)) {
         d.landed += (l.cards ?? []).length;
-        for (const c of l.cards ?? []) if (c.queuedAt) d.go.push((Date.parse(l.at) - Date.parse(c.queuedAt)) / 60_000);
+        // less any wait for an earlier version's release (T659): the plan held it, not the queue
+        for (const c of l.cards ?? []) if (c.queuedAt) d.go.push((Date.parse(l.at) - Date.parse(c.queuedAt)) / 60_000 - releaseMins(lines, c.branch ?? c.code, c.queuedAt, l.at));
       }
       const red = whole.some(r => r.verdict === "red");
       // a flake is one whether its batch then landed or its fast-forward was refused (T595)

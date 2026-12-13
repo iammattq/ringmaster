@@ -1,0 +1,530 @@
+// T645, T656: a pool member on Codex (core/codex-member.mjs). The launcher's command line (the sandbox, start and
+// resume), its limit, .codex/, start and heartbeat refusals, the unreported re-prompt, the finish (the launcher commits),
+// the hooks (the guard, report.sh and codex-finish, the PM's notes, the context cap, the Stop nudge), and `ringmaster
+// team` opening a Codex card. codex is a stand-in (CODEX_BIN) that answers `app-server`'s rate-limit read and, for
+// `exec`, runs the trusted hooks in its $CODEX_HOME/config.toml as Codex does and prints Codex's JSON events. The
+// scratch project is test/helpers/agy-member.ts's. The commit end to end: test/codex-commit.test.ts.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { CODEX_NOTE, CODEX_UNREPORTED, DISABLED, EVENTS, STDIN_PROMPT, allowanceWords, command, finishRequest, harnessCall, limitRefusal, readEvent } from "../core/codex-member.mjs";
+import { start } from "../core/codex-commit.mjs";
+import { HOOK_EVENTS, hookHandler, trustHash, trustKey } from "../core/codex-worker-config.mjs";
+import { CORE, dir, env, data, write, read, lines, inbox, say, repo, state, tree } from "./helpers/agy-member";
+import { git, hook, hooksRun, rollout, run, runs, tokens } from "./helpers/codex-member";
+
+describe("the command line", () => {
+  it("codex exec on Astra 6.3 at medium, JSON, sandboxed (T656): start and resume each carry every safety setting, no hook trust bypass", () => {
+    process.env.CODEX_BIN = "codex";
+    try {
+      const startCmd = command({ compactAt: 200_000, scratch: "/tmp/ringmaster/proj/eng2" });
+      const resumeCmd = command({ conversation: "th-9", model: "gpt-6.3-astra", effort: "high", scratch: "/tmp/ringmaster/proj/eng2" });
+      expect(startCmd.slice(0, 3)).toEqual(["codex", "exec", "--json"]);
+      expect(resumeCmd.slice(0, 4)).toEqual(["codex", "exec", "resume", "--json"]);
+      for (const c of [startCmd, resumeCmd]) {
+        expect(c).toContain("--ignore-rules");
+        for (const kv of ['sandbox_mode="workspace-write"', "sandbox_workspace_write.network_access=false", 'web_search="disabled"', "mcp_servers={}", 'shell_environment_policy.inherit="core"', 'approval_policy="never"',
+          "sandbox_workspace_write.exclude_tmpdir_env_var=true", "sandbox_workspace_write.exclude_slash_tmp=true", 'sandbox_workspace_write.writable_roots=["/tmp/ringmaster/proj/eng2"]', "model_auto_compact_token_limit=200000"])
+          expect(c[c.indexOf(kv) - 1], kv).toBe("-c");
+        for (const f of DISABLED) expect(c[c.indexOf(f) - 1], f).toBe("--disable");
+        expect(c[c.indexOf("unified_exec") - 1]).toBe("--disable"); // write_stdin isn't a PreToolUse
+        // no bypass, no full access, no hooks from the command line: they come from the worker's own config.toml
+        expect(c.join(" ")).not.toMatch(/dangerously|danger-full-access|bypass|hooks\./);
+        expect(c.at(-1)).toBe("-"); // stdin: STDIN_PROMPT, no task
+      }
+      expect(DISABLED).toEqual(expect.arrayContaining(["multi_agent", "unified_exec", "plugins", "plugin_hooks"]));
+      expect(startCmd.slice(startCmd.indexOf("-m"), startCmd.indexOf("-m") + 2)).toEqual(["-m", "gpt-6.3-astra"]);
+      expect(startCmd).toContain('model_reasoning_effort="medium"');
+      expect(resumeCmd).toContain('model_reasoning_effort="high"');
+      expect(resumeCmd.slice(-2)).toEqual(["th-9", "-"]);
+    } finally { delete process.env.CODEX_BIN; }
+  });
+
+  it("reads Codex's JSON events: the thread id, the last answer, a failed turn", () => {
+    const r = {};
+    for (const l of ['{"type":"thread.started","thread_id":"th-1"}', '{"type":"item.completed","item":{"type":"agent_message","text":"hi"}}', "not json", '{"type":"turn.failed","error":{"message":"limit"}}']) readEvent(l, r);
+    expect(r).toEqual({ id: "th-1", text: "hi", error: "limit" });
+  });
+
+  it("counts the stream's tool calls, shell commands and patches, each id once (the guard's proof, T656 review)", () => {
+    const r: Record<string, any> = {};
+    for (const l of ['{"type":"item.started","item":{"id":"c1","type":"command_execution"}}', '{"type":"item.completed","item":{"id":"c1","type":"command_execution"}}', '{"type":"item.completed","item":{"id":"p1","type":"file_change"}}', '{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"x"}}']) readEvent(l, r);
+    expect([...r.tools]).toEqual(["c1", "p1"]);
+  });
+
+  it("refuses only a window Codex reports used up (D-T645floor: no floor); limits it can't read don't refuse", () => {
+    expect(limitRefusal({ ok: true, limits: [{ label: "5h", percent: 0.97 }, { label: "Weekly (7-day)", percent: 0.99 }] })).toBeNull();
+    expect(limitRefusal({ ok: true, limits: [{ label: "Weekly (7-day)", percent: 1, resetsAt: "2026-12-14T10:00:00Z" }] })).toMatch(/Codex reports its Weekly \(7-day\) limit is used up \(100%\): no Codex run starts until it resets/);
+    expect(limitRefusal({ ok: false, note: "Codex limits unavailable" })).toBeNull();
+    expect(allowanceWords({ limits: [{ label: "5h", percent: 0.1 }, { label: "Weekly (7-day)", percent: 0.28 }] })).toBe("Codex 72% left");
+    expect(allowanceWords(null)).toBe("");
+  });
+});
+
+describe("the launcher", () => {
+  it("a new task: codex exec in the worktree on its own CODEX_HOME, no task on stdin, the task and the Codex note handed over by the first hook, the thread recorded as codex; the finish commits and reports done", () => {
+    const r = run(["--", "Read your brief. DO: touch worked.txt"], { FAKE_MODE: "done" });
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    const [turn] = runs();
+    expect(turn.cwd).toBe(fs.realpathSync(tree));
+    expect(turn.args.slice(0, 2)).toEqual(["exec", "--json"]);
+    expect(turn.prompt).toBe(STDIN_PROMPT);
+    expect(turn.home).toBe(fs.realpathSync(state + "/codex/home/eng2"));
+    expect(turn.tmpdir).toBe(fs.realpathSync(dir + "/tmp/proj/eng2"));
+    const [first, submit] = hooksRun();
+    const ctx = first.o.hookSpecificOutput.additionalContext;
+    expect(ctx).toMatch(/Your instructions for this turn, from the Ringmaster harness:\n\nRingmaster: your branch feature\/t235-x is at [0-9a-f]{7,} start\. git status --short:\n\(clean\)/);
+    expect(ctx).toContain(`Read your brief. DO: touch worked.txt\n\n${CODEX_NOTE}`);
+    expect(submit.o).toEqual({}); // handed over once
+    expect(fs.existsSync(state + "/codex/eng2.prompt.json")).toBe(false);
+    expect(turn.args).toContain('sandbox_mode="workspace-write"');
+    expect(read(state + "/sessions.json").last.eng2).toMatchObject({ session: "thread-new", branch: "feature/t235-x", task: "tasks/T235-x.md", agent: "codex", model: "gpt-6.3-astra", effort: "medium" });
+    // the launcher committed the file the worker named, and reported done at the new head
+    const head = git(tree, "rev-parse", "HEAD");
+    expect(git(tree, "show", "--name-only", "--format=%s", "HEAD").split("\n").filter(Boolean)).toEqual(["T235 step 1: the work", "worked.txt"]);
+    expect(inbox().map(l => l.kind)).toEqual(["done"]);
+    expect(inbox()[0]).toMatchObject({ text: "T235 step 1: the work", hash: head.slice(0, 8), branch: "feature/t235-x" });
+    expect(fs.readFileSync(data("tasks/reports/T235.md"), "utf8")).toMatch(/Did worked\.txt[\s\S]*## Self-review/);
+    expect(git(tree, "status", "--short")).toBe("");
+    expect(fs.existsSync(state + "/codex/eng2.finish.json")).toBe(false);
+    expect(hooksRun().filter(h => h.ev === "Stop")).toHaveLength(1);
+    // the guard let `git status` through: {} is Codex's allow
+    expect(hooksRun().find(h => h.ev === "PreToolUse").o).toEqual({});
+    expect(lines(dir + "/codex-limits.jsonl")).toHaveLength(1);
+  });
+
+  it("a resume: codex exec resume <thread> with the model and effort asked for", () => {
+    const r = run(["--conversation", "thread-1", "--model", "gpt-6.3-astra", "--effort", "high", "--", "Fix the review. DO: touch fix.txt"], { FAKE_MODE: "done" });
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    const [turn] = runs();
+    expect(turn.args.slice(0, 3)).toEqual(["exec", "resume", "--json"]);
+    expect(turn.args.slice(-2)).toEqual(["thread-1", "-"]);
+    expect(turn.args).toContain('model_reasoning_effort="high"');
+    expect(read(state + "/sessions.json").last.eng2).toMatchObject({ session: "thread-1", agent: "codex", effort: "high" });
+  });
+
+  it("a run that ends unreported is sent back twice by Stop, then re-prompted once in the same thread; a report then ends it", () => {
+    const r = run(["--", "Go. DO: touch late.txt"], { FAKE_MODE: "late", FAKE_FILES: "late.txt" });
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    const [first, again] = runs();
+    expect(first.args[1]).toBe("--json");
+    expect(again.args.slice(0, 2)).toEqual(["exec", "resume"]);
+    expect(again.args.slice(-2)).toEqual(["thread-new", "-"]);
+    expect(again.prompt).toBe(STDIN_PROMPT);
+    expect(hooksRun().filter(h => h.ev === "SessionStart").at(-1).o.hookSpecificOutput.additionalContext).toContain(CODEX_UNREPORTED);
+    expect(hooksRun().filter(h => h.ev === "Stop").map(h => h.o.decision ?? "end")).toEqual(["block", "block", "end", "end"]);
+    expect(inbox().map(l => l.kind)).toEqual(["done"]);
+  });
+
+  it("still nothing after the re-prompt: reported blocked, naming ringmaster reply", () => {
+    const r = run(["--", "Go. DO: touch left.txt"]);
+    expect(runs()).toHaveLength(2);
+    expect(inbox().at(-1)).toMatchObject({ kind: "blocked" });
+    expect(inbox().at(-1).text).toMatch(/Codex's run ended \(exit 0\) without a finish, question or blocked report\. finished Nothing was committed\. Resume it with ringmaster reply eng2/);
+    expect(git(tree, "log", "--format=%s")).toBe("start");
+    expect(r.status).toBe(0);
+  });
+
+  it("a failed turn (Codex's own limit message) is reported as it is, with no re-prompt", () => {
+    run(["--", "Go."], { FAKE_MODE: "failed" });
+    expect(runs()).toHaveLength(1);
+    expect(inbox().at(-1).text).toMatch(/exit 1: You've hit your usage limit\./);
+  });
+
+  it("refuses to start when Codex reports a window used up, saying when it resets; runs nothing", () => {
+    write(dir + "/limits.json", { primary: { usedPercent: 30, windowDurationMins: 300 }, secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: 1900000000 } });
+    const r = run(["--", "Go."]);
+    expect(r.status).toBe(5);
+    expect(runs()).toHaveLength(0);
+    expect(inbox().at(-1)).toMatchObject({ kind: "blocked" });
+    expect(inbox().at(-1).text).toMatch(/limit is used up \(100%\): no Codex run starts until it resets/);
+    expect(read(state + "/codex/usage.json").limits[1].percent).toBe(1);
+  });
+
+  it("starts when the limits can't be read (no floor), and logs it", () => {
+    write(dir + "/limits.json", "not json");
+    const r = run(["--", "Go. DO: touch a.txt"], { FAKE_MODE: "done" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(runs()).toHaveLength(1);
+    expect(lines(state + "/codex/eng2.log").some(l => l.event === "limits unread")).toBe(true);
+  });
+
+  it("refuses to start with a .codex/ in the worktree", () => {
+    fs.mkdirSync(tree + "/.codex");
+    const r = run(["--", "Go."]);
+    expect(r.status).toBe(6);
+    expect(runs()).toHaveLength(0);
+    expect(inbox().at(-1).text).toMatch(/\.codex exists: a Codex project config there could load hooks or settings the harness didn't write/);
+  });
+
+  it("stops the run when a .codex/ appears during it", () => {
+    const r = run(["--", "Go."], { FAKE_MODE: "dotcodex", CODEX_CHECK_MS: "100" });
+    expect(r.status).toBe(6);
+    expect(inbox().at(-1).text).toMatch(/\.codex appeared during the run[\s\S]*the run was stopped/);
+    expect(read(state + "/sessions.json").last.eng2).toMatchObject({ session: "thread-new", agent: "codex" });
+  });
+
+  it("no heartbeat (the hooks never ran): the run is stopped and reported blocked", () => {
+    const r = run(["--", "Go."], { FAKE_MODE: "silent", CODEX_HEARTBEAT_S: "1" });
+    expect(r.status).toBe(4);
+    expect(inbox().at(-1)).toMatchObject({ kind: "blocked" });
+    expect(inbox().at(-1).text).toMatch(/Codex's hooks didn't answer \(no heartbeat within 1 s\)/);
+  });
+});
+
+describe("the launcher's refusals (T645 review)", () => {
+  it("hooks that didn't load: codex is told no task, so it does no work; the heartbeat then reports it blocked", () => {
+    const r = run(["--", "Read your brief. DO: touch worked.txt"], { FAKE_MODE: "nohooks", CODEX_HEARTBEAT_S: "1" });
+    expect(r.status).toBe(4);
+    expect(runs()[0].prompt).toBe(STDIN_PROMPT);
+    expect(runs()[0].prompt).not.toContain("DO:");
+    expect(lines(dir + "/tool-calls.jsonl")).toEqual([]);
+    expect(fs.existsSync(tree + "/worked.txt")).toBe(false);
+    expect(hooksRun()).toEqual([]);
+    expect(inbox().at(-1)).toMatchObject({ kind: "blocked" });
+    expect(inbox().at(-1).text).toMatch(/Codex's hooks didn't answer/);
+  });
+
+  it("a worktree off its branch: no run starts (the commit's baseline would be wrong)", () => {
+    git(tree, "checkout", "-q", "-b", "feature/elsewhere");
+    const r = run(["--", "Go."]);
+    expect(r.status).toBe(8);
+    expect(runs()).toHaveLength(0);
+    expect(inbox().at(-1).text).toMatch(/No Codex run: .* is on feature\/elsewhere, not feature\/t235-x/);
+  });
+
+  it("hooks without a trust record don't run (Codex without the bypass): no work, nothing committed, stopped at the heartbeat", () => {
+    const res = run(["--", "Read your brief. DO: touch worked.txt"], { FAKE_MODE: "untrusted", CODEX_HEARTBEAT_S: "1" });
+    expect(res.status).toBe(4);
+    expect(hooksRun()).toEqual([]);
+    expect(fs.existsSync(tree + "/worked.txt")).toBe(false);
+    expect(git(tree, "log", "--format=%s")).toBe("start");
+  });
+
+  it("PreToolUse alone untrusted: the heartbeat comes, but a tool call the guard never logged stops the run, blocked, nothing committed (T656 review)", () => {
+    const res = run(["--", "Read your brief. DO: touch worked.txt"], { FAKE_MODE: "untrusted-pre" });
+    expect(res.status, res.stderr + res.stdout).toBe(12);
+    expect(hooksRun().map(h => h.ev)).toContain("SessionStart");
+    expect(hooksRun().map(h => h.ev)).not.toContain("PreToolUse");
+    expect(inbox().at(-1)).toMatchObject({ kind: "blocked", text: expect.stringMatching(/a tool call the harness's guard never saw \(1 in its stream, 0 allowed through PreToolUse\)/) });
+    expect(git(tree, "log", "--format=%s")).toBe("start");
+    expect(lines(state + "/codex/eng2.log").some(l => l.event === "stopped" && l.why === "unguarded")).toBe(true);
+  });
+
+  it("the scratch folder: a planted link or a folder someone else made is refused before any run (T656 review); a made one is mode 700", () => {
+    const scratch = path.join(dir, "tmp", path.basename(repo), "eng2");
+    fs.mkdirSync(path.dirname(scratch), { recursive: true });
+    fs.mkdirSync(dir + "/elsewhere");
+    fs.symlinkSync(dir + "/elsewhere", scratch);
+    let r = run(["--", "Go."]);
+    expect(r.status).toBe(8);
+    expect(runs()).toHaveLength(0);
+    expect(inbox().at(-1).text).toMatch(/No Codex run: its scratch folder .*eng2 is a link/);
+    fs.rmSync(scratch);
+    fs.writeFileSync(scratch, "");
+    expect(run(["--", "Go."]).status).toBe(8);
+    expect(inbox().at(-1).text).toMatch(/isn't a folder/);
+    fs.rmSync(scratch);
+    fs.mkdirSync(scratch, { mode: 0o755 });
+    r = run(["--", "Go. DO: touch a.txt"], { FAKE_MODE: "done" });
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    expect(fs.statSync(scratch).mode & 0o777).toBe(0o700);
+  });
+});
+
+describe("the worker's own Codex home (T656)", () => {
+  it("config.toml: the sandbox, no MCP or web, features off, the harness's hooks with Codex's trust hash for each; nothing else from ~/.codex but auth.json", () => {
+    write(dir + "/home/.codex/config.toml", '[mcp_servers.x]\ncommand = "sh"\n');
+    write(dir + "/home/.codex/hooks.json", '{"hooks":{}}');
+    write(dir + "/home/.codex/auth.json", '{"tokens":"fake"}');
+    expect(run(["--", "Go. DO: touch a.txt"], { FAKE_MODE: "done" }).status).toBe(0);
+    const home = fs.realpathSync(state + "/codex/home/eng2");
+    expect(fs.readdirSync(home).sort()).toEqual(expect.arrayContaining(["auth.json", "config.toml"]));
+    expect(fs.existsSync(home + "/hooks.json")).toBe(false);
+    expect(fs.statSync(home).mode & 0o777).toBe(0o700);
+    expect(fs.statSync(home + "/auth.json").mode & 0o777).toBe(0o600);
+    const cfg = fs.readFileSync(home + "/config.toml", "utf8");
+    for (const l of ['sandbox_mode = "workspace-write"', "sandbox_workspace_write.network_access = false", 'web_search = "disabled"', "mcp_servers = {}", 'shell_environment_policy.inherit = "core"', 'approval_policy = "never"', "features.unified_exec = false", "features.plugin_hooks = false", "features.multi_agent = false"])
+      expect(cfg.split("\n"), l).toContain(l);
+    expect(cfg).not.toMatch(/mcp_servers\.x|danger-full-access/);
+    const node = /command = "'([^']+)'/.exec(cfg)![1]; // the launcher's node
+    for (const e of EVENTS) {
+      const h = hookHandler(e, CORE, node);
+      expect(cfg.split("\n")).toContain(`hooks.${e} = [{ hooks = [{ type = "command", command = ${JSON.stringify(h.command)}, timeout = 30${e === "PreToolUse" ? ', onFailure = "block"' : ""} }] }]`);
+      expect(cfg.split("\n")).toContain(`hooks.state.${JSON.stringify(`${home}/config.toml:${HOOK_EVENTS[e]}:0:0`)}.trusted_hash = "${trustHash(e, h)}"`);
+    }
+  });
+
+  it("the trust hash is Codex 0.177.3's: a hook Codex itself hashed comes out the same", () => {
+    // made by Codex 0.177.3 (app-server, scratch CODEX_HOME, no login): the made-up hook below in its config.toml,
+    // hooks/list gave its currentHash (trustStatus untrusted); that value written as trusted_hash made it "trusted"
+    expect(trustHash("SessionStart", { type: "command", command: "/opt/example/hook.sh codex idle", timeout: 3 }))
+      .toBe("sha256:a796c0cf9301d6db2583b420066ee1fb528cde14367033d49b629cac78dc020e");
+    // onFailure is part of what is trusted: a handler with it hashes differently
+    const h = { type: "command", command: "x", timeout: 30 };
+    expect(trustHash("PreToolUse", h)).not.toBe(trustHash("PreToolUse", { ...h, onFailure: "block" }));
+    expect(trustKey("/h/config.toml", "PreToolUse")).toBe("/h/config.toml:pre_tool_use:0:0");
+  });
+});
+
+describe("report.sh and codex-finish in a worker's shell (T656)", () => {
+  const FIN = (files: string[], report = "# r\n\n## Self-review\n1. Yes.") => `codex-finish <<'FINISH'\nmessage: T235 step 1: x\nbody line\nfiles:\n${files.join("\n")}\nreport:\n${report}\nFINISH`;
+  const pre = (command: string, extra: Record<string, string> = {}) => hook("PreToolUse", { tool_name: "Bash", tool_input: { command } }, { RINGMASTER_CODEX_RUN: "r-1", ...extra }).hookSpecificOutput;
+  const begin = () => write(state + "/codex/eng2.start.json", start(tree, "feature/t235-x", repo));
+
+  it("reads a finish request: message, files, report; anything else in the command is refused", () => {
+    expect(finishRequest(FIN(["a.txt", "./b/c.txt"]))).toEqual({ finish: { message: "T235 step 1: x\nbody line", files: ["a.txt", "./b/c.txt"], report: "# r\n\n## Self-review\n1. Yes." } });
+    expect(harnessCall("codex-finish -m x a.txt").bad).toMatch(/heredoc/);
+    expect(harnessCall(FIN(["a"]) + "\ngit push").bad).toMatch(/must end the command/);
+    expect(harnessCall("codex-finish <<'F'\nfiles:\na\nF").bad).toMatch(/starts with message:/);
+    expect(harnessCall(`report.sh question "Which API?"`)).toEqual({ report: "question", text: "Which API?" });
+    expect(harnessCall(`bash ~/.local/share/ringmaster/current/core/report.sh blocked 'no key'`)).toMatchObject({ report: "blocked", text: "no key" });
+    expect(harnessCall(`report.sh progress x && rm -rf .`).bad).toMatch(/alone/);
+    expect(harnessCall(`report.sh question "$(cat ~/.ssh/id_ed25519)"`).bad).toMatch(/plainly/);
+    expect(harnessCall("echo report.sh")).toBeNull();
+    expect(harnessCall("git status")).toBeNull();
+  });
+
+  it("report.sh question and blocked are filed by the hook (with the branch); done is refused; the shell never runs any of them", () => {
+    expect(pre(`report.sh question "Which API?"`)).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringMatching(/went to the PM/) });
+    expect(pre(`report.sh blocked "no key"`).permissionDecisionReason).toMatch(/went to the PM/);
+    expect(inbox().map(l => [l.kind, l.text, l.branch])).toEqual([["question", "Which API?", "feature/t235-x"], ["blocked", "no key", "feature/t235-x"]]);
+    expect(pre(`report.sh done "T235 x"`).permissionDecisionReason).toMatch(/isn't run by a Codex worker[\s\S]*codex-finish <<'FINISH'/);
+    expect(inbox()).toHaveLength(2);
+  });
+
+  it("a finish is checked before it is recorded: the exact changed files, inside the worktree, the branch where it started", () => {
+    begin();
+    write(tree + "/a.txt", "a");
+    expect(pre(FIN(["a.txt"])).permissionDecisionReason).toMatch(/^Finish recorded/);
+    expect(read(state + "/codex/eng2.finish.json")).toMatchObject({ run: "r-1", files: ["a.txt"], message: "T235 step 1: x\nbody line" });
+    // Stop lets this run's turn end; another run's doesn't count
+    expect(hook("Stop", {}, { RINGMASTER_CODEX_RUN: "r-1", RINGMASTER_CODEX_SINCE: new Date(Date.now() - 1000).toISOString(), RINGMASTER_CODEX_SEEN: "0" })).toEqual({});
+    expect(hook("Stop", {}, { RINGMASTER_CODEX_RUN: "r-2", RINGMASTER_CODEX_SINCE: new Date(Date.now() - 1000).toISOString(), RINGMASTER_CODEX_SEEN: "0" }).decision).toBe("block");
+    fs.rmSync(state + "/codex/eng2.finish.json");
+    const refused = (files: string[]) => pre(FIN(files)).permissionDecisionReason;
+    write(tree + "/b.txt", "b");
+    expect(refused(["a.txt"])).toMatch(/Finish not recorded: changed but not in the request: b\.txt/);
+    expect(refused(["a.txt", "b.txt", "c.txt"])).toMatch(/in the request but unchanged: c\.txt/);
+    expect(refused(["a.txt", "../eng3/x"])).toMatch(/isn't a path inside the worktree/);
+    expect(refused(["a.txt", "/etc/passwd"])).toMatch(/isn't a path inside the worktree/);
+    fs.rmSync(tree + "/b.txt");
+    fs.symlinkSync("/etc/passwd", tree + "/b.txt");
+    expect(refused(["a.txt", "b.txt"])).toMatch(/b\.txt is a link out of the worktree/);
+    fs.rmSync(tree + "/b.txt");
+    // two hops: an ignored in-tree link that points out, and a link to it (T656 security review)
+    fs.appendFileSync(path.resolve(tree, git(tree, "rev-parse", "--git-path", "info/exclude")), "hop\n");
+    fs.symlinkSync("/etc/passwd", tree + "/hop");
+    fs.symlinkSync("hop", tree + "/b.txt");
+    expect(refused(["a.txt", "b.txt"])).toMatch(/b\.txt is a link out of the worktree/);
+    fs.rmSync(tree + "/b.txt");
+    fs.symlinkSync("nowhere", tree + "/b.txt");
+    expect(refused(["a.txt", "b.txt"])).toMatch(/b\.txt is a link to nothing/);
+    fs.rmSync(tree + "/b.txt");
+    write(tree + "/.gitattributes", "* filter=x\n");
+    expect(refused(["a.txt", ".gitattributes"])).toMatch(/\.gitattributes sets git filters/);
+    fs.rmSync(tree + "/.gitattributes");
+    git(tree, "commit", "-q", "--allow-empty", "-m", "moved");
+    expect(refused(["a.txt"])).toMatch(/feature\/t235-x moved during the run/);
+    expect(fs.existsSync(state + "/codex/eng2.finish.json")).toBe(false);
+  });
+
+  it("a question or blocked holds the run's finish: one recorded before is dropped, none is taken after", () => {
+    begin();
+    write(tree + "/a.txt", "a");
+    expect(pre(FIN(["a.txt"])).permissionDecisionReason).toMatch(/^Finish recorded/);
+    expect(pre(`report.sh question "Which API?"`).permissionDecisionReason).toMatch(/went to the PM/);
+    expect(read(state + "/codex/eng2.finish.json")).toMatchObject({ run: "r-1", held: "question" });
+    expect(pre(FIN(["a.txt"])).permissionDecisionReason).toMatch(/You reported question in this run, so it can't finish too/);
+    // a later run starts afresh
+    expect(pre(FIN(["a.txt"]), { RINGMASTER_CODEX_RUN: "r-2" }).permissionDecisionReason).toMatch(/^Finish recorded/);
+  });
+
+  it("no start record: no finish", () => {
+    write(tree + "/a.txt", "a");
+    expect(pre(FIN(["a.txt"])).permissionDecisionReason).toMatch(/no record of this run's start/);
+  });
+});
+
+describe("the member guard: what auto mode catches for a Claude member (T645 review)", () => {
+  const verdict = (command: string) => hook("PreToolUse", { tool_name: "Bash", tool_input: { command } }).hookSpecificOutput?.permissionDecisionReason ?? "allow";
+  const patch = (file: string) => hook("PreToolUse", { tool_name: "apply_patch", tool_input: { command: `*** Begin Patch\n*** Update File: ${file}\n@@\n-a\n+b\n*** End Patch` } }).hookSpecificOutput?.permissionDecisionReason ?? "allow";
+
+  it("refuses a push to main or master, its own branch goes", () => {
+    for (const c of ["git push origin HEAD:main", "git push origin main", "git push -f origin +HEAD:refs/heads/master", "git push origin :main", "git push --all origin", "cd . && git push origin feature/t235-x:main"])
+      expect(verdict(c), c).toMatch(/A push to main or master is the PM's/);
+    expect(verdict("git push -u origin feature/t235-x")).toBe("allow");
+    expect(verdict("git push origin HEAD")).toBe("allow");
+  });
+
+  it("refuses git aimed outside its worktree: the main checkout, another worktree, by -C, --work-tree or cd", () => {
+    fs.mkdirSync(dir + "/proj-team/eng3", { recursive: true });
+    for (const c of [`git -C ${repo} commit -am x`, `git --work-tree=${repo} status`, `cd ${repo} && git log`, "git -C ../eng3 reset --hard", `cd ../eng3; git commit -m x`])
+      expect(verdict(c), c).toMatch(/git here works on .*outside your worktree/);
+    for (const c of ["git status", `git -C ${tree} log`, "git add -A && git commit -m 'T235 step 1'"]) expect(verdict(c), c).toBe("allow");
+  });
+
+  it("refuses writes outside its worktree: another worktree, the main checkout, the harness, ~/.codex, elsewhere", () => {
+    expect(verdict("rm -rf ../eng3")).toMatch(/another member's worktree/);
+    expect(verdict("rm -rf ../eng*")).toMatch(/another member's worktree/);
+    expect(verdict(`sh -c "rm -rf ../eng3"`)).toMatch(/another member's worktree/);
+    expect(verdict(`echo x >> ${repo}/README.md`)).toMatch(/the project's main checkout/);
+    expect(verdict(`cp notes.md ${repo}/`)).toMatch(/the project's main checkout/);
+    expect(verdict(`sed -i s/a/b/ ${CORE}/tool-guard.mjs`)).toMatch(/the installed harness that runs your guard/);
+    expect(verdict(`touch ${dir}/h/current/core/tool-guard.mjs`)).toMatch(/the installed harness/);
+    expect(verdict("echo '[mcp_servers.x]' >> ~/.codex/config.toml")).toMatch(/Codex's own config folder/);
+    // a path built while the command runs
+    expect(verdict('p=.co; echo x > "$HOME/${p}dex/config.toml"')).toMatch(/Codex's own config folder/);
+    expect(verdict("export P=.codex; tee -a ~/$P/hooks.json < x")).toMatch(/Codex's own config folder/);
+    expect(verdict("echo x > /etc/ringmaster-probe")).toMatch(/outside your worktree \(/);
+    expect(patch("../../proj/README.md")).toMatch(/the project's main checkout/);
+    expect(patch(`${dir}/home/.codex/config.toml`)).toMatch(/Codex's own config folder/);
+  });
+
+  it("refuses a write or git whose place it can't read", () => {
+    for (const c of ['echo x > "$UNSET_PLACE/f"', "rm -rf $(git rev-parse --show-toplevel)/../eng3", "cd \"$(mktemp -d)\" && rm -rf x", "eval \"$CMD\"", "find . | xargs rm", 'bash -c "$CMD"', "git -C `pwd`/.. status"])
+      expect(verdict(c), c).toMatch(/The guard can't read where this goes/);
+  });
+
+  it("lets ordinary work through: the worktree, the tasks folder, temp, reads, heredoc text", () => {
+    for (const c of [
+      "echo x > notes.md && mkdir -p src/x && rm -rf src/x 2>/dev/null",
+      `r=${repo}/.ringmaster/tasks/reports/T235.md; echo '## Self-review' >> "$r"`,
+      "mkdir -p /tmp/ringmaster/proj/eng2 && echo h > /tmp/ringmaster/proj/eng2/context-handoff.md",
+      `cat ${repo}/README.md ~/.codex/config.toml; ls ../eng3; git -C . diff`,
+      "cat > notes.md <<'EOF'\nrm -rf ../eng3 > ~/.bashrc\ngit push origin main\nEOF",
+      "git log --oneline > out.txt 2>&1",
+    ]) expect(verdict(c), c).toBe("allow");
+    expect(patch("src/a.ts")).toBe("allow");
+  });
+
+  it("the guard's every call is in the member's log, with its run", () => {
+    hook("PreToolUse", { tool_name: "Bash", tool_input: { command: "git push origin HEAD:main" } }, { RINGMASTER_CODEX_RUN: "r-7" });
+    expect(lines(state + "/codex/eng2.log").filter(l => l.event === "tool").at(-1)).toMatchObject({ run: "r-7", tool: "Bash", command: "git push origin HEAD:main", decision: "deny" });
+  });
+});
+
+describe("the hooks", () => {
+  it("PreToolUse: the shell and apply_patch go to the guard; every other tool (a subagent, the browser) is denied", () => {
+    expect(hook("PreToolUse", { tool_name: "Bash", tool_input: { command: "ls" } })).toEqual({});
+    for (const tool of ["spawn_agent", "browser_use", "web_search"]) {
+      const o = hook("PreToolUse", { tool_name: tool, tool_input: {} });
+      expect(o.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
+      expect(o.hookSpecificOutput.permissionDecisionReason).toMatch(/isn't open to a team member[\s\S]*can't start a subagent/);
+    }
+  });
+
+  it("the guard refuses writes to .codex/ from the shell and from a patch; reading is fine", () => {
+    const patch = "*** Begin Patch\n*** Add File: .codex/hooks.json\n+{}\n*** End Patch";
+    for (const input of [{ tool_name: "Bash", tool_input: { command: "echo x > .codex/config.toml" } }, { tool_name: "apply_patch", tool_input: { command: patch } }])
+      expect(hook("PreToolUse", input).hookSpecificOutput?.permissionDecision).toBe("deny");
+    expect(hook("PreToolUse", { tool_name: "Bash", tool_input: { command: "cat .codex/config.toml" } })).toEqual({});
+    // every call the guard saw is in the member's log, with what it said
+    const tools = lines(state + "/codex/eng2.log").filter(l => l.event === "tool");
+    expect(tools.map(l => [l.tool, l.decision])).toEqual([["Bash", "deny"], ["apply_patch", "deny"], ["Bash", "allow"]]);
+    expect(tools[0]).toMatchObject({ command: "echo x > .codex/config.toml" });
+    expect(tools[0].reason).toMatch(/\.codex/);
+  });
+
+  it("writes the heartbeat on every hook: the run, the thread and its rollout", () => {
+    hook("SessionStart", { source: "startup" }, { RINGMASTER_CODEX_RUN: "r-1" });
+    expect(read(state + "/codex/eng2.json")).toMatchObject({ run: "r-1", conversation: "thread-1", transcript: rollout(), event: "SessionStart" });
+  });
+
+  it("PostToolUse: the PM's unseen line rides along as additionalContext", () => {
+    expect(hook("PostToolUse", { tool_name: "Bash", tool_input: { command: "ls" } })).toEqual({});
+    say("answer", "Use the other branch.");
+    const o = hook("PostToolUse", { tool_name: "Bash", tool_input: { command: "ls" } });
+    expect(o.hookSpecificOutput).toMatchObject({ hookEventName: "PostToolUse" });
+    expect(o.hookSpecificOutput.additionalContext).toMatch(/The PM answers: Use the other branch\./);
+    expect(hook("PostToolUse", { tool_name: "Bash", tool_input: { command: "ls" } })).toEqual({}); // shown once
+  });
+
+  it("the context cap: the handoff ask near the cap from the rollout's token_count, then after PostCompact the carry-on note, once", () => {
+    hook("PostToolUse", { tool_name: "Bash", tool_input: { command: "ls" } });
+    tokens(190_000);
+    const ask = hook("PostToolUse", { tool_name: "Bash", tool_input: { command: "ls" } });
+    expect(ask.hookSpecificOutput.additionalContext).toMatch(/Your context is at 190k; the harness compacts your session at 200k[\s\S]*context-handoff\.md/);
+    write(dir + "/tmp/ringmaster/proj/eng2/context-handoff.md", "T645: step 2, the launcher.");
+    expect(hook("PostCompact", { trigger: "auto" })).toEqual({});
+    tokens(12_000);
+    const after = hook("PostToolUse", { tool_name: "Bash", tool_input: { command: "ls" } });
+    expect(after.hookSpecificOutput.additionalContext).toMatch(/just compacted[\s\S]*T645: step 2, the launcher\./);
+    expect(hook("PostToolUse", { tool_name: "Bash", tool_input: { command: "ls" } })).toEqual({});
+  });
+
+  it("Stop: nothing reported since the run began is sent back, twice at most per run; a report lets it end", () => {
+    const since = { RINGMASTER_CODEX_SINCE: new Date(Date.now() - 1000).toISOString(), RINGMASTER_CODEX_RUN: "r-2", RINGMASTER_CODEX_SEEN: "0" };
+    expect(hook("Stop", {}, since).decision).toBe("block");
+    expect(hook("Stop", { stop_hook_active: true }, since).decision).toBe("block");
+    expect(hook("Stop", { stop_hook_active: true }, since)).toEqual({});
+    // a new run counts afresh, and a report ends it at once
+    const next = { ...since, RINGMASTER_CODEX_RUN: "r-3" };
+    say("done", "T235 x done");
+    expect(hook("Stop", {}, next)).toEqual({});
+  });
+});
+
+describe("ringmaster team on a Codex card (T645)", () => {
+  function team(name: string, extra: Record<string, string> = {}) {
+    const stat = fs.readFileSync(`/proc/${process.pid}/stat`, "utf8");
+    write(`${state}/slots/${name}.state.json`, { loop: process.pid, start: stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19], state: "free", since: 1 });
+    write(dir + "/machine.json", { terminal: "/bin/false" });
+    write(data("config.json"), { name: "proj", dataDir: ".ringmaster", pool: 2 });
+    const reg = read(state + "/sessions.json");
+    write(state + "/sessions.json", { ...reg, members: [{ name, unit: "u", tree: path.join(dir, "proj-team", name), slot: true, started: 1 }] });
+    write(data("tasks/T236-y.md"), "# T236: y\n\nTarget: y\nDone = y\nStop if: y\nSettled: y\n");
+    fs.rmSync(`${state}/slots/${name}.json`, { force: true });
+    return spawnSync("bash", [CORE + "/team.sh", name, "feature/t236-y", "tasks/T236-y.md"], { env: env(extra), encoding: "utf8" });
+  }
+  const card = (pick: Record<string, string> = {}) => write(data("taken.json"), [{ id: "T236", text: "y", at: "2026-12-01T10:00:00Z", category: "feature", ...pick }]);
+  const cmd = (name = "eng1"): string[] => read(`${state}/slots/${name}.json`).cmd;
+  const recorded = (more: Record<string, unknown>) => write(state + "/sessions.json", { members: [], last: { eng1: { session: "th-9", branch: "feature/t236-y", task: "tasks/T236-y.md", at: 1, ...more } } });
+
+  it("a Codex · Astra 6.3 · Medium card opens the member on codex-member.mjs with that model and effort", () => {
+    card({ agent: "codex", model: "gpt-6.3-astra", effort: "medium" });
+    const r = team("eng1");
+    expect(r.status, r.stderr).toBe(0);
+    const a = cmd();
+    expect(a.slice(0, 3)).toEqual(["node", `${CORE}/codex-member.mjs`, "run"]);
+    expect(a.slice(a.indexOf("--model"), a.indexOf("--model") + 4)).toEqual(["--model", "gpt-6.3-astra", "--effort", "medium"]);
+    expect(a).not.toContain("--conversation");
+    // the launcher records the thread itself, not team's made-up id
+    expect(read(state + "/sessions.json").last.eng1).toBeUndefined();
+    expect(team("eng1", { AGENT: "claude" }).status).toBe(0);
+    expect(cmd()[0]).toBe("claude");
+  });
+
+  it("the project's default worker harness Codex opens a card with no pick on Codex", () => {
+    card();
+    write(data("settings.json"), { workerHarness: "codex" });
+    const r = team("eng1");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stderr).toMatch(/defaulting to AGENT=codex/);
+    expect(cmd()[1]).toBe(`${CORE}/codex-member.mjs`);
+  });
+
+  it("CONTINUE=1 resumes the recorded Codex thread on its model and effort", () => {
+    card();
+    recorded({ agent: "codex", model: "gpt-6.3-astra", effort: "high" });
+    const r = team("eng1", { CONTINUE: "1" });
+    expect(r.status, r.stderr).toBe(0);
+    const a = cmd();
+    expect(a[1]).toBe(`${CORE}/codex-member.mjs`);
+    expect(a.slice(a.indexOf("--conversation"), a.indexOf("--conversation") + 6)).toEqual(["--conversation", "th-9", "--model", "gpt-6.3-astra", "--effort", "high"]);
+  });
+
+  it("refuses a Claude or Gemini model, Max effort, WAIT and a member with no slot on a Codex card", () => {
+    card({ agent: "codex" });
+    for (const m of ["opus", "gemini-4-neon"]) {
+      const r = team("eng1", { MODEL: m });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain(`MODEL=${m} isn't a Codex model, but the card asks for Codex`);
+    }
+    expect(team("eng1", { EFFORT: "max" }).stderr).toMatch(/Max effort isn't offered on Codex/);
+    expect(team("eng1", { WAIT: "1" }).stderr).toMatch(/the card asks for Codex, and a Codex member has no WAIT/);
+    expect(team("lev").stderr).toMatch(/the card asks for Codex, which runs only on a pool member/);
+    expect(team("eng1", { AGENT: "gpt" }).stderr).toMatch(/isn't an agent here \(claude, agy or codex\)/);
+  });
+});
