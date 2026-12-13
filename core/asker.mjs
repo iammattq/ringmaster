@@ -53,6 +53,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { projectPaths, stateFor } from "./paths.mjs";
+import { proc } from "./proc.mjs";
 import { previewsDir, studiesIndex, studyLine } from "./previews.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { append } from "./metrics-events.mjs";
@@ -68,6 +69,13 @@ export const STREAM_MS = 150;
 /** The tools the asker has at all (no Bash, T339 review 2: git's reads come in its prompt, gitContext); the guard keeps
  *  them to the project and its data folder. */
 export const TOOLS = "Read,Grep,Glob";
+/** A job's attachments for its prompt: "Images: …", and a long paste kept as a file (T654) on a line of its own, read
+ *  whole as the designer's words; "" when none. */
+export function attachmentLines(list) {
+  const l = Array.isArray(list) ? list.filter(i => typeof i === "string") : [];
+  const texts = l.filter(i => /\.(txt|md)$/i.test(i)), stills = l.filter(i => !texts.includes(i));
+  return (stills.length ? `\n\nImages: ${stills.join(", ")}` : "") + (texts.length ? `\n\nPasted text (the designer's words, read it whole): ${texts.join(", ")}` : "");
+}
 export const MODEL = { question: "sonnet", brainstorm: "opus" };
 /** A failed or empty answer runs once more, this long after. */
 export const RERING_MS = 60_000;
@@ -473,7 +481,7 @@ export async function answer(p, job, deps = {}) {
   const log = deps.log ?? (() => {});
   // the thread's lock kept fresh while the job lives (main's), so a long job's lock is never taken for a stale one
   const touch = deps.touch ?? (() => {});
-  const images = Array.isArray(job.images) && job.images.length ? `\n\nImages: ${job.images.join(", ")}` : "";
+  const images = attachmentLines(job.images);
   let kept = threadSession(p, job.thread);
   // when this job began: a session it starts is kept as of then, not as of its answer, so one begun before a pick-up
   // and answered after it still reads as older than the pick-up (T535). A job asked before a pick-up can also start
@@ -520,18 +528,27 @@ export async function answer(p, job, deps = {}) {
   };
   const tag = !card && designers(p, job.id), ask = tag ? KIND_ASK : "";
   const failed = () => { if (card) settle(p, card, { model, ...money(spent) }, now()); return ""; };
-  let text = await turn(job.text + images + ask, (job.full ?? job.text) + images + ask);
-  if (!text) return failed();
-  let kind = "";
-  if (tag) ({ text, kind } = kindOf(text));
-  const asked = askOf(text);
+  // The first turn already saved its session and PM question. Resume the
+  // original wait (including a reply received while the worker was down).
+  const pending = job.retry && kept && asks(p).findLast(l => l.kind === "ask" && l.id === job.id);
+  let text = "", kind = "";
+  if (!pending) {
+    text = await turn(job.text + images + ask, (job.full ?? job.text) + images + ask);
+    if (!text) return failed();
+    if (tag) ({ text, kind } = kindOf(text));
+  }
+  const asked = pending ? pending.text : askOf(text);
   if (asked) {
-    const at = now();
-    appendAsk(p, { at, kind: "ask", id: job.id, thread: job.thread, text: asked });
-    log(`${job.id}: asked the PM: ${asked}`);
+    const at = pending ? pending.at : now();
+    if (!pending) {
+      appendAsk(p, { at, kind: "ask", id: job.id, thread: job.thread, text: asked });
+      log(`${job.id}: asked the PM: ${asked}`);
+    }
     let reply = null;
-    for (let waited = 0; waited < ASK_WAIT_MS && !reply; waited += POLL_MS) {
+    const elapsed = pending ? Math.max(0, Date.parse(now()) - Date.parse(at)) || 0 : 0;
+    for (let waited = elapsed; !reply; waited += POLL_MS) {
       reply = asks(p).find(l => l.kind === "reply" && l.id === job.id && Date.parse(l.at) >= Date.parse(at)) ?? null;
+      if (waited >= ASK_WAIT_MS) break;
       if (!reply) { touch(); await sleep(POLL_MS); }
     }
     const then = reply
@@ -573,11 +590,105 @@ export async function answer(p, job, deps = {}) {
 export function startAsker(p, job, { spawn = nodeSpawn } = {}) {
   const dir = jobsDir(p);
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `${job.id}-${Date.now()}.json`);
+  const ts = Date.now();
+  const file = path.join(dir, `${job.id}-${ts}.json`);
   writeJson(file, { project: p.project, ...job });
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "run", file], { detached: true, stdio: "ignore", env: { ...process.env, RINGMASTER_PROJECT: p.project } });
-  child.unref?.();
+  launch(p, job, file, ts, spawn);
   return file;
+}
+
+function logAsker(p, line) {
+  try { fs.appendFileSync(path.join(jobsDir(p), "asker.log"), `${new Date().toISOString()} ${line}\n`); } catch {}
+}
+
+// Detaching alone leaves both processes in the board service's cgroup.
+function launch(p, job, file, ts, spawn) {
+  const args = [fileURLToPath(import.meta.url), "run", file];
+  const options = { detached: true, stdio: "ignore", env: { ...process.env, RINGMASTER_PROJECT: p.project, RINGMASTER_STATE: stateFor(p.name) } };
+  const scoped = process.env.INVOCATION_ID && (process.env.PATH ?? "").split(":").some(dir => {
+    if (!dir) return false;
+    try { fs.accessSync(path.join(dir, "systemd-run"), fs.constants.X_OK); return true; } catch { return false; }
+  });
+  const clean = s => String(s).replace(/[^A-Za-z0-9_.-]/g, "_").replace(/^[.-]/, "_");
+  const unit = `ringmaster-${clean(p.name)}-asker-${clean(job.id)}-${ts}`;
+  const detached = (bin, argv) => {
+    const child = spawn(bin, argv, options);
+    child.on?.("error", e => logAsker(p, `${job.id}: ${e.message}`));
+    child.unref?.();
+    return child;
+  };
+  if (!scoped) return detached(process.execPath, args);
+  const child = detached("systemd-run", ["--user", "--scope", "--unit", unit, "--", process.execPath, ...args]);
+  // close follows both a spawn error and a normal exit. Only fall back
+  // for the same attempt, before any worker has claimed its file.
+  child.once?.("close", (code, signal) => {
+    const current = readJson(file, null);
+    if (!current || current.pid || current.retry !== job.retry) return;
+    logAsker(p, `${job.id}: systemd-run exited (${signal ?? code}) without a pid, starting detached`);
+    detached(process.execPath, args);
+  });
+}
+
+const threadLock = (p, job) => path.join(jobsDir(p), `${job.kind === "review" ? job.id : job.thread ?? job.id}.lock`);
+// A sibling may have taken over a stale directory while the board was down.
+function lockIdentity(lock) {
+  const stat = fs.statSync(lock, { throwIfNoEntry: false, bigint: true });
+  return stat && `${stat.ino}-${stat.birthtimeNs}`;
+}
+
+function dead(job, file, lock, now) {
+  if (Number.isSafeInteger(job.pid) && job.pid > 0) {
+    const live = proc.info(job.pid);
+    if (live) return live.state === "Z" || Boolean(job.start && live.start && live.start !== String(job.start));
+    // Process metadata may be unavailable even when the pid exists.
+    try { process.kill(job.pid, 0); return false; } catch (e) { return e.code === "ESRCH"; }
+  }
+  // A launcher hasn't claimed a fresh file yet. A legacy worker may
+  // still be polling the PM and touching its lock.
+  const modified = f => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  return now - Math.max(modified(file), modified(lock)) >= LOCK_STALE_MS;
+}
+
+/** Recover board questions only. Card chats settle separately and a paid
+ * review must never be replayed. Claim and sweep share the data lock. */
+export function sweepAskers(p, { spawn = nodeSpawn, now = Date.now() } = {}) {
+  const dir = jobsDir(p);
+  if (!fs.existsSync(dir) || lockHeld(p)) return;
+  for (const name of fs.readdirSync(dir)) {
+    const match = /^(Q\d+)-(\d+)\.json$/.exec(name);
+    if (!match) continue;
+    const file = path.join(dir, name);
+    const candidate = readJson(file, null);
+    if (candidate?.project !== p.project || candidate.id !== match[1] || candidate.card || candidate.kind === "review") continue;
+    if (!/^Q\d+$/.test(candidate.thread ?? candidate.id)) continue;
+    const lock = threadLock(p, candidate);
+    if (!dead(candidate, file, lock, now)) continue;
+    const retry = withLock(p, () => {
+      const job = readJson(file, null);
+      if (!job || job.id !== candidate.id || job.thread !== candidate.thread || job.project !== p.project || !dead(job, file, lock, now)) return;
+      // A worker killed in the queue doesn't own the running sibling's lock.
+      if (job.locked === undefined || job.locked === lockIdentity(lock)) {
+        try { fs.rmdirSync(lock); } catch (e) { if (e.code !== "ENOENT") throw e; }
+      }
+      const answers = record(p.questionAnswers);
+      if (!answers[job.id]) {
+        const queued = Date.parse(job.queued) || Number(match[2]);
+        if (!job.retry && now - queued <= 24 * 60 * 60_000) {
+          const { pid, start, locked, ...rest } = job;
+          const next = { ...rest, retry: 1 };
+          writeJson(file, next);
+          return next;
+        }
+        // A Make answer is consumed as a card title. Empty text tells
+        // settleIdeas to mark the turn failed without creating a card.
+        const q = readJson(p.questions, []).find(q => q.id === job.id);
+        const text = q?.makeIdea || q?.makeTask || q?.makeStudy ? "" : "The answer was lost: ask again";
+        writeJson(p.questionAnswers, { ...answers, [job.id]: { at: new Date(now).toISOString(), text, failed: true } });
+      }
+      fs.unlinkSync(file);
+    });
+    if (retry) launch(p, retry, file, now, spawn);
+  }
 }
 
 async function main() {
@@ -587,11 +698,23 @@ async function main() {
   if (!job?.project || !job.id) { console.error(`asker: no job in ${file}`); process.exit(2); }
   const p = projectPaths(job.project);
   fs.mkdirSync(jobsDir(p), { recursive: true });
-  const logFile = path.join(jobsDir(p), "asker.log");
-  const log = (l) => { try { fs.appendFileSync(logFile, `${new Date().toISOString()} ${l}\n`); } catch {} };
+  const log = line => logAsker(p, line);
+  for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => {
+    log(`${job.id}: killed (${signal})`);
+    process.exit(signal === "SIGTERM" ? 143 : 130);
+  });
+  // Claim before waiting on a sibling's thread lock. A delayed launcher may
+  // arrive after the sweep replaced its job or another worker claimed it.
+  const worker = { ...job, pid: process.pid, start: proc.start(process.pid) };
+  if (!withLock(p, () => {
+    const current = readJson(file, null);
+    if (!current || current.pid || current.retry !== job.retry) return false;
+    writeJson(file, { ...worker, locked: false });
+    return true;
+  })) return;
   // one call at a time on a thread (a Make an idea and a Make a task pressed together): its own lock, waited for
   // (a review, T507, its own: the thread stays usable while it runs)
-  const lock = path.join(jobsDir(p), `${job.kind === "review" ? job.id : job.thread ?? job.id}.lock`);
+  const lock = threadLock(p, job);
   let held = false, answered = false;
   try {
     for (const until = Date.now() + JOB_MS; !held;) {
@@ -602,6 +725,7 @@ async function main() {
         await new Promise(r => setTimeout(r, 2000));
       }
     }
+    writeJson(file, { ...worker, locked: lockIdentity(lock) });
     const touch = () => { try { const t = new Date(); fs.utimesSync(lock, t, t); } catch {} };
     if (job.kind === "review") { const line = await review(p, job, { log }); answered = true; log(`${job.id}: ${line.failed ? "no review" : "reviewed"}`); return; }
     const text = await answer(p, job, { log, touch });

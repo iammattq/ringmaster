@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appendLine, cardChats, draftOf, thread } from "../core/card-chat.mjs";
-import { forMember, memberState, priceOf, sendNote, stopMember, wakeNotes, wakePrice, withBuilders } from "../core/card-note.mjs";
+import { dropMergedNotes, heldNotes, forMember, memberState, priceOf, sendNote, stopMember, wakeNotes, wakePrice, withBuilders } from "../core/card-note.mjs";
 import { projectPaths } from "../core/paths.mjs";
 
 let dir: string, root: string, projects: string;
@@ -122,6 +122,20 @@ describe("the builder's state (step 2)", () => {
     expect(out.T7).toMatchObject({ n: 1, member: "eng2", state: "none", onCard: false, price: null, held: 0 });
   });
 
+  it.each(["finished", "closed"])("retires a held note once on an already %s card", where => {
+    appendLine(p, "T7", { at: NOW, from: "note", text: "thicker", status: "held", member: "eng2" });
+    put(data("taken.json"), [{ id: "T7", [where]: true }]);
+    const before = thread(p, "T7");
+    expect(withBuilders(p, cardChats(p)).T7.held).toBe(0);
+    expect(heldNotes(p, "T7")).toEqual([]);
+    expect(thread(p, "T7")).toEqual(before);
+    for (let i = 0; i < 2; i++) dropMergedNotes(p, "T7", where);
+    expect(thread(p, "T7")).toMatchObject([
+      { from: "note", text: "thicker", status: "card" },
+      { from: "host", text: expect.stringContaining(`card ${where}`) },
+    ]);
+  });
+
   it("the chats' brief gains the builder (step 9)", () => {
     appendLine(p, "T7", { at: NOW, from: "you", text: "thicker?" });
     const out = withBuilders(p, cardChats(p), deps({ alive: true, status: "working" }));
@@ -205,6 +219,29 @@ describe("Send note (steps 3, 4, 8)", () => {
 
 describe("Wake (step 5) and Stop (step 7)", () => {
   const hold = (...texts: string[]) => texts.forEach((t, i) => appendLine(p, "T7", { at: `2026-12-05T14:0${i}:00.000Z`, from: "note", text: t, status: "held", member: "eng2" }));
+
+  it("cancels stopped Codex keys before Wake even if the worker exited before its hook ran", () => {
+    const branch = "t7-rim", codex = { project: p.project, session: "s-7", branch };
+    const state = { member: "eng2", branch, codex, state: "exited", onCard: true, held: 2 };
+    const add = (key: string) => {
+      const target = { ...codex, id: "T7", key };
+      appendLine(p, "T7", { at: key, from: "note", text: key, status: "held", member: "eng2", target });
+      return target;
+    };
+    lines(data("inbox/eng2.jsonl"), [
+      { at: "1", kind: "answer", branch, target: add("aaa") },
+      { at: "2", kind: "answer", branch, targets: [add("bbb")] },
+      { at: "3", kind: "answer", branch, stop: true, supersedes: ["1", "2"] },
+    ]);
+    const r = replies();
+    expect(wakeNotes(p, "T7", { state, reply: r.reply })).toContain("no held notes");
+    expect(r.runs).toEqual([]);
+    expect(notes().map(n => n.status)).toEqual(["cancelled", "cancelled"]);
+    add("ccc");
+    expect(heldNotes(p, "T7")).toHaveLength(1);
+    expect(wakeNotes(p, "T7", { state, reply: r.reply })).toBe("");
+    expect(r.runs[0].at(-1)).toBe("pending-note T7 ccc");
+  });
 
   it("sends the held notes through reply --wake on the card's branch and marks them sent by wake", () => {
     hold("thicker", "and cream");

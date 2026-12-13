@@ -226,6 +226,7 @@ describe("the landing queue: the go queues, the runner lands (T517)", () => {
     const r = run("merge", [BRANCH, "L-T50"]);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain(`${BRANCH} joins the landing queue (1 waiting)`);
+    expect(r.out).toContain(`queue: don't clear L-T50 with ringmaster answer: the landing clears it when ${BRANCH} lands`);
     expect(r.out).not.toContain("merged into main");
     await runnerDone();
     expect(await mainHas("Merge t50-dock")).toBe(true);
@@ -473,6 +474,70 @@ describe("the landing queue: the go queues, the runner lands (T517)", () => {
     await runnerDone();
     expect(await mainHas("Merge t50-dock")).toBe(true);
     expect(at(repo, "log", "--format=%s", "main")).toContain("slipped in");
+  });
+});
+
+describe("the version gate: a card planned after an untagged version waits for its release (T658)", () => {
+  // v0.1.0 planned with another card, still untagged; T50 planned in v0.2.0
+  const plan = () => put(data("releases.json"), [{ version: "v0.1.0", items: ["T1"], status: "planned" }, { version: "v0.2.0", items: ["T50"], status: "planned" }]);
+
+  it("Good queues it, saying what it waits for; the runner leaves it; release tagged starts the queue and it lands, no new answer", { timeout: 90_000 }, async () => {
+    config({ landing: true });
+    plan();
+    await opened();
+    scan("pass");
+    good();
+    const main = head("main");
+    const r = run("merge", [BRANCH, "L-T50"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain(`${BRANCH} joins the landing queue (1 waiting) and waits for v0.1.0 to be released: it lands by itself once ringmaster release tagged v0.1.0 has run`);
+    await runnerDone();
+    expect(head("main")).toBe(main);
+    expect(held()).toMatchObject([{ branch: BRANCH, waiting: { on: "release", versions: ["v0.1.0"] } }]);
+    const { landingLine } = await import("../core/landing-line.mjs");
+    expect(landingLine(read(state + "/landing.json"), held())).toBe("Landing: T50 waits for v0.1.0 to be released");
+    // the queue's round with nothing else: it waits, and the round says why
+    expect(log().filter(l => l.kind === "round").at(-1)).toMatchObject({ outcome: "nothing ready", why: "T50 waits for v0.1.0 to be released" });
+    // the tag (a stand-in for the designer's release), then release tagged: the queue goes again and T50 lands
+    at(repo, "tag", "v0.1.0", "main");
+    const t = run("release", ["tagged", "v0.1.0"]);
+    expect(t.code, t.err).toBe(0);
+    expect(t.out).toContain("landing: the queue starts again");
+    await runnerDone();
+    expect(await mainHas("Merge t50-dock")).toBe(true);
+    expect(held()).toEqual([]);
+  });
+
+  it("with landing off, the merge is refused with what it waits for, nothing merged; the designer's --direct lands it", { timeout: 60_000 }, async () => {
+    plan();
+    await opened();
+    scan("pass");
+    good();
+    const main = head("main");
+    const r = run("merge", [BRANCH, "L-T50"]);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain(`guard: ${BRANCH} waits for v0.1.0 to be released: merge again after ringmaster release tagged v0.1.0. Nothing was merged`);
+    expect(head("main")).toBe(main);
+    expect(held()).toEqual([]);
+    // landing off: no queue entry for `land` to find; the designer's --direct on the merge itself
+    const d = run("merge", [BRANCH, "L-T50", "--direct"]);
+    expect(d.code, d.err).toBe(0);
+    expect(d.out).toContain("merge: feature/t50-dock merged into main at");
+  });
+
+  it("queued and waiting, the designer's ringmaster land --direct still lands it at once", { timeout: 60_000 }, async () => {
+    config({ landing: true });
+    plan();
+    await opened();
+    scan("pass");
+    good();
+    expect(run("merge", [BRANCH, "L-T50"]).code).toBe(0);
+    await runnerDone();
+    expect(held()).toHaveLength(1);
+    const r = run("merge", ["_direct", "T50", "--direct"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("merge: feature/t50-dock merged into main at");
+    expect(held()).toEqual([]);
   });
 });
 

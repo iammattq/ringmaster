@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { teamPath } from "./helpers/fake-claude";
 import { poolNames, poolSize } from "../core/pool.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -203,9 +204,9 @@ describe("ringmaster team auto: a fixed pool, a new conversation per task (MP1 t
   /** A member's slot loop is up: its state file names a live process (this one). */
   const loopUp = (name: string) => put(`${state}/slots/${name}.state.json`, { loop: process.pid, start: procStart(), state: "free", since: Date.now() });
   const auto = (branch: string, brief: string, extra: Record<string, string> = {}) =>
-    spawnSync(ROOT + "/bin/ringmaster", ["team", "auto", branch, brief], { env: env({ PATH: `${bin}:${process.env.PATH}`, ...extra }), encoding: "utf8" });
+    spawnSync(ROOT + "/bin/ringmaster", ["team", "auto", branch, brief], { env: env({ PATH: `${bin}:${teamPath(dir)}`, ...extra }), encoding: "utf8" });
   const team1 = (name: string, branch: string, brief: string, extra: Record<string, string> = {}) =>
-    spawnSync(ROOT + "/bin/ringmaster", ["team", name, branch, brief], { env: env({ PATH: `${bin}:${process.env.PATH}`, ...extra }), encoding: "utf8" });
+    spawnSync(ROOT + "/bin/ringmaster", ["team", name, branch, brief], { env: env({ PATH: `${bin}:${teamPath(dir)}`, ...extra }), encoding: "utf8" });
   const inboxLines = (name: string) => fs.readFileSync(`${repo}/docs/inbox/${name}.jsonl`, "utf8").trim().split("\n").map(l => JSON.parse(l));
 
   beforeEach(() => {

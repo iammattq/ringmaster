@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { BLANK_SHARE, oneColourShare } from "../core/looks.mjs";
+import { BLANK_SHARE, gateFailures, oneColourShare } from "../core/looks.mjs";
 
 const CORE = path.resolve(__dirname, "..", "core");
 let dir: string, repo: string;
@@ -171,5 +171,110 @@ describe("looks add: a capture-script commit after the screenshot", () => {
     const r = run("add", look(), "--capture", "shots/row-after.png");
     expect(r.code).toBe(1);
     expect(r.err).toContain("screenshot is older than feature/a's head commit");
+  });
+});
+
+describe("approved looks waiting for a fix (T704)", () => {
+  const answers = () => data("decisions-answers.json");
+  const parked = () => dir + "/state/parked-answers.json";
+  beforeEach(() => {
+    write(repo + "/shots/row-before.png", page());
+    write(repo + "/shots/row-after.png", page());
+    expect(run("add", look(), "--capture", "shots/row-after.png").code).toBe(0);
+    write(answers(), { L1: "Good" });
+    write(parked(), { L1: { text: "Good", why: "conflict" } });
+    git("checkout", "-q", "feature/a");
+  });
+
+  it("excuses only stale looks while the current bare Good matches the park", () => {
+    git("commit", "--allow-empty", "-qm", "fix");
+    write(repo + "/shots/row-after.png", page());
+    const bad = (row = looks()[0]) => gateFailures({ look: [row] }, { root: repo, state: dir + "/state", seen: dir + "/state/look-screenshots.json" });
+    expect(bad()).toEqual({});
+    expect(bad({ ...looks()[0], target: "" })).toEqual({ L1: "no target" });
+    write(answers(), { L1: "GOOD" });
+    expect(bad().L1).toMatch(/^stale:/);
+    write(answers(), { L1: "Good with notes" });
+    write(parked(), { L1: { text: "Good with notes" } });
+    expect(bad().L1).toMatch(/^stale:/);
+    write(answers(), { L1: "Good" });
+    write(parked(), {});
+    expect(bad().L1).toMatch(/^stale:/);
+  });
+
+  it.each(["parked", "held"])("checks a %s Good against the approved commit and still requires both pictures", source => {
+    if (source === "held") {
+      write(parked(), {});
+      write(dir + "/state/held-merges.json", [{ answers: { L1: "Good" } }]);
+    }
+    const approved = Number(git("log", "-1", "--format=%ct"));
+    const shot = repo + "/shots/row-after.png";
+    fs.utimesSync(shot, approved + 1, approved + 1);
+    write(repo + "/app.txt", "changed after approval");
+    git("commit", "-qam", "fix");
+    expect(Number(git("log", "-1", "--format=%ct"))).toBeGreaterThan(approved + 1);
+    const bad = () => gateFailures({ look: looks() }, { root: repo, state: dir + "/state", seen: dir + "/state/look-screenshots.json" });
+    expect(bad()).toEqual({});
+    fs.unlinkSync(shot);
+    expect(bad().L1).toBe("screenshot shots/row-after.png not found");
+    write(shot, page());
+    fs.unlinkSync(repo + "/shots/row-before.png");
+    expect(bad().L1).toBe("target shots/row-before.png not found");
+  });
+
+  const retake = (json = "{}") => run("add", json, "--capture", "shots/new.png", "--retake", "L1");
+  const review = () => write(dir + "/state/reviewed.json", { "feature/a": { head: git("rev-parse", "HEAD") } });
+  const read = (file: string) => JSON.parse(fs.readFileSync(file, "utf8"));
+
+  it("retakes a visible conflict resolution in place, keeping the answer, park and question", () => {
+    const old = looks()[0], park = read(parked());
+    git("checkout", "-q", "main");
+    write(repo + "/a.txt", "main");
+    git("add", "a.txt");
+    git("commit", "-qm", "main adds a too");
+    git("checkout", "-q", "feature/a");
+    expect(() => git("merge", "main")).toThrow();
+    write(repo + "/a.txt", "resolved");
+    git("add", "a.txt");
+    git("commit", "-qm", "Merge main");
+    expect(JSON.parse(run("check").out).bad.L1).toContain("conflict fix touches a.txt");
+    write(repo + "/shots/new.png", page(50));
+    write(repo + "/shots/base.png", page(50));
+    const result = retake(look({ target: "shots/base.png", what: "changed", verifiedAt: "fake" }));
+    expect(result.code, result.err).toBe(0);
+    const verifiedAt = git("rev-parse", "--short=10", "HEAD");
+    expect(looks()).toEqual([{ ...old, screenshot: "shots/new.png", target: "shots/base.png", verifiedAt }]);
+    expect(read(dir + "/state/look-heads.json").L1.verifiedAt).toBe(verifiedAt);
+    expect(read(answers())).toEqual({ L1: "Good" });
+    expect(read(parked())).toEqual(park);
+    expect(JSON.parse(run("check").out).bad).toEqual({});
+  });
+
+  it("requires a review for a fix and keeps the old target when omitted", () => {
+    git("commit", "--allow-empty", "-qm", "fix");
+    write(repo + "/shots/new.png", page());
+    expect(retake().err).toContain("ringmaster reviewed");
+    review();
+    write(repo + "/shots/new.png", black());
+    expect(retake().err).toContain("blank or black frame");
+    write(repo + "/shots/new.png", page(50));
+    expect(retake().err).toContain("differ in size");
+    expect(looks()[0].screenshot).toBe("shots/row-after.png");
+    write(repo + "/shots/new.png", page());
+    expect(retake().code).toBe(0);
+    expect(looks()[0].target).toBe("shots/row-before.png");
+  });
+
+  it("refuses a changed branch, a non-approval and even a reviewed rewrite", () => {
+    const old = looks();
+    write(repo + "/shots/new.png", page());
+    expect(retake(look({ branch: "main" })).err).toContain("cannot change");
+    write(answers(), { L1: "Good with notes" });
+    expect(retake().err).toContain("bare Good");
+    write(answers(), { L1: "Good" });
+    git("commit", "--amend", "-qm", "rewrite");
+    review();
+    expect(retake().err).toContain("rewrite needs a new look");
+    expect(looks()).toEqual(old);
   });
 });

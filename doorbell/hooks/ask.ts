@@ -341,9 +341,18 @@ export function nextQuestion($: EngineInterface, now: number): BoardQuestion | n
   return q
 }
 
+/** A long paste the designer sent as a file (T654): a stored .txt or .md, riding in a line's images. */
+export const TEXT = /\.(txt|md)$/i
+/** The line naming pasted texts (T654): the PM reads each whole, as part of the designer's words. */
+export const textLine = (texts: string[]) => `Pasted text (the designer's words, read it whole): ${texts.join(', ')}`
+
 /** The prompt an /ask turn starts with: the frame, then the question as asked; a board question's images (T80) after
- *  it, a line "Images: /a.png, /b.png" as the bell's lines name an idea's, for the PM to read. */
-export const askPrompt = (q: string, images: string[] = []) => FRAME + q + (images.length ? `\n\nImages: ${images.join(', ')}` : '')
+ *  it, a line "Images: /a.png, /b.png" as the bell's lines name an idea's, for the PM to read; its pasted texts (T654)
+ *  on a line of their own. */
+export const askPrompt = (q: string, images: string[] = []) => {
+  const texts = images.filter(i => TEXT.test(i)), stills = images.filter(i => !TEXT.test(i))
+  return FRAME + q + (stills.length ? `\n\nImages: ${stills.join(', ')}` : '') + (texts.length ? `\n\n${textLine(texts)}` : '')
+}
 
 /** A board question rings as an /ask turn: the same frame, and the guard is on for the turn that starts with it. The
  *  prompt resolves once its turn runs (as the bell's do). */

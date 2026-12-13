@@ -1721,7 +1721,7 @@ describe("read-only (the switch-over's step 2)", () => {
     fs.rmSync(data("inbox"), { recursive: true, force: true });
     const before = snapshot(repo);
     await new Promise<void>((resolve, reject) => {
-      child = spawn("node", [ROOT + "/core/board/server.mjs", "--read-only", "--project", repo], { env: env(), stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn("node", [ROOT + "/core/board/server.mjs", "--read-only", "--project", repo], { env: env({ RINGMASTER_STATE: dir + "/readonly", RINGMASTER_STATE_ROOT: dir + "/readonly" }), stdio: ["ignore", "pipe", "pipe"] });
       let out = "";
       child.stdout!.on("data", d => { out += d; const m = /localhost:(\d+) \(read-only\)/.exec(out); if (m) { port = Number(m[1]); resolve(); } });
       child.on("exit", code => reject(new Error("board exited " + code)));
@@ -1738,6 +1738,8 @@ describe("read-only (the switch-over's step 2)", () => {
     const ws = new WebSocket(`ws://localhost:${port}/api/live`);
     await new Promise(res => { ws.onmessage = res; });
     ws.close();
+    expect(fs.existsSync(dir + "/readonly/codex/activity")).toBe(false);
+    expect(fs.existsSync(dir + "/readonly/proj/codex/activity")).toBe(false);
     expect(snapshot(repo)).toEqual(before);
     expect(fs.existsSync(data("inbox"))).toBe(false);
   });

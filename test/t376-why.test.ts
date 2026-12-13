@@ -16,6 +16,24 @@ const done = (who: string, branch: string) => write(data(`inbox/${who}.jsonl`), 
 describe("reply --back --why", () => {
   // its Claude runs, so the send-back is only recorded (T428: one that has exited is resumed)
   beforeEach(() => claudeRuns("eng3"));
+  it("requires listed classes before recording a review send-back", () => {
+    done("eng3", "feature/t376-x");
+    const before = fs.readFileSync(data("inbox/eng3.jsonl"), "utf8");
+    for (const flags of [[], ["--class"], ["--class", "brief", "--class", "unknown"], ["--", "--class", "brief"]]) {
+      const r = reply("--back", "--why", "review", "eng3", "fix it", ...flags);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("edge-case, requirement, regression, evidence, brief, other");
+    }
+    expect(events()).toEqual([]);
+    expect(fs.readFileSync(data("inbox/eng3.jsonl"), "utf8")).toBe(before);
+  });
+  it("stores each distinct class once on one back and keeps flags out of the message", () => {
+    const classes = ["edge-case", "requirement", "regression", "evidence", "brief", "other"];
+    const r = reply("--back", "--why", "review", ...classes.flatMap(c => ["--class", c]), "eng3", "--class", "brief", "--", "fix it");
+    expect(r.status, r.stderr).toBe(0);
+    expect(events()).toEqual([expect.objectContaining({ kind: "back", why: "review", classes })]);
+    expect(JSON.parse(fs.readFileSync(data("inbox/eng3.jsonl"), "utf8").trim().split("\n").at(-1)!).text).toBe("fix it");
+  });
   it("writes the why given on the back event, with no note", () => {
     done("eng3", "feature/t376-x");
     const r = reply("--back", "--why", "pictures", "eng3", "the capture is cut off");
@@ -36,7 +54,7 @@ describe("reply --back --why", () => {
   });
   it("takes each why on the list and refuses anything else, or --why without --back, logging nothing", () => {
     expect(BACK_WHY).toEqual(["review", "conflict", "pictures", "designer", "checks"]);
-    for (const why of BACK_WHY) expect(reply("--back", "--why", why, "eng3", "again").status).toBe(0);
+    for (const why of BACK_WHY) expect(reply("--back", "--why", why, ...(why === "review" ? ["--class", "other"] : []), "eng3", "again").status).toBe(0);
     expect(events().map(e => e.why)).toEqual(BACK_WHY);
     const bad = reply("--back", "--why", "vibes", "eng3", "again");
     expect(bad.status).toBe(2);

@@ -74,19 +74,20 @@
 //        in the real card at phone size (portrait, PHONE_MAX px wide or less, not blank), and a look whose link is a page has
 //        `still`, a static image of it. A study look on an image card is refused: the board shows the pair only on a capture look
 //   ringmaster looks check     prints {"ok":[ids],"bad":{id: reason}} for the looks on the queue
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import { LEDGER, PROJECT as REPO, QUEUE, STATE, lookAt, lookRow, needProject, projectPaths, rel, tidyLooks } from "./paths.mjs";
+import { ANSWERS, LEDGER, PROJECT as REPO, QUEUE, STATE, lookAt, lookRow, needProject, projectPaths, rel, tidyLooks } from "./paths.mjs";
 import { lookConcepts } from "./concepts.mjs";
 import { briefPath, imageCardOf } from "./image-card.mjs";
 import { formatEntry, isUnknown, lineage, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { fileLink, isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { KINDS } from "./done.mjs";
-import { AREAS } from "./metrics-events.mjs";
+import { AREAS, AREA_QUOTED } from "./metrics-events.mjs";
 import { previewOf, published } from "./previews.mjs";
+import { fullHead, reviewOf } from "./reviewed.mjs";
 import { mainMergedIn } from "./notices.mjs";
 import { lookApproves, stackRefusal } from "./stack.mjs";
 
@@ -300,16 +301,26 @@ export function heldAnswers(state = STATE) {
     return Object.entries(a ?? {}).map(([id, t]) => [id, String(t ?? "").trim()]);
   });
 }
-/**
- * The looks that fail the gate, as checkLooks' `bad`, less the one case the landing queue holds past it (T544, T597):
- * a look answered a bare Good (lookApproves, the merge's own rule) whose card waits in the landing queue (`state`'s
- * held-merges.json) on that answer, failing only for being stale (a landing send-back moved its branch past the look's
- * head). Any other reason still fails it. The PM's Stop guard and the board (state.mjs, notify.mjs) share this rule.
- */
+/** A stale Good can wait for a fix in the landing queue or under answer --hold. A park covers only
+ *  the exact words still on the board. The Stop guard and the board share this rule. */
 export function gateFailures(queue = readJson(QUEUE, {}), { state = STATE, ...at } = {}) {
-  const { bad } = checkLooks(queue, { root: REPO, seen: SEEN, ...at });
+  const project = { root: REPO, seen: SEEN, ...at };
+  const { bad } = checkLooks(queue, project);
   const good = new Set(heldAnswers(state).filter(([, t]) => lookApproves(t)).map(([id]) => id));
-  for (const id of Object.keys(bad)) if (good.has(id) && bad[id].startsWith("stale:")) delete bad[id];
+  const stale = Object.keys(bad).filter(id => bad[id].startsWith("stale:"));
+  if (!stale.length) return bad;
+  const parked = readJson(`${state}/parked-answers.json`, {});
+  const answers = readJson(projectPaths(project.root).answers, {});
+  for (const id of stale) {
+    const answer = String(answers?.[id] ?? "").trim();
+    if (!good.has(id) && !(lookApproves(answer) && parked?.[id]?.text === answer)) continue;
+    // Staleness short-circuits the picture checks. Hold the picture to the commit it
+    // showed when approved, so a later fix doesn't make a valid screenshot too old.
+    const look = queue.look.find(l => l.id === id);
+    const why = lookProblem({ ...look, branch: look.verifiedAt }, queue.look, project);
+    if (why) bad[id] = why;
+    else delete bad[id];
+  }
   return bad;
 }
 
@@ -567,10 +578,10 @@ export function prepareLook(json, { capture, relook, sizesDiffer, q = readJson(Q
     throw new Error(`${look.id} not added: a look with "branch" needs "kind": "fix", "feature" or "breaking", the kind of the done line its merge writes${look.for !== undefined ? ` (or ${look.for} carries it)` : ""}`);
   // T180: its merge refuses a fix without an area: a fix look with a branch carries a valid one, or (with `for`) its decide does
   const decideArea = look.for !== undefined ? (q.decide ?? []).find(d => d.id === look.for)?.area : undefined;
-  if (look.area !== undefined && !AREAS.includes(look.area)) throw new Error(`${look.id}'s area is "harness" or "board", not ${JSON.stringify(look.area)}`);
+  if (look.area !== undefined && !AREAS.includes(look.area)) throw new Error(`${look.id}'s area is ${AREA_QUOTED}, not ${JSON.stringify(look.area)}`);
   if (look.area !== undefined && decideArea !== undefined && look.area !== decideArea) throw new Error(`${look.id}'s area is ${look.area}, but its decide ${look.for}'s is ${decideArea}: leave the look's out, it takes its decide's`);
   if (look.branch && (look.kind ?? decideKind) === "fix" && look.area === undefined && !AREAS.includes(decideArea))
-    throw new Error(`${look.id} not added: a fix look with "branch" needs "area": "harness" or "board", what broke (its merge logs the repair)${look.for !== undefined ? ` (or ${look.for} carries it)` : ""}`);
+    throw new Error(`${look.id} not added: a fix look with "branch" needs "area": ${AREA_QUOTED}, what broke (its merge logs the repair)${look.for !== undefined ? ` (or ${look.for} carries it)` : ""}`);
   if (study) delete look.verifiedAt;
   else look.verifiedAt = git("rev-parse", "--short=10", "--verify", "--quiet", `${look.branch ?? ""}^{commit}`);
   delete look.relook;
@@ -653,16 +664,55 @@ export function saveLook({ look, since = [] }, q) {
     console.log(`${look.id} added, a study: ${look.link}`);
     return;
   }
+  recordCapture(look);
+  look.asked = new Date().toISOString(); // when it was asked, for the metrics log's time to answer (T179)
+  // its files go in relative to the project or as ~/… (T314), and every older look's with them
+  writeJson(QUEUE, tidyLooks({ ...q, look: [...(Array.isArray(q.look) ? q.look : []), look] }));
+  console.log(`${look.id} added, verified at ${look.branch} ${look.verifiedAt}`);
+}
+
+function recordCapture(look) {
   const seen = readJson(SEEN, {});
   seen[digest(abs(look.screenshot))] = look.id;
   writeJson(SEEN, seen);
   const heads = readJson(HEADS, {});
   heads[look.id] = { branch: look.branch, verifiedAt: look.verifiedAt };
   writeJson(HEADS, heads);
-  look.asked = new Date().toISOString(); // when it was asked, for the metrics log's time to answer (T179)
-  // its files go in relative to the project or as ~/… (T314), and every older look's with them
-  writeJson(QUEUE, tidyLooks({ ...q, look: [...(Array.isArray(q.look) ? q.look : []), look] }));
-  console.log(`${look.id} added, verified at ${look.branch} ${look.verifiedAt}`);
+}
+
+// The merge guard's moved-head rule (T519, T548). A review covers a descendant of the approved
+// head and stands across subsequent merges of main. Even a reviewed rewrite needs a new look.
+function retakeHead({ id, branch, verifiedAt }) {
+  if (!branch || !/^[a-f0-9]{7,64}$/.test(verifiedAt ?? ""))
+    throw new Error(`${id} has no approved branch head: post a new look`);
+  const head = fullHead(branch);
+  if (!head) throw new Error(`branch ${branch} not found`);
+  if (mainMergedIn(verifiedAt, head).merges) return head;
+  const buildsOn = to => spawnSync("git", ["-C", REPO, "merge-base", "--is-ancestor", verifiedAt, to]).status === 0;
+  if (!buildsOn(head)) throw new Error(`${branch} no longer builds on ${verifiedAt}: a rewrite needs a new look`);
+  const passed = reviewOf(branch)?.head;
+  if (passed?.length >= 7 && buildsOn(passed) && mainMergedIn(passed, head).merges) return head;
+  throw new Error(`${branch} moved beyond merges of main: review the fix and run ringmaster reviewed ${branch} ${head}`);
+}
+
+function retake(json, capture, id) {
+  const q = readJson(QUEUE, null);
+  const old = q?.look?.find(l => l.id === id);
+  if (!old) throw new Error(`${id} isn't a look on the queue`);
+  if (!lookApproves(readJson(ANSWERS, {})?.[id])) throw new Error(`${id} needs a bare Good before --retake`);
+  const input = JSON.parse(json);
+  for (const key of ["id", "branch"]) if (input[key] !== undefined && input[key] !== old[key])
+    throw new Error(`--retake cannot change ${id}'s ${key}: post a new look`);
+  const head = retakeHead(old);
+  // Run the usual add checks without colliding with this row or its pairing. Only the pictures
+  // and stamp change. In particular, keep the original question and asked time.
+  const target = input.target === undefined ? old.target : input.target;
+  const { look } = prepareLook({ ...old, target }, { capture, q: { ...q, look: q.look.filter(l => l !== old) } });
+  if (!head.startsWith(look.verifiedAt)) throw new Error(`${old.branch} moved during --retake: try again`);
+  Object.assign(old, { screenshot: look.screenshot, target: look.target, verifiedAt: look.verifiedAt });
+  recordCapture(old);
+  writeJson(QUEUE, tidyLooks(q));
+  console.log(`${id} retaken, verified at ${old.branch} ${old.verifiedAt}`);
 }
 
 function add(json, capture, relook, sizesDiffer) {
@@ -727,6 +777,8 @@ if (isMain(import.meta.url)) {
     console.log(`${id} reworded (${Object.keys(words).join(" and ")}); its branch, screenshot and verifiedAt are as they were`);
     process.exit(0);
   }
+  const ti = args.indexOf("--retake");
+  const retakeId = ti >= 0 ? args.splice(ti, 2)[1] : undefined;
   const ci = args.indexOf("--capture");
   const capture = ci >= 0 ? args.splice(ci, 2)[1] : undefined;
   const ri = args.indexOf("--relook");
@@ -736,12 +788,16 @@ if (isMain(import.meta.url)) {
   if (si >= 0 && !String(sizesDiffer ?? "").trim()) { console.error('--sizes-differ needs a why: --sizes-differ "<why the before and after differ in size>"'); process.exit(2); }
   const [cmd, arg] = args;
   try {
-    if (cmd === "add" && arg && (ci < 0 || capture) && (ri < 0 || relook)) add(arg, capture, relook, sizesDiffer?.trim());
+    if (ti >= 0) {
+      if (cmd !== "add" || !arg || args.length !== 2 || !retakeId || retakeId.startsWith("--") || !capture || ri >= 0 || si >= 0)
+        throw new Error("usage: ringmaster looks add '<look json>' --capture <png> --retake <L-id>");
+      retake(arg, capture, retakeId);
+    } else if (cmd === "add" && arg && (ci < 0 || capture) && (ri < 0 || relook)) add(arg, capture, relook, sizesDiffer?.trim());
     else if (cmd === "check") console.log(JSON.stringify(checkLooks()));
     else { console.error("usage: looks.mjs add '<look json>' [--capture <path>] [--relook <L-id>] [--sizes-differ <why>] | looks.mjs check"); process.exit(2); }
   } catch (e) {
     console.error(String(e.message ?? e));
-    if (cmd === "add") { const out = outOfStep(arg); if (out) console.error(out); }
+    if (cmd === "add" && ti < 0) { const out = outOfStep(arg); if (out) console.error(out); }
     process.exit(1);
   }
 }

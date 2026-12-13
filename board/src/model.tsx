@@ -169,9 +169,11 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   /** Nudge on a Queued line: to the top, hold cleared, the PM woken */
   const nudge = (id: string) => act({ kind: 'nudge', id }, s => moves.nudge(s, id));
   const move = (id: string, before: string | null) => act({ kind: 'move', id, before }, s => moves.move(s, id, before));
-  const start = (id: string) => act({ kind: 'start', id }, s => ({ ...s, todo: s.todo.filter(x => x.id !== id) }));
-  const drop = (id: string) => act({ kind: 'drop', id }, s => ({ ...s, todo: s.todo.filter(x => x.id !== id) }));
-  /** "Not now" on a watchdog alarm: hidden until it clears and comes back */
+  // off To do, and its Features row (T661) with it, at once
+  const offTodo = (id: string) => (s: BoardState) => ({ ...s, todo: s.todo.filter(x => x.id !== id), ...(s.ideas ? { ideas: s.ideas.filter(i => !(i.from === 'todo' && i.id === id)) } : {}) });
+  const start = (id: string) => act({ kind: 'start', id }, offTodo(id));
+  const drop = (id: string) => act({ kind: 'drop', id }, offTodo(id));
+  /** "Dismiss" on a watchdog alarm: hidden until it clears and comes back */
   const dismiss = (id: string) => act({ kind: 'dismiss', id }, s => (s.watch ? { ...s, watch: { ...s.watch, runs: s.watch.runs.filter(r => r.id !== id) } } : s));
 
 
@@ -230,7 +232,7 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   };
   const pickUpIdea = (id: string, cards?: string[]) => outcome({ kind: 'idea-pickup', id, ...(cards?.length ? { cards } : {}) });
   /** New task (T251, T408, T414): straight to Queued's New, numbered; never in Ideas. */
-  const addTask = (text: string, images: string[] = [], pick?: { agent?: 'claude' | 'agy'; model?: string; effort?: Effort }) => act({
+  const addTask = (text: string, images: string[] = [], pick?: { agent?: 'claude' | 'agy' | 'codex'; model?: string; effort?: Effort }) => act({
     kind: 'task',
     text,
     ...(images.length ? { images } : {}),
@@ -238,8 +240,9 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
     ...(pick?.model ? { model: pick.model } : {}),
     ...(pick?.effort ? { effort: pick.effort } : {}),
   });
-  /** Respond (T105): a response under the thread's last answer, waiting on the PM; the server numbers it. */
-  const respond = (id: string, text: string) => act({ kind: 'question', text, followUp: id });
+  /** Respond (T105): a response under the thread's last answer, waiting on the PM; the server numbers it. With `images`
+   *  (T669: a long paste kept as a file), those go with it. */
+  const respond = (id: string, text: string, images: string[] = []) => act({ kind: 'question', text, followUp: id, ...(images.length ? { images } : {}) });
 
   /** A SortableGroup's move between or within Ideas and Queued's lists (moveOf). */
   const onMove = (m: SortableMove) => {

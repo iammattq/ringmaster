@@ -104,13 +104,11 @@ html:not(.dark) .rmb .kb-pill { border-color: var(--color-border-default); }
   .rmb .kb-meta .right > .cat[data-idea]::after, .rmb button.kb-you-line::after, .rmb a.kb-tap::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
 }
 
-/* ---- who has the card now (T570, Kanban.tsx HolderLine): the card's second line, the status line's look, always one
-   line (its words cut with an ellipsis, its age whole), even where the status line above takes two; red past its usual
-   time; a button that opens Watch on the card ---- */
+/* The holder opens Watch. Wrap the wait in full and keep its age together. */
 .rmb .kb-holder { position: relative; width: 100%; padding: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-sm, 0.25rem); outline: none; }
-.rmb .card:has(.kb-meta) .status-line.kb-holder { display: flex; white-space: nowrap; -webkit-line-clamp: unset; overflow: visible; }
-.rmb .card:has(.kb-meta) .status-line.kb-holder .status-lead { overflow: hidden; }
-.rmb .card:has(.kb-meta) .status-line.kb-holder .status-age { white-space: pre; }
+.rmb .card:has(.kb-meta) .status-line.kb-holder { display: block; white-space: normal; overflow-wrap: anywhere; -webkit-line-clamp: unset; overflow: visible; }
+.rmb .card:has(.kb-meta) .status-line.kb-holder .status-lead { overflow: visible; }
+.rmb .card:has(.kb-meta) .status-line.kb-holder .status-age { white-space: nowrap; }
 .rmb .kb-holder[data-red] { color: var(--rm-red); }
 .rmb .kb-holder:focus-visible { box-shadow: 0 0 0 2px var(--color-border-focus); }
 @media (hover: hover) { .rmb .kb-holder:hover .status-lead { text-decoration: underline; text-underline-offset: 2px; } }

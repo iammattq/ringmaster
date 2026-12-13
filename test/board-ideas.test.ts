@@ -35,6 +35,16 @@ describe("unread (T633): the PM's last answer in an idea's chat not opened", () 
 });
 
 describe("which things are ideas", () => {
+  it.each([
+    [{ on: "conflict", files: ["app.ts"] }, "main conflict · app.ts"],
+    [{ on: "release", versions: ["v0.53.0"] }, "waits for v0.53.0 to be released"],
+  ])("includes the wait once on standalone review lines for %j", (waiting, words) => {
+    const progress = { stages: { T5: { stage: "landing" } }, facts: { T5: { waiting } } };
+    const f = { questions: [brainstorm("Q1")], taken: [{ id: "T5", text: "the card", question: "Q1", at: ago(30) }], progress };
+    const line = `Approved · landing · ${words}`;
+    expect(read(f).inReview[0].line).toBe(line);
+    expect(idea(f, "Q1").track["In review"]?.[0].line).toBe(line);
+  });
   it("an open Brainstorm is Active, talking, with its chat on the track", () => {
     const i = idea({ questions: [brainstorm("Q1", { thread: [{ id: "Q2", at: ago(500), text: "and?", followUp: "Q1", answer: { at: ago(499), text: "yes" } }] })] }, "Q1");
     expect(i).toMatchObject({ state: "active", from: "brainstorm", title: "Idea Q1", badge: "Talking", cards: [], messages: 4, at: ago(499) });
@@ -61,10 +71,10 @@ describe("which things are ideas", () => {
     const i = idea({ todo: [{ id: "T7", at: ago(50), text: "A thought\nwith more" }] }, "T7");
     expect(i).toMatchObject({ state: "parked", from: "todo", reason: "saved for later", title: "A thought", cards: [], track: {} });
   });
-  it("a note a Brainstorm made is that idea's card, never its own idea", () => {
+  it("a note a Brainstorm made is that idea's card, and (T661) its own Parked row too, marked as the idea's", () => {
     const f = { questions: [brainstorm("Q1", { ideas: ["T7"] })], todo: [{ id: "T7", at: ago(50), text: "A thought" }, { id: "T8", at: ago(40), text: "By its question", question: "Q1" }] };
     const r = read(f);
-    expect(r.ideas.map(i => i.id)).toEqual(["Q1"]);
+    expect(r.ideas.map(i => [i.id, i.state, i.of])).toEqual([["Q1", "active", undefined], ["T8", "parked", "Q1"], ["T7", "parked", "Q1"]]);
     expect(r.cardIdea).toEqual({ T7: "Q1", T8: "Q1" });
     expect(r.ideas[0]!.track.Cards).toEqual([
       { text: "T7 · A thought", line: "saved for later", open: { kind: "card", id: "T7" } },

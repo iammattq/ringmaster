@@ -47,13 +47,13 @@ describe("holderOf: each state", () => {
   });
   it("landing: the round's suite against its usual time", () => {
     const landing = { state: "running", cards: ["T4", "T5"], at: ago(4), about: 9 * 60 };
-    expect(line("T5", { stage: { stage: "checks", checks: { state: "passed" } }, landing })).toEqual(["Landing · suite 4 of 9 min", false]);
+    expect(line("T5", { stage: { stage: "landing" }, landing })).toEqual(["Landing · suite 4 of 9 min", false]);
   });
   it("landing: queued for the next round, or sent back by it", () => {
-    expect(line("T5", { stage: { stage: "checks" }, held: [{ codes: ["T5"], at: ago(2), waiting: { on: "pc", since: ago(2) } }] })).toEqual(["Landing · waiting for the PC · 2 min", false]);
-    expect(line("T5", { stage: { stage: "checks" }, held: [{ id: "T5", at: ago(2) }] })).toEqual(["Landing · waiting for checks · 2 min", false]);
-    for (const [on, says] of [["laptop", "the laptop"], ["checkout", "the main checkout"], ["landing", "its landing"]])
-      expect(line("T5", { stage: { stage: "checks" }, held: [{ codes: ["T5"], at: ago(2), waiting: { on, since: ago(2) } }] })).toEqual([`Landing · waiting for ${says} · 2 min`, false]); // T582
+    expect(line("T5", { stage: { stage: "landing" }, held: [{ codes: ["T5"], at: ago(2), waiting: { on: "pc", since: ago(2) } }] })).toEqual(["Landing · waiting for the PC · 2 min", false]);
+    expect(line("T5", { stage: { stage: "landing" }, held: [{ id: "T5", at: ago(2) }] })).toEqual(["In landing queue · 2 min", false]);
+    for (const [on, says] of [["checks", "checks"], ["laptop", "the laptop"], ["checkout", "the main checkout"], ["landing", "its landing"]])
+      expect(line("T5", { stage: { stage: "landing" }, held: [{ codes: ["T5"], at: ago(2), waiting: { on, since: ago(2) } }] })).toEqual([`Landing · waiting for ${says} · 2 min`, false]); // T582
     expect(line("T5", { stage: { stage: "review" }, held: [{ codes: ["T5"], at: ago(9), back: { why: "2 tests failed", at: ago(1) } }] })).toEqual(["PM · landing failed · 1 min", false]);
   });
   it("held: the hold's reason, shortened", () => {
@@ -131,7 +131,7 @@ describe("holderOf: the red rules", () => {
     expect(line("T5", { stage: { stage: "checks" }, fact: { at: ago(500) } })![1]).toBe(false);
   });
   it("landing past twice its usual time", () => {
-    const f = (min: number) => line("T5", { stage: { stage: "checks" }, landing: { state: "running", cards: ["T5"], at: ago(min), about: 4 * 60 } })!;
+    const f = (min: number) => line("T5", { stage: { stage: "landing" }, landing: { state: "running", cards: ["T5"], at: ago(min), about: 4 * 60 } })!;
     expect(f(8)).toEqual(["Landing · suite 8 of 4 min", false]);
     expect(f(9)).toEqual(["Landing · suite 9 of 4 min", true]);
   });

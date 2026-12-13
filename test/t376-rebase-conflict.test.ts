@@ -27,9 +27,9 @@ function commit(cwd: string, file: string, body: string, msg: string) {
   gitIn(cwd, "add", file);
   gitIn(cwd, "commit", "-qm", msg);
 }
-function member(name: string, branch: string) {
+function member(name: string, branch: string, base = "main") {
   const tree = path.join(team, name);
-  gitIn(repo, "worktree", "add", "-q", "-b", branch, tree, "main");
+  gitIn(repo, "worktree", "add", "-q", "-b", branch, tree, base);
   const b = read(data("team-status.json"));
   b.people.push({ who: name, tree });
   write(data("team-status.json"), b);
@@ -67,5 +67,57 @@ describe("the rebase notice's conflict round", () => {
     // told once per (main head, branch head): no second notice, no second event
     notices(`m.rebaseNotices("T88 merged")`);
     expect(events()).toHaveLength(1);
+  });
+});
+
+describe("parked workers (T688)", () => {
+  it("defers queued cards, voids pending delivery, and preserves the park when a real conflict needs work", () => {
+    const branch = "feature/t431", tree = member("eng1", branch);
+    commit(tree, "app.txt", "ours\ntwo\nthree\n", "T431");
+    commit(repo, "app.txt", "theirs\ntwo\nthree\n", "T430");
+    expect(notices(`console.log(m.conflictFiles("${branch}").join())`)).toBe("app.txt");
+    const board = read(data("team-status.json"));
+    Object.assign(board.people[1], { now: "T431", park: "held" });
+    write(data("team-status.json"), board);
+    const queue = state + "/held-merges.json", card = { branch, args: [branch], on: "landing" };
+    const send = () => notices('console.log(m.rebaseNotices("main moved").length)');
+    write(queue, [card]);
+    expect(send()).toBe("0");
+    expect(events()).toEqual([]);
+    write(queue, [{ ...card, back: { head: gitIn(tree, "rev-parse", "HEAD") } }]);
+    expect(send()).toBe("1");
+    expect(read(data("team-status.json")).people[1].park).toBe("held");
+    write(queue, [card]);
+    expect(notices("console.log(m.dropStale().length)")).toBe("1");
+    expect(read(data("inbox/eng1.jsonl")).kind).toBe("voided");
+  });
+
+  it("parks T431 behind T425, advances main twice, then checks in with an old watchdog alarm", () => {
+    const base = "feature/t425-base", top = "feature/t431-liquid-upgrade-polish";
+    gitIn(repo, "checkout", "-qb", base);
+    commit(repo, "app.txt", "base\ntwo\nthree\n", "T425");
+    gitIn(repo, "checkout", "-q", "main");
+    const tree = member("eng1", top, base);
+    gitIn(repo, "config", `branch.${top}.ringmasterBase`, base);
+    commit(tree, "other.txt", "extra", "T431");
+    const check = () => execFileSync("node", [CORE + "/checkin.mjs", "--ring"], { env: env(), encoding: "utf8", cwd: repo });
+    write(state + "/held-merges.json", [base, top].map(branch => ({ branch, args: [branch], on: "landing" })));
+    check();
+    const board = read(data("team-status.json"));
+    Object.assign(board.people[1], { who: "eng1 (interface)", now: "T431 approved", park: "queued behind T425" });
+    write(data("team-status.json"), board);
+    notices("m.watchMain()");
+    commit(repo, "app.txt", "main\ntwo\nthree\n", "T430");
+    expect(notices(`console.log(m.conflictFiles("${top}").join())`)).toBe("app.txt");
+    notices("m.watchMain()");
+    commit(repo, "extra.txt", "another", "T432");
+    notices("m.watchMain()");
+    write(data("watch.json"), { runs: [{ id: "W-eng1", title: "eng1 silent 33 min: Watch it on the board" }] });
+    expect(check()).not.toContain("eng1 silent");
+    expect(events().filter(e => e.notice)).toEqual([]);
+    expect(read(data("team-status.json")).people[1].park).toBe("queued behind T425");
+    delete board.people[1].park;
+    write(data("team-status.json"), board);
+    expect(check()).toContain("alarm: eng1 silent 33 min");
   });
 });

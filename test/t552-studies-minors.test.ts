@@ -66,7 +66,8 @@ describe("a To do note a study names as its card (T552 item 1)", () => {
     put(file("todo.json"), [{ id: "T7", at: "2026-12-06T09:00:00.000Z", text: "The rim, built" }, { id: "T8", at: "2026-12-06T09:01:00.000Z", text: "A thought" }]);
     const s = board();
     expect(s.cardIdea).toMatchObject({ T7: "study:rim" });
-    expect(s.ideas.map(i => i.id)).not.toContain("T7");
+    // T661: it has its own Parked row, marked as the study's card (Start and Drop there, not Park or Pick up)
+    expect(s.ideas.find(i => i.id === "T7")).toMatchObject({ from: "todo", state: "parked", of: "study:rim" });
     expect(mod.apply(root, { kind: "idea-park", id: "T7", how: "no", reason: "no" })).toBe("no idea T7 on this board");
     expect(mod.apply(root, { kind: "idea-pickup", id: "T7" })).toBe("no idea T7 on this board");
     expect(have("ideas.json", {})).toEqual({});

@@ -3,9 +3,10 @@
 // change: heavy-limit (items 2, 3), board-waiting (items 1, 3), status-park-on (items 1, 4), harness-core-watchdog
 // (items 1, 3), t628-select-text (item 5).
 import { execFileSync } from "node:child_process";
+import { statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { delta } from "../core/checkin.mjs";
-import { CORE, config, data, env, repo, write } from "./helpers/harness";
+import { CORE, config, data, env, read, repo, write } from "./helpers/harness";
 
 const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 const checkin = () => execFileSync("node", [CORE + "/checkin.mjs"], { env: env(), encoding: "utf8", cwd: repo });
@@ -17,6 +18,24 @@ describe("a long park rings the PM once (T628 item 4)", () => {
     expect(delta(snap({}), snap({ "eng1 2026-12-01T10:00:00.000Z": line }))).toEqual([line]);
     expect(delta(snap({ "eng1 2026-12-01T10:00:00.000Z": line }), snap({ "eng1 2026-12-01T10:00:00.000Z": line.replace("61m", "90m") }))).toEqual([]);
     expect(delta(snap({ "eng1 2026-12-01T10:00:00.000Z": line }), snap({ "eng1 2026-12-01T12:00:00.000Z": line }))).toEqual([line]);
+  });
+
+  it("starts an undated park once without refreshing the board", () => {
+    config();
+    const file = data("team-status.json"), updated = ago(90);
+    write(file, { updated, people: [{ who: "eng1", now: "T50: drawer", park: "held" }], done: [] });
+    const start = Date.now();
+    checkin();
+    const board = read(file);
+    expect(board.updated).toBe(updated);
+    expect(Date.parse(board.people[0].parkSince)).toBeGreaterThanOrEqual(start);
+    const before = statSync(file);
+    checkin();
+    expect(statSync(file).ino).toBe(before.ino);
+    expect(read(file)).toEqual(board);
+    board.people[0].parkSince = ago(70);
+    write(file, board);
+    expect(checkin()).toContain("eng1 parked 70m");
   });
 
   it("the check-in rings for a park over an hour old, once; not for one under the hour or one whose card is on the designer's board", () => {

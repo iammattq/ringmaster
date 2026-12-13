@@ -149,13 +149,13 @@ export function useHolder(code: string | undefined, state: Pick<BoardState, 'hol
   return h ? { ...holderWords(h, now)!, kind: h.kind, who: h.who } : null;
 }
 
-/** The holder's words in a line's parts: the words cut with an ellipsis, the age kept whole at the end. */
+/** The holder's words in a line's parts: keep the age with its separator as the lead wraps. */
 export const HolderWords = ({ w }: { w: NonNullable<ReturnType<typeof useHolder>> }) => (
   <><span className="status-lead">{w.lead}{w.age && JOIN}</span>{w.age && <span className="status-age">{w.sep.trimStart() + w.age}</span>}</>
 );
 
 /** The card's second line (T570): who has it now and for how long ("eng2 building · 12 min", "PM reviewing · 5 min"),
- *  one line, red past its usual time; a button that opens Watch on the card. Nothing for a card no one holds. */
+ *  red past its usual time; a button that opens Watch on the card. Nothing for a card no one holds. */
 export function HolderLine({ code }: { code: string }) {
   const { state } = useShapeContext();
   const { watchCard } = useParts();

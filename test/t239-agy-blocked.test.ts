@@ -30,6 +30,6 @@ describe("an agy member's blocker in the Stop guard (T239)", () => {
     expect(guard({})).toContain('eng2 is blocked (5m ago): "the PC is down". Answer each with ringmaster reply <member> "<answer>", and send it with SendMessage too.');
     blocked("eng1", "stuck");
     board([{ who: "eng2", now: "T1: y" }, { who: "eng1", now: "T236: z" }]);
-    expect(guard({})).toContain("and send it with SendMessage too (not to eng1: on Antigravity, the reply alone resumes it).");
+    expect(guard({})).toContain("and send it with SendMessage too (not to eng1: on Antigravity or Codex, the reply alone resumes it).");
   });
 });

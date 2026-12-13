@@ -26,7 +26,7 @@ export function waitingFor(after: string[], state: From): Waiting[] {
     const s = stages[id];
     if (!s || s.stage === 'merged' || !(started.has(id) || carried.has(id))) return { id, state: 'merged' };
     const who = s.who ? { who: s.who } : {};
-    return { id, state: s.stage === 'review' || s.stage === 'you' ? 'review' : s.stage === 'checks' ? 'checks' : 'progress', ...who };
+    return { id, state: s.stage === 'landing' || s.stage === 'review' || s.stage === 'you' ? 'review' : s.stage === 'checks' ? 'checks' : 'progress', ...who };
   });
 }
 

@@ -250,14 +250,17 @@ export function apply(state, a, now = new Date().toISOString()) {
           break;
         }
         const text = String(a.text ?? '').trim();
-        if (!text) return { error: 'an empty question' };
+        // a response's attachments (T669: a long paste kept as a file), as the server's: with one, the words may be none
+        const images = Array.isArray(a.images) ? [...new Set(a.images)] : [];
+        if (!text && !images.length) return { error: 'an empty question' };
         if (text.length > 2000) return { error: 'This question is too long (2,000 characters at most)' };
+        if (images.length > 4) return { error: 'A response holds 4 images at most' };
         // an Ask thread's third turn makes it a brainstorm (T406 step 3), as questions.mjs addFollowUp
         if (!root.brainstorm && 1 + (root.thread ?? []).length + 1 >= BRAINSTORM_TURN) root.brainstorm = true;
         // a brainstorm's pick (T406 step 2), as questions.mjs addFollowUp: a response picking an option is its conclusion
         const picked = root.brainstorm ? pickOf(parseOptions(lastOf(root).answer.text).options, text) : null;
         s.ids.last.Q++;
-        root.thread = [...(root.thread ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, followUp: root.id }];
+        root.thread = [...(root.thread ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, ...(images.length ? { images } : {}), followUp: root.id }];
         if (picked) root.conclusion = { text: picked, at: now, from: 'Q' + s.ids.last.Q };
         delete root.done; delete root.unarchived; delete root.read;
         break;
@@ -359,7 +362,8 @@ export function apply(state, a, now = new Date().toISOString()) {
       if (a.how !== 'later' && a.how !== 'no') return { error: 'Park it for later, or say no' };
       if (!reason) return { error: a.how === 'no' ? "Say why it's dropped, in a line" : "Say why it's parked, in a line" };
       if (reason.length > 200) return { error: `A reason is one line of at most 200 characters (this one is ${reason.length})` };
-      if (!i) return { error: `no idea ${a.id} on this board` };
+      // a To do note a Brainstorm, question or study made (T661: its own row, `of` that idea) is its card, not an idea
+      if (!i || i.of) return { error: `no idea ${a.id} on this board` };
       // the server's rule (T549, parkRefusal): a parked idea can be dropped, a Done one takes neither
       // a Brainstorm, or a question the designer asked (T639: one archived by a Make is Active by its cards)
       const root = i.from === 'brainstorm' || i.from === 'question' ? (s.questions ?? []).find(q => q.id === i.id) : null;
@@ -377,7 +381,8 @@ export function apply(state, a, now = new Date().toISOString()) {
     }
     case 'idea-pickup': {
       const i = (s.ideas ?? []).find(x => x.id === a.id);
-      if (!i) return { error: `no idea ${a.id} on this board` };
+      // a To do note a Brainstorm, question or study made (T661: its own row, `of` that idea) is its card, not an idea
+      if (!i || i.of) return { error: `no idea ${a.id} on this board` };
       if (i.from === 'study') return { error: 'A study is picked up from its card: New brainstorm' };
       const want = Array.isArray(a.cards) ? a.cards : [];
       const missing = want.filter(c => !(i.shelved ?? []).some(x => x.id === c));

@@ -229,8 +229,8 @@ describe("tokens by day", () => {
       { timestamp: at(23), type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 300, output_tokens: 7 } } } },
     ]));
     const days = await dayScanner("codex", [home + "/sessions", home + "/archived_sessions"]).scan(NOW);
-    // 1000 in (800 cached) + 50 out = 1050; 10 in < 40 cached → 0 + 5 + 40 = 45; 307
-    expect(days.slice(-3).map(d => d.messageCount)).toEqual([307, 45, 1050]);
+    // 1000 in (800 cached) + 50 out = 1050; 10 in caps malformed cache reads at 10, plus 5 out; 307
+    expect(days.slice(-3).map(d => d.messageCount)).toEqual([307, 15, 1050]);
   });
 
   it("is seven zero days when there are no transcripts", async () => {
@@ -257,6 +257,22 @@ describe("the collector", () => {
     expect(claude!.recentDays).toHaveLength(7);
     expect(codex).toMatchObject({ id: "codex", tierLabel: "plus", usageStatusText: "" });
     expect(codex!.limits).toHaveLength(2);
+  });
+
+  it("keeps worker consumption separate from account limits and ignores non-session logs", async () => {
+    const state = dir + "/custom-state";
+    const m = machine({ home: dir + "/worker", env: { RINGMASTER_STATE: state } });
+    const event = { timestamp: at(25), type: "event_msg", payload: { type: "token_count", info: {
+      last_token_usage: { input_tokens: 100_000, cached_input_tokens: 90_000, output_tokens: 50 },
+    }, rate_limits: { primary: { used_percent: 99 } } } };
+    put(state + "/codex/home/eng1/archived_sessions/a.jsonl", jsonl([event, event]));
+    put(state + "/codex/calls.jsonl", jsonl([event]));
+    const c = collector({ ...base, m });
+    try {
+      await c.ready();
+      expect(c.records().codex!.recentDays.at(-1)?.messageCount).toBe(100_050);
+      expect(c.records().codex!.limits).toEqual([]);
+    } finally { c.stop(); }
   });
 
   it("a missing login, an expired one, or no codex: each agent shows its note, nothing throws", async () => {

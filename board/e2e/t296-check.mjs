@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// T296: a warning the designer dismissed (Not now) leaves the project menu's red mark at the board's next poll, not at the
+// T296: a warning the designer dismissed (Dismiss) leaves the project menu's red mark at the board's next poll, not at the
 // watchdog's next pass. The real board server (core/board/server.mjs, read-only) on a machine of three invented projects:
 //   sample-app   the shown one, nothing raised
 //   sample-site  one watchdog alarm, dismissed (watch-dismissed.json holds it; watch.json not yet rewritten by the watchdog)

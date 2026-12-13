@@ -1,7 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { Bell } from '../../core/types'
-import { askBoard, nextQuestion, queueQuestions } from './ask'
+import { askBoard, nextQuestion, queueQuestions, TEXT, textLine } from './ask'
 import type { Paths } from './paths'
 import { pmIdle } from './compact'
 import { addDigest, checkinDue, claimDigest, holdActs, markRung, readRec, routines, runPending, settleDigest, type Queue } from './routine'
@@ -30,14 +30,17 @@ import { addDigest, checkinDue, claimDigest, holdActs, markRung, readRec, routin
 const short = (t: string) => '"' + (t.length > 70 ? t.slice(0, 69) + '…' : t) + '"'
 /** The images a line carries, for the PM to open: a line "Images: /a.png, /b.png" after it (nothing when none). A screen
  *  recording rides in the same list (T229): it gets a line of its own, "Recording: /a.mov", with the command that cuts
- *  it into frames, which the PM runs to find the glitch's frames before briefing the fix. */
+ *  it into frames, which the PM runs to find the glitch's frames before briefing the fix. A long paste kept as a file
+ *  (T654) gets its own line too, "Pasted text (…): /a.txt". */
 /** A path quoted for the shell, so a copied command survives a space or a quote in it. */
 const sh = (p: string) => `'${p.replace(/'/g, `'\\''`)}'`
 const images = (b: { images?: unknown }) => {
   const l = Array.isArray(b.images) ? b.images.filter((i): i is string => typeof i === 'string') : []
-  const recordings = l.filter(i => /\.(mp4|mov|webm)$/i.test(i)), stills = l.filter(i => !recordings.includes(i))
+  const recordings = l.filter(i => /\.(mp4|mov|webm)$/i.test(i)), texts = l.filter(i => TEXT.test(i))
+  const stills = l.filter(i => !recordings.includes(i) && !texts.includes(i))
   return (stills.length ? `\nImages: ${stills.join(', ')}` : '')
     + recordings.map(r => `\nRecording: ${r} (cut it into frames and find the glitch's before briefing: ringmaster frames ${sh(r)})`).join('')
+    + (texts.length ? `\n${textLine(texts)}` : '')
 }
 const whose = (w: string) => (w === 'PM' ? 'you (your queue)' : w)
 
@@ -110,9 +113,15 @@ function studyLine(b: Extract<Bell, { kind: 'study' }>): string {
 }
 
 /** Formats a queued card's non-default agent/model/effort pick for the PM's bell line (T407, T408). */
-function nextPickNote(b: { agent?: 'agy'; model?: string; effort?: string }): string {
+function nextPickNote(b: { agent?: 'claude' | 'agy' | 'codex'; model?: string; effort?: string }): string {
   const EFF: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max' }
   const eff = b.effort ? (EFF[b.effort] ?? b.effort) : ''
+  if (b.agent === 'codex') {
+    // T645: a Codex member (core/codex-member.mjs); the label as the board's card face shows it
+    const label = !b.model ? 'Codex' : `Codex · ${b.model === 'gpt-6.3-astra' ? 'Astra 6.3' : b.model}`
+    const env = ['AGENT=codex', ...(b.model ? [`MODEL=${b.model}`] : []), ...(b.effort ? [`EFFORT=${b.effort}`] : [])].join(' ')
+    return ` (${eff ? `${label} · ${eff}` : label} / ${env})`
+  }
   if (b.agent === 'agy') {
     const label = !b.model || b.model === 'gemini-4-neon'
       ? 'Gemini'
@@ -145,7 +154,7 @@ function nextPickNote(b: { agent?: 'agy'; model?: string; effort?: string }): st
 export type Line = Bell & { again?: boolean; took?: boolean }
 
 /** What the PM reads for one bell line. Never starts with an item id ("D12: …" would read as an answer typed in the box). */
-export function lineFor(b: Line, items: Record<string, ItemInfo> = {}, agy: Set<string> = new Set()): string {
+export function lineFor(b: Line, items: Record<string, ItemInfo> = {}, agy: Set<string> | Map<string, string> = new Set()): string {
   const k = b as { kind: string; text?: unknown; id?: unknown }
   switch (b.kind) {
     case 'answer':
@@ -164,14 +173,17 @@ export function lineFor(b: Line, items: Record<string, ItemInfo> = {}, agy: Set<
       : `Designer moved ${short(b.text)} ${b.how === 'up' ? 'above' : 'below'} ${short(b.other)} for ${whose(b.whose)}.`
     case 'edit': return `Designer edited their to-do ${b.id}: "${b.text.trim()}".${images(b)}`
     case 'member': {
-      // a member on Antigravity has no SendMessage: the reply alone resumes its run (T239)
-      const send = agy.has(b.who) ? ' (it runs on Antigravity: the reply alone resumes it)' : ' and send it with SendMessage too'
+      // a member on Antigravity or Codex (T645) has no SendMessage: the reply alone resumes its run (T239)
+      if (agy instanceof Map && agy.get(b.who) === 'codex') {
+        return `${b.who} ${b.said === 'blocked' ? 'is blocked' : 'asks'}: "${b.text.trim()}". ringmaster reply ${b.who} "<answer>" resumes Codex. ringmaster reply --ack ${b.who} closes this without a run. If you already took the work, use ringmaster reply --end ${b.who} "<why>".`
+      }
+      const send = agy.has(b.who) ? ` (it runs on Antigravity: the reply alone resumes it)` : ' and send it with SendMessage too'
       return b.said === 'blocked'
         ? `${b.who} is blocked: "${b.text.trim()}". Unblock them, then answer with ringmaster reply ${b.who} "<answer>"${send}.`
         : `${b.who} asks: "${b.text.trim()}". Answer with ringmaster reply ${b.who} "<answer>"${send}.`
     }
     case 'nudge': return `The designer nudged ${b.id}: start it next, as soon as a member is free, and post when it starts or why it can't yet.`
-    case 'release-prep': return `The designer asked you to prep the next release from the board's warning (${short(b.text)}): ${b.version}, ${b.count} ${b.count === 1 ? 'feature or fix' : 'features and fixes'}. See ringmaster guide release. Run ringmaster release plan, then if needed ringmaster release ready <v> for the version, so "Cut <v>" lands in Your work with its notes; if it can't be readied yet, tell the designer why.`
+    case 'release-prep': return `The designer asked you to prep the next release from the board's warning (${short(b.text)}): ${b.version}, ${b.count} ${b.count === 1 ? 'feature or fix' : 'features and fixes'}. See ringmaster guide release. Run ringmaster release plan, then if needed ringmaster release ready <v> for the version, so it reads ready on the Done column's release box, where Release… is the designer's go; if it can't be readied yet, tell the designer why.`
     case 'release-go': return `The designer said go on ${b.version} from the board's release dialog (Release, confirmed): ${b.count} ${b.count === 1 ? 'feature or fix' : 'features and fixes'}${b.planned ? ` (planned as ${b.planned})` : ''}.${b.moved?.length ? ` ${b.moved.join(', ')} hadn't landed and moved on to ${b.to ?? 'the next version'}.` : ''} See ringmaster guide release. It is ready in the plan: run its tag command, then ringmaster release tagged ${b.version}; the dialog says Releasing until then.\n${b.command}`
     case 'deploy-go': return `The designer said deploy ${b.version} from the board (confirmed). See ringmaster guide release. Run its command (below): it deploys the tag from a worktree and marks ${b.version} deployed or deploy-failed itself. If it fails, tell the designer why.\n${b.command}`
     case 'held-merge': return b.text.trim()
@@ -231,7 +243,7 @@ export async function handled($: EngineInterface, p: Paths, bells: Bell[]): Prom
 
 /** The prompt for the lines read in one poll: one line as it is, several as a list. `extra`: lines of the harness's own
  *  (a routine answer's command that stopped, T85), after the bells'. */
-export function promptFor(bells: Line[], items: Record<string, ItemInfo> = {}, extra: string[] = [], agy: Set<string> = new Set(), asks: string[] = []): string {
+export function promptFor(bells: Line[], items: Record<string, ItemInfo> = {}, extra: string[] = [], agy: Set<string> | Map<string, string> = new Set(), asks: string[] = []): string {
   const lines = [...bells.map(b => lineFor(b, items, agy)), ...extra]
   const head = bells.some(b => b.kind === 'member') ? 'New for you:' : 'The designer, on the board:'
   const list = (h: string, l: string[]) => (l.length <= 1 ? l[0] ?? '' : h + '\n' + l.map(x => '- ' + x.replace(/\n/g, '\n  ')).join('\n'))
@@ -252,7 +264,7 @@ export function parse(chunk: string): Bell[] {
       const ok = b?.kind === 'member' ? typeof b.who === 'string' && typeof b.text === 'string'
         : b?.kind === 'study' ? typeof b.name === 'string' && typeof b.text === 'string' && typeof b.url === 'string'
         : b?.kind === 'concept' ? typeof b.slug === 'string' && typeof b.project === 'string' && typeof b.text === 'string'
-        : (!['answer', 'edit', 'dismiss', 'nudge', 'question', 'release-prep', 'run-verify-failed', 'card-note'].includes(b?.kind) || typeof (b as { id?: unknown }).id === 'string') && typeof (b as { text?: unknown }).text === 'string'
+        : (!['answer', 'edit', 'dismiss', 'nudge', 'question', 'run-verify-failed', 'card-note'].includes(b?.kind) || typeof (b as { id?: unknown }).id === 'string') && typeof (b as { text?: unknown }).text === 'string'
       if (b && typeof b.kind === 'string' && (!known || ok)) out.push(b)
     } catch { /* a broken line: skipped, never rung */ }
   }
@@ -354,11 +366,12 @@ function itemsFor(q: Record<string, unknown>, bells: Bell[]): Record<string, Ite
   return out
 }
 
-/** The members a member line names whose last run is on Antigravity (sessions.json's `last`, T235); read only when one rings. */
-async function agyMembers($: EngineInterface, p: Paths, bells: Bell[]): Promise<Set<string>> {
-  if (!p.sessions || !bells.some(b => b.kind === 'member')) return new Set()
+/** The members whose last run is headless, on Antigravity or Codex (sessions.json's `last`, T235, T645), by agent;
+ *  read only when a member line rings. */
+async function agyMembers($: EngineInterface, p: Paths, bells: Bell[]): Promise<Map<string, string>> {
+  if (!p.sessions || !bells.some(b => b.kind === 'member')) return new Map()
   const last = (await readRec<{ last?: Record<string, { agent?: unknown }> }>($, p.sessions, {})).last ?? {}
-  return new Set(Object.keys(last).filter(k => last[k]?.agent === 'agy'))
+  return new Map(Object.keys(last).filter(k => last[k]?.agent === 'agy' || last[k]?.agent === 'codex').map(k => [k, String(last[k]?.agent)]))
 }
 
 /** Session start, once per load of the module (the first, or a hot reload, T146): the variables as a fresh load has

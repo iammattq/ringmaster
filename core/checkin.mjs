@@ -27,7 +27,7 @@
 // per send-back, "alarm: <card> sent back <n>m ago and nobody is on it: resume its member (<member>, <branch>)".
 // A parked member, a card waiting on the designer (an open decide, look or run naming it) or a finished card doesn't.
 // A park past PARK_LONG_MIN (60) minutes (T628, status.mjs longParks; `parks`): its line, "alarm: eng1 parked 73m: <why>: …",
-// rings once per park (keyed by its parkSince). Not a park from before T628 (no start), nor one whose card waits on the
+// rings once per park (keyed by its parkSince). An undated park starts at first sight. Skip cards waiting for landing or the
 // designer (an open decide, look or run naming its now's or branch's code).
 // A member idle IDLE_FINISHED_MIN minutes after its card landed or closed (T561, `idleWatch`), slot registry or not, gets
 // one run item asking the designer to close it (never twice per member and card; it never closes one itself).
@@ -39,6 +39,7 @@
 // still going past MAC_STALL_MIN is lost. Each settles at once, the first check-in too: its line rings, the record goes,
 // releases.json's `mac` says how it ended and the release-prep/<v> branch is deleted from the dev repo (T511 r1).
 import { execFileSync } from "node:child_process";
+import { codexReplyChoices } from "./member-bell.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { ANSWERS, BOARD, DATA, INBOX, NEXT, PROJECT, QUEUE, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
@@ -48,10 +49,10 @@ import { addRun, isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { blockerDone, finishedCodes } from "./tiers.mjs";
 import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChecks } from "./publish.mjs";
 import { GH_CALL_MS, pollChecks, retryUnrun } from "./pr.mjs";
-import { kickLanding, reviveLanding, ringStuck } from "./suite.mjs";
+import { codesOf, kickLanding, readHeld, reviveLanding, ringStuck } from "./suite.mjs";
 import { openAsks } from "./asker.mjs";
 import { dueWatches, readEvents } from "./metrics-events.mjs";
-import { longParks } from "./status.mjs";
+import { longParks, parkedSilence, readBoardFile, writeBoardFile } from "./status.mjs";
 
 const FILE = () => `${STATE}/checkin.json`;
 const STALE_MIN = 15;
@@ -66,7 +67,17 @@ function lines(file) {
 
 /** What the team looks like now. `now` in ms. */
 export function snapshot(now = Date.now()) {
-  const board = readJson(BOARD, { people: [] });
+  let board = readJson(BOARD, { people: [] });
+  const needsStamp = p => typeof p.park === "string" && p.park.trim() && !p.parkSince;
+  if (board.people?.some(needsStamp)) {
+    // Recheck the latest status before writing. A PM may have changed or cleared the park.
+    board = readBoardFile();
+    const undated = board.people?.filter(needsStamp) ?? [];
+    if (undated.length) {
+      for (const p of undated) p.parkSince = new Date(now).toISOString();
+      writeBoardFile(board, board.updated);
+    }
+  }
   const people = {}, heads = {}, inbox = {};
   for (const p of board.people ?? []) {
     const who = short(p.who);
@@ -77,9 +88,11 @@ export function snapshot(now = Date.now()) {
   let files = [];
   try { files = fs.readdirSync(INBOX).filter(f => f.endsWith(".jsonl")); } catch {}
   const boxes = {};
+  const last = readJson(`${STATE}/sessions.json`, {})?.last;
   for (const f of files) {
     const all = lines(path.join(INBOX, f));
-    inbox[f.slice(0, -6)] = { n: all.length, tail: all.slice(-50) };
+    const who = f.slice(0, -6);
+    inbox[who] = { n: all.length, tail: all.slice(-50), agent: last?.[who]?.agent };
     boxes[f.slice(0, -6)] = all.map(parse).filter(Boolean);
   }
   const list = readJson(NEXT, []);
@@ -89,7 +102,8 @@ export function snapshot(now = Date.now()) {
   const age = (now - Date.parse(board.updated)) / 60000;
   // the PM's own alarms (watch.json `pm`, T571: the passed-PR ones, off the designer's board) ring like the rest
   const w = readJson(WATCH, {}) ?? {};
-  const runs = Object.fromEntries([...(Array.isArray(w.runs) ? w.runs : []), ...(Array.isArray(w.pm) ? w.pm : [])].map(r => [r.id, r.title ?? r.what ?? r.id]));
+  const runs = Object.fromEntries([...(Array.isArray(w.runs) ? w.runs : []), ...(Array.isArray(w.pm) ? w.pm : [])]
+    .filter(r => !parkedSilence(board, r)).map(r => [r.id, r.title ?? r.what ?? r.id]));
   const answers = readJson(ANSWERS, {}) ?? {};
   const times = lines(`${process.env.HEAVY_STATE || STATE}/heavy-times.jsonl`);
   const down = readJson(`${process.env.HEAVY_STATE || STATE}/pc-down.json`, {}).since ?? null;
@@ -99,7 +113,8 @@ export function snapshot(now = Date.now()) {
   const parked = (board.people ?? []).filter(p => typeof p.park === "string" && p.park).map(p => short(p.who));
   const stalled = stalls({ inboxes: boxes, now, people: readJson(WATCH, {})?.people ?? {}, parked, designer, finished, commitAt: b => Number(git(PROJECT, "log", "-1", "--format=%ct", b, "--")) * 1000 || 0 });
   // a park past PARK_LONG_MIN (T628): once per park, not while its card waits on the designer
-  const parks = longParks(board, { now, designer: codes => designer.some(it => codes.some(c => names(it, c))), branchOf: who => heads[who]?.branch || "", branchCodes, open: new Set(designer.map(it => it.id)) });
+  const landing = new Set(readHeld().filter(h => !h.back).flatMap(codesOf));
+  const parks = longParks(board, { now, landing, designer: codes => designer.some(it => codes.some(c => names(it, c))), branchOf: who => heads[who]?.branch || "", branchCodes, open: new Set(designer.map(it => it.id)) });
   return { at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, publishing: publishing(), pulls: pulled(), stalls: stalled, parks };
 }
 
@@ -378,10 +393,15 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
     if (n <= 0) continue;
     // every new line that wakes the PM (a done, a question, a blocker, a rebase, T85), however many progress lines
     // follow it; of the rest, the last 3
-    const fresh = box.tail.slice(-Math.min(n, box.tail.length)).map(parse).filter(Boolean);
+    const batch = box.tail.slice(-Math.min(n, box.tail.length)).map(parse).filter(Boolean);
+    // The PM may have closed an ask before this check-in saw it.
+    const closed = batch.findLastIndex(l => l.kind === "ack" || (l.kind === "answer" && l.end));
+    const ask = l => l.kind === "blocked" || l.kind === "question";
+    const fresh = batch.filter((l, i) => i > closed || !ask(l));
     const others = fresh.filter(l => !WAKES.has(l.kind)), shown = new Set(others.slice(-3));
     for (const l of fresh) if (WAKES.has(l.kind) || shown.has(l)) {
-      const line = `${who} ${l.kind}: ${cut(l.text)}`;
+      const choices = box.agent === "codex" && ask(l) ? " " + codexReplyChoices(who) : "";
+      const line = `${who} ${l.kind}: ${cut(l.text)}${choices}`;
       out.push(line);
       stamps.set(line, Date.parse(l.at));
     }

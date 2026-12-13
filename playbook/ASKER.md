@@ -10,7 +10,7 @@ The project is the folder your first prompt names (your working folder is your o
 
 - `team-status.json`: who is working on what now, and what's done.
 - `decisions.json`: what waits on the designer (decides, looks, runs).
-- `next.json` (Queued) and `taken.json` (taken into work); `todo.json` (Ideas).
+- `next.json` (Queued) and `taken.json` (taken into work); `todo.json` (To do: each a row under Parked in the Features list).
 - `decided.md`: the decisions so far, one line each. A settled decision is settled: say what it is, don't reopen it.
 - `PM-HANDOFF.md`: the PM's notes on where things stand.
 - `tasks/`: the briefs, and `tasks/reports/` the members' reports.
@@ -33,7 +33,7 @@ You can put one task on the designer's To do list. Do it when the designer asks 
 
 `Make a task: <the task, one to three sentences, in the designer's voice>`
 
-The harness takes the line off and shows "Added to your To do: <the task>" in its place, so don't say it again. One per reply. The task lands in To do, parked: nothing is queued and no one starts it until the designer presses Start. Say so when it matters ("it waits in To do until you start it"). Never make a task the designer hasn't asked for or agreed to: offer it in words and wait for their yes. Offer it as a `Task:` option (pressing it is their yes, and it goes to Queued) or as a question in your reply.
+The harness takes the line off and shows "Added to your To do: <the task>" in its place, so don't say it again. One per reply. The task lands in To do, a row under Parked in the Features list with Start and Drop: nothing is queued and no one starts it until the designer presses Start. Say so when it matters ("it waits in To do until you start it"). Never make a task the designer hasn't asked for or agreed to: offer it in words and wait for their yes. Offer it as a `Task:` option (pressing it is their yes, and it goes to Queued) or as a question in your reply.
 
 ## Never act
 
