@@ -198,6 +198,59 @@ describe("what each queued card waits on (T531 step 3)", () => {
 });
 
 describe("the stuck ring (T531 step 4)", () => {
+  it("T690: T431 waits quietly behind T425, even when main moves into a conflict", async () => {
+    const base = card(`base${n}`, "T425", "a.txt", "base change\n", ago(70));
+    const top = { ...base, branch: `top${n}`, codes: ["T431"], args: [`top${n}`, "--fix"] };
+    git("checkout", "-qb", top.branch, base.branch);
+    commit("top.txt", "polish\n", "T431");
+    git("checkout", "-q", "main");
+    git("config", `branch.${top.branch}.ringmasterBase`, base.branch);
+    queue([base, top]);
+    const plan = [{ version: "v0.53.0", items: [] }, { version: "v0.54.0", items: ["T425"] }];
+    // Its one reported check passed. The gate still returns exit 4 for the missing scan.
+    const { checksState } = await import("../core/publish.mjs");
+    const checks = checksState([{ name: "Test suite", bucket: "pass" }]);
+    expect(checks.pending).toEqual(["Private-data scan"]);
+    const checkOf = (h: Card) => ({ pending: true, why: `guard: ${h.branch}'s PR #1 has checks still to pass: ${checks.pending.join(", ")}` });
+    await S.round(quiet, { checkOf, plan });
+    expect(held().map(h => h.waiting)).toMatchObject([
+      { on: "release", versions: ["v0.53.0"] },
+      { on: "card", card: "T425", versions: ["v0.53.0"] },
+    ]);
+    expect(bell()).toBe("");
+    commit("a.txt", "main moved\n", "main");
+    await S.round(quiet, { checkOf, plan });
+    expect(held()[1].waiting).toMatchObject({ on: "card", card: "T425", versions: ["v0.53.0"], files: ["a.txt"] });
+    expect(rounds().at(-1).why).toContain("T431 on T425 (which waits for v0.53.0 to be released) and a conflict with main in a.txt");
+    expect(S.ringStuck(Date.now() + 61 * 60_000)).toEqual([]);
+
+    // After release only the base rings, naming the file. Its child still waits quietly.
+    await S.round(quiet, { checkOf, plan: [] });
+    expect(held()[1].waiting.versions).toBeUndefined();
+    expect(S.ringStuck(Date.now() + 61 * 60_000).map(h => h.branch)).toEqual([base.branch]);
+    expect(bell()).toContain("on a conflict with main in a.txt");
+    expect(bell()).not.toContain("its PR's checks");
+  });
+
+  it("T690: a queued base with a running check rings alone", async () => {
+    const base = card(`base${n}`, "T1", "base.txt", "base\n", ago(70));
+    const top = card(`top${n}`, "T2", "top.txt", "top\n", ago(70));
+    git("config", `branch.${top.branch}.ringmasterBase`, base.branch);
+    queue([base, top]);
+    await S.round(quiet, { checkOf: () => ({ pending: true, why: "guard: its PR #1 has checks still to pass: Test suite" }) });
+    expect(held()[1].waiting).toMatchObject({ on: "card", card: "T1" });
+    expect(JSON.parse(bell())).toMatchObject({ id: "T1", text: expect.stringContaining("has waited in the landing queue on its PR's checks") });
+  });
+
+  it("T690: an unfamiliar pending guard still rings once without blaming PR checks", async () => {
+    queue([card(`guard${n}`, "T1", "guard.txt", "change\n", ago(70))]);
+    await S.round(quiet, { checkOf: () => ({ pending: true, why: "guard: awaiting another condition" }) });
+    expect(held()[0].waiting).toMatchObject({ on: "guard", rung: true });
+    expect(JSON.parse(bell()).text).toContain("on the merge guard for 70 min");
+    expect(bell()).not.toContain("its PR's checks");
+    expect(S.ringStuck()).toEqual([]);
+  });
+
   it("rings once when a wait passes the limit, in plain words with the one thing to do; a new wait can ring again", async () => {
     const a = card(`a${n}`, "T1", "b1.txt", "T1\n", ago(59));
     queue([a]);

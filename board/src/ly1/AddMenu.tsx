@@ -9,7 +9,7 @@
 import { Button, ChatInput, FabMenu, Popover, SegmentedControl, type FabMenuColor, type FabMenuItem } from '@levain/ui-react';
 import { Check, ChevronDown } from 'lucide-react';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Effort, PmConfig, PmVitals, Todo } from '../../../core/types';
+import type { Effort, Harnesses, PmConfig, PmVitals, Todo, WorkerHarness } from '../../../core/types';
 import { IMAGE } from '../api';
 import { useDraft } from '../update';
 import { ShapeContext } from './shape/context';
@@ -20,7 +20,9 @@ import { capCount, capError, fits, ImageField, type Noun } from './TodoDialog';
 export const FILL: FabMenuColor = { dark: '#f5e9cf', light: '#dce5f6' };
 export const FILL_TEXT: FabMenuColor = { dark: '#2b2418', light: '#000000' };
 
-export type TaskPick = { agent?: 'claude' | 'agy'; model?: string; effort?: Effort };
+export type TaskPick = { agent?: 'claude' | 'agy' | 'codex'; model?: string; effort?: Effort };
+type HeadlessAgent = 'agy' | 'codex';
+const isHeadless = (a?: string): a is HeadlessAgent => a === 'agy' || a === 'codex';
 
 const CLAUDE_MODELS = [
   { id: '', label: 'Default' },
@@ -35,6 +37,17 @@ const GEMINI_MODELS = [
   { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', efforts: ['low', 'medium', 'high'] as readonly Effort[] },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'] as readonly Effort[] },
 ] as const;
+
+// Codex members (T645): Astra 6.3 (gpt-6.3-astra), no Max
+const CODEX_MODELS = [
+  { id: 'gpt-6.3-astra', label: 'Astra 6.3', efforts: ['low', 'medium', 'high', 'xhigh'] as readonly Effort[] },
+] as const;
+
+/** The headless agents' sections in the picker: their word, models and default model. */
+const HEADLESS: Record<HeadlessAgent, { word: string; models: readonly { id: string; label: string; efforts: readonly Effort[] }[] }> = {
+  agy: { word: 'Gemini', models: GEMINI_MODELS },
+  codex: { word: 'Codex', models: CODEX_MODELS },
+};
 
 const CLAUDE_EFFORTS: readonly { id: Effort; label: string }[] = [
   { id: 'low', label: 'Low' },
@@ -61,82 +74,33 @@ const MODEL_LABEL: Record<string, string> = {
   'gemini-4-neon': 'Gemini',
   'gemini-4-carbon': 'Gemini 4 Carbon',
   'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+  'gpt-6.3-astra': 'Astra 6.3',
 };
 
-/** Quiet label for a non-default model / effort pick (T408, T414): "" on a default card, else e.g. "Gemini · Medium", "Opus · High", or "Claude". */
+/** Quiet label for a non-default model / effort pick (T408, T414): "" on a default card, else e.g. "Gemini · Medium",
+ *  "Codex · Astra 6.3 · Medium" (T645), "Opus · High", or "Claude". */
 export function pickTag(t: Pick<Todo, 'agent' | 'model' | 'effort'>): string {
   const isAgy = t.agent === 'agy';
   const model = t.model?.trim() || '';
   const effort = t.effort;
   if (!t.agent && !model && !effort) return '';
-  const modelText = isAgy
+  const modelText = t.agent === 'codex'
+    ? (model ? `Codex · ${MODEL_LABEL[model] ?? model}` : 'Codex')
+    : isAgy
     ? (model ? (MODEL_LABEL[model] ?? model) : 'Gemini')
     : (model ? (MODEL_LABEL[model.toLowerCase()] ?? model) : 'Claude');
   const effortText = effort ? (EFFORT_LABEL[effort] ?? effort) : '';
   return effortText ? `${modelText} · ${effortText}` : modelText;
 }
 
-/** Normalize a Claude model string (e.g. "opus", "claude-opus-4-6") to its picker id, or "" for default. */
-function normalizeClaudeModel(raw: string): string {
-  const s = raw.trim().toLowerCase();
-  if (!s) return '';
-  if (s === 'opus' || s.includes('opus')) return 'opus';
-  if (s === 'sonnet' || s.includes('sonnet')) return 'sonnet';
-  if (s === 'haiku' || s.includes('haiku')) return 'haiku';
-  if (s === 'fable' || s.includes('fable')) return 'fable';
-  return raw.trim();
+// Display only. Match the launcher and PoolSettings, including the Codex PM
+// fallback. The worker chooses its own model and effort when the card starts.
+export function defaultTaskPick(pm?: PmVitals | null, pmConfig?: PmConfig, workerHarness: WorkerHarness = 'pm') {
+  const match = (pm?.harness ?? pmConfig?.harness) === 'agy' ? 'agy' : 'claude';
+  return { agent: workerHarness === 'pm' ? match : workerHarness } as const;
 }
 
-/** Default New task pick derived from the PM's active/configured harness, model, and effort (T414).
- *  Falls back to `{}` (Claude · Default) when PM is Claude default or Codex. */
-export function defaultTaskPick(pm?: PmVitals | null, pmConfig?: PmConfig): TaskPick {
-  const harness = pm?.harness ?? pmConfig?.harness ?? 'claude';
-  if (harness === 'codex') return {};
-  const cfgMatches = !pm?.harness || !pmConfig?.harness || pm.harness === pmConfig.harness;
-  if (harness === 'agy') {
-    const rawModel = (pm?.model || (cfgMatches ? pmConfig?.model : '') || '').trim();
-    let model = 'gemini-4-neon';
-    let parsedEffort: Effort | undefined;
-    if (rawModel) {
-      let matched = false;
-      for (const gm of GEMINI_MODELS) {
-        if (rawModel === gm.id) {
-          model = gm.id;
-          matched = true;
-          break;
-        }
-        if (rawModel.startsWith(gm.id + '-')) {
-          const suffix = rawModel.slice(gm.id.length + 1);
-          if (gm.efforts.includes(suffix as Effort)) {
-            model = gm.id;
-            parsedEffort = suffix as Effort;
-            matched = true;
-            break;
-          }
-        }
-      }
-      if (!matched) model = rawModel;
-    }
-    const gm = GEMINI_MODELS.find(m => m.id === model);
-    const candidateEffort = parsedEffort ?? (cfgMatches ? pmConfig?.effort : undefined);
-    const effort: Effort =
-      candidateEffort && EFFORT_SET.has(candidateEffort) && candidateEffort !== 'max' && (!gm || gm.efforts.includes(candidateEffort))
-        ? candidateEffort
-        : 'medium';
-    return { agent: 'agy', model, effort };
-  }
-  const rawModel = ((cfgMatches ? pmConfig?.model : '') || pm?.model || '').trim();
-  // never Fable by default (T590): the server stamps a Task's model as the designer's own pick, so Fable comes only
-  // from choosing it in the picker; a Fable PM's Task starts at Claude · Default
-  const inherited = normalizeClaudeModel(rawModel);
-  const model = inherited === 'fable' ? '' : inherited;
-  const candidateEffort = cfgMatches ? pmConfig?.effort : undefined;
-  const effort = candidateEffort && EFFORT_SET.has(candidateEffort) ? candidateEffort : undefined;
-  const out: TaskPick = {};
-  if (model) out.model = model;
-  if (effort) out.effort = effort;
-  return out;
-}
+const workerName = (agent: TaskPick['agent']) => isHeadless(agent) ? HEADLESS[agent].word : 'Claude';
 
 function parsePickDraft(raw: string): TaskPick {
   if (!raw) return {};
@@ -144,11 +108,12 @@ function parsePickDraft(raw: string): TaskPick {
     const o = JSON.parse(raw);
     if (!o || typeof o !== 'object') return {};
     const out: TaskPick = {};
-    if (o.agent === 'agy' || o.agent === 'claude') out.agent = o.agent;
+    if (o.agent === 'agy' || o.agent === 'codex' || o.agent === 'claude') out.agent = o.agent;
     if (typeof o.model === 'string' && o.model.trim()) out.model = o.model.trim();
     if (typeof o.effort === 'string' && EFFORT_SET.has(o.effort)) {
-      if (!(out.agent === 'agy' && o.effort === 'max')) out.effort = o.effort as Effort;
+      if (!(isHeadless(out.agent) && o.effort === 'max')) out.effort = o.effort as Effort;
     }
+    if (!out.agent && (out.model || out.effort)) out.agent = 'claude';
     return out;
   } catch {
     return {};
@@ -157,7 +122,7 @@ function parsePickDraft(raw: string): TaskPick {
 
 function serializePickDraft(p: TaskPick): string {
   const out: TaskPick = {};
-  if (p.agent === 'agy' || p.agent === 'claude') out.agent = p.agent;
+  if (p.agent === 'agy' || p.agent === 'codex' || p.agent === 'claude') out.agent = p.agent;
   if (p.model) out.model = p.model;
   if (p.effort) out.effort = p.effort;
   return JSON.stringify(out);
@@ -172,49 +137,52 @@ function ModelEffortPicker({
   id,
   pick,
   defaultAgent,
+  inherited,
+  harnesses,
   onChange,
   menuOpen,
 }: {
   id: string;
   pick: TaskPick;
-  defaultAgent?: 'claude' | 'agy';
+  defaultAgent: NonNullable<TaskPick['agent']>;
+  inherited: boolean;
+  harnesses?: Harnesses;
   onChange: (next: TaskPick) => void;
   menuOpen: boolean;
 }) {
   const [open, setOpen] = useState(false);
   useEffect(() => { if (!menuOpen) setOpen(false); }, [menuOpen]);
 
-  const isAgy = pick.agent === 'agy';
-  const activeModel = isAgy ? (pick.model || 'gemini-4-neon') : (pick.model || '');
-  const activeGemini = GEMINI_MODELS.find(m => m.id === activeModel) ?? GEMINI_MODELS[0];
+  // a headless agent's pick (Gemini on agy, Codex, T645): always a model of its own, at medium unless picked
+  const isAgy = isHeadless(pick.agent);
+  const section = isHeadless(pick.agent) ? HEADLESS[pick.agent] : null;
+  const activeModel = section ? (pick.model || section.models[0].id) : (pick.model || '');
+  const activeHeadless = section ? (section.models.find(m => m.id === activeModel) ?? section.models[0]) : GEMINI_MODELS[0];
   const efforts = isAgy ? GEMINI_EFFORTS : CLAUDE_EFFORTS;
-  const label = (!isAgy && !pick.model && !pick.effort) ? 'Claude · Default' : (pickTag(pick) || 'Claude · Default');
+  const label = inherited ? workerName(defaultAgent) + ' · Default' : pickTag(pick);
 
   const pickClaude = (modelId: string) => {
-    const explicitClaude = defaultAgent === 'agy';
-    if (isAgy && !modelId) { onChange(explicitClaude ? { agent: 'claude' } : {}); return; }
-    const next: TaskPick = {};
-    if (explicitClaude) next.agent = 'claude';
+    if (isAgy && !modelId) { onChange({ agent: 'claude' }); return; }
+    const next: TaskPick = { agent: 'claude' };
     if (modelId) next.model = modelId;
     if (pick.effort) next.effort = pick.effort;
     onChange(next);
   };
 
-  const pickGemini = (model: (typeof GEMINI_MODELS)[number]) => {
+  const pickHeadless = (agent: HeadlessAgent, model: { id: string; efforts: readonly Effort[] }) => {
     let effort: Effort = 'medium';
     if (pick.effort && model.efforts.includes(pick.effort)) effort = pick.effort;
     else if (isAgy && pick.effort === 'xhigh' && !model.efforts.includes('xhigh')) effort = 'high';
-    onChange({ agent: 'agy', model: model.id, effort });
+    onChange({ agent, model: model.id, effort });
   };
 
   const pickEffort = (effort: Effort) => {
-    if (isAgy) {
-      if (!activeGemini.efforts.includes(effort)) return;
-      onChange({ agent: 'agy', model: activeGemini.id, effort });
+    if (isHeadless(pick.agent)) {
+      if (!activeHeadless.efforts.includes(effort)) return;
+      onChange({ agent: pick.agent, model: activeHeadless.id, effort });
       return;
     }
-    const next: TaskPick = {};
-    if (pick.agent === 'claude') next.agent = 'claude';
+    const next: TaskPick = { agent: 'claude' };
     if (pick.model) next.model = pick.model;
     if (pick.effort !== effort) next.effort = effort;
     onChange(next);
@@ -251,21 +219,29 @@ function ModelEffortPicker({
       >
         <div className="space-y-3">
           <div className="space-y-2" role="group" aria-label="Model">
-            <div className="type-caption font-medium text-[var(--color-text-muted)]">Model</div>
+            <button type="button" className={
+              'type-label-sm flex w-full items-center justify-between rounded-[var(--radius-md)] px-2 py-1.5 ' +
+              (inherited ? 'bg-[var(--color-state-active)] font-semibold text-[var(--color-text-default)]' : 'hover:bg-[var(--color-state-hover)]')
+            }
+              aria-pressed={inherited} onClick={() => onChange({})} data-pick-inherit="">
+              Project default · {workerName(defaultAgent)}
+              {inherited && <Check size={14} aria-hidden />}
+            </button>
             <div className="space-y-1">
-              <div className="type-caption text-[var(--color-text-faint)]">Claude</div>
+              <div className="type-caption text-[var(--color-text-faint)]">Claude{harnesses?.claude === false && ' · Install Claude Code to use it'}</div>
               <div className="flex flex-col gap-0.5">
                 {CLAUDE_MODELS.map(m => {
-                  const selected = !isAgy && activeModel === m.id;
+                  const selected = !inherited && !isAgy && activeModel === m.id;
                   return (
                     <button
                       key={m.id || 'default'}
                       type="button"
                       aria-pressed={selected}
                       data-pick-model={m.id || 'default'}
+                      disabled={harnesses?.claude === false}
                       onClick={() => pickClaude(m.id)}
                       className={
-                        'type-label-sm flex w-full cursor-pointer items-center justify-between rounded-[var(--radius-md)] px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ' +
+                        'type-label-sm flex w-full disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer items-center justify-between rounded-[var(--radius-md)] px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ' +
                         (selected
                           ? 'bg-[var(--color-state-active)] font-semibold text-[var(--color-text-default)]'
                           : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-state-hover)] hover:text-[var(--color-text-default)]')
@@ -278,20 +254,22 @@ function ModelEffortPicker({
                 })}
               </div>
             </div>
-            <div className="space-y-1">
-              <div className="type-caption text-[var(--color-text-faint)]">Gemini</div>
+            {(Object.keys(HEADLESS) as HeadlessAgent[]).map(agent => (
+            <div key={agent} className="space-y-1" data-pick-agent={agent}>
+              <div className="type-caption text-[var(--color-text-faint)]">{HEADLESS[agent].word}{harnesses?.[agent] === false && ' · Install ' + agent + ' to use it'}</div>
               <div className="flex flex-col gap-0.5">
-                {GEMINI_MODELS.map(m => {
-                  const selected = isAgy && activeModel === m.id;
+                {HEADLESS[agent].models.map(m => {
+                  const selected = !inherited && pick.agent === agent && activeModel === m.id;
                   return (
                     <button
                       key={m.id}
                       type="button"
                       aria-pressed={selected}
                       data-pick-model={m.id}
-                      onClick={() => pickGemini(m)}
+                      disabled={harnesses?.[agent] === false}
+                      onClick={() => pickHeadless(agent, m)}
                       className={
-                        'type-label-sm flex w-full cursor-pointer items-center justify-between rounded-[var(--radius-md)] px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ' +
+                        'type-label-sm flex w-full disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer items-center justify-between rounded-[var(--radius-md)] px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ' +
                         (selected
                           ? 'bg-[var(--color-state-active)] font-semibold text-[var(--color-text-default)]'
                           : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-state-hover)] hover:text-[var(--color-text-default)]')
@@ -304,6 +282,7 @@ function ModelEffortPicker({
                 })}
               </div>
             </div>
+            ))}
           </div>
           <div className="space-y-1.5 border-t border-[var(--color-border-subtle)] pt-2.5" role="group" aria-label="Effort">
             <div className="flex items-center justify-between">
@@ -312,8 +291,8 @@ function ModelEffortPicker({
             </div>
             <div className="flex flex-wrap gap-1">
               {efforts.map(e => {
-                const disabled = isAgy && !activeGemini.efforts.includes(e.id);
-                const selected = !disabled && (isAgy ? (pick.effort ?? 'medium') === e.id : pick.effort === e.id);
+                const disabled = isAgy && !activeHeadless.efforts.includes(e.id);
+                const selected = !inherited && !disabled && (isAgy ? (pick.effort ?? 'medium') === e.id : pick.effort === e.id);
                 return (
                   <button
                     key={e.id}
@@ -321,7 +300,7 @@ function ModelEffortPicker({
                     disabled={disabled}
                     aria-pressed={selected}
                     data-pick-effort={e.id}
-                    title={disabled ? `Not available on ${activeGemini.label}` : undefined}
+                    title={disabled ? `Not available on ${activeHeadless.label}` : undefined}
                     onClick={() => pickEffort(e.id)}
                     className={
                       'type-label-sm h-7 rounded-[var(--radius-md)] px-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ' +
@@ -393,8 +372,8 @@ export type Preset = { text: string; n: number };
  * Task, the model and effort pick; under it, where it goes. Each tab's box stays mounted (hidden and inert off its tab,
  * so a paste goes to the one in view). Sent, the draft goes once it's in (a lost one stays, T173) and the window closes.
  */
-function AddPanel({ project, addTask, ask, feature, done, menuOpen, preset, pm, pmConfig }: {
-  project: string; addTask: Send; ask: Send; feature: Send; done: () => void; menuOpen: boolean; preset?: Preset; pm?: PmVitals | null; pmConfig?: PmConfig
+function AddPanel({ project, addTask, ask, feature, done, menuOpen, preset, pm, pmConfig, workerHarness, harnesses }: {
+  project: string; addTask: Send; ask: Send; feature: Send; done: () => void; menuOpen: boolean; preset?: Preset; pm?: PmVitals | null; pmConfig?: PmConfig; workerHarness?: WorkerHarness; harnesses?: Harnesses
 }) {
   const drafts: Record<Tab, ReturnType<typeof useTabDraft>> = {
     task: useTabDraft(project, 'add-task'),
@@ -405,8 +384,13 @@ function AddPanel({ project, addTask, ask, feature, done, menuOpen, preset, pm, 
   const [tabRaw, setTabRaw] = useDraft(project, 'add-tab');
   const tab: Tab = tabOf(tabRaw);
   const [pickRaw, setPickRaw, clearPick] = useDraft(project, 'add-task-pick');
-  const defaultPick = defaultTaskPick(pm, pmConfig);
-  const pick = pickRaw ? parsePickDraft(pickRaw) : defaultPick;
+  const defaultPick = defaultTaskPick(pm, pmConfig, workerHarness);
+  const draftPick = parsePickDraft(pickRaw);
+  const inherited = !hasPick(draftPick);
+  const pick = inherited ? defaultPick : draftPick;
+  const unavailable = pick.agent && harnesses?.[pick.agent] === false
+    ? workerName(pick.agent) + ' is unavailable. Install ' + (pick.agent === 'claude' ? 'Claude Code' : pick.agent) + ' or choose another worker.'
+    : '';
   // what's on screen now, for a lost send's reply (T498)
   const latest = useRef({ drafts, pickRaw });
   latest.current = { drafts, pickRaw };
@@ -452,9 +436,9 @@ function AddPanel({ project, addTask, ask, feature, done, menuOpen, preset, pm, 
   const submit = (t: Tab) => {
     const d = drafts[t];
     const text = d.text.trim();
-    if (!text || !fits(text) || busy[t]) return;
+    if (!text || !fits(text) || busy[t] || (t === 'task' && unavailable)) return;
     const images = d.images;
-    const sending = t === 'task' ? addTask(text, images, hasPick(pick) ? pick : undefined) : t === 'feature' ? feature(text, images) : ask(text, images);
+    const sending = t === 'task' ? addTask(text, images, inherited ? undefined : draftPick) : t === 'feature' ? feature(text, images) : ask(text, images);
     // gone at once (T498): a clear on the reply wiped a next draft begun meanwhile, its image too. A lost send (T173)
     // comes back, its pick too unless a new one was made; into a tab with a new draft, its words go above that
     // draft's and its images join them within the cap (what you typed is kept: connection.ts lostLine)
@@ -483,7 +467,7 @@ function AddPanel({ project, addTask, ask, feature, done, menuOpen, preset, pm, 
       {TABS.map(t => {
         const d = drafts[t.id], here = t.id === tab;
         const note = NOTE[t.id];
-        const error = capError(d.text, t.noun);
+        const error = capError(d.text, t.noun) || (t.id === 'task' ? unavailable : '');
         return (
           <div key={t.id} className="flex flex-col gap-sm" data-add-form={t.id} hidden={!here} inert={!here || undefined}>
             <ChatInput id={t.draft + '-text'} aria-label={t.label} placeholder={t.placeholder} submitLabel={t.verb} data-add-input=""
@@ -492,7 +476,7 @@ function AddPanel({ project, addTask, ask, feature, done, menuOpen, preset, pm, 
             <div className="flex flex-wrap items-start justify-between gap-2xs">
               <ImageField images={d.images} onImages={d.setImages} onBusy={busyOn(t.id)} holds={FIELD_HOLDS[t.id]} recordings={t.id === 'task'} />
               {t.id === 'task' && (
-                <ModelEffortPicker id={t.draft + '-pick'} pick={pick} defaultAgent={defaultPick.agent} onChange={p => setPickRaw(serializePickDraft(p))} menuOpen={menuOpen} />
+                <ModelEffortPicker id={t.draft + '-pick'} pick={pick} defaultAgent={defaultPick.agent} inherited={inherited} harnesses={harnesses} onChange={p => hasPick(p) ? setPickRaw(serializePickDraft(p)) : clearPick()} menuOpen={menuOpen} />
               )}
             </div>
           </div>
@@ -508,7 +492,7 @@ const FIELD_HOLDS: Record<Tab, string> = { task: 'A task', question: 'A question
  *  opens on a list (it has no single-panel mode: a design-system gap), so the window is its one item, pressed as the
  *  panel comes up, and that item's back row is hidden (board.css). `project` keys the drafts (another project's board
  *  closes it; its drafts are its own). `preset` (T400) opens it on Task with the text added to its draft. */
-export function AddMenu({ project, addTask, ask, preset, pm, pmConfig }: { project: string; addTask: Send; ask: Send; preset?: Preset; pm?: PmVitals | null; pmConfig?: PmConfig }) {
+export function AddMenu({ project, addTask, ask, preset, pm, pmConfig, workerHarness, harnesses }: { project: string; addTask: Send; ask: Send; preset?: Preset; pm?: PmVitals | null; pmConfig?: PmConfig; workerHarness?: WorkerHarness; harnesses?: Harnesses }) {
   const [open, setOpenRaw] = useState(false);
   // Feature (T643): sent as New's message is (the brainstorm action); the window closes at once, so it's here, mounted
   // all along, that waits for the board to have the feature this send started (IdeaChat's madeBy, T558) and then shows
@@ -551,7 +535,7 @@ export function AddMenu({ project, addTask, ask, preset, pm, pmConfig }: { proje
   }, [preset]); // eslint-disable-line react-hooks/exhaustive-deps
   const done = () => setOpen(false);
   const items: FabMenuItem[] = [
-    { id: 'add', label: 'Add', icon: TaskIcon, content: <AddPanel key={project} project={project} addTask={addTask} ask={ask} feature={feature} done={done} menuOpen={open} preset={preset} pm={pm} pmConfig={pmConfig} /> },
+    { id: 'add', label: 'Add', icon: TaskIcon, content: <AddPanel key={project} project={project} addTask={addTask} ask={ask} feature={feature} done={done} menuOpen={open} preset={preset} pm={pm} pmConfig={pmConfig} workerHarness={workerHarness} harnesses={harnesses} /> },
   ];
   return <FabMenu items={items} label="Add" glyph="plus" width="28rem" fill={FILL} fillText={FILL_TEXT} openFill openScheme="light" open={open} onOpenChange={setOpen} />;
 }

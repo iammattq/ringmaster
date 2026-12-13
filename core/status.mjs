@@ -106,6 +106,14 @@ export function setPark(board, key, why, pool, on = "", t = new Date().toISOStri
   return true;
 }
 
+/** An earlier tick's silence alarm can outlive the decision to park (T688). Keep permission prompts. */
+export function parkedSilence(board, run) {
+  return (board.people ?? []).some(p => {
+    const name = String(p.who).split(" ")[0];
+    return typeof p.park === "string" && p.park && run.id === `W-${name}` && run.title?.startsWith(`${name} silent `);
+  });
+}
+
 /** A park's words, split on anything but letters, digits, "-" and "_" (ids like D-T112drawer). */
 const parkWords = park => String(park ?? "").split(/[^A-Za-z0-9_-]+/).map(w => w.replace(/^-+|-+$/g, "")).filter(Boolean);
 
@@ -125,10 +133,10 @@ export const PARK_LONG_MIN = 60;
 /**
  * The long parks (T628): { "<who> <parkSince>": "alarm: <who> parked <n>m: <why>: …" } for each person on `board` whose
  * park began PARK_LONG_MIN or more minutes before `now`, keyed by its start so each park rings once. Not a park with no
- * start (one from before T628), nor one whose card waits on the designer: `designer(codes)` true for its codes (its
+ * start, nor one whose card waits for landing or the designer: `designer(codes)` true for its codes (its
  * `now`'s leading codes and its branch's, `branchOf(who)`), nor one whose words name an open designer item (`open`, ids).
  */
-export function longParks(board, { now = Date.now(), designer = () => false, branchOf = () => "", branchCodes = () => [], open = new Set() } = {}) {
+export function longParks(board, { now = Date.now(), landing = new Set(), designer = () => false, branchOf = () => "", branchCodes = () => [], open = new Set() } = {}) {
   const out = {};
   for (const p of board?.people ?? []) {
     const park = typeof p.park === "string" ? p.park.trim() : "";
@@ -136,7 +144,7 @@ export function longParks(board, { now = Date.now(), designer = () => false, bra
     if (!park || !Number.isFinite(at) || now - at < PARK_LONG_MIN * 60_000) continue;
     const who = String(p.who).split(" ")[0];
     const codes = [...new Set([...leadingCodes(p.now ?? ""), ...branchCodes(branchOf(who))])];
-    if (codes.length && designer(codes)) continue;
+    if (codes.length && (codes.some(c => landing.has(c)) || designer(codes))) continue;
     // a park naming an open designer item ("waiting on your pick, D-foo") waits on the designer too
     if (parkWords(park).some(w => open.has(w))) continue;
     out[`${who} ${p.parkSince}`] = `alarm: ${who} parked ${Math.floor((now - at) / 60_000)}m: ${park}: is it still waiting on that? Unpark it (ringmaster status --park ${who} "") or give it its next step`;

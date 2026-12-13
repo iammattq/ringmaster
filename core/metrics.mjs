@@ -741,7 +741,7 @@ export function snapshot(w, src) {
   const incidents = src.events.filter(e => e.kind === "incident" && inWindow(w, e.at));
   // a repair is a breakage only when it fixes a card merged in the BREAK_DAYS before (T375); the rest are old fixes
   const breakages = {};
-  for (const area of ["harness", "board"]) {
+  for (const area of AREAS) {
     const rs = repairs.filter(r => r.area === area), is = incidents.filter(i => i.area === area);
     const breaks = rs.filter(r => isBreak(r, src));
     breakages[area] = {
@@ -818,7 +818,8 @@ export function snapshot(w, src) {
     usd: per("usd", pm?.usd ?? null, members?.usd ?? null),
     minutes: per("minutes", minutes),
     // v 2: a repair counts only as a breakage (isBreak), incidents as before
-    breakages: per("breakages", b.harness.breaks, b.harness.incidents, b.board.breaks, b.board.incidents),
+    // T652: the project's own code's (a game's) counts with the other two
+    breakages: per("breakages", ...AREAS.flatMap(a => [b[a].breaks, b[a].incidents])),
     answered: per("answered", answered),
     refusals: per("refusals", refusals.pm?.total ?? null, refusals.member?.total ?? null),
     sendBacks: per("sendBacks", backCount),
@@ -944,6 +945,10 @@ export function categoryRows(s) {
     .map(([name, c]) => `${name}: ${n(c.merged)} merged, ${n(c.answered)} answers, ${n(c.minutes)} min, ${n(c.repairs)} repairs`);
 }
 
+/** The areas a snapshot's breakages show (T652): harness and board always, project only when it has a repair, an
+ *  incident or an item (a project with no fixes of its own, or a snapshot from before it, shows none). */
+export const shownAreas = (b) => AREAS.filter(a => a !== "project" || !!(b?.[a] && (b[a].repairs || b[a].incidents || b[a].items?.length)));
+
 /** A v 2 snapshot's T376 rows for `metrics show`: refusals, send-backs by why, check time, card time, sessions,
  *  breakages and incidents by type. None from an older one. */
 export function t376Rows(s) {
@@ -957,7 +962,7 @@ export function t376Rows(s) {
     `checks: ${c ? `${c.runs} runs, ${c.red} red, ${c.rerunPasses} rerun-passes, ${c.runMin} min running, ${c.waitMin} min waiting` : "n/a"}; ${n(pc.checkMin)} min/card`,
     `card time: ${s.cardTime ? `median ${s.cardTime.medianHours} h over ${s.cardTime.of} cards` : "n/a"}`,
     `run items: ${n(s.you?.runItems)}; PM replies ${n(pc.pmReplies)}/card; sessions ended with no done ${n(s.sessions?.undone)}`,
-    `breakages: harness ${n(b?.harness?.breaks)}, board ${n(b?.board?.breaks)}; old fixes apart: harness ${n(b?.harness?.oldFixes)}, board ${n(b?.board?.oldFixes)}`,
+    `breakages: ${shownAreas(b).map(a => `${a} ${n(b?.[a]?.breaks)}`).join(", ")}; old fixes apart: ${shownAreas(b).map(a => `${a} ${n(b?.[a]?.oldFixes)}`).join(", ")}`,
     `incidents: ${s.incidents ? Object.entries(s.incidents).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(", ") || "none" : "n/a"}`,
     `status questions: ${s.questions ? `${s.questions.status} of ${s.questions.tagged}` : "n/a"}; ${n(pc.statusQuestions)}/card`,
     `alarms waved off: ${s.alarms ? Object.entries(s.alarms).map(([k, a]) => `${k} ${Math.round(a.wavedOff * 100)}% of ${a.ended}`).join(", ") || "none ended" : "n/a"}`,
@@ -1332,9 +1337,9 @@ const line = (s) => {
   const n = (x) => (x === null || x === undefined ? "null" : x);
   return `${s.version}: ${s.cards.merged} merged (${n(s.cards.feature)} feature, ${n(s.cards.fix)} fix), first pass ${n(s.cards.firstPass)}, size ${n(s.cards.sizeMedian)}`
     + ` · you ${n(s.you.answered)} answers (${n(s.you.needsWork)} Needs work), ${n(s.you.minutes)} min`
-    + ` · repairs ${n(s.breakages.harness.repairs)} harness, ${n(s.breakages.board.repairs)} board`
-    + (s.v >= 2 ? ` (breakages ${n(s.breakages.harness.breaks)}, ${n(s.breakages.board.breaks)})` : "")
-    + ` · incidents ${n(s.breakages.harness.incidents)}, ${n(s.breakages.board.incidents)}`
+    + ` · repairs ${shownAreas(s.breakages).map(a => `${n(s.breakages[a].repairs)} ${a}`).join(", ")}`
+    + (s.v >= 2 ? ` (breakages ${shownAreas(s.breakages).map(a => n(s.breakages[a].breaks)).join(", ")})` : "")
+    + ` · incidents ${shownAreas(s.breakages).map(a => n(s.breakages[a].incidents)).join(", ")}`
     + ` · PM ${money(s.cost.pm?.usd)}, members ${money(s.cost.members?.usd)}, ${money(s.perCard.usd)}/card`
     + ` · suite ${s.suite?.avgSecs == null ? "null" : `${s.suite.avgSecs}s (${s.suite.runs} runs)`}`
     + (s.v >= 2 ? ` · refusals ${n(s.perCard.refusals)}/card, send-backs ${n(s.perCard.sendBacks)}/card, checks ${n(s.perCard.checkMin)} min/card, card time ${n(s.cardTime?.medianHours)} h` : "")

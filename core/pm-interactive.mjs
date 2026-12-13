@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HANDOFF, HARNESS, PROJECT, QUEUE, STATE, projectPaths } from "./paths.mjs";
 import { bellFile } from "./board/actions.mjs";
+import { attachmentLines } from "./asker.mjs";
 import { BEAT_MS } from "./doorbell-check.mjs";
 import { pmFile, readRestart } from "./pm-restart.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
@@ -35,7 +36,9 @@ export function formatBellLine(b, items = {}) {
       const rec = info?.rec ? `your rec: ${info.rec}` : "";
       const about = [title, rec].filter(Boolean).join("; ");
       const ended = typeof b.withdrew === "string" ? ` Its decide ${b.withdrew} was withdrawn with it.` : "";
-      const imgs = Array.isArray(b.images) && b.images.length ? `\nImages: ${b.images.join(", ")}` : "";
+      // a pasted text (T654) on its own line, as bell.ts says it
+      const all = Array.isArray(b.images) ? b.images : [], texts = all.filter(i => /\.(txt|md)$/i.test(i)), stills = all.filter(i => !texts.includes(i));
+      const imgs = (stills.length ? `\nImages: ${stills.join(", ")}` : "") + (texts.length ? `\nPasted text (the designer's words, read it whole): ${texts.join(", ")}` : "");
       return `The designer answered ${b.id}${about ? ` (${about})` : ""} on the board: "${txt}".${ended} Act on it, then clear it with ringmaster answer ${b.id}.${imgs}`;
     }
     case "next": return `Queued by the designer: ${b.text ?? ""}`;
@@ -57,7 +60,7 @@ export function formatBellLine(b, items = {}) {
     case "held-merge": return String(b.text ?? "").trim();
     case "run-verify-failed": return `The designer's Done on a run item didn't check out: ${String(b.text ?? "").trim()}.`;
     case "study": return `The designer sent the study "${b.title || b.name}" back for round ${b.round}: "${String(b.text ?? "").trim()}".`;
-    case "question": return `Board question ${b.id}: ${String(b.text ?? "").trim()}`;
+    case "question": return `Board question ${b.id}: ${String(b.text ?? "").trim()}${attachmentLines(b.images)}`;
     case "dismiss": return "";
     default: return `Board event (${b.kind}): ${b.id ?? ""} ${b.text ?? ""}`.trim();
   }

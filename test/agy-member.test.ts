@@ -210,7 +210,7 @@ describe("ringmaster team with AGENT=agy", () => {
   it("refuses an agy member outside a slot, with WAIT, or an agent it doesn't know", () => {
     expect(team("lev", { AGENT: "agy" }).stderr).toMatch(/AGENT=agy runs only in a slot/);
     expect(team("eng1", { AGENT: "agy", WAIT: "1" }).stderr).toMatch(/no WAIT/);
-    expect(team("eng1", { AGENT: "codex" }).stderr).toMatch(/AGENT=codex isn't an agent here/);
+    expect(team("eng1", { AGENT: "gpt" }).stderr).toMatch(/AGENT=gpt isn't an agent here/);
   });
 
   it("a plain reply resumes an agy member only while it has a question or blocker open on that branch; --back as before", () => {
@@ -235,6 +235,14 @@ describe("ringmaster team with AGENT=agy", () => {
     r = reply("eng1", "and another thing");
     expect([r.status, r.stdout]).toEqual([0, expect.stringContaining("not resumed: eng1 runs on agy and has no question or blocker open on feature/t236-y")]);
     expect(assigned()).toBeNull();
+    // A designer stop also resumes the exited worker on its open question.
+    say1({ kind: "question", text: "which section?", branch: rec.branch });
+    const words = "Stop editing the README.";
+    r = reply("--stop", "eng1", words);
+    expect(r.status, r.stderr).toBe(0);
+    a = assigned()!;
+    expect(a).toContain(rec.session);
+    expect(a.at(-1)).toContain(words);
     // a blocker on another branch: not this card's; --branch names it, and its own conversation resumes
     say1({ kind: "blocked", text: "the PC is down", branch: "feature/t230-z" });
     r = reply("--branch", "feature/t230-z", "eng1", "it's up");

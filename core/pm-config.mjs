@@ -9,7 +9,7 @@
 // CLI:
 //   node core/pm-config.mjs get [--data <dir>]       print JSON { harness, model?, effort? }
 //   node core/pm-config.mjs harnesses                print JSON { claude: bool, agy: bool }
-//   node core/pm-config.mjs worker-harness [--data <dir>] [--pm <harness>] [--tsv]
+//   node core/pm-config.mjs worker-harness [--data <dir>] [--pm <harness>] [--card <agent>] [--picked] [--tsv]
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -18,7 +18,7 @@ import { DATA } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 
 export const PM_HARNESSES = ["claude", "agy", "codex"];
-export const WORKER_HARNESSES = ["pm", "claude", "agy"];
+export const WORKER_HARNESSES = ["pm", "claude", "agy", "codex"];
 export const PM_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const PM_AGY_EFFORTS = ["low", "medium", "high", "xhigh"];
 const CLAUDE_MODEL_RE = /^(opus|sonnet|haiku|fable|claude-)/i;
@@ -79,13 +79,13 @@ export function savePmConfig(dataDir, config) {
   return parsed;
 }
 
-/** Validates and normalizes the default worker harness setting (`"pm"` / omitted = match PM, `"claude"`, `"agy"`). */
+/** Validates and normalizes the default worker harness setting (`"pm"` / omitted = match PM, `"claude"`, `"agy"`, `"codex"`). */
 export function parseWorkerHarness(raw) {
   if (raw === undefined || raw === null || raw === "") return { workerHarness: "pm" };
   if (typeof raw !== "string") return { error: `unknown worker harness ${JSON.stringify(raw)} (expected ${WORKER_HARNESSES.join(", ")})` };
   const h = raw.trim().toLowerCase();
   if (!h || h === "pm") return { workerHarness: "pm" };
-  if (h === "claude" || h === "agy") return { workerHarness: h };
+  if (h === "claude" || h === "agy" || h === "codex") return { workerHarness: h };
   return { error: `unknown worker harness ${JSON.stringify(raw)} (expected ${WORKER_HARNESSES.join(", ")})` };
 }
 
@@ -107,13 +107,19 @@ export function saveWorkerHarness(dataDir, harness) {
 }
 
 /**
- * Resolves the default worker agent (`"claude"` | `"agy"`) from project `settings.json` `workerHarness`
+ * Resolves a fresh card first, then the default worker agent (`"claude"` | `"agy"` | `"codex"`) from project `settings.json` `workerHarness`
  * and the PM harness (`pmHarness` env override, else `pmConfigOf(dataDir, machine).harness`).
- * Codex PM maps to `"claude"` (workers run on `claude` or `agy`).
+ * Codex PM still maps to `"claude"`: a Codex worker (T645) is the setting's or a card's pick, never matched from the PM.
  */
-export function resolveWorkerHarness({ dataDir = DATA, pmHarness = "", machine = readMachine() } = {}) {
+export function resolveWorkerHarness({ dataDir = DATA, pmHarness = "", machine = readMachine(), cardAgent = "", cardPick = false } = {}) {
   const workerHarness = workerHarnessOf(dataDir);
-  if (workerHarness === "claude" || workerHarness === "agy") {
+  // parsePick accepts only Claude models without an agent. Older picker drafts
+  // and CLI cards can also specify just Claude effort.
+  if (cardAgent || cardPick) {
+    if (cardAgent && !["claude", "agy", "codex"].includes(cardAgent)) throw new Error("Unknown worker on the card. Set its agent to claude, agy or codex.");
+    return { workerHarness, agent: cardAgent || "claude", source: "card" };
+  }
+  if (workerHarness !== "pm") {
     return { workerHarness, agent: workerHarness, source: "setting" };
   }
   const pm = (String(pmHarness || "").trim().toLowerCase()) || pmConfigOf(dataDir, machine).harness;
@@ -140,7 +146,7 @@ export function augmentedPath(extraPath = "", basePath = process.env.PATH || "",
 /** Checks whether a CLI binary is runnable on the augmented PATH. */
 function hasBin(bin, extraPath = "") {
   if (!bin) return false;
-  const r = spawnSync("sh", ["-c", 'command -v "$1" >/dev/null 2>&1', "--", bin], {
+  const r = spawnSync("bash", ["-c", 'type -P -- "$1" >/dev/null 2>&1', "--", bin], {
     encoding: "utf8",
     timeout: 3000,
     env: { ...process.env, PATH: augmentedPath(extraPath) },
@@ -175,6 +181,8 @@ if (isMain(import.meta.url)) {
     const i = rest.indexOf("--data");
     const dataDir = i >= 0 && rest[i + 1] ? rest[i + 1] : DATA;
     console.log(JSON.stringify(pmConfigOf(dataDir)));
+  } else if (cmd === "harness-path") {
+    console.log(augmentedPath());
   } else if (cmd === "harnesses") {
     console.log(JSON.stringify(detectHarnesses({ fresh: true })));
   } else if (cmd === "worker-harness") {
@@ -182,11 +190,14 @@ if (isMain(import.meta.url)) {
     const dataDir = di >= 0 && rest[di + 1] ? rest[di + 1] : DATA;
     const pi = rest.indexOf("--pm");
     const pmHarness = pi >= 0 && rest[pi + 1] ? rest[pi + 1] : "";
-    const res = resolveWorkerHarness({ dataDir, pmHarness });
+    const ci = rest.indexOf("--card");
+    let res;
+    try { res = resolveWorkerHarness({ dataDir, pmHarness, cardAgent: ci < 0 ? "" : rest[ci + 1], cardPick: rest.includes("--picked") }); }
+    catch (error) { console.error(error.message); process.exit(2); }
     if (rest.includes("--tsv")) console.log(`${res.agent}\t${res.source}`);
     else console.log(JSON.stringify(res));
   } else {
-    console.error("usage: pm-config.mjs get [--data <dir>] | harnesses | worker-harness [--data <dir>] [--pm <harness>] [--tsv]");
+    console.error("usage: pm-config.mjs get [--data <dir>] | harnesses | worker-harness [--data <dir>] [--pm <harness>] [--card <agent>] [--picked] [--tsv]");
     process.exit(2);
   }
 }

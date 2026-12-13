@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // T61: the release warning's two actions on the sample preview (dist-sample), at 1440 and 402, dark and light.
-//   ?unreleased=12  the dialog has Prep next release and Not now; Prep says it asked (dialog line, Prep disabled) and
-//                   the card's line reads "Asked the PM to prep v0.4.0"; Not now still hides it
-//   ?unreleased=22  past 20, nothing ready: Prep and Not now (T197: always dismissable)
-//   ?unreleased=23  past 20, v0.4.0 ready: no Prep (its Cut item is in Your work), only Not now
+//   ?unreleased=12  the dialog has Prep next release and Dismiss; Prep says it asked (dialog line, Prep disabled) and
+//                   the card's line reads "Asked the PM to prep v0.4.0"; Dismiss still hides it
+//   ?unreleased=22  past 20, nothing ready: Prep and Dismiss (T197: always dismissable)
+//   ?unreleased=23  past 20, v0.4.0 ready: no Prep (its Cut item is in Your work), only Dismiss
 // Shots into <out>/<name>-<label>-<mode>.png; PASS/FAIL per check into <out>/results.txt; exits non-zero on a FAIL.
 // Run by t61-pc.sh on the PC (browsers never run on the laptop).
 import { chromium } from 'playwright-core';
@@ -41,46 +41,46 @@ try {
       const stack = p.locator(`[data-stack="${phone ? 'pile' : 'row'}"]`);
       const warning = () => stack.locator('[data-stack-card="alarm-W-release"]').first();
       const dlg = p.getByRole('dialog');
-      const buttons = async () => dlg.getByRole('button').evaluateAll(bs => bs.filter(x => /^(Prep next release|Not now)$/.test(x.textContent.trim())).map(x => x.textContent.trim() + (x.disabled ? ' (disabled)' : '')));
+      const buttons = async () => dlg.getByRole('button').evaluateAll(bs => bs.filter(x => /^(Prep next release|Dismiss)$/.test(x.textContent.trim())).map(x => x.textContent.trim() + (x.disabled ? ' (disabled)' : '')));
       // the dialog's actions fit its width (no button clipped or wider than the sheet)
-      const fits = async () => dlg.evaluate(d => { const r = d.getBoundingClientRect(); return [...d.querySelectorAll('button')].filter(x => /^(Prep next release|Not now)$/.test(x.textContent.trim())).every(x => { const q = x.getBoundingClientRect(); return q.left >= r.left - 0.5 && q.right <= r.right + 0.5; }); });
+      const fits = async () => dlg.evaluate(d => { const r = d.getBoundingClientRect(); return [...d.querySelectorAll('button')].filter(x => /^(Prep next release|Dismiss)$/.test(x.textContent.trim())).every(x => { const q = x.getBoundingClientRect(); return q.left >= r.left - 0.5 && q.right <= r.right + 0.5; }); });
 
-      // ---- 12: both actions; Prep asks; Not now still hides ----
+      // ---- 12: both actions; Prep asks; Dismiss still hides ----
       await open('unreleased=12');
       await tap(warning().locator('[data-card-title]').first());
-      check('at 12 the dialog has Prep next release and Not now', (await buttons()).join() === 'Prep next release,Not now', await buttons());
+      check('at 12 the dialog has Prep next release and Dismiss', (await buttons()).join() === 'Prep next release,Dismiss', await buttons());
       check('…they fit the dialog', await fits());
       await p.screenshot({ path: shot('warning-12-open') });
       await tap(dlg.getByRole('button', { name: 'Prep next release' }));
       const asked = await dlg.locator('[data-prep-asked]').innerText().catch(() => '');
       check('Prep says it asked, in the dialog', /^Asked the PM to prep v0\.4\.0: "Cut v0\.4\.0" comes to Your work when it's ready\.$/.test(asked), asked);
-      check('…and Prep is disabled, Not now still there', (await buttons()).join() === 'Prep next release (disabled),Not now', await buttons());
+      check('…and Prep is disabled, Dismiss still there', (await buttons()).join() === 'Prep next release (disabled),Dismiss', await buttons());
       await p.screenshot({ path: shot('warning-12-asked') });
       await p.keyboard.press('Escape'); await pause(900); await settled(p);
       const line = await warning().locator('[data-prep-asked]').innerText().catch(() => '');
       check('the card reads "Asked the PM to prep v0.4.0"', line === 'Asked the PM to prep v0.4.0', line);
       await warning().screenshot({ path: shot('warning-12-asked-card') });
       await tap(warning().locator('[data-card-title]').first());
-      await dlg.getByRole('button', { name: 'Not now' }).click(); await pause(1200); await settled(p);
-      check('Not now still hides it', (await stack.locator('[data-stack-card="alarm-W-release"]').count()) === 0);
+      await dlg.getByRole('button', { name: 'Dismiss' }).click(); await pause(1200); await settled(p);
+      check('Dismiss still hides it', (await stack.locator('[data-stack-card="alarm-W-release"]').count()) === 0);
 
-      // ---- 22: past 20, nothing ready: Prep and Not now (T197) ----
+      // ---- 22: past 20, nothing ready: Prep and Dismiss (T197) ----
       await open('unreleased=22');
       await tap(warning().locator('[data-card-title]').first());
       const t22 = await dlg.innerText();
-      check('at 22 Prep and Not now show', (await buttons()).join() === 'Prep next release,Not now', await buttons());
+      check('at 22 Prep and Dismiss show', (await buttons()).join() === 'Prep next release,Dismiss', await buttons());
       check('…with no "past 20" note', !/Past 20/.test(t22), t22);
       await p.screenshot({ path: shot('warning-22-open') });
       await tap(dlg.getByRole('button', { name: 'Prep next release' }));
-      check('…and Prep asks past 20 too', (await buttons()).join() === 'Prep next release (disabled),Not now' && (await dlg.locator('[data-prep-asked]').count()) === 1, await buttons());
+      check('…and Prep asks past 20 too', (await buttons()).join() === 'Prep next release (disabled),Dismiss' && (await dlg.locator('[data-prep-asked]').count()) === 1, await buttons());
       await p.screenshot({ path: shot('warning-22-asked') });
       await p.keyboard.press('Escape'); await pause(900); await settled(p);
 
-      // ---- 23: past 20, v0.4.0 ready: no Prep, only Not now (T197) ----
+      // ---- 23: past 20, v0.4.0 ready: no Prep, only Dismiss (T197) ----
       await open('unreleased=23');
       await tap(warning().locator('[data-card-title]').first());
       const t23 = await dlg.innerText();
-      check('at 23 (v0.4.0 ready) only Not now shows; the warning points at the Cut item', (await buttons()).join() === 'Not now' && /"Cut v0\.4\.0" in Your work/.test(t23), { buttons: await buttons(), t23 });
+      check('at 23 (v0.4.0 ready) only Dismiss shows; the warning points at the Cut item', (await buttons()).join() === 'Dismiss' && /"Cut v0\.4\.0" in Your work/.test(t23), { buttons: await buttons(), t23 });
       await p.screenshot({ path: shot('warning-23-open') });
       await p.keyboard.press('Escape'); await pause(900);
 

@@ -127,6 +127,15 @@ describe("the edge", () => {
     await act(async () => ptr("pointermove", 700));
     expect(got).toHaveLength(3);
   });
+  it("a press focuses the edge, so the arrow keys work right after a click", async () => {
+    window.innerWidth = 1440;
+    const e = await draw(300, () => {});
+    e.setPointerCapture = () => {};
+    const ev = new MouseEvent("pointerdown", { clientX: 500, button: 0, bubbles: true });
+    Object.defineProperty(ev, "pointerId", { value: 1 });
+    await act(async () => { e.dispatchEvent(ev); });
+    expect(document.activeElement).toBe(e);
+  });
   it("capture lost mid-drag ends it at its last width; later moves do nothing", async () => {
     window.innerWidth = 1440;
     const got: [number, boolean | undefined][] = [];

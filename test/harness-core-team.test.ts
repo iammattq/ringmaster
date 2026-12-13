@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { ROOT, CORE, BIN, dir, repo, state, env, PM, data, write, read, config, git } from "./helpers/harness";
+import { ROOT, CORE, BIN, dir, repo, state, env, teamEnv, PM, data, write, read, config, git } from "./helpers/harness";
 
 describe("task briefs and the team", () => {
   beforeEach(() => {
@@ -78,7 +78,7 @@ describe("task briefs and the team", () => {
   it("team refuses a brief missing its required lines, before touching any worktree", () => {
     write(data("tasks/T2-x.md"), "# T2\n\nTarget: a.png\n\nDone = it works\n");
     git("add", "-A"); git("commit", "-q", "-m", "brief");
-    const r = spawnSync(BIN, ["team", "engx", "feature/x", ".ringmaster/tasks/T2-x.md"], { env: env(), encoding: "utf8" });
+    const r = spawnSync(BIN, ["team", "engx", "feature/x", ".ringmaster/tasks/T2-x.md"], { env: teamEnv(), encoding: "utf8" });
     expect(r.stderr).toContain("missing Stop if: Settled:");
     expect(fs.existsSync(path.join(dir, "proj-team"))).toBe(false);
   });
@@ -93,7 +93,7 @@ describe("task briefs and the team", () => {
     write(term, `#!/bin/bash\n{ printf '%s\\n' "$PWD" "$@"; env | grep '^RINGMASTER_'; } > "${rec}.tmp" && mv "${rec}.tmp" "${rec}"\n`);
     fs.chmodSync(term, 0o755);
     write(dir + "/machine.json", { terminal: term });
-    const r = spawnSync(BIN, ["team", "lev", "feature/y", ".ringmaster/tasks/T3-y.md"], { env: env(PM), encoding: "utf8" });
+    const r = spawnSync(BIN, ["team", "lev", "feature/y", ".ringmaster/tasks/T3-y.md"], { env: teamEnv(PM), encoding: "utf8" });
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain(`Opened lev in ${dir}/proj-team/lev on feature/y`);
     const wt = dir + "/proj-team/lev";
@@ -122,7 +122,7 @@ describe("task briefs and the team", () => {
       fs.chmodSync(term, 0o755);
       write(dir + "/machine.json", { terminal: term });
     });
-    const team = (brief: string) => spawnSync(BIN, ["team", "lev", "feature/n", brief], { env: env(PM), encoding: "utf8" });
+    const team = (brief: string) => spawnSync(BIN, ["team", "lev", "feature/n", brief], { env: teamEnv(PM), encoding: "utf8" });
     const prompt = async () => {
       for (let i = 0; i < 50 && !fs.existsSync(rec); i++) await new Promise(res => setTimeout(res, 100));
       return fs.readFileSync(rec, "utf8");
@@ -456,7 +456,7 @@ describe("main guards", () => {
   it("every script's main guard compares real paths through isMain", () => {
     const raw = scripts.filter(([f, src]) => f !== "queue-lib.mjs" && /process\.argv\[1\][^\n]*import\.meta|import\.meta[^\n]*process\.argv\[1\]|import\.meta\.main/.test(src));
     expect(raw.map(([f]) => f)).toEqual([]);
-    expect(scripts.filter(([, src]) => /isMain\(import\.meta\.url\)/.test(src)).map(([f]) => f)).toEqual(["agy-member.mjs", "asker.mjs", "bench-later.mjs", "brief-checks.mjs", "card-chat.mjs", "checkin.mjs", "codex.mjs", "commit-hook.mjs", "concepts.mjs", "decisions.mjs", "doctor.mjs", "done.mjs", "experiments.mjs", "flaky.mjs", "frames.mjs", "heavy.mjs", "knowledge.mjs", "laptop.mjs", "launchd.mjs", "looks.mjs", "machine.mjs", "merge.mjs", "metrics.mjs", "page.mjs", "permission.mjs", "pm-agy.mjs", "pm-codex.mjs", "pm-config.mjs", "pm-restart.mjs", "pool.mjs", "pr.mjs", "pre-push.mjs", "previews.mjs", "proc.mjs", "release-scan.mjs", "release.mjs", "review-gate.mjs", "reviewed.mjs", "security-review.mjs", "self-review.mjs", "sessions.mjs", "show.mjs", "slots.mjs", "stamps.mjs", "stats.mjs", "status.mjs", "suite.mjs", "tiers.mjs", "tool-guard.mjs", "withdraw.mjs"]);
+    expect(scripts.filter(([, src]) => /isMain\(import\.meta\.url\)/.test(src)).map(([f]) => f)).toEqual(["agy-member.mjs", "asker.mjs", "bench-later.mjs", "brief-checks.mjs", "card-chat.mjs", "checkin.mjs", "codex-member.mjs", "codex.mjs", "commit-hook.mjs", "concepts.mjs", "decisions.mjs", "doctor.mjs", "done.mjs", "experiments.mjs", "flaky.mjs", "frames.mjs", "heavy.mjs", "knowledge.mjs", "laptop.mjs", "launchd.mjs", "looks.mjs", "machine.mjs", "merge.mjs", "metrics.mjs", "page.mjs", "permission.mjs", "pm-agy.mjs", "pm-codex.mjs", "pm-config.mjs", "pm-restart.mjs", "pool.mjs", "pr.mjs", "pre-push.mjs", "previews.mjs", "proc.mjs", "release-scan.mjs", "release.mjs", "review-gate.mjs", "reviewed.mjs", "security-review.mjs", "self-review.mjs", "sessions.mjs", "show.mjs", "slots.mjs", "stamps.mjs", "stats.mjs", "status.mjs", "suite.mjs", "tiers.mjs", "tool-guard.mjs", "withdraw.mjs"]);
   });
 
   it("guarded scripts run through a linked copy, as from HARNESS/current", () => {

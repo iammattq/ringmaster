@@ -13,6 +13,7 @@
 //                `codes`, at the branch's head now, and no send-back in its member's inbox since the PR reached that head
 //                (its suite's start there, else its opening) (T494). Its checks: running (the ones still to pass),
 //                passed, or failed (which)
+//   Landing      approved in held-merges.json, unless the queue sent it back (T691)
 //   For you      a decide or look item naming the code (in its id, title, question, what or blocks), or a look whose
 //                branch carries it (feature/t33-progression)
 //   Merged       a merge commit on main naming the code in its final parenthetical ("Merge t57-fold: … (T57, T56)")
@@ -34,7 +35,7 @@ import { stateFor } from "../paths.mjs";
 import { openItems } from "../queue-lib.mjs";
 import { REQUIRED } from "../publish.mjs";
 
-export const STAGES = ["queued", "briefed", "building", "review", "checks", "you", "merged"];
+export const STAGES = ["queued", "briefed", "building", "review", "checks", "you", "landing", "merged"];
 const CODE = String.raw`[A-Z]{1,4}\d+[a-z]?`;
 const word = (code) => new RegExp(String.raw`(^|[^A-Za-z0-9])${code}(?![A-Za-z0-9])`);
 const notTask = (id) => /^(D|F|Q)\d+$/.test(id);
@@ -149,6 +150,8 @@ export function checksOf(r) {
  *   queue: {decide?: object[], look?: object[]}, answers?: Record<string, unknown> (answered items drop out, T522),
  *   briefs: Record<string, string> | ((code: string) => string | null),
  *   merges: string[],
+ *   held?: {id?: string, codes?: string[], back?: object, waiting?: object}[],
+ *   landing?: {state?: string, cards?: string[], step?: string} | null,
  *   prs?: Record<string, {head?: string, codes?: string[], state?: string, opened?: string, suite?: object, checks?: object}>,
  *   heads?: (branch: string) => string | null,
  *   reviews?: Record<string, {round: number, at: string}[]> | ((code: string) => {round: number, at: string}[]),
@@ -205,6 +208,16 @@ export function progression(f) {
     return null;
   };
   const codes = new Set([...(f.next ?? []).map(x => x.id), ...(f.taken ?? []).map(x => x.id), ...Object.values(members).flat()].filter(Boolean));
+  const approved = new Map();
+  for (const h of f.held ?? []) {
+    if (!h || h.back) continue;
+    for (const id of Array.isArray(h.codes) && h.codes.length ? h.codes : [h.id]) {
+      if (cardCode({ id })) {
+        approved.set(id, h);
+        codes.add(id);
+      }
+    }
+  }
   const stages = {}, facts = {};
   for (const code of codes) {
     const led = ledBy(code);
@@ -225,6 +238,7 @@ export function progression(f) {
     if (back >= 0) stage = "building";
     const pr = stage === "review" ? prOf(code, by) : null;
     if (pr) stage = "checks";
+    if (approved.has(code)) stage = "landing";
     if (items.some(it => namesCode(it, code))) stage = "you";
     if ((f.merges ?? []).some(s => finalCodes(s).includes(code))) stage = "merged";
     const s = { stage };
@@ -239,6 +253,11 @@ export function progression(f) {
     }
     stages[code] = s;
     // what the card's status line reads (T510, core/board/status-line.mjs): the times and words behind its stage
+    if (stage === "landing") {
+      const running = f.landing?.state === "running" && f.landing.cards?.includes(code);
+      facts[code] = { waiting: approved.get(code).waiting, ...(running ? { running: f.landing.step || "whole suite" } : {}) };
+      continue;
+    }
     const fact = factsOf({ stage, code, by, led, bundle, ledBy, back, pr, items, decides: items.filter(x => x.kind === "Decide"), reviews: f.reviews });
     if (fact) facts[code] = fact;
   }
@@ -338,9 +357,9 @@ const headIn = (root) => (branch) => {
 
 /** Progression for a project: `p` from projectPaths, its board, queue, next and taken as read, and git (gitFor); its
  *  PRs from its state folder's prs.json (core/pr.mjs). */
-export function progressFor(p, { work, queue, answers = {}, next, taken, registry, git, prs = readPrsIn(stateFor(p.name)) }) {
+export function progressFor(p, { held, landing, work, queue, answers = {}, next, taken, registry, git, prs = readPrsIn(stateFor(p.name)) }) {
   return progression({
-    next, taken, people: work.people, registry, queue, answers,
+    held, landing, next, taken, people: work.people, registry, queue, answers,
     inbox: inboxAll(p.inbox), briefs: briefsIn(p.tasks), merges: git.merges?.() ?? [],
     prs, heads: git.head ?? headIn(p.project),
     reviews: reviewsIn(path.join(p.tasks, "reports")),

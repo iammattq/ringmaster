@@ -122,6 +122,16 @@ describe("the builder's state (step 2)", () => {
     expect(out.T7).toMatchObject({ n: 1, member: "eng2", state: "none", onCard: false, price: null, held: 0 });
   });
 
+  it.each(["finished", "closed"])("retires a held note once on an already %s card", where => {
+    appendLine(p, "T7", { at: NOW, from: "note", text: "thicker", status: "held", member: "eng2" });
+    put(data("taken.json"), [{ id: "T7", [where]: true }]);
+    for (let i = 0; i < 2; i++) expect(withBuilders(p, cardChats(p)).T7.held).toBe(0);
+    expect(thread(p, "T7")).toMatchObject([
+      { from: "note", text: "thicker", status: "card" },
+      { from: "host", text: expect.stringContaining(where === "closed" ? "card closed" : "card merged") },
+    ]);
+  });
+
   it("the chats' brief gains the builder (step 9)", () => {
     appendLine(p, "T7", { at: NOW, from: "you", text: "thicker?" });
     const out = withBuilders(p, cardChats(p), deps({ alive: true, status: "working" }));

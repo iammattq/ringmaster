@@ -61,10 +61,10 @@ describe("which things are ideas", () => {
     const i = idea({ todo: [{ id: "T7", at: ago(50), text: "A thought\nwith more" }] }, "T7");
     expect(i).toMatchObject({ state: "parked", from: "todo", reason: "saved for later", title: "A thought", cards: [], track: {} });
   });
-  it("a note a Brainstorm made is that idea's card, never its own idea", () => {
+  it("a note a Brainstorm made is that idea's card, and (T661) its own Parked row too, marked as the idea's", () => {
     const f = { questions: [brainstorm("Q1", { ideas: ["T7"] })], todo: [{ id: "T7", at: ago(50), text: "A thought" }, { id: "T8", at: ago(40), text: "By its question", question: "Q1" }] };
     const r = read(f);
-    expect(r.ideas.map(i => i.id)).toEqual(["Q1"]);
+    expect(r.ideas.map(i => [i.id, i.state, i.of])).toEqual([["Q1", "active", undefined], ["T8", "parked", "Q1"], ["T7", "parked", "Q1"]]);
     expect(r.cardIdea).toEqual({ T7: "Q1", T8: "Q1" });
     expect(r.ideas[0]!.track.Cards).toEqual([
       { text: "T7 · A thought", line: "saved for later", open: { kind: "card", id: "T7" } },

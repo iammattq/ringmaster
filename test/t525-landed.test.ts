@@ -64,6 +64,17 @@ describe("landedReleases: medians per release window", () => {
     { version: "v3", status: "tagged", at: "2026-12-04T12:00:00Z" },
     { version: "v4", status: "planned" },
   ];
+  it("reserves listed cards before legacy windows and distinguishes missing timing, zero and empty lists", () => {
+    const rows = [row("T1", "2026-12-02T10:00:00Z", 0, 1), row("T2", "2026-12-03T10:00:00Z", 9, 1)];
+    const tags = [{ ...releases[2], items: [] }, releases[0], releases[1],
+      { version: "v5", status: "tagged", at: "2026-12-05T12:00:00Z", items: ["T1", "T1", "T3", "T4"] },
+      { version: "v6", status: "tagged", at: "2026-12-06T12:00:00Z", items: ["T1", "T5"] }];
+    const sums = landedReleases(rows, tags, SINCE, [], [{ id: "T4", closed: {} }]);
+    expect(sums.map(s => s.landed)).toEqual([0, 0, 0, 2, 1]);
+    expect(sums[3]).toMatchObject({ measured: 1, skipped: 1, minutes: 0 });
+    expect(sums[4]).toMatchObject({ measured: 0, skipped: 1, minutes: null, rounds: null });
+  });
+
   it("a merge after a release's from, up to its to; a release starting before the first launch is not recorded", () => {
     const rows = [row("T1", "2026-12-02T10:00:00Z", 40, 2), row("T2", "2026-12-03T10:00:00Z", 10, 1), row("T3", "2026-12-04T12:00:00Z", 30, 3), row("T4", "2026-12-04T13:00:00Z", 5, 1)];
     const r = landedReleases(rows, releases, "2026-12-01T12:00:00Z");
@@ -104,6 +115,22 @@ describe("readLanded and GET /api/landed: the project open", () => {
     { version: "v2", status: "tagged", at: "2026-12-06T18:00:00Z" },
   ]);
   const b = project("beta", [{ at: "2026-12-05T14:00:00Z", kind: "launched", codes: ["T9"] }], {}, { doneToMainBaseline: "not a day" });
+
+  it("uses Completed IDs and batched PR codes across a rename, ignoring a historical title reference", () => {
+    const c = project("renamed", [
+      { at: SINCE, kind: "launched", codes: ["T1", "T2"], branch: "feature/old" },
+      { at: "2026-12-06T16:00:00Z", kind: "pr", action: "merged", codes: ["T1", "T2"], branch: "feature/new" },
+    ], { T1: "2026-12-06T15:50:00Z", T2: "2026-12-06T15:30:00Z" }, {}, [
+      { version: "v1", status: "tagged", at: "2026-12-06T17:00:00Z", items: [] },
+      { version: "v2", status: "tagged", at: "2026-12-06T18:00:00Z", items: ["F9", "T1"] },
+    ]);
+    const text = "Follow up T1 (T2, eng1)";
+    fs.writeFileSync(c.root + "/.ringmaster/team-status.json", JSON.stringify({ done: [text, "Original (T1, eng1)"] }));
+    fs.writeFileSync(c.root + "/.ringmaster/board-ids.json", JSON.stringify({ done: { [text]: "F9" } }));
+    const result = readLanded({ root: c.root, end: "2026-12-06" });
+    expect(result.releases[1]).toMatchObject({ measured: 2, minutes: 20 });
+    expect(result.days.at(-1)).toMatchObject({ measured: 2, minutes: 20 });
+  });
 
   it("its name, its days for Month's window, its releases, its baseline day and first launch", () => {
     const r = readLanded({ root: a.root, end: "2026-12-08" });

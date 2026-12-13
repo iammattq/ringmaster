@@ -284,14 +284,16 @@ cat ${dir}/print
       execFileSync("bash", [BIN, "status", "--park", "eng3", "waiting on the PC"], { env: env(PM) });
       execFileSync("bash", [BIN, "status", JSON.stringify({ eng3: "T51: next thing" })], { env: env(PM) });
       expect(read(data("team-status.json")).people[0].park).toBeUndefined();
-      // parked, but its Claude exited: that alarm still goes up
+      // A stopped process stays visible without a silence alarm (T688)
       claude?.kill(); claude = null;
       execFileSync("bash", [BIN, "status", "--park", "eng3", "held"], { env: env(PM) });
       await new Promise(r => setTimeout(r, 100));
-      expect(tick().runs.map((r: { title: string }) => r.title)).toEqual([expect.stringMatching(/^eng3 silent \d+ min/)]);
+      const stopped = tick();
+      expect(stopped.people.eng3).toMatchObject({ state: "stopped", parked: "held" });
+      expect(stopped.runs).toEqual([]);
     });
 
-    it("a park on queue items that have all gone (answered or withdrawn) no longer holds off the silence alarm (T628)", async () => {
+    it("keeps the stale queue hint without raising silence until unparked (T628, T688)", async () => {
       const t = tree("eng3", 40);
       write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "eng3", tree: t, now: "T50: the restart", park: "waiting on your pick, Q12" }], done: [] });
       write(data("decisions.json"), { decide: [{ id: "Q12", title: "Which one?" }], look: [], run: [] });
@@ -302,14 +304,13 @@ cat ${dir}/print
       expect(w.runs).toEqual([]);
       expect(w.people.eng3).toMatchObject({ state: "parked", parked: "waiting on your pick, Q12" });
       expect(w.people.eng3.parkGone).toBeUndefined();
-      // withdrawn (off the queue, its id in bell-cleared.json): the park is stale, the alarm names it
+      // withdrawn (off the queue, its id in bell-cleared.json): the board can still name it
       write(data("decisions.json"), { decide: [], look: [], run: [] });
       write(`${state}/bell-cleared.json`, ["Q12"]);
       w = tick();
       expect(w.people.eng3).toMatchObject({ parkGone: ["Q12"] });
-      expect(w.people.eng3.parked).toBeUndefined();
-      expect(w.runs.map((r: { id: string }) => r.id)).toEqual(["W-eng3"]);
-      expect(w.runs[0].what).toContain(`its park ("waiting on your pick, Q12") waits on Q12, no longer on the board: unpark it (ringmaster status --park eng3 "") or give it its next step`);
+      expect(w.people.eng3.state).toBe("parked");
+      expect(w.runs).toEqual([]);
       // a park naming a card, not an item, still holds
       write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "eng3", tree: t, now: "T50: the restart", park: "held until T49 merges" }], done: [] });
       expect(tick().runs).toEqual([]);
@@ -624,6 +625,14 @@ if (fs.existsSync(process.env.RINGMASTER_STATE + "/pc-down.json")) console.log(J
 
   describe("a run that can't see the machine's processes (T432)", () => {
     const blind = (extra: Record<string, string> = {}) => spawnSync("node", [CORE + "/watchdog.mjs"], { env: env({ SESSIONS_SEES: "0", HEAVY_LOCK_DIR: dir + "/locks", ...extra }), encoding: "utf8" });
+
+    it("drops a cached silence after a park even when blind, keeping permission prompts", () => {
+      write(data("team-status.json"), { people: ["eng1", "eng2"].map(who => ({ who, park: "held" })) });
+      write(data("watch.json"), { runs: [{ id: "W-eng1", title: "eng1 silent 33 min: check its window" },
+        { id: "W-eng2", title: "eng2 waiting for permission: check its window" }] });
+      expect(blind().status).toBe(0);
+      expect(read(data("watch.json")).runs.map((r: { id: string }) => r.id)).toEqual(["W-eng2"]);
+    });
     const events = () => { try { return fs.readFileSync(data("metrics/events.jsonl"), "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
 
     it("raises no member alarm, keeps permission items and heavy job cards, says so once, and keeps the other checks", () => {

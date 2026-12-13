@@ -8,6 +8,7 @@
 //                                                                   "Held · <the reason, shortened>"
 //   landing   in the landing queue's round now (landing.json)        "Landing · suite 4 of 9 min"   red past twice `about`
 //             queued for the next round (held-merges.json)           "Landing · waiting for the PC" / "· waiting for checks"
+//             held for an earlier version's release (T658)         "Landing · waits for v1 to be released"
 //             sent back by the landing round                         "PM · landing failed"          red past PM_LATE
 //   you       an unanswered look or decide names it                  "Waiting on you · look"
 //             its member asks the designer, or sits at a prompt      "Waiting on you · question"
@@ -23,6 +24,9 @@
 //             checks failed                                          "PM · checks failed"           red past PM_LATE
 //   checks    PR checks pending at the reviewed head                 "Checks running · 3 min"       red past twice their
 //                                                                    usual time (the median of the last PRs' runs)
+
+import { waitsWords } from "../landing-line.mjs";
+import { guardWaitWords } from "./status-line.mjs";
 
 /** Past this many minutes the PM's hold on a card turns red. */
 export const PM_LATE = 20;
@@ -66,7 +70,7 @@ export function usualChecksMin(prs) {
  *   w?: { state?: string, busy?: boolean, alive?: boolean, lastSeen?: string } | null,
  *   line?: { kind?: string, text?: string, at?: string } | null,
  *   landing?: { state?: string, cards?: string[], at?: string, about?: number } | null,
- *   held?: { codes?: string[], id?: string, branch?: string, at?: string, back?: { why?: string, at?: string }, waiting?: { on?: string, since?: string } }[],
+ *   held?: { codes?: string[], id?: string, branch?: string, at?: string, back?: { why?: string, at?: string }, waiting?: { on?: string, since?: string, card?: string, versions?: string[], files?: string[] } }[],
  *   pr?: object | null,
  *   usualChecks?: number | null,
  *   fallback?: boolean,
@@ -93,8 +97,13 @@ export function holderOf(code, { stage = null, fact = null, started, wait = null
   }
   const h = (held ?? []).find(x => (Array.isArray(x?.codes) && x.codes.length ? x.codes : [x?.id]).includes(code));
   if (h?.back) return out("pm", "PM", "PM · landing failed", h.back.at ?? h.at, { late: PM_LATE });
+  // held for an earlier version's release (T658): "Landing · waits for v1 to be released"
+  if (h?.waiting?.on === "release" && h.waiting.versions?.length) return out("landing", "landing", `Landing · ${waitsWords(h.waiting.versions)}`, h.waiting.since ?? h.at);
+  const guard = guardWaitWords(h?.waiting);
+  if (guard) return out("landing", "landing", `Landing · ${guard}`, h.waiting.since ?? h.at);
   // what it waits on (suite.mjs setWait); T582: the laptop's round, and a green card whose landing was refused
-  const on = { pc: "the PC", laptop: "the laptop", checkout: "the main checkout", landing: "its landing" }[h?.waiting?.on] ?? "checks";
+  const on = { pc: "the PC", laptop: "the laptop", checkout: "the main checkout", landing: "its landing", checks: "checks" }[h?.waiting?.on];
+  if (h && !on) return out("landing", "landing", "In landing queue", h.at);
   if (h) return out("landing", "landing", `Landing · waiting for ${on}`, h.waiting?.since ?? h.at);
   // the designer; a member's question, prompt or block before its card's look or decide (T594: the card's amber line
   // already names the look, so the holder's line carries the member's wait, not a second "look")

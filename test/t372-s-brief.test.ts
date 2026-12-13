@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { BIN, dir, env, PM, data, write, git } from "./helpers/harness";
+import { BIN, dir, teamEnv, PM, data, write, git } from "./helpers/harness";
 import { smallDone, smallProblem, suiteAsks } from "../core/brief-checks.mjs";
 
 // T355-small.md as it was written (its Done = asks for the whole suite)
@@ -87,7 +87,7 @@ describe("ringmaster team on an S card", () => {
     write(dir + "/machine.json", { terminal: term });
     write(data("taken.json"), [{ id: "T9", text: "x", at: "t", tier: "S" }, { id: "T8", text: "y", at: "t", tier: "S" }]);
   });
-  const team = (branch: string, ...tasks: string[]) => spawnSync(BIN, ["team", "lev", branch, ...tasks], { env: env(PM), encoding: "utf8" });
+  const team = (branch: string, ...tasks: string[]) => spawnSync(BIN, ["team", "lev", branch, ...tasks], { env: teamEnv(PM), encoding: "utf8" });
 
   it("refuses a brief file whose Done = asks for the whole suite, before any worktree", () => {
     write(data("tasks/T9-small.md"), T355.replace(/T355/g, "T9"));

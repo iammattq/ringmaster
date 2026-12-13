@@ -29,6 +29,7 @@ import { askedFor, readAsked, releasesFor, releaseWarning } from "../release.mjs
 import { landingLine } from "../landing-line.mjs";
 import { prsFor, withPrs } from "./prs.mjs";
 import { waitsOf } from "./waiting.mjs";
+import { workersFor } from "./worker.mjs";
 import { holdersFor } from "./holder.mjs";
 import { readRepeat } from "./notify.mjs";
 import { versionCompare } from "../eval/score.mjs";
@@ -323,14 +324,15 @@ export function readState(root, { readOnly = false } = {}) {
   const answers = readJson(p.answers, {});
   const watched = readJson(p.watch, null), runs = shownAlarms(p, watched);
   const watch = watched || runs.length ? { ...watched, runs } : watched;
-  const progress = progressFor(p, { work, queue, answers, next, taken, registry: readJson(stateFor(p.name) + "/sessions.json", {}).members ?? [], git: gits.get(root) });
+  const sessions = readJson(stateFor(p.name) + "/sessions.json", {}) ?? {};
+  const landingState = readJson(`${stateFor(p.name)}/landing.json`, null), heldMerges = [].concat(readJson(`${stateFor(p.name)}/held-merges.json`, []) ?? []);
+  const progress = progressFor(p, { held: heldMerges, landing: landingState, work, queue, answers, next, taken, registry: sessions.members ?? [], git: gits.get(root) });
   // what each member in progress waits on (T187), and the alerts silenced now
   const codes = progress.members ?? {};
   const lines = inbox(p.inbox);
   const waiting = waitsOf(work.people, { inbox: lines, watch, codes, open: openItems(queue, answers), parked: parkedItems(queue, answers, readJson(stateFor(p.name) + "/parked-answers.json", {})), stacks: stacksFor(stackedBranches(root), watch, codes) });
   const silences = Object.fromEntries(Object.entries(readRepeat(p.name)?.silences ?? {}).filter(([, t]) => t > Date.now()).map(([k, t]) => [k, new Date(t).toISOString()]));
   const questions = questionsFor(p), studies = studiesOf(p, queue.look);
-  const landingState = readJson(`${stateFor(p.name)}/landing.json`, null), heldMerges = [].concat(readJson(`${stateFor(p.name)}/held-merges.json`, []) ?? []);
   // one card per code (T127): started cards go to In progress, the PM's line drops what a card there shows
   return oneCard({
     project: { name: p.name, root: p.project },
@@ -357,6 +359,7 @@ export function readState(root, { readOnly = false } = {}) {
     ...withIdeaNotes(p, ideasOf({ questions, todo, next, taken, unqueued: readJson(`${p.data}/unqueued.json`, []), ...studies, queue, answers, progress, completed, releases, marks: readJson(`${p.data}/ideas.json`, {}) })),
     ids,
     inbox: lines,
+    workers: workersFor(progress, sessions, watch, code => readJson(`${stateFor(p.name)}/codex/activity/${code}.json`, null)),
     watch,
     sync,
     release: releaseOf(sync?.commit),
