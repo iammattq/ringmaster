@@ -188,7 +188,7 @@ export const ticketNumber = (t: Todo) => {
  *  <reason>" (T510, from `state`), "Next up" on the first ready card (`first`), none on the rest. */
 export const TicketFace = ({ t, version, chip = null, first, state }: { t: Todo; version?: string; chip?: ReactNode; first?: boolean; state?: Pick<BoardState, 'next' | 'progress'> }) => {
   const pick = pickTag(t);
-  const tag = pick ? (t.agent === 'agy' ? <span data-card-agent="agy"> · {pick}</span> : <span data-card-pick=""> · {pick}</span>) : null;
+  const tag = pick ? (t.agent === 'agy' || t.agent === 'codex' ? <span data-card-agent={t.agent}> · {pick}</span> : <span data-card-pick=""> · {pick}</span>) : null;
   return (
     <KanbanFace status="queued" number={<>{t.id}{tag}{isSample(t) ? ' · sample' : ''}</>} chip={chip} version={version} title={t.text}>
       {t.hold ? state && <StatusLine code={t.id} state={state} /> : first ? <CardLine lead="Next up" text="Next up" kind="next" /> : null}

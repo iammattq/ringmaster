@@ -3,7 +3,7 @@
 // (doorbell/hooks/login.ts) and wrote pm-login.json; the board shows its run item as an alarm in Your work. On a fixture
 // server with that alarm first (the same fields loginRun builds, the exact text from 2026-11-24), at 402 and 1440: checks
 // the card is first, an Alarm titled "PM logged out: run /login in its terminal", and that its dialog names /login and has
-// no Not now (it clears itself on the PM's next normal turn); captures the card and the dialog into <out>.
+// no Dismiss (it clears itself on the PM's next normal turn); captures the card and the dialog into <out>.
 // On the PC, through t152-pc.sh, after the page is built: node e2e/t152-capture.mjs <out>
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -61,8 +61,8 @@ try {
     const t = await card.locator('[data-card-title]').boundingBox();
     await (phone ? p.touchscreen.tap(t.x + t.width / 2, t.y + t.height / 2) : p.mouse.click(t.x + t.width / 2, t.y + t.height / 2)); await pause(1100); await settled(p);
     const dlg = p.getByRole('dialog'), text = await dlg.innerText();
-    check(`${tag}: the dialog quotes the login text, names /login, and has no Not now`,
-      text.includes(ANSWER) && (await dlg.locator('code', { hasText: '/login' }).count()) >= 1 && (await dlg.getByRole('button', { name: 'Not now' }).count()) === 0, text);
+    check(`${tag}: the dialog quotes the login text, names /login, and has no Dismiss`,
+      text.includes(ANSWER) && (await dlg.locator('code', { hasText: '/login' }).count()) >= 1 && (await dlg.getByRole('button', { name: 'Dismiss' }).count()) === 0, text);
     await p.screenshot({ path: `${out}/t152-open-${tag}.png` });
     check(`${tag}: no page errors`, errors.length === 0, errors);
     await ctx.close();

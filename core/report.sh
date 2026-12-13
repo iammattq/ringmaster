@@ -39,7 +39,7 @@ else echo "report.sh: run it from your worktree ($team/<name>), not $top" >&2; e
 # question and blocked from an agy member: the branch too (a plain reply resumes one only on the branch it asked on, T235)
 hash=""; br=""; [ "$kind" = done ] && hash="$(git -C "$top" rev-parse --short=8 HEAD 2>/dev/null || true)"
 case "$kind" in done) br="$(git -C "$top" branch --show-current 2>/dev/null || true)" ;;
-  question|blocked) [ -n "${RINGMASTER_AGY_NAME:-}" ] && br="$(git -C "$top" branch --show-current 2>/dev/null || true)" ;; esac
+  question|blocked) [ -n "${RINGMASTER_AGY_NAME:-}${RINGMASTER_CODEX_NAME:-}" ] && br="$(git -C "$top" branch --show-current 2>/dev/null || true)" ;; esac
 # done: refused, nothing written, when the card's report has no filled `## Self-review` (T512, core/self-review.mjs);
 # S cards, batches and paragraph briefs go through
 [ "$kind" = done ] && { RINGMASTER_PROJECT="$project" node "$here/self-review.mjs" done "$br" "$text" "$top" || exit 1; }

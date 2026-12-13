@@ -46,9 +46,12 @@ function statusIn(dir, live) {
 
 /** A member on agy (T235): its conversation's transcript (core/agy-member.mjs, transcriptOf), from the project's own
  *  registry; else null. */
-function agySession(rec) {
-  if (rec?.agent !== "agy" || !rec.session) return null;
-  const f = `${os.homedir()}/.gemini/antigravity-cli/brain/${rec.session}/.system_generated/logs/transcript_full.jsonl`;
+function agySession(rec, state = "", who = "") {
+  if (!["agy", "codex"].includes(rec?.agent) || !rec.session) return null;
+  // a Codex member (T645): its rollout, as its hooks last saw it (core/codex-member.mjs, STATE/codex/<name>.json)
+  const cx = rec.agent === "codex" ? readJson(`${state}/codex/${who}.json`, {}) : null;
+  if (cx && (cx.conversation !== rec.session || !cx.transcript)) return null;
+  const f = cx ? cx.transcript : `${os.homedir()}/.gemini/antigravity-cli/brain/${rec.session}/.system_generated/logs/transcript_full.jsonl`;
   try { return { tokens: lastContext(f, 1_000_000), at: Math.round(fs.statSync(f).mtimeMs / 1000) }; } catch { return null; }
 }
 
@@ -66,7 +69,7 @@ export function pulse(p) {
     const dir = treeAt(x.tree, p.project);
     const t = tree(dir);
     if (t) live.trees[x.tree] = t;
-    const agy = agySession(last[x.who.split(" ")[0]]);
+    const agy = agySession(last[x.who.split(" ")[0]], stateFor(p.name), x.who.split(" ")[0]);
     const s = agy ?? session(dir);
     const status = agy ? undefined : statusIn(dir, claudes);
     if (s) live.sessions[x.who.split(" ")[0]] = status ? { ...s, status } : s;

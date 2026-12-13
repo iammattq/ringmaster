@@ -410,7 +410,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
           {/* the PM stuck at a prompt (T171's alarm, T172): Restart anyway, after the same confirmation as the vitals' */}
           {stuckAlarm && <Button size="sm" variant="danger" onClick={() => { setForceRefused(''); setForcing(true); }}>Restart anyway</Button>}
           {/* Main is red (T156): Rerun runs the suite again as the designer (its words say Rerunning); off while a run is going */}
-          {shownAlarm.dismiss !== false && <Button size="sm" variant="outline" onClick={() => { setOpenAlarm(null); void m.dismiss(shownAlarm.id); }}>Not now</Button>}
+          {shownAlarm.dismiss !== false && <Button size="sm" variant="outline" onClick={() => { setOpenAlarm(null); void m.dismiss(shownAlarm.id); }}>Dismiss</Button>}
         </div>
       )}
     </StatusCardDialog>
@@ -487,7 +487,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
         makeIdea={o => void m.makeIdea(shownAnswer.id, shownAnswer.id, o)}
         makeTask={o => void m.makeTask(shownAnswer.id, shownAnswer.id, o)}
         makeStudy={o => void m.makeStudy(shownAnswer.id, shownAnswer.id, o)}
-        respond={text => m.respond(shownAnswer.id, text)} />
+        respond={(...a) => m.respond(shownAnswer.id, ...a)} />
     </StatusCardDialog>
   ) : waitingDialog;
   /* ----- T539: what the idea's track opens beside today's dialogs: a review, a concept, a done card ----- */
@@ -532,7 +532,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       // the Release dialog is the next cut's: a release already shipped has nothing to open (plain words)
       : t.kind === 'release' ? isNextRelease(state.releases?.next, t.id) : true),
   };
-  const overlays = <>{g('dialog', m.dialog, true)}{g('Review or concept', docDialog, true)}{g('Done card', doneDialog, true)}<NotOnMetrics>{g('Add', addMenu, true)}</NotOnMetrics><Asked to={askedFor} done={() => setAsked(null)} />{g('Answer', answerDialog, true)}{g('Idea', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('Watch', <WatchPanel member={watching} card={watchingCard} state={state} onClose={() => { setWatching(null); setWatchingCard(null); }} />, true)}{DEBUG && <DebugOverlay />}{narrow && <StripDebug />}</>;
+  const overlays = <>{g('dialog', m.dialog, true)}{g('Review or concept', docDialog, true)}{g('Done card', doneDialog, true)}<NotOnMetrics>{g('Add', addMenu, true)}</NotOnMetrics><Asked to={askedFor} done={() => setAsked(null)} />{g('Answer', answerDialog, true)}{g('Feature', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('Watch', <WatchPanel member={watching} card={watchingCard} state={state} onClose={() => { setWatching(null); setWatchingCard(null); }} />, true)}{DEBUG && <DebugOverlay />}{narrow && <StripDebug />}</>;
   // In progress's head carries the exceptions' marks, so they're seen from any column
   const marks = (waitingCount || blockedCount) ? <span className="marks" role="img" aria-label={`${waitingCount} waiting on you, ${blockedCount} blocked`}>{waitingCount > 0 && <StatusIcon status="you" decorative />}{blockedCount > 0 && <StatusIcon status="blocked" decorative />}</span> : null;
 

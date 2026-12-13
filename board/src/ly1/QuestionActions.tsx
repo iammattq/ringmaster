@@ -62,7 +62,7 @@ export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, una
   q: BoardQuestion; idea?: Todo; task?: Todo; study?: Todo; onOpenIdea: (id: string) => void
   archive: () => void; unarchive: () => void; dismiss: () => void
   /** each Make, given the answer's option picked to make it (T646), or none (its button) */ makeIdea: (option?: string) => void
-  makeTask: (option?: string) => void; makeStudy: (option?: string) => void; respond: (text: string) => Promise<boolean>
+  makeTask: (option?: string) => void; makeStudy: (option?: string) => void; respond: (text: string, images?: string[]) => Promise<boolean>
 }) {
   // made into an idea, a task or a study (T406) already: the link to each, never its Make again; `card` is it while it's on the board
   const link = (kind: 'idea' | 'task' | 'study', id: string | undefined, card: Todo | undefined) => id && (

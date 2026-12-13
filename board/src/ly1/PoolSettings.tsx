@@ -15,11 +15,13 @@ const HARNESS_OPTIONS: readonly { id: WorkerHarness; label: string }[] = [
   { id: 'pm', label: 'Match PM' },
   { id: 'claude', label: 'Claude' },
   { id: 'agy', label: 'Gemini' },
+  { id: 'codex', label: 'Codex' },
 ];
 
 function harnessNote(workerHarness: WorkerHarness, pmHarness?: PmHarness): string {
   if (workerHarness === 'claude') return 'New workers use Claude unless a card picks another.';
   if (workerHarness === 'agy') return 'New workers use Gemini unless a card picks another.';
+  if (workerHarness === 'codex') return 'New workers use Codex unless a card picks another.';
   if (pmHarness === 'agy') return 'New workers use Gemini (matches PM).';
   if (pmHarness === 'codex') return 'New workers use Claude (Codex PM falls back to Claude).';
   return 'New workers use Claude (matches PM).';
@@ -69,7 +71,7 @@ function PoolFields({ value, change, workerHarness = 'pm', onSaveHarness, harnes
       {onSaveHarness && (
         <div className="mt-xs space-y-2xs border-t border-[var(--color-border-subtle)] pt-xs" role="group" aria-label="Default harness" data-worker-harness-group="">
           <div className="type-caption font-medium text-[var(--color-text-muted)]">Default harness</div>
-          <div className="grid grid-cols-3 gap-1">
+          <div className="grid grid-cols-2 gap-1">
             {HARNESS_OPTIONS.map(o => {
               const selected = workerHarness === o.id;
               const disabled = o.id !== 'pm' && !!harnesses && !harnesses[o.id];

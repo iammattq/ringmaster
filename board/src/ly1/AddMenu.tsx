@@ -20,7 +20,9 @@ import { capCount, capError, fits, ImageField, type Noun } from './TodoDialog';
 export const FILL: FabMenuColor = { dark: '#f5e9cf', light: '#dce5f6' };
 export const FILL_TEXT: FabMenuColor = { dark: '#2b2418', light: '#000000' };
 
-export type TaskPick = { agent?: 'claude' | 'agy'; model?: string; effort?: Effort };
+export type TaskPick = { agent?: 'claude' | 'agy' | 'codex'; model?: string; effort?: Effort };
+type HeadlessAgent = 'agy' | 'codex';
+const isHeadless = (a?: string): a is HeadlessAgent => a === 'agy' || a === 'codex';
 
 const CLAUDE_MODELS = [
   { id: '', label: 'Default' },
@@ -35,6 +37,17 @@ const GEMINI_MODELS = [
   { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', efforts: ['low', 'medium', 'high'] as readonly Effort[] },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'] as readonly Effort[] },
 ] as const;
+
+// Codex members (T645): Astra 6.3 (gpt-6.3-astra), no Max
+const CODEX_MODELS = [
+  { id: 'gpt-6.3-astra', label: 'Astra 6.3', efforts: ['low', 'medium', 'high', 'xhigh'] as readonly Effort[] },
+] as const;
+
+/** The headless agents' sections in the picker: their word, models and default model. */
+const HEADLESS: Record<HeadlessAgent, { word: string; models: readonly { id: string; label: string; efforts: readonly Effort[] }[] }> = {
+  agy: { word: 'Gemini', models: GEMINI_MODELS },
+  codex: { word: 'Codex', models: CODEX_MODELS },
+};
 
 const CLAUDE_EFFORTS: readonly { id: Effort; label: string }[] = [
   { id: 'low', label: 'Low' },
@@ -61,15 +74,19 @@ const MODEL_LABEL: Record<string, string> = {
   'gemini-4-neon': 'Gemini',
   'gemini-4-carbon': 'Gemini 4 Carbon',
   'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+  'gpt-6.3-astra': 'Astra 6.3',
 };
 
-/** Quiet label for a non-default model / effort pick (T408, T414): "" on a default card, else e.g. "Gemini · Medium", "Opus · High", or "Claude". */
+/** Quiet label for a non-default model / effort pick (T408, T414): "" on a default card, else e.g. "Gemini · Medium",
+ *  "Codex · Astra 6.3 · Medium" (T645), "Opus · High", or "Claude". */
 export function pickTag(t: Pick<Todo, 'agent' | 'model' | 'effort'>): string {
   const isAgy = t.agent === 'agy';
   const model = t.model?.trim() || '';
   const effort = t.effort;
   if (!t.agent && !model && !effort) return '';
-  const modelText = isAgy
+  const modelText = t.agent === 'codex'
+    ? (model ? `Codex · ${MODEL_LABEL[model] ?? model}` : 'Codex')
+    : isAgy
     ? (model ? (MODEL_LABEL[model] ?? model) : 'Gemini')
     : (model ? (MODEL_LABEL[model.toLowerCase()] ?? model) : 'Claude');
   const effortText = effort ? (EFFORT_LABEL[effort] ?? effort) : '';
@@ -144,10 +161,10 @@ function parsePickDraft(raw: string): TaskPick {
     const o = JSON.parse(raw);
     if (!o || typeof o !== 'object') return {};
     const out: TaskPick = {};
-    if (o.agent === 'agy' || o.agent === 'claude') out.agent = o.agent;
+    if (o.agent === 'agy' || o.agent === 'codex' || o.agent === 'claude') out.agent = o.agent;
     if (typeof o.model === 'string' && o.model.trim()) out.model = o.model.trim();
     if (typeof o.effort === 'string' && EFFORT_SET.has(o.effort)) {
-      if (!(out.agent === 'agy' && o.effort === 'max')) out.effort = o.effort as Effort;
+      if (!(isHeadless(out.agent) && o.effort === 'max')) out.effort = o.effort as Effort;
     }
     return out;
   } catch {
@@ -157,7 +174,7 @@ function parsePickDraft(raw: string): TaskPick {
 
 function serializePickDraft(p: TaskPick): string {
   const out: TaskPick = {};
-  if (p.agent === 'agy' || p.agent === 'claude') out.agent = p.agent;
+  if (p.agent === 'agy' || p.agent === 'codex' || p.agent === 'claude') out.agent = p.agent;
   if (p.model) out.model = p.model;
   if (p.effort) out.effort = p.effort;
   return JSON.stringify(out);
@@ -177,21 +194,23 @@ function ModelEffortPicker({
 }: {
   id: string;
   pick: TaskPick;
-  defaultAgent?: 'claude' | 'agy';
+  defaultAgent?: 'claude' | 'agy' | 'codex';
   onChange: (next: TaskPick) => void;
   menuOpen: boolean;
 }) {
   const [open, setOpen] = useState(false);
   useEffect(() => { if (!menuOpen) setOpen(false); }, [menuOpen]);
 
-  const isAgy = pick.agent === 'agy';
-  const activeModel = isAgy ? (pick.model || 'gemini-4-neon') : (pick.model || '');
-  const activeGemini = GEMINI_MODELS.find(m => m.id === activeModel) ?? GEMINI_MODELS[0];
+  // a headless agent's pick (Gemini on agy, Codex, T645): always a model of its own, at medium unless picked
+  const isAgy = isHeadless(pick.agent);
+  const section = isHeadless(pick.agent) ? HEADLESS[pick.agent] : null;
+  const activeModel = section ? (pick.model || section.models[0].id) : (pick.model || '');
+  const activeHeadless = section ? (section.models.find(m => m.id === activeModel) ?? section.models[0]) : GEMINI_MODELS[0];
   const efforts = isAgy ? GEMINI_EFFORTS : CLAUDE_EFFORTS;
   const label = (!isAgy && !pick.model && !pick.effort) ? 'Claude · Default' : (pickTag(pick) || 'Claude · Default');
 
   const pickClaude = (modelId: string) => {
-    const explicitClaude = defaultAgent === 'agy';
+    const explicitClaude = isHeadless(defaultAgent);
     if (isAgy && !modelId) { onChange(explicitClaude ? { agent: 'claude' } : {}); return; }
     const next: TaskPick = {};
     if (explicitClaude) next.agent = 'claude';
@@ -200,17 +219,17 @@ function ModelEffortPicker({
     onChange(next);
   };
 
-  const pickGemini = (model: (typeof GEMINI_MODELS)[number]) => {
+  const pickHeadless = (agent: HeadlessAgent, model: { id: string; efforts: readonly Effort[] }) => {
     let effort: Effort = 'medium';
     if (pick.effort && model.efforts.includes(pick.effort)) effort = pick.effort;
     else if (isAgy && pick.effort === 'xhigh' && !model.efforts.includes('xhigh')) effort = 'high';
-    onChange({ agent: 'agy', model: model.id, effort });
+    onChange({ agent, model: model.id, effort });
   };
 
   const pickEffort = (effort: Effort) => {
-    if (isAgy) {
-      if (!activeGemini.efforts.includes(effort)) return;
-      onChange({ agent: 'agy', model: activeGemini.id, effort });
+    if (isHeadless(pick.agent)) {
+      if (!activeHeadless.efforts.includes(effort)) return;
+      onChange({ agent: pick.agent, model: activeHeadless.id, effort });
       return;
     }
     const next: TaskPick = {};
@@ -278,18 +297,19 @@ function ModelEffortPicker({
                 })}
               </div>
             </div>
-            <div className="space-y-1">
-              <div className="type-caption text-[var(--color-text-faint)]">Gemini</div>
+            {(Object.keys(HEADLESS) as HeadlessAgent[]).map(agent => (
+            <div key={agent} className="space-y-1" data-pick-agent={agent}>
+              <div className="type-caption text-[var(--color-text-faint)]">{HEADLESS[agent].word}</div>
               <div className="flex flex-col gap-0.5">
-                {GEMINI_MODELS.map(m => {
-                  const selected = isAgy && activeModel === m.id;
+                {HEADLESS[agent].models.map(m => {
+                  const selected = pick.agent === agent && activeModel === m.id;
                   return (
                     <button
                       key={m.id}
                       type="button"
                       aria-pressed={selected}
                       data-pick-model={m.id}
-                      onClick={() => pickGemini(m)}
+                      onClick={() => pickHeadless(agent, m)}
                       className={
                         'type-label-sm flex w-full cursor-pointer items-center justify-between rounded-[var(--radius-md)] px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ' +
                         (selected
@@ -304,6 +324,7 @@ function ModelEffortPicker({
                 })}
               </div>
             </div>
+            ))}
           </div>
           <div className="space-y-1.5 border-t border-[var(--color-border-subtle)] pt-2.5" role="group" aria-label="Effort">
             <div className="flex items-center justify-between">
@@ -312,7 +333,7 @@ function ModelEffortPicker({
             </div>
             <div className="flex flex-wrap gap-1">
               {efforts.map(e => {
-                const disabled = isAgy && !activeGemini.efforts.includes(e.id);
+                const disabled = isAgy && !activeHeadless.efforts.includes(e.id);
                 const selected = !disabled && (isAgy ? (pick.effort ?? 'medium') === e.id : pick.effort === e.id);
                 return (
                   <button
@@ -321,7 +342,7 @@ function ModelEffortPicker({
                     disabled={disabled}
                     aria-pressed={selected}
                     data-pick-effort={e.id}
-                    title={disabled ? `Not available on ${activeGemini.label}` : undefined}
+                    title={disabled ? `Not available on ${activeHeadless.label}` : undefined}
                     onClick={() => pickEffort(e.id)}
                     className={
                       'type-label-sm h-7 rounded-[var(--radius-md)] px-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ' +

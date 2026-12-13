@@ -29,7 +29,8 @@
 //   ringmaster release tagged <v>                once the tag exists: mark <v> tagged, write its metrics snapshot (T181), add its release line to done,
 //                                                 take any "Cut <v>" left from before T636 and its answer off Your work; its notes go in the
 //                                                 knowledge base (T536, writeNotes: knowledge/releases/<v>.md and the
-//                                                 index; a second run rewrites the same file)
+//                                                 index; a second run rewrites the same file); then the landing queue
+//                                                 starts again for the cards that waited for a release (T658)
 //   ringmaster release notes <v> [<project>]     <v>'s notes file written again from the record (after a done line was reworded)
 //   ringmaster release notes --backfill [<project>]   a notes file for each tagged version in the plan that has none,
 //                                                 then the index; prints what it wrote, and the versions with no lines
@@ -77,6 +78,8 @@ import { tidy } from "./status.mjs";
 import { evalOffer } from "./eval/score.mjs";
 import { indexOf as notesIndex, notesOf as notesText } from "./release-notes.mjs";
 import { notedVersions, saveNotes } from "./knowledge.mjs";
+// the version gate (T658): its own module, so the landing queue reads it without release.mjs's imports
+export { waitsFor } from "./version-gate.mjs";
 
 /** How many features and fixes fill a planned version (D318). */
 export const FILL = 10;
@@ -855,6 +858,9 @@ async function main() {
     try { snap = await (await import("./metrics.mjs")).writeSnapshot(p, v.version); } catch (e) { console.error(`metrics: no snapshot for ${v.version} (${e instanceof Error ? e.message : e})`); }
     console.log(`${v.version} tagged${snap ? `; metrics/${v.version}.json written (ringmaster metrics show ${v.version})` : ""}`);
     for (const l of said) console.log(l);
+    // the version gate (T658): cards queued for a later version waited for this tag; the landing queue goes again now
+    // (a runner already going takes them at its next round or the check-in's)
+    try { if ((await import("./suite.mjs")).kickLanding()) console.log("landing: the queue starts again (cards planned for later versions waited for this tag)"); } catch (e) { console.error(`landing: the queue wasn't started (${e instanceof Error ? e.message : e}); the next check-in starts it`); }
     return;
   }
   if (cmd === "notes") {

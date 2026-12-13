@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // T197: the release warning at 22 unreleased (?unreleased=22 on the sample preview), 1440 x 900 light: its card in Your
-// work and its dialog open. Main's has no Not now (past 20); this branch's has. Same script, same state, both pages.
+// work and its dialog open. Main's has no Dismiss (past 20); this branch's has. Same script, same state, both pages.
 //   node e2e/t197-capture.mjs <out> <dist-sample> <before|after>
 // Frames into <out>: warning-card-1440-light-<tag>.png, warning-dialog-1440-light-<tag>.png. Checks (after only): Not
 // now and Prep in the dialog, no "Past 20" line. Exits non-zero on a FAIL or a page error.
@@ -41,10 +41,10 @@ try {
   const box = await dlg.boundingBox();
   await p.screenshot({ path: `${out}/warning-dialog-1440-light-${tag}.png`, clip: { x: Math.max(0, box.x - 16), y: Math.max(0, box.y - 16), width: box.width + 32, height: box.height + 32 } });
   const text = await dlg.innerText();
-  const notNow = await dlg.getByRole('button', { name: 'Not now' }).count();
-  results.push(`INFO ${tag}: Not now buttons ${notNow}; Past 20 line ${/Past 20/.test(text)}`);
+  const notNow = await dlg.getByRole('button', { name: 'Dismiss' }).count();
+  results.push(`INFO ${tag}: Dismiss buttons ${notNow}; Past 20 line ${/Past 20/.test(text)}`);
   if (tag === 'after') {
-    check('the dialog has Not now', notNow === 1);
+    check('the dialog has Dismiss', notNow === 1);
     check('…and Prep next release', (await dlg.getByRole('button', { name: 'Prep next release' }).count()) === 1);
     check('…and no "Past 20" line', !/Past 20/.test(text), text);
   }

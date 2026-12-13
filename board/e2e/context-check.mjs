@@ -3,7 +3,7 @@
 // on a fresh fixture server: BEFORE is the old Run card (R-pm-restart "Clear the PM (context full)"), AFTER is the
 // warning (W-pm-context "PM context over 300k", D255: no /clear on it), the card the board draws for a watchdog alarm. Checks the
 // AFTER card leads with the Alarm glyph (red, "Needs you") and its id, shows no Run line, opens in the alarm's plain
-// dialog with its words and Not now (which hides it); captures both cards closed and the warning
+// dialog with its words and Dismiss (which hides it); captures both cards closed and the warning
 // open, into <out>. T47: the warning's line is the context's bar with its number ("328k of 350k" since T63, red: the fixture has
 // no PM reading, so the one the warning was raised at), the dialog has the bar too, /compact and the line
 // on the difference. On the PC (a browser), through pc.sh, after the page is built: node e2e/context-check.mjs <out>
@@ -85,8 +85,8 @@ try {
         check(`${label} after: the dialog has the bar, /compact, and the line on the difference`,
           (await dlg.locator('[data-ctx-bar="red"]').count()) === 1 && /328k of 350k/.test(text) && (await dlg.locator('code', { hasText: '/compact' }).count()) === 1 && text.includes(NOTE), text);
         await p.screenshot({ path: `${out}/after-open-${label}.png` });
-        await dlg.getByRole('button', { name: 'Not now' }).click(); await pause(1200); await settled(p);
-        check(`${label} after: "Not now" hides it`, (await section.locator('[data-stack-card="alarm-W-pm-context"]').count()) === 0);
+        await dlg.getByRole('button', { name: 'Dismiss' }).click(); await pause(1200); await settled(p);
+        check(`${label} after: "Dismiss" hides it`, (await section.locator('[data-stack-card="alarm-W-pm-context"]').count()) === 0);
       }
       check(`${label} ${kind}: no page errors`, errors.length === 0, errors);
       await p.close();

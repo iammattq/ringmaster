@@ -210,7 +210,7 @@ describe("ringmaster team with AGENT=agy", () => {
   it("refuses an agy member outside a slot, with WAIT, or an agent it doesn't know", () => {
     expect(team("lev", { AGENT: "agy" }).stderr).toMatch(/AGENT=agy runs only in a slot/);
     expect(team("eng1", { AGENT: "agy", WAIT: "1" }).stderr).toMatch(/no WAIT/);
-    expect(team("eng1", { AGENT: "codex" }).stderr).toMatch(/AGENT=codex isn't an agent here/);
+    expect(team("eng1", { AGENT: "gpt" }).stderr).toMatch(/AGENT=gpt isn't an agent here/);
   });
 
   it("a plain reply resumes an agy member only while it has a question or blocker open on that branch; --back as before", () => {

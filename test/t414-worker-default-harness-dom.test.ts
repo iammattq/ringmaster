@@ -55,7 +55,7 @@ describe("defaultTaskPick (T414)", () => {
 });
 
 describe("PoolInline Default harness option (T414)", () => {
-  it("renders Match PM / Claude / Gemini, disables unavailable harnesses, and saves on click", async () => {
+  it("renders Match PM / Claude / Gemini / Codex, disables unavailable harnesses, and saves on click", async () => {
     const saved: WorkerHarness[] = [];
     await act(async () => {
       root.render(createElement(PoolInline, {
@@ -73,9 +73,27 @@ describe("PoolInline Default harness option (T414)", () => {
     expect(pmBtn.getAttribute("aria-pressed")).toBe("true");
     expect(claudeBtn.disabled).toBe(false);
     expect(agyBtn.disabled).toBe(true);
+    const codexBtn = host.querySelector<HTMLButtonElement>('[data-worker-harness="codex"]')!;
+    expect(codexBtn.textContent).toContain("Codex");
+    expect(codexBtn.disabled).toBe(true);
 
     await press(claudeBtn);
     expect(saved).toEqual(["claude"]);
+  });
+
+  it("T645: Codex, when installed, saves as the default harness and says so", async () => {
+    const saved: WorkerHarness[] = [];
+    await act(async () => {
+      root.render(createElement(PoolInline, {
+        pool: 4, onSave: () => {}, workerHarness: "codex", onSaveHarness: h => saved.push(h),
+        harnesses: { claude: true, agy: true, codex: true }, pmHarness: "claude",
+      }));
+    });
+    const codexBtn = host.querySelector<HTMLButtonElement>('[data-worker-harness="codex"]')!;
+    expect(codexBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(host.textContent).toContain("New workers use Codex unless a card picks another.");
+    await press(host.querySelector<HTMLButtonElement>('[data-worker-harness="agy"]')!);
+    expect(saved).toEqual(["agy"]);
   });
 });
 

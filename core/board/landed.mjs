@@ -14,7 +14,7 @@ import { readJson } from "../queue-lib.mjs";
 import { windows } from "../metrics.mjs";
 import { fastLane, firstDones, readInbox } from "../stats.mjs";
 import { readEvents } from "../stamps.mjs";
-import { codesOf, readRounds, stuckMins } from "../suite.mjs";
+import { codesOf, readRounds, releaseMins, stuckMins } from "../suite.mjs";
 import { DAYS, daysEnding, median, monthWindow, percentile } from "./month.mjs";
 import { localDate } from "./usage-collect.mjs";
 
@@ -40,7 +40,7 @@ function sumOf(all) {
   const noGo = ok.filter(r => !r.go).length;
   return {
     landed: all.length, measured: ok.length, minutes: mins(times), rounds: median(ok.map(r => r.rounds)), skipped: all.length - ok.length, tenth,
-    split: { measured: go.length, noGo, badGo: ok.length - go.length - noGo, doneToGo: mins(go.map(r => (Date.parse(r.go) - Date.parse(r.done)) / 60_000)), goToMain: mins(go.map(r => (Date.parse(r.merged) - Date.parse(r.go)) / 60_000)) },
+    split: { measured: go.length, noGo, badGo: ok.length - go.length - noGo, doneToGo: mins(go.map(r => (Date.parse(r.go) - Date.parse(r.done)) / 60_000)), goToMain: mins(go.map(r => Math.max(0, (Date.parse(r.merged) - Date.parse(r.go)) / 60_000 - (r.release ?? 0)))) },
   };
 }
 
@@ -55,17 +55,29 @@ export function goTimes(lines) {
   }
   return out;
 }
-/** fastLane rows with each card's `go` (null when the log has none). */
-export const withGo = (rows, go) => rows.map(r => ({ ...r, go: go[r.code] ?? null }));
+/** Each card's minutes waiting for an earlier version's release (T659, suite.mjs releaseMins) between its go and the
+ *  newest landed round line naming it: { code: min }. Go to main leaves them out. */
+export function releaseTimes(lines) {
+  const out = {};
+  for (const l of lines) {
+    if (l?.kind !== "round" || !LANDED.has(l.outcome)) continue;
+    for (const c of l.cards ?? []) if (c?.queuedAt) for (const code of String(c.code ?? "").split(/,\s*/).filter(Boolean)) out[code] = releaseMins(lines, c.branch ?? code, c.queuedAt, l.at);
+  }
+  return out;
+}
+/** fastLane rows with each card's `go` (null when the log has none) and `release`, its minutes waiting for an earlier
+ *  version's release after its go (0 when none). */
+export const withGo = (rows, go, release = {}) => rows.map(r => ({ ...r, go: go[r.code] ?? null, release: release[r.code] ?? 0 }));
 
 /** Waiting now (T533 step 3): the queued cards (held-merges.json's entries) whose wait began more than `limit` minutes
- *  before `now`, longest first: { limit, cards: [{ code, on, since, mins }] }. A card with no `waiting` (queued before
+ *  before `now` (one held for an earlier version's release, T658, never), longest first: { limit, cards: [{ code, on, since, mins }] }. A card with no `waiting` (queued before
  *  T531) isn't counted. A card is named as the board's line names it (suite.mjs codesOf: its codes, else its branch's,
  *  never a decide's ID while its branch names the card, T550). */
 export function waitingNow(queue, limit, now = Date.now()) {
   const cards = (Array.isArray(queue) ? queue : []).flatMap(h => {
     const since = h?.waiting?.since, t = Date.parse(since);
-    if (!h?.waiting?.on || !Number.isFinite(t) || now - t <= limit * 60_000) return [];
+    // a card held for an earlier version's release (T658) isn't stuck: it waits by the plan, not on the queue
+    if (!h?.waiting?.on || h.waiting.on === "release" || !Number.isFinite(t) || now - t <= limit * 60_000) return [];
     const code = codesOf(h).join(", ");
     return [{ code, on: h.waiting.on, since, mins: Math.round((now - t) / 60_000) }];
   });
@@ -112,7 +124,8 @@ export function readLanded({ root, end = localDate(Date.now()), month = null }) 
   const since = launches.map(e => e.at).filter(Boolean).sort()[0] ?? null;
   const codes = [...new Set(launches.flatMap(e => e.codes ?? []))];
   const state = stateFor(p.name);
-  const rows = withGo(fastLane(events, firstDones(p.data + "/stats", codes, readInbox(p.inbox))), goTimes(readRounds(state + "/landing-rounds.jsonl")));
+  const lines = readRounds(state + "/landing-rounds.jsonl");
+  const rows = withGo(fastLane(events, firstDones(p.data + "/stats", codes, readInbox(p.inbox))), goTimes(lines), releaseTimes(lines));
   const baseline = baselineOf(p.config);
   return {
     name: p.name, today: localDate(Date.now()), since, baseline: landedDays(rows, [baseline], since)[0],

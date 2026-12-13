@@ -434,7 +434,7 @@ describe("Task's model and effort popover (T408)", () => {
     await press(pickTrigger());
     expect(popover()).not.toBeNull();
     expect([...document.querySelectorAll("[data-task-pick-popover] [data-pick-model]")].map(b => b.textContent)).toEqual([
-      "Default", "Opus", "Sonnet", "Fable", "Gemini 4 Neon", "Gemini 4 Carbon", "Gemini 4 Hydrogen",
+      "Default", "Opus", "Sonnet", "Fable", "Gemini 4 Neon", "Gemini 4 Carbon", "Gemini 4 Hydrogen", "Astra 6.3",
     ]);
     expect([...document.querySelectorAll("[data-task-pick-popover] [data-pick-effort]")].map(b => b.textContent)).toEqual([
       "Low", "Medium", "High", "XHigh", "Max",
@@ -519,5 +519,26 @@ describe("Task's model and effort popover (T408)", () => {
       model: "opus",
       effort: "high",
     });
+  });
+
+  it("T645: Codex has its own section; Astra 6.3 picks Medium, drops Max, and sends agent codex", async () => {
+    await open();
+    await tab("Task");
+    await press(pickTrigger());
+    const codex = document.querySelector<HTMLElement>('[data-task-pick-popover] [data-pick-agent="codex"]')!;
+    expect(codex.textContent).toContain("Codex");
+    expect([...codex.querySelectorAll("[data-pick-model]")].map(b => b.textContent)).toEqual(["Astra 6.3"]);
+
+    await press(modelBtn("opus"));
+    await press(effortBtn("max")!);
+    await press(modelBtn("gpt-6.3-astra"));
+    expect(effortBtn("max")).toBeNull();
+    expect(effortBtn("medium")!.getAttribute("aria-pressed")).toBe("true");
+    expect(pickTrigger().textContent).toBe("Codex · Astra 6.3 · Medium");
+
+    await escape();
+    await type(box("add-task"), "Run this on Codex");
+    await press(button("task", "Queue"));
+    expect(sent.at(-1)).toEqual({ kind: "task", text: "Run this on Codex", images: [], agent: "codex", model: "gpt-6.3-astra", effort: "medium" });
   });
 });

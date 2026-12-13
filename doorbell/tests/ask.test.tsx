@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { bashWrites } from '../hooks/ask'
+import { askPrompt, bashWrites } from '../hooks/ask'
 import { reload } from './reload'
 
 // /ask <question>: the question goes in behind a short frame, and for that turn only, anything that changes state is denied (AQ1).
@@ -169,4 +169,11 @@ const WRITES = [
 describe('bash guard', () => {
   test('reads pass', () => { for (const c of READS) expect(bashWrites(c), c).toBeNull() })
   test('writes are caught', () => { for (const c of WRITES) expect(bashWrites(c), c).not.toBeNull() })
+})
+
+describe('a board question\'s attachments', () => {
+  test('its images on one line, a long paste kept as a file (T654) on its own, to read whole', () => {
+    expect(askPrompt('read this', ['/d/attachments/a.png', '/d/attachments/r.txt'])).toMatch(/read this\n\nImages: \/d\/attachments\/a\.png\n\nPasted text \(the designer's words, read it whole\): \/d\/attachments\/r\.txt$/)
+    expect(askPrompt('only text', ['/d/attachments/r.md'])).not.toContain('Images:')
+  })
 })

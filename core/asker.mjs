@@ -68,6 +68,13 @@ export const STREAM_MS = 150;
 /** The tools the asker has at all (no Bash, T339 review 2: git's reads come in its prompt, gitContext); the guard keeps
  *  them to the project and its data folder. */
 export const TOOLS = "Read,Grep,Glob";
+/** A job's attachments for its prompt: "Images: …", and a long paste kept as a file (T654) on a line of its own, read
+ *  whole as the designer's words; "" when none. */
+export function attachmentLines(list) {
+  const l = Array.isArray(list) ? list.filter(i => typeof i === "string") : [];
+  const texts = l.filter(i => /\.(txt|md)$/i.test(i)), stills = l.filter(i => !texts.includes(i));
+  return (stills.length ? `\n\nImages: ${stills.join(", ")}` : "") + (texts.length ? `\n\nPasted text (the designer's words, read it whole): ${texts.join(", ")}` : "");
+}
 export const MODEL = { question: "sonnet", brainstorm: "opus" };
 /** A failed or empty answer runs once more, this long after. */
 export const RERING_MS = 60_000;
@@ -473,7 +480,7 @@ export async function answer(p, job, deps = {}) {
   const log = deps.log ?? (() => {});
   // the thread's lock kept fresh while the job lives (main's), so a long job's lock is never taken for a stale one
   const touch = deps.touch ?? (() => {});
-  const images = Array.isArray(job.images) && job.images.length ? `\n\nImages: ${job.images.join(", ")}` : "";
+  const images = attachmentLines(job.images);
   let kept = threadSession(p, job.thread);
   // when this job began: a session it starts is kept as of then, not as of its answer, so one begun before a pick-up
   // and answered after it still reads as older than the pick-up (T535). A job asked before a pick-up can also start

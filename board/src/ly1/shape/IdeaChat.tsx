@@ -24,7 +24,7 @@ import { watchKeyboard } from '../../dialog';
 import { useDraft } from '../../update';
 import { kindWord } from '../pageTitle';
 import { jobRows, PickMark, type JobRow } from '../QuestionActions';
-import { atNewest, boxScroller, Jumps, messagesOf, sendResponse, actsOf, ThreadList, useFollow, type Message, type Scroller } from '../QuestionThread';
+import { atNewest, boxScroller, Jumps, messagesOf, ResponseInput, actsOf, ThreadList, useFollow, type Message, type Scroller } from '../QuestionThread';
 import { StatusIcon } from '../status';
 import { ThinkingMark } from '../ThinkingMark';
 import { fits, ImageField } from '../TodoDialog';
@@ -117,6 +117,8 @@ export const draftId = (idea?: string) => 'idea-chat-' + (idea ?? 'new');
 /** What stands in the composer's place on an idea that takes no response: a Parked one's reason (with Drop and Pick
  *  up; a study has its own bar, StudyBar), a shipped one's release, a dropped one's reason. */
 export function restLine(i: Idea): { text: string; pickUp?: true; drop?: true } | null {
+  // a To do note an idea made (T661) is that idea's card: no Park or Pick up of its own (its row has Start and Drop)
+  if (i.state === 'parked' && i.of) return { text: `Parked: ${i.reason ?? 'no reason given'} · a card of ${i.of}` };
   if (i.state === 'parked') return { text: `Parked: ${i.reason ?? 'no reason given'}`, ...(i.from === 'study' ? {} : { drop: true as const, pickUp: true as const }) };
   // a Done idea whose cards are done (T632) keeps its composer: writing in it brings it back to Active
   if (i.state !== 'done' || i.cardsDone) return null;
@@ -416,17 +418,13 @@ function Composer({ idea, q }: { idea: Idea; q: BoardQuestion }) {
   // the response is on the board (waiting, or answered already): the board's state rules from here; another idea starts clean
   useEffect(() => { setSending(false); }, [waiting, turns, idea.id]);
   // (the composer is this idea's alone: IdeaThread is keyed by the idea)
-  const now = useRef(text);
-  now.current = text;
   const off = waiting || !!writing || sending;
-  // a send the network lost puts the words back (T173), unless something new was typed there
-  const send = () => { if (!off) sendResponse(text, t => m.respond(q.id, t), f => setText(f(now.current)), setSending); };
+  // a send the network lost puts the words and a long paste's chip back (T173, T669), unless something new is there
   return (
     <div className="chat-composer" data-chat-composer>
-      <ChatInput id={'idea-chat-' + idea.id} aria-label="Response" submitLabel="Send" data-reply-box
-        placeholder={waiting || sending ? `Waiting for ${answererOf(q)}…` : writing ? `Writing the ${kindWord(writing)}…` : 'Respond…'}
-        value={text} onChange={e => setText(e.target.value)} disabled={off} onSubmit={send}
-        error={fits(text) ? undefined : `This response is ${text.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />
+      <ResponseInput id={'idea-chat-' + idea.id} text={text} setText={setText} off={off} setSending={setSending}
+        respond={(...a) => m.respond(q.id, ...a)}
+        placeholder={waiting || sending ? `Waiting for ${answererOf(q)}…` : writing ? `Writing the ${kindWord(writing)}…` : 'Respond…'} />
       {q.answer && <Tools q={q} />}
     </div>
   );

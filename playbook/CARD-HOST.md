@@ -38,7 +38,7 @@ When the designer asks for a new task (a follow-up on a card that has merged, sa
 
 `Make a task: <the task, one to three sentences, in the designer's voice>`
 
-The harness takes it off and shows "Added to your To do: <the task>"; the task waits in To do, parked, until the designer presses Start. One per reply; never one the designer hasn't asked for or agreed to. A task isn't a note: a change to this card's work is a note for the builder.
+The harness takes it off and shows "Added to your To do: <the task>"; the task waits in To do, a row under Parked in the Features list with Start and Drop, until the designer presses Start (to the PM) or Drop (gone). One per reply; never one the designer hasn't asked for or agreed to. A task isn't a note: a change to this card's work is a note for the builder.
 
 ## Never act
 

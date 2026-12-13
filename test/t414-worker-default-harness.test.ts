@@ -26,12 +26,12 @@ const cmd = (name = "eng1"): string[] => read(`${state}/slots/${name}.json`).cmd
 const recorded = (more: Record<string, unknown>) => write(state + "/sessions.json", { members: [], last: { eng1: { session: "conv-9", branch: "feature/t236-y", task: "tasks/T236-y.md", at: 1, ...more } } });
 
 describe("workerHarness config and resolution (T414)", () => {
-  it("parses, saves, reads, and resolves workerHarness with codex mapped to claude", () => {
+  it("parses, saves, reads, and resolves workerHarness (a Codex PM maps to claude; codex is a worker harness, T645)", () => {
     expect(parseWorkerHarness("pm")).toEqual({ workerHarness: "pm" });
     expect(parseWorkerHarness("claude")).toEqual({ workerHarness: "claude" });
     expect(parseWorkerHarness("agy")).toEqual({ workerHarness: "agy" });
     expect(parseWorkerHarness("gemini").error).toMatch(/unknown worker harness/i);
-    expect(parseWorkerHarness("codex").error).toMatch(/unknown worker harness/i);
+    expect(parseWorkerHarness("codex")).toEqual({ workerHarness: "codex" });
     expect(parseWorkerHarness("")).toEqual({ workerHarness: "pm" });
 
     const d = data("");
@@ -49,6 +49,10 @@ describe("workerHarness config and resolution (T414)", () => {
 
     expect(saveWorkerHarness(d, "agy")).toEqual({ workerHarness: "agy" });
     expect(resolveWorkerHarness({ dataDir: d, pmHarness: "claude" })).toEqual({ agent: "agy", source: "setting", workerHarness: "agy" });
+
+    expect(saveWorkerHarness(d, "codex")).toEqual({ workerHarness: "codex" });
+    expect(resolveWorkerHarness({ dataDir: d, pmHarness: "claude" })).toEqual({ agent: "codex", source: "setting", workerHarness: "codex" });
+    expect(saveWorkerHarness(d, "agy")).toEqual({ workerHarness: "agy" });
 
     const cli = spawnSync("node", [`${CORE}/pm-config.mjs`, "worker-harness", "--data", d, "--pm", "claude", "--tsv"], { encoding: "utf8" });
     expect(cli.status, cli.stderr).toBe(0);
@@ -75,7 +79,9 @@ describe("workerHarness config and resolution (T414)", () => {
       expect(readState(repo).workerHarness).toBe("agy");
       expect(apply(repo, { kind: "worker-harness", harness: "pm" })).toBe("");
       expect(readState(repo).workerHarness).toBe("pm");
-      expect(apply(repo, { kind: "worker-harness", harness: "codex" })).toMatch(/unknown worker harness/i);
+      expect(apply(repo, { kind: "worker-harness", harness: "codex" })).toBe("");
+      expect(readState(repo).workerHarness).toBe("codex");
+      expect(apply(repo, { kind: "worker-harness", harness: "gemini" })).toMatch(/unknown worker harness/i);
     } finally {
       if (prev.RINGMASTER_CONFIG === undefined) delete process.env.RINGMASTER_CONFIG; else process.env.RINGMASTER_CONFIG = prev.RINGMASTER_CONFIG;
       if (prev.RINGMASTER_STATE === undefined) delete process.env.RINGMASTER_STATE; else process.env.RINGMASTER_STATE = prev.RINGMASTER_STATE;

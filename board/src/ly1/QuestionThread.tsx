@@ -19,7 +19,7 @@ import { lastOf } from '../apply.mjs';
 import { day } from '../time';
 import { kindWord } from './pageTitle';
 import { ThinkingMark } from './ThinkingMark';
-import { fits, Thumbs } from './TodoDialog';
+import { fits, ImageField, Thumbs } from './TodoDialog';
 import './shape/chat.css';
 
 /** One message in the thread: the designer's (`you`) or the PM's; a PM turn not answered yet is `waiting` (its `text`, when
@@ -211,7 +211,8 @@ export function Bubble({ m, respond, makes, acts, saveConcept }: { m: Message; r
       {/* the idea chat names both sides (T538); a dialog's thread names only the answerer */}
       {m.label && <span className="type-caption pr-2xs font-medium text-[var(--color-text-muted)]">{m.label}</span>}
       <div className="space-y-xs rounded-[var(--radius-xl)] rounded-br-[var(--radius-xs)] bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-surface-elevated))] px-sm py-xs">
-        <p className={`type-body m-0 whitespace-pre-wrap text-[var(--color-text-default)] ${TEXT}`}>{m.text}</p>
+        {/* (a response may be a long paste's chip alone, T669: no words) */}
+        {m.text && <p className={`type-body m-0 whitespace-pre-wrap text-[var(--color-text-default)] ${TEXT}`}>{m.text}</p>}
         <Thumbs images={m.images} />
       </div>
       {/* a brainstorm's response (T406 step 2): its pick mark beside its time */}
@@ -512,15 +513,53 @@ export function QuestionThread({ q, respond, makes, make, saveConcept, ...data }
   );
 }
 
+/** A response's chips (T669: long pastes kept as files) and their setter, for sendResponse. */
+export type Chips = { images: string[]; setImages: (f: (im: string[]) => string[]) => void };
 /** Send's work, apart from the box (tested): the trimmed text goes to the PM, the box empties and goes off until the
  *  board shows the response waiting (no second send slips through before then); a response the network lost turns the
- *  box back on and comes back into it, unless something new was typed (T173). */
-export function sendResponse(text: string, respond: (text: string) => Promise<boolean>, setText: (f: (t: string) => string) => void, setSending: (on: boolean) => void = () => {}) {
-  if (!text.trim() || !fits(text)) return false;
+ *  box back on and comes back into it, unless something new was typed (T173). With `chips` (T669), they go with it
+ *  (alone, when no words were typed), leave with the words, and come back with them, unless new ones were added. */
+export function sendResponse(text: string, respond: (text: string, images?: string[]) => Promise<boolean>, setText: (f: (t: string) => string) => void, setSending: (on: boolean) => void = () => {}, chips?: Chips) {
+  const images = chips?.images ?? [];
+  if ((!text.trim() && !images.length) || !fits(text)) return false;
   setSending(true);
-  void respond(text.trim()).then(went => { if (!went) { setSending(false); setText(t => t || text); } });
+  void (images.length ? respond(text.trim(), images) : respond(text.trim())).then(went => {
+    if (went) return;
+    setSending(false); setText(t => t || text);
+    chips?.setImages(im => (im.length ? im : images));
+  });
   setText(() => '');
+  chips?.setImages(() => []);
   return true;
+}
+
+/**
+ * A chat's response box (T669): levain's ChatInput, with a long paste's chip under it, as the new-chat box has
+ * (TodoDialog ImageField, `textsOnly`: no Add image here). Send sends the typed words with the chips; with chips and
+ * no words, Enter in the box sends them, and so does the Send beside them (levain's ChatInput turns its own arrow off
+ * while its box is empty: a design-system gap). A chip still uploading holds the send.
+ */
+export function ResponseInput({ id, boxRef, text, setText, placeholder, off, respond, setSending }: {
+  id: string; boxRef?: RefObject<HTMLTextAreaElement | null>; text: string; setText: (t: string) => void; placeholder: string; off: boolean
+  respond: (text: string, images?: string[]) => Promise<boolean>; setSending: (on: boolean) => void
+}) {
+  const [images, setImagesNow] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const now = useRef(text), shown = useRef(images);
+  now.current = text; shown.current = images;
+  const setImages = (f: (im: string[]) => string[]) => setImagesNow(f(shown.current));
+  const chipsOnly = !text.trim() && images.length > 0;
+  const send = () => { if (!off && !busy) sendResponse(text, respond, f => setText(f(now.current)), setSending, { images, setImages }); };
+  return (
+    <div className="flex flex-col gap-2xs" data-response-input>
+      <ChatInput ref={boxRef} id={id} aria-label="Response" submitLabel="Send" data-reply-box placeholder={placeholder}
+        value={text} onChange={e => setText(e.target.value)} disabled={off} onSubmit={send}
+        onKeyDown={e => { if (chipsOnly && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
+        error={fits(text) ? undefined : `This response is ${text.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />
+      <ImageField textsOnly images={images} onImages={setImagesNow} onBusy={setBusy} holds="A response" />
+      {chipsOnly && !off && <Button size="sm" variant="primary" className="self-end" disabled={busy} onClick={send} data-send-chips>Send</Button>}
+    </div>
+  );
 }
 
 /** How much of the layout viewport the phone's keyboard covers: the visual viewport's bottom above the layout's. */
@@ -534,7 +573,7 @@ const keyboardInset = () => {
  * Shift+Enter is a new line). Off while the thread waits on the PM or an idea is being written. On the phone, the sheet's
  * bottom inset (--rm-bottom, board.css) takes the keyboard's height while it's up, so the box sits above it.
  */
-export function ReplyBox({ id, respond, waiting, writing, turns = 0 }: { id: string; respond: (text: string) => Promise<boolean>; waiting?: boolean; writing?: 'idea' | 'task' | 'study'; turns?: number }) {
+export function ReplyBox({ id, respond, waiting, writing, turns = 0 }: { id: string; respond: (text: string, images?: string[]) => Promise<boolean>; waiting?: boolean; writing?: 'idea' | 'task' | 'study'; turns?: number }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   // the response is on the board (waiting, or already answered when the PM was quick): the board's state rules from here
@@ -552,10 +591,7 @@ export function ReplyBox({ id, respond, waiting, writing, turns = 0 }: { id: str
   }, []);
   const off = !!waiting || !!writing || sending;
   return (
-    <ChatInput ref={box} id={'respond-to-' + id} aria-label="Response" submitLabel="Send" data-reply-box
-      placeholder={waiting || sending ? 'Waiting for the PM…' : writing ? `Writing the ${kindWord(writing)}…` : 'Respond to the PM'}
-      value={text} onChange={e => setText(e.target.value)} disabled={off}
-      onSubmit={() => { if (!off) sendResponse(text, respond, setText, setSending); }}
-      error={fits(text) ? undefined : `This response is ${text.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />
+    <ResponseInput boxRef={box} id={'respond-to-' + id} text={text} setText={setText} off={off} respond={respond} setSending={setSending}
+      placeholder={waiting || sending ? 'Waiting for the PM…' : writing ? `Writing the ${kindWord(writing)}…` : 'Respond to the PM'} />
   );
 }
