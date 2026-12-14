@@ -10,6 +10,7 @@ import { stateFor, treeAt } from "../paths.mjs";
 import { readJson } from "../queue-lib.mjs";
 import { liveSessions } from "../sessions.mjs";
 import { lastContext } from "../transcript.mjs";
+import { codexSlot } from "../card-note.mjs";
 import { pmVitals } from "./pm.mjs";
 
 const git = (tree, ...a) => { try { return execFileSync("git", ["-C", tree, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; } };
@@ -46,9 +47,12 @@ function statusIn(dir, live) {
 
 /** A member on agy (T235): its conversation's transcript (core/agy-member.mjs, transcriptOf), from the project's own
  *  registry; else null. */
-function agySession(rec) {
-  if (rec?.agent !== "agy" || !rec.session) return null;
-  const f = `${os.homedir()}/.gemini/antigravity-cli/brain/${rec.session}/.system_generated/logs/transcript_full.jsonl`;
+function agySession(rec, state = "", who = "") {
+  if (!["agy", "codex"].includes(rec?.agent) || !rec.session) return null;
+  // a Codex member (T645): its rollout, as its hooks last saw it (core/codex-member.mjs, STATE/codex/<name>.json)
+  const cx = rec.agent === "codex" ? readJson(`${state}/codex/${who}.json`, {}) : null;
+  if (cx && (cx.conversation !== rec.session || !cx.transcript)) return null;
+  const f = cx ? cx.transcript : `${os.homedir()}/.gemini/antigravity-cli/brain/${rec.session}/.system_generated/logs/transcript_full.jsonl`;
   try { return { tokens: lastContext(f, 1_000_000), at: Math.round(fs.statSync(f).mtimeMs / 1000) }; } catch { return null; }
 }
 
@@ -66,7 +70,15 @@ export function pulse(p) {
     const dir = treeAt(x.tree, p.project);
     const t = tree(dir);
     if (t) live.trees[x.tree] = t;
-    const agy = agySession(last[x.who.split(" ")[0]]);
+    const who = x.who.split(" ")[0], rec = last[who];
+    const agy = agySession(rec, stateFor(p.name), who);
+    if (rec?.agent === "codex") {
+      // A missing rollout must never substitute a previous Claude in this slot.
+      if (t?.branch !== rec.branch) continue;
+      const slot = codexSlot(p, who, rec, dir);
+      if (slot || agy) live.sessions[who] = { ...(agy ?? { at: Math.round(rec.at / 1000) }), ...(slot ? { status: "busy" } : {}) };
+      continue;
+    }
     const s = agy ?? session(dir);
     const status = agy ? undefined : statusIn(dir, claudes);
     if (s) live.sessions[x.who.split(" ")[0]] = status ? { ...s, status } : s;

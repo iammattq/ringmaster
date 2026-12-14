@@ -153,11 +153,26 @@ export function notify(name, text, kind = "rebase", extra = {}) {
   fs.appendFileSync(`${INBOX}/${name}.jsonl`, JSON.stringify({ at: new Date().toISOString(), kind: "answer", back: true, notice: kind, text, ...extra }) + "\n");
 }
 
+/** Recheck at delivery too: a card can enter the landing queue after the notice was written.
+ *  The queue sends unresolved conflicts back itself (suite.mjs sendBack). A sent-back card needs its member. */
+function deferredWhy(branch, main, root) {
+  const held = readJson(`${STATE}/held-merges.json`, []);
+  if (Array.isArray(held) && held.some(h => h?.branch === branch && !h.back)) return `${branch} is waiting in the landing queue`;
+  const base = baseOf(branch, root);
+  // Match stackOf: a deleted base no longer holds up the branch.
+  if (base && git(root, "rev-parse", "--verify", "-q", `refs/heads/${base}`) && !inMain(base, main, root)) {
+    return `${branch} is waiting for ${base} to land`;
+  }
+  return "";
+}
+
 /** Why a rebase notice no longer holds (T121), or "" while it does. A notice naming no branch (written before T121) holds. */
 export function staleWhy(line, main = "main", root = PROJECT) {
   if (line?.notice !== "rebase" || !line.branch) return "";
   if (!git(root, "rev-parse", "--verify", "-q", `refs/heads/${line.branch}`)) return `${line.branch} is gone`;
   if (inMain(line.branch, main, root)) return `${line.branch} is in ${main}`;
+  const deferred = deferredWhy(line.branch, main, root);
+  if (deferred) return deferred;
   if (line.base) return inMain(main, line.branch, root) ? `${main} is under ${line.branch}` : "";
   return conflictFiles(line.branch, main, root).length ? "" : `${line.branch} no longer conflicts with ${main}`;
 }
@@ -218,9 +233,7 @@ export function rebaseNotices(what, { skip = "", main = "main" } = {}) {
   const told = readJson(TOLD(), {}), watch = readJson(WATCH, {}), out = [];
   const then = `fix the conflict in those files only, rerun the touched tests, then report.sh rebased "<ID> merged main in, checks green" (your inbox only: no message to the PM, T85). Never rebase or force-push: your reviewed commits stay as they are, so the review, the look and the go stand (T519).`;
   for (const m of memberBranches()) {
-    if (m.branch === skip) continue;
-    // a stacked branch (T125) whose base merged hears nothing more than any other (T519): its base landed by a merge, so
-    // main's code is already under it; it's told only when it conflicts
+    if (m.branch === skip || deferredWhy(m.branch, main, PROJECT)) continue;
     const files = conflictFiles(m.branch, main);
     if (!files.length) continue;
     const shown = files.slice(0, 6).join(", ") + (files.length > 6 ? ` and ${files.length - 6} more` : "");

@@ -8,6 +8,7 @@
 //                                                                   "Held · <the reason, shortened>"
 //   landing   in the landing queue's round now (landing.json)        "Landing · suite 4 of 9 min"   red past twice `about`
 //             queued for the next round (held-merges.json)           "Landing · waiting for the PC" / "· waiting for checks"
+//             held for an earlier version's release (T658)         "Landing · waits for v1 to be released"
 //             sent back by the landing round                         "PM · landing failed"          red past PM_LATE
 //   you       an unanswered look or decide names it                  "Waiting on you · look"
 //             its member asks the designer, or sits at a prompt      "Waiting on you · question"
@@ -23,6 +24,8 @@
 //             checks failed                                          "PM · checks failed"           red past PM_LATE
 //   checks    PR checks pending at the reviewed head                 "Checks running · 3 min"       red past twice their
 //                                                                    usual time (the median of the last PRs' runs)
+
+import { waitsWords } from "../landing-line.mjs";
 
 /** Past this many minutes the PM's hold on a card turns red. */
 export const PM_LATE = 20;
@@ -42,6 +45,22 @@ const tag = (who) => String(who ?? "").split(" ")[0];
 const shorten = (t, n = REASON_MAX) => { const s = String(t ?? "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s; };
 const ms = (at) => { const t = Date.parse(at ?? ""); return Number.isFinite(t) ? t : null; };
 const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+/** The reason on the holder, also used by Ideas where the status stands alone. */
+export function landingWaitWords(w) {
+  if (w?.on === "release" && w.versions?.length) return waitsWords(w.versions);
+  const on = { pc: "the PC", laptop: "the laptop", checkout: "the main checkout", landing: "its landing", checks: "checks" }[w?.on];
+  if (on) return `waiting for ${on}`;
+  if (w?.on === "guard") return "waits for the merge guard";
+  const parts = [];
+  if (w?.on === "card" && w.card) {
+    parts.push(`waits for ${w.card}` + (w.versions?.length ? ` (after ${w.versions.join(", ")})` : ""));
+  }
+  if (w?.on === "conflict" || (w?.on === "card" && w.files?.length)) {
+    parts.push("main conflict" + (w.files?.length ? ` · ${w.files.join(", ")}` : ""));
+  }
+  return parts.join(" · ");
+}
 
 /** When a PR's checks started at its head: its suite's start there, else its opening. */
 const checksStart = (r) => (r?.suite?.head === r?.head && r?.suite?.at ? r.suite.at : r?.opened);
@@ -66,7 +85,7 @@ export function usualChecksMin(prs) {
  *   w?: { state?: string, busy?: boolean, alive?: boolean, lastSeen?: string } | null,
  *   line?: { kind?: string, text?: string, at?: string } | null,
  *   landing?: { state?: string, cards?: string[], at?: string, about?: number } | null,
- *   held?: { codes?: string[], id?: string, branch?: string, at?: string, back?: { why?: string, at?: string }, waiting?: { on?: string, since?: string } }[],
+ *   held?: { codes?: string[], id?: string, branch?: string, at?: string, back?: { why?: string, at?: string }, waiting?: { on?: string, since?: string, card?: string, versions?: string[], files?: string[] } }[],
  *   pr?: object | null,
  *   usualChecks?: number | null,
  *   fallback?: boolean,
@@ -93,9 +112,11 @@ export function holderOf(code, { stage = null, fact = null, started, wait = null
   }
   const h = (held ?? []).find(x => (Array.isArray(x?.codes) && x.codes.length ? x.codes : [x?.id]).includes(code));
   if (h?.back) return out("pm", "PM", "PM · landing failed", h.back.at ?? h.at, { late: PM_LATE });
-  // what it waits on (suite.mjs setWait); T582: the laptop's round, and a green card whose landing was refused
-  const on = { pc: "the PC", laptop: "the laptop", checkout: "the main checkout", landing: "its landing" }[h?.waiting?.on] ?? "checks";
-  if (h) return out("landing", "landing", `Landing · waiting for ${on}`, h.waiting?.since ?? h.at);
+  if (h) {
+    const reason = landingWaitWords(h.waiting);
+    return reason ? out("landing", "landing", `Landing · ${reason}`, h.waiting.since ?? h.at)
+      : out("landing", "landing", "In landing queue", h.at);
+  }
   // the designer; a member's question, prompt or block before its card's look or decide (T594: the card's amber line
   // already names the look, so the holder's line carries the member's wait, not a second "look")
   if (mine?.kind === "you" || (mine?.kind === "question" && mine.to === "you")) return out("you", "you", `Waiting on you · ${mine.kind === "question" ? "question" : mine.id ? itemKind(mine) : "permission"}`, mine.at);

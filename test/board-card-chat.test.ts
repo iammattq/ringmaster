@@ -397,6 +397,12 @@ describe("the chat in a sheet (DOM)", () => {
     // the end: as far as the box scrolls, its height less the view (T619's useFollow; a browser clamps 1000 to it)
     expect(top).toBe(800);
   });
+  it("labels a note cancelled by a stop", async () => {
+    const note: ChatLine = { at: "2026-01-15T14:45:00.000Z", from: "note", text: "Match section names", status: "cancelled" };
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ok: true, id: "B3", lines: [note], history: [] }));
+    await draw(["B3"]);
+    expect(host.querySelector("[data-note-mark='cancelled'] .flag")?.textContent).toBe("Cancelled by a stop");
+  });
   it("a note's mark on its own row under its bubble, not beside the time", async () => {
     await draw(["B6"]);
     const mark = host.querySelector("[data-note-mark='held']")!;

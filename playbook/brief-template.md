@@ -2,7 +2,7 @@
 
 <!-- Make a brief with: ringmaster new-task <ID> <slug> "<title>" [feature…]. It copies this file and fills "Settled:"
      from the decisions ledger. `ringmaster team` refuses a brief without the Target:, Done =, Stop if: and Settled: lines.
-     Work that uses Codex adds a line `Codex: <runs>, <effort>` (e.g. `Codex: 3 runs, medium`, the default) above the steps:
+     A delegated Codex worker follows its launch instructions. Only a separate budgeted call by a member adds a line `Codex: <runs>, <effort>` (e.g. `Codex: 3 runs, medium`, the default) above the steps:
      members run it through `ringmaster codex <card>`, and its second run waits for the designer's pick (`ringmaster codex go`).
      Image work (T420, D-imgproc) adds one line per reference the designer gave, naming what it controls:
        Image reference: <path> — controls <roles>      (e.g. "— controls brushwork, flowing edges, how light follows form")
@@ -31,11 +31,11 @@ Watch: <the number this change should lower, one or two signals from core/metric
 
 Done = <the check that says it's finished, in one or two lines the PM can verify; tests: the touched test files on the PC, never the whole suite (main runs it once per batch of merges, T515); for visual work, before/after pairs of the same frames (main, then the branch's head: same size, theme, state and scroll); for a new check that can refuse work (push, merge, tool), a dry run on every project the board knows, with a table per project in the report: checked, would refuse, false refusals (D-dryall). `ringmaster team` refuses a brief whose Touches names a check file (core/merge.mjs, core/tool-guard.mjs, core/pm-guard.mjs, core/heavy.mjs, core/pre-push.mjs, core/private-check.mjs, core/settings/, or the config's `checkFiles`) without that, unless it has a line `Dry run: not needed: <why>` (the change adds no refusal)>
 
-## Steps (20 minutes or less each; commit and `report.sh progress` after each)
+## Steps (20 minutes or less each, Claude workers commit after each step, others log progress using their worker procedure)
 1. <step>
 2. <step>
 
-Report: `<tasks folder>/reports/<ID>.md`, committed in the repo that holds the tasks folder (ringmaster: `private/tasks/reports/<ID>.md`, on the private repo's main), the `.md` only; the `reports/<ID>/` media folder is git-ignored.
+Report: `<tasks folder>/reports/<ID>.md`. For a Codex worker the harness writes and commits the report supplied in `codex-finish`. Other workers commit it in the repo that holds the tasks folder (ringmaster: `private/tasks/reports/<ID>.md`, on the private repo's main), the `.md` only; the `reports/<ID>/` media folder is git-ignored.
 
 Stop if: <when to stop and ask instead of going on, e.g. the target can't be met with this technique, or a step runs past 40 minutes>
 

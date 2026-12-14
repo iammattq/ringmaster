@@ -174,6 +174,89 @@ describe("two cards that conflict with each other, not with main (T532 step 1)",
   });
 });
 
+describe("a conflict fix keeps its go (T720)", () => {
+  const scan = (c: Card, bucket: string) => {
+    const n = read(state + "/prs.json")[c.branch].number;
+    put(dir + "/checks/" + n + ".json", [{ name: "Private-data scan", bucket, link: "https://x/scan" }]);
+  };
+
+  async function conflict(stacked: boolean, again = false) {
+    const a = await card("T465", { "app.txt": "branch" });
+    const stack = stacked ? [await card("T466", { "top.txt": "top" }, a.branch)] : [];
+    const other = await card("T481", { "other.txt": "other" });
+    commit("app.txt", "main", "main changes app");
+    await queue(a, ...stack, other);
+    scan(other, "pending");
+    landNow();
+    expect(entry(a.branch).back.why).toContain("conflicts with main in app.txt");
+    at(repo, "checkout", "-q", a.branch);
+    expect(spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "main"]).status).toBe(1);
+    put(repo + "/app.txt", "resolved");
+    at(repo, "add", "app.txt");
+    at(repo, "commit", "-qm", "T465 merge main in");
+    if (again) commit("other.txt", "fix", "T465 another change");
+    at(repo, "checkout", "-q", "main");
+    return { a, stack, other };
+  }
+
+  it("review and PR at A, main merged into B: rings once and holds the stack through review and PR refresh", { timeout: 180_000 }, async () => {
+    const { a, stack } = await conflict(true);
+    const old = entry(a.branch);
+    expect(read(state + "/reviewed.json")[a.branch].head).toBe(old.back.head);
+    expect(read(state + "/prs.json")[a.branch].head).toBe(old.back.head);
+    landNow();
+    expect(entry(a.branch)).toMatchObject({ q: old.q, waiting: { on: "reviewer" } });
+    expect(entry(stack[0].branch).waiting.card).toBe(a.code);
+    expect(run("reviewed", [a.branch, head(a.branch)], { RINGMASTER_PM: "1" }).code).toBe(0);
+    expect(run("suite", ["status"]).out.split("\n")[0]).not.toContain("sent back");
+    landNow();
+    landNow();
+    expect(entry(a.branch).q).toBe(old.q);
+    expect(entry(stack[0].branch).waiting.card).toBe(a.code);
+    const rings = bell().filter(b => b.text.includes(head(a.branch).slice(0, 10)));
+    expect(rings).toHaveLength(1);
+    expect(rings[0].text).toContain("ringmaster reviewed " + a.branch);
+    expect(rings[0].text).toContain("ringmaster pr open " + a.branch);
+  });
+
+  for (const scenario of ["alone", "stacked", "review during run", "conflicts again"]) {
+    it("rechecks the fix when checks pass during T481, " + scenario, { timeout: 180_000 }, async () => {
+      const { a, stack, other } = await conflict(scenario === "stacked", scenario === "conflicts again");
+      if (scenario !== "review during run") reviewed(a.branch);
+      scan(a, "pending");
+      await opened(a.branch);
+      await runnerDone();
+      landNow();
+      if (scenario === "review during run") {
+        expect(entry(a.branch).waiting.on).toBe("reviewer");
+        const reviews = state + "/reviewed.json";
+        const updated = { ...read(reviews), [a.branch]: { head: head(a.branch) } };
+        fs.appendFileSync(dir + "/suite.mjs", `\nfs.writeFileSync(${JSON.stringify(reviews)}, ${JSON.stringify(JSON.stringify(updated))});\n`);
+      } else {
+        expect(entry(a.branch).waiting.on).toBe("checks");
+        expect(entry(a.branch).back).toBeUndefined();
+        expect(run("suite", ["status"]).out.split("\n")[0]).toContain("checks");
+      }
+      scan(other, "pass");
+      // Only T481 can start. Its suite finishes the pending scan before the runner takes its next look.
+      fs.appendFileSync(dir + "/suite.mjs", '\nfs.copyFileSync(D + "/checks/8.json", D + "/checks/1.json");\n');
+      const start = rounds().length;
+      landNow();
+      const batch = rounds().slice(start).map(r => r.cards.map((c: Card) => c.code));
+      expect(batch[0]).toEqual([other.code]);
+      if (scenario === "conflicts again") {
+        expect(entry(a.branch).back.head).toBe(head(a.branch));
+        landNow();
+        expect(bell().filter(b => b.text.includes("conflicts with main in other.txt"))).toHaveLength(1);
+      } else {
+        expect(batch[1]).toEqual([a, ...stack].map(c => c.code));
+        expect(held()).toEqual([]);
+        for (const c of [a, ...stack]) expect(onMain(c.branch)).toBe(true);
+      }
+    });
+  }
+});
+
 describe("a card stacked on another (T532 step 2)", () => {
   it("its base fails: only the base goes back; the stacked card waits through it, and both land after the fix", { timeout: 180_000 }, async () => {
     const a = await card("T50", { "base.txt": "base\n", "breaks-x": "" });

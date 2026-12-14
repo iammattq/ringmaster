@@ -28,6 +28,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { projectPaths } from "./paths.mjs";
 import { findNames, isBinary } from "./private-check.mjs";
 import { checkPush, optionsFor } from "./pre-push.mjs";
 
@@ -70,8 +71,9 @@ export const REQUIRED = ["Test suite", "Private-data scan"];
  *  dev repo) has it skipped, and only when the version holds the workflow. */
 export const MAC_CHECK = "A new Mac user installs Ringmaster";
 export const MAC_WORKFLOW = ".github/workflows/mac-install.yml";
-/** A version's release PR's required checks: REQUIRED, and MAC_CHECK when tag `tag` of repo `root` holds MAC_WORKFLOW. */
-export const releaseRequired = (root, tag) => (spawnSync("git", ["-C", root, "cat-file", "-e", `refs/tags/${tag}:${MAC_WORKFLOW}`]).status === 0 ? [...REQUIRED, MAC_CHECK] : REQUIRED);
+/** Require the Mac install only when enabled and present in the tagged tree. */
+export const releaseRequired = (root, tag, config = projectPaths(root).config) =>
+  config.macCheck !== false && holdsMac(root, `refs/tags/${tag}`) ? [...REQUIRED, MAC_CHECK] : REQUIRED;
 
 /* ---- the dev Mac run a Cut waits on (T511, D-macfix2) ----
  * `release ready` starts mac-install.yml on the private dev repo (workflow_dispatch, the one event it runs for there) at
@@ -169,15 +171,43 @@ export function startMacRun({ root, dev, v, sha, gh = "gh", tries = 5, waitMs = 
   return rec;
 }
 
+/** Recheck the shared budget before each read. A spawn timeout of 0 would wait forever. */
+export function ghTimeout(ms, deadline = Infinity) {
+  const left = Math.floor(deadline - Date.now());
+  if (left < 1) throw new Error("check-in GitHub budget exhausted");
+  return Math.min(ms, left);
+}
+
 /** A PR's checks, asked of GitHub. `ms`, gh's time limit: the check-in's reads pass a short one (T486 round 3). */
-export function prChecks(gh, repo, pr, required = REQUIRED, ms = 30000) {
-  const r = spawnSync(gh, ["pr", "checks", String(pr), "--repo", ghRepo(repo), "--json", "name,bucket,link"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: ms });
+export function prChecks(gh, repo, pr, required = REQUIRED, ms = 30000, options) {
+  const r = spawnSync(gh, ["pr", "checks", String(pr), "--repo", ghRepo(repo), "--json", "name,bucket,link"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: ghTimeout(ms, options?.deadline) });
   if (r.error) throw new Error(`gh pr checks ${pr} failed (${r.error.message})`);
   let list = null;
   try { list = JSON.parse(r.stdout || "null"); } catch {}
   if (!Array.isArray(list)) {
     if (/no checks reported/i.test(r.stderr ?? "")) list = [];
     else throw new Error(`gh pr checks ${pr} failed: ${(r.stderr || r.stdout || "").trim().split("\n")[0]}`);
+  }
+  // Even an optional pending or failed job normally blocks a PR. Ignore only the disabled release check.
+  if (options?.macCheck === false) {
+    list = list.filter(c => c.name !== MAC_CHECK);
+    required = required.filter(name => name !== MAC_CHECK);
+  }
+  if (options?.names?.length) {
+    // gh pr checks mixes check runs and commit statuses. Replace only opted-in names
+    // with the latest commit statuses for this exact head, even after Actions was disabled.
+    const names = new Set(options.names);
+    list = list.filter(c => !names.has(c.name));
+    const statuses = spawnSync(gh, ["api", "--paginate", "--slurp", `repos/${ghRepo(repo)}/commits/${options.head}/status?per_page=100`],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: ghTimeout(ms, options?.deadline) });
+    if (statuses.status !== 0) throw new Error(`couldn't read commit statuses for ${options.head} (${statuses.error?.message ?? statuses.stderr.trim()})`);
+    for (const page of JSON.parse(statuses.stdout)) {
+      for (const s of page.statuses) {
+        if (!names.has(s.context)) continue;
+        const bucket = s.state === "success" ? "pass" : ["error", "failure"].includes(s.state) ? "fail" : "pending";
+        list.push({ name: s.context, bucket, link: s.target_url });
+      }
+    }
   }
   return checksState(list, required);
 }
@@ -246,7 +276,8 @@ export function publish(o) {
   let tree;
   try { tree = git(root, "rev-parse", "--verify", "-q", `refs/tags/${tag}^{tree}`); } catch { throw new Error(`there's no tag ${tag} here: only a tagged version publishes`); }
   // the release PR's required checks: the Mac install's too when the version has its workflow (T398)
-  const required = releaseRequired(root, tag);
+  const config = projectPaths(root).config;
+  const required = releaseRequired(root, tag, config);
 
   const remoteTag = git(root, "ls-remote", "--tags", repo, `refs/tags/${tag}`) !== "";
   const hasRelease = () => ghRun("release", "view", tag, "--repo", R).status === 0;
@@ -297,7 +328,7 @@ export function publish(o) {
   if (pr?.state === "MERGED") return tagAt(pr.mergeCommit?.oid, `tagged ${tag} on the public main at PR #${pr.number}'s merge`);
   if (pr?.state === "CLOSED") throw new Error(`${tag}'s release PR #${pr.number} was closed without merging (${pr.url}): ${tag} isn't published; its fix goes out in the next version`);
   if (pr?.state === "OPEN") {
-    const checks = prChecks(gh, repo, pr.number, required);
+    const checks = prChecks(gh, repo, pr.number, required, undefined, { macCheck: config.macCheck });
     if (checks.state === "pending") { log(`${tag}: PR #${pr.number}'s checks are still running (${pr.url})`); return done("pending", { pr, checks }); }
     if (checks.state === "fail") return done("failed", { pr, checks });
     // only the version's own tree is merged: the branch's head (the one the checks passed on) holds the tag's tree

@@ -12,10 +12,11 @@
 // panel turns to the story: never a finished member's screen.
 import { Button, Modal, RelativeTime } from '@levain/ui-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { BoardState, StoryLine } from '../../../core/types';
+import type { BoardState, StoryLine, WorkerActivity, WorkerStep } from '../../../core/types';
 import { Copy, ExternalLink } from 'lucide-react';
 import { onLaptop, openTerminal, screenOf, storyOf, type Screen, type Ssh } from '../api';
 import { cssOf, parseAnsi } from '../ansi';
+import { WorkerDetails } from './faces';
 import { HolderWords, useHolder } from './shape/Kanban';
 
 export const WATCH_MS = 3000;
@@ -41,14 +42,19 @@ export const STORY_MS = 10_000;
 
 /** Whose screen Watch on `card` shows: its member's while it is working on the card now (the card's holder is its
  *  member, alive and running hidden), else none (the card's story). */
-export function liveMember(card: string, state: Pick<BoardState, 'holders' | 'watch' | 'hidden'>): string | null {
+export function liveMember(card: string, state: Pick<BoardState, 'holders' | 'watch' | 'hidden' | 'workers'>): string | null {
   const h = state.holders?.[card];
-  if (h?.kind !== 'member') return null;
+  if (h?.kind !== 'member' || state.workers?.[card] || state.watch?.people?.[h.who]?.agent === 'codex') return null;
   return state.watch?.people?.[h.who]?.alive && state.hidden?.includes(h.who) ? h.who : null;
 }
 
 /** Watch: a hidden member's screen (`member`), or a card (`card`: its member's screen while it works on it, else its story). */
-export function WatchPanel({ member, card, state, onClose }: { member: string | null; card?: string | null; state?: Pick<BoardState, 'holders' | 'watch' | 'hidden'> & { project?: { name: string } }; onClose: () => void }) {
+export function WatchPanel({ member, card, state, onClose }: { member: string | null; card?: string | null; state?: Pick<BoardState, 'holders' | 'watch' | 'hidden' | 'workers' | 'progress'> & { project?: { name: string } }; onClose: () => void }) {
+  // A member-only eye can also point at a Codex slot. Never show its raw terminal.
+  const workerCard = member && Object.keys(state?.workers ?? {}).find(code =>
+    state?.workers?.[code]?.who === member && state.progress?.stages?.[code]?.stage === 'building');
+  card = card ?? workerCard;
+  const privateScreen = member && state?.watch?.people?.[member]?.agent === 'codex';
   const live = card && state ? liveMember(card, state) : null;
   // a card's Watch is its own project's (T590): its story and screen are read from the project in view, so a switch to
   // another (the browser's Back) closes it, never showing that project's card of the same id
@@ -61,18 +67,19 @@ export function WatchPanel({ member, card, state, onClose }: { member: string | 
   const title = card ? (live ? `${card} · ${live}'s screen` : `${card}'s story`) : member ? `${member}'s screen` : undefined;
   return (
     <Modal isOpen={!!(member || card)} onClose={onClose} size={card && !live ? '2xl' : '6xl'} title={title}>
-      {() => card && state ? <CardWatch card={card} live={live} state={state} /> : member && <WatchBody member={member} />}
+      {() => card && state ? <CardWatch card={card} live={live} state={state} /> : privateScreen ? <p>No current card.</p> : member && <WatchBody member={member} />}
     </Modal>
   );
 }
 
 /** Watch on a card: its holder's line, then its member's screen (`live`) or its story. */
-function CardWatch({ card, live, state }: { card: string; live: string | null; state: Pick<BoardState, 'holders'> }) {
+function CardWatch({ card, live, state }: { card: string; live: string | null; state: Pick<BoardState, 'holders' | 'workers'> }) {
   const w = useHolder(card, state);
+  const worker = state.workers?.[card];
   return (
     <div className="space-y-sm" data-watch-card={card} data-watch-shows={live ? 'screen' : 'story'}>
       {w && <p className="status-line kb-holder-top" data-holder={w.kind} data-red={w.red || undefined} title={w.text}><HolderWords w={w} /></p>}
-      {live ? <WatchBody member={live} /> : <StoryBody card={card} />}
+      {live ? <WatchBody member={live} /> : <StoryBody key={card} card={card} worker={worker} />}
     </div>
   );
 }
@@ -85,35 +92,54 @@ export function storyTime(at: string, now = new Date()): string {
 }
 
 /** The card's story (GET /api/story): read when it opens and every STORY_MS while open; newest first, local times. */
-function StoryBody({ card }: { card: string }) {
+function StoryBody({ card, worker }: { card: string; worker?: WorkerActivity }) {
+  const codex = worker?.agent === 'Codex';
+  const [steps, setSteps] = useState<WorkerStep[] | null>(null);
   const [story, setStory] = useState<StoryLine[] | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     let stop = false, timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
-      try { const lines = await storyOf(card); if (!stop) { setStory(lines); setError(''); } }
+      try { const { lines, activity } = await storyOf(card, codex); if (!stop) { setStory(lines); setSteps(activity); setError(''); } }
       catch { if (!stop) setError("Can't reach the board"); }
       if (!stop) timer = setTimeout(() => void tick(), STORY_MS);
     };
     void tick();
     return () => { stop = true; clearTimeout(timer); };
-  }, [card]);
+  }, [card, codex]);
   return (
-    <div data-story={card}>
-      {error && <p className="type-caption text-[var(--color-text-muted)]" data-story-error>{error}</p>}
-      {!story ? !error && <p className="type-caption text-[var(--color-text-muted)]">Reading its story…</p>
-        : !story.length ? <p className="type-caption text-[var(--color-text-muted)]" data-story-empty>Nothing on this card yet.</p>
-        : (
-          <ol className="story m-0 max-h-[65dvh] list-none overflow-y-auto p-0" aria-label={`${card}'s story, newest first`}>
-            {story.map((l, i) => (
-              <li key={i} className="story-line" data-by={l.by}>
-                <time dateTime={l.at} className="story-time">{storyTime(l.at)}</time>
-                <span className="story-text">{l.text}</span>
+    <>
+      {codex && <section data-activity={card} className="flex flex-col gap-sm">
+        <WorkerDetails worker={worker} />
+        <h3 className="type-caption">Recent activity</h3>
+        {steps && (steps.length ? (
+          <ol className="story m-0 max-h-[35dvh] list-none overflow-y-auto p-0" aria-label={`${card}'s activity, newest first`}>
+            {steps.map((step, i) => (
+              <li key={i} className="story-line">
+                <time dateTime={step.at} className="story-time">{storyTime(step.at)}</time>
+                <span className="story-text">{step.text}</span>
               </li>
             ))}
           </ol>
-        )}
-    </div>
+        ) : <p className="type-caption text-[var(--color-text-muted)]">No steps yet.</p>)}
+        <h3 className="type-caption">Card story</h3>
+      </section>}
+      <div data-story={card}>
+        {error && <p className="type-caption text-[var(--color-text-muted)]" data-story-error>{error}</p>}
+        {!story ? !error && <p className="type-caption text-[var(--color-text-muted)]">Reading its story…</p>
+          : !story.length ? <p className="type-caption text-[var(--color-text-muted)]" data-story-empty>Nothing on this card yet.</p>
+          : (
+            <ol className="story m-0 max-h-[65dvh] list-none overflow-y-auto p-0" aria-label={`${card}'s story, newest first`}>
+              {story.map((l, i) => (
+                <li key={i} className="story-line" data-by={l.by}>
+                  <time dateTime={l.at} className="story-time">{storyTime(l.at)}</time>
+                  <span className="story-text">{l.text}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+      </div>
+    </>
   );
 }
 

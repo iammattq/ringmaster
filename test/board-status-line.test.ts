@@ -4,6 +4,8 @@
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
+import { ideasOf } from "../core/board/ideas.mjs";
+import { holdersFor } from "../core/board/holder.mjs";
 import { progression } from "../core/board/progress.mjs";
 import { checksRecord } from "../core/pr.mjs";
 import { clause, span, statusLine, STALE_MIN } from "../core/board/status-line.mjs";
@@ -55,6 +57,78 @@ describe("words", () => {
     expect(clause("rebased. Checks green")).toBe("rebased");
     expect(clause("T5 r1: suite cap 3, few-file runs on their own")).toBe("r1: suite cap 3");
     expect(clause("T5 r1: a merge marks it saved (no second commit)")).toBe("r1: a merge marks it saved");
+  });
+});
+
+describe("approved cards in the landing queue", () => {
+  const inbox = { eng3: [
+    { kind: "done", text: "T5 done", at: ago(80) },
+    { kind: "answer", text: "fix the title", at: ago(73), back: true },
+  ] };
+  it("a base wait wins over an old send-back, including on a bundled card", () => {
+    const held = [{ codes: ["T4", "T5"], at: ago(12), waiting: { on: "card", card: "T425" } }];
+    const f = facts({ inbox, held });
+    const progress = progression(f);
+    expect(progress.stages.T5.stage).toBe("landing");
+    expect(ideasOf({ ...f, progress }).inReview).toContainEqual(expect.objectContaining({
+      id: "T5", line: "Approved · landing · waits for T425",
+    }));
+    expect(holdersFor({ progress, held }).T5.lead).toBe("Landing · waits for T425");
+  });
+  it.each([
+    [{ on: "conflict", files: ["a.ts", "b.ts"] }, "main conflict · a.ts, b.ts"],
+    [{ on: "card", card: "T425", versions: ["v0.53.0"], files: ["a.ts"] }, "waits for T425 (after v0.53.0) · main conflict · a.ts"],
+    [{ on: "guard" }, "waits for the merge guard"],
+  ] as const)("names the pending guard only on the holder for %j", (waiting, words) => {
+    const held = [{ id: "T5", waiting }];
+    const f = facts({ held });
+    expect(lineOf(f)?.text).toBe("Approved · landing");
+    expect(holdersFor({ progress: progression(f), held }).T5.lead).toBe(`Landing · ${words}`);
+  });
+  it("ignores only the look retained for the approved decide", () => {
+    const held = [{ id: "D5", codes: ["T5"] }];
+    const look = [{ id: "L5", for: "D5", title: "T5 approval" }];
+    const f = facts({ held, queue: { look } });
+    expect(lineOf(f)?.kind).toBe("landing");
+    expect(ideasOf({ ...f, progress: progression(f) }).inReview[0]).not.toHaveProperty("you");
+    look.push({ id: "L6", for: "D6", title: "T5 follow-up" });
+    expect(lineOf(facts({ held, queue: { look } }))?.kind).toBe("you");
+  });
+  it.each(["look", "decide"])("an open %s wins over approval until answered", kind => {
+    const held = [{ id: "T5" }], queue = { [kind]: [{ id: "Q1", title: "T5: the line" }] };
+    expect(lineOf(facts({ held, queue }))?.kind).toBe("you");
+    expect(lineOf(facts({ held, queue, answers: { Q1: "ok" } }))?.kind).toBe("landing");
+  });
+  it("names the releases once on the holder line", () => {
+    const held = [{ id: "T5", waiting: { on: "release", versions: ["v0.53.0", "v0.54.0"] } }];
+    const f = facts({ held, inbox: { eng3: [{ kind: "progress", text: "T5 tests", at: ago(248) }] } });
+    expect(lineOf(f)?.text).toBe("Approved · landing");
+    expect(holdersFor({ progress: progression(f), held }).T5.lead).toBe("Landing · waits for v0.53.0 and v0.54.0 to be released");
+  });
+  it("only calls the suite running for a card in the active round", () => {
+    const held = [{ id: "T5", waiting: { on: "pc" } }];
+    const round = (id: string) => facts({ held, landing: { state: "running", cards: [id], step: "whole suite" } });
+    expect(lineOf(round("T4"))?.text).toBe("Approved · landing");
+    expect(holdersFor({ progress: progression(round("T4")), held }).T5.lead).toBe("Landing · waiting for the PC");
+    expect(lineOf(round("T5"))?.text).toBe("Approved · landing · whole suite running");
+  });
+  it.each([
+    ["rerun", "rerunning failed tests"],
+    ["finding which card", "finding which card failed"],
+    ["main alone", "testing main on its own"],
+    ["landing", "merging into main"],
+  ])("describes the round step %s", (step, words) => {
+    const f = facts({ held: [{ id: "T5" }], landing: { state: "running", cards: ["T5"], step } });
+    expect(lineOf(f)?.text).toBe(`Approved · landing · ${words}`);
+  });
+  it("leaves a landing send-back with its member", () => {
+    const held = [{ id: "T5", back: { at: ago(73) }, waiting: { on: "member" } }];
+    expect(lineOf(facts({ inbox, held }))).toMatchObject({ kind: "building", text: "eng3 · sent back · 1 h 13 min ago" });
+  });
+  it("shows approval before the first wait and respects a completed merge", () => {
+    const held = [{ id: "T5" }];
+    expect(lineOf(facts({ held }))?.text).toBe("Approved · landing");
+    expect(lineOf(facts({ held, merges: ["Merge t5: status (T5)"] }))).toBeNull();
   });
 });
 

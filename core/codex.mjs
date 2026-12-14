@@ -198,7 +198,7 @@ export function summary({ runs = readRuns(), gates = readGates(), tasks = TASKS,
 /** codex exec's flags (0.17x), as a member may pass them after --; -i/--image is ringmaster codex's own on an image card. */
 export const EXEC_FLAGS = {
   value: new Set(["-c", "--config", "-m", "--model", "-s", "--sandbox", "-p", "--profile", "-C", "--cd", "--add-dir", "--output-schema", "--color", "-o", "--output-last-message", "--local-provider", "--enable", "--disable"]),
-  bare: new Set(["--full-auto", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--json", "--oss", "--ephemeral", "--ignore-user-config"]),
+  bare: new Set(["--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--json", "--oss", "--ephemeral", "--ignore-user-config"]),
 };
 /** Why an image run's codex exec args (after --) are refused, or null. */
 export function badExecArgs(args) {
@@ -381,6 +381,12 @@ async function main(argv) {
   if (args.some(a => /model_reasoning_effort/.test(a))) { console.error("ringmaster codex: the reasoning effort is set with --effort, within the card's budget; take model_reasoning_effort out of the codex args."); return 2; }
   const notYours = cardRefusal(card);
   if (notYours) { console.error(`ringmaster codex: refused. ${notYours}`); return 3; }
+  // Plain runs pass through other flags and any literal prompt after exec's own --.
+  const removed = args.indexOf("--full-auto");
+  if (!brief && removed >= 0 && !args.slice(0, removed).includes("--")) {
+    console.error(`ringmaster codex: refused (card ${card}, no run used). ${badExecArgs(["--full-auto"])}`);
+    return 3;
+  }
   effort ??= budgetOf(card).effort;
   // an image run's checks, all before the budget is taken: a refused run uses none
   const plan = brief ? imagePlan(card, brief, opts, args) : null;

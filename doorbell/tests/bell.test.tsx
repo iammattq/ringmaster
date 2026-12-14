@@ -111,7 +111,7 @@ describe('doorbell', () => {
       'Designer reordered their to-do list: "c" now sits below "d".',
       'Designer edited their to-do T5: "tune the audio, then the rim".',
       "The designer nudged T30: start it next, as soon as a member is free, and post when it starts or why it can't yet.",
-      'The designer asked you to prep the next release from the board\'s warning ("43 features and fixes since v0.3.1"): v0.4.0, 10 features and fixes. See ringmaster guide release. Run ringmaster release plan, then if needed ringmaster release ready <v> for the version, so "Cut <v>" lands in Your work with its notes; if it can\'t be readied yet, tell the designer why.',
+      'The designer asked you to prep the next release from the board\'s warning ("43 features and fixes since v0.3.1"): v0.4.0, 10 features and fixes. See ringmaster guide release. Run ringmaster release plan, then if needed ringmaster release ready <v> for the version, so it reads ready on the Done column\'s release box, where Release… is the designer\'s go; if it can\'t be readied yet, tell the designer why.',
       "The designer said go on v0.4.0 from the board's release dialog (Release, confirmed): 15 features and fixes. T88 hadn't landed and moved on to v0.5.0. See ringmaster guide release. It is ready in the plan: run its tag command, then ringmaster release tagged v0.4.0; the dialog says Releasing until then.\ngit tag -a v0.4.0 main -m 'v0.4.0'",
       'The designer said deploy v0.11.0 from the board (confirmed). See ringmaster guide release. Run its command (below): it deploys the tag from a worktree and marks v0.11.0 deployed or deploy-failed itself. If it fails, tell the designer why.\nringmaster release deploy v0.11.0',
       'The designer answered L9 Good; main was red, so the harness held the merge, and on green it stopped: x. Nothing was merged.',
@@ -120,6 +120,19 @@ describe('doorbell', () => {
       'The designer saved a concept from Q10 on the board, as knowledge/decks.md (private). Run ringmaster concept save ringmaster decks: it writes the text they saved (concepts.json, draft Q12) and commits it. If it refuses, say so to the designer.',
     ])
     for (const p of w.out.prompts) expect(/^[A-Za-z][\w-]*:/.test(p) && !/^(Queued by the designer|Start todo):/.test(p)).toBe(false)
+  })
+
+  test('a release-prep line as the board writes it since T635 (no id) rings the PM, saying the box reads ready, no Cut (T660)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    // core/board/actions.mjs's release-prep case: bell(p, { kind, version, count, text }), with v and at added
+    w.append({ v: 1, at: '2026-11-22T12:00:01Z', kind: 'release-prep', version: 'v0.45.0', count: 12, text: '12 features and fixes since v0.44.0' })
+    await w.tick(3)
+    expect(w.out.prompts).toHaveLength(1)
+    expect(w.out.prompts[0]).toContain('prep the next release from the board\'s warning ("12 features and fixes since v0.44.0"): v0.45.0, 12 features and fixes.')
+    expect(w.out.prompts[0]).toContain('reads ready on the Done column\'s release box, where Release… is the designer\'s go')
+    expect(w.out.prompts[0]).not.toMatch(/\bCut\b/)
   })
 
   test('an alarm\'s Not now wakes no one (T221): one digest phrase, carried by the next prompt', async ($, on) => {
@@ -409,6 +422,23 @@ describe('doorbell', () => {
     ])
   })
 
+  test('a Codex bell offers resume, acknowledgment and end (T705)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files['/state/sessions.json'] = JSON.stringify({ last: { eng1: { agent: 'codex' } } })
+    await start($)
+    await w.tick()
+    for (const said of ['blocked', 'question'] as const) {
+      w.append({ v: 1, at: 't', kind: 'member', who: 'eng1', said, text: 'waiting' })
+      await w.tick()
+    }
+    expect(w.out.prompts).toHaveLength(2)
+    for (const prompt of w.out.prompts) {
+      expect(prompt).toContain('ringmaster reply eng1 "<answer>" resumes Codex')
+      expect(prompt).toContain('ringmaster reply --ack eng1 closes this without a run')
+      expect(prompt).toContain('ringmaster reply --end eng1 "<why>"')
+    }
+  })
+
   test('an agy member\'s blocker or question asks for the reply alone: it has no SendMessage (T239)', async ($, on) => {
     const w = world(on, { bell: '' })
     w.files['/state/sessions.json'] = JSON.stringify({ members: [], last: { eng1: { session: 's', branch: 'b', agent: 'agy' }, eng2: { session: 't', branch: 'c' } } })
@@ -461,6 +491,25 @@ describe('doorbell', () => {
     expect(w.out.prompts).toEqual([
       'The designer answered L1 on the board: "Needs work: the gap is off". Its decide D288 was withdrawn with it (Needs work ends the pair): don\'t ask it again. Act on it, then clear it with ringmaster answer L1.',
     ])
+  })
+
+  test('a long paste kept as a file (T654) rides on a line of its own after the images, to read whole', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'decisions.json'] = JSON.stringify({ look: [{ id: 'L1' }] })
+    await start($)
+    await w.tick()
+    w.append({ ...ans('L1', 'Needs work: see the report'), images: ['/d/attachments/a-1.png', '/d/attachments/r-2.txt'] })
+    await w.tick(2)
+    expect(w.out.prompts[0]).toBe(`The designer answered L1 on the board: "Needs work: see the report". Act on it, then clear it with ringmaster answer L1. Open the images below before acting on it.\nImages: /d/attachments/a-1.png\nPasted text (the designer's words, read it whole): /d/attachments/r-2.txt`)
+  })
+
+  test('a to-do queued with a long paste kept as a file (T654) names it after its words, to read whole', async ($, on) => {
+    const w = world(on, { bell: '' })
+    await start($)
+    await w.tick()
+    w.append({ at: 't', kind: 'next', text: 'fix the report', id: 'T3', images: ['/d/attachments/r-2.txt'] })
+    await w.tick(2)
+    expect(w.out.prompts[0]).toBe(`Queued by the designer: fix the report\nPasted text (the designer's words, read it whole): /d/attachments/r-2.txt`)
   })
 
   test('an answer from before T396 (T382: a Needs work with its images as the text\'s last line) still names their paths on a line after the answer\'s, whole even when the words are cut', async ($, on) => {

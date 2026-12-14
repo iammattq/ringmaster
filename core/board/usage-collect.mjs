@@ -14,6 +14,7 @@
 //   are read incrementally: a file that only grew is read from where the last scan stopped.
 // collector() runs both on timers (limits every 5 minutes, days every 15) into an in-memory cache; records() answers
 // from it at once, never waiting on the network or the spawn.
+import { codexUsage } from "../transcript.mjs";
 import { execFile, spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -33,6 +34,27 @@ export function machine({ platform = process.platform, env = process.env, home }
 }
 export const claudeDir = (m) => m.env.CLAUDE_CONFIG_DIR || m.path.join(m.home, ".claude");
 export const codexHome = (m) => m.env.CODEX_HOME || m.path.join(m.home, ".codex");
+
+// Discover slots at scan time: a board can outlive both projects and workers.
+// Only descend into session trees, never other worker-home files.
+export async function codexRoots(m, extraStates = []) {
+  const join = m.path.join;
+  const dirs = async root => {
+    try {
+      const entries = await fs.promises.readdir(root, { withFileTypes: true });
+      return entries.filter(d => d.isDirectory()).map(d => join(root, d.name));
+    } catch { return []; }
+  };
+  const root = m.env.RINGMASTER_STATE_ROOT || join(m.home, ".local/state/ringmaster");
+  const states = new Set([...await dirs(root), ...extraStates]);
+  if (m.env.RINGMASTER_STATE) states.add(m.env.RINGMASTER_STATE);
+  const homes = new Set([codexHome(m)]);
+  for (const state of states) {
+    for (const home of await dirs(join(state, "codex", "home"))) homes.add(home);
+  }
+  return [...homes].flatMap(home => [join(home, "sessions"), join(home, "archived_sessions")]);
+}
+
 /** Where agy keeps its conversations (T409). */
 export const agyBrain = (m) => m.path.join(m.home, ".gemini", "antigravity-cli", "brain");
 
@@ -255,11 +277,12 @@ export function recentDates(now = Date.now()) {
   for (let i = 6; i >= 0; i--) out.push(localDate(new Date(d.getFullYear(), d.getMonth(), d.getDate() - i, 12).getTime()));
   return out;
 }
-const dayOf = (ts, fallback) => {
-  if (typeof ts === "number") return localDate(ts > 1e10 ? ts : ts * 1000);
+export const timeOf = (ts, fallback) => {
+  if (typeof ts === "number") return ts > 1e10 ? ts : ts * 1000;
   const t = Date.parse(String(ts ?? ""));
-  return localDate(Number.isFinite(t) ? t : fallback);
+  return Number.isFinite(t) ? t : fallback;
 };
+const dayOf = (ts, fallback) => localDate(timeOf(ts, fallback));
 const n = (v) => { const x = Math.round(Number(v) || 0); return Number.isFinite(x) ? x : 0; };
 
 /** A Claude transcript line's reply: [key, day, tokens], or null. `where` names the line when the reply has no id. */
@@ -277,17 +300,33 @@ export function claudeLine(line, where, now) {
   return [key, dayOf(e.timestamp ?? msg.timestamp, now), total];
 }
 
+/** A Codex line: { meta: { session, cwd, model } } for session_meta, { model } for turn_context, { reply } for a
+ *  token_count with a last turn, else null. */
+export function codexEvent(line, fallbackMs) {
+  const kind = line.includes('"session_meta"') ? "session_meta" : line.includes('"turn_context"') ? "turn_context" : line.includes('"token_count"') ? "token_count" : null;
+  if (!kind) return null;
+  let e; try { e = JSON.parse(line); } catch { return null; }
+  if (kind === "session_meta" && e?.type === "session_meta") {
+    const p = e.payload ?? {};
+    return { meta: { session: p.id ? String(p.id) : null, cwd: typeof p.cwd === "string" ? p.cwd : null, model: p.model ? String(p.model) : null } };
+  }
+  if (kind === "turn_context" && e?.type === "turn_context") return e.payload?.model ? { model: String(e.payload.model) } : null;
+  const usage = codexUsage(e);
+  if (!usage || !usage.ctx && !usage.tokens.output) return null;
+  const { ctx, tokens, total } = usage;
+  // Replayed snapshots may have a new timestamp. Without cumulative counters,
+  // distinguish equally sized calls by the original event time.
+  const counters = [total?.input_tokens, total?.output_tokens, total?.total_tokens];
+  const id = counters.some(Number.isFinite)
+    ? JSON.stringify(counters)
+    : JSON.stringify([e.timestamp, ctx, tokens.output, tokens.cacheRead, tokens.cacheWrite5m]);
+  return { reply: { id, ms: timeOf(e.timestamp, fallbackMs), tokens, cost: null, ctx } };
+}
+
 /** A Codex session line's token_count: [day, tokens], or null. */
 export function codexLine(line, mtime) {
-  if (!line.includes('"token_count"')) return null;
-  let e; try { e = JSON.parse(line); } catch { return null; }
-  let p = e?.payload ?? e;
-  if (e?.type === "response_item" && p && typeof p === "object") p = p.payload ?? p;
-  if (!p || typeof p !== "object" || p.type !== "token_count") return null;
-  const u = p.info?.last_token_usage ?? {};
-  const read = n(u.cached_input_tokens), write = n(u.cache_write_input_tokens);
-  const total = Math.max(0, n(u.input_tokens) - read - write) + n(u.output_tokens) + read + write;
-  return total > 0 ? [dayOf(e.timestamp, mtime), total] : null;
+  const r = codexEvent(line, mtime)?.reply;
+  return r ? [localDate(r.ms), r.ctx + r.tokens.output] : null;
 }
 
 /** An agy transcript line's model reply (PLANNER_RESPONSE): [day, tokens], or null. Its input_tokens leave out the
@@ -331,12 +370,12 @@ export async function readLines(file, from, each) {
  * Tokens by day for one agent's transcript folders, kept between scans. scan() reads what changed since the last one
  * (a file that only grew, from where it stopped; a shrunk or replaced one again) and skips files untouched since before
  * the 7-day window. `kind` "claude" counts each reply once across all files (Claude Code writes a line per content
- * block, all with the reply's usage); "codex" counts every token_count; "gemini" every PLANNER_RESPONSE, in agy's
+ * block, all with the reply's usage); "codex" counts each session's usage event once; "gemini" every PLANNER_RESPONSE, in agy's
  * transcript_full.jsonl files alone (agy keeps the same lines again in transcript.jsonl and in chunks/).
  */
 export function dayScanner(kind, roots) {
   const only = kind === "gemini" ? "transcript_full.jsonl" : null;
-  const line = kind === "gemini" ? geminiLine : codexLine;
+
   const files = new Map(); // file → { size, mtime, offset, items: Map(key → [day, tokens]) | Map(day → tokens) }
   return {
     async scan(now = Date.now()) {
@@ -344,29 +383,41 @@ export function dayScanner(kind, roots) {
       const [y, mo, d] = dates[0].split("-").map(Number);
       const cutoff = new Date(y, mo - 1, d).getTime();
       const live = new Set();
-      for (const root of roots) for (const file of await jsonlFiles(root, only)) {
+      const folders = typeof roots === "function" ? await roots() : roots;
+      for (const root of folders) for (const file of await jsonlFiles(root, only)) {
         let st; try { st = await fs.promises.stat(file); } catch { continue; }
         if (st.mtimeMs < cutoff) continue;
         live.add(file);
         let f = files.get(file);
         if (f && f.size === st.size && f.mtime === st.mtimeMs) continue;
-        if (!f || st.size < f.offset) { f = { offset: 0, items: new Map() }; files.set(file, f); }
+        if (!f || st.size < f.offset) { f = { offset: 0, session: path.basename(file, ".jsonl"), items: new Map() }; files.set(file, f); }
         try {
-          f.offset = await readLines(file, f.offset, kind === "claude"
-            ? (l) => { const r = claudeLine(l, file, now); if (r && !f.items.has(r[0])) f.items.set(r[0], [r[1], r[2]]); }
-            : (l) => { const r = line(l, st.mtimeMs); if (r) f.items.set(r[0], (f.items.get(r[0]) ?? 0) + r[1]); });
+          f.offset = await readLines(file, f.offset, l => {
+            if (kind === "claude") {
+              const r = claudeLine(l, file, now);
+              if (r && !f.items.has(r[0])) f.items.set(r[0], [r[1], r[2]]);
+            } else if (kind === "codex") {
+              const e = codexEvent(l, st.mtimeMs);
+              if (e?.meta?.session) f.session = e.meta.session;
+              const r = e?.reply;
+              if (r && (!f.items.has(r.id) || r.ms < f.items.get(r.id)[2])) f.items.set(r.id, [localDate(r.ms), r.ctx + r.tokens.output, r.ms]);
+            } else {
+              const r = geminiLine(l, st.mtimeMs);
+              if (r) f.items.set(r[0], (f.items.get(r[0]) ?? 0) + r[1]);
+            }
+          });
           f.size = st.size; f.mtime = st.mtimeMs;
         } catch { files.delete(file); live.delete(file); }
       }
       for (const file of files.keys()) if (!live.has(file)) files.delete(file);
       const by = new Map(dates.map(x => [x, 0]));
-      if (kind === "claude") {
-        const seen = new Set();
-        for (const f of files.values()) for (const [key, [day, tokens]] of f.items) {
-          if (seen.has(key)) continue;
-          seen.add(key);
-          if (by.has(day)) by.set(day, by.get(day) + tokens);
+      if (kind === "claude" || kind === "codex") {
+        const unique = new Map();
+        for (const f of files.values()) for (const [id, item] of f.items) {
+          const key = kind === "codex" ? `${f.session}\t${id}` : id;
+          if (!unique.has(key) || (kind === "codex" && item[2] < unique.get(key)[2])) unique.set(key, item);
         }
+        for (const [day, tokens] of unique.values()) if (by.has(day)) by.set(day, by.get(day) + tokens);
       } else {
         for (const f of files.values()) for (const [day, tokens] of f.items) if (by.has(day)) by.set(day, by.get(day) + tokens);
       }
@@ -481,7 +532,7 @@ export function collector({ m = machine(), fetch = globalThis.fetch, spawn = nod
   };
   const scanners = {
     claude: dayScanner("claude", [m.path.join(claudeDir(m), "projects")]),
-    codex: dayScanner("codex", [m.path.join(codexHome(m), "sessions"), m.path.join(codexHome(m), "archived_sessions")]),
+    codex: dayScanner("codex", () => codexRoots(m)),
     gemini: dayScanner("gemini", [agyBrain(m)]),
   };
   const last = { claude: [], codex: [], gemini: [] };

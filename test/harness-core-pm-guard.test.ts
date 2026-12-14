@@ -57,7 +57,10 @@ describe("pm-guard", () => {
     const checked = git("rev-parse", "HEAD").trim();
     // a landing send-back's fix moves the branch past the head the look was checked at
     git("commit", "-q", "--allow-empty", "-m", "T7 landing fix");
-    const look = (id: string) => ({ id, title: "The header", branch: "feature/t7", verifiedAt: checked, screenshot: "shot.png", target: "before.png" });
+    write(repo + "/L7.png", "after");
+    write(repo + "/L8.png", "other");
+    write(repo + "/before.png", "before");
+    const look = (id: string) => ({ id, title: "The header", branch: "feature/t7", verifiedAt: checked, screenshot: id + ".png", target: "before.png" });
     write(data("decisions.json"), { decide: [], look: [look("L7"), look("L8")], run: [] });
     const held = (answers: Record<string, string>) => write(state + "/held-merges.json", [{ branch: "feature/t7", id: "L7", args: ["feature/t7", "L7", "--expect", answers.L7 ?? "Good"], answers, on: "landing", at: new Date().toISOString() }]);
     // L7 answered Good and queued: passes; L8, on the same branch but not answered, still fails as stale

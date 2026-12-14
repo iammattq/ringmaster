@@ -16,6 +16,7 @@
 //   (pnpm-lock.yaml: pnpm, package-lock.json: npm ci, in each folder that has one; `heavy.install` overrides), then the command runs in the same folder relative to the
 //   repo, its output streamed back and its exit code returned. `--out <dir>` comes back to the same path on the laptop
 //   afterwards. TEST_ALL, TEST_WORKERS, CAPDIR and any variables named in HEAVY_ENV go with it.
+//   HEAVY_OUT_LOCAL (the Codex launcher's, T657) brings it back there instead, with rsync --safe-links.
 // - Slots: the laptop has one, the PC as many as its info file's "slots". The lock files (heavy*.lock in
 //   HEAVY_LOCK_DIR) are plain flocks any other tool on the machine may take too, so jobs from both never put more on a
 //   machine than it has slots. A job takes a
@@ -1049,6 +1050,8 @@ function writeResult(exit) {
   const ran = outcome?.ran && outcome.code === exit;
   const body = ran ? { ...(resultEntry ?? {}), ran: true, code: exit, machine: outcome.machine, secs: resultEntry?.secs ?? null }
     : { ran: false, ...(outcome?.ran === false && outcome.taken ? { taken: true } : {}), why: outcome?.ran === false ? outcome.why : outcome?.ran ? `heavy exited ${exit}, not the command's ${outcome.code}` : `heavy ended (exit ${exit}) before the command ran` };
+  // Artifact transfer is independent of the command's exit status.
+  if (outcome?.filesReturned !== undefined) body.filesReturned = outcome.filesReturned;
   try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(body) + "\n"); } catch {}
 }
 /**
@@ -1213,9 +1216,13 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   else if (endRc === code) ranTo(code, "pc");
   else notRun(endRc === null ? `the PC side ended (exit ${code}) without the command's end: a step before it failed (the checkout or the install), or the job was ended there` : `the PC side said the command ended ${endRc}, but it exited ${code}`, taken);
   if (out) {
-    fs.mkdirSync(out.local, { recursive: true });
-    const r = spawnSync(process.env.HEAVY_RSYNC || "rsync", ["-a", "-e", [sshBin(), ...SSH_OPTS].map(q).join(" "), `${host()}:${out.remote}/`, out.local + "/"], { stdio: "inherit" });
-    if (r.status !== 0) console.error(`ringmaster heavy: couldn't bring back ${o.out} from the pc`);
+    // a Codex worker's job (T657): the files come back to the launcher's own folder, never where the worker can write,
+    // and a link among them that points out of it isn't made
+    const local = process.env.HEAVY_OUT_LOCAL || out.local, safe = process.env.HEAVY_OUT_LOCAL ? ["--safe-links"] : [];
+    fs.mkdirSync(local, { recursive: true });
+    const r = spawnSync(process.env.HEAVY_RSYNC || "rsync", ["-a", ...safe, "-e", [sshBin(), ...SSH_OPTS].map(q).join(" "), `${host()}:${out.remote}/`, local + "/"], { stdio: "inherit" });
+    outcome.filesReturned = r.status === 0;
+    if (!outcome.filesReturned) console.error(`ringmaster heavy: couldn't bring back ${o.out} from the pc`);
   }
   return code;
 }

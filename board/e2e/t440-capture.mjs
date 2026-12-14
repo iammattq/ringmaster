@@ -4,7 +4,7 @@
 // (2x, mouse) and 390 x 844 (3x, touch), dark and light, reduced motion:
 //   <size>-<mode>-board.png    the board, W-blind first in Your work
 //   <size>-<mode>-open.png     W-blind open in the alarm's dialog
-// PASS or FAIL: the card is in Your work, first, titled as the watchdog titles it; its dialog has the words and Not now,
+// PASS or FAIL: the card is in Your work, first, titled as the watchdog titles it; its dialog has the words and Dismiss,
 // which hides it; no page errors. No before: the alarm doesn't exist on main.
 // On the PC (a browser), after the page is built (t440-pc.sh): node e2e/t440-capture.mjs <out>
 import { chromium } from 'playwright-core';
@@ -62,8 +62,8 @@ try {
         check(`${at}: it opens in the alarm's dialog with its words`, text.includes(TITLE) && text.includes('kept its last view of the members'), text);
         if (!phone) await p.mouse.move(4, h - 4);
         await p.screenshot({ path: `${out}/${at}-open.png` });
-        await dlg.getByRole('button', { name: 'Not now' }).click(); await pause(1200); await settled(p);
-        check(`${at}: Not now hides it`, (await section.locator('[data-stack-card="alarm-W-blind"]').count()) === 0);
+        await dlg.getByRole('button', { name: 'Dismiss' }).click(); await pause(1200); await settled(p);
+        check(`${at}: Dismiss hides it`, (await section.locator('[data-stack-card="alarm-W-blind"]').count()) === 0);
       }
       check(`${at}: the page never scrolls sideways`, !(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)));
       check(`${at}: no page errors`, errors.length === 0, errors);

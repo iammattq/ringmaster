@@ -2,7 +2,7 @@
 // The page never writes files; every change is an action the server applies, rings the doorbell for, and answers with
 // the new state.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, DoneLine, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, Run, StoryLine, StoryReply, UploadReply } from '../../core/types';
+import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, DoneLine, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, Run, StoryReply, UploadReply } from '../../core/types';
 /** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan. */
 type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases };
 import { apply, pmAnswer } from './apply.mjs';
@@ -332,7 +332,19 @@ export function useBoard(): Board {
   const [connected, setConnected] = useState(false);
   const [lost, setLost] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<string | null>(null);
-  const pending = useRef(0);
+  // A whole-board reply can undo a second click just like a socket push (T715). Hold the
+  // newest snapshot until the last optimistic action settles. Replaying the changes instead
+  // could apply a move or add an option pick twice if the server already included it.
+  const snapshots = useRef({ pending: 0, at: '', held: null as BoardState | null });
+  const receive = useCallback((s: BoardState) => {
+    const batch = snapshots.current;
+    // readState stamps each snapshot in ISO order. HTTP and the socket can arrive out of order.
+    // Comparing timestamps assumes the server clock never steps back.
+    if (s.at < batch.at) return;
+    batch.at = s.at;
+    if (batch.pending) batch.held = s;
+    else setState(s);
+  }, []);
   const current = useRef<BoardState | null>(null);
   current.current = state;
   // the project in the address: a pick in the switcher (pickProject) or the Back button changes it, and the data
@@ -377,6 +389,7 @@ export function useBoard(): Board {
 
   useEffect(() => {
     const load = ++loads.current;
+    snapshots.current = { pending: 0, at: '', held: null };
     shown = name;
     let stop = false;
     if (DEMO) {
@@ -399,10 +412,9 @@ export function useBoard(): Board {
     const onMessage = (data: unknown) => {
       let m: LiveMessage;
       try { m = JSON.parse(String(data)) as LiveMessage; } catch { return; }
-      // a push while an action is in flight would undo the optimistic change for a moment: the reply carries it anyway
-      if (m.type === 'state' && pending.current === 0 && isState(m.state)) {
-        setState(m.state);
-        if (refused.current) { const note = refused.current; refused.current = null; setError(e => (e === note ? null : e)); }
+      if (m.type === 'state' && isState(m.state)) {
+        receive(m.state);
+        if (!snapshots.current.pending && refused.current) { const note = refused.current; refused.current = null; setError(e => (e === note ? null : e)); }
       }
       if (m.type === 'pulse') setLive(m.live);
       // this page's key (T566): sent with each action, so New task's model is taken as the designer's pick
@@ -417,7 +429,7 @@ export function useBoard(): Board {
       if (!isState(s)) { setError(notABoard(s)); return false; }
       // the first load keeps nothing; a switch drops the other project's pulse with its state, and the last note
       if (load > 1) { setLive(null); setError(null); }
-      setState(s);
+      receive(s);
       setTarget(null);
       if (!name) defaultName = s.project.name;
       version = s.version ?? '';
@@ -439,7 +451,7 @@ export function useBoard(): Board {
       doc: document,
     });
     return () => { stop = true; end(); };
-  }, [name]);
+  }, [name, receive]);
 
   /** An action, and why it didn't go: `error` is the board's refusal in its own words; none when the network lost it
    *  (the header says that). */
@@ -460,7 +472,8 @@ export function useBoard(): Board {
     const undo: { before: BoardState | null; after: BoardState | null } = { before: null, after: null };
     if (optimistic) setState(s => { if (!s) return s; if (s !== undo.before) { undo.before = s; undo.after = optimistic(s); } return undo.after; });
     const load = loads.current;
-    pending.current++;
+    const batch = snapshots.current;
+    if (optimistic) batch.pending++;
     flying++;
     try {
       const post = () => fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json', ...(liveKey ? { 'x-board-key': liveKey } : {}) }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS) });
@@ -471,7 +484,7 @@ export function useBoard(): Board {
       // a reply that lands after a switch belongs to the project left behind
       if (load !== loads.current) return { ok: reply.ok === true };
       // a refusal without a state (another origin, a second "updating"): `revert` takes back what this action changed (T319)
-      if (isState(reply.state)) setState(reply.state);
+      if (isState(reply.state)) receive(reply.state);
       else if (!reply.ok && revert) setState(s => (s ? revert(s) : s));
       if (!reply.ok) setError(revert && !isState(reply.state) ? `${(reply.error ?? notABoard(reply)).replace(/[.\s]+$/, '')}. Your answer didn't go: send it again.` : reply.error ?? notABoard(reply));
       else setLost(null);
@@ -488,22 +501,26 @@ export function useBoard(): Board {
       }
       return { ok: false };
     } finally {
-      pending.current--;
+      if (optimistic && --batch.pending === 0 && batch.held && batch === snapshots.current) {
+        setState(batch.held);
+        batch.held = null;
+      }
       flying--;
     }
-  }, []);
+  }, [receive]);
   const act = useCallback(async (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => (await tell(a, optimistic, revert)).ok, [tell]);
 
   /** Restart PM (T50) or Restart anyway (T172): "" when the board took it, else why not. */
   const restartAction = useCallback(async (kind: 'restart' | 'pm-restart-force'): Promise<string> => {
     if (DEMO) return kind === 'restart' ? sampleRestart(setLive) : sampleForce(setLive);
+    const load = loads.current;
     try {
       const r = await fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind } satisfies BoardAction) });
       const reply = (await r.json()) as ActionReply;
-      if (isState(reply.state)) setState(reply.state);
+      if (load === loads.current && isState(reply.state)) receive(reply.state);
       return reply.ok ? '' : reply.error;
     } catch (e) { return String(e); }
-  }, []);
+  }, [receive]);
   const restartPm = useCallback(() => restartAction('restart'), [restartAction]);
   const restartPmForce = useCallback(() => restartAction('pm-restart-force'), [restartAction]);
   const switchPmHarness = useCallback(async (pick: { harness: 'claude' | 'agy' | 'codex'; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; restart?: boolean }): Promise<string> => {
@@ -516,13 +533,14 @@ export function useBoard(): Board {
       setState(r.state);
       return '';
     }
+    const load = loads.current;
     try {
       const r = await fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       const reply = (await r.json()) as ActionReply;
-      if (isState(reply.state)) setState(reply.state);
+      if (load === loads.current && isState(reply.state)) receive(reply.state);
       return reply.ok ? '' : reply.error;
     } catch (e) { return String(e); }
-  }, []);
+  }, [receive]);
 
   const dismissLost = useCallback(() => setLost(null), []);
   const silence = useCallback(async (key: string, choice: Silence): Promise<string> => {
@@ -592,6 +610,14 @@ export const isImage = (s?: string) => !!s && /\.(png|jpe?g|webp|gif|avif)$/i.te
 export const IMAGE = { most: 4, bytes: 5 * 1024 * 1024, types: ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'] };
 /** A to-do's screen recordings (T229), within the same 4 (core/board/actions.mjs RECORDING): MP4, MOV or WebM, 30 MB. */
 export const RECORDING = { bytes: 30 * 1024 * 1024, types: ['video/mp4', 'video/quicktime', 'video/webm'] };
+/** A long paste kept as a file (T654, core/board/actions.mjs TEXT): a paste over 1,500 characters or 30 lines becomes a
+ *  .txt attachment beside the images (in their 4), 1 MB at most; it never counts toward the box's cap. */
+export const TEXT = { chars: 1500, lines: 30, bytes: 1024 * 1024 };
+/** Whether a paste goes as a file rather than into the box (T654). */
+export const pastesAsFile = (t: string) => t.length > TEXT.chars || t.split('\n').length > TEXT.lines;
+/** A stored path (or its attachment URL, whose path= comes last) is a pasted text's (T654), or the preview's blob: URL
+ *  marked #text. */
+export const isText = (s?: string) => !!s && (/\.(txt|md)$/i.test(s.split('#')[0]) || /^blob:.*#text$/.test(s));
 /** A recording's type by its name, for a file the browser gives no type (a .mov on some desktops). */
 const VIDEO_EXT: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
 /** The type a file is sent as: its own, or a recording's by its name when the browser gives none. */
@@ -631,6 +657,21 @@ export async function upload(f: Blob, recordings = false): Promise<UploadReply> 
     return (await r.json()) as UploadReply;
   } catch (e) {
     return { ok: false, error: `The ${recording ? 'recording' : 'image'} didn't reach the board (${String(e)})` };
+  } finally {
+    flying--;
+  }
+}
+/** Sends a long paste (T654) to the server, which keeps it as a .txt; its path, for the item's `images`. */
+export async function uploadText(text: string): Promise<UploadReply> {
+  const f = new Blob([text], { type: 'text/plain' });
+  if (f.size > TEXT.bytes) return { ok: false, error: `That text is ${mb(f.size)}; the most is 1 MB` };
+  if (DEMO) return { ok: true, image: URL.createObjectURL(f) + '#text' };
+  flying++;
+  try {
+    const r = await fetch('/api/upload' + q(), { method: 'POST', headers: { 'content-type': 'text/plain; charset=utf-8' }, body: f });
+    return (await r.json()) as UploadReply;
+  } catch (e) {
+    return { ok: false, error: `The text didn't reach the board (${String(e)})` };
   } finally {
     flying--;
   }
@@ -729,13 +770,13 @@ export async function cardChat(id: string): Promise<CardThread> {
 }
 /** A card's story (T570, GET /api/story, core/board/holder.mjs cardStory): its lines, newest first. Rejects on a
  *  refusal or a lost link (Watch says so and keeps what it had). The preview has none. */
-export async function storyOf(id: string, signal?: AbortSignal): Promise<StoryLine[]> {
-  if (DEMO) return [];
+export async function storyOf(id: string, activity = false) {
+  if (DEMO) return { lines: [], activity: [] };
   const p = project();
-  const r = await fetch(`/api/story?${p ? `project=${encodeURIComponent(p)}&` : ''}id=${encodeURIComponent(id)}`, { signal: signal ?? timeout(LOAD_TIMEOUT_MS) });
+  const r = await fetch(`/api/story?${p ? `project=${encodeURIComponent(p)}&` : ''}id=${encodeURIComponent(id)}${activity ? '&activity=1' : ''}`, { signal: timeout(LOAD_TIMEOUT_MS) });
   const reply = (await r.json()) as StoryReply;
   if (!reply.ok) throw new Error(reply.error);
-  return Array.isArray(reply.lines) ? reply.lines : [];
+  return { lines: Array.isArray(reply.lines) ? reply.lines : [], activity: Array.isArray(reply.activity) ? reply.activity : [] };
 }
 /** A card's thread and its history (T503): what cardChat brings. */
 export type CardThread = { lines: CardChatLine[]; history: CardHistoryEntry[] };

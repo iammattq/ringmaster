@@ -2,6 +2,7 @@
 // it, what step it's at, whether that step started or finished, and how long ago, read from what the harness already
 // records (no new member reporting). Pure, so the board's card faces and the tests share it. The first to match wins:
 //
+//   landing   approved and in the landing queue: "Approved · landing" (the holder names the wait)
 //   held      the card's hold (next.json `hold`) or its member parked:  "Waiting: <reason> · 12 min"
 //   building  its member's last progress line (progression's facts):   "eng3 · step 2: the card face · 4 min ago"
 //             past STALE_MIN with no word:                              "eng3 · no word for 40 min · step 2: …"
@@ -61,6 +62,18 @@ export function statusLine(card, state, now = Date.now()) {
   /** How long since `at`, in words ("4 min ago", "just now"; "4 min" when not `ago`); "" for no time. */
   const since = (at, ago = true) => { const m = minsSince(at, now); return m === null ? "" : ago && m < 1 ? `just${NB}now` : `${span(m)}${ago ? `${NB}ago` : ""}`; };
 
+  if (s?.stage === "landing") {
+    const { waiting: w, running } = fact;
+    const wait = running ? {
+      "whole suite": "whole suite running",
+      rerun: "rerunning failed tests",
+      "finding which card": "finding which card failed",
+      "main alone": "testing main on its own",
+      landing: "merging into main",
+    }[running]
+      : { main: "main tests failed", reviewer: "waits for review", member: "waits for a fix" }[w?.on];
+    return out("landing", "started", wait ? `Approved · landing · ${wait}` : "Approved · landing");
+  }
   const hold = (state?.next ?? []).find(t => t.id === code)?.hold;
   if (hold || card.held) {
     const reason = hold ? hold.reason || (hold.after?.length ? `after ${hold.after.join(", ")}` : "held") : card.held;

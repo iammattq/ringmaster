@@ -15,7 +15,7 @@ import { numberAll } from "./ids.mjs";
 import { unbrokenSince } from "../pm-compactions.mjs";
 import { featureOf, record } from "../ledger.mjs";
 import { actionOf, letterOf, parseOptions, pickOf } from "./options.mjs";
-import { JOB_MS, asks, lockHeld, openAsks, rekeySession, takeTasks, tasksFile, withLock } from "../asker.mjs";
+import { JOB_MS, asks, attachmentLines, lockHeld, openAsks, rekeySession, takeTasks, tasksFile, withLock } from "../asker.mjs";
 import { conceptProblems, draftOf, knowledgeOf, readSaves, savesFile, SLUG, slugOf, titleOf } from "../knowledge.mjs";
 
 /** A dismissed question stays in the list, muted, this long; then it leaves the board (it stays in questions.json). */
@@ -191,8 +191,11 @@ const rootId = (q) => q.followUp ?? makeOf(q) ?? q.id;
 const threadOf = (qs, id) => qs.filter(q => (q.id === id && !q.followUp && !makeOf(q)) || q.followUp === id);
 
 /** The thread as the PM reads it in a follow-up's or a Make an idea turn's frame: each question and its answer. */
-function threadText(qs, answers, id) {
-  return threadOf(qs, id).map((q, i) => `${i ? "The designer responded" : `${id}, the designer asked`}: ${q.text}\nYour answer: ${answers[q.id]?.text ?? "(none yet)"}`).join("\n\n");
+function threadText(qs, answers, id, data = "") {
+  // a response's own attachments (T669: a long paste kept as a file) are named under it, as absolute paths; the first
+  // question's ride with every turn's job already
+  const sent = (q, i) => (i && data && q.images?.length ? attachmentLines(q.images.map(x => path.join(data, x))) : "");
+  return threadOf(qs, id).map((q, i) => `${i ? "The designer responded" : `${id}, the designer asked`}: ${q.text}${sent(q, i)}\nYour answer: ${answers[q.id]?.text ?? "(none yet)"}`).join("\n\n");
 }
 
 /** Why thread `id` (any of its questions) can't take a response (`make` left out) or a Make an idea / Make a task
@@ -240,7 +243,7 @@ export const BRAINSTORM_TURN = 3;
  *  { q, ring } (ring: the text the PM is asked) or { error }. The ring is the response alone, naming the thread, when
  *  the PM that will hear it is the session that wrote the last answer and hasn't been compacted since (`pm`: { session:
  *  the PM's live session id, state: the project's state folder }, T281); otherwise the thread before it. */
-export function addFollowUp(p, ids, id, text, at = new Date().toISOString(), pm = null) {
+export function addFollowUp(p, ids, id, text, at = new Date().toISOString(), pm = null, images = []) {
   const qs = list(p.questions), answers = answersOf(p.questionAnswers);
   const { why, root } = threadRefusal(qs, answers, id);
   if (why) return { error: why };
@@ -249,18 +252,20 @@ export function addFollowUp(p, ids, id, text, at = new Date().toISOString(), pm 
   const since = Date.parse(threadOf(qs, root.id).at(-1).at);
   const fresh = reviewsOf(root, answers).filter(r => r.answer && Date.parse(r.answer.at) > since).map(r => `A Fable review the designer started came back:\n${r.answer.text}`).join("\n\n");
   const reviews = fresh ? `${fresh}\n\n` : "";
-  const short = `Follow-up on ${root.id}. ${reviews}The designer now responds: ${text}`;
-  const whole = `Follow-up on ${root.id}. The thread so far, oldest first:\n\n${root.brainstorm ? reviewText(qs, answers, root) : threadText(qs, answers, root.id)}\n\nThe designer now responds: ${text}`;
+  // a response may be its attachments alone (T669: a long paste kept as a file, no typed words); they're named after it
+  const says = text ? `The designer now responds: ${text}` : "The designer now responds with an attachment only (named below).";
+  const short = `Follow-up on ${root.id}. ${reviews}${says}`;
+  const whole = `Follow-up on ${root.id}. The thread so far, oldest first:\n\n${root.brainstorm ? reviewText(qs, answers, root, p.data) : threadText(qs, answers, root.id, p.data)}\n\n${says}`;
   const ring = remembers(qs, answers, root.id, pm) ? short : whole;
   // an Ask thread reaching its third turn is a brainstorm from here on (T406 step 3): it moves to Brainstorms
   const grown = !root.brainstorm && threadOf(qs, root.id).length + 1 >= BRAINSTORM_TURN;
   const now = { ...(({ done: _d, unarchived: _u, read: _r, ...r }) => r)(root), ...(grown ? { brainstorm: true } : {}) };
   writeJson(p.questions, qs.map(x => (x === root ? now : x)));
-  const q = addQuestion(p, ids, text, at, [], "", { followUp: root.id });
+  const q = addQuestion(p, ids, text, at, images, "", { followUp: root.id });
   // a brainstorm's pick (T406 step 2): a response picking an option of the answer it follows is its conclusion line
   const picked = now.brainstorm ? pickOf(parseOptions(String(answers[threadOf(qs, root.id).at(-1).id]?.text ?? "")).options, text) : null;
   if (picked) conclude(p, root.id, { text: picked, at, from: q.id });
-  return { q, ring, root: now, short, whole };
+  return { q, ring, root: now, short, whole, says };
 }
 
 /** What each Make turn asks the PM (T105, T251), after "Make an idea from Q3: " / "Make a task from Q3: ". */
@@ -282,7 +287,7 @@ const NOUN = { idea: "an idea", task: "a task", study: "a study" };
  *  (dismissed) when it's asked again. Returns { q, ring, root } or { error }.
  *  `option` (T646): the answer's option the designer picked to make it ("Task: rewrite T370…"), one of that answer's
  *  Options; the card is written from its words, and the turn keeps it (`option`) and the answer it was picked on (`on`). */
-export function addMake(p, ids, id, make, at = new Date().toISOString(), option = "") {
+export function addMake(p, ids, id, make, at = new Date().toISOString(), option = "", pick = {}) {
   const qs = list(p.questions), answers = answersOf(p.questionAnswers);
   const { why, root } = threadRefusal(qs, answers, id, make);
   if (why) return { error: why };
@@ -304,8 +309,8 @@ export function addMake(p, ids, id, make, at = new Date().toISOString(), option 
   const answer = from ? `your answer that begins "${String(answers[from].text ?? "").replace(/\s+/g, " ").slice(0, 120)}"` : undefined;
   const picked = option ? `option ${letterOf(k)} of ${answer ?? "your last answer"}, which the designer picked ("${actionOf(option).words}"),` : answer;
   const short = `${label}: ${ASK[make](root.id, picked)}`;
-  const ring = `${short}\n\nThe thread, oldest first:\n\n${threadText(qs, answers, root.id)}`;
-  return { q: addQuestion(p, ids, label, at, [], "", { [MAKES[make].turn]: root.id, ...(from ? { from } : {}), ...(option ? { option, on } : {}) }), ring, root, short };
+  const ring = `${short}\n\nThe thread, oldest first:\n\n${threadText(qs, answers, root.id, p.data)}`;
+  return { q: addQuestion(p, ids, label, at, [], "", { [MAKES[make].turn]: root.id, ...(Object.keys(pick).length ? { taskPick: pick } : {}), ...(from ? { from } : {}), ...(option ? { option, on } : {}) }), ring, root, short };
 }
 export const addMakeIdea = (p, ids, id, at) => addMake(p, ids, id, "idea", at);
 
@@ -356,7 +361,9 @@ export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
     if (!text || text.length > IDEA_MAX || !open) { qs = qs.map(x => (x.id === turn.id ? { ...x, failed: at } : x)); continue; }
     const images = (Array.isArray(root.images) ? [...new Set(root.images)] : []).filter(i => typeof i === "string" && fs.existsSync(path.join(p.data, i))).slice(0, 4);
     // a study (T406) is queued as research, so its member's start prompt carries the studies index (previews isStudy)
-    const line = { at, text, question: root.id, ...(make === "study" ? { category: "research" } : {}), ...(images.length ? { images } : {}) };
+    const { agent, model, effort } = make === "task" && turn.taskPick || {};
+    const pick = { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+    const line = { at, text, question: root.id, ...pick, ...(make === "study" ? { category: "research" } : {}), ...(images.length ? { images } : {}) };
     const file = make === "idea" ? p.todo : p.next;
     writeJson(file, [...list(file), line]);
     const numbered = numberAll(p)[make === "idea" ? "todo" : "next"];
@@ -371,7 +378,7 @@ export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
     // a Make that comes back after its idea was parked or dropped (T590): its card stays on the idea, as Park keeps the
     // queued ones (actions.mjs idea-park), offered back at Pick up; never in Queued, and no `next` ring
     if (make !== "idea" && id && keptOn(p, root.id, id)) continue;
-    if (make !== "idea") bells.push({ kind: "next", text, ...(id ? { id } : {}), question: root.id, ...(make === "study" ? { study: true } : {}), ...(images.length ? { images: images.map(i => path.join(p.data, i)) } : {}) });
+    if (make !== "idea") bells.push({ kind: "next", text, ...pick, ...(id ? { id } : {}), question: root.id, ...(make === "study" ? { study: true } : {}), ...(images.length ? { images: images.map(i => path.join(p.data, i)) } : {}) });
   }
   if (due.length) writeJson(p.questions, qs);
   if (bells.length) ring(bells);
@@ -520,9 +527,9 @@ export const REVIEW_ASK = "This is a Fable review, a background job the designer
   + "Read what bears on it first. No Options block, no `Make a task:` line, no `Ask the PM:` line: reply with the review only.";
 
 /** The thread as a review reads it: each question and its answer, with the reviews that came back between them. */
-function reviewText(qs, answers, root) {
+function reviewText(qs, answers, root, data = "") {
   const done = reviewsOf(root, answers).filter(r => r.answer);
-  return [threadText(qs, answers, root.id), ...done.map(r => `An earlier Fable review (${r.answer.at}):\n${r.answer.text}`)].join("\n\n");
+  return [threadText(qs, answers, root.id, data), ...done.map(r => `An earlier Fable review (${r.answer.at}):\n${r.answer.text}`)].join("\n\n");
 }
 
 /** Why brainstorm `id` can't start a review now, or "": it must be open, have no review running, and have at least
@@ -548,7 +555,7 @@ export function startReview(p, id, at = new Date().toISOString()) {
   const had = Array.isArray(root.reviews) ? root.reviews : [];
   const review = { id: `${root.id}-R${had.length + 1}`, at, cap: Math.min(JOBS.cap, jobs.left) };
   writeJson(p.questions, qs.map(x => (isRoot(x, root.id) ? { ...x, reviews: [...had, review] } : x)));
-  return { review, job: { id: review.id, thread: root.id, kind: "review", cap: review.cap, text: `${reviewText(qs, answers, root)}\n\n${REVIEW_ASK}` } };
+  return { review, job: { id: review.id, thread: root.id, kind: "review", cap: review.cap, text: `${reviewText(qs, answers, root, p.data)}\n\n${REVIEW_ASK}` } };
 }
 
 /**
@@ -600,7 +607,7 @@ export function addSummary(p, ids, id, at = new Date().toISOString()) {
   const since = Date.parse(last.at);
   const fresh = reviewsOf(root, answers).filter(r => r.answer && Date.parse(r.answer.at) > since).map(r => `A Fable review the designer started came back:\n${r.answer.text}`).join("\n\n");
   const short = `${label}. ${fresh ? `${fresh}\n\n` : ""}${SUMMARY_ASK(root.id, localIso(new Date(at)).slice(0, 10))}`;
-  const ring = `${label}. The thread so far, oldest first:\n\n${reviewText(qs, answers, root)}\n\n${SUMMARY_ASK(root.id, localIso(new Date(at)).slice(0, 10))}`;
+  const ring = `${label}. The thread so far, oldest first:\n\n${reviewText(qs, answers, root, p.data)}\n\n${SUMMARY_ASK(root.id, localIso(new Date(at)).slice(0, 10))}`;
   return { q: addQuestion(p, ids, label, at, [], "", { makeConcept: root.id }), ring, root, short };
 }
 
@@ -610,7 +617,9 @@ function conceptsOf(qs, answers, root, saves, now) {
   return summariesOf(qs, root.id).map(q => {
     const a = answers[q.id], s = saves[q.id];
     // once Saved, the designer's text (maybe edited) stands for the draft
-    const text = typeof a?.text === "string" ? (typeof s?.text === "string" ? s.text.trim() : draftOf(a.text)) : "";
+    // draftOf adds front matter even to an empty recovery answer.
+    const text = typeof a?.text !== "string" ? "" : typeof s?.text === "string" ? s.text.trim()
+      : a.failed ? "" : draftOf(a.text);
     const save = s && typeof s === "object" ? (({ text: _, ...rest }) => rest)(s) : null;
     return { id: q.id, at: q.at, ...(text ? { draft: { at: a.at, text }, slug: slugOf(titleOf(text)) || slugOf(root.text) } : now - Date.parse(q.at) < WRITING_MS ? { writing: true } : { lost: true }),
       ...(save ? { save } : {}) };

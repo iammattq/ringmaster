@@ -54,8 +54,8 @@ export type Todo = { at: string; text: string; /** Its category for the metrics 
    *  the cards it waits for (`--after`, T116), shown above the reason with each one's state; `auto`: a hold the harness
    *  wrote itself (T104), after one running card. */ hold?: { reason: string; at: string; after?: string[]; auto?: { after: string; why: string } }
   /** The board question (Q#) this idea, or queued task (T251), was made from (T69): its answer is in question-answers.json. */ question?: string
-  /** The agent a New task card asks for (T407, T414): 'agy' = Gemini, 'claude' = Claude; omitted = project/PM default.
-   *  `ringmaster next take` copies it to taken.json, where `ringmaster team` reads it; Unqueue drops it (To do doesn't show one). */ agent?: 'claude' | 'agy'
+  /** The agent a New task card asks for (T407, T414, T645): 'agy' = Gemini, 'codex' = Codex, 'claude' = Claude; omitted = project/PM default.
+   *  `ringmaster next take` copies it to taken.json, where `ringmaster team` reads it; Unqueue drops it (To do doesn't show one). */ agent?: WorkerAgent
   /** The model a New task card asks for (T408): e.g. 'opus', 'sonnet' on Claude, or 'gemini-4-neon', 'gemini-4-carbon'
    *  on agy; omitted for default. Copied to taken.json by `next take`, dropped by Unqueue. */ model?: string
   /** The effort level a New task card asks for (T408): omitted for default; 'max' is Claude-only. Copied to taken.json
@@ -129,7 +129,7 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   | { kind: 'answer'; id: string; text: string; images?: string[]; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string }
   /** queued approved work for the PM (added to next.json); `id` is the card's number: the to-do's when it was queued from
    *  one, a New task's (T251), or a Make a task reply's (T251, with `question`) */
-  | { kind: 'next'; text: string; id?: string; /** the line's images, as absolute paths, when it has any */ images?: string[]; /** the board question it was made from (T69) */ question?: string; /** worker agent chosen on the board ('agy' = Gemini, 'claude' = Claude) */ agent?: 'claude' | 'agy'; /** worker model chosen on the board (T408) */ model?: string; /** worker effort chosen on the board (T408) */ effort?: Effort
+  | { kind: 'next'; text: string; id?: string; /** the line's images, as absolute paths, when it has any */ images?: string[]; /** the board question it was made from (T69) */ question?: string; /** worker agent chosen on the board ('agy' = Gemini, 'codex' = Codex, 'claude' = Claude) */ agent?: WorkerAgent; /** worker model chosen on the board (T408) */ model?: string; /** worker effort chosen on the board (T408) */ effort?: Effort
     /** a Make a study reply's card (T406): queued with the research category, so the doorbell still rings it */ study?: boolean }
   /** pressed Start on a to-do (taken off todo.json; this line carries it) */
   | { kind: 'start'; text: string; id?: string; images?: string[]; question?: string }
@@ -193,12 +193,12 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
 /** One line of a member's inbox (core/report.sh). `hash` comes with `done`. `answer` is the PM's reply (core/reply.mjs):
  *  it marks the member's question or blocker before it answered, unless it is a harness `notice` or a `cardNote` (T452:
  *  a card-chat note, or the held notes a Wake sent, `wake`), which answer nothing. */
-export type InboxLine = { at: string; kind: 'progress' | 'done' | 'rebased' | 'blocked' | 'question' | 'answer'; text: string; hash?: string; branch?: string; notice?: string; back?: boolean; stop?: boolean; cardNote?: boolean; wake?: boolean }
+export type InboxLine = { at: string; kind: 'progress' | 'done' | 'rebased' | 'blocked' | 'question' | 'answer' | 'ack'; text: string; end?: boolean; hash?: string; branch?: string; notice?: string; back?: boolean; stop?: boolean; cardNote?: boolean; wake?: boolean }
 /** A sub-agent the PM started, while it runs. */
 export type Agent = { type: string; description: string; at: string }
 /** What the watchdog saw (core/watchdog.mjs): each person's state, the run items it raises for the silent ones, the
  * PM's running sub-agents and how many team builds run. */
-export type Watch = { at?: string; people?: Record<string, { state: string; lastSeen: string | null; alive: boolean; branch?: string; busy?: true; job?: string; /** Its job on the PC (T329): what the board's box needs for its line (core/board/waiting.mjs jobLine). */ pcJob?: PcJob; /** Its job's link to the PC dropped (T284): `job` says "lost the PC after 41 min". */ lost?: true; /** Parked by the PM (ringmaster status --park, T101): why. */ parked?: string; /** A park naming queue items that have all gone (answered or withdrawn, T628): their ids; it no longer counts as parked. */ parkGone?: string[]; /** Its ended job was stopped at its limit (T628). */ limit?: true; /** On Antigravity (T235): its agent, and the weekly Gemini allowance left ("Gemini 72% left"). */ agent?: 'agy'; allowance?: string }>; runs: Run[]; agents?: Agent[]; builds?: number; /** The slots `ringmaster heavy` jobs hold now (T121). */ slots?: HeldSlot[]; /** Codex runs by card, and the usage limit while it holds (T195, core/codex.mjs summary): absent when no card has run Codex. */ codex?: CodexWatch }
+export type Watch = { at?: string; people?: Record<string, { state: string; lastSeen: string | null; alive: boolean; branch?: string; busy?: true; job?: string; /** Its job on the PC (T329): what the board's box needs for its line (core/board/waiting.mjs jobLine). */ pcJob?: PcJob; /** Its job's link to the PC dropped (T284): `job` says "lost the PC after 41 min". */ lost?: true; /** Parked by the PM (ringmaster status --park, T101): why. */ parked?: string; /** A park naming queue items that have all gone (answered or withdrawn, T628): their ids; it no longer counts as parked. */ parkGone?: string[]; /** Its ended job was stopped at its limit (T628). */ limit?: true; /** On Antigravity (T235) or Codex (T645): its agent, and the weekly allowance left ("Gemini 72% left", "Codex 64% left"). */ agent?: 'agy' | 'codex'; allowance?: string }>; runs: Run[]; agents?: Agent[]; builds?: number; /** The slots `ringmaster heavy` jobs hold now (T121). */ slots?: HeldSlot[]; /** Codex runs by card, and the usage limit while it holds (T195, core/codex.mjs summary): absent when no card has run Codex. */ codex?: CodexWatch }
 /** T195: each card's Codex runs used of its budget, and the account's usage limit while it holds (`resetsAt` ISO; `card` the run that hit it). */
 export type CodexWatch = { cards: Record<string, { used: number; budget: number }>; limit?: { resetsAt: string; card: string } }
 /** A slot held by a `ringmaster heavy` job (T121): its label, kind, machine, since when, and the member whose worktree started it. */
@@ -226,8 +226,10 @@ export type PmVitals = {
 }
 /** A PM-capable harness (core/pm-config.mjs). */
 export type PmHarness = 'claude' | 'agy' | 'codex'
-/** Default worker harness setting (T414, core/pm-config.mjs): 'pm' = match PM, 'claude', or 'agy'. */
-export type WorkerHarness = 'pm' | 'claude' | 'agy'
+/** A worker's agent (T407, T645): Claude Code, Antigravity (Gemini) or Codex. */
+export type WorkerAgent = 'claude' | 'agy' | 'codex'
+/** Default worker harness setting (T414, T645, core/pm-config.mjs): 'pm' = match PM, or a worker agent. */
+export type WorkerHarness = 'pm' | WorkerAgent
 /** The configured PM harness, model, and effort (<data>/settings.json `pm`, else machine config `pm`, else claude). */
 export type PmConfig = { harness: PmHarness; model?: string; effort?: Effort }
 /** Which PM-capable harnesses are installed on this machine (core/pm-config.mjs). */
@@ -435,12 +437,12 @@ export type Completed = {
   stats: { releases: number; averageGapDays: number | null; unreleased: number; placed: number; total: number }
 }
 
-/** A card's stage (core/board/progress.mjs): Queued → Briefed → Building n/m → Review → Checks → For you → Merged. */
-export type Stage = 'queued' | 'briefed' | 'building' | 'review' | 'checks' | 'you' | 'merged'
+/** A card's stage (core/board/progress.mjs): Queued → Briefed → Building n/m → Review → Checks → For you → Landing → Merged. */
+export type Stage = 'queued' | 'briefed' | 'building' | 'review' | 'checks' | 'you' | 'landing' | 'merged'
 /** A card's PR checks while it's at Checks (T494): running (`pending`: those still to pass), passed, or failed (`failed`: which); `pr`: its number. */
 export type StageChecks = { state: 'running' | 'passed' | 'failed'; failed: string[]; pending: string[]; pr?: number }
 /** A card's status facts (T510): see Progress['facts']. */
-export type StatusFacts = { last?: { text: string; at?: string }; round?: number; doneAt?: string; reviewed?: string; suite?: string; at?: string; item?: { kind: 'look' | 'decide'; at?: string } }
+export type StatusFacts = { waiting?: { on: string; card?: string; versions?: string[] }; running?: string; last?: { text: string; at?: string }; round?: number; doneAt?: string; reviewed?: string; suite?: string; at?: string; item?: { kind: 'look' | 'decide'; at?: string } }
 /** Progression (D277, D286, T33), every stage read from a harness fact. */
 export type Progress = {
   /** Each work card's stage, by its code; `who` is the member that owns it (its brief, its `now`, or its inbox: T72);
@@ -577,6 +579,9 @@ export type Idea = {
   unread?: true
   /** A parked Brainstorm's queued cards (T535): out of Queued, still the idea's, offered back at Pick up. */
   shelved?: { id: string; text: string }[]
+  /** A To do note a Brainstorm or a question made (T661): that idea's id. It has its own Parked row, with Start and
+   *  Drop; Park and Pick up are the plain notes'. */
+  of?: string
 }
 /** A card in review (T506: everything after a member's done: reviewer, tests on the PC, your look): its words, its
  *  T510 `line`, its member, and `you` when a look or decide naming it waits. */
@@ -586,8 +591,12 @@ export type InReviewCard = { id: string; text: string; line?: string; who?: stri
  *  knowledge/releases file, absent until it exists (T536). */
 export type DoneGroup = { version: string | null; status: 'planned' | 'shipped' | 'none'; at?: string; cards: { id?: string; text: string; at?: string }[]; count: number; notes?: string }
 
+/** Display fields of the actual run on a card. */
+export type WorkerActivity = { who: string; agent: 'Codex'; model: string; effort: string; action: string; launchedAt?: number }
+
 /** The whole board for one project. */
 export type BoardState = {
+  workers?: Record<string, WorkerActivity>
   project: Project
   projects: Project[]
   /** The designer's name (machine config `designer`): the first column's title, "For <name>". */
@@ -627,6 +636,7 @@ export type BoardState = {
   /** The landing queue's line (T517, core/landing-line.mjs): "Landing: T310, T311 tested together · 6 of about 11 min",
    *  "Landed T310 · T311 sent back: …"; "" or absent with nothing landing. */
   landing?: string
+  landingProgress?: { cards: string[]; at: string; about?: number | null; step: string; stepAt: string; stepAbout?: number | null }
   /** The PM's doorbell: the harness version it runs and the current one. `behind`: the header says "PM on an older
    *  doorbell; restart the PM when convenient". */
   doorbell: { version: string | null; current: string | null; behind: boolean }
@@ -776,8 +786,8 @@ export type CardHistoryKind = 'filed' | 'taken' | 'decide' | 'look' | 'asked' | 
 /** A card's history entry (T503). `talk` (T506): a line of the + conversation the card was made from, `who` "you" (the
  *  designer's question or response), "pm" (its answer) or "conclusion" (a Brainstorm's), `id` the conversation's Q id. */
 export type CardHistoryEntry = { at: string; kind: CardHistoryKind; text: string; full?: string; images?: string[]; who?: string; id?: string }
-/** Where a card-chat note went (T452): to the member, held for a Wake, kept on the card for its brief, or to the PM. */
-export type CardNoteStatus = 'sent' | 'held' | 'card' | 'pm'
+/** A card-chat note can be sent to the member or PM, held for Wake, cancelled by a stop, or kept on the card. */
+export type CardNoteStatus = 'sent' | 'held' | 'cancelled' | 'card' | 'pm'
 /** A card's chat in brief, on the state: its lines, the newest's time, and whether the designer's last line waits (notes
  *  aside). T452: its builder, its state (working mid-turn, idle between turns, exited, none: no one yet or merged),
  *  whether it is on this card, what a Wake costs in US dollars (null when nothing would wake), the held notes, and
@@ -788,8 +798,9 @@ export type CardChatBrief = { n: number; lastAt: string; waiting: boolean; /** t
  *  since when; `of` its usual minutes (landing, checks), `late` the minutes past which it turns red, `red` red at once. */
 export type Holder = { kind: 'member' | 'pm' | 'checks' | 'you' | 'landing' | 'held'; who: string; lead: string; at?: string; of?: number; late?: number; red?: true }
 /** One line of a card's story (T570, GET /api/story): newest first; `by` who said or did it. */
-export type StoryLine = { at: string; text: string; by: string }
-export type StoryReply = { ok: true; id: string; lines: StoryLine[] } | { ok: false; error: string }
+export type WorkerStep = { at: string; text: string }
+export type StoryLine = WorkerStep & { by: string }
+export type StoryReply = { ok: true; id: string; lines: StoryLine[]; activity?: WorkerStep[] } | { ok: false; error: string }
 export type CardChatReply = { ok: true; id: string; lines: CardChatLine[]; /** T503; absent from a server before it */ history?: CardHistoryEntry[] } | { ok: false; error: string }
 
 /**
@@ -852,7 +863,7 @@ export type BoardAction =
   | { kind: 'start'; id: string }
   | { kind: 'queue'; id: string; before?: string | null }
   /** New task (T251): straight to the end of Queued, numbered; never in To do. Bell: next */
-  | { kind: 'task'; text: string; images?: string[]; agent?: 'claude' | 'agy'; model?: string; effort?: Effort }
+  | { kind: 'task'; text: string; images?: string[]; agent?: WorkerAgent; model?: string; effort?: Effort }
   | { kind: 'unqueue'; id: string }
   | { kind: 'move'; id: string; before: string | null }
   /** a To do line's new text; it keeps its time, number and place */

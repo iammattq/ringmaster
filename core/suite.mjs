@@ -9,8 +9,10 @@
 //   1. take the waiting cards in approval order, up to `cap` (CAP, 8; halved after a red with no single culprit, back to
 //      CAP after a green), each still passing the merge's guard (`merge … --check`: the answer stands, the head is the
 //      reviewed one, the PR's checks passed). Checks still running, or a sent-back card's fix not reviewed yet: it waits
-//      in the queue. Failed PR checks: sent back to its member, the go standing. Any other refusal (the designer changed
+//      in the queue, as does a fix whose PR still points to another head. Failed PR checks: sent back to its member, the go standing. Any other refusal (the designer changed
 //      the answer, a new head with no new go) leaves the queue and rings the PM.
+//      A card planned in a version after one still untagged (T658, core/version-gate.mjs) isn't taken: it waits for that
+//      release, never rung as stuck, and `ringmaster release tagged` starts the runner again.
 //   2. merge them onto main in a scratch ref (refs/landing/tip; `git merge-tree` and `git commit-tree`, never the
 //      checkout), in order. A conflict with main sends that card back to its member to merge main in (never rebase: the
 //      go stands only for a fix built on the head it approved, T517 6b); the others go on. One that conflicts only with a
@@ -44,17 +46,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONFIG, DATA, PROJECT, STATE, harnessEnv, needProject, projectPaths } from "./paths.mjs";
+import { CONFIG, DATA, NEXT, PROJECT, STATE, harnessEnv, needProject, projectPaths } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { bellFile } from "./board/actions.mjs";
 import { pastRuns, runHeavy } from "./heavy.mjs";
 import { proc } from "./proc.mjs";
 import { failedFiles } from "./flaky.mjs";
-import { RERUNS, filesCmd, rerunFiles, rerunResults } from "./pr.mjs";
+import { RERUNS, filesCmd, readPrs, rerunFiles, rerunResults } from "./pr.mjs";
 import { incident } from "./metrics-events.mjs";
 import { checkoutRefusal, NOT_MAIN } from "./merge.mjs";
+import { reviewOf } from "./reviewed.mjs";
+import { baseOf, conflictFiles, inMain } from "./notices.mjs";
 import { pausedLine } from "./landing-line.mjs";
+import { waitsFor, waitsWords } from "./version-gate.mjs";
+import { blockerWords, freeMembers, holdFacts, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -72,7 +78,7 @@ export function landingOn(config = CONFIG) {
 /** The queue (T517; T156's held-merges.json, kept for core/pm-guard.mjs): [{ branch, id, args, answers, on, at, codes, back?, fixing? }],
  *  in approval order. `id`: the decide or look (null for an S card); `args`: its merge again, with --expect; `answers`:
  *  the answers it was approved on, which pm-guard counts as handled while they stand; `back`: { at, why, head } when it
- *  was sent back (a conflict or a failed test), until its branch moves past `head`; then `fixing` (the same), so merge's
+ *  was sent back (a conflict or a failed test), until its fix is reviewed; then `fixing` (the same), so merge's
  *  guard still knows the go stands for a reviewed fix built on the approved head. */
 export const HELD = () => `${STATE}/held-merges.json`;
 /** The mark that keeps a release from before T517 off the queue (T529). That release kept its red hold in this same file:
@@ -95,11 +101,11 @@ export const heldName = (h) => { const c = branchCodes(h.branch); return `${c.le
 export const codesOf = (h) => (h.codes?.length ? h.codes : branchCodes(h.branch).length ? branchCodes(h.branch) : [h.id ?? h.branch]);
 /** Adds a card to the queue, after every card before it; the same branch again replaces its entry in place (its place
  *  and `at` kept, a send-back cleared). Returns the queue. */
-export function holdMerge({ branch, id = null, args, answers = {}, codes }) {
+export function holdMerge({ branch, id = null, args, answers = {}, codes, item }) {
   return withHeld(() => {
     const l = readHeld(), at = l.findIndex(h => h.branch === branch);
     // `q`: this go's own mark, so the runner's last look at the queue tells a card it never saw from one it did (T532)
-    const h = { branch, id, args, answers, ...(codes?.length ? { codes } : {}), on: ON, at: new Date().toISOString(), q: crypto.randomUUID().slice(0, 8) };
+    const h = { branch, id, args, answers, ...(codes?.length ? { codes } : {}), ...(item ? { item } : {}), on: ON, at: new Date().toISOString(), q: crypto.randomUUID().slice(0, 8) };
     // a card queued again keeps its place, its `at` and what it waits on (T531)
     if (at >= 0) l[at] = { ...h, at: l[at].at, ...(l[at].waiting ? { waiting: l[at].waiting } : {}) }; else l.push(h);
     writeJson(HELD(), l);
@@ -213,11 +219,19 @@ function mergeTree(a, b) {
  *  back: [{ code, why }], flake } }. */
 export const STATEFILE = () => `${STATE}/landing.json`;
 export const readLanding = () => readJson(STATEFILE(), null) ?? { state: "idle" };
-const setLanding = (patch) => { fs.mkdirSync(STATE, { recursive: true }); writeJson(STATEFILE(), { ...readLanding(), ...patch }); };
+const setLanding = (patch) => {
+  fs.mkdirSync(STATE, { recursive: true });
+  const next = { ...readLanding(), ...patch };
+  if (next.state === "idle") {
+    delete next.stepAt;
+    delete next.stepAbout;
+  }
+  writeJson(STATEFILE(), next);
+};
 
 // ---- the queue's own log (T531) ----
 
-/** STATE/landing-rounds.jsonl, append only: one `round` line per round, { at, kind: "round", started, cards: [{ code,
+/** STATE/landing-rounds.jsonl, append only: one `round` line per round, { at, kind: "round", started, roundAt, cards: [{ code,
  *  branch, queuedAt }], outcome, why, runs: [{ step, secs, verdict }], culprits, flake, cap }, and one `wait` line per
  *  change in what a queued card waits on, { at, kind: "wait", code, branch, on, since } (on: pc, checks, reviewer,
  *  member; then landed or left, which end its waiting). `ringmaster suite log` reads it. */
@@ -235,23 +249,25 @@ const cardsOf = (l) => l.map(h => ({ code: codesOf(h).join(", "), branch: h.bran
 const cardsByCodes = (codes = []) => { const q = readHeld(); return [...new Set(codes.map(c => q.find(h => codesOf(h).includes(c)) ?? { branch: null, codes: [c], at: null }))]; };
 /** Logs a round. "nothing ready" with the same why as the last round logged (each check-in starts a round: ~144 a day)
  *  is left out (T595); any change, in outcome or in what a card waits on, is logged. landing.json's `lastRound` keeps it. */
-export function logRound({ started, cards = [], outcome, why = null, runs = [], culprits = [], flake = null, cap = null, deferred = [] }) {
+export function logRound({ started, roundAt, cards = [], outcome, why = null, runs = [], culprits = [], flake = null, cap = null, deferred = [] }) {
   const key = `${outcome}\n${why}`;
   // a paused queue (T532) is checked each check-in too: the same pause is logged once
   if ((outcome === "nothing ready" || outcome === "paused") && readLanding().lastRound === key) return;
-  appendLog({ kind: "round", started, cards: cardsOf(cards), outcome, why, runs, culprits: culprits.map(c => codesOf(c).join(", ")), flake, cap, ...(deferred.length ? { deferred } : {}) });
+  appendLog({ kind: "round", started, roundAt, cards: cardsOf(cards), outcome, why, runs, culprits: culprits.map(c => codesOf(c).join(", ")), flake, cap, ...(deferred.length ? { deferred } : {}) });
   setLanding({ lastRound: key });
 }
 
 /** What a queued card waits on (T531 step 3), kept on its entry as `waiting: { on, card?, since, rung? }`: card (T532:
- *  another queued card, named in `card`: one it conflicts with that goes first, or the base it's stacked on, sent back),
+ *  another queued card, named in `card`: one it conflicts with that goes first, or the base it's stacked on, with any
+ *  release it needs in versions), conflict (T690: files that conflict with main),
  *  main (T532: main fails on its own, the queue paused), pc, or laptop where
  *  the queue's suite runs there (T582) (ready: waiting for a round, or in one), checkout or landing (T582: tested green,
  *  its fast-forward refused for the main checkout's state or another reason; rung already), checks (its PR's checks run), reviewer (its fix is pushed, not reviewed yet), member (sent back,
- *  its branch not moved). A change appends a wait line. The first one a card gets starts at its go (or its send-back),
+ *  its branch not moved), release (T658: planned in a version after one still untagged; `versions` names those, and it
+ *  never rings stuck: ringStuck's DO has no entry for it). A change appends a wait line. The first one a card gets starts at its go (or its send-back),
  *  so its minutes count from there. `landed` and `left` end it (no entry left to mark). `fresh` (a send-back) always
  *  starts a new wait at the send-back, even on the same thing: a second send-back is its own wait, rung on its own. */
-function setWait(h, on, { fresh = false, rung = false, card = null } = {}) {
+function setWait(h, on, { fresh = false, rung = false, card = null, versions = null, files = [] } = {}) {
   const now = new Date().toISOString();
   if (on === "landed" || on === "left") {
     appendLog({ kind: "wait", code: codesOf(h).join(", "), branch: h.branch, on, since: now });
@@ -259,10 +275,14 @@ function setWait(h, on, { fresh = false, rung = false, card = null } = {}) {
   }
   let line = null;
   patchHeld(h.branch, (x) => {
-    if (x.waiting?.on === on && (x.waiting.card ?? null) === card && !fresh) return x;
-    const since = fresh ? x.back?.at ?? now : x.waiting ? now : (on === "member" || on === "reviewer") && x.back?.at ? x.back.at : x.at ?? now;
-    line = { kind: "wait", code: codesOf(x).join(", "), branch: x.branch, on, ...(card ? { card } : {}), since };
-    return { ...x, waiting: { on, ...(card ? { card } : {}), since, ...(rung ? { rung } : {}) } };
+    const vs = versions?.length ? versions : null;
+    const wait = { on, ...(card ? { card } : {}), ...(vs ? { versions: vs } : {}), ...(files.length ? { files } : {}) };
+    const old = x.waiting;
+    if (!fresh && old?.on === on && (old.card ?? null) === card && String(old.versions ?? "") === String(vs ?? "") &&
+        JSON.stringify(old.files ?? []) === JSON.stringify(files)) return x;
+    const since = fresh ? x.back?.at ?? now : old ? now : (on === "member" || on === "reviewer") && x.back?.at ? x.back.at : x.at ?? now;
+    line = { kind: "wait", code: codesOf(x).join(", "), branch: x.branch, ...wait, since };
+    return { ...x, waiting: { ...wait, since, ...(rung ? { rung } : {}) } };
   });
   if (line) appendLog(line);
 }
@@ -277,13 +297,21 @@ export const stuckMins = (config = CONFIG) => { const v = Number(config?.landing
 const DO = {
   pc: (h) => `it is ready and waits for a landing round or the PC: see \`ringmaster suite status\` and whether the PC answers`,
   laptop: (h) => `it is ready and waits for a landing round on the laptop: see \`ringmaster suite status\` and whether the laptop's slot is free`,
+  conflict: (h) => `ask its member to merge main into ${h.branch} and resolve the conflict`,
+  guard: (h) => `the merge guard is still pending: check \`ringmaster suite status\` for ${h.branch}`,
   checks: (h) => `its PR's checks are still running: look at them on its PR (${h.branch})`,
   reviewer: (h) => `its fix is pushed and not reviewed: run the reviewer on it, then \`ringmaster reviewed ${h.branch} <head>\``,
   member: (h) => `it was sent back${h.back?.why ? ` (${h.back.why})` : ""} and its branch hasn't moved: make sure its member is on the fix`,
   card: (h) => `it waits behind ${h.waiting.card} (it conflicts with it, or is stacked on it): see where ${h.waiting.card} stands in \`ringmaster suite status\``,
 };
 /** A wait in words: "the PC", "its PR's checks", "T12" (T532: behind that card), "its member". */
-const waitWords = (w) => (w.on === "pc" ? "the PC" : w.on === "laptop" ? "the laptop" : w.on === "checks" ? "its PR's checks" : w.on === "card" ? w.card : w.on === "main" ? "a main that passes" : `its ${w.on}`);
+const waitWords = (w) => {
+  const conflict = w.files?.length ? `a conflict with main in ${w.files.join(", ")}` : "";
+  if (w.on === "conflict") return conflict;
+  if (w.on === "guard") return "the merge guard";
+  if (w.on === "card") return w.card + (w.versions?.length ? ` (which ${waitsWords(w.versions)})` : "") + (conflict ? ` and ${conflict}` : "");
+  return w.on === "pc" ? "the PC" : w.on === "laptop" ? "the laptop" : w.on === "checks" ? "its PR's checks" : w.on === "main" ? "a main that passes" : `its ${w.on}`;
+};
 /** Rings the PM once for each queued card that has waited on the same thing longer than the limit (T531 step 4): at the
  *  start of a round and from the check-in. Marks the wait rung, so it rings once per wait. Returns the cards rung. */
 export function ringStuck(now = Date.now(), limit = stuckMins()) {
@@ -294,6 +322,11 @@ export function ringStuck(now = Date.now(), limit = stuckMins()) {
     for (const h of l) {
       const w = h.waiting;
       if (!w || w.rung || !DO[w.on] || !(now - Date.parse(w.since) > limit * 60_000)) continue;
+      // A queued dependency gets its own alarm. Don't ring every card behind it too.
+      if (w.on === "card") {
+        const behind = w.card?.split(", ") ?? [];
+        if (w.versions?.length || l.some(b => b !== h && codesOf(b).some(code => behind.includes(code)))) continue;
+      }
       h.waiting = { ...w, rung: true }; changed = true; due.push(h);
     }
     if (changed) writeJson(HELD(), l);
@@ -320,11 +353,33 @@ function rings(cards, fn, unmark) {
   return rung;
 }
 
-/** About how long a whole run takes here, in seconds: the middle of the last 5 passing `landing` runs on the PC, else
- *  null. */
-export function aboutSecs(runs = pastRuns()) {
-  const s = runs.filter(r => /^landing /.test(r?.label ?? "") && r.kind === "suite" && r.code === 0 && r.machine === "pc").slice(-5).map(r => r.secs).sort((a, b) => a - b);
-  return s.length ? s[Math.floor(s.length / 2)] : null;
+/** Recent wall times include waiting for the PC. Keep short diagnostic runs out of the whole suite estimate. */
+export function stepSecs(step, count, rounds, heavyRuns = pastRuns) {
+  let total = 0, weights = 0, n = 0;
+  for (let i = rounds.length - 1; i >= 0 && n < 10; i--) {
+    const r = rounds[i], size = r.cards?.length;
+    if (r.kind !== "round" || !size || !Array.isArray(r.runs)) continue;
+    const runs = r.runs.filter(x => x && Number.isFinite(x.secs));
+    const matches = runs.filter(x => step === "finding which card" ? x.step !== "main alone" && x.step?.endsWith?.(" alone") : x.step === step);
+    if (matches.some(x => x.verdict === "unrun")) continue;
+    let secs = matches.reduce((sum, x) => sum + x.secs, 0);
+    // One check per card. For the final merge use the non-PC portion of successful rounds.
+    if (step === "finding which card" && matches.length) secs *= count / matches.length;
+    if (step === "landing" && ["landed", "landed after a flake", "already passed"].includes(r.outcome)) {
+      // Older logs only have started (before PR checks), so they cannot time this step.
+      if (!r.roundAt) continue;
+      secs = ((Date.parse(r.at) - Date.parse(r.roundAt)) / 1000 - runs.reduce((sum, x) => sum + x.secs, 0)) * count / size;
+    }
+    if (!(secs > 0)) continue;
+    const weight = 0.95 ** n++ * (size === count ? 1.3 : 1);
+    total += secs * weight;
+    weights += weight;
+  }
+  if (weights) return Math.max(1, total / weights);
+  if (step !== "whole suite") return step === "landing" ? 5 * count : 30 * (step === "finding which card" ? count : 1);
+  const times = heavyRuns().filter(r => /^landing (?!rerun |main )/.test(r?.label ?? "") && !r.label.endsWith(" alone") &&
+    r.kind === "suite" && r.code === 0 && r.machine === "pc" && r.secs > 0).slice(-5).map(r => r.secs).sort((a, b) => a - b);
+  return times[Math.floor(times.length / 2)] ?? null;
 }
 
 // ---- telling the PM ----
@@ -334,6 +389,35 @@ function ring(id, text) {
   const f = bellFile(projectPaths(PROJECT));
   fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.appendFileSync(f, JSON.stringify({ v: 1, at: new Date().toISOString(), kind: "held-merge", id, text }) + "\n");
+}
+/**
+ * The queued cards that can start now (T664), by the PM guard's own tests on next.json (core/pm-guard.mjs): its
+ * automatic holds (Touches overlaps, the harness line, the free members: tiers.mjs refreshHolds) brought up to date on a
+ * copy, nothing written or logged; a card they leave with no hold has a free member of its own. Then the holds the PM
+ * wrote whose --after cards are all done (readyHolds, not held again since: hold-ready's list), as many as members are
+ * left. [{ id, how }]: `how` the command to take it. `free` the free members' names.
+ */
+export function startable({ list = readJson(NEXT, []), members = () => freeMembers(), facts = () => holdFacts(), refresh = refreshHolds } = {}) {
+  if (!Array.isArray(list) || !list.length) return { cards: [], free: [] };
+  const m = members();
+  if (!m.free.length) return { cards: [], free: [] };
+  const copy = structuredClone(list);
+  refresh(copy, { members: () => m, log: () => {}, saveStates: () => {} });
+  const name = (x) => x.id ?? JSON.stringify(x.text);
+  const open = copy.filter(x => !x.hold).map(x => ({ id: name(x), how: `start it: ringmaster next take ${x.id ?? "<n>"}, then ringmaster team …` }));
+  const left = m.free.length - open.length;
+  const ready = left > 0 && copy.some(x => x.hold?.after?.length && !x.hold.auto) ? readyHolds(copy, facts()).filter(r => !r.reheld).slice(0, left) : [];
+  return { cards: [...open, ...ready.map(r => ({ id: name(r.item), how: `its blockers done (${r.blockers.map(blockerWords).join("; ")}): ${startWords(r)}` }))], free: m.free };
+}
+/** Rings the PM once for a landing of `landed` that leaves queued cards startable with a member free (T664,
+ *  D-landwake): one held-merge line per landing round, naming the landed cards, each startable card and its command.
+ *  Starts nothing (D-T116). Returns whether it rang. */
+export function wakePm(landed, deps = {}) {
+  const { cards, free } = startable(deps);
+  if (!cards.length) return false;
+  const one = cards.length === 1;
+  ring("landing-wake", `Landed ${landed.join(", ")} on main, and ${one ? "a queued card can" : `${cards.length} queued cards can`} start now, with ${free.slice(0, cards.length).join(", ")} free: ${cards.map(c => `${c.id} (${c.how})`).join("; ")}. Start ${one ? "it" : "each"} now, or hold ${one ? "it" : "one"} with a reason if it must still wait.`);
+  return true;
 }
 /** Appends a phrase to the doorbell's digest (doorbell/hooks/routine.ts): the PM reads it on its next turn. */
 function digest(text) {
@@ -496,7 +580,23 @@ export function wholeSuiteCmds(suite, scripts = {}) {
 }
 
 /** merge's guard words for a card stacked on a base the queue sent back (`merge … --check`, exit 4, T532 step 2). */
-const STACK_HELD = /is stacked on (\S+), which the landing queue sent back/;
+const STACK_HELD = /is stacked on (\S+), which (?:the landing queue sent back|is in the landing queue)/;
+
+// A queued base normally passes merge's stack guard. Even when the PR gate only
+// says "checks still to pass", the local stack and merge tree can say more.
+// This describes a wait only: it never changes the guard verdict or batch.
+function pendingWait(h, why, queued, plan) {
+  const held = STACK_HELD.exec(why)?.[1];
+  if (!held && /the reviewer passes its fix/.test(why)) return { on: "reviewer" };
+  const branch = held || baseOf(h.branch);
+  const base = branch && queued.find(b => b.branch === branch && b !== h);
+  const files = conflictFiles(h.branch);
+  if (held || (base && !inMain(branch))) {
+    return { on: "card", card: base ? codesOf(base).join(", ") : branch, versions: base && !base.back ? waitsFor(plan, codesOf(base)) : [], files };
+  }
+  if (files.length) return { on: "conflict", files };
+  return { on: /checks still to pass/.test(why) ? "checks" : "guard" };
+}
 /** The queue entries the last round read (T532 step 6), by seenKey: a go's own `q`, else its branch and time. */
 let seen = new Set();
 const seenKey = (h) => `${h.branch}\0${h.q ?? h.at ?? ""}`;
@@ -521,6 +621,57 @@ function pauseOnMain(main, failed, { say, ignore, batch, conflicted, ended, name
   say(`landing: ${why}`);
   ended("main red", { cards: batch, culprits: conflicted, why: `${names}; ${why}` });
   return false;
+}
+
+// A fix may arrive while another batch runs, even if every remaining entry still says sent back.
+function movedHead(h) {
+  try {
+    const head = git("rev-parse", `refs/heads/${h.branch}^{commit}`);
+    return head === h.back?.head ? "" : head;
+  } catch { return ""; }
+}
+const moreWaiting = () => readHeld().some(h => !h.back || movedHead(h));
+
+function markFixing(h) {
+  if (h.back) patchHeld(h.branch, ({ back, ...x }) => ({ ...x, fixing: back }));
+}
+
+// The guard reports both the local PR record and GitHub's head this way (pr.mjs gate).
+// A closed or missing PR, a rewrite or a changed answer still takes the normal refusal path.
+function fixWait(h, c, head) {
+  if (!(h.back || h.fixing)) return false;
+  const reviewer = c.pending && c.why?.includes("the reviewer passes its fix");
+  const stalePr = c.why?.startsWith(`guard: ${h.branch}'s PR #`) && / is at \S+( on GitHub)?, not the [a-f0-9]+ being merged/.test(c.why);
+  if (!reviewer && !stalePr) return false;
+  const sha = head();
+  if (!sha) return false;
+  if (stalePr) markFixing(h);
+  // The review and PR can catch up separately. Both steps share one reminder per new head.
+  if (h.reminded !== sha) {
+    const short = sha.slice(0, 10);
+    ring(h.id ?? codesOf(h)[0], `${heldName(h)} stays queued at ${short}. ${reviewer ? "Review the new head" : "Its PR is at another head. Verify the review of the new head"}, then run ringmaster reviewed ${h.branch} ${short} and ringmaster pr open ${h.branch}.`);
+    patchHeld(h.branch, x => ({ ...x, reminded: sha }));
+  }
+  setWait(h, reviewer ? "reviewer" : "guard", { rung: true });
+  return true;
+}
+
+function queueLabel(h) {
+  if (!h.back && !h.fixing) return heldName(h);
+  const on = h.waiting?.on;
+  // Between recording the review and the next guard check, use the local records only.
+  if (h.back || on === "reviewer" || on === "checks") {
+    const head = movedHead(h);
+    if (head && reviewOf(h.branch)?.head === head) {
+      const pr = readPrs()[h.branch];
+      const ready = !CONFIG.devRemote || (pr?.head === head && pr.checks?.head === head && pr.checks.state === "pass");
+      return `${heldName(h)} (${ready ? "ready" : pr?.head !== head ? "waiting for PR update" : "waiting for PR checks"})`;
+    }
+    if (h.back) return `${heldName(h)} (sent back: ${h.back.why})`;
+  }
+  const label = on === "guard" && h.reminded ? "waiting for PR update"
+    : !on || on === "pc" || on === "laptop" ? "ready" : `waiting for ${waitWords(h.waiting)}`;
+  return `${heldName(h)} (${label})`;
 }
 
 /** One round of the queue. Returns true when another round should follow at once (something landed or was sent back
@@ -549,7 +700,7 @@ export async function round(say = console.log, deps = {}) {
 }
 async function roundOf(say, deps, ctx) {
   const { began, runs } = ctx;
-  const { checkOf = check, run: pcRun = heavy, ff = fastForward, cmd = wholeCmd() } = deps;
+  const { checkOf = check, run: pcRun = heavy, ff = fastForward, cmd = wholeCmd(), wake = wakePm } = deps;
   const landing = readLanding();
   const cap = Math.max(1, Math.min(CAP, landing.cap ?? CAP));
   ctx.cap = cap;
@@ -591,10 +742,20 @@ async function roundOf(say, deps, ctx) {
   }
   // 1. the ready cards, in order; what each waits on (T531)
   const ready = [], crashed = [];
+  // the release plan, for the version gate (T658): read once a round
+  const plan = deps.plan ?? readJson(`${DATA}/releases.json`, []);
   for (const h of queued) {
     let head = null;
     const headNow = () => { if (head === null) { head = ""; try { head = git("rev-parse", `refs/heads/${h.branch}^{commit}`); } catch {} } return head; };
     if (h.back && (!headNow() || headNow() === h.back.head)) { setWait(h, "member"); continue; } // a sent-back card waits until its branch moves (the fix)
+    // planned in a version after one still untagged (T658): it waits for that release, taking no place in the batch and
+    // no guard check; `ringmaster release tagged` starts the queue again
+    const gate = waitsFor(plan, codesOf(h));
+    if (gate.length) {
+      if (h.waiting?.on !== "release" || String(h.waiting.versions) !== String(gate)) say(`landing: ${heldName(h)} ${waitsWords(gate)}`);
+      setWait(h, "release", { versions: gate });
+      continue;
+    }
     // past the cap: not checked this round, so what it waited on when last checked (its checks, say) may be stale: it
     // waits on the round at once, before ringStuck reads it here or the check-in reads it during the run (T595 review);
     // a standing refusal stays. Once the round's end is known it may wait on a refusal instead (round)
@@ -603,11 +764,11 @@ async function roundOf(say, deps, ctx) {
     // its check crashed (T622: merge.mjs gone with a pruned release, a throw, a timeout): no guard refused it, so it stays
     // queued, waiting on the landing itself; the PM is rung once for the round's crashes (checkCrashed, below)
     if (c.crash) { crashed.push({ h, why: c.why }); continue; }
+    if (fixWait(h, c, headNow)) continue;
     if (c.pending) {
-      // stacked on a base the queue sent back (merge's guard, T532 step 2): it waits behind that card
-      const base = STACK_HELD.exec(c.why ?? "")?.[1];
-      if (base) { const b = readHeld().find(x => x.branch === base); setWait(h, "card", { card: b ? codesOf(b).join(", ") : base }); continue; }
-      setWait(h, /the reviewer passes its fix/.test(c.why ?? "") ? "reviewer" : "checks");
+      if (c.why?.includes("checks still to pass")) markFixing(h);
+      const wait = pendingWait(h, c.why ?? "", queued, plan);
+      setWait(h, wait.on, wait);
       continue;
     }
     if (c.back) {
@@ -625,7 +786,7 @@ async function roundOf(say, deps, ctx) {
       continue;
     }
     // its fix is being tested: no longer shown as sent back, but still a fix of a send-back to merge's guard (`fixing`)
-    if (h.back) patchHeld(h.branch, ({ back, ...x }) => ({ ...x, fixing: back }));
+    markFixing(h);
     // a standing refusal (STANDING) stays until a round runs it again or it lands
     if (!STANDING.includes(h.waiting?.on)) setWait(h, runsOn());
     ready.push({ ...h, sha: c.sha, msg: c.msg });
@@ -634,8 +795,12 @@ async function roundOf(say, deps, ctx) {
   ringStuck();
   if (!ready.length) {
     setLanding({ state: "idle", cards: [], step: undefined });
-    const w = readHeld();
-    ended("nothing ready", { why: w.length ? w.map(h => `${codesOf(h).join(", ")} on ${h.waiting?.on === "card" ? h.waiting.card : h.waiting?.on ?? "?"}`).join("; ") : "the queue is empty" });
+    const reasons = readHeld().map(h => {
+      const code = codesOf(h).join(", "), w = h.waiting;
+      if (w?.on === "release") return `${code} ${waitsWords(w.versions)}`;
+      return `${code} on ${w?.on === "card" || w?.on === "conflict" ? waitWords(w) : w?.on ?? "?"}`;
+    });
+    ended("nothing ready", { why: reasons.join("; ") || "the queue is empty" });
     return false;
   }
   // 2. onto main, in a scratch ref
@@ -671,14 +836,17 @@ async function roundOf(say, deps, ctx) {
   let batch = merged.map(m => m.card);
   if (!batch.length) {
     ended("sent back", { cards: ready, culprits: conflicted, why: "every ready card conflicts with main" });
-    return readHeld().some(h => !h.back);
+    return moreWaiting();
   }
   git("update-ref", "refs/landing/tip", tip);
   const codes = batch.flatMap(codesOf);
   const fp = fingerprint(tip, ignore);
   const started = new Date().toISOString();
-  const about = aboutSecs();
-  setLanding({ state: "running", cards: codes, at: started, about, step: "whole suite", cap });
+  const history = readRounds();
+  const about = stepSecs("whole suite", batch.length, history);
+  const beginStep = (step, stepAbout = about == null ? null : stepSecs(step, batch.length, history)) =>
+    setLanding({ step, stepAt: new Date().toISOString(), stepAbout });
+  setLanding({ state: "running", cards: codes, at: started, about, stepAt: started, stepAbout: about, step: "whole suite", cap });
   // 3. the whole suite, once, unless this code passed already
   let green = hasPassed(fp, cmd), flake = null;
   const already = green;
@@ -705,7 +873,7 @@ async function roundOf(say, deps, ctx) {
       const files = rerunFiles(r.text, r.code);
       // 5. red: the failed files once more (T514's rerun)
       if (files.length) {
-        setLanding({ step: "rerun" });
+        beginStep("rerun");
         const rr = run(`landing rerun ${codes.join(", ")}`, filesCmd(files, scripts), tip, "rerun");
         if (rr.state === "unrun") return unrun("the rerun of the failed files", rr);
         const results = rerunResults(files, rr.text, rr.code);
@@ -719,7 +887,7 @@ async function roundOf(say, deps, ctx) {
         let culprits = [];
         if (batch.length === 1) culprits = batch;
         else if (failed.length) {
-          setLanding({ step: "finding which card" });
+          beginStep("finding which card");
           for (const card of batch) {
             const one = chain(main, [card]);
             if (!one.merged.length) continue;
@@ -734,9 +902,9 @@ async function roundOf(say, deps, ctx) {
         const everyFails = batch.length === 1 || (culprits.length > 0 && culprits.length === batch.length);
         let mainPasses = false;
         if (everyFails) {
-          setLanding({ step: "main alone" });
           const mainCmd = failed.length ? filesCmd(failed, scriptsAt(main)) : cmd;
           for (const step of ["main alone", "main alone again"]) {
+            beginStep(step, failed.length ? undefined : about);
             const x = run(`landing ${step}`, mainCmd, main, step);
             if (x.state === "unrun") return unrun(`${step}'s run`, x);
             if (x.state === "green") { mainPasses = true; if (step !== "main alone") say(`landing: main failed ${failedWords(failed)} on its own, then passed: a flake on main; the round goes on`); break; }
@@ -762,7 +930,7 @@ async function roundOf(say, deps, ctx) {
           for (const c of blamed) sendBack(c, `${names} with it on main${also}`, c.sha, say);
           setLanding({ state: "idle", cards: [], step: undefined, cap: CAP, last: { at: new Date().toISOString(), landed: [], back: blamed.map(c => ({ code: codesOf(c).join(", "), why: `${names}${also}` })) } });
           ended("sent back", { cards: batch, culprits: [...conflicted, ...blamed], why: `${names}${also}` });
-          return readHeld().some(h => !h.back);
+          return moreWaiting();
         }
         // every card fails alone and main passes, or no one card fails alone, or no failed files to run each alone: half
         // as many next round
@@ -778,7 +946,7 @@ async function roundOf(say, deps, ctx) {
   // 4. green: main fast-forwards to the tested code, and each card's merge finishes
   ranAgain(batch);
   notePassed(fp, cmd);
-  setLanding({ step: "landing" });
+  beginStep("landing");
   const res = ff(batch, fp);
   if (!res.ok) {
     // the cards stay queued, waiting on this: the board's line says why (landing-line.mjs reads `waiting` and `why`, T622)
@@ -804,10 +972,14 @@ async function roundOf(say, deps, ctx) {
   const done = res.landed ? batch.filter(c => codesOf(c).some(x => landed.includes(x))) : batch;
   setLanding({ state: "idle", cards: [], step: undefined, cap: CAP, last: { at: new Date().toISOString(), landed, back: [], ...(flake ? { flake } : {}), mins: Math.round((Date.now() - Date.parse(started)) / 60000) } });
   for (const card of done) setWait(card, "landed");
-  ended(flake ? "landed after a flake" : already ? "already passed" : "landed", { cards: done, culprits: conflicted, flake, why: already ? `fingerprint ${fp.slice(0, 12)} passed already` : null });
+  ended(flake ? "landed after a flake" : already ? "already passed" : "landed", { roundAt: started, cards: done, culprits: conflicted, flake, why: already ? `fingerprint ${fp.slice(0, 12)} passed already` : null });
   digest(`landed ${landed.join(", ")} on main${flake ? ` (a flake on the way: ${flake.join(", ")})` : ""}`);
   say(`landing: landed ${landed.join(", ")}`);
-  return readHeld().some(h => !h.back);
+  // T664 (D-landwake): a landing that leaves a queued card startable, with a member free, rings the PM once, so the
+  // card starts without waiting for its next turn. A failure here never undoes the landing
+  try { if (wake(landed)) say("landing: rang the PM: a queued card can start"); }
+  catch (e) { say(`landing: couldn't check the queue for a card to start: ${e?.message ?? e}`); }
+  return moreWaiting();
 }
 
 /** A batch tested green that its fast-forward refused, not to run again by itself (T578): rings the PM with the cards,
@@ -906,6 +1078,24 @@ const dayOf = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${S
 const mid = (s) => (!s.length ? null : s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2);
 const tenth = (s) => (s.length ? s[Math.min(s.length - 1, Math.ceil(s.length * 0.9) - 1)] : null);
 const one = (n) => Math.round(n * 10) / 10;
+/** The minutes a card waited for an earlier version's release (T658's `release` wait lines) between `from` and `to`
+ *  (ISO or ms), from the log's `lines` (T659): each release wait runs from its since to the card's next wait line's since
+ *  (to `to` when none follows), clipped to from..to. `key`: the card's branch, or one of its codes (a wait line's code
+ *  can be several, "T525, T526"). Go to main leaves these minutes out; they stay in `waited.release`. */
+export function releaseMins(lines, key, from, to) {
+  const a = typeof from === "number" ? from : Date.parse(from), b = typeof to === "number" ? to : Date.parse(to);
+  if (!key || !(b > a)) return 0;
+  const mine = (w) => w?.kind === "wait" && (w.branch === key || String(w.code ?? "").split(/,\s*/).includes(key));
+  const ws = lines.filter(mine).sort((x, y) => Date.parse(x.at) - Date.parse(y.at));
+  let ms = 0;
+  ws.forEach((w, i) => {
+    if (w.on !== "release") return;
+    const end = i + 1 < ws.length ? Date.parse(ws[i + 1].since) : b;
+    const start = Math.max(Date.parse(w.since), a), stop = Math.min(end, b);
+    if (stop > start) ms += stop - start;
+  });
+  return ms / 60_000;
+}
 /** The go-to-main median limit, in minutes: the config's `landingGoToMainMins` (the spec's per-project target), else
  *  none. */
 export const goToMainMins = (config = CONFIG) => { const v = Number(config?.landingGoToMainMins); return Number.isFinite(v) && v > 0 ? v : null; };
@@ -930,7 +1120,8 @@ export function summary(lines, { days = 7, now = Date.now(), queued = [], goLimi
       if (whole.length) for (const c of l.cards ?? []) d.tested.add(c.branch ?? c.code);
       if (LANDED.has(l.outcome)) {
         d.landed += (l.cards ?? []).length;
-        for (const c of l.cards ?? []) if (c.queuedAt) d.go.push((Date.parse(l.at) - Date.parse(c.queuedAt)) / 60_000);
+        // less any wait for an earlier version's release (T659): the plan held it, not the queue
+        for (const c of l.cards ?? []) if (c.queuedAt) d.go.push((Date.parse(l.at) - Date.parse(c.queuedAt)) / 60_000 - releaseMins(lines, c.branch ?? c.code, c.queuedAt, l.at));
       }
       const red = whole.some(r => r.verdict === "red");
       // a flake is one whether its batch then landed or its fast-forward was refused (T595)
@@ -992,7 +1183,7 @@ if (isMain(import.meta.url)) {
   if (cmd === "_land") await land();
   else if (cmd === "status" || !cmd) {
     const q = readHeld(), l = readLanding();
-    console.log(q.length ? `The landing queue: ${q.map(h => `${heldName(h)}${h.back ? ` (sent back: ${h.back.why})` : ""}`).join("; ")}` : "The landing queue is empty.");
+    console.log(q.length ? `The landing queue: ${q.map(queueLabel).join("; ")}` : "The landing queue is empty.");
     if (l.mainRed && l.state !== "running") console.log(`${pausedLine(l.mainRed, q)}: no round until main's code changes or the files pass again (it failed on its own at ${l.mainRed.at}; each check-in reruns them); a fix reaches main by the designer's ringmaster land <ID> --direct.`);
     if (l.state === "running") console.log(`Landing now: ${(l.cards ?? []).join(", ")} (${l.step ?? "whole suite"}, since ${l.at})`);
     else if (l.last) console.log(`Last round (${l.last.at}): ${l.last.landed?.length ? `landed ${l.last.landed.join(", ")}` : "nothing landed"}${l.last.back?.length ? `; sent back ${l.last.back.map(b => `${b.code} (${b.why})`).join(", ")}` : ""}${l.last.why ? `; ${l.last.why}` : ""}`);

@@ -40,6 +40,7 @@ import { taskIds } from "./stats.mjs";
 import { append } from "./metrics-events.mjs";
 import { givenAt } from "./doorbell-check.mjs";
 import { localIso, readJson, writeJson } from "./queue-lib.mjs";
+import { codesOf, readHeld } from "./suite.mjs";
 
 needProject();
 const args = process.argv.slice(2);
@@ -80,6 +81,11 @@ if (!q) { console.error(`can't read ${QUEUE}`); process.exit(1); }
 const kind = ["decide", "look", "run"].find(k => (q[k] ?? []).some(x => x.id === id));
 if (!kind) { console.error(`${id} is not on the queue`); process.exit(1); }
 const item = q[kind].find(x => x.id === id);
+// a card in the landing queue (T684, D-queueclear): its decide, its look alone, or the look paired to its decide is the
+// approval the landing re-reads; the landing clears it when the card lands (ringmaster merge's own clear runs after the
+// card leaves held-merges.json). Cleared now, the card would lose the answer it waits on.
+const held = readHeld().find(h => h.id === id || Object.hasOwn(h.answers ?? {}, id) || (item.for && h.id === item.for));
+if (held) { console.error(`${id} is ${codesOf(held).join(", ")}'s approval in the landing queue (${held.branch}): the landing queue clears it when the card lands, so don't clear it yourself. Nothing was cleared`); process.exit(1); }
 if (expected !== undefined && String(given[id] ?? "").trim() !== expected) { console.error(`${id}: the designer's answer is now "${String(given[id] ?? "").trim()}", not "${expected}": not cleared`); process.exit(3); }
 const answer = (typed ?? given[id] ?? "").trim();
 // the images sent with it (T396), else a T382 answer's own last line; on the ledger line after the words

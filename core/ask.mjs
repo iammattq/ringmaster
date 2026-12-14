@@ -59,7 +59,7 @@ import { headOf } from "./merge-heads.mjs";
 import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { addRun, fileLink, readJson, writeJson } from "./queue-lib.mjs";
 import { KINDS } from "./done.mjs";
-import { AREAS, sendBacks } from "./metrics-events.mjs";
+import { AREAS, AREA_QUOTED, sendBacks } from "./metrics-events.mjs";
 import { stackRefusal } from "./stack.mjs";
 import { logPm } from "./pm-log.mjs";
 import { commitsSince, prepareLook, saveLook } from "./looks.mjs";
@@ -185,8 +185,8 @@ const money = [`${asText(item.title)}\n${asText(item.q)}`, asText(item.rec), ...
 if (money) { console.error(`${item.id} not added: it says "${money}", a limit, with no expected cost. Add the expected spend from real runs of the same kind, named as an estimate ("about $N" or "expected $N"), and name the limit as a limit.`); process.exit(1); }
 if (item.branch !== undefined && item.kind === undefined) { console.error(`${item.id} not added: a merge decide (with "branch") needs "kind": "fix", "feature" or "breaking", the kind of the done line its merge writes`); process.exit(1); }
 // T180: its merge refuses a fix without an area, so a fix decide with a branch carries a valid one
-if (item.area !== undefined && !AREAS.includes(item.area)) { console.error(`${item.id} not added: "area" is "harness" or "board", not ${JSON.stringify(item.area)}`); process.exit(1); }
-if (item.branch !== undefined && item.kind === "fix" && item.area === undefined) { console.error(`${item.id} not added: a fix decide with "branch" needs "area": "harness" or "board", what broke (its merge logs the repair); add "fixes": "<code>" or "old" if it repairs one`); process.exit(1); }
+if (item.area !== undefined && !AREAS.includes(item.area)) { console.error(`${item.id} not added: "area" is ${AREA_QUOTED}, not ${JSON.stringify(item.area)}`); process.exit(1); }
+if (item.branch !== undefined && item.kind === "fix" && item.area === undefined) { console.error(`${item.id} not added: a fix decide with "branch" needs "area": ${AREA_QUOTED}, what broke (its merge logs the repair); add "fixes": "<code>" or "old" if it repairs one`); process.exit(1); }
 const text = `${item.title} ${item.q}`;
 const near = nearest(text, 3, undefined, e => !isUnknown(e));
 const hints = nearest(text, 2, undefined, isUnknown);

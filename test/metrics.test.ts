@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs
+import { fastLane } from "../core/stats.mjs";
+// @ts-expect-error plain .mjs
 import { bankPmCost, inWindow, pmCostIn, pmLines, unbankedSince, windows } from "../core/metrics.mjs";
 
 let dir = "";
@@ -367,6 +369,26 @@ describe("ask to main and follow-ups (T607)", () => {
   const mergeOf = (c: string) => merges.find(m => m.codes.includes(c));
   const w = { version: "v0.2.0", from: H(10), to: H(20), items: [] as string[] };
 
+  it("T673: started means taken for ask to main, while build time keeps the first launch across resumes", () => {
+    const et = (time: string) => `2026-12-12T${time}-05:00`;
+    const code = "T673", done = et("17:39:48.590"), merge = { at: et("18:02:37.713") };
+    const launch = (time: string) => ({ kind: "launched", codes: [code], at: et(time) });
+    const log = [
+      launch("17:20:36.068"), launch("17:22:38.376"),
+      { kind: "answered", id: "D-T673run", asked: et("17:21:46.557"), answered: et("17:23:12.216") },
+      { kind: "started", code, queued: et("16:44:22.461"), at: et("17:36:03.452") },
+      launch("17:36:11.919"),
+      { kind: "answered", id: "D-T673m", code, asked: et("17:46:57.460"), answered: et("17:59:00.452") },
+      { kind: "pr", action: "merged", codes: [code], ...merge },
+    ];
+    const ask = askOf(code, { events: log, inbox: [{ kind: "done", text: "T673: instructions", at: done }], merge });
+    expect(ask.queue).toBeCloseTo((3100.991 - 85.659) / 60);
+    expect(ask.building).toBeCloseTo(225.138 / 60);
+    expect(ask.landing).toBeCloseTo((1369.123 - 722.992) / 60);
+    expect(ask.total).toBeCloseTo(64.777);
+    expect(fastLane(log, { T673: done })[0]).toMatchObject({ launched: et("17:20:36.068"), buildMs: 1152522 });
+  });
+
   it("counts overlapping spans once, inside the part only", () => {
     const m = (x: number) => x * 60_000;
     expect(spanMinutes([[m(0), m(10)], [m(5), m(20)], [m(30), Infinity]], m(2), m(40))).toBe(18 + 10);
@@ -468,6 +490,7 @@ describe("breakages", () => {
     expect(s.breakages).toEqual({
       harness: { repairs: 0, breaks: 0, oldFixes: 0, incidents: 1, items: ["main red after T6"] },
       board: { repairs: 1, breaks: 1, oldFixes: 0, incidents: 1, items: ["T4 fixes T2", "ringmaster-board.service restarted once"] },
+      project: { repairs: 0, breaks: 0, oldFixes: 0, incidents: 0, items: [] },
     });
     expect(s.perCard.breakages).toBe(0.75);
   });
