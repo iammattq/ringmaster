@@ -5,7 +5,8 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Check, Copy, ExternalLink, Image as ImageIcon, Link2, Pause, Play } from 'lucide-react';
 import { Fragment, useContext, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { BoardState, Decision, Link, Look, Origin, Run } from '../../core/types';
-import { attachmentSrc, imageSrc, isImage, isRecording } from './api';
+import { attachmentSrc, imageSrc, isImage, isRecording, isText } from './api';
+import { TextChip } from './TextChip';
 import { DialogBody, useKeyboardLift } from './dialog';
 import { ImageThumb } from './ImageViewer';
 import { VideoThumb } from './VideoThumb';
@@ -200,6 +201,8 @@ export const LOOK_WIDTH = 'var(--rm-look-width, 40rem)';
 function Picture({ label, src, from = imageSrc, compare, caption = true, large, whole }: { label: string; src: string; from?: (src: string) => string; compare?: [ImageCompareImage, ImageCompareImage]; caption?: boolean; large?: boolean; whole?: boolean }) {
   const [broken, setBroken] = useState(false);
   if (broken) return <p className={'type-caption break-all ' + muted}>{label}: {src}</p>;
+  // a long paste kept as a file (T654): its chip, which opens the text
+  if (isText(src)) return <TextChip as="div" src={from(src)} label={label} />;
   // a to-do's screen recording (T229): its first frame with a play mark and length
   if (isRecording(src)) return (
     <span className="block w-32 shrink-0 space-y-3xs">
@@ -306,10 +309,11 @@ export function Recording({ src, poster, from = imageSrc }: { src: string; poste
 }
 
 /** An origin's picture's label: "T5 screenshot 2", "T5 recording"; each numbered among its own kind when there are two
- *  or more of that kind (T229: a recording beside the screenshots). */
+ *  or more of that kind (T229: a recording beside the screenshots; T654: a pasted text). */
 export function pictureLabel(code: string, images: string[], i: number) {
-  const rec = isRecording(images[i]), mine = images.filter(x => isRecording(x) === rec);
-  return `${code} ${rec ? 'recording' : 'screenshot'}${mine.length > 1 ? ' ' + (mine.indexOf(images[i]) + 1) : ''}`;
+  const kind = (x: string) => (isText(x) ? 'pasted text' : isRecording(x) ? 'recording' : 'screenshot');
+  const mine = images.filter(x => kind(x) === kind(images[i]));
+  return `${code} ${kind(images[i])}${mine.length > 1 ? ' ' + (mine.indexOf(images[i]) + 1) : ''}`;
 }
 
 /** A study look's page (T297): its link, which the card opens as its one button rather than a pill among its links. */

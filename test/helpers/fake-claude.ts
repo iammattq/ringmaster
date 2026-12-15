@@ -11,3 +11,11 @@ export function fakeClaude(dir: string) {
   return dir + "/claude";
 }
 
+
+/** Team checks for Claude before assigning a slot. Keep "claude" in the command and fail if actually launched. */
+export function teamPath(dir: string) {
+  const bin = dir + "/claude-bin";
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(bin + "/claude", "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  return bin + ":" + process.env.PATH;
+}

@@ -89,7 +89,7 @@ describe("the PM's strip", () => {
     const board = fs.readFileSync(path.join(__dirname, "../board/src/ly1/Board.tsx"), "utf8");
     expect(board).not.toMatch(/<PmStrip [^>]*landing=/);
     const kanban = fs.readFileSync(path.join(__dirname, "../board/src/ly1/shape/Kanban.tsx"), "utf8");
-    expect(kanban).toContain("<LandingLine landing={state.landing} />");
+    expect(kanban).toContain("<LandingLine landing={state.landing} progress={state.landingProgress} />");
   });
   it("with no PM running, the head is PM alone, still a button", () => {
     const h = draw(null);

@@ -27,7 +27,7 @@
 // per send-back, "alarm: <card> sent back <n>m ago and nobody is on it: resume its member (<member>, <branch>)".
 // A parked member, a card waiting on the designer (an open decide, look or run naming it) or a finished card doesn't.
 // A park past PARK_LONG_MIN (60) minutes (T628, status.mjs longParks; `parks`): its line, "alarm: eng1 parked 73m: <why>: …",
-// rings once per park (keyed by its parkSince). Not a park from before T628 (no start), nor one whose card waits on the
+// rings once per park (keyed by its parkSince). An undated park starts at first sight. Skip cards waiting for landing or the
 // designer (an open decide, look or run naming its now's or branch's code).
 // A member idle IDLE_FINISHED_MIN minutes after its card landed or closed (T561, `idleWatch`), slot registry or not, gets
 // one run item asking the designer to close it (never twice per member and card; it never closes one itself).
@@ -39,19 +39,22 @@
 // still going past MAC_STALL_MIN is lost. Each settles at once, the first check-in too: its line rings, the record goes,
 // releases.json's `mac` says how it ended and the release-prep/<v> branch is deleted from the dev repo (T511 r1).
 import { execFileSync } from "node:child_process";
+import { codexReplyChoices } from "./member-bell.mjs";
 import fs from "node:fs";
 import path from "node:path";
-import { ANSWERS, BOARD, DATA, INBOX, NEXT, PROJECT, QUEUE, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
+import { ANSWERS, BOARD, CONFIG, DATA, INBOX, NEXT, PROJECT, projectPaths, QUEUE, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { leadingCodes } from "./board/progress.mjs";
 import { addRun, isMain, readJson, writeJson } from "./queue-lib.mjs";
-import { blockerDone, finishedCodes } from "./tiers.mjs";
+import { blockerDone, finishedCodes, isCapacityHold, outsideReason } from "./tiers.mjs";
 import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChecks } from "./publish.mjs";
-import { GH_CALL_MS, pollChecks, retryUnrun } from "./pr.mjs";
-import { kickLanding, reviveLanding, ringStuck } from "./suite.mjs";
+import { heldVersion, releaseItem } from "./board/release-item.mjs";
+import { releasesFor } from "./release.mjs";
+import { readPrs, sentBackBranches, GH_CALL_MS, pollChecks, retryUnrun } from "./pr.mjs";
+import { codesOf, kickLanding, readHeld, reviveLanding, ringStuck } from "./suite.mjs";
 import { openAsks } from "./asker.mjs";
 import { dueWatches, readEvents } from "./metrics-events.mjs";
-import { longParks } from "./status.mjs";
+import { longParks, parkedSilence, readBoardFile, writeBoardFile } from "./status.mjs";
 
 const FILE = () => `${STATE}/checkin.json`;
 const STALE_MIN = 15;
@@ -64,9 +67,75 @@ function lines(file) {
   try { return fs.readFileSync(file, "utf8").split("\n").filter(Boolean); } catch { return []; }
 }
 
+// PM-only alarms. Keep identity separate from the words: a blocker moving
+// into review or a new job joining the line must not ring an old alarm.
+export function queueAlerts({ now, list, idleSince = {}, jobs = [], cut, landing = new Set(), prs = {}, facts = {} }, previous = {}) {
+  const lines = [], seen = {};
+  const idle = Object.keys(idleSince).filter(name => now - idleSince[name] > 20 * 60000);
+  const held = list.filter(x => x.hold && !x.hold.auto && !isCapacityHold(x.hold) && !outsideReason(x.hold.reason));
+  if (idle.length >= 2 && held.length) {
+    seen.holds = JSON.stringify(held.map(x => JSON.stringify([x.id || x.text, x.hold.reason, x.hold.after, x.hold.merged])).sort());
+    seen.idle = Object.fromEntries(idle.map(name => [name, idleSince[name]]));
+    if (seen.holds !== previous.holds || idle.filter(name => previous.idle?.[name] === idleSince[name]).length < 2) {
+      const back = new Set([...sentBackBranches(facts.inbox)].flatMap(branchCodes));
+      const review = new Set(Object.keys(prs).filter(b => prs[b]?.state === "open").flatMap(branchCodes));
+      const state = code => {
+        const done = blockerDone(code, facts)?.state;
+        if (done === "merged" || done === "closed") return done;
+        if (landing.has(code)) return "queued to land";
+        if (back.has(code)) return "sent back";
+        if (review.has(code)) return "in review";
+        return done || (list.some(x => x.id === code) ? "queued" : "building");
+      };
+      const words = held.map(x => {
+        const ids = x.hold.after ?? [];
+        return [x.id || x.text, x.hold.reason, ...ids.map(c => c + " " + state(c))].join(" · ");
+      });
+      lines.push(`alarm: ${idle.join(", ")} idle over 20 min. Holds: ${words.join("; ")}`);
+    }
+  }
+  // Deferred benches wait for their overnight window outside the PC line.
+  const waitingForPc = j => j.state === "waiting" && !j.later;
+  const waiting = jobs.filter(waitingForPc).sort((a, b) => Date.parse(a.since) - Date.parse(b.since));
+  const name = j => `${j.label} (${j.later || branchCodes(j.branch).join(", ") || j.member || j.branch || "no card"})`;
+  // A bench may relinquish its slots and retry with a new "since".
+  // Keep both warnings for its lifetime, including during that retry.
+  const jobId = j => JSON.stringify([j.pid, j.label, j.branch, j.later]);
+  const live = new Set(jobs.map(jobId));
+  const warned = (previous.pc ?? []).filter(entry => live.has(entry.id));
+  for (const j of jobs) {
+    const wait = waitingForPc(j);
+    if (!wait && (j.state !== "running" || j.kind !== "bench")) continue;
+    const id = jobId(j);
+    if (!(now - Date.parse(j.since) > (wait ? 15 : 30) * 60000)) continue;
+    if (!j.own && (wait || !waiting.some(w => w.own))) continue;
+    if (warned.some(entry => entry.id === id && entry.state === j.state)) continue;
+    warned.push({ id, state: j.state });
+    const behind = wait ? waiting.slice(waiting.indexOf(j) + 1) : waiting;
+    lines.push(`alarm: ${name(j)} ${wait ? "waiting for the PC over 15 min" : "holding the whole PC over 30 min"}. Behind it: ${behind.map(name).join(", ") || "nothing"}`);
+  }
+  if (warned.length) seen.pc = warned;
+  const item = releaseItem(list, cut);
+  if (item) {
+    seen.release = item.title;
+    if (previous.release !== item.title) lines.push("alarm: " + item.title);
+  }
+  return { seen, lines };
+}
+
 /** What the team looks like now. `now` in ms. */
-export function snapshot(now = Date.now()) {
-  const board = readJson(BOARD, { people: [] });
+export function snapshot(now = Date.now(), previous = {}, alerts = []) {
+  let board = readJson(BOARD, { people: [] });
+  const needsStamp = p => typeof p.park === "string" && p.park.trim() && !p.parkSince;
+  if (board.people?.some(needsStamp)) {
+    // Recheck the latest status before writing. A PM may have changed or cleared the park.
+    board = readBoardFile();
+    const undated = board.people?.filter(needsStamp) ?? [];
+    if (undated.length) {
+      for (const p of undated) p.parkSince = new Date(now).toISOString();
+      writeBoardFile(board, board.updated);
+    }
+  }
   const people = {}, heads = {}, inbox = {};
   for (const p of board.people ?? []) {
     const who = short(p.who);
@@ -77,9 +146,11 @@ export function snapshot(now = Date.now()) {
   let files = [];
   try { files = fs.readdirSync(INBOX).filter(f => f.endsWith(".jsonl")); } catch {}
   const boxes = {};
+  const last = readJson(`${STATE}/sessions.json`, {})?.last;
   for (const f of files) {
     const all = lines(path.join(INBOX, f));
-    inbox[f.slice(0, -6)] = { n: all.length, tail: all.slice(-50) };
+    const who = f.slice(0, -6);
+    inbox[who] = { n: all.length, tail: all.slice(-50), agent: last?.[who]?.agent };
     boxes[f.slice(0, -6)] = all.map(parse).filter(Boolean);
   }
   const list = readJson(NEXT, []);
@@ -89,7 +160,8 @@ export function snapshot(now = Date.now()) {
   const age = (now - Date.parse(board.updated)) / 60000;
   // the PM's own alarms (watch.json `pm`, T571: the passed-PR ones, off the designer's board) ring like the rest
   const w = readJson(WATCH, {}) ?? {};
-  const runs = Object.fromEntries([...(Array.isArray(w.runs) ? w.runs : []), ...(Array.isArray(w.pm) ? w.pm : [])].map(r => [r.id, r.title ?? r.what ?? r.id]));
+  const runs = Object.fromEntries([...(Array.isArray(w.runs) ? w.runs : []), ...(Array.isArray(w.pm) ? w.pm : [])]
+    .filter(r => !parkedSilence(board, r)).map(r => [r.id, r.title ?? r.what ?? r.id]));
   const answers = readJson(ANSWERS, {}) ?? {};
   const times = lines(`${process.env.HEAVY_STATE || STATE}/heavy-times.jsonl`);
   const down = readJson(`${process.env.HEAVY_STATE || STATE}/pc-down.json`, {}).since ?? null;
@@ -99,8 +171,33 @@ export function snapshot(now = Date.now()) {
   const parked = (board.people ?? []).filter(p => typeof p.park === "string" && p.park).map(p => short(p.who));
   const stalled = stalls({ inboxes: boxes, now, people: readJson(WATCH, {})?.people ?? {}, parked, designer, finished, commitAt: b => Number(git(PROJECT, "log", "-1", "--format=%ct", b, "--")) * 1000 || 0 });
   // a park past PARK_LONG_MIN (T628): once per park, not while its card waits on the designer
-  const parks = longParks(board, { now, designer: codes => designer.some(it => codes.some(c => names(it, c))), branchOf: who => heads[who]?.branch || "", branchCodes, open: new Set(designer.map(it => it.id)) });
-  return { at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, publishing: publishing(), pulls: pulled(), stalls: stalled, parks };
+  const landing = new Set(readHeld().filter(h => !h.back).flatMap(codesOf));
+  const parks = longParks(board, { now, landing, designer: codes => designer.some(it => codes.some(c => names(it, c))), branchOf: who => heads[who]?.branch || "", branchCodes, open: new Set(designer.map(it => it.id)) });
+  const queued = Array.isArray(list) ? list : [];
+  let releaseCut = null, releaseUnknown = false;
+  if (queued.some(heldVersion)) {
+    try { releaseCut = releasesFor(projectPaths(PROJECT)).cut; }
+    catch (e) {
+      releaseUnknown = true;
+      console.error("checkin: release plan unavailable:", e.message);
+    }
+  }
+  const sample = readJson(STATE + "/queue-watch.json", {}) ?? {};
+  const stale = !(now - sample.at < STALE_MIN * 60000);
+  const idleSince = Object.fromEntries(Object.entries(sample.idleSince ?? {}).filter(([name]) => people[name] === "" && !parked.includes(name)));
+  const { seen, lines: alarms } = queueAlerts({
+    now: Math.min(now, sample.at ?? now), list: queued, landing, facts: { taken, finished, inbox: boxes }, prs: readPrs(),
+    idleSince: stale ? {} : idleSince, jobs: stale || sample.blind ? [] : sample.pcJobs,
+    cut: releaseCut,
+  }, previous);
+  if (releaseUnknown && previous.release) seen.release = previous.release;
+  if (stale && previous.holds) {
+    seen.holds = previous.holds;
+    seen.idle = previous.idle;
+  }
+  if ((sample.blind || stale) && previous.pc) seen.pc = previous.pc;
+  alerts.push(...alarms);
+  return { alerts: seen, at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, publishing: publishing(), pulls: pulled(), stalls: stalled, parks };
 }
 
 /** The open PRs' checks (pollChecks), and the landing queue's runner (T517) started when cards wait and none is
@@ -175,7 +272,7 @@ export function publishing(gh = process.env.RINGMASTER_GH || "gh") {
   for (const [v, r] of Object.entries(readJson(`${STATE}/publishing.json`, {}) ?? {})) {
     let c = { state: "unknown", failed: [] };
     // the checks its publish waits for (T398, stored by release publish); a record from before has none: the two
-    try { c = prChecks(gh, r.repo, r.pr, Array.isArray(r.required) ? r.required : undefined, GH_CALL_MS); } catch {}
+    try { c = prChecks(gh, r.repo, r.pr, Array.isArray(r.required) ? r.required : undefined, GH_CALL_MS, { macCheck: CONFIG.macCheck }); } catch {}
     out[v] = { pr: r.pr, url: r.url, state: c.state, failed: c.failed.map(f => f.name) };
   }
   return out;
@@ -332,7 +429,6 @@ export async function idleWatch({ dry = false, now = Date.now() } = {}) {
     };
     // the time of the merge that brought the branch in (pool's branchMerge, the same read as the pool's stale blocker)
     const mergedAt = (branch) => branchMerge(branch)?.at ?? 0;
-    const { CONFIG } = await import("./paths.mjs");
     const roles = new Set([...(Array.isArray(CONFIG.keep) ? CONFIG.keep : []), ...Object.keys(CONFIG.roles ?? {})]);
     const member = (name) => /^eng\d+$/.test(name) && !roles.has(name);
     const found = idleFinished({ sessions: liveSessions(), team: TEAM, taken: readJson(TAKEN, []), branchOf: (t) => git(t, "branch", "--show-current"), mergedAt, waiting, asks, designerAbout: (b) => queueAbout(b), dirty: dirtyCount, member, now });
@@ -378,10 +474,15 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
     if (n <= 0) continue;
     // every new line that wakes the PM (a done, a question, a blocker, a rebase, T85), however many progress lines
     // follow it; of the rest, the last 3
-    const fresh = box.tail.slice(-Math.min(n, box.tail.length)).map(parse).filter(Boolean);
+    const batch = box.tail.slice(-Math.min(n, box.tail.length)).map(parse).filter(Boolean);
+    // The PM may have closed an ask before this check-in saw it.
+    const closed = batch.findLastIndex(l => l.kind === "ack" || (l.kind === "answer" && l.end));
+    const ask = l => l.kind === "blocked" || l.kind === "question";
+    const fresh = batch.filter((l, i) => i > closed || !ask(l));
     const others = fresh.filter(l => !WAKES.has(l.kind)), shown = new Set(others.slice(-3));
     for (const l of fresh) if (WAKES.has(l.kind) || shown.has(l)) {
-      const line = `${who} ${l.kind}: ${cut(l.text)}`;
+      const choices = box.agent === "codex" && ask(l) ? " " + codexReplyChoices(who) : "";
+      const line = `${who} ${l.kind}: ${cut(l.text)}${choices}`;
       out.push(line);
       stamps.set(line, Date.parse(l.at));
     }
@@ -528,14 +629,21 @@ export function turnBegan(stamp) {
  *  snapshot meanwhile, so the quiet changes come with the next ring; when it rings, a first line names what's new (T362).
  *  `watch`: the worse watched changes' lines (T374, watchLines), first. */
 export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
-  const b = snapshot(now), a = readJson(FILE(), null);
+  const a = readJson(FILE(), null);
+  watch = [...watch];
+  const b = snapshot(now, a?.alerts, watch);
+  // A quiet check must still forget cleared alarms, without consuming any
+  // of the other changes held for the next doorbell.
+  if (a && !watch.length && JSON.stringify(a.alerts ?? {}) !== JSON.stringify(b.alerts)) {
+    writeJson(FILE(), { ...a, alerts: b.alerts });
+  }
   // gh failing (unknown) says nothing new about a release PR: it keeps the state it had, so the same result never rings
   // twice (T309)
   for (const [v, x] of Object.entries(b.publishing ?? {})) if (x.state === "unknown" && a?.publishing?.[v]) b.publishing[v] = a.publishing[v];
   for (const [br, x] of Object.entries(b.pulls ?? {})) if (x.state === "unknown" && a?.pulls?.[br]) b.pulls[br] = a.pulls[br];
   // a finished Mac run (T511) is acted on now, whatever rings, and its line comes first, untimed, so it rings (r1: the
   // first check-in's too)
-  watch = [...settleMac(macRuns(undefined, STATE, now), { now }), ...watch];
+  if (CONFIG.macCheck !== false) watch = [...settleMac(macRuns(undefined, STATE, now), { now }), ...watch];
   // a worse result (T374) is kept already, so its line is new once: it comes first, untimed, so it rings
   if (!a) { writeJson(FILE(), b); return ring ? (watch.length ? [newLine(watch), ...watch] : []) : [...watch, `first check-in: snapshot saved at ${hhmm(b.at)}; the next one shows what changed`]; }
   const stamps = new Map();

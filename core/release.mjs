@@ -29,7 +29,8 @@
 //   ringmaster release tagged <v>                once the tag exists: mark <v> tagged, write its metrics snapshot (T181), add its release line to done,
 //                                                 take any "Cut <v>" left from before T636 and its answer off Your work; its notes go in the
 //                                                 knowledge base (T536, writeNotes: knowledge/releases/<v>.md and the
-//                                                 index; a second run rewrites the same file)
+//                                                 index; a second run rewrites the same file); then the landing queue
+//                                                 starts again for the cards that waited for a release (T658)
 //   ringmaster release notes <v> [<project>]     <v>'s notes file written again from the record (after a done line was reworded)
 //   ringmaster release notes --backfill [<project>]   a notes file for each tagged version in the plan that has none,
 //                                                 then the index; prints what it wrote, and the versions with no lines
@@ -77,6 +78,8 @@ import { tidy } from "./status.mjs";
 import { evalOffer } from "./eval/score.mjs";
 import { indexOf as notesIndex, notesOf as notesText } from "./release-notes.mjs";
 import { notedVersions, saveNotes } from "./knowledge.mjs";
+// the version gate (T658): its own module, so the landing queue reads it without release.mjs's imports
+export { waitsFor } from "./version-gate.mjs";
 
 /** How many features and fixes fill a planned version (D318). */
 export const FILL = 10;
@@ -123,6 +126,15 @@ const undash = (text) => String(text ?? "").replace(/[A-Za-z0-9]-[A-Z]{1,4}\d+[a
 /** A done line's own task codes (T627): its final parenthetical's ("… as Ringmaster did in T515 (T384, eng2)" → [T384]),
  *  or with none its first code; a code the text only mentions isn't the line's, and dash-joined ones (D-T132) never are. */
 const ownCodes = (text) => { const t = undash(text), own = finalCodes(t); return own.length ? own : taskIds(t).slice(0, 1); };
+
+/** Merge subjects end with their cards. A direct commit can instead start with "T7:".
+ * A passing reference elsewhere in the subject does not place a card in a tag. */
+function commitCodes(subject) {
+  const text = undash(subject), codes = finalCodes(text);
+  if (codes.length) return codes;
+  const prefix = /^(?:Fix: |Breaking: )?([A-Z]{1,4}\d+[a-z]?)\b/.exec(text);
+  return prefix ? taskIds(prefix[1]) : [];
+}
 
 /** Whether plan item `item` names done line `l` ({ text, id?, hash? }): the line is the item's own (T627), by its card
  *  number, its own codes (ownCodes) or its hash; a line that only mentions the item ("after T132") isn't its. */
@@ -324,11 +336,12 @@ export function autoPlan(lines, tags, plan) {
 /** `plan <v> <items…>`: the items into planned version `v` (made at the end if missing), out of any other planned one.
  *  A ready version takes them too (T286), while it isn't releasing (the designer's go) and only items that have landed
  *  and keep its number: its number is frozen, so a feature can't go into a ready patch. */
-export function planInto(lines, tags, plan, version, items, notes) {
+export function planInto(lines, tags, plan, version, items, notes, config) {
   const p = structuredClone(dropShipped(plan, lines));
   const v0 = vname(version) ?? version;
-  // a go whose Mac run failed or was lost (T511 r2) takes its fix: the cut moves to it and a new run starts
-  const frozen = p.find(v => v.version === v0 && (v.status === "tagged" || (v.status === "ready" && v.go && !macDown(v))));
+  // Only an enabled Mac check can reopen a go for a fix after a failed or lost run.
+  const frozen = p.find(v => v.version === v0 && (v.status === "tagged" ||
+    (v.status === "ready" && v.go && (config?.macCheck === false || !macDown(v)))));
   if (frozen) throw new Error(`${v0} is ${frozen.status === "tagged" ? "tagged" : "releasing (the designer said go)"}: plan into a planned or ready version`);
   const ready = p.find(v => v.version === v0 && v.status === "ready");
   if (ready) {
@@ -440,6 +453,59 @@ export function goPlan(lines, tags, plan, version, root = ".", at = new Date().t
   return { plan: c.plan, again: false, version: c.version, count: v.items.length, moved: c.moved, to: c.to, planned: c.planned, command: cutRun(v, lines, root, log).commands[0] };
 }
 
+/** Cards on main through the target, excluding the previous release. Read the actual
+ * range so even a card without a Done entry can be counted. Keep the newest subject per code. */
+function rangeCards(root, previous, target, codesOf) {
+  let subjects;
+  try {
+    const range = previous ? `refs/tags/${previous}..${target}` : target;
+    subjects = execFileSync("git", ["-C", root, "log", "--first-parent", "--format=%s", "--end-of-options", range, "--"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n");
+  } catch {
+    return null;
+  }
+  return cardsOf(subjects, codesOf);
+}
+
+function cardsOf(subjects, codesOf) {
+  const cards = new Map();
+  for (const subject of subjects) {
+    if (notWork(subject)) continue;
+    for (const code of codesOf(subject)) if (!cards.has(code)) cards.set(code, subject);
+  }
+  return cards;
+}
+
+/** Only the preview gets synthetic rows. A follow-up for a card already on Done
+ * (including a released card) must never create a second row. */
+function cutLines(v, lines, shown, root, log) {
+  const mine = shown.lines.filter(l => l.version === v.version);
+  if (!log.length) return mine;
+  const target = testedSha(v, lines, log) ?? cutCommit(v, lines, log) ?? log[0].hash;
+  const at = log.findIndex(c => c.hash === target);
+  const history = at < 0 ? [] : log.slice(at);
+  const range = rangeCards(root, shown.latest, target, commitCodes);
+  // With no resolvable tag boundary, only match known unreleased lines against the supplied history.
+  const cards = range ?? cardsOf(history.map(c => c.subject), commitCodes);
+  const work = lines.filter(l => l.release === null && !notWork(l.text));
+  const extra = shown.lines.filter((l, i) => {
+    if (l.version === v.version) return false;
+    const { hash } = work[i];
+    if (hash) return history.some(c => c.hash.startsWith(hash)) || isAncestorIn(root, hash, target);
+    return ownCodes(l.text).some(code => cards.has(code));
+  });
+  if (!range && shown.latest) return [...mine, ...extra];
+  const recorded = new Set(lines.filter(l => !notWork(l.text)).flatMap(l => ownCodes(l.text)));
+  for (const [code, subject] of cards) {
+    if (recorded.has(code)) continue;
+    const version = shown.targets[code] ?? null;
+    const text = subject.startsWith(code + ":") ? subject : `${code}: ${subject}`;
+    const row = { text, kind: kindOf(subject), version };
+    (version === v.version ? mine : extra).push(row);
+  }
+  return [...mine, ...extra];
+}
+
 /** The cut as the board shows it (Releases.cut): cutPlan's version, its lines, the tag command; `s` the state of `plan`. */
 function cutOf(lines, tags, plan, root, s, log) {
   const c = cutPlan(lines, tags, plan);
@@ -448,7 +514,7 @@ function cutOf(lines, tags, plan, root, s, log) {
   const shown = c.moved.length ? stateOf(lines, tags, c.plan) : s;
   const go = plan.find(x => x.version === c.planned)?.go, mac = plan.find(x => x.version === c.planned)?.mac;
   return {
-    version: c.version, planned: c.planned, status: c.status, lines: shown.versions.find(x => x.version === c.version)?.lines ?? [],
+    version: c.version, planned: c.planned, status: c.status, lines: cutLines(v, lines, shown, root, log),
     moved: c.moved, to: c.to, command: cutRun(v, lines, root, log).commands[0], ...(go ? { go } : {}), ...(mac ? { mac } : {}),
   };
 }
@@ -639,6 +705,8 @@ export const planFile = (p) => p.data + "/releases.json";
 export function releasesFor(p, git = gitFor(p.project), lines = completedFor(p, git, readJson(p.ids, {}).done ?? {}).lines) {
   const log = git.mainLog?.() ?? [];
   const tags = git.tags(), plan = readPlan(planFile(p));
+  // A run left in the plan must not keep the board waiting after the gate is disabled.
+  if (p.config?.macCheck === false) for (const v of plan) delete v.mac;
   const s = releaseState(placedLines(lines, git, log), tags, plan, p.project, log);
   const o = s.cut?.status === "ready" ? evalOffer(p.project, `${p.data}/metrics`) : null;
   return { ...s, ...(o ? { cut: { ...s.cut, eval: o } } : {}), deploy: deployOf(p.config?.deploy, tags, plan) };
@@ -659,7 +727,7 @@ export function placedLines(lines, git, log = git.mainLog?.() ?? []) {
 
 /**
  * Version `v`'s Mac gate (T511, D-macfix2; review r1): whether its tag may go on now, else a run started for it.
- * Ungated (no public copy, or a commit from before mac-install.yml): { sha: null }. A Mac run passed at the commit being
+ * Ungated (disabled, no public copy, or a commit from before mac-install.yml): { sha: null }. A Mac run passed at the commit being
  * released (`v.mac`, or a finished record the check-in hasn't settled yet): { sha }, the tested commit, for the tag.
  * Else mac-install.yml starts there on the dev repo (publish.mjs startMacRun): { mac: record }, kept in
  * STATE/mac-runs.json with its Cut inside (cutRun at that commit) for the check-in, and `v.mac` says running. A run
@@ -669,6 +737,7 @@ export function placedLines(lines, git, log = git.mainLog?.() ?? []) {
  * signed in, no dev repo, the run going).
  */
 export function macCheck({ p, v, lines, log = [], state, replace = false, join = false, gh = process.env.RINGMASTER_GH || "gh", start = startMacRun, now = Date.now() }) {
+  if (p.config?.macCheck === false) { delete v.mac; return { sha: null }; }
   if (!publicOf(p.project)) return { sha: null };
   const sha = shaFor(p.project, v, lines, log);
   if (!holdsMac(p.project, sha)) return { sha: null };
@@ -750,7 +819,7 @@ async function main() {
     const at = rest.indexOf("--notes");
     const notes = at >= 0 ? rest.splice(at, 2)[1] ?? "" : undefined;
     const [version, ...items] = rest;
-    plan = version ? planInto(c.lines, tags, plan, version, items, notes) : autoPlan(c.lines, tags, plan);
+    plan = version ? planInto(c.lines, tags, plan, version, items, notes, p.config) : autoPlan(c.lines, tags, plan);
     const r = readyPlan(c.lines, plan, readJson(p.queue, {})?.run);
     plan = r.plan;
     writeJson(file, plan);
@@ -814,6 +883,14 @@ async function main() {
     catch { throw new Error(`there's no tag ${v.version} yet: the designer says go first`); }
     // stamped with the tag's own date, so a version marked late still windows from its tag (T344, D-lateTag)
     v.status = "tagged"; v.at = tagAt(tags, v.version) ?? new Date().toISOString();
+    // A leading code can be work in progress. Only the merge's closing codes
+    // establish shipment for cards missing from Completed, even for --direct.
+    const previous = latestTag(tags.filter(t => parse(t.tag) && cmp(t.tag, v.version) < 0));
+    const cards = rangeCards(p.project, previous, `refs/tags/${v.version}`, subject => finalCodes(undash(subject))) ?? new Map();
+    const shippedLines = c.lines.map(l => !l.hash && l.release === null && ownCodes(l.text).some(code => cards.has(code))
+      ? { ...l, release: v.version } : l);
+    for (const code of cards.keys()) shippedLines.push({ text: code, release: v.version });
+    plan = dropShipped(plan, shippedLines);
     writeJson(file, plan);
     // its release line on the board, just above the newest line whose work is in the tag: the lines below it are placed
     // in it (completed.mjs, by position); newer lines, planned for later versions, stay unreleased (T344: by the tag,
@@ -855,6 +932,9 @@ async function main() {
     try { snap = await (await import("./metrics.mjs")).writeSnapshot(p, v.version); } catch (e) { console.error(`metrics: no snapshot for ${v.version} (${e instanceof Error ? e.message : e})`); }
     console.log(`${v.version} tagged${snap ? `; metrics/${v.version}.json written (ringmaster metrics show ${v.version})` : ""}`);
     for (const l of said) console.log(l);
+    // the version gate (T658): cards queued for a later version waited for this tag; the landing queue goes again now
+    // (a runner already going takes them at its next round or the check-in's)
+    try { if ((await import("./suite.mjs")).kickLanding()) console.log("landing: the queue starts again (cards planned for later versions waited for this tag)"); } catch (e) { console.error(`landing: the queue wasn't started (${e instanceof Error ? e.message : e}); the next check-in starts it`); }
     return;
   }
   if (cmd === "notes") {
@@ -909,11 +989,16 @@ async function main() {
     const copyIn = pathList(p.config.deployCopyIn, "deployCopyIn"), copyBack = pathList(p.config.deployCopyBack, "deployCopyBack");
     const install = p.config.deployInstall ? p.config.install : null;
     if (p.config.deployInstall && (typeof install !== "string" || !install.trim())) throw new Error('"deployInstall" is on but the config names no "install" command');
-    const r = deployFromTag({ root: p.project, tag: v, cmd: fillDeploy(deploy, v), scratch: SCRATCH, copyIn, copyBack, install });
-    // the deploy can take minutes: stamp the plan as it is now
-    writeJson(file, markDeploy(readPlan(file), v, r.ok ? "deployed" : { failed: r.why }));
-    if (!r.ok) { console.log(`${v} deploy failed: ${r.why}`); process.exitCode = 1; return; }
-    logPm(`Deployed ${v}`, "released", { file: pmLogFile(p.data) });
+    // A successful deploy is live even if the subsequent wait for landing is interrupted.
+    const onDeployed = () => {
+      writeJson(file, markDeploy(readPlan(file), v, "deployed"));
+      logPm(`Deployed ${v}`, "released", { file: pmLogFile(p.data) });
+    };
+    const r = deployFromTag({ root: p.project, tag: v, cmd: fillDeploy(deploy, v), scratch: SCRATCH, copyIn, copyBack, install, onDeployed });
+    if (!r.ok) {
+      writeJson(file, markDeploy(readPlan(file), v, { failed: r.why }));
+      console.log(`${v} deploy failed: ${r.why}`); process.exitCode = 1; return;
+    }
     console.log(`${v} deployed${r.notBack.length ? `; not brought back to the main checkout: ${r.notBack.map(n => `${n.path} (${n.why})`).join("; ")}` : ""}`);
     return;
   }

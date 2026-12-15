@@ -29,6 +29,8 @@ describe("8. the board hides a queued Good look by the guard's rule", () => {
     git("commit", "-q", "--allow-empty", "-m", "the look's head");
     const checked = git("rev-parse", "HEAD").trim();
     git("commit", "-q", "--allow-empty", "-m", "T7 landing fix");
+    put(path.join(root, "shot.png"), "after");
+    put(path.join(root, "before.png"), "before");
     git("checkout", "-q", "main");
     put(path.join(root, ".ringmaster/decisions.json"), { decide: [], look: [{ id: "L7", title: "The header", branch: "feature/t7", verifiedAt: checked, screenshot: "shot.png", target: "before.png" }], run: [] });
     put(path.join(root, ".ringmaster/decisions-answers.json"), {});

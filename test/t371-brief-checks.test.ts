@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { CORE, BIN, dir, repo, env, PM, data, write, git } from "./helpers/harness";
+import { CORE, BIN, dir, repo, env, teamEnv, PM, data, write, git } from "./helpers/harness";
 import { CHECK_FILES, DRYALL_LINE, NO_TYPECHECK, asksDryRun, checkTouches, doneSection, dryallProblem, notNeeded } from "../core/brief-checks.mjs";
 
 const brief = (touches: string, done: string, extra = "") =>
@@ -96,7 +96,7 @@ describe("ringmaster team and new-task", () => {
     fs.chmodSync(term, 0o755);
     write(dir + "/machine.json", { terminal: term });
   });
-  const team = (file: string, branch = "feature/t9") => spawnSync(BIN, ["team", "lev", branch, file], { env: env(PM), encoding: "utf8" });
+  const team = (file: string, branch = "feature/t9") => spawnSync(BIN, ["team", "lev", branch, file], { env: teamEnv(PM), encoding: "utf8" });
 
   it("team refuses a brief touching a check file without the dry run, before any worktree, naming the line", () => {
     write(data("tasks/T9-x.md"), brief("core/merge.mjs", "the tests pass"));

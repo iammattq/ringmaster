@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-ignore
-import { ghRepo, MAC_CHECK, MAC_WORKFLOW, parseAuthor, publish, REQUIRED } from "../core/publish.mjs";
+import { ghRepo, MAC_CHECK, MAC_WORKFLOW, parseAuthor, publish, releaseRequired, REQUIRED } from "../core/publish.mjs";
 // @ts-ignore
 import { findNames, namesRegex, privateNames } from "../core/private-check.mjs";
 // @ts-ignore
@@ -144,6 +144,24 @@ describe("release publish (T304)", () => {
     expect(pub("for-each-ref")).toBe(refs);
     expect(prs()[0].state).toBe("OPEN");
     expect(ghLog()).not.toMatch(/pr merge|release create/);
+  });
+
+  it("macCheck defaults on and disabling it ignores even a reported Mac job on the release PR", () => {
+    at(src, "tag", "-d", "v0.2.0");
+    put(src + "/" + MAC_WORKFLOW, "name: Mac install\n");
+    at(src, "add", MAC_WORKFLOW);
+    at(src, "commit", "-q", "-m", "the Mac check");
+    at(src, "tag", "v0.2.0");
+    expect(releaseRequired(src, "v0.2.0")).toEqual([...REQUIRED, MAC_CHECK]);
+    put(src + "/.ringmaster/config.json", JSON.stringify({ macCheck: true }));
+    expect(releaseRequired(src, "v0.2.0")).toEqual([...REQUIRED, MAC_CHECK]);
+    put(src + "/.ringmaster/config.json", JSON.stringify({ macCheck: false }));
+    expect(releaseRequired(src, "v0.2.0")).toEqual(["Test suite", "Private-data scan"]);
+    run();
+    checks(1, [GREEN[0], { name: MAC_CHECK, bucket: "fail" }]);
+    expect(run({ finish: true })).toMatchObject({ stage: "pending", checks: { pending: ["Private-data scan"] } });
+    checks(1, [...GREEN, { name: MAC_CHECK, bucket: "pending" }]);
+    expect(run({ finish: true }).stage).toBe("published");
   });
 
   it("waits for the Mac install check too when the version holds its workflow, and a failed one stops the merge (T398)", () => {
@@ -592,5 +610,10 @@ describe("the check-in on a release PR (T309)", () => {
     put(state + "/publishing.json", JSON.stringify({ "v0.6.0": { repo: bare, pr: 5, url: "https://github.com/o/n/pull/5", at: "2026-12-01T00:00:00Z" } }));
     checks(5, GREEN);
     expect(checkin("--ring")).toBe("release v0.6.0: PR #5's checks passed: run `ringmaster release publish v0.6.0 --finish` to merge, tag and release it\nringmaster guide release");
+    // Disabling the gate also overrides a requirement saved before the switch.
+    put(src + "/.ringmaster/config.json", JSON.stringify({ name: "proj", macCheck: false }));
+    put(state + "/publishing.json", JSON.stringify({ "v0.7.0": { repo: bare, pr: 6, required: [...REQUIRED, MAC_CHECK] } }));
+    checks(6, [...GREEN, { name: MAC_CHECK, bucket: "pending" }]);
+    expect(checkin("--ring")).toContain("release v0.7.0: PR #6's checks passed");
   });
 });

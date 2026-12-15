@@ -127,11 +127,15 @@ describe("task agent selector data flow", () => {
     expect(c.status, c.stderr).toBe(0);
     expect(c.stdout).toContain("Queued: T2 [Claude] Claude by the PM");
     expect(next("add", "Default by the PM").status).toBe(0);
-    const bad = next("add", "x", "--agent", "codex");
+    const bad = next("add", "x", "--agent", "gpt");
     expect(bad.status).toBe(2);
-    expect(bad.stderr).toMatch(/--agent is agy \(Gemini\) or claude, not "codex"/);
+    expect(bad.stderr).toMatch(/--agent is agy \(Gemini\), codex or claude, not "gpt"/);
+    const x = next("add", "Codex by the PM", "--agent", "codex");
+    expect(x.status, x.stderr).toBe(0);
+    expect(x.stdout).toContain("Queued: T4 [Codex] Codex by the PM");
     const q = read(data("next.json"));
-    expect(q).toHaveLength(3);
+    expect(q).toHaveLength(4);
+    expect(q[3]).toMatchObject({ id: "T4", agent: "codex" });
     expect(q[0]).toMatchObject({ id: "T1", agent: "agy" });
     expect(q[1]).toMatchObject({ id: "T2", agent: "claude" });
     expect(q[2].agent).toBeUndefined();
@@ -200,6 +204,11 @@ describe("task agent selector data flow", () => {
 
     expect(renderToStaticMarkup(createElement(TicketFace, { t: claudeHigh }))).toMatch(/T12<span data-card-pick=""> · Claude · High<\/span>/);
     expect(ticketNumber(claudeHigh)).toBe("T12 · Claude · High");
+
+    // T645: a Codex card always says so, with Astra 6.3 and its effort
+    const codexMed = { id: "T13", text: "Codex med", at, agent: "codex" as const, model: "gpt-6.3-astra", effort: "medium" as const };
+    expect(renderToStaticMarkup(createElement(TicketFace, { t: codexMed }))).toMatch(/T13<span data-card-agent="codex"> · Codex · Astra 6.3 · Medium<\/span>/);
+    expect(ticketNumber(codexMed)).toBe("T13 · Codex · Astra 6.3 · Medium");
   });
 
   it("the page's own apply (board/src/apply.mjs) keeps a New task's agent, model and effort until the server answers, and Unqueue drops them", () => {
@@ -227,6 +236,8 @@ describe("task agent selector data flow", () => {
     expect(apply(repo, { kind: "task", text: "Gemini Max", agent: "agy", effort: "max" })).toMatch(/max.*not offered|isn't offered for Gemini/i);
     expect(apply(repo, { kind: "task", text: "Claude on Gemini", agent: "agy", model: "opus" })).toMatch(/Claude model/i);
     expect(apply(repo, { kind: "task", text: "Gemini on Claude", model: "gemini-4-neon" })).toMatch(/Gemini model/i);
+    expect(apply(repo, { kind: "task", text: "Codex Max", agent: "codex", effort: "max" })).toMatch(/isn't offered for Codex/i);
+    expect(apply(repo, { kind: "task", text: "Claude on Codex", agent: "codex", model: "opus" })).toMatch(/isn't a Codex model/i);
 
     const nextItems = read(data("next.json"));
     expect(nextItems).toHaveLength(4);

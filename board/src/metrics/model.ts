@@ -191,11 +191,13 @@ export type Area = { area: string; repairs: number | null; incidents: number | n
 /** A breakage line's card: its first code ("T162 fixes LY1" → T162, "HF3" → HF3), or null. */
 export const codeOf = (text: string): string | null => text.match(/^\s*([A-Z]{1,3}\d+[a-z]?)\b/)?.[1] ?? null;
 
-/** The latest release's breakages, by area (harness first, then board, then any other, by name), each item with its card. */
+/** The latest release's breakages, by area (harness first, then board, then the project's own code, then any other, by
+ *  name), each item with its card. The project's line (T652) shows only when it has a repair, an incident or an item. */
 export function areasOf(s: MetricsSnapshot | undefined): Area[] {
   if (!s) return [];
-  const rank = (a: string) => (a === 'harness' ? 0 : a === 'board' ? 1 : 2);
+  const rank = (a: string) => (a === 'harness' ? 0 : a === 'board' ? 1 : a === 'project' ? 2 : 3);
   return Object.entries(s.breakages ?? {})
+    .filter(([area, b]) => area !== 'project' || !!(b.repairs || b.incidents || b.items?.length))
     .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
     .map(([area, b]) => ({ area, repairs: b.repairs, incidents: b.incidents, items: (b.items ?? []).map(text => ({ text, code: codeOf(text) })) }));
 }

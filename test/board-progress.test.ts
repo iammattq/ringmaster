@@ -298,9 +298,13 @@ describe("sent back, bundled and finished cards (T72)", () => {
       fs.writeFileSync(path.join(dataDir, "next.json"), "[]");
       fs.writeFileSync(path.join(dataDir, "taken.json"), JSON.stringify([take("T64"), take("T5")]));
       const env = cleanEnv(dir, repo);
+      const chat = path.join(dataDir, "card-chats", "T64.jsonl");
+      fs.mkdirSync(path.dirname(chat));
+      fs.writeFileSync(chat, JSON.stringify({ from: "note", status: "held", text: "later" }) + "\n");
       const next = path.resolve(__dirname, "../core/next.mjs");
       expect(execFileSync("node", [next, "close", "T64", "transcript review done"], { env, encoding: "utf8" })).toContain("Closed: T64");
       const taken = JSON.parse(fs.readFileSync(path.join(dataDir, "taken.json"), "utf8"));
+      expect(fs.readFileSync(chat, "utf8")).toContain("This card closed");
       expect(taken[0].closed.why).toBe("transcript review done");
       expect(taken[0].closed.at).toMatch(/^\d{4}-\d\d-\d\dT/);
       expect(progression({ ...base(), taken }).started.map((s: { id: string }) => s.id)).toEqual(["T5"]);
@@ -363,7 +367,7 @@ describe("sent back, bundled and finished cards (T72)", () => {
       fs.writeFileSync(path.join(dataDir, "config.json"), JSON.stringify({ name: "proj", dataDir: ".ringmaster" }));
       const reply = path.resolve(__dirname, "../core/reply.mjs"), env = cleanEnv(dir, repo);
       // eng2's Claude isn't running and has no conversation recorded (T428): recorded, not resumed
-      const back = spawnSync("node", [reply, "--back", "--why", "review", "eng2", "T5 review: one fix"], { env, encoding: "utf8" });
+      const back = spawnSync("node", [reply, "--back", "--why", "review", "--class", "requirement", "eng2", "T5 review: one fix"], { env, encoding: "utf8" });
       expect(back.stderr).toContain("Recorded in .ringmaster/inbox/eng2.jsonl, but not resumed");
       execFileSync("node", [reply, "eng2", "thanks"], { env, encoding: "utf8" });
       const lines = fs.readFileSync(path.join(dataDir, "inbox", "eng2.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));

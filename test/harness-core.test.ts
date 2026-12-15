@@ -34,6 +34,7 @@ describe("look gate", () => {
   beforeEach(() => {
     git("init", "-q", "-b", "feat/x");
     git("commit", "-q", "--allow-empty", "-m", "x", "--date", new Date(Date.now() - 60000).toISOString());
+    git("branch", "main");
     write(path.join(repo, "shots/a.png"), "pixels a");
     write(path.join(repo, "ref/target.png"), "the reference");
   });

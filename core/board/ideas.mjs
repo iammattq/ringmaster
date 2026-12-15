@@ -27,6 +27,7 @@
 // idea (the idea chip on Your work's items), and its event stays on the idea once the item is cleared from the queue,
 // read from the decisions decided.md keeps (`completed.decisions`).
 import { byCode, finalCodes, namesCode } from "./progress.mjs";
+import { landingWaitWords } from "./holder.mjs";
 import { statusLine, span } from "./status-line.mjs";
 
 /** The track's stages, in order. */
@@ -93,15 +94,23 @@ export function ideasOf(f, now = Date.now()) {
   for (const l of lines) for (const c of finalCodes(l.text)) if (!shipped.has(c)) shipped.set(c, l);
   const dateOf = (tag) => tags.find(r => r.tag === tag)?.date ?? null;
   const shelvedText = new Map(Object.values(marks).flatMap(m => (m?.cards ?? []).map(c => [c.id, c.text])));
-  const textOf = (code) => inNext.get(code)?.text ?? inTaken.get(code)?.text ?? inTodo.get(code)?.text ?? shelvedText.get(code) ?? "";
+  const textOf = (code) => inNext.get(code)?.text ?? inTaken.get(code)?.text ?? inTodo.get(code)?.text ?? shelvedText.get(code) ?? inUnqueued.get(code)?.text ?? "";
   const label = (code) => { const t = cut(textOf(code), CARD_TITLE); return t ? `${code} · ${t}` : code; };
   const decided = f.completed?.decisions ?? [];
   /** Whether an item's id is one of `code`'s, by decided.md's rule: D-T503chat, L-T498, D-Q715colour. */
   const idOf = (itemId, code) => new RegExp(String.raw`^[A-Z]+-${code}(?![0-9])[a-z0-9]*$`).test(String(itemId ?? ""));
   /** Whether a look or decide names a card (as its status line reads it) or an idea's Q (by its id too). */
   const names = (it, code) => namesCode(it, code) || (/^Q\d+$/.test(code) && idOf(it?.id, code));
+  const reviewLine = (code) => {
+    const line = statusLine({ code }, state, now);
+    const fact = progress.facts?.[code];
+    const reason = line?.kind === "landing" && !fact?.running && landingWaitWords(fact?.waiting);
+    return reason ? `${plain(line)} · ${reason}` : plain(line);
+  };
   /** The open look or decide that names a card or an idea's Q (not answered yet), a look first. */
   const waits = (code) => {
+    // Progression already checked for open requests unrelated to the retained look.
+    if (stages[code]?.stage === "landing") return null;
     for (const kind of ["look", "decide"]) {
       const it = (queue[kind] ?? []).find(x => !(x.id in answers) && names(x, code));
       if (it) return { kind, it };
@@ -118,7 +127,7 @@ export function ideasOf(f, now = Date.now()) {
     const s = stages[code]?.stage;
     if (s === "merged") return "done";
     if (s === "building") return "build";
-    if (s === "review" || s === "checks" || s === "you") return "review";
+    if (s === "review" || s === "checks" || s === "you" || s === "landing") return "review";
     if (inNext.has(code) || s === "queued" || s === "briefed") return "queued";
     if (t) return "queued";
     if (inTodo.has(code)) return "saved";
@@ -136,7 +145,8 @@ export function ideasOf(f, now = Date.now()) {
   const talks = [...brainstorms, ...asked.filter(q => !earlier.has(q))];
   const threadIds = new Map(talks.flatMap(q => [q, ...(q.thread ?? [])].map(t => [t.id, q.id])));
   for (const q of talks) for (const c of madeBy(q)) claim(c, q.id);
-  for (const t of [...todo, ...next, ...taken]) if (t.id && threadIds.has(t.question)) claim(t.id, threadIds.get(t.question));
+  // an unqueued card (unqueued.json, T239) keeps the feature its Make a task linked it to (T660)
+  for (const t of [...todo, ...next, ...taken, ...(f.unqueued ?? [])]) if (t.id && threadIds.has(t.question)) claim(t.id, threadIds.get(t.question));
   for (const [id, m] of Object.entries(marks)) for (const c of m?.cards ?? []) claim(c.id, id);
   const studies = [...(f.studies ?? []), ...(f.studiesDecided ?? []), ...(f.studiesArchived ?? [])].filter((s, i, all) => all.findIndex(x => x.name === s.name) === i);
   // a study its Brainstorm's card wrote is that idea's; any other study is an idea, and its card its own
@@ -156,7 +166,7 @@ export function ideasOf(f, now = Date.now()) {
       else if (at === "queued") add("Cards", { text: label(code), line: plain(statusLine({ code }, state, now)) || (stages[code]?.stage === "briefed" ? "briefed" : "queued"), open: card });
       else if (at === "build") add("Build", { text: label(code), line: plain(statusLine({ code }, state, now)) || "building", open: card });
       else if (at === "review") {
-        const w = waits(code), line = plain(statusLine({ code }, state, now));
+        const w = waits(code), line = reviewLine(code);
         if (w) { you ??= w; add("In review", { text: label(code), line: line.includes("waiting on you") ? line : "waiting on you", open: { kind: w.kind, id: w.it.id }, you: true }); }
         else add("In review", { text: label(code), line: line || "in review", open: card });
       } else {
@@ -321,12 +331,13 @@ export function ideasOf(f, now = Date.now()) {
       cards, messages: n, track, events, ...(shelved ? { shelved } : {}),
     });
   }
-  // ---- To do and Later notes no Brainstorm made ----
+  // ---- To do and Later notes: every one its own Parked row (T661), wherever it came from. One a Brainstorm or a
+  // question made (`of`: that idea) stays on that idea's track too, and is no idea to park or pick up: Start and Drop ----
   for (const t of todo) {
-    if (!t.id || t.id in cardIdea) continue;
-    const m = marks[t.id];
+    if (!t.id || ideas.some(i => i.id === t.id)) continue;
+    const of = cardIdea[t.id], m = of ? undefined : marks[t.id];
     const { reopened: _r, ...st } = settle({ state: "parked", reason: "saved for later" }, m, []);
-    ideas.push({ id: t.id, title: first(t.text), ...st, from: "todo", at: newest(t.at, m?.dropped?.at), cards: [], messages: 0, track: {}, events: sorted(markEvents(m)) });
+    ideas.push({ id: t.id, title: first(t.text), ...st, from: "todo", ...(of ? { of } : {}), at: newest(t.at, m?.dropped?.at), cards: [], messages: 0, track: {}, events: sorted(markEvents(m)) });
   }
   // ---- studies ----
   for (const s of ownStudies) {
@@ -354,7 +365,7 @@ export function ideasOf(f, now = Date.now()) {
 
   // ---- In review: every card past its member's done and not merged ----
   const inReview = Object.entries(stages).filter(([id]) => where(id) === "review").map(([id, s]) => {
-    const line = plain(statusLine({ code: id }, state, now));
+    const line = reviewLine(id);
     return { id, text: first(textOf(id)) || id, ...(line ? { line } : {}), ...(s.who ? { who: s.who } : {}), ...(waits(id) ? { you: true } : {}) };
   });
 

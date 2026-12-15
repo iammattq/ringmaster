@@ -111,7 +111,7 @@ describe("what stays refused names the calls to send", () => {
   it("everything before an ask is joined by &&: a failed cd posts it on the wrong board", () => {
     expect(fixInPlace(`git push origin fix/x; ringmaster ask d`).deny).toMatch(/Join each command before ringmaster ask to the next with &&[^]*\n\ngit push origin fix\/x && ringmaster ask d$/);
     expect(fixInPlace(`ringmaster answer D1\nringmaster ask d`).deny).toMatch(/\n\nringmaster answer D1 && ringmaster ask d$/);
-    expect(fixInPlace(`cd /x; S=/s; ringmaster ask d`).deny).toMatch(/a failed cd posts it on the wrong project's board[^]*\n\ncd \/x && S=\/s && ringmaster ask d$/);
+    expect(fixInPlace(`cd /x; S=/s; ringmaster ask d`).command).toBe(`cd /x && S=/s && ringmaster ask d`);
     expect(fixInPlace(`cd /x || ringmaster ask d`).deny).toMatch(/\n\ncd \/x && ringmaster ask d$/);
     expect(fixInPlace(`cd /x && S=/s && ringmaster ask d`)).toEqual({});
     expect(fixInPlace(`git push origin fix/x && ringmaster ask d`)).toEqual({});

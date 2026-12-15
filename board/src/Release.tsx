@@ -26,7 +26,13 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 /** "minor release · 13 features, 2 fixes since v0.3.2" */
 export function countLine(v: ReleaseView): string {
-  const parts = v.groups.map(g => plural(g.lines.length, g.kind === 'feature' ? 'feature' : g.kind === 'fix' ? 'fix' : 'breaking change', g.kind === 'feature' ? 'features' : g.kind === 'fix' ? 'fixes' : 'breaking changes'));
+  const count = (kind: ReleaseView['groups'][number]['kind']) =>
+    v.groups.reduce((sum, g) => sum + (g.kind === kind ? g.lines.length : 0), 0);
+  const parts = ([
+    ['breaking', 'breaking change', 'breaking changes'],
+    ['feature', 'feature', 'features'],
+    ['fix', 'fix', 'fixes'],
+  ] as const).flatMap(([kind, one, many]) => count(kind) ? [plural(count(kind), one, many)] : []);
   return `${parts.join(', ')}${v.since ? ` since ${v.since}` : ''}`;
 }
 
@@ -35,8 +41,8 @@ export function countLine(v: ReleaseView): string {
 function Lists({ v }: { v: ReleaseView }) {
   return (
     <div className="space-y-sm">
-      {v.groups.map(g => (
-        <section key={g.kind} aria-label={g.label} data-release-group={g.kind} className="space-y-3xs">
+      {v.groups.map((g, index) => (
+        <section key={index} aria-label={g.label} data-release-group={g.kind} className="space-y-3xs">
           <h3 className="type-label flex items-baseline gap-2xs">
             <span className={g.kind === 'breaking' ? 'text-[var(--rm-amber)]' : undefined}>{g.label}</span>
             <span className={'tabular-nums ' + faint}>{g.lines.length}</span>
@@ -44,7 +50,10 @@ function Lists({ v }: { v: ReleaseView }) {
           <ul className="type-body-sm">
             {g.lines.map((l, i) => (
               <li key={i} data-release-line className="flex items-baseline gap-xs border-b border-[var(--color-border-subtle)] py-3xs last:border-b-0">
-                <span className="min-w-0 flex-1">{l.text}</span>
+                <span className="min-w-0 flex-1">
+                  {l.text}
+                  {l.plannedFor && <span data-planned-for className={'type-caption block ' + muted}>planned for {l.plannedFor}</span>}
+                </span>
                 {l.codes.length > 0 && <span className={'type-caption shrink-0 tabular-nums ' + faint}>{l.codes.join(' ')}</span>}
               </li>
             ))}

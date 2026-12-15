@@ -6,6 +6,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { CORE, dir, repo, state, env, data, write, claudeRuns } from "./helpers/harness";
+import { delta, RINGS } from "../core/checkin.mjs";
+import { formatBellLine } from "../core/pm-interactive.mjs";
+import { openAsks } from "../core/open-asks.mjs";
 import { stopMember } from "../core/card-note.mjs";
 import { projectPaths } from "../core/paths.mjs";
 
@@ -65,7 +68,7 @@ describe("reply --stop (T433)", () => {
   });
 
   it("goes alone: not with --back, --why or --branch, not to the asker", () => {
-    expect(reply("--stop", "--back", "--why", "review", "eng3", words).status).toBe(2);
+    expect(reply("--stop", "--back", "--why", "review", "--class", "requirement", "eng3", words).status).toBe(2);
     expect(reply("--stop", "--why", "review", "eng3", words).status).toBe(2);
     expect(reply("--stop", "--branch", T1, "eng3", words).status).toBe(2);
     expect(reply("--stop", "asker", words).status).toBe(2);
@@ -180,7 +183,7 @@ describe("reply --stop (T433)", () => {
 
   it("a send-back is tagged with the branch it resumes: none when the last done names none", () => {
     add({ at: "2026-12-04T21:00:00Z", kind: "done", text: "T262: done" });
-    expect(reply("--back", "--why", "review", "eng3", "fix the bass").status).toBe(0);
+    expect(reply("--back", "--why", "review", "--class", "requirement", "eng3", "fix the bass").status).toBe(0);
     expect(lines("eng3").at(-1).branch).toBeUndefined();
   });
 
@@ -239,7 +242,73 @@ describe("the card chat's Stop (T452 step 7)", () => {
     const a = reply("eng3", "take two");
     expect(a.status, a.stderr).toBe(0);
     expect(a.stdout).toContain('answers its question "T262: which take?"');
-    expect(reply("--card-note", "--back", "--why", "review", "eng3", "x").status).toBe(2);
+    expect(reply("--card-note", "--back", "--why", "review", "--class", "requirement", "eng3", "x").status).toBe(2);
     expect(reply("--card-note", "asker", "x").stderr).toContain("--card-note is for a member");
+  });
+});
+
+describe("PM end and acknowledgment (T705)", () => {
+  const waiting = (kind: string, agent = "codex") => {
+    write(state + "/sessions.json", { members: [{ name: "eng3", slot: true, branch: T2 }],
+      last: { eng3: { session: "thread", branch: T2, task: "-", at: 1, agent } } });
+    inbox("eng3", { at: new Date().toISOString(), kind, text: "waiting", branch: T2 });
+  };
+
+  it("refuses to end an Antigravity slot without recording a stop", () => {
+    waiting("blocked", "agy");
+    const before = lines("eng3");
+    const r = reply("--end", "eng3", "already taken");
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("--end is not supported for Antigravity");
+    expect(lines("eng3")).toEqual(before);
+  });
+
+  it("ends a blocked Codex slot without resuming", () => {
+    waiting("blocked");
+    const r = reply("--end", "eng3", "already taken");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("without resuming");
+    expect(lines("eng3").at(-1)).toMatchObject({ kind: "answer", end: true, text: "stop now, no report: already taken", branch: T2 });
+    expect(fs.existsSync(state + "/member-notes/eng3.json")).toBe(false);
+  });
+
+  it("delivers the end to Claude like an ordinary reply", () => {
+    openedOn(T2);
+    claudeRuns("eng3");
+    inbox("eng3", { kind: "progress", text: "T262 started" });
+    hook({ hook_event_name: "PostToolUse" });
+    expect(reply("--end", "eng3", "taken").status).toBe(0);
+    expect(context(hook({ hook_event_name: "PostToolUse" }))).toContain("stop now, no report: taken");
+  });
+
+  it("an acknowledgment leaves a designer stop in force on resume", () => {
+    openedOn(T2);
+    expect(reply("--stop", "eng3", words).status).toBe(0);
+    add({ at: new Date().toISOString(), kind: "blocked", text: "waiting", branch: T2 });
+    expect(reply("--ack", "eng3").status).toBe(0);
+    expect(context(hook({ hook_event_name: "SessionStart", source: "resume" }))).toContain("Nothing has come after it");
+  });
+
+  it.each(["blocked", "question"])("closes a %s without a message or resume", kind => {
+    waiting(kind);
+    hook({ hook_event_name: "PostToolUse" });
+    const asks = () => openAsks({ inbox: data("inbox"), board: data("team-status.json") });
+    const check = () => delta({}, { heads: {}, people: {}, answers: {}, runs: {}, pc: { last: [] },
+      inbox: { eng3: { n: lines("eng3").length, agent: "codex", tail: lines("eng3").map(l => JSON.stringify(l)) } } });
+    expect(asks()).toHaveLength(1);
+    for (const bell of [check()[0], formatBellLine({ kind: "member", who: "eng3", said: kind, text: "waiting" }, {}, "codex")]) {
+      expect(bell).toContain('ringmaster reply eng3 "<answer>" resumes Codex');
+      expect(bell).toContain("ringmaster reply --ack eng3 closes this without a run");
+      expect(bell).toContain('ringmaster reply --end eng3 "<why>"');
+    }
+    const r = reply("--ack", "eng3");
+    expect(asks()).toEqual([]);
+    expect(check().some(l => RINGS.test(l))).toBe(false);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("without sending");
+    expect(lines("eng3").at(-1)).toMatchObject({ kind: "ack", branch: T2 });
+    expect(context(hook({ hook_event_name: "PostToolUse" }))).toBe("");
+    expect(reply("--ack", "eng3").stdout).toContain("no open");
+    expect(lines("eng3")).toHaveLength(2);
   });
 });

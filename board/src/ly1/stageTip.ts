@@ -2,7 +2,7 @@
 // a member's time on its work (D-T334), and where a tooltip goes (RestartPm's). Pure, so the harness tests cover it.
 import type { Progress, Stage } from '../../../core/types';
 
-export const STAGES: Stage[] = ['queued', 'briefed', 'building', 'review', 'checks', 'you', 'merged'];
+export const STAGES: Stage[] = ['queued', 'briefed', 'building', 'review', 'checks', 'you', 'landing', 'merged'];
 export type StageOf = Progress['stages'][string];
 
 /** A check's name in a sentence: "Test suite" → "test suite"; a name with capitals inside ("CodeRabbit") kept. */

@@ -179,7 +179,17 @@ describe("a hold --after T50 --merged", () => {
     "the release cuts once T50 merges (T303's wording)",
     "closes when T50 merges: its fix lands there (T305's wording)",
     "after T50: merge, cut and deploy follow its Good (another project's T86 wording)",
-  ];
+  ].map(reason => reason + " for v1.2.0");
+  for (const args of [["hold", "T60"], ["add", "the release", "--hold"]]) {
+    it(`refuses ${args[0]} without an outside reason before writing`, () => {
+      setup();
+      const before = read(data("next.json"));
+      const result = run([...args, "cuts once T50 merges", "--after", "T50", "--merged"]);
+      expect(result.code).toBe(2);
+      expect(result.err).toMatch(/--after T50 and stack at the blocker's done/);
+      expect(read(data("next.json"))).toEqual(before);
+    });
+  }
   /** Held through the CLI, then dated an hour back so the done and the merge come after it. */
   function holdMerged(reason: string) {
     setup({ reason: "placeholder" });
@@ -246,7 +256,7 @@ describe("a hold --after T50 --merged", () => {
 
   it("next add --hold … --after T50 --merged queues it held for the merge", () => {
     setup();
-    const r = run(["add", "the release", "--hold", "cuts once T50 merges", "--after", "T50", "--merged"]);
+    const r = run(["add", "the release", "--hold", "v1.2.0 cuts once T50 merges", "--after", "T50", "--merged"]);
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/\(after T50 merges\)/);
     expect(read(data("next.json")).at(-1).hold).toMatchObject({ after: ["T50"], merged: true });

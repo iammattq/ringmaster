@@ -4,12 +4,12 @@
 // The same line as the newest is added once. The taken cards its final parenthetical names are marked finished
 // (taken.json `finished: {by: "done", at}`, T114): that, not the line, is what takes a card off the started list.
 //
-//   ringmaster done --fix|--feature|--breaking '<text>' [--area harness|board] [--fixes <code>|old]
+//   ringmaster done --fix|--feature|--breaking '<text>' [--area harness|board|project] [--fixes <code>|old]
 //                                            the kind is required (T163, D-T163kind): the release planner reads it from the
 //                                            line's prefix (release.mjs kindOf), so --fix writes "Fix: <text>", --breaking
 //                                            "Breaking: <text>", --feature the text as given. A text already starting "Fix:"
 //                                            or "Breaking:" isn't prefixed twice; a flag that contradicts it is refused.
-//                                            A fix needs --area (T180, M3 of the metrics plan): harness or board, and may
+//                                            A fix needs --area (T180, M3 of the metrics plan): harness, board or project (T652), and may
 //                                            name what it repairs with --fixes (a card's code, or old). Both go to the
 //                                            metrics log as a `repair` event (core/metrics-events.mjs), not on the line;
 //                                            a feature or breaking line takes neither.
@@ -35,6 +35,7 @@
 import path from "node:path";
 import { DATA, PROJECT, QUEUE, TAKEN, TEAM, needProject, projectPaths, tidyLooks } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { dropMergedNotes } from "./card-note.mjs";
 import { finalCodes, markFinished } from "./board/progress.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
 import { kindOf } from "./release.mjs";
@@ -71,7 +72,7 @@ export function withKind(text, kind) {
 export function memberRefusal(env = process.env, cwd = process.cwd(), team = TEAM) {
   if (env.RINGMASTER_PM === "1") return "";
   const c = path.resolve(cwd), t = team ? path.resolve(team) : "";
-  const who = env.RINGMASTER_SLOT || env.RINGMASTER_AGY_NAME || (t && c.startsWith(t + "/") ? c.slice(t.length + 1).split("/")[0] : "");
+  const who = env.RINGMASTER_SLOT || env.RINGMASTER_AGY_NAME || env.RINGMASTER_CODEX_NAME || (t && c.startsWith(t + "/") ? c.slice(t.length + 1).split("/")[0] : "");
   if (!who) return "";
   const report = `${env.RINGMASTER_HARNESS || "~/.local/share/ringmaster"}/current/core/report.sh`;
   return `ringmaster done is the PM's: it writes a line on the board's Done list. ${who} is a member: report your work with ${report} done "<what landed>", then send the PM the one line it prints. Nothing written.`;
@@ -115,6 +116,10 @@ export function finishTaken(codes, by) {
   if (!Array.isArray(taken)) return [];
   const marked = markFinished(taken, codes, by);
   if (marked.length) writeJson(TAKEN, taken);
+  for (const id of marked) {
+    try { dropMergedNotes(projectPaths(PROJECT), id, by === "merge" ? "merged" : "finished"); }
+    catch (error) { console.error(`Could not clear held notes for ${id}: ${error.message}`); }
+  }
   return marked;
 }
 
@@ -167,7 +172,7 @@ export function rewordCut(q, from, to) {
 }
 
 if (isMain(import.meta.url)) {
-  const USAGE = "usage: ringmaster done --fix|--feature|--breaking '<text>' [--area harness|board] [--fixes <code>|old] | ringmaster done --edit <code> [--fix|--feature|--breaking] [--area …] [--fixes …] '<words>' | ringmaster done --drop [<n>|'<text>']";
+  const USAGE = "usage: ringmaster done --fix|--feature|--breaking '<text>' [--area harness|board|project] [--fixes <code>|old] | ringmaster done --edit <code> [--fix|--feature|--breaking] [--area …] [--fixes …] '<words>' | ringmaster done --drop [<n>|'<text>']";
   // help anywhere prints the usage and runs nothing (T428 round 1: `--drop -h` or `--fix x --help` used to skip the
   // member check and still run)
   if (process.argv.slice(2).some(a => a === "--help" || a === "-h")) { console.log(USAGE); process.exit(0); }

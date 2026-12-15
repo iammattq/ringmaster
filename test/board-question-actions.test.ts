@@ -15,7 +15,8 @@ const tags = (h: string) => [...h.matchAll(/<button([^>]*)>(.*?)<\/button>/g)].m
 
 describe("an answered question's actions (T69)", () => {
   it("answered: Make an idea, Make a task (T251), Archive, Dismiss, and the reply box's Send (T105, T230)", () => {
-    expect(buttons(html({}))).toEqual(["Save for later", "Make a task", "Make a study", "Archive", "Dismiss", ""]);
+    // the reply box's Add image (T680), shown while the box is on
+    expect(buttons(html({}))).toEqual(["Save for later", "Make a task", "Make a study", "Archive", "Dismiss", "", "Add image"]);
   });
   it("back from the archive after it was made into an idea: no Make an idea, the link to the idea instead; Make a task stays", () => {
     const h = html({ idea: "T80", unarchived: "t" }, { id: "T80", at: "t", text: "do it" });
@@ -60,7 +61,7 @@ describe("the reply box and the PM's Make an idea (T105, T230)", () => {
     expect(buttons(html(waiting))).toEqual(["Archive", "Dismiss", ""]);
     expect(html(waiting)).toContain('data-question-actions="waiting"');
     const answered = { thread: [{ id: "Q4", at: "t", text: "and?", followUp: "Q3", answer: { at: "t", text: "more" } }] };
-    expect(buttons(html(answered))).toEqual(["Save for later", "Make a task", "Make a study", "Archive", "Dismiss", ""]);
+    expect(buttons(html(answered))).toEqual(["Save for later", "Make a task", "Make a study", "Archive", "Dismiss", "", "Add image"]);
   });
 });
 

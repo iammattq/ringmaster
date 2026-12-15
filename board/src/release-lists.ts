@@ -5,7 +5,7 @@ import type { ReleaseKind, Releases } from '../../core/types';
 import { releaseLine as coreReleaseLine } from '../../core/release-notes.mjs';
 
 /** One done line, said for the release dialog: its words, and the task codes it names (quiet, at the end). */
-export type ReleaseLine = { text: string; codes: string[]; id?: string };
+export type ReleaseLine = { text: string; codes: string[]; id?: string; plannedFor?: string | null };
 
 /** A done line in plain words, its task codes kept for the end of the line: written once, in core (T536), where a
  *  release's notes file says it the same way. */
@@ -32,7 +32,7 @@ export type ReleaseView = {
   since: string | null;
   kind: 'major' | 'minor' | 'patch';
   count: number;
-  /** In reading order: breaking (rare), features, fixes; a group with no lines is left out. */
+  /** Planned groups first, then any other work in the tag, each by kind. */
   groups: { kind: ReleaseKind; label: string; lines: ReleaseLine[] }[];
   /** Planned work not landed, moving on to `to` when this is cut. */
   moved: string[];
@@ -52,9 +52,16 @@ export function releaseView(r: Releases | undefined): ReleaseView | null {
   if (!r || !c) return null;
   // the plan lists a version's lines newest first; a release reads oldest first
   const lines = [...c.lines].reverse();
-  const groups = (['breaking', 'feature', 'fix'] as const)
-    .map(kind => ({ kind, label: LABEL[kind], lines: lines.filter(l => l.kind === kind).map(l => ({ ...releaseLine(l.text), ...(l.id ? { id: l.id } : {}) })) }))
-    .filter(g => g.lines.length);
+  const groups = [true, false].flatMap(planned => {
+    const section = lines.filter(l => (l.version === c.version) === planned);
+    return (['breaking', 'feature', 'fix'] as const).map(kind => ({
+      kind, label: planned ? LABEL[kind] : `Additional ${LABEL[kind].toLowerCase()}`,
+      lines: section.filter(l => l.kind === kind).map(l => ({
+        ...releaseLine(l.text), ...(l.id ? { id: l.id } : {}),
+        ...(!planned ? { plannedFor: l.version } : {}),
+      })),
+    })).filter(g => g.lines.length);
+  });
   return { version: c.version, planned: c.planned, raw: c.lines.map(l => l.text), since: r.latest, kind: kindOf(c.version, r.latest), count: c.lines.length, groups, moved: c.moved, to: c.to, command: c.command, ...(c.mac ? { mac: c.mac } : {}), ...(c.eval ? { eval: c.eval } : {}) };
 }
 

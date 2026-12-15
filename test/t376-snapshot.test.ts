@@ -73,6 +73,17 @@ describe("breakages vs old fixes", () => {
     // per card: breakages and incidents, never an old fix
     expect(s.perCard.breakages).toBe(round2((0 + 2 + 1 + 2) / 3));
   });
+  it("counts the project's own code's fixes on a third line, like the other two (T652)", () => {
+    // T6 becomes a game fix that repairs T2 (merged 8 h before): a project breakage
+    const ev = events.map(e => (e.code === "T6" ? { ...e, area: "project", fixes: "T2" } : e));
+    const s = snapshot(w(), src({ events: ev }));
+    expect(s.breakages.project).toEqual({ repairs: 1, breaks: 1, oldFixes: 0, incidents: 0, items: ["T6 fixes T2"] });
+    expect(s.breakages.harness).toMatchObject({ repairs: 1, breaks: 0, oldFixes: 1 });
+    expect(s.perCard.breakages).toBe(round2((0 + 2 + 1 + 2 + 1 + 0) / 3));
+    expect(t376Rows(s)).toContain("breakages: harness 0, board 1, project 1; old fixes apart: harness 1, board 0, project 0");
+    // with no project fixes the line is there, empty, and metrics show leaves it out
+    expect(snapshot(w(), src()).breakages.project).toEqual({ repairs: 0, breaks: 0, oldFixes: 0, incidents: 0, items: [] });
+  });
   it("places the fixed card by its merge, else the tag of the release that lists it; the repair by its own merge, else its time", () => {
     const s = src();
     expect(BREAK_DAYS).toBe(14);
@@ -154,6 +165,19 @@ describe("refusals, send-backs, checks, card time and the on-disk numbers", () =
   it("leaves pr events out of every number", () => {
     const a = snapshot(w(), src()), b = snapshot(w(), src({ events: events.filter(e => e.kind !== "pr") }));
     expect(a).toEqual(b);
+  });
+  it("counts review rounds once per class, keeping earlier reviews unknown and other reasons separate", () => {
+    const review = { kind: "back", at: D(14), code: "T4", why: "review" };
+    const s = snapshot(w(), src({ events: [...events, review,
+      { ...review, classes: ["brief", "brief", "evidence"] },
+      { ...review, classes: ["brief"] },
+      { ...review, code: "T2", classes: ["regression"] },
+      { ...review, at: D(21), classes: ["regression"] },
+    ] }));
+    expect(s.sendBacks.review).toBe(3);
+    expect(s.perCard.sendBacks).toBe(2);
+    expect(s.sendBacksByClass).toEqual({ unknown: 1, evidence: 1, brief: 2 });
+    expect(t376Rows(s)).toContain("review send-backs by class: unknown 1, evidence 1, brief 2");
   });
   it("shows the new rows in metrics show, and none for a v 1 snapshot", () => {
     const rows = t376Rows(snapshot(w(), src()));

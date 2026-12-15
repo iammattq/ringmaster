@@ -47,6 +47,9 @@
 # only, one headless `agy -p` turn per start or resume, with MODEL/EFFORT resolved against `agy models` (default: newest
 # Gemini version at medium, or the next effort up). The conversation id is agy's own, recorded by the launcher once its
 # hooks answer. No WAIT.
+# AGENT=codex runs the member on OpenAI's Codex CLI (T645, core/codex-member.mjs), as agy does: in a slot only, one
+# headless `codex exec` turn per start or resume, on MODEL (default gpt-6.3-astra, Astra 6.3) at EFFORT (low, medium,
+# high, xhigh; default medium). The conversation id is Codex's thread id, recorded by the launcher. No WAIT.
 # AGY_PAST_FLOOR=<decide id> (T294, D-agyfloor) is the designer's one-off go for this start to run under the 30% allowance
 # floor: the id must be a decide they answered (decided.md, or on the board) and not used before; it's checked here and
 # again by the launcher, which marks it used only when the allowance is under the floor. The run's resumes need no go.
@@ -107,8 +110,9 @@ if ! git -C "$repo" rev-parse --verify -q "refs/heads/main^{commit}" >/dev/null;
   fi
   exit 1
 fi
+claude_bin="${CLAUDE_BIN:-claude}"
 agent="${AGENT:-claude}"
-case "$agent" in claude|agy) ;; *) echo "ringmaster team: AGENT=$agent isn't an agent here (claude or agy)" >&2; exit 2 ;; esac
+case "$agent" in claude|agy|codex) ;; *) echo "ringmaster team: AGENT=$agent isn't an agent here (claude, agy or codex)" >&2; exit 2 ;; esac
 # where the agent/model/effort came from: env (AGENT=/MODEL=/EFFORT=), card (taken.json, T407/T408), tier (the S
 # default), or recorded (resume); none is the agent's own default. reply --back's agy resume passes its conversation's
 # model with MODEL_FROM=recorded, so it isn't stamped as the PM's override (T467).
@@ -119,6 +123,7 @@ model_from=""; [ -z "${MODEL:-}" ] || model_from=env
 [ "${MODEL_FROM:-}" != recorded ] || [ -z "${MODEL:-}" ] || model_from=recorded
 effort="${EFFORT:-}"
 effort_from=""; [ -z "${EFFORT:-}" ] || effort_from=env
+[ "${EFFORT_FROM:-}" != recorded ] || [ -z "${EFFORT:-}" ] || effort_from=recorded
 dir="$team/$member"
 # A stacked card (T125): its base must be a branch here; an existing branch must already hold it
 from=main
@@ -130,6 +135,16 @@ if [ -n "$base" ]; then
   fi
   from="$base"
 fi
+
+load_brief() {
+  local task="$1" on_disk="" cands c
+  # A brief on disk (an absolute path, or one relative to the project or its data folder: the private notes folder) is
+  # read from there and handed to the member by its absolute path; otherwise it is read from git (main, then the branch).
+  case "$task" in /*) cands=("$task") ;; *) cands=("$repo/$task" "$data/$task") ;; esac
+  for c in "${cands[@]}"; do [ -f "$c" ] && { on_disk="$(readlink -f "$c")"; break; }; done
+  if [ -n "$on_disk" ]; then brief="$(cat "$on_disk")"; task_ref="$on_disk"
+  else brief="$(git -C "$repo" show "main:$task" 2>/dev/null || git -C "$repo" show "$branch:$task" 2>/dev/null || true)"; fi
+}
 
 # The agent, model and effort with no overrides (T407, T408): a resume (CONTINUE=1, RESUME=<id>) carries on in the
 # agent its conversation was recorded with, on its model unless MODEL says otherwise (as core/reply.mjs does), so a
@@ -150,32 +165,34 @@ if [ -z "$agent_from" ]; then
       const { TEAM_MOD: mod, TEAM_NAME: name, TEAM_BRANCH: branch, TEAM_SID: sid } = process.env;
       const { lastAll, recordedFor } = await import(mod);
       const r = [recordedFor(name, branch), lastAll()[name]].find(x => x?.session === sid);
-      console.log(r?.agent === "agy" ? "agy\t" + (r.model ?? "") : "");')" || exit 1
-    if [ "${rec%%$'\t'*}" = agy ]; then agent=agy; agent_from=recorded; rec_model="${rec#*$'\t'}"; fi
-    what="the conversation $rsid ran on Gemini (agy)"
+      console.log(["agy", "codex"].includes(r?.agent) ? [r.agent, r.model ?? "", r.effort ?? ""].join("\t") : "");')" || exit 1
+    rec_agent=""; rec_model=""; rec_effort=""; [ -z "$rec" ] || IFS=$'\t' read -r rec_agent rec_model rec_effort <<<"$rec"
+    case "$rec_agent" in
+      agy) agent=agy; agent_from=recorded; what="the conversation $rsid ran on Gemini (agy)" ;;
+      codex) agent=codex; agent_from=recorded; what="the conversation $rsid ran on Codex" ;;
+    esac
   else
-    if [ "$card_agent" = agy ]; then
-      agent=agy; agent_from=card
-      what="the card asks for Gemini"
-    elif [ "$card_agent" = claude ]; then
-      agent=claude; agent_from=card
-    else
-      wh_res="$(node "$here/pm-config.mjs" worker-harness --data "$data" --pm "${RINGMASTER_PM_HARNESS:-}" --tsv)" || exit 1
-      wh_agent="${wh_res%%$'\t'*}"
-      wh_src="${wh_res#*$'\t'}"
-      if [ "$wh_agent" = agy ]; then
-        agent=agy; agent_from="$wh_src"
-        if [ "$wh_src" = setting ]; then
-          what="the project default worker harness is Gemini (agy)"
-          echo "ringmaster team: defaulting to AGENT=agy (project workerHarness setting; pass AGENT=claude to force Claude)" >&2
-        else
-          what="the PM harness is Gemini (agy)"
-          echo "ringmaster team: defaulting to AGENT=agy (matching PM harness; pass AGENT=claude to force Claude)" >&2
-        fi
-      else
-        agent=claude; agent_from="$wh_src"
-      fi
+    picked=()
+    [ -z "$card_model$card_effort" ] || picked=(--picked)
+    if [ "$task" != - ] && [ -z "${WAIT:-}$card_agent$card_model$card_effort" ]; then
+      for ref in "${given[@]}"; do
+        if (load_brief "$ref"; grep -qiE '^Codex:[[:space:]]*[0-9]+[[:space:]]*runs?\b' <<<"${brief:-$ref}"); then picked+=(--budget); break; fi
+      done
     fi
+    wh_res="$(node "$here/pm-config.mjs" worker-harness --data "$data" --pm "${RINGMASTER_PM_HARNESS:-}" --card "$card_agent" "${picked[@]}" --tsv)" || exit 1
+    IFS=$'\t' read -r agent agent_from <<<"$wh_res"
+    case "$agent:$agent_from" in
+      claude:budget) echo "ringmaster team: defaulting to AGENT=claude (the brief has a Codex budget: Codex can't run Codex)" >&2 ;;
+      agy:card) what="the card asks for Gemini" ;;
+      codex:card) what="the card asks for Codex" ;;
+      agy:pm)
+        what="the PM harness is Gemini (agy)"
+        echo "ringmaster team: defaulting to AGENT=agy (matching PM harness; pass AGENT=claude to force Claude)" >&2 ;;
+      agy:setting|codex:setting)
+        what="the project default worker harness is Codex"
+        [ "$agent" != agy ] || what="the project default worker harness is Gemini (agy)"
+        echo "ringmaster team: defaulting to AGENT=$agent (project workerHarness setting; pass AGENT=claude to force Claude)" >&2 ;;
+    esac
   fi
   if [ "$agent" = agy ] && [ -n "${MODEL:-}" ]; then
     case "$(printf %s "$MODEL" | tr '[:upper:]' '[:lower:]')" in
@@ -183,7 +200,14 @@ if [ -z "$agent_from" ]; then
         echo "ringmaster team: MODEL=$MODEL is a Claude model, but $what: AGENT=claude MODEL=$MODEL opens $member on Claude (or leave MODEL out for agy's default Gemini)" >&2; exit 2 ;;
     esac
   fi
+  if [ "$agent" = codex ] && [ -n "${MODEL:-}" ]; then
+    case "$(printf %s "$MODEL" | tr '[:upper:]' '[:lower:]')" in
+      claude*|opus*|sonnet*|haiku*|fable*|default|best|gemini*)
+        echo "ringmaster team: MODEL=$MODEL isn't a Codex model, but $what: AGENT=claude (or AGENT=agy for Gemini) opens $member on that model, or leave MODEL out for Astra 6.3" >&2; exit 2 ;;
+    esac
+  fi
   if [ "$agent_from" = recorded ] && [ -z "${MODEL:-}" ] && [ -n "$rec_model" ]; then MODEL="$rec_model"; model_from=recorded; fi
+  if [ "$agent_from" = recorded ] && [ -z "$effort" ] && [ -n "${rec_effort:-}" ]; then effort="$rec_effort"; effort_from=recorded; fi
 fi
 # Apply the card's model and effort when they belong to the chosen agent and weren't overridden by env
 if [ -z "${RESUME:-}" ] && [ "${CONTINUE:-}" != 1 ] && [ "$task" != - ]; then
@@ -201,7 +225,7 @@ if { [ -n "${RESUME:-}" ] || [ "${CONTINUE:-}" = 1 ]; } && [ "$agent" = claude ]
   { IFS= read -r card_agent || true; IFS= read -r card_model || true; IFS= read -r card_effort || true; IFS= read -r card_model_by || true; } <<<"$card_pick"
   if [ "${card_agent:-claude}" = claude ] && [ -n "$card_model" ]; then MODEL="$card_model"; model_from=card; fi
 fi
-# Validate effort (T408): Claude accepts low/medium/high/xhigh/max; Gemini (agy) refuses max
+# Validate effort (T408): Claude accepts low/medium/high/xhigh/max; Gemini (agy) and Codex refuse max
 if [ -n "$effort" ]; then
   effort="$(printf %s "$effort" | tr '[:upper:]' '[:lower:]')"
   case "$effort" in
@@ -215,6 +239,9 @@ if [ -n "$effort" ]; then
           echo "ringmaster team: EFFORT=max isn't offered for Gemini (agy offers low, medium, high, xhigh): AGENT=claude EFFORT=max opens $member on Claude, or use EFFORT=xhigh" >&2
         fi
         exit 2
+      fi
+      if [ "$agent" = codex ]; then
+        echo "ringmaster team: Max effort isn't offered on Codex (low, medium, high, xhigh): AGENT=claude EFFORT=max opens $member on Claude, or EFFORT=xhigh on Codex" >&2; exit 2
       fi
       ;;
     *)
@@ -238,15 +265,15 @@ if [ "$task" != - ] && [ -z "${CONTINUE:-}${RESUME:-}${WAIT:-}" ]; then
       fi
     done
     task="${small_files[0]}"; task_ref="$(printf '%s, then ' "${small_files[@]}")"; task_ref="${task_ref%, then }"
-    if [ -z "${MODEL:-}" ] && [ "$agent" != agy ]; then MODEL=sonnet; model_from=tier; fi
+    if [ -z "${MODEL:-}" ] && [ "$agent" = claude ]; then MODEL=sonnet; model_from=tier; fi
   elif [ ${#given[@]} -gt 1 ]; then
     echo "ringmaster team: only S cards go to one member as a batch (${given[*]})" >&2; exit 1
   fi
 fi
 # A Claude member never opens on the designer's own Claude Code default (T562, D-membermodel): with no model from
 # MODEL=, the card, the S tier or a recorded (agy) conversation, it opens on Opus. A resume of a Claude conversation
-# has no recorded model, so it opens on Opus too. agy picks its own Gemini.
-if [ -z "${MODEL:-}" ] && [ "$agent" != agy ]; then MODEL=opus; model_from=default-opus; fi
+# has no recorded model, so it opens on Opus too. agy picks its own Gemini; Codex opens on Astra 6.3 (codex-member.mjs).
+if [ -z "${MODEL:-}" ] && [ "$agent" = claude ]; then MODEL=opus; model_from=default-opus; fi
 # Fable only when the designer says (T562, D259: "never to fable unless I say"): a Fable model is refused unless it is
 # the card's and the card records the designer's board pick (modelBy: designer, which next take carries over). Only
 # the board's New task records it (core/board/actions.mjs parsePick refuses Fable elsewhere; the tool guard refuses the
@@ -267,13 +294,7 @@ esac
 # A new task needs a complete brief (the brief template): refuse one without its Target:, Done =, Stop if: and
 # Settled: lines. Resuming (CONTINUE, RESUME, WAIT, or "-" for the task) skips the check, and so does an S card (above).
 if [ "$task" != - ] && [ -z "${CONTINUE:-}${RESUME:-}${WAIT:-}" ] && [ "$tier" != S ]; then
-  # A brief on disk (an absolute path, or one relative to the project or its data folder: the private notes folder) is
-  # read from there and handed to the member by its absolute path; otherwise it is read from git (main, then the branch).
-  on_disk=""
-  case "$task" in /*) cands=("$task") ;; *) cands=("$repo/$task" "$data/$task") ;; esac
-  for c in "${cands[@]}"; do [ -f "$c" ] && { on_disk="$(readlink -f "$c")"; break; }; done
-  if [ -n "$on_disk" ]; then brief="$(cat "$on_disk")"; task_ref="$on_disk"
-  else brief="$(git -C "$repo" show "main:$task" 2>/dev/null || git -C "$repo" show "$branch:$task" 2>/dev/null || true)"; fi
+  load_brief "$task"
   [ -n "$brief" ] || { echo "ringmaster team: no brief $task (on $branch or main)" >&2; exit 1; }
   missing=()
   for f in 'Target:' 'Done =' 'Stop if:' 'Settled:'; do
@@ -312,22 +333,40 @@ fi
 sessions="$here/sessions.mjs"
 # a pool member works in its slot window (T103); SLOT=1 gives one to a member outside the pool
 slot=""; if [ "${SLOT:-}" = 1 ] || node "$here/pool.mjs" slot-keep "$member" 2>/dev/null; then slot=1; fi
-# an agy member (T235) runs one headless turn at a time, which only a slot runs; it has no window to wait in
-if [ "$agent" = agy ]; then
+# an agy or Codex member (T235, T645) runs one headless turn at a time, which only a slot runs; it has no window to wait in
+if [ "$agent" != claude ]; then
+  agent_word=Gemini; a_member="an agy member"; [ "$agent" = agy ] || { agent_word=Codex; a_member="a Codex member"; }
   if [ -z "$slot" ]; then
     case "$agent_from" in
-      card) echo "ringmaster team: the card asks for Gemini, which runs only on a pool member (ringmaster team auto …), and $member isn't one: AGENT=claude opens $member on Claude" >&2 ;;
+      card) echo "ringmaster team: the card asks for $agent_word, which runs only on a pool member (ringmaster team auto …), and $member isn't one: AGENT=claude opens $member on Claude" >&2 ;;
       recorded) echo "ringmaster team: $what, which runs only on a pool member, and $member isn't one: AGENT=claude opens $member on Claude, in a new conversation" >&2 ;;
       setting|pm) echo "ringmaster team: $what, which runs only on a pool member (ringmaster team auto …), and $member isn't one: AGENT=claude opens $member on Claude" >&2 ;;
-      *) echo "ringmaster team: AGENT=agy runs only in a slot (a pool member, or SLOT=1): $member has none" >&2 ;;
+      *) echo "ringmaster team: AGENT=$agent runs only in a slot (a pool member, or SLOT=1): $member has none" >&2 ;;
     esac
     exit 2
   fi
   if [ "${WAIT:-}" = 1 ]; then
-    if [ "$agent_from" = env ]; then echo "ringmaster team: AGENT=agy has no WAIT: an agy member runs only with a task" >&2
-    else echo "ringmaster team: $what, and an agy member has no WAIT (it runs only with a task): AGENT=claude WAIT=1 opens $member on Claude to wait" >&2; fi
+    if [ "$agent_from" = env ]; then echo "ringmaster team: AGENT=$agent has no WAIT: $a_member runs only with a task" >&2
+    else echo "ringmaster team: $what, and $a_member has no WAIT (it runs only with a task): AGENT=claude WAIT=1 opens $member on Claude to wait" >&2; fi
     exit 2
   fi
+fi
+# Check the executable before a fresh assignment can mark a slot busy.
+# Carry the same user-local and mise search paths as the board into the slot.
+if [ -z "${CONTINUE:-}${RESUME:-}${WAIT:-}" ] && [ "$task" != - ]; then
+  case "$agent" in
+    claude) worker_bin="$claude_bin" ;;
+    agy) worker_bin="${AGY_BIN:-agy}" ;;
+    codex) worker_bin="${CODEX_BIN:-codex}" ;;
+  esac
+  PATH="$(node "$here/pm-config.mjs" harness-path)" || exit 2
+  export PATH
+  if ! type -P -- "$worker_bin" >/dev/null; then
+    echo "ringmaster team: $agent is unavailable ($worker_bin not found). Install $agent on PATH or choose another worker for this card." >&2
+    exit 2
+  fi
+fi
+if [ "$agent" = agy ]; then
   if [ -n "${AGY_PAST_FLOOR:-}" ]; then node "$here/agy-member.mjs" go "$AGY_PAST_FLOOR" || exit 1; fi
 elif [ -n "${AGY_PAST_FLOOR:-}" ]; then
   echo "ringmaster team: AGY_PAST_FLOOR is a go for a Gemini member's allowance floor: it needs AGENT=agy" >&2; exit 2
@@ -374,10 +413,23 @@ if [ ! -d "$dir" ]; then
   if git -C "$repo" show-ref --quiet "refs/heads/$branch"; then git -C "$repo" worktree add "$dir" "$branch"
   else git -C "$repo" worktree add "$dir" -b "$branch" "$from"; fi
 else
+  # Git can carry edits through a successful switch, even onto a new branch.
+  current="$(git -C "$dir" branch --show-current)"
+  if [ "$current" != "$branch" ]; then
+    dirty="$(git -C "$dir" status --porcelain --untracked-files=all)"
+    if [ -n "$dirty" ]; then
+      printf 'ringmaster team: refusing to switch %s from %s to %s with uncommitted changes:\n%s\n' \
+        "$member" "${current:-detached HEAD}" "$branch" "$dirty" >&2
+      exit 1
+    fi
+  fi
   # a new task in a reused worktree: the last task's ignored build output and caches go first (only from a clean
   # worktree; node_modules, .env* and the config's keepIgnored stay)
   [ -z "$fresh" ] || node "$here/pool.mjs" clean-ignored "$dir" >&2
-  if git -C "$repo" show-ref --quiet "refs/heads/$branch"; then git -C "$dir" switch "$branch"
+  # A Codex question can leave the launcher's merge open. Even switching to the
+  # same branch fails then. The launcher verifies the checkout and merge again.
+  if [ "$agent" = codex ] && [ "${CONTINUE:-}" = 1 ] && [ "$current" = "$branch" ]; then :
+  elif git -C "$repo" show-ref --quiet "refs/heads/$branch"; then git -C "$dir" switch "$branch"
   else git -C "$dir" switch -c "$branch" "$from"; fi
 fi
 # the base, where every worktree reads it (the repo's common config): merge refuses the branch until the base is in
@@ -418,7 +470,21 @@ fi
 report="$harness/current/core/report.sh"
 first=""; [ ${#read_first[@]} -gt 0 ] && first="$(printf '%s, then ' "${read_first[@]}")"
 full="$project_name-$member"
-prompt="You are $full ($member on the board) on the $project_name team. You are in your own git worktree on branch $branch. Read ${first}$role (your role), then $task_ref (your task). Do the task completely, following your role's rules. Log each finished step with $report progress \"<what>\"; message the PM (session $pm_name) only when done, blocked or with a question."
+intro="You are $full ($member on the board) on the $project_name team. You are in your own git worktree on branch $branch. Read ${first}$role (your role), then $task_ref"
+progress="Log each finished step with $report progress \"<what>\"."
+restart="Your session was restarted and this is the same conversation. Carry on with your task from where you left off and check git status first, since a tool call may have been cut off."
+case "$agent" in
+  claude)
+    progress="$progress Only message the PM (session $pm_name) when done, blocked or with a question. Run $report done, blocked or question first."
+    restart="$restart When the task is finished, report it with $report done and message the PM (session $pm_name), as your role says." ;;
+  agy)
+    progress="$progress Use $report done, blocked or question to notify the PM."
+    restart="$restart When finished, report it with $report done." ;;
+  codex)
+    progress="$progress Follow the Codex worker instructions below."
+    restart="$restart $progress" ;;
+esac
+prompt="$intro (your task). Do the task completely, following your role's rules. $progress"
 # a study (T400): its brief's title or its card says study, so its prompt carries the studies index (every project's,
 # this board's archived ones left out) and the line to read the related ones first; a study-less card's prompt is as it was
 if [ -n "$fresh" ] && [ "$tier" != S ] && [ -n "${brief:-}" ]; then
@@ -429,13 +495,23 @@ if [ -n "$fresh" ] && [ "$tier" != S ] && [ -n "${brief:-}" ]; then
 $related"
 fi
 # E1's check side (T474): the self-check block, on a fresh launch only; the brief file is never changed
-if [ -n "$fresh" ] && [ -n "$e1_block" ]; then prompt="$prompt
+if [ -n "$fresh" ] && [ -n "$e1_block" ]; then
+  if [ "$agent" = codex ]; then
+    e1_block="${e1_block/before you report done/before codex-finish}"
+    e1_block="${e1_block/on your branch\'s head/in your worktree}"
+  fi
+  prompt="$prompt
 
-$e1_block"; fi
+$e1_block"
+fi
 # a small fix (T104): the light path
 if [ "$tier" = S ]; then
   n=${#small_files[@]}; what="your small fix"; [ "$n" -gt 1 ] && what="your $n small fixes, a batch"
-  prompt="You are $full ($member on the board) on the $project_name team. You are in your own git worktree on branch $branch. Read ${first}$role (your role), then $task_ref ($what). This is a small fix (tier S): stay inside each fix's Touches, one commit per fix with its code first (\"T110: …\"), run only the touched tests (on the PC through ringmaster heavy) and the typecheck (through ringmaster laptop), no whole suite, and write a short report (what changed, the files, the check results) as your role says. The PM's reviewer reads the diff against each fix's Done = line. Log each finished step with $report progress \"<what>\"; message the PM (session $pm_name) only when done, blocked or with a question (run $report done, blocked or question first)."
+  small="Make one commit per fix with its code first (\"T110: …\"). Before finishing, run only the touched tests (on the PC through ringmaster heavy) and the typecheck (through ringmaster laptop), no whole suite."
+  if [ "$agent" = codex ]; then
+    small="Start the codex-finish subject with the card code. For a batch, ask the PM to split the fixes before editing because the harness makes one commit per finish."
+  fi
+  prompt="$intro ($what). This is a small fix (tier S): stay inside each fix's Touches. $small Write a short report (what changed, the files, the check results). The PM's reviewer reads the diff against each fix's Done = line. $progress"
 fi
 
 tools=(
@@ -463,7 +539,7 @@ fi
 cont=(--session-id "$sid")
 if [ "${CONTINUE:-}" = 1 ]; then
   cont=(--resume "$sid")
-  prompt="Your session was restarted and this is the same conversation. Carry on with your task from where you left off; check git status first, since a tool call may have been cut off. When the task is finished, report it with $report done and message the PM (session $pm_name), as your role says."
+  prompt="$restart"
 fi
 # WAIT=1: open the session but take no task until the designer or pm gives one.
 if [ "${WAIT:-}" = 1 ]; then
@@ -487,7 +563,7 @@ mailbox=(); [ -d "$harness/current/mailbox" ] && mailbox=(--plugin-dir "$harness
 # and the hooks (--settings) aren't MCP servers, so they still load. The PM's launch keeps Chrome. A project with
 # `memberMcp: true` in its config keeps its connected tools (D-T473mcp2): only --no-chrome goes on.
 lean=(--strict-mcp-config --no-chrome); [ "${member_mcp:-0}" != 1 ] || lean=(--no-chrome)
-cmd=(claude "${cont[@]}" "${model[@]}" "${effort_flag[@]}" "${settings[@]}" "${mailbox[@]}" "${lean[@]}" --name "$full" --permission-mode auto --allowedTools "${tools[@]}" -- "$prompt")
+cmd=("$claude_bin" "${cont[@]}" "${model[@]}" "${effort_flag[@]}" "${settings[@]}" "${mailbox[@]}" "${lean[@]}" --name "$full" --permission-mode auto --allowedTools "${tools[@]}" -- "$prompt")
 # an agy member (T235, T408): its launcher runs the turn (the allowance, the hooks, agy, the heartbeat, the conversation
 # id), from the harness copy as Claude's hooks are; a resume names agy's conversation. When a card or env specifies a
 # base model or effort, resolve <model>-<effort> against `agy models` first.
@@ -514,6 +590,13 @@ if [ "$agent" = agy ]; then
   conv=(); [ "${CONTINUE:-}" = 1 ] && conv=(--conversation "$sid")
   go=(); [ -z "${AGY_PAST_FLOOR:-}" ] || go=(--past-floor "$AGY_PAST_FLOOR")
   cmd=(node "$acore/agy-member.mjs" run --name "$member" --branch "$branch" --task "$task" --core "$acore" "${conv[@]}" "${model[@]}" "${go[@]}" -- "$prompt")
+fi
+# a Codex member (T645): its launcher runs the turn (the limits, the hooks, codex exec, the heartbeat, the thread id)
+if [ "$agent" = codex ]; then
+  ccore="$harness/current/core"; [ -f "$ccore/codex-member.mjs" ] || ccore="$here"
+  conv=(); [ "${CONTINUE:-}" = 1 ] && conv=(--conversation "$sid")
+  ceffort=(); [ -z "${effort:-}" ] || ceffort=(--effort "$effort")
+  cmd=(node "$ccore/codex-member.mjs" run --name "$member" --branch "$branch" --task "$task" --core "$ccore" "${conv[@]}" "${model[@]}" "${ceffort[@]}" -- "$prompt")
 fi
 wrapped=(sh -c '"$@"; code=$?; printf "\n[claude exited with %s] Press Enter to close.\n" "$code"; read _' sh "${cmd[@]}")
 
@@ -590,7 +673,7 @@ if [ -n "$slot" ]; then
   # the conversation first, whatever fails after (T428: a failed assign under set -e skipped it for a day); an agy
   # member's launcher records its own (agy picks the id, the run's heartbeat brings it); a Claude's SessionStart hook
   # records it again as it starts (sessions.mjs started)
-  [ "$agent" = agy ] || node "$sessions" remember "$member" "$sid" "$branch" "$task" || echo "ringmaster team: WARNING: $member's conversation $sid wasn't recorded; its SessionStart hook records it as it starts" >&2
+  [ "$agent" != claude ] || node "$sessions" remember "$member" "$sid" "$branch" "$task" || echo "ringmaster team: WARNING: $member's conversation $sid wasn't recorded; its SessionStart hook records it as it starts" >&2
   node "$sessions" assign "$member" "$branch" "$task" || echo "ringmaster team: WARNING: $member's slot wasn't given $branch in the registry (sessions assign failed); the task went to its slot all the same" >&2
   [ -z "${opened:-}" ] || [ -n "$hidden" ] || to_workspace "$full · *" "$prev"
   if [ -n "${opened:-}" ]; then if [ -n "$hidden" ]; then echo "Opened $member in $dir on $branch (its slot, opened now$where)"; else echo "Opened $member in $dir on $branch (its slot window, opened now)"; fi

@@ -50,15 +50,17 @@ describe("takeArea and areaWrong", () => {
     expect(takeArea(["w"])).toEqual({ rest: ["w"] });
   });
   it("refuses a missing or wrong value, or a flag twice", () => {
-    expect(() => takeArea(["--area"])).toThrow("--area needs harness or board");
-    expect(() => takeArea(["--area", "--fix"])).toThrow("--area needs harness or board");
-    expect(() => takeArea(["--area", "phone"])).toThrow('--area is harness or board, not "phone"');
+    expect(() => takeArea(["--area"])).toThrow("--area needs harness, board or project");
+    expect(() => takeArea(["--area", "--fix"])).toThrow("--area needs harness, board or project");
+    expect(() => takeArea(["--area", "phone"])).toThrow('--area is harness, board or project, not "phone"');
+    expect(takeArea(["--area", "project"])).toEqual({ area: "project", rest: [] }); // T652
     expect(() => takeArea(["--fixes", "a fix"])).toThrow("--fixes is the code");
     expect(() => takeArea(["--area", "board", "--area", "harness"])).toThrow("one --area only");
   });
   it("a fix needs an area; the rest take neither", () => {
     expect(areaWrong("fix", {})).toMatch(/^a fix needs its area/);
     expect(areaWrong("fix", { area: "harness" })).toBe("");
+    expect(areaWrong("fix", {})).toContain("--area project (the project's own code");
     expect(areaWrong("feature", {})).toBe("");
     expect(areaWrong("breaking", { fixes: "T1" })).toBe("--fixes is for a fix, and this line is a breaking");
     expect(repairEvent("Fix: x (T2)", undefined, { area: "board" })).toEqual({ kind: "repair", code: null, area: "board", fixes: null, line: "Fix: x (T2)" });

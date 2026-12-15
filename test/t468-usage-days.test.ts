@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { machine, usageDaysDir } from "../core/board/usage-collect.mjs";
+import { lastContext } from "../core/transcript.mjs";
+import { codexEvent, codexLine, codexRoots, dayScanner, machine, usageDaysDir } from "../core/board/usage-collect.mjs";
 import { CTX_EDGES, ctxBucket, rowsScanner, slotOf } from "../core/board/usage-days.mjs";
 import { PRICES_AT, replyCost } from "../core/stats.mjs";
 
@@ -42,9 +43,9 @@ const handover = (card: string) => `You are proj-eng1 (eng1 on the board) on the
 
 describe("step 1: buckets, slots, the folder", () => {
   it("buckets a context by its lower edge; a reply at exactly 20k is in the 20k bucket", () => {
-    expect(CTX_EDGES).toEqual([0, 10_000, 20_000, 40_000, 60_000, 80_000, 100_000, 150_000, 200_000, 300_000, 500_000, 1_000_000]);
-    expect([0, 9_999, 10_000, 19_999, 20_000, 20_001, 149_999, 150_000, 999_999, 1_000_000, 3_000_000].map(ctxBucket))
-      .toEqual([0, 0, 10_000, 10_000, 20_000, 20_000, 100_000, 150_000, 500_000, 1_000_000, 1_000_000]);
+    expect(CTX_EDGES).toEqual([0, 10_000, 20_000, 40_000, 60_000, 80_000, 100_000, 150_000, 185_000, 200_000, 300_000, 500_000, 1_000_000]);
+    expect([0, 9_999, 10_000, 19_999, 20_000, 20_001, 149_999, 150_000, 184_999, 185_000, 999_999, 1_000_000, 3_000_000].map(ctxBucket))
+      .toEqual([0, 0, 10_000, 10_000, 20_000, 20_000, 100_000, 150_000, 150_000, 185_000, 500_000, 1_000_000, 1_000_000]);
   });
 
   it("slots a time into its local day's 10-minute slot: 23:55 is 143, midnight 0", () => {
@@ -142,6 +143,71 @@ describe("step 3: Codex's rows", () => {
   const tokens = (ts: string, last: Record<string, number>, total: Record<string, number> = last) =>
     ({ timestamp: ts, type: "event_msg", payload: { type: "token_count", info: { total_token_usage: total, last_token_usage: last } } });
   const codex = (w: ReturnType<typeof world>, name: string, lines: unknown[]) => put(`${w.home}/.codex/sessions/2026/12/05/${name}.jsonl`, jsonl(lines));
+
+  it("agrees with live context and last-turn totals on the T671 eng1 rollout", () => {
+    const file = world().root + "/real.jsonl";
+    const event = tokens("2026-12-12T22:10:32.147Z",
+      { input_tokens: 16286, cached_input_tokens: 9728, cache_write_input_tokens: 0, output_tokens: 122, reasoning_output_tokens: 0, total_tokens: 16408 },
+      { input_tokens: 26015, cached_input_tokens: 9728, cache_write_input_tokens: 0, output_tokens: 224, reasoning_output_tokens: 0, total_tokens: 26239 });
+    const line = JSON.stringify(event);
+    put(file, jsonl([event]));
+    expect(lastContext(file)).toBe(16286);
+    expect(codexEvent(line, NOW)?.reply).toMatchObject({ ctx: lastContext(file), tokens: { input: 6558, cacheRead: 9728, output: 122 } });
+    expect(codexLine(line, NOW)?.[1]).toBe(16408);
+    const cached = tokens(at(5), { input_tokens: 100_000, cached_input_tokens: 90_000 });
+    put(file, jsonl([cached]));
+    expect(lastContext(file)).toBe(100_000);
+    expect(codexEvent(JSON.stringify(cached), NOW)?.reply.ctx).toBe(lastContext(file));
+  });
+
+  it("discovers new worker homes and counts each session event once across resume, archive and restart", async () => {
+    const w = world();
+    const m = machine({ home: w.home, env: { RINGMASTER_STATE_ROOT: w.state } });
+    const ring = dayScanner("codex", () => codexRoots(m));
+    const rows = w.scanner({ m });
+    await rows.scan(NOW);
+    await ring.scan(NOW);
+    const home = w.state + "/proj/codex/home/eng2";
+    const active = home + "/sessions/a.jsonl";
+    const header = [meta("worker", "/work/proj-team/eng2"), turn("gpt-a")];
+    const last = { input_tokens: 185_000, cached_input_tokens: 90_000, output_tokens: 10 };
+    const first = tokens(at(5, 9), last);
+    put(active, jsonl([...header, first, first]));
+    await rows.scan(NOW);
+    expect(w.rows("2026-12-05")).toMatchObject([{ member: "eng2", replies: 1, ctx: { 185000: 1 } }]);
+    expect((await ring.scan(NOW)).at(-1)?.messageCount).toBe(185_010);
+
+    const next = tokens(at(5, 10), last, { input_tokens: 370_000, output_tokens: 20 });
+    append(active, [next, first]);
+    put(home + "/archived_sessions/copy.jsonl", jsonl([...header, first, next]));
+    const replay = tokens(at(5, 11), last, { output_tokens: 20, input_tokens: 370_000 });
+    codex(w, "resume", [...header, replay, tokens(at(5, 12), last, { input_tokens: 555_000, output_tokens: 30 })]);
+    put(w.state + "/other/codex/home/eng3/sessions/b.jsonl", jsonl([meta("other", "/other"), first]));
+    const restarted = w.scanner({ m });
+    await restarted.scan(NOW);
+    expect(w.rows("2026-12-05")).toMatchObject([
+      { session: "other", replies: 1 },
+      { session: "worker", replies: 3, tokens: { input: 285_000, cacheRead: 270_000, output: 30 }, slots: [54, 60, 72] },
+    ]);
+    expect((await ring.scan(NOW)).at(-1)?.messageCount).toBe(4 * 185_010);
+    fs.unlinkSync(active);
+    expect(await restarted.scan(NOW)).toEqual({ read: 0, wrote: 0 });
+    expect((await ring.scan(NOW)).at(-1)?.messageCount).toBe(4 * 185_010);
+    expect(await w.scanner({ m }).scan(NOW)).toEqual({ read: 0, wrote: 0 });
+  });
+
+  it("upgrades a saved pre-event cursor once even when the file did not grow", async () => {
+    const w = world();
+    const event = tokens(at(5), { input_tokens: 10 });
+    codex(w, "legacy", [meta("old", "/work/proj"), event]);
+    await w.scanner().scan(NOW);
+    const file = w.days + "/cursor.json";
+    const cursor = JSON.parse(fs.readFileSync(file, "utf8"));
+    delete cursor.files[Object.keys(cursor.files)[0]].events;
+    put(file, JSON.stringify(cursor));
+    expect(await w.scanner().scan(NOW)).toEqual({ read: 1, wrote: 0 });
+    expect(await w.scanner().scan(NOW)).toEqual({ read: 0, wrote: 0 });
+  });
 
   it("owns a session by its cwd: a team worktree, a member's /tmp/ringmaster scratch, a Claude session's scratchpad", async () => {
     const w = world();

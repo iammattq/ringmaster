@@ -14,6 +14,20 @@ const deny = reason => ({ hookSpecificOutput: {
   hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason,
 } });
 
+/** A patch's files, [{ kind, path }], each line trimmed (indent, CRLF), or null when a *** line is anything but Begin
+ *  Patch, End Patch, End of File or a file header: apply_patch may read a header the guard didn't, so it is never let by. */
+export function patchFiles(command) {
+  const files = [];
+  for (const raw of command.split("\n")) {
+    const line = raw.trim();
+    if (!line.startsWith("***") || /^\*\*\* (Begin Patch|End Patch|End of File)$/.test(line)) continue;
+    const m = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/.exec(line);
+    if (!m) return null;
+    files.push({ kind: m[1], path: m[2].trim() });
+  }
+  return files;
+}
+
 export function codexGuard(input, env, guard = runGuard) {
   const command = input.tool_input?.command;
   if (typeof command !== "string" || !command.trim()) return deny("Missing tool command.");
@@ -21,13 +35,10 @@ export function codexGuard(input, env, guard = runGuard) {
   if (input.tool_name === "Bash") {
     calls = [input];
   } else if (input.tool_name === "apply_patch") {
-    calls = [];
-    for (const line of command.split("\n")) {
-      const m = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/.exec(line);
-      if (m) calls.push({ ...input, tool_name: ["Move to", "Add File"].includes(m[1]) ? "Write" : "Edit",
-        tool_input: { file_path: m[2] } });
-    }
-    if (!calls.length) return deny("Unrecognized patch.");
+    const files = patchFiles(command);
+    if (!files?.length) return deny("Unrecognized patch: every *** line must be Begin Patch, End Patch, End of File or a file header.");
+    calls = files.map(f => ({ ...input, tool_name: ["Move to", "Add File"].includes(f.kind) ? "Write" : "Edit",
+      tool_input: { file_path: f.path } }));
   } else {
     return deny("Use Ringmaster commands to coordinate the team.");
   }
