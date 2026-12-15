@@ -9,10 +9,10 @@
 // The landing queue's line (T517, core/landing-line.mjs: a round running, or one that ended in the last two hours) is
 // pinned under them as its own kind, CI queue, outside the 5 and with no age (its words carry the minutes): LandingLine,
 // its own component so the new shape's In review can show it (T540).
-import { RelativeTime } from '@levain/ui-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { ProgressBar, RelativeTime } from '@levain/ui-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Dot, Eye, GitMerge, Hourglass, ListOrdered, Play, Reply, Tag, Undo2, type LucideIcon } from 'lucide-react';
-import type { Harnesses, PmConfig, PmLogKind, PmLogLine, PmVitals } from '../../../core/types';
+import type { BoardState, Harnesses, PmConfig, PmLogKind, PmLogLine, PmVitals } from '../../../core/types';
 import type { OnSwitchPm } from './PmHarnessPicker';
 import { PmHead } from './PmVitals';
 import type { OnRestart } from './RestartPm';
@@ -115,14 +115,43 @@ export function wholeWords(el: HTMLElement, text: string): string {
  * own kind, CI queue, with no age (its words carry the minutes). Under the PM's lines on today's board; on the new
  * shape's kanban it is In review's first line (T540, Q8), in the same look. Nothing when there is none.
  */
-export function LandingLine({ landing }: { landing?: string }) {
+export function LandingLine({ landing, progress }: { landing?: string; progress?: BoardState["landingProgress"] }) {
   if (!landing) return null;
   return (
     <ol className="pm-lines" data-landing>
       <li data-kind="ci-queue">
         <span className="pm-kind" role="img" aria-label={CI_QUEUE.word} title={CI_QUEUE.word}><CI_QUEUE.Icon aria-hidden size={14} /></span>
-        <span className="pm-text" title={landing}>{landing}</span>
+        {progress ? <LandingTimer round={progress} title={landing} /> : <span className="pm-text" title={landing}>{landing}</span>}
       </li>
     </ol>
+  );
+}
+
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
+function LandingTimer({ round, title }: { round: NonNullable<BoardState['landingProgress']>; title: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const elapsed = (at: string) => Math.max(0, Math.floor((now - Date.parse(at)) / 1000));
+  const seconds = elapsed(round.stepAt);
+  const usual = Math.round(round.stepAbout ?? 0);
+  const later = round.step !== 'whole suite';
+  const estimate = seconds > usual ? `${clock(seconds - usual)} over the usual ${clock(usual)}` : `about ${clock(usual)}`;
+  return (
+    <div className="landing-timer" title={title}>
+      <span>
+        Landing: {round.cards.join(', ')}{round.cards.length > 1 ? <> tested together<br /></> : ' · '}
+        <strong>{clock(elapsed(round.at))}</strong>
+        {later && <><br />{round.step}: {clock(seconds)}</>}
+        {usual > 0 && (seconds > usual
+          ? <><br />{estimate}</>
+          : `${later ? ' of ' : ' · '}${estimate}`)}
+      </span>
+      {usual > 0 && <ProgressBar size="xs" label={round.step} value={Math.min(97, 100 * seconds / usual)}
+        aria-valuetext={`${clock(seconds)} elapsed, ${estimate}`} />}
+    </div>
   );
 }

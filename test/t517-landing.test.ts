@@ -25,7 +25,7 @@ fs.writeFileSync(repo + "/.gitignore", ".ringmaster/\n");
 commit("a.txt", "one\n", "start");
 
 const S = await import("../core/suite.mjs");
-const { landingLine, SHOWN_MS } = await import("../core/landing-line.mjs");
+const { landingLine, landingProgress, SHOWN_MS } = await import("../core/landing-line.mjs");
 
 /** Branch `b` off main's start with `file` changed; queued as card `code`. */
 function card(b: string, code: string, file: string, body = `${code}\n`) {
@@ -126,20 +126,46 @@ describe("a round of the runner (T517 steps 2 to 5)", () => {
     expect(ff.map(x => x.codes[0])).toEqual(["T1", "T3"]);
     expect(held().find((h: { branch: string }) => h.branch === b.branch).back).toMatchObject({ why: expect.stringMatching(/conflicts with main in a\.txt: merge main into it \(don't rebase/) });
     expect(landing()).toMatchObject({ state: "idle", last: { landed: ["T1", "T3"], back: [] } });
+    expect(landing()).not.toHaveProperty("stepAt");
+    expect(landing()).not.toHaveProperty("stepAbout");
+    expect(rounds().at(-1).roundAt).toBe(landing().at);
     // the same code again (a board commit aside): no second run
     const again = pc();
     await S.round(quiet, { checkOf: (h: { branch: string }) => (h.branch === b.branch ? { pending: true } : ok(h)), run: again.run, ff: () => ({ ok: true }) });
     expect(again.calls).toEqual([]);
   });
 
+  it("uses the whole suite estimate for both main checks when no failed files were named", async () => {
+    queue([card(`a${n}`, "T1", "b1.txt")]);
+    S.logRound({ cards: held(), outcome: "landed", runs: [{ step: "whole suite", secs: 540, verdict: "green" }] });
+    const steps: [string, number][] = [];
+    await S.round(quiet, { checkOf: ok, run: () => {
+      const { step, stepAbout } = landing();
+      steps.push([step, stepAbout]);
+      return { state: "red", code: 1, text: "suite failed" };
+    } });
+    expect(steps).toEqual([["whole suite", 540], ["main alone", 540], ["main alone again", 540]]);
+  });
+
   it("red: the failed files rerun once; still red, each card alone; only the culprit goes back, the rest land next", async () => {
     const a = card(`a${n}`, "T1", "b1.txt"), b = card(`b${n}`, "T2", "b2.txt");
     queue([a, b]);
-    const { calls, run } = pc(commit => (has(commit, "b2.txt") ? ["test/b.test.ts"] : []));
+    const steps: any[] = [];
+    const { calls, run } = pc(commit => {
+      steps.push(landingProgress(landing()));
+      return has(commit, "b2.txt") ? ["test/b.test.ts"] : [];
+    });
     let landed: string[] = [];
     const ff = (batch: { codes: string[] }[]) => { landed = batch.flatMap(x => x.codes); return { ok: true, landed }; };
     const more = await S.round(quiet, { checkOf: ok, run, ff });
     expect(calls.map(c => c.label)).toEqual(["landing T1, T2", "landing rerun T1, T2", "landing T1 alone", "landing T2 alone"]);
+    expect(steps.map(x => x.step)).toEqual(["whole suite", "rerun", "finding which card", "finding which card"]);
+    for (const x of steps) {
+      expect(x.at).toBe(steps[0].at);
+      expect(Date.parse(x.stepAt)).toBeGreaterThanOrEqual(Date.parse(x.at));
+      expect(x.stepAbout).toBeNull(); // first round, no history even for the later steps
+    }
+    expect(landingProgress(landing())).toBeUndefined();
     expect(calls[1].cmd).toContain("test/b.test.ts");
     expect(landed).toEqual([]);
     expect(held().find((h: { branch: string }) => h.branch === b.branch).back.why).toBe("1 test file failed (test/b.test.ts) with it on main");
@@ -499,4 +525,32 @@ describe("the board's landing line (T517 step 8)", () => {
     expect(landingLine(null, [], now)).toBe("");
     expect(landingLine({ state: "idle", last: { at: new Date(now - SHOWN_MS - 1).toISOString(), landed: ["T1"] } }, [], now)).toBe("");
   });
+});
+
+it("estimates each landing step from recent completed runs of that step", () => {
+  const rounds = [
+    { kind: "round", cards: [1], runs: [{ step: "whole suite", secs: 100 }] },
+    { kind: "round", cards: [1, 2], runs: [{ step: "whole suite", secs: 200 }, { step: "rerun", secs: 10 },
+      { step: "T1 alone", secs: 5 }, { step: "T2 alone", secs: 7 }, { step: "main alone", secs: 9 }] },
+    { kind: "round", cards: [1], runs: [{ step: "whole suite", secs: 1, verdict: "unrun" }] },
+  ];
+  expect(S.stepSecs("whole suite", 2, rounds)).toBeCloseTo(355 / 2.25);
+  expect(S.stepSecs("rerun", 2, rounds)).toBe(10);
+  expect(S.stepSecs("finding which card", 3, rounds)).toBe(18);
+  expect(S.stepSecs("main alone", 2, rounds)).toBeCloseTo(9);
+  expect(S.stepSecs("whole suite", 1, [], () => [])).toBeNull();
+  const heavy = (label: string, secs: number) => ({ label, secs, machine: "pc", kind: "suite", code: 0 });
+  expect(S.stepSecs("whole suite", 1, [], () => [heavy("landing T1", 123), heavy("landing rerun T1", 5), heavy("landing T1 alone", 6)])).toBe(123);
+});
+
+it("ignores a step clock and estimate left by a previous round", () => {
+  const at = "2026-12-13T12:00:00Z";
+  expect(landingProgress({ state: "running", cards: ["T1"], at, about: 120,
+    stepAt: "2026-12-13T11:59:00Z", stepAbout: 5 })).toMatchObject({ stepAt: at, stepAbout: 120 });
+});
+
+it("excludes pre-round checks and PC time from landing estimates", () => {
+  const old = { kind: "round", cards: [1], outcome: "landed", started: "2026-12-13T12:00:00Z",
+    at: "2026-12-13T12:03:07Z", runs: [{ step: "whole suite", secs: 60 }] };
+  expect(S.stepSecs("landing", 1, [old, { ...old, roundAt: "2026-12-13T12:02:00Z" }])).toBeCloseTo(7);
 });

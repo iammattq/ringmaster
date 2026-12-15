@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ANSWERS, BOARD, CONFIG, DATA, HANDOFF, INBOX, NAME, NEXT, PROJECT, QUEUE, STATE, TAKEN, WATCH, projectPaths, rel } from "./paths.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
-import { blockerWords, freeMembers, holdDrift, holdFacts, isCapacityHold, knownCodes, readyHolds, refreshNext, startWords } from "./tiers.mjs";
+import { blockerWords, freeMembers, outsideReason, holdDrift, holdFacts, isCapacityHold, knownCodes, readyHolds, refreshNext, startWords } from "./tiers.mjs";
 import { namesOf, readCategories } from "./categories.mjs";
 import { clearContextWarning, setContextWarning } from "./context-warning.mjs";
 import { gateFailures, heldAnswers } from "./looks.mjs";
@@ -168,7 +168,7 @@ for (const [rule, text] of hard) refuse(rule, text);
   const asks = openAsks({ inbox: INBOX, board: BOARD }).filter(a => !ringing.has(`${a.who}\t${a.text}`) && !settled(a));
   const open = asks.map(a => a.kind === "blocked" ? `${a.who} is blocked (${a.age}m ago): "${a.text}"` : `${a.who} asked ${a.age}m ago: "${a.text}"`);
   // an agy member has no SendMessage: ringmaster reply resumes its run (T239)
-  if (open.length) refuse("member-ask", `${open.join("; ")}. Answer each with ringmaster reply <member> "<answer>"${asks.every(a => agy.has(a.who)) ? "." : `, and send it with SendMessage too${asks.some(a => agy.has(a.who)) ? ` (not to ${[...new Set(asks.filter(a => agy.has(a.who)).map(a => a.who))].join(", ")}: on Antigravity, the reply alone resumes it)` : ""}.`}`);
+  if (open.length) refuse("member-ask", `${open.join("; ")}. Answer each with ringmaster reply <member> "<answer>"${asks.every(a => agy.has(a.who)) ? "." : `, and send it with SendMessage too${asks.some(a => agy.has(a.who)) ? ` (not to ${[...new Set(asks.filter(a => agy.has(a.who)).map(a => a.who))].join(", ")}: on Antigravity or Codex, the reply alone resumes it)` : ""}.`}`);
 }
 /**
  * The board's age (T293, PM review v0.21.0: it fired at 313 min after a quiet night). Time when nothing was running
@@ -255,7 +255,7 @@ function liveMember() {
   if (idle.length && held.length) {
     // a hold on the designer or a release (its reason names a decide or look, "D-T501base", or a version, "v0.38.0")
     // waits on what no member can speed: it stands
-    const outside = (x) => /\b[DL]-[A-Za-z0-9]+|\bv\d+\.\d+/.test(String(x.hold.reason ?? ""));
+    const outside = (x) => outsideReason(x.hold.reason);
     const loose = held.filter(x => !x.hold.after?.length && !outside(x));
     // a --merged hold whose reason names a decide or version (T515 round 2): it waits on that too, so it stands as well
     const merged = held.filter(x => x.hold.merged && x.hold.after?.length && !outside(x));
@@ -392,10 +392,10 @@ if (why.length) {
   refused(DATA, "pm", "pm", rules);
 }
 
-/** The members whose last run is on Antigravity (sessions.json's `last`, T235): read here, not through sessions.mjs, which this hook needn't load. */
+/** The members whose last run is headless, on Antigravity or Codex (sessions.json's `last`, T235, T645): read here, not through sessions.mjs, which this hook needn't load. */
 function agyMembers() {
   const last = readJson(STATE + "/sessions.json", {}).last ?? {};
-  return new Set(Object.keys(last).filter(k => last[k]?.agent === "agy"));
+  return new Set(Object.keys(last).filter(k => ["agy", "codex"].includes(last[k]?.agent)));
 }
 /** The member asks ("<who>\t<text>") in bell lines the doorbell hasn't read yet, written in the last 30 minutes. None
  *  unless doorbellStatus has the doorbell up (loaded, and not behind: an old release's may have gone deaf, T124), nor

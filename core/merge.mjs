@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The PM's whole merge in one command (T65): what it did by hand in 6 to 10 calls.
 //
-//   ringmaster merge <branch> <D###|L###> [--fix|--feature|--breaking] [--area harness|board] [--fixes <code>|old] [--member <name>] [--done '<words>']
-//   ringmaster merge <branch> --fix|--feature|--breaking [--area harness|board] [--fixes <code>|old] [--member <name>] [--done '<words>']
+//   ringmaster merge <branch> <D###|L###> [--fix|--feature|--breaking] [--area harness|board|project] [--fixes <code>|old] [--member <name>] [--done '<words>']
+//   ringmaster merge <branch> --fix|--feature|--breaking [--area harness|board|project] [--fixes <code>|old] [--member <name>] [--done '<words>']
 //                                                                an S card's branch (T104): no decide or look; --done's
 //                                                                words replace its first commit's subject as the done
 //                                                                line (one fix only: a batch refuses it, T156)
@@ -24,7 +24,7 @@
 // none for a feature). It comes from the flag, else from the decide's `kind` (or its paired look's), else from the look
 // merged alone; with none, the merge is refused at the guard, before anything is merged. An S merge needs the flag (one
 // kind for every fix in a batch). A release/* branch writes no done line, so needs no kind.
-// A fix's area (T180, M3 of the metrics plan): --area harness|board, else the decide's `area` (or its paired look's, or
+// A fix's area (T180, M3 of the metrics plan): --area harness|board|project, else the decide's `area` (or its paired look's, or
 // the look's merged alone); with none, a fix is refused at the guard, as a missing kind is. What it repairs comes the
 // same way (--fixes, else `fixes`: a card's code, or old), and may be left out. Both go to the metrics log as a `repair`
 // event per fix line (core/metrics-events.mjs), not on the line; a feature or breaking merge takes neither flag.
@@ -106,7 +106,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ANSWERS, CONFIG, DATA, MACHINE, PROJECT, QUEUE, STATE, TAKEN, memberMarked, needProject, projectPaths, treeAt } from "./paths.mjs";
+import { ANSWERS, CONFIG, DATA, LEDGER, MACHINE, PROJECT, QUEUE, STATE, TAKEN, memberMarked, needProject, projectPaths, treeAt } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { headOf, stampOf } from "./merge-heads.mjs";
 import { branchCodes } from "./board/origins.mjs";
@@ -118,20 +118,31 @@ import { inMain, mainMergedIn, memberBranches, rebaseNotices } from "./notices.m
 import { approves, lookApproves, stackOf } from "./stack.mjs";
 import { gate, landed, namesAt, readPrs } from "./pr.mjs";
 import { branchTier, briefOf, commentOnlyAt, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
+import { checkSecurityReview } from "./security-review.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
 import { chain, codesOf, dropHeld, fingerprint, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld } from "./suite.mjs";
-import { AREAS, WATCH_DAYS, append, areaWrong, readEvents, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
+import { AREAS, AREA_WORDS, WATCH_DAYS, append, areaWrong, readEvents, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
 import { CONCEPT_BRANCH, conceptDiff, markNotesSaved, markSaved, NOTES_BRANCH, notesAt, notesDiff, readSaves, saveAt, titleOf } from "./knowledge.mjs";
 import { mergeChanges } from "./concepts.mjs";
+import { readLedger } from "./ledger.mjs";
 import { closeAsks } from "./pool.mjs";
+import { waitsFor, waitsWords } from "./version-gate.mjs";
 /** Card `code`'s category (T213) from taken.json, for its repair event; undefined for none. */
 const categoryOf = (code) => (readJson(TAKEN, []).find(t => t?.id === code)?.category) || undefined;
 
-const USAGE = "ringmaster merge <branch> [<D###|L###>] [--fix|--feature|--breaking] [--area harness|board] [--fixes <code>|old] [--member <name>] [--done '<words>'] [--expect '<answer>'] [--look-expect '<answer>'] [--direct]";
+const USAGE = "ringmaster merge <branch> [<D###|L###>] [--fix|--feature|--breaking] [--area harness|board|project] [--fixes <code>|old] [--member <name>] [--done '<words>'] [--expect '<answer>'] [--look-expect '<answer>'] [--direct]";
 const TRAILER = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>";
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 class Stop extends Error {}
+
+// Both direct and queued merges check the pinned commit. _ff repeats --check
+// immediately before landing. --landed only finishes the bookkeeping.
+function securityGuard(branch, sha, mode) {
+  if (mode === "landed") return;
+  try { checkSecurityReview(branch, sha); }
+  catch (e) { throw new Stop(`guard: ${e.message}`); }
+}
 /** The starts of the refusals `_ff` (landBatch) gives for the main checkout's own state, which the PM can clear (T582):
  *  cleanCheckout's guard lines and the checkout not on main. core/suite.mjs's notLanded rings them with the checkout's
  *  advice (checkoutRefusal); the refusals below are built from these, so a rewording here moves both. */
@@ -304,7 +315,7 @@ export function kindFor(flag, item, pair) {
 
 /**
  * A fix's area and what it repairs (T180): the flags', else the decide's `area` and `fixes` (or its paired look's).
- * Throws a Stop when a fix has no area (or one that isn't harness or board), or a feature or breaking merge is given the
+ * Throws a Stop when a fix has no area (or one that isn't harness, board or project), or a feature or breaking merge is given the
  * flags. Returns { area, fixes } for a fix, {} for the rest.
  */
 export function areaFor(kind, tags, item, pair) {
@@ -315,8 +326,16 @@ export function areaFor(kind, tags, item, pair) {
   }
   const area = tags.area ?? item?.area ?? pair?.area, fixes = tags.fixes ?? item?.fixes ?? pair?.fixes;
   if (!area) throw new Stop(`guard: ${areaWrong("fix", {})}, or post the decide (or look) with "area". ${NO_KIND}`);
-  if (!AREAS.includes(area)) throw new Stop(`guard: ${item?.id ?? "the merge"}'s area is harness or board, not ${JSON.stringify(area)}. ${NO_KIND}`);
+  if (!AREAS.includes(area)) throw new Stop(`guard: ${item?.id ?? "the merge"}'s area is ${AREA_WORDS}, not ${JSON.stringify(area)}. ${NO_KIND}`);
   return { area, ...(fixes ? { fixes: String(fixes) } : {}) };
+}
+/** What a queued card's done line needs from its decide or look (T684), kept in its landing entry: the landing still has
+ *  it if the item leaves the queue before the card lands. Its title, and its kind, area and fixes (else its paired look's);
+ *  null when it has none of them. */
+export function heldItem(item, pair) {
+  if (!item) return null;
+  const keep = Object.entries({ title: item.title ?? item.q ?? item.what, kind: item.kind ?? pair?.kind, area: item.area ?? pair?.area, fixes: item.fixes ?? pair?.fixes }).filter(([, v]) => v !== undefined && v !== null);
+  return keep.length ? Object.fromEntries(keep) : null;
 }
 /** The flags that give `tags` again, for a held merge's args. */
 const tagArgs = (tags) => [...(tags.area ? ["--area", tags.area] : []), ...(tags.fixes ? ["--fixes", tags.fixes] : [])];
@@ -384,6 +403,7 @@ export function merge(argv, say = console.log) {
     const q = readJson(QUEUE, {}), given = readJson(ANSWERS, {});
     // a look alone is its own merge approval (D-T84merge, T85): "Good" on it merges its branch
     const item = (q.decide ?? []).find(d => d.id === id) ?? (q.look ?? []).find(l => l.id === id && !l.for);
+    if (!item && (mode === "check" || mode === "landed")) return goneItem(q, given);
     if (!item) throw new Stop(`guard: ${id} isn't a decide (or a look without "for") on the queue`);
     const isLook = !(q.decide ?? []).includes(item);
     if (!String(given[id] ?? "").trim()) throw new Stop(`guard: the designer hasn't answered ${id} on the board`);
@@ -393,6 +413,29 @@ export function merge(argv, say = console.log) {
     if (lookExpect !== undefined && pair) changed(pair.id, lookExpect);
     if (!(isLook ? lookApproves(given[id]) : approves(given[id], item))) throw new Stop(`guard: the designer's answer to ${id} doesn't approve the merge: "${String(given[id]).trim()}"`);
     return { q, given, item, pair: lookExpect !== undefined && !pair && !isLook ? goneLook() : pair };
+  };
+  // a queued card's own decide (or look alone) gone from the queue before it lands (T684, D-queueclear: `ringmaster answer`
+  // cleared it, before answer refused a queued card's items): as goneLook, it lands on the answer its landing entry
+  // recorded only when the metrics log holds that clear, approving, logged since the card joined the queue. The item is
+  // rebuilt from the entry (its `item`: title, kind, area, fixes) and, for an entry from before it, the ledger's line; its
+  // head is the one that clear logged (T624), never a newer re-post's. Withdrawn, never answered, or cleared on an answer
+  // that doesn't approve: it leaves the queue, as before. Outside the queue's own runs it's refused, as before.
+  const goneItem = (q, given) => {
+    const entry = readHeld().find(h => h.branch === branch && h.id === id);
+    if (!entry) throw new Stop(`guard: ${id} isn't a decide (or a look without "for") on the queue`);
+    const since = Date.parse(entry.at);
+    const cleared = readEvents(DATA).filter(e => e?.kind === "answered" && e.id === id && Date.parse(e.cleared ?? e.at) >= since).pop();
+    if (!cleared) throw new Stop(`guard: ${id} isn't a decide (or a look without "for") on the queue: it left with no answer logged since the card was queued (${entry.at}), so it was withdrawn, not answered`);
+    if (cleared.approved !== true) throw new Stop(`guard: ${id} left the queue on an answer that doesn't approve the merge, but the card was queued on "${expect ?? entry.answers?.[id] ?? ""}"`);
+    const answer = String(entry.answers?.[id] ?? expect ?? "").trim();
+    if (!answer) throw new Stop(`guard: ${id} left the queue approving, but the card's landing entry recorded no answer for it`);
+    const ledger = readLedger(LEDGER).flatMap(sec => sec.entries).filter(e => e.id === id).pop();
+    const item = { title: ledger?.title, ...(entry.item ?? {}), id, gone: true, ...(cleared.head ? { branch: cleared.branch ?? branch, head: String(cleared.head) } : {}) };
+    say(`guard: ${id} was cleared approving since the card was queued: the card lands on the answer its landing entry recorded ("${answer.slice(0, 60)}")`);
+    given = { ...given, [id]: answer };
+    const pair = (q.look ?? []).find(l => l.for === id);
+    if (lookExpect !== undefined && pair && String(given[pair.id] ?? "").trim() !== lookExpect) throw new Stop(`guard: the designer's answer to ${pair.id} is now "${String(given[pair.id] ?? "").trim()}", not "${lookExpect}"`);
+    return { q, given, item, pair: lookExpect !== undefined && !pair ? goneLook() : pair };
   };
   // a queued card's paired look gone from the queue before it lands (T616: `ringmaster answer` cleared it): the card
   // lands on the look's answer its entry recorded (heldArgs' answers) only when the metrics log holds that clear,
@@ -420,7 +463,8 @@ export function merge(argv, say = console.log) {
     const look = ok?.pair && String(ok.given[ok.pair.id] ?? "").trim();
     const args = [branch, ...(id ? [id] : []), ...(flagKind ? [`--${flagKind}`] : []), ...tagArgs(tags), ...(memberArg ? ["--member", memberArg] : []), ...(words ? ["--done", words] : []),
       ...(id ? ["--expect", String(ok.given[id]).trim(), ...(look ? ["--look-expect", look] : [])] : [])];
-    return { branch, id: id ?? null, args, answers: id ? { [id]: String(ok.given[id]).trim(), ...(look ? { [ok.pair.id]: look } : {}) } : {} };
+    const keep = ok && heldItem(ok.item, ok.pair);
+    return { branch, id: id ?? null, args, answers: id ? { [id]: String(ok.given[id]).trim(), ...(look ? { [ok.pair.id]: look } : {}) } : {}, ...(keep ? { item: keep } : {}) };
   };
   // the end of the guard, by mode: the queue's check prints what would land; the go queues the card; else on to git merge
   const settle = (sha, msg, codes, words) => {
@@ -431,10 +475,19 @@ export function merge(argv, say = console.log) {
       const second = tryGit("rev-parse", "-q", "--verify", `${landedAt}^2^{commit}`);
       if (second !== String(sha)) throw new Stop(`guard: --landed ${landedAt} doesn't merge ${branch}'s approved commit ${String(sha).slice(0, 10)} (its second parent is ${second ? second.slice(0, 10) : "none"}): nothing is answered, done or closed`);
     }
+    // the version gate (T658, D-versiongate2): planned in a version after one still untagged, it waits for that release.
+    // Queued, it waits in the queue and lands by itself after `ringmaster release tagged`; with landing off there's no
+    // queue to wait in, so it's refused. The designer's --direct lands it as ever
+    const gated = mode === "check" || mode === "landed" || direct ? [] : waitsFor(readJson(`${DATA}/releases.json`, []), codes?.length ? codes : branchCodes(branch));
+    if (gated.length && mode === "direct") throw new Stop(`guard: ${branch} ${waitsWords(gated)}: merge again after ringmaster release tagged ${gated.at(-1)}. Nothing was merged`);
     if (mode !== "queue") return null;
-    const l = holdMerge({ ...heldArgs(id ? answered() : null), codes });
+    const ok = id ? answered() : null, entry = heldArgs(ok), l = holdMerge({ ...entry, codes });
     const started = kickLanding();
-    say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting): it lands on main with the cards beside it once the whole suite passes on them together${started ? "" : " (the queue's runner is going)"}. Nothing was merged now`);
+    if (gated.length) say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting) and ${waitsWords(gated)}: it lands by itself once ringmaster release tagged ${gated.at(-1)} has run, with no new answer. Nothing was merged now`);
+    else say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting): it lands on main with the cards beside it once the whole suite passes on them together${started ? "" : " (the queue's runner is going)"}. Nothing was merged now`);
+    // the items it waits on stay on the queue (T684): the landing clears them, and answer refuses them meanwhile
+    const items = [...new Set([...Object.keys(entry.answers), ...(ok?.pair?.id && !ok.pair.gone ? [ok.pair.id] : [])])];
+    if (id) say(`queue: don't clear ${items.join(" or ")} with ringmaster answer: the landing clears ${items.length > 1 ? "them" : "it"} when ${branch} lands`);
     return [];
   };
   // stacked (T125): the base goes in first, then the branch, as it is (T519: never rebased)
@@ -443,10 +496,14 @@ export function merge(argv, say = console.log) {
   const stack = stackOf(branch);
   const base = stack?.base;
   const baseHeld = base && readHeld().find(h => h.branch === base);
-  const baseQueued = baseHeld && !baseHeld.back;
+  // A reviewed fix loses its sent-back label before its PR is green. Keep the stack behind it until
+  // the runner admits the base to a round (or it lands).
+  const waitingFix = mode === "check" && baseHeld?.fixing && ["checks", "reviewer", "guard", "card", "conflict", "release"].includes(baseHeld.waiting?.on);
+  const baseQueued = baseHeld && !baseHeld.back && !waitingFix;
   if (stack?.gone) say(`guard: ${branch} was stacked on ${base}, which is no longer a branch: merged as not stacked`);
   else if (stack && mode !== "direct" && baseQueued) say(`guard: ${branch} is stacked on ${base}, which is in the landing queue ahead of it`);
   // its base is queued but sent back (T532 step 2): it waits for the base's fix, still queued (exit 4), not dropped
+  else if (stack && mode === "check" && waitingFix && !baseHeld.back) throw new Held(`guard: ${branch} is stacked on ${base}, which is in the landing queue waiting for its fix`);
   else if (stack && mode === "check" && baseHeld) throw new Held(`guard: ${branch} is stacked on ${base}, which the landing queue sent back (${baseHeld.back.why}): it waits for ${base}'s fix to land first`);
   else if (stack && mode === "check") throw new Stop(`guard: ${branch} is stacked on ${base}, which isn't in main or the landing queue. ${NO_KIND}`);
   else if (stack) {
@@ -462,8 +519,10 @@ export function merge(argv, say = console.log) {
   if (!id && NOTES_BRANCH.test(branch)) return releaseNotes(branch, { say, flagKind, memberArg, words });
   if (!id) return small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, settle });
   const { q, given, item, pair } = answered();
-  const isLook = !(q.decide ?? []).includes(item);
-  const stamp = stampOf(item, q) ?? (pair?.gone && pair.verifiedAt ? { branch, head: pair.verifiedAt } : null);
+  // a gone item (goneItem) is read as a decide: a look paired to it, if still queued, is answered with it
+  const isLook = !item.gone && !(q.decide ?? []).includes(item);
+  // a gone item's head is only the one its clear logged (T624): never a queued look's, which may be a newer re-post
+  const stamp = item.gone ? (item.head ? { branch: item.branch, head: item.head } : null) : stampOf(item, q) ?? (pair?.gone && pair.verifiedAt ? { branch, head: pair.verifiedAt } : null);
   if (stamp && stamp.branch !== branch) throw new Stop(`guard: ${id} is about ${stamp.branch}, not ${branch}`);
   // the head the designer approved is the answered item's own (T553): a later item on the same branch, not answered
   // yet, records a newer head, and that one isn't approved. An item with no head of its own is refused (T555): the
@@ -493,7 +552,8 @@ export function merge(argv, say = console.log) {
   const fixed = builtOn && !kept && !!passed && passed.length >= 7 && descends(passed) && !!passedTo();
   // a card sent back whose fix (built on the approved head) isn't reviewed yet waits in the queue, its go standing; a
   // rewrite falls to the moved-head refusal below, and leaves the queue
-  if (mode === "check" && queued && !fixed && !kept && builtOn) throw new Held(`guard: ${branch} moved after its send-back (${head}); it lands once the reviewer passes its fix (ringmaster reviewed ${branch} ${head})`);
+  // After a send-back even a conflict-only merge needs the review recorded at the new head (T720).
+  if (mode === "check" && queued && builtOn && passed !== full) throw new Held(`guard: ${branch} moved after its send-back (${head}); it lands once the reviewer passes its fix (ringmaster reviewed ${branch} ${head})`);
   if (fixed) say(`guard: ${branch} moved past its recorded head ${recorded} ${queued ? "after its send-back" : "by a fix built on it"}; the reviewer passed ${passed.slice(0, 10)}: the answer stands${queued ? "" : " (no new ask)"}`);
   else if (kept) say(`guard: ${branch} merged main in on its recorded head ${recorded} (${mergedIn.merges.map(m => m.slice(0, 10)).join(", ")}), its fix touching only files that conflicted (${mergedIn.fix.join(", ") || "none"}): the answer stands; the reviewer reads the fix only (git show --remerge-diff ${mergedIn.merges.map(m => m.slice(0, 10)).join(" ")})`);
   else if (mode !== "landed" && !atRecorded) {
@@ -511,6 +571,7 @@ export function merge(argv, say = console.log) {
     const on = tryGit("symbolic-ref", "--short", "HEAD");
     if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
   }
+  securityGuard(branch, full, mode);
   const ignored = mode === "direct" ? cleanCheckout(full) : "";
   // the done line's kind (T163), and its words agreeing with it, before anything is merged
   const kind = isBumpBranch(branch) ? undefined : kindFor(flagKind, item, pair);
@@ -544,12 +605,13 @@ export function merge(argv, say = console.log) {
 
   // 3. answer (the paired look first: it shares the designer's answer batch)
   const look = isLook ? undefined : (q.look ?? []).find(l => l.for === id);
-  for (const x of [look?.id, id].filter(Boolean)) {
+  for (const x of [look?.id, item.gone ? null : id].filter(Boolean)) {
     if (x !== id && !String(given[x] ?? "").trim()) continue;
     const a = spawnSync("node", [`${here}/answer.mjs`, x], { encoding: "utf8", env: process.env });
     if (a.status !== 0) throw new Stop(`answer: ringmaster answer ${x} failed: ${(a.stderr || a.stdout).trim()} (the merge stands at ${merged})`);
   }
-  say(`answer: ${look && String(given[look.id] ?? "").trim() ? `${look.id} and ` : ""}${id} recorded and cleared`);
+  const lookCleared = look && String(given[look.id] ?? "").trim();
+  say(item.gone ? `answer: ${lookCleared ? `${look.id} recorded and cleared; ` : ""}${id} was recorded and cleared already (before the landing)` : `answer: ${lookCleared ? `${look.id} and ` : ""}${id} recorded and cleared`);
 
   // 4. done and 5. now, in one write of the board
   const board = readBoardFile();
@@ -601,6 +663,7 @@ function small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, 
     const on = tryGit("symbolic-ref", "--short", "HEAD");
     if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
   }
+  securityGuard(branch, sha, mode);
   const ignored = mode === "direct" ? cleanCheckout(sha) : "";
   // T163: an S merge has no decide or look to carry the kind, so the flag gives it (one kind for every fix in a batch)
   if (!flagKind) throw new Stop(`guard: an S merge needs its done line's kind: give --fix, --feature or --breaking (one for every fix in the branch). ${NO_KIND}`);

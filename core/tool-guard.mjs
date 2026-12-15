@@ -66,6 +66,10 @@
 // write to .agents/ is refused (writesAgents, the call's cwd resolved): it holds the member's hooks (core/agy-member.mjs),
 // which load these checks. A deterrent: the launcher's backstop kills a run whose hooks file changes.
 //
+// The same in a Codex member's session (RINGMASTER_CODEX_NAME, T645) for .codex/ (writesAgents(…, "codex")): Codex
+// loads a project's .codex/ hooks and config, and the member's runs bypass hook trust. Backstop: core/codex-member.mjs
+// refuses to start, and stops a run, while the worktree has one.
+//
 // PreToolUse on Bash, members only (T428, D-donefix 4): `ringmaster done` (or core/done.mjs run by node) is refused
 // (memberDone): it writes a Done line on the board, the PM's; a member reports with report.sh done. Only a run whose one argument is --help (or -h) passes.
 //
@@ -741,23 +745,25 @@ export function mergeCheck(command, cwd = "") {
   return notes.length ? { note: notes.join("\n") } : null;
 }
 
-/** A path naming the `.agents/` folder, where an agy member's hooks live (T235). */
-const AGENTS_DIR = /(^|[\s"'=:\/(])\.agents(\/|[\s"')]|$)/;
 const AGENTS_WRITES = /\b(chmod|chown|ln|truncate|dd|perl|install|rsync|unlink|rmdir|ed|ex|vi|vim|nano)\b/;
-/** Whether a tool call writes the `.agents/` folder (an agy member's hooks, T235): a Write or Edit of a file in it, or a
- *  shell command that names it and writes (as the reviewer's WRITES reads a write, plus chmod, ln and the like). Reading
- *  it is fine. */
-export function writesAgents(tool, input = {}) {
-  // the folder the call runs in: a command run from inside .agents/ writes it with a bare file name
+/** A path naming the `.<dir>/` folder (`.agents/`, where an agy member's hooks live, T235). */
+const dirRe = (dir) => new RegExp(`(^|[\\s"'=:\\/(])\\.${dir}(\\/|[\\s"')]|$)`);
+const pathRe = (dir) => new RegExp(`(^|\\/)\\.${dir}(\\/|$)`);
+/** Whether a tool call writes the `.agents/` folder (an agy member's hooks, T235), or `dir` (T645: "codex", the
+ *  `.codex/` folder, where a Codex member's project hooks and config would load from): a Write or Edit of a file in it,
+ *  or a shell command that names it and writes (as the reviewer's WRITES reads a write, plus chmod, ln and the like).
+ *  Reading it is fine. */
+export function writesAgents(tool, input = {}, dir = "agents") {
+  // the folder the call runs in: a command run from inside the folder writes it with a bare file name
   const cwd = typeof input.cwd === "string" && input.cwd ? path.resolve(input.cwd) : "";
-  const inside = /(^|\/)\.agents(\/|$)/.test(cwd);
+  const inside = pathRe(dir).test(cwd);
   if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") {
     const f = String(input.file_path ?? input.notebook_path ?? "");
-    return AGENTS_DIR.test(f) || /(^|\/)\.agents(\/|$)/.test(cwd ? path.resolve(cwd, f) : f);
+    return dirRe(dir).test(f) || pathRe(dir).test(cwd ? path.resolve(cwd, f) : f);
   }
   if (tool !== "Bash") return false;
   const c = String(input.command ?? "");
-  return (inside || AGENTS_DIR.test(c)) && (WRITES.test(c) || AGENTS_WRITES.test(c));
+  return (inside || dirRe(dir).test(c)) && (WRITES.test(c) || AGENTS_WRITES.test(c));
 }
 
 /** A brief's file name: the task's code, then its slug (T101-pm-slip-guards.md, CO1a-core-carve-out.md). */
@@ -1733,6 +1739,7 @@ export function askerDenies(tool, input = {}, { env = process.env, cwd = process
 export function whoseSession(cwd = "", env = process.env, team = TEAM) {
   if (env.RINGMASTER_ASKER === "1") return "asker";
   if (env.RINGMASTER_AGY_NAME) return env.RINGMASTER_AGY_NAME;
+  if (env.RINGMASTER_CODEX_NAME) return env.RINGMASTER_CODEX_NAME;
   if (env.RINGMASTER_SLOT) return env.RINGMASTER_SLOT;
   const c = path.resolve(cwd || process.cwd());
   if (team && c.startsWith(path.resolve(team) + "/")) return c.slice(path.resolve(team).length + 1).split("/")[0];
@@ -1824,6 +1831,11 @@ async function main() {
   // an agy member only (its hooks set RINGMASTER_AGY_NAME): a Claude member's .agents/ is no one's business here
   if (!isPm && process.env.RINGMASTER_AGY_NAME && writesAgents(input.tool_name, t)) {
     return deny("agents-folder", "The .agents/ folder holds the harness's hooks for this session (the guard, the PM's notes, the context cap): a member doesn't change it. Read it if you need to; ask the PM (report.sh question) if a hook is in your way.");
+  }
+  // a Codex member only (T645, its launcher sets RINGMASTER_CODEX_NAME): .codex/ would hold project hooks and config,
+  // which a run with hook trust bypassed loads unchecked
+  if (!isPm && process.env.RINGMASTER_CODEX_NAME && writesAgents(input.tool_name, t, "codex")) {
+    return deny("codex-folder", "A .codex/ folder would hold Codex hooks and config that load in your next run, outside the guard: a member doesn't write one. Ask the PM (report.sh question) if you need a Codex setting.");
   }
   if (input.tool_name === "Bash" && !isPm && setsPmEnv(String(t.command ?? ""))) {
     return deny("sets-pm-env", "RINGMASTER_PM marks the PM's session; only the PM's own session has it. A member doesn't set it: what it gates (ringmaster codex go, ringmaster reviewed) is the PM's to run. Ask the PM (report.sh question).");

@@ -2,7 +2,7 @@
 // the card the send-back names: its --branch, else the code its text leads with ("T450 round 2: …"). The member's
 // current branch is the one it was last opened on (sessions.json `last`). If the two differ, the send-back is refused
 // before anything is recorded: the line would land in another card's conversation (T450's went to eng1, then on T452,
-// on 2026-12-05 and sat two hours). A send-back that names no card keeps today's behaviour.
+// on 2026-12-05 and sat two hours). For an unnamed card, reply checks the latest done against the current branch (T723).
 //
 // With --branch, a member whose Claude has exited is resumed on that branch (reply.mjs), so only a running one on another
 // branch is refused: the line would reach the card it is working on now.

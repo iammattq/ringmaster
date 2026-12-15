@@ -145,6 +145,61 @@ if (failed.length) { console.log(" Test Files  " + failed.length + " failed | " 
 });
 afterEach(async () => { await runnerDone(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }, 70_000);
 
+describe("confirmed landing flakes (T724)", () => {
+  const reason = "x passed on the branch and the docs change cannot reach it";
+  const retry = (id: string, why = reason) => run("suite", ["requeue", id, "--flake", why], { RINGMASTER_PM: "1" });
+
+  it("lands a one-card flake on the rerun", { timeout: 120_000 }, async () => {
+    const a = await card("T50", { "notes.txt": "docs" });
+    await queue(a);
+    put(dir + "/flaky-x", "1");
+    landNow();
+    expect(rounds()[0]).toMatchObject({ outcome: "landed after a flake", flake: ["test/x.test.ts"],
+      runs: [{ step: "whole suite" }, { step: "rerun" }] });
+    expect(accounted(a)).toEqual({ T50: "landed" });
+  });
+
+  it("retries the same approved head after a failed rerun", { timeout: 120_000 }, async () => {
+    const a = await card("T50", { "notes.txt": "docs" });
+    await queue(a);
+    expect(retry(a.code)).toMatchObject({ code: 1, err: expect.stringContaining("isn't sent back") });
+    put(dir + "/flaky-x", "2");
+    landNow();
+    const before = entry(a.branch);
+    expect(before.back.head).toBe(head(a.branch));
+    const saved = fs.readFileSync(state + "/held-merges.json", "utf8");
+    expect(run("suite", ["requeue", a.code, "--flake", reason])).toMatchObject({
+      code: 2, err: expect.stringContaining("Only the PM"),
+    });
+    expect(fs.readFileSync(state + "/held-merges.json", "utf8")).toBe(saved);
+    expect(retry(a.code, " ").code).toBe(2);
+    expect(retry(a.code).code).toBe(0);
+    expect(entry(a.branch).back).toBeUndefined();
+    expect(entry(a.branch)).toMatchObject({ at: before.at, answers: before.answers, args: before.args, id: a.look });
+    expect(log().filter(l => l.kind === "requeue")).toMatchObject([{ code: a.code, branch: a.branch, head: before.back.head, why: reason }]);
+    landNow();
+    expect(rounds().map(l => l.outcome)).toEqual(["sent back", "landed"]);
+    expect(head(a.branch)).toBe(before.back.head);
+    expect(accounted(a)).toEqual({ T50: "landed" });
+  });
+
+  it("leaves conflicts and moved heads sent back", { timeout: 120_000 }, async () => {
+    const a = await card("T50", { "app.txt": "branch" });
+    const b = await card("T51", { "breaks-x": "" });
+    commit("app.txt", "main", "main moves");
+    await queue(a, b);
+    landNow();
+    const before = held();
+    expect(retry(a.look)).toMatchObject({ code: 1, err: expect.stringContaining("conflict") });
+    at(repo, "checkout", "-q", b.branch);
+    remove("breaks-x", "fix");
+    at(repo, "checkout", "-q", "main");
+    expect(retry(b.code)).toMatchObject({ code: 1, err: expect.stringContaining("head moved") });
+    expect(held()).toEqual(before);
+    expect(log().some(l => l.kind === "requeue")).toBe(false);
+  });
+});
+
 describe("two cards that conflict with each other, not with main (T532 step 1)", () => {
   it("the first lands; only then is the second sent back, with main holding the first", { timeout: 120_000 }, async () => {
     const a = await card("T50", { "shared.txt": "a's\n" }), b = await card("T51", { "shared.txt": "b's\n" });
@@ -172,6 +227,89 @@ describe("two cards that conflict with each other, not with main (T532 step 1)",
     expect(rounds()[0].runs.map((x: { step: string }) => x.step)).toEqual(["whole suite", "rerun", "main alone"]);
     expect(accounted(a, b)).toEqual({ T50: "back", T51: "landed" });
   });
+});
+
+describe("a conflict fix keeps its go (T720)", () => {
+  const scan = (c: Card, bucket: string) => {
+    const n = read(state + "/prs.json")[c.branch].number;
+    put(dir + "/checks/" + n + ".json", [{ name: "Private-data scan", bucket, link: "https://x/scan" }]);
+  };
+
+  async function conflict(stacked: boolean, again = false) {
+    const a = await card("T465", { "app.txt": "branch" });
+    const stack = stacked ? [await card("T466", { "top.txt": "top" }, a.branch)] : [];
+    const other = await card("T481", { "other.txt": "other" });
+    commit("app.txt", "main", "main changes app");
+    await queue(a, ...stack, other);
+    scan(other, "pending");
+    landNow();
+    expect(entry(a.branch).back.why).toContain("conflicts with main in app.txt");
+    at(repo, "checkout", "-q", a.branch);
+    expect(spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "main"]).status).toBe(1);
+    put(repo + "/app.txt", "resolved");
+    at(repo, "add", "app.txt");
+    at(repo, "commit", "-qm", "T465 merge main in");
+    if (again) commit("other.txt", "fix", "T465 another change");
+    at(repo, "checkout", "-q", "main");
+    return { a, stack, other };
+  }
+
+  it("review and PR at A, main merged into B: rings once and holds the stack through review and PR refresh", { timeout: 180_000 }, async () => {
+    const { a, stack } = await conflict(true);
+    const old = entry(a.branch);
+    expect(read(state + "/reviewed.json")[a.branch].head).toBe(old.back.head);
+    expect(read(state + "/prs.json")[a.branch].head).toBe(old.back.head);
+    landNow();
+    expect(entry(a.branch)).toMatchObject({ q: old.q, waiting: { on: "reviewer" } });
+    expect(entry(stack[0].branch).waiting.card).toBe(a.code);
+    expect(run("reviewed", [a.branch, head(a.branch)], { RINGMASTER_PM: "1" }).code).toBe(0);
+    expect(run("suite", ["status"]).out.split("\n")[0]).not.toContain("sent back");
+    landNow();
+    landNow();
+    expect(entry(a.branch).q).toBe(old.q);
+    expect(entry(stack[0].branch).waiting.card).toBe(a.code);
+    const rings = bell().filter(b => b.text.includes(head(a.branch).slice(0, 10)));
+    expect(rings).toHaveLength(1);
+    expect(rings[0].text).toContain("ringmaster reviewed " + a.branch);
+    expect(rings[0].text).toContain("ringmaster pr open " + a.branch);
+  });
+
+  for (const scenario of ["alone", "stacked", "review during run", "conflicts again"]) {
+    it("rechecks the fix when checks pass during T481, " + scenario, { timeout: 180_000 }, async () => {
+      const { a, stack, other } = await conflict(scenario === "stacked", scenario === "conflicts again");
+      if (scenario !== "review during run") reviewed(a.branch);
+      scan(a, "pending");
+      await opened(a.branch);
+      await runnerDone();
+      landNow();
+      if (scenario === "review during run") {
+        expect(entry(a.branch).waiting.on).toBe("reviewer");
+        const reviews = state + "/reviewed.json";
+        const updated = { ...read(reviews), [a.branch]: { head: head(a.branch) } };
+        fs.appendFileSync(dir + "/suite.mjs", `\nfs.writeFileSync(${JSON.stringify(reviews)}, ${JSON.stringify(JSON.stringify(updated))});\n`);
+      } else {
+        expect(entry(a.branch).waiting.on).toBe("checks");
+        expect(entry(a.branch).back).toBeUndefined();
+        expect(run("suite", ["status"]).out.split("\n")[0]).toContain("checks");
+      }
+      scan(other, "pass");
+      // Only T481 can start. Its suite finishes the pending scan before the runner takes its next look.
+      fs.appendFileSync(dir + "/suite.mjs", '\nfs.copyFileSync(D + "/checks/8.json", D + "/checks/1.json");\n');
+      const start = rounds().length;
+      landNow();
+      const batch = rounds().slice(start).map(r => r.cards.map((c: Card) => c.code));
+      expect(batch[0]).toEqual([other.code]);
+      if (scenario === "conflicts again") {
+        expect(entry(a.branch).back.head).toBe(head(a.branch));
+        landNow();
+        expect(bell().filter(b => b.text.includes("conflicts with main in other.txt"))).toHaveLength(1);
+      } else {
+        expect(batch[1]).toEqual([a, ...stack].map(c => c.code));
+        expect(held()).toEqual([]);
+        for (const c of [a, ...stack]) expect(onMain(c.branch)).toBe(true);
+      }
+    });
+  }
 });
 
 describe("a card stacked on another (T532 step 2)", () => {

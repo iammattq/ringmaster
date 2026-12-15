@@ -16,6 +16,9 @@ import { contextRuns } from "../context-warning.mjs";
 import { cardCode, progressFor } from "./progress.mjs";
 import { originsFor } from "./origins.mjs";
 import { oneCard } from "./onecard.mjs";
+import { poolSlots } from "./pool-slots.mjs";
+import { readInboxes } from "../tiers.mjs";
+import { poolWhy } from "./pool-why.mjs";
 import { ideasOf } from "./ideas.mjs";
 import { readBoard } from "./normalize.mjs";
 import { liveSessions } from "../sessions.mjs";
@@ -26,9 +29,10 @@ import { questionsFor, settleIdeas } from "./questions.mjs";
 import { bell, isViewed, pruneViewed, viewedFile } from "./actions.mjs";
 import { poolNames, poolSize, poolSource } from "../pool.mjs";
 import { askedFor, readAsked, releasesFor, releaseWarning } from "../release.mjs";
-import { landingLine } from "../landing-line.mjs";
+import { landingLine, landingProgress } from "../landing-line.mjs";
 import { prsFor, withPrs } from "./prs.mjs";
 import { waitsOf } from "./waiting.mjs";
+import { workersFor } from "./worker.mjs";
 import { holdersFor } from "./holder.mjs";
 import { readRepeat } from "./notify.mjs";
 import { versionCompare } from "../eval/score.mjs";
@@ -309,7 +313,8 @@ export function readState(root, { readOnly = false } = {}) {
   if (Object.keys(bad).length) { queue.hidden = bad; queue.look = queue.look.filter(l => !(l.id in bad)); }
   // each merge card's PR (T321)
   Object.assign(queue, withPrs(queue, stateFor(p.name)));
-  const work = teamOf(readBoard(p.board), p);
+  const board = readBoard(p.board), work = teamOf(board, p);
+  const pool = poolSize(poolSource(p.data, p.config), () => {});
   const taken = readJson(p.taken, []);
   const completed = completedFor(p, gits.get(root), ids.done);
   // PRs and releases per day, week and month (T321), shown in Releases
@@ -323,14 +328,19 @@ export function readState(root, { readOnly = false } = {}) {
   const answers = readJson(p.answers, {});
   const watched = readJson(p.watch, null), runs = shownAlarms(p, watched);
   const watch = watched || runs.length ? { ...watched, runs } : watched;
-  const progress = progressFor(p, { work, queue, answers, next, taken, registry: readJson(stateFor(p.name) + "/sessions.json", {}).members ?? [], git: gits.get(root) });
+  const sessions = readJson(stateFor(p.name) + "/sessions.json", {}) ?? {};
+  const landingState = readJson(`${stateFor(p.name)}/landing.json`, null), heldMerges = [].concat(readJson(`${stateFor(p.name)}/held-merges.json`, []) ?? []);
+  const progress = progressFor(p, { held: heldMerges, landing: landingState, work, queue, answers, next, taken, registry: sessions.members ?? [], git: gits.get(root) });
   // what each member in progress waits on (T187), and the alerts silenced now
   const codes = progress.members ?? {};
   const lines = inbox(p.inbox);
-  const waiting = waitsOf(work.people, { inbox: lines, watch, codes, open: openItems(queue, answers), parked: parkedItems(queue, answers, readJson(stateFor(p.name) + "/parked-answers.json", {})), stacks: stacksFor(stackedBranches(root), watch, codes) });
+  const open = openItems(queue, answers);
+  const waiting = waitsOf(work.people, { inbox: lines, watch, codes, open, parked: parkedItems(queue, answers, readJson(stateFor(p.name) + "/parked-answers.json", {})), stacks: stacksFor(stackedBranches(root), watch, codes) });
   const silences = Object.fromEntries(Object.entries(readRepeat(p.name)?.silences ?? {}).filter(([, t]) => t > Date.now()).map(([k, t]) => [k, new Date(t).toISOString()]));
   const questions = questionsFor(p), studies = studiesOf(p, queue.look);
-  const landingState = readJson(`${stateFor(p.name)}/landing.json`, null), heldMerges = [].concat(readJson(`${stateFor(p.name)}/held-merges.json`, []) ?? []);
+  const ideas = withIdeaNotes(p, ideasOf({ questions, todo, next, taken, unqueued: readJson(`${p.data}/unqueued.json`, []), ...studies, queue, answers, progress, completed, releases, marks: readJson(`${p.data}/ideas.json`, {}) }));
+  const workers = workersFor(progress, sessions, watch, code => readJson(`${stateFor(p.name)}/codex/activity/${code}.json`, null));
+  const slots = poolSlots(p, pool, { sessions, progress, inReview: ideas.inReview, people: work.people, inbox: lines, watch, open, waiting, workers });
   // one card per code (T127): started cards go to In progress, the PM's line drops what a card there shows
   return oneCard({
     project: { name: p.name, root: p.project },
@@ -338,7 +348,11 @@ export function readState(root, { readOnly = false } = {}) {
     designer: machine().designer || "the designer",
     boardTheme: machine().boardTheme ?? null,
     environments: Array.isArray(p.config.environments) ? p.config.environments : [],
-    pool: poolSize(poolSource(p.data, p.config), () => {}),
+    pool,
+    poolSlots: slots,
+    poolWhy: slots?.free ? poolWhy(next, open, {
+      taken, questions, answers, stages: progress.stages, inbox: next.some(x => x.hold) ? readInboxes(p.inbox) : {},
+    }) : undefined,
     workerHarness: workerHarnessOf(p.data),
     queue,
     answers,
@@ -348,20 +362,22 @@ export function readState(root, { readOnly = false } = {}) {
     questions,
     // each card's chat in brief (T451): the threads themselves come from GET /api/card-chat
     // and its builder (T452): who, its state, whether it's on the card, a Wake's price, the held notes
-    cardChats: withBuilders(p, cardChats(p)),
+    cardChats: withBuilders(p, cardChats(p), { readOnly }),
     // this project's studies (T399, T403): the previews folder's pages recorded as its (or a study look on its queue
     // links), the built apps left out, and the studies kept inside it (T400); the ones this board archived apart
     ...studies,
     // the ideas (T535, core/board/ideas.mjs): read from the Brainstorms, notes and studies where they lie; park, drop and
     // pick up kept in <data>/ideas.json; each Done group's release notes (T536) when the project has that version's file
-    ...withIdeaNotes(p, ideasOf({ questions, todo, next, taken, unqueued: readJson(`${p.data}/unqueued.json`, []), ...studies, queue, answers, progress, completed, releases, marks: readJson(`${p.data}/ideas.json`, {}) })),
+    ...ideas,
     ids,
     inbox: lines,
+    workers,
     watch,
     sync,
     release: releaseOf(sync?.commit),
     // the landing queue's line (T517, core/landing-line.mjs): "" with nothing landing
     landing: landingLine(landingState, heldMerges),
+    landingProgress: landingProgress(landingState),
     // who has each card now (T570, core/board/holder.mjs): its line on the kanban's cards
     holders: holdersFor({ progress, waiting, watch, inbox: lines, landing: landingState, held: heldMerges, prs: readJson(`${stateFor(p.name)}/prs.json`, {}) ?? {} }),
     doorbell: doorbellStatus(stateFor(p.name), HARNESS),

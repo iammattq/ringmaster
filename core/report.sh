@@ -39,12 +39,12 @@ else echo "report.sh: run it from your worktree ($team/<name>), not $top" >&2; e
 # question and blocked from an agy member: the branch too (a plain reply resumes one only on the branch it asked on, T235)
 hash=""; br=""; [ "$kind" = done ] && hash="$(git -C "$top" rev-parse --short=8 HEAD 2>/dev/null || true)"
 case "$kind" in done) br="$(git -C "$top" branch --show-current 2>/dev/null || true)" ;;
-  question|blocked) [ -n "${RINGMASTER_AGY_NAME:-}" ] && br="$(git -C "$top" branch --show-current 2>/dev/null || true)" ;; esac
+  question|blocked) [ -n "${RINGMASTER_AGY_NAME:-}${RINGMASTER_CODEX_NAME:-}" ] && br="$(git -C "$top" branch --show-current 2>/dev/null || true)" ;; esac
 # done: refused, nothing written, when the card's report has no filled `## Self-review` (T512, core/self-review.mjs);
 # S cards, batches and paragraph briefs go through
 [ "$kind" = done ] && { RINGMASTER_PROJECT="$project" node "$here/self-review.mjs" done "$br" "$text" "$top" || exit 1; }
 mkdir -p "$inbox"
-node -e 'const [f,kind,text,hash,branch]=process.argv.slice(1); const l={at:new Date().toISOString(),kind,text}; if(hash) l.hash=hash; if(branch) l.branch=branch; require("fs").appendFileSync(f, JSON.stringify(l)+"\n")' \
+node -e 'const [f,kind,text,hash,branch]=process.argv.slice(1); const l={at:new Date().toISOString(),kind,text}; if(hash) l.hash=hash; if(branch) l.branch=branch; if(kind==="blocked" && process.env.RINGMASTER_CODEX_REFUSED==="1") l.launchRefused=true; require("fs").appendFileSync(f, JSON.stringify(l)+"\n")' \
   "$inbox/$name.jsonl" "$kind" "$text" "$hash" "$br"
 # on done, the queued cards nobody has held, so the PM triages them as it hears (D275)
 queued=""; [ "$kind" = done ] && queued="$(node -e 'let l=[]; try { l=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")) } catch {} const w=(Array.isArray(l)?l:[]).filter(x=>!x.hold); if (w.length) process.stdout.write(` · ${w.length} card${w.length===1?"":"s"} queued: ${w.map(x=>x.id ?? JSON.stringify(x.text)).join(", ")}`)' "$data/next.json")"
@@ -72,3 +72,14 @@ fi
 if [ "$kind" = progress ]; then echo "Noted in $name's inbox. Don't message the PM for progress."
 elif [ "$kind" = rebased ]; then echo "Noted in $name's inbox. Don't message the PM: its check-in shows the merge of main."
 else echo "Noted. Now send the PM one line with SendMessage: ${hash:+$hash }$(git -C "$top" branch --show-current 2>/dev/null): $text$queued"; fi
+# Codex can't send that follow-up. After a successful done (including a correction), ask for
+# the same idle check-in as the PR watcher. The inbox holds every finish even if kicks coalesce
+# or the write fails and the periodic check-in has to pick it up.
+if [ "$kind" = done ] && [ -n "${RINGMASTER_CODEX_NAME:-}" ]; then
+  RINGMASTER_PROJECT="$project" node --input-type=module -e '
+    const [core, name] = process.argv.slice(1);
+    const { KICK } = await import(core + "/pr.mjs");
+    const { writeJson } = await import(core + "/queue-lib.mjs");
+    writeJson(KICK(), { at: new Date().toISOString(), why: name + " reported done" });
+  ' "$here" "$name" || echo "report.sh: check-in request failed, done is in the inbox" >&2
+fi

@@ -73,7 +73,8 @@ export function IdeasEdge({ width, onWidth }: { width: number; onWidth: (w: numb
       className="rm-ideas-edge"
       onPointerDown={e => {
         if (e.button !== 0) return;
-        e.preventDefault();
+        e.preventDefault(); // no text selection while dragging; that also stops the click's own focus, so focus it here (arrow keys work after a click)
+        e.currentTarget.focus();
         e.currentTarget.setPointerCapture(e.pointerId);
         from.current = { x: e.clientX, w: shown, last: shown }; setDragging(true);
       }}

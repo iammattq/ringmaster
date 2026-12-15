@@ -96,6 +96,11 @@ describe("the asker's answer", () => {
     await answer(p, { id: "Q1", thread: "Q1", text: "this?", images: ["/d/a.png", "/d/b.png"] }, s.deps);
     expect(s.calls[0].prompt).toBe("this?\n\nImages: /d/a.png, /d/b.png" + KIND_ASK);
   });
+  it("a long paste kept as a file (T654) is named on a line of its own, to read whole", async () => {
+    const s = stub("Read it.");
+    await answer(p, { id: "Q1", thread: "Q1", text: "this report", images: ["/d/a.png", "/d/attachments/r-1.txt"] }, s.deps);
+    expect(s.calls[0].prompt).toBe("this report\n\nImages: /d/a.png\n\nPasted text (the designer's words, read it whole): /d/attachments/r-1.txt" + KIND_ASK);
+  });
   it("a failed or empty answer is tried once more; two failures leave it waiting", async () => {
     const s = stub(null, "Second time.");
     expect(await answer(p, { id: "Q1", thread: "Q1", text: "why?" }, s.deps)).toBe("Second time.");

@@ -58,10 +58,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONFIG, DATA, MACHINE, PROJECT, STATE, TASKS, harnessEnv, needProject } from "./paths.mjs";
+import { CONFIG, DATA, HARNESS, MACHINE, PROJECT, STATE, TASKS, harnessEnv, needProject } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { branchCodes } from "./board/origins.mjs";
-import { ghRepo, prChecks } from "./publish.mjs";
+import { ghRepo, ghTimeout, prChecks, REQUIRED } from "./publish.mjs";
 import { checker, mask } from "./private-check.mjs";
 import { branchNames, namesRefusal, optionsFor, repoKey } from "./pre-push.mjs";
 import { append, refused } from "./metrics-events.mjs";
@@ -203,14 +203,115 @@ export function prText({ codes, branch, sha, title, commits = [], files = cardFi
   for (const s of commits.slice(0, 50)) out.push(`- ${s}`);
   if (commits.length > 50) out.push(`- … and ${commits.length - 50} more`);
   out.push("", "## Checks", "", `- **${SUITE}**: the touched tests and the project's fast checks on the PC at this head (ringmaster heavy), posted as a commit status; the whole suite runs once, in the landing queue, before the card lands on main`,
-    "- **Private-data scan**: GitHub Actions (keys, secrets, strangers' addresses)",
-    "", "The designer's Merge (or Good) on the board approves it; `ringmaster merge` merges it once both checks pass.");
+    ...(localChecks().some(c => c.name === SCAN) ? [] : ["- **Private-data scan**: GitHub Actions (keys, secrets, strangers' addresses)"]),
+    ...localChecks().map(c => `- **${c.name}** runs on the ${c.where}`),
+    "", "The designer's Merge (or Good) on the board approves it; `ringmaster merge` merges it once " + (localChecks().length ? "all" : "both") + " checks pass.");
   return { title: t, body: out.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n" };
 }
 
-/** Posts the "Test suite" status on `sha` in `repo` (pending, success or failure), with `description`. */
-export function postStatus(repo, sha, state, description) {
-  ghOk("api (status)", ["api", "-X", "POST", `repos/${repo}/statuses/${sha}`, "-f", `state=${state}`, "-f", `context=${SUITE}`, "-f", `description=${cap(description, 140)}`]);
+/** Posts a named status on `sha` in `repo` (pending, success or failure), with `description`. */
+export function postStatus(repo, sha, state, description, name = SUITE) {
+  ghOk("api (status)", ["api", "-X", "POST", `repos/${repo}/statuses/${sha}`, "-f", `state=${state}`, "-f", `context=${name}`, "-f", `description=${cap(description, 140)}`]);
+}
+
+const SCAN = "Private-data scan";
+function localChecks(config = CONFIG) {
+  const checks = config?.localChecks ?? [];
+  if (!Array.isArray(checks)) throw new Error("localChecks must be an array");
+  const used = new Set([SUITE.toLowerCase(), "coderabbit"]);
+  return checks.map(c => {
+    const { name, run, where } = c ?? {};
+    if (typeof name !== "string" || !name.trim() || name !== name.trim() || used.has(name.toLowerCase()))
+      throw new Error(`localChecks needs distinct, non-reserved names (got ${name})`);
+    used.add(name.toLowerCase());
+    if (name === SCAN && run === undefined && (where === undefined || where === "laptop")) return { name, where: "laptop" };
+    if (name.toLowerCase() === SCAN.toLowerCase()) throw new Error(`use { "name": "${SCAN}" } for the built-in laptop scan`);
+    if (typeof run !== "string" || !run.trim() || !["pc", "laptop"].includes(where))
+      throw new Error(`localChecks: ${name} needs run and where (pc or laptop)`);
+    return { name, run, where };
+  });
+}
+function devChecks(bin, rec, config = CONFIG, ms, deadline) {
+  const names = localChecks(config).map(c => c.name);
+  return prChecks(bin, rec.repo, rec.number, [...new Set([...REQUIRED, ...names])], ms, { names, head: rec.head, deadline: names.length ? deadline : undefined });
+}
+const checkKey = c => crypto.createHash("sha256").update(JSON.stringify(c)).digest("hex");
+
+// Only the installed scanner executes. The checkout supplies the trusted project config and Git objects.
+function scanHead(sha) {
+  const base = git("merge-base", "refs/heads/main", sha);
+  const r = spawnSync(process.execPath, [`${HARNESS}/current/core/release-scan.mjs`, base, sha],
+    { cwd: PROJECT, encoding: "utf8", maxBuffer: 64 << 20 });
+  if (r.status === 0) return { ok: true, description: "Private-data scan passed on the laptop" };
+  const hits = r.status === 1 ? r.stderr.split("\n").filter(l => /^  [a-f0-9]{9} /.test(l)) : [];
+  return { ok: false, description: hits.length ? mask(hits.join(" ").trim()) : "Private-data scan could not run on the laptop" };
+}
+
+function startLocal(branch, rec, log) {
+  const checks = localChecks(), { head, repo, number } = rec;
+  if (!checks.length) return;
+  // Local statuses have no target URL. Linked workflow failures can remain visible after switching.
+  try {
+    for (const f of prChecks(gh(), repo, number).failed) {
+      if (f.link && checks.some(c => c.name === f.name))
+        log(`warning: GitHub also failed "${f.name}" (${f.link}). Disable its workflow. Ringmaster uses the local status for this name.`);
+    }
+  } catch (e) { log(`warning: couldn't check for duplicate GitHub runs (${e.message})`); }
+  for (const c of checks) {
+    const key = checkKey(c), id = crypto.randomUUID();
+    const file = `${STATE}/pr-local-${id}.log`;
+    const claimed = setPr(branch, x => {
+      const prev = x?.local?.[c.name];
+      if (x?.head !== head || x.number !== number || (prev?.key === key && (prev.state === "green" || suiteLive(prev)))) return null;
+      return { local: { ...x.local, [c.name]: { key, id, state: "running", at: new Date().toISOString(), pid: process.pid } } };
+    });
+    if (!claimed) continue;
+    try {
+      postStatus(repo, head, "pending", `Running on the ${c.where}`, c.name);
+      if (c.name === SCAN) {
+        runLocal(branch, head, id);
+      } else {
+        const out = fs.openSync(file, "w");
+        try {
+          const child = spawn(process.execPath, [`${here}/pr.mjs`, "_local", branch, head, id],
+            { detached: true, stdio: ["ignore", out, out], env: harnessEnv(), cwd: PROJECT });
+          child.unref();
+          markLocal(branch, c.name, id, { pid: child.pid, log: file });
+          log(`${c.name} started on the ${c.where} (output in ${file})`);
+        } finally { fs.closeSync(out); }
+      }
+    } catch (e) { markLocal(branch, c.name, id, { state: "red" }); throw e; }
+  }
+}
+
+function markLocal(branch, name, id, patch) {
+  return setPr(branch, x => x?.local?.[name]?.id === id
+    ? { local: { ...x.local, [name]: { ...x.local[name], ...patch } } } : null);
+}
+
+function runLocal(branch, sha, id) {
+  const rec = readPrs()[branch];
+  if (rec?.head !== sha) return;
+  const c = localChecks().find(check => rec.local?.[check.name]?.id === id && rec.local[check.name].key === checkKey(check));
+  if (!c) return;
+  let result;
+  try {
+    if (c.name === SCAN) result = scanHead(sha);
+    else {
+      const r = runHeavy(`pr ${c.name} ${branch}`, c.run, { commit: sha, on: c.where, cwd: PROJECT, env: harnessEnv() });
+      console.log(r.text);
+      const ok = r.state === "green";
+      result = { ok, unrun: r.state === "unrun", description: `${ok ? "Passed" : "Failed"} on the ${c.where}` };
+    }
+  } catch (e) { console.error(e.message); result = { ok: false, unrun: c.name !== SCAN, description: "Check could not run" }; }
+  if (readPrs()[branch]?.local?.[c.name]?.id !== id) return;
+  if (result.unrun) {
+    postStatus(rec.repo, sha, "pending", `Not run on the ${c.where}, rerun ringmaster pr open`, c.name);
+    markLocal(branch, c.name, id, { state: "unrun" });
+    return;
+  }
+  postStatus(rec.repo, sha, result.ok ? "success" : "failure", result.description, c.name);
+  markLocal(branch, c.name, id, { state: result.ok ? "green" : "red" });
 }
 
 /** A `pr` event on the metrics log (T321): { kind: "pr", action, branch, number, url, codes }. */
@@ -232,7 +333,7 @@ export function open(branch, { codes: given, title, log = console.log } = {}) {
   const sha = tryGit("rev-parse", "-q", "--verify", `refs/heads/${branch}^{commit}`);
   if (!sha) throw new Error(`no branch ${branch}`);
   // a concept only (D-T508save): a concept branch with the designer's Save at this head, changing its one plain file;
-  // no check runs on it. Any other branch, even one changing a knowledge file alone, is ordinary
+  // the suite skips it. Any other branch, even one changing a knowledge file alone, is ordinary
   const save = saveAt(DATA, branch, sha);
   const concept = save && conceptDiff(PROJECT, `main...${sha}`) === `knowledge/${save[1].slug}.md` ? `knowledge/${save[1].slug}.md` : "";
   // a release's notes only (D-T536pub): its branch recorded at this head, changing that record's notes files alone
@@ -273,9 +374,10 @@ export function open(branch, { codes: given, title, log = console.log } = {}) {
   } finally { fs.rmSync(f, { force: true }); }
   const was = readPrs()[branch];
   const fresh = !was || was.number !== pr.number || was.state !== "open";
-  const rec = setPr(branch, { number: pr.number, url: pr.url, repo: dev.repo, head: sha, codes, title: text.title, state: "open", ...openReset(was, pr.number, sha) });
+  const rec = setPr(branch, { number: pr.number, url: pr.url, repo: dev.repo, head: sha, codes, title: text.title, state: "open", ...openReset(was, pr.number, sha), ...(fresh || was.head !== sha ? { local: undefined } : {}) });
   if (fresh) prEvent("opened", branch, rec);
 
+  startLocal(branch, rec, log);
   // the suite on the PC at this head, unless one is running or passed there already (startSuite checks it under the lock)
   if (doc) skipSuite(branch, sha, dev.repo, doc, log);
   else startSuite(branch, sha, dev.repo, log);
@@ -490,7 +592,9 @@ export const RERUNS = () => `${STATE}/pr-reruns.jsonl`;
 export function rerunFiles(text, code) {
   if (!(Number.isInteger(code) && code > 0 && code < 124 && code !== 76)) return [];
   const plain = String(text ?? "").replace(/\x1b\[[0-9;]*m/g, "");
-  if (/Unhandled (?:Errors?|Rejection)/i.test(plain) || /coverage threshold|does not meet (?:the )?global threshold/i.test(plain)) return [];
+  // Vitest prints slow passing tests by title, including our own test about unhandled errors (T724).
+  const diagnostics = plain.replace(/^[ \t]*(?:✓|√|PASS)[ \t]+.*$/gm, "");
+  if (/Unhandled (?:Errors?|Rejection)/i.test(diagnostics) || /coverage threshold|does not meet (?:the )?global threshold/i.test(diagnostics)) return [];
   const files = failedFiles(text);
   // the summary's failed-file count: vitest "Test Files  2 failed | …", jest "Test Suites: 2 failed, …"
   const counted = [...plain.matchAll(/^\s*Test (?:Files|Suites):?\s+(\d+) failed/gm)].map((m) => Number(m[1]));
@@ -634,7 +738,7 @@ export async function watchChecks(branch, sha, { every = WATCH_EVERY_MS, limit =
     const rec = readPrs()[branch];
     if (!rec?.number || rec.state !== "open" || rec.head !== sha) return null;
     let c;
-    try { c = prChecks(gh(), rec.repo, rec.number); } catch { return null; }
+    try { c = devChecks(gh(), rec); } catch { return null; }
     setPr(branch, x => (x?.head === sha ? { checks: checksRecord(x?.checks, c, x?.head) } : null));
     if (!ask) return null;
     if (c.state === "pass" || c.state === "fail") {
@@ -667,17 +771,18 @@ export function close(branch, why = "", log = console.log) {
 }
 
 /** The check-in's read of each open PR's checks (T321): written into the record; { <branch>: { pr, url, head, state, failed } }.
- *  gh is asked only while a PR is open. */
+ *  Without local checks, keep the original checks read even past the findings budget.
+ *  With local checks, both reads must fit the budget or the verdict stays unknown. */
 export function pollChecks(ghBin = gh(), { start = Date.now() - process.uptime() * 1000, budget = FINDINGS_BUDGET_MS, ms = GH_CALL_MS } = {}) {
   const out = {};
   for (const [b, r] of Object.entries(readPrs())) {
     if (r.state !== "open" || !r.number) continue;
     let c = { state: "unknown", failed: [], pending: [] };
-    try { const got = prChecks(ghBin, r.repo, r.number, undefined, ms); c = got; setPr(b, x => ({ checks: checksRecord(x?.checks, got, x?.head) })); } catch {}
+    try { const got = devChecks(ghBin, r, CONFIG, ms, start + budget); c = got; setPr(b, x => ({ checks: checksRecord(x?.checks, got, x?.head) })); } catch {}
     // CodeRabbit's open findings (T486), kept on the record with when they were read; gh failing keeps the last read, and
     // so does a check-in already `budget` ms in (round 3): the ring check-in is killed at 50 s, its alerts unsaid
     let f = r.findings;
-    if (Date.now() - start < budget) try { const got = findings(r.repo, r.number, ghBin, ms); f = { at: new Date().toISOString(), ...got }; setPr(b, { findings: f }); } catch {}
+    if (Date.now() - start < budget) try { const got = findings(r.repo, r.number, ghBin, ms, start + budget); f = { at: new Date().toISOString(), ...got }; setPr(b, { findings: f }); } catch {}
     // the head the checks ran on (T387): a new head passing after an earlier one passed is a new result
     // the not-run check at this head the PM is rung for (T543, T592: after its retry, or with no retry): once per head
     const unrun = r.suite?.head && r.suite.head === r.head && r.suite.ring ? { unrun: { head: r.head, why: r.suite.ring.why, retried: Boolean(r.suite.ring.retried) } } : {};
@@ -785,12 +890,12 @@ export function reviewFindings(body) {
 
 /** The PR's open CodeRabbit findings, asked of GitHub (T486): { head, list } (parseFindings), every page of the review
  *  threads (round 2), each gh call limited to `ms`. Throws when gh fails on any page, so a caller keeps its last whole read. */
-export function findings(repo, number, ghBin = gh(), ms = 30000) {
+export function findings(repo, number, ghBin = gh(), ms = 30000, deadline) {
   const [owner, name] = ghRepo(repo).split("/");
   let first = null, cursor = null;
   const threads = [];
   for (let page = 0; page < 50; page++) {
-    const r = spawnSync(ghBin, ["api", "graphql", "-f", `query=${FINDINGS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `n=${number}`, ...(cursor ? ["-f", `cursor=${cursor}`] : [])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: ms });
+    const r = spawnSync(ghBin, ["api", "graphql", "-f", `query=${FINDINGS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `n=${number}`, ...(cursor ? ["-f", `cursor=${cursor}`] : [])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: ghTimeout(ms, deadline) });
     if (r.error) throw new Error(`gh api graphql (findings on #${number}) failed (${r.error.message})`);
     let data = null;
     try { data = JSON.parse(r.stdout || "null"); } catch {}
@@ -981,7 +1086,7 @@ export function gate(branch, sha, config = CONFIG) {
   if (on.state && on.state !== "OPEN") throw new Error(`${branch}'s PR #${rec.number} is ${String(on.state).toLowerCase()} on GitHub (${rec.url}): ringmaster pr open ${branch} again`);
   if (on.headRefOid !== sha) throw new Error(`${branch}'s PR #${rec.number} is at ${String(on.headRefOid).slice(0, 10)} on GitHub, not the ${sha.slice(0, 10)} being merged (${rec.url}): ringmaster pr open ${branch} again, then merge once its checks pass`);
   let c;
-  try { c = prChecks(gh(), rec.repo, rec.number); }
+  try { c = devChecks(gh(), rec, config); }
   catch (e) { throw new Error(`${branch}'s PR #${rec.number}: its checks couldn't be read (${e.message})`); }
   setPr(branch, x => ({ checks: checksRecord(x?.checks, c, x?.head) }));
   if (c.state === "fail") throw Object.assign(new Error(`${branch}'s PR #${rec.number} failed ${c.failed.map(f => f.name).join(", ")} (${rec.url}): fix it, ringmaster pr open ${branch} again`), { failed: true });
@@ -1024,7 +1129,8 @@ if (isMain(import.meta.url)) {
   try {
     // not awaited: the rerun's import of core/suite.mjs reaches back to this module (through board/actions and
     // release.mjs), which a top-level await would leave mid-evaluation, so the import would never settle
-    if (cmd === "_suite") runSuite(rest[0], rest[1]).catch((e) => { console.error(`ringmaster pr: ${e.message}`); process.exit(1); });
+    if (cmd === "_local") runLocal(...rest);
+    else if (cmd === "_suite") runSuite(rest[0], rest[1]).catch((e) => { console.error(`ringmaster pr: ${e.message}`); process.exit(1); });
     else if (cmd === "open") {
       const codes = take("--codes"), title = take("--title");
       if (rest.length !== 1) throw new Error(`usage: ${USAGE}`);

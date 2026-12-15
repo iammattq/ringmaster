@@ -95,11 +95,11 @@ const Head = ({ title, aside }: { title: string; aside?: string }) => (
 );
 
 const n = (v: number | null, word: string) => (v === null ? `${word}s ${NOT_RECORDED}` : `${v} ${word}${v === 1 ? '' : 's'}`);
-const AREA: Record<string, string> = { harness: 'Harness', board: 'Board' };
+const AREA: Record<string, string> = { harness: 'Harness', board: 'Board', project: 'Project' };
 
 function Breakages({ areas, onOpen, has }: { areas: Area[]; onOpen: (code: string) => void; has: (code: string) => boolean }) {
   return (
-    <div className="grid gap-md sm:grid-cols-2">
+    <div className={'grid gap-md ' + (areas.length > 2 ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
       {areas.map(a => (
         <div key={a.area} data-area={a.area} className="min-w-0 space-y-2xs">
           <p className="type-body-sm m-0 flex flex-wrap items-baseline gap-x-2xs">

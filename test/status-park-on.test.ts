@@ -116,6 +116,8 @@ describe("a park's start and its items (T628)", () => {
     ] };
     const out = longParks(b, { now, designer: (codes: string[]) => codes.includes("T53"), branchOf: (w: string) => (w === "eng4" ? "feature/t53-a" : ""), branchCodes: (br: string) => (br ? ["T53"] : []) });
     expect(out).toEqual({ "eng1 2026-12-01T10:47:00.000Z": 'alarm: eng1 parked 73m: waiting on the PC: is it still waiting on that? Unpark it (ringmaster status --park eng1 "") or give it its next step' });
+    expect(longParks(b, { now, landing: new Set(["T50", "T53"]), branchOf: (w: string) => w === "eng4" ? "feature/t53-a" : "",
+      branchCodes: (br: string) => br ? ["T53"] : [] })).toEqual({});
     // eng4's card on the designer's board no more: it rings
     expect(Object.keys(longParks(b, { now }))).toEqual(["eng1 2026-12-01T10:47:00.000Z", "eng4 2026-12-01T09:00:00.000Z"]);
     // a park naming an open designer item that doesn't name the card: no ring while it's open, a ring once it's gone

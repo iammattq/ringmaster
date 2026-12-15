@@ -284,7 +284,18 @@ describe("the check-in's GitHub reads stay inside its 50 s (T486 round 3)", () =
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t486-")), gh = dir + "/gh", state = dir + "/state";
     try {
       // a gh that logs each call and takes 5 s over anything when told to
-      fs.writeFileSync(gh, `#!/bin/sh\necho "$1 $2" >> '${dir}/calls'\n[ -f '${dir}/slow' ] && exec sleep 5\nif [ "$1" = api ]; then cat '${dir}/threads.json'; exit 0; fi\necho '[{"name":"Test suite","bucket":"pass"},{"name":"Private-data scan","bucket":"pass"}]'\n`);
+      fs.writeFileSync(gh, `#!/bin/sh
+echo "$1 $2" >> '${dir}/calls'
+[ -f '${dir}/slow' ] && exec sleep 5
+if [ "$2" = --paginate ]; then
+  [ -f '${dir}/slow-status' ] && exec sleep 5
+  echo '[{"statuses":[{"context":"Private-data scan","state":"success"}]}]'
+elif [ "$1" = api ]; then cat '${dir}/threads.json'
+else echo '[{"name":"Test suite","bucket":"pass"},{"name":"Private-data scan","bucket":"pass"}]'
+fi
+`);
+      const config = dir + "/config.json";
+      fs.writeFileSync(config, "{}");
       fs.chmodSync(gh, 0o755);
       fs.writeFileSync(dir + "/threads.json", JSON.stringify(PR123));
       fs.mkdirSync(state);
@@ -294,7 +305,7 @@ describe("the check-in's GitHub reads stay inside its 50 s (T486 round 3)", () =
         fs.rmSync(dir + "/calls", { force: true });
         const t = Date.now();
         const r = spawnSync("node", ["--input-type=module", "-e", `import { pollChecks } from ${JSON.stringify(ROOT + "/core/pr.mjs")}; console.log(JSON.stringify(pollChecks(${JSON.stringify(gh)}, ${opts})));`],
-          { encoding: "utf8", env: { ...process.env, RINGMASTER_STATE: state } });
+          { encoding: "utf8", env: { ...process.env, RINGMASTER_STATE: state, RINGMASTER_PROJECT: dir, RINGMASTER_PROJECT_CONFIG: config, RINGMASTER_PROJECT_CONFIG_ROOT: dir } });
         const calls = fs.existsSync(dir + "/calls") ? fs.readFileSync(dir + "/calls", "utf8").trim().split("\n") : [];
         return { out: JSON.parse(r.stdout || "null")?.["t301-x"], rec: JSON.parse(fs.readFileSync(state + "/prs.json", "utf8"))["t301-x"], calls, took: Date.now() - t, err: r.stderr };
       };
@@ -315,6 +326,31 @@ describe("the check-in's GitHub reads stay inside its 50 s (T486 round 3)", () =
       fs.writeFileSync(dir + "/slow", "");
       p = poll("{ start: Date.now(), ms: 400 }");
       expect(p.calls).toEqual(["pr checks", "api graphql"]);
+      expect(p.took).toBeLessThan(4000);
+      expect(p.out.state).toBe("unknown");
+      expect(p.rec.findings).toEqual(last);
+
+      // Local checks need both reads. A timeout must never accept the workflow pass above.
+      fs.rmSync(dir + "/slow");
+      fs.writeFileSync(config, JSON.stringify({ localChecks: [{ name: "Private-data scan" }] }));
+      prs();
+      p = poll("{ start: Date.now() }");
+      expect(p.calls).toEqual(["pr checks", "api --paginate", "api graphql"]);
+      expect(p.out.state).toBe("pass");
+      prs();
+      p = poll("{ start: Date.now() - 26000 }");
+      expect(p.calls).toEqual([]);
+      expect(p.out.state).toBe("unknown");
+      expect(p.rec.findings).toEqual(last);
+
+      fs.writeFileSync(dir + "/slow-status", "");
+      p = poll("{ start: Date.now(), ms: 400 }");
+      expect(p.calls).toEqual(["pr checks", "api --paginate", "api graphql"]);
+      expect(p.took).toBeLessThan(4000);
+      expect(p.out.state).toBe("unknown");
+      prs();
+      p = poll("{ start: Date.now(), budget: 500, ms: 5000 }");
+      expect(p.calls).toEqual(["pr checks", "api --paginate"]);
       expect(p.took).toBeLessThan(4000);
       expect(p.out.state).toBe("unknown");
       expect(p.rec.findings).toEqual(last);

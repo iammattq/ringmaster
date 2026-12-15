@@ -96,7 +96,7 @@ export const TEAM = P.team;
 /** A member's session for certain (T428, done.mjs memberRefusal's test; T487: heavy's whole-suite refusal): its slot or agy name, or a cwd in the team
  *  folder. A session with none of them (a PM opened without RINGMASTER_PM) isn't refused on a guess. */
 export function memberMarked(cwd = "", env = process.env, team = TEAM) {
-  if (env.RINGMASTER_SLOT || env.RINGMASTER_AGY_NAME) return true;
+  if (env.RINGMASTER_SLOT || env.RINGMASTER_AGY_NAME || env.RINGMASTER_CODEX_NAME) return true;
   const c = path.resolve(cwd || process.cwd());
   return Boolean(team) && c.startsWith(path.resolve(team) + "/");
 }
@@ -111,7 +111,7 @@ export const suiteOnce = (config = CONFIG) => config?.suiteOncePerCard !== false
  *  and a member's (RINGMASTER_SLOT, RINGMASTER_AGY_NAME), so its heavy child is never refused as a member's (T487). */
 export function harnessEnv(env = process.env) {
   const e = { ...env };
-  for (const k of ["RINGMASTER_PM", "RINGMASTER_SLOT", "RINGMASTER_AGY_NAME"]) delete e[k];
+  for (const k of ["RINGMASTER_PM", "RINGMASTER_SLOT", "RINGMASTER_AGY_NAME", "RINGMASTER_CODEX_NAME"]) delete e[k];
   return e;
 }
 

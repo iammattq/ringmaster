@@ -124,6 +124,8 @@ describe("6-7. the look gate holds a queued look past it only on a bare Good, an
   it("6. Good with words after it gets the gate", () => {
     const checked = setup();
     git("commit", "-q", "--allow-empty", "-m", "T7 landing fix");
+    write(repo + "/shot.png", "after");
+    write(repo + "/before.png", "before");
     write(data("decisions.json"), { decide: [], look: [look(checked)], run: [] });
     held("Good");
     expect(guard({})).toBe("");

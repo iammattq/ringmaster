@@ -32,6 +32,28 @@ export function tailSince(file, since, bytes = 2_000_000, max = 64_000_000) {
   }
 }
 
+/** The live handoff and the board's context buckets share the member settings. */
+export function memberLimits() {
+  let limits = {};
+  try { limits = JSON.parse(fs.readFileSync(new URL("./settings/context-limits.json", import.meta.url), "utf8")).members ?? {}; } catch {}
+  return { askAt: 185_000, compactAt: 200_000, ...limits };
+}
+
+// Codex includes cache reads and writes in input, and reasoning in output.
+// Rate-limit snapshots without last_token_usage carry no consumption.
+export function codexUsage(e) {
+  let p = e?.payload ?? e;
+  if (e?.type === "response_item") p = p?.payload ?? p;
+  const u = p?.info?.last_token_usage;
+  if (p?.type !== "token_count" || !Number.isFinite(u?.input_tokens)) return null;
+  const count = v => Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0;
+  const ctx = count(u.input_tokens);
+  const cacheRead = Math.min(ctx, count(u.cached_input_tokens));
+  const cacheWrite5m = Math.min(ctx - cacheRead, count(u.cache_write_input_tokens));
+  const tokens = { input: ctx - cacheRead - cacheWrite5m, output: count(u.output_tokens), cacheRead, cacheWrite5m, cacheWrite1h: 0 };
+  return { ctx, tokens, total: p.info.total_token_usage };
+}
+
 /** The context of the newest reply in a transcript, in tokens (input + cache read + cache creation); 0 if it can't be
  *  read. Reads only the file's tail. */
 export function lastContext(file, bytes) {
@@ -42,11 +64,10 @@ export function lastContext(file, bytes) {
       try { const j = JSON.parse(lines[i]); if (j.type === "PLANNER_RESPONSE" && Number.isFinite(j.input_tokens)) return j.input_tokens + (j.cache_read_tokens ?? 0); } catch {}
       continue;
     }
-    // codex: token_count event carrying last_token_usage (input + cached_input)
     if (lines[i].includes('"token_count"')) {
       try {
-        const j = JSON.parse(lines[i]), u = j?.payload?.info?.last_token_usage ?? j?.info?.last_token_usage;
-        if (u && Number.isFinite(u.input_tokens)) return u.input_tokens + (u.cached_input_tokens ?? 0);
+        const usage = codexUsage(JSON.parse(lines[i]));
+        if (usage) return usage.ctx;
       } catch {}
       continue;
     }

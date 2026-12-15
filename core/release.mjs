@@ -29,7 +29,8 @@
 //   ringmaster release tagged <v>                once the tag exists: mark <v> tagged, write its metrics snapshot (T181), add its release line to done,
 //                                                 take any "Cut <v>" left from before T636 and its answer off Your work; its notes go in the
 //                                                 knowledge base (T536, writeNotes: knowledge/releases/<v>.md and the
-//                                                 index; a second run rewrites the same file)
+//                                                 index; a second run rewrites the same file); then the landing queue
+//                                                 starts again for the cards that waited for a release (T658)
 //   ringmaster release notes <v> [<project>]     <v>'s notes file written again from the record (after a done line was reworded)
 //   ringmaster release notes --backfill [<project>]   a notes file for each tagged version in the plan that has none,
 //                                                 then the index; prints what it wrote, and the versions with no lines
@@ -77,6 +78,8 @@ import { tidy } from "./status.mjs";
 import { evalOffer } from "./eval/score.mjs";
 import { indexOf as notesIndex, notesOf as notesText } from "./release-notes.mjs";
 import { notedVersions, saveNotes } from "./knowledge.mjs";
+// the version gate (T658): its own module, so the landing queue reads it without release.mjs's imports
+export { waitsFor } from "./version-gate.mjs";
 
 /** How many features and fixes fill a planned version (D318). */
 export const FILL = 10;
@@ -324,11 +327,12 @@ export function autoPlan(lines, tags, plan) {
 /** `plan <v> <items…>`: the items into planned version `v` (made at the end if missing), out of any other planned one.
  *  A ready version takes them too (T286), while it isn't releasing (the designer's go) and only items that have landed
  *  and keep its number: its number is frozen, so a feature can't go into a ready patch. */
-export function planInto(lines, tags, plan, version, items, notes) {
+export function planInto(lines, tags, plan, version, items, notes, config) {
   const p = structuredClone(dropShipped(plan, lines));
   const v0 = vname(version) ?? version;
-  // a go whose Mac run failed or was lost (T511 r2) takes its fix: the cut moves to it and a new run starts
-  const frozen = p.find(v => v.version === v0 && (v.status === "tagged" || (v.status === "ready" && v.go && !macDown(v))));
+  // Only an enabled Mac check can reopen a go for a fix after a failed or lost run.
+  const frozen = p.find(v => v.version === v0 && (v.status === "tagged" ||
+    (v.status === "ready" && v.go && (config?.macCheck === false || !macDown(v)))));
   if (frozen) throw new Error(`${v0} is ${frozen.status === "tagged" ? "tagged" : "releasing (the designer said go)"}: plan into a planned or ready version`);
   const ready = p.find(v => v.version === v0 && v.status === "ready");
   if (ready) {
@@ -639,6 +643,8 @@ export const planFile = (p) => p.data + "/releases.json";
 export function releasesFor(p, git = gitFor(p.project), lines = completedFor(p, git, readJson(p.ids, {}).done ?? {}).lines) {
   const log = git.mainLog?.() ?? [];
   const tags = git.tags(), plan = readPlan(planFile(p));
+  // A run left in the plan must not keep the board waiting after the gate is disabled.
+  if (p.config?.macCheck === false) for (const v of plan) delete v.mac;
   const s = releaseState(placedLines(lines, git, log), tags, plan, p.project, log);
   const o = s.cut?.status === "ready" ? evalOffer(p.project, `${p.data}/metrics`) : null;
   return { ...s, ...(o ? { cut: { ...s.cut, eval: o } } : {}), deploy: deployOf(p.config?.deploy, tags, plan) };
@@ -659,7 +665,7 @@ export function placedLines(lines, git, log = git.mainLog?.() ?? []) {
 
 /**
  * Version `v`'s Mac gate (T511, D-macfix2; review r1): whether its tag may go on now, else a run started for it.
- * Ungated (no public copy, or a commit from before mac-install.yml): { sha: null }. A Mac run passed at the commit being
+ * Ungated (disabled, no public copy, or a commit from before mac-install.yml): { sha: null }. A Mac run passed at the commit being
  * released (`v.mac`, or a finished record the check-in hasn't settled yet): { sha }, the tested commit, for the tag.
  * Else mac-install.yml starts there on the dev repo (publish.mjs startMacRun): { mac: record }, kept in
  * STATE/mac-runs.json with its Cut inside (cutRun at that commit) for the check-in, and `v.mac` says running. A run
@@ -669,6 +675,7 @@ export function placedLines(lines, git, log = git.mainLog?.() ?? []) {
  * signed in, no dev repo, the run going).
  */
 export function macCheck({ p, v, lines, log = [], state, replace = false, join = false, gh = process.env.RINGMASTER_GH || "gh", start = startMacRun, now = Date.now() }) {
+  if (p.config?.macCheck === false) { delete v.mac; return { sha: null }; }
   if (!publicOf(p.project)) return { sha: null };
   const sha = shaFor(p.project, v, lines, log);
   if (!holdsMac(p.project, sha)) return { sha: null };
@@ -750,7 +757,7 @@ async function main() {
     const at = rest.indexOf("--notes");
     const notes = at >= 0 ? rest.splice(at, 2)[1] ?? "" : undefined;
     const [version, ...items] = rest;
-    plan = version ? planInto(c.lines, tags, plan, version, items, notes) : autoPlan(c.lines, tags, plan);
+    plan = version ? planInto(c.lines, tags, plan, version, items, notes, p.config) : autoPlan(c.lines, tags, plan);
     const r = readyPlan(c.lines, plan, readJson(p.queue, {})?.run);
     plan = r.plan;
     writeJson(file, plan);
@@ -855,6 +862,9 @@ async function main() {
     try { snap = await (await import("./metrics.mjs")).writeSnapshot(p, v.version); } catch (e) { console.error(`metrics: no snapshot for ${v.version} (${e instanceof Error ? e.message : e})`); }
     console.log(`${v.version} tagged${snap ? `; metrics/${v.version}.json written (ringmaster metrics show ${v.version})` : ""}`);
     for (const l of said) console.log(l);
+    // the version gate (T658): cards queued for a later version waited for this tag; the landing queue goes again now
+    // (a runner already going takes them at its next round or the check-in's)
+    try { if ((await import("./suite.mjs")).kickLanding()) console.log("landing: the queue starts again (cards planned for later versions waited for this tag)"); } catch (e) { console.error(`landing: the queue wasn't started (${e instanceof Error ? e.message : e}); the next check-in starts it`); }
     return;
   }
   if (cmd === "notes") {

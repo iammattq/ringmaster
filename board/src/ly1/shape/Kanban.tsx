@@ -23,6 +23,7 @@ import { Button, morphId, Tooltip } from '@levain/ui-react';
 import { Eye } from 'lucide-react';
 import type { BoardState, DoneGroup, DoneLine, InReviewCard, Releases } from '../../../../core/types';
 import { holderWords } from '../../../../core/board/holder.mjs';
+import { WorkerList } from './WorkerList';
 import { macDown } from '../../../../core/board/release-words.mjs';
 import { knowledgeUrl } from '../../api';
 import { Guard, maybeThrow } from '../../boundary';
@@ -149,13 +150,13 @@ export function useHolder(code: string | undefined, state: Pick<BoardState, 'hol
   return h ? { ...holderWords(h, now)!, kind: h.kind, who: h.who } : null;
 }
 
-/** The holder's words in a line's parts: the words cut with an ellipsis, the age kept whole at the end. */
+/** The holder's words in a line's parts: keep the age with its separator as the lead wraps. */
 export const HolderWords = ({ w }: { w: NonNullable<ReturnType<typeof useHolder>> }) => (
   <><span className="status-lead">{w.lead}{w.age && JOIN}</span>{w.age && <span className="status-age">{w.sep.trimStart() + w.age}</span>}</>
 );
 
 /** The card's second line (T570): who has it now and for how long ("eng2 building · 12 min", "PM reviewing · 5 min"),
- *  one line, red past its usual time; a button that opens Watch on the card. Nothing for a card no one holds. */
+ *  red past its usual time; a button that opens Watch on the card. Nothing for a card no one holds. */
 export function HolderLine({ code }: { code: string }) {
   const { state } = useShapeContext();
   const { watchCard } = useParts();
@@ -189,6 +190,7 @@ function InProgress() {
   const cards = progressCards(state, agents);
   return (
     <>
+      <WorkerList state={state} />
       {/* in a quarter-width column the strip's head (its state, its cost, the harness, Watch) takes two lines: kanban.css */}
       <div className="kb-strip" data-kanban-strip="">{strip}</div>
       {cards.map((c, i) => {
@@ -210,13 +212,13 @@ function InProgress() {
           </TapCard>
         );
       })}
-      {cards.length === 0 && <Empty>{EMPTY.progress}</Empty>}
+      {cards.length === 0 && !state.poolSlots?.busy && <Empty>{EMPTY.progress}</Empty>}
     </>
   );
 }
 /** In progress's exception marks, on its head and its pill (they are Board's, of the live members). */
 const Marks = () => <>{useParts().marks}</>;
-const Pool = () => <>{useParts().poolButton}</>;
+const Pool = () => <><span data-worker-count="" />{useParts().poolButton}</>;
 
 /** In review's glyph, on its head, its pill and its cards: lucide's Eye, as the PM strip's Reviewing icon, with the
  *  glyphs' class (their size, stroke and colours: amber while it waits on the designer). */
@@ -244,7 +246,7 @@ function InReview() {
   return (
     <>
       {/* the landing queue's line (Q8): its PM-strip look, the strip's well round it */}
-      {state.landing && <section className="pm-log" aria-label="Landing queue" data-landing-strip=""><LandingLine landing={state.landing} /></section>}
+      {state.landing && <section className="pm-log" aria-label="Landing queue" data-landing-strip=""><LandingLine landing={state.landing} progress={state.landingProgress} /></section>}
       {cards.map((c, i) => (
         <div key={c.id} className={c.you ? 'kb-you' : undefined} data-review-card={c.id} data-you={c.you || undefined}>
           <TapCard id={c.id} i={i} open={false} onOpen={() => open({ kind: 'card', id: c.id })} label={`${c.id}: ${c.text}${c.you ? ', waiting on you' : ''}`}>
@@ -409,7 +411,7 @@ function Done() {
 
 /**
  * The kanban's columns, for the desktop grid and the phone's strip alike: each one's title, glyph, count and body. The
- * heads' numbers are the state's own: Queued's cards; In progress's cards being built over the pool ("3 / 8", with the
+ * heads' numbers are the state's own: Queued's cards; In progress's busy workers over the pool ("3 / 8", with the
  * pool's gear and the exceptions' marks); In review's cards, amber while one waits on the designer; Done's merged
  * cards not released yet.
  */
@@ -419,10 +421,15 @@ export function kanbanColumns(state: BoardState): (ColumnSpec & { body: ReactNod
   // the live pulse)
   const who = new Set(work.map(c => c.who));
   const active = state.work.people.some(p => p.now && who.has(p.who.split(' ')[0]) && agentOf(p, state, null).ring === 'active');
+  // Null is a failed probe. Older snapshots omit poolSlots altogether.
+  const unavailable = state.poolSlots === null;
+  const pool = state.pool ?? 4;
+  const marks = <>{unavailable && <span className="kb-pool-unavailable" aria-label="Worker count unavailable">— / {pool}</span>}<Marks /></>;
   const body = (title: string, inside: ReactNode) => <Body title={title}>{inside}</Body>;
   return [
     { title: 'Queued', glyph: 'queued', count: state.next.length, body: body('Queued', <Queued />) },
-    { title: 'In progress', glyph: active ? 'active' : 'idle', count: work.length, pool: state.pool ?? 4, marks: <Marks />, action: <Pool />, body: body('In progress', <InProgress />) },
+    { title: 'In progress', glyph: active ? 'active' : 'idle', count: unavailable ? 0 : state.poolSlots?.busy ?? work.length,
+      hideCount: unavailable || !!state.poolSlots?.rows, pool, marks, action: <Pool />, body: body('In progress', <InProgress />) },
     { title: 'In review', glyph: you ? 'you' : 'idle', count: review.length, you, body: body('In review', <InReview />) },
     { title: 'Done', glyph: 'done', count: unreleased(state), body: body('Done', <Done />) },
   ];

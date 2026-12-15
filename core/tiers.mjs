@@ -374,6 +374,8 @@ export function knownCodes({ list = readJson(NEXT, []), taken = readJson(TAKEN, 
   ].filter(Boolean));
 }
 
+export const outsideReason = reason => /\b[DL]-[A-Za-z0-9]+|\bv\d+\.\d+/.test(String(reason ?? ""));
+
 /** `--after T87,T108` (commas or spaces) → ["T87", "T108"], each once, upper-cased. */
 export const parseAfter = (text) => [...new Set(String(text ?? "").split(/[\s,]+/).map(s => s.trim().toUpperCase()).filter(Boolean))];
 

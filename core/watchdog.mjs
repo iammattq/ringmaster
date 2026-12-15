@@ -30,7 +30,7 @@
 // a prompt.
 //
 // A person the PM parked (`ringmaster status --park <name> "<why>"`, the board's `park`, T101) is held or waiting on
-// purpose: "parked", never silent; its Claude exiting or a permission prompt still raises its alarm.
+// purpose: "parked", never silent; a permission prompt still raises its own alarm.
 //
 // A person whose code is out to the designer (T119): an unanswered decide, look or run item on the queue names one of
 // its codes (its brief's, from the session registry, and the run its `now` starts with), as the board's progression
@@ -102,13 +102,13 @@ import { estimateSecs } from "./board/waiting.mjs";
 import { busyLabels } from "./busy.mjs";
 import { proc } from "./proc.mjs";
 import { contextRuns } from "./context-warning.mjs";
-import { isFinished } from "./pool.mjs";
+import { isFinished, poolNames, poolSize, poolSource } from "./pool.mjs";
 import { entries as registry, flagShells, inTree, lastAll, liveSessions, longShells, recordedFor, resumable, seesProcesses, sweep, tmpClean } from "./sessions.mjs";
 import { running } from "./tool-guard.mjs";
 import { PM_LAPSED, asks, callText, cut, pendingCall, pendingUse, pruneDead } from "./permission.mjs";
 import { watchMain } from "./notices.mjs";
 import { briefCodes, leadingCodes } from "./board/progress.mjs";
-import { parkGone } from "./status.mjs";
+import { parkGone, parkedSilence } from "./status.mjs";
 import { healFile, healItem, healPlan, pmRings, queueIds, readHeal, unrungAnswers, unrungItem } from "./doorbell-check.mjs";
 import { augmentedPath } from "./pm-config.mjs";
 import { forceStopped, healStarted, pmFile, pmProcess, readRestart } from "./pm-restart.mjs";
@@ -119,6 +119,7 @@ import { DATA } from "./paths.mjs";
 import { tail } from "./transcript.mjs";
 import { summary as codexSummary } from "./codex.mjs";
 import { agyOf, allowanceWords } from "./agy-member.mjs";
+import { codexOf, allowanceWords as codexWords } from "./codex-member.mjs";
 import { slotClaude } from "./slots.mjs";
 import { label as agentLabel, status as launchdStatus } from "./launchd.mjs";
 
@@ -345,15 +346,22 @@ function pmPrompt() {
 
 // Members' permission prompts on the board (core/permission.mjs, HF6): an item whose hook was killed outright comes down;
 // the rest name what each member is waiting on.
-if (!process.argv.includes("--dry") && SEES) pruneDead();
+if (!process.argv.includes("--dry") && SEES) {
+  try { (await import("./bench-later.mjs")).recoverBenches(); }
+  catch (e) { console.error("watchdog: bench recovery failed:", e); }
+  pruneDead();
+}
 const pending = asks();
 for (const p of board.people ?? []) {
   if (!p.tree) continue;
   const name = p.who.split(" ")[0];
   if (!SEES) { if (last.people?.[name]) people[name] = last.people[name]; continue; }
   const g = gitAt(p.tree);
-  // a member on agy (T235): its transcript lives under ~/.gemini, and its run is the slot's process, not a Claude
-  const agy = agyOf(name);
+  // a member on agy (T235) or Codex (T645): its transcript lives under ~/.gemini or ~/.codex, and its run is the slot's
+  // process, not a Claude
+  const cx = codexOf(name);
+  const agy = cx ? { ...cx, agent: "codex" } : agyOf(name);
+  const agentWord = agy?.agent === "codex" ? "Codex" : "agy";
   const agyAt = agy ? (() => { try { return fs.statSync(agy.transcript).mtimeMs; } catch { return 0; } })() : 0;
   const lastSeen = Math.max(transcriptAt(p.tree), agyAt, g.commit, g.edited);
   const alive = procs.some(c => inTree(c.cwd, p.tree)) || (!!agy && !!slotClaude(name));
@@ -367,11 +375,9 @@ for (const p of board.people ?? []) {
   const quiet = (now - lastSeen) / 60000;
   const done = !!p.now && isFinished(name);
   // parked on purpose by the PM (ringmaster status --park, T101): held or waiting, never silent
-  const parkSet = typeof p.park === "string" && p.park ? p.park : "";
-  // a park waiting on queue items that have all gone (answered or withdrawn, T628) is stale: no longer parked, so its
-  // silence alarm comes back naming them
-  const gone = parkSet ? parkGone(parkSet, onQueue, clearedIds) : [];
-  const park = gone.length ? "" : parkSet;
+  const park = typeof p.park === "string" ? p.park : "";
+  // Keep the board's stale-item hint (T628) until the PM changes the park.
+  const gone = park ? parkGone(park, onQueue, clearedIds) : [];
   // its code out to the designer (T119): waiting on purpose, as parked
   const theirs = p.now && !done && !park ? forDesigner([...new Set([...briefCodes(lastAll()[name]?.task ?? "", ""), ...leadingCodes(p.now)])]) : undefined;
   const parkWhy = park || (theirs ? `waiting on the designer: ${theirs.id}` : "");
@@ -387,20 +393,19 @@ for (const p of board.people ?? []) {
   if (alive && !done) for (const c of procs.filter(c => inTree(c.cwd, p.tree))) {
     try { flagShells(name, longShells(c.pid), { now, dry: process.argv.includes("--dry") }); } catch (e) { console.error("watchdog: shell check failed:", e); }
   }
-  people[name] = { state, lastSeen: lastSeen ? localIso(new Date(lastSeen)) : null, alive, branch: g.branch, ...(isBusy ? { busy: true } : {}), ...(jobOk ? { job: job.words, ...(job.pcJob ? { pcJob: job.pcJob } : {}) } : lostJob ? { job: lostJob.words, lost: true, ...(lostJob.state === "limit" ? { limit: true } : {}) } : {}), ...(parked ? { parked: parkWhy } : {}), ...(gone.length ? { parkGone: gone } : {}), ...(agy ? { agent: "agy", allowance: allowanceWords() } : {}) };
-  // a parked member's Claude exiting or sitting at a prompt still raises that alarm; silence doesn't
+  people[name] = { state, lastSeen: lastSeen ? localIso(new Date(lastSeen)) : null, alive, branch: g.branch, ...(isBusy ? { busy: true } : {}), ...(jobOk ? { job: job.words, ...(job.pcJob ? { pcJob: job.pcJob } : {}) } : lostJob ? { job: lostJob.words, lost: true, ...(lostJob.state === "limit" ? { limit: true } : {}) } : {}), ...(parked ? { parked: parkWhy } : {}), ...(gone.length ? { parkGone: gone } : {}), ...(agy ? (agy.agent === "codex" ? { agent: "codex", allowance: codexWords() } : { agent: "agy", allowance: allowanceWords() }) : {}) };
+  // An explicit park covers stopped runs too. A designer wait alone still flags an exit.
   // nor while it compacts (T446): no prompt to answer, and its transcript is still until the compaction lands
-  if (p.now && !done && !isBusy && !compacting && quiet >= SILENT_MIN && !(parked && alive && !prompt)) {
+  if (p.now && !done && !isBusy && !compacting && quiet >= SILENT_MIN && (prompt || (!park && !(theirs && alive)))) {
     const mins = lastSeen ? Math.round(quiet) : null;
     // a hidden member (T289) has no window: its screen is Watch on its board card, or its tmux session
     const tmux = registry().find(e => e.name === name)?.tmux;
     const look = tmux ? "Watch it on the board" : "check its window";
-    const why = !alive ? (agy ? "its agy run has ended without a done (each agy run is one headless turn)" : `its Claude process isn't running (${tmux ? "its tmux session was closed" : "the window was closed"} or crashed)`)
+    const why = !alive ? (agy ? `its ${agentWord} run has ended without a done (each ${agentWord} run is one headless turn)` : `its Claude process isn't running (${tmux ? "its tmux session was closed" : "the window was closed"} or crashed)`)
       : prompt ? `it is waiting at a permission prompt${asked ? ` to run: ${asked}` : ""}${ask ? ` (Allow or Deny it on the board, ${ask.id}, or ${tmux ? "in its tmux session" : "in its window"})` : ""}`
       : lostJob?.state === "limit" ? `its ${job.kind || "heavy"} job ${job.label} was ${job.words} (ringmaster heavy exited 124), so it ran far longer than usual. Nothing runs it again on its own: see why, then run it again, with a longer --limit <min> if it needs longer`
       : lostJob ? `its ${job.kind || "heavy"} job ${job.label} ${job.words} (ringmaster heavy exited 76): check the PC answers, then run it again`
       : job ? `its ${job.kind || "heavy"} job ${job.label} has been ${job.state} ${job.mins} minutes, ${limit?.words}: it may be hung (ringmaster heavy, pid ${job.pid})`
-      : gone.length ? `its park ("${cut(parkSet)}") waits on ${gone.join(", ")}, no longer on the board: unpark it (ringmaster status --park ${name} "") or give it its next step`
       : "it may be at a usage limit, waiting for an answer, or stuck";
     memberAlarms.add(`W-${name}`);
     runs.push({
@@ -409,7 +414,7 @@ for (const p of board.people ?? []) {
         : `${name} silent ${mins === null ? "" : mins + " min"}: ${lostJob ? `its job ${job.label} ${job.words}` : alive && job ? `its job ${job.label} has been ${job.state} ${job.mins} min` : look}`.replace("  ", " "),
       what: `${name} has a task (${p.now}) but hasn't done anything for ${mins === null ? "a long time" : mins + " minutes"}: ${why}. ${tmux ? `It runs hidden: Watch on its card, or tmux -L ${tmux.server} attach -t ${tmux.session}` : `Its window is "${name} · ${g.branch}"`}.`,
       // resume only this task's own conversation (its recorded id, MP1): none recorded for this branch, no command
-      commands: alive || !resumable(name, g.branch, "-").session ? [] : [`${agy ? "AGENT=agy " : ""}CONTINUE=1 ringmaster team ${name} ${g.branch} ${recordedFor(name, g.branch).task}`],
+      commands: alive || !resumable(name, g.branch, "-").session ? [] : [`${agy ? `AGENT=${agy.agent === "codex" ? "codex" : "agy"} ` : ""}CONTINUE=1 ringmaster team ${name} ${g.branch} ${recordedFor(name, g.branch).task}`],
       // the Not now key (queue-lib runKey, T101): one per member and kind, whatever the minutes say, so a Not now on a
       // silence holds until the alarm clears; a permission prompt keeps its own title (each command is a new ask)
       ...(prompt ? {} : { snooze: `${name} ${alive ? "silent" : "stopped"}` }),
@@ -421,7 +426,7 @@ for (const p of board.people ?? []) {
 // The PM at a prompt 5 minutes (T171, above).
 if (SEES) { const item = pmPrompt(); if (item) runs.push(item); }
 // blind: the alarms of the checks skipped, as the last tick left them
-else runs.push(...(Array.isArray(last.runs) ? last.runs : []).filter(r => r?.id && blindId(r.id)));
+else runs.push(...(Array.isArray(last.runs) ? last.runs : []).filter(r => r?.id && blindId(r.id) && !parkedSilence(board, r)));
 // blind 10 minutes or more (T440, above)
 if (blindSince && now - Date.parse(blindSince) >= BLIND_MIN * 60000) runs.push(blindItem(blindSince));
 
@@ -594,6 +599,26 @@ if (!dry && SEES) {
 // each card's Codex runs and the usage limit while it holds (T195): the card reads "Codex 1 of 3" or the limit's reset
 let codex;
 try { codex = codexSummary({ now }); } catch (e) { console.error("watchdog: codex runs not read:", e); }
+// Keep observations for the PM separate from the board. A blind tick
+// leaves the last PC sample alone. A member's idle clock resets on work.
+if (!dry) try {
+  const file = STATE + "/queue-watch.json";
+  const previous = readJson(file, {}) ?? {};
+  const idleSince = {};
+  const pool = new Set(poolNames(poolSize(poolSource(), () => {})));
+  for (const p of board.people ?? []) {
+    const name = p.who.split(" ")[0];
+    if (pool.has(name) && !String(p.now ?? "").trim() && !p.park) idleSince[name] = previous.idleSince?.[name] ?? now;
+  }
+  const pcJobs = SEES ? heavyJobs.filter(j => j.machine === "pc" && !endedCard(j)).map(j => {
+    const member = memberOf(j.tree);
+    return {
+      pid: j.pid, label: j.label, kind: j.kind, since: j.since, state: j.state,
+      branch: j.branch, later: j.later, member, own: !!member || real(j.tree) === real(PROJECT),
+    };
+  }) : previous.pcJobs ?? [];
+  writeJson(file, { idleSince, pcJobs, at: now, blind: !SEES });
+} catch (e) { console.error("watchdog: queue observations not saved:", e); }
 const watch = { at: localIso(new Date(now)), people, runs: notDismissed(all, still), ...(pmRuns.length ? { pm: pmRuns } : {}), agents, builds, slots: SEES ? heldSlots(heavyJobs, memberOf) : Array.isArray(last.slots) ? last.slots : [], ...(codex && (Object.keys(codex.cards).length || codex.limit) ? { codex } : {}), ...(blindSince ? { blindSince } : {}) };
 if (dry) console.log(JSON.stringify(watch, null, 2));
 else writeJson(WATCH, watch);

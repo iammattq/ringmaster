@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeEach } from "vitest";
+import { teamPath } from "./fake-claude";
 
 export const ROOT = path.resolve(__dirname, "../..");
 export const CORE = ROOT + "/core";
@@ -26,6 +27,9 @@ export function env(extra: Record<string, string> = {}) {
   return { ...e, ...safe, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: state, RINGMASTER_HARNESS: dir + "/h", RINGMASTER_CONFIG: dir + "/machine.json", ...extra };
 }
 export const PM = { RINGMASTER_PM: "1" };
+export function teamEnv(extra: Record<string, string> = {}) {
+  return env({ PATH: teamPath(dir), CLAUDE_BIN: "claude", ...extra });
+}
 let fakeSession = 9_000_000;
 /** A member's Claude running (T428: reply reads whether it runs from its process, not watch.json): a live Claude Code
  *  session file (this test's own process, by its start time) whose folder is the member's worktree. Linux /proc only. */

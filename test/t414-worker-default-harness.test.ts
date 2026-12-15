@@ -26,12 +26,12 @@ const cmd = (name = "eng1"): string[] => read(`${state}/slots/${name}.json`).cmd
 const recorded = (more: Record<string, unknown>) => write(state + "/sessions.json", { members: [], last: { eng1: { session: "conv-9", branch: "feature/t236-y", task: "tasks/T236-y.md", at: 1, ...more } } });
 
 describe("workerHarness config and resolution (T414)", () => {
-  it("parses, saves, reads, and resolves workerHarness with codex mapped to claude", () => {
+  it("parses, saves, reads, and resolves workerHarness (a Codex PM maps to claude; codex is a worker harness, T645)", () => {
     expect(parseWorkerHarness("pm")).toEqual({ workerHarness: "pm" });
     expect(parseWorkerHarness("claude")).toEqual({ workerHarness: "claude" });
     expect(parseWorkerHarness("agy")).toEqual({ workerHarness: "agy" });
     expect(parseWorkerHarness("gemini").error).toMatch(/unknown worker harness/i);
-    expect(parseWorkerHarness("codex").error).toMatch(/unknown worker harness/i);
+    expect(parseWorkerHarness("codex")).toEqual({ workerHarness: "codex" });
     expect(parseWorkerHarness("")).toEqual({ workerHarness: "pm" });
 
     const d = data("");
@@ -50,8 +50,15 @@ describe("workerHarness config and resolution (T414)", () => {
     expect(saveWorkerHarness(d, "agy")).toEqual({ workerHarness: "agy" });
     expect(resolveWorkerHarness({ dataDir: d, pmHarness: "claude" })).toEqual({ agent: "agy", source: "setting", workerHarness: "agy" });
 
+    expect(saveWorkerHarness(d, "codex")).toEqual({ workerHarness: "codex" });
+    expect(resolveWorkerHarness({ dataDir: d, pmHarness: "claude" })).toEqual({ agent: "codex", source: "setting", workerHarness: "codex" });
+    expect(saveWorkerHarness(d, "agy")).toEqual({ workerHarness: "agy" });
+
     const cli = spawnSync("node", [`${CORE}/pm-config.mjs`, "worker-harness", "--data", d, "--pm", "claude", "--tsv"], { encoding: "utf8" });
     expect(cli.status, cli.stderr).toBe(0);
+    const bad = spawnSync("node", [`${CORE}/pm-config.mjs`, "worker-harness", "--card", "other"], { encoding: "utf8" });
+    expect(bad.status).toBe(2);
+    expect(bad.stderr).toMatch(/^Unknown worker on the card[^\n]+\n$/);
     expect(cli.stdout.trim()).toBe("agy\tsetting");
   });
 
@@ -75,7 +82,9 @@ describe("workerHarness config and resolution (T414)", () => {
       expect(readState(repo).workerHarness).toBe("agy");
       expect(apply(repo, { kind: "worker-harness", harness: "pm" })).toBe("");
       expect(readState(repo).workerHarness).toBe("pm");
-      expect(apply(repo, { kind: "worker-harness", harness: "codex" })).toMatch(/unknown worker harness/i);
+      expect(apply(repo, { kind: "worker-harness", harness: "codex" })).toBe("");
+      expect(readState(repo).workerHarness).toBe("codex");
+      expect(apply(repo, { kind: "worker-harness", harness: "gemini" })).toMatch(/unknown worker harness/i);
     } finally {
       if (prev.RINGMASTER_CONFIG === undefined) delete process.env.RINGMASTER_CONFIG; else process.env.RINGMASTER_CONFIG = prev.RINGMASTER_CONFIG;
       if (prev.RINGMASTER_STATE === undefined) delete process.env.RINGMASTER_STATE; else process.env.RINGMASTER_STATE = prev.RINGMASTER_STATE;
@@ -90,6 +99,33 @@ describe("workerHarness config and resolution (T414)", () => {
 });
 
 describe("team.sh worker default harness precedence (T414)", () => {
+  it.each([".local/bin", ".local/share/mise/shims"])("finds the same worker as the board in %s", sub => {
+    card("claude");
+    const folder = path.join(dir, sub);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.copyFileSync(dir + "/claude-bin/claude", folder + "/local-worker");
+    const extra = { HOME: dir, CLAUDE_BIN: "local-worker" };
+    const board = spawnSync("node", [CORE + "/pm-config.mjs", "harnesses"], { env: env(extra), encoding: "utf8" });
+    expect(JSON.parse(board.stdout).claude).toBe(true);
+    const r = team("eng1", extra);
+    expect(r.status, r.stderr).toBe(0);
+    expect(read(state + "/slots/eng1.json").env.PATH.split(":")).toContain(folder);
+  });
+
+  it("checks and assigns CLAUDE_BIN even when a different claude is on PATH", () => {
+    card("claude");
+    const bin = dir + "/custom claude";
+    const missing = team("eng1", { CLAUDE_BIN: bin });
+    expect(missing.status).toBe(2);
+    expect(missing.stderr).toContain("claude is unavailable");
+    expect(fs.existsSync(state + "/slots/eng1.json")).toBe(false);
+
+    fs.copyFileSync(dir + "/claude-bin/claude", bin);
+    const r = team("eng1", { CLAUDE_BIN: bin });
+    expect(r.status, r.stderr).toBe(0);
+    expect(cmd()[0]).toBe(bin);
+  });
+
   it("matches PM harness via RINGMASTER_PM_HARNESS or settings.json pm.harness, mapping codex to claude", () => {
     card();
     // RINGMASTER_PM_HARNESS=agy -> agy

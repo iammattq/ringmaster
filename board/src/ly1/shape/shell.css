@@ -67,6 +67,9 @@
 .rmb .rm-idea-badge[data-you] .ic { flex: none; width: 0.75rem; height: 0.75rem; }
 /* Pick up: over the row's own button */
 .rmb .rm-idea-pick { position: relative; z-index: 2; flex: none; }
+/* a To do row's Start, Drop (and Pick up), and Drop's ask (T661) */
+.rmb .rm-idea-acts { position: relative; z-index: 2; flex: none; display: inline-flex; gap: var(--spacing-xs); }
+.rmb .rm-idea-danger { color: var(--color-error); }
 .rmb .rm-idea-more { padding: var(--spacing-3xs) var(--spacing-xs); }
 /* the phone: a row and Pick up are at least 44 px tall */
 @media (max-width: 767.98px) {

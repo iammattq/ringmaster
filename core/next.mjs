@@ -10,12 +10,12 @@
 //                                is <ID>-…), with its screenshots (`images`), so a merge decide can show the card it came from (T73),
 //                                and its tier (T104, core/tiers.mjs: set once, here; `team` and `merge` read it). An H card is refused
 //                                while two run, or one whose Touches overlap its own, naming them, and held after it
-//   ringmaster next add '<text>' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]]   a queued
+//   ringmaster next add '<text>' [--category <name>] [--agent agy|codex|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]]   a queued
 //                                card from the PM (T65), numbered at once like the board's; --from <ID> marks it a follow-up
 //                                from card <ID>'s review (T607: a minors sweep, a send-back split off as its own card), kept
 //                                on it when taken (taken.json and its started event), for the release's follow-up share; --hold holds it with its reason
 //                                (the PM guard wants one on every unstarted card); --category gives its category (T213);
-//                                --agent agy|claude sets the worker harness, as New task's pick does (T407, T414; omitted uses the project/PM default);
+//                                --agent agy|codex|claude sets the worker harness, as New task's pick does (T407, T414; omitted uses the project/PM default);
 //                                --model and --effort set the model and effort (T408; max is Claude-only)
 //   ringmaster next category                 the categories, each with its meaning (T213, core/categories.mjs)
 //   ringmaster next category <n|id> <name>   a queued card's category (the PM classifies every card queued, by the designer
@@ -31,8 +31,7 @@
 //                                stacked, and the PM guard asks for it at every stop until it's taken or held again with
 //                                new words (the same words keep the hold's time, so they don't count). Its take logs
 //                                {kind: "started", code, holdMins} on the metrics log: the minutes it waited once ready.
-//                                With --merged it waits for them to merge instead (a harness-line hold, or a step taken at
-//                                the merge: a release, a close): ready only then, and started from main, not stacked
+//                                --merged requires a decide, look or version in the reason and waits for the merge.
 //                                Both link every known card the reason names by themselves (T142), the set the PM guard
 //                                checks; a reason naming the harness line or a harness card gets a line suggesting --after harness
 //   ringmaster next hold <n|id> --after harness   hold an H card on the harness line (T132): the automatic H hold, which
@@ -72,9 +71,11 @@ import { addCategory, categoryNamed, namesOf, readCategories } from "./categorie
 import { numberAll } from "./board/ids.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
 import { formatPick, parsePick, unhold } from "./board/actions.mjs";
-import { H_MAX, TIERS, blockerWords, briefOf, harnessBlock, holdFacts, mainMerges, harnessHold, holdDrift, knownCodes, parseAfter, queueGone, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
+import { H_MAX, TIERS, blockerWords, briefOf, harnessBlock, holdFacts, mainMerges, harnessHold, outsideReason, holdDrift, knownCodes, parseAfter, queueGone, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
 import { append, holdOn } from "./metrics-events.mjs";
-import { cardCode, finalCodes, markFinished, progression } from "./board/progress.mjs";
+import { finishTaken } from "./done.mjs";
+import { dropMergedNotes } from "./card-note.mjs";
+import { cardCode, finalCodes, progression } from "./board/progress.mjs";
 import { logPm } from "./pm-log.mjs";
 import { closeAsks } from "./pool.mjs";
 import { branchCodes } from "./board/origins.mjs";
@@ -83,8 +84,8 @@ import { answerCard, asks } from "./asker.mjs";
 /** An answer-card line already written for queued card `card` (T597): one naming its id, made since it was queued. */
 const priorAnswer = (lines, card) => [...lines].reverse().find(l => l?.kind === "answer-card" && card?.id && l.id === card.id && !(Date.parse(l.at) < (Date.parse(card.at) || 0))) ?? null;
 
-const USAGE = 'usage: ringmaster next [sweep [--dry] | add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids> [--merged]] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>" [--answer "<text>"]]';
-const ADD_USAGE = 'usage: ringmaster next add \'<text>\' [--category <name>] [--agent agy|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]]';
+const USAGE = 'usage: ringmaster next [sweep [--dry] | add \'<text>\' [--category <name>] [--agent agy|codex|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids> [--merged]] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>" [--answer "<text>"]]';
+const ADD_USAGE = 'usage: ringmaster next add \'<text>\' [--category <name>] [--agent agy|codex|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]]';
 // --help or -h, as any argument: the usage, and nothing written (T465: `next add --help` queued a card named "--help")
 if (process.argv.slice(2).some(a => a === "--help" || a === "-h")) { console.log(process.argv[2] === "add" ? ADD_USAGE : USAGE); process.exit(0); }
 needProject();
@@ -103,7 +104,7 @@ const catGiven = catAt >= 0 ? args.splice(catAt, 2)[1] : undefined;
 const categories = readCategories(DATA);
 const agentAt = args.indexOf("--agent");
 const agentGiven = agentAt >= 0 ? String(args.splice(agentAt, 2)[1] ?? "") : undefined;
-if (agentGiven !== undefined && agentGiven !== "agy" && agentGiven !== "claude") { console.error(`ringmaster next: --agent is agy (Gemini) or claude, not ${JSON.stringify(agentGiven)}`); process.exit(2); }
+if (agentGiven !== undefined && !["agy", "codex", "claude"].includes(agentGiven)) { console.error(`ringmaster next: --agent is agy (Gemini), codex or claude, not ${JSON.stringify(agentGiven)}`); process.exit(2); }
 const modelAt = args.indexOf("--model");
 const modelGiven = modelAt >= 0 ? String(args.splice(modelAt, 2)[1] ?? "") : undefined;
 if (modelAt >= 0 && !modelGiven?.trim()) { console.error("ringmaster next: --model needs a model id (e.g. opus, sonnet, gemini-4-neon)"); process.exit(2); }
@@ -151,6 +152,10 @@ function checkAfter(self) {
  *  the PM guard's check (holdDrift) asks for, so a fresh hold never costs a guard turn. */
 function linksFor(why, self) {
   const links = checkAfter(self);
+  if (merged && !outsideReason(why)) {
+    console.error(`ringmaster next ${cmd}: --merged needs a decide ID, look ID or version in the reason. Hold --after ${after.join(",")} and stack at the blocker's done.`);
+    process.exit(2);
+  }
   const named = holdDrift({ reason: why, after: links.after ?? [] }, knownCodes({ list }), self);
   return named.length ? { ...links, after: [...(links.after ?? []), ...named] } : links;
 }
@@ -229,6 +234,8 @@ if (!cmd) {
   }
   card.closed = { why: reason.trim(), at: new Date().toISOString() };
   writeJson(TAKEN, taken);
+  try { dropMergedNotes(projectPaths(PROJECT), card.id, "closed"); }
+  catch (error) { console.error(`Could not clear held notes for ${card.id}: ${error.message}`); }
   console.log(`Closed: ${card.id} (${card.closed.why})`);
   // T561: a blocker a member filed on the card's branch is moot now: closed, saying why; a question is named, left open
   // a branch carrying other codes too (t561-t562-x) keeps its blocker while one of them is a card still running (T597)
@@ -347,6 +354,6 @@ function sweep(dry) {
     said.push(`${dry ? "would finish" : "finished"} ${t.id} (${t.text}): done line "${line}"`);
     marks.push(t.id);
   }
-  if (!dry && marks.length) { markFinished(taken, marks, "sweep"); writeJson(TAKEN, taken); }
+  if (!dry && marks.length) finishTaken(marks, "sweep");
   console.log([...said, dry ? `${marks.length} to finish, ${skipped} skipped (dry run: nothing written)` : `${marks.length} finished, ${skipped} skipped`].join("\n"));
 }

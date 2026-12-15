@@ -220,11 +220,17 @@ describe("idea-pickup", () => {
     expect(jobs.at(-1)).toMatchObject({ thread: other });
     expect(jobs.at(-1)).not.toHaveProperty("since");
   });
-  it("a Summarize or a Make after the pick-up is seeded too: the concept, the conclusion and the turns since, never the old chat", () => {
+  it("a Summarize or a Make after the pick-up is seeded too: the concept, the conclusion and the turns since, never the old chat", ({ onTestFinished }) => {
+    // Only turns strictly later than the pick-up belong in the seed.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
     start();
+    vi.advanceTimersByTime(1);
     mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "after the release" });
+    vi.advanceTimersByTime(1);
     mod.apply(root, { kind: "idea-pickup", id: "Q1" });
     const at = (marks().Q1!.seed as { at: string }).at;
+    vi.advanceTimersByTime(1);
     expect(mod.apply(root, { kind: "question", makeConcept: "Q1" })).toBe("");
     const sum = jobs.at(-1)!;
     expect(sum.text).toMatch(/^Summarize Q1 to doc/);
@@ -232,10 +238,14 @@ describe("idea-pickup", () => {
     expect(sum.full).toContain("The designer picked the idea Q1 up again (it was parked: after the release). This is a fresh session");
     expect(sum.full!.endsWith(sum.text)).toBe(true);
     expect(sum.full).not.toContain("Here is how.");
+    vi.advanceTimersByTime(1);
     answer(sum.id, "# The rail");
     // a turn since the pick-up is in a later turn's seed; the chat before it still isn't
+    vi.advanceTimersByTime(1);
     mod.apply(root, { kind: "question", text: "what about the phone?", followUp: "Q1" });
+    vi.advanceTimersByTime(1);
     answer(jobs.at(-1)!.id, "The phone gets a strip.");
+    vi.advanceTimersByTime(1);
     expect(mod.apply(root, { kind: "question", makeTask: "Q1" })).toBe("");
     const make = jobs.at(-1)!;
     expect(make).toMatchObject({ thread: "Q1", since: at });
@@ -244,6 +254,7 @@ describe("idea-pickup", () => {
     expect(make.full!.endsWith(make.text)).toBe(true);
     expect(make.full).not.toContain("Here is how.");
     // parked again with Summarize: that turn is seeded as well
+    vi.advanceTimersByTime(1);
     expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "later still", summarize: true })).toBe("");
     expect(jobs.at(-1)).toMatchObject({ thread: "Q1", since: at });
     expect(jobs.at(-1)!.full).not.toContain("Here is how.");

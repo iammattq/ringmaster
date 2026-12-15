@@ -26,15 +26,16 @@
 // cursor knows them (the first run reads only the last 30 days).
 import fs from "node:fs";
 import path from "node:path";
+import { memberLimits } from "../transcript.mjs";
 import { ownerOf } from "../load.mjs";
 import { CLAUDE_TMP, TMP, stateFor } from "../paths.mjs";
 import { readJson, writeJson } from "../queue-lib.mjs";
 import { HANDOVER, PRICES_AT, briefId, briefPathId, replyCost, transcriptDir, userText } from "../stats.mjs";
-import { agyBrain, claudeDir, codexHome, jsonlFiles, localDate, machine, readLines, usageDaysDir } from "./usage-collect.mjs";
+import { agyBrain, claudeDir, codexEvent, timeOf, codexRoots, jsonlFiles, localDate, machine, readLines, usageDaysDir } from "./usage-collect.mjs";
 
 export const V = 1;
 /** Context-size buckets: a reply counts under the largest edge at or below its context. */
-export const CTX_EDGES = [0, 10_000, 20_000, 40_000, 60_000, 80_000, 100_000, 150_000, 200_000, 300_000, 500_000, 1_000_000];
+export const CTX_EDGES = [0, 10_000, 20_000, 40_000, 60_000, 80_000, 100_000, 150_000, memberLimits().askAt, 200_000, 300_000, 500_000, 1_000_000];
 export const MAX_AGE_DAYS = 30;
 const DAY_MS = 86_400_000;
 /** Reply ids the cursor keeps per file, so a reply whose lines span two scans counts once. */
@@ -50,11 +51,6 @@ export function ctxBucket(tokens) {
 export const slotOf = (ms) => { const d = new Date(ms); return d.getHours() * 6 + Math.floor(d.getMinutes() / 10); };
 
 const n = (v) => { const x = Math.round(Number(v) || 0); return Number.isFinite(x) ? Math.max(0, x) : 0; };
-const timeOf = (ts, fallback) => {
-  if (typeof ts === "number") return ts > 1e10 ? ts : ts * 1000;
-  const t = Date.parse(String(ts ?? ""));
-  return Number.isFinite(t) ? t : fallback;
-};
 const zeroTokens = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 });
 const emptyCount = () => ({ tokens: zeroTokens(), cost: 0, slots: [], replies: 0, ctx: {} });
 const dashed = (tree) => path.basename(transcriptDir(tree, ""));
@@ -80,30 +76,7 @@ export function claudeReply(line, fallbackMs) {
   };
 }
 
-/** A Codex line: { meta: { session, cwd, model } } for session_meta, { model } for turn_context, { reply, total } for a
- *  token_count with a last turn (`total`: its total_token_usage, to tell a repeated event), else null. */
-export function codexEvent(line, fallbackMs) {
-  const kind = line.includes('"session_meta"') ? "session_meta" : line.includes('"turn_context"') ? "turn_context" : line.includes('"token_count"') ? "token_count" : null;
-  if (!kind) return null;
-  let e; try { e = JSON.parse(line); } catch { return null; }
-  if (kind === "session_meta" && e?.type === "session_meta") {
-    const p = e.payload ?? {};
-    return { meta: { session: p.id ? String(p.id) : null, cwd: typeof p.cwd === "string" ? p.cwd : null, model: p.model ? String(p.model) : null } };
-  }
-  if (kind === "turn_context" && e?.type === "turn_context") return e.payload?.model ? { model: String(e.payload.model) } : null;
-  let p = e?.payload ?? e;
-  if (e?.type === "response_item" && p && typeof p === "object") p = p.payload ?? p;
-  if (!p || typeof p !== "object" || p.type !== "token_count") return null;
-  const u = p.info?.last_token_usage;
-  if (!u || typeof u !== "object") return null;
-  const read = n(u.cached_input_tokens), write = n(u.cache_write_input_tokens);
-  const tokens = { input: Math.max(0, n(u.input_tokens) - read - write), output: n(u.output_tokens), cacheRead: read, cacheWrite5m: write, cacheWrite1h: 0 };
-  if (tokens.input + tokens.output + read + write <= 0) return null;
-  return {
-    reply: { id: "", ms: timeOf(e.timestamp, fallbackMs), tokens, cost: null, ctx: n(u.input_tokens) },
-    total: p.info.total_token_usage ? JSON.stringify(p.info.total_token_usage) : null,
-  };
-}
+export { codexEvent };
 
 /** An agy transcript line's reply (PLANNER_RESPONSE), or null. Its input_tokens leave the cache reads out. */
 export function geminiReply(line, fallbackMs) {
@@ -193,7 +166,7 @@ export function rowsScanner({ projects = [], m = machine(), dir = usageDaysDir()
   const claudeRoot = m.path.join(claudeDir(m), "projects");
   const sources = [
     { agent: "claude", roots: [claudeRoot] },
-    { agent: "codex", roots: [m.path.join(codexHome(m), "sessions"), m.path.join(codexHome(m), "archived_sessions")] },
+    { agent: "codex", roots: null },
     { agent: "gemini", roots: [agyBrain(m)], only: "transcript_full.jsonl" },
   ];
   const cursorFile = path.join(dir, "cursor.json");
@@ -220,7 +193,10 @@ export function rowsScanner({ projects = [], m = machine(), dir = usageDaysDir()
       if (sub) f.sub = true;
       f.folder = rel[0];
     } else if (agent === "gemini") f.session = rel[0];
-    else f.session = rel.at(-1).replace(/\.jsonl$/, ""); // until its session_meta says
+    else {
+      f.session = rel.at(-1).replace(/\.jsonl$/, ""); // until its session_meta says
+      f.events = {};
+    }
     return f;
   }
 
@@ -262,9 +238,10 @@ export function rowsScanner({ projects = [], m = machine(), dir = usageDaysDir()
           Object.assign(f, ctx.codexOwner(e.meta.cwd));
         } else if (e.model) f.model = e.model;
         else if (e.reply) {
-          if (e.total && e.total === f.total) return; // the same turn's event again: no new tokens
-          f.total = e.total;
-          add(e.reply, f.model);
+          const { id, ms, tokens } = e.reply;
+          if (f.events[id]?.[0] <= ms) return;
+          f.events[id] = [ms, f.model, tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite5m];
+          gained.add(`${localDate(ms)}\t${f.model ?? MODEL_NONE}`);
         }
       } else {
         const r = geminiReply(l, st.mtimeMs);
@@ -303,7 +280,8 @@ export function rowsScanner({ projects = [], m = machine(), dir = usageDaysDir()
       };
       for (const src of sources) {
         const found = [];
-        for (const root of src.roots) for (const file of await jsonlFiles(root, src.only)) found.push([root, file]);
+        const roots = src.roots ?? await codexRoots(m, list.map(p => stateOf(p.name)));
+        for (const root of roots) for (const file of await jsonlFiles(root, src.only)) found.push([root, file]);
         // a session's own transcript before its sub-agents', so they find its owner and card
         found.sort((a, b) => (isSub(a[1]) - isSub(b[1])) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
         for (const [root, file] of found) {
@@ -311,14 +289,17 @@ export function rowsScanner({ projects = [], m = machine(), dir = usageDaysDir()
           let f = files[file];
           if (!f && st.mtimeMs < cutoff) continue;
           live.add(file);
-          if (f && f.size === st.size && f.mtime === st.mtimeMs) continue;
+          // Pre-T671 cursors only have a last total. Rebuild their event keys once.
+          const migrate = f?.agent === "codex" && !f.events;
+          if (f && !migrate && f.size === st.size && f.mtime === st.mtimeMs) continue;
           const before = f ? structuredClone(f) : null;
           if (!f) f = create(src.agent, root, file);
           if (f.agent === "claude") Object.assign(f, claudeOwner(f.folder, list));
           const ownerWas = before ? ownerKey(before) : null;
-          if (before && st.size < f.offset) {
-            // shrunk: its counts come out of its rows, then it's read again from the start
+          if (before && (migrate || st.size < f.offset)) {
+            // shrunk or migrating: its counts come out of its rows, then it's read again from the start
             touch(f, allKeys(f));
+            if (f.agent === "codex") f.events = {};
             Object.assign(f, { offset: 0, recent: [], counts: {}, total: undefined, handed: undefined });
           }
           let gained;
@@ -355,6 +336,28 @@ export function rowsScanner({ projects = [], m = machine(), dir = usageDaysDir()
       // the rows each touched (session, day, model) now sums to
       const byS = new Map();
       for (const f of Object.values(files)) { const k = sessionKey(f); (byS.get(k) ?? byS.set(k, []).get(k)).push(f); }
+      // A resumed file can overlap an archive only in part. Rebuild just the
+      // affected session from its compact cursor entries, keeping the earliest
+      // copy of each event even if a later replay used a different model/day.
+      for (const [sk, group] of byS) {
+        if (group[0].agent !== "codex" || !touched.has(sk)) continue;
+        const unique = new Map();
+        for (const f of group) {
+          if (!f.events) continue; // unreadable legacy file
+          touch(f, allKeys(f));
+          f.counts = {};
+          for (const [id, event] of Object.entries(f.events)) {
+            if (!unique.has(id) || event[0] < unique.get(id).event[0]) unique.set(id, { f, event });
+          }
+        }
+        for (const { f, event } of unique.values()) {
+          const [ms, model, input, output, cacheRead, cacheWrite5m] = event;
+          const day = localDate(ms), key = model ?? MODEL_NONE;
+          const c = ((f.counts[day] ??= {})[key] ??= emptyCount());
+          addCount(c, { ms, tokens: { input, output, cacheRead, cacheWrite5m }, cost: null, ctx: input + cacheRead + cacheWrite5m });
+        }
+        for (const f of group) touch(f, allKeys(f));
+      }
       const byDay = new Map(); // day → Map(row key → row | null)
       for (const [sk, keys] of touched) {
         const [agent, session] = sk.split("\t");

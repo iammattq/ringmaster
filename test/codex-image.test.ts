@@ -81,6 +81,12 @@ function refused(r: ReturnType<typeof codex>, says: string, before = 0) {
 }
 
 describe("a card that isn't image work runs as before", () => {
+  it("refuses --full-auto before spending but passes other flags and literal prompts through", () => {
+    refused(codex(["T6", "--", "--json", "--full-auto", "explore"]), "--full-auto isn't a codex exec flag ringmaster codex knows (-c, --config");
+    expect(codex(["T6", "--", "--other", "--", "--full-auto"]).status).toBe(0);
+    expect(argsLog().trim().split("\n").slice(-3)).toEqual(["--other", "--", "--full-auto"]);
+  });
+
   it("passes its args through untouched, records no image, and refuses the image flags as unknown", () => {
     const r = codex(["T6", "--", "explore", "three layouts"]);
     expect(r.status).toBe(0);
@@ -177,6 +183,9 @@ describe("refusals before the budget is taken", () => {
 
   it("an invalid codex exec invocation: -i, an unknown flag, a prompt after --, a flag without its value", () => {
     refused(img("out/a.png", [], ["-i", "x.png"]), "attached by ringmaster codex itself");
+    const removed = img("out/a.png", [], ["--full-auto"]);
+    refused(removed, "--full-auto isn't a codex exec flag ringmaster codex knows (-c, --config");
+    expect(removed.stderr.match(/--full-auto/g)).toHaveLength(1);
     refused(img("out/a.png", [], ["--imgae", "x.png"]), "--imgae isn't a codex exec flag");
     refused(img("out/a.png", [], ["draw", "it"]), "the prompt goes in --prompt-file");
     refused(img("out/a.png", [], ["-m"]), "-m needs a value");

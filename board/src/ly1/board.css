@@ -754,3 +754,11 @@ html.dark .rmb .rm-ring-loader { color: #f5e9cf; }
    (ui-react Button.tsx, reported for levain's GAPS.md), so cards, the stack's Show all and levain Buttons drew none. */
 .rmb .card:focus-visible, .rmb .stack-toggle:focus-visible, .rmb button[style*="box-shadow"]:focus-visible {
   outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+
+.rmb .landing-timer { flex: 1; min-width: 0; display: grid; gap: 4px; padding-bottom: 4px; font-variant-numeric: tabular-nums; }
+.rmb .landing-timer > span:first-child { text-wrap: balance; }
+html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(--color-border-emphasis); }
+.rmb .landing-timer strong { color: var(--color-text-primary); }
+@media (prefers-reduced-motion: reduce) {
+  .rmb .landing-timer * { transition: none !important; animation: none !important; }
+}

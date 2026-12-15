@@ -3,6 +3,8 @@
 // The PM is never in the delivery path; it gets one bell line for every note (a plain note in its digest, a scope change
 // or a note on work in its review ringing).
 //
+//   Codex     a live launcher queues a targeted note. The matching hook marks it sent, including after a PC job.
+//             An exited worker takes held notes on an explicit resume of the recorded thread.
 //   working   its Claude runs mid-turn on this card: `ringmaster reply <member> <note>`, its hook shows it on its next
 //             tool call; the note is `sent`
 //   idle      its Claude runs, between turns: the note is `held` (a reply would wake it through its mailbox within ~3 s,
@@ -16,11 +18,13 @@
 // it is mid-turn from Claude Code's own status in that session file ("idle" between turns; "busy", "shell" or any other mid-turn; T348's), else
 // from its transcript: a turn ends with a `turn_duration` line (or an interrupt).
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLAUDE_PROJECTS, stateFor } from "./paths.mjs";
 import { readJson } from "./queue-lib.mjs";
+import { supersededAts } from "./stop-relay.mjs";
 import { inTree, liveSessions } from "./sessions.mjs";
 import { proc } from "./proc.mjs";
 import { PRICES } from "./stats.mjs";
@@ -120,16 +124,33 @@ export function running(p, name, tree, sessions = liveSessions()) {
     const st = here.map(s => s.status).filter(x => typeof x === "string");
     return { alive: true, ...(st.some(x => x !== "idle") ? { status: "working" } : st.includes("idle") ? { status: "idle" } : {}) };
   }
-  return { alive: slotRuns(p, name) };
+  return { alive: !!slotPid(p, name) };
 }
-function slotRuns(p, name) {
+function slotPid(p, name) {
   const slots = path.join(stateFor(p.name), "slots");
   const s = readJson(path.join(slots, `${name}.state.json`), null);
   if (!s?.loop || proc.start(s.loop) !== String(s.start)) return false;
   let pid, start;
   try { [pid, start] = fs.readFileSync(path.join(slots, `${name}.pid`), "utf8").trim().split(/\s+/); } catch { return false; }
   const now = Number(pid) ? proc.start(Number(pid)) : null;
-  return !!now && (start === undefined || now === start);
+  return now && (start === undefined || now === start) ? pid : null;
+}
+
+/** A Codex launcher owns the slot across PC jobs. Its child turn id changes on resume,
+ *  but the launcher pid, assignment and thread must still agree. A fresh assignment's
+ *  sid is a placeholder until Codex reports the actual conversation. */
+export function codexSlot(p, name, rec, tree) {
+  if (rec?.agent !== "codex" || !rec.session) return null;
+  const root = stateFor(p.name), pid = slotPid(p, name);
+  const a = readJson(path.join(root, "slots", name + ".run.json"), null);
+  const beat = readJson(path.join(root, "codex", name + ".json"), null);
+  // The launcher can record thread.started before the first hook writes its heartbeat.
+  const starting = rec.run?.startsWith(pid + "-") && !beat?.run?.startsWith(pid + "-");
+  if (!pid || !a?.at || a.cwd !== tree || a.branch !== rec.branch || a.env?.RINGMASTER_PROJECT !== p.project ||
+      !a.cmd?.[1]?.endsWith("/codex-member.mjs") || (!starting && (beat?.conversation !== rec.session || !beat.run?.startsWith(pid + "-")))) return null;
+  const resume = a.cmd.indexOf("--conversation");
+  if (resume >= 0 && (a.cmd[resume + 1] !== rec.session || a.sid !== rec.session)) return null;
+  return { assignment: a.at, launcher: pid, turn: starting ? rec.run : beat.run, resume: resume >= 0 };
 }
 
 /** A branch's commit read from the project's git folder (loose ref, else packed-refs), or "" when it can't be read. */
@@ -158,7 +179,24 @@ function branchAtGit(p, branch, git) {
 }
 
 /** A card's held notes (sent to no one yet), oldest first. */
-export const heldNotes = (p, id) => thread(p, id).filter(l => l.from === "note" && l.status === "held");
+export function heldNotes(p, id, { readOnly = false } = {}) {
+  const held = pendingNotes(p, id, { readOnly });
+  if (!held.length) return [];
+  const where = placeOf(p, id)?.where;
+  return where === "finished" || where === "closed" ? [] : held;
+}
+
+/** Finishing or closing a card ends delivery. Keep the designer's words on the card and explain why. */
+export function dropMergedNotes(p, id, where = "finished") {
+  if (!CARD_ID.test(id) || !thread(p, id).some(l => l.from === "note" && l.status === "held")) return;
+  let dropped = false;
+  updateLines(p, id, line => {
+    if (line.from !== "note" || line.status !== "held") return line;
+    dropped = true;
+    return { ...line, status: "card" };
+  });
+  if (dropped) appendLine(p, id, { at: new Date().toISOString(), from: "host", text: `This card ${where}. Its held notes stayed on the card and won’t be sent to the builder.` });
+}
 
 /**
  * The card's builder and its state (T452 step 2): { member, branch, state, onCard, reviewing, price, held, priced? }.
@@ -169,17 +207,26 @@ export const heldNotes = (p, id) => thread(p, id).filter(l => l.from === "note" 
  * `deps`: { running (→ { alive, status? }), git, projects, now } for the tests.
  */
 export function memberState(p, id, deps = {}) {
-  const held = heldNotes(p, id).length;
+  const held = heldNotes(p, id, deps).length;
   const m = memberOf(p, id);
   if (!m) return { member: null, branch: null, state: "none", onCard: false, reviewing: false, price: null, held };
   const projects = deps.projects ?? CLAUDE_PROJECTS;
   const reg = readJson(path.join(stateFor(p.name), "sessions.json"), {}) ?? {};
-  const onCard = reg.last?.[m.name]?.branch === m.branch;
+  const last = reg.last?.[m.name];
+  const rec = last?.branch === m.branch ? last : reg.history?.[m.name]?.find(r => r.branch === m.branch);
+  const onCard = last?.branch === m.branch && last.session === m.session;
   const tree = m.tree || path.join(p.team, m.name);
   const on = jsonLines(path.join(p.data, "inbox", `${m.name}.jsonl`)).filter(l => l.branch === m.branch && (l.kind === "done" || (l.kind === "answer" && l.back && !l.notice)));
   const where = branchAt(p, m.branch, deps.git);
   const merged = where === "gone" || (where === "in main" && on.some(l => l.kind === "done"));
   const reviewing = !merged && on.at(-1)?.kind === "done";
+  if (!merged && rec?.agent === "codex") {
+    const slot = onCard && codexSlot(p, m.name, rec, tree);
+    const busy = slot || slotPid(p, m.name) || fs.existsSync(path.join(stateFor(p.name), "slots", m.name + ".json"));
+    const state = slot ? "working" : busy ? "idle" : "exited";
+    return { member: m.name, branch: m.branch, state, onCard: onCard && (!busy || !!slot), reviewing, price: null, held,
+      codex: { project: p.project, branch: m.branch, session: m.session, assignment: slot?.assignment, launcher: slot?.launcher } };
+  }
   const run = merged ? { alive: false } : (deps.running ?? running)(p, m.name, tree);
   const live = run.alive ? newestTranscript(tree, projects) : "";
   const state = merged ? "none" : !run.alive ? "exited" : run.status ?? (turnOpen(live) ? "working" : "idle");
@@ -199,7 +246,7 @@ export function withBuilders(p, chats, deps = {}) {
   for (const [id, c] of Object.entries(chats)) {
     try {
       const where = placeOf(p, id)?.where;
-      if (where === "finished" || where === "closed") { out[id] = { ...c, member: memberOf(p, id)?.name ?? null, state: "none", onCard: false, price: null, held: heldNotes(p, id).length }; continue; }
+      if (where === "finished" || where === "closed") { out[id] = { ...c, member: memberOf(p, id)?.name ?? null, state: "none", onCard: false, price: null, held: 0 }; continue; }
       const s = memberState(p, id, { ...deps, running: run });
       out[id] = { ...c, member: s.member, state: s.state, onCard: s.onCard, price: s.price, held: s.held, ...(s.reviewing ? { reviewing: true } : {}) };
     } catch { out[id] = c; }
@@ -209,7 +256,7 @@ export function withBuilders(p, chats, deps = {}) {
 
 /** `node core/reply.mjs …` in the project, as the PM would run it: { ok, out }. */
 export function runReply(p, args) {
-  const r = spawnSync(process.execPath, [path.join(HERE, "reply.mjs"), ...args], { cwd: p.project, encoding: "utf8", timeout: 60_000, env: { ...process.env, RINGMASTER_PROJECT: p.project } });
+  const r = spawnSync(process.execPath, [path.join(HERE, "reply.mjs"), ...args], { cwd: p.project, encoding: "utf8", timeout: 60_000, env: { ...process.env, RINGMASTER_PROJECT: p.project, RINGMASTER_STATE: stateFor(p.name) } });
   return { ok: r.status === 0, out: String(r.stderr || r.stdout || r.error?.message || "").trim() };
 }
 
@@ -222,7 +269,72 @@ export const forMember = (id, notes) => notes.length === 1
 export function markSent(p, id, ats, via, at = new Date().toISOString()) {
   const want = new Set(ats);
   if (!want.size) return;
-  updateLines(p, id, l => l.from === "note" && l.status === "held" && want.has(l.at) ? { ...l, status: "sent", deliveredAt: at, via } : l);
+  updateLines(p, id, l => l.from === "note" && l.status === "held" && !l.target && want.has(l.at) ? { ...l, status: "sent", deliveredAt: at, via } : l);
+}
+
+const stoppedTargets = (lines, voided) => lines.filter(l => voided.has(l?.at))
+  .flatMap(l => [l?.target, ...(l?.targets ?? [])]).filter(t => t?.key);
+
+// A worker can exit before its hook sees the stop. Reconcile before counting or waking, too.
+function pendingNotes(p, id, { stopped, member, readOnly = false } = {}) {
+  const held = n => n.from === "note" && n.status === "held";
+  const notes = thread(p, id).filter(held);
+  const cache = new Map();
+  const cancelled = notes.filter(n => {
+    const t = n.target;
+    if (!t?.key || t.project !== p.project || !n.member || (member && n.member !== member)) return false;
+    const key = JSON.stringify([n.member, t.branch]);
+    if (!stopped && !cache.has(key)) {
+      const lines = jsonLines(path.join(p.inbox, n.member + ".jsonl"));
+      cache.set(key, stoppedTargets(lines, supersededAts(lines, t.branch)));
+    }
+    return (stopped ?? cache.get(key)).some(s => s.key === t.key && s.project === p.project &&
+      s.id === id && s.branch === t.branch && s.session === t.session);
+  });
+  if (!cancelled.length) return notes;
+  const keys = new Set(cancelled.map(n => n.target.key));
+  if (readOnly) return notes.filter(n => !keys.has(n.target?.key));
+  return updateLines(p, id, n => held(n) && keys.has(n.target?.key) ? { ...n, status: "cancelled" } : n).filter(held);
+}
+
+/** Targeted notes have their own receipt, independent of the inbox cursor.
+ *  The card lock serializes competing hooks. An explicit resume can pick up
+ *  missed notes only for the same recorded thread and branch. */
+export function takeCodexNotes(p, name, branch, session, turn, lines, voided) {
+  const root = stateFor(p.name);
+  const reg = readJson(path.join(root, "sessions.json"), {});
+  const rec = reg?.last?.[name];
+  if (!session || !branch || rec?.branch !== branch || rec.session !== session) return [];
+  const tree = reg.members?.find(m => m.name === name)?.tree || path.join(p.team, name);
+  const slot = codexSlot(p, name, rec, tree);
+  if (!slot || slot.turn !== turn) return [];
+  const finish = readJson(path.join(root, "codex", name + ".finish.json"), null);
+  if (finish?.run === turn) return [];
+  const stopped = stoppedTargets(lines, voided);
+  const cancelled = new Set(stopped.map(t => t.key));
+  const here = stopped.filter(t => t.project === p.project && t.branch === branch && t.session === session);
+  for (const id of new Set(here.map(t => t.id))) if (CARD_ID.test(id)) pendingNotes(p, id, { stopped: here, member: name });
+  const out = [];
+  for (const l of lines) {
+    if (l?.kind !== "answer" || l.branch !== branch || voided.has(l.at)) continue;
+    const targets = l.target ? [l.target] : slot.resume && Array.isArray(l.targets) ? l.targets : [];
+    for (const t of targets) {
+      if (!t?.key || cancelled.has(t.key) || !CARD_ID.test(t.id) || t.project !== p.project || t.branch !== branch || t.session !== session ||
+          (l.target && !slot.resume && (t.assignment !== slot.assignment || t.launcher !== slot.launcher))) continue;
+      const matches = n => n.from === "note" && n.status === "held" && n.member === name && n.target?.key === t.key &&
+        n.target.session === session && n.target.branch === branch && n.target.project === p.project;
+      if (!heldNotes(p, t.id).some(matches)) continue;
+      const m = memberOf(p, t.id);
+      if (m?.name !== name || m.session !== session || m.branch !== branch) continue;
+      updateLines(p, t.id, n => {
+        if (!matches(n)) return n;
+        out.push(forMember(t.id, [n]));
+        return { ...n, status: "sent", via: l.wake ? "wake" : l.back ? "back" : "send",
+          deliveredAt: new Date().toISOString(), acknowledgedBy: { assignment: slot.assignment, turn, session } };
+      });
+    }
+  }
+  return out;
 }
 
 /** The scope of the note being sent: the action's own, else the newest host draft's when it comes after the last note. */
@@ -247,6 +359,19 @@ export function sendNote(p, id, text, { scope: given, ring = () => {}, reply = (
   const scope = scopeFor(p, id, given);
   const s = state;
   const status = s.reviewing ? "pm" : s.state === "none" ? "card" : s.state === "working" && s.onCard ? "sent" : "held";
+  // A write to the inbox is only a pending delivery. Keep the visible held mark
+  // until the matching hook takes it, even if the worker exits during the write.
+  if (s.codex && (status === "sent" || status === "held")) {
+    const target = { ...s.codex, id, key: randomUUID() };
+    appendLine(p, id, { at: now, from: "note", text: words, scope, status: "held", member: s.member, target });
+    if (status === "sent") {
+      const line = { at: now, kind: "answer", cardNote: true, branch: s.branch, target, text: forMember(id, [{ text: words, scope }]) };
+      fs.mkdirSync(p.inbox, { recursive: true });
+      fs.appendFileSync(path.join(p.inbox, s.member + ".jsonl"), JSON.stringify(line) + "\n");
+    }
+    ring(bellLine(id, s.member, words, scope, "held"));
+    return "";
+  }
   if (status === "sent") {
     const r = reply(["--card-note", s.member, "--", forMember(id, [{ text: words, scope }])]);
     if (!r.ok) return `The note didn't reach ${s.member}: ${r.out || "ringmaster reply failed"}`;
@@ -272,10 +397,17 @@ export function wakeNotes(p, id, { reply = (args) => runReply(p, args), state, n
   state ??= memberState(p, id);
   const why = wakeRefusal(id, state);
   if (why) return why;
-  const notes = heldNotes(p, id);
-  const r = reply(["--wake", "--branch", state.branch, state.member, "--", forMember(id, notes)]);
+  const held = heldNotes(p, id);
+  if (!held.length) return `${id} has no held notes to send`;
+  const notes = held.filter(n => !n.target || (state.codex && n.target.project === p.project &&
+    n.target.session === state.codex.session && n.target.branch === state.branch && n.member === state.member));
+  if (!notes.length) return "The held notes belong to another conversation";
+  if (state.codex && (!state.onCard || state.state !== "exited")) return "The notes are waiting for the current Codex run";
+  const target = notes.find(n => n.target)?.target;
+  const r = reply(["--wake", "--branch", state.branch, state.member, "--",
+    target ? `pending-note ${id} ${target.key}` : forMember(id, notes)]);
   if (!r.ok) return `${state.member} wasn't woken: ${r.out || "ringmaster reply --wake failed"}`;
-  markSent(p, id, notes.map(n => n.at), "wake", now);
+  markSent(p, id, notes.filter(n => !n.target).map(n => n.at), "wake", now);
   return "";
 }
 
