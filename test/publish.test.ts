@@ -392,6 +392,19 @@ describe("release publish (T304)", () => {
     expect(ghLog()).not.toContain("release create");
   });
 
+  it("replaces older public watches and preserves newer records through publication", () => {
+    put(src + "/.ringmaster/config.json", JSON.stringify({ name: "proj", publicRepo: bare, publicAuthor: `pubname <${AUTHOR.email}>` }));
+    const file = dir + "/state/publishing.json";
+    const later = { repo: bare, pr: 27, required: REQUIRED };
+    put(file, JSON.stringify({ "v0.1.0": { repo: bare, pr: 25 }, "v0.10.0": later }));
+    const publishVersion = () => execFileSync("node", [ROOT + "/core/release.mjs", "publish", "v0.2.0"], { cwd: src, encoding: "utf8", env: env() });
+    publishVersion();
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ "v0.2.0": expect.objectContaining({ pr: 1 }), "v0.10.0": later });
+    checks(1, GREEN);
+    publishVersion();
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ "v0.10.0": later });
+  });
+
   it("the CLI: notes from the tag, names from the machine config, author from the config; a hit exits 2", () => {
     put(src + "/.ringmaster/config.json", JSON.stringify({ name: "proj", publicRepo: bare, publicAuthor: `pubname <${AUTHOR.email}>` }));
     // (not src itself: every push's check, T306, would refuse the publish commit's own title, "proj v0.3.0", as it names a
@@ -424,8 +437,13 @@ describe("release publish (T304)", () => {
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("failed: Test suite https://x/run/9");
     expect(r.stderr).toContain("v0.3.0 not published: PR #1's checks failed (Test suite; https://github.com/o/n/pull/1). Nothing merged or tagged");
-    // told here, so it leaves the check-in's watch: it never rings
-    expect(fs.existsSync(dir + "/state/publishing.json")).toBe(false);
+    // The failure reported by the CLI is quiet, but the next job still rings.
+    expect(watch()["v0.3.0"]).toMatchObject({ pr: 1, required: REQUIRED, reported: { state: "fail" } });
+    const ring = () => execFileSync("node", [ROOT + "/core/checkin.mjs", "--ring"], { cwd: src, encoding: "utf8", env: env() });
+    expect(ring()).not.toContain("PR #1's checks failed");
+    checks(1, [{ name: "Test suite", bucket: "fail", link: "https://x/run/10" }]);
+    expect(ring()).toContain("PR #1's checks failed");
+    expect(ring()).not.toContain("PR #1's checks failed");
     // green (its checks run again): merged, tagged, released; no longer watched
     checks(1, GREEN);
     r = cli("v0.3.0", "--finish");
@@ -583,14 +601,15 @@ describe("the check-in on a release PR (T309)", () => {
     expect(checkin("--ring")).toBe("");
     checks(1, GREEN);
     expect(checkin("--ring")).toBe("");
-    // a failed one rings once, then leaves the watch: it never rings again, whatever gh says next
+    // A failure stays watched across a GitHub error until the retry passes.
     put(state + "/publishing.json", JSON.stringify({ "v0.3.0": { repo: bare, pr: 2, url: "https://github.com/o/n/pull/2", at: "2026-11-28T00:00:00Z" } }));
     checks(2, [{ name: "Test suite", bucket: "fail" }, { name: "Private-data scan", bucket: "pass" }]);
     expect(checkin("--ring")).toBe("release v0.3.0: PR #2's checks failed (Test suite; https://github.com/o/n/pull/2): nothing merged or tagged; tell the designer\nringmaster guide release");
-    expect(fs.existsSync(state + "/publishing.json")).toBe(false);
+    expect(fs.existsSync(state + "/publishing.json")).toBe(true);
     put(dir + "/checks/2.json", "broken");
     expect(checkin("--ring")).toBe("");
     checks(2, GREEN);
+    expect(checkin("--ring")).toContain("PR #2's checks passed");
     expect(checkin("--ring")).toBe("");
     // a failed Mac install (T398) is named the same way, with the PR's link (its page links the run)
     put(state + "/publishing.json", JSON.stringify({ "v0.4.0": { repo: bare, pr: 3, url: "https://github.com/o/n/pull/3", at: "2026-12-01T00:00:00Z" } }));

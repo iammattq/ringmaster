@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CORE, dir, env, repo, state, write } from "./helpers/harness";
-import { doorbellStatus, updateLive } from "../core/doorbell-check.mjs";
+import { codexPmRelease, doorbellStatus, updateLive } from "../core/doorbell-check.mjs";
 
 const H = () => dir + "/h";
 function release(hash: string, register: string) {
@@ -52,6 +52,27 @@ describe("doorbellStatus", () => {
     // a checkout's doorbell (no version) is never behind
     write(state + "/doorbell.json", { version: null, at: "x" });
     expect(doorbellStatus(state, H()).behind).toBe(false);
+  });
+});
+
+describe("codexPmRelease", () => {
+  it("requires the same live launcher and installed script on Linux and macOS", () => {
+    const harness = dir + "/installed harness";
+    fs.mkdirSync(harness);
+    const script = fs.realpathSync(harness) + "/releases/abc123/core/pm-codex.mjs";
+    const pm = { harness: "codex", pid: 42, start: "123" };
+    const live = { start: pm.start, state: "S", args: `/usr/bin/node ${script} run model` };
+    const release = (p: object | null) => codexPmRelease(pm, () => p, harness);
+    expect(release(live)).toBe("abc123");
+    expect(release({ ...live, argv: ["node", script, "run"] })).toBe("abc123");
+    expect(release({ ...live, start: "456" })).toBeNull();
+    expect(release({ ...live, state: "Z" })).toBeNull();
+    expect(release(null)).toBeNull();
+    expect(release({ ...live, argv: ["node", script, "hook"] })).toBeNull();
+    expect(release({ ...live, args: "echo " + live.args })).toBeNull();
+    expect(release({ ...live, args: live.args.replace("installed harness", "other") })).toBeNull();
+    expect(codexPmRelease({ ...pm, start: null }, () => live, harness)).toBeNull();
+    expect(codexPmRelease({ ...pm, harness: "agy" }, () => live, harness)).toBeNull();
   });
 });
 

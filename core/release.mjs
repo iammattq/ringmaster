@@ -1067,10 +1067,19 @@ async function main() {
     // publish waits for (T398: the Mac install's too), so the check-in never rings "passed" before publish would merge
     if (!dry) {
       const watch = `${STATE}/publishing.json`, open = readJson(watch, {}) ?? {};
-      // a failed PR leaves the watch: its outcome is told here, and the check-in never rings it again (the next version's
-      // publish closes it)
-      if (r.stage === "published" || r.stage === "failed") delete open[v]; else if (r.pr?.number) open[v] = { repo, pr: r.pr.number, url: r.pr.url, at: open[v]?.at ?? new Date().toISOString(), required: pub.releaseRequired(p.project, v) };
-      for (const d of r.did) { const m = /^closed (v\S+)'s release PR/.exec(d); if (m) delete open[m[1]]; }
+      // A replacement can already be open when publish resumes. Retire older
+      // versions even if this invocation didn't close their PRs itself.
+      for (const [tag, record] of Object.entries(open)) {
+        if (record.repo === repo && pub.newer(v, tag)) delete open[tag];
+      }
+      if (r.stage === "published") delete open[v];
+      else if (r.pr?.number) {
+        const at = new Date().toISOString();
+        const record = { repo, pr: r.pr.number, url: r.pr.url, at: open[v]?.at ?? at, required: pub.releaseRequired(p.project, v) };
+        // The CLI already told the PM this result. Use it once as the baseline for retries.
+        if (r.checks) record.reported = { ...pub.publicResult(r.checks), at };
+        open[v] = record;
+      }
       if (Object.keys(open).length) writeJson(watch, open); else fs.rmSync(watch, { force: true });
     }
     if (r.stage === "opened") console.log(`${v}: its checks run on GitHub now; the check-in tells you when they finish, then \`ringmaster release publish ${v} --finish\` merges, tags and releases it`);

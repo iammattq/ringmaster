@@ -212,6 +212,14 @@ export function prChecks(gh, repo, pr, required = REQUIRED, ms = 30000, options)
   return checksState(list, required);
 }
 
+// A rerun can finish between polls. GitHub gives the new job a different link,
+// even under the same workflow run. Row order is not part of the result.
+export function publicResult(checks) {
+  const failed = checks.failed.map(f => f.name).sort();
+  const jobs = checks.failed.map(f => JSON.stringify([f.name, f.link])).sort();
+  return { state: checks.state, failed, jobs };
+}
+
 /** prChecks's verdict on gh's list (T486). A name can have more than one run: "Private-data scan" runs from main's own
  *  workflow (pull_request_target) and from the PR's release-check.yml (which the PR can edit), and "Test suite" is the
  *  PC's status beside a skipped job. A required name passes only when every run of it that ran passed, and at least one

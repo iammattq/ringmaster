@@ -1,9 +1,11 @@
 // T124: ringmaster sync keeps the five newest releases and every release a PM's doorbell runs (its doorbell.json).
 // Removing that folder unloaded the doorbell mid-session ("hooks.json changed — names no hooks module now", 11:05:44).
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { BIN, CORE, dir, env, repo, state, write } from "./helpers/harness";
+import { proc } from "../core/proc.mjs";
 
 /** Six releases older than any sync, oldest first: a0 is the oldest. */
 const OLD = ["a0a0a0a0a0", "a1a1a1a1a1", "a2a2a2a2a2", "a3a3a3a3a3", "a4a4a4a4a4", "a5a5a5a5a5"];
@@ -36,7 +38,50 @@ describe("doorbellsInUse", () => {
 
 describe("ringmaster sync: the prune", () => {
   // sync runs it after the swap, inside its lock; `ringmaster __prune` runs it alone, so this test needs no whole sync
-  const prune = () => spawnSync(BIN, ["__prune"], { env: env(), encoding: "utf8" });
+  const prune = () => spawnSync(BIN, ["__prune"], { env: env({ RINGMASTER_STATE_ROOT: dir + "/states" }), encoding: "utf8" });
+
+  it("keeps the absolute Codex hook until the last PM using it exits", async () => {
+    const other = dir + "/other", second = dir + "/states/other";
+    write(other + "/.ringmaster/config.json", { name: "other" });
+    write(dir + "/machine.json", { projects: [repo, other] });
+    // bin/ringmaster resolves current before exec, including any symlinks in the temp path.
+    const hook = `${fs.realpathSync(dir)}/h/releases/${OLD[0]}/core/pm-codex.mjs`;
+    const source = 'if (process.argv[2] === "run") setTimeout(() => {}, 60000);\n';
+    write(hook, source);
+    oldReleases(); // set the directory times after creating core/
+    fs.symlinkSync("releases/" + OLD[5], dir + "/h/current");
+    const launch = (cwd: string) => spawn("node", [hook, "run"], { cwd, env: env(), stdio: "ignore" });
+    const first = launch(repo), idle = launch(other);
+    const stop = async (child: typeof first) => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    };
+    try {
+      await Promise.all([once(first, "spawn"), once(idle, "spawn")]);
+      const record = (pid: number, state: string) => ({ pid, start: proc.start(pid), harness: "codex", state });
+      write(state + "/pm.json", record(first.pid!, "working"));
+      write(state + "/doorbell.json", { live: true, version: OLD[0] });
+      const check = () => {
+        const r = prune();
+        expect(r.status, r.stderr).toBe(0);
+        expect(fs.readFileSync(hook, "utf8")).toBe(source);
+      };
+      check();
+      write(second + "/pm.json", record(idle.pid!, "idle"));
+      // current moved after the launcher resolved its path, before the external doorbell stamped it.
+      write(second + "/doorbell.json", { live: true, version: OLD[5] });
+      check();
+      await stop(first);
+      check();
+      await stop(idle);
+      expect(prune().status).toBe(0);
+      expect(releases().sort()).toEqual(OLD.slice(1));
+    } finally {
+      await Promise.all([stop(first), stop(idle)]);
+    }
+  });
 
   it("keeps a release a doorbell.json names, however old, and removes one nothing names", () => {
     oldReleases();
