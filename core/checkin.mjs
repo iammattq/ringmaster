@@ -47,7 +47,7 @@ import { branchCodes } from "./board/origins.mjs";
 import { leadingCodes } from "./board/progress.mjs";
 import { addRun, isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { blockerDone, finishedCodes, isCapacityHold, outsideReason } from "./tiers.mjs";
-import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChecks } from "./publish.mjs";
+import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChecks, publicResult } from "./publish.mjs";
 import { heldVersion, releaseItem } from "./board/release-item.mjs";
 import { releasesFor } from "./release.mjs";
 import { readPrs, sentBackBranches, GH_CALL_MS, pollChecks, retryUnrun } from "./pr.mjs";
@@ -273,7 +273,7 @@ export function publishing(gh = process.env.RINGMASTER_GH || "gh") {
     let c = { state: "unknown", failed: [] };
     // the checks its publish waits for (T398, stored by release publish); a record from before has none: the two
     try { c = prChecks(gh, r.repo, r.pr, Array.isArray(r.required) ? r.required : undefined, GH_CALL_MS, { macCheck: CONFIG.macCheck }); } catch {}
-    out[v] = { pr: r.pr, url: r.url, state: c.state, failed: c.failed.map(f => f.name) };
+    out[v] = { pr: r.pr, url: r.url, ...publicResult(c), reported: r.reported };
   }
   return out;
 }
@@ -520,12 +520,7 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
   // a held card that can start (T125): once per blocker state, since the line is the state
   for (const [id, line] of Object.entries(b.canStart ?? {})) if (a.canStart?.[id] !== line) out.push(line);
   if (!b.pc.down && a.pc?.down) out.push("pc: answering again");
-  // a release PR's checks finished (T309): once per outcome
-  for (const [v, x] of Object.entries(b.publishing ?? {})) {
-    if (a.publishing?.[v]?.state === x.state) continue;
-    if (x.state === "pass") out.push(`release ${v}: PR #${x.pr}'s checks passed: run \`ringmaster release publish ${v} --finish\` to merge, tag and release it`);
-    if (x.state === "fail") out.push(`release ${v}: PR #${x.pr}'s checks failed (${x.failed.join(", ")}; ${x.url}): nothing merged or tagged; tell the designer`);
-  }
+  out.push(...publicLines(a, b));
   // a merge PR's checks finished (T321): once per outcome on each head (T387: review fixes pushed after a pass, passing
   // again, rang nothing); a snapshot from before T387 has no head, and only its state counts
   for (const [br, x] of Object.entries(b.pulls ?? {})) {
@@ -624,6 +619,23 @@ export function turnBegan(stamp) {
   return Date.parse(stamp?.start) || 0;
 }
 
+function publicLines(a, b) {
+  const out = [];
+  // a release PR's checks finished (T309): once per outcome
+  for (const [v, x] of Object.entries(b.publishing ?? {})) {
+    const prev = a?.publishing?.[v];
+    if (prev?.pr === x.pr && prev.state === x.state) {
+      // Older snapshots only stored names. Learn the links on this poll.
+      if (x.state !== "fail" || (prev.jobs
+        ? JSON.stringify(prev.jobs) === JSON.stringify(x.jobs)
+        : JSON.stringify([...prev.failed].sort()) === JSON.stringify(x.failed))) continue;
+    }
+    if (x.state === "pass") out.push(`release ${v}: PR #${x.pr}'s checks passed: run \`ringmaster release publish ${v} --finish\` to merge, tag and release it`);
+    if (x.state === "fail") out.push(`release ${v}: PR #${x.pr}'s checks failed (${x.failed.join(", ")}; ${x.url}): nothing merged or tagged; tell the designer`);
+  }
+  return out;
+}
+
 /** The check-in: the lines to print, and the snapshot saved when anything changed. With `ring` (the doorbell's timer,
  *  T85) it prints nothing unless the delta rings for something newer than the PM's last turn (T202), and keeps the old
  *  snapshot meanwhile, so the quiet changes come with the next ring; when it rings, a first line names what's new (T362).
@@ -632,34 +644,36 @@ export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
   const a = readJson(FILE(), null);
   watch = [...watch];
   const b = snapshot(now, a?.alerts, watch);
-  // A quiet check must still forget cleared alarms, without consuming any
-  // of the other changes held for the next doorbell.
-  if (a && !watch.length && JSON.stringify(a.alerts ?? {}) !== JSON.stringify(b.alerts)) {
-    writeJson(FILE(), { ...a, alerts: b.alerts });
+  const previous = { ...a?.publishing };
+  for (const [v, x] of Object.entries(b.publishing)) {
+    if (previous[v]?.pr !== x.pr) delete previous[v];
+    if (x.reported && x.reported.at !== previous[v]?.reported?.at) {
+      previous[v] = { ...x, ...x.reported };
+    }
+    // A temporary GitHub error says nothing about the last observed result.
+    if (x.state === "unknown" && previous[v]) b.publishing[v] = previous[v];
   }
-  // gh failing (unknown) says nothing new about a release PR: it keeps the state it had, so the same result never rings
-  // twice (T309)
-  for (const [v, x] of Object.entries(b.publishing ?? {})) if (x.state === "unknown" && a?.publishing?.[v]) b.publishing[v] = a.publishing[v];
   for (const [br, x] of Object.entries(b.pulls ?? {})) if (x.state === "unknown" && a?.pulls?.[br]) b.pulls[br] = a.pulls[br];
   // a finished Mac run (T511) is acted on now, whatever rings, and its line comes first, untimed, so it rings (r1: the
   // first check-in's too)
   if (CONFIG.macCheck !== false) watch = [...settleMac(macRuns(undefined, STATE, now), { now }), ...watch];
   // a worse result (T374) is kept already, so its line is new once: it comes first, untimed, so it rings
+  if (!a) watch.push(...publicLines({ publishing: previous }, b));
   if (!a) { writeJson(FILE(), b); return ring ? (watch.length ? [newLine(watch), ...watch] : []) : [...watch, `first check-in: snapshot saved at ${hhmm(b.at)}; the next one shows what changed`]; }
   const stamps = new Map();
-  const out = [...watch, ...delta(a, b, { rung: readJson(`${STATE}/bell-rung.json`, {}) ?? {}, cleared: [].concat(readJson(`${STATE}/bell-cleared.json`, []) ?? []) }, stamps)];
+  const out = [...watch, ...delta({ ...a, publishing: previous }, b, { rung: readJson(`${STATE}/bell-rung.json`, {}) ?? {}, cleared: [].concat(readJson(`${STATE}/bell-cleared.json`, []) ?? []) }, stamps)];
   const turn = readJson(`${STATE}/pm-turn.json`, {});
   const fresh = ring ? newSince(out, stamps, lastTurn(turn), turnBegan(turn), turn?.heard) : [];
-  if (ring && !fresh.length) return [];
-  if (!out.length) return [`no change since ${hhmm(a.at)}`];
-  writeJson(FILE(), b);
-  // a failed release PR has rung: it leaves the watch (the next version's publish closes it), so it never rings again
-  const failed = Object.keys(b.publishing ?? {}).filter(v => b.publishing[v].state === "fail");
-  if (failed.length) {
-    const watch = `${STATE}/publishing.json`, open = readJson(watch, {}) ?? {};
-    for (const v of failed) delete open[v];
-    if (Object.keys(open).length) writeJson(watch, open); else fs.rmSync(watch, { force: true });
+  if ((ring && !fresh.length) || !out.length) {
+    // Keep pending transitions and cleared alarms even on a quiet poll,
+    // without consuming unrelated changes held for the next doorbell.
+    if (JSON.stringify(a.publishing ?? {}) !== JSON.stringify(b.publishing) ||
+        (!watch.length && JSON.stringify(a.alerts ?? {}) !== JSON.stringify(b.alerts))) {
+      writeJson(FILE(), { ...a, alerts: watch.length ? a.alerts : b.alerts, publishing: b.publishing });
+    }
+    return ring ? [] : [`no change since ${hhmm(a.at)}`];
   }
+  writeJson(FILE(), b);
   if (!ring) return out;
   const hints = [];
   if (fresh.some(l => /^\S+ (done|rebased): |^pr \S+: PR /.test(l))) hints.push("ringmaster guide review");

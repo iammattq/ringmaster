@@ -110,13 +110,32 @@ export function doorbellStatus(stateDir, harness = HARNESS) {
   return { version, current, behind: a && b ? a !== b : true };
 }
 
-/** The releases the doorbells run from (each registered project's <state>/doorbell.json, and this process's own STATE's),
+/** Codex has a live external doorbell but its hooks invoke the launcher's absolute script (T760).
+ *  current can move between bin/ringmaster resolving it and the doorbell stamping its version.
+ *  Match the recorded launcher even while idle, using its start time to exclude reused pids. */
+export function codexPmRelease(pm, info = proc.info, harness = HARNESS) {
+  if (pm?.harness !== "codex" || !Number.isInteger(pm.pid) || pm.pid <= 0 || !pm.start) return null;
+  const p = info(pm.pid);
+  if (!p || p.state === "Z" || p.start !== pm.start) return null;
+  const argv = p.argv;
+  // Linux exposes individual arguments. On macOS ps supplies one line, including spaces in the harness path.
+  const script = argv?.length
+    ? (path.basename(argv[0]) === "node" && argv[2] === "run" ? argv[1] : null)
+    : /^(?:[^ ]*\/)?node (.+?\/core\/pm-codex\.mjs) run(?: |$)/.exec(p.args ?? "")?.[1];
+  const match = /^(.*)\/releases\/([0-9a-f]+)\/core\/pm-codex\.mjs$/.exec(script ?? "");
+  if (!match) return null;
+  return match[1] === fs.realpathSync(harness) ? match[2] : null;
+}
+
+/** The releases the doorbells and Codex hooks run from (each registered project's state and this process's own STATE),
  *  without repeats: sync's prune never removes one of these (T124). A doorbell loaded from a checkout or from the live
- *  folder (T146) names none: it doesn't run from a release's folder. */
+ *  folder (T146) names none itself. Check the Codex launcher independently of the doorbell stamp. */
 export function doorbellsInUse(projects = MACHINE.projects ?? []) {
   const states = [STATE, ...projects.map(p => stateFor(projectPaths(p).name))];
   const out = new Set();
   for (const s of new Set(states)) {
+    const hook = codexPmRelease(readJson(path.join(s, "pm.json"), null));
+    if (hook) out.add(hook);
     const d = readJson(`${s}/doorbell.json`, {}), v = d?.version;
     if (d?.live === true) continue;
     if (typeof v === "string" && /^[0-9a-f]+$/.test(v)) out.add(v);
