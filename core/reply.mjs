@@ -129,6 +129,9 @@ if (back && whyArg === "review") {
   }
   classes = parsed.classes;
   args = parsed.rest;
+} else if (back && whyArg === "checks") {
+  // Checks ignore classifications. Leave other flags and the words after -- alone.
+  args = args.filter((arg, i) => arg !== "--class" && (args[i - 1] !== "--class" || arg.startsWith("--")));
 }
 const end = args.includes("--end"), ack = args.includes("--ack");
 if ((end || ack) && (argv.filter(a => a.startsWith("--")).length !== 1 || wi >= 0 || ki >= 0)) {

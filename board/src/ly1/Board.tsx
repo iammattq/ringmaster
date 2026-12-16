@@ -213,15 +213,19 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     // answers last: nothing waits on them, and what blocks work keeps the front
     ...m.answered.map(q => ({ key: 'answer-' + q.id, answer: q })),
   ];
+  // A look opens over the current view, even when the request names its paired decision.
+  // Other work still takes the designer to its feature (T539).
+  const workTarget = (slot?: Slot): Pick<AskedFor, 'view' | 'idea'> =>
+    slot?.kind === 'look' || slot?.kind === 'pair' ? { view: 'current' } : { idea: slot && slotIdea(state, slot) };
   // a notification's tap (T59): the item it names opens once it is on the board (another project's loads first), in
-  // its view (T541): a member's dialog over Project; one of Your work's over its idea, as a tap on its card does (T539),
+  // its view (T541): a member's dialog over Project; Your work as a tap on its card,
   // else over the view open (Project from Metrics, where Your work isn't); an idea's own id (a Brainstorm's) picks it
   const [asked, setAsked] = useState<string | null>(null);
   useOpenRequests(setAsked);
   const askedWork = asked ? work.find(w => w.alarm?.id === asked || w.it?.id === asked || (w.it?.kind === 'pair' && w.it.decide.id === asked)) : undefined;
   const askedFor: AskedFor | undefined = !asked ? undefined
     : agents.some(a => a.who === asked) ? { view: 'project', go: () => setOpenAgent(asked) }
-    : askedWork ? { idea: askedWork.it && slotIdea(state, askedWork.it), go: () => (askedWork.alarm ? setOpenAlarm(askedWork.key) : m.setOpen(askedWork.key)) }
+    : askedWork ? { ...workTarget(askedWork.it), go: () => (askedWork.alarm ? setOpenAlarm(askedWork.key) : m.setOpen(askedWork.key)) }
     : (state.ideas ?? []).some(i => i.id === asked) ? { idea: asked, go: () => {} } : undefined;
   // every stack card is one compact size (D241), so the piles read evenly; a tap opens the rest in its dialog
   const workCard = (w: Work) => (w.it ? <SlotFace s={w.it} /> : w.answer ? <AnswerFace q={w.answer} /> : (
@@ -262,10 +266,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     if (it) { debugLog(`${k} viewed`); board.view(slotIds(it)); }
   }, state.project.name);
   const openWork = (k: string) => { if (k.startsWith('alarm-')) setOpenAlarm(k); else if (k.startsWith('answer-')) setOpenAnswer(k.slice(7)); else m.setOpen(k); };
-  // T539 (the new shape): a tap on a card with an idea shows that idea's view behind its dialog; the two start
-  // together and neither waits for the other. PickIdea reads the shape's context, which is drawn round the stack
   const stack = (
-    <PickIdea of={k => { const s = m.slots.find(x => x.id === k); return s && slotIdea(state, s); }}>
+    <PickIdea of={k => workTarget(m.slots.find(x => x.id === k)).idea}>
       {pick => (
         <CardStack label="Your work" icon={stackIcon} variant={narrow ? 'pile' : 'row'} items={work} getKey={w => w.key} renderItem={workCard}
           openKey={workOpen} layoutId={k => morphId(k)} onOpen={k => { pick(k); openWork(k); }}
@@ -582,7 +584,7 @@ function PlainList({ label, items, card, className, empty }: { label: string; it
 }
 
 /** Where a notification's tap goes (T59, T541): the idea to show, or the view; then what opens there. */
-type AskedFor = { idea?: string; view?: 'project'; go: () => void };
+type AskedFor = { idea?: string; view?: 'project' | 'current'; go: () => void };
 /** Takes a notification's tap to its view (it reads the shape's context, drawn round the overlays), then opens it. */
 function Asked({ to, done }: { to?: AskedFor; done: () => void }) {
   const shape = useContext(ShapeContext);
@@ -590,7 +592,7 @@ function Asked({ to, done }: { to?: AskedFor; done: () => void }) {
     if (!to || !shape) return;
     done();
     if (to.idea) shape.pickIdea(to.idea);
-    else if (to.view || shape.view === 'metrics') shape.setView('project');
+    else if (to.view === 'project' || (!to.view && shape.view === 'metrics')) shape.setView('project');
     to.go();
   });
   return null;

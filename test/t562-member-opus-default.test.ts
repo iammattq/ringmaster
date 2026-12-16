@@ -79,9 +79,10 @@ describe("a Claude member with no model named opens on Opus (T562)", () => {
 
   it("an agy member gets no Claude model", () => {
     card();
-    expect(team("eng1", { AGENT: "agy" }).status).toBe(0);
+    expect(team("eng1", { AGENT: "agy", RINGMASTER_PM_HARNESS: "agy" }).status).toBe(0);
     expect(cmd()[1]).toBe(`${CORE}/agy-member.mjs`);
     expect(cmd()).not.toContain("--model");
+    write(data("settings.json"), { workerHarness: "agy" });
     card({ agent: "agy" });
     expect(team("eng1").status).toBe(0);
     expect(cmd()).not.toContain("--model");

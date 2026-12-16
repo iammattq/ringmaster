@@ -129,6 +129,23 @@ export function resolveWorkerHarness({ dataDir = DATA, pmHarness = "", machine =
   return { workerHarness: "pm", agent: pm === "agy" ? "agy" : "claude", source: "pm" };
 }
 
+const workerNames = { claude: "Claude", agy: "Gemini", codex: "Codex" };
+
+/** Check the effective worker against the same default at add and at fresh launch.
+ * A model without an agent is Claude's, as is max. Shared efforts follow the default. */
+export function freshWorker({ name, override, designer, ...options }) {
+  const cardAgent = options.cardAgent || (options.cardPick ? "claude" : "");
+  if (!override && !cardAgent) return resolveWorkerHarness(options); // includes the automatic budget fallback
+  const base = resolveWorkerHarness({ dataDir: options.dataDir, pmHarness: options.pmHarness });
+  const pick = { agent: override || cardAgent, source: override ? "env" : "card" };
+  if (!workerNames[pick.agent]) throw new Error("Unknown worker on the card. Set its agent to claude, agy or codex.");
+  if (pick.agent !== base.agent && !(designer && cardAgent === pick.agent)) {
+    const requested = workerNames[pick.agent];
+    throw new Error(`The board default is ${workerNames[base.agent]}. ${requested} was requested for ${name}. Ask the designer "Can you add ${name} from New task on the board with ${requested} selected?"`);
+  }
+  return pick;
+}
+
 /** Builds a PATH that also covers common user-local / mise / Homebrew install dirs (systemd services have a minimal PATH). */
 export function augmentedPath(extraPath = "", basePath = process.env.PATH || "", home = os.homedir()) {
   const dirs = [
@@ -195,7 +212,13 @@ if (isMain(import.meta.url)) {
     const pmHarness = pi >= 0 && rest[pi + 1] ? rest[pi + 1] : "";
     const ci = rest.indexOf("--card");
     let res;
-    try { res = resolveWorkerHarness({ dataDir, pmHarness, cardAgent: ci < 0 ? "" : rest[ci + 1], cardPick: rest.includes("--picked"), codexBudget: rest.includes("--budget") }); }
+    const options = { dataDir, pmHarness, cardAgent: ci < 0 ? "" : rest[ci + 1], cardPick: rest.includes("--picked"), codexBudget: rest.includes("--budget") };
+    const check = rest.find(arg => arg.startsWith("--fresh="));
+    try {
+      res = !check ? resolveWorkerHarness(options) : freshWorker({
+        ...options, name: check.slice("--fresh=".length), override: process.env.AGENT, designer: rest.includes("--designer"),
+      });
+    }
     catch (error) { console.error(error.message); process.exit(2); }
     if (rest.includes("--tsv")) console.log(`${res.agent}\t${res.source}`);
     else console.log(JSON.stringify(res));

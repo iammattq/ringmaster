@@ -120,9 +120,11 @@ describe("task agent selector data flow", () => {
   const next = (...a: string[]) => spawnSync("node", [`${CORE}/next.mjs`, ...a], { env: env(), encoding: "utf8", cwd: repo });
 
   it("next add --agent agy or claude preserves explicit agent; omitted records none; anything else is refused", () => {
+    fs.writeFileSync(data("settings.json"), JSON.stringify({ workerHarness: "agy" }));
     const g = next("add", "Gemini by the PM", "--agent", "agy", "--category", "feature");
     expect(g.status, g.stderr).toBe(0);
     expect(g.stdout).toContain("Queued: T1 [feature] [Gemini] Gemini by the PM");
+    fs.writeFileSync(data("settings.json"), JSON.stringify({ workerHarness: "claude" }));
     const c = next("add", "Claude by the PM", "--agent", "claude");
     expect(c.status, c.stderr).toBe(0);
     expect(c.stdout).toContain("Queued: T2 [Claude] Claude by the PM");
@@ -130,6 +132,7 @@ describe("task agent selector data flow", () => {
     const bad = next("add", "x", "--agent", "gpt");
     expect(bad.status).toBe(2);
     expect(bad.stderr).toMatch(/--agent is agy \(Gemini\), codex or claude, not "gpt"/);
+    fs.writeFileSync(data("settings.json"), JSON.stringify({ workerHarness: "codex" }));
     const x = next("add", "Codex by the PM", "--agent", "codex");
     expect(x.status, x.stderr).toBe(0);
     expect(x.stdout).toContain("Queued: T4 [Codex] Codex by the PM");
@@ -268,6 +271,7 @@ describe("task agent selector data flow", () => {
     expect(a1.status, a1.stderr).toBe(0);
     expect(a1.stdout).toContain("Queued: T1 [feature] [Opus · High] Claude Opus High");
 
+    fs.writeFileSync(data("settings.json"), JSON.stringify({ workerHarness: "agy" }));
     const a2 = next("add", "Gemini Carbon High", "--agent", "agy", "--model", "gemini-4-carbon", "--effort", "high", "--category", "feature");
     expect(a2.status, a2.stderr).toBe(0);
     expect(a2.stdout).toContain("Queued: T2 [feature] [Gemini 4 Carbon · High] Gemini Carbon High");

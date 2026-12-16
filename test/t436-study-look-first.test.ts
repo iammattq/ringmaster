@@ -112,6 +112,7 @@ describe("reply --back waits for a study's look (T436)", () => {
   });
 
   it("the previews publish CLI records the study mark with --study, none without it, and keeps it on a republish", () => {
+    write(data("taken.json"), [{ id: "T251" }, { id: "T413" }]);
     const folder = `${dir}/study`;
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(`${folder}/index.html`, "<title>Bursts</title>");

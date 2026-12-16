@@ -11,7 +11,7 @@ import { contextRuns } from "../context-warning.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { openAsks } from "../open-asks.mjs";
 import { askRestart, forceRestart, forceStopped, pmProcess, readRestart, restartRunning } from "../pm-restart.mjs";
-import { augmentedPath, detectHarnesses, savePmConfig, saveWorkerHarness } from "../pm-config.mjs";
+import { augmentedPath, detectHarnesses, savePmConfig, saveWorkerHarness, workerHarnessOf } from "../pm-config.mjs";
 import { pmSession, pmVitals } from "./pm.mjs";
 import { POOL_MAX, POOL_MIN } from "../pool.mjs";
 import { askedFor, askPrep, cutRun, deployOf, goPlan, hasTag, holdPlan, macCheck, markDeploy, placedLines, planFile, readAsked, readPlan, releaseState, releasesFor, releaseWarning, SOFT, vname } from "../release.mjs";
@@ -685,7 +685,7 @@ export function apply(root, a, { designer = false } = {}) {
       const im = imagesFrom(root, a.images);
       if (im.error) return im.error;
       const at = new Date().toISOString();
-      writeJson(p.next, [...list(p.next), withImages({ at, text, ...boardCategory(p, a, text), ...pick, ...(pick.model ? { modelBy: "designer" } : {}) }, im.images)]);
+      writeJson(p.next, [...list(p.next), withImages({ at, text, ...boardCategory(p, a, text), ...pick, ...(designer && pick.agent ? { agentBy: "designer" } : {}), ...(pick.model ? { modelBy: "designer" } : {}) }, im.images)]);
       const item = numberAll(p).next.findLast(x => x.at === at && x.text === text);
       bell(p, { kind: "next", text, ...(item?.id ? { id: item.id } : {}), ...pick, ...ring(p, { images: im.images }) });
       return "";
@@ -726,7 +726,7 @@ export function apply(root, a, { designer = false } = {}) {
       // back in To do it loses its category too (T223): a category on a Queued card tells the doorbell the PM has seen it,
       // so a card queued again must arrive without one, or its "queued" line wouldn't wake the PM. Its agent, model and
       // effort go too (T407, T408): To do doesn't show one, so a card queued again is default unless picked again on New task
-      const { category, categoryBy, agent, model, effort, ...rest } = unhold(item);
+      const { category, categoryBy, agent, agentBy, model, modelBy, effort, ...rest } = unhold(item);
       writeJson(p.todo, [...list(p.todo), rest]);
       writeJson(p.next, next.filter(x => x !== item));
       bell(p, { kind: "cancel", text: item.text, whose: "PM", id: item.id });
@@ -881,9 +881,14 @@ export function apply(root, a, { designer = false } = {}) {
       return "";
     }
     case "worker-harness": {
-      // the default worker harness (T414): `workerHarness` in the data folder's settings.json (`pm` | `claude` | `agy`); no bell
+      if (!designer) return "Only the designer can change the default worker on the board.";
+      const before = workerHarnessOf(p.data);
       const saved = saveWorkerHarness(p.data, a.harness);
       if (saved.error) return saved.error;
+      if (before !== saved.workerHarness) {
+        const choice = { pm: "match the PM", codex: "Codex", agy: "Gemini", claude: "Claude" }[saved.workerHarness];
+        bell(p, { kind: "worker-harness", text: `The designer set new workers to ${choice}: start new cards with no agent override; workers already running keep theirs.` });
+      }
       return "";
     }
     // a Your work card was face up a second, or opened (T252): no bell, the PM isn't told
@@ -920,6 +925,7 @@ export function apply(root, a, { designer = false } = {}) {
         const pick = make === "task" ? parsePick(a) : {};
         if (pick.error) return pick.error;
         if (pick.model && !designer) return MODEL_ON_BOARD;
+        if (designer && pick.agent) pick.agentBy = "designer";
         const r = addMake(p, ids, String(a.makeIdea ?? a.makeTask ?? a.makeStudy), make, undefined, typeof a.option === "string" ? a.option : "", pick);
         if (r.error) return r.error;
         const on = make === "idea" ? { makeIdea: r.q.makeIdea } : make === "task" ? { makeTask: r.q.makeTask } : { makeStudy: r.q.makeStudy };

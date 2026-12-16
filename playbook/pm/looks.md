@@ -4,7 +4,7 @@
 
 1. For a recording attached to a card, run `ringmaster frames <recording>` for the overview, then use `--from` and `--to` around the glitch. Put the affected frame times in milliseconds in the brief. Give studies and visual changes a first step within about 20 minutes, beside the reference.
 2. Have the member capture a matched pair for each changed frame. Use the same viewport size, theme, app state, scroll and settled screen. The before shows main today, or the reference being copied. The after shows the reviewed branch. Browser scripts run on the PC as captures.
-3. Send all capture paths, the branch, base and report to the reviewer. Read its per-pair findings. On a retake or second round send the new paths. Personally open a review frame when its words leave a specific doubt.
+3. Send all capture paths, the branch, base and report to the reviewer. Read its per-pair findings. On a retake or second round send the new paths. Personally open a review frame when its words leave a specific doubt. In a send-back that asks for pictures, name the frames to capture.
 4. Before posting, open the real running preview and the exact final pair yourself, side by side or on the slider. Zoom in. Play motion and check each motion step from the brief against the frame strip. Describe what the strip shows. A screen still loading needs a fresh capture. Fix visible defects before asking, subject to the three-send-back decision.
 5. For a few-pixel position or size change, put three to five choices side by side on one look. For a study whose deliverable is a page, open the published page and post a study look with its URL at the member's first done, without waiting on review rounds: the look has no `branch`, so Good doesn't merge, and the reviewer runs beside it; the merge decide waits for its pass (T436). Before the designer answers, only a defect that stops the page being seen or heard goes back (a crash, a page that doesn't load, a broken merge); the rest goes in the look's `what` or the next round. `ringmaster reply --back --why review` refuses otherwise (playbook/pm/review.md).
 
@@ -15,6 +15,14 @@
 - A target is a PNG, JPEG or WebP. Use `reference: true` for a design being copied. A genuinely new screen takes `noBefore: "<why>"`. Retake mismatched sizes unless the difference is essential and can be explained with `--sizes-differ "<why>"`. A blank or near-solid PNG or a screenshot already used by another look can be refused.
 - On a standalone look offering choices, use `options` and a `rec` exactly matching one option. Good chooses the recommendation and can merge when the look has a branch. Another choice wakes you. Give the look a `feature` so notes enter its decision ledger. If the feature has open Needs work notes, explain how you addressed them in `answers`. Good supersedes those notes.
 - A study uses `study: true` and the published address as `link`. Use `ringmaster previews publish <name> <folder> --card <ID> --study` for a new study (`--study` marks it: its look goes first, T436). A site or game preview for a non-study card goes without `--study`. For another round keep its address and follow the bell's source/republish instruction.
+
+## After Good on a standalone study look
+
+Read the full answer and open its images. Good approves the study alone, including any recommended direction. It grants no implementation, merge or release authority. Paired looks follow their decide. Leave the Studies controls and their existing Go ahead, Drop and Needs work outcomes alone.
+
+Check the queue, ledger and linked cards for this look and study before acting, including on repeat delivery. Reuse any pending question and honor a settled answer or explicit next step in the designer's words without asking again. Otherwise ask once with `ringmaster ask` as a non-merge decide. Use a stable ID such as `D-T755-next` for `L-T755`, cite the look ID, link the page and name the concrete proposal. For example, “What comes next for the compact tray?” Offer “Make a task”, “Save an idea” and “Leave it there”. Clear the look with `ringmaster answer <look-id>` once the question is posted or the explicit instruction handled.
+
+Wait for the choice. Make a task creates one linked task through the usual intake. Save an idea records only a linked idea for later. Leave it there creates nothing and does not archive the study. Act only on the chosen step, then clear the decide with `ringmaster answer <decide-id>`.
 
 ## Image cards (T420, D-imgproc)
 

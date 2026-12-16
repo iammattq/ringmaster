@@ -149,14 +149,16 @@ load_brief() {
 # The agent, model and effort with no overrides (T407, T408): a resume (CONTINUE=1, RESUME=<id>) carries on in the
 # agent its conversation was recorded with, on its model unless MODEL says otherwise (as core/reply.mjs does), so a
 # Gemini card's conversation never goes to claude --resume; anything else takes the card's pick from taken.json.
-# AGENT=, MODEL= and EFFORT= override the card; changing the agent via AGENT= drops the card's incompatible model/effort.
+# Fresh AGENT= must match the board default or the designer’s card pick. A change drops incompatible model/effort.
 # A Claude model (MODEL=opus…) with no AGENT on a Gemini card or conversation is refused: agy would read it as its own.
-card_agent=""; card_model=""; card_effort=""; card_model_by=""
+card_agent=""; card_model=""; card_effort=""; card_model_by=""; card_agent_by=""; card_ids=""; fresh=""
 if [ -z "${RESUME:-}" ] && [ "${CONTINUE:-}" != 1 ] && [ "$task" != - ]; then
   card_pick="$(node "$here/tiers.mjs" pick "$branch" "${given[@]}")" || exit 1
-  { IFS= read -r card_agent || true; IFS= read -r card_model || true; IFS= read -r card_effort || true; IFS= read -r card_model_by || true; } <<<"$card_pick"
+  { IFS= read -r card_agent || true; IFS= read -r card_model || true; IFS= read -r card_effort || true; IFS= read -r card_model_by || true;
+    IFS= read -r card_agent_by || true; IFS= read -r card_ids || true; } <<<"$card_pick"
+  if [ "${WAIT:-}" != 1 ]; then fresh=1; fi
 fi
-if [ -z "$agent_from" ]; then
+if [ -z "$agent_from" ] || [ -n "$fresh" ]; then
   if [ -n "${RESUME:-}" ] || [ "${CONTINUE:-}" = 1 ]; then
     rsid="${RESUME:-}"
     [ -n "$rsid" ] || rsid="$(node "$here/sessions.mjs" resume "$member" "$branch" "$task")" || exit 1
@@ -173,8 +175,12 @@ if [ -z "$agent_from" ]; then
     esac
   else
     picked=()
-    [ -z "$card_model$card_effort" ] || picked=(--picked)
-    if [ "$task" != - ] && [ -z "${WAIT:-}$card_agent$card_model$card_effort" ]; then
+    if [ -n "$fresh" ]; then
+      picked+=("--fresh=${card_ids:-$branch}")
+      if [ "$card_agent_by" = designer ] || { [ -z "$card_agent" ] && [ "$card_model_by" = designer ]; }; then picked+=(--designer); fi
+      if [ -n "$card_model" ] || [ "$card_effort" = max ]; then picked+=(--picked); fi
+    elif [ -n "$card_model$card_effort" ]; then picked+=(--picked); fi
+    if [ -n "$fresh" ] && [ -z "$agent_from$card_agent$card_model" ] && [ "$card_effort" != max ]; then
       for ref in "${given[@]}"; do
         if (load_brief "$ref"; grep -qiE '^Codex:[[:space:]]*[0-9]+[[:space:]]*runs?\b' <<<"${brief:-$ref}"); then picked+=(--budget); break; fi
       done
@@ -182,28 +188,29 @@ if [ -z "$agent_from" ]; then
     wh_res="$(node "$here/pm-config.mjs" worker-harness --data "$data" --pm "${RINGMASTER_PM_HARNESS:-}" --card "$card_agent" "${picked[@]}" --tsv)" || exit 1
     IFS=$'\t' read -r agent agent_from <<<"$wh_res"
     case "$agent:$agent_from" in
+      *:env) what="AGENT=$agent" ;;
       claude:budget) echo "ringmaster team: defaulting to AGENT=claude (the brief has a Codex budget: Codex can't run Codex)" >&2 ;;
       agy:card) what="the card asks for Gemini" ;;
       codex:card) what="the card asks for Codex" ;;
       agy:pm)
         what="the PM harness is Gemini (agy)"
-        echo "ringmaster team: defaulting to AGENT=agy (matching PM harness; pass AGENT=claude to force Claude)" >&2 ;;
+        echo "ringmaster team: defaulting to AGENT=agy (matching PM harness)" >&2 ;;
       agy:setting|codex:setting)
         what="the project default worker harness is Codex"
         [ "$agent" != agy ] || what="the project default worker harness is Gemini (agy)"
-        echo "ringmaster team: defaulting to AGENT=$agent (project workerHarness setting; pass AGENT=claude to force Claude)" >&2 ;;
+        echo "ringmaster team: defaulting to AGENT=$agent (project workerHarness setting)" >&2 ;;
     esac
   fi
-  if [ "$agent" = agy ] && [ -n "${MODEL:-}" ]; then
+  if [ "$agent_from" != env ] && [ "$agent" = agy ] && [ -n "${MODEL:-}" ]; then
     case "$(printf %s "$MODEL" | tr '[:upper:]' '[:lower:]')" in
       claude*|opus*|sonnet*|haiku*|fable*|default|best)
-        echo "ringmaster team: MODEL=$MODEL is a Claude model, but $what: AGENT=claude MODEL=$MODEL opens $member on Claude (or leave MODEL out for agy's default Gemini)" >&2; exit 2 ;;
+        echo "ringmaster team: MODEL=$MODEL is a Claude model, but $what: leave MODEL out to use the Gemini card or default model" >&2; exit 2 ;;
     esac
   fi
-  if [ "$agent" = codex ] && [ -n "${MODEL:-}" ]; then
+  if [ "$agent_from" != env ] && [ "$agent" = codex ] && [ -n "${MODEL:-}" ]; then
     case "$(printf %s "$MODEL" | tr '[:upper:]' '[:lower:]')" in
       claude*|opus*|sonnet*|haiku*|fable*|default|best|gemini*)
-        echo "ringmaster team: MODEL=$MODEL isn't a Codex model, but $what: AGENT=claude (or AGENT=agy for Gemini) opens $member on that model, or leave MODEL out for Astra 6.3" >&2; exit 2 ;;
+        echo "ringmaster team: MODEL=$MODEL isn't a Codex model, but $what: leave MODEL out to use the Codex card or default model" >&2; exit 2 ;;
     esac
   fi
   if [ "$agent_from" = recorded ] && [ -z "${MODEL:-}" ] && [ -n "$rec_model" ]; then MODEL="$rec_model"; model_from=recorded; fi
@@ -212,6 +219,7 @@ fi
 # Apply the card's model and effort when they belong to the chosen agent and weren't overridden by env
 if [ -z "${RESUME:-}" ] && [ "${CONTINUE:-}" != 1 ] && [ "$task" != - ]; then
   card_eff_agent="${card_agent:-claude}"
+  if [ -n "$fresh" ] && [ -z "$card_agent$card_model" ] && [ "$card_effort" != max ]; then card_eff_agent="$agent"; fi
   if [ "$card_eff_agent" = "$agent" ]; then
     if [ -z "$model_from" ] && [ -n "$card_model" ]; then MODEL="$card_model"; model_from=card; fi
     if [ -z "$effort_from" ] && [ -n "$card_effort" ]; then effort="$card_effort"; effort_from=card; fi
@@ -234,14 +242,14 @@ if [ -n "$effort" ]; then
     max)
       if [ "$agent" = agy ]; then
         if [ "$effort_from" = card ]; then
-          echo "ringmaster team: the card asks for Max effort on Gemini, which agy doesn't offer (available: low, medium, high, xhigh): AGENT=claude EFFORT=max opens $member on Claude, or EFFORT=xhigh overrides it on Gemini" >&2
+          echo "ringmaster team: the card asks for Max effort on Gemini, which agy doesn't offer (available: low, medium, high, xhigh): use EFFORT=xhigh" >&2
         else
-          echo "ringmaster team: EFFORT=max isn't offered for Gemini (agy offers low, medium, high, xhigh): AGENT=claude EFFORT=max opens $member on Claude, or use EFFORT=xhigh" >&2
+          echo "ringmaster team: EFFORT=max isn't offered for Gemini (agy offers low, medium, high, xhigh): use EFFORT=xhigh" >&2
         fi
         exit 2
       fi
       if [ "$agent" = codex ]; then
-        echo "ringmaster team: Max effort isn't offered on Codex (low, medium, high, xhigh): AGENT=claude EFFORT=max opens $member on Claude, or EFFORT=xhigh on Codex" >&2; exit 2
+        echo "ringmaster team: Max effort isn't offered on Codex (low, medium, high, xhigh): use EFFORT=xhigh" >&2; exit 2
       fi
       ;;
     *)
@@ -338,9 +346,9 @@ if [ "$agent" != claude ]; then
   agent_word=Gemini; a_member="an agy member"; [ "$agent" = agy ] || { agent_word=Codex; a_member="a Codex member"; }
   if [ -z "$slot" ]; then
     case "$agent_from" in
-      card) echo "ringmaster team: the card asks for $agent_word, which runs only on a pool member (ringmaster team auto …), and $member isn't one: AGENT=claude opens $member on Claude" >&2 ;;
-      recorded) echo "ringmaster team: $what, which runs only on a pool member, and $member isn't one: AGENT=claude opens $member on Claude, in a new conversation" >&2 ;;
-      setting|pm) echo "ringmaster team: $what, which runs only on a pool member (ringmaster team auto …), and $member isn't one: AGENT=claude opens $member on Claude" >&2 ;;
+      card) echo "ringmaster team: the card asks for $agent_word, which runs only on a pool member (ringmaster team auto …), and $member isn't one" >&2 ;;
+      recorded) echo "ringmaster team: $what, which runs only on a pool member, and $member isn't one" >&2 ;;
+      setting|pm) echo "ringmaster team: $what, which runs only on a pool member (ringmaster team auto …), and $member isn't one" >&2 ;;
       *) echo "ringmaster team: AGENT=$agent runs only in a slot (a pool member, or SLOT=1): $member has none" >&2 ;;
     esac
     exit 2

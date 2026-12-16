@@ -12,6 +12,29 @@ const inbox = (who: string, ...lines: object[]) => write(data(`inbox/${who}.json
 describe("reply: the back event (T179)", () => {
   // their Claudes run, so a send-back is recorded for their hooks (T428: one that has exited is resumed)
   beforeEach(() => ["eng3", "eng4", "eng5", "eng6"].forEach(claudeRuns));
+  it.each([
+    { args: ["--class", "regression", "eng3", "--class", "evidence", "Keep --class brief in prose"], text: "Keep --class brief in prose" },
+    { args: ["eng3", "Retry the check"], text: "Retry the check" },
+    { args: ["eng3", "--class", "other", "--", "--class", "regression", "--branch", "literal"], text: "--class regression --branch literal" },
+  ])("checks save only the intended words for eng3: $text", ({ args, text }) => {
+    const branch = "fix/t756-checks";
+    const r = reply("--back", "--why", "checks", "--branch", branch, ...args);
+    expect(r.status, r.stderr).toBe(0);
+    const saved = fs.readFileSync(data("inbox/eng3.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+    expect(saved.filter(l => l.back)).toMatchObject([{ text, branch }]);
+    expect(events()).toMatchObject([{ kind: "back", member: "eng3", code: "T756", branch, why: "checks" }]);
+    expect(events()[0]).not.toHaveProperty("classes");
+  });
+
+  it("review still requires valid classes and records each distinct class", () => {
+    const review = (...flags: string[]) => reply("--back", "--why", "review", ...flags, "eng3", "fix it");
+    expect(review().status).toBe(2);
+    expect(review("--class", "unknown").status).toBe(2);
+    const r = review("--class", "regression", "--class", "brief", "--class", "regression");
+    expect(r.status, r.stderr).toBe(0);
+    expect(events()).toMatchObject([{ why: "review", classes: ["regression", "brief"] }]);
+  });
+
   it("a send-back logs the card's code, the member and its latest done's branch", () => {
     inbox("eng3", { at: "2026-11-25T01:00:00Z", kind: "done", text: "abc feature/t179-metrics-events: the log", branch: "feature/t179-metrics-events" });
     const r = reply("--back", "--why", "review", "--class", "requirement", "eng3", "the tag is wrong");

@@ -1,10 +1,8 @@
 // The Completed tab: each `done` line placed in the release it shipped in, and the releases'
 // stats.
-//   1. A line naming a real commit goes in the first `v*` tag that contains it ("by hash"); a real commit no tag
-//      contains yet is not released.
-//   2. Any other line goes under the nearest release line above it (`done` is newest first, and the PM writes lines like
-//      "v0.12.2 live …" when a release ships): the release it shipped in ("by position"). Above every release line: not
-//      released.
+//   1. A line naming a real commit goes in the first `v*` tag that contains it ("by hash").
+//   2. Any other line, including a commit in no tag, goes under the nearest known release line above it
+//      ("by position"). The list is newest first. Above every release line it stays unreleased.
 //   3. A release whose deploy failed (<data>/releases/not-shipped.json, `replacedBy`) hands its lines to the one that
 //      replaced it.
 // A release no line was placed in folds into the next newer one, which reads "<tag> and earlier".
@@ -72,10 +70,9 @@ export function completed(done, git, { ids = {}, notShipped = [], stats = {}, de
     const rel = /^(v\d+\.\d+\.\d+)\b/.exec(text.trim())?.[1];
     if (rel && known.has(rel)) above = rel;
     const hash = (text.match(/\b[0-9a-f]{7,40}\b/g) ?? []).find(h => /[a-f]/.test(h) && git.isCommit(h));
-    let release, by;
-    if (hash) { release = git.firstTag(hash); by = release ? "hash" : "none"; }
-    else { release = above; by = above ? "position" : "none"; }
-    release = release ? ship(release) : null;
+    const tag = hash && git.firstTag(hash);
+    const release = ship(tag ?? above);
+    const by = tag ? "hash" : "position";
     const task = taskIds(text).find(t => stats[t]);
     lines.push({ text, ...(ids[text] ? { id: ids[text] } : {}), ...(hash ? { hash } : {}), release, by: release ? by : "none", ...(task ? { stats: stats[task] } : {}) });
   }

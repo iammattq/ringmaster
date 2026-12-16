@@ -20,7 +20,8 @@ The bell includes their answer, the title and your recommendation. Read the name
 | Answer | What happens |
 | --- | --- |
 | Plain Merge on a decide with a recorded branch, including one paired with a simultaneous Good | The idle doorbell runs the guarded merge. |
-| Plain Good on a standalone look | The doorbell merges if the look has a branch, or clears the look if it has none. |
+| Good on a standalone study look, including notes or images | It rings you. Follow the study instructions in `ringmaster guide looks`. Unless the designer already specified the next step, ask once with a non-merge decide whether to make a task, save an idea or leave it there. Good alone authorizes no implementation. |
+| Plain Good on any other standalone look | The doorbell merges if the look has a branch, or clears the look if it has none. |
 | Plain Done on a run marked `routine: true` | The doorbell clears it. Mark a run routine only when nothing follows Done. A Cut is never routine. |
 | Notes, attachments, Needs work, a different option, or another nonroutine answer | It rings you. Read the words and images before acting. Good with notes on a look needs your attention. |
 

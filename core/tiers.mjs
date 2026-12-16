@@ -536,7 +536,8 @@ export function teamPick(branch, tasks, taken = readJson(TAKEN, [])) {
   if (efforts.length > 1) throw new Error(`the tasks' cards have different efforts (${cards.map(({ c, t }) => `${c} ${t?.effort || "default"}`).join(", ")}); only cards on the same effort go together`);
   // who picked the model (T562): "designer" only when every card with a model records the designer's board pick
   const modelBy = models[0] && cards.every(({ t }) => !t?.model || t.modelBy === "designer") ? "designer" : "";
-  return { agent: agents[0] ?? "", model: models[0] ?? "", effort: efforts[0] ?? "", modelBy };
+  const agentBy = agents[0] && cards.every(({ t }) => t?.agentBy === "designer") ? "designer" : "";
+  return { agent: agents[0] ?? "", model: models[0] ?? "", effort: efforts[0] ?? "", modelBy, agentBy, codes };
 }
 
 /**
@@ -564,13 +565,13 @@ export function smallBriefs(branch, tasks) {
 }
 
 //   node core/tiers.mjs tier <branch> <task…>    the tier team opens the member with ("" for none)
-//   node core/tiers.mjs pick <branch> <task…>    four lines: agent, model, effort ("" for default), modelBy ("designer" or "")
+//   node core/tiers.mjs pick <branch> <task…>    agent, model, effort, modelBy, agentBy, card IDs
 //   node core/tiers.mjs small <branch> <task…>   an S card's brief files, one a line (paragraphs written to tasks/)
 if (isMain(import.meta.url)) {
   const [cmd, branch, ...tasks] = process.argv.slice(2);
   try {
     if (cmd === "tier" && branch && tasks.length) console.log(teamTier(branch, tasks));
-    else if (cmd === "pick" && branch && tasks.length) { const p = teamPick(branch, tasks); console.log(`${p.agent}\n${p.model}\n${p.effort}\n${p.modelBy}`); }
+    else if (cmd === "pick" && branch && tasks.length) { const p = teamPick(branch, tasks); console.log(`${p.agent}\n${p.model}\n${p.effort}\n${p.modelBy}\n${p.agentBy}\n${p.codes.join(", ")}`); }
     else if (cmd === "small" && branch && tasks.length) console.log(smallBriefs(branch, tasks).join("\n"));
     else { console.error("usage: node core/tiers.mjs tier|pick|small <branch> <task…>"); process.exit(2); }
   } catch (e) { console.error(`ringmaster team: ${e.message}`); process.exit(1); }

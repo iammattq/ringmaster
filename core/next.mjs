@@ -70,6 +70,7 @@ import { BOARD, DATA, NEXT, PROJECT, STATE, TAKEN, needProject, projectPaths } f
 import { addCategory, categoryNamed, namesOf, readCategories } from "./categories.mjs";
 import { numberAll } from "./board/ids.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
+import { freshWorker } from "./pm-config.mjs";
 import { formatPick, parsePick, unhold } from "./board/actions.mjs";
 import { H_MAX, TIERS, blockerWords, briefOf, harnessBlock, holdFacts, mainMerges, harnessHold, outsideReason, holdDrift, knownCodes, parseAfter, queueGone, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
 import { append, holdOn } from "./metrics-events.mjs";
@@ -178,6 +179,12 @@ if (!cmd) {
 } else if (cmd === "add") {
   const text = args.slice(1).join(" ").replace(/\s+/g, " ").trim();
   if (!text || (holdAt >= 0 && !holdWhy?.trim()) || (afterAt >= 0 && holdAt < 0)) { console.error(ADD_USAGE); process.exit(2); }
+  if (pick.agent || pick.model || pick.effort) {
+    try {
+      freshWorker({ dataDir: DATA, pmHarness: process.env.RINGMASTER_PM_HARNESS, name: text,
+        cardAgent: pick.agent, cardPick: !!pick.model || pick.effort === "max" });
+    } catch (error) { console.error(error.message); process.exit(2); }
+  }
   // a follow-up's card (T607): a known card, the one whose review it came from
   if (fromAt >= 0 && (!fromGiven || !knownCodes({ list }).has(fromGiven))) { console.error(`ringmaster next add: --from needs the card this one came from (--from T87)${fromGiven ? `: ${fromGiven} isn't a known card (looked on the queue, the taken cards, the members' work and main's merges)` : ""}`); process.exit(2); }
   const links = holdWhy?.trim() ? linksFor(holdWhy) : checkAfter();
@@ -283,7 +290,7 @@ if (!cmd) {
   const [item] = list.splice(index, 1);
   writeJson(NEXT, list);
   const id = as || item.id;
-  if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tier ? { tier } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.model ? { model: item.model } : {}), ...(item.model && item.modelBy ? { modelBy: item.modelBy } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}), ...(item.from ? { from: item.from } : {}) }]);
+  if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tier ? { tier } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.agent && item.agentBy === "designer" ? { agentBy: "designer" } : {}), ...(item.model ? { model: item.model } : {}), ...(item.model && item.modelBy ? { modelBy: item.modelBy } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}), ...(item.from ? { from: item.from } : {}) }]);
   logPm(`Started ${id ? id + ": " : ""}${item.text.split("\n")[0]}`, "started");
   const holdMins = ready && Number.isFinite(ready.at) ? Math.max(0, Math.round((Date.now() - ready.at) / 60_000)) : undefined;
   // its kept state goes; taken under another code (--as), its last state ends here too: no started names it (T603 review 1)

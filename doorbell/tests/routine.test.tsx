@@ -87,6 +87,19 @@ const QUEUE = {
 }
 
 describe('routine answers', () => {
+  test('only the ordinary branchless look clears quietly alongside a study Good', async ($, on) => {
+    const w = world(on, { look: [...QUEUE.look, { id: 'L5', study: true, title: 'Compact tray', link: 'https://preview/tray/' }] })
+    await start($)
+    await w.tick()
+    w.append(ans('L2', 'Good'), ans('L5', 'Good'))
+    await w.tick(3)
+    expect(w.out.runs.map(cmd)).toEqual(['answer L2 --expect Good'])
+    expect(w.out.prompts.length).toBe(1)
+    expect(w.out.prompts[0]).toContain('L5 ("Compact tray")')
+    expect(w.out.prompts[0]).toContain('https://preview/tray/')
+    expect(w.out.prompts[0]).toContain('make a task, save an idea or leave it there')
+  })
+
   test('Merge on a merge decide and Good on a look with a branch run ringmaster merge --expect; no ring, one digest line on the next turn', async ($, on) => {
     const w = world(on, QUEUE, argv => merged(argv[7]!))
     await start($)

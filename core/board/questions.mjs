@@ -363,7 +363,7 @@ export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
     // a study (T406) is queued as research, so its member's start prompt carries the studies index (previews isStudy)
     const { agent, model, effort } = make === "task" && turn.taskPick || {};
     const pick = { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
-    const line = { at, text, question: root.id, ...pick, ...(make === "study" ? { category: "research" } : {}), ...(images.length ? { images } : {}) };
+    const line = { at, text, question: root.id, ...pick, ...(agent && turn.taskPick.agentBy === "designer" ? { agentBy: "designer" } : {}), ...(make === "study" ? { category: "research" } : {}), ...(images.length ? { images } : {}) };
     const file = make === "idea" ? p.todo : p.next;
     writeJson(file, [...list(file), line]);
     const numbered = numberAll(p)[make === "idea" ? "todo" : "next"];

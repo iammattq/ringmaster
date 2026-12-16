@@ -22,6 +22,8 @@
 
 Target: <the image path or URL the result is compared against; for non-visual work, the command or test that shows it working>
 
+Captures: 24
+
 Touches: <the files or folders this task will change, comma-separated (board/src/ly1/Board.tsx, core/next.mjs, test/):
 `ringmaster next` holds a queued card whose Touches overlap a running card's until that one merges>
 

@@ -180,8 +180,9 @@ describe("the studies index", () => {
     const proj = fs.mkdtempSync(path.join(os.tmpdir(), "proj-"));
     put(proj + "/.ringmaster/config.json", JSON.stringify({ name: "sample-game" }));
     fs.writeFileSync(dir + "/machine.json", JSON.stringify({ previewsDir: dir + "/p", remoteHost: TS }));
+    put(proj + "/.ringmaster/taken.json", JSON.stringify([{ id: "T12" }, { id: "T13" }]));
     const cli = (...args: string[]) => spawnSync("node", [path.resolve(__dirname, "../core/previews.mjs"), "publish", ...args],
-      { encoding: "utf8", env: { ...process.env, RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_PROJECT: proj } });
+      { encoding: "utf8", cwd: proj, env: { ...process.env, RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_PROJECT: proj } });
     const r = cli("t399-card", f, "--card", "T12");
     expect(r.status).toBe(0);
     expect(r.stdout.trim()).toBe(`https://${TS}/preview/t399-card/`);

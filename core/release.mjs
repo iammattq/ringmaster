@@ -282,7 +282,8 @@ function stateOf(lines, tags, plan) {
   const latest = latestTag(tags);
   const unreleased = lines.filter(l => l.release === null && !notWork(l.text));
   const open = plan.filter(v => v.status !== "tagged");
-  const versionOf = (l) => open.find(v => v.items.some(i => names(i, l)))?.version ?? null;
+  const versionOf = (l) => open.find(v => v.items.includes(refOf(l)))?.version
+    ?? open.find(v => v.items.some(i => names(i, l)))?.version ?? null;
   const out = unreleased.map(l => ({ text: l.text, ...(l.id ? { id: l.id } : {}), kind: kindOf(l.text), version: versionOf(l) }));
   const versions = open.map(v => ({
     version: v.version, status: v.status, ...(v.notes ? { notes: v.notes } : {}), ...(v.held ? { held: v.held } : {}),
@@ -316,13 +317,21 @@ function renumber(plan, lines, tags) {
   return plan.map((v, i) => [v, i]).sort(([a, i], [b, j]) => (parse(a.version) && parse(b.version) ? cmp(a.version, b.version) : 0) || i - j).map(([v]) => v);
 }
 
+function pendingMatcher(lines) {
+  // A batch can be planned by either code. But when the second card has its own
+  // line, planning it doesn't cover the first card's separate follow-up (T747).
+  const primary = new Set(lines.filter(l => !notWork(l.text)).map(l => ownCodes(l.text)[0]));
+  return (v, l) => v.items.some(i => names(i, l) && (i === refOf(l) || i === l.id || !primary.has(i)));
+}
+
 /** `plan` with no items: every unreleased line no open version names goes into the last planned version, a new one
  *  when that is full (FILL), oldest first; while a version is held open (holdPlan) they all go into it, however full.
  *  Then the planned ones are renumbered. */
 export function autoPlan(lines, tags, plan) {
   const p = structuredClone(dropShipped(plan, lines));
   const open = p.filter(v => v.status !== "tagged");
-  const loose = lines.filter(l => l.release === null && !notWork(l.text) && !open.some(v => v.items.some(i => names(i, l)))).reverse();
+  const covers = pendingMatcher(lines);
+  const loose = lines.filter(l => l.release === null && !notWork(l.text) && !open.some(v => covers(v, l))).reverse();
   for (const l of loose) {
     const ref = refOf(l);
     if (!ref) continue;
@@ -519,22 +528,36 @@ function cutOf(lines, tags, plan, root, s, log) {
   };
 }
 
+// Before tagging, only new work above the latest release marker can supply notes.
+// A reused card number can also name lines from much older releases.
+function noteLines(v, lines, itemsOnly) {
+  const own = (l) => v.items.some(i => names(i, l));
+  const placed = lines.filter(l => l.release === v.version && !notWork(l.text) && !windowClosed(l.text));
+  if (placed.length) return itemsOnly ? placed.filter(own) : placed;
+  const covers = pendingMatcher(lines);
+  const mine = [];
+  for (const l of lines) {
+    if (isReleaseLine(l.text)) break;
+    if (l.release == null && !isBumpLine(l.text) && !windowClosed(l.text) && covers(v, l)) mine.push(l);
+  }
+  return mine;
+}
+
 /** The release notes for a version: its own notes, else its lines by kind. */
 export function notesOf(v, lines) {
   if (v.notes) return v.notes;
-  const mine = lines.filter(l => !isBumpLine(l.text) && v.items.some(i => names(i, l)));
+  const mine = noteLines(v, lines, true);
   const part = (k, label) => { const ls = mine.filter(l => kindOf(l.text) === k).map(l => l.text.replace(/^\s*(Fix|Breaking):\s*/i, "")); return ls.length ? `${label}: ${ls.join("; ")}` : ""; };
   return [part("breaking", "Breaking"), part("feature", "Features"), part("fix", "Fixes")].filter(Boolean).join("\n") || v.version;
 }
 /**
  * Tagged version `v`'s done lines for its notes (T536), oldest first, as text: the lines Completed places in it
  * (`lines`: Completed's, placed, newest first; by its release line or its merge, as the board's Releases showed them);
- * with none, its plan items' own lines. Release lines, version bumps and closed windows are never among them.
+ * with none, only its pending lines above the newest release marker. Release lines, version bumps and closed windows
+ * are never among them.
  */
 export function versionLines(v, lines) {
-  const work = lines.filter(l => !notWork(l.text) && !windowClosed(l.text));
-  const placed = work.filter(l => l.release === v.version);
-  return (placed.length ? placed : work.filter(l => v.items.some(i => names(i, l)))).map(l => l.text).reverse();
+  return noteLines(v, lines, false).map(l => l.text).reverse();
 }
 /**
  * Release notes into the knowledge base (T536): knowledge/releases/<version>.md for each of `versions` (tagged

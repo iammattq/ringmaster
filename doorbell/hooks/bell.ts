@@ -45,7 +45,7 @@ const images = (b: { images?: unknown }) => {
 const whose = (w: string) => (w === 'PM' ? 'you (your queue)' : w)
 
 /** What the PM needs to act on an answer without opening the files: the item's title and the PM's rec (decisions.json). */
-export type ItemInfo = { title?: string; rec?: string; look?: boolean }
+export type ItemInfo = { title?: string; rec?: string; look?: boolean; studyLink?: string }
 /** The longest an answer's line may run (its text, title and rec) before it is cut and the files are named. */
 export const ANSWER_MAX = 400
 const flat = (t: unknown) => (typeof t === 'string' ? t.replace(/\s+/g, ' ').trim() : '')
@@ -71,7 +71,10 @@ function answerLine(id: string, text: string, info?: ItemInfo, withdrew?: string
   // Needs work on a paired look ended the pair (T325): its decide came off the queue with it, so the PM doesn't ask it
   const ended = withdrew ? ` Its decide ${withdrew} was withdrawn with it (Needs work ends the pair): don't ask it again.` : ''
   const seen = shots ? ' Open the images below before acting on it.' + shots : ''
-  return `The designer answered ${id}${what ? ` (${what})` : ''} on the board: "${said}"${more}.${ended} Act on it, then clear it with ringmaster answer ${id}.${seen}`
+  const action = info?.studyLink !== undefined && /^Good(?:$|: )/.test(said)
+    ? `Study ${info.studyLink}. Good alone authorizes no implementation. Read the full answer and images first. Check the queue and ledger for ${id}. Honor an explicit next step and reuse any existing decision. Otherwise ask once on the board with ringmaster ask (no branch) whether to make a task, save an idea or leave it there. Only the chosen step is authorized. Once posted or handled,`
+    : 'Act on it, then'
+  return `The designer answered ${id}${what ? ` (${what})` : ''} on the board: "${said}"${more}.${ended} ${action} clear it with ringmaster answer ${id}.${seen}`
 }
 
 /** The digest phrase for an alarm the designer answered "Not now" (T221): it doesn't wake the PM, it rides in the next
@@ -186,6 +189,7 @@ export function lineFor(b: Line, items: Record<string, ItemInfo> = {}, agy: Set<
     case 'release-prep': return `The designer asked you to prep the next release from the board's warning (${short(b.text)}): ${b.version}, ${b.count} ${b.count === 1 ? 'feature or fix' : 'features and fixes'}. See ringmaster guide release. Run ringmaster release plan, then if needed ringmaster release ready <v> for the version, so it reads ready on the Done column's release box, where Release… is the designer's go; if it can't be readied yet, tell the designer why.`
     case 'release-go': return `The designer said go on ${b.version} from the board's release dialog (Release, confirmed): ${b.count} ${b.count === 1 ? 'feature or fix' : 'features and fixes'}${b.planned ? ` (planned as ${b.planned})` : ''}.${b.moved?.length ? ` ${b.moved.join(', ')} hadn't landed and moved on to ${b.to ?? 'the next version'}.` : ''} See ringmaster guide release. It is ready in the plan: run its tag command, then ringmaster release tagged ${b.version}; the dialog says Releasing until then.\n${b.command}`
     case 'deploy-go': return `The designer said deploy ${b.version} from the board (confirmed). See ringmaster guide release. Run its command (below): it deploys the tag from a worktree and marks ${b.version} deployed or deploy-failed itself. If it fails, tell the designer why.\n${b.command}`
+    case 'worker-harness':
     case 'held-merge': return b.text.trim()
     case 'run-verify-failed': return `The designer's Done on a run item didn't check out: ${b.text.trim()}. The step most likely didn't happen: look, then ask again or do it another way.`
     case 'study': return studyLine(b)
@@ -244,7 +248,17 @@ export async function handled($: EngineInterface, p: Paths, bells: Bell[]): Prom
 /** The prompt for the lines read in one poll: one line as it is, several as a list. `extra`: lines of the harness's own
  *  (a routine answer's command that stopped, T85), after the bells'. */
 export function promptFor(bells: Line[], items: Record<string, ItemInfo> = {}, extra: string[] = [], agy: Set<string> | Map<string, string> = new Set(), asks: string[] = []): string {
-  const lines = [...bells.map(b => lineFor(b, items, agy)), ...extra]
+  // The rung record covers later polls. Collapse identical study deliveries within this poll too.
+  const seen = new Set<string>()
+  const lines = bells.flatMap(b => {
+    if (b.kind === 'answer' && items[b.id]?.studyLink !== undefined && /^Good(?:$|: )/.test(b.text.trim())) {
+      const key = JSON.stringify([b.id, b.text, b.images])
+      if (seen.has(key)) return []
+      seen.add(key)
+    }
+    return [lineFor(b, items, agy)]
+  })
+  lines.push(...extra)
   const head = bells.some(b => b.kind === 'member') ? 'New for you:' : 'The designer, on the board:'
   const list = (h: string, l: string[]) => (l.length <= 1 ? l[0] ?? '' : h + '\n' + l.map(x => '- ' + x.replace(/\n/g, '\n  ')).join('\n'))
   // the asker's asks (T444) are the asker's, not the designer's: never filed under the board's head, they come after it
@@ -260,7 +274,7 @@ export function parse(chunk: string): Bell[] {
     if (!line.trim()) continue
     try {
       const b = JSON.parse(line) as Bell
-      const known = ['answer', 'next', 'start', 'cancel', 'move', 'edit', 'dismiss', 'member', 'nudge', 'question', 'release-prep', 'release-go', 'deploy-go', 'held-merge', 'study', 'run-verify-failed', 'card-note', 'concept'].includes(b?.kind)
+      const known = ['answer', 'next', 'start', 'cancel', 'move', 'edit', 'dismiss', 'member', 'nudge', 'question', 'release-prep', 'release-go', 'deploy-go', 'worker-harness', 'held-merge', 'study', 'run-verify-failed', 'card-note', 'concept'].includes(b?.kind)
       const ok = b?.kind === 'member' ? typeof b.who === 'string' && typeof b.text === 'string'
         : b?.kind === 'study' ? typeof b.name === 'string' && typeof b.text === 'string' && typeof b.url === 'string'
         : b?.kind === 'concept' ? typeof b.slug === 'string' && typeof b.project === 'string' && typeof b.text === 'string'
@@ -360,7 +374,12 @@ function itemsFor(q: Record<string, unknown>, bells: Bell[]): Record<string, Ite
   const out: Record<string, ItemInfo> = {}
   for (const list of ['decide', 'look', 'run']) {
     for (const it of Array.isArray(q[list]) ? (q[list] as Record<string, unknown>[]) : []) {
-      if (typeof it?.id === 'string' && ids.has(it.id)) out[it.id] = { title: flat(it.title) || flat(it.q) || flat(it.what), rec: flat(it.rec), look: list === 'look' }
+      if (typeof it?.id !== 'string' || !ids.has(it.id)) continue
+      const look = list === 'look'
+      out[it.id] = {
+        title: flat(it.title) || flat(it.q) || flat(it.what), rec: flat(it.rec), look,
+        ...(look && it.study === true && !it.for ? { studyLink: flat(it.link) || it.id } : {}),
+      }
     }
   }
   return out

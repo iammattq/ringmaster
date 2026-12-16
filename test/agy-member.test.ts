@@ -166,7 +166,7 @@ describe("ringmaster team with AGENT=agy", () => {
     const reg = read(state + "/sessions.json");
     write(state + "/sessions.json", { ...reg, members: [{ name, unit: "u", tree: path.join(dir, "proj-team", name), slot: true, started: 1 }] });
     write(data("tasks/T236-y.md"), "# T236: y\n\nTarget: y\nDone = y\nStop if: y\nSettled: y\n");
-    return spawnSync("bash", [CORE + "/team.sh", name, "feature/t236-y", "tasks/T236-y.md"], { env: env(extra), encoding: "utf8" });
+    return spawnSync("bash", [CORE + "/team.sh", name, "feature/t236-y", "tasks/T236-y.md"], { env: env({ RINGMASTER_PM_HARNESS: extra.AGENT === "agy" ? "agy" : "claude", ...extra }), encoding: "utf8" });
   }
 
   it("writes the slot an agy launcher run, and leaves the conversation for the launcher to record", () => {

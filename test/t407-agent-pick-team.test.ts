@@ -1,7 +1,7 @@
 // T407: `ringmaster team` (core/team.sh) and a card's agent, the designer's Claude / Gemini pick on New task, read from
 // taken.json: a Gemini card opens on agy with no AGENT=, and AGENT= overrides it (a stale taken.json entry too);
 // CONTINUE=1 carries on in the agent its conversation was recorded with; WAIT=1, a role-named member and a Claude MODEL
-// are refused on a Gemini card, each refusal naming AGENT=claude. The setup is test/helpers/agy-member.ts's.
+// are refused on a Gemini card, with guidance for that worker. The setup is test/helpers/agy-member.ts's.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -20,7 +20,7 @@ function team(name: string, extra: Record<string, string> = {}) {
   fs.rmSync(`${state}/slots/${name}.json`, { force: true });
   return spawnSync("bash", [CORE + "/team.sh", name, "feature/t236-y", "tasks/T236-y.md"], { env: env(extra), encoding: "utf8" });
 }
-const card = (agent?: "agy") => write(data("taken.json"), [{ id: "T236", text: "y", at: "2026-12-01T10:00:00Z", category: "feature", ...(agent ? { agent } : {}) }]);
+const card = (agent?: "agy") => write(data("taken.json"), [{ id: "T236", text: "y", at: "2026-12-01T10:00:00Z", category: "feature", ...(agent ? { agent, agentBy: "designer" } : {}) }]);
 const cmd = (name = "eng1"): string[] => read(`${state}/slots/${name}.json`).cmd;
 /** eng1's recorded conversation on T236's branch. */
 const recorded = (more: Record<string, unknown>) => write(state + "/sessions.json", { members: [], last: { eng1: { session: "conv-9", branch: "feature/t236-y", task: "tasks/T236-y.md", at: 1, ...more } } });
@@ -48,12 +48,14 @@ describe("a card's agent in ringmaster team (T407)", () => {
     // the taken.json entry still says agy (a stale one, or the designer's pick overruled): AGENT= wins
     expect(team("eng1", { AGENT: "claude" }).status).toBe(0);
     expect(cmd()[0]).toBe("claude");
-    // a Claude card is unchanged, and AGENT=agy still opens one on agy
+    // A plain card stays on the Claude default.
     card();
     expect(team("eng1").status).toBe(0);
     expect(cmd()[0]).toBe("claude");
-    expect(team("eng1", { AGENT: "agy" }).status).toBe(0);
-    expect(cmd()[1]).toBe(`${CORE}/agy-member.mjs`);
+    const refused = team("eng1", { AGENT: "agy" });
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("The board default is Claude");
+    expect(fs.existsSync(state + "/slots/eng1.json")).toBe(false);
   });
 
   it("CONTINUE=1 carries on in the recorded agent, on its model: never claude --resume with agy's conversation", () => {
@@ -85,20 +87,20 @@ describe("a card's agent in ringmaster team (T407)", () => {
     expect(cmd()[0]).toBe("claude");
   });
 
-  it("a Gemini card on a role-named member stops plainly: Gemini runs only on a pool member, AGENT=claude overrides it", () => {
+  it("a Gemini card on a role-named member stops plainly: Gemini runs only on a pool member", () => {
     card("agy");
     const r = team("lev");
     expect(r.status).toBe(2);
-    expect(r.stderr).toMatch(/the card asks for Gemini, which runs only on a pool member.*AGENT=claude opens lev on Claude/);
+    expect(r.stderr).toMatch(/the card asks for Gemini, which runs only on a pool member.*lev isn't one/);
     expect(r.stderr).not.toMatch(/AGENT=agy runs only/);
   });
 
-  it("a Claude MODEL on a Gemini card with no AGENT is refused, naming AGENT=claude; an agy model passes", () => {
+  it("a Claude MODEL on a Gemini card with no AGENT is refused, suggesting the Gemini default; an agy model passes", () => {
     card("agy");
     for (const m of ["opus", "Sonnet", "claude-opus-5-5", "haiku"]) {
       const r = team("eng1", { MODEL: m });
       expect(r.status).toBe(2);
-      expect(r.stderr).toContain(`MODEL=${m} is a Claude model, but the card asks for Gemini: AGENT=claude MODEL=${m}`);
+      expect(r.stderr).toContain(`MODEL=${m} is a Claude model, but the card asks for Gemini: leave MODEL out`);
     }
     expect(team("eng1", { MODEL: "gemini-3.8-flash-high" }).status).toBe(0);
     expect(cmd()).toContain("gemini-3.8-flash-high");

@@ -56,6 +56,8 @@ export type Todo = { at: string; text: string; /** Its category for the metrics 
   /** The board question (Q#) this idea, or queued task (T251), was made from (T69): its answer is in question-answers.json. */ question?: string
   /** The agent a New task card asks for (T407, T414, T645): 'agy' = Gemini, 'codex' = Codex, 'claude' = Claude; omitted = project/PM default.
    *  `ringmaster next take` copies it to taken.json, where `ringmaster team` reads it; Unqueue drops it (To do doesn't show one). */ agent?: WorkerAgent
+  agentBy?: "designer"
+  modelBy?: "designer"
   /** The model a New task card asks for (T408): e.g. 'opus', 'sonnet' on Claude, or 'gemini-4-neon', 'gemini-4-carbon'
    *  on agy; omitted for default. Copied to taken.json by `next take`, dropped by Unqueue. */ model?: string
   /** The effort level a New task card asks for (T408): omitted for default; 'max' is Claude-only. Copied to taken.json
@@ -167,6 +169,7 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   | { kind: 'deploy-go'; version: string; text: string; command: string }
   /** the landing queue (T517, core/suite.mjs) sent a queued card back (a failed check, a conflict, a red test) or its
    *  guard refused it and it left the queue: `text` says what stopped it and what to do */
+  | { kind: 'worker-harness'; text: string }
   | { kind: 'held-merge'; id: string; text: string }
   /** Needs work on a study card in Studies (T406): `text` is the designer's words; `round` the round it goes back for
    *  (from the board's study record), `card` the card that made it when publish recorded one; `images` (T396) absolute

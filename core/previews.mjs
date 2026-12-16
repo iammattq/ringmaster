@@ -22,6 +22,9 @@
 // The studies (T399): the pages in the folder that are studies, for the board's Studies list and the asker's prompt. A
 // page is a folder holding index.html; a built app (manifest.webmanifest or _next/ in it: the board and site builds) is
 // left out (even when publish recorded it: merge publishes `site`) unless a study look links it.
+import { execFileSync } from "node:child_process";
+import { captureCard, captureLimit, checkPictures, isStudy, pictures } from "./capture-limit.mjs";
+export { isStudy };
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -74,12 +77,15 @@ export function published(name, dir = previewsDir()) {
   } catch { return false; }
 }
 
+// Only openProjectStudy can mark a copy discovered by the project study scan.
+const projectStudyCopy = Symbol("project study copy");
+
 /**
  * Copies `folder` into the previews folder as `name` (T297), replacing an earlier one whole; returns its URL. Throws
  * naming why not: a bad name, no index.html in the folder, or a folder that holds the previews folder. Links and dotfiles
  * aren't copied; the new copy goes in beside under a dot name (never served) and is renamed into place.
  */
-export function publishPreview(name, folder, { dir = previewsDir(), remoteHost = MACHINE.remoteHost ?? "", port = previewsPort() } = {}) {
+export function publishPreview(name, folder, { card, [projectStudyCopy]: fromProject, dir = previewsDir(), remoteHost = MACHINE.remoteHost ?? "", port = previewsPort() } = {}) {
   const bad = nameProblem(name);
   if (bad) throw new Error(bad);
   let src;
@@ -92,6 +98,11 @@ export function publishPreview(name, folder, { dir = previewsDir(), remoteHost =
   if (root === src || root.startsWith(src + path.sep)) throw new Error(`${folder} holds the previews folder itself`);
   const dest = path.join(root, name), tmp = path.join(root, `.${name}.new-${process.pid}`), old = path.join(root, `.${name}.old-${process.pid}`);
   fs.rmSync(tmp, { recursive: true, force: true });
+  if (!fromProject && !builtApp(src)) {
+    const policy = captureLimit(card);
+    if (!card) console.error("ringmaster previews publish: no card found: default limit");
+    if (!policy.study) checkPictures(pictures(src, true).size, policy.publishLimit);
+  }
   fs.cpSync(src, tmp, { recursive: true, filter: (f) => f === src || (!path.basename(f).startsWith(".") && !fs.lstatSync(f).isSymbolicLink()) });
   const had = fs.existsSync(dest);
   if (had) fs.renameSync(dest, old);
@@ -369,7 +380,7 @@ export function openProjectStudy(name, { projects = [], dir = previewsDir(), rem
   if (published(name, dir) && !(rec && typeof rec === "object" && rec.source)) throw new Error(`a page named ${JSON.stringify(name)} was published by hand; not copying over it`);
   const copied = rec && rec.source === s.source && published(name, dir) ? Date.parse(rec.copied ?? "") : NaN;
   if (!(copied >= newest(s.source))) {
-    publishPreview(name, s.source, { dir, remoteHost, port });
+    publishPreview(name, s.source, { [projectStudyCopy]: true, dir, remoteHost, port });
     const m = readManifest(dir), had = m[name] && typeof m[name] === "object" ? m[name] : {};
     m[name] = { project: s.project, ...(typeof had.note === "string" && had.note ? { note: had.note } : {}), source: s.source, at: s.at, copied: new Date().toISOString() };
     writeManifest(dir, m);
@@ -446,12 +457,6 @@ export function studyDecided(data, name, how, words = "", { at = new Date().toIS
  *  its page on disk. */
 export const studyLine = (s) => `- ${s.title}${s.note ? ` (found: ${s.note})` : ""} · ${s.project ? `${s.project}${s.card ? ` ${s.card}` : ""}` : "project not recorded"} · ${String(s.at).slice(0, 10)} · ${s.path}`;
 
-/** Whether a card is a study (T400): its brief's title line, or its card's text, says study or studies. */
-export const isStudy = ({ brief = "", card = "" } = {}) => {
-  const title = String(brief).split("\n").find(l => /^\s*#/.test(l)) ?? "";
-  return /\bstud(y|ies)\b/i.test(title) || /\bstud(y|ies)\b/i.test(String(card));
-};
-
 /** The studies index a study member's start prompt carries (T400), with what to do with it; "" when the card isn't a
  *  study or there are no studies. `list`: the index, the board's archived ones left out. */
 export function relatedContext({ brief = "", card = "", list = [] } = {}) {
@@ -520,8 +525,14 @@ if (isMain(import.meta.url) && process.argv[2] === "publish") {
   if (!name || !folder || extra.length || card === null || note === null || (card !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(card))) { console.error("usage: ringmaster previews publish <name> <folder> [--card <id>] [--study] [--note \"<what it found>\"]   (the folder holds index.html)"); process.exit(2); }
   if (note !== undefined && noteProblem(noteOf(note))) { console.error(`ringmaster previews publish: ${noteProblem(noteOf(note))}`); process.exit(2); }
   try {
-    const url = publishPreview(name, folder);
-    try { recordPublish(name, { project: NAME ?? "", card: card ?? "", note, study }); } catch (e) { console.error(`ringmaster previews publish: published, but not recorded in ${STUDIES_FILE}: ${e.message}`); }
+    let top, branch;
+    try {
+      [top, branch] = execFileSync("git", ["rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD"],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n");
+    } catch { /* publication outside a checkout */ }
+    const id = captureCard({ card, branch, top });
+    const url = publishPreview(name, folder, { card: id });
+    try { recordPublish(name, { project: NAME ?? "", card: id ?? "", note, study }); } catch (e) { console.error(`ringmaster previews publish: published, but not recorded in ${STUDIES_FILE}: ${e.message}`); }
     console.log(url);
   }
   catch (e) { console.error(`ringmaster previews publish: ${e.message}`); process.exit(1); }
