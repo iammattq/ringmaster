@@ -21,7 +21,7 @@ function team(name: string, extra: Record<string, string> = {}) {
   fs.rmSync(`${state}/slots/${name}.json`, { force: true });
   return spawnSync("bash", [CORE + "/team.sh", name, "feature/t236-y", "tasks/T236-y.md"], { env: env(extra), encoding: "utf8" });
 }
-const card = (agent?: "agy" | "claude") => write(data("taken.json"), [{ id: "T236", text: "y", at: "2026-12-01T10:00:00Z", category: "feature", ...(agent ? { agent } : {}) }]);
+const card = (agent?: "agy" | "claude") => write(data("taken.json"), [{ id: "T236", text: "y", at: "2026-12-01T10:00:00Z", category: "feature", ...(agent ? { agent, agentBy: "designer" } : {}) }]);
 const cmd = (name = "eng1"): string[] => read(`${state}/slots/${name}.json`).cmd;
 const recorded = (more: Record<string, unknown>) => write(state + "/sessions.json", { members: [], last: { eng1: { session: "conv-9", branch: "feature/t236-y", task: "tasks/T236-y.md", at: 1, ...more } } });
 
@@ -77,14 +77,14 @@ describe("workerHarness config and resolution (T414)", () => {
     write(dir + "/machine.json", { projects: [repo] });
     try {
       expect(readState(repo).workerHarness).toBe("pm");
-      expect(apply(repo, { kind: "worker-harness", harness: "agy" })).toBe("");
+      expect(apply(repo, { kind: "worker-harness", harness: "agy" }, { designer: true })).toBe("");
       expect(read(data("settings.json")).workerHarness).toBe("agy");
       expect(readState(repo).workerHarness).toBe("agy");
-      expect(apply(repo, { kind: "worker-harness", harness: "pm" })).toBe("");
+      expect(apply(repo, { kind: "worker-harness", harness: "pm" }, { designer: true })).toBe("");
       expect(readState(repo).workerHarness).toBe("pm");
-      expect(apply(repo, { kind: "worker-harness", harness: "codex" })).toBe("");
+      expect(apply(repo, { kind: "worker-harness", harness: "codex" }, { designer: true })).toBe("");
       expect(readState(repo).workerHarness).toBe("codex");
-      expect(apply(repo, { kind: "worker-harness", harness: "gemini" })).toMatch(/unknown worker harness/i);
+      expect(apply(repo, { kind: "worker-harness", harness: "gemini" }, { designer: true })).toMatch(/unknown worker harness/i);
     } finally {
       if (prev.RINGMASTER_CONFIG === undefined) delete process.env.RINGMASTER_CONFIG; else process.env.RINGMASTER_CONFIG = prev.RINGMASTER_CONFIG;
       if (prev.RINGMASTER_STATE === undefined) delete process.env.RINGMASTER_STATE; else process.env.RINGMASTER_STATE = prev.RINGMASTER_STATE;

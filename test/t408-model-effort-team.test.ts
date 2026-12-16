@@ -38,7 +38,7 @@ function team(name: string, extra: Record<string, string> = {}) {
   return spawnSync("bash", [CORE + "/team.sh", name, "feature/t408-x", "tasks/T408-x.md"], { env: env(extra), encoding: "utf8" });
 }
 const card = (pick: { agent?: "agy"; model?: string; effort?: string; tier?: string } = {}) =>
-  write(data("taken.json"), [{ id: "T408", text: "x", at: "2026-12-01T10:00:00Z", category: "feature", ...pick }]);
+  write(data("taken.json"), [{ id: "T408", text: "x", at: "2026-12-01T10:00:00Z", category: "feature", ...(pick.agent ? { agentBy: "designer" } : {}), ...pick }]);
 const cmd = (name = "eng1"): string[] => read(`${state}/slots/${name}.json`).cmd;
 
 beforeEach(() => {
@@ -55,7 +55,7 @@ describe("a card's model and effort in ringmaster team (T408)", () => {
     expect(cmd()).not.toContain("--effort");
 
     // Same card with AGENT=agy gets no --model (agy-member.mjs picks its default at runtime)
-    const rAgy = team("eng1", { AGENT: "agy" });
+    const rAgy = team("eng1", { AGENT: "agy", RINGMASTER_PM_HARNESS: "agy" });
     expect(rAgy.status, rAgy.stderr).toBe(0);
     expect(cmd().slice(0, 3)).toEqual(["node", `${CORE}/agy-member.mjs`, "run"]);
     expect(cmd()).not.toContain("--model");

@@ -134,7 +134,7 @@ for (const source of ["New task", "Make a task", "CLI"]) {
   it.each(["codex", "inherited", "sonnet", "unavailable"])(source + " assigns %s to the right worker", async choice => {
     const pick = choice === "codex" ? { agent: "codex" }
       : choice === "sonnet" ? { agent: "claude", model: "sonnet" } : {};
-    defaults(choice === "codex" ? "pm" : "codex");
+    defaults(source === "CLI" ? (choice === "sonnet" ? "claude" : "codex") : (choice === "codex" ? "pm" : "codex"));
     write(data("categories.json"), [{ name: "feature", meaning: "new behavior" }]);
     const next = (...args: string[]) => invoke(["node", CORE + "/next.mjs", ...args], { RINGMASTER_PM: "1" }, "", repo);
     if (source === "CLI") {
@@ -162,6 +162,7 @@ for (const source of ["New task", "Make a task", "CLI"]) {
       }
     }
     const [card] = read(data("next.json"));
+    expect(card.agentBy).toBe(source !== "CLI" && pick.agent ? "designer" : undefined);
     if (choice === "inherited") expect(card.agent ?? card.model ?? card.effort).toBeUndefined();
     next("category", card.id, "feature");
     next("take", card.id, "--as", "T235", "--tier", "L");

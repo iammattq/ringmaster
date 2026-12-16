@@ -75,7 +75,7 @@ describe("a lean member launch (T473)", () => {
   });
 
   it("an agy member's launch takes neither flag", () => {
-    const r = team("eng1", { AGENT: "agy" });
+    const r = team("eng1", { AGENT: "agy", RINGMASTER_PM_HARNESS: "agy" });
     expect(r.status, r.stderr).toBe(0);
     const a = cmd();
     expect(a.slice(0, 3)).toEqual(["node", `${CORE}/agy-member.mjs`, "run"]);

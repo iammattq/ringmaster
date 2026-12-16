@@ -81,6 +81,22 @@ beforeEach(async () => {
 });
 afterEach(() => { child?.kill(); child = null; fs.rmSync(dir, { recursive: true, force: true }); });
 
+it("T743: only the board page can change the worker default and ring the PM", async () => {
+  const action = { kind: "worker-harness", harness: "claude" };
+  const refused = await post(action);
+  expect(refused.status).toBe(400);
+  expect(refused.json.error).toMatch(/Only the designer/);
+  expect(fs.existsSync(data("settings.json"))).toBe(false);
+  expect(fs.existsSync(data("bell.jsonl"))).toBe(false);
+
+  const page = await live();
+  try {
+    expect((await post(action, { "x-board-key": page.key })).status).toBe(200);
+    expect(JSON.parse(fs.readFileSync(data("settings.json"), "utf8")).workerHarness).toBe("claude");
+    expect(JSON.parse(fs.readFileSync(data("bell.jsonl"), "utf8")).kind).toBe("worker-harness");
+  } finally { page.close(); }
+});
+
 describe("T566: the board server takes a task's model only with the page's key", () => {
   it("the board page's own request (its socket's key) takes Fable and records it as the designer's", async () => {
     const page = await live();

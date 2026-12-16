@@ -8,7 +8,7 @@ import type { Paths } from './paths'
 //
 //   "Merge" on a merge decide (one with a recorded branch: its own, or its paired look's, whose "Good" comes in the same
 //           batch; never a review send-back's, marked sendBack, T485), or "Good" on a look with a `branch` and no `for`      ringmaster merge <branch> <id> --expect …
-//   "Good" on a look with no `branch` and no `for`                         ringmaster answer <id> --expect Good
+//   "Good" on a non-study look with no `branch` and no `for`                         ringmaster answer <id> --expect Good
 //   "Done" on a run item marked `"routine": true` (D-T85run)               ringmaster answer <id> --expect Done
 //
 // Exact words only (the board's buttons): notes ("Good: tighter rim"), Needs work, any other option, own words, a withdrawn
@@ -61,7 +61,7 @@ export function routines(bells: Bell[], q: Queue): { acts: Act[]; rest: Bell[] }
       if (!branch) continue
       acts.push({ kind: 'merge', branch, id, answers: [...(pair ? [[pair.id, 'Good'] as [string, string]] : []), [id, text]], ...wake(pair, decide) })
       done.add(id); if (pair) done.add(pair.id)
-    } else if (look && !look.for && text === 'Good') {
+    } else if (look && !look.for && look.study !== true && text === 'Good') {
       acts.push(str(look.branch) ? { kind: 'merge', branch: str(look.branch), id, answers: [[id, text]], ...wake(look) } : { kind: 'clear', id, answers: [[id, text]], ...wake(look) })
       done.add(id)
     } else if (run && text === 'Done' && run.routine === true && !/^(R-cut-|W-)/.test(id)) {

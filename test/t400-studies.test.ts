@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const TS = "laptop.example-tail.ts.net";
 const put = (f: string, v: string) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, v); };
@@ -16,9 +16,10 @@ describe("a study's note", () => {
     put(study + "/index.html", "<title>Compared</title>");
     const proj = home + "/proj";
     put(proj + "/.ringmaster/config.json", JSON.stringify({ name: "sample-game" }));
+    put(proj + "/.ringmaster/taken.json", JSON.stringify([{ id: "T9" }]));
     put(home + "/machine.json", JSON.stringify({ previewsDir: prev, remoteHost: TS }));
     const cli = (...args: string[]) => spawnSync("node", [path.resolve(__dirname, "../core/previews.mjs"), ...args],
-      { encoding: "utf8", env: { ...process.env, RINGMASTER_CONFIG: home + "/machine.json", RINGMASTER_PROJECT: proj } });
+      { cwd: proj, encoding: "utf8", env: { ...process.env, RINGMASTER_CONFIG: home + "/machine.json", RINGMASTER_PROJECT: proj } });
 
     expect(cli("publish", "s1", study, "--note", "  B reads best\n at a glance ", "--card", "T9").status).toBe(0);
     expect(manifest(prev).s1).toMatchObject({ project: "sample-game", card: "T9", note: "B reads best at a glance" });
@@ -100,6 +101,20 @@ describe("project studies", () => {
       name: "sample-game--pages-intro-study", title: "Intro study", note: "the slow reveal wins", project: "sample-game", at: "2026-11-20T10:00:00.000Z",
       path: `${root}/pages/intro-study/index.html`, source: `${root}/pages/intro-study`, url: "/api/study?name=sample-game--pages-intro-study",
     });
+  });
+
+  it("copies all 30 pictures in a project study without a limit notice", async () => {
+    const { openProjectStudy } = await import("../core/previews.mjs");
+    const root = project(), dir = tmp("t400-prev-"), name = "sample-game--pages-intro-study";
+    for (let i = 0; i < 30; i++) put(`${root}/pages/intro-study/frames/${i}.png`, "picture");
+    const stderr = vi.spyOn(console, "error");
+    try {
+      openProjectStudy(name, { projects: [{ name: "sample-game", root }], dir });
+      expect(fs.readdirSync(`${dir}/${name}/frames`)).toHaveLength(30);
+      expect(stderr).not.toHaveBeenCalled();
+    } finally {
+      stderr.mockRestore();
+    }
   });
 
   it("opening one copies it into the previews folder once, again only when a file in it is newer, and it lists once", async () => {

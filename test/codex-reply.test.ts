@@ -44,6 +44,17 @@ function takeAssignment(text: string) {
   return a;
 }
 
+it("keeps checks classifications out of the saved reply and Codex prompt", () => {
+  const text = "T235 fix the failing check";
+  const r = spawnSync("node", [CORE + "/reply.mjs", "--back", "--why", "checks", "--branch", branch,
+    "eng2", "--class", "regression", text], { cwd: repo, env: cenv(), encoding: "utf8", timeout: 30_000 });
+  expect(r.status, r.stderr + r.stdout).toBe(0);
+  const prompt = takeAssignment(text).cmd.at(-1);
+  const saved = inbox().find(line => line.back);
+  expect(saved).toMatchObject({ back: true, branch });
+  expect([saved.text, prompt.split("\n").find(line => line.includes(text))]).toEqual([text, text]);
+}, 30_000);
+
 it("routes a conflict send-back and a mid-merge answer through team to the same worker", () => {
   for (const root of [tree, repo]) {
     write(root + "/both", root === tree ? "ours\n" : "theirs\n");

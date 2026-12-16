@@ -883,7 +883,7 @@ describe("ringmaster team on a Codex card (T645)", () => {
     fs.rmSync(`${state}/slots/${name}.json`, { force: true });
     return spawnSync("bash", [CORE + "/team.sh", name, "feature/t236-y", "tasks/T236-y.md"], { env: cenv(extra), encoding: "utf8" });
   }
-  const card = (pick: Record<string, string> = {}) => write(data("taken.json"), [{ id: "T236", text: "y", at: "2026-12-01T10:00:00Z", category: "feature", ...pick }]);
+  const card = (pick: Record<string, string> = {}) => write(data("taken.json"), [{ id: "T236", text: "y", at: "2026-12-01T10:00:00Z", category: "feature", ...(pick.agent ? { agentBy: "designer" } : {}), ...pick }]);
   const cmd = (name = "eng1"): string[] => read(`${state}/slots/${name}.json`).cmd;
   const recorded = (more: Record<string, unknown>) => write(state + "/sessions.json", { members: [], last: { eng1: { session: "th-9", branch: "feature/t236-y", task: "tasks/T236-y.md", at: 1, ...more } } });
 
@@ -920,7 +920,18 @@ describe("ringmaster team on a Codex card (T645)", () => {
     expect(cmd()[0]).toBe("claude");
   });
 
+  it("keeps shared effort on the automatic budget fallback", () => {
+    card({ effort: "medium" });
+    write(data("settings.json"), { workerHarness: "codex" });
+    const r = team("eng1", {}, "Codex: 4 runs, medium");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stderr).toContain("the brief has a Codex budget");
+    expect(cmd()[0]).toBe("claude");
+    expect(cmd()).toContain("medium");
+  });
+
   it.each(["card", "env"])("a budget keeps an explicit Codex pick from %s", source => {
+    if (source === "env") write(data("settings.json"), { workerHarness: "codex" });
     card(source === "card" ? { agent: "codex" } : {});
     const r = team("eng1", source === "env" ? { AGENT: "codex" } : {}, "Codex: 3 runs, medium\n");
     expect(r.status, r.stderr).toBe(0);

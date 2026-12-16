@@ -48,6 +48,41 @@ const start = async ($: any) => { await $.session.start({ source: 'startup', ses
 const ans = (id: string, text: string) => ({ at: '2026-11-22T12:00:01Z', kind: 'answer', id, text })
 
 describe('doorbell', () => {
+  test('study Good rings once within a poll and across reloads, keeping notes and images', async ($, on) => {
+    const w = world(on, { bell: '' })
+    const study = { study: true, link: 'https://preview/tray/', title: 'Compact tray' }
+    w.files[DATA + 'decisions.json'] = JSON.stringify({ look: [{ ...study, id: 'L1' }, { ...study, id: 'L2' }] })
+    await start($)
+    await w.tick()
+    const good = { ...ans('L1', 'Good'), images: ['/p/shot.png'] }
+    w.append(good, good)
+    await w.tick()
+    expect(w.out.prompts[0]!.split('ask once').length).toBe(2)
+    expect(w.out.prompts[0]).toContain('Images: /p/shot.png')
+    await reload($)
+    w.append(good)
+    await w.tick(2)
+    expect(w.out.prompts.length).toBe(1)
+    w.append(ans('L2', 'Good: save this as an idea'))
+    await w.tick()
+    expect(w.out.prompts[1]).toContain('Good: save this as an idea')
+    expect(w.out.prompts[1]).toContain('Honor an explicit next step')
+    expect(w.out.prompts[1]).toContain('ringmaster ask (no branch)')
+    expect(w.out.prompts[1]).toContain('ringmaster answer L2')
+  })
+
+  test('study Needs work and paired Good keep their usual instructions', async ($, on) => {
+    const w = world(on, { bell: '' })
+    w.files[DATA + 'decisions.json'] = JSON.stringify({ look: [{ id: 'L1', study: true }, { id: 'L2', study: true, for: 'D2' }] })
+    await start($)
+    await w.tick()
+    w.append(ans('L1', 'Needs work: widen it'), ans('L2', 'Good'), ans('D2', 'Wider'))
+    await w.tick()
+    expect(w.out.prompts[0]).toContain('"Needs work: widen it". Act on it, then clear')
+    expect(w.out.prompts[0]).toContain('"Good". Act on it, then clear')
+    expect(w.out.prompts[0]).toContain('answered D2')
+  })
+
   test('session.start again (a hot reload, T146) is a resume: each line still rings once, /ask registered again by name, the running version rewritten', async ($, on) => {
     const w = world(on, { bell: '' })
     const commands: string[] = []

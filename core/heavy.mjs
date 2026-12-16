@@ -2,7 +2,7 @@
 // `ringmaster heavy`: runs a heavy job (a whole test suite, a capture, a benchmark, a build) on the designer's PC when it
 // answers, else on the laptop, under that machine's slot locks, for any project. See playbook/PM.md, "Machine time".
 //
-//   ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir>] [--limit <min>|none] [--timing <why>] [--later [--card <ID>] | --close-pc] <command…>
+//   ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir> [--resume]] [--limit <min>|none] [--timing <why>] [--later | --close-pc] [--card <ID>] <command…>
 //
 // - The PC is an SSH host: the project config's `heavy.pc`, else the machine config's `pc` (RINGMASTER_PC overrides).
 //   No host, no PC: the job runs on the laptop. It counts as on when it answers within 2 s. Its info file there (the
@@ -107,12 +107,13 @@ export function inBenchHours(hours, now = new Date()) {
  *  that isn't one. `limit`: null (by the job's history), "none", or minutes. `timing`: why this is a timing run, there only with --timing. */
 export function parseArgs(argv) {
   const [label, ...rest] = argv;
-  if (!label) throw new Error(`usage: ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir>] [--limit <min>|none] [--timing <why>] [--later [--card <ID>] | --close-pc] <command…>\n--later starts ${benchLaterHours()} local when the PC and its queue are empty`);
+  if (!label) throw new Error(`usage: ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir> [--resume]] [--limit <min>|none] [--timing <why>] [--later | --close-pc] [--card <ID>] <command…>\n--later starts ${benchLaterHours()} local when the PC and its queue are empty`);
   const o = { label, kind: null, on: null, out: null, limit: null, cmd: [] };
   let i = 0;
   for (; i < rest.length; i += 2) {
     const flag = rest[i], value = rest[i + 1];
     // the switches (T516): --later and --close-pc take no value
+    if (flag === "--resume") { o.resume = true; i--; continue; }
     if (flag === "--later") { o.later = true; i--; continue; }
     if (flag === "--close-pc") { o.closePc = true; i--; continue; }
     if (!["--kind", "--on", "--out", "--limit", "--timing", "--card"].includes(flag)) break;
@@ -120,10 +121,11 @@ export function parseArgs(argv) {
     o[flag.slice(2)] = value;
   }
   o.cmd = rest.slice(i);
+  if (o.resume && (o.kind !== "capture" || !o.out)) throw new Error("ringmaster heavy: --resume needs --kind capture and --out <dir>");
   if ((o.later || o.closePc) && o.kind !== "bench") throw new Error(`ringmaster heavy: ${o.later ? "--later" : "--close-pc"} is for a bench (--kind bench)`);
   if (o.later && o.closePc) throw new Error("ringmaster heavy: --later and --close-pc don't go together: a later bench waits for an empty PC, --close-pc closes it now");
   if (o.later && o.on === "laptop") throw new Error("ringmaster heavy: a --later bench runs on the PC (it waits for it, never the laptop)");
-  if ("card" in o && !o.later) throw new Error("ringmaster heavy: --card goes with --later (the card whose thread gets the numbers)");
+  if ("card" in o && !o.later && o.kind !== "capture") throw new Error("ringmaster heavy: --card goes with --later or --kind capture");
   if (o.kind && !KINDS.includes(o.kind)) throw new Error(`ringmaster heavy: --kind is one of ${KINDS.join(", ")}`);
   if ("timing" in o && (!(o.timing = o.timing.trim()) || o.timing.startsWith("--"))) throw new Error('ringmaster heavy: --timing needs a reason: --timing "<why this whole-suite run is a timing run>"');
   if (o.on && !["pc", "laptop"].includes(o.on)) throw new Error("ringmaster heavy: --on is pc or laptop");
@@ -1034,6 +1036,8 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
     ...guardLines(),
     ...slotLockLines({ label, job, live, ...locks }),
     `echo ${q(PC_SLOT_MARK)} >&2`,
+    // A failed upload or a stop before checkout can strand a resume folder.
+    `find "$HOME" -mindepth 1 -maxdepth 1 -type d -name '.heavy-seed-*' -mmin +1439 -exec rm -rf -- {} + || :`,
     'export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" >/dev/null',
     // ~/.local/bin, where Claude Code installs itself (plugin tests, T298): a plain ssh command's PATH lacks it
     // appended, so nvm's node and pnpm still come first
@@ -1055,7 +1059,20 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
     `  echo "ringmaster heavy: installing (the lockfile changed)" >&2; ( ${how} ) >&2; echo "$h" > .git/heavy-lockfile`,
     "fi",
   ];
-  if (out) lines.push(out.inRepo ? `mkdir -p ~/${q(out.remote)}` : (out.remote.startsWith("/tmp/") ? `rm -rf ${q(out.remote)}; ` : "") + `mkdir -p ${q(out.remote)}`);
+  if (out) {
+    lines.push(out.inRepo ? `mkdir -p ~/${q(out.remote)}` : (out.remote.startsWith("/tmp/") ? `rm -rf ${q(out.remote)}; ` : "") + `mkdir -p ${q(out.remote)}`);
+    lines.push(`export HEAVY_OUT=${out.inRepo ? "~/" : ""}${q(out.remote)}`);
+    if (out.seed) lines.push(
+      `rsync -a --checksum --safe-links ~/${q(out.seed)}/ "$HEAVY_OUT/"`,
+      `rm -rf ~/${q(out.seed)}`,
+    );
+    // Recovery waits for this shell's EXIT trap (stopjob) to finish. The
+    // command and timer close the extra descriptor along with the slot locks.
+    if (out.captureId) lines.push(
+      'exec {capturefd}>>.git/heavy-capture; flock "$capturefd"; locks+=" $capturefd"',
+      `echo ${q(out.captureId)} > .git/heavy-capture`,
+    );
+  }
   lines.push(`cd ${q(cwdRel || ".")}`);
   lines.push(...loadWaitLines(locks.kind));
   lines.push("export " + Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" "));
@@ -1073,7 +1090,7 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
  */
 const STOP_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 const STOP_GRACE_MS = 5000;
-let running = null, stopped = 0;
+let running = null, stopped = 0, stoppedAt = null;
 /** How run()'s last child ended: { code, sig } or { error } (it didn't start). */
 let lastEnd = null;
 
@@ -1125,9 +1142,33 @@ export function runHeavy(label, cmd, { commit, on = "pc", cwd, env = process.env
     return { ...v, code: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", text: `${r.stdout ?? ""}\n${r.stderr ?? ""}` };
   } finally { rm(f); }
 }
+// Keep the signal handler responsive during recovery. Kill the whole local
+// transfer group so a stalled ssh child cannot hold a pipe open past the bound.
+let cancelRecovery;
+async function recoverFiles(bin, args, timeout) {
+  const child = spawn(bin, args, { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  cancelRecovery = () => {
+    if (child.pid) try { process.kill(-child.pid, "SIGKILL"); } catch {}
+  };
+  const timer = setTimeout(cancelRecovery, timeout);
+  try {
+    let stdout = "";
+    child.stdout.on("data", chunk => { stdout += chunk; });
+    const status = await new Promise(resolve => {
+      child.once("error", () => resolve(null));
+      child.once("close", resolve);
+    });
+    return { status, stdout };
+  } finally {
+    clearTimeout(timer);
+    cancelRecovery = null;
+  }
+}
+
 function stopRunning(sig) {
-  if (stopped) return;
+  if (stopped) return cancelRecovery?.();
   stopped = STOP_CODES[sig];
+  stoppedAt = mono();
   console.error(`ringmaster heavy: stopped (${sig}); stopping the job`);
   const c = running;
   if (!c) return; // between children (pushing to the pc): run() starts nothing more
@@ -1221,6 +1262,53 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   const names = [...FORWARD, ...(process.env.HEAVY_ENV ?? "").split(/[\s,]+/).filter(Boolean)];
   for (const k of names) if (process.env[k] !== undefined) env[k] = process.env[k];
   const out = o.out ? outPaths(top, o.out, slotDir(slot)) : null;
+  const local = process.env.HEAVY_OUT_LOCAL || out?.local;
+  const rsync = process.env.HEAVY_RSYNC || "rsync";
+  const transport = ["-e", [sshBin(), ...SSH_OPTS].map(q).join(" ")];
+  if (out && o.kind === "capture") out.captureId = endToken();
+  if (o.resume && (!fs.existsSync(local) || !fs.readdirSync(local).length)) {
+    console.error(`ringmaster heavy: nothing to resume from: ${local} is empty`);
+  } else if (o.resume) {
+    // Stage outside the checkout and /tmp. Both can be cleared at job start.
+    out.seed = ".heavy-seed-" + endToken();
+    // Date the staging directory by upload time, even for old pictures.
+    const rc = await run(rsync, ["-a", "--omit-dir-times", "--safe-links", ...transport, local + "/", `${host()}:${out.seed}/`]);
+    if (rc) {
+      notRun("heavy couldn't send the capture folder to the PC");
+      console.error(`ringmaster heavy: couldn't resume from ${local}`);
+      return rc;
+    }
+  }
+  async function bringBack(cut = false) {
+    if (cut && !out?.captureId) return;
+    const args = ["-a", ...transport];
+    if (process.env.HEAVY_OUT_LOCAL) args.push("--safe-links");
+    // Compare contents so an unchanged seed keeps its local inode for T745.
+    if (out.captureId) args.push("--checksum");
+    if (cut) {
+      const lock = q(slotDir(slot) + "/.git/heavy-capture");
+      args.push("--out-format=%i", `--rsync-path=exec 9<${lock} && flock 9 && read id <&9 && test "$id" = ${out.captureId} && exec rsync`);
+    }
+    let result;
+    try {
+      fs.mkdirSync(local, { recursive: true });
+      args.push(`${host()}:${out.remote}/`, local + "/");
+      if (cut) {
+        // Include ssh shutdown in the budget. Tests may shorten it.
+        const budget = Math.min(60_000, Number(process.env.HEAVY_RECOVERY_MS) || 60_000);
+        const elapsed = stoppedAt === null ? 0 : mono() - stoppedAt;
+        result = await recoverFiles(rsync, args, Math.max(1, budget - elapsed));
+      } else result = spawnSync(rsync, args, { stdio: "inherit" });
+    } catch (e) {
+      if (!cut) throw e;
+    }
+    outcome.filesReturned = result?.status === 0;
+    if (!outcome.filesReturned) console.error(`ringmaster heavy: ${cut ? "cut off: " : ""}couldn't bring back ${o.out} from the pc`);
+    else if (cut) {
+      const n = result.stdout.match(/^>f/gm)?.length ?? 0;
+      console.error(`ringmaster heavy: cut off: ${n} file${n === 1 ? "" : "s"} kept in ${local}`);
+    }
+  }
   const slots = Math.max(1, Number(pc.slots) || 1), kind = placeKind(o.kind, o.cmd);
   const { locks, shareThreads } = pcShare({ kind, slots, project: r, env });
   if (kind === "bench" && o.closePc) locks.closePc = true;
@@ -1250,7 +1338,11 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   try { said = fs.readFileSync(sshLog, "utf8"); } catch {}
   rm(sshLog);
   if (said) process.stderr.write(said);
-  if (stopped) { notRun("heavy was stopped on the laptop while the job ran", taken); return stopped; } // stopped on the laptop (T350): its ssh's exit isn't a lost link, and nothing comes back
+  if (stopped) {
+    notRun("heavy was stopped on the laptop while the job ran", taken);
+    await bringBack(true);
+    return stopped;
+  }
   if (benchBusy && code === BENCH_BUSY) {
     if (dispatch) rm(dispatch);
     notRun("the PC was busy with a job from elsewhere, so the bench didn't start");
@@ -1261,6 +1353,7 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
     console.error(`ringmaster heavy: ${words}: the link dropped, so the job's state there is unknown. Check the PC answers (ssh ${host()} uptime), then run it again. Exit ${LOST_PC}.`);
     endCard?.("lost", words);
     notRun(`the link to the PC dropped (${words})`, taken);
+    await bringBack(true);
     return LOST_PC;
   }
   // stopped at its limit on the PC (T360): the PC side said so and has stopped it and freed its slot. Its own exit 124
@@ -1269,6 +1362,7 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
     console.error(`ringmaster heavy: stopped at its limit of ${limit.words}. The PC side is stopped and its slot free. ${LIMIT_HINT} See why it ran long; if it needs longer, run it again with a longer limit, e.g. --limit ${Math.ceil(limit.secs / 30)} (minutes; or --limit none). Exit ${LIMIT}.`);
     endCard?.("limit", `stopped at its ${minWords(limit.secs)} limit`);
     notRun(`heavy stopped it at its limit of ${limit.words}`, true);
+    await bringBack(true);
     return LIMIT;
   }
   // ran to its end only on the PC side's end line with the exit ssh brought back (T530); anything else (a step before
@@ -1277,15 +1371,7 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   if (endRc === code && endSig) notRun(`the command was ended by SIG${endSig} on the PC`, true);
   else if (endRc === code) ranTo(code, "pc");
   else notRun(endRc === null ? `the PC side ended (exit ${code}) without the command's end: a step before it failed (the checkout or the install), or the job was ended there` : `the PC side said the command ended ${endRc}, but it exited ${code}`, taken);
-  if (out) {
-    // a Codex worker's job (T657): the files come back to the launcher's own folder, never where the worker can write,
-    // and a link among them that points out of it isn't made
-    const local = process.env.HEAVY_OUT_LOCAL || out.local, safe = process.env.HEAVY_OUT_LOCAL ? ["--safe-links"] : [];
-    fs.mkdirSync(local, { recursive: true });
-    const r = spawnSync(process.env.HEAVY_RSYNC || "rsync", ["-a", ...safe, "-e", [sshBin(), ...SSH_OPTS].map(q).join(" "), `${host()}:${out.remote}/`, local + "/"], { stdio: "inherit" });
-    outcome.filesReturned = r.status === 0;
-    if (!outcome.filesReturned) console.error(`ringmaster heavy: couldn't bring back ${o.out} from the pc`);
-  }
+  if (out) await bringBack();
   return code;
 }
 
@@ -1646,6 +1732,19 @@ async function main() {
   // the job's card for the watchdog: waiting, then running; gone when this process exits
   // its branch and head too, so a job whose branch has merged can be freed (T121)
   const branch = process.env.HEAVY_BRANCH !== undefined ? process.env.HEAVY_BRANCH : top ? gitOut(top, "branch", "--show-current") : "", head = top ? gitOut(top, "rev-parse", "HEAD") : "";
+  let finishCapture, card, summary = "";
+  if (o.kind === "capture" && o.out) {
+    const { captureCard, startCapture } = await import("./capture-limit.mjs");
+    try {
+      card = captureCard({ ...o, branch, top });
+      if (!card) summary = "; no card found: default limit";
+      finishCapture = startCapture(card, process.env.HEAVY_OUT_LOCAL || path.resolve(o.out), stateDir());
+    } catch (e) {
+      notRun(e.message);
+      console.error(`ringmaster heavy: ${e.message}`);
+      process.exit(2);
+    }
+  }
   // a later bench's own run (T516): its card says so, so the watchdog never reads it as its member waiting on the PC,
   // and never frees it when its branch merges (the card doesn't wait for its numbers)
   const later = process.env.HEAVY_LATER || "";
@@ -1688,7 +1787,10 @@ async function main() {
     outcome = null;
     try {
       code = c.machine === "pc" ? await runPc(o, pc, top, got.slot, endCard, limit, snap ?? undefined) : await laptopRun(o, top);
-      if (stopped) { code = stopped; notRun("heavy was stopped while the job ran", outcome?.taken === true); }
+      if (stopped) {
+        code = stopped;
+        if (outcome?.ran !== false) notRun("heavy was stopped while the job ran", outcome?.taken === true);
+      }
       if (o.kind === "bench" && o.out && !stopped && !benchBusy) tagBench(path.resolve(o.out), c.machine, { ...(top ? { commit: snap?.head ?? git(["rev-parse", "HEAD"], { cwd: top }) } : {}), ...(c.machine === "pc" && pc.renderer ? { renderer: pc.renderer } : {}) });
     } finally { got.release(); }
     // a bench whose PC side found a job from elsewhere on the PC (T516): nothing ran; wait for an empty PC again
@@ -1701,7 +1803,17 @@ async function main() {
   }
   const end = Date.now();
   const entry = { at: new Date().toISOString(), machine: c.machine, kind: o.kind, label: o.label, cmd: o.cmd.join(" "), secs: (end - t0) / 1000, code, ...timesFields({ branch, snap, asked, t0, linkAt: pcLinkAt, slotAt: pcSlotAt, quietAt: pcQuietAt, quietEnd: pcQuietEnd, end }), ...(o.timing ? { timing: o.timing } : {}), ...(later ? { later } : {}) };
-  console.log(recordTime(entry));
+  if (finishCapture) {
+    entry.card = card || null;
+    if (outcome?.filesReturned || (c.machine === "laptop" && outcome?.ran)) {
+      try { summary += "; " + finishCapture(c.machine === "pc"); }
+      catch (e) {
+        console.error(`ringmaster heavy: ${e.message}`);
+        entry.code = code = code || 1;
+      }
+    }
+  }
+  console.log(recordTime(entry) + summary);
   // a later bench's waiter reads the run from here (T516, core/bench-later.mjs)
   resultEntry = { ...entry, asked: new Date(asked).toISOString() };
   process.exit(code);

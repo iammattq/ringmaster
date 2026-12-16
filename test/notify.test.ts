@@ -205,17 +205,18 @@ describe("the laptop: notify-send", () => {
 
   it("on a Mac: terminal-notifier opens the board at the item on a click; else osascript only shows it (T272)", async () => {
     const rec = (name: string) => { const f = `${dir}/${name}`; fs.writeFileSync(f, `#!/bin/sh\nprintf '%s\\n' "$@" > "${f}.log"\n`, { mode: 0o755 }); return f; };
+    const expectLog = (cmd: string, args: string[]) =>
+      expect.poll(() => fs.readFileSync(cmd + ".log", "utf8"), { timeout: 3000 }).toBe(args.join("\n") + "\n");
     const tn = rec("terminal-notifier"), opened: string[] = [];
     desktopSender({ via: { kind: "terminal-notifier", cmd: tn }, open: (u: string) => opened.push(u) })!(sample);
-    await expect.poll(() => fs.existsSync(tn + ".log"), { timeout: 3000 }).toBe(true);
-    expect(fs.readFileSync(tn + ".log", "utf8").trim().split("\n")).toEqual(["-title", "Ringmaster", "-subtitle", "Decide · D341", "-message", "How notifications reach you", "-open", sample.url]);
+    await expectLog(tn, ["-title", "Ringmaster", "-subtitle", "Decide · D341", "-message", "How notifications reach you", "-open", sample.url]);
     // osascript: the title and body as arguments, never in the script; a real osascript isn't run here
     const osa = rec("osascript");
     desktopSender({ via: { kind: "osascript", cmd: osa } })!({ ...sample, title: `He said "hi" \\ end` });
-    await expect.poll(() => fs.existsSync(osa + ".log"), { timeout: 3000 }).toBe(true);
-    const a = fs.readFileSync(osa + ".log", "utf8").trim().split("\n");
-    expect(a.slice(0, 7)).toEqual(["-e", "on run argv", "-e", 'display notification (item 2 of argv) with title "Ringmaster" subtitle (item 1 of argv)', "-e", "end run", "--"]);
-    expect(a.slice(7)).toEqual([`He said "hi" \\ end`, "How notifications reach you"]);
+    await expectLog(osa, [
+      "-e", "on run argv", "-e", 'display notification (item 2 of argv) with title "Ringmaster" subtitle (item 1 of argv)', "-e", "end run", "--",
+      `He said "hi" \\ end`, "How notifications reach you",
+    ]);
     expect(opened).toEqual([]);
     expect(desktopLine("/opt/homebrew/bin/terminal-notifier", "terminal-notifier")).toBe("notify    desktop notifications on (terminal-notifier)");
     expect(desktopLine("osascript", "osascript")).toMatch(/on \(osascript: they only show; brew install terminal-notifier/);
