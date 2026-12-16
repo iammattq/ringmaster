@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
-import { CORE, BIN, dir, env, PM, data, write, read, git } from "./helpers/harness";
+import { CORE, BIN, dir, env, teamEnv, PM, data, write, read, git } from "./helpers/harness";
 
 const BRIEF = (id: string, title: string) => `# ${id}: ${title}\n\nTarget: x\n\nDone = y\n\nStop if: z\n\nSettled: none\n`;
 const board = () => read(data("team-status.json"));
@@ -80,7 +80,7 @@ describe("ringmaster team sets the line on a fresh start only (T484)", () => {
     write(dir + "/machine.json", { terminal: term });
     write(data("team-status.json"), { updated: "u0", done: [], people: [{ who: "lev", now: "T1: the last task — merged", since: "s1" }] });
   });
-  const team = (extra: Record<string, string> = {}) => spawnSync(BIN, ["team", "lev", "feature/y", ".ringmaster/tasks/T5-y.md"], { env: env({ ...PM, ...extra }), encoding: "utf8" });
+  const team = (extra: Record<string, string> = {}) => spawnSync(BIN, ["team", "lev", "feature/y", ".ringmaster/tasks/T5-y.md"], { env: teamEnv({ ...PM, ...extra }), encoding: "utf8" });
   const opened = async () => { for (let i = 0; i < 50 && !fs.existsSync(rec); i++) await new Promise(res => setTimeout(res, 100)); fs.rmSync(rec, { force: true }); };
   const close = () => spawnSync(BIN, ["close", "lev", "--force"], { env: env(PM) });
 

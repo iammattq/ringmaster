@@ -10,6 +10,7 @@ import { slotIds } from './viewed';
 import { pairEnded, pairUp } from './pairs';
 import { apply as applyTo, lastOf } from './apply.mjs';
 import { ReleaseDialog, type ReleasePhase } from './Release';
+import { releaseItem } from '../../core/board/release-item.mjs';
 import { opensRelease, releaseView, shownCut as pickCut, type ReleaseView } from './release-lists';
 import { StatusLabel } from './ly1/status';
 
@@ -115,12 +116,17 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const openRelease = () => { if (cut) { setHeldCut(cut); setRelease('release-' + cut.version); } };
 
   // For <designer>: everything not yet answered (an answered card collapses out; the PM clears it from the queue)
-  const items: Item[] = useMemo(() => [
-    // each decide and look with the designer's cards it answers (T73); an older server has none
-    ...state.queue.decide.map(d => ({ kind: 'decide' as const, id: d.id, title: d.title ?? d.q, d, origins: state.origins?.[d.id] })),
-    ...state.queue.look.map(l => ({ kind: 'look' as const, id: l.id, title: l.title ?? l.what, l, origins: state.origins?.[l.id] })),
-    ...(state.queue.run ?? []).map(r => ({ kind: 'run' as const, id: r.id, title: r.title ?? r.what, r })),
-  ].filter(it => !(it.id in state.answers)), [state.queue, state.answers, state.origins]);
+  const items: Item[] = useMemo(() => {
+    const releaseRun = releaseItem(state.next, state.releases?.cut);
+    const runs = (state.queue.run ?? []).filter(r => r.id !== releaseRun?.id);
+    return [
+      ...(releaseRun ? [{ kind: 'run' as const, id: releaseRun.id, title: releaseRun.title, r: releaseRun }] : []),
+      // each decide and look with the designer's cards it answers (T73); an older server has none
+      ...state.queue.decide.map(d => ({ kind: 'decide' as const, id: d.id, title: d.title ?? d.q, d, origins: state.origins?.[d.id] })),
+      ...state.queue.look.map(l => ({ kind: 'look' as const, id: l.id, title: l.title ?? l.what, l, origins: state.origins?.[l.id] })),
+      ...runs.map(r => ({ kind: 'run' as const, id: r.id, title: r.title ?? r.what, r })),
+    ].filter(it => !(it.id in state.answers));
+  }, [state.queue, state.answers, state.origins, state.next, state.releases]);
   // Your work's slots: a look `for` a decide is pinned over it, one slot (T36)
   const slots = useMemo(() => pairUp(items) as Slot[], [items]);
   // the dialog keeps the last slot it showed while it closes, so it can animate out after an answer
@@ -169,9 +175,11 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   /** Nudge on a Queued line: to the top, hold cleared, the PM woken */
   const nudge = (id: string) => act({ kind: 'nudge', id }, s => moves.nudge(s, id));
   const move = (id: string, before: string | null) => act({ kind: 'move', id, before }, s => moves.move(s, id, before));
-  const start = (id: string) => act({ kind: 'start', id }, s => ({ ...s, todo: s.todo.filter(x => x.id !== id) }));
-  const drop = (id: string) => act({ kind: 'drop', id }, s => ({ ...s, todo: s.todo.filter(x => x.id !== id) }));
-  /** "Not now" on a watchdog alarm: hidden until it clears and comes back */
+  // off To do, and its Features row (T661) with it, at once
+  const offTodo = (id: string) => (s: BoardState) => ({ ...s, todo: s.todo.filter(x => x.id !== id), ...(s.ideas ? { ideas: s.ideas.filter(i => !(i.from === 'todo' && i.id === id)) } : {}) });
+  const start = (id: string) => act({ kind: 'start', id }, offTodo(id));
+  const drop = (id: string) => act({ kind: 'drop', id }, offTodo(id));
+  /** "Dismiss" on a watchdog alarm: hidden until it clears and comes back */
   const dismiss = (id: string) => act({ kind: 'dismiss', id }, s => (s.watch ? { ...s, watch: { ...s.watch, runs: s.watch.runs.filter(r => r.id !== id) } } : s));
 
 
@@ -230,7 +238,7 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   };
   const pickUpIdea = (id: string, cards?: string[]) => outcome({ kind: 'idea-pickup', id, ...(cards?.length ? { cards } : {}) });
   /** New task (T251, T408, T414): straight to Queued's New, numbered; never in Ideas. */
-  const addTask = (text: string, images: string[] = [], pick?: { agent?: 'claude' | 'agy'; model?: string; effort?: Effort }) => act({
+  const addTask = (text: string, images: string[] = [], pick?: { agent?: 'claude' | 'agy' | 'codex'; model?: string; effort?: Effort }) => act({
     kind: 'task',
     text,
     ...(images.length ? { images } : {}),
@@ -238,8 +246,9 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
     ...(pick?.model ? { model: pick.model } : {}),
     ...(pick?.effort ? { effort: pick.effort } : {}),
   });
-  /** Respond (T105): a response under the thread's last answer, waiting on the PM; the server numbers it. */
-  const respond = (id: string, text: string) => act({ kind: 'question', text, followUp: id });
+  /** Respond (T105): a response under the thread's last answer, waiting on the PM; the server numbers it. With `images`
+   *  (T669: a long paste kept as a file), those go with it. */
+  const respond = (id: string, text: string, images: string[] = []) => act({ kind: 'question', text, followUp: id, ...(images.length ? { images } : {}) });
 
   /** A SortableGroup's move between or within Ideas and Queued's lists (moveOf). */
   const onMove = (m: SortableMove) => {

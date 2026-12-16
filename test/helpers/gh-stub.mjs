@@ -34,7 +34,12 @@ const git = (...x) => execFileSync("git", ["-C", bare, ...x], { encoding: "utf8"
 const ref = (r) => { try { return git("rev-parse", "-q", "--verify", r); } catch { return ""; } };
 const prsFile = `${d}/prs.json`;
 const prs = () => (fs.existsSync(prsFile) ? JSON.parse(fs.readFileSync(prsFile, "utf8")) : []);
-const save = (l) => fs.writeFileSync(prsFile, JSON.stringify(l, null, 2));
+// Concurrent pr edits must see a complete snapshot even during another edit's write.
+const save = (l) => {
+  const tmp = `${prsFile}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(l, null, 2));
+  fs.renameSync(tmp, prsFile);
+};
 const view = (p) => ({ ...p, headRefOid: p.state === "OPEN" ? ref(`refs/heads/${p.headRefName}`) : p.headRefOid, mergeCommit: p.mergeCommit ?? null });
 const pick = (p, fields) => Object.fromEntries(fields.split(",").map(f => [f, view(p)[f] ?? null]));
 const fail = (msg, code = 1) => { process.stderr.write(msg + "\n"); process.exit(code); };

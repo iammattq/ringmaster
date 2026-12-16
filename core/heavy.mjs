@@ -16,6 +16,7 @@
 //   (pnpm-lock.yaml: pnpm, package-lock.json: npm ci, in each folder that has one; `heavy.install` overrides), then the command runs in the same folder relative to the
 //   repo, its output streamed back and its exit code returned. `--out <dir>` comes back to the same path on the laptop
 //   afterwards. TEST_ALL, TEST_WORKERS, CAPDIR and any variables named in HEAVY_ENV go with it.
+//   HEAVY_OUT_LOCAL (the Codex launcher's, T657) brings it back there instead, with rsync --safe-links.
 // - Slots: the laptop has one, the PC as many as its info file's "slots". The lock files (heavy*.lock in
 //   HEAVY_LOCK_DIR) are plain flocks any other tool on the machine may take too, so jobs from both never put more on a
 //   machine than it has slots. A job takes a
@@ -30,7 +31,7 @@
 //   job from elsewhere lets go and the laptop side waits again (BENCH_BUSY). Benches queue in order (bench.lock).
 //   `--close-pc` (only with the designer's yes: a member's needs its brief's `Bench: close-pc` line, closePcRefusal)
 //   takes the gate at once, so nothing new starts, then each slot as it frees. `--later` (T516): the bench is queued
-//   and heavy returns at once; a waiter of its own runs it and posts its numbers on the card's thread
+//   and heavy returns at once. Its waiter starts it during benchLaterHours with no waiting tickets and posts results
 //   (core/bench-later.mjs). See takeMachine and slotLockLines. A repeat (T359: one test file run 20 times to prove it steady) waits in a line of its own, one at a
 //   time, so it never holds a suite place a merge check needs; it gets a suite's TEST_WORKERS (pcShare). So does a
 //   few-file suite run (T514, placeKind: `--kind suite` naming test files), as kind `files`, two at a time.
@@ -89,11 +90,24 @@ export const KINDS = ["suite", "repeat", "capture", "bench", "build"];
 const GPU_KINDS = ["capture", "bench"];
 const FORWARD = ["TEST_ALL", "TEST_WORKERS", "CAPDIR"];
 
+// Shared by all projects on the queuing machine. A bad or zero-length window falls back to overnight.
+export function benchLaterHours(value = MACHINE.benchLaterHours) {
+  const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  const parts = typeof value === "string" ? value.split("-") : [];
+  return parts.length === 2 && parts.every(t => clock.test(t)) && parts[0] !== parts[1] ? value : "23:00-06:00";
+}
+
+export function inBenchHours(hours, now = new Date()) {
+  const [start, end] = hours.split("-");
+  const time = now.toTimeString().slice(0, 5);
+  return start < end ? time >= start && time < end : time >= start || time < end;
+}
+
 /** `<label> [--kind k] [--on m] [--out dir] [--limit min|none] [--timing why] <command…>`; flags stop at the first word
  *  that isn't one. `limit`: null (by the job's history), "none", or minutes. `timing`: why this is a timing run, there only with --timing. */
 export function parseArgs(argv) {
   const [label, ...rest] = argv;
-  if (!label) throw new Error("usage: ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir>] [--limit <min>|none] [--timing <why>] [--later [--card <ID>] | --close-pc] <command…>");
+  if (!label) throw new Error(`usage: ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir>] [--limit <min>|none] [--timing <why>] [--later [--card <ID>] | --close-pc] <command…>\n--later starts ${benchLaterHours()} local when the PC and its queue are empty`);
   const o = { label, kind: null, on: null, out: null, limit: null, cmd: [] };
   let i = 0;
   for (; i < rest.length; i += 2) {
@@ -238,12 +252,12 @@ export function mainBrief(id, briefFile, tasks = TASKS) {
 export async function closePcRefusal(o, { branch = "", member = process.env.RINGMASTER_PM !== "1" && memberMarked(), briefOf = null, tasks = TASKS, later = process.env.HEAVY_LATER || "" } = {}) {
   if (!member || later) return "";
   // a member's plain bench (T516 round 1): it would wait for an empty PC with no limit, holding its Bash call for hours
-  if (o.kind === "bench" && !o.later && !o.closePc) return "a member's bench goes --later: it waits for an empty PC (in practice evening or night) and posts its numbers on the card's thread, so nothing waits for it. Run it again as: ringmaster heavy <label> --kind bench --on pc --later <command>";
+  if (o.kind === "bench" && !o.later && !o.closePc) return `a member's bench goes --later: it waits for an empty PC and queue (${benchLaterHours()} local) and posts its numbers on the card's thread, so nothing waits for it. Run it again as: ringmaster heavy <label> --kind bench --on pc --later <command>`;
   if (!o.closePc) return "";
   const cards = branch ? branchCodes(branch) : [];
   if (!briefOf) { const { briefFile } = await import("./self-review.mjs"); briefOf = (id) => mainBrief(id, briefFile, tasks); }
   if (cards.some((id) => CLOSE_PC_LINE.test(briefOf(id) || ""))) return "";
-  return `--close-pc closes the PC to every other job, so a member uses it only when its brief has a "Bench: close-pc" line, which the PM writes after the designer's yes (${cards.length ? `${cards.join(", ")}: none` : "this branch names no card"}). Run the bench with --later instead: it waits for an empty PC and posts its numbers on the card's thread; nothing waits for them.`;
+  return `--close-pc closes the PC to every other job, so a member uses it only when its brief has a "Bench: close-pc" line, which the PM writes after the designer's yes (${cards.length ? `${cards.join(", ")}: none` : "this branch names no card"}). Run the bench with --later instead: it waits for an empty PC and queue (${benchLaterHours()} local) and posts its numbers on the card's thread; nothing waits for them.`;
 }
 
 /**
@@ -384,6 +398,21 @@ const benchLine = (machine) => base(machine) + ".bench";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BENCH_WHO = ", a bench, for the whole machine";
 
+// A later bench can spend several nights inside acquire. Tell its waiter at each
+// close without surrendering the bench lock. Stop before admission on the last one.
+export function laterNightCheck(closes, notify) {
+  let last = Date.now();
+  return () => {
+    const now = Date.now();
+    if (now >= closes[0]) {
+      notify({ through: now, paused: now - last > 60_000 });
+      while (now >= closes[0]) closes.shift();
+    }
+    last = now;
+    return closes.length === 0;
+  };
+}
+
 /**
  * Every slot of the machine, for a bench. A bench never closes the machine on its own (T516, D-T516): it lines up
  * behind any bench ahead of it (benchLine, no time limit), then waits for the machine to be empty with the gate free,
@@ -392,27 +421,43 @@ const BENCH_WHO = ", a bench, for the whole machine";
  * designer's yes, a brief's `Bench: close-pc`): the gate at once, so nothing new starts, then each slot as it frees,
  * within `waitS`; such a bench skips the benches' line. Returns { slot, release }.
  */
-async function takeMachine(machine, slots, label, waitS, closePc = false) {
+async function takeMachine(machine, slots, label, waitS, closePc = false, checkNight) {
   const g = gateFiles(machine), gfd = openLock(g.lock);
   const close = (fd) => { try { fs.closeSync(fd); } catch {} };
   const held = [];
   const release = () => { for (const [f, fd] of held) { rm(f.who); close(fd); } rm(g.who); close(gfd); };
   if (!closePc) {
+    // queueLater launches heavy again without --later, identifying the waiter by its card.
+    const hours = process.env.HEAVY_LATER ? benchLaterHours() : null;
+    const ready = () => !hours || (inBenchHours(hours) && !line(machine).length);
+    const when = hours ? ` during ${hours} local with no jobs queued` : "";
     const bfd = openLock(benchLine(machine));
+    const check = () => {
+      if (hours && checkNight?.()) {
+        close(bfd); close(gfd);
+        throw Object.assign(new Error("missed the last benchmark night"), { missed: true });
+      }
+    };
     if (!flock(bfd, "-n")) {
-      console.error(`ringmaster heavy: another bench is ahead of this one on the ${machine}; waiting for it`);
-      while (!flock(bfd, "-w", "5")) if (stopped) { notRun("heavy was stopped while it waited for the machine"); process.exit(stopped); }
+      console.error(`ringmaster heavy: another bench is ahead of this one on the ${machine}; waiting for it${hours ? `, then for ${hours} local` : ""}`);
+      while (!flock(bfd, "-w", "5")) {
+        check();
+        if (stopped) { notRun("heavy was stopped while it waited for the machine"); process.exit(stopped); }
+      }
     }
+    if (hours && process.connected) process.send({ benchLine: true });
     let said = false;
     for (;;) {
       if (stopped) { notRun("heavy was stopped while it waited for the machine"); process.exit(stopped); }
-      if (flock(gfd, "-n")) {
+      check();
+      if (ready() && flock(gfd, "-n")) {
         const got = [];
         for (let i = 0; i < slots; i++) {
           const f = slotFiles(machine, i), fd = openLock(f.lock);
           if (flock(fd, "-n")) got.push([f, fd]); else { close(fd); break; }
         }
-        if (got.length === slots) {
+        // Tickets can arrive without the gate while we lock the slots. Check again at admission.
+        if (got.length === slots && ready()) {
           fs.writeFileSync(g.who, stamp(label + BENCH_WHO));
           for (const [f, fd] of got) { fs.writeFileSync(f.who, stamp(label + " (bench)")); held.push([f, fd]); }
           close(bfd);
@@ -422,7 +467,7 @@ async function takeMachine(machine, slots, label, waitS, closePc = false) {
         for (const [, fd] of got) close(fd);
         flock(gfd, "-u");
       }
-      if (!said) { console.error(`ringmaster heavy: this bench waits for the ${machine} to be empty, however long that takes; other jobs keep starting meanwhile: ${holders(machine, slots)}`); said = true; }
+      if (!said) { console.error(`ringmaster heavy: this bench waits for the ${machine} to be empty${when}, however long that takes; other jobs keep starting meanwhile: ${holders(machine, slots)}`); said = true; }
       await sleep(Number(process.env.HEAVY_POLL_MS) || 1000);
     }
   }
@@ -449,10 +494,10 @@ async function takeMachine(machine, slots, label, waitS, closePc = false) {
  * (takeMachine: `closePc` its --close-pc). HEAVY_WAIT=<seconds> caps the wait (default 1800), except a bench's wait for
  * an empty machine, which has none (T516). `once`: the wait is said once, not again as the line moves.
  */
-export async function acquire(machines, slotsOf, label, bench, { once = false, closePc = false } = {}) {
+export async function acquire(machines, slotsOf, label, bench, { once = false, closePc = false, checkNight } = {}) {
   const waitS = Number(process.env.HEAVY_WAIT || 1800);
   const deadline = Date.now() + waitS * 1000;
-  if (bench) return { machine: machines[0], ...(await takeMachine(machines[0], slotsOf(machines[0]), label, waitS, closePc)) };
+  if (bench) return { machine: machines[0], ...(await takeMachine(machines[0], slotsOf(machines[0]), label, waitS, closePc, checkNight)) };
   // a ticket on each machine we'd take; all dropped when we get a slot, give up, or are stopped
   const tickets = new Map();
   const dropAll = () => { for (const [m, t] of tickets) dropTicket(m, t); tickets.clear(); };
@@ -1049,6 +1094,9 @@ function writeResult(exit) {
   const ran = outcome?.ran && outcome.code === exit;
   const body = ran ? { ...(resultEntry ?? {}), ran: true, code: exit, machine: outcome.machine, secs: resultEntry?.secs ?? null }
     : { ran: false, ...(outcome?.ran === false && outcome.taken ? { taken: true } : {}), why: outcome?.ran === false ? outcome.why : outcome?.ran ? `heavy exited ${exit}, not the command's ${outcome.code}` : `heavy ended (exit ${exit}) before the command ran` };
+  if (outcome?.pcDown) body.pcDown = true;
+  // Artifact transfer is independent of the command's exit status.
+  if (outcome?.filesReturned !== undefined) body.filesReturned = outcome.filesReturned;
   try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(body) + "\n"); } catch {}
 }
 /**
@@ -1151,6 +1199,16 @@ let benchBusy = false;
 /** When the ssh that waits for the PC slot started, after the snapshot, the push and the ssh setup, in ms (T376 review 1). */
 let pcLinkAt = null;
 
+// A later bench saves the PC script's existing end token locally before ssh.
+// Look for that script, without matching the probe's own argv. Unknown is
+// distinct from absent, and neither proves that an interrupted run never ran.
+export function remoteBenchStatus({ token, pc }) {
+  if (typeof token !== "string" || !/^[a-f0-9]{24}$/.test(token) || !host() || pc !== host()) return "unknown";
+  const probe = spawnSync(sshBin(), [...SSH_OPTS, host(), `pgrep -f '[${token[0]}]${token.slice(1)}' >/dev/null`],
+    { stdio: "ignore", timeout: 5000 });
+  return probe.status === 0 ? "live" : probe.status === 1 ? "absent" : "unknown";
+}
+
 async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(top)) {
   // the project's bare repo on the PC, made on first use
   const r = repo(), url = `${host()}:${r}.git`;
@@ -1179,6 +1237,9 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   pcLinkAt = Date.now();
   // the PC side's end line (JOB_END_MARK with this run's token): the command ran to its end there
   let errTail = "", endRc = null, endSig = null, taken = false;
+  const dispatch = process.env.HEAVY_LATER && process.env.HEAVY_RESULT && o.kind === "bench"
+    ? process.env.HEAVY_RESULT + ".dispatch" : null;
+  if (dispatch) writeJson(dispatch, { token, pc: host() });
   let code = await run(sshBin(), [...SSH_OPTS, ...link, "-E", sshLog, host(), "bash -c " + q(script)], { stdio: ["pipe", "inherit", "pipe"], onMarks: [
     [PC_SLOT_MARK, () => { pcSlotAt = Date.now(); taken = true; }],
     [QUIET_WAIT_MARK, () => { pcQuietAt = Date.now(); }],
@@ -1190,7 +1251,11 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   rm(sshLog);
   if (said) process.stderr.write(said);
   if (stopped) { notRun("heavy was stopped on the laptop while the job ran", taken); return stopped; } // stopped on the laptop (T350): its ssh's exit isn't a lost link, and nothing comes back
-  if (benchBusy && code === BENCH_BUSY) { notRun("the PC was busy with a job from elsewhere, so the bench didn't start"); return BENCH_BUSY; } // a bench that found the PC busy (T516): main waits again
+  if (benchBusy && code === BENCH_BUSY) {
+    if (dispatch) rm(dispatch);
+    notRun("the PC was busy with a job from elsewhere, so the bench didn't start");
+    return BENCH_BUSY;
+  }
   if (endRc !== code && linkLost(code, said)) {
     const words = lostWords((mono() - t0) / 1000);
     console.error(`ringmaster heavy: ${words}: the link dropped, so the job's state there is unknown. Check the PC answers (ssh ${host()} uptime), then run it again. Exit ${LOST_PC}.`);
@@ -1213,9 +1278,13 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   else if (endRc === code) ranTo(code, "pc");
   else notRun(endRc === null ? `the PC side ended (exit ${code}) without the command's end: a step before it failed (the checkout or the install), or the job was ended there` : `the PC side said the command ended ${endRc}, but it exited ${code}`, taken);
   if (out) {
-    fs.mkdirSync(out.local, { recursive: true });
-    const r = spawnSync(process.env.HEAVY_RSYNC || "rsync", ["-a", "-e", [sshBin(), ...SSH_OPTS].map(q).join(" "), `${host()}:${out.remote}/`, out.local + "/"], { stdio: "inherit" });
-    if (r.status !== 0) console.error(`ringmaster heavy: couldn't bring back ${o.out} from the pc`);
+    // a Codex worker's job (T657): the files come back to the launcher's own folder, never where the worker can write,
+    // and a link among them that points out of it isn't made
+    const local = process.env.HEAVY_OUT_LOCAL || out.local, safe = process.env.HEAVY_OUT_LOCAL ? ["--safe-links"] : [];
+    fs.mkdirSync(local, { recursive: true });
+    const r = spawnSync(process.env.HEAVY_RSYNC || "rsync", ["-a", ...safe, "-e", [sshBin(), ...SSH_OPTS].map(q).join(" "), `${host()}:${out.remote}/`, local + "/"], { stdio: "inherit" });
+    outcome.filesReturned = r.status === 0;
+    if (!outcome.filesReturned) console.error(`ringmaster heavy: couldn't bring back ${o.out} from the pc`);
   }
   return code;
 }
@@ -1556,7 +1625,11 @@ async function main() {
   const pc = o.on === "laptop" ? { configured: false } : probePc();
   if (o.on !== "laptop") { try { if (notePc(pc)) console.error("ringmaster heavy: the pc is set up but not answering; the board says so"); } catch (e) { console.error(`ringmaster heavy: couldn't note the pc's state: ${e.message}`); } }
   const c = choose(o, pc);
-  if (c.error) { notRun(`the PC didn't take it: ${c.error}`); console.error(`ringmaster heavy: ${c.error}`); process.exit(75); }
+  if (c.error) {
+    notRun(`the PC didn't take it: ${c.error}`);
+    if (process.env.HEAVY_LATER && pc.configured && !pc.reachable) outcome.pcDown = true;
+    console.error(`ringmaster heavy: ${c.error}`); process.exit(75);
+  }
   // on the PC only --out comes back: take it from CAPDIR or a ~/.cache/pm-out path, and refuse a capture with none
   if (!o.out) o.out = impliedOut(o.cmd);
   if (c.machine === "pc" && !o.out && o.kind === "capture") {
@@ -1583,9 +1656,15 @@ async function main() {
   const endCard = (state, words) => { try { noteJob({ state, [state]: words }); lost = true; } catch {} };
   try { const w = benchWarning(pastRuns(), { kind: o.kind, card: branch ? branchCodes(branch)[0] ?? null : null }); if (w) console.error(w); } catch {}
   const asked = Date.now();
+  const checkNight = later && process.send && process.env.HEAVY_LATER_CLOSES
+    ? laterNightCheck(process.env.HEAVY_LATER_CLOSES.split(",").map(Number), msg => process.send(msg)) : undefined;
   let got, limit, t0, snap = null, code, handlers = false;
   for (;;) {
-    got = await acquire(machines, slotsOf, o.label, o.kind === "bench", { closePc: !!o.closePc }).catch((e) => { if (e.gaveUp) giveUp(); throw e; });
+    got = await acquire(machines, slotsOf, o.label, o.kind === "bench", { closePc: !!o.closePc, checkNight }).catch((e) => {
+      if (e.missed) { notRun(e.message); process.exit(75); }
+      if (e.gaveUp) giveUp();
+      throw e;
+    });
     // a bench may have waited hours for an empty PC: one switched off meanwhile is down (75, a later bench's waiter
     // tries again), not a lost link (76) with a lost card (T516 round 1)
     if (o.kind === "bench" && got.machine === "pc" && !probePc().reachable) {

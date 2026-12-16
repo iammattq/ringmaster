@@ -3,10 +3,11 @@
 // the board server imports, followed import by import at the head (pageFiles). Only ringmaster's own tree (one with
 // core/board/server.mjs) has a known page; in any other project an older screenshot is refused as before.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { CORE, repo, env, data, write, read, git } from "./helpers/harness";
+import { CORE, repo, env, data, write, read, git, state } from "./helpers/harness";
 import { pageFiles } from "../core/looks.mjs";
 
 const looks = (...a: string[]) => execFileSync("node", [CORE + "/looks.mjs", ...a], { env: env(), encoding: "utf8", stdio: "pipe" });
@@ -93,6 +94,16 @@ describe("look gate: a screenshot older than the head (T366)", () => {
     commit(30, "T1 review: tests", { "test/a.test.ts": "// more" });
     commit(31, "T1 review: the guard and the playbook", { "core/tool-guard.mjs": "// v2", "playbook/PM.md": "# PM v2" });
     commit(32, "T1: types and the capture script", { "core/types.d.ts": "export type T = 2;", "board/e2e/t1-capture.mjs": "// v2" });
+    // The page doesn't load tool-guard, but posting the look still needs its security review.
+    const { branch } = look;
+    const head = git("rev-parse", "HEAD").trim(), base = git("rev-parse", "main").trim();
+    const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+    const digest = hash("Reviewed");
+    write(data("taken.json"), [{ id: "T1", agent: "codex" }]);
+    write(data("metrics/events.jsonl"), JSON.stringify({ kind: "launched", branch, codes: ["T1"], agent: "codex" }));
+    write(data("tasks/reports/T1-security.md"), "Reviewed");
+    write(data("security-reviews.jsonl"), JSON.stringify({ id: "T1", branch, head, base, author: "codex", provider: "claude", digest }));
+    write(state + "/security-verdicts/" + hash(branch + ":" + head) + ".json", { digest, verdict: "clear" });
     const r = tryAdd(look);
     expect(r).toMatchObject({ ok: true });
     expect(read(data("decisions.json")).look[0].relook).toBeUndefined();

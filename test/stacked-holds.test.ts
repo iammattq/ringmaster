@@ -198,7 +198,12 @@ describe("a stacked branch's whole path (T125 2, 3)", () => {
     commit(t116, "src/c.ts", "c\n", "T116: y");
     // main moves under both: a file the stacked branch also changes
     commit(repo, "src/c.ts", "main\n", "main's c");
-    git("merge", "--no-ff", "-q", "-m", "Merge t105-x: x (T105, D1)", "feature/t105-x");
+    expect(notices()).toEqual([]); // open base
+    // The base now conflicts too. Only its queue entry defers eng1's notice.
+    commit(repo, "src/a.ts", "main\n", "main's a");
+    write(state + "/held-merges.json", [{ branch: "feature/t105-x", args: [], on: "landing" }]);
+    expect(notices()).toEqual([]);
+    git("merge", "-X", "theirs", "--no-ff", "-q", "-m", "Merge t105-x: x (T105, D1)", "feature/t105-x");
     const n = notices();
     expect(n).toHaveLength(1);
     expect(n[0]).toMatchObject({ name: "eng2", files: ["src/c.ts"] });

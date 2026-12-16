@@ -55,14 +55,15 @@
 // rounds ("2 reviews: back, pass") to copy.
 import { DATA, LEDGER, PROJECT, QUEUE, STATE, WATCH, needProject, rel, tidyLooks } from "./paths.mjs";
 import { offered, readAskerLines, readChoices, settle, standing } from "./choices.mjs";
-import { headOf } from "./merge-heads.mjs";
 import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { addRun, fileLink, readJson, writeJson } from "./queue-lib.mjs";
 import { KINDS } from "./done.mjs";
-import { AREAS, sendBacks } from "./metrics-events.mjs";
+import { AREAS, AREA_QUOTED, sendBacks } from "./metrics-events.mjs";
 import { stackRefusal } from "./stack.mjs";
 import { logPm } from "./pm-log.mjs";
-import { commitsSince, prepareLook, saveLook } from "./looks.mjs";
+import { checkPostingReview, commitsSince, prepareLook, saveLook } from "./looks.mjs";
+import { fullHead } from "./reviewed.mjs";
+import { headOf } from "./merge-heads.mjs";
 
 needProject();
 // T571 (b): `ringmaster ask --settled <id> "<why>"` marks a choice the PM offered in a reply (an Options block) settled
@@ -138,6 +139,16 @@ if (item?.kind === "run") {
   if (run.notCheckable !== undefined && (typeof run.notCheckable !== "string" || !run.notCheckable.trim())) { console.error(`${run.id} not added: "notCheckable" is one line saying why the step can't be checked`); process.exit(1); }
   const scratch = run.notCheckable === undefined ? run.commands.map(scratchPath).find(Boolean) : "";
   if (scratch) { console.error(`${run.id} not added: its commands name ${scratch}, a session's scratch folder on the laptop. The designer may be remote and can't reach it, and the folder is cleared without notice. Move what it needs into the project (or publish it yourself), or add "notCheckable": "<why>" if the designer is at the laptop and the step is theirs alone`); process.exit(1); }
+  // Only a word or phrase tight against both brackets. Skip <<EOF and < file > out.
+  if (run.notCheckable === undefined) {
+    for (const command of run.commands) {
+      // A tag in quoted prose can be literal. A whole quoted argument can still be a blank.
+      const text = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, quoted =>
+        /^<[a-z]+>$/i.test(quoted.slice(1, -1).trim()) ? quoted : quoted.replace(/(?<=[\s'"])<[a-z]+>(?=[\s'"])/gi, " "));
+      const blank = text.match(/(?<!<)<[a-z]+(?:[ -]+[a-z]+)*>/i)?.[0];
+      if (blank) { console.error(`${run.id} not added: fill in ${blank} in the command or put the question in "what"`); process.exit(1); }
+    }
+  }
   const q = readJson(QUEUE, null);
   if (!q) { console.error(`can't read ${QUEUE}`); process.exit(1); }
   if (onQueue(q, run.id)) { console.error(`${run.id} is already on the queue`); process.exit(1); }
@@ -185,8 +196,8 @@ const money = [`${asText(item.title)}\n${asText(item.q)}`, asText(item.rec), ...
 if (money) { console.error(`${item.id} not added: it says "${money}", a limit, with no expected cost. Add the expected spend from real runs of the same kind, named as an estimate ("about $N" or "expected $N"), and name the limit as a limit.`); process.exit(1); }
 if (item.branch !== undefined && item.kind === undefined) { console.error(`${item.id} not added: a merge decide (with "branch") needs "kind": "fix", "feature" or "breaking", the kind of the done line its merge writes`); process.exit(1); }
 // T180: its merge refuses a fix without an area, so a fix decide with a branch carries a valid one
-if (item.area !== undefined && !AREAS.includes(item.area)) { console.error(`${item.id} not added: "area" is "harness" or "board", not ${JSON.stringify(item.area)}`); process.exit(1); }
-if (item.branch !== undefined && item.kind === "fix" && item.area === undefined) { console.error(`${item.id} not added: a fix decide with "branch" needs "area": "harness" or "board", what broke (its merge logs the repair); add "fixes": "<code>" or "old" if it repairs one`); process.exit(1); }
+if (item.area !== undefined && !AREAS.includes(item.area)) { console.error(`${item.id} not added: "area" is ${AREA_QUOTED}, not ${JSON.stringify(item.area)}`); process.exit(1); }
+if (item.branch !== undefined && item.kind === "fix" && item.area === undefined) { console.error(`${item.id} not added: a fix decide with "branch" needs "area": ${AREA_QUOTED}, what broke (its merge logs the repair); add "fixes": "<code>" or "old" if it repairs one`); process.exit(1); }
 const text = `${item.title} ${item.q}`;
 const near = nearest(text, 3, undefined, e => !isUnknown(e));
 const hints = nearest(text, 2, undefined, isUnknown);
@@ -212,9 +223,10 @@ if (item.link !== undefined && !/^(file:\/\/|https?:\/\/)/.test(String(item.link
 if (item.branch !== undefined) {
   const claim = reviewClaim(`${item.title}\n${item.q}\n${item.rec ?? ""}`, sendBacks(DATA, item.branch));
   if (claim) console.log(claim);
-  const head = headOf(PROJECT, item.branch);
-  if (!head) { console.error(`branch ${item.branch} not found: ${item.id} not added`); process.exit(1); }
-  item.head = head;
+  const head = fullHead(item.branch);
+  try { checkPostingReview(item.id, item.branch, head); }
+  catch (e) { console.error(e.message); process.exit(1); }
+  item.head = headOf(PROJECT, head) || head;
 }
 const looks = String(`${item.title} ${item.q} ${item.rec ?? ""}`).match(/\bL\d{2,}\b/g);
 if (!item.link && looks) console.log(`Warning: ${item.id} names ${[...new Set(looks)].join(", ")} but has no "link": add the look's link so the designer can open it from the item.`);

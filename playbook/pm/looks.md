@@ -30,3 +30,5 @@ Before posting, compare the picture with the reference yourself and ask the revi
 ## A moved head
 
 Review the new commits, update its dev PR and post a fresh approval at the new head. A re-look may use `--relook <L-id>` when the existing image still shows exactly what will ship. The command checks files that affect the page. In Ringmaster it tracks the board and its imports; another project has narrower detection. A change confined to capture scripts can qualify. Re-look checks skip merge commits, so personally open the render after a conflict resolution. Where the render could have changed, retake the pair.
+
+If a conflict fix touches what a look approved with a bare Good shows, use `ringmaster looks add '{"target":"frame-before.png"}' --capture frame-after.png --retake <L-id>` to replace the pair and keep the answer and any park. Use `'{}'` to keep the existing before.

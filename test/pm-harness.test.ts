@@ -136,6 +136,16 @@ describe('core/pm-agy.mjs', () => {
     expect(formatBellLine({ kind: 'member', who: 'eng1', said: 'blocked', text: 'need key' }))
       .toContain('eng1 is blocked: "need key"');
     expect(formatBellLine({ kind: 'dismiss', id: 'W-1', text: 'alarm' })).toBe('');
+    // T654: an answer's pasted text on its own line, apart from its images
+    expect(formatBellLine({ kind: 'answer', id: 'Q2', text: 'See this', images: ['/p/a.png', '/p/r.txt'] }).split('\n').slice(1))
+      .toEqual(['Images: /p/a.png', "Pasted text (the designer's words, read it whole): /p/r.txt"]);
+  });
+
+  it("names attachments on new board questions and attachment-only responses", () => {
+    expect(formatBellLine({ kind: "question", id: "Q3", text: "Why?", images: ["/p/a.png", "/p/r.md"] }))
+      .toBe("Board question Q3: Why?\n\nImages: /p/a.png\n\nPasted text (the designer's words, read it whole): /p/r.md");
+    expect(formatBellLine({ kind: "question", id: "Q4", text: "", images: ["/p/b.png"] }))
+      .toContain("Images: /p/b.png");
   });
 
   it('ships valid scoped agy-pm-settings.json mirroring pm-settings.json', () => {

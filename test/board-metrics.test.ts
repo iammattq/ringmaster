@@ -242,6 +242,17 @@ describe("breakages and the ledger", () => {
     expect(codeOf("main red after T154")).toBeNull();
     expect(areasOf(undefined)).toEqual([]);
   });
+  it("shows the project's own code's line (T652) third, only when it has a repair, an incident or an item", () => {
+    const empty = snap("v0.11.0");
+    empty.breakages = { ...empty.breakages, project: { repairs: 0, incidents: 0, items: [] } };
+    expect(areasOf(empty).map(x => x.area)).toEqual(["harness", "board"]);
+    const s = snap("v0.11.0");
+    s.breakages = { project: { repairs: 1, incidents: 0, items: ["T401 fixes old"] }, ...s.breakages };
+    expect(areasOf(s).map(x => x.area)).toEqual(["harness", "board", "project"]);
+    const html = renderToStaticMarkup(createElement(Metrics, { list: [s], completed: done([]) }));
+    expect(html).toMatch(/data-area="board"[\s\S]*data-area="project"[\s\S]*Project[\s\S]*1 repair[\s\S]*T401 fixes old/);
+    expect(html).toContain("sm:grid-cols-3");
+  });
   it("splits merges and choices with / against / own, null when partial", () => {
     expect(ledgerOf(snap("v0.11.0"))).toEqual([
       { label: "Merges", split: { with: 6, against: 0, own: 0 }, total: 6 },

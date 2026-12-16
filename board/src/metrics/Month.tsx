@@ -8,6 +8,7 @@
 // T525 adds Done to main after Cards finished: the open project's median minutes from a card's done to main per day,
 // with its baseline day dashed, and the day's minutes, rounds and cards landed in the readout (GET /api/landed).
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { MonthTiles } from './MonthTiles';
 import { Select } from '@levain/ui-react';
 import type { LandedReply, MonthDay, MonthReply } from '../../../core/types';
 import { landedOf, monthOf, project } from '../api';
@@ -212,14 +213,18 @@ export function MonthView({ data, initial, landed }: { data: MonthReply; initial
   const perTop = niceTop(Math.max(...points.filter(p => p !== null).map(p => p!.value), data.median ? data.median * 1.6 : 0));
   const anyUnpriced = days.some(d => d.unpriced > 0);
 
+  const totals = new Map<string, number>();
+  for (const d of days) for (const [p, n] of Object.entries(d.cards ?? {})) totals.set(p, (totals.get(p) ?? 0) + n);
+  const projects = [...totals.keys()].sort((a, b) => totals.get(b)! - totals.get(a)! || a.localeCompare(b));
+  const parts = withLandedPart(readoutOf(day, data), landed, day.day);
   return (
     <div data-month={data.end} className={'space-y-md ' + PALETTE}>
-      <p data-readout aria-live="polite"
-        className="type-caption sm:type-body-sm sticky top-[calc(var(--rm-top,0px)+var(--rm-bar,0px))] z-10 m-0 flex flex-wrap items-baseline gap-x-sm gap-y-3xs sm:gap-x-md rounded-md bg-[var(--color-surface-card)] px-sm py-xs tabular-nums shadow-[inset_0_0_0_1px_var(--color-border-subtle)]">
-        {withLandedPart(readoutOf(day, data), landed, day.day).map(p => (
-          <span key={p.key} data-part={p.key} className={p.key === 'day' ? 'font-medium' : p.tone === 'flag' ? 'font-medium text-[var(--color-error-fg)]' : p.tone === 'muted' ? muted : undefined}>{p.text}</span>
-        ))}
+      {/* Announce the selected column as a single sentence even when the tiles scroll away. */}
+      <p data-readout aria-live="polite" className="sr-only">
+        {parts.map(p => <span key={p.key} data-part={p.key}>{p.text} </span>)}
       </p>
+      <MonthTiles data={data} day={day} landed={landed} parts={parts} projects={projects}
+        projectColor={projectColor} colorOf={colorOf} />
       <div ref={box} tabIndex={0} role="group" aria-label="The month's charts: the arrow keys move the selected day" onKeyDown={key}
         className="space-y-xl rounded-md outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]">
         <Chart id="sessions" title="Sessions" top={hoursTop} fmt={v => String(Math.round(v))} right={{ top: peakTop, fmt: v => String(Math.round(v)) }} {...common}
@@ -261,7 +266,7 @@ export function MonthView({ data, initial, landed }: { data: MonthReply; initial
               r={d.flagged ? 4 : 3} fill={p.hollow ? 'var(--color-surface-canvas)' : color} stroke={color} strokeWidth={p.hollow ? 1.5 : 0} />;
           })}
         </Chart>
-        {data.cards && <CardCharts data={data} common={common} landed={landed} />}
+        {data.cards && <CardCharts projects={projects} data={data} common={common} landed={landed} />}
       </div>
       <p data-month-window className={'type-caption m-0 ' + faint}>
         {data.month ? monthName(data.month) : 'The trailing 30 days'}, {tickDay(days[0]!.day)} to {tickDay(days.at(-1)!.day)}, from this machine’s daily rows{data.since ? ` (kept since ${tickDay(data.since)})` : ''}. Hover, tap or use the arrow keys to pick a day.
@@ -285,12 +290,9 @@ export const NOT_YET = [
 type Common = { x: XAxis; days: MonthDay[]; sel: number; onPick: (i: number) => void; width: number };
 
 /** T495: cards finished per day, stacked by project, and member cost per card with the window's median and p90. */
-function CardCharts({ data, common, landed }: { data: MonthReply; common: Common; landed?: LandedReply | 'failed' | null }) {
+function CardCharts({ data, common, landed, projects }: { projects: string[]; data: MonthReply; common: Common; landed?: LandedReply | 'failed' | null }) {
   const { days, x, width } = common;
   const cards = data.cards ?? [], cc = data.cardCost ?? { median: null, p90: null, priced: 0, unknown: 0 };
-  const totals = new Map<string, number>();
-  for (const d of days) for (const [p, n] of Object.entries(d.cards ?? {})) totals.set(p, (totals.get(p) ?? 0) + n);
-  const projects = [...totals.keys()].sort((a, b) => totals.get(b)! - totals.get(a)! || a.localeCompare(b));
   // an even top, so the half line is a whole card too (niceTop's 5 would put it at 2.5)
   const countTop = 2 * Math.ceil(niceTop(Math.max(...days.map(d => Object.values(d.cards ?? {}).reduce((a, n) => a + n, 0)))) / 2);
   const index = new Map(days.map((d, i) => [d.day, i]));

@@ -13,17 +13,16 @@
 //   before the copy (no `code`) runs this core/.
 // - The run is `ringmaster heavy … --on pc`: while the PC is down (heavy exits 75) or the link drops (76, times line or
 //   not) the waiter waits RETRY_MS and runs it again; never the laptop. It gives up after GIVE_UP_H hours down in a row,
-//   or LOST_MAX drops, and says so on the thread. A record left "waiting" by a reboot isn't resumed: queue it again.
+//   MISSED_MAX missed nights or LOST_MAX drops, and says so on the thread. The watchdog resumes orphaned waiters after START_MIN.
 // - Its record: <state>/benches/<id>.json { id, card, label, cmd, out, limit, cwd, cwdRel, project, commit, branch,
-//   queuedAt, code, state: "waiting" | "posted" | "failed", tries, posted?, error? }, its output <id>.log beside it, and heavy's
-//   times line for the run <id>.result.json (HEAVY_RESULT).
+//   queuedAt, code, state: "waiting" | "posted" | "failed", tries, recoverable, restarts?, closes?, pending?, benchLine?,
+//   lost?, downSince?, lastProbe?, posted?, error? }. Beside it are <id>.log, heavy's <id>.result.json (HEAVY_RESULT)
+//   and <id>.result.json.dispatch with the current try's PC name and script token.
 // - The thread's line: "Bench <label>: <its last output lines>, ran <time>, waited <n> min" (with its exit when not 0).
 //   The same line goes to the PM's inbox (T518, D-T518 A): a progress line in <data>/inbox/bench.jsonl, which the PM's
 //   check-in shows ("bench progress: Bench fps: …"). It doesn't ring: nothing waits on a bench's numbers.
 // - Each queue tidies <state>/benches/ first (pruneBenches, T518): a finished record (posted or failed) and its log,
-//   result and copy go KEEP_DAYS after its last write; a record still "waiting" whose waiter is gone (a reboot, a failed
-//   start; no process runs `bench-later.mjs run <record>`, START_MIN after its last write) is marked failed, its copy
-//   removed and the PM told in the same inbox file which card's bench was lost (T528); a copy with no record (a queue
+//   result and copy go KEEP_DAYS after its last write. Recovery runs before pruning. A copy with no record (a queue
 //   that died) goes START_MIN after it was made; a log or result with no record goes KEEP_DAYS after its last write (T528).
 //
 //   node core/bench-later.mjs run <record>    the waiter (started by queueLater)
@@ -35,14 +34,16 @@ import { PROJECT, STATE, projectPaths } from "./paths.mjs";
 import { isMain, readJson, writeJson, localIso } from "./queue-lib.mjs";
 import { argvList } from "./proc.mjs";
 import { branchCodes } from "./board/origins.mjs";
-import { CARD_ID, onBoard, say } from "./card-chat.mjs";
-import { contentOf, fmt } from "./heavy.mjs";
+import { CARD_ID, onBoard, placeOf, say, thread } from "./card-chat.mjs";
+import { benchLaterHours, contentOf, fmt, remoteBenchStatus } from "./heavy.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const laterDir = (state = process.env.HEAVY_STATE || STATE) => path.join(state, "benches");
 /** How long the waiter waits before trying again while the PC is down or its link dropped (HEAVY_LATER_RETRY_MS for tests). */
 const retryMs = () => Number(process.env.HEAVY_LATER_RETRY_MS) || 5 * 60_000;
 export const GIVE_UP_H = 24;
+const MISSED_MAX = 3;
+const RESTART_MAX = 3;
 export const LOST_MAX = 3;
 /** The longest a thread line's output part gets. */
 const OUT_MAX = 1200;
@@ -77,17 +78,17 @@ export async function queueLater(o, top, { cwd = process.cwd(), project = PROJEC
   catch (e) { fs.rmSync(path.join(dir, id), { recursive: true, force: true }); console.error(`ringmaster heavy: couldn't copy core/ for the bench (${e.message}); nothing was queued`); return 1; }
   const rec = {
     id, card, label: o.label, cmd: o.cmd, out: o.out ? path.resolve(o.out) : null, limit: o.limit ?? null,
-    cwd, cwdRel: path.relative(top, cwd), project, commit: snap.commit, branch: b, queuedAt: localIso(now), code, state: "waiting", tries: 0,
+    cwd, cwdRel: path.relative(top, cwd), project, commit: snap.commit, branch: b, queuedAt: localIso(now), code, state: "waiting", tries: 0, recoverable: true,
   };
   const file = path.join(dir, `${id}.json`);
   writeJson(file, rec);
   start(file);
-  console.log(`queued: ${o.label} runs when the PC is empty (alone, as a bench always does); its numbers go on ${card}'s thread. Nothing waits for them. Its log: ${path.join(dir, `${id}.log`)}`);
+  console.log(`queued: ${o.label} starts ${benchLaterHours()} local when the PC and its queue are empty; its numbers go on ${card}'s thread. Nothing waits for them. Its log: ${path.join(dir, `${id}.log`)}`);
   return 0;
 }
 
 /** The environment a waiter's unit gets: what heavy and the waiter read (a user unit starts from the user manager's). */
-const UNIT_ENV = /^(PATH|HOME|USER|LANG|SSH_AUTH_SOCK|HEAVY_\w+|RINGMASTER_\w+|XDG_\w+)$/;
+const UNIT_ENV = /^(PATH|HOME|USER|LANG|TZ|SSH_AUTH_SOCK|HEAVY_\w+|RINGMASTER_\w+|XDG_\w+)$/;
 /**
  * Starts the waiter for `file` so it outlives the member: closing a member stops its window's systemd scope and every
  * process in it, setsid or not (T516 round 1). Where systemd-run is, the waiter is a user unit of its own
@@ -126,26 +127,43 @@ export function resultLine(rec, r, output) {
 }
 
 /** Runs heavy once for the record, its output passed on (to the log) and kept; resolves { code, output }. */
-function runOnce(rec, resultFile) {
+function runOnce(rec, resultFile, closes, notify, fd) {
   const cwd = fs.existsSync(rec.cwd) ? rec.cwd : path.join(rec.project, rec.cwdRel);
   const args = [path.join(rec.code ?? HERE, "heavy.mjs"), rec.label, "--kind", "bench", "--on", "pc",
     ...(rec.out ? ["--out", rec.out] : []), ...(rec.limit != null ? ["--limit", String(rec.limit)] : []), ...rec.cmd];
-  const env = { ...process.env, HEAVY_COMMIT: rec.commit, HEAVY_BRANCH: rec.branch ?? "", HEAVY_LATER: rec.card, HEAVY_RESULT: resultFile, RINGMASTER_PROJECT: rec.project };
+  const env = { ...process.env, HEAVY_COMMIT: rec.commit, HEAVY_BRANCH: rec.branch ?? "", HEAVY_LATER: rec.card, HEAVY_LATER_CLOSES: closes.join(","), HEAVY_RESULT: resultFile, RINGMASTER_PROJECT: rec.project };
   return new Promise((resolve) => {
     let output = "";
     const keep = (b) => { output = (output + b.toString("utf8")).slice(-64_000); };
-    const c = spawn(process.execPath, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const c = spawn(process.execPath, args, { cwd, env, stdio: ["ignore", "pipe", "pipe", "ipc", fd] });
+    c.on("message", notify);
     c.stdout.on("data", (b) => { process.stdout.write(b); keep(b); });
     c.stderr.on("data", (b) => { process.stderr.write(b); keep(b); });
     c.on("error", (e) => resolve({ code: 127, output: output + e.message }));
+    // A descendant can keep heavy's output pipes open after its result is final.
     c.on("exit", (code) => resolve({ code: code ?? 1, output }));
   });
 }
 
 /** Posts `text` on the card's thread, and the same line in the PM's inbox (noteInbox); the record keeps what happened. */
 function post(file, rec, text, state, speak = say) {
-  const error = speak(projectPaths(rec.project), rec.card, text);
-  writeJson(file, { ...rec, state: error ? "failed" : state, posted: text, ...(error ? { error } : {}) });
+  // Journal the exact message and its timestamp before appending. A crash
+  // between the append and the record rename must not repeat a night/result.
+  rec.pending = { text, state, at: new Date().toISOString() };
+  writeJson(file, rec);
+  deliver(file, rec, speak);
+}
+
+function deliver(file, rec, speak) {
+  const { text, state, at } = rec.pending;
+  const paths = projectPaths(rec.project);
+  const sent = rec.project && thread(paths, rec.card).some(l => l.from === "pm" && l.at === at && l.text === text);
+  const error = sent ? "" : speak(paths, rec.card, text, at);
+  delete rec.pending;
+  rec.state = error && state !== "waiting" ? "failed" : state;
+  rec.posted = text;
+  if (error) rec.error = error;
+  writeJson(file, rec);
   console.error(error ? `bench-later: couldn't post on ${rec.card}'s thread: ${error}` : `bench-later: posted on ${rec.card}'s thread: ${text}`);
   try { noteInbox(rec, text, error); } catch (e) { console.error(`bench-later: couldn't write the PM's inbox line: ${e.message}`); }
 }
@@ -175,11 +193,115 @@ export function waiterRuns(file, root) {
   });
 }
 
-/** Tidies the benches folder (T518): see the header. `runs(file)`: whether its waiter runs (waiterRuns); `note(rec,
- *  text)`: the PM's line for a lost bench (inboxLine, the file noteInbox writes). Returns what it did: { removed: [ids], ended: [ids marked failed],
- *  copies: [ids whose copy went], orphans: [log and result files removed with no record] }. */
-export function pruneBenches({ dir = laterDir(), now = Date.now(), runs = waiterRuns, note = inboxLine } = {}) {
-  const done = { removed: [], ended: [], copies: [], orphans: [] };
+// Lock the stable log inode, never the JSON (writeJson replaces it). Heavy
+// inherits the open description so a dead parent can't leave a second owner.
+// The kernel releases it at last close, including a crash during startup.
+function claim(file) {
+  return lockDescriptor(fs.openSync(file.replace(/\.json$/, ".log"), "a"));
+}
+
+function lockDescriptor(fd) {
+  const lock = spawnSync("flock", ["-n", "3"], { stdio: ["ignore", "ignore", "ignore", fd] });
+  if (lock.status === 0) return fd;
+  fs.closeSync(fd);
+  if (lock.status === 1) return null;
+  throw new Error("could not lock the waiter log");
+}
+
+function lost(file, rec, reason, speak, retry = "Queue it again") {
+  const quote = arg => /^[\w./=-]+$/.test(arg) ? arg : "'" + String(arg).replaceAll("'", "'\\''") + "'";
+  const cmd = ["ringmaster", "heavy", rec.label, "--kind", "bench", "--later", "--card", rec.card,
+    ...(rec.out ? ["--out", rec.out] : []), ...(rec.limit != null ? ["--limit", rec.limit] : []), ...(rec.cmd ?? ["…"])];
+  rec.error = reason;
+  post(file, rec, `Bench ${rec.label}: lost: ${reason}. ${retry} with ${cmd.map(quote).join(" ")}`, "failed", speak);
+}
+
+function unavailable(rec) {
+  if (!rec.code || !["bench-later.mjs", "heavy.mjs"].every(n => fs.existsSync(path.join(rec.code, n)))) return "the copied core is gone";
+  if (rec.project) {
+    const paths = projectPaths(rec.project);
+    if (!onBoard(paths, rec.card) || placeOf(paths, rec.card)?.item.closed) return "the card is closed or gone";
+    if (rec.branch && !git(rec.project, "rev-parse", "--verify", `refs/heads/${rec.branch}`)) return "the branch is gone";
+    if (!rec.commit || !git(rec.project, "rev-parse", "--verify", `${rec.commit}^{commit}`)) return "the queued snapshot is gone";
+  }
+  if (!rec.recoverable && rec.tries) return "the old waiter recorded no dispatch information";
+  if (rec.restarts >= RESTART_MAX) return `the waiter disappeared after ${RESTART_MAX} restarts`;
+  return "";
+}
+
+// Resume a pending thread write first, then prefer a completed result even
+// when its checkout is gone. No result after dispatch is never safe to replay.
+function reconcile(file, rec, speak, probe) {
+  if (rec.pending) {
+    deliver(file, rec, speak);
+    if (rec.state !== "waiting") return true;
+  }
+  const result = file.replace(/\.json$/, ".result.json");
+  const r = readJson(result, null);
+  if (r?.ran === true) {
+    const log = fs.readFileSync(file.replace(/\.json$/, ".log"), "utf8");
+    const output = log.split(/^bench-later: .*: try \d+ of .*\n/m).at(-1);
+    post(file, rec, resultLine(rec, r, output), "posted", speak);
+    return true;
+  }
+  // A reboot can interrupt the waiter between heavy's failed probe and cleanup.
+  if (r?.pcDown === true || !fs.existsSync(result + ".dispatch")) return false;
+  const status = probe(readJson(result + ".dispatch", null) ?? {});
+  if (status === "absent") lost(file, rec, "the previous PC run ended without a result", speak);
+  else lost(file, rec, `the previous run ${status === "live" ? "is" : "may be"} still live on the PC`, speak,
+    "Once you confirm it has ended, you can queue it again");
+  return true;
+}
+
+export function recoverBenches({ dir = laterDir(), now = Date.now(), runs = waiterRuns, start = startWaiter,
+  speak = say, probe = remoteBenchStatus } = {}) {
+  const ended = [];
+  if (!fs.existsSync(dir)) return ended;
+  const stale = file => now - (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? now) >= START_MIN * 60_000;
+  // Give the previous bench-line holder first chance to reacquire the real
+  // machine lock. A saved flag never grants admission.
+  const waiting = fs.readdirSync(dir).filter(n => n.endsWith(".json") && !n.endsWith(".result.json"))
+    .map(n => path.join(dir, n)).filter(stale).map(file => ({ file, rec: readJson(file, null) }))
+    .filter(x => x.rec?.state === "waiting").sort((a, b) => Number(!!b.rec.benchLine) - Number(!!a.rec.benchLine)
+      || Date.parse(a.rec.queuedAt) - Date.parse(b.rec.queuedAt));
+  for (const { file } of waiting) {
+    if (runs(file)) continue;
+    let fd;
+    try {
+      try { fd = claim(file); }
+      catch (e) {
+        // A broken log still needs one reporter across simultaneous scans.
+        fd = lockDescriptor(fs.openSync(dir, "r"));
+        if (fd === null) continue;
+        const rec = readJson(file, null);
+        if (rec?.state === "waiting" && stale(file)) lost(file, rec, "cannot claim the waiter: " + e.message, speak);
+        continue;
+      }
+      if (fd === null) continue;
+      const rec = readJson(file, null);
+      if (rec?.state !== "waiting" || !stale(file)) continue;
+      if (!reconcile(file, rec, speak, probe)) {
+        const why = unavailable(rec);
+        if (why) lost(file, rec, why, speak);
+        else {
+          // Renew the ten-minute startup grace under lock before handing off.
+          rec.restarts = (rec.restarts ?? 0) + 1;
+          writeJson(file, rec);
+          fs.closeSync(fd);
+          fd = null;
+          try { start(file); } catch (e) { lost(file, rec, "could not start the waiter: " + e.message, speak); }
+        }
+      }
+      if (rec.state === "failed") ended.push(path.basename(file, ".json"));
+    } catch (e) { console.error(`bench-later: recovery of ${file} failed: ${e.message}`); }
+    finally { if (fd != null) fs.closeSync(fd); }
+  }
+  return ended;
+}
+
+/** Recover first. Pruning itself never ends a waiting record. */
+export function pruneBenches({ dir = laterDir(), now = Date.now(), runs = waiterRuns } = {}) {
+  const done = { removed: [], ended: recoverBenches({ dir, now, runs }), copies: [], orphans: [] };
   let names;
   try { names = fs.readdirSync(dir); } catch { return done; }
   const age = (f) => { try { return now - fs.statSync(f).mtimeMs; } catch { return 0; } };
@@ -189,18 +311,9 @@ export function pruneBenches({ dir = laterDir(), now = Date.now(), runs = waiter
     const file = path.join(dir, `${id}.json`), copy = path.join(dir, id);
     const rec = readJson(file, null);
     if (!rec) continue;
-    if (rec.state === "waiting") {
-      if (age(file) < START_MIN * 60_000 || runs(file)) continue;
-      writeJson(file, { ...rec, state: "failed", error: "its waiter ended before the bench ran (a reboot, or it never started): queue it again" });
-      done.ended.push(id);
-      // nothing posts for a waiter that's gone: the PM hears here (T528), on the inbox only (a queue's tidy doesn't write threads)
-      try { note(rec, `Bench ${rec.label ?? id}: lost: its waiter ended before the bench ran (a reboot, or it never started), so ${rec.card ?? "its card"} gets no numbers. Queue it again with ringmaster heavy ${rec.label ?? "<label>"} --kind bench --later …`); } catch { /* the tidy goes on */ }
-      if (fs.existsSync(copy)) { rm(copy); done.copies.push(id); }
-      continue;
-    }
     if (rec.state !== "posted" && rec.state !== "failed") continue; // not a bench record: leave it be
     if (age(file) >= KEEP_DAYS * 86_400_000) {
-      for (const f of [file, path.join(dir, `${id}.log`), path.join(dir, `${id}.result.json`), copy]) rm(f);
+      for (const f of [file, path.join(dir, `${id}.log`), path.join(dir, `${id}.result.json`), path.join(dir, `${id}.result.json.dispatch`), copy]) rm(f);
       done.removed.push(id);
     } else if (fs.existsSync(copy)) { rm(copy); done.copies.push(id); }
   }
@@ -212,7 +325,7 @@ export function pruneBenches({ dir = laterDir(), now = Date.now(), runs = waiter
   }
   // a log or result with no record beside it (its record removed by hand, a waiter that wrote after its record went)
   for (const n of names) {
-    const m = n.match(/^(.+?)\.(log|result\.json)$/);
+    const m = n.match(/^(.+?)\.(log|result\.json(?:\.dispatch)?)$/);
     if (!m || ids.has(m[1]) || age(path.join(dir, n)) < KEEP_DAYS * 86_400_000) continue;
     rm(path.join(dir, n)); done.orphans.push(n);
   }
@@ -222,43 +335,118 @@ export function pruneBenches({ dir = laterDir(), now = Date.now(), runs = waiter
 /** The waiter: runs the bench until it gets a result (the PC down or a dropped link: wait and again), then posts it,
  *  and removes its copy of core/ (the copy's folder beside the record, nothing else).
  *  `run(rec, resultFile)` runs it once ({ code, output }), `speak` posts (card-chat's say): tests pass their own. */
-export async function waiter(file, { run = runOnce, speak = say } = {}) {
+export async function waiter(file, { run = runOnce, speak = say, probe = remoteBenchStatus } = {}) {
+  const fd = claim(file);
+  if (fd === null) return 0;
   const rec = readJson(file, null);
-  if (!rec) { console.error(`bench-later: no record at ${file}`); return 2; }
-  try { return await runUntilDone(file, rec, run, speak); }
-  finally {
+  try {
+    if (!rec) { console.error(`bench-later: no record at ${file}`); return 2; }
+    if (rec.state !== "waiting") return 0;
+    if (reconcile(file, rec, speak, probe)) return rec.state === "posted" ? 0 : 1;
+    return await runUntilDone(file, rec, run, speak, fd);
+  } finally {
+    fs.closeSync(fd);
     const own = file.replace(/\.json$/, "");
-    if (rec.code && path.dirname(rec.code) === own) fs.rmSync(own, { recursive: true, force: true });
+    if (rec?.state !== "waiting" && rec?.code && path.dirname(rec.code) === own) fs.rmSync(own, { recursive: true, force: true });
   }
 }
 
-async function runUntilDone(file, rec, run, speak) {
+// Build local calendar dates rather than adding 24 hours across a clock change.
+function nightCloses(queuedAt, end) {
+  const queued = new Date(queuedAt);
+  const [hour, minute] = end.split(":").map(Number);
+  const close = day => +new Date(queued.getFullYear(), queued.getMonth(), queued.getDate() + day, hour, minute);
+  const first = close(0) <= +queued ? 1 : 0;
+  return Array.from({ length: MISSED_MAX }, (_, i) => close(first + i));
+}
+
+const dateLabel = date => date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+async function runUntilDone(file, rec, run, speak, fd) {
   const resultFile = file.replace(/\.json$/, ".result.json");
-  let lost = 0, downSince = null;
+  const [start, end] = benchLaterHours().split("-");
+  const closes = rec.closes ??= nightCloses(rec.queuedAt, end);
+  const windowName = start > end ? "night" : "window";
+  let { lost = 0, downSince = null, lastProbe = null } = rec;
+  // Both the retry loop and heavy's lock wait can cross a close, including
+  // several in one sleep. Only this waiter consumes closes and writes the thread.
+  function missed(through, why, outage = false) {
+    while (through >= closes[0]) {
+      const close = new Date(closes.shift());
+      const next = new Date(close);
+      if (start < end) next.setDate(next.getDate() + 1);
+      const stop = !closes.length || outage;
+      const what = !closes.length ? `missed ${MISSED_MAX} ${windowName}s` : `missed the ${windowName}`;
+      let text = `Bench ${rec.label} ${what} ending ${dateLabel(close)}${why}.`;
+      if (stop) text += ` Stopped waiting. Queue it again with ringmaster heavy ${rec.label} --kind bench --later …`;
+      else if (through < closes[0]) {
+        // On waking, only promise a retry for a window that hasn't already passed.
+        const [hour, minute] = start.split(":").map(Number);
+        next.setHours(hour, minute, 0, 0);
+        text += through >= +next ? " Still queued for the current window." : ` Still queued for ${dateLabel(next)} at ${start} local.`;
+      }
+      post(file, rec, text, stop ? "failed" : "waiting", speak);
+      if (stop) return true;
+    }
+    return false;
+  }
+  const pause = " while the waiter was paused, possibly because the laptop was asleep";
+  const noAnswer = " because the PC wasn't answering";
+  const gap = retryMs() + 60_000;
+  const outageMs = GIVE_UP_H * 3600_000;
+  const outageReason = `the PC failed every reachability check for ${GIVE_UP_H} h`;
   for (;;) {
-    rec = { ...rec, tries: (rec.tries ?? 0) + 1 };
+    const before = Date.now();
+    const paused = before - (lastProbe ?? Date.parse(rec.queuedAt)) > gap;
+    // When both limits fall together, confirm the outage before posting one final line.
+    const confirm = before >= closes[0] && !paused && downSince !== null && before - downSince >= outageMs;
+    if (!confirm && missed(before, paused ? pause : downSince !== null ? noAnswer : "")) return 1;
+    rec.tries = (rec.tries ?? 0) + 1;
+    rec.benchLine = false;
     writeJson(file, rec);
     console.error(`bench-later: ${localIso(new Date())}: try ${rec.tries} of ${rec.label} for ${rec.card}`);
     fs.rmSync(resultFile, { force: true });
-    let { code, output } = await run(rec, resultFile);
+    fs.rmSync(resultFile + ".dispatch", { force: true });
+    const { code, output } = await run(rec, resultFile, [...closes], ({ through, paused, benchLine }) => {
+      if (benchLine) { rec.benchLine = true; writeJson(file, rec); return; }
+      if (confirm) missed(before, noAnswer);
+      missed(through, paused ? pause : " while waiting for other jobs to finish");
+    }, fd);
+    rec.benchLine = false;
+    // Count only consecutive restarts without a completed heavy attempt.
+    rec.restarts = 0;
+    if (!closes.length) return 1;
     const r = readJson(resultFile, null);
+    // A successful confirming probe can return a result without a close notification.
+    if (confirm && !r?.pcDown && missed(before, noAnswer)) return 1;
     // heavy ran it to its end (T530: the result says ran): post what it found, pass or fail; any other ending (a lost
     // link, the PC down) goes by heavy's exit below
     if (r?.ran === true) { post(file, rec, resultLine(rec, r, output), "posted", speak); return 0; }
-    // how long the PC has been down: since the first of this run of 75s, not since it was queued (a bench may wait for
-    // an empty PC for days inside heavy)
-    downSince = code === 75 ? downSince ?? Date.now() : null;
-    const downH = downSince === null ? 0 : (Date.now() - downSince) / 3600_000;
+    // Only consecutive failed reachability probes count. A 75 can also
+    // mean setup failed, or the PC went away after hours in the queue.
+    const now = Date.now();
+    const down = code === 75 && r?.pcDown === true;
+    if (down) fs.rmSync(resultFile + ".dispatch", { force: true });
+    // Heavy can spend hours running or waiting. That time is never evidence of sleep.
+    downSince = down ? (paused || now - before > gap ? now : downSince ?? now) : null;
+    lastProbe = now;
     if (code === 76) lost++;
-    if (code === 75) lost = 0; // a dropped link then the PC down (switched off for the night): the drops start over
-    const retry = (code === 75 && downH < GIVE_UP_H) || (code === 76 && lost < LOST_MAX);
+    if (code === 75) lost = 0;
+    Object.assign(rec, { downSince, lastProbe, lost });
+    writeJson(file, rec);
+    const outage = downSince !== null && now - downSince >= outageMs;
+    const reason = outage ? ` because ${outageReason}` : down ? noAnswer : code === 76 ? " because the link to the PC dropped" : "";
+    if (missed(now, reason, outage)) return 1;
+    const retry = (code === 75 && !outage) || (code === 76 && lost < LOST_MAX);
     if (!retry) {
-      const why = code === 75 ? `the PC stayed down for ${GIVE_UP_H} h` : code === 76 ? `its link to the PC dropped ${lost} times` : `heavy exited ${code} without running it`;
+      const why = code === 75 ? outageReason : code === 76 ? `its link to the PC dropped ${lost} times` : `heavy exited ${code} without running it`;
       post(file, rec, `Bench ${rec.label}: didn't run: ${why}. Last lines: ${ownLines(output).slice(-3).join(" · ") || "none"}. Queue it again with ringmaster heavy ${rec.label} --kind bench --later …`, "failed", speak);
       return 1;
     }
-    console.error(`bench-later: ${code === 75 ? "the PC isn't answering" : "the link dropped"}; trying again in ${Math.round(retryMs() / 60_000) || "<1"} min`);
-    await new Promise((res) => setTimeout(res, retryMs()));
+    const delay = Math.min(retryMs(), closes[0] - now);
+    const problem = down ? "the PC isn't answering" : code === 75 ? "the PC didn't take the bench" : "the link dropped";
+    console.error(`bench-later: ${problem}; trying again in ${Math.round(delay / 60_000) || "<1"} min`);
+    await new Promise((res) => setTimeout(res, delay));
   }
 }
 

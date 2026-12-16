@@ -97,6 +97,119 @@ beforeEach(() => {
 // a background suite's process can still be writing its log as its record ends: retried
 afterEach(async () => { await runnerDone(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }, 70_000);
 
+describe("local PR checks (T709)", () => {
+  const name = "Private-data scan";
+  const statuses = () => read(`${dir}/statuses/${head()}.json`);
+  const posts = () => fs.readFileSync(dir + "/gh.log", "utf8").split("\n").filter(l => l.includes("context=" + name));
+  function enableScan() {
+    fs.mkdirSync(dir + "/h");
+    fs.symlinkSync(ROOT, dir + "/h/current");
+    config({ localChecks: [{ name }] });
+    // The shared stub hides same-name runs. Expose the workflow alongside statuses,
+    // and serve the combined commit status endpoint from the stub's actual posts.
+    fs.renameSync(gh, gh + "-base");
+    put(gh, `#!/bin/sh
+case "$*" in
+  "api --paginate --slurp repos/o/proj-dev/commits/"*"/status?per_page=100")
+    sha=\${4%/status*}
+    sha=\${sha##*/}
+    printf '[{"statuses":'
+    cat "${dir}/statuses/$sha.json" || exit 1
+    echo '}]'
+    exit 0 ;;
+  "pr checks "*)
+    if [ -f "${dir}/duplicate" ]; then
+      "${gh}-base" "$@" | "${process.execPath}" -e 'const rows = JSON.parse(require("fs").readFileSync(0)); console.log(JSON.stringify([...rows, ...require("${dir}/checks/1.json")]))'
+      exit 1
+    fi ;;
+esac
+exec "${gh}-base" "$@"
+`);
+    fs.chmodSync(gh, 0o755);
+  }
+
+  it("leaves the scan to GitHub without localChecks", async () => {
+    await opened();
+    expect(statuses().map((s: any) => s.context)).toEqual(["Test suite"]);
+    expect(posts()).toEqual([]);
+  });
+
+  it("warns about a failed workflow but accepts the installed scan and reuses its pass", async () => {
+    enableScan();
+    scan("fail");
+    const r = run("pr", ["open", BRANCH]);
+    expect(r.out).toContain('GitHub also failed "Private-data scan"');
+    put(dir + "/duplicate", "yes");
+    await opened();
+    expect(posts()).toEqual([expect.stringContaining("state=pending"), expect.stringContaining("state=success")]);
+    good();
+    const m = run("merge", [BRANCH, "L-T50"]);
+    expect(m.code, m.err).toBe(0);
+    expect(head("main")).toBe(at(bare, "rev-parse", "main"));
+  });
+
+  it("ignores the branch scanner, masks a hit and retries a failed scan at the same head", async () => {
+    enableScan();
+    at(repo, "checkout", "-q", BRANCH);
+    commit("core/release-scan.mjs", "process.exit(0)\n", "replace scanner");
+    const value = ["k3y", "New9", "Value7"].join("");
+    commit("new.env", "API_KEY=" + value + "\n", "bad config");
+    at(repo, "checkout", "-q", "main");
+    await opened();
+    expect(statuses()).toContainEqual(expect.objectContaining({ context: name, state: "failure", description: expect.stringContaining("new.env:1") }));
+    expect(posts().join(" ")).not.toContain(value);
+    good();
+    put(state + "/reviewed.json", { [BRANCH]: { head: head(), at: new Date().toISOString() } });
+    expect(run("merge", [BRANCH, "L-T50"]).err).toContain("failed Private-data scan");
+    await opened();
+    expect(posts().filter(l => l.includes("state=failure"))).toHaveLength(2);
+  });
+
+  it("still fails when the installed scanner cannot run", async () => {
+    enableScan();
+    fs.unlinkSync(dir + "/h/current");
+    await opened();
+    expect(statuses()).toContainEqual(expect.objectContaining({ context: name, state: "failure", description: expect.stringContaining("could not run") }));
+  });
+
+  it("keeps an unrun PC check pending and posts the retry result at the PR commit", async () => {
+    enableScan();
+    await opened();
+    const replay = { name: "Cross-browser replay", where: "pc", run: "pnpm vitest run test/browsers.test.ts" };
+    config({ localChecks: [{ name }, replay] });
+    good();
+    expect(run("merge", [BRANCH, "L-T50"]).err).toContain("checks still to pass: Cross-browser replay");
+    // Stand in for heavy's CLI, including its result file. All other Node calls run normally.
+    put(dir + "/bin/node", `#!/bin/sh
+if [ "$1" = "${CORE}/heavy.mjs" ]; then
+  echo "$HEAVY_COMMIT $*" > "${dir}/heavy"
+  mkdir -p "$(dirname "$HEAVY_RESULT")"
+  if [ ! -f "${dir}/online" ]; then
+    echo '{"ran":false,"why":"PC off"}' > "$HEAVY_RESULT"
+    exit 75
+  fi
+  echo '{"ran":true,"code":0,"machine":"pc"}' > "$HEAVY_RESULT"
+  exit 0
+fi
+exec "${process.execPath}" "$@"
+`);
+    fs.chmodSync(dir + "/bin/node", 0o755);
+    const retry = () => run("pr", ["open", BRANCH], { PATH: dir + "/bin:" + process.env.PATH });
+    expect(retry().code).toBe(0);
+    await expect.poll(() => read(state + "/prs.json")[BRANCH].local[replay.name].state, { timeout: 10000 }).toBe("unrun");
+    expect(statuses()).toContainEqual(expect.objectContaining({ context: replay.name, state: "pending", description: expect.stringContaining("rerun ringmaster pr open") }));
+    expect(run("merge", [BRANCH, "L-T50"]).err).toContain("checks still to pass: Cross-browser replay");
+    put(dir + "/online", "yes");
+    const r = retry();
+    expect(r.code, r.err).toBe(0);
+    await expect.poll(() => read(state + "/prs.json")[BRANCH].local[replay.name].state, { timeout: 10000 }).toBe("green");
+    const args = fs.readFileSync(dir + "/heavy", "utf8");
+    expect(args).toContain(head() + " ");
+    expect(args).toContain("--kind suite --on pc sh -c " + replay.run);
+    expect(statuses()).toContainEqual(expect.objectContaining({ context: replay.name, state: "success" }));
+  });
+});
+
 describe("merge's PR gate (T321)", () => {
   it("refuses a branch with no PR, merging nothing", () => {
     good();
@@ -226,6 +339,7 @@ describe("the landing queue: the go queues, the runner lands (T517)", () => {
     const r = run("merge", [BRANCH, "L-T50"]);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain(`${BRANCH} joins the landing queue (1 waiting)`);
+    expect(r.out).toContain(`queue: don't clear L-T50 with ringmaster answer: the landing clears it when ${BRANCH} lands`);
     expect(r.out).not.toContain("merged into main");
     await runnerDone();
     expect(await mainHas("Merge t50-dock")).toBe(true);
@@ -473,6 +587,70 @@ describe("the landing queue: the go queues, the runner lands (T517)", () => {
     await runnerDone();
     expect(await mainHas("Merge t50-dock")).toBe(true);
     expect(at(repo, "log", "--format=%s", "main")).toContain("slipped in");
+  });
+});
+
+describe("the version gate: a card planned after an untagged version waits for its release (T658)", () => {
+  // v0.1.0 planned with another card, still untagged; T50 planned in v0.2.0
+  const plan = () => put(data("releases.json"), [{ version: "v0.1.0", items: ["T1"], status: "planned" }, { version: "v0.2.0", items: ["T50"], status: "planned" }]);
+
+  it("Good queues it, saying what it waits for; the runner leaves it; release tagged starts the queue and it lands, no new answer", { timeout: 90_000 }, async () => {
+    config({ landing: true });
+    plan();
+    await opened();
+    scan("pass");
+    good();
+    const main = head("main");
+    const r = run("merge", [BRANCH, "L-T50"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain(`${BRANCH} joins the landing queue (1 waiting) and waits for v0.1.0 to be released: it lands by itself once ringmaster release tagged v0.1.0 has run`);
+    await runnerDone();
+    expect(head("main")).toBe(main);
+    expect(held()).toMatchObject([{ branch: BRANCH, waiting: { on: "release", versions: ["v0.1.0"] } }]);
+    const { landingLine } = await import("../core/landing-line.mjs");
+    expect(landingLine(read(state + "/landing.json"), held())).toBe("Landing: T50 waits for v0.1.0 to be released");
+    // the queue's round with nothing else: it waits, and the round says why
+    expect(log().filter(l => l.kind === "round").at(-1)).toMatchObject({ outcome: "nothing ready", why: "T50 waits for v0.1.0 to be released" });
+    // the tag (a stand-in for the designer's release), then release tagged: the queue goes again and T50 lands
+    at(repo, "tag", "v0.1.0", "main");
+    const t = run("release", ["tagged", "v0.1.0"]);
+    expect(t.code, t.err).toBe(0);
+    expect(t.out).toContain("landing: the queue starts again");
+    await runnerDone();
+    expect(await mainHas("Merge t50-dock")).toBe(true);
+    expect(held()).toEqual([]);
+  });
+
+  it("with landing off, the merge is refused with what it waits for, nothing merged; the designer's --direct lands it", { timeout: 60_000 }, async () => {
+    plan();
+    await opened();
+    scan("pass");
+    good();
+    const main = head("main");
+    const r = run("merge", [BRANCH, "L-T50"]);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain(`guard: ${BRANCH} waits for v0.1.0 to be released: merge again after ringmaster release tagged v0.1.0. Nothing was merged`);
+    expect(head("main")).toBe(main);
+    expect(held()).toEqual([]);
+    // landing off: no queue entry for `land` to find; the designer's --direct on the merge itself
+    const d = run("merge", [BRANCH, "L-T50", "--direct"]);
+    expect(d.code, d.err).toBe(0);
+    expect(d.out).toContain("merge: feature/t50-dock merged into main at");
+  });
+
+  it("queued and waiting, the designer's ringmaster land --direct still lands it at once", { timeout: 60_000 }, async () => {
+    config({ landing: true });
+    plan();
+    await opened();
+    scan("pass");
+    good();
+    expect(run("merge", [BRANCH, "L-T50"]).code).toBe(0);
+    await runnerDone();
+    expect(held()).toHaveLength(1);
+    const r = run("merge", ["_direct", "T50", "--direct"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("merge: feature/t50-dock merged into main at");
+    expect(held()).toEqual([]);
   });
 });
 

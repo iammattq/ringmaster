@@ -90,8 +90,14 @@ describe("finished on the card", () => {
   });
   it("ringmaster done '<line> (T##…)' writes finished onto the taken cards its final parenthetical names", () => {
     write(data("taken.json"), [take("T70"), take("T71"), take("T80")]);
+    const chat = data("card-chats/T70.jsonl");
+    write(chat, JSON.stringify({ from: "note", text: "later", status: "held" }) + "\n");
     const r = run("done", ["--fix", "Fix: pinned to levain's T80 (T70, T71, D358)", "--area", "board"]);
     expect(r.code).toBe(0);
+    expect(fs.readFileSync(chat, "utf8").trim().split("\n").map(l => JSON.parse(l))).toMatchObject([
+      { from: "note", status: "card", text: "later" },
+      { from: "host", text: expect.stringContaining("This card finished.") },
+    ]);
     expect(r.out).toContain("Done: Fix: pinned to levain's T80 (T70, T71, D358)");
     expect(r.out).toContain("finished: T70, T71");
     expect(card("T70")!.finished).toEqual({ by: "done", at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
@@ -100,6 +106,8 @@ describe("finished on the card", () => {
   });
   it("ringmaster merge writes finished onto the taken card(s) it merges", () => {
     write(data("taken.json"), [take("T65"), take("T66")]);
+    const chat = data("card-chats/T65.jsonl");
+    write(chat, JSON.stringify({ from: "note", text: "later", status: "held" }) + "\n");
     const t1 = member("eng1", "feature/t65-merge");
     commit(t1, "app.txt", "ONE\ntwo\n", "T65: the merge command");
     write(data("decisions.json"), { decide: [{ id: "D346", title: "Merge: one command for the whole merge (T65)", q: "Merge T65?", rec: "Merge", kind: "feature", branch: "feature/t65-merge", head: gitIn(t1, "rev-parse", "--short=10", "HEAD") }], look: [], run: [] });
@@ -107,6 +115,7 @@ describe("finished on the card", () => {
     const r = run("merge", ["feature/t65-merge", "D346"]);
     expect(r.err).toBe("");
     expect(r.out).toContain("done: One command for the whole merge (T65, D346, eng1); finished: T65");
+    expect(fs.readFileSync(chat, "utf8")).toContain("This card merged.");
     expect(card("T65")!.finished).toEqual({ by: "merge", at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
     expect(card("T66")).not.toHaveProperty("finished");
   });

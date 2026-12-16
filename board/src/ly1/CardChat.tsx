@@ -152,7 +152,13 @@ export function draftButtons(b?: ChatBrief | null): { send: 'Send note' | 'Add t
 export const canStop = (b?: ChatBrief | null) => !!b?.member && !!b.onCard && (b.state === 'working' || b.state === 'idle');
 
 /** A note's mark under its bubble. */
-export const noteWords: Record<NoteStatus, string> = { sent: 'Sent', held: 'Held for its next round', card: 'On the card', pm: 'Sent to the PM' };
+export const noteWords: Record<NoteStatus, string> = {
+  sent: 'Sent',
+  held: 'Held for its next round',
+  cancelled: 'Cancelled by a stop',
+  card: 'On the card',
+  pm: 'Sent to the PM',
+};
 
 /** Which of a member's cards its chat opens on: the one its session is on, else the first. */
 export function pickCode(codes: string[], chats?: Record<string, ChatBrief>) {

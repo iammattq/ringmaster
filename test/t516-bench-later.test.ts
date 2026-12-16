@@ -4,11 +4,11 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
 import { heavyE2E } from "./helpers/heavy-e2e";
 // @ts-ignore
-import { KEEP_DAYS, START_MIN, noteInbox, pruneBenches, queueLater, resultLine, waiter, ownLines, startWaiter, waiterRuns } from "../core/bench-later.mjs";
+import { KEEP_DAYS, START_MIN, noteInbox, pruneBenches, queueLater, recoverBenches, resultLine, waiter, ownLines, startWaiter, waiterRuns } from "../core/bench-later.mjs";
 // @ts-ignore
 import { heavyRuns, laptopRefusal } from "../core/tool-guard.mjs";
 
@@ -61,9 +61,12 @@ describe("queueLater", () => {
 });
 
 describe("the waiter", () => {
+  // The half-hour wait below must never straddle the local closing minute.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2026, 11, 14, 23, 45)); });
+  afterEach(() => { vi.useRealTimers(); });
   const queue = async () => {
     await queueLater({ label: "fps", cmd: ["node", "x"], out: null, limit: null }, repo, { project: "", branch: "t318-fps", start: () => {}, now: new Date(Date.now() - 30 * 60_000) });
-    return path.join(dir, "state/benches", records()[0]);
+    return path.join(dir, "state/benches", records().sort().at(-1)!);
   };
   it("waits while the PC is down (75) and a dropped link (76), then posts its numbers on the card's thread", async () => {
     const file = await queue();
@@ -87,9 +90,11 @@ describe("the waiter", () => {
     const speak = (_p: any, _id: string, text: string) => { said.push(text); return ""; };
     await waiter(file, { speak, run: async (_r: any, rf: string) => { fs.writeFileSync(rf, JSON.stringify({ ran: true, code: 1, runSecs: 3 })); return { code: 1, output: "Error: no gpu\n" }; } });
     expect(said[0]).toMatch(/^Bench fps \(exit 1\): Error: no gpu, ran/);
-    expect(await waiter(file, { speak, run: async () => ({ code: 2, output: "ringmaster heavy: no command\nbad args\n" }) })).toBe(1);
+    vi.setSystemTime(Date.now() + 1);
+    const second = await queue();
+    expect(await waiter(second, { speak, run: async () => ({ code: 2, output: "ringmaster heavy: no command\nbad args\n" }) })).toBe(1);
     expect(said[1]).toContain("Bench fps: didn't run: heavy exited 2 without running it. Last lines: bad args.");
-    expect(JSON.parse(fs.readFileSync(file, "utf8")).state).toBe("failed");
+    expect(JSON.parse(fs.readFileSync(second, "utf8")).state).toBe("failed");
   });
   it("a lost link's result (ran: false) isn't a result: it runs again", async () => {
     const file = await queue();
@@ -253,11 +258,11 @@ describe("T518: the PM hears, the folder stays tidy, an old record still runs", 
       "T6-starting", "T6-starting.json", "T6-starting.log", "T6-starting.result.json",
       "T8-copying",
     ]);
-    expect(JSON.parse(fs.readFileSync(path.join(benches(), "T4-dead.json"), "utf8"))).toMatchObject({ state: "failed", error: expect.stringContaining("queue it again") });
+    expect(JSON.parse(fs.readFileSync(path.join(benches(), "T4-dead.json"), "utf8"))).toMatchObject({ state: "failed", posted: expect.stringContaining("Queue it again") });
     // T528: the PM hears of the lost bench, and only of it: one progress line in inbox/bench.jsonl naming its card
     const told = fs.readFileSync(dir + "/proj/.ringmaster/inbox/bench.jsonl", "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(told).toHaveLength(1);
-    expect(told[0]).toMatchObject({ kind: "progress", text: expect.stringMatching(/^Bench fps: lost: its waiter ended before the bench ran.*T4 gets no numbers.*Queue it again/) });
+    expect(told[0]).toMatchObject({ kind: "progress", text: expect.stringMatching(/^Bench fps: lost: the copied core is gone.*Queue it again.*T4/) });
     // a second tidy finds it already failed: no second line
     pruneBenches({ dir: benches(), now, runs });
     expect(fs.readFileSync(dir + "/proj/.ringmaster/inbox/bench.jsonl", "utf8").trim().split("\n")).toHaveLength(1);
@@ -291,7 +296,7 @@ describe("T518: the PM hears, the folder stays tidy, an old record still runs", 
   it("an old record with no copied core (queued before the copy): its waiter starts from this core/, and nothing is removed", async () => {
     fs.mkdirSync(benches(), { recursive: true });
     const file = path.join(benches(), "T318-1-1.json");
-    fs.writeFileSync(file, JSON.stringify({ id: "T318-1-1", card: "T318", label: "fps", cmd: ["node", "x"], cwd: repo, cwdRel: "", project: "", commit: "x", branch: "t318-fps", queuedAt: "2026-12-06T20:00:00", state: "waiting", tries: 0 }));
+    fs.writeFileSync(file, JSON.stringify({ id: "T318-1-1", card: "T318", label: "fps", cmd: ["node", "x"], cwd: repo, cwdRel: "", project: "", commit: "x", branch: "t318-fps", queuedAt: new Date().toISOString(), state: "waiting", tries: 0 }));
     fs.mkdirSync(path.join(benches(), "T318-1-1", "keep"), { recursive: true }); // a folder by its name that isn't its copy
     const runner = dir + "/systemd-run";
     fs.writeFileSync(runner, `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > "${dir}/runner-args"\n`, { mode: 0o755 });
@@ -315,14 +320,27 @@ describe("--later end to end (T518): the real heavy, its BENCH_BUSY retry, the r
     fs.writeFileSync(laptop + "/bench.sh", 'echo "fps p50 61.2"\n');
     // the unit runner records its args and starts nothing: the test runs the waiter itself
     fs.writeFileSync(d + "/systemd-run", `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > "${d}/runner-args"\n`, { mode: 0o755 });
-    const e = h.env({ BENCH_LATER_SYSTEMD_RUN: d + "/systemd-run", HEAVY_BENCH_RETRY_MS: "200", HEAVY_LATER_RETRY_MS: "200" });
+    // Keep this retry test inside the allowed window at any hour, including across midnight.
+    const hour = new Date().getHours();
+    const clock = (offset: number) => String((hour + offset + 24) % 24).padStart(2, "0") + ":00";
+    const benchLaterHours = `${clock(-2)}-${clock(3)}`;
+    fs.writeFileSync(d + "/machine.json", JSON.stringify({ benchLaterHours }));
+    const e = h.env({ BENCH_LATER_SYSTEMD_RUN: d + "/systemd-run", HEAVY_BENCH_RETRY_MS: "2000", HEAVY_LATER_RETRY_MS: "200" });
     delete (e as any).TEST_WORKERS;
     const q = h.heavy(["perf", "--kind", "bench", "--later", "bash", "bench.sh"], { BENCH_LATER_SYSTEMD_RUN: d + "/systemd-run" });
     expect(q.code).toBe(0);
+    expect(q.out).toContain(benchLaterHours);
     expect(q.out).toContain("its numbers go on T9's thread");
     const args = fs.readFileSync(d + "/runner-args", "utf8").trim().split("\n");
     const [waiterJs, run, record] = args.slice(-3);
     expect(run).toBe("run");
+    // The first unit never started. Recover the real queued snapshot and run
+    // the replacement from the same copied core after the startup grace.
+    fs.utimesSync(record, 0, 0);
+    const starts: string[] = [];
+    recoverBenches({ dir: path.dirname(record), runs: () => false, start: (file: string) => starts.push(file) });
+    expect(starts).toEqual([record]);
+    const marker = record.replace(/\.json$/, ".result.json.dispatch");
     // a job from elsewhere holds the PC's one slot: the bench's PC side finds it busy and lets go (BENCH_BUSY) once
     fs.mkdirSync(home + "/.heavy-slots", { recursive: true });
     fs.writeFileSync(home + "/.heavy-slots/0.who", "ci job\n");
@@ -334,7 +352,20 @@ describe("--later end to end (T518): the real heavy, its BENCH_BUSY retry, the r
     const ended = new Promise<number | null>((r) => w.on("exit", r));
     try {
       const t = Date.now() + 60_000;
-      while (!out.includes("this bench lets its slots go and waits again")) { if (Date.now() > t) throw new Error("no BENCH_BUSY:\n" + out); await new Promise((r) => setTimeout(r, 100)); }
+      const until = async (ready: () => boolean) => {
+        while (!ready()) {
+          if (Date.now() > t) throw new Error("timed out waiting for BENCH_BUSY:\n" + out);
+          await new Promise(r => setTimeout(r, 50));
+        }
+      };
+      await until(() => out.includes("this bench is waiting for the pc to be empty"));
+      expect(JSON.parse(fs.readFileSync(marker, "utf8"))).toMatchObject({ pc: "pc-host", token: expect.stringMatching(/^[a-f0-9]{24}$/) });
+      await until(() => out.includes("this bench lets its slots go and waits again"));
+      // The remote message precedes ssh exit. Observe cleanup during heavy's
+      // own backoff, while the first waiter attempt still owns the run.
+      await until(() => !fs.existsSync(marker) || out.split("this bench is waiting for the pc to be empty").length > 2);
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(JSON.parse(fs.readFileSync(record, "utf8")).tries).toBe(1);
     } finally { try { process.kill(-other.pid!); } catch {} }
     expect(await ended).toBe(0);
     expect(out).toContain("the pc is empty; this bench has it whole");

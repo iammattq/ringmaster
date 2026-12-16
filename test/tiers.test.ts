@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { teamPath } from "./helpers/fake-claude";
 import { firstOverlap, matches, overlaps, parseTouches } from "../core/tiers.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -313,7 +314,7 @@ describe("the light path: team and reviewed (T104 step 2)", () => {
     return rec;
   }
   const waitFor = async (f: string) => { for (let i = 0; i < 50 && !fs.existsSync(f); i++) await new Promise(r => setTimeout(r, 100)); return fs.readFileSync(f, "utf8"); };
-  const open = (...a: string[]) => spawnSync(BIN, ["team", ...a], { env: env(PM), encoding: "utf8" });
+  const open = (...a: string[]) => spawnSync(BIN, ["team", ...a], { env: env({ ...PM, PATH: teamPath(dir) }), encoding: "utf8" });
 
   it("an S card opens from a paragraph, on Sonnet, with the small-fix prompt; without Touches it's refused", { timeout: 30_000 }, async () => {
     write(data("taken.json"), [{ id: "T110", text: "rim colour", at: "t", tier: "S" }, { id: "T111", text: "logic", at: "t", tier: "L" }]);

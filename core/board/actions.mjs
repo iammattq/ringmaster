@@ -14,11 +14,11 @@ import { askRestart, forceRestart, forceStopped, pmProcess, readRestart, restart
 import { augmentedPath, detectHarnesses, savePmConfig, saveWorkerHarness } from "../pm-config.mjs";
 import { pmSession, pmVitals } from "./pm.mjs";
 import { POOL_MAX, POOL_MIN } from "../pool.mjs";
-import { askedFor, askPrep, cutRun, deployOf, goPlan, hasTag, holdPlan, macCheck, markDeploy, planFile, readAsked, readPlan, releaseState, releasesFor, releaseWarning, SOFT, vname } from "../release.mjs";
+import { askedFor, askPrep, cutRun, deployOf, goPlan, hasTag, holdPlan, macCheck, markDeploy, placedLines, planFile, readAsked, readPlan, releaseState, releasesFor, releaseWarning, SOFT, vname } from "../release.mjs";
 import { MAC_FILE } from "../publish.mjs";
 import { completedFor, gitFor } from "./completed.mjs";
 import { recordWithdrawal, withdraw } from "../withdraw.mjs";
-import { askerOn, dropSession, startAsker } from "../asker.mjs";
+import { askerOn, attachmentLines, dropSession, startAsker } from "../asker.mjs";
 import { ideasOf, isAsked, parkRefusal } from "./ideas.mjs";
 import { doneWord } from "./park-rule.mjs";
 import { CARD_ID, MAX_MESSAGE, cardJob, onBoard, send } from "../card-chat.mjs";
@@ -49,6 +49,11 @@ export function bell(p, ...lines) {
 }
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const AGY_EFFORTS = ["low", "medium", "high", "xhigh"];
+/** Codex's efforts (T645): no Max. */
+export const CODEX_EFFORTS = ["low", "medium", "high", "xhigh"];
+/** Codex's models by label (T645): the Astra model in ~/.codex/config.toml. */
+export const CODEX_MODEL_LABEL = { "gpt-6.3-astra": "Astra 6.3" };
+const AGENTS = ["claude", "agy", "codex"];
 const CLAUDE_MODEL_RE = /^(opus|sonnet|haiku|fable|claude-)/i;
 const MODEL_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/i;
 
@@ -59,10 +64,10 @@ export const FABLE_ON_BOARD = "Fable is picked on the board only (the designer's
 export const MODEL_ON_BOARD = "A task's model on the board is the designer's New task pick (D-T562fable): leave the model out, or queue it with ringmaster next add \"<text>\" --model opus|sonnet|haiku";
 
 /** Validates and normalizes an optional { agent, model, effort } pick (T408, T414).
- *  Returns `{ agent?, model?, effort? }` (explicit `claude` and `agy` preserved; omitted = default) or `{ error }`.
+ *  Returns `{ agent?, model?, effort? }` (explicit `claude`, `agy` and `codex` preserved; omitted = default) or `{ error }`.
  *  A Fable model is refused unless `designer` says the pick is the designer's own, on the board (T562). */
 export function parsePick({ agent: rawAgent, model: rawModel, effort: rawEffort } = {}, { designer = false } = {}) {
-  const agent = rawAgent === undefined || rawAgent === "" ? undefined : rawAgent === "claude" ? "claude" : rawAgent === "agy" ? "agy" : null;
+  const agent = rawAgent === undefined || rawAgent === "" ? undefined : AGENTS.includes(rawAgent) ? rawAgent : null;
   if (agent === null) return { error: `unknown agent ${JSON.stringify(rawAgent)}` };
   let model;
   if (rawModel !== undefined && rawModel !== "") {
@@ -71,8 +76,9 @@ export function parsePick({ agent: rawAgent, model: rawModel, effort: rawEffort 
     if (m && m !== "default") {
       if (!MODEL_RE.test(m)) return { error: `invalid model ${JSON.stringify(rawModel)}` };
       if (agent === "agy" && CLAUDE_MODEL_RE.test(m)) return { error: `model "${m}" is a Claude model, not a Gemini/agy model` };
-      if (agent !== "agy" && /^gemini-/i.test(m)) return { error: `model "${m}" is a Gemini model (pass agent "agy")` };
-      if (agent !== "agy" && !CLAUDE_MODEL_RE.test(m)) return { error: `model "${m}" isn't a Claude model: name opus, sonnet, haiku, fable or a claude-* id (aliases like best can resolve to Fable)` };
+      if (agent === "codex" && (CLAUDE_MODEL_RE.test(m) || /^gemini-/i.test(m))) return { error: `model "${m}" isn't a Codex model` };
+      if (agent !== "agy" && agent !== "codex" && /^gemini-/i.test(m)) return { error: `model "${m}" is a Gemini model (pass agent "agy")` };
+      if (agent !== "agy" && agent !== "codex" && !CLAUDE_MODEL_RE.test(m)) return { error: `model "${m}" isn't a Claude model: name opus, sonnet, haiku, fable or a claude-* id (aliases like best can resolve to Fable)` };
       if (isFable(m) && !designer) return { error: FABLE_ON_BOARD };
       model = m;
     }
@@ -84,13 +90,14 @@ export function parsePick({ agent: rawAgent, model: rawModel, effort: rawEffort 
     if (e && e !== "default") {
       if (!EFFORTS.includes(e)) return { error: `unknown effort ${JSON.stringify(rawEffort)} (expected ${EFFORTS.join(", ")})` };
       if (agent === "agy" && !AGY_EFFORTS.includes(e)) return { error: `effort "${e}" isn't offered for Gemini (expected ${AGY_EFFORTS.join(", ")})` };
+      if (agent === "codex" && !CODEX_EFFORTS.includes(e)) return { error: `effort "${e}" isn't offered for Codex (expected ${CODEX_EFFORTS.join(", ")})` };
       effort = e;
     }
   }
   return { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
 
-/** Formats a card's non-default pick for CLI / bell / board ("Gemini · Medium", "Opus · High", etc.), or "" for default. */
+/** Formats a card's non-default pick for CLI / bell / board ("Gemini · Medium", "Codex · Astra 6.3 · Medium", "Opus · High", etc.), or "" for default. */
 export function formatPick({ agent, model, effort } = {}) {
   const EFF = { low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max" };
   const eff = effort ? (EFF[effort] ?? effort) : "";
@@ -102,6 +109,8 @@ export function formatPick({ agent, model, effort } = {}) {
     else if (model === "gemini-pro-orchestrator") who = "Orchestrator (Carbon)";
     else if (model === "gemini-pro-orchestrator-argon") who = "Orchestrator (Argon)";
     else who = model.split("-").map(w => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(" ");
+  } else if (agent === "codex") {
+    who = model ? `Codex · ${CODEX_MODEL_LABEL[model] ?? model}` : "Codex";
   } else if (model) {
     who = /^(opus|sonnet|haiku|fable)$/i.test(model) ? model[0].toUpperCase() + model.slice(1).toLowerCase() : model;
   } else {
@@ -161,7 +170,7 @@ function seededJob(p, rootId, last, whole, skip) {
 function seededThread(p, rootId, seed, last, skip) {
   const answers = readJson(p.questionAnswers, {});
   const since = list(p.questions).filter(q => q.followUp === rootId && q.id !== skip && q.at > seed.at)
-    .map(q => `The designer: ${q.text}${answers[q.id]?.text ? `\n\nYou answered: ${answers[q.id].text}` : ""}`);
+    .map(q => `The designer: ${q.text}${q.images?.length ? attachmentLines(q.images.map(i => path.join(p.data, i))) : ""}${answers[q.id]?.text ? `\n\nYou answered: ${answers[q.id].text}` : ""}`);
   return [seed.text, ...since, last].join("\n\n");
 }
 /** `<id>, the designer asks: <text>`: a new thread's first prompt for the asker. */
@@ -205,9 +214,18 @@ const tooLong = (what, text, max) => (text.length > max ? `${what} is ${text.len
  *  question takes images only. */
 export const IMAGE = { most: 4, bytes: 5 * 1024 * 1024, dir: "attachments" };
 export const RECORDING = { bytes: 30 * 1024 * 1024 };
+/** A long paste kept as a file (T654): plain UTF-8 text, .txt or .md, 1 MB at most. It rides in the same `images` list
+ *  (counted in its 4) so it goes wherever an image goes, and the PM reads it by its path. */
+export const TEXT = { bytes: 1024 * 1024 };
 const KINDS = { png: "PNG", jpg: "JPEG", webp: "WebP", svg: "SVG" };
 const VIDEO_KINDS = { mp4: "MP4", mov: "MOV", webm: "WebM" };
-const NAME = /^attachments\/[a-z0-9-]+\.(png|jpg|webp|svg|mp4|mov|webm)$/;
+const NAME = /^attachments\/[a-z0-9-]+\.(png|jpg|webp|svg|mp4|mov|webm|txt|md)$/;
+/** A stored path is a pasted text's (T654), by the name the server gave it. */
+export const isText = (rel) => typeof rel === "string" && /\.(txt|md)$/.test(rel);
+/** The bytes are plain text (T654): UTF-8 throughout, no NUL. */
+export function isPlainText(b) {
+  try { return !new TextDecoder("utf-8", { fatal: true }).decode(b).includes("\0"); } catch { return false; }
+}
 /** A stored path is a recording's (T229), by the name the server gave it. */
 export const isRecording = (rel) => typeof rel === "string" && /\.(mp4|mov|webm)$/.test(rel);
 // the ftyp brands of an MP4 (ISO base media, H.264 or HEVC, as phones and browsers write them); "qt  " is a QuickTime
@@ -271,12 +289,12 @@ export function isSvg(b) {
   } catch { return false; }
 }
 /** Why an upload of `size` bytes can't be kept, by its size alone; "" when it can. */
-export const tooBig = (size, recording = false) => {
-  const most = recording ? RECORDING.bytes : IMAGE.bytes;
-  return size > most ? `That ${recording ? "recording" : "image"} is ${mb(size)}; the most is ${mb(most)}` : "";
+export const tooBig = (size, recording = false, text = false) => {
+  const most = text ? TEXT.bytes : recording ? RECORDING.bytes : IMAGE.bytes;
+  return size > most ? `That ${text ? "text" : recording ? "recording" : "image"} is ${mb(size)}; the most is ${mb(most)}` : "";
 };
 /** What a to-do takes, said when a file is refused (T229). */
-export const TAKES = { image: "images can be PNG, JPEG, WebP or SVG", video: "recordings can be MP4, MOV or WebM, up to 30 MB" };
+export const TAKES = { image: "images can be PNG, JPEG, WebP or SVG", video: "recordings can be MP4, MOV or WebM, up to 30 MB", text: "a pasted text is plain UTF-8, up to 1 MB" };
 
 /** Saves an uploaded image (or, with `recording`, a screen recording, T229) into the project's attachments/. Returns { image } (its path from the data folder) or { error }. */
 export function saveImage(root, buf, recording = false) {
@@ -286,11 +304,22 @@ export function saveImage(root, buf, recording = false) {
   const kind = recording ? videoKind(buf) : imageKind(buf);
   if (recording && !VIDEO_KINDS[kind]) return { error: `That isn't a recording: ${TAKES.video}` };
   if (!recording && !KINDS[kind]) return { error: `${kind === "gif" ? "That's a GIF" : "That isn't an image"}: ${TAKES.image}` };
+  return keep(root, buf, kind);
+}
+/** Saves a long paste (T654) into the project's attachments/ as `ext` ("txt" or "md"). Returns { image } or { error }. */
+export function saveText(root, buf, ext = "txt") {
+  const big = tooBig(buf.length, false, true);
+  if (big) return { error: big };
+  if (!isPlainText(buf)) return { error: `That isn't plain text: ${TAKES.text}` };
+  return keep(root, buf, ext === "md" ? "md" : "txt");
+}
+/** Writes an accepted upload into attachments/ under a name of the server's; its path from the data folder. */
+function keep(root, buf, ext) {
   const p = projectPaths(root), dir = path.join(p.data, IMAGE.dir);
   fs.mkdirSync(dir, { recursive: true });
   const ignore = path.join(dir, ".gitignore");
-  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "# the board's to-do images (D257) and recordings (T229): never committed\n*\n");
-  const name = `${Date.now().toString(36)}-${crypto.randomBytes(4).toString("hex")}.${kind}`;
+  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "# the board's to-do images (D257), recordings (T229) and pasted texts (T654): never committed\n*\n");
+  const name = `${Date.now().toString(36)}-${crypto.randomBytes(4).toString("hex")}.${ext}`;
   fs.writeFileSync(path.join(dir, name), buf);
   return { image: `${IMAGE.dir}/${name}` };
 }
@@ -776,19 +805,19 @@ export function apply(root, a, { designer = false } = {}) {
       // Release, confirmed, on the release dialog (T87): the designer's go (D319, as Done on "Cut" was). The next version
       // is cut at what has landed (unlanded items move on), made ready, and marked `go`; a "Cut" item left from before
       // T636 is answered so it leaves Your work; the PM is rung to tag it and run `ringmaster release tagged`. Once per version.
-      const git = gitFor(p.project), lines = completedFor(p, git, readJson(p.ids, {}).done ?? {}).lines;
+      const git = gitFor(p.project), log = git.mainLog(), tags = git.tags(), plan = readPlan(planFile(p));
+      const lines = placedLines(completedFor(p, git, readJson(p.ids, {}).done ?? {}).lines, git, log);
       // the go is for what the dialog showed: a merge landing between opening it and confirming changes the cut
       // (a go without them, from a page older than this check, is refused: nothing says what the designer saw)
       if (!Array.isArray(a.lines)) return "this Release didn't say which lines it showed: reload the board, then Release";
       {
-        const now = releaseState(lines, git.tags(), readPlan(planFile(p))).cut;
+        const now = releaseState(lines, tags, plan, p.project, log).cut;
         const same = (x, y) => x.length === y.length && [...x].sort().join("\n") === [...y].sort().join("\n");
         if (now && now.version === a.version && !same(now.lines.map(l => l.text), a.lines.map(String)))
           return `${a.version} changed since you opened it (${now.lines.length} lines now, ${a.lines.length} shown): look again, then Release`;
       }
       let g;
-      const log = git.mainLog();
-      try { g = goPlan(lines, git.tags(), readPlan(planFile(p)), String(a.version ?? ""), p.project, undefined, log); } catch (e) { return e.message; }
+      try { g = goPlan(lines, tags, plan, String(a.version ?? ""), p.project, undefined, log); } catch (e) { return e.message; }
       if (g.again) return "";
       // T511 r1: no tag until a Mac run passed at the commit being tagged. None yet starts one (or joins the one going),
       // and the PM is told to wait: the check-in rings the tag command when it passes. A run that can't start refuses
@@ -886,7 +915,12 @@ export function apply(root, a, { designer = false } = {}) {
       if (a.makeIdea !== undefined || a.makeTask !== undefined || a.makeStudy !== undefined) {
         const make = a.makeIdea !== undefined ? "idea" : a.makeTask !== undefined ? "task" : "study";
         // (T646) an answer's option picked to make it: the card is written from its words
-        const r = addMake(p, ids, String(a.makeIdea ?? a.makeTask ?? a.makeStudy), make, undefined, typeof a.option === "string" ? a.option : "");
+        // Make a task normally inherits. Carry only a validated request pick
+        // across the async answer. Fable remains exclusive to New task.
+        const pick = make === "task" ? parsePick(a) : {};
+        if (pick.error) return pick.error;
+        if (pick.model && !designer) return MODEL_ON_BOARD;
+        const r = addMake(p, ids, String(a.makeIdea ?? a.makeTask ?? a.makeStudy), make, undefined, typeof a.option === "string" ? a.option : "", pick);
         if (r.error) return r.error;
         const on = make === "idea" ? { makeIdea: r.q.makeIdea } : make === "task" ? { makeTask: r.q.makeTask } : { makeStudy: r.q.makeStudy };
         const line = { kind: "question", id: r.q.id, text: r.ring, ...on, ...ring(p, { images: r.root.images }) };
@@ -903,22 +937,25 @@ export function apply(root, a, { designer = false } = {}) {
         return "";
       }
       const text = String(a.text ?? "").trim();
-      if (!text) return "an empty question";
+      const responds = a.followUp !== undefined;
+      // its images (T80), checked as an idea's are; the bell names them as absolute paths for the PM to read. A response's
+      // too (T669: a long paste kept as a file), which may then have no words
+      const im = imagesFrom(root, a.images, responds ? "A response" : "A question");
+      if (!text && !(responds && im.images?.length)) return "an empty question";
       const long = tooLong("This question", text, MAX_QUESTION);
       if (long) return long;
+      if (im.error) return im.error;
       // Respond (T105): a follow-up in an answered question's thread; the PM is asked it with the thread before it,
       // or alone when the live PM is the session that answered and hasn't been compacted since (T281)
-      if (a.followUp !== undefined) {
-        const r = addFollowUp(p, ids, String(a.followUp), text, undefined, { session: pmSession(p)?.sessionId, state: stateFor(p.name) });
+      if (responds) {
+        const r = addFollowUp(p, ids, String(a.followUp), text, undefined, { session: pmSession(p)?.sessionId, state: stateFor(p.name) }, im.images);
         if (r.error) return r.error;
-        const line = { kind: "question", id: r.q.id, text: r.ring, followUp: r.q.followUp, ...ring(p, { images: r.root.images }) };
+        // the thread's first images ride every turn, as before; the response's own after them
+        const line = { kind: "question", id: r.q.id, text: r.ring, followUp: r.q.followUp, ...ring(p, { images: [...new Set([...(r.root.images ?? []), ...im.images])] }) };
         // a picked-up idea (T535): with no session kept, its fresh one starts from its concept and conclusion, not the thread
-        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root.id, `The designer now responds: ${text}`, r.whole, r.q.id), images: line.images ?? [], brainstorm: !!r.root.brainstorm });
+        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root.id, r.says, r.whole, r.q.id), images: line.images ?? [], brainstorm: !!r.root.brainstorm });
         return "";
       }
-      // its images (T80), checked as an idea's are; the bell names them as absolute paths for the PM to read
-      const im = imagesFrom(root, a.images, "A question");
-      if (im.error) return im.error;
       // New brainstorm (T339, D-T339): a thread of its own list, kept going with Respond, on Opus
       const q = addQuestion(p, ids, text, undefined, im.images, "", a.brainstorm === true ? { brainstorm: true } : {});
       const line = { kind: "question", id: q.id, text, ...(q.brainstorm ? { brainstorm: true } : {}), ...ring(p, q) };

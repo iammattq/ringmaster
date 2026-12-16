@@ -129,15 +129,23 @@ describe("the launcher (need 4: start headless in the worktree, exit when done, 
     expect(lines(state + "/agy/eng2.log").at(-1)).toMatchObject({ event: "stopped", why: "hooks changed" });
   });
 
-  it("a stop takes agy's whole process group: a command it left in the background goes too (TERM, then KILL)", () => {
-    const gone = () => { const pid = Number(fs.readFileSync(dir + "/bg.pid", "utf8")); try { process.kill(pid, 0); return false; } catch { return true; } };
+  it("a stop takes agy's whole process group: a command it left in the background goes too (TERM, then KILL)", async () => {
+    // Closing the inherited stdout lets the launcher finish before the orphan is reaped.
+    // Until then even an exited sleep can still answer kill(pid, 0).
+    const expectGone = async () => {
+      const pid = Number(fs.readFileSync(dir + "/bg.pid", "utf8"));
+      await expect.poll(() => {
+        try { process.kill(pid, 0); return "present"; }
+        catch (e) { return (e as NodeJS.ErrnoException).code; }
+      }).toBe("ESRCH");
+    };
     expect(run(["--", "go"], { FAKE_MODE: "tamper", FAKE_BG: "1", AGY_HOOKS_CHECK_MS: "200" }).status).toBe(6);
-    expect(gone()).toBe(true);
+    await expectGone();
     expect(run(["--", "go"], { FAKE_MODE: "silent", FAKE_BG: "1", AGY_HEARTBEAT_S: "1" }).status).toBe(4);
-    expect(gone()).toBe(true);
+    await expectGone();
     // and when agy ends by itself, what it left behind doesn't outlive the run (or hold it open)
     expect(run(["--", "go"], { FAKE_MODE: "done", FAKE_BG: "1", FAKE_INBOX: data("inbox/eng2.jsonl") }).status).toBe(0);
-    expect(gone()).toBe(true);
+    await expectGone();
   }, 30_000);
 
   it("the backstop at the turn's end: a hooks file changed and the run ended still reports blocked, even after a done", () => {

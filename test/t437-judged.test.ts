@@ -5,7 +5,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
-import { BIN, dir, env, PM, data, write, git } from "./helpers/harness";
+import { BIN, dir, env, teamEnv, PM, data, write, git } from "./helpers/harness";
 import { designerWords, judgedBy, judgedProblem, tolerances } from "../core/brief-checks.mjs";
 
 const brief = ({ target = "the sound page", judged = "Judged: by ear\n\n", done = "the page is published, the PM opened it, and every option plays", extra = "" } = {}) =>
@@ -82,7 +82,7 @@ describe("ringmaster team", () => {
     fs.chmodSync(term, 0o755);
     write(dir + "/machine.json", { terminal: term });
   });
-  const team = (file: string) => spawnSync(BIN, ["team", "lev", "feature/t9", file], { env: env(PM), encoding: "utf8" });
+  const team = (file: string) => spawnSync(BIN, ["team", "lev", "feature/t9", file], { env: teamEnv(PM), encoding: "utf8" });
 
   it("warns on a judged brief's number and starts the member anyway", { timeout: 30_000 }, () => {
     write(data("tasks/T9-x.md"), brief({ done: "every hit lands within 50 ms" }));

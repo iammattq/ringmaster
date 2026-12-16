@@ -82,6 +82,29 @@ describe("the split and the slowest tenth", () => {
     expect(landedDays(mixed, ["2026-12-06"], SINCE)[0].split).toEqual({ measured: 1, noGo: 1, badGo: 1, doneToGo: 4, goToMain: 6 });
   });
 
+  it("v0.45.0 measures all six cards even though five merged before the previous tag", () => {
+    // December 12 flow review, Eastern, first done / successful queue entry / main.
+    const stamp = (time: string) => `2026-12-12T${time}-05:00`;
+    const cards = [
+      ["T655", "13:55:26", "13:56:27", "14:00:04"],
+      ["T654", "14:02:44", "14:06:13", "14:09:14"],
+      ["T658", "14:09:49", "14:12:48", "14:15:42"],
+      ["T659", "14:17:07", "14:21:52", "14:24:29"],
+      ["T661", "14:31:19", "14:33:13", "14:36:15"],
+      ["T656", "14:27:29", "15:05:06", "15:14:01"],
+    ].map(([code, d, g, m]) => ({ code, done: stamp(d), go: stamp(g), merged: stamp(m),
+      doneToMergedMs: Date.parse(stamp(m)) - Date.parse(stamp(d)), rounds: code === "T656" ? 3 : 1 }));
+    const tags = [
+      { version: "v0.44.0", status: "tagged", at: stamp("14:53:51") },
+      { version: "v0.45.0", status: "tagged", at: stamp("15:22:53") },
+    ];
+    expect(landedReleases(cards, tags, SINCE)[1]).toMatchObject({ measured: 1, minutes: 47, rounds: 3, tenth: null });
+    const [previous, current] = landedReleases(cards, [{ ...tags[0], items: [] }, { ...tags[1], items: cards.map(c => c.code) }], SINCE);
+    expect(previous.landed).toBe(0);
+    expect(current).toEqual({ version: "v0.45.0", recorded: true, landed: 6, measured: 6, skipped: 0, minutes: 6, rounds: 1, tenth: 47,
+      split: { measured: 6, noGo: 0, badGo: 0, doneToGo: 3, goToMain: 3 } });
+  });
+
   it("per release, as per day", () => {
     const rel = landedReleases(rows, [{ version: "v1", status: "tagged", at: at(12) }, { version: "v2", status: "tagged", at: at(23) }], SINCE);
     expect(rel[1]).toMatchObject({ version: "v2", recorded: true, measured: 5, tenth: 100, split: { measured: 4, noGo: 1, badGo: 0, doneToGo: 8, goToMain: 12 } });

@@ -13,7 +13,7 @@ import { macVerdict } from "../core/publish.mjs";
 // @ts-ignore
 import { macRuns, RINGS, settleMac } from "../core/checkin.mjs";
 // @ts-ignore
-import { releaseWarning } from "../core/release.mjs";
+import { macCheck, releaseWarning } from "../core/release.mjs";
 // @ts-ignore
 import { formatBellLine } from "../core/pm-interactive.mjs";
 // @ts-ignore
@@ -93,6 +93,29 @@ describe("release ready waits on a dev Mac run (T511)", () => {
     expect(rec).toMatchObject({ repo: "o/n-dev", branch: "release-prep/v0.0.1", sha: head, id: 9001 });
     expect(rec.cut.id).toBe("R-cut-v0.0.1");
     expect(read(data("releases.json"))[0].status).toBe("ready");
+  });
+
+  it("turning macCheck off ignores a previous run through check-in, ready and the board's tag command", () => {
+    const config = read(data("config.json"));
+    put(data("config.json"), { ...config, macCheck: true });
+    expect(release("ready", "v0.0.1").status).toBe(0);
+    expect(runCount()).toBe(1);
+    finish(9001, FAILED);
+    const before = ghLog();
+    config.macCheck = false;
+    put(data("config.json"), config);
+    const r = checkin();
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain("Mac run");
+    expect(cutNow().mac).toBeUndefined();
+    expect(macCheck({ p: { project: repo, config }, v: plan0(), lines: [], state })).toEqual({ sha: null });
+    const ready = release("ready", "v0.0.1");
+    expect(ready.status, ready.stderr).toBe(0);
+    expect(ready.stdout).toContain("the board's release box reads v0.0.1 ready");
+    expect(plan0().mac).toBeUndefined();
+    expect(act({ kind: "release-go", version: "v0.0.1", lines: ["Fix: the tower stands (T1)"] })).toBe("");
+    expect(bells().at(-1).command).toContain("tag -a v0.0.1");
+    expect(ghLog()).toBe(before);
   });
 
   it("a second ready while the run is going is refused, naming its link", () => {
@@ -407,6 +430,27 @@ describe("review r2 (T511)", () => {
     expect(r.stdout).toContain(`the designer said go, so tag it now: git -C`);
     expect(r.stdout).toContain(`tag -a v0.0.1 ${fix.slice(0, 12)} `);
     expect(cuts()).toEqual([]);
+  });
+
+  it.each([
+    { state: "failed", macCheck: true },
+    { state: "lost", macCheck: true },
+    { state: "lost", macCheck: undefined },
+  ])("a go with a $state Mac run refuses a fix while disabled and accepts it with macCheck=$macCheck", ({ state, macCheck }) => {
+    const config = read(data("config.json"));
+    const version = { ...plan0(), status: "ready", go: "2026-12-06T00:00:00Z", mac: { state } };
+    put(data("releases.json"), [version]);
+    fixLands();
+    put(data("config.json"), { ...config, macCheck: false });
+    const refused = release("plan", "v0.0.1", "T2");
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain("releasing (the designer said go)");
+    expect(plan0()).toEqual(version);
+
+    put(data("config.json"), { ...config, macCheck });
+    const accepted = release("plan", "v0.0.1", "T2");
+    expect(accepted.status, accepted.stderr).toBe(0);
+    expect(plan0().items).toContain("T2");
   });
 
   it("a go version still refuses new items while its run goes or passed", () => {

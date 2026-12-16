@@ -40,11 +40,13 @@ const pr = (extra: Record<string, string>, ...a: string[]) => { const r = spawnS
 const checkin = (extra: Record<string, string>, ...a: string[]) => spawnSync("node", [`${CORE}/checkin.mjs`, ...a], { cwd: repo, encoding: "utf8", env: env(extra) }).stdout.trim();
 const suiteRec = () => read(state + "/prs.json")[BR].suite;
 const statuses = (sha: string) => (fs.existsSync(`${dir}/statuses/${sha}.json`) ? read(`${dir}/statuses/${sha}.json`) : []);
-/** Waits (up to 30s) for the background check to end: its record and its log's last line. */
+/** The watcher writes prs.json after the result log line. Wait for that write too
+ *  so it can't overwrite a running record installed by the test. */
 async function suiteEnds() {
   for (let i = 0; i < 300; i++) {
-    const s = suiteRec();
-    if (s && s.state !== "running" && fs.existsSync(s.log) && /^pr suite: \S+ (at [0-9a-f]{10}: |moved on)/m.test(fs.readFileSync(s.log, "utf8"))) return s;
+    const { suite: s, checks } = read(state + "/prs.json")[BR];
+    if (s?.ended && checks?.head === s.head && checks.at >= s.ended &&
+        /^pr suite: \S+ (at [0-9a-f]{10}: |moved on)/m.test(fs.readFileSync(s.log, "utf8"))) return s;
     await new Promise(r => setTimeout(r, 100));
   }
   throw new Error("the check never ended");
@@ -234,7 +236,7 @@ describe("pr open's running check: under the lock, and a dead run doesn't hold i
     const runs = await Promise.all([0, 1, 2, 3].map(() => new Promise<string>((resolve) => {
       const c = spawn("node", [`${CORE}/pr.mjs`, "open", BR], { env: env(SLOW), cwd: repo });
       let out = ""; c.stdout.on("data", (d) => (out += d)); c.stderr.on("data", (d) => (out += d));
-      c.on("exit", () => resolve(out));
+      c.on("close", () => resolve(out));
     })));
     const all = runs.join("\n");
     expect(started(all), all).toBe(1);
