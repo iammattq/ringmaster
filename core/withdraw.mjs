@@ -5,6 +5,7 @@
 // STATE/bell-cleared.json, so a late bell line for it stays quiet.
 //
 //   ringmaster withdraw <id> '<why>'
+import { withAnswerLock } from "./answer-lock.mjs";
 import { ANSWERS, DATA, QUEUE, STATE, needProject, tidyLooks } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { logPm, pmLogFile } from "./pm-log.mjs";
@@ -37,12 +38,14 @@ if (isMain(import.meta.url)) {
   const why = rest.join(" ").replace(/\s+/g, " ").trim();
   if (!id || id.startsWith("-") || !why) { console.error(`ringmaster withdraw: ${!id || id.startsWith("-") ? "name the item" : "say why it goes"}\n${USAGE}`); process.exit(2); }
   needProject();
-  const q = readJson(QUEUE, null);
-  if (!q) { console.error(`ringmaster withdraw: can't read ${QUEUE}`); process.exit(1); }
-  let r;
-  try { r = withdraw(q, readJson(ANSWERS, {}), id); }
-  catch (e) { console.error(`ringmaster withdraw: ${e.message}`); process.exit(1); }
-  writeJson(QUEUE, tidyLooks(r.queue));
-  recordWithdrawal({ state: STATE, data: DATA }, id, r.item, why);
-  console.log(`${id} withdrawn (${r.kind}): ${why}${r.pair ? `; its look ${r.pair.id} is still on the queue (withdraw it too if it goes)` : ""}`);
+  withAnswerLock(QUEUE, () => {
+    const q = readJson(QUEUE, null);
+    if (!q) { console.error(`ringmaster withdraw: can't read ${QUEUE}`); process.exit(1); }
+    let r;
+    try { r = withdraw(q, readJson(ANSWERS, {}), id); }
+    catch (e) { console.error(`ringmaster withdraw: ${e.message}`); process.exit(1); }
+    writeJson(QUEUE, tidyLooks(r.queue));
+    recordWithdrawal({ state: STATE, data: DATA }, id, r.item, why);
+    console.log(`${id} withdrawn (${r.kind}): ${why}${r.pair ? `; its look ${r.pair.id} is still on the queue (withdraw it too if it goes)` : ""}`);
+  });
 }

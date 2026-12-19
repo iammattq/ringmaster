@@ -83,9 +83,9 @@ describe("an answer with images (T396)", () => {
     expect(lookApproves(answers().L1)).toBe(true);
     expect(bells()).toEqual([expect.objectContaining({ kind: "answer", id: "L1", text: "Good", images: [abs(a)] })]);
 
-    // a Good with images isn't bare: decided.md gets the look's line, with them
-    expect(answerCli("L1").status).toBe(0);
-    expect(ledgerLine("L1")).toMatch(new RegExp(`· The header — Good · Images: ${abs(a).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\[look\\]$`));
+    expect(answerCli("L1").status).toBe(1);
+    expect(answers().L1).toBe("Good");
+    expect(imagesFile()).toEqual({ L1: [abs(a)] });
   });
 
   it("a pair's: each half carries its own, in one write and one ring", () => {

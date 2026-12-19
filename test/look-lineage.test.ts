@@ -73,7 +73,7 @@ describe("the look gate's notes by lineage, not by General (T202)", () => {
   it("ask prints its lineage's notes, not General's others", () => {
     note("L-T33", "General");
     note("L-T197", "General", "the gap");
-    const r = spawnSync("node", [`${CORE}/ask.mjs`, JSON.stringify({ id: "D-T197m", feature: "General", title: "Merge T197", q: "Merge it?", newBecause: "new" })], { env: env(), encoding: "utf8", cwd: repo });
+    const r = spawnSync("node", [`${CORE}/ask.mjs`, JSON.stringify({ id: "D-T197m", feature: "General", title: "Merge T197", q: "Merge it?", newBecause: "new", noBranch: "a fixture: the notes it prints only" })], { env: env(), encoding: "utf8", cwd: repo });
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("Needs-work notes on T197, still open:\n  L-T197 · 2026-11-23 · L-T197's look — Needs work: the gap");
     expect(r.stdout).not.toContain("L-T33");

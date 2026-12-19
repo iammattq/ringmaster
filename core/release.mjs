@@ -60,6 +60,7 @@
 // Keep adding on the dialog (T307, D-T307: holdPlan) holds the next version open: back to planned with `held` (when),
 // no longer ready; new lines plan into it however full, and plan never readies it: the designer's Release does,
 // or `release ready` (Prep next release asks the PM for that).
+import { withAnswerLock } from "./answer-lock.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -852,8 +853,10 @@ async function main() {
     const into = version && plan.find(x => x.version === (vname(version) ?? version) && x.status === "ready");
     // one readyPlan readied just now is r.ready's below: never two runs (CodeRabbit on #137)
     if (into && into !== r.ready) {
-      const q = readJson(p.queue, null), id = `R-cut-${into.version}`;
-      if (q?.run?.some(x => x.id === id)) { q.run = q.run.filter(x => x.id !== id); writeJson(p.queue, q); }
+      withAnswerLock(p.queue, () => {
+        const q = readJson(p.queue, null), id = `R-cut-${into.version}`;
+        if (q?.run?.some(x => x.id === id)) { q.run = q.run.filter(x => x.id !== id); writeJson(p.queue, q); }
+      });
       const log = git.mainLog();
       const done = postCut({ p, v: into, lines: c.lines, log, state: STATE, replace: true });
       writeJson(file, plan);
@@ -928,17 +931,19 @@ async function main() {
         writeJson(p.board, tidy(board, p.project));
       } else console.error(`${v.version}: no done line above the last release line is in the tag, so its release line isn't written; add it by hand above its newest line`);
     }
-    const q = readJson(p.queue, null);
-    if (q?.run?.some(r => r.id === `R-cut-${v.version}`)) { q.run = q.run.filter(r => r.id !== `R-cut-${v.version}`); writeJson(p.queue, q); }
+    withAnswerLock(p.queue, () => {
+      const q = readJson(p.queue, null);
+      if (q?.run?.some(r => r.id === `R-cut-${v.version}`)) { q.run = q.run.filter(r => r.id !== `R-cut-${v.version}`); writeJson(p.queue, q); }
+      // and its answer (Release from the board answers the Cut item): an answer left for an item that's gone makes
+      // `ringmaster answer` refuse it. Any Cut answer whose item has gone goes with it
+      const answers = readJson(p.answers, null);
+      if (answers && typeof answers === "object") {
+        const gone = Object.keys(answers).filter(id => id.startsWith("R-cut-") && !(q?.run ?? []).some(r => r.id === id));
+        if (gone.length) { for (const id of gone) delete answers[id]; writeJson(p.answers, answers); }
+      }
+    });
     // a Mac run still waited on (T511) has nothing left to post
     { const mf = `${STATE}/mac-runs.json`, mr = readJson(mf, null); if (mr?.[v.version]) { dropPrepBranch(process.env.RINGMASTER_GH || "gh", mr[v.version]); delete mr[v.version]; if (Object.keys(mr).length) writeJson(mf, mr); else fs.rmSync(mf, { force: true }); } }
-    // and its answer (Release from the board answers the Cut item): an answer left for an item that's gone makes
-    // `ringmaster answer` refuse it. Any Cut answer whose item has gone goes with it
-    const answers = readJson(p.answers, null);
-    if (answers && typeof answers === "object") {
-      const gone = Object.keys(answers).filter(id => id.startsWith("R-cut-") && !(q?.run ?? []).some(r => r.id === id));
-      if (gone.length) { for (const id of gone) delete answers[id]; writeJson(p.answers, answers); }
-    }
     logPm(`Released ${v.version}`, "released", { file: pmLogFile(p.data) });
     // its notes in the knowledge base (T536), from the lines as the board places them now (its release line is in):
     // a failure prints, never throws (the tag stands; `ringmaster release notes <v>` writes them again)

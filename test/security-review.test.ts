@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { countFindings, review, rows, tally } from "../core/security-review.mjs";
+import { countFindings, failWords, review, rows, tally } from "../core/security-review.mjs";
 
 const CORE = path.resolve(__dirname, "../core");
 let dir: string, repo: string, fake: string;
@@ -106,6 +106,50 @@ exit 1
     fs.writeFileSync(dir + "/codex", "#!/bin/sh\nexit 1\n");
     expect(run(["T1"]).status).toBe(1);
     expect(lines()).toHaveLength(1);
+  });
+
+  // T764: a used-up Codex window refused before any run, naming its reset; a failure shows its reason, not the banner
+  it("refuses a codex review when Codex reports a window used up, and spawns nothing", () => {
+    fs.writeFileSync(data("taken.json"), JSON.stringify([{ id: "T1", agent: "claude" }]));
+    fs.writeFileSync(dir + "/codex", `#!/bin/sh\ntouch "${dir}/spawned"\nexit 0\n`, { mode: 0o755 });
+    fs.mkdirSync(dir + "/state/codex", { recursive: true });
+    const soon = new Date(Date.now() + 3 * 86400_000);
+    fs.writeFileSync(dir + "/state/codex/usage.json", JSON.stringify({ limits: [{ label: "5h", percent: 0.4 }, { label: "weekly", percent: 1, resetsAt: soon.toISOString() }], at: "2026-12-18T10:00:00Z" }));
+    const r = run(["T1"]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("T1's codex security review didn't start: Codex reports its weekly limit is used up (100%)");
+    expect(r.stderr).toContain(`until it resets, ${soon.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric" })}`);
+    expect(fs.existsSync(dir + "/spawned")).toBe(false);
+    expect(fs.existsSync(data("security-reviews.jsonl"))).toBe(false);
+    // a resetsAt that won't parse counts as none: still refused, naming no reset
+    fs.writeFileSync(dir + "/state/codex/usage.json", JSON.stringify({ limits: [{ label: "weekly", percent: 1, resetsAt: "soon-ish" }] }));
+    const bad = run(["T1"]);
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toContain("no Codex run starts until it resets. Give the task");
+    expect(bad.stderr).not.toContain("soon-ish");
+    expect(fs.existsSync(dir + "/spawned")).toBe(false);
+    // a reading from before the window reset doesn't refuse: the run starts
+    fs.writeFileSync(dir + "/state/codex/usage.json", JSON.stringify({ limits: [{ label: "weekly", percent: 1, resetsAt: "2026-01-01T00:00:00Z" }] }));
+    run(["T1"]);
+    expect(fs.existsSync(dir + "/spawned")).toBe(true);
+  });
+
+  it("shows the reason a failing codex gives after a long banner", () => {
+    fs.writeFileSync(data("taken.json"), JSON.stringify([{ id: "T1", agent: "claude" }]));
+    const banner = Array.from({ length: 40 }, (_, i) => `banner line ${i}: workdir /tmp/x model gpt sandbox read-only`).join("\n");
+    fs.writeFileSync(dir + "/banner", banner + "\nERROR: You've hit your usage limit. Try again at Dec 21st, 2026 9:00 AM.\n");
+    fs.writeFileSync(dir + "/codex", `#!/bin/sh\ncat "${dir}/banner" >&2\nexit 1\n`, { mode: 0o755 });
+    const r = run(["T1"]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("codex review failed (exit 1): ERROR: You've hit your usage limit. Try again at Dec 21st, 2026 9:00 AM.");
+    expect(r.stderr).not.toContain("banner line 0");
+  });
+
+  it("keeps a failure's words bounded: the named line, else the tail", () => {
+    expect(failWords("a\nb\nc")).toBe("a\nb\nc");
+    expect(failWords("x".repeat(1000) + "\nthe end", 50)).toBe("…" + ("x".repeat(1000) + "\nthe end").slice(-49));
+    expect(failWords("start\nerror: " + "y".repeat(500) + "\nbye", 40)).toHaveLength(40);
+    expect(failWords("start\nerror: " + "y".repeat(500) + "\nbye", 40)).toMatch(/^error: y+…$/);
   });
 
   const head = () => sh(repo, "rev-parse", "HEAD").stdout.trim();
@@ -227,6 +271,109 @@ exit 1
       fs.writeFileSync(data("decided.md"), `## Safety\n- ${item.id} · 2026-12-12 · Safety fix — ${answer} · Images: /tmp/proof.png\n`);
       expect(check().status).toBe(answer === "Require a fix" ? 1 : 0);
     }
+  });
+
+  describe("a reviewer the designer names (T763)", () => {
+    const named = (args: string[], pm = true, extra: Record<string, string> = {}) => spawnSync("node", [CORE + "/security-review.mjs", "T1", ...args],
+      { env: { ...env(), ...(pm ? { RINGMASTER_PM: "1" } : {}), ...extra }, encoding: "utf8", cwd: repo });
+    const ledger = (line = "- D-T1sec · 2026-12-18 · T1's review: Codex is out — Reviewed with Claude Opus (the PM's words)") =>
+      fs.writeFileSync(data("decided.md"), `# Decided\n\n## Landing\n${line}\n`);
+    const bell = (text = "Review it with Claude Opus in a fresh session instead, this once", extra: Record<string, unknown> = {}) =>
+      fs.appendFileSync(data("bell.jsonl"), JSON.stringify({ v: 1, at: "2026-12-18T22:44:25Z", kind: "answer", id: "D-T1sec", text, designer: true, ...extra }) + "\n");
+    const opus = ["--reviewer", "claude:opus", "--decide", "D-T1sec"];
+    beforeEach(() => {
+      // a Claude card: the default reviewer is Codex, which the designer passed over for Claude Opus
+      fs.writeFileSync(data("taken.json"), JSON.stringify([{ id: "T1", agent: "claude" }]));
+      fs.writeFileSync(fake, `#!/bin/sh\necho "$@" > "${dir}/claude-args"\ncat "${dir}/out.json"\n`, { mode: 0o755 });
+      fs.writeFileSync(dir + "/codex", "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    });
+
+    it("refuses a non-PM, a missing --decide and a decide that isn't the designer's standing answer", () => {
+      ledger(); bell();
+      expect(named(opus, false).stderr).toContain("only the PM");
+      // a member's session, RINGMASTER_PM or not
+      expect(named(opus, true, { RINGMASTER_SLOT: "eng1" }).stderr).toContain("only the PM");
+      expect(named(["--reviewer", "claude:opus"]).stderr).toContain("needs --decide");
+      expect(named(["--reviewer", "agy", "--decide", "D-T1sec"]).stderr).toContain("--reviewer takes claude or codex");
+      expect(named(["--reviewer", "claude:opus", "--decide", "D-nope"]).stderr).toContain("isn't an answered decide");
+      // asked but not answered: on the queue, not in the ledger
+      fs.writeFileSync(data("decisions.json"), JSON.stringify({ decide: [{ id: "D-T1q", title: "Which reviewer?" }] }));
+      expect(named(["--reviewer", "claude:opus", "--decide", "D-T1q"]).stderr).toContain("isn't an answered decide");
+      ledger("- D-T1sec · 2026-12-18 · T1's review — Claude Opus (superseded by D-T1later)");
+      expect(named(opus).stderr).toContain("superseded by D-T1later");
+      ledger("- D-T1sec · 2026-12-18 · T1's review — answer unknown");
+      expect(named(opus).stderr).toContain("unknown");
+      expect(fs.existsSync(data("security-reviews.jsonl"))).toBe(false);
+    });
+
+    it("refuses a ledger answer the designer never gave on the board", () => {
+      ledger();
+      expect(named(opus).stderr).toContain("no answer from the designer on the board");
+      // a withdrawn answer (empty) is no answer
+      bell(); bell("");
+      expect(named(opus).stderr).toContain("no answer from the designer on the board");
+      // under another id, or another kind of line, it isn't this decide's answer
+      fs.rmSync(data("bell.jsonl"));
+      bell(undefined, { id: "D-other" }); bell(undefined, { kind: "member" });
+      expect(named(opus).stderr).toContain("no answer from the designer on the board");
+      // a scripted POST's answer line: no designer stamp (only the page's key sets it)
+      bell(undefined, { designer: undefined });
+      expect(named(opus).stderr).toContain("no designer stamp");
+      expect(fs.existsSync(data("security-reviews.jsonl"))).toBe(false);
+    });
+
+    it("refuses a decide about another card, and words naming another reviewer", () => {
+      bell();
+      ledger("- D-T9sec · 2026-12-18 · T9's review: Codex is out — Claude Opus");
+      expect(named(["--reviewer", "claude:opus", "--decide", "D-T9sec"]).stderr).toContain("isn't about T1");
+      // a plain Merge decide, not about the card by id or title
+      ledger("- D-merge · 2026-12-18 · Land the queue — Merge");
+      expect(named(["--reviewer", "claude", "--decide", "D-merge"]).stderr).toContain("isn't about T1");
+      // T10 isn't T1
+      ledger("- D-x · 2026-12-18 · T10 review — Claude");
+      expect(named(["--reviewer", "claude", "--decide", "D-x"]).stderr).toContain("isn't about T1");
+      ledger();
+      expect(named(["--reviewer", "codex", "--decide", "D-T1sec"]).stderr).toContain("doesn't name codex");
+      fs.rmSync(data("bell.jsonl")); bell("Use Codex once it's back");
+      expect(named(opus).stderr).toContain("doesn't name claude");
+      // an answer naming both reviewers is ambiguous, for either --reviewer
+      for (const words of ["Use Claude instead of Codex", "Not Claude, Codex"]) {
+        fs.rmSync(data("bell.jsonl")); bell(words);
+        expect(named(opus).stderr).toContain("is ambiguous");
+        expect(named(["--reviewer", "codex", "--decide", "D-T1sec"]).stderr).toContain("is ambiguous");
+      }
+      expect(fs.existsSync(data("security-reviews.jsonl"))).toBe(false);
+      // the title names the card when the id doesn't
+      ledger("- D-reviewer · 2026-12-18 · Who reviews T1? — Sonnet"); fs.rmSync(data("bell.jsonl"));
+      fs.appendFileSync(data("bell.jsonl"), JSON.stringify({ kind: "answer", id: "D-reviewer", text: "sonnet please", designer: true }) + "\n");
+      expect(named(["--reviewer", "claude:sonnet", "--decide", "D-reviewer"]).status).toBe(0);
+    });
+
+    it("runs the named reviewer, records it truthfully and passes the merge check with a verdict while the decide stands", () => {
+      ledger(); bell();
+      approved();
+      const r = named(opus);
+      expect(r.status, r.stderr).toBe(0);
+      expect(fs.readFileSync(dir + "/claude-args", "utf8")).toContain("/security-review --output-format json --model opus");
+      expect(lines()[0]).toMatchObject({ author: "claude", provider: "claude", model: "opus", decide: "D-T1sec",
+        designerAnswer: "Review it with Claude Opus in a fresh session instead, this once", defaultProvider: "codex" });
+      const md = fs.readFileSync(data("tasks/reports/T1-security.md"), "utf8").split("\n")[0];
+      expect(md).toBe('# T1 security review by claude (opus), named by the designer on D-T1sec ("Review it with Claude Opus in a fresh session instead, this once"); the default reviewer was codex, and claude also wrote the change');
+      expect(check().stderr).toContain("reviewer's verdict");
+      expect(verdict("clear").status).toBe(0);
+      const ok = check();
+      expect(ok.status, ok.stderr).toBe(0);
+      // the decide superseded, or its board answer gone: the review no longer counts
+      ledger("- D-T1sec · 2026-12-18 · T1's review — Claude Opus (superseded by D-T1later)");
+      expect(check().stderr).toContain("named on D-T1sec, which no longer counts");
+      ledger(); fs.rmSync(data("bell.jsonl"));
+      expect(check().stderr).toContain("no answer from the designer on the board");
+      bell();
+      expect(check().status).toBe(0);
+      // a non-default row with no decide is still refused
+      fs.writeFileSync(data("security-reviews.jsonl"), JSON.stringify({ ...lines()[0], decide: undefined }));
+      expect(check().stderr).toContain("missing codex security review");
+    });
   });
 
   it("refuses a dirty worktree and a claude with no cost", () => {

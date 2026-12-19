@@ -137,7 +137,7 @@ describe("each command adds its line, with its kind", () => {
   });
 
   it("ask: waiting", () => {
-    const r = run("ask", ['{"id":"D7","title":"Merge: the rim (T5)","q":"Merge it?","newBecause":"new"}']);
+    const r = run("ask", ['{"id":"D7","title":"Merge: the rim (T5)","q":"Merge it?","newBecause":"new","noBranch":"a fixture: the log line only"}']);
     expect(r.code, r.err).toBe(0);
     expect(log()).toMatchObject([{ text: "Asked the designer D7: Merge: the rim (T5)", kind: "waiting" }]);
   });

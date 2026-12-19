@@ -7,6 +7,8 @@
 //   held      "Landing: T310 waits for v0.52.0 to be released" (T658: planned in a later version than one still untagged)
 //   paused    "Landing paused: main fails test/a.test.ts · 3 cards wait" (T532: main failed on its own; no round until
 //             main's code changes or a check-in's rerun of the files passes)
+//             "Landing paused: nothing lands until T648 · 3 cards wait" (T762: `ringmaster suite pause "<why>"`; wins
+//             over main's red, and over a round still finishing its step)
 // Nothing when the queue is empty and no round ended lately.
 
 /** How long the last round's line stays: two hours. */
@@ -26,6 +28,7 @@ export function landingProgress(l) {
 /** The line for `landing` (landing.json) and `queue` (held-merges.json's entries, with `codes`), at `now`; "" for none. */
 export function landingLine(landing, queue = [], now = Date.now()) {
   const l = landing ?? {};
+  if (l.paused) return pauseLine(l.paused, queue);
   if (l.state === "running" && l.cards?.length) {
     const took = mins(now - Date.parse(l.at));
     const step = l.step && l.step !== "whole suite" ? ` (${l.step})` : "";
@@ -56,6 +59,10 @@ export const waitsWords = (versions = []) => (versions.length ? `waits for ${ver
 /** The paused queue's words (T532): landing.json's `mainRed` ({ files }) and how many queued cards wait (those not sent
  *  back). `ringmaster suite status` says the same. */
 export function pausedLine(mainRed, queue = []) {
-  const n = queue.filter(h => h && !h.back).length;
-  return `Landing paused: main fails ${mainRed?.files?.length ? list(mainRed.files) : "the whole suite"}${n ? ` · ${n} card${n === 1 ? " waits" : "s wait"}` : ""}`;
+  return `Landing paused: main fails ${mainRed?.files?.length ? list(mainRed.files) : "the whole suite"}${waitCount(queue)}`;
 }
+/** The designer's pause (T762): landing.json's `paused` ({ why }) and how many queued cards wait (those not sent back). */
+export function pauseLine(paused, queue = []) {
+  return `Landing paused: ${paused?.why || "by the PM"}${waitCount(queue)}`;
+}
+const waitCount = (queue) => { const n = queue.filter(h => h && !h.back).length; return n ? ` · ${n} card${n === 1 ? " waits" : "s wait"}` : ""; };

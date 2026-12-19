@@ -9,7 +9,7 @@ import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { draftKey } from "../core/board/reload.mjs";
 import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
-import { ANSWERER, chatLines, draftId, IdeaChat, landingTop, madeBy, paneMessages, restLine } from "../board/src/ly1/shape/IdeaChat";
+import { ANSWERER, answererOf, chatLines, draftId, IdeaChat, landingTop, madeBy, paneMessages, restLine } from "../board/src/ly1/shape/IdeaChat";
 import { parkButton, parkFailure, parkRefusal, REASON_MAX } from "../board/src/ly1/shape/ParkDialog";
 import { atNewest, follows, waitingFor, type Message } from "../board/src/ly1/QuestionThread";
 import { jobRows } from "../board/src/ly1/QuestionActions";
@@ -162,6 +162,26 @@ describe("the composer", () => {
     expect(box()!.disabled).toBe(true);
     expect(box()!.placeholder).toBe("Waiting for Opus…");
     expect($("[data-chat-tools]")).toBeNull();
+  });
+  it.each([
+    [{ agent: "codex", model: "gpt-6.3-astra", effort: "high" }, "Codex · Astra 6.3"],
+    [{ agent: "claude", model: "sonnet", effort: "low" }, "Sonnet"],
+    [{ agent: "codex" }, "Codex"],
+  ])("names the saved Feature model in replies, waiting turns and the composer (%s)", async (featurePick, label) => {
+    const state = structuredClone(chat);
+    const q = qOf(state, "Q930");
+    q.featurePick = featurePick;
+    q.answer = { at: q.at, text: "First reply" };
+    q.thread = [{ id: "Q931", at: q.at, text: "More?" }];
+    await draw(value(state, "Q930"));
+    const replies = [...host.querySelectorAll('[data-message="pm"]')];
+    expect(replies.map(el => el.querySelector("p > span")?.textContent)).toEqual([label, label]);
+    expect(replies[1].textContent).toContain(`Waiting for ${label}…`);
+    expect(box()!.placeholder).toBe(`Waiting for ${label}…`);
+  });
+  it("keeps the previous labels for unmarked Ask and Feature threads", () => {
+    expect(answererOf({ id: "Q1", text: "Ask", at: "" })).toBe("Sonnet");
+    expect(answererOf(qOf(chat, "Q930"))).toBe("Opus");
   });
   it("a draft is kept for each idea, and New has its own", async () => {
     expect(draftId("Q925")).not.toBe(draftId("Q924"));

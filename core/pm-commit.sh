@@ -7,7 +7,8 @@
 #
 #   ringmaster commit "message" file...
 #
-# The commit ends with the config's `commitTrailer` line, if it has one.
+# The commit ends with the config's `commitTrailer` line, if it has one. While a landing round runs, a commit holding any
+# path outside the config's fingerprintIgnore prints a warning (T762): that round's green result won't land.
 set -euo pipefail
 here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 vars="$(node "$here/env.mjs")" || { echo "ringmaster commit: no project here (set RINGMASTER_PROJECT)" >&2; exit 2; }
@@ -25,6 +26,9 @@ if [ "$tree" = "$(git rev-parse "$base^{tree}")" ]; then echo "nothing to commit
 c=$(printf '%s\n%s' "$msg" "${trailer:+$'\n'$trailer$'\n'}" | git commit-tree "$tree" -p "$base")
 rm -f "$GIT_INDEX_FILE"; unset GIT_INDEX_FILE
 git push -q origin "$c:refs/heads/main"
+# T762: a landing round running now tests against the old main; one warning line names the committed code paths (those
+# outside fingerprintIgnore), since the round's green result won't land then. Never stops the commit
+RINGMASTER_PROJECT="$project" node "$here/suite.mjs" _commitwarn "$@" || true
 # Before main moves: for a checkout on main, each path whose index entry is main's old copy or the committed one
 # (nothing of the designer's staged there), to refresh after.
 on_main=; refresh=()

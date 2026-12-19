@@ -1,5 +1,7 @@
 // What the designer does on the board (core/types.d.ts, BoardAction): each action writes its file atomically (queue-lib),
-// then appends the Bell line the doorbell wakes the PM with. The server is the data files' one writer.
+// then appends the Bell line the doorbell wakes the PM with. Answer changes share a lock with the CLI.
+import { randomUUID } from "node:crypto";
+import { withAnswerLock } from "../answer-lock.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { HARNESS, MACHINE_FILE, projectPaths, stateFor } from "../paths.mjs";
@@ -11,7 +13,7 @@ import { contextRuns } from "../context-warning.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { openAsks } from "../open-asks.mjs";
 import { askRestart, forceRestart, forceStopped, pmProcess, readRestart, restartRunning } from "../pm-restart.mjs";
-import { augmentedPath, detectHarnesses, savePmConfig, saveWorkerHarness, workerHarnessOf } from "../pm-config.mjs";
+import { augmentedPath, detectHarnesses, featureDefault, pmConfigOf, savePmConfig, saveWorkerHarness, workerHarnessOf } from "../pm-config.mjs";
 import { pmSession, pmVitals } from "./pm.mjs";
 import { POOL_MAX, POOL_MIN } from "../pool.mjs";
 import { askedFor, askPrep, cutRun, deployOf, goPlan, hasTag, holdPlan, macCheck, markDeploy, placedLines, planFile, readAsked, readPlan, releaseState, releasesFor, releaseWarning, SOFT, vname } from "../release.mjs";
@@ -97,6 +99,34 @@ export function parsePick({ agent: rawAgent, model: rawModel, effort: rawEffort 
   return { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
 
+// Only + → Feature carries featurePick. An empty object follows the PM.
+// Older clients and New in Features keep their original brainstorm route.
+function newFeature(p, raw, designer) {
+  if (!designer) return { error: "Choose the Feature model on the board." };
+  if (!askerOn(p)) return { error: "Feature model selection needs the read-only asker enabled." };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) ||
+      Object.keys(raw).some(k => !["agent", "model", "effort"].includes(k))) return { error: "Invalid Feature choice" };
+  const inherited = !Object.keys(raw).length;
+  const choice = inherited ? featureDefault(pmVitals(p), pmConfigOf(p.data)) : raw;
+  if (choice.agent === "agy") return { error: "Gemini cannot verify read-only Feature access. Choose Claude or Codex." };
+  if (!["codex", "claude"].includes(choice.agent)) return { error: "Choose a Feature provider" };
+  const pick = parsePick(choice, { designer });
+  if (pick.error) return pick;
+  const listed = pick.agent === "codex" ? Object.hasOwn(CODEX_MODEL_LABEL, pick.model)
+    : !pick.model || ["opus", "sonnet", "fable"].includes(pick.model);
+  // Effort alone can change on the PM model, including a custom model ID.
+  if (!inherited && !listed) {
+    const pm = featureDefault(pmVitals(p), pmConfigOf(p.data));
+    if (pm.agent !== pick.agent || !pick.effort || (pick.model && pick.model !== pm.model))
+      return { error: "Choose a listed Feature model" };
+    const checked = parsePick({ ...pm, effort: pick.effort }, { designer });
+    if (checked.error) return checked;
+    Object.assign(pick, checked);
+  }
+  if (!detectHarnesses()[pick.agent]) return { error: `${pick.agent} is unavailable. Choose another Feature model.` };
+  return pick;
+}
+
 /** Formats a card's non-default pick for CLI / bell / board ("Gemini · Medium", "Codex · Astra 6.3 · Medium", "Opus · High", etc.), or "" for default. */
 export function formatPick({ agent, model, effort } = {}) {
   const EFF = { low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max" };
@@ -162,9 +192,11 @@ function seedOf(root, mark) {
  *  seed, the turns since and `last` (this turn's ask), never the chat before the pick-up (`whole`, what any other fresh
  *  session gets); `since` (the pick-up's time) has the asker start fresh over a session older than it, one that a turn
  *  still running at the pick-up put back. */
-function seededJob(p, rootId, last, whole, skip) {
+function seededJob(p, root, last, whole, skip) {
+  const rootId = root.id;
   const seed = marksOf(p)[rootId]?.seed;
-  return seed?.text ? { full: seededThread(p, rootId, seed, last, skip), since: seed.at } : { full: whole };
+  const context = seed?.text ? { full: seededThread(p, rootId, seed, last, skip), since: seed.at } : { full: whole };
+  return root.featurePick ? { ...context, featurePick: root.featurePick } : context;
 }
 /** A fresh session's prompt on a picked-up idea: its seed, the turns since the pick-up, then `last` (this turn's ask). */
 function seededThread(p, rootId, seed, last, skip) {
@@ -597,53 +629,87 @@ function verifyDone(p, q, given) {
   }
 }
 
-/** Applies one action to the project at `root`. Returns "" when done, or why it couldn't be. `designer`: the action came
- *  from the board page in the designer's browser (T566: the server saw its live socket's key); only then does a task
- *  carry a model. */
-export function apply(root, a, { designer = false } = {}) {
-  const p = projectPaths(root);
-  const { ids } = numberAll(p); // every To do and Queued line has its id before one is named
+// Log only item identifiers and fixed reasons. Validation errors can contain
+// arbitrary input (including attachment names), so never copy them to this log.
+function press(root, p, a, designer) {
+  const raw = a.kind === "answer" ? [a] : Array.isArray(a.answers) ? a.answers : [];
+  const ids = raw.map(x => x?.id).filter(id => typeof id === "string" && /^[a-zA-Z0-9_.-]{1,128}$/.test(id));
+  const press = randomUUID();
+  const log = (status, reason, stage) => {
+    if (!ids.length) return;
+    try {
+      fs.mkdirSync(p.data, { recursive: true });
+      fs.appendFileSync(path.join(p.data, "answer-presses.jsonl"),
+        JSON.stringify({ at: new Date().toISOString(), press, kind: a.kind, ids, status, reason, stage }) + "\n");
+    } catch { console.error("Could not record an answer press"); }
+  };
+  log("received");
+  let result, stage, failure = "could not prepare the board";
+  try {
+    numberAll(p);
+    failure = "could not lock the answer files";
+    result = withAnswerLock(p.queue, () => {
+      failure = "could not save the answer";
+      return saveAnswers(root, p, a, designer, reached => { stage = reached; });
+    });
+    if (result.error) {
+      log("refused", result.reason);
+      return result.error;
+    }
+  } catch (e) {
+    if (stage) log("failed", stage === "answer saved" ? "could not save answer images" : "could not notify the PM", stage);
+    else log("refused", failure);
+    throw e;
+  }
+  log("accepted");
+  verifyDone(p, result.q, result.given);
+  return "";
+}
+
+function saveAnswers(root, p, a, designer, reached) {
+  const refuse = (error, reason) => ({ error, reason });
   const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
   switch (a?.kind) {
     case "answer": {
       const q = readJson(p.queue, {});
-      if (!onQueue(q, a.id)) return `${a.id} isn't on the queue`;
+      if (!onQueue(q, a.id)) return refuse(`${a.id} isn't on the queue`, "item is no longer on the queue");
       const words = String(a.text ?? "").trim();
       const long = tooLong("This answer", words, MAX.answer);
-      if (long) return long;
+      if (long) return refuse(long, "answer too long");
       const im = answerImages(root, q, a.id, a.images);
-      if (im.error) return im.error;
+      if (im.error) return refuse(im.error, "invalid answer images");
       const text = noImagesLine(words);
-      if (!text && im.images.length) return "Images go with an answer: say what you see, or pick one";
+      if (!text && im.images.length) return refuse("Images go with an answer: say what you see, or pick one", "images without an answer");
       const answers = readJson(p.answers, {});
       if (text) answers[a.id] = text; else delete answers[a.id];
       writeJson(p.answers, answers);
+      reached("answer saved");
       writeAnswerImages(p, answers, [[a.id, im.images]]);
+      reached("images saved");
       // a member's permission prompt is answered by its own hook (core/permission.mjs), not the PM: no ring
-      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}) });
-      verifyDone(p, q, [[a.id, text]]);
-      return "";
+      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}), ...(designer ? { designer: true } : {}) });
+      return { q, given: [[a.id, text]] };
     }
     case "answers": {
       // a look and the decide it's `for`, answered together: one write of decisions-answers.json, one ring
       const raw = Array.isArray(a.answers) ? a.answers : [];
-      if (!raw.length) return "no answers";
+      if (!raw.length) return refuse("no answers", "no answers");
       const q = readJson(p.queue, {});
       const given = [];
       for (const x of raw) {
         const id = String(x?.id ?? ""), words = String(x?.text ?? "").trim();
-        if (!onQueue(q, id)) return `${id} isn't on the queue`;
-        if (!words) return `an empty answer for ${id}`;
+        if (!onQueue(q, id)) return refuse(`${id} isn't on the queue`, "item is no longer on the queue");
+        if (!words) return refuse(`an empty answer for ${id}`, "empty answer");
         const long = tooLong(`The answer for ${id}`, words, MAX.answer);
-        if (long) return long;
+        if (long) return refuse(long, "answer too long");
         // each answer carries its own images (T396)
         const im = answerImages(root, q, id, x?.images);
-        if (im.error) return im.error;
+        if (im.error) return refuse(im.error, "invalid answer images");
         const text = noImagesLine(words);
-        if (!text) return `an empty answer for ${id}`;
+        if (!text) return refuse(`an empty answer for ${id}`, "empty answer");
         given.push({ id, text, images: im.images });
       }
-      if (new Set(given.map(x => x.id)).size < given.length) return "an item answered twice";
+      if (new Set(given.map(x => x.id)).size < given.length) return refuse("an item answered twice", "an item answered twice");
       const answers = readJson(p.answers, {});
       // the queue goes first, its withdrawal recorded at once (bell-cleared, the PM's log): a failure in the answers
       // write leaves the look unanswered and the withdrawal logged, never the decide up alone or gone unlogged
@@ -654,11 +720,23 @@ export function apply(root, a, { designer = false } = {}) {
       }
       for (const { id, text } of given) answers[id] = text;
       writeJson(p.answers, answers);
+      reached("answer saved");
       writeAnswerImages(p, answers, given.map(x => [x.id, x.images]));
-      bell(p, ...given.map(({ id, text, images }) => ({ kind: "answer", id, text, ...(images.length ? { images } : {}), ...(end?.look === id ? { withdrew: end.id } : {}) })));
-      verifyDone(p, q, given.map(x => [x.id, x.text]));
-      return "";
+      reached("images saved");
+      bell(p, ...given.map(({ id, text, images }) => ({ kind: "answer", id, text, ...(images.length ? { images } : {}), ...(end?.look === id ? { withdrew: end.id } : {}), ...(designer ? { designer: true } : {}) })));
+      return { q, given: given.map(x => [x.id, x.text]) };
     }
+  }
+}
+
+/** Applies one action to the project at `root`. Returns "" when done, or why it couldn't be. `designer`: the action came
+ *  from the board page in the designer's browser (T566: the server saw its live socket's key); only then does a task
+ *  carry a model, and an answer's bell line say `designer: true` (T763: the security check's named reviewer needs it). */
+export function apply(root, a, { designer = false } = {}) {
+  const p = projectPaths(root);
+  if (a?.kind === "answer" || a?.kind === "answers") return press(root, p, a, designer);
+  const { ids } = numberAll(p); // every To do and Queued line has its id before one is named
+  switch (a?.kind) {
     case "todo": {
       const text = String(a.text ?? "").trim();
       if (!text) return "an empty to-do";
@@ -827,12 +905,14 @@ export function apply(root, a, { designer = false } = {}) {
       try { m = macCheck({ p, v, lines, log, state: stateFor(p.name), join: true }); } catch (e) { return e instanceof Error ? e.message : String(e); }
       const command = m.mac ? "" : cutRun(v, lines, p.project, log, undefined, m.sha ?? undefined).commands[0];
       writeJson(planFile(p), g.plan);
-      const id = `R-cut-${g.planned}`, q = readJson(p.queue, {});
-      if ((q.run ?? []).some(r => r.id === id || r.id === `R-cut-${g.version}`)) {
-        const answers = readJson(p.answers, {});
-        for (const r of q.run) if (r.id === id || r.id === `R-cut-${g.version}`) answers[r.id] = "Release";
-        writeJson(p.answers, answers);
-      }
+      withAnswerLock(p.queue, () => {
+        const id = `R-cut-${g.planned}`, q = readJson(p.queue, {});
+        if ((q.run ?? []).some(r => r.id === id || r.id === `R-cut-${g.version}`)) {
+          const answers = readJson(p.answers, {});
+          for (const r of q.run) if (r.id === id || r.id === `R-cut-${g.version}`) answers[r.id] = "Release";
+          writeJson(p.answers, answers);
+        }
+      });
       bell(p, { kind: "release-go", version: g.version, count: g.count, text: `Release ${g.version}`, command,
         ...(m.mac ? { mac: m.mac.url || `${MAC_FILE} on ${m.mac.repo}, branch ${m.mac.branch}` } : {}),
         ...(g.moved.length ? { moved: g.moved, to: g.to } : {}), ...(g.planned !== g.version ? { planned: g.planned } : {}) });
@@ -847,10 +927,12 @@ export function apply(root, a, { designer = false } = {}) {
       try { h = holdPlan(lines, git.tags(), readPlan(planFile(p)), String(a.version ?? "")); } catch (e) { return e.message; }
       if (h.again) return "";
       writeJson(planFile(p), h.plan);
-      const id = `R-cut-${h.was}`, q = readJson(p.queue, null);
-      if (q?.run?.some(r => r.id === id)) { q.run = q.run.filter(r => r.id !== id); writeJson(p.queue, q); }
-      const answers = readJson(p.answers, null);
-      if (answers && typeof answers === "object" && id in answers) { delete answers[id]; writeJson(p.answers, answers); }
+      withAnswerLock(p.queue, () => {
+        const id = `R-cut-${h.was}`, q = readJson(p.queue, null);
+        if (q?.run?.some(r => r.id === id)) { q.run = q.run.filter(r => r.id !== id); writeJson(p.queue, q); }
+        const answers = readJson(p.answers, null);
+        if (answers && typeof answers === "object" && id in answers) { delete answers[id]; writeJson(p.answers, answers); }
+      });
       return "";
     }
     case "deploy-go": {
@@ -903,6 +985,9 @@ export function apply(root, a, { designer = false } = {}) {
       return "";
     }
     case "question": {
+      if (a.featurePick !== undefined && (a.brainstorm !== true ||
+          ["about", "followUp", "makeIdea", "makeTask", "makeStudy", "makeConcept"].some(k => a[k] !== undefined)))
+        return "Only a new Feature can choose a model";
       // a question (T49): kept in questions.json, answered by the asker (T339) or, with `asker: false`, rung to the PM as an
       // /ask turn, the doorbell saving the answer.
       // With `about` (T99, Assess): a feasibility read on that To do idea, its text built here, its images the idea's
@@ -930,7 +1015,7 @@ export function apply(root, a, { designer = false } = {}) {
         if (r.error) return r.error;
         const on = make === "idea" ? { makeIdea: r.q.makeIdea } : make === "task" ? { makeTask: r.q.makeTask } : { makeStudy: r.q.makeStudy };
         const line = { kind: "question", id: r.q.id, text: r.ring, ...on, ...ring(p, { images: r.root.images }) };
-        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root.id, r.short, r.ring, r.q.id), brainstorm: !!r.root.brainstorm });
+        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.short, r.ring, r.q.id), brainstorm: !!r.root.brainstorm });
         return "";
       }
       // Summarize to doc (T508): the Brainstorm's session writes a concept from the thread; its reply is a draft the
@@ -939,7 +1024,7 @@ export function apply(root, a, { designer = false } = {}) {
         const r = addSummary(p, ids, String(a.makeConcept));
         if (r.error) return r.error;
         const line = { kind: "question", id: r.q.id, text: r.ring, makeConcept: r.q.makeConcept, ...ring(p, { images: r.root.images }) };
-        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root.id, r.short, r.ring, r.q.id), brainstorm: true });
+        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.short, r.ring, r.q.id), brainstorm: true });
         return "";
       }
       const text = String(a.text ?? "").trim();
@@ -959,13 +1044,15 @@ export function apply(root, a, { designer = false } = {}) {
         // the thread's first images ride every turn, as before; the response's own after them
         const line = { kind: "question", id: r.q.id, text: r.ring, followUp: r.q.followUp, ...ring(p, { images: [...new Set([...(r.root.images ?? []), ...im.images])] }) };
         // a picked-up idea (T535): with no session kept, its fresh one starts from its concept and conclusion, not the thread
-        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root.id, r.says, r.whole, r.q.id), images: line.images ?? [], brainstorm: !!r.root.brainstorm });
+        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.says, r.whole, r.q.id), images: line.images ?? [], brainstorm: !!r.root.brainstorm });
         return "";
       }
-      // New brainstorm (T339, D-T339): a thread of its own list, kept going with Respond, on Opus
-      const q = addQuestion(p, ids, text, undefined, im.images, "", a.brainstorm === true ? { brainstorm: true } : {});
+      const pick = a.featurePick === undefined ? undefined : newFeature(p, a.featurePick, designer);
+      if (pick?.error) return pick.error;
+      const selected = pick ? { featurePick: pick } : {};
+      const q = addQuestion(p, ids, text, undefined, im.images, "", a.brainstorm === true ? { brainstorm: true, ...selected } : {});
       const line = { kind: "question", id: q.id, text, ...(q.brainstorm ? { brainstorm: true } : {}), ...ring(p, q) };
-      toAnswer(p, line, { id: q.id, thread: q.id, text: asks(q), images: line.images ?? [], brainstorm: !!q.brainstorm });
+      toAnswer(p, line, { id: q.id, thread: q.id, text: asks(q), images: line.images ?? [], brainstorm: !!q.brainstorm, ...selected });
       return "";
     }
     // a message in a card's chat (T451): kept on the card's thread, answered by its host (the asker on a card job), the
@@ -1057,7 +1144,7 @@ export function apply(root, a, { designer = false } = {}) {
         const r = addSummary(p, ids, id);
         if (r.error) return r.error;
         const line = { kind: "question", id: r.q.id, text: r.ring, makeConcept: r.q.makeConcept, ...ring(p, { images: r.root.images }) };
-        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root.id, r.short, r.ring, r.q.id), brainstorm: true });
+        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.short, r.ring, r.q.id), brainstorm: true });
       }
       const at = new Date().toISOString(), title = String((root ?? note)?.text ?? study?.title ?? id).split("\n")[0];
       const queued = root ? queuedOf(p, id) : [];

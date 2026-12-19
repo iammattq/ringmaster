@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 // The asker (T339, D-T339): the designer's board questions and brainstorms are answered by a session of their own, a
-// headless read-only Claude, not the PM. The board server (actions.mjs) hands each question, Respond, Make an idea and
+// headless read-only asker. The board server (actions.mjs) hands each question, Respond, Make an idea and
 // Make a task to startAsker, which runs this file detached (`node core/asker.mjs run <job file>`), so an answer never
 // waits on the PM's turn and survives the board restarting.
 //
-// One answer is one `claude -p` call in the project's checkout:
+// + → Feature uses its saved PM or designer choice (Codex in asker-codex.mjs).
+// A Claude answer uses one `claude -p` call:
 //   --settings core/settings/asker-settings.json   read-only: Read, Grep and Glob, no Bash; the tool guard keeps them
 //                                                  to the project, its data folder and the previews folder
 //                                                  (RINGMASTER_ASKER=1, core/tool-guard.mjs askerDenies); git's history
 //                                                  and the studies index (T399) come in the prompt
 //   --append-system-prompt-file playbook/ASKER.md  who it is and how it answers
-//   --model sonnet                                 opus for a brainstorm
+//   --model sonnet                                 opus for a legacy brainstorm
 //   --session-id <new> | --resume <thread's>       one conversation per thread, kept in <data>/asker-sessions.json
 //                                                  ({ Q3: { session, model, at } }), so a Respond carries only that thread
 // Its reply goes to question-answers.json as the doorbell's did ({ at, text, session }), where the board and settleIdeas
@@ -53,6 +54,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { projectPaths, stateFor } from "./paths.mjs";
+import { callCodex } from "./asker-codex.mjs";
+import { augmentedPath } from "./pm-config.mjs";
 import { proc } from "./proc.mjs";
 import { previewsDir, studiesIndex, studyLine } from "./previews.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
@@ -124,12 +127,12 @@ export function harnessDir(env = process.env, home = os.homedir()) {
  *  first line, since a sync moves it), except the bare Ask the PM round. */
 /** `budget` (T507, a Fable review): its spending cap in dollars, `--max-budget-usd`; the reply streamed as a card's is, so
  *  a run its cap stops still has what it wrote. */
-export function claudeArgs({ session, resume, model, prompt, project = "", data = "", previews = "", harness = "", git = "", studies = "", card = "", sheet = "", bare = false, budget = 0 }) {
+export function claudeArgs({ session, resume, model, effort, prompt, project = "", data = "", previews = "", harness = "", git = "", studies = "", card = "", sheet = "", bare = false, budget = 0 }) {
   const dirs = [...new Set([project, data, previews, harness].filter(Boolean))];
   const home = harness ? `Ringmaster's own code (the harness this board runs on: core/, bin/, playbook/) is at ${harness}.` : "";
   const where = project && !resume ? `The project is at ${project}${data && data !== project ? `; its data folder is ${data}` : ""}. Read them there, giving Read, Grep and Glob a full path.${previews ? ` The studies' pages are in ${previews}, each as <name>/index.html.` : ""}${home ? ` ${home}` : ""}\n\n`
     : home && resume && !bare ? `${home}\n\n` : "";
-  return ["-p", ...(resume ? ["--resume", resume] : ["--session-id", session]), "--model", model, ...(budget > 0 ? ["--max-budget-usd", String(budget)] : []),
+  return ["-p", ...(resume ? ["--resume", resume] : ["--session-id", session]), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(budget > 0 ? ["--max-budget-usd", String(budget)] : []),
     "--settings", SETTINGS, "--append-system-prompt-file", card ? CARD_PROMPT_FILE : PROMPT_FILE, "--tools", TOOLS, "--strict-mcp-config",
     ...dirs.flatMap(d => ["--add-dir", d]), ...(card || budget > 0 ? ["--output-format", "stream-json", "--verbose", "--include-partial-messages"] : ["--output-format", "json"]),
     "--", where + (sheet ? sheet + "\n\n" : "") + (git ? git + "\n\n" : "") + (studies ? studies + "\n\n" : "") + prompt];
@@ -456,7 +459,7 @@ export function dropSession(p, id) {
 export function rekeySession(p, from, to) {
   return withLock(p, () => {
     const all = record(sessionsFile(p));
-    if (!all[from] || all[to]) return false;
+    if (!all[from] || all[from].featurePick || all[to]) return false;
     const { [from]: s, ...rest } = all;
     writeJson(sessionsFile(p), { ...rest, [to]: { ...s, from } });
     return true;
@@ -474,7 +477,6 @@ export function rekeySession(p, from, to) {
  * round is kept. A job that gets no answer leaves a host line saying so (`failed`), so the chat doesn't wait for good.
  */
 export async function answer(p, job, deps = {}) {
-  const call = deps.call ?? ((a) => callClaude(p, a));
   const sleep = deps.sleep ?? ((ms) => new Promise(r => setTimeout(r, ms)));
   const now = deps.now ?? (() => new Date().toISOString());
   const uuid = deps.uuid ?? (() => crypto.randomUUID());
@@ -492,7 +494,22 @@ export async function answer(p, job, deps = {}) {
   // still running then; this turn starts fresh from `full` instead of resuming it
   if (kept && job.since && !(String(kept.at) > String(job.since))) kept = null;
   const card = job.card ? String(job.card) : "";
-  const model = card ? MODEL.question : kept?.model ?? (job.brainstorm ? MODEL.brainstorm : MODEL.question);
+  const featurePick = !card && (kept?.featurePick ?? job.featurePick);
+  if (featurePick && !["claude", "codex"].includes(featurePick.agent)) throw new Error("Unsupported Feature provider");
+  const model = featurePick ? featurePick.model : card ? MODEL.question : kept?.model ?? (job.brainstorm ? MODEL.brainstorm : MODEL.question);
+  const selected = featurePick ? { featurePick } : {};
+  const call = deps.call ?? (a => {
+    if (!featurePick) return callClaude(p, a);
+    const env = { ...process.env, PATH: augmentedPath() };
+    if (featurePick.agent === "claude")
+      return callClaude(p, a, { env, bin: env.CLAUDE_BIN || findClaude(env) });
+    const previews = previewsDir(), harness = harnessDir(env);
+    return callCodex(p, { ...a, thread: job.thread, images: job.images }, {
+      cwd: jobsDir(p), env: askerEnv(p, env, previews, harness), timeoutMs: CALL_MS,
+      instructions: fs.readFileSync(PROMPT_FILE, "utf8"),
+      context: [gitContext(p.project), studiesContext(p, { dir: previews })].filter(Boolean).join("\n\n"),
+    });
+  });
   // a card's turns, summed: cost, time, the first words of the first call, and whether it began the session
   const spent = { cost: 0, ms: 0, first: 0, fresh: false };
   // a resumed session's total_cost_usd is its running total: a call's own cost is what it adds to the last one kept
@@ -501,7 +518,7 @@ export async function answer(p, job, deps = {}) {
   // `bare`: a card call sent no sheet (the Ask the PM round)
   const turn = async (prompt, fresh, bare = false) => {
     for (let t = 1; t <= 2; t++) {
-      const a = { ...(kept ? { resume: kept.session, model, prompt } : { session: uuid(), model, prompt: fresh ?? prompt }), ...(card ? { card } : {}), ...(card && bare && kept ? { bare: true } : {}) };
+      const a = { ...(featurePick ? { agent: featurePick.agent, effort: featurePick.effort } : {}), ...(kept ? { resume: kept.session, model, prompt } : { session: uuid(), model, prompt: fresh ?? prompt }), ...(card ? { card } : {}), ...(card && bare && kept ? { bare: true } : {}) };
       touch();
       const r = await call(a);
       if (card) {
@@ -516,9 +533,13 @@ export async function answer(p, job, deps = {}) {
       if (card && r.ok && r.text && !kept) spent.fresh = true;
       if (r.ok && r.text) {
         const session = r.session || a.resume || a.session;
-        if (!kept || kept.session !== session || card) { kept = { session, model, at: card ? now() : began, ...(card ? { total } : {}) }; keepSession(p, job.thread, session, model, kept.at, card ? { total } : {}); }
+        if (!kept || kept.session !== session || card) {
+          const extra = card ? { total } : selected;
+          kept = { session, model, at: card ? now() : began, ...extra };
+          keepSession(p, job.thread, session, model, kept.at, extra);
+        }
         // a question's session keeps its running total too (T442 round 1): a card it moves to counts only its own spend
-        if (!card && Number(r.cost) > 0 && kept.total !== Number(r.cost)) { kept = { ...kept, total: Number(r.cost) }; keepSession(p, job.thread, kept.session, model, kept.at, { total: kept.total }); }
+        if (!card && Number(r.cost) > 0 && kept.total !== Number(r.cost)) { kept = { ...kept, total: Number(r.cost) }; keepSession(p, job.thread, kept.session, model, kept.at, { ...selected, total: kept.total }); }
         return r.text;
       }
       log(`${job.id}: try ${t} failed: ${r.error || "an empty reply"}`);

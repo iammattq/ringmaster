@@ -33,6 +33,7 @@ import { execFileSync } from "node:child_process";
 import { taskIds } from "../stats.mjs";
 import { stateFor } from "../paths.mjs";
 import { openItems } from "../queue-lib.mjs";
+import { branchCodes } from "./origins.mjs";
 import { REQUIRED } from "../publish.mjs";
 
 export const STAGES = ["queued", "briefed", "building", "review", "checks", "you", "landing", "merged"];
@@ -108,6 +109,50 @@ export function leadingCodes(text) {
   return out;
 }
 
+// One inbox can cover many successive cards. Only done creates a handoff.
+// A conflict temporarily suspends it. An ordinary send-back ends it, even
+// when main moves during the fix. Keep the original done for review dates.
+export function handoffs(lines, bundle = []) {
+  const cards = new Map(), branches = new Map();
+  let latest, slot;
+  lines.forEach((l, i) => {
+    if (!l || (l.kind === "answer" && !l.back) || (l.kind === "progress" && /^harness: /.test(l.text ?? ""))) return;
+    const lead = leadingCodes(l.text);
+    if (l.kind === "done") {
+      const codes = lead.length ? lead : branchCodes(l.branch);
+      latest = slot = { done: l, ready: l, back: -1, index: i };
+      if (l.branch) branches.set(l.branch, latest);
+      if (codes.some(c => bundle.includes(c))) codes.push(...bundle);
+      for (const c of codes) cards.set(c, latest);
+      return;
+    }
+    if (l.kind === "answer" && l.back) {
+      const h = l.branch ? branches.get(l.branch) ?? branchCodes(l.branch).map(c => cards.get(c)).find(Boolean) : latest;
+      if (!h) { slot = undefined; return; }
+      // A reply can resume an earlier branch after another card finished.
+      if (slot?.ready) latest = slot = h;
+      if (h.back < 0) h.back = i;
+      h.ready = null;
+      if (l.notice !== "rebase") h.sentBack = true;
+      return;
+    }
+    if (l.kind === "rebased") {
+      const h = lead.length ? lead.map(c => cards.get(c)).find(Boolean) : slot;
+      if (h && !h.sentBack && h.back >= 0) {
+        h.back = -1;
+        h.ready = l;
+      }
+      if (!h) slot = undefined;
+      return;
+    }
+    // Work on a new assignment invalidates the previous slot completion.
+    // Progress resolving a pending conflict can still return to review.
+    if (lead.length && !lead.some(c => cards.get(c) === latest)) latest = undefined;
+    if (slot?.ready || latest !== slot) slot = undefined;
+  });
+  return { cards, branches, finished: slot?.ready };
+}
+
 /** A brief's step count: the numbered lines under its `## Steps` heading (blank lines between them allowed). */
 export function stepCount(brief) {
   const lines = String(brief ?? "").split("\n");
@@ -178,10 +223,15 @@ export function progression(f) {
     owners[who] = codes;
     if (p.now) members[who] = codes;
   }
-  // every inbox line's leading codes, read once for this call (T421): code → its lines [{l, who, i}] in file order, then
+  // Index each inbox's leading codes (T421): code → its lines [{l, who, i}] in file order, then
   // each inbox's own order (i is the line's position there); a line leading with a code twice is listed once
-  const index = new Map(), backs = {};
+  const index = new Map(), backs = {}, history = {}, lastByCode = new Map();
   for (const [who, ls] of Object.entries(f.inbox ?? {})) {
+    history[who] = handoffs(ls, owners[who]);
+    for (const [code, h] of history[who].cards) {
+      const previous = lastByCode.get(code);
+      if (!previous || Date.parse(h.done.at) > Date.parse(previous.done.at)) lastByCode.set(code, { ...h, who });
+    }
     ls.forEach((l, i) => {
       if (!l) return;
       for (const c of new Set(leadingCodes(l.text))) {
@@ -192,8 +242,6 @@ export function progression(f) {
     });
   }
   const ledBy = (code) => index.get(code) ?? [];
-  // a rebase after a merge's notice (report.sh rebased, T85) hands the work back as a done does
-  const isDone = (l) => l.kind === "done" || l.kind === "rebased";
   // only the unanswered ones (T522): an answered item still in the queue (parked, say) no longer waits on the designer
   const items = openItems(f.queue ?? {}, f.answers ?? {}).filter(x => x.kind !== "Run");
   // the open PR carrying `code` at its branch's head now, with no send-back to `by` since it reached that head (T494)
@@ -202,7 +250,7 @@ export function progression(f) {
       if (r?.state !== "open" || !r.head || !(r.codes ?? []).includes(code) || f.heads?.(branch) !== r.head) continue;
       const from = Date.parse(r.suite?.head === r.head && r.suite.at ? r.suite.at : r.opened ?? "");
       const own = by ? f.inbox?.[by] ?? [] : [];
-      if ((backs[by] ?? []).some(i => !Number.isFinite(from) || !own[i].at || Date.parse(own[i].at) > from)) continue;
+      if ((backs[by] ?? []).some(i => (!own[i].branch || own[i].branch === branch) && (!Number.isFinite(from) || !own[i].at || Date.parse(own[i].at) > from))) continue;
       return r;
     }
     return null;
@@ -228,13 +276,17 @@ export function progression(f) {
       ?? (f.registry ?? []).find(r => r.started && led.some(e => e.who === r.name && e.l.at && Date.parse(e.l.at) >= r.started))?.name;
     if (by && members[by]) stage = "building";
     // a member's codes are one piece of work: its done led by any of them ("T57 review fix: …") covers them all
-    const own = by ? f.inbox?.[by] ?? [] : [];
     const bundle = [...new Set([...(by ? owners[by] ?? [] : []), code])];
-    // the member's last done (or rebased) led by any bundle code, by its position in the member's inbox
-    const lastDone = by ? Math.max(-1, ...bundle.flatMap(c => ledBy(c).filter(e => e.who === by && isDone(e.l)).map(e => e.i))) : -1;
-    if (led.some(e => isDone(e.l)) || lastDone >= 0) stage = "review";
-    // sent back: a PM send-back (reply --back) in its member's inbox after the member's last done for it
-    const back = lastDone < 0 ? -1 : (backs[by] ?? []).find(i => i > lastDone) ?? -1;
+    // A cleared now can leave only one of a bundle's codes on the brief.
+    const handoff = bundle.map(c => history[by]?.cards.get(c)).filter(Boolean).sort((a, b) => b.index - a.index)[0] ?? lastByCode.get(code);
+    if (handoff) stage = "review";
+    // A branch-specific send-back survives slot reuse. Don't assign that
+    // earlier card to the worker's new session or borrow its progress.
+    const reporter = handoff?.who ?? by;
+    const own = f.inbox?.[reporter] ?? [];
+    const sent = own[handoff?.back];
+    const otherTask = sent && !sent.branch && by !== reporter && leadingCodes(sent.text).some(c => owners[reporter]?.includes(c));
+    const back = otherTask ? -1 : handoff?.back ?? -1;
     if (back >= 0) stage = "building";
     const pr = stage === "review" ? prOf(code, by) : null;
     if (pr) stage = "checks";
@@ -248,7 +300,7 @@ export function progression(f) {
     if (by) s.who = by;
     if (stage === "checks") s.checks = { ...checksOf(pr), ...(pr.number ? { pr: pr.number } : {}) };
     if (stage === "building") {
-      const counted = back >= 0 ? led.filter(e => e.who === by && e.i > back) : led;
+      const counted = back >= 0 ? led.filter(e => e.who === reporter && e.i > back) : led;
       const steps = stepCount(brief), n = Math.max(0, ...counted.filter(e => e.l.kind === "progress").map(e => stepOf(e.l.text) ?? 0));
       if (steps) s.steps = steps;
       if (n) s.step = steps ? Math.min(n, steps) : n;

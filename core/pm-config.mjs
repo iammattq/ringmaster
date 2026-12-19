@@ -11,6 +11,8 @@
 //   node core/pm-config.mjs harnesses                print JSON { claude: bool, agy: bool }
 //   node core/pm-config.mjs worker-harness [--data <dir>] [--pm <harness>] [--card <agent>] [--picked] [--budget] [--tsv]
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { claudeDir, codexHome, machine } from "./board/usage-collect.mjs";
 import os from "node:os";
 import path from "node:path";
 import { read as readMachine } from "./machine.mjs";
@@ -67,6 +69,35 @@ export function pmConfigOf(dataDir = DATA, machine = readMachine()) {
       : { harness: "claude" };
   const parsed = parsePmConfig(raw);
   return parsed.error ? { harness: "claude" } : parsed;
+}
+
+// Match AddMenu's live PM precedence. Codex uses an isolated home, so
+// carry over only the PM CLI's two top-level model settings.
+export function featureDefault(live, config, home = codexHome(machine())) {
+  const agent = live?.harness || config.harness;
+  const same = config.harness === agent ? config : {};
+  let model = live?.model || same.model, effort = same.effort;
+  if (agent === "claude" && (!model || !effort)) {
+    // Claude reads its own settings on launch. Surface and pin known choices
+    // without forwarding unrelated settings or guessing at custom aliases.
+    const settings = readJson(path.join(claudeDir(machine()), "settings.json"), {});
+    const cliModel = process.env.ANTHROPIC_MODEL || settings?.model;
+    const cliEffort = process.env.CLAUDE_CODE_EFFORT_LEVEL || settings?.effortLevel;
+    if (typeof cliModel === "string" && CLAUDE_MODEL_RE.test(cliModel) && MODEL_RE.test(cliModel)) model ||= cliModel;
+    if (PM_EFFORTS.includes(cliEffort)) effort ||= cliEffort;
+  }
+  if (agent === "codex" && (!model || !effort)) {
+    let content = "";
+    try { content = fs.readFileSync(path.join(home, "config.toml"), "utf8"); }
+    catch (e) { if (e.code !== "ENOENT") throw e; }
+    for (const line of content.split("\n")) {
+      if (/^\s*\[/.test(line)) break;
+      const match = /^\s*(model|model_reasoning_effort)\s*=\s*["']([a-z0-9._-]+)["']\s*(?:#.*)?$/i.exec(line);
+      if (match?.[1] === "model") model ||= match[2];
+      if (match?.[1] === "model_reasoning_effort") effort ||= match[2];
+    }
+  }
+  return { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
 
 /** Saves the per-project PM config into `<data>/settings.json`, keeping other settings intact. */

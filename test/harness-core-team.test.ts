@@ -456,7 +456,7 @@ describe("main guards", () => {
   it("every script's main guard compares real paths through isMain", () => {
     const raw = scripts.filter(([f, src]) => f !== "queue-lib.mjs" && /process\.argv\[1\][^\n]*import\.meta|import\.meta[^\n]*process\.argv\[1\]|import\.meta\.main/.test(src));
     expect(raw.map(([f]) => f)).toEqual([]);
-    expect(scripts.filter(([, src]) => /isMain\(import\.meta\.url\)/.test(src)).map(([f]) => f)).toEqual(["agy-member.mjs", "asker.mjs", "bench-later.mjs", "brief-checks.mjs", "card-chat.mjs", "checkin.mjs", "codex-member.mjs", "codex.mjs", "commit-hook.mjs", "concepts.mjs", "decisions.mjs", "doctor.mjs", "done.mjs", "experiments.mjs", "flaky.mjs", "frames.mjs", "heavy.mjs", "knowledge.mjs", "laptop.mjs", "launchd.mjs", "looks.mjs", "machine.mjs", "merge.mjs", "metrics.mjs", "page.mjs", "permission.mjs", "pm-agy.mjs", "pm-codex.mjs", "pm-config.mjs", "pm-restart.mjs", "pool.mjs", "pr.mjs", "pre-push.mjs", "previews.mjs", "proc.mjs", "release-scan.mjs", "release.mjs", "review-gate.mjs", "reviewed.mjs", "security-review.mjs", "self-review.mjs", "sessions.mjs", "show.mjs", "slots.mjs", "stamps.mjs", "stats.mjs", "status.mjs", "suite.mjs", "tiers.mjs", "tool-guard.mjs", "withdraw.mjs"]);
+    expect(scripts.filter(([, src]) => /isMain\(import\.meta\.url\)/.test(src)).map(([f]) => f)).toEqual(["agy-member.mjs", "answer.mjs", "asker.mjs", "bench-later.mjs", "brief-checks.mjs", "card-chat.mjs", "checkin.mjs", "codex-member.mjs", "codex.mjs", "commit-hook.mjs", "concepts.mjs", "decisions.mjs", "doctor.mjs", "done.mjs", "experiments.mjs", "flaky.mjs", "frames.mjs", "heavy.mjs", "knowledge.mjs", "laptop.mjs", "launchd.mjs", "looks.mjs", "machine.mjs", "merge.mjs", "metrics.mjs", "page.mjs", "permission.mjs", "pm-agy.mjs", "pm-codex.mjs", "pm-config.mjs", "pm-restart.mjs", "pool.mjs", "pr.mjs", "pre-push.mjs", "previews.mjs", "proc.mjs", "release-scan.mjs", "release.mjs", "review-gate.mjs", "reviewed.mjs", "security-review.mjs", "self-review.mjs", "sessions.mjs", "show.mjs", "slots.mjs", "stamps.mjs", "stats.mjs", "status.mjs", "suite.mjs", "tiers.mjs", "tool-guard.mjs", "withdraw.mjs"]);
   });
 
   it("guarded scripts run through a linked copy, as from HARNESS/current", () => {
@@ -516,7 +516,7 @@ describe("merge guard (T48)", () => {
   it("keeps the recorded head through ringmaster answer", () => {
     ask("D1", { branch: "feature/x" });
     const head = git("rev-parse", "feature/x").trim();
-    run("answer.mjs", "D1", "Merge");
+    run("answer.mjs", "D1", "Hold");
     expect(queue().decide).toEqual([]);
     expect(read(state + "/merge-heads.json")["feature/x"].head).toBe(head.slice(0, 10));
     expect(merge("git merge --no-ff feature/x -m 'Merge x'").deny).toBe("");
@@ -562,7 +562,7 @@ describe("merge guard (T48)", () => {
     git("checkout", "-q", "main");
     expect(merge("git merge feature/x").deny).toContain("x2 after the look");
     // answering the decide keeps the look's head too
-    write(data("decisions-answers.json"), { D1: "Merge" });
+    write(data("decisions-answers.json"), { D1: "Hold" });
     run("answer.mjs", "D1");
     expect(merge("git merge feature/x").deny).toContain("x2 after the look");
   });

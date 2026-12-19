@@ -711,6 +711,7 @@ Work only in your worktree and $TMPDIR using the shell and apply_patch. No netwo
 Run report.sh progress "<step>", report.sh question "<question>" or report.sh blocked "<reason>" alone in plain words. End your turn after a question or blocker. A PM reply resumes this thread.
 Request only touched tests with ringmaster heavy <label> --kind suite --on pc <command>. Use --kind capture for browsers and --kind repeat for repeats. Never run the whole suite or local tests, builds or browsers. Ask the PM for benchmarks. Laptop typecheck and lint are unavailable. Record that in the report.
 Run each PC request alone from the worktree root in plain words. End your turn when recorded. The harness stops remaining processes and returns the exit code and output here. One job per turn, at most ${HEAVY_MAX} per run. Set --out or CAPDIR inside the worktree or scratch. Read returned files in the harness folder named in the result. On exit 75 report.sh blocked "PC down" with the job needed.
+After a cut-off capture, retry in this conversation with ringmaster heavy <label> --kind capture --on pc --out <same-dir> --resume <command>. Use the same card, branch, resolved output folder and HEAVY_COMMIT setting. The script can skip completed shots in HEAVY_OUT. A fresh capture at that destination starts over.
 Before finishing, review your worktree changes yourself. Answer the role's three questions in ## Self-review, name unchecked items and state that no independent reviewer ran (tier S needs only a short report). For changes to containment files, flag the PM's post-commit security review as pending.
 ${FINISH_HOW}
 
@@ -835,6 +836,25 @@ export async function reaped(g) {
   return gone();
 }
 
+// Only the launcher writes this pointer. Never seed from the worker's --out
+// path. Copy before startCapture takes its baseline so unchanged files cost
+// nothing on retry, and rsync cannot change an earlier job's files or metadata.
+function seedCapture(pointer, dir) {
+  const job = readJson(pointer, null);
+  if (typeof job !== "string" || !/^\d+-\d+-\d+$/.test(job)) return;
+  const previous = path.join(path.dirname(dir), job);
+  if (!fs.lstatSync(previous, { throwIfNoEntry: false })?.isDirectory()) return;
+  const stage = path.join(dir, "seed");
+  fs.cpSync(path.join(previous, "files"), stage, {
+    recursive: true,
+    filter(source) {
+      const st = fs.lstatSync(source);
+      return st.isDirectory() || st.isFile();
+    },
+  });
+  fs.renameSync(stage, path.join(dir, "files"));
+}
+
 /** Runs a worker's PC job request (T657), after its turn has ended: checked again, the worktree snapshotted with the
  *  trusted git calls (core/codex-commit.mjs snapshotCommit) or HEAVY_COMMIT resolved there, then core/heavy.mjs from the
  *  worktree, given that commit, so heavy's own git never reads the worktree's .git file. The whole output goes to a new
@@ -842,7 +862,7 @@ export async function reaped(g) {
  *  HEAVY_OUT_LOCAL), not where the worker could swap a folder for a link before the rsync. heavy runs from the
  *  worktree's root with --out made absolute. Returns { code, tail, file, text } (text: the prompt that hands it back),
  *  or { error } when its folder can't be made. */
-export async function runHeavy({ name, at, scratch, req, n, activity = () => {}, core = CORE, outRoot = heavyOutOf(name) }) {
+export async function runHeavy({ name, at, scratch, req, n, conversation, activity = () => {}, core = CORE, outRoot = heavyOutOf(name) }) {
   // the worker's folder, only to read its relative --out and CAPDIR by; heavy itself runs from the worktree's root
   let cwd; try { cwd = fs.realpathSync(req.cwd || at.tree); } catch { cwd = at.tree; }
   if (!inside(cwd, at.tree)) cwd = at.tree;
@@ -888,12 +908,27 @@ export async function runHeavy({ name, at, scratch, req, n, activity = () => {},
   // --out as an absolute path (heavy runs from the root, not the worker's folder); what it names comes back to `files`
   const args = [...req.args];
   for (let i = 1; i < args.length;) {
-    if (args[i] === "--later" || args[i] === "--close-pc") { i++; continue; }
+    if (args[i] === "--resume" || args[i] === "--later" || args[i] === "--close-pc") { i++; continue; }
     if (!["--kind", "--on", "--out", "--limit", "--timing", "--card"].includes(args[i])) break;
     if (args[i] === "--out") args[i + 1] = landing(path.resolve(cwd, args[i + 1]));
     i += 2;
   }
   const o = heavyArgs(args);
+  let pointer;
+  if (conversation && o.kind === "capture" && o.out) {
+    try {
+      const { captureCard } = await import("./capture-limit.mjs");
+      const card = captureCard({ ...o, branch: at.branch, top: at.tree });
+      const key = [PROJECT, at.tree, at.branch, card, conversation, o.out, req.env?.HEAVY_COMMIT];
+      const hash = crypto.createHash("sha256").update(JSON.stringify(key)).digest("hex");
+      pointer = path.join(outRoot, "resume-" + hash + ".json");
+      if (o.resume) seedCapture(pointer, dir);
+      else fs.rmSync(pointer, { force: true });
+    } catch (e) {
+      // heavy owns card validation and the empty-folder warning.
+      log(name, { event: "capture seed unavailable", n, error: e.message });
+    }
+  }
   if (o.out || impliedOut(o.cmd, env.CAPDIR !== undefined ? { CAPDIR: env.CAPDIR } : {}, process.env.HOME || "")) { env.HEAVY_OUT_LOCAL = files; env.HEAVY_RESULT = result; brought = files; }
   Object.assign(env, {
     HEAVY_COMMIT: commit, GIT_DIR: at.gitDir, GIT_WORK_TREE: at.tree, GIT_CONFIG_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0",
@@ -919,6 +954,16 @@ export async function runHeavy({ name, at, scratch, req, n, activity = () => {},
     child.on("error", e => take(`heavy couldn't start: ${e.message}\n`));
     child.on("close", (c, sig) => resolve(c ?? (sig ? 128 : 1)));
   });
+  if (pointer) {
+    const returned = readJson(result, null);
+    // A failed transfer cannot replace the last complete recovery.
+    if (returned?.filesReturned) {
+      try {
+        if (returned.ran === false) writeJson(pointer, path.basename(dir));
+        else fs.rmSync(pointer, { force: true });
+      } catch (e) { log(name, { event: "capture state unavailable", n, error: e.message }); }
+    }
+  }
   activity(code === 75 ? "offline" : "working");
   return done(code, tail.split("\n").slice(-HEAVY_TAIL.lines).join("\n").slice(-HEAVY_TAIL.chars));
 }
@@ -1164,7 +1209,7 @@ export async function run({ name, branch, task, conversation = "", model = "", e
         blocked(`Codex's processes from the last turn wouldn't stop, so its PC job didn't run. Look at the run (ps -g ${t.group}) before resuming it.`);
         return 9;
       }
-      const r = await runHeavy({ name, at, scratch: fs.realpathSync(scratch), req: h, n, activity });
+      const r = await runHeavy({ name, at, scratch: fs.realpathSync(scratch), req: h, n, conversation: t.id, activity });
       if (r.error) {
         blocked(`Codex's PC job didn't run: ${r.error}. Nothing was committed. Fix it and resume with ringmaster reply ${name} "<what to do>".`);
         return 9;

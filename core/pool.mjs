@@ -135,7 +135,7 @@ export function lastKind(name) {
 }
 /** The member's own last report finishes the task in hand: done, or rebased after the harness's rebase notice (T85;
  *  the board and checkin read it the same way). The watchdog reads it too. */
-export const isFinished = (name) => ["done", "rebased"].includes(lastKind(name));
+export const isFinished = (name) => reportedDone(name);
 
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
@@ -310,7 +310,7 @@ export function whyNotFree(name, { now = Date.now(), board = readJson(BOARD, { p
     const s = probe(e);
     if (!s.unit) continue; // a stale entry: close() drops it below
     // an idle Claude whose branch is in main is finished too (T152), done reported or not
-    const done = isFinished(name) || reportedDone(name, e.started) || !!mergedIdle(e, s);
+    const done = isFinished(name) || !!mergedIdle(e, s);
     const where = e.slot ? "Claude running" : "window open";
     if (e.slot && s.pending) return "its slot is starting a task";
     if (!e.slot && !s.claude && now - e.started < START_GRACE_MS) return "its window is starting";

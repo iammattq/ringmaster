@@ -18,6 +18,7 @@
 // Input on stdin (Claude Code's PermissionRequest hook input): { cwd, transcript_path, tool_name, tool_input, ... }.
 import fs from "node:fs";
 import path from "node:path";
+import { AnswerLockTimeout, withAnswerLock } from "./answer-lock.mjs";
 import { ANSWERS, BOARD, PM_NAME, PROJECT, QUEUE, STATE, treeAt } from "./paths.mjs";
 import { addRun, isMain, readJson, writeJson } from "./queue-lib.mjs";
 
@@ -142,11 +143,16 @@ export function pruneDead(alive = pidAlive) {
 }
 
 /** Takes an item, and its answer, off the queue. */
-export function clear(id) {
-  const q = readJson(QUEUE, null);
-  if (q && (q.run ?? []).some(r => r.id === id)) { q.run = q.run.filter(r => r.id !== id); writeJson(QUEUE, q); }
-  const a = readJson(ANSWERS, null);
-  if (a && id in a) { delete a[id]; writeJson(ANSWERS, a); }
+export function clear(id, answeredOnly = false) {
+  return withAnswerLock(QUEUE, () => {
+    const a = readJson(ANSWERS, null);
+    const answer = a?.[id];
+    if (answeredOnly && !(typeof answer === "string" && answer.trim())) return;
+    const q = readJson(QUEUE, null);
+    if (q && (q.run ?? []).some(r => r.id === id)) { q.run = q.run.filter(r => r.id !== id); writeJson(QUEUE, q); }
+    if (a && id in a) { delete a[id]; writeJson(ANSWERS, a); }
+    return answer;
+  });
 }
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -176,9 +182,19 @@ async function main() {
   while (Date.now() < until) {
     const answer = readJson(ANSWERS, {})[id];
     if (typeof answer === "string" && answer.trim()) {
+      // The poll is only a hint. Consume the latest decision under the lock.
+      let current;
+      try { current = clear(id, true); }
+      catch (e) {
+        if (!(e instanceof AnswerLockTimeout)) throw e;
+        // A busy writer does not cancel the prompt. Re-read on the next poll
+        // within the original deadline, without holding the lock as we wait.
+        await sleep(Math.min(poll, Math.max(0, until - Date.now())));
+        continue;
+      }
+      if (!current) continue;
       done = true;
-      clear(id);
-      fs.writeSync(1, JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: decisionFor(answer) } }));
+      fs.writeSync(1, JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: decisionFor(current) } }));
       return;
     }
     // the item went (the PM cleared it): no decision, the window asks

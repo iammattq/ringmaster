@@ -72,11 +72,14 @@ describe("1. a parked answer (ringmaster answer --hold)", () => {
     expect(run("answer.mjs", "--hold", "D-T268m", "why").out).toContain("hasn't answered");
   });
 
-  it("answering the item (as ringmaster merge does) clears its park", () => {
+  it("an approval stays parked until landing or a changed answer is cleared", () => {
     queue({ decide: [D] });
     write(data("decisions-answers.json"), { "D-T268m": "Merge", "D-other": "x" });
     write(state + "/parked-answers.json", { "D-other": { text: "x", why: "w", at: new Date().toISOString() } });
     run("answer.mjs", "--hold", "D-T268m", "the rerun");
+    expect(run("answer.mjs", "D-T268m").code).toBe(1);
+    expect(parked()["D-T268m"].text).toBe("Merge");
+    write(data("decisions-answers.json"), { "D-T268m": "Hold", "D-other": "x" });
     expect(run("answer.mjs", "D-T268m").code).toBe(0);
     expect(parked()).toEqual({ "D-other": { text: "x", why: "w", at: expect.any(String) } });
   });
@@ -182,7 +185,7 @@ describe("4. no run item that repeats a board alarm (ringmaster ask)", () => {
 });
 
 describe("5. a title that's only a code name (ringmaster ask), and no ? in a merge's done line", () => {
-  const decide = (title: string) => JSON.stringify({ id: "D-T290m", title, q: "Merge the Mac groundwork?", newBecause: "a new branch" });
+  const decide = (title: string) => JSON.stringify({ id: "D-T290m", title, q: "Merge the Mac groundwork?", newBecause: "a new branch", noBranch: "a fixture: the title check only" });
   it("refuses a code name: under 3 words and a bare number, codes and Merge gone", () => {
     for (const t of ["Mac 5?", "Mac groundwork 2?", "Merge: Mac groundwork 2 (T290)?", "T290 · D-T290m: Mac 5"]) {
       queue({});

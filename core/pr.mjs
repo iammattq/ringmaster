@@ -60,6 +60,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CONFIG, DATA, HARNESS, MACHINE, PROJECT, STATE, TASKS, harnessEnv, needProject } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { handoffs } from "./board/progress.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { ghRepo, ghTimeout, prChecks, REQUIRED } from "./publish.mjs";
 import { checker, mask } from "./private-check.mjs";
@@ -466,10 +467,17 @@ export function touchedTests(changed, all) {
  * run <files>`); `config.fastChecks` (e.g. "pnpm typecheck") runs first. A project whose runner can't be told (a
  * compound suite, no touchedTests) runs only its fast checks, said in `words`.
  */
-export function prCheck(files, { config = CONFIG, scripts = {} } = {}) {
+export function prCheck(files, { config = CONFIG, scripts = {}, base = "" } = {}) {
   const fast = typeof config?.fastChecks === "string" ? config.fastChecks.trim() : "";
-  const runner = filesRunner(config, scripts);
   const q = (f) => (/^[\w./@+-]+$/.test(f) ? f : `'${f.replace(/'/g, `'\\''`)}'`);
+  const custom = typeof config?.prTestsCmd === "string" ? config.prTestsCmd.trim() : "";
+  if (custom) {
+    const resolved = custom.replace(/\{base\}/g, () => q(base || "main"));
+    const parts = [fast, resolved].filter(Boolean);
+    const what = [fast ? "the fast checks" : "", "the changed tests"].filter(Boolean).join(" and ");
+    return { cmd: parts.join(" && "), words: what };
+  }
+  const runner = filesRunner(config, scripts);
   const ran = runner && files.length;
   const parts = [fast, ran ? `${runner} ${files.map(q).join(" ")}` : ""].filter(Boolean);
   const what = [fast ? "the fast checks" : "", ran ? `${files.length} touched test file${files.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
@@ -503,7 +511,7 @@ function checkAt(sha) {
   const all = tryGit("ls-tree", "-r", "--name-only", sha).split("\n").filter(Boolean);
   let scripts = {};
   try { scripts = JSON.parse(tryGit("show", `${sha}:package.json`) || "{}")?.scripts ?? {}; } catch {}
-  return prCheck(touchedTests(changed, all), { scripts });
+  return prCheck(touchedTests(changed, all), { scripts, base: base || "main" });
 }
 
 /** D-T508save, D-T536pub: a concept-only or release-notes-only head's "Test suite", passed with no run, and the record
@@ -1040,18 +1048,12 @@ export function pmIdleItem(items, turn, now = Date.now()) {
   };
 }
 
-/** The branches whose cards read Building again after a send-back (T428; the board's rule, core/board/progress.mjs): in
- *  some member's inbox, a send-back (an answer with back: true) after its latest done naming the branch, and no done
- *  or rebased since. `inbox`: { <member>: lines[] }. */
+/** Branches awaiting a fix or conflict resolution, including earlier assignments in a reused slot. */
 export function sentBackBranches(inbox) {
   const out = new Set();
   for (const lines of Object.values(inbox ?? {})) {
-    let branch = "", back = false;
-    for (const l of Array.isArray(lines) ? lines : []) {
-      if (l?.kind === "done" || l?.kind === "rebased") { branch = l.kind === "done" ? (l.branch ?? "") : branch; back = false; }
-      else if (l?.kind === "answer" && l.back === true && branch) back = true;
-    }
-    if (back && branch) out.add(branch);
+    if (!Array.isArray(lines)) continue;
+    for (const [branch, h] of handoffs(lines).branches) if (!h.ready) out.add(branch);
   }
   return out;
 }

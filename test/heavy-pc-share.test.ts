@@ -30,13 +30,21 @@ describe("a suite's workers (T357)", () => {
     expect(maxWorkers("many")).toBe(null);
   });
 
-  it("the PC script works out TEST_WORKERS from the PC's threads over the suite cap, at least 1, after the job's env", () => {
+  it("the PC script scales TEST_WORKERS by active suites (solo 3/4, 2 half, cap nproc/cap), at least 1, after the job's env", () => {
     const s = remoteScript({ cwdRel: "", cmd: ["pnpm", "test"], env: { HEAVY_MACHINE: "pc" }, out: null, r: "p", shareThreads: 3 });
     const lines = s.split("\n");
-    const at = lines.indexOf("w=$(( $(nproc) / 3 )); export TEST_WORKERS=$(( w > 0 ? w : 1 ))");
+    const at = lines.findIndex(l => l.includes("export TEST_WORKERS="));
     expect(at).toBeGreaterThan(lines.indexOf("export HEAVY_MACHINE=pc"));
+    // without active_suites set, falls back to shareThreads (3)
     for (const [threads, want] of [[32, "10"], [8, "2"], [2, "1"]] as const) {
-      const r = spawnSync("bash", ["-c", `nproc() { echo ${threads}; }; ${lines[at]}; echo $TEST_WORKERS`], { encoding: "utf8" });
+      const r = spawnSync("bash", ["-e", "-c", `nproc() { echo ${threads}; }; ${lines[at]}; echo $TEST_WORKERS`], { encoding: "utf8" });
+      expect(r.status).toBe(0);
+      expect(r.stdout.trim()).toBe(want);
+    }
+    // dynamic scaling with active_suites: solo gets 3/4, 2 gets 1/2, 3+ gets 1/3
+    for (const [active, threads, want] of [[1, 32, "24"], [2, 32, "16"], [3, 32, "10"], [5, 32, "10"], [1, 2, "1"]] as const) {
+      const r = spawnSync("bash", ["-e", "-c", `nproc() { echo ${threads}; }; active_suites=${active}; ${lines[at]}; echo $TEST_WORKERS`], { encoding: "utf8" });
+      expect(r.status).toBe(0);
       expect(r.stdout.trim()).toBe(want);
     }
     // no share asked (a caller's TEST_WORKERS, or not a suite): no such line
