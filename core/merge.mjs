@@ -106,8 +106,9 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ANSWERS, CONFIG, DATA, LEDGER, MACHINE, PROJECT, QUEUE, STATE, TAKEN, memberMarked, needProject, projectPaths, treeAt } from "./paths.mjs";
+import { CONFIG, DATA, LEDGER, MACHINE, PROJECT, STATE, TAKEN, memberMarked, needProject, projectPaths, treeAt } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { ChangedDuringMerge, mergeAnswers, clearMerged } from "./answer.mjs";
 import { headOf, stampOf } from "./merge-heads.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { finalCodes, leadingCodes } from "./board/progress.mjs";
@@ -120,7 +121,7 @@ import { gate, landed, namesAt, readPrs } from "./pr.mjs";
 import { branchTier, briefOf, commentOnlyAt, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
 import { checkSecurityReview } from "./security-review.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
-import { chain, codesOf, dropHeld, fingerprint, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld } from "./suite.mjs";
+import { chain, codesOf, dropHeld, fingerprint, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld, readLanding } from "./suite.mjs";
 import { AREAS, AREA_WORDS, WATCH_DAYS, append, areaWrong, readEvents, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
 import { CONCEPT_BRANCH, conceptDiff, markNotesSaved, markSaved, NOTES_BRANCH, notesAt, notesDiff, readSaves, saveAt, titleOf } from "./knowledge.mjs";
 import { mergeChanges } from "./concepts.mjs";
@@ -403,10 +404,10 @@ export function merge(argv, say = console.log, carriedHead = null) {
   catch (e) { throw new Stop(`guard: ${e.message}. Nothing was merged`); }
   // the designer's answer: on the queue, answered, still what --expect says, and approving
   const answered = () => {
-    const q = readJson(QUEUE, {}), given = readJson(ANSWERS, {});
+    const { q, given, snapshot } = mergeAnswers(id);
     // a look alone is its own merge approval (D-T84merge, T85): "Good" on it merges its branch
     const item = (q.decide ?? []).find(d => d.id === id) ?? (q.look ?? []).find(l => l.id === id && !l.for);
-    if (!item && (mode === "check" || mode === "landed")) return goneItem(q, given);
+    if (!item && (mode === "check" || mode === "landed")) return { ...goneItem(q, given), snapshot };
     if (!item) throw new Stop(`guard: ${id} isn't a decide (or a look without "for") on the queue`);
     const isLook = !(q.decide ?? []).includes(item);
     if (!String(given[id] ?? "").trim()) throw new Stop(`guard: the designer hasn't answered ${id} on the board`);
@@ -415,7 +416,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
     const pair = isLook ? undefined : (q.look ?? []).find(l => l.for === id);
     if (lookExpect !== undefined && pair) changed(pair.id, lookExpect);
     if (!(isLook ? lookApproves(given[id]) : approves(given[id], item))) throw new Stop(`guard: the designer's answer to ${id} doesn't approve the merge: "${String(given[id]).trim()}"`);
-    return { q, given, item, pair: lookExpect !== undefined && !pair && !isLook ? goneLook() : pair };
+    return { q, given, item, snapshot, pair: lookExpect !== undefined && !pair && !isLook ? goneLook() : pair };
   };
   // a queued card's own decide (or look alone) gone from the queue before it lands (T684, D-queueclear: `ringmaster answer`
   // cleared it, before answer refused a queued card's items): as goneLook, it lands on the answer its landing entry
@@ -496,7 +497,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
     const ok = id ? answered() : null, entry = heldArgs(ok), l = holdMerge({ ...entry, codes, sha });
     const started = kickLanding();
     if (gated.length) say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting) and ${waitsWords(gated)}: it lands by itself once ringmaster release tagged ${gated.at(-1)} has run, with no new answer. Nothing was merged now`);
-    else say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting): it lands on main with the cards beside it once the whole suite passes on them together${started ? "" : " (the queue's runner is going)"}. Nothing was merged now`);
+    else say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting): it lands on main with the cards beside it once the whole suite passes on them together${started ? "" : readLanding().paused ? ` (landing is paused: ${readLanding().paused.why}; it lands after ringmaster suite resume)` : " (the queue's runner is going)"}. Nothing was merged now`);
     // the items it waits on stay on the queue (T684): the landing clears them, and answer refuses them meanwhile
     const items = [...new Set([...Object.keys(entry.answers), ...(ok?.pair?.id && !ok.pair.gone ? [ok.pair.id] : [])])];
     if (id) say(`queue: don't clear ${items.join(" or ")} with ringmaster answer: the landing clears ${items.length > 1 ? "them" : "it"} when ${branch} lands`);
@@ -530,7 +531,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
   if (!id && CONCEPT_BRANCH.test(branch)) return concept(branch, { say, flagKind, memberArg, words });
   if (!id && NOTES_BRANCH.test(branch)) return releaseNotes(branch, { say, flagKind, memberArg, words });
   if (!id) return small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, carried, carriedHead, settle });
-  const { q, given, item, pair } = answered();
+  const { q, given, item, pair, snapshot } = answered();
   // a gone item (goneItem) is read as a decide: a look paired to it, if still queued, is answered with it
   const isLook = !item.gone && !(q.decide ?? []).includes(item);
   // a gone item's head is only the one its clear logged (T624): never a queued look's, which may be a newer re-post
@@ -617,12 +618,15 @@ export function merge(argv, say = console.log, carriedHead = null) {
 
   // 3. answer (the paired look first: it shares the designer's answer batch)
   const look = isLook ? undefined : (q.look ?? []).find(l => l.for === id);
-  for (const x of [look?.id, item.gone ? null : id].filter(Boolean)) {
-    if (x !== id && !String(given[x] ?? "").trim()) continue;
-    const a = spawnSync("node", [`${here}/answer.mjs`, x], { encoding: "utf8", env: process.env });
-    if (a.status !== 0) throw new Stop(`answer: ringmaster answer ${x} failed: ${(a.stderr || a.stdout).trim()} (the merge stands at ${merged})`);
-  }
   const lookCleared = look && String(given[look.id] ?? "").trim();
+  const clears = [lookCleared && look.id, !item.gone && id].filter(Boolean);
+  try { if (clears.length) clearMerged(id, snapshot, clears); }
+  catch (e) {
+    const recovery = e instanceof ChangedDuringMerge
+      ? ` Review the newer answer and images on ${id}. Do not merge again. ${carried ? "This was a carried landing. Check its queue entry before recovery." : `If the same item still approves, the landing runner can retry --landed ${merged} with the current expected answers.`}`
+      : "";
+    throw new Stop(`answer: ${e.message} (the merge stands at ${merged}).${recovery}`);
+  }
   say(item.gone ? `answer: ${lookCleared ? `${look.id} recorded and cleared; ` : ""}${id} was recorded and cleared already (before the landing)` : `answer: ${lookCleared ? `${look.id} and ` : ""}${id} recorded and cleared`);
 
   // 4. done and 5. now, in one write of the board

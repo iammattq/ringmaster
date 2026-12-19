@@ -194,16 +194,18 @@ describe("2b. T642: with reviewApproval off, review-ask refuses and posts nothin
 });
 
 describe("4. a send-back's answers log merge false, sendBack true", () => {
-  it("the decide and its paired look; a normal merge decide unchanged", () => {
+  it("a send-back pair clears, while a merge decision accepts a manual Hold only", () => {
     write(data("decisions.json"), {
       decide: [
         { id: "D-T90sb1", sendBack: true, title: "T90: send back?", q: "?", options: ["Send it back: x", "Merge as is, gaps listed", "Stop"], rec: "Send it back: x" },
-        { id: "D-T91m", title: "Merge T91", q: "?", options: ["Merge"], rec: "Merge", branch: "feature/t91", kind: "fix" },
+        { id: "D-T91m", title: "Merge T91", q: "?", options: ["Merge", "Hold"], rec: "Merge", branch: "feature/t91", kind: "fix" },
       ],
       look: [{ id: "L-T90sb1", for: "D-T90sb1", sendBack: true, what: "the bell", branch: "feature/t90-fold", verifiedAt: "abc1234567" }],
       run: [],
     });
-    for (const [id, a] of [["L-T90sb1", "Good"], ["D-T90sb1", "Send it back: x"], ["D-T91m", "Merge"]]) {
+    expect(answer("D-T91m", "Merge").status).toBe(1);
+    expect(events().some(e => e.id === "D-T91m")).toBe(false);
+    for (const [id, a] of [["L-T90sb1", "Good"], ["D-T90sb1", "Send it back: x"], ["D-T91m", "Hold"]]) {
       const r = answer(id, a);
       expect(r.status, r.stderr).toBe(0);
     }

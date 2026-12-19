@@ -19,7 +19,7 @@ const base = () => ({
   merges: [] as string[],
 });
 const take = (id: string) => ({ id, text: `card ${id}`, at });
-type Line = { at: string; kind: string; text: string; back?: boolean };
+type Line = { at: string; kind: string; text: string; back?: boolean; notice?: string };
 
 describe("leading codes and step counts", () => {
   it("reads the run of codes a line starts with, and nothing later", () => {
@@ -235,7 +235,7 @@ describe("sent back, bundled and finished cards (T72)", () => {
   });
   it("a rebase notice, then the member's rebased line (T85): Building, then Review again", () => {
     const f = building();
-    f.inbox.eng2.push({ at: sent, kind: "answer", text: "main moved: …; rebase onto main", back: true });
+    f.inbox.eng2.push({ at: sent, kind: "answer", text: "main moved: …; rebase onto main", notice: "rebase", back: true });
     expect(progression(f).stages.T5.stage).toBe("building");
     f.inbox.eng2.push({ at: "2026-11-23T22:20:03.693Z", kind: "rebased", text: "T5 rebased onto main, checks green" });
     expect(progression(f).stages.T5).toEqual({ stage: "review", who: "eng2" });
@@ -429,7 +429,7 @@ describe("the inbox index, read once per call (T421)", () => {
       registry: [{ name: "eng1", task: "/d/tasks/T50-T63-x.md", started: Date.parse(t(9)) }], briefs: { T50: "# T50: x\n" },
       inbox: { eng1: [
         { at: t(10), kind: "done", text: "T50: landed" },
-        { at: t(11), kind: "answer", text: "main moved; rebase onto main", back: true },
+        { at: t(11), kind: "answer", text: "main moved; rebase onto main", notice: "rebase", back: true },
       ] } as Record<string, Line[]> };
     const p = progression(f).stages;
     expect([p.T50, p.T63]).toEqual([{ stage: "building", who: "eng1", since: t(11) }, { stage: "building", who: "eng1", since: t(11) }]);

@@ -17,7 +17,7 @@ import path from "node:path";
 import { BOARD, DATA, INBOX, NEXT, PROJECT, TAKEN, TASKS } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { branchCodes } from "./board/origins.mjs";
-import { briefCodes, finalCodes, leadingCodes } from "./board/progress.mjs";
+import { handoffs, briefCodes, finalCodes, leadingCodes } from "./board/progress.mjs";
 import { memberBranches } from "./notices.mjs";
 import { taskIds } from "./stats.mjs";
 import { IN_REVIEW, poolNames, poolSize, poolSource, whyNotFree } from "./pool.mjs";
@@ -160,7 +160,7 @@ function touchesOf(t, branches) {
  * the code; one with no branch (before T433) when the last done before it in that inbox is the card's. A pool slot's
  * inbox holds many cards' lines, so another card's send-back there never makes this one count again. Neither a rebase
  * notice (also an `answer` with `back`) nor the member's `rebased` line changes it: merging main in is a repair, not a
- * round of building, and a member still building may get one. Not blockerDone, which counts a `rebased` line as done.
+ * round of building, and a member still building may get one. blockerDone also waits for pending conflicts.
  */
 export function isBuilt(t, inbox = readInboxes()) {
   const since = Date.parse(t.at ?? "") || 0;
@@ -237,10 +237,9 @@ export function freeMembers({ size = poolSize(poolSource(), () => {}), board = r
     if (w.startsWith(IN_REVIEW) && !why(name, { review: false })) w = "";
     if (w) { busy.push([name, w]); continue; }
     free.push(name);
-    // its last own report, past the PM's plain answers and the harness's notes (as pool.mjs lastKind reads it)
-    const last = [...((inbox ??= readInboxes())[name] ?? [])].reverse().find(l => !((l.kind === "answer" && !l.back) || (l.kind === "progress" && /^harness: /.test(l.text ?? ""))));
+    const last = handoffs((inbox ??= readInboxes())[name] ?? []).finished;
     const at = Date.parse(last?.at ?? "");
-    if ((last?.kind === "done" || last?.kind === "rebased") && Number.isFinite(at)) since[name] = at;
+    if (Number.isFinite(at)) since[name] = at;
   }
   return { size, free, busy, since };
 }
@@ -419,8 +418,8 @@ export function mainMergeTimes() {
  * Whether card `code`, which a hold waits for, is done (T125, T435), or null while it isn't:
  *   { code, state: "closed" | "merged" | "done", at (ms, or NaN when not known), end?, branch, who }
  * "closed" and "merged": its taken card is closed or finished, or a merge on main names it (`finished`, T131). "done":
- * its member reported it done, a done or rebased line in their inbox led by its code (or led by none, on its branch), with no send-back after it (an
- * answer with `back`: `reply --back`, or a rebase notice) and not older than the card's take (a reused code's old line
+ * its member reported it done, a done line in their inbox led by its code (or led by none, on its branch), with no send-back after it (an
+ * answer with `back`: `reply --back`, or an unresolved rebase notice) and not older than the card's take (a reused code's old line
  * isn't this card's). That line, not the PM's `ringmaster done` (which marks the taken card finished), is the member's
  * done. `at` is the done line's time when there is one, else when it was finished, closed or merged; `branch` is the
  * done line's own (report.sh records it), else the member's worktree's (`branchOf(who)`). `end` (merged or closed only):
@@ -431,14 +430,11 @@ export function blockerDone(code, { taken = [], finished = new Set(), inbox = {}
   const since = Date.parse(card?.at ?? "") || 0;
   let line = null;
   for (const [who, box] of Object.entries(inbox)) {
-    // led by its code; or led by none, on a branch named for it (report.sh records the branch: another project's T250 round 4
-    // done read "Round 4: …" on feature/t250-ending-music). A line led by another code is that card's, whatever its branch
-    const led = (l) => { const lead = leadingCodes(l.text); return lead.length ? lead.includes(code) : !!l.branch && branchCodes(l.branch).includes(code); };
-    const i = box.findLastIndex(l => (l.kind === "done" || l.kind === "rebased") && led(l));
-    if (i < 0 || box.slice(i + 1).some(l => l.kind === "answer" && l.back === true)) continue;
-    const at = Date.parse(box[i].at) || 0;
-    if (at < since || (line && line.at >= at)) continue;
-    const branch = box.slice(0, i + 1).findLast(l => l.kind === "done" && l.branch && led(l))?.branch || branchOf(who) || "";
+    const h = handoffs(box).cards.get(code);
+    if (!h?.ready || (Date.parse(h.done.at) || 0) < since) continue;
+    const at = Date.parse(h.ready.at) || 0;
+    if (line && line.at >= at) continue;
+    const branch = h.done.branch || branchOf(who) || "";
     line = { at, branch, who };
   }
   if (card?.closed) { const end = Date.parse(card.closed.at); return { code, state: "closed", at: line?.at ?? end, end, branch: "", who: "" }; }

@@ -2,7 +2,7 @@
 // moves between To do and Queued, and the item dialog. Layouts only arrange these; the cards are ly1/faces.tsx.
 import { StatusCardDialog, type SortableMove } from '@levain/ui-react';
 import { useMemo, useState } from 'react';
-import type { BoardAction, BoardQuestion, BoardState, Decision, Effort, Live, OptionPick, Person, Todo } from '../../core/types';
+import type { BoardAction, BoardQuestion, BoardState, Decision, Effort, FeaturePick, Live, OptionPick, Person, Todo } from '../../core/types';
 import { DEMO, type Board } from './api';
 import { GoneNote, ItemBody, itemMarkers, KIND, LOOK_WIDTH, PairDialog, type Item, type Slot } from './items';
 import { followSlot, held, slotGone } from './gone';
@@ -187,7 +187,8 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   /** A question for the PM (T49): it answers in Your work, without acting. */
   const ask = (text: string, images: string[] = []) => act({ kind: 'question', text, ...(images.length ? { images } : {}) });
   /** New brainstorm (T339): a thread that is an Active idea (T535), kept going in its chat. */
-  const brainstorm = (text: string, images: string[] = []) => act({ kind: 'question', text, brainstorm: true, ...(images.length ? { images } : {}) });
+  const brainstorm = (text: string, images: string[] = [], featurePick?: Partial<FeaturePick>) => act({
+    kind: 'question', text, brainstorm: true, ...(featurePick ? { featurePick } : {}), ...(images.length ? { images } : {}) });
   /** Assess on an idea (T99): a question about it; the server builds the text and takes the idea's images. */
   const assess = (id: string) => act({ kind: 'question', about: id });
   /** An idea's latest assessment (T99), answered or not; an earlier one stays in the archive. */

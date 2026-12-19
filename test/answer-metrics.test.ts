@@ -31,26 +31,28 @@ describe("answer: the answered event (T179)", () => {
     expect(events()[0]).toMatchObject({ id: "D9", code: "T57", asked: null, merge: true, tag: "against", approved: false });
   });
 
-  it("Merge and Yes approve; an answer with no rec has no tag", () => {
+  it("an unlanded Merge emits no event; Yes on a choice still approves", () => {
     queue({ decide: [{ id: "D1", title: "Merge T1?", q: "q", branch: "feature/t1-a" }, { id: "D2", title: "Ship it?", q: "q" }] });
-    run("answer.mjs", "D1", "Merge, and tag it");
+    expect(run("answer.mjs", "D1", "Merge, and tag it").code).toBe(1);
     run("answer.mjs", "D2", "Yes");
-    expect(events().map(e => [e.id, e.merge, e.rec, e.tag, e.approved])).toEqual([["D1", true, null, null, true], ["D2", false, null, null, true]]);
+    expect(events().map(e => [e.id, e.merge, e.rec, e.tag, e.approved])).toEqual([["D2", false, null, null, true]]);
   });
 
-  it("a decide with a paired look is a merge, while the look is on the queue and (by its kind) after the look is answered", () => {
+  it("merge approvals stay pending by kind or paired branch, Hold still logs both as merges", () => {
     queue({ decide: [{ id: "D3", title: "T60 row", q: "q", kind: "feature" }, { id: "D4", title: "T61 row", q: "q" }], look: [{ id: "L4", what: "w", for: "D4", branch: "feature/t61-row" }] });
-    run("answer.mjs", "D3", "Merge");
-    run("answer.mjs", "D4", "Merge");
+    for (const id of ["D3", "D4"]) expect(run("answer.mjs", id, "Merge").code).toBe(1);
+    expect(events()).toEqual([]);
+    for (const id of ["D3", "D4"]) run("answer.mjs", id, "Hold");
     expect(events().map(e => [e.id, e.merge])).toEqual([["D3", true], ["D4", true]]);
   });
 
   it("a look: approved only on a bare Good; merge when it carries a branch", () => {
     queue({ look: [{ id: "L1", what: "w", branch: "feature/t70-a", asked: ASKED }, { id: "L2", what: "w", branch: "feature/t71-b" }, { id: "L3", what: "w" }] });
     write(data("decisions-answers.json"), { L1: "Good", L2: "Good, but the rim is off", L3: "Good" });
-    for (const id of ["L1", "L2", "L3"]) expect(run("answer.mjs", id).code).toBe(0);
+    expect(run("answer.mjs", "L1").code).toBe(1);
+    for (const id of ["L2", "L3"]) expect(run("answer.mjs", id).code).toBe(0);
     expect(events().map(e => [e.id, e.code, e.asked, e.merge, e.tag, e.approved])).toEqual([
-      ["L1", "T70", ASKED, true, null, true], ["L2", "T71", null, true, null, false], ["L3", null, null, false, null, true]]);
+      ["L2", "T71", null, true, null, false], ["L3", null, null, false, null, true]]);
   });
 
   it("a run item: no approved", () => {
@@ -109,8 +111,8 @@ describe("asked: stamped when an item goes on the queue (T179)", () => {
     expect(r.code, r.out).toBe(0);
     const asked = read(data("decisions.json")).look[0].asked;
     expect(near(asked)).toBe(true);
-    run("answer.mjs", "L1", "Good");
-    expect(events()[0]).toMatchObject({ id: "L1", asked, merge: true, approved: true });
+    run("answer.mjs", "L1", "Needs work");
+    expect(events()[0]).toMatchObject({ id: "L1", asked, merge: true, approved: false });
   });
 });
 
@@ -119,21 +121,21 @@ describe("answer: the answered time is the designer's board answer (T605)", () =
   const bell = (file: string, ...lines: object[]) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, lines.map(l => JSON.stringify({ v: 1, ...l }) + "\n").join("")); };
   const near = (iso: string) => Math.abs(Date.parse(iso) - Date.now()) < 60_000;
 
-  it("an answer given on the board, cleared minutes later (the landing): answered is the board's time, cleared is now", () => {
+  it("an answer given on the board, cleared minutes later: answered is the board's time, cleared is now", () => {
     const given = ago(40);
     queue({ decide: [{ id: "D-T80m", title: "Merge T80?", q: "q", rec: "Merge", options: ["Merge", "Hold"], branch: "feature/t80-x", asked: ago(60) }] });
-    write(data("decisions-answers.json"), { "D-T80m": "Merge" });
+    write(data("decisions-answers.json"), { "D-T80m": "Hold" });
     // an older line with other words, and one for another id, don't count; the newest with these words does
-    bell(data("bell.jsonl"), { kind: "answer", id: "D-T80m", text: "Hold", at: ago(50) }, { kind: "answer", id: "D-T80m", text: "Merge", at: given }, { kind: "answer", id: "D-T81m", text: "Merge", at: ago(5) });
+    bell(data("bell.jsonl"), { kind: "answer", id: "D-T80m", text: "Merge", at: ago(50) }, { kind: "answer", id: "D-T80m", text: "Hold", at: given }, { kind: "answer", id: "D-T81m", text: "Hold", at: ago(5) });
     expect(run("answer.mjs", "D-T80m").code).toBe(0);
     const [e] = events();
-    expect(e).toMatchObject({ id: "D-T80m", answered: given, merge: true, approved: true });
+    expect(e).toMatchObject({ id: "D-T80m", answered: given, merge: true, approved: false });
     expect(near(e.cleared)).toBe(true);
   });
 
   it("reads the state folder's bell too (a project the machine doesn't register)", () => {
     const given = ago(12);
-    queue({ look: [{ id: "L-T82", what: "w", branch: "feature/t82-y" }] });
+    queue({ look: [{ id: "L-T82", what: "w" }] });
     write(data("decisions-answers.json"), { "L-T82": "Good" });
     bell(path.join(state, "bell.jsonl"), { kind: "answer", id: "L-T82", text: "Good", at: given });
     run("answer.mjs", "L-T82");

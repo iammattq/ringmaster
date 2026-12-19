@@ -79,8 +79,8 @@ export function workerStatuses(size, live, { sessions = {}, progress = {}, inRev
     if (wait?.kind === "question" || wait?.kind === "blocked") {
       return row("blocked", (wait.to === "you" ? "Designer" : "PM") + " · " + wait.text);
     }
-    const reviewing = code && inReview.some(c => c.id === code);
-    const done = ["done", "rebased"].includes(line?.kind) || workers[code]?.action === "Ready for review";
+    const reviewing = code && !building(code) && inReview.some(c => c.id === code);
+    const done = line?.kind === "done" || workers[code]?.action === "Ready for review";
     if (reviewing && (stages[code]?.stage !== "you" || done)) return row("in review");
     if (wait?.kind === "you") return row("blocked", "Designer · " + wait.text);
     const action = workers[code]?.action;

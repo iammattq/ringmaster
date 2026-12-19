@@ -28,7 +28,8 @@ describe("the repeat kind and its cap", () => {
     expect(pcShare({ kind: "job", slots: 4, project: "p", limits }).locks.cap).toBe(4);
     expect(pcShare({ kind: "repeat", slots: 2, project: "p", limits: { suite: 5, repeat: 1 } }).shareThreads).toBe(2);
     const s = remoteScript({ cwdRel: "", cmd: ["sh", "-c", "x"], env: { HEAVY_MACHINE: "pc" }, out: null, r: "p", ...pcShare({ kind: "repeat", slots: 10, project: "p", limits }) });
-    expect(s).toContain("w=$(( $(nproc) / 3 )); export TEST_WORKERS=");
+    expect(s).toContain("div=${active_suites:-3};");
+    expect(s).toContain("export TEST_WORKERS=");
     expect(s).toMatch(/echo '?repeat'? > "\$d\/\$slot\.kind"/);
   });
 });

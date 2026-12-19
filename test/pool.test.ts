@@ -155,6 +155,25 @@ describe("ringmaster team pick", () => {
     expect(pool("pick").stdout.trim()).toBe("eng1");
   });
 
+  it("keeps an unfinished assignment busy through repeated updates to main (T751)", () => {
+    config({ pool: 1 });
+    board([{ who: "eng1", now: "T8 current task" }]);
+    const free = () => pool("pick").stdout.trim() === "eng1";
+    const report = (kind: string, extra = {}) => inbox("eng1", kind, 0, { text: "T8", ...extra });
+    inbox("eng1", "done", 0, { text: "T7", branch: "fix/t7-old" });
+    report("progress");
+    report("rebased");
+    expect(free()).toBe(false);
+    report("done", { branch: "fix/t8-new" });
+    report("answer", { back: true });
+    report("answer", { back: true, notice: "rebase" });
+    report("rebased");
+    report("rebased");
+    expect(free()).toBe(false);
+    report("done", { branch: "fix/t8-new" });
+    expect(free()).toBe(true);
+  });
+
   it("reads the member's own last report: a PM answer or a harness line after done keeps it done; a send-back or new work doesn't (T166)", () => {
     config({ pool: 1 });
     board([{ who: "eng1", now: "T8 old task" }]);

@@ -117,9 +117,9 @@ describe("no passed-PR alarm for work back with its member (T428 part 6)", () =>
     expect(stuckPrItems(prs, q, min(40), { backAt: { [BR]: min(-1) } })).toHaveLength(1);
   });
 
-  it("sentBackBranches: a send-back after the latest done, with no done or rebase since", () => {
+  it("sentBackBranches: a send-back after the latest done, with no done since", () => {
     const done = (branch: string) => ({ kind: "done", branch }), back = { kind: "answer", back: true }, answer = { kind: "answer" };
-    expect([...sentBackBranches({ eng1: [done("a"), back], eng2: [done("b"), back, done("b")], eng3: [done("c"), answer], eng4: [back], eng5: [done("e"), back, { kind: "rebased" }] })]).toEqual(["a"]);
+    expect([...sentBackBranches({ eng1: [done("a"), back], eng2: [done("b"), back, done("b")], eng3: [done("c"), answer], eng4: [back], eng5: [done("e"), back, { kind: "rebased" }] })]).toEqual(["a", "e"]);
   });
 
   it("backTimes: each branch's latest send-back from the metrics events", () => {

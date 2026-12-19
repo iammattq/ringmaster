@@ -217,6 +217,11 @@ describe("the PR's check: touched tests, not the whole suite (T515)", () => {
     // a script with a leading env setting can't take files after `pnpm exec`: no runner, said
     expect(prCheck(["a.test.ts"], { config: { suite: "pnpm test:all" }, scripts: { "test:all": "TEST_ALL=1 vitest run" } }))
       .toEqual({ cmd: "", words: `1 touched test file not run (no runner for touched tests: set "touchedTests" in the config; the landing queue runs the whole suite)` });
+    // prTestsCmd: project-supplied dependency-graph selector (e.g. tools/test-changed.mjs or vitest --changed) with {base}
+    expect(prCheck([], { config: { fastChecks: "pnpm typecheck", prTestsCmd: "pnpm test:changed {base}" }, base: "abc1234" }))
+      .toEqual({ cmd: "pnpm typecheck && pnpm test:changed abc1234", words: "the fast checks and the changed tests" });
+    expect(prCheck([], { config: { prTestsCmd: "pnpm exec vitest run --changed {base} --passWithNoTests" } }))
+      .toEqual({ cmd: "pnpm exec vitest run --changed main --passWithNoTests", words: "the changed tests" });
   });
 
   it("prCheck: a change to a file every test leans on (package.json, a lockfile, the vitest config) still runs no whole suite (T517)", () => {

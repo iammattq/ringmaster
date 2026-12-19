@@ -157,6 +157,22 @@ describe("T566: the board server takes a task's model only with the page's key",
   });
 });
 
+describe("T763: an answer's bell line says designer only with the page's key", () => {
+  it("a scripted POST writes an answer line without designer; the page's own request stamps designer: true", async () => {
+    put(data("decisions.json"), { decide: [{ id: "D1", title: "T1 reviewer?" }, { id: "D2", title: "T1 look?" }, { id: "D3", title: "T1 x?" }], look: [], run: [] });
+    expect((await post({ kind: "answer", id: "D1", text: "Claude" })).status).toBe(200);
+    const page = await live();
+    try {
+      expect((await post({ kind: "answer", id: "D2", text: "Claude" }, { "x-board-key": page.key })).status).toBe(200);
+      expect((await post({ kind: "answers", answers: [{ id: "D3", text: "Codex" }] }, { "x-board-key": page.key })).status).toBe(200);
+    } finally { page.close(); }
+    const lines = fs.readFileSync(data("bell.jsonl"), "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l));
+    expect(lines.find(l => l.id === "D1")).not.toHaveProperty("designer");
+    expect(lines.find(l => l.id === "D2")).toMatchObject({ kind: "answer", designer: true });
+    expect(lines.find(l => l.id === "D3")).toMatchObject({ kind: "answer", designer: true });
+  });
+});
+
 describe("T566: apply itself takes a model only as the designer's", () => {
   it("a direct apply (no designer) refuses a model; the server's designer pick takes it", () => {
     expect(apply(repo, { kind: "task", text: "x", model: "fable" })).toBe(FABLE_ON_BOARD);

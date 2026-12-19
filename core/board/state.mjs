@@ -23,7 +23,7 @@ import { ideasOf } from "./ideas.mjs";
 import { readBoard } from "./normalize.mjs";
 import { liveSessions } from "../sessions.mjs";
 import { pmVitals } from "./pm.mjs";
-import { detectHarnesses, pmConfigOf, workerHarnessOf } from "../pm-config.mjs";
+import { detectHarnesses, featureDefault, pmConfigOf, workerHarnessOf } from "../pm-config.mjs";
 import { pmLogFile, readPmLog } from "../pm-log.mjs";
 import { questionsFor, settleIdeas } from "./questions.mjs";
 import { bell, isViewed, pruneViewed, viewedFile } from "./actions.mjs";
@@ -341,6 +341,11 @@ export function readState(root, { readOnly = false } = {}) {
   const ideas = withIdeaNotes(p, ideasOf({ questions, todo, next, taken, unqueued: readJson(`${p.data}/unqueued.json`, []), ...studies, queue, answers, progress, completed, releases, marks: readJson(`${p.data}/ideas.json`, {}) }));
   const workers = workersFor(progress, sessions, watch, code => readJson(`${stateFor(p.name)}/codex/activity/${code}.json`, null));
   const slots = poolSlots(p, pool, { sessions, progress, inReview: ideas.inReview, people: work.people, inbox: lines, watch, open, waiting, workers });
+  const pm = pmVitals(p), pmConfig = pmConfigOf(p.data, machine());
+  // An unreadable CLI config must not take down the board. A send will
+  // repeat resolution and surface the error without starting a chat.
+  let featurePick;
+  try { featurePick = featureDefault(pm, pmConfig); } catch {}
   // one card per code (T127): started cards go to In progress, the PM's line drops what a card there shows
   return oneCard({
     project: { name: p.name, root: p.project },
@@ -383,8 +388,7 @@ export function readState(root, { readOnly = false } = {}) {
     doorbell: doorbellStatus(stateFor(p.name), HARNESS),
     completed,
     releases: warning ? { ...releases, warning } : releases,
-    pm: pmVitals(p),
-    pmConfig: pmConfigOf(p.data, machine()),
+    pm, pmConfig, featureDefault: featurePick,
     harnesses: detectHarnesses(),
     pmLog: readPmLog(pmLogFile(p.data)),
     progress,

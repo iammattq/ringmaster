@@ -22,6 +22,7 @@ import type { BoardQuestion, BoardReview, Idea, IdeaEvent, IdeaOpen } from '../.
 import { lastOf } from '../../apply.mjs';
 import { watchKeyboard } from '../../dialog';
 import { useDraft } from '../../update';
+import { modelLabel } from '../modelLabel';
 import { kindWord } from '../pageTitle';
 import { jobRows, PickMark, type JobRow } from '../QuestionActions';
 import { atNewest, boxScroller, Jumps, messagesOf, ResponseInput, actsOf, ThreadList, useFollow, type Message, type Scroller } from '../QuestionThread';
@@ -51,10 +52,10 @@ export function chatLines(i: Idea, questions: BoardQuestion[]): ChatLine[] {
   return timed.map((x, n) => ({ ...x, n })).sort((a, b) => a.key.localeCompare(b.key) || a.n - b.n).map(x => x.l);
 }
 
-/** Who answers a Brainstorm (core/asker.mjs: on Opus). */
+// New in Features and older brainstorms have no saved choice.
 export const ANSWERER = 'Opus';
-/** Who answers a thread: a Brainstorm on Opus, a question the designer asked (T639) on Sonnet (core/asker.mjs). */
-export const answererOf = (q?: BoardQuestion) => (q && !q.brainstorm ? 'Sonnet' : ANSWERER);
+export const answererOf = (q?: BoardQuestion) =>
+  q?.featurePick ? modelLabel(q.featurePick) : q && !q.brainstorm ? 'Sonnet' : ANSWERER;
 
 /** The thread an idea's chat is: a Brainstorm's, or a question's the designer asked (T639); a note and a study have none. */
 export const threadOf = (i: Idea, questions: BoardQuestion[]) =>
@@ -68,8 +69,8 @@ export const madeInto = (q: BoardQuestion) => (q.brainstorm ? undefined : q.task
 const reviewEnd = (r: BoardReview) => (r.answer?.stopped === 'cap' ? ` · stopped at its $${Number.isInteger(r.cap) ? r.cap : r.cap.toFixed(2)} cap` : r.answer?.stopped === 'time' ? ' · stopped at its time limit' : '');
 
 /**
- * The pane's thread, oldest first: the Brainstorm's messages as QuestionThread has them (both sides named: "You",
- * "Opus"), with the idea's events placed among them by time (an event after the turn of the same moment; a turn still
+ * The pane's thread, oldest first: the Brainstorm's messages as QuestionThread has them (both sides named: "You"
+ * and the thread's model), with the idea's events placed among them by time (an event after the turn of the same moment; a turn still
  * waiting stays last). Nothing is said twice: a review that is back and a concept that is saved are their event (Open
  * shows them); a review still running, one that never came back, and a concept draft not saved yet stay as
  * QuestionThread draws them, and their "started" events are left out. An idea with no Brainstorm (a note, a study) is

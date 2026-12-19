@@ -73,9 +73,81 @@ describe("(A) ringmaster answer refuses a queued card's items", () => {
     expect(read(data("decisions-answers.json"))).toEqual({ "L-T50": "Good" });
   });
 
-  it("an item of a card not in the queue still clears", () => {
+  it("only verified landing clears a live pair, its images and park, exactly once", () => {
+    const id = DECIDE.id, args = [BRANCH, id, "--feature", "--expect", "Merge", "--look-expect", "Good"];
+    const answers = { [id]: "Merge", L1: "Good" };
+    write(data("decisions.json"), { decide: [{ ...DECIDE, head: head() }], look: [{ id: "L1", for: id, what: "Dock", branch: BRANCH, verifiedAt: head() }], run: [] });
+    write(data("decisions-answers.json"), answers);
+    write(data("decisions-answer-images.json"), { L1: ["/pic.png"] });
+    write(state + "/parked-answers.json", { [id]: { text: "Merge" } });
+    write(data("bell.jsonl"), JSON.stringify({ v: 1, kind: "answer", id, text: "Merge", at: QUEUED }) + "\n");
+    hold(id, args, answers);
+    expect(run("merge.mjs", [...args, "--landed", head("main")]).code).not.toBe(0);
+    expect(before().a).toEqual(answers);
+    git("merge", "-q", "--no-ff", "-m", "Merge t50-dock", BRANCH);
+    const landed = () => run("merge.mjs", [...args, "--landed", head("main")]);
+    const r = landed();
+    expect(r.code, r.err + r.out).toBe(0);
+    expect(before()).toEqual({ q: { decide: [], look: [], run: [] }, a: {} });
+    expect(read(data("decisions-answer-images.json"))).toEqual({});
+    expect(read(state + "/parked-answers.json")).toEqual({});
+    expect(fs.readFileSync(data("decided.md"), "utf8")).toContain("Good · Images: /pic.png");
+    expect(landed().code).not.toBe(0);
+    expect(events().find(e => e.kind === "answered" && e.id === id)?.answered).toBe(QUEUED);
+    expect(events().filter(e => e.kind === "answered").map(e => [e.id, e.approved])).toEqual([["L1", true], [id, true]]);
+  });
+
+  it.each(["Merge with notes", "Hold"])("preserves a late %s and verifies recovery on the original landing commit", current => {
+    const id = DECIDE.id;
+    const args = [BRANCH, id, "--feature", "--expect", "Merge"];
+    write(data("decisions.json"), { decide: [{ ...DECIDE, head: head() }], look: [], run: [] });
+    write(data("decisions-answers.json"), { [id]: "Merge" });
+    write(data("attachments/new.png"), "fixture");
+    hold(id, args, { [id]: "Merge" });
+    git("merge", "-q", "--no-ff", "-m", "Merge t50-dock", BRANCH);
+    const at = head("main"), original = [...args, "--landed", at];
+    // merge's progress callback runs after verification and before the clear.
+    const late = { kind: "answer", id, text: current, images: ["attachments/new.png"] };
+    const raced = spawnSync("node", ["--input-type=module", "-e", `
+      import { merge } from "${CORE}/merge.mjs";
+      import { apply } from "${CORE}/board/actions.mjs";
+      merge(${JSON.stringify(original)}, line => {
+        if (line.startsWith("merge:")) {
+          const error = apply(process.cwd(), ${JSON.stringify(late)});
+          if (error) throw new Error(error);
+        }
+      });
+    `], { env: env({ RINGMASTER_MERGE_NO_SYNC: "1" }), cwd: repo, encoding: "utf8" });
+    expect(raced.status).toBe(1);
+    expect(raced.stderr).toContain("changed during the merge");
+    expect(raced.stderr).toContain(`retry --landed ${at}`);
+    expect(read(state + "/held-merges.json")).toEqual([]);
+    expect(run("merge.mjs", original).err).toContain("is now");
+    const retry = [BRANCH, id, "--feature", "--expect", current, "--landed", at];
+    expect(run("merge.mjs", retry, PM).err).toContain("runner's alone");
+    expect(before().a).toEqual({ [id]: current });
+    expect(read(data("decisions-answer-images.json"))[id]).toEqual([data("attachments/new.png")]);
+    expect(events().filter(e => e.kind === "answered")).toEqual([]);
+    if (current === "Hold") {
+      expect(run("merge.mjs", retry).err).toContain("doesn't approve");
+      expect(before().a).toEqual({ [id]: current });
+      expect(run("answer.mjs", [id, "--expect", current], PM).code).toBe(0);
+    } else {
+      expect(run("answer.mjs", [id], PM).code).toBe(1);
+      const recovered = run("merge.mjs", retry);
+      expect(recovered.code, recovered.err).toBe(0);
+      expect(read(data("team-status.json")).done).toHaveLength(1);
+    }
+    expect(head("main")).toBe(at);
+    expect(before().a).toEqual({});
+    expect(read(data("decisions-answer-images.json"))).toEqual({});
+    expect(fs.readFileSync(data("decided.md"), "utf8")).toContain(current + " · Images: " + data("attachments/new.png"));
+    expect(events().filter(e => e.kind === "answered")).toEqual([expect.objectContaining({ id, approved: current !== "Hold" })]);
+  });
+
+  it("a Hold outside the landing queue still clears", () => {
     write(data("decisions.json"), { decide: [DECIDE], look: [], run: [] });
-    write(data("decisions-answers.json"), { "D-T50m": "Merge" });
+    write(data("decisions-answers.json"), { "D-T50m": "Hold" });
     hold("D-T51m", ["feature/t51-other", "D-T51m", "--expect", "Merge"], { "D-T51m": "Merge" }, { branch: "feature/t51-other" });
     const r = run("answer.mjs", ["D-T50m"], PM);
     expect(r.code, r.err).toBe(0);

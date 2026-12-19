@@ -226,3 +226,32 @@ describe("pruneDead (T269: signal 0, not /proc)", () => {
     expect(runs().map(x => x.id)).toEqual(["R1", `P-eng7-${process.pid}`]);
   });
 });
+
+it("keeps polling through lock contention and consumes the latest answer once the writer releases", async () => {
+  // The wrapper signals a real timeout so we can release without racing a sleep.
+  const bin = dir + "/bin", timedOut = dir + "/timed-out";
+  put(bin + "/flock", `#!/bin/sh
+PATH="${process.env.PATH}"
+flock "$@"
+rc=$?
+if [ "$rc" = 1 ]; then touch "${timedOut}"; fi
+exit "$rc"
+`);
+  fs.chmodSync(bin + "/flock", 0o755);
+  const h = hook(input(), { PATH: bin + ":" + process.env.PATH, RINGMASTER_PERMISSION_TIMEOUT_S: "10" });
+  await until(() => runs().length === 2);
+  const id = runs()[1].id;
+  const fd = fs.openSync(data("."), "r");
+  try {
+    expect(spawnSync("flock", ["-n", "3"], { stdio: ["ignore", "ignore", "ignore", fd] }).status).toBe(0);
+    put(data("decisions-answers.json"), { D9: "yes", [id]: "Allow" });
+    await until(() => fs.existsSync(timedOut));
+    expect(h.child.exitCode).toBeNull();
+    expect(read(data("decisions-answers.json"))[id]).toBe("Allow");
+    put(data("decisions-answers.json"), { D9: "yes", [id]: "Deny" });
+  } finally { fs.closeSync(fd); }
+  const r = await h.done;
+  expect(decision(r.out).decision.behavior).toBe("deny");
+  expect(runs().map(x => x.id)).toEqual(["R1"]);
+  expect(read(data("decisions-answers.json"))).toEqual({ D9: "yes" });
+}, 15000);

@@ -16,9 +16,9 @@ import { draftKey } from "../core/board/reload.mjs";
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 let host: HTMLDivElement, root: Root;
 let went = true;
-const calls: { kind: string; text: string; images: string[] }[] = [];
+const calls: { kind: string; text: string; images: string[]; pick?: Any }[] = [];
 const picked: string[] = [];
-const m = { brainstorm: async (text: string, images: string[] = []) => { calls.push({ kind: "brainstorm", text, images }); return went; } };
+const m = { brainstorm: async (text: string, images: string[] = [], pick?: Any) => { calls.push({ kind: "brainstorm", text, images, pick }); return went; } };
 const nothing = async () => true;
 const OLD = { id: "Q1", from: "brainstorm", state: "active", title: "old one" };
 const base = { ideas: [OLD], questions: [{ id: "Q1", text: "old one", brainstorm: true }] };
@@ -29,7 +29,7 @@ const withNew = (text: string) => ({
 });
 const draw = (state: Any, project = "sample-app") => act(async () => {
   const value = { state, m, pickIdea: (id: string) => picked.push(id) } as unknown as ShapeValue;
-  root.render(createElement(ShapeContext.Provider, { value }, createElement(AddMenu, { project, addTask: nothing, ask: nothing })));
+  root.render(createElement(ShapeContext.Provider, { value }, createElement(AddMenu, { project, addTask: nothing, ask: nothing, pm: state.pm, pmConfig: state.pmConfig, workerHarness: state.workerHarness, harnesses: state.harnesses })));
 });
 
 const menu = () => host.querySelector<HTMLElement>("[data-fab-menu]")!;
@@ -66,16 +66,77 @@ afterEach(async () => {
 });
 
 describe("the + window's Feature tab (T643)", () => {
-  it("Feature · Task · Ask; Feature's box, its line on where it goes, no model pick, images only", async () => {
+  it("Feature · Task · Ask; Feature's box, its line on where it goes, PM model pick, images only", async () => {
     await open();
     expect([...host.querySelectorAll("[data-add-tabs] [role=radio]")].map(r => r.textContent)).toEqual(["Feature", "Task", "Ask"]);
     await tab("Feature");
     expect(shown()).toEqual(["feature"]);
     expect(form().textContent).toContain("It starts a chat with the PM about a possible feature, in Features.");
     expect(NOTE.feature).toBe("It starts a chat with the PM about a possible feature, in Features.");
-    expect(form().querySelector("[data-task-pick-trigger]")).toBeNull();
+    expect(form().querySelector("[data-feature-pick-trigger]")!.textContent).toBe("PM · Claude · Default");
     expect(form().textContent).toContain("Add image");
     expect(form().textContent).not.toContain("video");
+  });
+
+  it("follows a Codex PM independently of Task, keeps an override on failure and clears only Feature on success", async () => {
+    const project = "choices";
+    const task = draftKey(project, "add-task-pick"), feature = draftKey(project, "add-feature-pick");
+    localStorage.setItem(task, JSON.stringify({ agent: "claude", model: "opus" }));
+    await draw({ ...base, pmConfig: { harness: "codex", model: "gpt-6.3-astra", effort: "high" }, workerHarness: "claude" }, project);
+    await open(); await tab("Feature");
+    const picker = () => form().querySelector<HTMLButtonElement>("[data-feature-pick-trigger]")!;
+    expect(picker().textContent).toBe("PM · Codex · Astra 6.3 · High");
+    await press(picker());
+    await press(document.querySelector<HTMLElement>('[data-pick-model="sonnet"]')!);
+    await press(document.querySelector<HTMLElement>('[data-pick-effort="low"]')!);
+    await press(picker());
+    await tab("Task");
+    expect(host.querySelector("[data-task-pick-trigger]")!.textContent).toBe("Opus");
+    await tab("Ask");
+    expect(host.querySelector('[data-add-form="question"] [data-task-pick]')).toBeNull();
+    await tab("Feature");
+    expect(picker().textContent).toBe("Sonnet · Low");
+    await type(box("add-feature"), "keep this");
+    went = false;
+    await press(sendButton());
+    await open();
+    expect(picker().textContent).toBe("Sonnet · Low");
+    expect(localStorage.getItem(feature)).toContain("sonnet");
+    went = true;
+    await press(sendButton());
+    expect(calls.at(-1)?.pick).toEqual({ agent: "claude", model: "sonnet", effort: "low" });
+    expect(localStorage.getItem(feature)).toBeNull();
+    expect(localStorage.getItem(task)).toContain("opus");
+    await open();
+    expect(picker().textContent).toContain("PM · Codex");
+  });
+
+  it("shows the server's resolved CLI defaults without turning them into an override or changing Task", async () => {
+    await draw({ ...base, pmConfig: { harness: "codex" }, workerHarness: "claude",
+      featureDefault: { agent: "codex", model: "gpt-6.3-astra", effort: "xhigh" } });
+    await open();
+    expect(host.querySelector("[data-task-pick-trigger]")!.textContent).toBe("Claude · Default");
+    await tab("Feature");
+    expect(form().querySelector("[data-feature-pick-trigger]")!.textContent).toBe("PM · Codex · Astra 6.3 · XHigh");
+    await type(box("add-feature"), "inherit");
+    await press(sendButton());
+    expect(calls.at(-1)?.pick).toEqual({});
+  });
+
+  it("a live Gemini PM does not inherit Claude settings or submit until a supported model is selected", async () => {
+    await draw({ ...base, pm: { harness: "agy" }, pmConfig: { harness: "claude", model: "opus" } });
+    await open(); await tab("Feature");
+    expect(form().textContent).toContain("read-only access");
+    await type(box("add-feature"), "try");
+    await press(sendButton());
+    expect(calls).toHaveLength(0);
+    const picker = form().querySelector<HTMLButtonElement>("[data-feature-pick-trigger]")!;
+    await press(picker);
+    expect(document.querySelector<HTMLButtonElement>('[data-pick-model="gemini-4-neon"]')!.disabled).toBe(true);
+    await press(document.querySelector<HTMLElement>('[data-pick-model="gpt-6.3-astra"]')!);
+    await press(picker);
+    await press(sendButton());
+    expect(calls.at(-1)?.pick).toEqual({ agent: "codex", model: "gpt-6.3-astra", effort: "medium" });
   });
 
   it("send: one brainstorm with the words and images; it closes; the draft goes", async () => {
@@ -84,7 +145,7 @@ describe("the + window's Feature tab (T643)", () => {
     await open(); await tab("Feature");
     await type(box("add-feature"), "  dark mode for the metrics page  ");
     await press(sendButton());
-    expect(calls).toEqual([{ kind: "brainstorm", text: "dark mode for the metrics page", images: [IMG] }]);
+    expect(calls).toEqual([{ kind: "brainstorm", text: "dark mode for the metrics page", images: [IMG], pick: {} }]);
     expect(menu().dataset.open).toBe("false");
     expect(localStorage.getItem(draftKey("p3", "add-feature"))).toBeNull();
     expect(localStorage.getItem(draftKey("p3", "add-feature-images"))).toBeNull();

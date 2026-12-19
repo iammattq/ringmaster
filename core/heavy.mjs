@@ -824,19 +824,20 @@ export function slotLockLines({ kind = "suite", slots = 1, cap = slots, dir = pc
     'waiting() { local w p; for w in "$d"/suitewait-*; do [ -e "$w" ] && [ "$w" != "$d/suitewait-$$" ] || continue; { exec {p}<"$w"; } 2>/dev/null || continue; if flock -n $p; then exec {p}>&-; if [ -n "$(find "$w" -mmin +1 2>/dev/null)" ]; then rm -f "$w"; fi; continue; fi; exec {p}>&-; if [ "$(cat "$w" 2>/dev/null)" != "$proj" ]; then cat "$w"; return 0; fi; done; return 1; }',
   ] : [];
   return [...lines, ...shareLines,
-    "slot=; said=",
+    "slot=; said=; active_suites=",
     "while :; do",
     '  why="a bench is next: $(gatewho)"',
     "  if flock -w 2 $gate; then",
     '    exec {p}>"$d/next.lock"',
     "    if ! flock -n $p; then why=\"a bench is waiting for the pc\"; exec {p}>&-",
     "    else exec {p}>&-; reap",
-    "      used=0; ours=0; free=",
+    "      used=0; ours=0; suites=0; free=",
     `      for ((i = 0; i < ${slots}; i++)); do`,
     '        exec {p}>"$d/$i.lock"',
     '        if flock -n $p; then [ -n "$free" ] || free=$i',
     '        else k=suite; if [ -f "$d/$i.kind" ] && ! [ "$d/$i.who" -nt "$d/$i.kind" ]; then k=$(cat "$d/$i.kind" 2>/dev/null || echo suite); fi',
     `          if [ "$k" = ${q(kind)} ]; then used=$((used + 1)); fi`,
+    '          if [ "$k" = suite ] || [ "$k" = files ] || [ "$k" = repeat ]; then suites=$((suites + 1)); fi',
     ...(share ? ['          if [ "$k" = suite ] && [ -f "$d/$i.proj" ] && ! [ "$d/$i.who" -nt "$d/$i.proj" ] && [ "$(cat "$d/$i.proj" 2>/dev/null)" = "$proj" ]; then ours=$((ours + 1)); fi'] : []),
     "        fi",
     "        exec {p}>&-",
@@ -844,7 +845,7 @@ export function slotLockLines({ kind = "suite", slots = 1, cap = slots, dir = pc
     `      if [ -z "$free" ]; then why="every pc slot is busy: $(busy)"`,
     `      elif [ $used -ge ${cap} ]; then why="${cap} ${kind} jobs already run on the pc (its cap): $(busy)"`,
     ...(share ? [`      elif [ $ours -ge ${cap - 1} ] && o=$(waiting); then why="$proj has $ours of the pc's ${cap} suite places and $o's suite is waiting, so it goes first"`] : []),
-    `      else exec {lock}>"$d/$free.lock"; if flock -n $lock; then slot=$free; ${mark("$slot")}; else exec {lock}>&-; fi; fi`,
+    `      else exec {lock}>"$d/$free.lock"; if flock -n $lock; then slot=$free; active_suites=$((suites + 1)); ${mark("$slot")}; else exec {lock}>&-; fi; fi`,
     "    fi",
     "    flock -u $gate",
     "  fi",
@@ -1076,7 +1077,7 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
   lines.push(`cd ${q(cwdRel || ".")}`);
   lines.push(...loadWaitLines(locks.kind));
   lines.push("export " + Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" "));
-  if (shareThreads) lines.push(`w=$(( $(nproc) / ${shareThreads} )); export TEST_WORKERS=$(( w > 0 ? w : 1 ))`);
+  if (shareThreads) lines.push(`div=\${active_suites:-${shareThreads}}; if [ "$div" -gt ${shareThreads} ]; then div=${shareThreads}; fi; if [ "$div" -le 1 ]; then w=$(( ($(nproc) * 3) / 4 )); else w=$(( $(nproc) / div )); fi; export TEST_WORKERS=$(( w > 0 ? w : 1 ))`);
   lines.push(`echo ${q(JOB_START_MARK)} >&2`);
   lines.push(...runLines(cmd, limit, token));
   return lines.join("\n");

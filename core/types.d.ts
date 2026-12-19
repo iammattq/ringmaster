@@ -82,8 +82,10 @@ export type Question = { id: string; at: string; text: string; done?: string
    *  never shown; its reply becomes the idea (`idea` set on both), or `failed` when it can't. */ makeIdea?: string; failed?: string
   /** Make a task (T251): as `makeIdea`, its reply queued as a card in Queued (`task` set on both). */ makeTask?: string
   /** Make a study (T406): as `makeTask`, its reply queued as a research card that says it is a study (`study` set on both). */ makeStudy?: string; study?: string
-  /** A brainstorm (T339, D-T339): a thread on its own list, answered on Opus, kept until dismissed or archived; making an
+  /** A brainstorm (T339, D-T339): a thread on its own list, kept until dismissed or archived; making an
    *  idea or a task from it never archives it. */ brainstorm?: boolean
+  /** The + window's Feature choice, resolved when the thread starts. */
+  featurePick?: FeaturePick
   /** The ideas and tasks made from this answer of a brainstorm (T339; on the thread's question it answers, the first
    *  question for its own; a brainstorm sets no `idea` or `task`; T406: `studies` the same). */ ideas?: string[]; tasks?: string[]; studies?: string[]
   /** A brainstorm's Make turn (T339): the answered question in the thread it makes the card from. */ from?: string
@@ -233,6 +235,7 @@ export type PmHarness = 'claude' | 'agy' | 'codex'
 export type WorkerAgent = 'claude' | 'agy' | 'codex'
 /** Default worker harness setting (T414, T645, core/pm-config.mjs): 'pm' = match PM, or a worker agent. */
 export type WorkerHarness = 'pm' | WorkerAgent
+export type FeaturePick = { agent: WorkerAgent; model?: string; effort?: Effort }
 /** The configured PM harness, model, and effort (<data>/settings.json `pm`, else machine config `pm`, else claude). */
 export type PmConfig = { harness: PmHarness; model?: string; effort?: Effort }
 /** Which PM-capable harnesses are installed on this machine (core/pm-config.mjs). */
@@ -655,6 +658,8 @@ export type BoardState = {
   releases?: Releases
   /** The PM's vitals when the state was read (the pulse keeps them fresh); null when there is no PM to read. */
   pm: PmVitals | null
+  /** The PM choice for + → Feature, including CLI defaults known to the server. */
+  featureDefault?: FeaturePick
   /** The configured PM harness/model/effort (core/pm-config.mjs); absent from older servers. */
   pmConfig?: PmConfig
   /** Which PM-capable harnesses are installed on this machine (core/pm-config.mjs); absent from older servers. */
@@ -902,7 +907,7 @@ export type BoardAction =
   /** Your work items the designer has viewed (T252): face up a second, or opened; the switcher's blue mark skips them */
   | { kind: 'viewed'; ids: string[] }
   /** a question for the PM (T49), answered without acting */
-  | { kind: 'question'; text: string; /** paths UploadReply gave, up to 4 (T80) */ images?: string[]; /** New brainstorm (T339): a thread on the Brainstorms list */ brainstorm?: boolean }
+  | { kind: 'question'; text: string; /** paths UploadReply gave, up to 4 (T80) */ images?: string[]; /** New brainstorm (T339): a thread on the Brainstorms list */ brainstorm?: boolean; featurePick?: Partial<FeaturePick> }
   /** Assess (T99): a question asking for a feasibility read on To do idea `about`; the server builds its text and takes the idea's images */
   | { kind: 'question'; about: string }
   /** Respond (T105): a response in the thread of question `followUp` (any of its questions), once its last is answered */

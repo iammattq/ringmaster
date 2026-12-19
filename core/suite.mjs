@@ -36,8 +36,14 @@
 //   heavy's limit, heavy killed): nothing lands, no one is sent back; the check-in starts the runner again. A card
 //   unrun twice in a row at the same head, after the PC took the job (heavy's `taken`), rings the PM once (noteUnrun).
 // What it is doing is in STATE/landing.json, for the board's landing line (core/landing-line.mjs).
+// Paused (T762, D-landpause: `ringmaster suite pause "<why>"`, on the designer's word): landing.json's `paused: { why,
+// at, by }`. A running round's PC job is stopped through heavy's own stop (SIGTERM: its ssh ends, so the PC side's
+// watcher stops the job and frees its slot) and the runner ends that round as "paused" (no unrun, no incident); no
+// round starts (not the check-in's kick, nor main red's rerun) until `ringmaster suite resume`. The queue and its
+// answers stay: a go meanwhile still queues its card. Cards not sent back wait on "paused", which never rings stuck.
 //
 //   ringmaster suite status   the landing queue and its last round
+//   ringmaster suite pause "<why>" | resume   stop landing (a running round too) until resumed (T762)
 //   ringmaster suite requeue <ID> --flake "<why>"   retry a confirmed flake on the approved head
 //   ringmaster suite log [--days n] [--json]   the queue's own log (STATE/landing-rounds.jsonl, T531): per day, cards
 //                             landed, go-to-main, whole runs per card, rounds by outcome, minutes waited; the spec's limits
@@ -47,7 +53,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONFIG, DATA, NEXT, PROJECT, STATE, harnessEnv, needProject, projectPaths } from "./paths.mjs";
+import { CONFIG, DATA, NEXT, PM_NAME, PROJECT, STATE, harnessEnv, needProject, projectPaths } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { bellFile } from "./board/actions.mjs";
@@ -59,7 +65,7 @@ import { incident } from "./metrics-events.mjs";
 import { checkoutRefusal, NOT_MAIN, stoppedLine } from "./merge.mjs";
 import { reviewOf } from "./reviewed.mjs";
 import { baseOf, conflictFiles, inMain } from "./notices.mjs";
-import { pausedLine } from "./landing-line.mjs";
+import { pausedLine, pauseLine } from "./landing-line.mjs";
 import { waitsFor, waitsWords } from "./version-gate.mjs";
 import { blockerWords, freeMembers, holdFacts, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
 
@@ -334,7 +340,7 @@ const waitWords = (w) => {
   if (w.on === "conflict") return conflict;
   if (w.on === "guard") return "the merge guard";
   if (w.on === "card") return w.card + (w.versions?.length ? ` (which ${waitsWords(w.versions)})` : "") + (conflict ? ` and ${conflict}` : "");
-  return w.on === "pc" ? "the PC" : w.on === "laptop" ? "the laptop" : w.on === "checks" ? "its PR's checks" : w.on === "main" ? "a main that passes" : `its ${w.on}`;
+  return w.on === "pc" ? "the PC" : w.on === "laptop" ? "the laptop" : w.on === "checks" ? "its PR's checks" : w.on === "main" ? "a main that passes" : w.on === "paused" ? "the pause (ringmaster suite resume)" : `its ${w.on}`;
 };
 /** Rings the PM once for each queued card that has waited on the same thing longer than the limit (T531 step 4): at the
  *  start of a round and from the check-in. Marks the wait rung, so it rings once per wait. Returns the cards rung. */
@@ -502,6 +508,12 @@ export function reviveLanding() {
     return x;
   });
   if (!l) return false;
+  // stopped by a pause (T762): not a death, no incident; logged once as the pause. Only a pause that found this round's
+  // runner live (paused.round: the round it stopped); a runner dead before the pause came is still a death
+  if (l.paused?.round && l.paused.round === l.at) {
+    logRound({ started: l.at ?? new Date().toISOString(), cards: cardsByCodes(l.cards ?? []), outcome: "paused", why: pauseWords(l.paused), cap: l.cap ?? null });
+    return true;
+  }
   const why = `the landing runner died mid-round (${l.step ?? "whole suite"} on ${(l.cards ?? []).join(", ") || "no cards"}, since ${l.at ?? "?"})`;
   logRound({ started: l.at ?? new Date().toISOString(), cards: cardsByCodes(l.cards ?? []), outcome: "runner died", why, cap: l.cap ?? null });
   incident(DATA, "harness", `${why}; the runner starts again`);
@@ -529,9 +541,11 @@ export function clearOldSuite(list = () => proc.list()) {
 /** Starts the runner in the background unless one is going (the merge that queued a card; the check-in). Returns
  *  whether it started one. */
 export function kickLanding() {
+  // paused (T762): nothing starts; the queued cards wait on the pause (marked outside the lock: setWait takes it)
+  if (readLanding().paused) { pausedWaits(); return false; }
   // under held.lock: two kicks at once (a merge and the check-in) start one runner, never two
   return withHeld(() => {
-    if (runnerLive() || !readHeld().length) return false;
+    if (readLanding().paused || runnerLive() || !readHeld().length) return false;
     const out = fs.openSync(`${STATE}/landing.log`, "a");
     const child = spawn("node", [`${here}/suite.mjs`, "_land"], { detached: true, stdio: ["ignore", out, out], env: harnessEnv(), cwd: PROJECT });
     child.unref();
@@ -539,6 +553,95 @@ export function kickLanding() {
     if (child.pid) writeJson(LOCK(), { pid: child.pid, at: new Date().toISOString() });
     return true;
   });
+}
+
+// ---- the designer's pause (T762, D-landpause) ----
+
+/** A round that meets a pause ends there (round: logged "paused"). */
+/** Whether this runner's last round ended on a pause: a resume before its last look runs another round (land). */
+let endedPaused = false;
+class Paused extends Error { constructor(paused) { super(`landing is paused: ${paused.why}`); this.paused = paused; } }
+const stopIfPaused = () => { const p = readLanding().paused; if (p) throw new Paused(p); };
+/** A pause in words, the same each time (its round line is logged once while it stands). */
+const pauseWords = (p) => `landing paused by ${p.by ?? "?"} at ${p.at ?? "?"}: ${p.why}`;
+/** Each queued card not sent back waits on the pause: no stuck ring (ringStuck's DO has no entry for it). */
+function pausedWaits() { for (const h of readHeld()) if (!h.back && h.waiting?.on !== "paused") setWait(h, "paused"); }
+const pauser = () => (process.env.RINGMASTER_PM === "1" ? PM_NAME || "the PM" : (() => { try { return os.userInfo().username; } catch { return "?"; } })());
+const aliveNow = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const until = (ok, ms) => { const end = Date.now() + ms; while (!ok()) { if (Date.now() > end) return false; sleepMs(100); } return true; };
+/** `pid` and everything under it, from `list` (proc.list()). */
+const treeOf = (pid, list) => { const out = [pid]; for (let i = 0; i < out.length; i++) for (const p of list) if (p.ppid === out[i] && !out.includes(p.pid)) out.push(p.pid); return out; };
+
+/** Stops the running round's PC job for a pause (T762 step 1): heavy's own stop, SIGTERM to each `heavy.mjs` the
+ *  runner started (T350: heavy stops its ssh, so the PC side's watcher stops the job and frees its slot there). The
+ *  runner's run then returns, it meets the pause and ends the round ("paused"). A heavy still there after `graceMs` is
+ *  killed with what it started (its ssh: the PC side stops when its stdin ends). Returns what it did, in words. */
+export function stopRound({ graceMs = 20_000, list = () => proc.list() } = {}) {
+  if (!runnerLive()) return "no round was running";
+  const runner = Number(readJson(LOCK(), {})?.pid);
+  // the list is read again while waiting: a heavy the runner starts after its pre-run check of the pause (and before the
+  // pause's mark) is stopped too, not left to run the whole suite
+  const jobs = [];
+  const sweep = () => {
+    for (const p of list()) if (p.ppid === runner && /\bheavy\.mjs\b/.test(p.args ?? "") && !jobs.includes(p.pid)) {
+      jobs.push(p.pid);
+      try { process.kill(p.pid, "SIGTERM"); } catch {}
+    }
+  };
+  sweep();
+  until(() => { sweep(); return !runnerLive(); }, graceMs);
+  const left = jobs.filter(aliveNow);
+  if (left.length) {
+    const all = list();
+    for (const pid of left.flatMap(j => treeOf(j, all))) try { process.kill(pid, "SIGKILL"); } catch {}
+    until(() => !runnerLive(), 5_000);
+  }
+  const ran = jobs.length ? `its PC job stopped${left.length ? " (killed after it didn't stop by itself)" : ""}` : "no PC job was running";
+  if (!runnerLive()) return `the running round ended (${ran})`;
+  const l = readLanding();
+  return `the runner is in its ${l.state === "running" ? l.step ?? "whole suite" : "card checks"} step (${ran}): it ends the round when that step ends, and starts nothing new`;
+}
+
+/** `ringmaster suite pause "<why>"` (T762): marks landing.json `paused` under held.lock, the queue and every card's
+ *  answers left as they are, then stops a running round (stopRound). Throws where landing is off. */
+export function pause(why, { by = pauser(), say = console.log, stop = stopRound } = {}) {
+  if (!landingOn()) throw new Error("landing is off here: there is no queue to pause (a go merges at once)");
+  let mark;
+  const was = withHeld(() => {
+    const x = readLanding();
+    if (x.paused) return x.paused;
+    // round: the running round this pause stops (reviveLanding: its runner gone after this is the pause, not a death)
+    mark = { why, at: new Date().toISOString(), by, ...(x.state === "running" && runnerLive() ? { round: x.at } : {}) };
+    setLanding({ paused: mark });
+    return null;
+  });
+  if (was) return say(`landing: already paused (${pauseWords(was)}); nothing changed`);
+  appendLog({ kind: "pause", why, by });
+  pausedWaits();
+  const stopped = stop();
+  // a runner's landing.json write racing the pause's can drop the mark (setLanding reads and writes unlocked): set again
+  withHeld(() => { if (!readLanding().paused) setLanding({ paused: mark }); });
+  say(`landing: paused: ${why}; ${stopped}; the queue keeps its ${readHeld().length} card(s) and their answers. ringmaster suite resume starts it again`);
+}
+/** `ringmaster suite resume` (T762): clears the pause and starts the runner. Throws where landing is off. */
+export function resume({ say = console.log } = {}) {
+  if (!landingOn()) throw new Error("landing is off here: there is no queue to resume");
+  const was = withHeld(() => { const p = readLanding().paused; if (p) setLanding({ paused: undefined }); return p; });
+  if (!was) return say("landing: not paused; nothing changed");
+  appendLog({ kind: "resume", why: was.why });
+  const started = kickLanding();
+  say(`landing: resumed (it was ${pauseWords(was)}); ${started ? "the runner starts a round" : readHeld().length ? "the runner is going already" : "the queue is empty"}`);
+}
+
+/** `ringmaster commit`'s warning (T762 step 4): a commit to main while a landing round runs, holding any path outside
+ *  fingerprintIgnore, changes the code the round tests against, so its green result won't land and the batch runs
+ *  again. One line naming those paths, or null. `files` are relative to the project's main checkout. */
+export function commitWarning(files, { landing = readLanding(), live = runnerLive, ignore = ignoreOf() } = {}) {
+  if (landing.state !== "running" || !live()) return null;
+  const code = files.map(f => path.relative(PROJECT, path.resolve(PROJECT, f))).filter(f => !ignored(f, ignore));
+  if (!code.length) return null;
+  return `ringmaster commit: a landing round is running (${(landing.cards ?? []).join(", ") || "a batch"}) and ${code.join(", ")} ${code.length === 1 ? "is" : "are"} outside fingerprintIgnore: the round's green result won't land and the batch will run again on the new main`;
 }
 
 const bin = () => process.env.RINGMASTER_BIN || `${here}/../bin/ringmaster`;
@@ -811,6 +914,16 @@ export async function round(say = console.log, deps = {}) {
     return more;
   }
   catch (e) {
+    // paused meanwhile (T762): the round ends here, its PC job stopped or not started; nothing lands, no one is sent
+    // back, nothing counts as unrun. Logged once as "paused"
+    if (e instanceof Paused) {
+      endedPaused = true;
+      setLanding({ state: "idle", cards: [], step: undefined });
+      pausedWaits();
+      if (!r.logged) { r.logged = true; logRound({ started: r.began, cards: r.batch ?? [], outcome: "paused", why: pauseWords(e.paused), runs: r.runs, cap: r.cap }); }
+      say(`landing: paused (${e.paused.why})${r.batch?.length ? `: ${r.batch.flatMap(codesOf).join(", ")} stay queued` : ""}`);
+      return false;
+    }
     // a round that throws is logged once, as the runner dying, with the runs it made and its cap (T595); one that logged
     // its end already isn't logged again, and land() doesn't log it a second time
     if (!r.logged) {
@@ -822,7 +935,11 @@ export async function round(say = console.log, deps = {}) {
 }
 async function roundOf(say, deps, ctx) {
   const { began, runs } = ctx;
-  const { checkOf = check, run: pcRun = heavy, ff = fastForward, cmd = wholeCmd(), wake = wakePm } = deps;
+  const { checkOf = check, run: pcRunOf = heavy, ff: ffOf = fastForward, cmd = wholeCmd(), wake = wakePm } = deps;
+  // paused (T762): before each PC run and the fast-forward, and after each run (a pause stops the run it finds)
+  const pcRun = (...a) => { stopIfPaused(); const x = pcRunOf(...a); stopIfPaused(); return x; };
+  const ff = (...a) => { stopIfPaused(); return ffOf(...a); };
+  stopIfPaused();
   const landing = readLanding();
   const cap = Math.max(1, Math.min(CAP, landing.cap ?? CAP));
   ctx.cap = cap;
@@ -963,6 +1080,7 @@ async function roundOf(say, deps, ctx) {
   }
   const conflicted = sent;
   let batch = merged.map(m => m.card);
+  ctx.batch = batch;
   if (!batch.length) {
     ended("sent back", { cards: ready, culprits: conflicted, why: "every ready card conflicts with main" });
     return moreWaiting();
@@ -1188,7 +1306,10 @@ export async function land(say = console.log, deps = {}) {
       if (await round(say, deps)) continue;
       // the last look at the queue and the lock's removal under held.lock (T532 step 6): a go queuing a card meanwhile
       // either is read here (another round) or finds no runner and starts one (kickLanding, under the same lock)
-      if (withHeld(() => { if (unseen()) return false; release(); return true; })) return;
+      // paused (T762): no other round, whatever was queued meanwhile; a resume after the release starts a runner
+      // a resume between that round's end and here: its kick found this runner, so this runner goes on
+      if (withHeld(() => { if ((unseen() || endedPaused) && !readLanding().paused) return false; release(); return true; })) return;
+      endedPaused = false;
     }
   } catch (e) {
     const l = readLanding();
@@ -1329,9 +1450,24 @@ if (isMain(import.meta.url)) {
     }
     try { console.log(`landing: ${requeue(id, why.trim())} requeued for the next round on its existing approval`); }
     catch (e) { console.error(`landing: ${e.message}`); process.exit(1); }
+  } else if (cmd === "pause" || cmd === "resume") {
+    // the designer's word, through the PM: a member's resume would undo it (as requeue, above)
+    if (process.env.RINGMASTER_PM !== "1") {
+      console.error(`Only the PM can ${cmd} the landing queue.`);
+      process.exit(2);
+    }
+    const why = process.argv.slice(3).join(" ").trim();
+    if (cmd === "pause" && !why) { console.error('usage: ringmaster suite pause "<why>"'); process.exit(2); }
+    if (cmd === "resume" && why) { console.error("usage: ringmaster suite resume"); process.exit(2); }
+    try { cmd === "pause" ? pause(why) : resume(); }
+    catch (e) { console.error(`landing: ${e.message}`); process.exit(1); }
+  } else if (cmd === "_commitwarn") {
+    // never fails the commit: a warning or nothing
+    try { const w = commitWarning(process.argv.slice(3)); if (w) console.error(w); } catch {}
   } else if (cmd === "status" || !cmd) {
     const q = readHeld(), l = readLanding();
     console.log(q.length ? `The landing queue: ${q.map(queueLabel).join("; ")}` : "The landing queue is empty.");
+    if (l.paused) console.log(`${pauseLine(l.paused, q)}: paused by ${l.paused.by ?? "?"} at ${l.paused.at ?? "?"}; no round starts until ringmaster suite resume, and a Good or Merge still queues its card.`);
     if (l.mainRed && l.state !== "running") console.log(`${pausedLine(l.mainRed, q)}: no round until main's code changes or the files pass again (it failed on its own at ${l.mainRed.at}; each check-in reruns them); a fix reaches main by the designer's ringmaster land <ID> --direct.`);
     if (l.state === "running") console.log(`Landing now: ${(l.cards ?? []).join(", ")} (${l.step ?? "whole suite"}, since ${l.at})`);
     else if (l.last) console.log(`Last round (${l.last.at}): ${l.last.landed?.length ? `landed ${l.last.landed.join(", ")}` : "nothing landed"}${l.last.back?.length ? `; sent back ${l.last.back.map(b => `${b.code} (${b.why})`).join(", ")}` : ""}${l.last.why ? `; ${l.last.why}` : ""}`);
@@ -1341,5 +1477,5 @@ if (isMain(import.meta.url)) {
     if (!Number.isInteger(days) || days < 1) { console.error("usage: ringmaster suite log [--days n] [--json]"); process.exit(2); }
     const s = summary(readRounds(), { days, queued: readHeld().map(h => h.branch), goLimit: goToMainMins() });
     console.log(args.includes("--json") ? JSON.stringify(s, null, 2) : logText(s));
-  } else { console.error("usage: ringmaster suite status | requeue <ID> --flake <why> | log [--days n] [--json]"); process.exit(2); }
+  } else { console.error('usage: ringmaster suite status | pause "<why>" | resume | requeue <ID> --flake <why> | log [--days n] [--json]'); process.exit(2); }
 }

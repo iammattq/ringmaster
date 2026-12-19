@@ -2,6 +2,7 @@
 // is renamed into place, so the board never reads half a file.
 import fs from "node:fs";
 import path from "node:path";
+import { withAnswerLock } from "./answer-lock.mjs";
 import { fileURLToPath } from "node:url";
 
 export function readJson(file, fallback) {
@@ -18,13 +19,15 @@ export function writeJson(file, value) {
 /** Adds a `run` item to the queue unless one with its id is there already, stamped `asked` (now: the metrics log's time
  *  to answer, T179). True if it was added. */
 export function addRun(queueFile, item) {
-  const q = readJson(queueFile, null);
-  if (!q) return false;
-  q.run = Array.isArray(q.run) ? q.run : [];
-  if (q.run.some(r => r.id === item.id)) return false;
-  q.run.push({ ...item, asked: new Date().toISOString() });
-  writeJson(queueFile, q);
-  return true;
+  return withAnswerLock(queueFile, () => {
+    const q = readJson(queueFile, null);
+    if (!q) return false;
+    q.run = Array.isArray(q.run) ? q.run : [];
+    if (q.run.some(r => r.id === item.id)) return false;
+    q.run.push({ ...item, asked: new Date().toISOString() });
+    writeJson(queueFile, q);
+    return true;
+  });
 }
 
 /** A watch.json run item as the designer last saw it: its id and title. A "Not now" on the board (core/board/actions.mjs,

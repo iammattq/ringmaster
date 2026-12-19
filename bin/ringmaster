@@ -40,8 +40,9 @@
 #   ringmaster codex <card> [--effort low|medium|high|xhigh] -- <codex exec args> | go <card> | status [card]
 #                                 Codex for a card on its budget (3 runs at medium unless its brief's Codex: line says),
 #                                 the pick gate after its first run, and the usage limit (core/codex.mjs)
-#   ringmaster security-review <ID> [--fixed <n>] | --tally
-#                                 the built-in /security-review on an H card's branch at done; --tally: cost and catches (core/security-review.mjs)
+#   ringmaster security-review <ID> [--fixed <n> | --reviewer claude|codex[:<model>] --decide <D-id>] | --tally
+#                                 the built-in /security-review on an H card's branch at done; --reviewer (PM only): the reviewer the designer
+#                                 named on an answered decide, in place of the default; --tally: cost and catches (core/security-review.mjs)
 #   ringmaster board [--read-only] [--project <dir> [--plus-registered]]
 #                                 the web board, on localhost (machine config `port`, default 4777); --read-only writes
 #                                 nothing, --project serves that project alone, --config <file> reads its config from
@@ -85,6 +86,8 @@
 #                                 --as renames it; --tier sets its tier once (T104: S small, V a look, L logic, H harness)
 #   ringmaster reviewed <branch> <head> [--drop <ID>]…   the PM's reviewer passed a branch at that head: an S branch merges on it; a card sent back from the landing queue lands on its fix's head with it (core/reviewed.mjs)
 #   ringmaster suite status       the landing queue (T517): the cards waiting to land, and its last round (core/suite.mjs)
+#   ringmaster suite pause "<why>" | resume   on the designer's word: no round starts and a running one stops (its PC job
+#                                 too) until resume; the queue and its answers stay, and a go still queues its card (T762)
 #   ringmaster suite log [--days n] [--json]   the landing queue's own log (T531): per day, cards landed, go to main,
 #                                 whole runs per card, rounds by outcome, minutes waited on each thing; the spec's limits beside them
 #   ringmaster land <ID> --direct the designer's escape hatch: a queued card merges now, without the whole suite;

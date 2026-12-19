@@ -68,6 +68,7 @@ import { BOARD, CLAUDE_SESSIONS, CLAUDE_TMP, CONFIG, INBOX, MACHINE, PROJECT, SC
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { busyFor, busyLabels } from "./busy.mjs";
 import { assignFile as slotAssignFile, pending, slotClaude, slotLoop, slotPid, slotUnit } from "./slots.mjs";
+import { handoffs } from "./board/progress.mjs";
 import { proc } from "./proc.mjs";
 
 export const REGISTRY = STATE + "/sessions.json";
@@ -535,11 +536,16 @@ export function close(name, { force = false, why = "closed by hand" } = {}) {
 
 // ---- the idle rule ----
 
-/** The member's inbox reported `done` since its window opened. */
-export function reportedDone(name, since) {
-  let lines = [];
-  try { lines = fs.readFileSync(`${INBOX}/${name}.jsonl`, "utf8").split("\n").filter(Boolean); } catch {}
-  return lines.some(l => { try { const j = JSON.parse(l); return (j.kind === "done" || j.kind === "rebased") && Date.parse(j.at) >= since; } catch { return false; } });
+/** The current assignment has an outstanding handoff since the window opened. */
+export function reportedDone(name, since = 0) {
+  let lines;
+  try { lines = fs.readFileSync(`${INBOX}/${name}.jsonl`, "utf8").split("\n"); } catch { return false; }
+  const box = [];
+  for (const raw of lines) {
+    if (!raw) continue;
+    try { box.push(JSON.parse(raw)); } catch { continue; }
+  }
+  return Date.parse(handoffs(box).finished?.at ?? "") >= since;
 }
 export const boardNow = (board, name) => (board.people ?? []).find(p => (p.who ?? "").split(" ")[0].toLowerCase() === name.toLowerCase())?.now;
 

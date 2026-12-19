@@ -58,6 +58,7 @@ import { offered, readAskerLines, readChoices, settle, standing } from "./choice
 import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { addRun, fileLink, readJson, writeJson } from "./queue-lib.mjs";
 import { KINDS } from "./done.mjs";
+import { MERGE_AS_IS } from "./review-gate.mjs";
 import { AREAS, AREA_QUOTED, sendBacks } from "./metrics-events.mjs";
 import { stackRefusal } from "./stack.mjs";
 import { logPm } from "./pm-log.mjs";
@@ -194,6 +195,12 @@ const asText = (x) => (typeof x === "string" ? x : x === undefined ? "" : JSON.s
 const money = [`${asText(item.title)}\n${asText(item.q)}`, asText(item.rec), ...(Array.isArray(item.options) ? item.options : [item.options]).map(asText)]
   .map(moneyLimitAlone).find(Boolean);
 if (money) { console.error(`${item.id} not added: it says "${money}", a limit, with no expected cost. Add the expected spend from real runs of the same kind, named as an estimate ("about $N" or "expected $N"), and name the limit as a limit.`); process.exit(1); }
+// T764 (one project's D-T648-merge): a decide that reads as a merge goes up with its branch, or its Merge press can't merge.
+// A legitimate branchless one (a stacked branch's plan decide, a hand merge) says why in "noBranch", kept on the item.
+// A review send-back's own "Merge as is, gaps listed" (sendBack, review-gate.mjs) puts it up for merge later: it merges
+// nothing itself, so that one option is left alone; its title and other options are still read.
+const refusal = mergeAskRefusal(item);
+if (refusal) { console.error(refusal); process.exit(1); }
 if (item.branch !== undefined && item.kind === undefined) { console.error(`${item.id} not added: a merge decide (with "branch") needs "kind": "fix", "feature" or "breaking", the kind of the done line its merge writes`); process.exit(1); }
 // T180: its merge refuses a fix without an area, so a fix decide with a branch carries a valid one
 if (item.area !== undefined && !AREAS.includes(item.area)) { console.error(`${item.id} not added: "area" is ${AREA_QUOTED}, not ${JSON.stringify(item.area)}`); process.exit(1); }
@@ -305,4 +312,23 @@ function moneyLimitAlone(text) {
   const near = new RegExp(`\\b${LIMIT}\\b[^.;\\n$]{0,30}?${FIG}|${FIG}[^.;\\n$]{0,30}?\\b${LIMIT}\\b`, "i");
   const m = near.exec(text);
   return m ? m[0].trim() : "";
+}
+
+/**
+ * T764: why a decide that reads as a merge can't go up, or "". It reads as a merge when its title or any option starts
+ * with "Merge". It needs "branch" (and "kind"), or a non-empty "noBranch": "<why>" when no branch is meant (a stacked
+ * branch's plan decide like D-T537plan, a hand merge like D-T763hand), and then no "kind" (answer.mjs would log its
+ * answer as a merge). A review send-back (sendBack) is read without review-gate's own MERGE_AS_IS option.
+ */
+function mergeAskRefusal(d) {
+  const has = (k) => d[k] !== undefined;
+  if (has("noBranch") && (typeof d.noBranch !== "string" || !d.noBranch.trim())) return `${d.id} not added: "noBranch" says why this merge question has no branch, in words, not ${JSON.stringify(d.noBranch)}`;
+  if (has("noBranch") && has("branch")) return `${d.id} not added: it has both "branch" and "noBranch". Keep "branch" if its Merge press merges that branch; else drop it and keep "noBranch"`;
+  if (has("noBranch") && has("kind")) return `${d.id} not added: it has "kind" beside "noBranch", so its answer would be logged as a merge. Drop "kind", or give it its "branch" instead of "noBranch"`;
+  if (has("branch") || has("noBranch")) return "";
+  const starts = (x) => /^\s*merge\b/i.test(String(x ?? ""));
+  const opts = (Array.isArray(d.options) ? d.options : [d.options]).filter(o => typeof o === "string" && !(d.sendBack && o === MERGE_AS_IS));
+  const where = starts(d.title) ? "its title starts" : opts.some(starts) ? "an option starts" : "";
+  if (!where) return "";
+  return `${d.id} not added: it reads as a merge (${where} with "Merge") but has no "branch", so the designer's Merge press couldn't merge anything. Add "branch": "<branch>" and "kind": "fix", "feature" or "breaking". If no branch is meant (a stacked branch's plan, a hand merge outside ringmaster merge), add "noBranch": "<why>" instead`;
 }

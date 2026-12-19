@@ -15,7 +15,7 @@ import { numberAll } from "./ids.mjs";
 import { unbrokenSince } from "../pm-compactions.mjs";
 import { featureOf, record } from "../ledger.mjs";
 import { actionOf, letterOf, parseOptions, pickOf } from "./options.mjs";
-import { JOB_MS, asks, attachmentLines, lockHeld, openAsks, rekeySession, takeTasks, tasksFile, withLock } from "../asker.mjs";
+import { JOB_MS, askerOn, asks, attachmentLines, lockHeld, openAsks, rekeySession, takeTasks, tasksFile, withLock } from "../asker.mjs";
 import { conceptProblems, draftOf, knowledgeOf, readSaves, savesFile, SLUG, slugOf, titleOf } from "../knowledge.mjs";
 
 /** A dismissed question stays in the list, muted, this long; then it leaves the board (it stays in questions.json). */
@@ -247,6 +247,7 @@ export function addFollowUp(p, ids, id, text, at = new Date().toISOString(), pm 
   const qs = list(p.questions), answers = answersOf(p.questionAnswers);
   const { why, root } = threadRefusal(qs, answers, id);
   if (why) return { error: why };
+  if (root.featurePick && !askerOn(p)) return { error: "Enable the read-only asker to continue this Feature." };
   for (const make of Object.keys(MAKES)) if (writing(qs, answers, root.id, Date.parse(at), make)) return { error: `${root.id}'s ${make} is being written` };
   // the Fable reviews (T507) that came back since the designer's last turn: the thread's session hasn't seen them
   const since = Date.parse(threadOf(qs, root.id).at(-1).at);
@@ -291,6 +292,7 @@ export function addMake(p, ids, id, make, at = new Date().toISOString(), option 
   const qs = list(p.questions), answers = answersOf(p.questionAnswers);
   const { why, root } = threadRefusal(qs, answers, id, make);
   if (why) return { error: why };
+  if (root.featurePick && !askerOn(p)) return { error: "Enable the read-only asker to continue this Feature." };
   if (writing(qs, answers, root.id, Date.parse(at), make)) return { error: `${root.id}'s ${make} is being written` };
   // a brainstorm's Make (T339) may name any answered question in it: the card is made from that answer, and listed on it
   const from = root.brainstorm && id !== root.id && answers[id] && threadOf(qs, root.id).some(x => x.id === id) ? id : "";
@@ -599,6 +601,7 @@ export function addSummary(p, ids, id, at = new Date().toISOString()) {
   const qs = list(p.questions), answers = answersOf(p.questionAnswers);
   const { root, error } = openBrainstorm(qs, id);
   if (error) return { error };
+  if (root.featurePick && !askerOn(p)) return { error: "Enable the read-only asker to continue this Feature." };
   const last = threadOf(qs, root.id).at(-1);
   if (!answers[last.id]) return { error: `${root.id}'s thread is waiting on its answer (${last.id})` };
   if (summariesOf(qs, root.id).some(q => !answers[q.id] && Date.parse(at) - Date.parse(q.at) < WRITING_MS)) return { error: `${root.id}'s concept is being written` };

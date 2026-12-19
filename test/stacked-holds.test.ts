@@ -91,13 +91,23 @@ describe("the check-in says when a held card can start (T125 1)", () => {
     expect(run("checkin").out).toMatch(/^no change since/);
   });
 
-  it("a send-back after the done takes it back; the member's next done (or a rebase) is a done again", () => {
+  it("a real send-back holds the dependent through a merge of main until the next done", () => {
     held();
     inbox("eng1", { kind: "done", text: "T105 first pass", branch: "feature/t105-answer-respond" });
     inbox("eng1", { kind: "answer", back: true, text: "fix the label" });
     expect(loud(ring())).toEqual(["eng1 done: T105 first pass"]);
     inbox("eng1", { kind: "rebased", text: "T105 rebased onto main, checks green" });
-    // a rebased line carries no branch: the done line before it does
+    expect(loud(ring())).toEqual(["eng1 rebased: T105 rebased onto main, checks green"]);
+    inbox("eng1", { kind: "done", text: "T105 fixed", branch: "feature/t105-answer-respond" });
+    expect(loud(ring())).toEqual(["eng1 done: T105 fixed", "T116 can start: T105 is done (stack on feature/t105-answer-respond)"]);
+  });
+
+  it("a conflict during review restores the original branch when resolved", () => {
+    held();
+    inbox("eng1", { kind: "done", text: "T105 first pass", branch: "feature/t105-answer-respond" });
+    inbox("eng1", { kind: "answer", back: true, notice: "rebase", text: "main moved" });
+    expect(loud(ring())).toEqual(["eng1 done: T105 first pass"]);
+    inbox("eng1", { kind: "rebased", text: "T105 rebased onto main, checks green" });
     expect(loud(ring())).toEqual(["eng1 rebased: T105 rebased onto main, checks green", "T116 can start: T105 is done (stack on feature/t105-answer-respond)"]);
   });
 
