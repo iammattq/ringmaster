@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type SyntheticEvent } from 'react';
 import { Button } from '@levain/ui-react';
 import type { BoardState } from '../../../core/types';
 import { LaneChip, Train, Transfers } from './Trains';
@@ -22,6 +22,21 @@ function observeMotion(update: () => void) {
   const media = matchMedia(motionQuery);
   media.addEventListener('change', update);
   return () => media.removeEventListener('change', update);
+}
+
+/** The landing line, in the map's corner. It tells the map how high it is, so the fit starts below it (flow.css --head). */
+function Landing({ text }: { text: string }) {
+  const line = useRef<HTMLParagraphElement>(null);
+  // behind the kanban it has no height: the map keeps the last, so it comes back as you left it
+  const read = () => { const p = line.current!; if (p.offsetHeight) p.parentElement!.style.setProperty('--line', p.offsetHeight + 'px'); };
+  useLayoutEffect(read, [text]);
+  useLayoutEffect(() => {
+    const p = line.current!, map = p.parentElement!;
+    const observer = new ResizeObserver(read);
+    observer.observe(p);
+    return () => { observer.disconnect(); map.style.removeProperty('--line'); };
+  }, []);
+  return <p ref={line} className="flow-landing">{text}</p>;
 }
 
 function useFeed(state: BoardState, visible: boolean) {
@@ -67,6 +82,8 @@ function useFeed(state: BoardState, visible: boolean) {
   return { feed, offline };
 }
 
+/** The arrow keys look that way: the map moves the other. */
+const arrows: Record<string, [number, number]> = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] };
 const words = (n: number) => n + (n === 1 ? ' card' : ' cards');
 
 export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: boolean; visible: boolean; pm?: FlowPm }) {
@@ -81,11 +98,22 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
   const lanes = stops.map((s, i) => i >= 2 && i <= 4 ? s.cards.slice(0, maxLanes(phone)) : []);
   const returns = builds.filter(c => c.history?.backs.length);
   const dense = builds.length > 6;
-  const { svg, focus, settled, zoom, select, home } = useCamera(phone, instant, dense);
-  const selected = stops[focus.station];
+  const { svg, readout, still, level, free, least, most, zoom, home, nudge, tapped } = useCamera(phone, instant);
+  // T823: the station whose details are open, and the side of the map they sit on: the one its station isn't
+  const [panel, setPanel] = useState<{ station: number; left: boolean }>();
+  const selected = stops[panel?.station ?? 0];
+  function select(station: number, e: SyntheticEvent<SVGGElement>) {
+    const map = svg.current!.getBoundingClientRect(), ring = e.currentTarget.querySelector('.ring')!.getBoundingClientRect();
+    setPanel({ station, left: (ring.left + ring.right) / 2 > map.left + map.width * (phone ? .5 : .6) });
+  }
+  function close() {
+    // the focus moves to the panel's station
+    svg.current?.querySelector<SVGGElement>(`[data-station="${panel?.station}"]`)?.focus({ preventScroll: true });
+    setPanel(undefined);
+  }
   const radius = phone ? 15 : 21;
   const slow = stops.filter(s => s.tone === 'late').length;
-  const peek = settled && focus.level > 0 && !compare;
+  const opens = level > 0 && !compare, peek = still && opens;
   const chip = useChipOpen();
   const { m, open } = useShapeContext();
   const v = versionsOf(state);
@@ -118,24 +146,28 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
       <small data-release-count>{words(g.count)}</small>
     </>;
   };
-  return <main data-phone={phone || undefined} className="rm-flow fab-room" hidden={!visible} aria-label="Flow">
+  return <main data-phone={phone || undefined} className="rm-flow" hidden={!visible} aria-label="Flow">
     <div className="flow-status flow-bar">
       <strong>Flow</strong>
       <span style={{ color: 'var(--late)' }}>{slow} {slow === 1 ? 'bottleneck' : 'bottlenecks'}</span>
       {!phone && <span>Trains · estimated</span>}
       <button className="flow-scale" aria-pressed={compare} onClick={() => setCompare(!compare)}>{compare ? 'Example · 10 members' : 'Compare 10 members'}</button>
       <div className="flow-camera">
-        <button aria-label="Zoom out" disabled={!focus.level} onClick={() => zoom(-1)}>−</button>
-        <button aria-label="Home" title="Reset map" onClick={home}>{['Overview','Items','Details'][focus.level]}</button>
-        <button aria-label="Zoom in" disabled={focus.level === 2} onClick={() => zoom(1)}>+</button>
+        <button aria-label="Zoom out" disabled={least} onClick={() => zoom(-1)}>−</button>
+        <button aria-label="Home" title="Show the whole map" onClick={home}><span ref={readout} /></button>
+        <button aria-label="Zoom in" disabled={most} onClick={() => zoom(1)}>+</button>
       </div>
       {offline && <span role="status">History unavailable</span>}
     </div>
-    <div className="flow-map" data-dense={dense || undefined} data-level={focus.level}>
-      <svg ref={svg} tabIndex={0} onKeyDown={e => {
+    <div className="flow-map" data-dense={dense || undefined} data-level={level} data-free={free || undefined}>
+      {/* the click that ends a drag or a pinch is no tap: on a station, a chip or the PM's stop */}
+      <svg ref={svg} tabIndex={0} onClickCapture={e => { if (!tapped()) e.stopPropagation(); }} onKeyDown={e => {
+        if (e.altKey || e.ctrlKey || e.metaKey) return; // the browser's own: back, its zoom
         if (e.key === '+' || e.key === '=') zoom(1);
         else if (e.key === '-') zoom(-1);
+        else if (e.key === 'Escape' && panel) close();
         else if (e.key === 'Home' || e.key === 'Escape') home();
+        else if (e.key in arrows && (free || !phone)) nudge(...arrows[e.key]);
         else return;
         e.preventDefault();
       }} viewBox={`0 0 ${width} ${height}`} aria-label="Work from Queued to Prod">
@@ -147,19 +179,17 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
           {!builds.length && <path className="rail" data-tone="idle" d={branch(phone,0,1).d} />}
           {builds.map((card,index) => <path key={'rail-'+card.id} className="rail branch" data-tone="good" d={branch(phone,index,builds.length).d} />)}
           {builds.map((card,index) => <Train key={card.id} card={card} phone={phone} index={index}
-            count={builds.length} instant={instant} ready={!!feed || offline || DEMO} peek={peek && !compare} />)}
+            count={builds.length} instant={instant} ready={!!feed || offline || DEMO} peek={peek} opens={opens} />)}
           <Transfers stops={live} phone={phone} instant={instant || compare} />
           {stops.map(({ name, cards, tone, caption, count }, i) => {
             const [x,y,lx,ly,anchor] = positions[i];
             const chips = i >= 1 && i <= 4 ? [] : cards.filter(c => !c.plain);
             const spots = chipSpots(phone, i, chips.length);
-            // T824: Prod's click opens its panel, where its version's release notes are
-            const press = () => i === 8 ? zoom(2, i) : select(i);
             const w = i === 8 ? nodeWidth(phone, count) : radius * 2;
             return <g key={name} className="stop" data-tone={tone} data-station={i}
               role="button" tabIndex={0} aria-label={[name,count,caption].join(', ')}
-              onClick={press} onKeyDown={e => {
-                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); press(); }
+              aria-expanded={panel?.station === i} onClick={e => select(i, e)} onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(i, e); }
               }}>
               <rect x={x-w/2-8} y={y-radius-8} width={w+16} height={radius*2+16} rx={radius+8} fill="var(--ground)" />
               <rect className="ring" x={x-w/2} y={y-radius} width={w} height={radius*2} rx={radius} />
@@ -170,14 +200,14 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
                 <text className="caption" y={phone ? 18 : 24}>{caption}</text>
               </g>
               {!!lanes[i].length && <g className="lanes" data-dense={lanes[i].length > 6 || undefined}>{lanes[i].map((c,j) =>
-                <LaneChip key={c.id} card={c} phone={phone} station={i} index={j} count={lanes[i].length} peek={peek} />)}
+                <LaneChip key={c.id} card={c} phone={phone} station={i} index={j} count={lanes[i].length} peek={peek} opens={opens} />)}
                 {cards.length > lanes[i].length && <text className="more" textAnchor={phone ? 'start' : 'middle'} dy=".35em"
                   transform={`translate(${morePlace(phone,i)})`}>+{cards.length - lanes[i].length} more</text>}</g>}
-              {/* T802: fades with its node off the visible map (camera.ts cull) */}
+              {/* T802: fades once it's off the visible map (camera.ts cull) */}
               <g className="chips">{spots.map(([cx,cy],j) => { const c = chips[j];
-                return <Peek key={c.id} id={c.id} on={peek && focus.level === 1} placement="bottom">
-                  <g className="ticket parked" data-chip={c.id} role="button" tabIndex={peek && focus.level === 1 ? 0 : -1}
-                    aria-label={c.id + ': ' + c.title} {...chip(c.id, peek && focus.level === 1)} transform={`translate(${cx} ${cy})`}>
+                return <Peek key={c.id} id={c.id} on={peek} placement="bottom">
+                  <g className="ticket parked" data-chip={c.id} role="button" tabIndex={peek ? 0 : -1}
+                    aria-label={c.id + ': ' + c.title} {...chip(c.id, opens)} transform={`translate(${cx} ${cy})`}>
                     <rect x="-14" y="-6" width="28" height="12" rx="2" />
                     <text textAnchor="middle" dy=".35em">{c.id}</text>
                   </g>
@@ -191,36 +221,33 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
           </g>}
         </g>
       </svg>
-      {settled && focus.level === 2 && <aside className="flow-panel" aria-label="Station details">
-        <header>Details · {focus.station === 8 && !v.live ? 'no version' : words(selected.rows.length)}<h2>{selected.name}</h2>
-          <button type="button" className="flow-close" aria-label="Close details" title="Close details" onClick={() => {
-            // the × goes with the panel: the focus moves to its station
-            svg.current?.querySelector<SVGGElement>(`[data-station="${focus.station}"]`)?.focus({ preventScroll: true });
-            zoom(-1);
-          }}>×</button>
+      {state.landing && <Landing text={state.landing} />}
+      {panel && <aside key={panel.station} className="flow-panel" data-left={panel.left || undefined} aria-label="Station details">
+        <header>Details · {panel.station === 8 && !v.live ? 'no version' : words(selected.rows.length)}<h2>{selected.name}</h2>
+          <button type="button" className="flow-close" aria-label="Close details" title="Close details" onClick={close}>×</button>
         </header>
         <div className="flow-panel-body">
-        {focus.station === 4 && state.landing && <p>{state.landing}</p>}
-        {focus.station === 4 && feed?.last && <SignalLine station={4} label={feed.last.outcome} kind="Info" at={feed.last.at} />}
-        {focus.station === 5 ? <>
+        {panel.station === 4 && state.landing && <p>{state.landing}</p>}
+        {panel.station === 4 && feed?.last && <SignalLine station={4} label={feed.last.outcome} kind="Info" at={feed.last.at} />}
+        {panel.station === 5 ? <>
           {!selected.rows.length && !v.later.length && <p>No cards here.</p>}
           {rowsOf(null)}
           {v.later.map(g => <section key={g.version} className="flow-version" data-version={g.version}>
             {planHead(g)}
             {rowsOf(g.version!)}
           </section>)}
-        </> : focus.station === 6 ? <>
+        </> : panel.station === 6 ? <>
           {v.next ? <section className="flow-version" data-version={v.next.version}>
             {planHead(v.next, true)}
             {rowsOf(v.next.version!)}
           </section> : <p>Nothing to release.</p>}
-        </> : focus.station === 7 ? <>
+        </> : panel.station === 7 ? <>
           {!v.waiting.length && <p>Nothing to deploy.</p>}
           {v.waiting.map(t => <section key={t.tag} className="flow-version" data-version={t.tag}>
             {tagHead(t, 'tagged' + (t.date ? ' ' + day(t.date) : ''))}
             {rowsOf(t.tag)}
           </section>)}
-        </> : focus.station === 8 ? <>
+        </> : panel.station === 8 ? <>
           {v.live ? <section className="flow-version" data-version={v.live.tag}>
             {tagHead(v.live, 'deployed ' + day(v.live.deploy!.deployedAt!))}
             <Notes version={v.live.tag} />
@@ -244,6 +271,5 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
         </div>
       </aside>}
     </div>
-    {state.landing && <div className="flow-status">{state.landing}</div>}
   </main>;
 }

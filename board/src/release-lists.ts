@@ -76,6 +76,14 @@ export const opensRelease = (id: string | null, cut: Pick<ReleaseView, 'planned'
   !!id && !!cut && (id === 'R-cut-' + cut.planned || id === 'R-cut-' + cut.version);
 
 /**
+ * Whether a release named by its version has the release dialog to open (T825): only the cut on offer, by its planned
+ * number (Release… on Done and on the Flow map) or its cut one, "v0.37.0" and "0.37.0" being one. Not `releases.next`:
+ * that is the number every unreleased line together would make, past a ready version once work lands after it.
+ */
+export const isCutVersion = (version: string, cut: Pick<ReleaseView, 'planned' | 'version'> | null): boolean =>
+  !!cut && [cut.planned, cut.version].some(v => v.replace(/^v/, '') === version.replace(/^v/, ''));
+
+/**
  * The cut the release dialog shows (T87), given the one it shows now (`shown`), the live one (`live`) and whether it's
  * open. Closed, it follows the live cut. Open, it is frozen: what the designer reads is what Release sends, so a merge
  * landing meanwhile never slips a line into a release they didn't see; `newer` says the live cut has moved on (the

@@ -24,9 +24,12 @@ html[data-zoom-lock] {
 }
 
 .rmb {
-  --rm-2xs: 0.75rem;   /* 12: meta */
-  --rm-xs: 0.875rem;   /* 14: supporting, controls, column heads */
-  --rm-sm: 1rem;       /* 16: card title */
+  --rm-2xs: 0.625rem;  /* 10: meta */
+  --rm-xs: 0.75rem;    /* 12: supporting, controls, column heads */
+  --rm-sm: 0.875rem;   /* 14: card title */
+  /* T829: how much bigger an em-sized icon is than its text, so icons kept their size when the text stepped down (12 to
+     10, 14 to 12, 16 to 14); 1px where the text went from 13 to 12 */
+  --rm-ic-step: 2px;
   --rm-ease-spring: linear(0, 0.008 1.1%, 0.034 2.3%, 0.263 6.6%, 0.552 11.1%, 0.777 15.6%, 0.914 20.3%, 0.984 25.2%,
     1.016 30.4%, 1.024 36%, 1.017 42.3%, 1.004 55.4%, 0.999 76%, 1);
   --rm-ease-spring-out: cubic-bezier(0.4, 0, 0.2, 1);
@@ -91,8 +94,8 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 .rmb { --rm-bar: 52px; }
 .rmb .mono { font-family: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace; }
 
-/* ---- icons: one family drawn from the mark; circles and arcs, one 1.5 px stroke, sized to their text ---- */
-.rmb .ic { display: inline-block; width: 1em; height: 1em; flex: none; vertical-align: -0.23em; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; overflow: visible; }
+/* ---- icons: one family drawn from the mark; circles and arcs, one 1.5 px stroke, a step over their text (--rm-ic-step), centred on it ---- */
+.rmb .ic { display: inline-block; width: calc(1em + var(--rm-ic-step)); height: calc(1em + var(--rm-ic-step)); flex: none; vertical-align: calc(-0.23em - var(--rm-ic-step) / 2); fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; overflow: visible; }
 .rmb .ic * { vector-effect: non-scaling-stroke; }
 .rmb .ic .fill { fill: currentColor; stroke: none; }
 /* the ring (faces.tsx Logo): drawn at 1.25rem a 16-unit box (20 px), its box its drawing, 14.2 units (17.75 px). The
@@ -122,14 +125,14 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 .rmb .rm-ring[data-state='silent'] circle { stroke-dasharray: 37 0 37 0 0 26; stroke-dashoffset: 12; }
 .rmb .rm-ring[data-state='active'] { animation: rm-orbit var(--rm-orbit) linear infinite; }
 @keyframes rm-orbit { to { transform: rotate(360deg); } }
-/* the thinking mark (T140, ThinkingMark.tsx): while the board waits on the PM, before the words, at their size. One loop
+/* the thinking mark (T140, ThinkingMark.tsx): while the board waits on the PM, before the words, an icon step over their size. One loop
    of --rm-think: the arcs shrink into dots at their centres (0-18%), the dots turn 150° together (14-40%), collapse into
    the centre (38-50%), six rays draw outward from it as they meet and fade (T76's rays, 46-66%), and the arcs draw back in where the
    rays end (60-90%). Each arc is a dash on its own path (pathLength 1) shrunk about its middle; a zero-length dash with
    round caps is the dot. Still (Reduce Motion): ThinkingMark draws the ring itself */
 /* its strokes scale with it (no non-scaling-stroke): Chromium dashes a non-scaling stroke in screen pixels, so pathLength
-   holds only at 16 px and the arcs' dashes slip at any other size; 1.7 units is the ring's 1.5 px at 14 px text */
-.rmb .think { --rm-think: 2800ms; margin-inline-end: 0.375em; }
+   holds only at 16 px and the arcs' dashes slip at any other size; 1.7 units is the ring's 1.5 px at 14 px (12 px text) */
+.rmb .think { --rm-think: 2800ms; margin-inline-end: calc(0.375 * (1em + var(--rm-ic-step))); }
 .rmb .think:not([data-thinking='still']) { stroke-width: 1.7; }
 .rmb .think:not([data-thinking='still']) * { vector-effect: none; }
 .rmb .think .turn { transform-box: view-box; transform-origin: 8px 8px; animation: rm-think-turn var(--rm-think) linear infinite; }
@@ -164,7 +167,7 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 /* To do (D250): a dashed ring, the ring not yet drawn in: six short dashes (the round caps add to each) */
 .rmb .rm-ring[data-state='dashed'] circle { stroke-dasharray: 7 9.667; stroke-dashoffset: 3.5; }
 /* the status glyphs (status.tsx): 14 px, neutral; colour only for waiting on you or a warning (amber) and blocked (red) */
-.rmb .ic.st { width: 0.875rem; height: 0.875rem; vertical-align: -0.16em; align-self: center; color: var(--color-text-muted); }
+.rmb .ic.st { width: 0.875rem; height: 0.875rem; vertical-align: calc(-0.16em - var(--rm-ic-step) / 2); align-self: center; color: var(--color-text-muted); }
 .rmb .ic.st[data-status='silent'], .rmb .ic.st[data-status='done'] { color: var(--color-text-faint); }
 .rmb .ic.st[data-status='you'], .rmb .ic.st[data-status='stack-blocks'], .rmb .ic.st[data-status='warning'] { color: var(--rm-amber); }
 .rmb .ic.st[data-status='blocked'] { color: var(--rm-red); }
@@ -322,7 +325,7 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 }
 
 /* ---- the details list, in a card's dialog ---- */
-.rm-details { display: grid; grid-template-columns: auto 1fr; column-gap: 1rem; row-gap: 0.25rem; margin: 0; font-size: 0.75rem; }
+.rm-details { display: grid; grid-template-columns: auto 1fr; column-gap: 1rem; row-gap: 0.25rem; margin: 0; font-size: 0.625rem; }
 .rm-details dt { color: var(--color-text-faint); }
 .rm-details dd { margin: 0; color: var(--color-text-muted); }
 .rm-details .n { color: var(--color-text-default); }
@@ -361,11 +364,11 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
    idle: an empty circle, faint; working: the ring turning (rm-orbit); waiting: a blue dot (the link blue) whose rays draw outward and
    fade, the first 600 ms of every 4 s, while the dot swells. Still (Reduce Motion stops every animation): the full sun. */
 /* T308: it sits on the name's x-height middle, not its line's: the button sets one line in the name's type (Switcher.tsx:
-   13/20, semibold) and the glyph is vertical-align middle in it, the baseline plus half the x-height. The line is 20 px
+   12/20, semibold) and the glyph is vertical-align middle in it, the baseline plus half the x-height. The line is 20 px
    tall like the name's, centred in the row like it, so the two baselines meet. That middle is 1 px below the line's at
    this type, so the 24 px target's padding is 1 px over and 3 px under the line: its hover circle stays on the glyph */
 .rmb .others { display: inline-block; flex: none; margin: -1px -0.125rem -3px 0; padding: 1px 0.3125rem 3px; border-radius: 999px; color: var(--color-text-faint);
-  font-size: 13px; line-height: 20px; font-weight: 600; }
+  font-size: 12px; line-height: 20px; font-weight: 600; }
 @media (hover: hover) { .rmb .others:hover { background-color: var(--rm-hover); } }
 .rmb .others:focus-visible:not([data-quiet]) { outline: none; box-shadow: 0 0 0 2px var(--color-border-focus); }
 .rmb .others .ic { width: 0.875rem; height: 0.875rem; vertical-align: middle; }
@@ -427,7 +430,7 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
    own content scrolling past it (two agents' limits and weeks fill the phone's) */
 .rmb .pool[data-usage] .pool-menu[data-grown], .rmb .pool[data-usage] .pool-menu:not([data-grown]) .pool-panel { width: 17rem; }
 .rmb .pool[data-usage] .pool-panel { gap: 0.75rem; max-height: calc(100dvh - var(--rm-top) - 4.5rem); overflow-y: auto; }
-.rmb .notice-more button { padding: 0.125rem 0.5rem; border-radius: 9999px; color: var(--color-text-muted); font-size: 12px; line-height: 16px; cursor: pointer; outline: none;
+.rmb .notice-more button { padding: 0.125rem 0.5rem; border-radius: 9999px; color: var(--color-text-muted); font-size: 10px; line-height: 16px; cursor: pointer; outline: none;
   transition: color var(--rm-quick) var(--rm-ease-out), background-color var(--rm-quick) var(--rm-ease-out); }
 @media (hover: hover) { .rmb .notice-more button:hover { color: var(--color-text-default); background-color: var(--rm-hover); } }
 .rmb .notice-more button:focus-visible { color: var(--color-text-default); box-shadow: 0 0 0 2px var(--color-border-focus); }
@@ -461,7 +464,7 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 .rmb { --rm-pm-well: var(--color-surface-canvas); --rm-pm-rim: var(--color-border-subtle); }
 html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtle) 95%, var(--color-text-emphasis)); --rm-pm-rim: var(--color-border-default); }
 .rmb .pm-log { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.5rem 0.75rem 0.625rem;
-  border: 1px solid var(--rm-pm-rim); border-radius: var(--radius-lg, 0.5rem); background: var(--rm-pm-well); font-size: 13px; line-height: 20px; }
+  border: 1px solid var(--rm-pm-rim); border-radius: var(--radius-lg, 0.5rem); background: var(--rm-pm-well); font-size: 12px; line-height: 20px; --rm-ic-step: 1px; }
 .rmb .pm-head { display: flex; align-items: center; gap: 0.25rem; min-height: 1.75rem; }
 /* one line at 402 too (T172 review): the ring stays beside the time; a tight head (Restart anyway beside it) shortens the
    state's word with an ellipsis, the whole reading still in the button's name */
@@ -478,7 +481,7 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 .rmb .pm-head-end { display: inline-flex; flex: none; align-items: center; margin-left: auto; }
 .rmb .pm-head-end:empty { display: none; }
 .rmb .pm-lines { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.rmb .pm-lines li { display: flex; align-items: flex-start; gap: 0.375rem; min-height: 1.5rem; padding: 0.125rem 0; font-size: 12px; line-height: 20px; color: var(--color-text-secondary); }
+.rmb .pm-lines li { display: flex; align-items: flex-start; gap: 0.375rem; min-height: 1.5rem; padding: 0.125rem 0; font-size: 10px; line-height: 20px; color: var(--color-text-secondary); }
 .rmb .pm-kind { display: inline-grid; place-items: center; flex: none; width: 14px; height: 20px; }
 .rmb .pm-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rmb .pm-age { flex: none; color: var(--color-text-faint); font-variant-numeric: tabular-nums; }
@@ -564,7 +567,7 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 .md blockquote { padding-left: 0.75rem; border-left: 2px solid var(--color-border-subtle); color: var(--color-text-secondary); }
 .md hr { border: 0; border-top: 1px solid var(--color-border-subtle); }
 .md .md-code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.875em; padding: 0.05em 0.3em; border-radius: var(--radius-sm, 4px); background: var(--color-surface-section); }
-.md .md-pre { overflow-x: auto; padding: 0.5rem 0.75rem; border-radius: var(--radius-md); background: var(--color-surface-section); font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.8125rem; line-height: 1.5; }
+.md .md-pre { overflow-x: auto; padding: 0.5rem 0.75rem; border-radius: var(--radius-md); background: var(--color-surface-section); font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.75rem; line-height: 1.5; }
 .md a { color: var(--color-text-link); }
 
 /* ---- the Notifications switch (T59): levain's Switch, two fixes (a design-system gap). In Cobalt Mono the accent is
@@ -574,8 +577,8 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 .rmb [data-notify-row] input:not(:focus-visible) + div { box-shadow: none; }
 
 /* T60: iOS Safari zooms into a focused text box under 16 px and never zooms back. On touch screens every text box on
-   the board (the Add idea and Ask dialogs, a card's notes; levain's TextArea inherits the body's 14 px) takes 16 px; the
-   line stays 21 px, the 14 px text's, so a box's rows keep their height. The viewport still pinch-zooms (no
+   the board (the Add idea and Ask dialogs, a card's notes; levain's TextArea inherits the body's 12 px) takes 16 px; the
+   line stays 21 px, so a box's rows keep their height. The viewport still pinch-zooms (no
    maximum-scale). Range, checkbox, file and button inputs never zoom and keep their size. Desktop is unchanged. */
 @media (pointer: coarse) {
   .rmb :is(textarea, select, input:not([type="range"], [type="checkbox"], [type="radio"], [type="file"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"])) {
@@ -767,7 +770,7 @@ html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(
   display: flex; align-items: center; gap: 10px; padding: 0 16px 0 14px;
   border-radius: 999px; background: var(--fy-y); color: var(--fy-ink); cursor: pointer;
   box-shadow: 0 0 0 1px rgb(0 0 0 / .4), 0 2px 6px rgb(0 0 0 / .5), 0 10px 28px 2px rgb(0 0 0 / .65);
-  font: 500 14px/1 Inter, system-ui, sans-serif;
+  font: 500 12px/1 Inter, system-ui, sans-serif;
 }
 .fy-bar:active { transform: scale(.98); }
 .fy-bar:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
@@ -775,7 +778,7 @@ html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(
 .fy-floating .fy-bar .fy-bar-glyph .ic.st { color: inherit; }
 .fy-bar-glyph svg { width: 18px; height: 18px; }
 .fy-bar-word { font-weight: 600; white-space: nowrap; }
-.fy-bar-n { min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; background: color-mix(in srgb, var(--fy-ink) 16%, transparent); color: inherit; font: 600 12px/22px Inter, system-ui, sans-serif; text-align: center; font-variant-numeric: tabular-nums; }
+.fy-bar-n { min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; background: color-mix(in srgb, var(--fy-ink) 16%, transparent); color: inherit; font: 600 10px/22px Inter, system-ui, sans-serif; text-align: center; font-variant-numeric: tabular-nums; }
 /* T814 · at rest the button is its glyph, "For you" and the count. The title and chevron sit in a one-column grid that
    opens 0fr to 1fr, so the button's width follows it, from its left edge, with nothing else on the board moving. */
 .fy-bar-more { flex: 1 1 auto; align-self: stretch; display: grid; grid-template-columns: 0fr; align-items: center; overflow: hidden; opacity: 0;
@@ -843,9 +846,9 @@ html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(
 .fy-floating[data-gone] .fy-bar { translate: 0 calc(var(--fy-bottom) + var(--fy-barh) + 32px); visibility: hidden; pointer-events: none;
   transition: translate var(--fy-out-t) var(--fy-ease-in), visibility 0s var(--fy-out-t); }
 @media (width >= 48rem) {
-.fy-floating .fy-bar { gap: var(--fy-gap); padding: 0 24px 0 22px; font-size: 17px; }
+.fy-floating .fy-bar { gap: var(--fy-gap); padding: 0 24px 0 22px; font-size: 16px; }
 .fy-floating .fy-bar-glyph svg { width: 22px; height: 22px; }
-.fy-floating .fy-bar-n { min-width: 28px; height: 28px; border-radius: 14px; font-size: 14px; line-height: 28px; }
+.fy-floating .fy-bar-n { min-width: 28px; height: 28px; border-radius: 14px; font-size: 12px; line-height: 28px; }
 }
 @media (hover: hover) and (pointer: fine) {
 .fy-floating .fy-bar:hover:not([data-empty="true"]) { background-color: color-mix(in oklab, var(--fy-y) 88%, white); }
@@ -870,8 +873,8 @@ html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(
 /* T805 · an unread card wears a 2px amber edge (the count's colour) in place of its own, until it's read */
 .rmb .fy-deck-card[data-unread] .card.compact:not(.pair-under) { box-shadow: var(--elevation-3), inset 0 0 0 2px var(--rm-amber); }
 .rmb .fy-deck-card .pair-under { flex: none; }
-.rmb .fy-deck-card .card.compact .line { white-space: normal; text-overflow: clip; font-size: 15px; line-height: 1.45; flex: none; max-height: 42%; }
-.rmb .fy-deck-card .card .title { font-size: 19px; line-height: 1.3; flex: none; }
+.rmb .fy-deck-card .card.compact .line { white-space: normal; text-overflow: clip; font-size: 14px; line-height: 1.45; flex: none; max-height: 42%; }
+.rmb .fy-deck-card .card .title { font-size: 16px; line-height: 1.3; flex: none; }
 .fy-deck-card .card > * { transition: opacity var(--duration-content-in) var(--ease-out); }
 .fy-deck-card:not([data-depth="0"]) .card > * { opacity: 0; transition-duration: var(--duration-content-out); }
 .fy-deck-card.fy-away { animation: fy-drop var(--duration-sheet-out) var(--ease-away); }
@@ -881,20 +884,20 @@ html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(
   99% { z-index: 10000; }
   100% { transform: translateY(36%) scale(.97); opacity: 0; }
 }
-.fy-more { display: flex; flex-direction: column; gap: 10px; flex: 1; margin-top: 12px; overflow: hidden; font-size: 14px; }
-.fy-more-hint { margin: auto 0 0; padding-top: 6px; color: var(--color-text-faint); font-size: 13px; }
+.fy-more { display: flex; flex-direction: column; gap: 10px; flex: 1; margin-top: 12px; overflow: hidden; font-size: 12px; }
+.fy-more-hint { margin: auto 0 0; padding-top: 6px; color: var(--color-text-faint); font-size: 12px; }
 .fy-more-opts { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .fy-more-opt { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border-subtle); background: color-mix(in oklab, var(--color-surface-section, #000) 40%, transparent); }
-.fy-more-letter { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--color-text-muted); border: 1px solid var(--color-border-default); }
+.fy-more-letter { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 600; color: var(--color-text-muted); border: 1px solid var(--color-border-default); }
 .fy-more-label { flex: 1; min-width: 0; color: var(--color-text-default); line-height: 1.4; }
-.fy-more-rec { flex: none; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; color: #1a1408; background: var(--fy-a); }
+.fy-more-rec { flex: none; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 600; color: #1a1408; background: var(--fy-a); }
 .fy-more-picks { display: flex; gap: 8px; }
-.fy-more-pick { padding: 6px 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border-default); color: var(--color-text-default); font-size: 13px; }
-.fy-more-idea { color: var(--color-text-faint, var(--color-text-muted)); font-size: 13px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.fy-more-pick { padding: 6px 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border-default); color: var(--color-text-default); font-size: 12px; }
+.fy-more-idea { color: var(--color-text-faint, var(--color-text-muted)); font-size: 12px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 /* T804, T806: the card's answers are buttons (the full card's), and a press waits with Undo in their place */
 button.fy-more-opt, button.fy-more-pick { font: inherit; text-align: left; cursor: pointer; transition: background-color var(--duration-micro, 120ms) ease, border-color var(--duration-micro, 120ms) ease; }
 button.fy-more-opt { width: 100%; }
-button.fy-more-pick { font-size: 13px; background: transparent; }
+button.fy-more-pick { font-size: 12px; background: transparent; }
 button.fy-more-pick[data-rec] { border-color: var(--fy-a); }
 /* only where a pointer hovers: on a phone the tap's hover would stick, on the next card's row (T804) */
 @media (hover: hover) { button.fy-more-opt:hover, button.fy-more-pick:hover { background: var(--color-state-hover); border-color: var(--color-border-emphasis); } }
@@ -902,16 +905,16 @@ button.fy-more-opt:focus-visible, button.fy-more-pick:focus-visible, .fy-sent-un
 button.fy-more-opt:active, button.fy-more-pick:active { transform: scale(.98); }
 .fy-sent { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border-subtle); background: color-mix(in oklab, var(--color-surface-section, #000) 40%, transparent); }
 .fy-sent-what { flex: 1; min-width: 0; color: var(--color-text-default); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fy-sent-when { flex: none; color: var(--color-text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
-.fy-sent-undo { flex: none; font: inherit; font-size: 13px; font-weight: 600; padding: 4px 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border-default); background: transparent; color: var(--color-text-default); cursor: pointer; }
+.fy-sent-when { flex: none; color: var(--color-text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.fy-sent-undo { flex: none; font: inherit; font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border-default); background: transparent; color: var(--color-text-default); cursor: pointer; }
 .fy-sent-undo:hover { background: var(--color-state-hover); }
 .fy-answer-acts { overflow: auto; }
 @media (width >= 48rem) {
   .rmb .fy-deck-card .card.compact { padding: 28px 30px; gap: 12px; }
-  .rmb .fy-deck-card .card .meta { font-size: 14px; }
-  .rmb .fy-deck-card .card .title { font-size: 25px; line-height: 1.28; }
-  .rmb .fy-deck-card .card.compact .line { font-size: 17px; line-height: 1.55; }
-  .fy-more { gap: 14px; margin-top: 18px; font-size: 16px; }
+  .rmb .fy-deck-card .card .meta { font-size: 12px; }
+  .rmb .fy-deck-card .card .title { font-size: 24px; line-height: 1.28; }
+  .rmb .fy-deck-card .card.compact .line { font-size: 16px; line-height: 1.55; }
+  .fy-more { gap: 14px; margin-top: 18px; font-size: 14px; }
   .fy-more-opt { padding: 12px 14px; gap: 12px; }
 }
 @media (height < 600px) {

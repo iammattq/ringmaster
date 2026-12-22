@@ -137,7 +137,7 @@ export function Switcher({ current, projects }: { current: string; projects: Pro
     )}
     <span ref={wrap} className="switcher" data-open={open || undefined} onKeyDown={onKeyDown}>
       <button ref={button} type="button" aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? id : undefined} title="Switch project"
-        onClick={e => (open ? close(e.detail ? 'pointer' : 'key') : show())} onBlur={e => { delete e.currentTarget.dataset.quiet; }} className="switcher-button text-[13px]! leading-[20px]! font-semibold!">
+        onClick={e => (open ? close(e.detail ? 'pointer' : 'key') : show())} onBlur={e => { delete e.currentTarget.dataset.quiet; }} className="switcher-button text-[12px]! leading-[20px]! font-semibold!">
         <span className="truncate">{current}</span>
         <ChevronDown aria-hidden size={14} className="chev" />
       </button>
@@ -157,7 +157,7 @@ export function Switcher({ current, projects }: { current: string; projects: Pro
               initial={{ opacity: 1 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: reduce ? { duration: 0 } : recipe.contentOut }}>
               {projects.map((p, i) => (
                 <motion.button key={p.name} type="button" role="option" aria-selected={p.name === current} tabIndex={-1} data-project={p.name}
-                  onClick={e => pick(p.name, e.detail ? 'pointer' : 'key')} className="switcher-row text-[13px]! leading-[20px]!"
+                  onClick={e => pick(p.name, e.detail ? 'pointer' : 'key')} className="switcher-row text-[12px]! leading-[20px]!"
                   initial={reduce ? false : { opacity: 0, y: -4 }}
                   animate={{ opacity: 1, y: 0, transition: { ...recipe.contentIn, delay: s(duration.contentOut + i * stagger) } }}>
                   <span className="name truncate">{p.name}</span>

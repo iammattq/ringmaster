@@ -93,8 +93,8 @@ describe("the word mark (T201)", () => {
     expect(css).toMatch(/\.rmb \.logo \{ width: calc\(1\.25rem \* 14\.2 \/ 16\); height: calc\(1\.25rem \* 14\.2 \/ 16\); margin-inline: calc\(1\.25rem \* 0\.9 \/ 16\);/);
   });
   it("T308: the switcher's mark sits on the name's x-height middle: vertical-align middle in a line of the name's type", () => {
-    expect(css).toMatch(/\.rmb \.others \{ display: inline-block;[^}]*font-size: 13px; line-height: 20px; font-weight: 600; \}/);
+    expect(css).toMatch(/\.rmb \.others \{ display: inline-block;[^}]*font-size: 12px; line-height: 20px; font-weight: 600; \}/);
     expect(css).toContain(".rmb .others .ic { width: 0.875rem; height: 0.875rem; vertical-align: middle; }");
-    expect(src("ly1/Switcher.tsx")).toContain("text-[13px]! leading-[20px]! font-semibold!");
+    expect(src("ly1/Switcher.tsx")).toContain("text-[12px]! leading-[20px]! font-semibold!");
   });
 });

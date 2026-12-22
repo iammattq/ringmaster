@@ -1,7 +1,7 @@
 // The thinking mark (T140): the ring, at work while the board waits on the PM. One loop (board.css, --rm-think): the
 // ring's three arcs shrink into dots at their centres, the dots turn together, collapse into the centre, a small burst
 // of six rays goes out (T76's rays, in the text's colour), and the arcs draw back in where the rays end. CSS keyframes
-// only. It stands before the words, at their size; the words carry the meaning, so it's hidden from screen readers.
+// only. It stands before the words, an icon step over their size; the words carry the meaning, so it's hidden from screen readers.
 // Reduce Motion: the still ring, as the Logo draws it.
 import { useReducedMotion } from 'framer-motion';
 

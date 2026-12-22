@@ -1,6 +1,6 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, type MouseEvent } from 'react';
 import { duration } from '@levain/tokens';
-import { bend, branch, lane, layout, maxLanes, nameWidth, rounded } from './layout';
+import { bend, branch, details, detailsWidth, lane, layout, maxLanes, nameWidth, rounded } from './layout';
 import { elapsed, type Card, type stations } from './model';
 import { Peek, useChipOpen } from './Peek';
 
@@ -17,40 +17,52 @@ function Who({ name, at }: { name?: string; at?: number }) {
   </g>;
 }
 
-/** T815: a card at rest on its lane in Review, PR checks or Landing CI: a car at Overview, its chip from Items on. */
-export function LaneChip({ card, phone, station, index, count, peek }: {
-  card: Card; phone: boolean; station: number; index: number; count: number; peek: boolean;
+/** T823: a card's time and title beside its chip, from about 2.4 times the full map (flow.css). `x`: its near end. Its own
+ *  part, not the chip's: unseen, it must not widen where the chip takes a hover or centres its preview. */
+function Details({ text, x, before, onClick }: { text: string; x: number; before?: boolean; onClick?: (e: MouseEvent) => void }) {
+  if (!text) return null;
+  const width = detailsWidth(text);
+  return <g className="member" onClick={onClick} transform={`translate(${before ? x - width : x} 0)`}>
+    <rect y="-5" width={width} height="10" />
+    <text x={width / 2} textAnchor="middle" dy=".35em">{text}</text>
+  </g>;
+}
+const titleOf = (card: Card) => card.title === card.id ? '' : card.title;
+
+/** T815: a card at rest on its lane in Review, PR checks or Landing CI: a car on the full map, its chip zoomed in. */
+export function LaneChip({ card, phone, station, index, count, peek, opens }: {
+  card: Card; phone: boolean; station: number; index: number; count: number; peek: boolean; opens: boolean;
 }) {
   const chip = useChipOpen();
-  const { at: [x, y], inline } = lane(phone, station, index, count);
+  const { at: [x, y], inline, room } = lane(phone, station, index, count);
+  const end = 16 + (inline && card.who ? nameWidth(card.who) : 0);
   return <g className="lane-chip" style={{ transform: `translate(${x}px,${y}px) rotate(${phone ? 90 : 0}deg)` }}>
     <rect className="car" x="-12" y="-7" width="24" height="14" rx="4" />
     <Peek id={card.id} on={peek} placement={phone ? 'right' : 'bottom'}><g className="ticket parked" data-chip={card.id} role="button"
-      tabIndex={peek ? 0 : -1} aria-label={named(card)} {...chip(card.id, peek)}>
+      tabIndex={peek ? 0 : -1} aria-label={named(card)} {...chip(card.id, opens)}>
       <rect x="-15" y="-5.5" width="30" height="11" rx="2" />
       <text textAnchor="middle" dy=".35em">{card.id}</text>
       <Who name={card.who} at={inline ? 16 : undefined} />
     </g></Peek>
+    <Details text={details(elapsed(card.age), titleOf(card), room - end)} x={end} onClick={chip(card.id, opens).onClick} />
   </g>;
 }
 const named = (card: Card) => card.id + (card.who ? ', ' + card.who : '') + ': ' + card.title;
 
 // Each train owns its frame handle. Camera gestures never reset a trip, and
 // board pushes adjust a destination without replaying the departure.
-export function Train({ card, phone, index, count, instant, ready, peek }: {
-  card: Card; phone: boolean; index: number; count: number; instant: boolean; ready: boolean; peek: boolean;
+export function Train({ card, phone, index, count, instant, ready, peek, opens }: {
+  card: Card; phone: boolean; index: number; count: number; instant: boolean; ready: boolean; peek: boolean; opens: boolean;
 }) {
   const chip = useChipOpen();
   const path = useRef<SVGPathElement>(null), train = useRef<SVGGElement>(null);
   const line = branch(phone, index, count);
   const fraction = card.progress ?? 0;
-  // the age beside the chip, on its roomier side; in tight lanes the name comes first there (T815)
-  const label = elapsed(card.age);
+  // its details beside the chip, on its roomier side; in tight lanes the name comes first there (T815)
   const backs = card.history?.backs.length ?? 0;
-  const labelWidth = label.length * 4 + 4;
   const before = fraction > .5, near = before ? backs ? 32 : 16 : 16;
   const nameSpan = line.inline && card.who ? nameWidth(card.who) : 0;
-  const labelX = before ? -near - nameSpan - labelWidth : near + nameSpan;
+  const room = line.half - near - nameSpan + (before ? 1 : -1) * line.span * (2 * fraction - 1);
   const trip = useRef({ backs: -1, start: 0, distance: 0, path: '' });
   useLayoutEffect(() => {
     const rail = path.current!, car = train.current!, length = rail.getTotalLength();
@@ -100,15 +112,12 @@ export function Train({ card, phone, index, count, instant, ready, peek }: {
       {!peek && <title>{card.id} · {card.member} · {elapsed(card.age)}</title>}
       <rect className="car" x="-12" y="-7" width="24" height="14" rx="4" />
       <Peek id={card.id} on={peek} placement={phone ? 'right' : 'bottom'}><g className="ticket" data-chip={card.id} role="button"
-        tabIndex={peek ? 0 : -1} aria-label={named(card)} {...chip(card.id, peek)}>
+        tabIndex={peek ? 0 : -1} aria-label={named(card)} {...chip(card.id, opens)}>
         <rect x="-15" y="-5.5" width="30" height="11" rx="2" />
         <text textAnchor="middle" dy=".35em">{card.id}</text>
         <Who name={card.who} at={line.inline ? before ? -near - nameSpan : near : undefined} />
-        {label && <g className="member" transform={`translate(${labelX} 0)`}>
-          <rect y="-5" width={labelWidth} height="10" />
-          <text x={labelWidth/2} textAnchor="middle" dy=".35em">{label}</text>
-        </g>}
       </g></Peek>
+      <Details text={details(elapsed(card.age), titleOf(card), room)} x={before ? -near - nameSpan : near + nameSpan} before={before} onClick={chip(card.id, opens).onClick} />
       {!!backs && <g transform={phone ? 'translate(-24 0) rotate(-90)' : 'translate(-24 0)'}>
         <circle r="7" fill="var(--stop)" /><text textAnchor="middle" dy=".35em" fontSize="9" fill="var(--ground)">{backs}</text>
       </g>}

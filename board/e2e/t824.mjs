@@ -58,7 +58,9 @@ try {
       assert.equal(await p.locator('.flow-map').getAttribute('data-level'), String(want));
     };
     const press = async at => { if (phone) await at.tap(); else await at.click(); };
+    // T823: a station's click opens its panel at any zoom, and the panel stays until its ×
     const home = async () => {
+      if (await p.locator('.flow-close').count()) await p.locator('.flow-close').click();
       await p.getByRole('button', { name: 'Home', exact: true }).click();
       await level(0);
     };
@@ -68,12 +70,12 @@ try {
       await end();
       await p.waitForTimeout(300);
       await press(p.locator(`[data-station="${i}"] .ring`));
-      if (i < 8) {
+      if (before) {
         await level(1);
         await p.getByRole('button', { name: 'Zoom in', exact: true }).click();
       }
       await p.waitForSelector('.flow-panel');
-      await level(2);
+      await level(before ? 2 : 0);
       await p.mouse.move(5, 5);
       await p.waitForTimeout(300);
     };
@@ -129,14 +131,13 @@ try {
       await home();
       if (!phone) {
         // a drag that ends on Prod is no click on it
-        await press(p.locator('[data-station="7"] .ring'));
-        await level(1);
         const b = await p.locator('[data-station="8"] .ring').boundingBox();
         await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
         await p.mouse.down();
         await p.mouse.move(b.x + b.width / 2 + 60, b.y + b.height / 2, { steps: 8 });
         await p.mouse.up();
-        await level(1);
+        await level(0);
+        assert.equal(await p.locator('.flow-panel').count(), 0, 'the drag opened Prod');
         await home();
         // from the keyboard
         await p.locator('[data-station="8"]').focus();

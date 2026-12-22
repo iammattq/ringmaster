@@ -1,6 +1,6 @@
 /* The new shape's shell (T537): what the panes' frame needs beyond the board's classes. Spacing, colours and radii are
    levain tokens or board.css's --rm-*; nothing here is a new colour or duration. Some sizes are plain numbers, not
-   tokens: the panes' 480 px floor, the section head's row height, the title's 13 px type and line height, the badge
+   tokens: the panes' 480 px floor, the section head's row height, the title's 12 px type and line height, the badge
    icon's 12 px, the focus ring's 2 px, the phone's 44 px rows and Pick up's pull into the row, and the 768 px break. */
 
 /* Idea view's panes share one height, measured in Shape.tsx (--rm-pane-h: the window less the bar, Your work and the
@@ -38,7 +38,7 @@
 .rmb .rm-idea-title {
   position: static; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
   margin: 0; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; overflow-wrap: anywhere;
-  font: inherit; font-size: 0.8125rem; /* 13: the bar tabs' size (the brief) */ line-height: 1.4; font-weight: 600; color: var(--color-text-default);
+  font: inherit; font-size: 0.75rem; /* 12: the bar tabs' size (the brief) */ line-height: 1.4; font-weight: 600; color: var(--color-text-default);
 }
 .rmb .rm-idea-title::after { content: ''; position: absolute; inset: 0; z-index: 1; border-radius: inherit; }
 .rmb .rm-idea-title:focus-visible { outline: none; }
@@ -58,8 +58,8 @@
 .rmb .rm-idea-top > .rm-idea-title { flex: 1 1 auto; min-width: 0; }
 .rmb .rm-idea-top { display: flex; align-items: baseline; gap: var(--spacing-xs); min-width: 0; position: static; }
 .rmb .rm-idea-top > .rm-idea-n { font-size: var(--rm-2xs); }
-/* T633: the unread dot, on the title's first line (13 px at 1.4: an 18 px line, the 14 px glyph centred in it) */
-.rmb .rm-idea-top > .rm-idea-unread { flex: none; align-self: flex-start; display: inline-flex; height: 1.1375rem; align-items: center; margin-right: calc(var(--spacing-3xs) - var(--spacing-xs)); }
+/* T633: the unread dot, on the title's first line (12 px at 1.4: a 17 px line, the 14 px glyph centred in it) */
+.rmb .rm-idea-top > .rm-idea-unread { flex: none; align-self: flex-start; display: inline-flex; height: 1.05rem; align-items: center; margin-right: calc(var(--spacing-3xs) - var(--spacing-xs)); }
 .rmb .rm-idea .meta > .rm-idea-quiet { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; min-width: 0; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
 .rmb .rm-idea-quiet { color: var(--color-text-muted); }
 /* an idea that needs the designer: the board's amber, with the `you` glyph; never a filled pill */

@@ -90,7 +90,7 @@ export function useLastBoardView(view: ShapeView): BoardView {
 }
 export type BoardView = Exclude<ShapeView, 'metrics'>;
 
-const TAB = 'relative inline-flex h-full items-center pt-px text-[13px]! leading-[20px]! font-medium! ';
+const TAB = 'relative inline-flex h-full items-center pt-px text-[12px]! leading-[20px]! font-medium! ';
 /** The desktop bar's two tabs (T653): Board, lit while Features or Project shows, back to the last of them; Metrics, lit
  *  on Metrics. Today's tab look (T634's Metrics tab): the lit one in the default text with the link-coloured underline. */
 export function BarTabs({ view, last, setView }: { view: ShapeView; last: BoardView; setView: (v: ShapeView) => void }) {
@@ -261,7 +261,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
             {brand}
             <BarTabs view={view} last={last} setView={setView} />
             <nav aria-label="Environments" className="ml-auto flex items-center gap-md">
-              {state.environments.map(e => <a key={e.url} href={e.url} target="_blank" rel="noreferrer" className="text-[13px]! leading-[20px]! text-[var(--color-text-faint)] hover:text-[var(--color-text-default)]">{e.name}</a>)}
+              {state.environments.map(e => <a key={e.url} href={e.url} target="_blank" rel="noreferrer" className="text-[12px]! leading-[20px]! text-[var(--color-text-faint)] hover:text-[var(--color-text-default)]">{e.name}</a>)}
             </nav>
             <span className="flex items-center gap-xs"><UsageButton />{bell}{themeButton}</span>
           </header>

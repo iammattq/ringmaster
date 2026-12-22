@@ -25,7 +25,7 @@ export const PM_WATCH = 'PM';
 /** The screen's own colours: a terminal's, the same in light and dark. */
 const SCREEN = { fg: '#e5e5e5', bg: '#141414' };
 /** The screen's text: fitted between these sizes (px); below MIN it wraps at WRAP instead. */
-export const FIT = { min: 9, max: 13, wrap: 11 };
+export const FIT = { min: 9, max: 12, wrap: 10 };
 
 /**
  * The text size (px, to 0.1) at which `cols` columns of a monospace font fill `width` px, given one column's width at
