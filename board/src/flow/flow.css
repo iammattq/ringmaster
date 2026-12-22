@@ -1,8 +1,35 @@
-/* T794 (D-T794flow): a drag pans the map. The phone's full map keeps the page's own scroll. */
+/* T816: the map runs down to the board's bottom, the For you bar and + floating over it. --float is the strip they float
+   in (board.css: the bar's height and its gap below). --cover is how much of it the map keeps clear when it fits: all of
+   it under the bar, none once the bar has slid away (T813): no station is where + is. */
+.rm-flow { --float:calc(64px + 1.5rem + var(--safe-bottom,0px)); --cover:0px; flex:1 0 auto; display:flex; flex-direction:column }
+.rm-flow[data-phone] { --float:calc(48px + 1.5rem + 4px + var(--safe-bottom,0px)) }
+.rmb:has(.fy-floating:not([data-gone])) .rm-flow { --cover:var(--float) }
+.flow-map { flex:1 0 auto; overflow:clip }
+/* --head is the room the map keeps clear at its top: the landing line's end (--line is its height, Flow.tsx) and 10px,
+   less what the fitted map leaves empty above its first label anyway (59 of 1560 wide, 32 of 390 on the phone). One line
+   needs none from about 1005 px wide (390 on the phone). */
+.flow-map { --head:max(0px,calc(var(--line,0px) + 20px - min(3.78vw,38px))) }
+.rm-flow[data-phone] .flow-map { --head:max(0px,calc(var(--line,0px) + 18px - min(8.21vw,40px))) }
+/* what's drawn past the fitted map shows in both strips too */
+.flow-map > svg { overflow:visible; padding-block:var(--head) var(--cover); transition:padding 280ms var(--ease-out) }
+/* a window too short for a 400px fit scrolls; the two ease together, so the fit only grows or shrinks */
+.rm-flow:not([data-phone]) .flow-map { min-height:calc(400px + var(--head) + var(--cover)); transition:min-height 280ms var(--ease-out) }
+.rm-flow:not([data-phone]) .flow-map > svg { position:absolute; inset:0; height:100% }
+@media (prefers-reduced-motion:reduce) { .flow-map > svg, .rm-flow:not([data-phone]) .flow-map { transition:none } }
+/* the landing line, whole, in the map's top corner: no row of its own, and no click or drag */
+.flow-landing { position:absolute; top:10px; left:calc(4vw - 8px); max-width:60%; padding:0 8px; border-radius:6px; pointer-events:none;
+  overflow-wrap:anywhere; font-size:13px; line-height:18px; color:var(--muted); background:color-mix(in srgb,var(--ground) 85%,transparent) }
+.flow-map:has(.flow-panel[data-left]) .flow-landing { left:auto; right:calc(4vw - 8px) }
+/* the phone's panel would cut it across */
+.rm-flow[data-phone] .flow-landing { top:8px; inset-inline:8px; max-width:none; width:fit-content; padding:0 4px; font-size:12px; line-height:14px }
+.rm-flow[data-phone] .flow-map:has(.flow-panel) .flow-landing { visibility:hidden }
+/* T823: a drag pans the map at any zoom. The phone's full map keeps the page's own scroll. */
 .flow-map > svg { cursor:grab }
 .flow-map > svg:active { cursor:grabbing }
-.flow-map:not([data-level="0"]) > svg { touch-action:none }
-/* T795: the details panel's ×, one level back (Escape goes home). */
+.flow-map[data-free] > svg { touch-action:none }
+/* the details panel, on the side its station isn't */
+.flow-panel[data-left] { justify-self:start }
+/* T795: the details panel's × (Escape too). It leaves the map where it is (T823). */
 .rm-flow .flow-panel header:has(.flow-close) { position:relative; padding-right:48px }
 .flow-close { position:absolute; top:6px; right:6px; width:36px; height:36px; display:grid; place-items:center; border-radius:6px;
   font-size:22px; line-height:1; color:var(--muted); cursor:pointer }
@@ -14,9 +41,9 @@
   .rm-flow[data-phone] .flow-close { position:static; width:28px; height:28px; margin-left:auto }
   .rm-flow[data-phone] .flow-panel header:has(.flow-close) { padding-right:8px; gap:8px }
 }
-/* T797, T801: chips take a hover, a focus or a click only where they show: a station's at Items, a train's from Items on. */
+/* T797, T801: chips take a hover, a focus or a click only where they show: zoomed in (camera.ts levelOf). */
 .flow-map .ticket { pointer-events:none }
-.flow-map[data-level="1"] .ticket.parked, .flow-map:not([data-level="0"]) .train .ticket { pointer-events:auto; cursor:pointer; outline:none }
+.flow-map:not([data-level="0"]) .ticket { pointer-events:auto; cursor:pointer; outline:none }
 .flow-map .ticket:focus-visible rect { stroke:var(--ink); stroke-width:1.6 }
 .flow-panel article[data-row] { outline:none }
 .flow-panel article[data-row]:focus-visible { box-shadow:inset 2px 0 0 var(--good) }
@@ -47,28 +74,28 @@
 .flow-shipped article { padding-inline:0 }
 .rm-flow[data-phone] .flow-notes { padding-inline:12px }
 .rm-flow[data-phone] .flow-shipped { padding-inline:12px }
-/* T802: a station's chips fade with its node off the visible map, and take no hover or click while gone */
+/* T802: a station's chips fade once they're off the visible map, and take no hover or click while gone */
 .flow-map .stop .chips { transition:opacity 200ms ease, visibility 0s }
 /* hidden after the fade: out of the tab order too */
 .flow-map .stop[data-off] .chips { opacity:0; visibility:hidden; transition:opacity 200ms ease, visibility 0s 200ms }
 .flow-map .stop[data-off] .chips .ticket.parked { pointer-events:none }
 @media (prefers-reduced-motion:reduce) { .flow-map .stop .chips { transition:none } }
 /* T807: the details panel ends with the visible map and scrolls inside itself; its header and × stay put */
-.rm-flow .flow-panel { display:flex; flex-direction:column; max-height:max(160px, calc(var(--panel-bottom,100vh) - var(--panel-top,16px) - 8px)); overflow:hidden; align-self:start }
+.rm-flow .flow-panel { display:flex; flex-direction:column; max-height:max(160px, calc(var(--panel-room,100vh) - var(--float))); overflow:hidden; align-self:start }
+/* on the left only the bar can be under it, never + */
+.rm-flow:not([data-phone]) .flow-panel[data-left] { --float:var(--cover) }
 .rm-flow .flow-panel > header { flex:none }
 .flow-panel-body { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; border-top:1px solid var(--color-border-subtle) }
 .flow-panel-body > :first-child { border-top:0 }
 .flow-panel-body > p { padding:12px 18px }
 .rm-flow[data-phone] .flow-panel-body > p { padding:10px 12px }
 @media (max-height:320px) {
-  .rm-flow[data-phone] .flow-panel { max-height:max(80px, calc(var(--panel-bottom,100vh) - var(--panel-top,12px) + 2px)) }
+  .rm-flow[data-phone] .flow-panel { max-height:max(80px, calc(var(--panel-room,100vh) - var(--float) + 14px)) }
 }
-/* T815: Review's, PR checks' and Landing CI's cards, each at rest on its lane: a car at Overview, its chip from Items on.
+/* T815: Review's, PR checks' and Landing CI's cards, each at rest on its lane: a car on the full map, its chip zoomed in.
    One off the visible map fades, its lane's place its own (camera.ts cull). */
 .flow-map .lane-chip { transition:transform 200ms ease, opacity 200ms ease, visibility 0s }
 .flow-map .lane-chip[data-off] { opacity:0; visibility:hidden; transition:transform 200ms ease, opacity 200ms ease, visibility 0s 200ms }
-.flow-map .lane-chip .ticket.parked { opacity:var(--items,0) }
-.flow-map:not([data-level="0"]) .lane-chip .ticket { pointer-events:auto; cursor:pointer; outline:none }
 /* a lane moves to its next place with its chip (Safari has no `d` transition: at once) */
 .flow-map .lane { transition:d 200ms ease }
 .flow-map .lane[data-dense] { stroke-width:calc(5px * var(--thin,1)) }
@@ -76,7 +103,11 @@
 /* the cards past a station's lanes, counted beside them */
 .rm-flow .flow-map .stop .more { fill:var(--muted); font-size:10px; font-weight:400; letter-spacing:0; opacity:var(--items,0) }
 /* who has a card, over its chip: from about 1.5 times the full map's zoom, never on the full map */
-.flow-map .ticket .who { opacity:clamp(0, (var(--items,0) - .59) * 4, 1) }
+.flow-map .ticket .who { opacity:var(--names,0) }
 .flow-map .ticket .who rect { fill:var(--ground); stroke:none }
+/* a card's time and title beside its chip (T823), as wide as layout.ts detailsWidth says; a click opens the card as the chip's does */
+.rm-flow .flow-map .member > text { fill:var(--ink); font-size:5.5px; font-weight:400; letter-spacing:0 }
+.flow-map .member { pointer-events:none }
+.flow-map[data-level="2"] .member { pointer-events:auto; cursor:pointer }
 .rm-flow .flow-map .ticket .who > text { fill:var(--muted); font-size:6px; font-weight:400; letter-spacing:0 }
 @media (prefers-reduced-motion:reduce) { .flow-map .lane, .flow-map .lane-chip, .flow-map .lane-chip[data-off] { transition:none } }

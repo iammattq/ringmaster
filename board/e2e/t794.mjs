@@ -8,9 +8,11 @@ import fs from 'node:fs';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
+import { details, look, viewOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before');
+const only = process.argv.find(a => a === '1440' || a === '390'); // one size alone
 const tag = before ? 'before' : 'after';
 
 // The T790 sample board, with a deploy command (T800): v0.35.0 deployed, v0.36.0 tagged and next to deploy, v0.34.0 a
@@ -67,7 +69,7 @@ const browser = await chromium.launch({ executablePath });
 const overlap = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > .5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > .5;
 
 try {
-  for (const width of [1440, 390]) for (const name of ['sample', 'crowded']) {
+  for (const width of only ? [+only] : [1440, 390]) for (const name of ['sample', 'crowded']) {
     const phone = width === 390, height = phone ? 844 : 900;
     const p = await browser.newPage({ viewport: { width, height }, isMobile: phone, hasTouch: true, colorScheme: 'dark' });
     p.on('pageerror', e => { console.error(e); process.exitCode = 1; });
@@ -124,26 +126,16 @@ try {
       assert.equal(await p.locator('.flow-map').getAttribute('data-level'), String(want));
     };
     const home = async () => {
+      if (await p.locator('.flow-close').count()) await p.locator('.flow-close').click();
       await p.getByRole('button', { name: 'Home', exact: true }).click();
       await level(0);
       await p.evaluate(() => scrollTo(0, 0));
     };
-    // a station's ring, then Zoom in for its details
+    // a station in the middle, zoomed in, or closer with its details open (T823: the camera is free, a click only opens them)
     const go = async (i, n) => {
-      const ring = p.locator(`[data-station="${i}"] .ring`);
-      await ring.scrollIntoViewIfNeeded();
-      await ring.evaluate(el => el.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-      if (i === 8) { // Prod's click opens its panel (T824)
-        await p.waitForSelector('.flow-panel');
-        return level(2);
-      }
-      await level(1);
-      if (n === 2) {
-        await p.getByRole('button', { name: 'Zoom in', exact: true }).click();
-        await p.waitForSelector('.flow-panel');
-        await level(2);
-      }
-      await p.waitForTimeout(300);
+      await look(p, i, n === 2 ? 2.8 : 1.7);
+      await level(n);
+      if (n === 2) await details(p, i);
     };
     const transform = () => p.locator('.flow-map > svg > g').getAttribute('transform');
     const still = async () => {
@@ -170,7 +162,7 @@ try {
       if (!before && !phone) {
         // T809: a queued card enters Building at its line's start, then moves right with two step reports
         const post = (body) => fetch(servers.sample.url + '/__fixture/stage', { method: 'POST', body: JSON.stringify(body) });
-        const x = async id => { const b = await p.locator(`.train [data-chip="${id}"]`).boundingBox(); return b.x + b.width / 2; };
+        const x = async id => { const b = await p.locator(`.train [data-chip="${id}"] > rect`).boundingBox(); return b.x + b.width / 2; };
         const parts = [];
         const part = async () => {
           const rails = await p.locator('.rail.branch').evaluateAll(rs => rs.map(r => r.getBoundingClientRect()));
@@ -241,9 +233,12 @@ try {
         if (!before && i === 5) assert.equal(await p.locator('.flow-panel article').count(), 1);
         await shot(frame);
         if (!before && i === 2) {
-          // T795: the × steps back one level
+          // T795: the × closes the details; T823: and leaves the map where it is
+          const rest = await transform();
           await p.locator('.flow-close').click();
-          await level(1);
+          await p.waitForTimeout(500);
+          assert.equal(await p.locator('.flow-panel').count(), 0);
+          assert.equal(await transform(), rest, 'the × moved the map');
           assert.equal(await p.evaluate(() => document.activeElement?.getAttribute('data-station')), '2', 'the × left the focus nowhere');
         }
         await home();
@@ -251,9 +246,10 @@ try {
       if (!before) {
         await go(2, 1);
         await apart();
-        // T794: a drag pans; on release the map settles on the nearest station; the drag is no station tap (a tap on
-        // the selected station would open its details). T802: Review's chips fade out as it leaves, back as it returns.
-        const ring = await center(2);
+        // T794: a drag pans; T823: on release the map stays where it is; the drag is no station tap (a tap would open its
+        // details). T802: Review's chips fade out as it leaves, back as it returns.
+        const ring = await center(2), from = await viewOf(p);
+        const unit = await p.locator('.flow-map > svg').evaluate(e => e.getScreenCTM().a);
         let last = [0, 0];
         const touch = (type, [dx, dy]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: ring[0] + dx, y: ring[1] + dy, id: 1 }] });
         const begin = () => phone ? touch('touchStart', [0, 0]) : p.mouse.move(...ring).then(() => p.mouse.down());
@@ -303,59 +299,53 @@ try {
           await lift();
           await p.waitForTimeout(1100);
         });
-        // the settle only nears its station, and no chips blink on the way
+        // it stays exactly where the drag left it, in every painted frame, and no chips blink
         const settle = await p.evaluate(() => window.__settle), end = settle.at(-1);
-        const left = settle.filter(s => s.up).map(s => Math.hypot(s.x - end.x, s.y - end.y));
-        console.log('settle', width, left[0].toFixed(0), 'units in', left.filter((d, i) => i && d !== left[i - 1]).length, 'steps');
-        assert.ok(left.length > 30 && left[0] > 5, 'nothing to settle');
-        assert.ok(left.filter((d, i) => i && d !== left[i - 1]).length >= 4, 'the settle jumped, not eased');
+        const free = settle.filter(s => s.up); // from the lift: the drag's last move may come just before it
+        assert.ok(free.length > 30, 'frames: ' + free.length);
+        assert.ok(free.every(s => s.x === end.x && s.y === end.y), 'the map moved after the release');
+        const moved = [end.x - from.x, end.y - from.y].map(v => v * unit);
+        assert.ok(moved.every((v, i) => Math.abs(v - last[i]) < 1), 'the map left the pointer: ' + moved + ' for ' + last);
         // no part blinks: each one's opacity only rises or only falls, however small the part or long the blink
         assert.ok(end.seen.length > 30, 'parts: ' + end.seen.length);
         for (const i of end.seen.keys()) {
           const turns = settle.slice(1).map((s, k) => Math.sign(s.seen[i] - settle[k].seen[i])).filter(Boolean);
           assert.ok(new Set(turns).size <= 1, 'part ' + i + ' blinks: ' + settle.map(s => s.seen[i]));
         }
-        console.log('settle', width, end.seen.length, 'parts, none blinks');
-        assert.ok(left.every((d, i) => !i || d <= left[i - 1] + .01), 'the settle turned back: ' + left.map(d => d.toFixed(1)));
+        console.log('released', width, 'stays put;', end.seen.length, 'parts, none blinks');
         for (const i of end.off.keys()) assert.ok(settle.filter((s, k) => k && s.off[i] !== settle[k - 1].off[i]).length <= 1, 'chips blink at station ' + i);
         const panRow = [['pressed', on(pan, press)], ['dragged away, chips gone', on(pan, far)], ['dragged back, chips back', on(pan, near)], ...after(pan, await liftedAt(), 'release')];
         if (!phone) await strip('pan', [['Mouse drag from Items', panRow]], 2);
         await level(1);
-        await still();
-        // it settled on a station: one ring sits where the camera puts its station
-        const svg = await p.locator('.flow-map > svg').boundingBox();
-        const rings = await Promise.all([0, 1, 2, 3, 4, 5, 6, 7].map(center));
-        // on the desktop the camera keeps a station's fan in view with it (layout.ts aims), so its ring sits off the middle
-        const unit = (rings[2][0] - rings[1][0]) / 368, aims = { 1: [184, 0], 2: [112, 0], 3: [84, 0], 4: [-134, 76] };
-        if (!phone) for (const i in aims) rings[i] = rings[i].map((v, k) => v + aims[i][k] * unit);
-        const anchorX = svg.x + (phone ? 98 / 390 : .5) * svg.width;
-        assert.ok(rings.some(([x, y]) => Math.abs(x - anchorX) < 6 && (phone || Math.abs(y - (svg.y + svg.height / 2)) < 6)), 'not settled on a station');
+        assert.equal(await p.locator('.flow-panel').count(), 0, 'the drag opened a station');
         if (!phone) {
-          // a plain two-finger swipe pans too, and settles
-          const t = await transform();
-          await p.mouse.move(svg.x + svg.width / 2, svg.y + svg.height / 2);
+          // a plain two-finger swipe pans too, and stays
+          const v = await viewOf(p), box = await p.locator('.flow-map > svg').boundingBox();
+          await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
           for (let s = 0; s < 6; s++) await p.mouse.wheel(30, 0);
-          assert.notEqual(await transform(), t);
           await p.waitForTimeout(1100);
-          await level(1);
+          const now = await viewOf(p);
+          assert.ok(Math.abs((v.x - now.x) * unit - 180) < 1 && now.y === v.y && now.scale === v.scale, 'the swipe: ' + JSON.stringify([v, now]));
           await still();
         }
         await home();
         if (!phone) {
-          // at the full map a drag follows the mouse, then springs back home
+          // the full map follows the mouse as well, and stays; Home brings it back
           const t = await transform(), box = await p.locator('.flow-map > svg').boundingBox();
           await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
           await p.mouse.down();
           await p.mouse.move(box.x + box.width / 2 - 200, box.y + box.height / 2 + 40, { steps: 8 });
-          assert.notEqual(await transform(), t, 'the full map did not follow the drag');
           await p.mouse.up();
           await p.waitForTimeout(1100);
-          await level(0);
-          assert.equal(await transform(), t, 'the full map did not spring back');
+          const v = await viewOf(p);
+          assert.ok(Math.abs(v.x * unit + 200) < 1 && Math.abs(v.y * unit - 40) < 1 && v.scale === 1, 'the full map did not stay: ' + JSON.stringify(v));
+          await home();
+          assert.equal(await transform(), t);
         }
         // T797: a chip shows its kanban card, and none while the map moves; T801: a click opens its card
         await go(0, 1);
         const chip = p.locator('[data-chip="T518"]');
+        let rested = await transform();
         await chip.hover();
         const tip = p.locator('[role="tooltip"][data-flow-peek="T518"] .card');
         await tip.waitFor({ timeout: 3000 });
@@ -366,6 +356,7 @@ try {
           await p.waitForTimeout(1200);
           await home();
           await go(0, 1);
+          rested = await transform();
         }
         await p.mouse.move(5, 5);
         await tip.waitFor({ state: 'detached', timeout: 3000 });
@@ -384,7 +375,7 @@ try {
         const openRow = [['before', on(opened, rest)], ['hovered, its card shows', on(opened, peeked)], ...after(opened, await liftedAt(), phone ? 'tap' : 'click')];
         if (phone) await strip('clips', [['Touch drag from Items', panRow], ['Chip: hover, then tap', openRow]], 8);
         else await strip('chip-open', [['Chip: hover, then click', openRow]], 2);
-        assert.equal(await p.locator('.flow-map').getAttribute('data-level'), '1', 'the chip click zoomed the map');
+        assert.equal(await transform(), rested, 'the chip click moved the map');
         await p.keyboard.press('Escape');
         await p.locator('[role="dialog"]:not([inert])').first().waitFor({ state: 'hidden', timeout: 3000 });
       }

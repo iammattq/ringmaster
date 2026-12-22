@@ -13,7 +13,7 @@ export function Peek({ id, on, placement, children }: { id: string; on: boolean;
 }
 
 /** T801: a chip's click, tap or Enter opens its card, the kanban's own dialog; never the station's zoom under it. Only
- *  while the map is still (`on`): a drag's release, or a tap during the settle, stays the map's. */
+ *  where chips show (`on`); a drag's release never gets here (camera.ts tapped). */
 export function useChipOpen() {
   const { open, state } = useShapeContext();
   // a number no kanban column holds (an older release's line) has no dialog: its chip opens nothing, as on the kanban

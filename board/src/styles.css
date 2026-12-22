@@ -5,6 +5,31 @@
 
 @import '@levain/tokens/src/styles/shared.css';
 
+/* T829: the board's text is one step down levain's type scale: each size takes the one below it, so every type-* class
+   and Tailwind text-* size on the board follows, levain's own parts too. Levain's packages are unchanged. 10 px is the
+   scale's smallest: it stays. Line heights are ratios and follow; spacing isn't read from these. */
+:root {
+  --type-size-2xs: 0.625rem; /* 12 → 10 */
+  --type-size-xs: 0.75rem;   /* 14 → 12 */
+  --type-size-sm: 0.875rem;  /* 16 → 14 */
+  --type-size-md: 1rem;      /* 20 → 16 */
+  --type-size-lg: 1.25rem;   /* 24 → 20 */
+  --type-size-xl: 1.5rem;    /* 28 → 24 */
+  --type-size-2xl: 1.75rem;  /* 32 → 28 */
+  --type-size-3xl: 2rem;     /* 36 → 32 */
+  --type-size-4xl: 2.25rem;  /* 40 → 36 */
+  --type-size-5xl: 2.5rem;   /* 44 → 40 */
+  --type-size-6xl: 2.75rem;  /* 48 → 44 */
+  --type-size-7xl: 3rem;     /* 60 → 48 */
+  --type-size-8xl: 3.75rem;  /* 72 → 60 */
+  --text-xs: 0.625rem;       /* 12 → 10 */
+  --text-sm: 0.75rem;        /* 14 → 12 */
+  --text-base: 0.875rem;     /* 16 → 14 */
+  --text-lg: 1rem;           /* 18 → 16 */
+}
+/* levain's CountBadge sets its 11 px itself, off the scale (a levain gap) */
+.rmb .text-\[11px\] { font-size: 0.625rem; }
+
 @custom-variant dark (&:where(.dark, .dark *));
 
 body {
@@ -31,9 +56,7 @@ body {
 .flow-status { display:flex; flex-wrap:wrap; align-items:center; padding:8px 4vw; gap:4px 20px; min-height:48px; font-size:13px; color:var(--muted); border-block:1px solid var(--color-border-subtle) }
 .flow-map { display:grid; place-items:center; position:relative; background-size:32px 32px; background-position:center;
   background-image:linear-gradient(color-mix(in srgb,var(--muted) 5%,transparent) 1px,transparent 1px),linear-gradient(90deg,color-mix(in srgb,var(--muted) 5%,transparent) 1px,transparent 1px) }
-/* Leave the bottom stations above the fixed 64px For you bar and its gutter. */
-.flow-map:has(+ .flow-status) { --footer-height:48px }
-.flow-map > svg { display:block; width:100%; max-height:calc(100svh - var(--map-top,196px) - var(--footer-height,0px) - 64px - 1.5rem - var(--safe-bottom,0px)); min-height:400px }
+.flow-map > svg { display:block; width:100% }
 .flow-map .rail { fill:none; stroke:currentColor; stroke-width:8; stroke-linecap:round; stroke-linejoin:round }
 .flow-map .ring { stroke:currentColor; stroke-width:5; fill:var(--ground) }
 .flow-map .stop text { fill:var(--ink); font-size:20px; font-weight:500; letter-spacing:-.45px }
@@ -42,7 +65,7 @@ body {
 .flow-map .stop[data-tone=idle] .caption { fill:var(--muted) }
 .flow-map .car { fill:currentColor; stroke:var(--ground); stroke-width:3 }
 .rm-flow[data-phone] {
-  & svg { max-height:none; min-height:0; width:min(100%,490px) }
+  & svg { width:min(100%,490px) }
   & .stop text { font-size:16px }
   & .ring { stroke-width:4 }
 }
@@ -50,7 +73,7 @@ body {
 .flow-map .ticket { opacity:var(--items,0) }
 .flow-map .ticket rect { fill:var(--ground); stroke:currentColor; stroke-width:.9 }
 .flow-map .ticket text { fill:var(--ink); font-size:7px; font-weight:500 }
-.flow-map .ticket .member rect { stroke:none }
+.flow-map .member rect { fill:var(--ground) }
 .flow-map .member { opacity:var(--detail,0) }
 .flow-map .car { opacity:calc(1 - var(--items,0)) }
 .flow-transfers rect { fill:var(--ink); stroke:var(--ground); stroke-width:2 }
@@ -79,12 +102,12 @@ body {
 .flow-map .rail { stroke-width:calc(8px * var(--thin,1)) }
 .flow-map[data-dense] .branch { stroke-width:calc(5px * var(--thin,1)) }
 .flow-map[data-dense] .car { height:10px; y:-5px; stroke-width:2 }
-.flow-map .station-label > text { font-size:calc(20px - 6px * var(--items,0) - 3px * var(--detail,0)) }
-.flow-map .station-label > .caption { font-size:calc(15px - 5px * var(--items,0) - 2px * var(--detail,0)) }
-.flow-map .stop .count { font-size:calc(16px - 4px * var(--items,0)) }
-.flow-map .parked { opacity:calc(var(--items,0) - var(--detail,0)) }
+/* T823: a name, a number and a line grow slower than the map as it zooms in: --type and --thin are the scale's own (camera.ts) */
+.flow-map .station-label > text { font-size:calc(20px * var(--type,1)) }
+.flow-map .station-label > .caption { font-size:calc(15px * var(--type,1)) }
+.flow-map .stop .count { font-size:calc(6px + 10px * var(--type,1)) }
 .rm-flow .flow-map .stop .ticket text { letter-spacing:0; font-size:7px }
-.flow-panel { grid-area:1/1; position:relative; justify-self:end; width:30%; margin:var(--panel-top,16px) 4% 16px 0; border:1px solid var(--color-border-subtle); border-radius:12px; background:var(--color-surface-card); overflow-wrap:anywhere }
+.flow-panel { grid-area:1/1; position:sticky; top:calc(var(--bar-end,0px) + 8px); justify-self:end; width:30%; margin:16px 4%; border:1px solid var(--color-border-subtle); border-radius:12px; background:var(--color-surface-card); overflow-wrap:anywhere }
 
 .flow-panel :is(header,article), .flow-panel > p { padding:12px 18px }
 .flow-panel article { border-top:1px solid var(--color-border-subtle) }
@@ -98,19 +121,19 @@ body {
   & .flow-bar > span:first-of-type { display:none }
   & .flow-camera button { width:34px; height:40px }
   & .flow-camera button:nth-child(2) { width:62px }
-  & .flow-panel { width:62%; margin-right:3% }
+  & .flow-panel { width:62%; margin-inline:3% }
   & .flow-panel :is(header,article) { padding:10px 12px }
   & .station-label { opacity:calc(1 - var(--detail,0)) }
   & .stop .compact { paint-order:stroke; stroke:var(--ground); stroke-width:4px; opacity:var(--detail,0); font-size:9px }
   & .rail { stroke-width:calc(6px * var(--thin,1)) }
-  & .station-label > text { font-size:calc(16px - 4px * var(--items,0)) }
-  & .station-label > .caption { font-size:calc(12px - 3px * var(--items,0)) }
-  & .stop .count { font-size:calc(13px - 2px * var(--items,0)) }
-  /* Keep the selected station and title in the gap above For you when
-     the keyboard leaves only a few rows of the map visible. */
+  & .station-label > text { font-size:calc(16px * var(--type,1)) }
+  & .station-label > .caption { font-size:calc(12px * var(--type,1)) }
+  & .stop .count { font-size:calc(8px + 5px * var(--type,1)) }
+  /* Keep the panel's title in the gap above For you when the keyboard
+     leaves only a few rows of the map visible. */
   @media (max-height:320px) {
     & .flow-bar { min-height:0; padding-block:0 }
-    & .flow-panel { margin-top:max(0px,calc(var(--panel-top,12px) - 10px)) }
+    & .flow-panel { margin-top:2px; top:calc(var(--bar-end,0px) + 2px) }
     & .flow-panel header { display:flex; align-items:center; justify-content:space-between; padding:2px 8px }
     & .flow-panel h2 { font-size:14px; margin:0 }
   }

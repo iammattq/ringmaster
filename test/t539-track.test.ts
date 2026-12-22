@@ -6,7 +6,7 @@ import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
-import { STAGES, Track, TrackBadge, TrackOpenContext, isNextRelease, itemState, stageGlyph, stageItems, trackNote } from "../board/src/ly1/shape/Track";
+import { STAGES, Track, TrackBadge, TrackOpenContext, itemState, stageGlyph, stageItems, trackNote } from "../board/src/ly1/shape/Track";
 import { reviewState, runningLine } from "../board/src/ly1/shape/ReviewDialog";
 import { conceptStage, readConcept, slugOf } from "../board/src/ly1/shape/ConceptDialog";
 import { LookConcepts, wasNow } from "../board/src/concepts";
@@ -143,15 +143,6 @@ describe("a review and a concept", () => {
 });
 
 const diff = (hunks: string) => `diff --git a/knowledge/x.md b/knowledge/x.md\nindex 111..222 100644\n--- a/knowledge/x.md\n+++ b/knowledge/x.md\n${hunks}`;
-describe("a release item opens only the next cut", () => {
-  it("the cut's version, with or without its v; never a shipped one", () => {
-    expect(isNextRelease("v0.37.0", "v0.37.0")).toBe(true);
-    expect(isNextRelease("0.37.0", "v0.37.0")).toBe(true);
-    expect(isNextRelease("v0.37.0", "v0.36.0")).toBe(false);
-    expect(isNextRelease(undefined, "v0.36.0")).toBe(false);
-  });
-});
-
 describe("wasNow", () => {
   it("a changed paragraph: Was and Now, no headers, no @@", () => {
     expect(wasNow(diff("@@ -5,3 +5,3 @@\n ## What it is\n-Light fades 10% a tile.\n+Light fades 10% a tile, down to 20%.\n \n"))).toEqual([{ was: "Light fades 10% a tile.", now: "Light fades 10% a tile, down to 20%." }]);

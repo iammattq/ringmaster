@@ -15,12 +15,12 @@ const OFFLINE_PAGE = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#141417"><title>Board</title>
 <style>
-html,body{margin:0;height:100%;background:#141417;color:#e8e8ea;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif}
+html,body{margin:0;height:100%;background:#141417;color:#e8e8ea;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif}
 main{min-height:100%;display:flex;flex-direction:column;justify-content:center;gap:12px;box-sizing:border-box;
   padding:calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 24px);max-width:420px;margin:0 auto}
-h1{font-size:20px;font-weight:600;margin:0}
-p{margin:0;color:#a1a1aa;font-size:14px}
-button{align-self:flex-start;margin-top:8px;font:inherit;font-size:14px;font-weight:500;color:#141417;background:#e8e8ea;border:0;border-radius:8px;padding:8px 16px}
+h1{font-size:16px;font-weight:600;margin:0}
+p{margin:0;color:#a1a1aa;font-size:12px}
+button{align-self:flex-start;margin-top:8px;font:inherit;font-size:12px;font-weight:500;color:#141417;background:#e8e8ea;border:0;border-radius:8px;padding:8px 16px}
 button:disabled{opacity:.6}
 </style></head>
 <body><main data-offline-page>

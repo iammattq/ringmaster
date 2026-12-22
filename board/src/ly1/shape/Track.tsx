@@ -97,8 +97,6 @@ export function TrackBadge() {
  * `opened` is the one open now, whose item gives up its place while it is; `opens` says whether a target has anything
  * to open (a card that left the board with no done line has not: its item is plain words, not a button).
  */
-/** Whether a release item names the next cut (the one release with a dialog): "v0.37.0" and "0.37.0" are one. */
-export const isNextRelease = (next: string | undefined, id: string) => !!next && id.replace(/^v/, '') === next.replace(/^v/, '');
 export interface TrackOpen { opened: string | null; keyOf: (t: IdeaOpen) => string | undefined; opens: (t: IdeaOpen) => boolean }
 export const TrackOpenContext = createContext<TrackOpen>({ opened: null, keyOf: () => undefined, opens: () => true });
 

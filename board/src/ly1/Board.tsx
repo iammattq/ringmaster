@@ -38,7 +38,8 @@ import { Shape, ShapeContext } from './shape/Shape';
 import { ConceptDialog, conceptKey, slugOf, type ConceptTarget } from './shape/ConceptDialog';
 import { ReviewDialog, reviewKey } from './shape/ReviewDialog';
 import { cardIdeaMarker, IdeaChip } from './shape/IdeaChip';
-import { isNextRelease, TrackOpenContext, type TrackOpen } from './shape/Track';
+import { TrackOpenContext, type TrackOpen } from './shape/Track';
+import { isCutVersion } from '../release-lists';
 import { EMPTY as KANBAN_EMPTY, KanbanPartsContext, type KanbanParts } from './shape/Kanban';
 import { ConnectionNotices, useOffline } from './Offline';
 import { PoolSettings } from './PoolSettings';
@@ -401,7 +402,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // more than one registered project: the name is the switcher's button (LY4); else plain text
   const picker = state.projects.length > 1
     ? <Switcher current={heading} projects={state.projects} />
-    : <span className="truncate text-[13px]! leading-[20px]! font-semibold!">{heading}</span>;
+    : <span className="truncate text-[12px]! leading-[20px]! font-semibold!">{heading}</span>;
   // the desktop's brand; the phone's is PhoneBrand (T112: the logo slides away for the menu icon), Shape.tsx's
   const brand = (
     <span className="inline-flex min-w-0 items-center gap-2xs">
@@ -624,8 +625,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     // a look or a decide grows from its card in Your work, the release from its own: no key
     keyOf: t => (t.kind === 'review' ? (reviewOf(t.id) ? reviewKey(t.id) : undefined) : t.kind === 'concept' ? conceptKey(t.id) : t.kind === 'card' ? cardAt(t.id)?.key : undefined),
     opens: t => (t.kind === 'review' ? !!reviewOf(t.id) : t.kind === 'card' ? !!cardAt(t.id) : t.kind === 'look' || t.kind === 'decide' ? !!slotOf(t.id)
-      // the Release dialog is the next cut's: a release already shipped has nothing to open (plain words)
-      : t.kind === 'release' ? isNextRelease(state.releases?.next, t.id) : true),
+      // the Release dialog is the cut's on offer: a release already shipped, or a later one, has nothing to open (plain words)
+      : t.kind === 'release' ? isCutVersion(t.id, m.cut) : true),
   };
   // the PM's strip (T137): In progress's, and the PM panel's from the Flow map's stop (T808): the same props, the same controls
   // (the panel's shows every line it's given, In progress's its newest 5)

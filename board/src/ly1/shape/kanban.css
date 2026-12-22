@@ -41,7 +41,7 @@
 [data-shape] [data-column-head] h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* a head's count stays on one line ("2 / 4") when the column is at its narrowest */
 .rmb [data-column-head] .count { white-space: nowrap; flex: none; }
-/* the title: the board's 16 medium, three lines at most (its whole words are its tooltip and its dialog's) */
+/* the title: the board's 14 medium, three lines at most (its whole words are its tooltip and its dialog's) */
 .rmb .kb-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* ---- the PM's strip in a quarter-width column: its head's parts (state and time, context, cost; the harness; Watch)
@@ -69,7 +69,7 @@
 .rmb .card:has(.kb-meta) .kb-you-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; overflow-wrap: normal; }
 .rmb .card:has(.kb-meta) .kb-you-line .status-lead { overflow: visible; }
 .rmb .card:has(.kb-meta) .kb-you-line .status-age { white-space: nowrap; }
-.rmb .card:has(.kb-meta) .kb-you-line .ic { display: inline-block; vertical-align: -0.125em; }
+.rmb .card:has(.kb-meta) .kb-you-line .ic { display: inline-block; vertical-align: calc(-0.125em - var(--rm-ic-step) / 2); }
 
 /* ---- Done's groups: a 1 px dashed subtle edge and the card's radius; the head (the version in semibold and its
    pill, the version pill's look), then its button or its line, then its cards ---- */

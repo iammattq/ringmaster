@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
+import { centre, look, ringOf, viewOf } from './flow-lib.mjs';
 import { progression } from '../../core/board/progress.mjs';
 import { holdersFor } from '../../core/board/holder.mjs';
 
@@ -94,7 +95,9 @@ try {
       await level(0);
       await p.evaluate(() => scrollTo(0, 0));
     };
-    const go = async i => {
+    // T823: the camera is free, a station is brought to the middle; main's build of T815's day zoomed on its click
+    const go = async (i, scale = 2) => {
+      if (!before) return look(p, i, scale);
       const ring = p.locator(`[data-station="${i}"] .ring`);
       await ring.scrollIntoViewIfNeeded();
       await ring.evaluate(el => el.dispatchEvent(new MouseEvent('click', { bubbles: true })));
@@ -102,8 +105,10 @@ try {
       await p.mouse.move(5, 5);
       await p.waitForTimeout(300);
     };
-    // a station's own chips are all on the map when the camera is on it
+    // a station's own chips are all on the map with its lanes in the middle
     const showing = async i => {
+      await centre(p, p.locator(`[data-station="${i}"] .lanes`));
+      await p.waitForTimeout(400);
       const seen = await p.locator(`[data-station="${i}"] .lane-chip`).evaluateAll(l => l.map(e => +getComputedStyle(e).opacity));
       assert.ok(seen.length && seen.every(o => o === 1), `${name} ${width}: chips hidden at station ${i}: ${seen}`);
     };
@@ -115,7 +120,7 @@ try {
       const boxes = await p.evaluate(() => {
         const shown = e => { for (let n = e; n && n.tagName !== 'svg'; n = n.parentElement) { const c = getComputedStyle(n); if (c.visibility === 'hidden' || c.display === 'none' || +c.opacity < .05) return false; } return true; };
         const map = document.querySelector('.flow-map > svg');
-        return [['chip', '.ticket > rect'], ['name', '.who > text'], ['age', '.ticket .member > text'], ['station', '.station-label > text'], ['more', '.stop .more'], ['ring', '.stop .ring']]
+        return [['chip', '.ticket > rect'], ['name', '.who > text'], ['age', '.member > text'], ['station', '.station-label > text'], ['more', '.stop .more'], ['ring', '.stop .ring']]
           .flatMap(([kind, q]) => [...map.querySelectorAll(q)].filter(shown).map(e => {
             const b = e.getBoundingClientRect(), text = e.tagName === 'text', side = b.height > b.width && kind !== 'ring';
             // a text's box holds its line's space above and below the letters
@@ -123,7 +128,7 @@ try {
             return { kind, what: kind + ' ' + (e.closest('[data-chip]')?.dataset.chip ?? e.textContent ?? ''), left: b.left + dx, right: b.right - dx, top: b.top + dy, bottom: b.bottom - dy };
           }));
       });
-      const lanes = boxes.filter(b => b.kind === 'chip' || b.kind === 'name');
+      const lanes = boxes.filter(b => b.kind === 'chip' || b.kind === 'name' || b.kind === 'age');
       assert.ok(lanes.length, where + ': no chips');
       const meets = [];
       for (const a of lanes) for (const b of boxes) if (a !== b
@@ -139,7 +144,7 @@ try {
     const clear = async where => {
       if (!phone) return;
       const bar = await p.locator('.fy-bar').boundingBox();
-      const chips = await p.locator('.lane-chip:not([data-off]) .ticket').evaluateAll(l => l.map(e => { const r = e.getBoundingClientRect(); return { id: e.dataset.chip, x: r.left, bottom: r.bottom }; }));
+      const chips = await p.locator('.lane-chip:not([data-off]) .ticket > rect').evaluateAll(l => l.map(e => { const r = e.getBoundingClientRect(); return { id: e.parentElement.dataset.chip, x: r.left, bottom: r.bottom }; }));
       assert.ok(bar && chips.length, where + ': no For you bar or no chips');
       assert.deepEqual(chips.filter(c => c.bottom > bar.y && c.x < bar.x + bar.width), [], `${name} ${where}: chips under For you`);
     };
@@ -158,18 +163,18 @@ try {
     }
     if (name !== 'crowded') await shot(name + '-home');
     if (!before) await p.evaluate(() => {
-      // each painted frame of the zoom: how far in, and the names' strength
+      // each painted frame of the zoom: its scale, and the names' strength
       window.__zoom = [];
       const svg = document.querySelector('.flow-map > svg'), one = svg.querySelector('.who');
-      const until = performance.now() + 1500;
-      const read = () => { window.__zoom.push([+svg.style.getPropertyValue('--items'), +getComputedStyle(one).opacity]); if (performance.now() < until) requestAnimationFrame(read); };
+      const until = performance.now() + 4000;
+      const read = () => { window.__zoom.push([+svg.querySelector('g').getAttribute('transform').match(/scale\((.+)\)/)[1], +getComputedStyle(one).opacity]); if (performance.now() < until) requestAnimationFrame(read); };
       read();
     });
     await go(2);
     if (!before) {
-      await p.waitForTimeout(900);
+      await p.waitForTimeout(2500);
       const zoom = await p.evaluate(() => window.__zoom);
-      assert.ok(zoom.every(([items, o]) => items > .59 || o === 0) && zoom.at(-1)[1] === 1, 'names show too early: ' + JSON.stringify(zoom));
+      assert.ok(zoom.every(([scale, o]) => scale > 1.5 || o === 0) && zoom.at(-1)[1] === 1, 'names show too early: ' + JSON.stringify(zoom));
       assert.ok(Object.values(await names()).every(([, o]) => o === 1), 'a name is missing at Items');
       await apart('Items');
       await clear('Items');
@@ -185,22 +190,28 @@ try {
     if (!before) {
       for (const i of name === 'crowded' ? [1, 2, 3, 4] : [1, 2]) {
         await home();
-        await go(i);
-        await p.getByRole('button', { name: 'Zoom in', exact: true }).click();
-        await p.waitForSelector('.flow-panel');
+        await go(i, 2.9);
         await level(2);
-        await p.mouse.move(5, 5);
-        await p.waitForTimeout(300);
         assert.ok(Object.values(await names()).every(([, o]) => o === 1), 'a name is missing at Details');
         await apart('Details at ' + i);
       }
       if (name === 'busy') {
-        // a quick drag, let go at once: what it brings onto the map does not fade in only to fade out as the map settles
-        // back. PR checks' lowest chip above Landing CI; on the phone Ready's below it
+        // a quick drag, let go at once: what it brings onto the map fades in once and stays, as the map does (T823).
+        // PR checks' lowest chip above Landing CI; on the phone Ready's below it
         await home();
         await go(4);
         const part = phone ? '[data-station="5"] .chips' : '.lane-chip:has([data-chip="T790"])';
         assert.ok(await p.locator(part + ' .ticket').count(), 'no chip to watch');
+        // first 30 px off the map, past the edge the drag brings it in over
+        const mark = () => p.locator(part + (phone ? '' : ' .ticket > rect')).boundingBox();
+        // T816: the phone's map runs on beside the For you bar, down to the window's bottom
+        const edge = phone ? { y: height } : await p.locator('.flow-bar').boundingBox();
+        const inside = b => phone ? edge.y - b.y : b.y + b.height - edge.y - edge.height;
+        await p.mouse.move(width / 2, 450);
+        await p.mouse.wheel(1, (phone ? -1 : 1) * (inside(await mark()) + 30));
+        await p.mouse.move(5, 5);
+        await p.waitForTimeout(700);
+        assert.ok(Math.abs(inside(await mark()) + 30) < 2, 'the chip is not just off the map: ' + inside(await mark()));
         await p.evaluate(q => {
           window.__quick = [];
           const e = document.querySelector(q), until = performance.now() + 2500;
@@ -211,14 +222,13 @@ try {
         await p.mouse.move(x, y);
         await p.mouse.down();
         for (let s = 1; s <= 16; s++) await p.mouse.move(x, y + dy * s / 16);
-        const mark = await p.locator(phone ? '[data-station="5"] .ring' : part + ' .car').boundingBox();
-        const edge = await p.locator(phone ? '.fy-bar' : '.flow-bar').boundingBox();
+        const into = inside(await mark());
         await p.mouse.up();
-        assert.ok(phone ? mark.y + mark.height < edge.y : mark.y > edge.y + edge.height, 'the drag brought nothing in: ' + JSON.stringify(mark));
+        assert.ok(into > 60, 'the drag brought nothing in: ' + into);
         await p.waitForTimeout(2600);
         const quick = await p.evaluate(() => window.__quick);
-        assert.ok(quick.length > 30 && quick.every(o => o === quick[0]), 'a chip flickers on a quick release: ' + quick);
-        assert.equal(quick[0], 0);
+        assert.ok(quick.length > 30 && quick.every((o, i) => !i || o >= quick[i - 1]), 'a chip flickers on a quick release: ' + quick);
+        assert.deepEqual([quick[0], quick.at(-1)], [0, 1]);
         await level(1);
         console.log('busy', width, 'quick release:', quick.length, 'frames, no flicker');
       }
@@ -236,7 +246,7 @@ try {
         // a chip just past the window's bottom comes back when a push moves its lane up into view
         const mine = () => p.locator('.lane-chip:has([data-chip="T787"])').evaluate(e => { const b = e.querySelector('.car').getBoundingClientRect(); return { off: e.hasAttribute('data-off'), y: (b.top + b.bottom) / 2, end: innerHeight }; });
         // only the window's bottom edge moves: a shorter viewport would shrink the map with it
-        await p.evaluate(h => { Object.defineProperty(window, 'innerHeight', { value: h, configurable: true }); dispatchEvent(new Event('scroll')); }, Math.round((await mine()).y) - 6);
+        await p.evaluate(h => { Object.defineProperty(window, 'innerHeight', { value: h, configurable: true }); dispatchEvent(new Event('scroll')); }, Math.round((await mine()).y) - 14);
         await p.waitForTimeout(600);
         const out = await mine();
         assert.ok(out.off && out.y > out.end, 'T787 should be off the map: ' + JSON.stringify(out));
@@ -252,28 +262,42 @@ try {
         await go(2);
         const chip = p.locator('.lane-chip [data-chip="T783"]');
         assert.equal(await chip.getAttribute('aria-label'), 'T783, PM: Sample card 5');
-        await chip.hover();
+        await chip.locator('> rect').hover();
         await p.locator('[role="tooltip"][data-flow-peek="T783"] .card').waitFor({ timeout: 3000 });
         if (phone) {
-          // the For you bar slides away with nothing waiting (T813): the visible map ends lower, and the station sits in its new middle
-          const map = () => p.locator('.flow-map > svg > g').getAttribute('transform');
+          // the For you bar slides away with nothing waiting (T813): the map stays (T823) and shows the chip that was half under it
+          const mine = p.locator('.lane-chip:has([data-chip="T783"])');
+          const middle = () => mine.locator('.ticket > rect').evaluate(e => { const b = e.getBoundingClientRect(); return (b.top + b.bottom) / 2; });
+          const bar = await p.locator('.fy-bar').boundingBox();
+          await p.mouse.wheel(1, await middle() - bar.y);
+          await p.waitForTimeout(700);
+          assert.ok(Math.abs(await middle() - bar.y) < 2, 'T783 is not at the For you bar\'s edge');
+          const off = () => mine.evaluate(e => e.hasAttribute('data-off'));
           const gone = on => p.locator('.fy-floating').evaluate((e, on) => e.toggleAttribute('data-gone', on), on).then(() => p.waitForTimeout(1200));
-          const was = await map();
+          const was = await viewOf(p);
+          assert.ok(await off(), 'a chip shows half under For you');
           await gone(true);
-          assert.notEqual(await map(), was, 'the map keeps room for a bar that left');
+          assert.ok(!await off(), 'the map keeps room for a bar that left');
           await gone(false);
-          assert.equal(await map(), was);
+          assert.ok(await off(), 'a chip shows half under the bar that came back');
+          assert.deepEqual(await viewOf(p), was, 'the bar moved the map');
+          console.log('review 390 the For you bar leaves and returns: the map stays, the chip under it shows and hides');
         }
         // also with its station's own ring off the map
         await home();
         await go(3);
-        assert.ok(await p.locator('[data-station="2"]').evaluate(e => e.hasAttribute('data-off')), 'Review\'s ring is still on the map');
-        const far = p.locator('.lane-chip:not([data-off]) [data-chip="T784"]');
-        await far.hover({ timeout: 3000 });
-        await p.locator('[role="tooltip"][data-flow-peek="T784"] .card').waitFor({ timeout: 3000 });
-        if (phone) await far.tap(); else await far.click();
+        const [x, y] = await ringOf(p, 2), top = await p.locator('.flow-bar').boundingBox();
+        await p.mouse.move(width / 2, top.y + top.height + 200); // over the map
+        await p.mouse.wheel(phone ? 1 : Math.max(0, x + 40), phone ? Math.max(0, y - top.y - top.height + 40) : 0);
         await p.waitForTimeout(700);
-        assert.equal(await p.locator('.flow-map').getAttribute('data-level'), '1', 'the chip click zoomed the map');
+        const [rx, ry] = await ringOf(p, 2), rest = await viewOf(p);
+        assert.ok(phone ? ry < top.y + top.height - 30 : rx < -30, 'Review\'s ring is still on the map: ' + [rx, ry]);
+        const far = p.locator('.lane-chip:not([data-off]) [data-chip="T784"]');
+        await far.locator('> rect').hover({ timeout: 3000 });
+        await p.locator('[role="tooltip"][data-flow-peek="T784"] .card').waitFor({ timeout: 3000 });
+        if (phone) await far.locator('> rect').tap(); else await far.locator('> rect').click();
+        await p.waitForTimeout(700);
+        assert.deepEqual(await viewOf(p), rest, 'the chip click moved the map');
       }
     }
     await p.close();

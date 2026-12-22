@@ -45,13 +45,6 @@ export const layout = (phone: boolean) => phone ? mobile : desktop;
 /** T824: Prod's node holds its version's number, so it widens with it: a ring for one character, a capsule for "v0.56.0". */
 export const nodeWidth = (phone: boolean, count: string) => Math.max(phone ? 30 : 42, count.length * (phone ? 7 : 8.5) + (phone ? 14 : 22));
 
-/** Where the camera looks for a station: its node, or on the desktop a point that keeps its fan in view with it. */
-const aims: Partial<Record<number, Point>> = { 1: [504,152], 2: [800,152], 3: [1140,152], 4: [1330,420] };
-export function aim(phone: boolean, station: number): Point {
-  const [x,y] = layout(phone).stops[station];
-  return !phone && aims[station] || [x,y];
-}
-
 /** How round a line's own bends are; a fan's forks are tighter. */
 export const bend = (phone: boolean) => phone ? 14 : 28;
 export function rounded(points: Point[], cut: number | ((i: number) => number)) {
@@ -78,7 +71,8 @@ export function branch(phone: boolean, index: number, count: number) {
   // little later, its ticket clear of the rail that forks away beside it.
   const outer = index === 0 || index === count - 1;
   const reach = phone ? outer ? 81 : 74 : outer ? 102 : 96;
-  return { d: rounded(points, phone ? 9 : 14), offset, span: Math.max(2, reach - d), inline: gap < BESIDE };
+  // `half` (T823): the run each side of the middle for a train's details beside it, clear of the bends
+  return { d: rounded(points, phone ? 9 : 14), offset, span: Math.max(2, reach - d), inline: gap < BESIDE, half: (phone ? 103 : 128) - d - BEND };
 }
 
 /** The least space between lanes that holds a chip, the name over it and the next lane's chip. Below it the name sits
@@ -103,13 +97,26 @@ export function lane(phone: boolean, station: number, index: number, count: numb
   const fork = (i: number) => count > 1 && i >= before.length && i < before.length + 4;
   const shift = rows ? index % 2 * 55 - 35 : inline ? -9 : 0; // the name after the chip counts in what's centred
   // `straight`: how much of the lane's straight run the chip's middle has on its shorter side
-  return { d: rounded(points, i => fork(i) ? phone ? 9 : 14 : bend(phone)), at: spot((a + b) / 2 + shift, offset), inline, straight: Math.abs(b - a) / 2 - d - Math.abs(shift) };
+  // `room` (T823): the run after the chip's middle for its details, clear of the bends; none where chips rest in two rows
+  const half = Math.abs(b - a) / 2 - d;
+  return { d: rounded(points, i => fork(i) ? phone ? 9 : 14 : bend(phone)), at: spot((a + b) / 2 + shift, offset), inline, straight: half - Math.abs(shift), room: rows ? 0 : half - shift - BEND };
 }
 /** T815: where "+3 more" goes for the cards a station has past its lanes: over the fan's middle, on the phone to its right. */
 export function morePlace(phone: boolean, station: number): Point {
   const { a, b, across } = fans[phone ? 'phone' : 'desktop'][station]!;
   return phone ? [140, (a + b) / 2] : [(a + b) / 2, across - 92];
 }
+/** How far a lane's details end before its straight run does: the next lane out comes in at 45° there. */
+const BEND = 8;
+/** T823: a card's details beside its chip, its time there and its title, cut to `room` units; the time alone where the
+ *  title has no room for a few letters. */
+export function details(age: string, title: string, room: number) {
+  const fits = Math.floor((room - 4) / LETTER), left = fits - (age ? age.length + 3 : 0);
+  if (!title || left < Math.min(8, title.length)) return age.length <= fits ? age : '';
+  return (age && age + ' · ') + (title.length <= left ? title : title.slice(0, left - 1).trimEnd() + '…');
+}
+const LETTER = 3;
+export const detailsWidth = (text: string) => text.length * LETTER + 4;
 /** A worker's name over its chip: how wide, in viewBox units. */
 export const nameWidth = (who: string) => who.length * 3.4 + 2;
 
