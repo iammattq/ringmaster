@@ -375,8 +375,29 @@ export function knownCodes({ list = readJson(NEXT, []), taken = readJson(TAKEN, 
 
 export const outsideReason = reason => /\b[DL]-[A-Za-z0-9]+|\bv\d+\.\d+/.test(String(reason ?? ""));
 
-/** `--after T87,T108` (commas or spaces) → ["T87", "T108"], each once, upper-cased. */
-export const parseAfter = (text) => [...new Set(String(text ?? "").split(/[\s,]+/).map(s => s.trim().toUpperCase()).filter(Boolean))];
+/** `--after T87,T108` (commas or spaces) → ["T87", "T108"], each once, as given (resolveCodes finds each card's own
+ *  spelling, T771); the harness line in any case is "HARNESS". */
+export const parseAfter = (text) => [...new Set(String(text ?? "").split(/[\s,]+/).map(s => s.trim()).filter(Boolean).map(s => (/^harness$/i.test(s) ? "HARNESS" : s)))];
+
+/**
+ * Codes as the PM typed them (`--after`, `--from`), each resolved to a known card as it is stored (T771): its exact
+ * spelling first, else the one known code it matches in any case (t668a → T668a), else the taken card whose `was` it
+ * is, in any case (T692 → T668a, taken `--as T668a`). { codes, unknown, ambiguous: [{ code, cards }] }: `codes` the
+ * stored spellings, each once; a code matching two known cards in different cases (T5a and T5A) is ambiguous, never
+ * picked.
+ */
+export function resolveCodes(given, { known = knownCodes(), taken = readJson(TAKEN, []) } = {}) {
+  const codes = [], unknown = [], ambiguous = [];
+  const low = (c) => String(c).toLowerCase();
+  for (const code of given) {
+    let cards = known.has(code) ? [code] : [...known].filter(k => low(k) === low(code));
+    if (!cards.length) cards = [...new Set((Array.isArray(taken) ? taken : []).filter(t => t.id && t.was && low(t.was) === low(code)).map(t => t.id))];
+    if (!cards.length) unknown.push(code);
+    else if (cards.length > 1) ambiguous.push({ code, cards });
+    else if (!codes.includes(cards[0])) codes.push(cards[0]);
+  }
+  return { codes, unknown, ambiguous };
+}
 
 /** The codes a hold's reason names that its `after` doesn't list (T116): known cards only, since an unknown one can't
  *  be linked, and never the held card's own code `id` (--after refuses it). A code joined to a letter or digit by "-"

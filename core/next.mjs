@@ -72,7 +72,7 @@ import { numberAll } from "./board/ids.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
 import { freshWorker } from "./pm-config.mjs";
 import { formatPick, parsePick, unhold } from "./board/actions.mjs";
-import { H_MAX, TIERS, blockerWords, briefOf, harnessBlock, holdFacts, mainMerges, harnessHold, outsideReason, holdDrift, knownCodes, parseAfter, queueGone, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
+import { H_MAX, TIERS, blockerWords, briefOf, harnessBlock, holdFacts, mainMerges, harnessHold, outsideReason, holdDrift, knownCodes, parseAfter, resolveCodes, queueGone, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
 import { append, holdOn } from "./metrics-events.mjs";
 import { finishTaken } from "./done.mjs";
 import { dropMergedNotes } from "./card-note.mjs";
@@ -120,10 +120,10 @@ const holdWhy = holdAt >= 0 ? args.splice(holdAt, 2)[1] : undefined;
 const mergedAt = args.indexOf("--merged");
 const merged = mergedAt >= 0 ? !!args.splice(mergedAt, 1) : false;
 const afterAt = args.indexOf("--after");
-const after = afterAt >= 0 ? parseAfter(args.splice(afterAt, 2)[1]) : undefined;
+let after = afterAt >= 0 ? parseAfter(args.splice(afterAt, 2)[1]) : undefined;
 // --from (T607): the card whose review this one came from
 const fromAt = args.indexOf("--from");
-const fromGiven = fromAt >= 0 ? String(args.splice(fromAt, 2)[1] ?? "").trim().toUpperCase() : undefined;
+let fromGiven = fromAt >= 0 ? String(args.splice(fromAt, 2)[1] ?? "").trim() : undefined;
 const answerAt = args.indexOf("--answer");
 const answer = answerAt >= 0 ? String(args.splice(answerAt, 2)[1] ?? "") : undefined;
 const [cmd, n, reason] = args;
@@ -140,12 +140,14 @@ function checkAfter(self) {
   if (merged && afterAt < 0) { console.error(`ringmaster next ${cmd}: --merged goes with --after <ids> (the cards whose merge it waits for)`); process.exit(2); }
   if (afterAt < 0) return {};
   if (!after.length) { console.error(`ringmaster next ${cmd}: --after needs card codes (--after T87,T108)`); process.exit(2); }
-  const known = knownCodes({ list });
-  const bad = after.filter(c => c === self || !known.has(c));
+  // each as its card is stored, in any case or by the code it was taken from (T771)
+  const { codes, unknown, ambiguous } = resolveCodes(after, { known: knownCodes({ list }) });
+  const bad = [...codes.filter(c => c === self).map(c => `${c} is this card`), ...unknown.map(c => `${c} isn't a known card`), ...ambiguous.map(a => `${a.code} matches ${a.cards.join(" and ")}: name one exactly`)];
   if (bad.length) {
-    console.error(`ringmaster next ${cmd}: ${bad.map(c => c === self ? `${c} is this card` : `${c} isn't a known card`).join("; ")}. Looked on the queue, the taken cards, the members' work and main's merges.`);
+    console.error(`ringmaster next ${cmd}: ${bad.join("; ")}. Looked on the queue, the taken cards, the members' work and main's merges.`);
     process.exit(2);
   }
+  after = codes;
   // a --merged hold starts from main once they merge: not stacked on them
   return merged ? { after, stacked: [], merged: true } : { after, stacked: after };
 }
@@ -186,7 +188,10 @@ if (!cmd) {
     } catch (error) { console.error(error.message); process.exit(2); }
   }
   // a follow-up's card (T607): a known card, the one whose review it came from
-  if (fromAt >= 0 && (!fromGiven || !knownCodes({ list }).has(fromGiven))) { console.error(`ringmaster next add: --from needs the card this one came from (--from T87)${fromGiven ? `: ${fromGiven} isn't a known card (looked on the queue, the taken cards, the members' work and main's merges)` : ""}`); process.exit(2); }
+  // as its card is stored, in any case or by the code it was taken from (T771)
+  const fromCard = fromGiven ? resolveCodes([fromGiven], { known: knownCodes({ list }) }) : null;
+  if (fromAt >= 0 && fromCard?.codes.length !== 1) { console.error(`ringmaster next add: --from needs the card this one came from (--from T87)${fromCard?.ambiguous.length ? `: ${fromGiven} matches ${fromCard.ambiguous[0].cards.join(" and ")}, name one exactly` : fromGiven ? `: ${fromGiven} isn't a known card (looked on the queue, the taken cards, the members' work and main's merges)` : ""}`); process.exit(2); }
+  if (fromCard) fromGiven = fromCard.codes[0];
   const links = holdWhy?.trim() ? linksFor(holdWhy) : checkAfter();
   const at = new Date().toISOString();
   writeJson(NEXT, [...list, { text, at, ...(category ? { category } : {}), ...(fromGiven ? { from: fromGiven } : {}), ...pick, ...(holdWhy?.trim() ? { hold: { reason: holdWhy.trim(), at, ...links } } : {}) }]);
