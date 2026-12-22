@@ -6,7 +6,7 @@ import { createRoot, type Root } from '../board/node_modules/react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bound, detail, isWhole, least, levelOf, step, zoomAt, type Room, type View } from '../board/src/flow/camera';
 import { Flow } from '../board/src/flow/Flow';
-import { branch, details, detailsWidth, lane, layout, maxLanes, nameWidth } from '../board/src/flow/layout';
+import { branch, lane, layout, maxLanes, nameWidth, timeWidth } from '../board/src/flow/layout';
 import { ShapeContext, type ShapeValue } from '../board/src/ly1/shape/context';
 import type { BoardState } from '../core/types';
 
@@ -75,24 +75,21 @@ describe('the camera\'s sums', () => {
   });
 });
 
-describe('a card\'s details on its lane', () => {
-  it('cuts the title to the room, the time alone where a few letters don\'t fit, nothing where it doesn\'t either', () => {
-    expect(details('12m', 'Compare board layouts', 200)).toBe('12m · Compare board layouts');
-    expect(details('12m', 'Compare board layouts', 60)).toBe('12m · Compare boa…');
-    expect(details('12m', 'Compare board layouts', 30)).toBe('12m');
-    expect(details('12m', 'Compare board layouts', 8)).toBe('');
-    expect(details('', 'Compare board layouts', 60)).toBe('Compare board lay…');
+describe('a card\'s time on its lane', () => {
+  it('is whole or not there: nothing where it doesn\'t fit, or for a card with no time (T843)', () => {
+    expect([200, 27, 24, 22, 21].map(room => timeWidth('9h 49m', room))).toEqual([27, 27, 24, 22, 0]); // its space gives way first
+    expect(timeWidth('1d 2h', 200)).toBe(21);
+    expect(timeWidth('', 200)).toBe(0);
   });
 
   it('stays on its lane\'s straight run, clear of the next lane\'s', () => {
-    const title = 'A long title that never fits its lane whole, whatever the lane';
     for (const phone of [false, true]) for (const i of [2, 3, 4]) for (let n = 1; n <= maxLanes(phone); n++) {
       const lanes = Array.from({ length: n }, (_, j) => lane(phone, i, j, n));
       const across = lanes.map(l => l.at[phone ? 0 : 1]);
       lanes.forEach((l, j) => {
-        const end = 16 + (l.inline ? nameWidth('eng10') : 0), text = details('12h 34m', title, l.room - end);
-        if (!text) return;
-        expect(end + detailsWidth(text), `${phone} ${i}: ${j} of ${n}`).toBeLessThanOrEqual(l.room);
+        const end = 16 + (l.inline ? nameWidth('eng10') : 0), width = timeWidth('12h 34m', l.room - end);
+        if (!width) return;
+        expect(end + width, `${phone} ${i}: ${j} of ${n}`).toBeLessThanOrEqual(l.room);
         if (j) expect(Math.abs(across[j] - across[j - 1])).toBeGreaterThanOrEqual(11);
       });
     }

@@ -53,7 +53,7 @@ export function bound(v: View, phone: boolean, room: Room): View {
 }
 
 /** What shows at a scale, each 0 to 1 over a short stretch of it: chips for cars about 1.4×, who works on each card
- *  from 1.5×, each card's details about 2.4×. */
+ *  from 1.5×, each card's time about 2.4×. */
 export function detail(scale: number) {
   const fade = (from: number, to: number) => smooth((scale - from) / (to - from));
   return { items: fade(1.25, 1.55), names: fade(1.5, 1.8), detail: fade(2.2, 2.6) };
@@ -95,10 +95,10 @@ function cull(map: SVGSVGElement | null, over: DOMRect | undefined, phone: boole
     host.toggleAttribute('data-off', !(moving ? boxes.some(onMap) && (stays || !host.hasAttribute('data-off')) : stays));
   };
   for (const chips of map.querySelectorAll('.stop > .chips')) judge(chips.parentElement!, [chips]);
-  // a chip on a lane, and its title once that shows
-  const titled = +map.style.getPropertyValue('--detail') > 0;
+  // a chip on a lane, and its time once that shows
+  const timed = +map.style.getPropertyValue('--detail') > 0;
   for (const chip of map.querySelectorAll('.lane-chip'))
-    judge(chip, [chip.querySelector('.ticket > rect'), titled ? chip.querySelector('.member') : null], phone);
+    judge(chip, [chip.querySelector('.ticket > rect'), timed ? chip.querySelector('.member') : null], phone);
 }
 
 /** Where the details panel sits, whatever the camera does: under the flow bar's stuck place (flow.css, sticky), and no

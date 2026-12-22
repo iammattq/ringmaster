@@ -25,15 +25,15 @@ describe("the board's columns are levain's Column (T115)", () => {
     expect(hd).toMatch(/^<svg [^>]*data-status="queued"[^>]*aria-hidden="true"/);
     expect(hd).toMatch(/<h2 [^>]*>Queued<\/h2><span data-count-badge="" class="[^"]*\bcount\b[^"]*">7<\/span>$/);
   });
-  it("Features' head draws lucide's lightbulb, as the phone's pill does (T145); the other heads keep their status glyph", () => {
-    const ideas = head(render({ title: "Features", glyph: "todo", count: 2 }));
+  it("Knowledge and Ideas' head draws lucide's lightbulb, as the phone's pill does (T145); the other heads keep their status glyph", () => {
+    const ideas = head(render({ title: "Knowledge and Ideas", glyph: "todo", count: 2 }));
     expect(ideas).toMatch(/^<svg [^>]*class="[^"]*\blucide-lightbulb\b[^"]*"/);
     expect(ideas).not.toContain("rm-ring");
     expect(head(render({ title: "Queued", glyph: "queued", count: 1 }))).not.toContain("lucide-lightbulb");
   });
   it("marks a count waiting on you `you` (amber in board.css), and only when there is something in it", () => {
-    expect(head(render({ title: "Features", glyph: "todo", count: 2, you: true }))).toMatch(/class="[^"]*\bcount you\b/);
-    expect(head(render({ title: "Features", glyph: "todo", count: 0, you: true }))).not.toMatch(/\bcount you\b/);
+    expect(head(render({ title: "Knowledge and Ideas", glyph: "todo", count: 2, you: true }))).toMatch(/class="[^"]*\bcount you\b/);
+    expect(head(render({ title: "Knowledge and Ideas", glyph: "todo", count: 0, you: true }))).not.toMatch(/\bcount you\b/);
     expect(css).toMatch(/\[data-column-head\] \.count\.you[^{]*\{[^}]*var\(--rm-amber\)/);
     expect(css).toMatch(/\[data-column-head\] \.count \{[^}]*font-weight: 400; color: var\(--color-text-faint\)/);
   });

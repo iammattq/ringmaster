@@ -27,6 +27,9 @@
 .flow-map > svg { cursor:grab }
 .flow-map > svg:active { cursor:grabbing }
 .flow-map[data-free] > svg { touch-action:none }
+/* T835: Prod's node, a check on a disc in the board's link blue, whatever is recorded; the other rings' size, stroke and all */
+.flow-map .ring[data-prod] { fill:var(--color-text-link); stroke:var(--color-text-link) }
+.flow-map .check { fill:none; stroke:var(--ground); stroke-width:2.75; stroke-linecap:round; stroke-linejoin:round; pointer-events:none }
 /* the details panel, on the side its station isn't */
 .flow-panel[data-left] { justify-self:start }
 /* T795: the details panel's × (Escape too). It leaves the map where it is (T823). */
@@ -49,6 +52,13 @@
 .flow-panel article[data-row]:focus-visible { box-shadow:inset 2px 0 0 var(--good) }
 /* the preview is the kanban card itself: no arrival rise inside the tooltip's own fade */
 .flow-peek-card > .card { animation:none }
+/* T836: why a failed card stopped, in full: in its preview, one box with the card, and in its station's details */
+.flow-peek-card[data-reason] { background:var(--rm-card); border-radius:var(--radius-lg,.5rem); box-shadow:var(--rm-edge) }
+.flow-peek-card[data-reason] > .card { box-shadow:none; padding-bottom:8px }
+.flow-peek-card[data-reason] [data-status-line=blocked] { display:none }
+.flow-peek-card .flow-reason { margin:0; padding:0 1rem 1rem; font-size:12px; line-height:1.5; overflow-wrap:anywhere; color:var(--rm-red) }
+@media (width < 48rem) { .flow-peek-card .flow-reason { padding:0 1.5rem 1.5rem } } /* the card's own */
+.flow-panel .flow-reason { color:var(--stop) }
 /* T800, T824: Ready's to Prod's versions, each with its count and its action */
 .flow-panel .flow-version, .flow-panel .flow-past { border-top:1px solid var(--color-border-subtle); padding-top:12px }
 .flow-panel .flow-version > :is(.flow-version-head,.flow-version-heading,small,[data-deploy]) { padding-inline:18px }
@@ -105,9 +115,19 @@
 /* who has a card, over its chip: from about 1.5 times the full map's zoom, never on the full map */
 .flow-map .ticket .who { opacity:var(--names,0) }
 .flow-map .ticket .who rect { fill:var(--ground); stroke:none }
-/* a card's time and title beside its chip (T823), as wide as layout.ts detailsWidth says; a click opens the card as the chip's does */
+/* a card's time beside its chip (T823, T843), as wide as layout.ts timeWidth says; a click opens the card as the chip's does */
 .rm-flow .flow-map .member > text { fill:var(--ink); font-size:5.5px; font-weight:400; letter-spacing:0 }
 .flow-map .member { pointer-events:none }
 .flow-map[data-level="2"] .member { pointer-events:auto; cursor:pointer }
 .rm-flow .flow-map .ticket .who > text { fill:var(--muted); font-size:6px; font-weight:400; letter-spacing:0 }
 @media (prefers-reduced-motion:reduce) { .flow-map .lane, .flow-map .lane-chip, .flow-map .lane-chip[data-off] { transition:none } }
+/* T833: a card on its way between stations is its own chip, over the stations and never a click. On the full map, where
+   chips at rest are cars, it is drawn larger and upright so its ID reads; zoomed in it is its chip at rest exactly. */
+.flow-map .flow-transfers .ticket { pointer-events:none }
+.flow-map .flow-transfers .moving .ticket { opacity:1;
+  transform:rotate(calc(var(--turn,0) * var(--items,0) * 1deg)) scale(calc(1 + .6 * (1 - var(--items,0)))) }
+/* the chip where it stops shows as the moving one goes: --arrive, 0 to 1 (Trains.tsx) */
+.flow-map [data-arriving] { opacity:var(--arrive,0) }
+.flow-map .ticket[data-arriving] { opacity:calc(var(--items,0) * var(--arrive,0)) }
+@media (prefers-reduced-motion:no-preference) { .flow-map .lane-chip[data-arriving] { transition:transform 200ms ease } }
+.flow-map:not([data-level="0"]) :is([data-arriving], [data-arriving] *) { pointer-events:none }

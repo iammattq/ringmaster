@@ -60,8 +60,8 @@ const WIPE = 1500;
 // the view's control: the switch (above the pills on the phone, under Your work on the desktop, T634), and Metrics in
 // the desktop's bar (the bar's tabs before T634)
 const viewControl = (p, v) => {
-  const name = v === 'idea' ? 'Features' : v === 'metrics' ? 'Metrics' : 'Project';
-  return p.locator(`[role="tablist"][aria-label="Board"] [role="tab"], [data-view-switch] [role="radio"], [data-metrics-tab]`).filter({ hasText: new RegExp(`^${name}$`) }).first();
+  const name = v === 'idea' ? 'Knowledge and Ideas' : v === 'metrics' ? 'Metrics' : 'Build and Deploy';
+  return p.locator(`[role="tablist"][aria-label="Board"] [role="tab"], [data-view-switch] [role="tab"], [data-metrics-tab]`).filter({ hasText: new RegExp(`^${name}$`) }).first();
 };
 const bView = v => async p => {
   const on = await p.getAttribute('[data-shape]', 'data-view');

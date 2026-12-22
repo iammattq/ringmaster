@@ -5,6 +5,7 @@ import { motion as motionFor } from '@levain/tokens';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ChevronDown, Eye, Lightbulb } from 'lucide-react';
 import { progressCount } from '../counts';
+import { VIEW_NAMES } from './pageTitle';
 import { StatusIcon, type Status } from './status';
 
 /**
@@ -15,7 +16,7 @@ export function ColumnGlyph({ status, title }: { status: Status; title?: string 
   // In review's (T540, the new shape's kanban) is lucide's Eye, as the PM strip's Reviewing icon, with the glyphs' class:
   // their size and stroke, and the board's amber while a card there waits on the designer (its status then is `you`)
   if (title === 'In review') return <Eye className="ic st" data-status={status} data-review-glyph="" aria-hidden />;
-  return title === 'Features' ? <Lightbulb className="ic st" data-status={status} aria-hidden /> : <StatusIcon status={status} decorative />;
+  return title === VIEW_NAMES.idea ? <Lightbulb className="ic st" data-status={status} aria-hidden /> : <StatusIcon status={status} decorative />;
 }
 
 /**

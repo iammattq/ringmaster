@@ -11,7 +11,7 @@ import { releaseLine } from '../release-lists';
 import { pillOf } from '../ly1/shape/Kanban';
 import { useShapeContext } from '../ly1/shape/context';
 import { day } from '../time';
-import { bend, branch, chipSpots, lane, layout, maxLanes, morePlace, nodeWidth, rounded } from './layout';
+import { bend, branch, chipSpots, lane, layout, maxLanes, morePlace, rounded } from './layout';
 import { Notes } from './Notes';
 import { Peek, useChipOpen } from './Peek';
 import { PmStop, type FlowPm } from './PmStop';
@@ -88,7 +88,7 @@ const words = (n: number) => n + (n === 1 ? ' card' : ' cards');
 
 export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: boolean; visible: boolean; pm?: FlowPm }) {
   const { feed, offline } = useFeed(state, visible);
-  const instant = useSyncExternalStore(observeMotion, () => matchMedia(motionQuery).matches) || !visible;
+  const reduced = useSyncExternalStore(observeMotion, () => matchMedia(motionQuery).matches), instant = reduced || !visible;
   const [compare, setCompare] = useState(false);
   const live = stations(state, feed);
   const stops = compare ? compareTen(live) : live;
@@ -117,10 +117,12 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
   const chip = useChipOpen();
   const { m, open } = useShapeContext();
   const v = versionsOf(state);
-  const row = (c: Card, key: string = c.id) => <Peek key={key} id={c.id} on={peek} placement={phone ? 'bottom' : 'left'}><article tabIndex={0} data-row={c.id}>
+  // T835: Prod's node is a check; the version it holds is in its label, its age in one unit ("3d") so the longest fits the map
+  const inProd = v.live && `${v.live.tag} · deployed ${elapsed(Math.max(0, Date.now() - Date.parse(v.live.deploy!.deployedAt!)) / 60000).split(' ')[0]}`;
+  const row = (c: Card, key: string = c.id) => <Peek key={key} id={c.id} reason={c.reason} on={peek} placement={phone ? 'bottom' : 'left'}><article tabIndex={0} data-row={c.id}>
     {(!c.plain || c.member || elapsed(c.age)) && <small>{!c.plain && <b>{c.id}</b>} {c.member} {elapsed(c.age)}</small>}
     {c.title.length > 160 ? <details className="full-title"><summary>{c.title.slice(0,150)}…</summary>{c.title}</details> : <p>{c.title}</p>}
-    {c.wait && <small>{c.wait}</small>}
+    {c.reason ? <small className="flow-reason">{c.reason}</small> : c.wait && <small>{c.wait}</small>}
     {c.context && <SignalLine {...c.context} />}
     {c.history && !!(c.history.queue.length || c.history.backs.length || c.history.rounds.length) && <details>
       <summary>History · {c.history.backs.length} {c.history.backs.length === 1 ? 'return' : 'returns'}</summary>
@@ -175,32 +177,34 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
           {tracks.map((points,i) => points && !lanes[i].length && <path key={i} className="rail" d={rounded(points, bend(phone))}
             strokeDasharray={i === 7 ? '1 17' : undefined} data-tone={stops[i === 7 ? 8 : i === 2 ? 3 : i].tone} />)}
           {lanes.map((cards,i) => cards.map((card,j) => <path key={'lane-'+card.id} className="rail lane" data-lane={i}
-            data-dense={cards.length > 6 || undefined} data-tone={stops[i].tone} d={lane(phone,i,j,cards.length).d} />))}
+            data-dense={cards.length > 6 || undefined} data-tone={card.failed ? 'stop' : stops[i].rest} d={lane(phone,i,j,cards.length).d} />))}
           {!builds.length && <path className="rail" data-tone="idle" d={branch(phone,0,1).d} />}
-          {builds.map((card,index) => <path key={'rail-'+card.id} className="rail branch" data-tone="good" d={branch(phone,index,builds.length).d} />)}
+          {builds.map((card,index) => <path key={'rail-'+card.id} className="rail branch" data-tone={card.failed ? 'stop' : 'good'} d={branch(phone,index,builds.length).d} />)}
           {builds.map((card,index) => <Train key={card.id} card={card} phone={phone} index={index}
             count={builds.length} instant={instant} ready={!!feed || offline || DEMO} peek={peek} opens={opens} />)}
-          <Transfers stops={live} phone={phone} instant={instant || compare} />
-          {stops.map(({ name, cards, tone, caption, count }, i) => {
+          {stops.map(({ name, cards, tone, caption: word, count }, i) => {
             const [x,y,lx,ly,anchor] = positions[i];
+            const prod = i === 8, caption = prod && inProd || word;
             const chips = i >= 1 && i <= 4 ? [] : cards.filter(c => !c.plain);
             const spots = chipSpots(phone, i, chips.length);
-            const w = i === 8 ? nodeWidth(phone, count) : radius * 2;
             return <g key={name} className="stop" data-tone={tone} data-station={i}
-              role="button" tabIndex={0} aria-label={[name,count,caption].join(', ')}
+              role="button" tabIndex={0} aria-label={(prod ? [name,caption] : [name,count,caption]).join(', ')}
               aria-expanded={panel?.station === i} onClick={e => select(i, e)} onKeyDown={e => {
                 if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(i, e); }
               }}>
-              <rect x={x-w/2-8} y={y-radius-8} width={w+16} height={radius*2+16} rx={radius+8} fill="var(--ground)" />
-              <rect className="ring" x={x-w/2} y={y-radius} width={w} height={radius*2} rx={radius} />
-              <text className="count" x={x} y={y} dy=".355em" textAnchor="middle">{count}</text>
-              {phone && <text className="compact" textAnchor="middle" x={x} y={y+34}>{name}</text>}
+              <rect x={x-radius-8} y={y-radius-8} width={radius*2+16} height={radius*2+16} rx={radius+8} fill="var(--ground)" />
+              <rect className="ring" data-prod={prod || undefined} x={x-radius} y={y-radius} width={radius*2} height={radius*2} rx={radius} />
+              {/* lucide's Check, about its middle: as an <svg> it would take the phone map's own width */}
+              {prod ? <path className="check" d="M8 -5.5 -3 5.5 -8 .5" transform={`translate(${x} ${y}) scale(${radius / 17})`} />
+                : <text className="count" x={x} y={y} dy=".355em" textAnchor="middle">{count}</text>}
+              {/* T826: beside the rail that leaves the ring, above where a fan's lanes fork */}
+              {phone && <text className="compact" x={x+5} y={y+29}>{name}</text>}
               <g className="station-label" transform={`translate(${lx} ${ly})`} textAnchor={anchor}>
                 <text>{name}</text>
                 <text className="caption" y={phone ? 18 : 24}>{caption}</text>
               </g>
               {!!lanes[i].length && <g className="lanes" data-dense={lanes[i].length > 6 || undefined}>{lanes[i].map((c,j) =>
-                <LaneChip key={c.id} card={c} phone={phone} station={i} index={j} count={lanes[i].length} peek={peek} opens={opens} />)}
+                <LaneChip key={c.id} card={c} tone={c.failed ? 'stop' : stops[i].rest} phone={phone} station={i} index={j} count={lanes[i].length} peek={peek} opens={opens} />)}
                 {cards.length > lanes[i].length && <text className="more" textAnchor={phone ? 'start' : 'middle'} dy=".35em"
                   transform={`translate(${morePlace(phone,i)})`}>+{cards.length - lanes[i].length} more</text>}</g>}
               {/* T802: fades once it's off the visible map (camera.ts cull) */}
@@ -215,6 +219,8 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
             </g>;
           })}
           {pm && <PmStop pm={pm} phone={phone} radius={radius} />}
+          {/* over the stations: a moving card stops at each it passes */}
+          <Transfers key={phone ? 'phone' : 'desktop'} stops={live} phone={phone} still={!visible || compare} reduced={reduced} />
           {!!returns.length && <g className="signals" textAnchor={phone ? 'start' : 'middle'} transform={phone ? 'translate(157 291)' : 'translate(320 275)'}>
             <text fill="var(--muted)">{returns.some(c => c.history?.backs.at(-1)?.notice) ? 'Returns & notices' : 'Sent back'}</text>
             {returns.slice(0,4).map((c,i) => <text fill="var(--stop)" key={c.id} y={(i+1)*22}>{c.id} · {c.history?.backs.at(-1)?.notice ? 'auto rebase' : c.history?.backs.at(-1)?.why ?? 'unclassified'}</text>)}

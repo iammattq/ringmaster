@@ -386,7 +386,8 @@ function Pile<T>({ items, getKey, renderItem, expanded, openKey, onOpen, layoutI
   );
 }
 
-// The board's floating stack (T792). A count increase pulses once, never on mount or removal. While an item in it is
+// The board's floating stack (T792). A count increase pulses once, never on mount or removal. The bar's badge counts the
+// unread items and goes once all are read (T837); its accessible name says both counts. While an item in it is
 // unread (T798: not yet opened, nor the open stack's front card) the closed bar nudges every few seconds (board.css).
 // Nothing waiting (T813), the bar is gone: HIDE_AFTER with none, it slides off the screen's bottom (an emptied open
 // stack has closed by then), and an arrival slides it back up and nudges at once in place of the pulse. Empty at mount,
@@ -502,8 +503,9 @@ function FloatingStack<T>(p: CardStackProps<T>) {
       || Math.abs(dy) > (e.timeStamp - d.at) * .5)) step(Math.sign(dy));
   };
   const lead = n ? p.titleOf?.(items[0]!) : 'Nothing waiting';
+  const name = `${p.label}, ${n ? `${n} item${n > 1 ? 's' : ''}` : 'nothing waiting'}${unread.size ? `, ${unread.size} unread` : ''}`;
   return (
-    <section ref={layer} data-stack="floating" className="fy-floating" data-open={open} aria-label={p.label}
+    <section ref={layer} data-stack="floating" className="fy-floating" data-open={open} aria-label={gone ? undefined : p.label}
       data-gone={gone || undefined} data-arrived={arrived || undefined}
       role={open ? 'dialog' : undefined} aria-modal={open || undefined} inert={!!p.openKey}
       onKeyDown={e => {
@@ -519,7 +521,7 @@ function FloatingStack<T>(p: CardStackProps<T>) {
         e.preventDefault();
       }}>
       <div className="fy-scrim" onClick={close} aria-hidden />
-      <button type="button" ref={bar} className="fy-bar" aria-expanded={open} disabled={!n} data-empty={!n} data-unread={unread.size > 0}
+      <button type="button" ref={bar} className="fy-bar" aria-label={name} aria-expanded={open} disabled={!n} data-empty={!n} data-unread={unread.size > 0}
         onAnimationEnd={e => { if (e.animationName === 'fy-pulse') e.currentTarget.classList.remove('fy-pulse'); }}
         onClick={() => {
           if (open) return close();
@@ -531,7 +533,7 @@ function FloatingStack<T>(p: CardStackProps<T>) {
         }}>
         <span className="fy-bar-glyph">{p.icon}</span>
         <span className="fy-bar-word">{p.label}</span>
-        <span className="fy-bar-n">{n}</span>
+        {unread.size > 0 && <span className="fy-bar-n">{unread.size}</span>}
         {/* T814: folded away at rest; a hover, keyboard focus, a note or the open stack unfolds it (board.css) */}
         <span className="fy-bar-more"><span className="fy-bar-in">
           {p.note ? <span className="fy-bar-lead" role="status" data-stack-note>{p.note}</span> : <span className="fy-bar-lead">{lead}</span>}

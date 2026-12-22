@@ -220,7 +220,7 @@ try {
           assert.equal(await p.locator('.flow-panel article', { hasText: /released|Line \d/ }).count(), 0);
         }
         if (!before && i === 8) {
-          assert.equal(await p.locator('[data-station="8"] .count').textContent(), 'v0.35.0');
+          assert.match(await p.locator('[data-station="8"] .caption').textContent(), /^v0\.35\.0 · deployed \d/); // T835: its node is a check
           assert.equal(await p.locator('[data-version="v0.35.0"] [data-release-count]').textContent(), '2 cards');
           assert.match(await p.locator('.flow-panel [data-deploy="v0.35.0"]').textContent(), /Deployed/);
           assert.match(await p.locator('.flow-past summary').textContent(), /^v0\.34\.0 · 1 card/);

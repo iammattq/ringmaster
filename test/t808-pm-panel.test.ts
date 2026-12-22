@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PM_PANEL_ID, PmPanel, pmWorking } from "../board/src/ly1/PmPanel";
 import { PmStop, pmCaption } from "../board/src/flow/PmStop";
-import { PmStrip, pmLines } from "../board/src/ly1/PmLog";
+import { PmStrip } from "../board/src/ly1/PmLog";
 import { layout } from "../board/src/flow/layout";
 
 const ROOT = path.join(import.meta.dirname, "..");
@@ -226,13 +226,12 @@ describe("the board's wiring (T808 round 2)", () => {
     expect(flow).toMatch(/\{pm && <PmStop pm=\{pm\} phone=\{phone\} radius=\{radius\} \/>\}/);
   });
 
-  it("round 3: the panel's strip shows every line it's given, In progress's its newest 5", () => {
-    const nine = Array.from({ length: 9 }, (_, i) => ({ at: "2026-11-24T12:00:00Z", text: `l${i}`, kind: "other" as const }));
-    expect(pmLines(nine).map(l => l.text)).toEqual(["l4", "l3", "l2", "l1", "l0"]);
-    expect(pmLines(nine, undefined, undefined, Infinity).map(l => l.text)).toEqual(["l8", "l7", "l6", "l5", "l4", "l3", "l2", "l1", "l0"]);
-    const html = (all: boolean) => renderToStaticMarkup(createElement(PmStrip, { all, log: nine, pm: null, onOpen: () => {} }));
-    expect(html(false).match(/<li /g)).toHaveLength(5);
-    expect(html(true).match(/<li /g)).toHaveLength(9);
+  it("T840: the panel's strip shows the log's newest 20, In progress's its newest 5, both newest first", () => {
+    const thirty = Array.from({ length: 30 }, (_, i) => ({ at: "2026-11-24T12:00:00Z", text: `l${i}`, kind: "other" as const }));
+    const texts = (all: boolean) => [...html(all).matchAll(/class="pm-text"[^>]*>([^<]*)</g)].map(m => m[1]);
+    const html = (all: boolean) => renderToStaticMarkup(createElement(PmStrip, { all, log: thirty, pm: null, onOpen: () => {} }));
+    expect(texts(false)).toEqual(thirty.slice(0, 5).map(l => l.text));
+    expect(texts(true)).toEqual(thirty.slice(0, 20).map(l => l.text));
   });
 
   it("round 3: one card, no box in it: the panel is the board's card, inset; the strip's well is not drawn in the panel or the sheet", () => {
@@ -250,7 +249,8 @@ describe("the board's wiring (T808 round 2)", () => {
     expect(rule(".rmb .pm-panel-body .pm-head")).toMatch(/box-shadow: 0 1px 0 var\(--color-border-subtle\)/);
     // in the sheet it sticks over the scroller's top padding, so no line shows above it
     expect(rule(".rmb .pm-panel-body[data-pm-panel='sheet'] .pm-head")).toMatch(/top: calc\(-1 \* var\(--spacing-3xs\)\)/);
-    expect(read("board/src/ly1/PmPanel.tsx")).toMatch(/el\.scrollTop = el\.scrollHeight/);
+    // T840: the newest line is the first, so it opens where it stands, not scrolled to the bottom
+    expect(read("board/src/ly1/PmPanel.tsx")).not.toMatch(/scrollTop/);
   });
 
   it("the PM button is nowhere else: not in the header, not in the board", () => {

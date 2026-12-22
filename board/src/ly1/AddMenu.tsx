@@ -14,6 +14,7 @@ import { IMAGE } from '../api';
 import { useDraft } from '../update';
 import { ShapeContext } from './shape/context';
 import { modelLabel } from './modelLabel';
+import { VIEW_NAMES } from './pageTitle';
 import { madeBy } from './shape/IdeaChat';
 import { StatusIcon } from './status';
 import { capCount, capError, fits, ImageField, type Noun } from './TodoDialog';
@@ -92,7 +93,7 @@ export function defaultFeaturePick(pm?: PmVitals | null, config?: PmConfig) {
   return { agent, model: pm?.model || same?.model, effort: same?.effort };
 }
 
-const geminiReason = 'Gemini is unavailable for Features because its read-only access cannot be verified. Choose Claude or Codex.';
+const geminiReason = 'Gemini is unavailable for features because its read-only access cannot be verified. Choose Claude or Codex.';
 const workerName = (agent: TaskPick['agent']) => isHeadless(agent) ? HEADLESS[agent].word : 'Claude';
 
 function parsePickDraft(raw: string): TaskPick {
@@ -336,11 +337,11 @@ const isTab = (v: string): v is Tab => TABS.some(t => t.id === v);
 export const tabOf = (kept: string): Tab => (isTab(kept) ? kept : 'task');
 
 /** The line under the box: where it goes. */
-export const ASK_NOTE = 'Answered in For you, without acting on it. Past two turns, the thread becomes a feature, Active in Features.';
+export const ASK_NOTE = `Answered in For you, without acting on it. Past two turns, the thread becomes a feature, Active in ${VIEW_NAMES.idea}.`;
 export const NOTE: Record<Tab, string> = {
   question: ASK_NOTE,
   task: 'It goes straight to Queued, for the PM to brief.',
-  feature: 'It starts a chat with the PM about a possible feature, in Features.',
+  feature: `It starts a chat with the PM about a possible feature, in ${VIEW_NAMES.idea}.`,
 };
 
 /** A tab's draft: its text and images. */

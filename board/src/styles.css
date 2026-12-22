@@ -76,8 +76,6 @@ body {
 .flow-map .member rect { fill:var(--ground) }
 .flow-map .member { opacity:var(--detail,0) }
 .flow-map .car { opacity:calc(1 - var(--items,0)) }
-.flow-transfers rect { fill:var(--ink); stroke:var(--ground); stroke-width:2 }
-.flow-transfers text { fill:var(--ground); font-size:10px }
 .flow-bar { position:sticky; top:var(--rm-bar); z-index:12; background:var(--ground); margin-top:8px }
 .flow-bar strong { color:var(--ink); font-size:16px; font-weight:500 }
 .flow-bar button { cursor:pointer; color:var(--ink); min-height:34px }
@@ -121,10 +119,15 @@ body {
   & .flow-bar > span:first-of-type { display:none }
   & .flow-camera button { width:34px; height:40px }
   & .flow-camera button:nth-child(2) { width:62px }
-  & .flow-panel { width:62%; margin-inline:3% }
+  /* T826: past 490px wide the map stops growing and stands in the middle: the panel stays off its names there too */
+  & .flow-panel { width:62%; max-width:calc(47% + 64px); margin-inline:3% }
   & .flow-panel :is(header,article) { padding:10px 12px }
   & .station-label { opacity:calc(1 - var(--detail,0)) }
-  & .stop .compact { paint-order:stroke; stroke:var(--ground); stroke-width:4px; opacity:var(--detail,0); font-size:9px }
+  /* T826: no stroke for a halo: Safari paints each letter's over the letter before it */
+  & .stop .compact { opacity:var(--detail,0); font-size:calc(9px * var(--type,1)); letter-spacing:-.02em }
+  /* the details panel covers the names beside the stations at any zoom: these stand clear of it */
+  & .flow-map:has(.flow-panel) .stop .station-label { opacity:0 }
+  & .flow-map:has(.flow-panel) .stop .compact { opacity:1 }
   & .rail { stroke-width:calc(6px * var(--thin,1)) }
   & .station-label > text { font-size:calc(16px * var(--type,1)) }
   & .station-label > .caption { font-size:calc(12px * var(--type,1)) }

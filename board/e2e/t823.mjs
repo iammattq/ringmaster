@@ -100,22 +100,22 @@ try {
       const fonts = await p.evaluate(() => ['.lane-chip .member > text', '.who > text'].map(q => getComputedStyle(document.querySelector(q)).fontSize));
       assert.deepEqual(fonts, ['5.5px', '6px']);
       const said = await p.locator('.lane-chip .member > text').allTextContents();
-      console.log(width, 'details on the lanes:', said.join(' | '));
-      assert.ok(said.some(t => /[a-z]{3}/i.test(t)), 'no title on any lane');
+      console.log(width, 'times on the lanes:', said.join(' | '));
+      assert.ok(said.length && !said.some(t => /[a-z]{3}|·/i.test(t)), 'the lanes say the time alone (T843)');
     }
     await shot('deep');
     if (!before) {
-      // a title on a lane opens its card as the chip does, and no station under it; the map stays
-      const title = p.locator('.train:has([data-chip="T780"]) .member > text');
+      // a time on a lane opens its card as the chip does, and no station under it; the map stays
+      const time = p.locator('.train:has([data-chip="T780"]) .member > text');
       await look(p, 1, 2.8);
-      await centre(p, title);
+      await centre(p, time);
       const rest = await viewOf(p);
-      if (phone) await title.tap(); else await title.click();
+      if (phone) await time.tap(); else await time.click();
       await p.locator('[role="dialog"]:not([inert])').first().waitFor({ timeout: 3000 });
       assert.equal(await p.locator('.flow-panel').count(), 0);
       await p.keyboard.press('Escape');
       await p.locator('[role="dialog"]:not([inert])').first().waitFor({ state: 'hidden', timeout: 3000 });
-      assert.deepEqual(await viewOf(p), rest, 'the title moved the map');
+      assert.deepEqual(await viewOf(p), rest, 'the time moved the map');
     }
     await home();
 

@@ -1,6 +1,6 @@
-/** T301, T537: the browser tab's title, `<project>: <view> | Ringmaster`. The view is named as its tab in the bar (and
+/** T301, T537 (T838's names; the address keeps `idea` and `project`): the browser tab's title, `<project>: <view> | Ringmaster`. The view is named as its tab in the bar (and
  *  the phone's switch and menu) names it. */
-export const VIEW_NAMES = { idea: 'Features', project: 'Project', metrics: 'Metrics' } as const;
+export const VIEW_NAMES = { idea: 'Knowledge and Ideas', project: 'Build and Deploy', metrics: 'Metrics' } as const;
 /** T617: the board's word for a kind of card: an idea shows as a feature (the data keeps `idea`). */
 export const kindWord = (kind: string): string => (kind === 'idea' ? 'feature' : kind);
 export const viewTitle = (project: string, view: keyof typeof VIEW_NAMES): string => `${project}: ${VIEW_NAMES[view]} | Ringmaster`;

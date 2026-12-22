@@ -1,5 +1,6 @@
+import { maxLanes } from './layout';
 import { signalFor, type Signal } from './signals';
-import type { BoardState, DeployState, Todo } from '../../../core/types';
+import type { BoardState, DeployState, Holder, Todo, Wait } from '../../../core/types';
 import { releaseLine } from '../release-lists';
 import { day } from '../time';
 
@@ -18,6 +19,8 @@ export type Card = {
   /** T815: who has it, over its chip in Building to Landing CI: PM while the PM does, no one while it waits on you,
    *  else its member */
   who?: string;
+  /** T836: why a failed card stopped, in full; its `age` counts from then */
+  reason?: string;
 };
 export const names = ['Queued', 'Building', 'Review', 'PR checks', 'Landing CI', 'Ready', 'Release', 'Deploy', 'Prod'];
 
@@ -72,6 +75,18 @@ export function building(step?: number, steps?: number) {
   return Math.min(.9, steps ? step / steps : step / (step + 1));
 }
 
+/** T836: why a card is stopped and since when: what turns its station red. A question to the PM, a hold and a slow
+ *  suite stop nothing. Nor does a landing's send-back once someone is on it, though its holder says so until the fix is
+ *  reviewed: its member building again, or a done or a checks run since. */
+function stopped(i: number, h?: Holder, wait?: Wait, checks?: string, f?: { at?: string; doneAt?: string }, seen?: string | null) {
+  if (wait?.kind === 'blocked') return { reason: 'Blocked: ' + wait.text, at: wait.at ?? h?.at };
+  if (h?.lead === 'PM · landing failed' && i !== 1 && ![f?.doneAt, f?.at].some(t => Date.parse(t ?? '') > Date.parse(h.at ?? ''))) return { reason: 'Landing failed', at: h.at };
+  if (checks === 'failed') return { reason: 'PR checks failed', at: f?.at ?? h?.at };
+  if (!h?.red) return undefined;
+  // red while "building": the watchdog has heard nothing from its member since `seen` (core/board/holder.mjs)
+  return h.lead.endsWith(' building') ? { reason: `Blocked: ${h.who} silent`, at: seen ?? undefined } : { reason: 'Blocked: ' + h.lead, at: h.at };
+}
+
 export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
   const lists = names.map((): Card[] => []);
   const seen = new Set<string>();
@@ -90,6 +105,8 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
     const at = [t.at, h?.at ?? s?.since ?? t.at, f?.doneAt ?? h?.at, f?.doneAt ?? f?.at ?? h?.at, history?.queuedAt ?? h?.at][i];
     const waiting = i === 1 && member ? state.waiting?.[member] : undefined;
     const worker = i === 1 && member ? state.watch?.people?.[member] : undefined;
+    // past Building a member's block shows on the one card the server gave it (holder.mjs)
+    const stop = stopped(i, h, waiting ?? (h?.red && member ? state.waiting?.[member] : undefined), s?.checks?.state, f, worker?.lastSeen);
     const context = worker?.parked || worker?.job || f?.last?.text;
     const reason = [history?.queue.at(-1)?.state ?? 'Ready for pickup', f?.last?.text ?? 'Building',
       s?.stage === 'you' ? 'Waiting for you' : 'Waiting for PM', s?.checks?.state ?? 'Checking',
@@ -97,10 +114,10 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
     // whoever has it now (core/board/holder.mjs): the server names the builder on every card, also one that waits
     const yours = h ? h.kind === 'you' : s?.stage === 'you';
     const who = i < 1 || i > 4 || yours ? undefined : h?.kind === 'pm' ? 'PM' : member;
-    add(i, { id, title: t.text || id, member, who, age: age(at), history, held: !!t.hold,
+    add(i, { id, title: t.text || id, member, who, age: age(stop ? stop.at : at), history, held: !!t.hold,
       context: context ? signalFor(context) ?? { station:i, label:context, kind:worker?.lost || worker?.limit ? 'Stop' : worker?.parked ? 'Wait' : 'Info' } : undefined,
       progress: i === 1 ? building(s?.step, s?.steps) : undefined,
-      wait: t.hold?.reason || waiting?.text || h?.lead || reason, failed: waiting?.kind === 'blocked' || s?.checks?.state === 'failed' || h?.red });
+      wait: t.hold?.reason || waiting?.text || h?.lead || reason, failed: !!stop, reason: stop?.reason });
   }
   state.next.forEach(t => active(t, 0));
   started.forEach(t => active(t, 1));
@@ -135,8 +152,15 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
   const paused = state.landing?.startsWith('Landing paused');
   return lists.map((cards, i) => {
     // a card a later version already holds waits for that version: it makes Ready no bottleneck
-    const oldest = Math.max(-Infinity, ...cards.filter(c => i !== 5 || !c.version).map(c => c.age).filter(Number.isFinite));
+    const longest = (of: Card[]) => Math.max(-Infinity, ...of.filter(c => i !== 5 || !c.version).map(c => c.age).filter(Number.isFinite));
+    // T836: a station a card stopped counts from that card's stop, and draws it even past its lanes
+    const bad = i < 5 ? cards.filter(c => c.failed) : [], well = cards.filter(c => !bad.includes(c));
+    if (bad.length && cards.length > maxLanes(true)) cards = [...bad, ...well];
+    const oldest = longest(bad.length ? bad : cards);
     const stop = (i === 4 && paused) || (i === 7 && !!failed) || cards.some(c => c.failed);
+    // the tone of its cards that didn't fail; a paused landing stops them all
+    const rest = i === 4 && paused ? 'stop' : i !== 1 && longest(well) > limits[i] ? 'late' : 'good';
+    const broke = (bad.find(c => c.age === oldest) ?? bad[0])?.reason!.startsWith('Blocked') ? 'Blocked' : 'Failed'; // the card its time is from
     // the last four hold versions, which can have no cards of their own
     const listed = i < 5 ? cards : [...cards.filter(c => !rows[i].some(r => r.id === c.id)), ...rows[i]]; // a member's card just merged has no line yet
     const held = [later[0], next, waiting[0], live][i - 5] ?? listed.length;
@@ -145,28 +169,37 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
     const frozen = holds.filter(c => /freeze/i.test(c.wait)).length;
     const queue = [frozen && frozen + ' frozen', holds.length > frozen && (holds.length - frozen) + ' held',
       cards.length > holds.length && (cards.length - holds.length) + ' ready'].filter(Boolean).join(' · ');
-    const word = [queue, stop && i === 1 ? 'Blocked' : 'In progress', cards.some(c => /\byou\b/i.test(c.wait)) ? 'Waiting for you' : 'Waiting for PM',
-      stop ? 'Failed' : 'Checking', (paused ? 'Paused' : state.landingProgress ? 'Running' : 'Ready') + ' · ' + cards.length + ' queued',
+    const word = [queue, stop ? broke : 'In progress', stop ? broke : cards.some(c => /\byou\b/i.test(c.wait)) ? 'Waiting for you' : 'Waiting for PM',
+      stop ? broke : 'Checking', (paused ? 'Paused' : stop ? broke : state.landingProgress ? 'Running' : 'Ready') + ' · ' + cards.length + ' queued',
       listed.some(c => !c.version) || !later[0] ? 'Landed' : later[0].version + ' · planned', next ? next.version + ' · next' : '',
       failed ? failed.tag + ' · failed' : waiting[0] ? waiting[0].tag + (deploy ? ' · to deploy' : ' · tagged') : '',
       live ? 'Deployed ' + day(live.deploy!.deployedAt!) : deploy ? 'Not deployed yet' : 'Not recorded'][i];
     const caption = !held && ![4, 8].includes(i) ? 'Idle' : [1, 2, 3, 5].includes(i) && elapsed(oldest) ? word + ' · ' + elapsed(oldest) : word;
     // Deploy counts versions and Prod names the one it holds; with no deploy command that isn't recorded
     const count = i === 7 ? waiting.length : i === 8 ? live?.tag ?? (deploy ? '–' : '?') : listed.length;
-    return { name: names[i], cards, rows: listed, tone, caption, count: String(count) };
+    return { name: names[i], cards, rows: listed, tone, rest, caption, count: String(count) };
   });
+}
+
+/** T836: the stopped cards an opened dialog must explain: `ids` that are red on the map, but not the one whose reason is
+ *  the block its member's own box already gives. */
+export function stoppedCards(state: BoardState, ids: string[], now = Date.now()) {
+  const said = new Set(Object.values(state.waiting ?? {}).flatMap(w => w?.kind === 'blocked' ? ['Blocked: ' + w.text] : []));
+  return stations(state, undefined, now).flatMap(s => s.cards).filter(c => ids.includes(c.id) && c.reason && !said.has(c.reason));
 }
 
 // A labelled capacity comparison, isolated from live counts and transfers.
 export function compareTen(stops: ReturnType<typeof stations>) {
   return stops.map((s,i) => {
     if (![1,3,4].includes(i)) return s;
+    // T836: a failed card past the tenth still shows
+    const from = s.cards.length > 10 ? [...s.cards.filter(c => c.failed), ...s.cards.filter(c => !c.failed)] : s.cards;
     const cards = Array.from({ length: 10 }, (_,j): Card => {
-      const source = s.cards.length ? s.cards[j % s.cards.length] : undefined;
+      const source = from.length ? from[j % from.length] : undefined;
       return { id: 'S' + (j+1), title: source?.title ?? 'Example assignment ' + (j+1),
         member: i === 1 ? 'eng' + (j+1) : undefined, who: 'eng' + (j+1),
         wait: source?.wait ?? (i === 4 ? 'Waiting for landing' : i === 1 ? 'Building' : 'Checking'),
-        age: source?.age ?? (j+1), progress: i === 1 ? source?.progress : undefined };
+        age: source?.age ?? (j+1), failed: source?.failed, reason: source?.reason, progress: i === 1 ? source?.progress : undefined };
     });
     return { ...s, tone: s.tone === 'idle' ? 'good' : s.tone, cards, count: '10',
       caption: i === 1 ? '10 members' : i === 3 ? 'Checking' : '10 queued' };

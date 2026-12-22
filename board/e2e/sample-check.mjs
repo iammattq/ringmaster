@@ -90,7 +90,7 @@ try {
           kinds: [...new Set(all.map(s => s.dataset.status))].sort().join(' '),
           // T611: the kanban's columns as T540 made them (Kanban.tsx); Project view has no Features list (IdeasList is
           // Features view's; T634 took it off the desktop's Project too)
-          heads: ['Features', 'Queued', 'In progress', 'In review', 'Done'].map(n => document.querySelector(`section[aria-label="${n}"] > header svg.st`)?.dataset.status).filter(Boolean).join(' '),
+          heads: ['Knowledge and Ideas', 'Queued', 'In progress', 'In review', 'Done'].map(n => document.querySelector(`section[aria-label="${n}"] > header svg.st`)?.dataset.status).filter(Boolean).join(' '),
           pills: [...document.querySelectorAll('[data-pill]')].map(t => t.querySelector('svg.st')?.dataset.status ?? '').join(' '),
           pillsFit: (() => { const n = document.querySelector('[data-pills]'); return !n || n.scrollWidth <= n.clientWidth + 1; })(),
           stackHead: document.querySelector('[data-stack] > div svg.st')?.dataset.status ?? '',
@@ -113,7 +113,7 @@ try {
     check('the stack is "Your work"', (await stack.getByRole('heading').first().innerText()).startsWith('Your work'));
     // T259: New task, New idea and New question are the add menu's rows (one button, bottom-right), not buttons in Ideas;
     // no head has a + (T136) and the pills' row has none (T109)
-    check('the add menu is the board\'s one New: no New buttons in Features, no head has a +', await p.locator('[data-fab-menu]').count() === 1 && await p.locator('section[aria-label="Features"] [data-new]').count() === 0 && await p.locator('header button[aria-label="Add idea"], header button[aria-label="Ask a question"]').count() === 0);
+    check('the add menu is the board\'s one New: no New buttons in Knowledge and Ideas, no head has a +', await p.locator('[data-fab-menu]').count() === 1 && await p.locator('section[aria-label="Knowledge and Ideas"] [data-new]').count() === 0 && await p.locator('header button[aria-label="Add idea"], header button[aria-label="Ask a question"]').count() === 0);
     check('the bar is one 52 px row (44 before T77)', (await p.locator('header').first().evaluate(h => h.lastElementChild?.getBoundingClientRect().height ?? h.getBoundingClientRect().height)) <= 54);
     check('no theme debug line without ?debug', (await p.getByText(/^Theme Cobalt/).count()) === 0);
     check('no "2h 0m" anywhere (one age format)', !/\b\d+h 0m\b/.test(await p.locator('body').innerText()));
@@ -617,7 +617,7 @@ try {
 
   // the PM's strip (T137, T139; over T31, D303, D313): at the top of In progress, desktop and phone alike, a recessed well
   // (L-T137b: a hairline, a ground darker than the column's, no shadow); its head "PM" with the state's glyph, word, timer, the context ring and the cost, the
-  // head a button opening the PM's dialog; under it the sample's 5 log lines, oldest first and the newest last (L-T137b), each with its kind's icon and
+  // head a button opening the PM's dialog; under it the sample's 5 log lines, newest first (T840), each with its kind's icon and
   // its age at the right. Nothing of the PM in the header; no PM card; no + PM. Restart PM shows only when offered (red,
   // turning, then the rays, then still, looping) or while a restart runs. The timer counts and restarts on a change; a
   // pulse with no reading leaves "PM" alone. The icons: each eases in (200 ms), the newest's loops, the others still. Shots: <out>/pm-<label>-<state>-<mode>.png (the strip).
@@ -626,7 +626,7 @@ try {
   const tones = { amber: 'amber', red: 'red' };
   // T47: the context as a ring, filled against 350k since T63 (188k, 142k, 272k, 540k: full past the cap), its number in its name
   const rings = { working: [54, '188k'], idle: [41, '142k'], waiting: [54, '188k'], amber: [78, '272k'], red: [100, '540k'], unpriced: [54, '188k'] };
-  const KINDS = ['waiting', 'merged', 'back', 'started', 'reviewing'];   // the fixture's pmLog, oldest first (the newest last)
+  const KINDS = ['reviewing', 'started', 'back', 'merged', 'waiting'];   // the fixture's pmLog, newest first (T840)
   const HEAD = '[data-pm-log] [data-pm-head]', VITALS = HEAD + ' [data-pm-vitals]';
   /** The head's reading: its text compacted (the spans are flex items: no spaces between them). */
   const readLine = (l) => l.evaluate(e => ({ state: e.dataset.pmVitals, glyph: e.querySelector('[data-status]')?.dataset.status,
@@ -696,7 +696,7 @@ try {
       if (pm === 'working') {
         check(`at the top of In progress (${s.column}), above the first card`, s.column === 'In progress' && s.above);
         check('nothing of the PM in the header, no PM card, no + PM', !s.header && !s.card && !s.plusPm);
-        check(`the 5 lines oldest first, the newest last, each with its kind's icon (${s.lines.map(l => l.kind).join(' ')})`, s.lines.map(l => l.kind).join() === KINDS.join() && s.lines.every(l => l.icon));
+        check(`the 5 lines newest first, each with its kind's icon (${s.lines.map(l => l.kind).join(' ')})`, s.lines.map(l => l.kind).join() === KINDS.join() && s.lines.every(l => l.icon));
         check(`each line's age at the right end (${s.lines.map(l => l.ageRight).join(' ')} px in), after its words`, s.lines.every(l => l.ageRight !== null && l.ageRight <= 2 && l.ageAfter));
         check(`nothing overflows${phone ? '; a line is at most 2 rows (' + s.lines.map(l => l.rows).join(' ') + ')' : ''}`, !s.over && (!phone || s.lines.every(l => l.rows <= 2)));
       }
@@ -734,19 +734,19 @@ try {
         return { width: parseFloat(getComputedStyle(r).strokeWidth), px: +(parseFloat(getComputedStyle(r).strokeWidth) * k).toFixed(2), len: +r.getTotalLength().toFixed(2), lenPx: +(r.getTotalLength() * k).toFixed(2) }; });
       check(`the burst's rays: ${ray.width} wide (${ray.px} px on screen), ${ray.len} long (${ray.lenPx} px)`, Math.abs(ray.width - 0.7) < 0.01 && Math.abs(ray.len - 2.25) < 0.05 && Math.abs(ray.px - 0.88) < 0.05);
     }
-    // the icons (L-T137b): each eases in as its line mounts (rm-pm-in, 200 ms); the newest (last) line's loops in its kind's
+    // the icons (L-T137b): each eases in as its line mounts (rm-pm-in, 200 ms); the newest (first, T840) line's loops in its kind's
     // way (the sample's newest is reviewing: the eye blinks), still most of the time; the older lines' never move (6 s, each frame)
     if (!phone) {
       await go('mode=dark&pm=working');
       const mo = await p.evaluate(() => new Promise(done => { const icons = [...document.querySelectorAll('[data-pm-log] .pm-lines > li .pm-kind > .lucide')], rows = [], t0 = performance.now();
         const tick = () => { rows.push(icons.map(i => getComputedStyle(i).transform)); if (performance.now() - t0 < 6000) requestAnimationFrame(tick);
-          else { const k = document.querySelector('[data-pm-log] .pm-kind'), l = getComputedStyle(icons.at(-1)); done({ rows, names: icons.map(i => getComputedStyle(i).animationName), timing: `${l.animationDuration} delay ${l.animationDelay}`, arrive: `${getComputedStyle(k).animationName} ${getComputedStyle(k).animationDuration}` }); } };
+          else { const k = document.querySelector('[data-pm-log] .pm-kind'), l = getComputedStyle(icons[0]); done({ rows, names: icons.map(i => getComputedStyle(i).animationName), timing: `${l.animationDuration} delay ${l.animationDelay}`, arrive: `${getComputedStyle(k).animationName} ${getComputedStyle(k).animationDuration}` }); } };
         requestAnimationFrame(tick); }));
-      const n = mo.names.length, last = new Set(mo.rows.map(r => r[n - 1])), still = mo.rows.filter(r => r[n - 1] === 'none').length / mo.rows.length;
-      const older = mo.names.slice(0, -1).every(x => x === 'none') && mo.rows.every(r => r.slice(0, -1).every(t => t === 'none'));
+      const n = mo.names.length, newest = new Set(mo.rows.map(r => r[0])), still = mo.rows.filter(r => r[0] === 'none').length / mo.rows.length;
+      const older = mo.names.slice(1).every(x => x === 'none') && mo.rows.every(r => r.slice(1).every(t => t === 'none'));
       // T148: every 3 s from the start (no delay): in 6 s at least two blinks' worth of poses, still most of the time
-      check(`icons: each eases in (${mo.arrive}); the newest loops (${mo.names[n - 1]}, ${mo.timing}, ${last.size} poses in 6 s, still ${Math.round(still * 100)}% of frames); the ${n - 1} older stay still`,
-        mo.arrive === 'rm-pm-in 0.2s' && mo.names[n - 1] === 'rm-pm-blink' && mo.timing === '3s delay 0s' && last.size > 6 && still > 0.7 && still < 0.95 && older);
+      check(`icons: each eases in (${mo.arrive}); the newest loops (${mo.names[0]}, ${mo.timing}, ${newest.size} poses in 6 s, still ${Math.round(still * 100)}% of frames); the ${n - 1} older stay still`,
+        mo.arrive === 'rm-pm-in 0.2s' && mo.names[0] === 'rm-pm-blink' && mo.timing === '3s delay 0s' && newest.size > 6 && still > 0.7 && still < 0.95 && older);
     }
     // the timer ticks in the page and restarts when the state changes; a pulse with none leaves "PM" alone
     await go('mode=dark&pm=working');
@@ -793,11 +793,11 @@ try {
         if (reduce) { const a = await read(); check(`Reduce Motion: no icon animates (${a.flat().length} animations)`, a.length === 5 && a.flat().length === 0); await ctx.close(); continue; }
         await pause(400);
         const a0 = await read(); await pause(500); const a1 = await read();
-        const loop = l => l.at(-1).find(x => x.name === 'rm-pm-blink');
-        check(`the newest's loop runs (${loop(a0)?.name} ${loop(a0)?.state}, ${loop(a0)?.t} → ${loop(a1)?.t} ms); the older lines' icons have none (${a1.slice(0, -1).map(l => l.filter(x => x.name !== 'rm-pm-in').length).join(',')})`,
-          !!loop(a0) && loop(a0).state === 'running' && loop(a1).t > loop(a0).t && a1.slice(0, -1).every(l => l.every(x => x.name === 'rm-pm-in')));
-        const li = p.locator('[data-pm-log] .pm-lines > li').last();
-        const at = async t => { await p.evaluate(t => { const a = document.querySelector('[data-pm-log] .pm-lines > li:last-child .pm-kind > svg').getAnimations()[0]; a.pause(); a.currentTime = t; }, t); await pause(150); return li.screenshot(); };
+        const loop = l => l[0].find(x => x.name === 'rm-pm-blink');
+        check(`the newest's loop runs (${loop(a0)?.name} ${loop(a0)?.state}, ${loop(a0)?.t} → ${loop(a1)?.t} ms); the older lines' icons have none (${a1.slice(1).map(l => l.filter(x => x.name !== 'rm-pm-in').length).join(',')})`,
+          !!loop(a0) && loop(a0).state === 'running' && loop(a1).t > loop(a0).t && a1.slice(1).every(l => l.every(x => x.name === 'rm-pm-in')));
+        const li = p.locator('[data-pm-log] .pm-lines > li').first();
+        const at = async t => { await p.evaluate(t => { const a = document.querySelector('[data-pm-log] .pm-lines > li:first-child .pm-kind > svg').getAnimations()[0]; a.pause(); a.currentTime = t; }, t); await pause(150); return li.screenshot(); };
         const shut = await at(120), open = await at(1500);
         let n = 0; for (let i = 0; i < Math.min(shut.length, open.length); i++) if (shut[i] !== open[i]) n++;
         check(`…and draws: the line with the eye shut differs from it open (${n} bytes)`, n > 100);

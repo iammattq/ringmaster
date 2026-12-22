@@ -2,12 +2,14 @@
 // T537 is the shell: the bar's tabs (Board and Metrics, T653; T634 had left Metrics alone there), the grid, the wipe between the views, the Ideas list
 // (IdeasList.tsx) and the phone's switch and columns. The panes' insides are S3 (chat), S4 (track), S5 (kanban).
 //
+// T838: the views read "Knowledge and Ideas" and "Build and Deploy" on screen; here they keep the names Features (or Idea)
+// and Project, as the address keeps `idea` and `project`.
 // Desktop: the bar (Board | Metrics), the switch Features | Project (T634: the phone's, in a row of its own), then one grid:
 // the Ideas list (Features view alone, its width the designer's: IdeasEdge, ideaColumns.tsx) and beside it the idea's
 // chat and its track, or the kanban at the full width (Project). In Idea view the panes share one height, measured: the
 // window less the header, switch and paddings (--rm-pane-h, shell.css); the chat scrolls inside itself.
 // Phone: the bar as today's (menu, project, usage, bell; Board and Metrics are rows in the menu), then the
-// switch Idea | Project (levain's SegmentedControl) right above the column pills, the two pinned together under the bar,
+// switch Idea | Project (levain's compact Tabs, T838) right above the column pills, the two pinned together under the bar,
 // and levain's ColumnStrip: Ideas, Chat, Where it is (Idea) or the kanban's four (Project), one useColumnScroll each, so
 // each view keeps its column and each column its scroll.
 // The wipe is ProjectWipe's, three deep: a project switch (everything under the bar, Board's), a switch to or from
@@ -15,7 +17,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { motion as motionFor } from '@levain/tokens';
-import { Button, ColumnStrip, SegmentedControl } from '@levain/ui-react';
+import { Button, ColumnStrip, Tabs } from '@levain/ui-react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import type { BoardState, IdeaOpen } from '../../../../core/types';
 import type { useBoardModel } from '../../model';
@@ -220,13 +222,15 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
     const top = Math.max(r.top, switchRow.current?.getBoundingClientRect().bottom ?? 0, bar.current?.getBoundingClientRect().bottom ?? 0);
     return { top, left: 0, width: document.documentElement.clientWidth, height: Math.max(1, window.innerHeight - top) };
   };
-  // Features | Project. The phone's: full width, right above the pills and pinned with them. The desktop's (T634): a row
-  // below the header, not pinned. Not on Metrics (T653): the way back is Board, the bar's tab or the menu's row
+  // Features | Project, levain's compact Tabs (T838). The phone's: right above the pills and pinned with them. The desktop's
+  // (T634): a row
+  // below the header, not pinned. Not on Metrics (T653): the way back is Board, the bar's tab or the menu's row.
+  // The phone's link has less room on its left, so the tabs and Kanban fit a 320 px screen
   const viewSwitch = (
     <div ref={switchRow} data-view-switch="" className={narrow ? 'rm-switch sticky top-[calc(var(--rm-top)+var(--rm-bar))] z-[26] flex items-center bg-[var(--color-surface-canvas)] px-sm' : 'flex items-center px-lg pt-md'}>
-      <SegmentedControl aria-label="View" fullWidth={narrow} size="md" className={narrow ? '[&_[role=radio]]:h-11' : undefined} value={view === 'metrics' ? '' : view} onChange={v => setView(v as ShapeView)}
-        options={[{ value: 'idea', label: VIEW_NAMES.idea }, { value: 'project', label: VIEW_NAMES.project }]} />
-      {shown === 'project' && <button type="button" className="ml-sm shrink-0 px-sm type-body text-[var(--color-text-faint)] hover:text-[var(--color-text-default)]" data-flow-switch="" onClick={toggleFlow}>{mapping ? 'Kanban' : 'Flow'}</button>}
+      <Tabs label="View" size="compact" value={view === 'metrics' ? '' : view} onChange={v => setView(v as ShapeView)}
+        tabs={[{ value: 'idea', label: VIEW_NAMES.idea }, { value: 'project', label: VIEW_NAMES.project }]} />
+      {shown === 'project' && <button type="button" className={(narrow ? 'ml-auto h-full pl-2xs pr-sm' : 'ml-xs px-sm') + ' shrink-0 type-label-sm text-[var(--color-text-faint)] hover:text-[var(--color-text-default)]'} data-flow-switch="" onClick={toggleFlow}>{mapping ? 'Kanban' : 'Flow'}</button>}
     </div>
   );
   const flowMap = flow !== null && shown === 'project' &&
@@ -285,7 +289,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
                     <ProjectWipe phase={page.current ? 'idle' : vw.phase} ended={vw.ended} area={stripBox} className="flex flex-1 flex-col">
                       <div ref={panes} hidden={mapping} className="flex flex-1 flex-col">
                         <ColumnStrip key={shown} label="Columns" className="flex flex-1 flex-col" current={at} onCurrentChange={setAt}
-                          pillsClassName="sticky top-[calc(var(--rm-top)+var(--rm-bar)+var(--rm-switch))] z-20 border-b border-[var(--color-border-subtle)] px-sm pb-sm pt-xs"
+                          pillsClassName="sticky top-[calc(var(--rm-top)+var(--rm-bar)+var(--rm-switch))] z-20 border-b border-[var(--color-border-subtle)] px-sm pb-sm pt-[10px]"
                           columns={stripCols.map(({ body, ...c }) => ({
                             // Where it is has nothing to count (pill() keeps a hidden head count for today's Ideas,
                             // D-T406count); Ideas' count is the board's amber while an Active idea waits on the designer

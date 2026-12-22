@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { compareTen, stations } from '../board/src/flow/model';
-import { bend, chipSpots, lane, layout, maxLanes, morePlace, nameWidth, nodeWidth, rounded } from '../board/src/flow/layout';
+import { bend, chipSpots, lane, layout, maxLanes, morePlace, nameWidth, rounded } from '../board/src/flow/layout';
 import type { BoardState } from '../core/types';
 
 // T815: Review, PR checks and Landing CI hold their own cards, each with who works on it.
@@ -44,7 +44,7 @@ it('keeps every lane\'s chip and name apart, clear of the other stations, from o
     const still = [...stops, pm].flatMap(([x, y, lx, ly, anchor], i): Box[] => {
       const w = i === stops.length ? 80 : phone ? 120 : 150, left = anchor === 'start' ? lx : anchor === 'end' ? lx - w : lx - w / 2;
       const r = phone ? 15 : 21;
-      return [{ what: `node ${i}`, x, y, w: i === 8 ? nodeWidth(phone, 'v10.56.10') : r * 2, h: r * 2 },
+      return [{ what: `node ${i}`, x, y, w: r * 2, h: r * 2 },
         { what: `label ${i}`, x: left + w / 2, y: ly + (phone ? 5 : 6), w, h: phone ? 32 : 42 },
         ...(i === stops.length || i >= 1 && i <= 4 ? [] : chipSpots(phone, i, 12).map(([cx, cy]): Box => ({ what: `chip of ${i}`, x: cx, y: cy, w: 28, h: 12 })))];
     });

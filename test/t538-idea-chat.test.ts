@@ -231,7 +231,7 @@ describe("New, and no idea picked", () => {
   it("no idea picked says so, with no box", async () => {
     await draw(value(chat));
     expect($("[data-pane=chat]")!.getAttribute("data-chat")).toBe("none");
-    expect($("[data-chat-empty]")!.textContent).toBe("No feature picked. Pick one from Features, or press New.");
+    expect($("[data-chat-empty]")!.textContent).toBe("No feature picked. Pick one from Knowledge and Ideas, or press New.");
     expect(box()).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 // T137/T139: the PM's strip drawn alone. Its head holds the vitals and opens the PM's dialog; Restart PM shows at its
 // right end only when offered (red, turning, with T76's rays: board.css) or while a restart runs, never otherwise; the
-// lines carry their kind's icon, at most 5, oldest first and the newest last as in a chat (L-T137b). The strip is a
+// lines carry their kind's icon, at most 5, newest first (T840). The strip is a
 // recessed well (a hairline, a ground below the column's); the newest line's icon loops in its kind's way, in CSS alone.
 // Reduced motion stills every loop (the global rule in board.css).
 import fs from "node:fs";
@@ -36,10 +36,10 @@ describe("the PM's strip", () => {
     expect(css).toMatch(/\.rmb \{ --rm-pm-well: var\(--color-surface-canvas\); --rm-pm-rim: var\(--color-border-subtle\); \}/);
     expect(css).toMatch(/html:not\(\.dark\) \.rmb \{ --rm-pm-well: color-mix\(in srgb, var\(--color-border-subtle\) 95%, var\(--color-text-emphasis\)\); --rm-pm-rim: var\(--color-border-default\); \}/);
   });
-  it("icons: each eases in as its line mounts; only the newest (last) line's loops, each kind its own, CSS only", () => {
+  it("icons: each eases in as its line mounts; only the newest (first, T840) line's loops, each kind its own, CSS only", () => {
     expect(css).toMatch(/\.rmb \.pm-kind \{ animation: rm-pm-in 200ms/);
     // T148: every 3 s, from the start (no delay), so the first move comes at once
-    expect(css).toMatch(/\.pm-lines li:last-child \.pm-kind > \.lucide \{ animation: var\(--rm-pm-loop, none\) 3000ms [a-z-]+ infinite; \}/);
+    expect(css).toMatch(/\.pm-lines li:first-child \.pm-kind > \.lucide \{ animation: var\(--rm-pm-loop, none\) 3000ms [a-z-]+ infinite; \}/);
     for (const k of Object.keys(PM_KINDS)) expect(css).toMatch(new RegExp(`li\\[data-kind='${k}'\\][^{]*\\{ --rm-pm-loop: rm-pm-[a-z]+; \\}`));
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.rmb \*[^{]*\{ animation: none !important; \}/);
   });
@@ -102,12 +102,17 @@ describe("the PM's strip", () => {
     expect(h).toContain('class="pm-age"');
     expect(Object.keys(PM_KINDS).sort()).toEqual(["answered", "back", "merged", "other", "released", "reviewing", "started", "waiting"]);
   });
-  it("shows the newest 5 lines, oldest first, else the PM's now alone as a plain dot, else none", () => {
+  it("shows the newest 5 lines, newest first (T840), else the PM's now alone as a plain dot, else none", () => {
     const seven = Array.from({ length: 7 }, (_, i) => ({ at: "2026-11-24T12:00:00Z", text: `l${i}`, kind: "other" as const }));
-    expect(pmLines(seven).map(l => l.text)).toEqual(["l4", "l3", "l2", "l1", "l0"]);
+    expect(pmLines(seven).map(l => l.text)).toEqual(["l0", "l1", "l2", "l3", "l4"]);
     expect(pmLines([], "Tidying", "2026-11-24T12:00:00Z")).toEqual([{ at: "2026-11-24T12:00:00Z", text: "Tidying", kind: "other" }]);
     expect(pmLines(undefined)).toEqual([]);
     expect(draw(pm(), [])).not.toContain("<ol");
+    // drawn in that order, under the head
+    expect(draw(pm(), seven)).toMatch(/data-pm-head[\s\S]*>l0<[\s\S]*>l1<[\s\S]*>l4</);
+  });
+  it("T840: a gap between lines, levain's 2xs, and none between a line's own rows", () => {
+    expect(css).toMatch(/\.rmb \.pm-lines \{[^}]*gap: var\(--spacing-2xs\);/);
   });
 });
 

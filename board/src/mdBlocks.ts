@@ -3,11 +3,27 @@
 export type Block =
   | { kind: 'p' | 'quote'; text: string }
   | { kind: 'h'; level: number; text: string }
-  | { kind: 'ul' | 'ol'; items: string[] }
+  | { kind: 'ul' | 'ol'; items: string[]; /** a numbered list's first number, when it isn't 1 */ start?: number }
   | { kind: 'code'; text: string }
   | { kind: 'table'; head: string[]; align: Align[]; rows: string[][] }
   | { kind: 'hr' };
 export type Align = 'left' | 'center' | 'right' | null;
+
+/** A line's inline marks: code, bold, italics, links. A mark inside a word, after a slash, by a space, or before a file's
+ *  ending is the text's own (`T825_LIVE_B64`, `src/*.ts, test/*.ts`, `2**8`, `__init__.py`), as in the terminal (T832).
+ *  After a slash that follows a marked word it opens (`**Good**` / `**Needs work**` with no spaces), but double underscores
+ *  before a slash are a path's (`__tests__/__mocks__`). Search a whole line with it (matchAll, replace): a mark is told by
+ *  the characters before it. */
+const OPENS = /(?<!\w|(?<![*_][^\s*_./][^*_]*(?:\*{1,2}|_))\/)/;
+const either = (...marks: RegExp[]) => `(${marks.map(m => OPENS.source + m.source).join('|')})`;
+export const INLINE = new RegExp([
+  /(`[^`]+`)/.source,
+  either(/\*\*(?![\s/])[^*]+(?<!\s)\*\*(?!\.\w)/, /__(?!\s)[^_]+(?<!\s)__(?!\w|\/|\.\w)/),
+  either(/(?<!\*)\*(?![\s/.*])(?:[^*]+(?<!\s)\*(?![\w*]|\.\w)|[^*\s]+(?<=\w)\*(?=\w))/, /_(?!\s)[^_]+(?<!\s)_(?!\w|\.\w)/),
+  /(\[[^\]]+\]\([^)\s]+\))/.source,
+].join('|'), 'g');
+const unmarked = (text: string): string => text.replace(INLINE, (t, code?: string, bold?: string, em?: string) =>
+  code ? t.slice(1, -1) : bold ? unmarked(t.slice(2, -2)) : em ? unmarked(t.slice(1, -1)) : unmarked(t.slice(1, t.lastIndexOf(']('))));
 
 const LIST = /^\s*(?:([-*+])|(\d+)[.)])\s+(.*)$/;
 /** A table's delimiter row: `|---|:---:|`, its pipes at the ends optional. */
@@ -67,7 +83,8 @@ export function blocks(src: string): Block[] {
         if (lines[i]!.trim() && /^\s{2,}/.test(lines[i]!) && items.length) { items[items.length - 1] += ' ' + lines[i]!.trim(); i++; continue; }
         break;
       }
-      out.push({ kind, items });
+      const start = li[2] ? Number(li[2]) : 1;
+      out.push({ kind, items, ...(start !== 1 && { start }) });
       continue;
     }
     if (/^\s*>/.test(line)) {
@@ -91,3 +108,9 @@ export function firstLine(src: string): string {
   return (text.split('\n')[0] ?? '').replace(/[`*]|\[([^\]]+)\]\([^)]*\)/g, (_: string, l?: string) => l ?? '').trim();
 }
 
+/** The whole text as plain words, for a card's short preview or a title (T832): its marks dropped, a list's items and a
+ *  table's cells set apart by dots. Text with no marks comes back as it is. */
+export function plainText(src: string): string {
+  return blocks(src).map(b => b.kind === 'hr' ? '' : b.kind === 'code' ? b.text
+    : unmarked('items' in b ? b.items.join(' · ') : 'head' in b ? [b.head, ...b.rows].map(r => r.join(' · ')).join(' · ') : b.text)).filter(Boolean).join(' ');
+}

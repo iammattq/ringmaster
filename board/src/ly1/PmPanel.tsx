@@ -4,8 +4,8 @@
 // the same strip, reached from the map.
 //
 // Desktop: one card about 380 px wide (round 3, the designer: "just have it be a card that fills the space"), inset at the
-// left under the header and running down to just above the For you bar, over the board (the map doesn't move), with every
-// line of the PM's log (the strip's `all`), scrolling inside itself and opening at its newest (the bottom, as in a chat; the strip's head stays in view),
+// left under the header and running down to just above the For you bar, over the board (the map doesn't move), with the
+// newest 20 lines of the PM's log (the strip's `all`), newest at the top (T840), scrolling inside itself under the strip's head, which stays in view,
 // with a × to close; Escape closes it (unless a dialog over it, or a
 // widget in it, claimed the key); focus moves into it as it opens and back to the stop as it closes. Not modal: the map
 // stays in reach beside it, and the stop toggles it. levain's Drawer has no width, no top below a header and is
@@ -34,33 +34,17 @@ type Opener = RefObject<HTMLElement | SVGElement | null>;
 export function PmPanel({ open, onClose, narrow, opener, children }: {
   open: boolean; onClose: () => void; narrow: boolean; opener: Opener; children: ReactNode
 }) {
-  const body = useRef<HTMLDivElement>(null);
-  useNewest(body, open);
   if (narrow) {
     return (
       <BottomSheet open={open} onClose={onClose} title="PM">
-        <div ref={body} id={PM_PANEL_ID} className="pm-panel-body" data-pm-panel="sheet">{children}</div>
+        <div id={PM_PANEL_ID} className="pm-panel-body" data-pm-panel="sheet">{children}</div>
       </BottomSheet>
     );
   }
-  return <SidePanel open={open} onClose={onClose} opener={opener} body={body}>{children}</SidePanel>;
+  return <SidePanel open={open} onClose={onClose} opener={opener}>{children}</SidePanel>;
 }
 
-/** The log's newest line is its last (as in a chat): as the panel or sheet opens, scroll whatever scrolls it to the
- * bottom, the older lines a scroll up; the strip's head stays in view over them (board.css, sticky). */
-function useNewest(body: RefObject<HTMLElement | null>, open: boolean) {
-  useEffect(() => {
-    if (!open) return;
-    const id = requestAnimationFrame(() => {
-      for (let el = body.current; el; el = el.parentElement) {
-        if (/(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight) { el.scrollTop = el.scrollHeight; return; }
-      }
-    });
-    return () => cancelAnimationFrame(id);
-  }, [open, body]);
-}
-
-function SidePanel({ open, onClose, opener, body, children }: { open: boolean; onClose: () => void; opener: Opener; body: RefObject<HTMLDivElement | null>; children: ReactNode }) {
+function SidePanel({ open, onClose, opener, children }: { open: boolean; onClose: () => void; opener: Opener; children: ReactNode }) {
   const reduce = useReducedMotion();
   const panel = useRef<HTMLElement>(null);
   const close = useRef(onClose);
@@ -92,7 +76,7 @@ function SidePanel({ open, onClose, opener, body, children }: { open: boolean; o
             <button type="button" onClick={onClose} aria-label="Close" data-pm-panel-close=""
               className="rounded-full p-3xs text-[var(--color-text-muted)] hover:bg-[var(--color-surface-section)]"><X aria-hidden size={16} /></button>
           </header>
-          <div ref={body} className="pm-panel-body">{children}</div>
+          <div className="pm-panel-body">{children}</div>
         </motion.aside>
       )}
     </AnimatePresence>

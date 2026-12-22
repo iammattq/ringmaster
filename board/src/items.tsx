@@ -15,6 +15,7 @@ import { day } from './time';
 import { StatusLabel } from './ly1/status';
 import { NEEDS_WORDS, WRITE_FIRST, PAIR_STEPS, lookEnds, lookOnly, needsWords, pairAnswers, pairCanSend, pairIds, pairStack, pairStart, withNotes } from './pairs';
 import { useDraft } from './update';
+import { Markdown } from './markdown';
 import { PrLine } from './pr';
 import { ConceptIntent, LookConcepts } from './concepts';
 import { LetterButtons, letterOf, OptionList, recOf } from './options';
@@ -22,11 +23,13 @@ import { ImageField } from './ly1/TodoDialog';
 import { ShapeContext } from './ly1/shape/context';
 import { IdeaChip } from './ly1/shape/IdeaChip';
 
+/** A run, with the machine its commands run on ("your Mac", T841), when the PM named one. */
+export type RunItem = Run & { where?: string };
 /** `origins`: the designer's cards a decide or look answers (T73, core/board/origins.mjs), from the state. */
 export type Item = (
   | { kind: 'decide'; id: string; title: string; d: Decision }
   | { kind: 'look'; id: string; title: string; l: Look }
-  | { kind: 'run'; id: string; title: string; r: Run }
+  | { kind: 'run'; id: string; title: string; r: RunItem }
 ) & { origins?: Origin[] };
 export type LookItem = Extract<Item, { kind: 'look' }>;
 export type DecideItem = Extract<Item, { kind: 'decide' }>;
@@ -376,7 +379,7 @@ function DecideContent({ item, picked, onPick }: { item: DecideItem; picked?: st
   const rec = recLine(item.d.rec, item.d.options);
   return (
     <>
-      <p className="type-body">{item.d.q}</p>
+      <Markdown text={item.d.q} />
       {/* in a box of its own (T560): the list's own m-0 would cancel the dialog's gap under it (space-y-sm's margin), and
           the line after it would sit at the options' spacing */}
       {item.d.options?.length ? <div data-decide-options><OptionList options={item.d.options} rec={item.d.rec} picked={picked} onPick={onPick} label="The options" /></div> : null}
@@ -398,7 +401,7 @@ function LookContent({ item, onPick }: { item: LookItem; onPick?: (o: string) =>
   return (
     <>
       <ConceptIntent concepts={l.concepts} />
-      <p className="type-body">{l.what}</p>
+      <Markdown text={l.what} />
       {l.options?.length ? <>
         <OptionList options={l.options} rec={l.rec} onPick={onPick} label="The options" />
         {l.rec && <p className={'type-caption ' + faint}>The recommended option answers Good.</p>}
@@ -564,6 +567,14 @@ function DecideStep({ decide, notes, images, label, onBack, onSend, gone }: { de
   );
 }
 
+/** The line over a run's commands (T841): run in order, in a terminal, on the machine its `where` names when it has one.
+ *  Empty with no commands, and for a member's permission prompt, whose command the member runs, not the designer. */
+function runLead(r: RunItem): string {
+  if (!r.commands.length || r.auto === 'permission' || r.options?.length) return '';
+  const where = typeof r.where === 'string' ? r.where.trim() : '';
+  return `In a terminal${where && ' on ' + where}, run ${r.commands.length === 1 ? 'this' : 'these in order'}:`;
+}
+
 /** An item's whole content in its dialog, with its answers. `answer` posts and reports success. Every answer (a button,
  *  an option, the box's Send) carries the images under the notes (T396), and waits while one is still uploading. */
 /** With `gone` (T292: the item left the queue while open), its words stay and the note takes the answers' place. */
@@ -639,14 +650,18 @@ export function ItemBody({ item, answer, project, gone, failed }: {
     );
   }
   const r = item.r;
+  const lead = runLead(r);
   return (
     <>
     <DialogBody>
-      <p className="type-body">{r.what}</p>
-      {r.note && <p className={'type-body-sm whitespace-pre-line ' + muted}>{r.note}</p>}
+      <Markdown text={r.what} />
+      {r.note && <Markdown text={r.note} className={'type-body-sm ' + muted} />}
+      {lead && <p className="type-body" data-run-lead>{lead}</p>}
       <ol className="space-y-2xs">
         {r.commands.map((c, i) => (
           <li key={i} className="flex items-start gap-2xs">
+            {/* the step's number, in the command's own type and padding so it sits on its first line; never selected with it */}
+            {lead && <span className={'type-code shrink-0 select-none py-2xs tabular-nums ' + muted} data-run-step>{i + 1}</span>}
             <code className="type-code min-w-0 flex-1 overflow-x-auto rounded-[var(--radius-md)] bg-[var(--color-surface-section)] px-xs py-2xs">
               {/* wraps only at spaces: every word stays whole */}
               {c.split(' ').map((w, j) => <Fragment key={j}>{j ? ' ' : ''}<span className="whitespace-nowrap">{w}</span></Fragment>)}

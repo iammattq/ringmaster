@@ -87,11 +87,12 @@ try {
       assert.deepEqual(await p.locator('[data-station] .station-label > text:first-child').allTextContents(),
         ['Queued', 'Building', 'Review', 'PR checks', 'Landing CI', 'Ready', 'Release', 'Deploy', 'Prod']);
       assert.equal(await text('[data-station="7"] .count'), '1');
-      assert.equal(await text('[data-station="8"] .count'), sample ? live : '?');
-      // Prod's version inside its ring, its name and caption on screen
-      const [ring, n, name, caption] = await p.evaluate(() => ['.ring', '.count', '.station-label > text', '.caption'].map(q => {
+      // T835: Prod's node is a check, its version in its caption; all of it on screen
+      assert.equal(await p.locator('[data-station="8"] .count').count(), 0);
+      assert.match(await text('[data-station="8"] .caption'), sample ? /^v\S+ · deployed \d/ : /^Not recorded$/);
+      if (sample) assert.ok((await text('[data-station="8"] .caption')).startsWith(live + ' '));
+      const [ring, name, caption] = await p.evaluate(() => ['.ring', '.station-label > text', '.caption'].map(q => {
         const b = document.querySelector('[data-station="8"] ' + q).getBoundingClientRect(); return { left: b.left, right: b.right }; }));
-      assert.ok(n.left > ring.left + 3 && n.right < ring.right - 3, 'the version runs over its ring: ' + JSON.stringify([ring, n]));
       for (const b of [ring, name, caption]) assert.ok(b.left >= 0 && b.right <= width, 'Prod is cut off: ' + JSON.stringify(b));
       assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width);
     }
