@@ -211,7 +211,7 @@ const server = http.createServer((req, res) => {
       // sets its stage and, with start, moves it from Queued into started (a member picked it up)
       if (url.pathname === '/__fixture/stage') {
         const { id, stage, start } = JSON.parse(body || '{}'), st = states['sample-app'], p = st.progress, todo = st.next.find(t => t.id === id);
-        const started = start && todo ? [...p.started, todo] : p.started;
+        const started = start && todo ? [...p.started, { ...todo, at: new Date().toISOString() }] : p.started;
         states['sample-app'] = { ...st, next: start ? st.next.filter(t => t.id !== id) : st.next, progress: { ...p, started, stages: { ...p.stages, [id]: stage } } };
         push('sample-app');
       }

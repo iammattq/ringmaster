@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import { show } from './flow-lib.mjs';
 
 const [base, only = 'frames,motion,note'] = process.argv.slice(2);
 const wants = name => only.split(',').includes(name);
@@ -37,6 +38,8 @@ const open = async (url, width, { reduce = false, mode = 'dark' } = {}) => {
   await page.goto(url + `/?mode=${mode}&tab=project`, { waitUntil: 'networkidle' });
   await page.evaluate(() => document.fonts.ready);
   await page.locator('#rm-startup').waitFor({ state: 'detached', timeout: 12000 });
+  await show(page, 'Kanban');
+  await page.waitForTimeout(800); // the cards' entrance, 0.4 s, before anything is measured (T848)
   const bar = page.locator('.fy-bar');
   return { page, phone, bar, errors,
     width: () => bar.evaluate(el => el.offsetWidth),

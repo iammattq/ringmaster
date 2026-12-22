@@ -14,6 +14,7 @@ import { chromium } from 'playwright-core';
 import { openAdd, closeAdd, isOpen } from './add-menu.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { show } from './flow-lib.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4791/';
 const out = process.argv[3] ?? 'out/t62';
@@ -40,7 +41,7 @@ try {
   const text = () => p.evaluate(() => document.getElementById('root')?.innerText.trim() ?? '');
   const notBlank = async name => { const t = await text(); check(`${name}: not blank`, t.length > 0, t.slice(0, 80)); return t; };
   const shot = name => p.screenshot({ path: path.join(out, name + '.png') });
-  const go = async q => { await p.goto(new URL(q, base).href, { waitUntil: 'networkidle' }); await pause(900); };
+  const go = async q => { await p.goto(new URL(q, base).href, { waitUntil: 'networkidle' }); if (q !== '?project=nope') await show(p, 'Kanban'); await pause(900); }; // an unknown project draws no board
   // the notices are cards in the bell's popover (T75; no bar): what's waiting (its data-notices), and the cards' text
   const bell = p.locator('[data-notify]').first(), bellButton = p.locator('[data-notify] > button').first();
   const pending = async () => (await bell.getAttribute('data-notices').catch(() => null)) ?? '';

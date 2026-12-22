@@ -10,6 +10,7 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { show } from './flow-lib.mjs';
 
 const [outArg, afterDir, beforeDir] = process.argv.slice(2);
 const out = path.resolve(outArg ?? 'amber-out');
@@ -62,13 +63,13 @@ try {
 
         // the work board: Your work (the pair, For you), In progress (stages, Asked flags), the questions (t69: late ones)
         for (const [where, q] of [['work', 'unreleased=12&pair'], ['questions', 'questions=t69']]) {
-          await p.goto(sites[kind].base + `?mode=${mode}&${q}`, { waitUntil: 'networkidle' }); await pause(1300);
+          await p.goto(sites[kind].base + `?mode=${mode}&${q}`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1300);
           take(await read(p));
           await p.screenshot({ path: shot(where) });
           if (!phone) await p.screenshot({ path: shot(where + '-full'), fullPage: true });
         }
         // Releases: the unreleased lines, the Breaking one among them (the 23-line sample has it)
-        await p.goto(sites[kind].base + `?mode=${mode}&unreleased=23`, { waitUntil: 'networkidle' }); await pause(1300);
+        await p.goto(sites[kind].base + `?mode=${mode}&unreleased=23`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1300);
         if (phone) { await p.getByRole('button', { name: 'More' }).tap(); await pause(500); await p.getByRole('button', { name: /^Releases/ }).first().tap(); }
         else await p.getByRole('tab', { name: /^Releases/ }).first().click();
         await pause(1000);

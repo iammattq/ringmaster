@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { board, pinchWheel, ringOf, viewOf } from './flow-lib.mjs';
+import { board, centre, dragged, key, pinchWheel, ringOf, viewOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before');
@@ -54,12 +54,17 @@ async function open(url, width, height) {
   await p.goto(url + '/?mode=dark&tab=project', { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
   if (!await p.locator('[data-flow-switch]').count()) await p.getByRole('radio', { name: 'Project' }).click();
-  await p.locator('[data-flow-switch]').click();
+  await p.getByRole('tab', { name: 'Flow', exact: true }).click();
   await p.waitForSelector('.flow-map .stop');
   await p.waitForTimeout(2500);
   return p;
 }
-const end = p => p.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })).then(() => p.waitForTimeout(500));
+// the map's last station: the old page's end, or (T831) swiped to the middle of the canvas
+const end = async p => {
+  if (before) await p.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+  else await centre(p, p.locator('[data-station="8"] .ring'));
+  await p.waitForTimeout(500);
+};
 async function shot(p, frame, width) {
   if (frames && !frames.includes(`${frame}-${width}`)) return;
   // between For you's nudges (T798: the first 0.7 s of every 7), so a pair shows the bar alike
@@ -94,8 +99,8 @@ async function check(p, width, height, waiting) {
   if (before) return;
   assert.equal(m.gone, !waiting, name);
   assert.ok(Math.abs(m.map.bottom - m.height) < 1, `${name}: the map ends at ${m.map.bottom} of ${m.height}`);
-  // a window too short for a fit 400 px high scrolls by what is missing, and by no more
-  if (!phone) assert.ok(Math.abs(m.scrolls - Math.max(0, 176 + 400 + (waiting ? 88 : 0) - height)) < 1, `${name}: the page scrolls ${m.scrolls}`);
+  // T831: the canvas is what the window has left, however little: the page never scrolls
+  assert.equal(m.scrolls, 0, `${name}: the page scrolls ${m.scrolls}`);
   assert.equal(m.wide, 0, name + ': the page scrolls sideways');
   for (const part of m.drawn) {
     assert.ok(!waiting || !meet(part, m.bar), `${name}: For you covers ${part.what}`);
@@ -108,7 +113,8 @@ async function check(p, width, height, waiting) {
   const said = await line.evaluate(e => { const b = e.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, cut: e.scrollHeight > e.clientHeight + 1 }; });
   assert.ok(!said.cut, name + ': the landing line is cut');
   assert.ok(said.top >= m.map.top && said.left >= 0 && said.right <= width, name + ': the landing line leaves the map');
-  for (const part of m.drawn) assert.ok(!meet(part, said), `${name}: the landing line meets ${part.what}`);
+  // the phone's map has been swiped to its end, under the line; the line clears the map at rest below
+  if (!phone) for (const part of m.drawn) assert.ok(!meet(part, said), `${name}: the landing line meets ${part.what}`);
 }
 
 try {
@@ -127,7 +133,7 @@ try {
         await p.mouse.move(5, 5);
         await p.waitForTimeout(600);
         await shot(p, 'zoomed', width);
-        if (!before) await p.getByRole('button', { name: 'Home', exact: true }).click();
+        if (!before) await key(p, 'Home');
       }
       if (!before) {
         // a station's details end above the bar and +, on either side
@@ -160,7 +166,6 @@ try {
     // other windows: one short enough that the map's height sets its fit, a narrow one and a big one
     await Promise.all([[1440, 640], [1024, 768], [1920, 1200]].map(async ([width, height]) => { for (const [url, waiting] of [[busy, true], [idle, false]]) {
       const p = await open(url, width, height);
-      await end(p);
       await check(p, width, height, waiting);
       await p.close();
     } }));
@@ -192,8 +197,7 @@ try {
       const from = await ringOf(p, 7), off = async () => { await p.waitForTimeout(600); const to = await ringOf(p, 7); return Math.hypot(to[0] - from[0], to[1] - from[1]); };
       const high = await p.evaluate(text => { const line = document.querySelector('.flow-landing'); line.firstChild.data = text + ' · ' + text; return line.offsetHeight; }, long);
       const wrapped = await off();
-      const flip = p.locator('[data-flow-switch]');
-      for (let i = 0; i < 6; i++) { await flip.click(); await p.waitForTimeout(400); }
+      for (let i = 0; i < 6; i++) { await p.getByRole('tab', { name: i % 2 ? 'Flow' : 'Kanban', exact: true }).click(); await p.waitForTimeout(400); }
       const back = await off();
       console.log(`${width}x${height} zoomed: Deploy ${wrapped.toFixed(1)} px off as the line wraps to ${high} px, ${back.toFixed(1)} px off after the kanban and back three times`);
       assert.ok(high >= 54, 'the line did not wrap');
@@ -249,7 +253,8 @@ try {
         const to = await ringOf(p, 7);
         await p.mouse.up();
         console.log(`1440x${height} dragged by 60,-40 as the bar leaves: Deploy by ${to.map((n, i) => (n - from[i]).toFixed(1))}`);
-        assert.ok(Math.hypot(to[0] - from[0] - 60, to[1] - from[1] + 40) < 1, 'the map left the pointer as the bar left');
+        const by = dragged([60, -40], 3);
+        assert.ok(Math.hypot(to[0] - from[0] - by[0], to[1] - from[1] - by[1]) < 1, 'the map left the pointer as the bar left');
       }
       await p.close();
     } }));

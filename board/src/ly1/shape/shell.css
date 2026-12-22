@@ -80,9 +80,24 @@
 
 /* ---- the phone's switch ---- */
 /* Idea | Project, right above the pills; the two are pinned together under the bar: the switch at the bar's bottom,
-   the pills (Shape's pillsClassName) one --rm-switch lower. 44 px of hit area in a 52 px row (the bar's height) */
-.rmb [data-shape] { --rm-switch: var(--rm-bar); }
+   the pills (Shape's pillsClassName) one --rm-switch lower. T838: levain's compact tabs (32 px with their tray) in a 44 px row, each tab's hit area the row's height */
+.rmb [data-shape] { --rm-switch: 44px; }
 .rmb .rm-switch { height: var(--rm-switch); }
+.rmb .rm-switch [role='tab'] { position: relative; }
+.rmb .rm-switch [role='tab']::after { content: ''; position: absolute; inset: -10px 0; }
+
+/* Kanban | Flow (T845): icon tabs. The label fills its tab, so the tooltip opens anywhere on it (over the phone's hit area
+   too); on the phone the hit areas reach out to the screen's edge and toward the switch */
+.rmb .rm-flow-tabs [role='tab'] { padding: 0; }
+.rmb .rm-flow-tab { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 24px; }
+.rmb .rm-switch .rm-flow-tabs [role='tab']:first-child::after { inset: -10px -1px -10px -8px; }
+.rmb .rm-switch .rm-flow-tabs [role='tab']:last-child::after { inset: -10px -20px -10px -1px; }
+/* a 320 px screen: square tabs, so both pairs fit on the line at their own text size */
+@media (max-width: 340px) { .rmb .rm-flow-tab { width: 24px; } }
+
+/* the list's name (T838) stays on one line at the list's least width, 220 px: it is 5 px too long there, taken from the gap
+   before New */
+.rmb [data-pane='ideas'] [data-column-head] h2 { white-space: nowrap; margin-right: -6px; }
 
 /* ---- the Features list's edge (T634, the desktop) ---- */
 /* levain has no splitter: a 12 px grab strip centred in the grid's gap, its 2 px line drawn on hover, focus and drag */

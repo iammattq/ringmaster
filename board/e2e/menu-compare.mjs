@@ -7,6 +7,7 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { show } from './flow-lib.mjs';
 
 const [mainDist, branchDist, outArg] = process.argv.slice(2);
 if (!outArg) { console.error('usage: menu-compare.mjs <main dist> <branch dist> <out>'); process.exit(2); }
@@ -33,7 +34,7 @@ try {
     const ctx = await b.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
     const p = await ctx.newPage();
     const shot = async (port, mode) => {
-      await p.goto(`http://127.0.0.1:${port}/?mode=${mode}`, { waitUntil: 'networkidle' }); await pause(900);
+      await p.goto(`http://127.0.0.1:${port}/?mode=${mode}`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(900);
       await p.locator('header .switcher-button').first().click(); await pause(1400);
       const r = await p.locator('[data-switcher-menu]').boundingBox();
       const clip = { x: 0, y: 0, width: Math.min(w, Math.ceil(r.x + r.width + 40)), height: Math.ceil(r.y + r.height + 24) };

@@ -1,4 +1,6 @@
 // T823: the Flow map's camera, free as a whiteboard's. The view stays where a gesture leaves it: no station, no level.
+// T831: on the phone as on the computer. The canvas is what the window has left and the page never scrolls under it, so one
+// finger pans at every scale and the map moves only as the hand does.
 import { useLayoutEffect, useRef, useState } from 'react';
 import { duration } from '@levain/tokens';
 import { layout } from './layout';
@@ -9,12 +11,10 @@ export type View = { x: number; y: number; scale: number };
 const whole: View = { x: 0, y: 0, scale: 1 };
 export const isWhole = (v: View) => !v.x && !v.y && v.scale === 1;
 
-/** The part of the svg you can see, in viewBox units, and how far the page scrolls above and below where it is. */
-export type Room = { left: number; right: number; top: number; bottom: number; above: number; below: number };
+/** The canvas, less what the For you bar covers, in viewBox units. */
+export type Room = { left: number; right: number; top: number; bottom: number };
 
 const MOST = 4;
-/** Up to here the phone's map is as good as whole: one finger scrolls the page. A pinch back out seldom ends at 1 exactly. */
-const PAGED = 1.05;
 /** The least scale: 0.6 of the fitted map, or less where the phone's whole map needs it to fit its screen. */
 export function least(phone: boolean, room: Room) {
   return phone ? Math.min(.6, Math.max(.3, (room.bottom - room.top) / layout(phone).height)) : .6;
@@ -26,34 +26,37 @@ export function zoomAt(v: View, [px, py]: readonly [number, number], scale: numb
   return { x: px - (px - v.x) * k, y: py - (py - v.y) * k, scale };
 }
 
-/** The next scale the buttons and keys stop at, in (1) or out (-1). */
+/** The next scale the keys stop at, in (1) or out (-1). */
 export function step(scale: number, way: number, min: number) {
   const stops = [min, 1, 1.7, 2.8, MOST];
   return (way > 0 ? stops.find(s => s > scale * 1.02) : stops.findLast(s => s < scale / 1.02)) ?? scale;
 }
 
-/**
- * Keeps the map from leaving the screen: the middle of what you see stays over the map. On the phone, whose full map
- * scrolls with the page, that loosens in from exactly the page's own reach (PAGED), so zooming back out meets the full map.
- */
-export function bound(v: View, phone: boolean, room: Room): View {
+/** How far inside the canvas the phone's line, or the top row's rings, are held. */
+const INSIDE = 16;
+/** Keeps the middle of the canvas over the map. The view it has `now` may already be past that (the bar changed under a
+ *  gesture): then it goes no further out, but never jumps back in under the hand.
+ *  The phone's map is a line down its left side, blank beside it but for the PM's stop at the end of the top row. So the
+ *  line stays in view at every scale, or else the top row: past the line's end sideways the map stops going down, and
+ *  below the top row it stops going sideways. Which one stops is where it comes from. */
+export function bound(v: View, phone: boolean, room: Room, now?: View): View {
   if (room.right <= room.left || room.bottom <= room.top) return v; // not on screen
-  const { width, height } = layout(phone), pad = phone ? 40 : 80, s = v.scale;
-  const loose = phone ? clamp((s - PAGED) / .45) : 1;
-  const hold = (at: number, size: number, middle: number, first: number, last: number) => {
-    const tight = [Math.min(first, last), Math.max(first, last)], wide = [middle - (size - pad) * s, middle - pad * s];
-    const [lo, hi] = tight.map((t, i) => t + (wide[i] - t) * loose);
-    return Math.min(hi, Math.max(lo, at)) || 0; // never -0
+  const { width, height, stops, pm } = layout(phone), pad = phone ? 40 : 80, half = (room.right - room.left) / 2 / v.scale;
+  const line = stops[0][0], right = phone ? Math.min(width - pad, Math.max(line + half - INSIDE / v.scale, pm[0] + 34 - half)) : width - pad;
+  const hold = (axis: 'x' | 'y', most: number, middle: number) => {
+    const over = (view: View) => (middle - view[axis]) / view.scale, was = now ? over(now) : pad;
+    const to = Math.min(Math.max(most, was), Math.max(Math.min(pad, was), over(v)));
+    return to === over(v) ? v[axis] : middle - to * v.scale;
   };
-  return {
-    x: hold(v.x, width, (room.left + room.right) / 2, 0, width * (1 - s)),
-    y: hold(v.y, height, (room.top + room.bottom) / 2, room.above, height * (1 - s) - room.below),
-    scale: s,
-  };
+  const to = { x: hold('x', right, (room.left + room.right) / 2), y: hold('y', height - pad, (room.top + room.bottom) / 2), scale: v.scale };
+  const ends = ({ scale }: View) => ({ x: room.left + INSIDE - line * scale, y: room.top + INSIDE - pm[1] * scale }), end = ends(v);
+  if (!phone || to.x >= end.x || to.y >= end.y) return to;
+  const was = now && ends(now), onLine = !!was && now.x >= was.x, onTop = !!was && now.y >= was.y;
+  return (onLine === onTop ? end.x - to.x <= end.y - to.y : onLine) ? { ...to, x: end.x } : { ...to, y: end.y };
 }
 
 /** What shows at a scale, each 0 to 1 over a short stretch of it: chips for cars about 1.4×, who works on each card
- *  from 1.5×, each card's details about 2.4×. */
+ *  from 1.5×, each card's time about 2.4×. */
 export function detail(scale: number) {
   const fade = (from: number, to: number) => smooth((scale - from) / (to - from));
   return { items: fade(1.25, 1.55), names: fade(1.5, 1.8), detail: fade(2.2, 2.6) };
@@ -68,18 +71,15 @@ function scrolls(target: Element, dy: number) {
   return dy > 0 ? list.scrollTop + list.clientHeight < list.scrollHeight - 1 : list.scrollTop > 0;
 }
 
-const barOf = (map: Element) => map.parentElement?.previousElementSibling;
-/** T802: chips fade out off the visible map (above its bar's bottom, past the window's bottom, beside it), and back in as
- *  they return: after each camera frame, each page scroll. T823: by their own place, never their station's: the camera
- *  goes where its node isn't.
+/** T802: chips fade out off the canvas and back in as they return, after each camera frame. T823: by their own place, never
+ *  their station's: the camera goes where its node isn't.
  *  T815: once the phone's map is still, no chip on a lane is left partly past its bottom or under the For you bar, `over`
  *  (T816: the bar floats over the map, so what's beside it shows). While it moves, one goes only once none of it is on the
  *  map, and comes in only if it also stays at `rest`, where the move ends: no chip fades both ways. */
 function cull(map: SVGSVGElement | null, over: DOMRect | undefined, phone: boolean, now: View, rest: View, moving: boolean) {
   if (!map?.isConnected) return;
   const box = map.getBoundingClientRect(), matrix = map.getScreenCTM?.();
-  const bar = barOf(map)?.getBoundingClientRect().bottom ?? box.top;
-  const top = Math.max(box.top, bar), end = Math.min(box.bottom, innerHeight);
+  const { top, bottom: end } = box;
   type Box = Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom'>;
   const onMap = (r: Box) => r.right > box.left && r.left < box.right && r.bottom > top && r.top < end;
   const atRest = (r: Box): Box => {
@@ -95,29 +95,16 @@ function cull(map: SVGSVGElement | null, over: DOMRect | undefined, phone: boole
     host.toggleAttribute('data-off', !(moving ? boxes.some(onMap) && (stays || !host.hasAttribute('data-off')) : stays));
   };
   for (const chips of map.querySelectorAll('.stop > .chips')) judge(chips.parentElement!, [chips]);
-  // a chip on a lane, and its title once that shows
-  const titled = +map.style.getPropertyValue('--detail') > 0;
+  // a chip on a lane, and its time once that shows
+  const timed = +map.style.getPropertyValue('--detail') > 0;
   for (const chip of map.querySelectorAll('.lane-chip'))
-    judge(chip, [chip.querySelector('.ticket > rect'), titled ? chip.querySelector('.member') : null], phone);
-}
-
-/** Where the details panel sits, whatever the camera does: under the flow bar's stuck place (flow.css, sticky), and no
- *  taller than the map you can see (T807), less the strip the For you bar and + float in (flow.css). */
-function place(map: SVGSVGElement | null) {
-  const bar = map && barOf(map);
-  if (!bar) return;
-  const box = map.getBoundingClientRect(), stuck = (parseFloat(getComputedStyle(bar).top) || 0) + bar.getBoundingClientRect().height;
-  const style = map.parentElement!.style;
-  style.setProperty('--bar-end', stuck + 'px');
-  style.setProperty('--panel-room', Math.min(box.bottom, innerHeight) - Math.max(box.top + 16, stuck + 8) - 8 + 'px');
+    judge(chip, [chip.querySelector('.ticket > rect'), timed ? chip.querySelector('.member') : null], phone);
 }
 
 export function useCamera(phone: boolean, instant: boolean) {
   const svg = useRef<SVGSVGElement>(null);
-  /** The scale as a percentage, on the home button. */
-  const readout = useRef<HTMLSpanElement>(null);
   const view = useRef(whole);
-  // Where a running ease ends: the next press of a button or notch of a wheel goes on from there.
+  // Where a running ease ends: the next press of a key or notch of a wheel goes on from there.
   const goal = useRef<View | null>(null);
   // Where the running ease, and the drag or pinch in hand, set out from.
   const origin = useRef(whole), held = useRef(whole);
@@ -127,9 +114,7 @@ export function useCamera(phone: boolean, instant: boolean) {
   const dragged = useRef(-Infinity);
   // What React knows of the camera: nothing while it moves but that it does, so no gesture waits for a render.
   const [still, setStill] = useState(true);
-  const [rest, setRest] = useState({ level: 0, free: false, least: false, most: false });
-  /** The page has the finger: the phone's map, whole or smaller. */
-  const paged = (v: View) => phone && v.scale <= PAGED;
+  const [level, setLevel] = useState(0);
 
   /** Client coordinates to the svg's viewBox, and how many pixels a unit is. */
   function lens() {
@@ -137,13 +122,11 @@ export function useCamera(phone: boolean, instant: boolean) {
     const unit = m?.a || 1, left = m?.e ?? 0, top = m?.f ?? 0;
     return { unit, left, top, at: (x: number, y: number) => [(x - left) / unit, (y - top) / unit] as const };
   }
-  /** What a gesture works in: the map on screen, less the room the For you bar takes at its bottom (flow.css --cover). */
+  /** What a gesture works in: the canvas, less the room the For you bar takes at its bottom (flow.css --cover). */
   function room(): Room {
-    const map = svg.current!, cover = parseFloat(getComputedStyle(map).paddingBottom) || 0, box = map.getBoundingClientRect(), { unit, at } = lens();
-    const [left, top] = at(box.left, Math.max(box.top, barOf(map)?.getBoundingClientRect().bottom ?? box.top));
-    const [right, end] = at(box.right, Math.min(box.bottom, innerHeight) - cover);
-    const page = document.documentElement;
-    return { left, right, top, bottom: end, above: scrollY / unit, below: Math.max(0, page.scrollHeight - innerHeight - scrollY) / unit };
+    const map = svg.current!, cover = parseFloat(getComputedStyle(map).paddingBottom) || 0, box = map.getBoundingClientRect(), { at } = lens();
+    const [left, top] = at(box.left, box.top), [right, bottom] = at(box.right, box.bottom - cover);
+    return { left, right, top, bottom };
   }
 
   /** The phone's For you bar; none of it is over the map once it has slid away. */
@@ -160,7 +143,6 @@ export function useCamera(phone: boolean, instant: boolean) {
       const near = Math.max(1, scale), shown = detail(scale);
       const vars = { ...shown, type: near ** -.6, thin: near ** -.8 };
       for (const [name, value] of Object.entries(vars)) map.style.setProperty('--' + name, String(+value.toFixed(4)));
-      if (readout.current) readout.current.textContent = Math.round(scale * 100) + '%';
     }
     hide();
   }
@@ -179,17 +161,7 @@ export function useCamera(phone: boolean, instant: boolean) {
     if (!svg.current) return;
     if (frame.current) { stop(); draw(); }
     moving.current = false;
-    let v = view.current;
-    // Back at the phone's full map: hand what's panned past its place to the page's own scroll. Nothing moves.
-    const slack = layout(phone).height * (1 - v.scale), y = Math.min(Math.max(0, slack), Math.max(Math.min(0, slack), v.y));
-    if (paged(v) && y !== v.y) {
-      const { unit } = lens(), was = scrollY;
-      scrollTo({ top: was + (y - v.y) * unit, behavior: 'instant' });
-      const left = v.y + (scrollY - was) / unit; // the page may not go as far
-      v = view.current = { ...v, y: Math.abs(left - y) * unit < 1 ? y : left };
-      draw();
-    }
-    setRest({ level: levelOf(v.scale), free: phone ? !paged(v) : !isWhole(v), least: v.scale <= least(phone, room()) * 1.02, most: v.scale >= MOST / 1.02 });
+    setLevel(levelOf(view.current.scale));
     setStill(true);
     hide();
   }
@@ -223,45 +195,44 @@ export function useCamera(phone: boolean, instant: boolean) {
     if (instant) tick(start); else frame.current = requestAnimationFrame(tick);
   }
   function scaled(v: View, at: readonly [number, number], scale: number, seen = room()) {
-    return zoomAt(v, at, Math.min(MOST, Math.max(least(phone, seen), scale)));
+    // a scale already past an end (the room changed) stays there until it's changed
+    return zoomAt(v, at, Math.min(Math.max(MOST, v.scale), Math.max(Math.min(least(phone, seen), v.scale), scale)));
   }
-  /** A gesture's next view, in bounds. The page may have scrolled the phone's zoomed-out map past them: it goes no
-   *  further out, but it never jumps back in under the fingers. */
-  function reach(next: View): View {
-    const to = bound(next, phone, room()), now = view.current;
-    if (!phone || now.scale >= 1) return to;
-    return { ...to, y: next.y < to.y ? Math.max(next.y, Math.min(to.y, now.y)) : Math.min(next.y, Math.max(to.y, now.y)) };
-  }
-  /** The buttons and keys: a step in or out about the middle of what you see. */
+  /** A gesture's next view, in bounds. */
+  const reach = (next: View) => bound(next, phone, room(), view.current);
+  /** The + and - keys: a step in or out about the middle of what you see. A step out past the full map shows all of it. */
   function zoom(way: number) {
     const seen = room(), now = goal.current ?? view.current;
-    ease(bound(scaled(view.current, [(seen.left + seen.right) / 2, (seen.top + seen.bottom) / 2], step(now.scale, way, least(phone, seen)), seen), phone, seen), duration.shift);
+    const to = bound(scaled(view.current, [(seen.left + seen.right) / 2, (seen.top + seen.bottom) / 2], step(now.scale, way, least(phone, seen)), seen), phone, seen, view.current);
+    if (to.scale < 1) {
+      const { width, height } = layout(phone);
+      to.x = Math.max(seen.left, Math.min(seen.right - width * to.scale, to.x));
+      to.y = Math.max(seen.top, Math.min(seen.bottom - height * to.scale, to.y));
+    }
+    ease(to, duration.shift);
   }
   function home() { ease(whole, duration.travel); }
   /** The arrow keys, in pixels: a station out of view is within reach of the keyboard too. */
   function nudge(dx: number, dy: number) {
     const { unit } = lens(), now = goal.current ?? view.current;
-    ease(bound({ ...now, x: now.x + dx / unit, y: now.y + dy / unit }, phone, room()), duration.quick);
+    ease(bound({ ...now, x: now.x + dx / unit, y: now.y + dy / unit }, phone, room(), now), duration.quick);
   }
 
   // new chips and stations (a board push) start right
-  useLayoutEffect(() => { hide(); place(svg.current); });
+  useLayoutEffect(hide);
   useLayoutEffect(() => {
-    const again = () => { hide(); place(svg.current); };
     // a window that changes size keeps the view, and the map in it
     const resized = () => {
-      if (!moving.current && !isWhole(view.current) && !paged(view.current)) view.current = bound(view.current, phone, room());
+      if (!moving.current && !isWhole(view.current)) view.current = bound(view.current, phone, room());
       draw();
-      place(svg.current);
       if (!moving.current) settle();
     };
-    window.addEventListener('scroll', again, { passive: true });
     window.addEventListener('resize', resized);
     // T815: a chip eased to a new place on its station's lanes (a board push) counts from where it lands
-    const landed = (e: TransitionEvent) => { if (e.propertyName === 'transform') again(); };
+    const landed = (e: TransitionEvent) => { if (e.propertyName === 'transform') hide(); };
     const map = svg.current!;
     map.addEventListener('transitionend', landed);
-    return () => { window.removeEventListener('scroll', again); window.removeEventListener('resize', resized); map.removeEventListener('transitionend', landed); };
+    return () => { window.removeEventListener('resize', resized); map.removeEventListener('transitionend', landed); };
   }, [phone]);
 
   useLayoutEffect(() => {
@@ -286,10 +257,11 @@ export function useCamera(phone: boolean, instant: boolean) {
   // under a drag, a pinch or an ease: what they set out from and where they go shift with it.
   useLayoutEffect(() => {
     const map = svg.current!;
-    let was: { width: number; unit: number; left: number; top: number } | undefined;
+    let was: { width: number; unit: number; left: number; top: number; middle: View } | undefined;
+    const middle = (r: Room): View => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2, scale: 1 });
     const observer = new ResizeObserver(() => {
       const box = map.getBoundingClientRect(), { unit, left, top } = lens();
-      const now = { width: box.width, unit, left: left - box.left, top: top - box.top };
+      const now = { width: box.width, unit, left: left - box.left, top: top - box.top, middle: middle(room()) };
       const moved = was && (was.unit !== unit || was.left !== now.left || was.top !== now.top);
       if (was && moved && was.width === now.width && (moving.current || !isWhole(view.current))) {
         const old = was;
@@ -298,16 +270,17 @@ export function useCamera(phone: boolean, instant: boolean) {
         held.current = kept(held.current);
         origin.current = kept(origin.current);
         if (goal.current && !isWhole(goal.current)) goal.current = kept(goal.current);
-        if (!moving.current && !paged(view.current)) {
-          // the scale is of the fit, so a new fit can put it past its ends
-          const seen = room();
-          view.current = bound(scaled(view.current, [(seen.left + seen.right) / 2, (seen.top + seen.bottom) / 2], view.current.scale, seen), phone, seen);
+        if (!moving.current) {
+          // the scale and the ends are of the fit, so a new fit can put it past them; one a pinch out had left past an
+          // end already (bound) goes no further, but isn't pulled back
+          const { x, y, scale } = view.current, m = now.middle, from = kept(old.middle);
+          const next = zoomAt(view.current, [m.x, m.y], Math.min(MOST, Math.max(least(phone, room()), scale)));
+          view.current = bound(next, phone, room(), { x: x + m.x - from.x, y: y + m.y - from.y, scale });
         }
         draw();
         if (!moving.current && old.unit !== unit) settle();
       }
       was = now;
-      place(map);
     });
     observer.observe(map);
     // the line's room can move the fit without resizing it: then only the box around it changes
@@ -332,24 +305,28 @@ export function useCamera(phone: boolean, instant: boolean) {
       // a second finger is a pinch: the touch listeners below take it
       if (!e.isPrimary) { down = null; panning = false; return; }
       if (e.pointerType === 'mouse' && e.button !== 0) return;
-      // the phone's full map scrolls with the page; a finger pans only once zoomed
-      if (e.pointerType !== 'mouse' && paged(view.current)) return;
       if (frame.current) { stop(); draw(); } // caught mid-ease
       down = { id: e.pointerId, x: e.clientX, y: e.clientY };
       held.current = view.current;
     };
     const drag = (e: PointerEvent) => {
       if (!down || e.pointerId !== down.id) return;
-      const dx = e.clientX - down.x, dy = e.clientY - down.y;
       if (!panning) {
-        if (Math.hypot(dx, dy) < (e.pointerType === 'mouse' ? 3 : 6)) return;
+        const far = Math.hypot(e.clientX - down.x, e.clientY - down.y), slop = e.pointerType === 'mouse' ? 3 : 6;
+        if (far < slop) return;
         panning = true;
         root.setPointerCapture?.(e.pointerId);
+        // the drag starts here: the map doesn't catch up on the wobble a tap is allowed
+        down.x += (e.clientX - down.x) * slop / far;
+        down.y += (e.clientY - down.y) * slop / far;
       }
+      const dx = e.clientX - down.x, dy = e.clientY - down.y;
       dragged.current = performance.now();
       const { unit } = lens();
-      const from = held.current;
-      follow(reach({ ...from, x: from.x + dx / unit, y: from.y + dy / unit }));
+      const from = held.current, to = { ...from, x: from.x + dx / unit, y: from.y + dy / unit }, next = reach(to);
+      // an end forgets what the hand went past it, or the map would leap that far where the end lets go (bound's corner)
+      held.current = { ...from, x: from.x + next.x - to.x, y: from.y + next.y - to.y };
+      follow(next);
     };
     const lift = (e: PointerEvent) => {
       if (!down || e.pointerId !== down.id) return;
@@ -360,33 +337,37 @@ export function useCamera(phone: boolean, instant: boolean) {
     };
 
     // One stream of wheel events is one gesture, whatever its later deltas look like: a fast swipe's grow past a notch's.
-    let stream: 'swipe' | 'notch' | null = null, quiet = 0;
+    // T844: turned or scrolled up and down it zooms, and only sideways does it pan. `lean` is which of the two its last few
+    // steps were, sideways below 0: a hand's drift neither pans a zoom nor zooms a pan.
+    let stream: 'smooth' | 'notch' | null = null, quiet = 0, lean = 0;
     const roll = (e: WheelEvent) => {
-      // T807: a plain wheel over the panel scrolls its list only: never the map, nor the page past its ends
+      // T807: a plain wheel over the panel scrolls its list only, never the map
       if (!e.ctrlKey && e.target instanceof Element && e.target.closest('.flow-panel')) {
         if (!scrolls(e.target, e.deltaY)) e.preventDefault();
         return;
       }
-      if (!e.ctrlKey && paged(view.current)) return; // the page's own scroll
       e.preventDefault();
       if (down) return;
       const lines = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? innerHeight : 1;
-      const dx = e.deltaX * lines, dy = e.deltaY * lines;
+      let dx = e.deltaX * lines, dy = e.deltaY * lines;
+      if (e.shiftKey && !e.ctrlKey && !dx) [dx, dy] = [dy, 0]; // most browsers turn shift's wheel sideways themselves
+      lean = e.ctrlKey ? 0 : lean * .8 + Math.abs(dy) - Math.abs(dx);
       // a mouse wheel turns in notches of about 100 px, in lines, or in Chrome's 120s whatever the page's zoom makes of the
-      // pixels (a pinch says 120 too); a trackpad streams small steps, each -3 times its pixels there, which can make 120 too
+      // pixels (a pinch says 120 too); a trackpad or a smooth wheel streams small steps, each -3 times its pixels there, which
+      // can make 120 too. A notch is eased, small steps are smooth as they come
       const turn = e.ctrlKey ? 0 : (e as { wheelDeltaY?: number }).wheelDeltaY ?? 0;
-      stream ??= !dx && (e.deltaMode || Math.abs(dy) >= 90 || turn && turn % 120 === 0 && turn !== -3 * dy) ? 'notch' : 'swipe';
+      stream ??= !dx && (e.deltaMode || Math.abs(dy) >= 90 || turn && turn % 120 === 0 && turn !== -3 * dy) ? 'notch' : 'smooth';
       clearTimeout(quiet);
       quiet = window.setTimeout(() => {
         stream = null;
+        lean = 0;
         if (moving.current && !goal.current) settle();
       }, 160);
       const { unit, at } = lens(), here = at(e.clientX, e.clientY);
-      if (stream === 'notch') {
-        const now = goal.current ?? view.current;
-        ease(reach(scaled(view.current, here, now.scale * 1.25 ** Math.min(2, Math.max(-2, -dy / 120)))), duration.quick);
-      } else if (e.ctrlKey) follow(reach(scaled(view.current, here, view.current.scale * Math.exp(-dy / 100))));
-      else follow(reach({ ...view.current, x: view.current.x - dx / unit, y: view.current.y - dy / unit }));
+      const turned = 1.25 ** Math.min(2, Math.max(-2, -dy / 120));
+      if (lean < 0) follow(reach({ ...view.current, x: view.current.x - dx / unit }));
+      else if (stream === 'notch') ease(reach(scaled(view.current, here, (goal.current ?? view.current).scale * turned)), duration.quick);
+      else follow(reach(scaled(view.current, here, view.current.scale * (e.ctrlKey ? Math.exp(-dy / 100) : turned))));
     };
 
     // A pinch: the map holds to both fingers, then to the one left, until the last lifts.
@@ -422,7 +403,10 @@ export function useCamera(phone: boolean, instant: boolean) {
       dragged.current = performance.now();
       const ratio = grip.span ? now.span / grip.span : 1;
       const v = { ...held.current, x: held.current.x + to[0] - from[0], y: held.current.y + to[1] - from[1] };
-      follow(reach(scaled(v, to, v.scale * ratio)));
+      const zoomed = scaled(v, to, v.scale * ratio), next = reach(zoomed), k = next.scale / v.scale;
+      // as a drag's ends do
+      held.current = { ...held.current, x: held.current.x + (next.x - zoomed.x) / k, y: held.current.y + (next.y - zoomed.y) / k };
+      follow(next);
     };
     const end = (e: TouchEvent) => {
       if (!grip) return;
@@ -458,5 +442,5 @@ export function useCamera(phone: boolean, instant: boolean) {
 
   /** Whether a click or tap is one, not the end of a drag or a pinch. */
   const tapped = () => performance.now() - dragged.current > 250;
-  return { svg, readout, still, ...rest, zoom, home, nudge, tapped };
+  return { svg, still, level, zoom, home, nudge, tapped };
 }

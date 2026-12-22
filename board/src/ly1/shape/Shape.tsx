@@ -2,12 +2,14 @@
 // T537 is the shell: the bar's tabs (Board and Metrics, T653; T634 had left Metrics alone there), the grid, the wipe between the views, the Ideas list
 // (IdeasList.tsx) and the phone's switch and columns. The panes' insides are S3 (chat), S4 (track), S5 (kanban).
 //
+// T838: the views read "Knowledge and Ideas" and "Build and Deploy" on screen; here they keep the names Features (or Idea)
+// and Project, as the address keeps `idea` and `project`.
 // Desktop: the bar (Board | Metrics), the switch Features | Project (T634: the phone's, in a row of its own), then one grid:
 // the Ideas list (Features view alone, its width the designer's: IdeasEdge, ideaColumns.tsx) and beside it the idea's
 // chat and its track, or the kanban at the full width (Project). In Idea view the panes share one height, measured: the
 // window less the header, switch and paddings (--rm-pane-h, shell.css); the chat scrolls inside itself.
 // Phone: the bar as today's (menu, project, usage, bell; Board and Metrics are rows in the menu), then the
-// switch Idea | Project (levain's SegmentedControl) right above the column pills, the two pinned together under the bar,
+// switch Idea | Project (levain's compact Tabs, T838) right above the column pills, the two pinned together under the bar,
 // and levain's ColumnStrip: Ideas, Chat, Where it is (Idea) or the kanban's four (Project), one useColumnScroll each, so
 // each view keeps its column and each column its scroll.
 // The wipe is ProjectWipe's, three deep: a project switch (everything under the bar, Board's), a switch to or from
@@ -15,8 +17,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { motion as motionFor } from '@levain/tokens';
-import { Button, ColumnStrip, SegmentedControl } from '@levain/ui-react';
+import { Button, ColumnStrip, Tabs, Tooltip } from '@levain/ui-react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { Route, SquareKanban, type LucideIcon } from 'lucide-react';
 import type { BoardState, IdeaOpen } from '../../../../core/types';
 import type { useBoardModel } from '../../model';
 import { Guard } from '../../boundary';
@@ -109,14 +112,31 @@ export function BarTabs({ view, last, setView }: { view: ShapeView; last: BoardV
   );
 }
 
+/** Build and Deploy's own pair (T845): Kanban or the Flow map, icons alone in levain's compact Tabs, at the right end of the
+ *  switch's row. Each is named for a screen reader, and by levain's Tooltip under a mouse. The tooltip is on the tab's
+ *  label, which fills the tab (shell.css): levain's Tabs doesn't hand out the tab itself; so keyboard focus shows no tooltip. */
+export function FlowTabs({ flow, onToggle }: { flow: boolean; onToggle: () => void }) {
+  const tab = (value: string, name: string, Icon: LucideIcon) => ({
+    value,
+    label: <Tooltip content={name} align="end"><span className="rm-flow-tab"><Icon aria-hidden className="size-3.5" /><span className="sr-only">{name}</span></span></Tooltip>,
+  });
+  return (
+    <div data-flow-switch="" className="rm-flow-tabs ml-auto flex shrink-0">
+      <Tabs label="Build and Deploy view" size="compact" value={flow ? 'flow' : 'kanban'} onChange={v => { if ((v === 'flow') !== flow) onToggle(); }}
+        tabs={[tab('kanban', 'Kanban', SquareKanban), tab('flow', 'Flow', Route)]} />
+    </div>
+  );
+}
+
 export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmStop, stack, overlays, notices, wipe, heading, openers, hidden }: ShapeProps) {
   const reduce = useReducedMotion();
   // the view asked for (the tab lit at the press); the one drawn is the wipe's (`shown`): the old view stays while it
   // wipes out, the new one is first drawn as it wipes in. A project switch's wipe wins: the view's is dropped
   const [view, setView] = useState<ShapeView>(() => viewOf(location.search));
-  const [flow, setFlow] = useState<boolean | null>(null);
-  // The Project strip stays mounted. Keep its page position separate from
-  // the long phone map, inheriting the current position on first entry.
+  // Build and Deploy opens on the Flow map (T848). The tab picked holds until a reload, which opens Flow again
+  const [flow, setFlow] = useState(true);
+  // The kanban stays mounted behind the map. Keep its page position separate from
+  // the map's, inheriting the current position on first entry.
   const scroll = useRef<{ map?: number; kanban?: number }>({});
   const restore = useRef<number | undefined>(undefined);
   const toggleFlow = () => {
@@ -132,7 +152,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   const last = useLastBoardView(view);
   const vw = useViewWipe(view, wipe.phase !== 'idle');
   const shown = vw.shown;
-  const mapping = shown === 'project' && !!flow;
+  const mapping = shown === 'project' && flow;
   // a wipe to or from Metrics is everything under the bar's; Idea <-> Project is the panes' alone. Held for the whole
   // wipe, so a wipe-out over the page isn't answered by a wipe-in over the panes
   const page = useRef(false);
@@ -157,20 +177,21 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
 
   useEffect(() => { document.title = viewTitle(heading, view); }, [heading, view]);
 
-  // Keep the panes above the floating controls as the header or window changes size.
+  // Keep the panes above the floating controls as the header or window changes size. Behind the map they have no place to
+  // measure (T848: a load starts there), so it waits until they show.
   useLayoutEffect(() => {
     const el = grid.current;
-    if (!el || narrow) return;
+    if (!el || narrow || mapping) return;
     const set = () => {
       const pad = parseFloat(getComputedStyle(el).paddingBottom) || 0;
       el.style.setProperty('--rm-pane-h', `${paneHeight(window.innerHeight, el.getBoundingClientRect().top + window.scrollY, pad)}px`);
     };
     set();
     const seen = new ResizeObserver(set);
-    if (el.previousElementSibling) seen.observe(el.previousElementSibling);
+    if (switchRow.current) seen.observe(switchRow.current);
     window.addEventListener('resize', set);
     return () => { seen.disconnect(); window.removeEventListener('resize', set); };
-  }, [narrow, shown === 'metrics']); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [narrow, shown === 'metrics', mapping]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const value: ShapeValue = {
     state, m, idea, view, setView, fresh, chatSeen: shown === 'idea' && (!narrow || ideaAt === CHAT), picked: isPicked(picked, idea),
@@ -220,16 +241,18 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
     const top = Math.max(r.top, switchRow.current?.getBoundingClientRect().bottom ?? 0, bar.current?.getBoundingClientRect().bottom ?? 0);
     return { top, left: 0, width: document.documentElement.clientWidth, height: Math.max(1, window.innerHeight - top) };
   };
-  // Features | Project. The phone's: full width, right above the pills and pinned with them. The desktop's (T634): a row
-  // below the header, not pinned. Not on Metrics (T653): the way back is Board, the bar's tab or the menu's row
+  // Features | Project, levain's compact Tabs (T838). The phone's: right above the pills and pinned with them. The desktop's
+  // (T634): a row
+  // below the header, not pinned. Not on Metrics (T653): the way back is Board, the bar's tab or the menu's row.
+  // On Build and Deploy, Kanban | Flow at the row's right end (T845)
   const viewSwitch = (
     <div ref={switchRow} data-view-switch="" className={narrow ? 'rm-switch sticky top-[calc(var(--rm-top)+var(--rm-bar))] z-[26] flex items-center bg-[var(--color-surface-canvas)] px-sm' : 'flex items-center px-lg pt-md'}>
-      <SegmentedControl aria-label="View" fullWidth={narrow} size="md" className={narrow ? '[&_[role=radio]]:h-11' : undefined} value={view === 'metrics' ? '' : view} onChange={v => setView(v as ShapeView)}
-        options={[{ value: 'idea', label: VIEW_NAMES.idea }, { value: 'project', label: VIEW_NAMES.project }]} />
-      {shown === 'project' && <button type="button" className="ml-sm shrink-0 px-sm type-body text-[var(--color-text-faint)] hover:text-[var(--color-text-default)]" data-flow-switch="" onClick={toggleFlow}>{mapping ? 'Kanban' : 'Flow'}</button>}
+      <Tabs label="View" size="compact" value={view === 'metrics' ? '' : view} onChange={v => setView(v as ShapeView)}
+        tabs={[{ value: 'idea', label: VIEW_NAMES.idea }, { value: 'project', label: VIEW_NAMES.project }]} />
+      {shown === 'project' && <FlowTabs flow={mapping} onToggle={toggleFlow} />}
     </div>
   );
-  const flowMap = flow !== null && shown === 'project' &&
+  const flowMap = shown === 'project' &&
     <Flow key={state.project.name} state={state} phone={narrow} visible={mapping} pm={pmStop} />;
   const contentIn = motionFor('contentIn', reduce);
 
@@ -285,7 +308,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
                     <ProjectWipe phase={page.current ? 'idle' : vw.phase} ended={vw.ended} area={stripBox} className="flex flex-1 flex-col">
                       <div ref={panes} hidden={mapping} className="flex flex-1 flex-col">
                         <ColumnStrip key={shown} label="Columns" className="flex flex-1 flex-col" current={at} onCurrentChange={setAt}
-                          pillsClassName="sticky top-[calc(var(--rm-top)+var(--rm-bar)+var(--rm-switch))] z-20 border-b border-[var(--color-border-subtle)] px-sm pb-sm pt-xs"
+                          pillsClassName="sticky top-[calc(var(--rm-top)+var(--rm-bar)+var(--rm-switch))] z-20 border-b border-[var(--color-border-subtle)] px-sm pb-sm pt-[10px]"
                           columns={stripCols.map(({ body, ...c }) => ({
                             // Where it is has nothing to count (pill() keeps a hidden head count for today's Ideas,
                             // D-T406count); Ideas' count is the board's amber while an Active idea waits on the designer

@@ -34,10 +34,11 @@ describe("the switch under the header", () => {
   it("the desktop draws the phone's switch in a row after the header; Metrics has none (T653)", () => {
     expect(shape).toMatch(/\{hidden\}\s*\{!narrow && viewSwitch\}/);
     expect(shape).toMatch(/shown === 'metrics' \? \(\s*<main /);
-    expect(shape.match(/<SegmentedControl aria-label="View"/g)).toHaveLength(1);
-    // the phone's is as it was: full width, 44 px rows, pinned under the bar
-    expect(shape).toContain("fullWidth={narrow}");
-    expect(shape).toContain("className={narrow ? '[&_[role=radio]]:h-11' : undefined}");
+    // T838: levain's compact Tabs on both; the phone's row is 44 px (52 before), and so is each tab's hit area
+    expect(shape.match(/<Tabs label="View" size="compact"/g)).toHaveLength(1);
+    expect(shape).not.toContain("SegmentedControl");
+    expect(css).toMatch(/--rm-switch: 44px;/);
+    expect(css).toMatch(/\.rm-switch \[role='tab'\]::after \{[^}]*inset: -10px 0;/);
   });
   it("the bar has no Features or Project tab: Board and Metrics (T653, t653-board-tab.test.ts)", () => {
     expect(shape).not.toMatch(/role="tablist"|role="tab"/);
@@ -98,7 +99,7 @@ describe("the edge", () => {
     const e = await draw(300, () => {});
     expect(e.getAttribute("role")).toBe("separator");
     expect(e.getAttribute("aria-orientation")).toBe("vertical");
-    expect(e.getAttribute("aria-label")).toBe("Features width");
+    expect(e.getAttribute("aria-label")).toBe("Knowledge and Ideas width");
     expect(e.tabIndex).toBe(0);
     expect([e.getAttribute("aria-valuenow"), e.getAttribute("aria-valuemin"), e.getAttribute("aria-valuemax")]).toEqual(["300", "220", "420"]);
   });

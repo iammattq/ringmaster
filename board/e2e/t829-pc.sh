@@ -1,6 +1,7 @@
 #!/bin/sh
 # T829: this branch's build and its base's, compared element by element, with a before and after picture of each screen.
 #   ringmaster heavy t829-e2e --kind capture --on pc --out <dir> sh board/e2e/t829-pc.sh 3f389a78 [--check: no pictures]
+# `flow` after the base: the Flow map's step (t829-flow.mjs), with a base that has the rest of the board's already.
 set -eu
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -11,4 +12,6 @@ build "$tmp/base" base & base=$!
 build . build
 wait $base
 cd board
-node e2e/t829.mjs "$tmp/base/board/dist" ${2:-}
+script=t829
+if [ "${2:-}" = flow ]; then script=t829-flow; shift; fi
+node "e2e/$script.mjs" "$tmp/base/board/dist" ${2:-}

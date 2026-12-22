@@ -1,32 +1,44 @@
+/* T831: Flow is one fixed canvas, as high as the window has left (dvh: what the phone's own bars leave). The page never
+   scrolls under it, bounces, pulls to refresh or zooms; a finger on it is the camera's (camera.ts). What scrolls in here
+   scrolls inside itself. */
+html:has(.rm-flow:not([hidden])) { overscroll-behavior:none }
+.rmb [data-shape]:has(.rm-flow:not([hidden])) { height:100dvh; min-height:0; overflow:clip; touch-action:none;
+  & div:has(> .rm-flow, > div > .rm-flow) { min-height:0 }
+  /* the hidden kanban's box takes no room */
+  & .rm-flow ~ * { flex:none } }
 /* T816: the map runs down to the board's bottom, the For you bar and + floating over it. --float is the strip they float
    in (board.css: the bar's height and its gap below). --cover is how much of it the map keeps clear when it fits: all of
    it under the bar, none once the bar has slid away (T813): no station is where + is. */
-.rm-flow { --float:calc(64px + 1.5rem + var(--safe-bottom,0px)); --cover:0px; flex:1 0 auto; display:flex; flex-direction:column }
+.rm-flow { --float:calc(64px + 1.5rem + var(--safe-bottom,0px)); --cover:0px; flex:1 1 0; min-height:0; display:flex; flex-direction:column }
 .rm-flow[data-phone] { --float:calc(48px + 1.5rem + 4px + var(--safe-bottom,0px)) }
 .rmb:has(.fy-floating:not([data-gone])) .rm-flow { --cover:var(--float) }
-.flow-map { flex:1 0 auto; overflow:clip }
-/* --head is the room the map keeps clear at its top: the landing line's end (--line is its height, Flow.tsx) and 10px,
+.flow-map { flex:1 1 0; min-height:0; grid-template-rows:minmax(0,1fr); overflow:clip }
+/* --head is the room the map keeps clear at its top: the corner lines' end (--line is its height, Flow.tsx) and 10px,
    less what the fitted map leaves empty above its first label anyway (59 of 1560 wide, 32 of 390 on the phone). One line
    needs none from about 1005 px wide (390 on the phone). */
 .flow-map { --head:max(0px,calc(var(--line,0px) + 20px - min(3.78vw,38px))) }
 .rm-flow[data-phone] .flow-map { --head:max(0px,calc(var(--line,0px) + 18px - min(8.21vw,40px))) }
-/* what's drawn past the fitted map shows in both strips too */
-.flow-map > svg { overflow:visible; padding-block:var(--head) var(--cover); transition:padding 280ms var(--ease-out) }
-/* a window too short for a 400px fit scrolls; the two ease together, so the fit only grows or shrinks */
-.rm-flow:not([data-phone]) .flow-map { min-height:calc(400px + var(--head) + var(--cover)); transition:min-height 280ms var(--ease-out) }
-.rm-flow:not([data-phone]) .flow-map > svg { position:absolute; inset:0; height:100% }
-@media (prefers-reduced-motion:reduce) { .flow-map > svg, .rm-flow:not([data-phone]) .flow-map { transition:none } }
-/* the landing line, whole, in the map's top corner: no row of its own, and no click or drag */
-.flow-landing { position:absolute; top:10px; left:calc(4vw - 8px); max-width:60%; padding:0 8px; border-radius:6px; pointer-events:none;
-  overflow-wrap:anywhere; font-size:13px; line-height:18px; color:var(--muted); background:color-mix(in srgb,var(--ground) 85%,transparent) }
-.flow-map:has(.flow-panel[data-left]) .flow-landing { left:auto; right:calc(4vw - 8px) }
+/* the svg is the canvas; what's drawn past the fitted map shows in both strips too */
+.flow-map > svg { position:absolute; inset:0; height:100%; overflow:visible; padding-block:var(--head) var(--cover); transition:padding 280ms var(--ease-out) }
+/* the phone's map fits its width, up to 490px */
+.rm-flow[data-phone] .flow-map > svg { padding-inline:max(0px,(100% - 490px) / 2) }
+@media (prefers-reduced-motion:reduce) { .flow-map > svg { transition:none } }
+/* the landing line, whole, and offline the history's, in the map's top corner: no row of their own, and no click or drag */
+.flow-corner { position:absolute; top:10px; left:calc(4vw - 8px); max-width:60%; padding:0 8px; border-radius:6px; pointer-events:none;
+  overflow-wrap:anywhere; font-size:12px; line-height:18px; color:var(--muted); background:color-mix(in srgb,var(--ground) 85%,transparent) }
+.flow-map:has(.flow-panel[data-left]) .flow-corner { left:auto; right:calc(4vw - 8px) }
 /* the phone's panel would cut it across */
-.rm-flow[data-phone] .flow-landing { top:8px; inset-inline:8px; max-width:none; width:fit-content; padding:0 4px; font-size:12px; line-height:14px }
-.rm-flow[data-phone] .flow-map:has(.flow-panel) .flow-landing { visibility:hidden }
-/* T823: a drag pans the map at any zoom. The phone's full map keeps the page's own scroll. */
+.rm-flow[data-phone] .flow-corner { top:8px; inset-inline:8px; max-width:none; width:fit-content; padding:0 4px; font-size:10px; line-height:14px }
+.rm-flow[data-phone] .flow-map:has(.flow-panel) .flow-corner { visibility:hidden }
+/* the history's line is short: it stays, beside the panel */
+.rm-flow[data-phone] .flow-map:has(.flow-panel) .flow-corner > [role=status] { visibility:visible; width:fit-content; background:color-mix(in srgb,var(--ground) 85%,transparent) }
+.rm-flow[data-phone] .flow-map:has(.flow-panel[data-left]) .flow-corner > [role=status] { margin-left:auto }
+/* T823: a drag pans the map at any zoom */
 .flow-map > svg { cursor:grab }
 .flow-map > svg:active { cursor:grabbing }
-.flow-map[data-free] > svg { touch-action:none }
+/* T835: Prod's node, a check on a disc in the board's link blue, whatever is recorded; the other rings' size, stroke and all */
+.flow-map .ring[data-prod] { fill:var(--color-text-link); stroke:var(--color-text-link) }
+.flow-map .check { fill:none; stroke:var(--ground); stroke-width:2.75; stroke-linecap:round; stroke-linejoin:round; pointer-events:none }
 /* the details panel, on the side its station isn't */
 .flow-panel[data-left] { justify-self:start }
 /* T795: the details panel's × (Escape too). It leaves the map where it is (T823). */
@@ -44,11 +56,23 @@
 /* T797, T801: chips take a hover, a focus or a click only where they show: zoomed in (camera.ts levelOf). */
 .flow-map .ticket { pointer-events:none }
 .flow-map:not([data-level="0"]) .ticket { pointer-events:auto; cursor:pointer; outline:none }
+/* T827: a card on a lane takes a tap at every zoom, and 32px of it (Trains.tsx cardAt); between cards a line opens its
+   station. The rails and a train's own path let the tap through to it. */
+.flow-map .car { cursor:pointer }
+.flow-map .line-reach { fill:none; stroke:none; stroke-width:32px; vector-effect:non-scaling-stroke; pointer-events:stroke; cursor:pointer }
+.flow-map .rail { pointer-events:none }
 .flow-map .ticket:focus-visible rect { stroke:var(--ink); stroke-width:1.6 }
 .flow-panel article[data-row] { outline:none }
 .flow-panel article[data-row]:focus-visible { box-shadow:inset 2px 0 0 var(--good) }
 /* the preview is the kanban card itself: no arrival rise inside the tooltip's own fade */
 .flow-peek-card > .card { animation:none }
+/* T836: why a failed card stopped, in full: in its preview, one box with the card, and in its station's details */
+.flow-peek-card[data-reason] { background:var(--rm-card); border-radius:var(--radius-lg,.5rem); box-shadow:var(--rm-edge) }
+.flow-peek-card[data-reason] > .card { box-shadow:none; padding-bottom:8px }
+.flow-peek-card[data-reason] [data-status-line=blocked] { display:none }
+.flow-peek-card .flow-reason { margin:0; padding:0 1rem 1rem; font-size:10px; line-height:1.5; overflow-wrap:anywhere; color:var(--rm-red) }
+@media (width < 48rem) { .flow-peek-card .flow-reason { padding:0 1.5rem 1.5rem } } /* the card's own */
+.flow-panel .flow-reason { color:var(--stop) }
 /* T800, T824: Ready's to Prod's versions, each with its count and its action */
 .flow-panel .flow-version, .flow-panel .flow-past { border-top:1px solid var(--color-border-subtle); padding-top:12px }
 .flow-panel .flow-version > :is(.flow-version-head,.flow-version-heading,small,[data-deploy]) { padding-inline:18px }
@@ -56,10 +80,10 @@
 /* the panel breaks long words anywhere: its Deployed line stays whole */
 .flow-panel [data-deploy] span { white-space:nowrap; overflow-wrap:normal }
 .flow-version-head { display:flex; align-items:center; gap:8px; min-height:32px }
-.flow-version-head h3, .flow-past h3 { font-size:15px; font-weight:600; color:var(--ink) }
+.flow-version-head h3, .flow-past h3 { font-size:14px; font-weight:600; color:var(--ink) }
 /* the head's action sits at its right edge */
-.flow-pill { margin-right:auto; font-size:11px; color:var(--muted); border:1px solid var(--color-border-subtle); border-radius:999px; padding:1px 8px }
-.flow-version-heading { font-size:13px; color:var(--ink); margin-top:2px }
+.flow-pill { margin-right:auto; font-size:10px; color:var(--muted); border:1px solid var(--color-border-subtle); border-radius:999px; padding:1px 8px }
+.flow-version-heading { font-size:12px; color:var(--ink); margin-top:2px }
 .flow-version > small { display:block; padding-bottom:8px }
 .flow-past { padding-inline:18px; padding-bottom:12px }
 .flow-past > details { margin-top:6px }
@@ -67,8 +91,8 @@
 .flow-past > details article { padding-inline:0 }
 .rm-flow[data-phone] .flow-panel .flow-version > :is(.flow-version-head,.flow-version-heading,small,[data-deploy]), .rm-flow[data-phone] .flow-past { padding-inline:12px }
 /* T824: Prod's release notes, then the cards they came from */
-.flow-notes { padding:4px 18px 14px; font-size:13px; color:var(--ink) }
-.flow-notes .md { font-size:13px; line-height:1.45 }
+.flow-notes { padding:4px 18px 14px; font-size:12px; color:var(--ink) }
+.flow-notes .md { font-size:12px; line-height:1.45 }
 .flow-notes a { display:inline-block; margin-top:10px; color:var(--color-text-link) }
 .flow-shipped { padding:0 18px 12px }
 .flow-shipped article { padding-inline:0 }
@@ -81,16 +105,16 @@
 .flow-map .stop[data-off] .chips .ticket.parked { pointer-events:none }
 @media (prefers-reduced-motion:reduce) { .flow-map .stop .chips { transition:none } }
 /* T807: the details panel ends with the visible map and scrolls inside itself; its header and × stay put */
-.rm-flow .flow-panel { display:flex; flex-direction:column; max-height:max(160px, calc(var(--panel-room,100vh) - var(--float))); overflow:hidden; align-self:start }
+.rm-flow .flow-panel { display:flex; flex-direction:column; max-height:max(160px, calc(100% - 24px - var(--float))); overflow:hidden; align-self:start }
 /* on the left only the bar can be under it, never + */
 .rm-flow:not([data-phone]) .flow-panel[data-left] { --float:var(--cover) }
 .rm-flow .flow-panel > header { flex:none }
-.flow-panel-body { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; border-top:1px solid var(--color-border-subtle) }
+.flow-panel-body { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; border-top:1px solid var(--color-border-subtle) }
 .flow-panel-body > :first-child { border-top:0 }
 .flow-panel-body > p { padding:12px 18px }
 .rm-flow[data-phone] .flow-panel-body > p { padding:10px 12px }
 @media (max-height:320px) {
-  .rm-flow[data-phone] .flow-panel { max-height:max(80px, calc(var(--panel-room,100vh) - var(--float) + 14px)) }
+  .rm-flow[data-phone] .flow-panel { max-height:max(80px, calc(100% - 10px - var(--float))) }
 }
 /* T815: Review's, PR checks' and Landing CI's cards, each at rest on its lane: a car on the full map, its chip zoomed in.
    One off the visible map fades, its lane's place its own (camera.ts cull). */
@@ -101,13 +125,28 @@
 .flow-map .lane[data-dense] { stroke-width:calc(5px * var(--thin,1)) }
 .flow-map .lanes[data-dense] .car { height:10px; y:-5px; stroke-width:2 }
 /* the cards past a station's lanes, counted beside them */
-.rm-flow .flow-map .stop .more { fill:var(--muted); font-size:10px; font-weight:400; letter-spacing:0; opacity:var(--items,0) }
+.rm-flow .flow-map .stop .more { fill:var(--muted); font-size:8.75px; font-weight:400; letter-spacing:0; opacity:var(--items,0) }
 /* who has a card, over its chip: from about 1.5 times the full map's zoom, never on the full map */
 .flow-map .ticket .who { opacity:var(--names,0) }
 .flow-map .ticket .who rect { fill:var(--ground); stroke:none }
-/* a card's time and title beside its chip (T823), as wide as layout.ts detailsWidth says; a click opens the card as the chip's does */
-.rm-flow .flow-map .member > text { fill:var(--ink); font-size:5.5px; font-weight:400; letter-spacing:0 }
+/* a card's time beside its chip (T823, T843), as wide as layout.ts timeWidth says; a click opens the card as the chip's does */
+.rm-flow .flow-map .member > text { fill:var(--ink); font-size:4.8px; font-weight:400; letter-spacing:0 }
+/* T834: well past its stage's usual time */
+.rm-flow .flow-map .member > [data-overdue] { fill:var(--late) }
 .flow-map .member { pointer-events:none }
 .flow-map[data-level="2"] .member { pointer-events:auto; cursor:pointer }
-.rm-flow .flow-map .ticket .who > text { fill:var(--muted); font-size:6px; font-weight:400; letter-spacing:0 }
+.rm-flow .flow-map .ticket .who > text { fill:var(--muted); font-size:5.25px; font-weight:400; letter-spacing:0 }
 @media (prefers-reduced-motion:reduce) { .flow-map .lane, .flow-map .lane-chip, .flow-map .lane-chip[data-off] { transition:none } }
+/* T833: a card on its way between stations is its own chip, over the stations and never a click. On the full map, where
+   chips at rest are cars, it is drawn larger and upright so its ID reads; zoomed in it is its chip at rest exactly. */
+.flow-map .flow-transfers .ticket { pointer-events:none }
+.flow-map .flow-transfers .moving .ticket { opacity:1;
+  transform:rotate(calc(var(--turn,0) * var(--items,0) * 1deg)) scale(calc(1 + .6 * (1 - var(--items,0)))) }
+/* the chip where it stops shows as the moving one goes: --arrive, 0 to 1 (Trains.tsx) */
+.flow-map [data-arriving] { opacity:var(--arrive,0) }
+.flow-map .ticket[data-arriving] { opacity:calc(var(--items,0) * var(--arrive,0)) }
+@media (prefers-reduced-motion:no-preference) { .flow-map .lane-chip[data-arriving] { transition:transform 200ms ease } }
+.flow-map:not([data-level="0"]) :is([data-arriving], [data-arriving] *) { pointer-events:none }
+/* T847: from a held card to the one it waits on: as thin on the screen at any zoom, under the cards and never a click's */
+.flow-map .flow-waits { pointer-events:none }
+.flow-map .flow-waits [data-waits] { fill:none; stroke:currentColor; stroke-width:1.5px; stroke-dasharray:5 4; vector-effect:non-scaling-stroke }

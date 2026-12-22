@@ -129,7 +129,7 @@ describe("the board drawn", () => {
     expect(prog).toContain("B4");
   });
 
-  it("no PM card: the PM's strip tops In progress, its last 5 lines oldest first, the newest last as in a chat (L-T137b), each with its kind (T137)", () => {
+  it("no PM card: the PM's strip tops In progress, its last 5 lines newest first (T840, over L-T137b's newest last), each with its kind (T137)", () => {
     const h = draw(oneCard(fixture)), prog = column(h, "In progress");
     expect(prog).not.toMatch(/aria-label="PM:/);
     expect(prog).not.toMatch(/\+ PM/);
@@ -137,7 +137,7 @@ describe("the board drawn", () => {
     expect(at).toBeGreaterThan(-1);
     expect(at).toBeLessThan(prog.indexOf("data-id="));
     const kinds = [...prog.matchAll(/<li data-kind="([a-z]+)"/g)].map(m => m[1]);
-    expect(kinds).toEqual(fixture.pmLog.map((l: { kind: string }) => l.kind).reverse());
+    expect(kinds).toEqual(fixture.pmLog.map((l: { kind: string }) => l.kind));
     expect(prog).toContain(fixture.pmLog[0].text.slice(0, 20));
     // the vitals' head is in the strip, not the header
     expect(prog).toContain("data-pm-head");

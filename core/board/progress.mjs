@@ -313,7 +313,7 @@ export function progression(f) {
       facts[code] = { waiting: approved.get(code).waiting, ...(running ? { running: f.landing.step || "whole suite" } : {}) };
       continue;
     }
-    const fact = factsOf({ stage, code, by, led, bundle, ledBy, back, pr, items: open, decides: open.filter(x => x.kind === "Decide"), reviews: f.reviews });
+    const fact = factsOf({ stage, code, by, led, bundle, ledBy, back, pr, items: open, decides: open.filter(x => x.kind === "Decide"), reviews: f.reviews, done: handoff?.done.at });
     if (fact) facts[code] = fact;
   }
   const waiting = new Set((f.next ?? []).map(x => x.id));
@@ -331,8 +331,11 @@ const latest = (...ts) => ts.filter(t => t && Number.isFinite(Date.parse(t))).so
  * checks started (the suite's start there, its end once it passed or gave up unrun, else the PR's opening) or ended (the
  * first read failed, or the suite's end); For you, the
  * item's kind and when it was asked. Nothing for the other stages.
+ * `since` (T834): when the card came to its stage, where the times above don't say: the Flow map moves it by that. Review,
+ * the done of a card handed on since; For you, the done before it was asked, unless its pull request came between; Checks,
+ * their start on this head.
  */
-function factsOf({ stage, code, by, led, bundle, ledBy, back, pr, items, decides, reviews }) {
+function factsOf({ stage, code, by, led, bundle, ledBy, back, pr, items, decides, reviews, done }) {
   if (stage === "building") {
     const after = back >= 0 ? back : -1;
     const lines = (by ? bundle.flatMap(c => ledBy(c).filter(e => e.who === by)) : led).filter(e => e.l.kind === "progress" && e.i > after);
@@ -347,7 +350,7 @@ function factsOf({ stage, code, by, led, bundle, ledBy, back, pr, items, decides
     const doneAt = dones.sort((a, b) => a.i - b.i).at(-1)?.l.at;
     const files = (typeof reviews === "function" ? reviews(code) : reviews?.[code] ?? []).filter(r => r.at && (!doneAt || Date.parse(r.at) >= Date.parse(doneAt)));
     const file = files.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
-    return { ...(doneAt ? { doneAt } : {}), ...(file ? { reviewed: file.at, round: file.round } : {}) };
+    return { ...(doneAt ? { doneAt } : {}), ...(file ? { reviewed: file.at, round: file.round } : {}), ...(done && done !== doneAt ? { since: done } : {}) };
   }
   if (stage === "checks") {
     const c = checksOf(pr);
@@ -360,11 +363,13 @@ function factsOf({ stage, code, by, led, bundle, ledBy, back, pr, items, decides
     const end = c.state === "passed" ? checks?.passedAt ?? checks?.at ?? suite?.ended
       : c.state === "failed" ? latest(checks?.state === "fail" ? checks.failedAt : null, suite?.state === "red" ? suite.ended : null) : null;
     const at = c.state === "running" ? start : end;
-    return { ...(suite?.state ? { suite: suite.state } : {}), ...(at ? { at } : {}) };
+    const began = suite?.at ?? pr.opened;
+    return { ...(suite?.state ? { suite: suite.state } : {}), ...(at ? { at } : {}), ...(began && began !== at ? { since: began } : {}) };
   }
   if (stage === "you") {
     const it = items.find(x => namesCode(x, code));
-    return { item: { kind: decides.includes(it) ? "decide" : "look", ...(it?.asked ? { at: it.asked } : {}) } };
+    const asked = Date.parse(it?.asked ?? ""), here = back < 0 && Date.parse(done ?? "") < asked && !(Date.parse(pr?.opened ?? "") <= asked);
+    return { item: { kind: decides.includes(it) ? "decide" : "look", ...(it?.asked ? { at: it.asked } : {}) }, ...(here ? { since: done } : {}) };
   }
   return null;
 }

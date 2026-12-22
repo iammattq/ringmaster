@@ -28,7 +28,7 @@ it('places a building card by its steps: the start before any, short of the end 
   const state = { next: [], doneGroups: [], completed: { releases: [], lines: [] }, releases: {},
     progress: { members: { eng1: ['T50'] }, started: [{ id: 'T50', text: 'Old card', at: '2026-12-20T00:00:00Z' }],
       stages: { T50: { stage: 'building', who: 'eng1' } } } } as unknown as BoardState;
-  expect(stations(state, undefined, Date.parse('2026-12-21T12:00:00Z'))[1].cards[0]).toMatchObject({ id: 'T50', progress: 0 });
+  expect(stations(state, undefined, Date.parse('2026-12-21T12:00:00Z'))[1].cards[0]).toMatchObject({ id: 'T50', ride: { step: 0 } });
 });
 
 it('starts each building train on its own line, its ticket clear of the rail that forks away beside it', () => {

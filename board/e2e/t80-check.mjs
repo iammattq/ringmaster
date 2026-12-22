@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd, closeAdd, sendOf, isOpen, FIELD } from './add-menu.mjs';
+import { show } from './flow-lib.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname), dist = path.join(here, '..', 'dist-sample');
 const out = path.resolve(process.argv[2] ?? 't80-out');
@@ -36,7 +37,7 @@ try {
       const p = await ctx.newPage(); p.on('pageerror', e => errors.push(`${tag}: ${e.message}`));
       const tap = l => (phone ? l.tap() : l.click());
       const dialog = p.getByRole('dialog');
-      await p.goto(base + `?questions=t80&mode=${mode}`, { waitUntil: 'networkidle' }); await pause(1400);
+      await p.goto(base + `?questions=t80&mode=${mode}`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1400);
       const qs = p.locator('section[aria-label="Questions"]').first();
       const list = qs.locator('[role="list"][aria-label="Questions"] > [role="listitem"]');
       const card = id => list.filter({ hasText: id }).first();

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { createElement } from '../board/node_modules/react';
 import { renderToStaticMarkup } from '../board/node_modules/react-dom/server';
-import { compareTen, stations, names, type History } from '../board/src/flow/model';
+import { stations, names, type History } from '../board/src/flow/model';
 import { SignalLine, historySignals } from '../board/src/flow/Signal';
 import { signalFor, type Signal } from '../board/src/flow/signals';
 import { layout, branch } from '../board/src/flow/layout';
@@ -81,7 +81,6 @@ it('places each live stage once with waits, failure, release and unknown deploym
   expect(stops[4].tone).toBe('stop');
   expect(stops[8].caption).toBe('Not recorded');
   expect(stops[8].count).toBe('?');
-  expect(compareTen(stops)[1].cards).toHaveLength(10);
   expect(stops[1].cards).toHaveLength(1);
 });
 

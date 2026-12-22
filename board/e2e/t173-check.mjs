@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { openAdd, closeAdd, sendOf } from './add-menu.mjs';
+import { show } from './flow-lib.mjs';
 
 const base = new URL(process.argv[2] ?? 'http://localhost:4791/');
 const out = process.argv[3] ?? 'out/t173';
@@ -97,7 +98,7 @@ async function run(b, vp) {
     else prox.set(on ? mode : 'up');
   };
 
-  await p.goto(url, { waitUntil: 'networkidle' });
+  await p.goto(url, { waitUntil: 'networkidle' }); await show(p, 'Kanban');
   await pause(1500);
   // the service worker in charge of the page before anything's cut (it claims the page on activation)
   const sw = await p.evaluate(async () => { if (!('serviceWorker' in navigator)) return false; await navigator.serviceWorker.ready; for (let i = 0; i < 50 && !navigator.serviceWorker.controller; i++) await new Promise(r => setTimeout(r, 100)); return !!navigator.serviceWorker.controller; }).catch(() => false);

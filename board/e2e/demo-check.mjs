@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd, sendOf } from './add-menu.mjs';
+import { show } from './flow-lib.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname), dist = path.join(here, '..', 'dist-demo');
 // the sample fixture as the preview's snapshot, its images beside it
@@ -30,7 +31,7 @@ try {
   const errors = [], api = [];
   p.on('pageerror', e => errors.push(e.message));
   p.on('request', r => { if (r.url().includes('/api/')) api.push(r.url()); });
-  await p.goto(base, { waitUntil: 'networkidle' }); await pause(800);
+  await p.goto(base, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(800);
   // the preview note is a card in the bell's popover (T75): waiting, and there once the bell opens
   check('the preview note waits in the bell', ((await p.locator('[data-notify]').first().getAttribute('data-notices')) ?? '').split(' ').includes('preview'));
   await p.locator('[data-notify] > button').first().click(); await pause(800);
@@ -53,7 +54,7 @@ try {
   const w = await p.getByRole('dialog').locator('img').evaluateAll(els => els.map(e => e.naturalWidth));
   check('the look shows both images from beside the page', w.length === 2 && w.every(x => x > 0));
   await p.keyboard.press('Escape'); await pause(600);
-  await p.reload({ waitUntil: 'networkidle' }); await pause(800);
+  await p.reload({ waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(800);
   check('a reload starts over', (await p.getByText('Primary button colour').count()) === 1 && (await p.getByText('Parked in the preview').count()) === 0);
   check('no call to a server', api.length === 0);
   if (errors.length) results.push('FAIL page errors: ' + [...new Set(errors)].join(' | '));

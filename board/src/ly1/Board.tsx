@@ -21,6 +21,7 @@ import { useOpenRequests } from '../notifications';
 import { DoneLineDialog, lineKey } from '../DoneLine';
 import { failedText, GoneNote, slotIdea, type Slot } from '../items';
 import { held as heldOpen, ideaGone, ticketGone } from '../gone';
+import { Markdown, plainText } from '../markdown';
 import { tag, useBoardModel } from '../model';
 import type { Run } from '../../../core/types';
 import { DEBUG, DebugOverlay, debugLog } from '../phone/Debug';
@@ -29,7 +30,7 @@ import { slotIds, useViewed } from '../viewed';
 import { olderThan, secondsSince } from '../time';
 import './board.css';
 import { PM_WATCH, WatchPanel } from './WatchPanel';
-import { AgentDetails, agentOf, agentStatus, agentWord, AlarmCard, categoryMarker as categoryMarkerOf, WaitBox, AnswerFace, Logo, rank, SlotFace, TheirFace, TicketFace, ticketNumber, type Agent } from './faces';
+import { AgentDetails, agentOf, agentStatus, agentWord, AlarmCard, categoryMarker as categoryMarkerOf, StoppedBox, WaitBox, AnswerFace, Logo, rank, SlotFace, TheirFace, TicketFace, ticketNumber, type Agent } from './faces';
 import { StatusIcon, StatusLabel } from './status';
 import { QueuedSections } from './columns';
 import { Switcher } from './Switcher';
@@ -54,6 +55,7 @@ import { lastOf } from '../apply.mjs';
 import { PmStrip } from './PmLog';
 import { PmPanel } from './PmPanel';
 import type { FlowPm } from '../flow/PmStop';
+import { elapsed, stoppedCards } from '../flow/model';
 import { RestartConfirm } from './RestartPm';
 import { PmContextBar } from './context';
 import { SilenceActions } from './SilenceActions';
@@ -167,7 +169,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const openCard = (id: string) => {
     if (m.queued.some(t => t.id === id)) return () => setOpenTicket(id);
     const who = state.progress?.stages?.[id]?.who;
-    return who && m.working.some(p => tag(p) === who) ? () => setOpenAgent(who) : undefined;
+    return who && m.working.some(p => tag(p) === who) ? () => openAgentOn(who, id) : undefined;
   };
   // a card's category label (T213): the categories, each card's (a queued card's own, a started one's from `of`), and its
   // change from the label's menu; none on a server before it
@@ -185,6 +187,9 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const pmAgent = pmPerson ? agentOf(pmPerson, state, live) : null;
   const dialogAgents = pmAgent ? [...agents, pmAgent] : agents;
   const [openAgent, setOpenAgent] = useState<string | null>(null);
+  // T836: the card its dialog was opened for, which its member may have left for another
+  const [agentCard, setAgentCard] = useState<string | null>(null);
+  const openAgentOn = (who: string, card: string | null = null) => { setAgentCard(card); setOpenAgent(who); };
   // Watch (T289): the hidden member whose screen is open, if any
   const [watching, setWatching] = useState<string | null>(null);
   // Watch on a card (T570): its member's screen while it works on it, else its story
@@ -236,7 +241,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   useOpenRequests(setAsked);
   const askedWork = asked ? work.find(w => w.alarm?.id === asked || w.it?.id === asked || (w.it?.kind === 'pair' && w.it.decide.id === asked)) : undefined;
   const askedFor: AskedFor | undefined = !asked ? undefined
-    : agents.some(a => a.who === asked) ? { view: 'project', go: () => setOpenAgent(asked) }
+    : agents.some(a => a.who === asked) ? { view: 'project', go: () => openAgentOn(asked) }
     : askedWork ? { ...workTarget(askedWork.it), go: () => openWork(askedWork.key) }
     : (state.ideas ?? []).some(i => i.id === asked) ? { idea: asked, go: () => {} } : undefined;
   // every stack card is one compact size (D241), so the piles read evenly; a tap opens the rest in its dialog
@@ -456,6 +461,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
         </>}>
         {/* its Silence row below says until when */}
         {shownAgent.wait && <WaitBox wait={shownAgent.wait} state={state} onOpenCard={openCard} />}
+        {/* T836: why the card stopped, where its member's wait doesn't say */}
+        {!shownAgent.pm && stoppedCards(state, [...shownAgent.codes, ...(agentCard ? [agentCard] : [])]).map(c => <StoppedBox key={c.id} id={c.id} reason={c.reason!} ago={elapsed(c.age)} />)}
         <AgentDetails a={shownAgent} />
       </CardChat>
     </StatusCardDialog>
@@ -491,12 +498,12 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   };
   const alarmDialog = shownAlarm && (
     <StatusCardDialog id={'alarm-' + shownAlarm.id} open={alarmHeld.open} onClose={() => { if (m.failed?.key.startsWith('alarm-')) m.setFailed(null); setOpenAlarm(null); }}
-      number={shownAlarm.id} kind={{ label: shownAlarm.tone === 'warning' ? <StatusLabel status="warning" /> : <StatusLabel status="blocked">Needs you</StatusLabel> }} title={shownAlarm.title ?? shownAlarm.what}>
+      number={shownAlarm.id} kind={{ label: shownAlarm.tone === 'warning' ? <StatusLabel status="warning" /> : <StatusLabel status="blocked">Needs you</StatusLabel> }} title={shownAlarm.title ?? plainText(shownAlarm.what)}>
       {/* an alarm's words carry long unbroken paths (the red card's log): they wrap, never run past the edge (T156) */}
       <DialogBody className="space-y-sm [overflow-wrap:anywhere]">
       {contextOf(shownAlarm) ? <div className="type-body-sm" data-alarm-context><PmContextBar n={contextOf(shownAlarm)!} /></div> : null}
-      {shownAlarm.title && shownAlarm.what && <p className="type-body text-[var(--color-text-secondary)]">{shownAlarm.what}</p>}
-      {shownAlarm.note && <p className="type-body-sm text-[var(--color-text-secondary)]">{shownAlarm.note}</p>}
+      {shownAlarm.title && shownAlarm.what && <Markdown text={shownAlarm.what} className="type-body text-[var(--color-text-secondary)]" />}
+      {shownAlarm.note && <Markdown text={shownAlarm.note} className="type-body-sm text-[var(--color-text-secondary)]" />}
       {shownAlarm.commands.length > 0 && (
         <div className="space-y-3xs">{shownAlarm.commands.map(c => <code key={c} className="type-body-sm block overflow-x-auto whitespace-nowrap rounded-[var(--radius-md)] bg-[var(--color-surface-section)] px-xs py-3xs font-mono">{c}</code>)}</div>
       )}
@@ -518,6 +525,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
         <Button size="sm" variant="primary" onClick={() => { setOpenTicket(null); void m.nudge(shownTicket.id!); }}>Nudge</Button>
         <Button size="sm" variant="outline" onClick={() => { setOpenTicket(null); void m.unqueue(shownTicket.id!); }}>Park</Button>
       </div>)}>
+      {!!shownTicket.hold?.after?.length && <p className="type-body text-[var(--color-text-secondary)]" data-waits-for>Waits for {shownTicket.hold.after.join(', ')}</p>}
       {shownTicket.hold && <p className="type-body text-[var(--color-text-secondary)]" data-hold><span className="flag waiting">Waiting</span>: {shownTicket.hold.reason}</p>}
       {shownTicket.text.includes('\n') && <p className="type-body whitespace-pre-wrap text-[var(--color-text-secondary)]">{shownTicket.text.split('\n').slice(1).join('\n').trim()}</p>}
       <Thumbs images={shownTicket.images} />
@@ -610,7 +618,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const cardAt = (id: string): { key: string; go: () => void } | undefined => {
     if (m.queued.some(t => t.id === id)) return { key: 'ticket-' + id, go: () => setOpenTicket(id) };
     const who = state.progress?.stages?.[id]?.who;
-    if (who && m.working.some(p => tag(p) === who)) return { key: 'agent-' + who, go: () => setOpenAgent(who) };
+    if (who && m.working.some(p => tag(p) === who)) return { key: 'agent-' + who, go: () => openAgentOn(who, id) };
     if (m.todo.some(t => t.id === id)) return { key: 'note-' + id, go: () => setOpenNote(id) };
     const l = doneLine(id);
     return l ? { key: lineKey(l), go: () => setOpenDone(lineKey(l)) } : undefined;
@@ -629,7 +637,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       : t.kind === 'release' ? isCutVersion(t.id, m.cut) : true),
   };
   // the PM's strip (T137): In progress's, and the PM panel's from the Flow map's stop (T808): the same props, the same controls
-  // (the panel's shows every line it's given, In progress's its newest 5)
+  // (the panel's shows the log's newest 20, In progress's its newest 5)
   const pmStripOf = (all: boolean) => (
     <PmStrip all={all} log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses}
       onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} onSwitchHarness={board.switchPmHarness}
@@ -652,7 +660,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const parts: KanbanParts = {
       queued: narrow ? queuedBody : <SortableGroup onMove={m.onMove}>{queuedBody}</SortableGroup>,
       strip: pmStrip,
-      agents, openAgent, setOpenAgent,
+      agents, openAgent, setOpenAgent: openAgentOn,
       watch: who => (state.hidden?.includes(who) ? () => setWatching(who) : undefined),
       watchCard: code => setWatchingCard(code),
       target, poolButton, marks, chat: { chats, act: cardAct, narrow }, TapCard,

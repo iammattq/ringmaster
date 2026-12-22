@@ -42,7 +42,7 @@ export function PmStop({ pm, phone, radius }: { pm: FlowPm; phone: boolean; radi
     <circle cx={x} cy={y} r={radius + 8} fill="var(--ground)" />
     {working && <circle className="pm-pulse" cx={x} cy={y} r={radius} />}
     <circle className="ring" cx={x} cy={y} r={radius} />
-    {phone && <text className="compact" textAnchor="middle" x={x} y={y + 34}>PM</text>}
+    {phone && <text className="compact" textAnchor="middle" x={x} y={y + 29}>PM</text>}
     <g className="station-label" transform={`translate(${lx} ${ly})`} textAnchor={anchor}>
       <text>PM</text>
       <text className="caption" y={phone ? 18 : 24}>{caption}</text>

@@ -17,16 +17,16 @@ const state = {
 } as unknown as BoardState;
 let host: HTMLDivElement, root: Root, resized: () => void, observers: (() => void)[];
 /** The map is 1560 by 800 px from 100 down. `cover` px at its bottom are the bar's; the fit is `unit` px a unit. */
-let lens = { a: 1, e: 0, f: 100 };
+let lens = { a: 1, e: 0, f: 100 }, high = 800;
 beforeEach(async () => {
   observers = [];
   lens = { a: 1, e: 0, f: 100 };
   window.matchMedia = (q => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {} })) as never; // Reduce Motion: at once
   vi.stubGlobal('ResizeObserver', class { constructor(read: () => void) { observers.push(resized = read); } observe() {} disconnect() {} });
   vi.stubGlobal('fetch', async () => { throw Error('offline'); });
-  vi.stubGlobal('innerHeight', 900);
+  high = 800;
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    return this.classList.contains('flow-bar') ? new DOMRect(0, 52, 1560, 48) : this.classList.contains('chips') ? new DOMRect(700, 850, 60, 30) : new DOMRect(0, 100, 1560, 800);
+    return this.classList.contains('chips') ? new DOMRect(700, 850, 60, 30) : new DOMRect(0, 100, 1560, high);
   });
   (SVGElement.prototype as unknown as { getScreenCTM: () => object }).getScreenCTM = () => lens;
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
@@ -38,14 +38,38 @@ const svg = () => host.querySelector<SVGSVGElement>('.flow-map > svg')!;
 const view = () => svg().querySelector('g')!.getAttribute('transform')!.match(/-?[\d.]+(?:e-?\d+)?/g)!.map(Number);
 /** Where a point of the map is on the screen. */
 const seen = ([px, py]: number[]) => { const [x, y, s] = view(); return [lens.e + (x + px * s) * lens.a, lens.f + (y + py * s) * lens.a]; };
-const zoomIn = () => act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]')!.click());
+const key = (key: string) => act(async () => { svg().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+const zoomIn = () => key('+');
 const fire = () => act(async () => resized());
 
 describe('the Flow map\'s bottom', () => {
   it('has the landing line in the map and nothing under it', () => {
-    expect(host.querySelector('.flow-map > .flow-landing')!.textContent).toBe(landing);
+    expect(host.querySelector('.flow-map > .flow-corner > .flow-landing')!.textContent).toBe(landing);
     expect(host.querySelector('.flow-map')!.nextElementSibling).toBeNull();
     expect(host.querySelector('.rm-flow')!.classList.contains('fab-room')).toBe(false);
+  });
+
+  it('has no bar over the map: no title, no Compare, no zoom box (T839)', () => {
+    expect(host.querySelector('.rm-flow')!.firstElementChild).toBe(host.querySelector('.flow-map'));
+    expect(host.querySelectorAll('.rm-flow button').length).toBe(0);
+    expect(host.textContent).not.toMatch(/Compare|bottleneck|estimated|100%/);
+  });
+
+  it('says History unavailable in the corner only while the history can\'t be read, with a landing line or none (T839)', async () => {
+    const draw = (landing: string | null, visible: boolean) => act(async () => root.render(createElement(ShapeContext.Provider, { value: { state, m: {}, open: () => {} } as unknown as ShapeValue },
+      createElement(Flow, { state: { ...state, landing }, phone: false, visible }))));
+    const said = () => [...host.querySelectorAll('.flow-map > .flow-corner > p')].map(p => p.textContent);
+    expect(said()).toEqual([landing, 'History unavailable']);
+    await draw(null, true);
+    expect(said()).toEqual(['History unavailable']);
+    expect(host.querySelector('.flow-corner [role="status"]')).not.toBeNull();
+    // it reads again as the map comes back
+    vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ cards: {}, last: null }) }));
+    await draw(null, false);
+    await draw(null, true);
+    expect(host.querySelector('.flow-corner')).toBeNull();
+    await draw(landing, true);
+    expect(said()).toEqual([landing]);
   });
 
   it('shows the whole landing line and gives the map its height to start below', async () => {
@@ -62,11 +86,18 @@ describe('the Flow map\'s bottom', () => {
     await act(async () => observers.forEach(read => read()));
     await draw(long + ' again');
     expect(map.style.getPropertyValue('--line')).toBe('54px');
+    // offline, the history's line stays; with neither, the map takes the room back
+    height.mockReturnValue(18);
     await draw('');
     expect(host.querySelector('.flow-landing')).toBeNull();
+    expect(map.style.getPropertyValue('--line')).toBe('18px');
+    vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ cards: {}, last: null }) }));
+    await draw('Landing T1');
+    await draw('');
+    expect(host.querySelector('.flow-corner')).toBeNull();
     expect(map.style.getPropertyValue('--line')).toBe('');
     const flow = readFileSync('board/src/flow/flow.css', 'utf8');
-    expect(flow.match(/\.flow-landing [^}]*/g)!.join()).not.toMatch(/line-clamp|ellipsis|overflow:hidden/);
+    expect(flow.match(/\.flow-corner [^}]*/g)!.join()).not.toMatch(/line-clamp|ellipsis|overflow:hidden/);
     expect(flow).toContain('padding-block:var(--head) var(--cover)');
   });
 
@@ -76,7 +107,7 @@ describe('the Flow map\'s bottom', () => {
     let [, y, s] = view();
     expect(s).toBe(1.7);
     expect(y).toBeCloseTo(356 * (1 - s)); // (800 - 88) / 2
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Home"]')!.click());
+    await key('Home');
     svg().style.paddingBottom = '0px';
     await zoomIn();
     [, y, s] = view();
@@ -106,11 +137,11 @@ describe('the Flow map\'s bottom', () => {
     expect(view()[2]).toBe(4);
   });
 
-  it('shows chips beside the bar: only the window\'s bottom hides them', async () => {
+  it('shows chips beside the bar: only the canvas\'s bottom hides them', async () => {
     svg().style.paddingBottom = '88px';
-    const off = async () => { await act(async () => { window.dispatchEvent(new Event('scroll')); }); return host.querySelector('[data-station="0"]')!.hasAttribute('data-off'); };
+    const off = async () => { await act(async () => { window.dispatchEvent(new Event('resize')); }); return host.querySelector('[data-station="0"]')!.hasAttribute('data-off'); };
     expect(await off()).toBe(false);
-    vi.stubGlobal('innerHeight', 840);
+    high = 740;
     expect(await off()).toBe(true);
   });
 
@@ -123,7 +154,7 @@ describe('the Flow map\'s bottom', () => {
     let left = 60, top = 830, wide = 136;
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
       return this.matches('.lane-chip .ticket > rect') ? new DOMRect(left, top, 40, 24) : this.classList.contains('fy-bar') ? new DOMRect(16, 824, wide, 48)
-        : this.classList.contains('flow-bar') ? new DOMRect(0, 52, 390, 48) : new DOMRect(0, 100, 390, 800);
+        : new DOMRect(0, 100, 390, 800);
     });
     await act(async () => root.render(createElement(ShapeContext.Provider, { value: { state: busy, m: {}, open: () => {} } as unknown as ShapeValue },
       createElement(Flow, { state: busy, phone: true, visible: true }))));
@@ -135,7 +166,7 @@ describe('the Flow map\'s bottom', () => {
     await act(async () => { bar.removeAttribute('data-gone'); });
     expect(off()).toBe(true);
     left = 200;
-    await act(async () => { window.dispatchEvent(new Event('scroll')); });
+    await act(async () => { window.dispatchEvent(new Event('resize')); });
     expect(off()).toBe(false);
     // the bar widens as it opens and narrows as it closes
     const sized = () => act(async () => observers.forEach(read => read()));
@@ -145,10 +176,18 @@ describe('the Flow map\'s bottom', () => {
     wide = 136;
     await sized();
     expect(off()).toBe(false);
-    // beside the bar, but partly past the window's bottom
+    // beside the bar, but partly past the canvas's bottom
     top = 885;
-    await act(async () => { window.dispatchEvent(new Event('scroll')); });
+    await act(async () => { window.dispatchEvent(new Event('resize')); });
     expect(off()).toBe(true);
+  });
+
+  it('is one fixed canvas: the page has nothing to scroll and leaves every finger to the map (T831)', () => {
+    const flow = readFileSync('board/src/flow/flow.css', 'utf8');
+    expect(flow).toMatch(/\[data-shape\]:has\(\.rm-flow:not\(\[hidden\]\)\) \{ height:100dvh; min-height:0; overflow:clip; touch-action:none;/);
+    expect(flow).toContain('html:has(.rm-flow:not([hidden])) { overscroll-behavior:none }');
+    expect(flow).toContain('.flow-map > svg { position:absolute; inset:0; height:100%;');
+    expect(readFileSync('board/src/flow/camera.ts', 'utf8')).not.toMatch(/scrollTo\(|scrollY/);
   });
 
   it('keeps room for the bar only while it is there, and none of it is the kanban\'s', () => {

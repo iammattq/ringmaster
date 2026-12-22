@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { details, look, viewOf } from './flow-lib.mjs';
+import { details, dragged, key, look, viewOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before');
@@ -76,7 +76,7 @@ try {
     await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
     await p.goto(servers[name].url + '/?mode=dark', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    await p.locator('[data-flow-switch]').click();
+    await p.getByRole('tab', { name: 'Flow', exact: true }).click();
     await p.waitForSelector('.flow-map .stop');
     await p.waitForTimeout(1500);
     const cdp = await p.context().newCDPSession(p);
@@ -127,7 +127,7 @@ try {
     };
     const home = async () => {
       if (await p.locator('.flow-close').count()) await p.locator('.flow-close').click();
-      await p.getByRole('button', { name: 'Home', exact: true }).click();
+      await key(p, 'Home');
       await level(0);
       await p.evaluate(() => scrollTo(0, 0));
     };
@@ -179,14 +179,15 @@ try {
         const entered = await x('T523');
         await part();
         // each branch's straight run starts at its own x: the fraction the train was given, and its moves, on its rail
-        const progress = () => p.locator('.train:has([data-chip="T523"])').getAttribute('data-progress');
-        assert.equal(await progress(), '0', 'T523 should enter at the line\'s start');
+        const progress = async () => +await p.locator('.train:has([data-chip="T523"])').getAttribute('data-progress');
+        const first = await progress();
+        assert.ok(first < .25, 'T523 should enter by the line\'s start: ' + first);
         const at = [entered];
         for (const step of [1, 2]) {
           await post({ id: 'T523', stage: { stage: 'building', who: 'eng5', step, steps: 4 } });
           await p.waitForTimeout(2000);
           at.push(await x('T523'));
-          assert.equal(await progress(), String(step / 4));
+          assert.ok(Math.abs(await progress() - step / 4) < .01, 'a step ahead of its time (T834) places it');
           await part();
         }
         assert.ok(at[0] < at[1] && at[1] < at[2], 'T523 should move right with each step: ' + at);
@@ -220,7 +221,7 @@ try {
           assert.equal(await p.locator('.flow-panel article', { hasText: /released|Line \d/ }).count(), 0);
         }
         if (!before && i === 8) {
-          assert.equal(await p.locator('[data-station="8"] .count').textContent(), 'v0.35.0');
+          assert.match(await p.locator('[data-station="8"] .caption').textContent(), /^v0\.35\.0 · deployed \d/); // T835: its node is a check
           assert.equal(await p.locator('[data-version="v0.35.0"] [data-release-count]').textContent(), '2 cards');
           assert.match(await p.locator('.flow-panel [data-deploy="v0.35.0"]').textContent(), /Deployed/);
           assert.match(await p.locator('.flow-past summary').textContent(), /^v0\.34\.0 · 1 card/);
@@ -271,7 +272,16 @@ try {
         const pan = await record(phone ? 'touch' : 'pan', async () => {
           press = Date.now();
           await begin();
-          await drag(phone ? 30 : 700, phone ? -560 : 40);
+          if (phone) {
+            // up to where a last strip of the chip is still on the map, and it shows
+            const strip = () => p.evaluate(() => document.querySelector('[data-station="2"] .lane-chip .ticket > rect').getBoundingClientRect().bottom - document.querySelector('.flow-map > svg').getBoundingClientRect().top);
+            await drag(30, 8 - await strip());
+            await p.waitForTimeout(300);
+            const left = await strip();
+            assert.ok(left > 0 && left < 20, 'no strip of the chip on the map: ' + left);
+            assert.deepEqual(await off(), [false, '1'], 'a chip partly on the map is hidden');
+          }
+          await drag(phone ? 30 : 700, phone ? last[1] - 80 : 40);
           await p.waitForTimeout(300);
           assert.deepEqual(await off(), [true, '0'], 'Review chips still showing off the map');
           far = Date.now();
@@ -305,7 +315,8 @@ try {
         assert.ok(free.length > 30, 'frames: ' + free.length);
         assert.ok(free.every(s => s.x === end.x && s.y === end.y), 'the map moved after the release');
         const moved = [end.x - from.x, end.y - from.y].map(v => v * unit);
-        assert.ok(moved.every((v, i) => Math.abs(v - last[i]) < 1), 'the map left the pointer: ' + moved + ' for ' + last);
+        // T831: less the 3 px a click is allowed, 6 for a tap, whichever way the drag set out
+        assert.ok(Math.hypot(moved[0] - last[0], moved[1] - last[1]) < (phone ? 6.5 : 3.5), 'the map left the pointer: ' + moved + ' for ' + last);
         // no part blinks: each one's opacity only rises or only falls, however small the part or long the blink
         assert.ok(end.seen.length > 30, 'parts: ' + end.seen.length);
         for (const i of end.seen.keys()) {
@@ -338,7 +349,7 @@ try {
           await p.mouse.up();
           await p.waitForTimeout(1100);
           const v = await viewOf(p);
-          assert.ok(Math.abs(v.x * unit + 200) < 1 && Math.abs(v.y * unit - 40) < 1 && v.scale === 1, 'the full map did not stay: ' + JSON.stringify(v));
+          assert.ok([v.x, v.y].every((n, i) => Math.abs(n * unit - dragged([-200, 40], 3)[i]) < 1) && v.scale === 1, 'the full map did not stay: ' + JSON.stringify(v));
           await home();
           assert.equal(await transform(), t);
         }

@@ -27,6 +27,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { holdersFor } from '../../core/board/holder.mjs';
+import { show } from './flow-lib.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pause = ms => new Promise(r => setTimeout(r, ms));
@@ -60,12 +61,13 @@ const WIPE = 1500;
 // the view's control: the switch (above the pills on the phone, under Your work on the desktop, T634), and Metrics in
 // the desktop's bar (the bar's tabs before T634)
 const viewControl = (p, v) => {
-  const name = v === 'idea' ? 'Features' : v === 'metrics' ? 'Metrics' : 'Project';
-  return p.locator(`[role="tablist"][aria-label="Board"] [role="tab"], [data-view-switch] [role="radio"], [data-metrics-tab]`).filter({ hasText: new RegExp(`^${name}$`) }).first();
+  const name = v === 'idea' ? 'Knowledge and Ideas' : v === 'metrics' ? 'Metrics' : 'Build and Deploy';
+  return p.locator(`[role="tablist"][aria-label="Board"] [role="tab"], [data-view-switch] [role="tab"], [data-metrics-tab]`).filter({ hasText: new RegExp(`^${name}$`) }).first();
 };
 const bView = v => async p => {
   const on = await p.getAttribute('[data-shape]', 'data-view');
   if (on !== v) { await viewControl(p, v).click(); await p.waitForSelector(`[data-shape][data-view="${v}"]`); await pause(WIPE / 2 + 200); }
+  if (v === 'project') await show(p, 'Kanban'); // T848: it opens on the Flow map; these frames are the kanban's
 };
 // a Parked or Done row is folded away until its section opens (T541: the homes frames pick a study or a Parked idea)
 const bIdea = id => async p => {

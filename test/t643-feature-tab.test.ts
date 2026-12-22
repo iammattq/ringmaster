@@ -71,8 +71,8 @@ describe("the + window's Feature tab (T643)", () => {
     expect([...host.querySelectorAll("[data-add-tabs] [role=radio]")].map(r => r.textContent)).toEqual(["Feature", "Task", "Ask"]);
     await tab("Feature");
     expect(shown()).toEqual(["feature"]);
-    expect(form().textContent).toContain("It starts a chat with the PM about a possible feature, in Features.");
-    expect(NOTE.feature).toBe("It starts a chat with the PM about a possible feature, in Features.");
+    expect(form().textContent).toContain("It starts a chat with the PM about a possible feature, in Knowledge and Ideas.");
+    expect(NOTE.feature).toBe("It starts a chat with the PM about a possible feature, in Knowledge and Ideas.");
     expect(form().querySelector("[data-feature-pick-trigger]")!.textContent).toBe("PM · Claude · Default");
     expect(form().textContent).toContain("Add image");
     expect(form().textContent).not.toContain("video");
