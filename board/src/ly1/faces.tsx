@@ -9,7 +9,9 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { BoardQuestion, BoardState, Category, Live, Person, Run, Study, Todo, Wait, Watch, WorkerActivity } from '../../../core/types';
 import { askOf } from '../../../core/board/asks.mjs';
 import { statusLine } from '../../../core/board/status-line.mjs';
-import { imagesOf, isCut, isSample, ItemIdea, type Item, type Slot } from '../items';
+import { choicesOf, imagesOf, isCut, isSample, ItemIdea, type Item, type Slot } from '../items';
+import { ownClick, PendingLine, useStackPress } from './stackPress';
+import { letterOf, recOf } from '../options';
 import { ShapeContext } from './shape/context';
 import { originLine } from '../origins';
 import { tag } from '../model';
@@ -134,11 +136,16 @@ export function studyState(s: Pick<Study, 'round' | 'decided'>) {
 export function AnswerFace({ q }: { q: BoardQuestion }) {
   // a thread's latest answer (T105), under its first question
   const a = lastOf(q).answer;
+  // in For you (T806): the full card's actions, each press held with Undo; what's pressed shows in their place
+  const press = useStackPress(), key = 'answer-' + q.id;
   return (
     <div className="card compact" style={{ animation: 'none' }}>
       <Meta left={<><StatusIcon status="stack" label="Answer" /><Lead>Answer</Lead> · {q.id}</>} right={a ? <span><RelativeTime at={a.at} /></span> : null} />
       <h3 className="title" data-card-title>{q.text}</h3>
       <p className="line">{firstLine(a?.text ?? '') || '\u00a0'}</p>
+      {press && <div className="fy-more fy-answer-acts" onClick={ownClick} data-answer-acts>
+        {press.pending?.key === key ? <PendingLine p={press.pending} undo={press.undo} /> : press.answerActions(q)}
+      </div>}
     </div>
   );
 }
@@ -308,6 +315,18 @@ export const TheirFace = ({ id, who, text, i }: { id?: string; who: string; text
  * happened. Content only. The PM's context warning (T47) has the context's bar and number for its line (`context`, the tokens).
  */
 export const alarmStatus = (r: Run): Status => (r.tone === 'warning' ? 'warning' : 'blocked');
+/** An alarm's card in For you: its face, and in For you its full card's actions (T806), or its held press with Undo. */
+export function AlarmCard({ r, context }: { r: Run; context?: number | null }) {
+  const press = useStackPress(), key = 'alarm-' + r.id;
+  return (
+    <div className="card compact" style={{ animation: 'none' }}>
+      <AlarmFace r={r} context={context} />
+      {press && <div className="fy-more fy-answer-acts" onClick={ownClick} data-alarm-acts>
+        {press.pending?.key === key ? <PendingLine p={press.pending} undo={press.undo} /> : press.alarmActions(r)}
+      </div>}
+    </div>
+  );
+}
 export function AlarmFace({ r, context }: { r: Run; context?: number | null }) {
   const warning = r.tone === 'warning';
   return (
@@ -326,7 +345,7 @@ export function AlarmFace({ r, context }: { r: Run; context?: number | null }) {
  * "2 commands"). Answers, pictures and commands are in the dialog a tap opens.
  */
 export const itemStatus = (it: Item): Status => (it.kind === 'decide' && it.d.blocks ? 'stack-blocks' : 'stack');
-export function ItemFace({ it }: { it: Item }) {
+export function ItemFace({ it, slot = it.id, alone = true }: { it: Item; /** its card in For you (a pair's) */ slot?: string; /** false: in a pair, where a press opens the pair */ alone?: boolean }) {
   const sample = isSample(it.kind === 'decide' ? it.d : it.kind === 'look' ? it.l : it.r);
   const blocks = it.kind === 'decide' && it.d.blocks ? <span>Blocks <span className="ref n">{it.d.blocks.replace(/ build$/, '')}</span></span> : null;
   const kind = it.kind === 'decide' ? 'Decide' : it.kind === 'look' ? 'Look' : 'Run';
@@ -340,12 +359,52 @@ export function ItemFace({ it }: { it: Item }) {
   const pr = it.kind === 'decide' ? it.d.pr : it.kind === 'look' ? it.l.pr : undefined;
   const mark = blocks ?? (pr ? <PrMark pr={pr} /> : null);
   // its idea, at the right of its top line (T539: the new shape only): the chip, "quick task", nothing for the release Cut
-  const chip = useContext(ShapeContext) && !isCut(it) ? <ItemIdea it={it} /> : null;
+  const shape = useContext(ShapeContext);
+  const chip = shape && !isCut(it) ? <ItemIdea it={it} /> : null;
+  const choice = it.kind === 'decide' ? it.d : it.kind === 'look' ? it.l : null;
+  const options = choice?.options ?? [];
+  const recommended = recOf(choice?.rec, options);
+  // in For you (T804): the full card's answers as buttons, each press held with Undo; not the release Cut's
+  const stack = useStackPress(), live = stack && !isCut(it) ? stack : null;
+  const choices = live ? choicesOf(it) : [];
+  const pick = (i: number) => () => live!.press(slot, it, choices[i]!, alone);
+  const lettered = choices.filter(c => c.letter), plain = choices.filter(c => !c.letter);
   return (
     <>
       <Meta left={<><StatusIcon status={itemStatus(it)} /><Lead>{kind}</Lead> · {it.id}{sample ? ' · sample' : ''}</>} right={mark || chip ? <>{mark}{chip}</> : null} />
       <h3 className="title" data-card-title>{it.title}</h3>
-      {from ? <p className="line" data-origin-line>{from}</p> : <p className="line">{line || '\u00a0'}</p>}
+      <p className="line">{line || '\u00a0'}</p>
+      {live ? <div className="fy-more" onClick={ownClick} data-stack-answers={slot}>
+        {live.pending?.key === slot ? <PendingLine p={live.pending} undo={live.undo} /> : <>
+          {lettered.length > 0 && <ol className="fy-more-opts" role="group" aria-label="Answers">
+            {lettered.map(c => <li key={c.label}><button type="button" className="fy-more-opt" data-letter={c.letter} onClick={pick(choices.indexOf(c))}>
+              <span className="fy-more-letter">{c.letter}</span>
+              <span className="fy-more-label">{c.label}</span>
+              {c.rec && <span className="fy-more-rec">Recommended</span>}
+            </button></li>)}
+          </ol>}
+          {plain.length > 0 && <div className="fy-more-picks" role="group" aria-label={lettered.length ? 'Or' : 'Answers'}>
+            {plain.map(c => <button key={c.label} type="button" className="fy-more-pick" data-pick={c.label} data-rec={c.rec || undefined} onClick={pick(choices.indexOf(c))}>{c.label}</button>)}
+          </div>}
+        </>}
+        {from && <p className="fy-more-idea" data-origin-line>{from}</p>}
+      </div> : <div className="fy-more">
+        {options.length ? (
+          <ol className="fy-more-opts">
+            {options.map((option, i) => <li key={i} className="fy-more-opt">
+              <span className="fy-more-letter">{letterOf(i)}</span>
+              <span className="fy-more-label">{option}</span>
+              {recommended === option && <span className="fy-more-rec">Recommended</span>}
+            </li>)}
+          </ol>
+        ) : it.kind !== 'run' && (
+          <div className="fy-more-picks">
+            {(it.kind === 'look' ? ['Good', 'Needs work'] : ['Yes', 'No']).map(o => <span key={o} className="fy-more-pick">{o}</span>)}
+          </div>
+        )}
+        {from && <p className="fy-more-idea" data-origin-line>{from}</p>}
+      </div>}
+      <p className="fy-more-hint"><span className="md:hidden">Tap</span><span className="hidden md:inline">Click</span> {live ? 'the card for more' : `to ${it.kind === 'run' ? 'open' : 'answer'}`}</p>
     </>
   );
 }
@@ -356,7 +415,7 @@ export function SlotFace({ s }: { s: Slot }) {
   if (s.kind !== 'pair') return <div className="card compact" style={{ animation: 'none' }}><ItemFace it={s} /></div>;
   return (
     <div className="pair" data-pair={s.decide.id}>
-      <div className="card compact" style={{ animation: 'none' }}><ItemFace it={s.look} /></div>
+      <div className="card compact" style={{ animation: 'none' }}><ItemFace it={s.look} slot={s.id} alone={false} /></div>
       <div className="card pair-under" data-pair-under>
         <Meta left={<><StatusIcon status={itemStatus(s.decide)} /><Lead>Decide</Lead> · {s.decide.id} · <span className="title-inline">{s.decide.title}</span></>} />
       </div>

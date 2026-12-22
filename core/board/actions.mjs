@@ -7,13 +7,14 @@ import path from "node:path";
 import { HARNESS, MACHINE_FILE, projectPaths, stateFor } from "../paths.mjs";
 import { localIso, readJson, runKey, writeJson } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
+import { actionOf, workerOf } from "./options.mjs";
 import { categoryNamed, guessCategory, readCategories } from "../categories.mjs";
 import { addFollowUp, addMake, addQuestion, addSummary, questionsFor, brainstormClose, brainstormPick, byId, raiseJobLimit, saveConceptDraft, startReview, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionRead, questionUnarchive } from "./questions.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { openAsks } from "../open-asks.mjs";
 import { askRestart, forceRestart, forceStopped, pmProcess, readRestart, restartRunning } from "../pm-restart.mjs";
-import { augmentedPath, detectHarnesses, featureDefault, pmConfigOf, savePmConfig, saveWorkerHarness, workerHarnessOf } from "../pm-config.mjs";
+import { augmentedPath, detectHarnesses, featureDefault, pmConfigOf, savePmConfig, saveWorkerHarness, shownRev, workerHarnessOf } from "../pm-config.mjs";
 import { pmSession, pmVitals } from "./pm.mjs";
 import { POOL_MAX, POOL_MIN } from "../pool.mjs";
 import { askedFor, askPrep, cutRun, deployOf, goPlan, hasTag, holdPlan, macCheck, markDeploy, placedLines, planFile, readAsked, readPlan, releaseState, releasesFor, releaseWarning, SOFT, vname } from "../release.mjs";
@@ -28,7 +29,7 @@ import { sendNote, stopMember, wakeNotes } from "../card-note.mjs";
 import { archiveStudy, noteOf, previewUrl, studyDecided, studyRound } from "../previews.mjs";
 import { studiesOf } from "./state.mjs";
 import { cardCode } from "./progress.mjs";
-import { featureOf, record } from "../ledger.mjs";
+import { cardCode as ledgerCardCode, featureOf, record } from "../ledger.mjs";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { incident } from "../metrics-events.mjs";
@@ -62,6 +63,8 @@ const MODEL_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/i;
 /** A Fable model id ("fable", "claude-fable-5-2"): only the designer's pick on the board chooses one (T562, D-T562fable). */
 export const isFable = (m) => typeof m === "string" && /^(claude-)?fable/i.test(m.trim());
 export const FABLE_ON_BOARD = "Fable is picked on the board only (the designer's New task model picker, D-T562fable): leave the model out (members open on Opus) or name another";
+/** An option naming its worker (T782) pressed without the board page's key: the worker is the designer's press. */
+export const OPTION_WORKER_ON_BOARD = "An option's worker is the designer's pick: the designer presses it on the board";
 /** A task with another model posted without the board page's key (T566): the board's task is the designer's New task. */
 export const MODEL_ON_BOARD = "A task's model on the board is the designer's New task pick (D-T562fable): leave the model out, or queue it with ringmaster next add \"<text>\" --model opus|sonnet|haiku";
 
@@ -666,6 +669,40 @@ function press(root, p, a, designer) {
   return "";
 }
 
+/** The decide option a designer's answer is (T782 back 3): `{ option }` when its text is one of the decide's own options,
+ *  whole or with notes after a ": " (how the board sends a press), so a worker pick (pm-config.mjs workerDecide) reads
+ *  the option the PM wrote and the designer pressed, never their own words. With it, the project the press was for and
+ *  the card the decide's id names (`card`, none when it isn't on the board) as the page showed it: `rev`, the revision
+ *  the page had (cardRevs below) and sent with the answer, gives `cardDigest`, and `decideChanged` when the decide isn't
+ *  the one it showed. Never the stored card's digest: an edit between the look and the press would pass as seen (T782
+ *  round 6). With no `rev` there is no cardDigest, and the answer stands but picks no worker. */
+export function pressed(q, id, text, p, rev) {
+  const d = (q.decide ?? []).find(x => x.id === id);
+  const t = String(text ?? "").trim();
+  const o = (Array.isArray(d?.options) ? d.options : []).filter(x => typeof x === "string" && x.trim()).map(x => x.trim())
+    .filter(x => t === x || t.startsWith(x + ": ")).sort((a, b) => b.length - a.length)[0];
+  if (!o) return {};
+  const card = p ? decideCard(id, { next: list(p.next), taken: list(p.taken), todo: list(p.todo) }) : null;
+  const [, seen, asked] = /^([0-9a-f]{16})\.([0-9a-f]{16})$/.exec(typeof rev === "string" ? rev : "") ?? [];
+  return {
+    option: o, ...(p ? { project: path.resolve(p.project) } : {}),
+    ...(card ? { card: card.id, ...(seen ? { cardDigest: seen } : {}), ...(asked && asked !== shownRev(card, d).split(".")[1] ? { decideChanged: true } : {}) } : {}),
+  };
+}
+
+/** The card a decide's id names ("D-T780worker"), on the queue, open in progress or in To do; an id that is its own code
+ *  ("D42") names none. */
+const decideCard = (id, { next, taken, todo }) => {
+  const code = ledgerCardCode(id);
+  const open = (Array.isArray(taken) ? taken : []).filter(c => !c?.closed && !c?.finished);
+  return code && code !== String(id).toUpperCase() ? [...next, ...open, ...todo].find(c => c?.id === code) ?? null : null;
+};
+/** Each decide's shown revision by its id (T782 round 6), for the board's state: the page sends it back with the answer. */
+export const cardRevs = (decides, cards) => Object.fromEntries((Array.isArray(decides) ? decides : []).flatMap(d => {
+  const card = d?.id ? decideCard(d.id, cards) : null;
+  return card ? [[d.id, shownRev(card, d)]] : [];
+}));
+
 function saveAnswers(root, p, a, designer, reached) {
   const refuse = (error, reason) => ({ error, reason });
   const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
@@ -687,7 +724,7 @@ function saveAnswers(root, p, a, designer, reached) {
       writeAnswerImages(p, answers, [[a.id, im.images]]);
       reached("images saved");
       // a member's permission prompt is answered by its own hook (core/permission.mjs), not the PM: no ring
-      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}), ...(designer ? { designer: true } : {}) });
+      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}), ...(designer ? { designer: true, ...pressed(q, a.id, text, p, a.rev) } : {}) });
       return { q, given: [[a.id, text]] };
     }
     case "answers": {
@@ -707,7 +744,7 @@ function saveAnswers(root, p, a, designer, reached) {
         if (im.error) return refuse(im.error, "invalid answer images");
         const text = noImagesLine(words);
         if (!text) return refuse(`an empty answer for ${id}`, "empty answer");
-        given.push({ id, text, images: im.images });
+        given.push({ id, text, images: im.images, rev: x?.rev });
       }
       if (new Set(given.map(x => x.id)).size < given.length) return refuse("an item answered twice", "an item answered twice");
       const answers = readJson(p.answers, {});
@@ -723,7 +760,7 @@ function saveAnswers(root, p, a, designer, reached) {
       reached("answer saved");
       writeAnswerImages(p, answers, given.map(x => [x.id, x.images]));
       reached("images saved");
-      bell(p, ...given.map(({ id, text, images }) => ({ kind: "answer", id, text, ...(images.length ? { images } : {}), ...(end?.look === id ? { withdrew: end.id } : {}), ...(designer ? { designer: true } : {}) })));
+      bell(p, ...given.map(({ id, text, images, rev }) => ({ kind: "answer", id, text, ...(images.length ? { images } : {}), ...(end?.look === id ? { withdrew: end.id } : {}), ...(designer ? { designer: true, ...pressed(q, id, text, p, rev) } : {}) })));
       return { q, given: given.map(x => [x.id, x.text]) };
     }
   }
@@ -804,10 +841,10 @@ export function apply(root, a, { designer = false } = {}) {
       // back in To do it loses its category too (T223): a category on a Queued card tells the doorbell the PM has seen it,
       // so a card queued again must arrive without one, or its "queued" line wouldn't wake the PM. Its agent, model and
       // effort go too (T407, T408): To do doesn't show one, so a card queued again is default unless picked again on New task
-      const { category, categoryBy, agent, agentBy, model, modelBy, effort, ...rest } = unhold(item);
+      const { category, categoryBy, agent, agentBy, model, modelBy, effort, pickDecide, ...rest } = unhold(item);
       writeJson(p.todo, [...list(p.todo), rest]);
       writeJson(p.next, next.filter(x => x !== item));
-      bell(p, { kind: "cancel", text: item.text, whose: "PM", id: item.id });
+      bell(p, { kind: "cancel", text: item.text, whose: "PM", id: item.id, project: path.resolve(p.project) });
       return "";
     }
     case "nudge": {
@@ -1007,10 +1044,22 @@ export function apply(root, a, { designer = false } = {}) {
         // (T646) an answer's option picked to make it: the card is written from its words
         // Make a task normally inherits. Carry only a validated request pick
         // across the async answer. Fable remains exclusive to New task.
-        const pick = make === "task" ? parsePick(a) : {};
+        let pick = make === "task" ? parsePick(a) : {};
         if (pick.error) return pick.error;
         if (pick.model && !designer) return MODEL_ON_BOARD;
         if (designer && pick.agent) pick.agentBy = "designer";
+        // (T782) a task or study option naming its worker ("Study: … [worker: codex gpt-6.3-astra]") is the designer's
+        // pick when the designer presses it; a pick sent with the press wins. Fable stays New task's (parsePick refuses it)
+        if (make !== "idea" && !pick.agent && !pick.model && typeof a.option === "string") {
+          const w = workerOf(actionOf(a.option).words);
+          if (w.error) return w.error;
+          if (w.agent && !designer) return OPTION_WORKER_ON_BOARD;
+          if (w.agent) {
+            const named = parsePick({ agent: w.agent, model: w.model, effort: pick.effort });
+            if (named.error) return named.error;
+            pick = { ...named, agentBy: "designer", ...(named.model ? { modelBy: "designer" } : {}) };
+          }
+        }
         const r = addMake(p, ids, String(a.makeIdea ?? a.makeTask ?? a.makeStudy), make, undefined, typeof a.option === "string" ? a.option : "", pick);
         if (r.error) return r.error;
         const on = make === "idea" ? { makeIdea: r.q.makeIdea } : make === "task" ? { makeTask: r.q.makeTask } : { makeStudy: r.q.makeStudy };
@@ -1156,7 +1205,7 @@ export function apply(root, a, { designer = false } = {}) {
       const left = queued.length ? ` Its queued ${queued.length === 1 ? "card" : "cards"} ${queued.map(c => c.id).join(", ")} left Queued and ${queued.length === 1 ? "stays" : "stay"} on the idea; don't start ${queued.length === 1 ? "it" : "them"}.` : "";
       bell(p,
         { kind: "idea", id, how, text: `The designer ${how === "no" ? "dropped" : "parked"} the idea ${id} (${title}): ${reason}.${left} Cards of it already in progress finish.`, ...(queued.length ? { cards: queued.map(c => c.id) } : {}) },
-        ...queued.map(c => ({ kind: "cancel", text: c.text, whose: "PM", id: c.id })));
+        ...queued.map(c => ({ kind: "cancel", text: c.text, whose: "PM", id: c.id, project: path.resolve(p.project) })));
       return "";
     }
     // Pick up an idea (T535): a parked or dropped Brainstorm is Active again, the same id and chat; its model session is

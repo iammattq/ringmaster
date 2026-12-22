@@ -16,6 +16,26 @@ export function writeJson(file, value) {
   fs.renameSync(tmp, file);
 }
 
+/** A file's text, or null when it is missing. */
+const readText = (file) => { try { return fs.readFileSync(file, "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw e; } };
+/** Changes a JSON file from a fresh read and writes it back only if the file is still as it was read (T782 round 5): the
+ *  board writes next.json and taken.json with no lock, so a whole-file write from an older read would drop a hold, an
+ *  unqueue or a take made in between. `change` gets the parsed value (`fallback` when missing or not JSON) and returns the
+ *  value to write; it runs again on a fresh read when the file changed, up to `tries` times, then { error }. What's left
+ *  is the moment between the last compare and the rename. */
+export function updateJson(file, fallback, change, tries = 3) {
+  for (let i = 0; i < tries; i++) {
+    const before = readText(file);
+    let value = fallback;
+    try { if (before != null) value = JSON.parse(before); } catch { value = fallback; }
+    const next = change(value);
+    if (readText(file) !== before) continue;
+    writeJson(file, next);
+    return { value: next };
+  }
+  return { error: `${path.basename(file)} changed while it was being written, ${tries} times over` };
+}
+
 /** Adds a `run` item to the queue unless one with its id is there already, stamped `asked` (now: the metrics log's time
  *  to answer, T179). True if it was added. */
 export function addRun(queueFile, item) {

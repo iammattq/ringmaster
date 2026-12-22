@@ -4,13 +4,14 @@ import { StatusCardDialog, type SortableMove } from '@levain/ui-react';
 import { useMemo, useState } from 'react';
 import type { BoardAction, BoardQuestion, BoardState, Decision, Effort, FeaturePick, Live, OptionPick, Person, Todo } from '../../core/types';
 import { DEMO, type Board } from './api';
-import { GoneNote, ItemBody, itemMarkers, KIND, LOOK_WIDTH, PairDialog, type Item, type Slot } from './items';
+import { GoneNote, ItemBody, itemMarkers, KIND, LOOK_WIDTH, PairDialog, type Failed, type Item, type Slot } from './items';
 import { followSlot, held, slotGone } from './gone';
 import { slotIds } from './viewed';
-import { pairEnded, pairUp } from './pairs';
+import { holdRev, pairEnded, pairUp, withRev, type ShownRev } from './pairs';
 import { apply as applyTo, lastOf } from './apply.mjs';
 import { ReleaseDialog, type ReleasePhase } from './Release';
 import { releaseItem } from '../../core/board/release-item.mjs';
+import { answerWaits } from './stack/waiting';
 import { opensRelease, releaseView, shownCut as pickCut, type ReleaseView } from './release-lists';
 import { StatusLabel } from './ly1/status';
 
@@ -112,7 +113,11 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   // only the Cut item of the cut's version opens the release dialog; any other (a stale one) is a plain run
   // T292: opening another item forgets the last one shown (a closed pair's look, opened alone, is the look, not the old
   // pair gone); closing keeps it, so the dialog can animate out
-  const setOpen = (id: string | null) => { if (opensRelease(id, cut)) { setHeldCut(cut); setRelease(id); } else { if (id !== null && id !== open) setShown(null); setOpenRaw(id); } };
+  // a press on a For you card that didn't go (T804): its full card opens with the reason (`key` the stack's key: an
+  // item's id, or answer-<id> for an Ask answer); it shows until the card closes
+  const [failed, setFailedRaw] = useState<Failed | null>(null);
+  const setFailed = (f: Failed | null) => { setFailedRaw(f); if (f && !/^(answer|alarm)-/.test(f.key)) setOpenRaw(f.key); };
+  const setOpen = (id: string | null) => { if (opensRelease(id, cut)) { setHeldCut(cut); setRelease(id); } else { if (id !== open) setFailedRaw(null); if (id !== null && id !== open) setShown(null); setOpenRaw(id); } };
   const openRelease = () => { if (cut) { setHeldCut(cut); setRelease('release-' + cut.version); } };
 
   // For <designer>: everything not yet answered (an answered card collapses out; the PM clears it from the queue)
@@ -140,6 +145,11 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   if (moved) setOpenRaw(moved.id);
   const openItem = found ?? moved;
   if (openItem && openItem !== shown) setShown(openItem);
+  // T782: the open decide's card as it was when the dialog opened, sent with its answer
+  const [heldRev, setHeldRev] = useState<ShownRev | null>(null);
+  const openDecide = open === null ? null : openItem?.kind === 'pair' ? openItem.decide.id : openItem?.kind === 'decide' ? openItem.id : heldRev?.id ?? null;
+  const shownRev = holdRev(heldRev, openDecide, state.cardRevs);
+  if (shownRev !== heldRev) setHeldRev(shownRev);
   // T292: every id on the list while the open item was last there; only a newer one can be its replacement
   const [seen, setSeen] = useState<string[]>([]);
   if (openItem) { const ids = slots.flatMap(slotIds); if (ids.join(' ') !== seen.join(' ')) setSeen(ids); }
@@ -164,12 +174,12 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   /** The studies Go ahead or Drop decided (T406), newest first; they fold under "Decided" below the open ones. */
   const studiesDecided = state.studiesDecided ?? [];
   /** The answers in Your work: answered, not yet put away or back from the archive (core/board/questions.mjs answerOpen). */
-  const answered = questions.filter(q => lastOf(q).answer && !q.done && !q.unarchived && !q.read);
+  const answered = questions.filter(answerWaits);
 
   /** `images` (T396): the answer's, which the server keeps beside its words (decisions-answer-images.json) and rings */
-  const answer = (id: string, text: string, images: string[] = []) => { const w = withAnswers([{ id, text }]); return act({ kind: 'answer', id, text, ...(images.length ? { images } : {}) }, w.optimistic, w.revert); };
+  const answer = (id: string, text: string, images: string[] = []) => { const w = withAnswers([{ id, text }]); return act({ kind: 'answer', ...withRev({ id, text }, shownRev, state.cardRevs), ...(images.length ? { images } : {}) }, w.optimistic, w.revert); };
   /** A pair's one Send (T36): both answers in one action, one ring. */
-  const answerAll = (list: { id: string; text: string; images?: string[] }[]) => { const w = withAnswers(list, true); return act({ kind: 'answers', answers: list }, w.optimistic, w.revert); };
+  const answerAll = (list: { id: string; text: string; images?: string[] }[]) => { const w = withAnswers(list, true); return act({ kind: 'answers', answers: list.map(x => withRev(x, shownRev, state.cardRevs)) }, w.optimistic, w.revert); };
   const queue = (id: string, before: string | null) => act({ kind: 'queue', id, before }, s => moves.queue(s, id, before));
   const unqueue = (id: string) => act({ kind: 'unqueue', id }, s => moves.unqueue(s, id));
   /** Nudge on a Queued line: to the top, hold cleared, the PM woken */
@@ -295,9 +305,10 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   ) : (
     <StatusCardDialog id={shown.id} open={dialogOpen} onClose={() => setOpen(null)} number={shown.id} title={shown.title} width={shown.kind === 'look' ? LOOK_WIDTH : undefined}
       kind={{ label: <StatusLabel status={shown.kind === 'decide' && shown.d.blocks ? 'stack-blocks' : 'stack'}>{KIND[shown.kind].label}</StatusLabel> }} markers={itemMarkers(shown)}>
-      <ItemBody key={state.project.name + ' ' + shown.id} item={shown} project={state.project.name} gone={goneNote} answer={async (text, images) => { setOpen(null); return answer(shown.id, text, images); }} />
+      <ItemBody key={state.project.name + ' ' + shown.id} item={shown} project={state.project.name} gone={goneNote} failed={failed?.key === shown.id ? failed : undefined}
+        answer={async (text, images) => { setOpen(null); return answer(shown.id, text, images); }} />
     </StatusCardDialog>
   ));
 
-  return { parkIdea, pickUpIdea, items, slots, todo, queued, fresh, ready, waiting, theirs, working, allQuestions, studies, studiesArchived, studiesDecided, studyNeedsWork, studyGo, studyDrop, pickConclusion, closeBrainstorm, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, answer, answerAll, dialog };
+  return { failed, setFailed, parkIdea, pickUpIdea, items, slots, todo, queued, fresh, ready, waiting, theirs, working, allQuestions, studies, studiesArchived, studiesDecided, studyNeedsWork, studyGo, studyDrop, pickConclusion, closeBrainstorm, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, answer, answerAll, dialog };
 }

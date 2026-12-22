@@ -11,3 +11,111 @@ body {
   @apply bg-[var(--color-surface-canvas)] text-[var(--color-text-default)];
   font-family: var(--type-family-sans);
 }
+
+.rm-flow {
+  --ground: var(--color-surface-canvas);
+  --ink: var(--color-text-default);
+  --muted: var(--color-text-faint);
+  --good: var(--color-success-fg);
+  --late: var(--rm-amber);
+  --stop: var(--color-error-fg);
+  --idle: var(--color-text-faint);
+  color: var(--ink);
+  font: 14px/1.5 Inter, var(--type-family-sans);
+  font-variant-numeric: tabular-nums;
+}
+.rm-flow [data-tone=good] { color: var(--good) }
+.rm-flow [data-tone=idle] { color: var(--idle) }
+.rm-flow [data-tone=stop] { color: var(--stop) }
+.rm-flow [data-tone=late] { color: var(--late) }
+.flow-status { display:flex; flex-wrap:wrap; align-items:center; padding:8px 4vw; gap:4px 20px; min-height:48px; font-size:13px; color:var(--muted); border-block:1px solid var(--color-border-subtle) }
+.flow-map { display:grid; place-items:center; position:relative; background-size:32px 32px; background-position:center;
+  background-image:linear-gradient(color-mix(in srgb,var(--muted) 5%,transparent) 1px,transparent 1px),linear-gradient(90deg,color-mix(in srgb,var(--muted) 5%,transparent) 1px,transparent 1px) }
+/* Leave the bottom stations above the fixed 64px For you bar and its gutter. */
+.flow-map:has(+ .flow-status) { --footer-height:48px }
+.flow-map > svg { display:block; width:100%; max-height:calc(100svh - var(--map-top,196px) - var(--footer-height,0px) - 64px - 1.5rem - var(--safe-bottom,0px)); min-height:400px }
+.flow-map .rail { fill:none; stroke:currentColor; stroke-width:8; stroke-linecap:round; stroke-linejoin:round }
+.flow-map .ring { stroke:currentColor; stroke-width:5; fill:var(--ground) }
+.flow-map .stop text { fill:var(--ink); font-size:20px; font-weight:500; letter-spacing:-.45px }
+.flow-map .stop .count { font-size:16px; letter-spacing:0 }
+.flow-map .stop .caption { font-weight:400; font-size:15px; letter-spacing:0; fill:currentColor }
+.flow-map .stop[data-tone=idle] .caption { fill:var(--muted) }
+.flow-map .car { fill:currentColor; stroke:var(--ground); stroke-width:3 }
+.rm-flow[data-phone] {
+  & svg { max-height:none; min-height:0; width:min(100%,490px) }
+  & .stop text { font-size:16px }
+  & .ring { stroke-width:4 }
+}
+.flow-map .returning { color:var(--stop) }
+.flow-map .ticket { opacity:var(--items,0) }
+.flow-map .ticket rect { fill:var(--ground); stroke:currentColor; stroke-width:.9 }
+.flow-map .ticket text { fill:var(--ink); font-size:7px; font-weight:500 }
+.flow-map .ticket .member rect { stroke:none }
+.flow-map .member { opacity:var(--detail,0) }
+.flow-map .car { opacity:calc(1 - var(--items,0)) }
+.flow-transfers rect { fill:var(--ink); stroke:var(--ground); stroke-width:2 }
+.flow-transfers text { fill:var(--ground); font-size:10px }
+.flow-bar { position:sticky; top:var(--rm-bar); z-index:12; background:var(--ground); margin-top:8px }
+.flow-bar strong { color:var(--ink); font-size:16px; font-weight:500 }
+.flow-bar button { cursor:pointer; color:var(--ink); min-height:34px }
+.flow-scale { margin-left:auto }
+@media (hover:hover) { .flow-bar button:hover { color:var(--good) } }
+.flow-scale[aria-pressed=true] { color:var(--good) }
+.flow-camera { display:flex; background:var(--color-surface-card); border:1px solid var(--color-border-subtle); border-radius:6px }
+.flow-camera button { width:38px; font-size:18px; touch-action:manipulation }
+.flow-camera button:nth-child(2) { width:76px; font-size:12px; border-inline:1px solid var(--color-border-subtle) }
+.flow-camera button:disabled { color:var(--idle); cursor:default }
+.flow-map { align-items:start; touch-action:pan-y }
+.flow-map > svg { grid-area:1/1; touch-action:pan-y; user-select:none }
+.flow-map .stop { cursor:pointer; outline:none }
+.flow-map .stop:focus-visible .ring { stroke:var(--ink) }
+/* T808: the PM's stop (flow/PmStop.tsx), a station off the line. While the PM works a thin ring pulses out from its ring
+   and fades, once every 2 s; still otherwise. Reduce Motion: no pulse (its tone still says working). */
+.flow-map .pm-pulse { fill:none; stroke:currentColor; stroke-width:3; transform-box:fill-box; transform-origin:center;
+  animation:flow-pm-pulse 2000ms cubic-bezier(.2,.6,.35,1) infinite }
+@keyframes flow-pm-pulse { from { transform:scale(1); opacity:.7 } to { transform:scale(1.6); opacity:0 } }
+@media (prefers-reduced-motion: reduce) { .flow-map .pm-pulse { animation:none; opacity:0 } }
+.flow-map .signals { opacity:calc(1 - var(--items,0)) }
+.flow-map .rail { stroke-width:calc(8px * var(--thin,1)) }
+.flow-map[data-dense] .branch { stroke-width:calc(5px * var(--thin,1)) }
+.flow-map[data-dense] .car { height:10px; y:-5px; stroke-width:2 }
+.flow-map .station-label > text { font-size:calc(20px - 6px * var(--items,0) - 3px * var(--detail,0)) }
+.flow-map .station-label > .caption { font-size:calc(15px - 5px * var(--items,0) - 2px * var(--detail,0)) }
+.flow-map .stop .count { font-size:calc(16px - 4px * var(--items,0)) }
+.flow-map .parked { opacity:calc(var(--items,0) - var(--detail,0)) }
+.rm-flow .flow-map .stop .ticket text { letter-spacing:0; font-size:7px }
+.flow-panel { grid-area:1/1; position:relative; justify-self:end; width:30%; margin:var(--panel-top,16px) 4% 16px 0; border:1px solid var(--color-border-subtle); border-radius:12px; background:var(--color-surface-card); overflow-wrap:anywhere }
+
+.flow-panel :is(header,article), .flow-panel > p { padding:12px 18px }
+.flow-panel article { border-top:1px solid var(--color-border-subtle) }
+.flow-panel :is(header,small,details) { font-size:12px; color:var(--muted) }
+.flow-panel h2 { font-size:18px; color:var(--ink); margin-top:4px }
+.flow-panel b { color:var(--good); font-weight:500; margin-right:6px }
+.flow-panel .full-title { font-size:14px; color:var(--ink) }
+.flow-panel summary { cursor:pointer; margin-top:5px }
+.rm-flow[data-phone] {
+  & .flow-bar { top:calc(var(--rm-top) + var(--rm-bar) + var(--rm-switch)); gap:0 8px; padding:4px 12px; margin:0; font-size:12px }
+  & .flow-bar > span:first-of-type { display:none }
+  & .flow-camera button { width:34px; height:40px }
+  & .flow-camera button:nth-child(2) { width:62px }
+  & .flow-panel { width:62%; margin-right:3% }
+  & .flow-panel :is(header,article) { padding:10px 12px }
+  & .station-label { opacity:calc(1 - var(--detail,0)) }
+  & .stop .compact { paint-order:stroke; stroke:var(--ground); stroke-width:4px; opacity:var(--detail,0); font-size:9px }
+  & .rail { stroke-width:calc(6px * var(--thin,1)) }
+  & .station-label > text { font-size:calc(16px - 4px * var(--items,0)) }
+  & .station-label > .caption { font-size:calc(12px - 3px * var(--items,0)) }
+  & .stop .count { font-size:calc(13px - 2px * var(--items,0)) }
+  /* Keep the selected station and title in the gap above For you when
+     the keyboard leaves only a few rows of the map visible. */
+  @media (max-height:320px) {
+    & .flow-bar { min-height:0; padding-block:0 }
+    & .flow-panel { margin-top:max(0px,calc(var(--panel-top,12px) - 10px)) }
+    & .flow-panel header { display:flex; align-items:center; justify-content:space-between; padding:2px 8px }
+    & .flow-panel h2 { font-size:14px; margin:0 }
+  }
+}
+.flow-signal { font-size:12px; color:var(--muted); margin-top:5px }
+.flow-signal:is([data-signal=Return],[data-signal=Stop]) > span { color:var(--stop) }
+.flow-signal[data-signal=Go] > span { color:var(--good) }
+.flow-signal[data-signal=Wait] > span { color:var(--late) }

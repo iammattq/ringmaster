@@ -15,6 +15,7 @@
 // right pile's top the last of them), none under a pile; in the pile, its top card; spread out, the cards at least half
 // in the window (an IntersectionObserver: one never scrolled to isn't); none once the stack leaves the page.
 import { motion as motionFor, tiltSpring } from '@levain/tokens';
+import { afterGone, heldOrder, unreadFirst, useUnread } from './unread';
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform, type MotionValue, type PanInfo } from 'framer-motion';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
@@ -22,8 +23,9 @@ export interface CardStackProps<T> {
   items: T[];
   getKey: (item: T) => string;
   renderItem: (item: T) => ReactNode;
-  /** 'row' (desktop) or 'pile' (phone). */
-  variant: 'row' | 'pile';
+  /** The board floats its stack at every width. Row and pile are inline variants. */
+  variant: 'row' | 'pile' | 'floating';
+  titleOf?: (item: T) => string;
   label: string;
   /** The stack's glyph, before its label. */
   icon?: ReactNode;
@@ -42,6 +44,12 @@ export interface CardStackProps<T> {
   empty?: ReactNode;
   /** Told the keys of the cards face up now, each time they change (T252). */
   onShown?: (keys: string[]) => void;
+  /** Floating only (T798): where the read items are kept (the project); the bar nudges while any item is unread. */
+  readScope?: string;
+  /** Floating only (T804): told when the open stack closes (a press held on a card goes then). */
+  onClose?: () => void;
+  /** A short line in the bar's place for its lead title, while it's given (a press dropped, T804). */
+  note?: string;
 }
 
 /** The row's cards face up with it scrolled to `o` (T252): those in the open, from the card at the left edge on, the
@@ -91,6 +99,11 @@ function useShown(onShown: ((keys: string[]) => void) | undefined) {
 const TAP_SLOP = 8;
 
 export function CardStack<T>(p: CardStackProps<T>) {
+  if (p.variant === 'floating') return <FloatingStack {...p} />;
+  return <InlineStack {...p} />;
+}
+
+function InlineStack<T>(p: CardStackProps<T>) {
   const [expanded, setExpanded] = useState(false);
   const n = p.items.length;
   const toggle = () => { setExpanded(e => !e); p.onEvent?.(expanded ? 'stacked' : 'shown all'); };
@@ -370,5 +383,210 @@ function Pile<T>({ items, getKey, renderItem, expanded, openKey, onOpen, layoutI
         );
       })}
     </motion.div>
+  );
+}
+
+// The board's floating stack (T792). A count increase pulses once, never on mount or removal. While an item in it is
+// unread (T798: not yet opened, nor the open stack's front card) the closed bar nudges every few seconds (board.css).
+// Nothing waiting (T813), the bar is gone: HIDE_AFTER with none, it slides off the screen's bottom (an emptied open
+// stack has closed by then), and an arrival slides it back up and nudges at once in place of the pulse. Empty at mount,
+// it's simply not there. The bar stays, or comes back, while it has a `note` to show (T804's dropped press).
+// The board's bottom room for it follows `data-gone` (board.css).
+export const HIDE_AFTER = 1000;
+function FloatingStack<T>(p: CardStackProps<T>) {
+  const reduce = useReducedMotion();
+  const bar = useRef<HTMLButtonElement>(null);
+  const n = p.items.length;
+  const last = useRef(n);
+  const [expanded, setExpanded] = useState(false);
+  const open = expanded && n > 0;
+  const idle = !n && !p.note;
+  const [gone, setGone] = useState(idle);
+  const [arrived, setArrived] = useState(false);
+  useLayoutEffect(() => {
+    const el = bar.current!;
+    if (!n) setExpanded(false);
+    if (n > last.current || !n) {
+      el.classList.remove('fy-pulse');
+      if (n && gone) {
+        setGone(false);
+        setArrived(true);
+      } else if (n) {
+        setArrived(false);
+        void el.offsetWidth;
+        el.classList.add('fy-pulse');
+      }
+    }
+    last.current = n;
+  }, [n]);
+  useLayoutEffect(() => { if (!idle) setGone(false); }, [idle]);
+  useEffect(() => {
+    if (!idle || gone) return;
+    const t = setTimeout(() => { setGone(true); setArrived(false); }, HIDE_AFTER);
+    return () => clearTimeout(t);
+  }, [idle, gone]);
+  const deck = useRef<HTMLDivElement>(null);
+  const [current, setCurrent] = useState('');
+  // unread first (T805); open, the order it opened with holds (`held`), so reading a card never moves it under the finger,
+  // and so do its amber edges (`marked`, the unread as it opened): the front card is read as it shows, and its edge stays
+  const [held, setHeld] = useState<string[]>([]);
+  const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
+  const raw = p.items.map(p.getKey);
+  const active = open && !p.openKey;
+  const opened = open ? heldOrder(held, raw) : null;
+  const front = opened?.[Math.max(0, opened.indexOf(current))];
+  const reading = [...(p.openKey && raw.includes(p.openKey) ? [p.openKey] : []), ...(active && front ? [front] : [])];
+  const unreadKeys = useUnread(p.readScope, raw, reading), unread = new Set(unreadKeys);
+  const keys = opened ?? unreadFirst(raw, unreadKeys);
+  const items = keys.map(k => p.items[raw.indexOf(k)]!);
+  // the front card answered and gone (T804): the one after it comes to the front, not the first
+  const was = useRef<string[]>([]);
+  const index = keys.includes(current) ? keys.indexOf(current) : Math.max(0, keys.indexOf(afterGone(was.current, current, keys) ?? ''));
+  const top = keys[index];
+  useEffect(() => { was.current = keys; if (open && top && top !== current) setCurrent(top); });
+  const shown = useShown(p.onShown);
+  useEffect(() => { shown(active && top ? [top] : []); }, [active, top]);
+  useLayoutEffect(() => {
+    if (!active) return;
+    deck.current?.focus({ preventScroll: true });
+  }, [active, top]);
+  // a card's button pressed and gone with the press (T804: its answers give way to Undo, and Undo to them): the deck
+  // keeps the focus, so the keys still work
+  useLayoutEffect(() => {
+    if (active && (!document.activeElement || document.activeElement === document.body)) deck.current?.focus({ preventScroll: true });
+  });
+  const close = () => {
+    setExpanded(false);
+    p.onClose?.();
+    bar.current?.focus({ preventScroll: true });
+  };
+  const [move, setMove] = useState({ away: '', rising: '' });
+  const step = (delta: number) => {
+    if (!active || n < 2) return;
+    const next = keys[(index + delta + n) % n]!;
+    if (!reduce) setMove({ away: delta > 0 ? top! : '', rising: delta < 0 ? next : '' });
+    setCurrent(next);
+  };
+
+  // One wheel gesture per notch or trackpad burst. The sheet absorbs the wheel over the scrim too.
+  const layer = useRef<HTMLElement>(null);
+  const wheel = useRef({ at: -Infinity, sum: 0 });
+  useEffect(() => {
+    if (!active) return;
+    const el = layer.current!;
+    const turn = (e: WheelEvent) => {
+      if (e.ctrlKey) return;
+      e.preventDefault();
+      const w = wheel.current;
+      if (e.timeStamp - w.at > 150) w.sum = 0;
+      w.at = e.timeStamp;
+      if (Number.isNaN(w.sum)) return;
+      w.sum += e.deltaY * (e.deltaMode ? 40 : 1);
+      if (Math.abs(w.sum) >= 40) { step(Math.sign(w.sum)); w.sum = NaN; }
+    };
+    el.addEventListener('wheel', turn, { passive: false });
+    return () => el.removeEventListener('wheel', turn);
+  }, [active, index, keys.join('\n')]);
+
+  const drag = useRef<{ id: number; y: number; start: number; at: number; card: HTMLElement } | null>(null);
+  const moved = useRef(false);
+  const release = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d || e.pointerId !== d.id) return;
+    drag.current = null;
+    d.card.style.transform = '';
+    d.card.style.opacity = '';
+    d.card.removeAttribute('data-drag');
+    const dy = d.y - d.start;
+    if (moved.current && e.type === 'pointerup' && (Math.abs(dy) > Math.min(64, d.card.offsetHeight * .22)
+      || Math.abs(dy) > (e.timeStamp - d.at) * .5)) step(Math.sign(dy));
+  };
+  const lead = n ? p.titleOf?.(items[0]!) : 'Nothing waiting';
+  return (
+    <section ref={layer} data-stack="floating" className="fy-floating" data-open={open} aria-label={p.label}
+      data-gone={gone || undefined} data-arrived={arrived || undefined}
+      role={open ? 'dialog' : undefined} aria-modal={open || undefined} inert={!!p.openKey}
+      onKeyDown={e => {
+        if (!active) return;
+        if (e.key === 'Escape') close();
+        else if (e.key === 'ArrowDown') step(1);
+        else if (e.key === 'ArrowUp') step(-1);
+        else if ((e.key === 'Enter' || e.key === ' ') && e.target === deck.current) p.onOpen?.(top!);
+        else if (e.key === 'Tab') {
+          const stops = [bar.current!, deck.current!, ...deck.current!.querySelectorAll<HTMLElement>('[data-depth="0"] button')];
+          stops[(stops.indexOf(e.target as HTMLElement) + (e.shiftKey ? -1 : 1) + stops.length) % stops.length]!.focus();
+        } else return;
+        e.preventDefault();
+      }}>
+      <div className="fy-scrim" onClick={close} aria-hidden />
+      <button type="button" ref={bar} className="fy-bar" aria-expanded={open} disabled={!n} data-empty={!n} data-unread={unread.size > 0}
+        onAnimationEnd={e => { if (e.animationName === 'fy-pulse') e.currentTarget.classList.remove('fy-pulse'); }}
+        onClick={() => {
+          if (open) return close();
+          setHeld(keys);
+          setMarked(unread);
+          setArrived(false); // the nudge's own 1.2 s delay again from here (T813)
+          setCurrent(keys[0] ?? '');
+          setExpanded(true);
+        }}>
+        <span className="fy-bar-glyph">{p.icon}</span>
+        <span className="fy-bar-word">{p.label}</span>
+        <span className="fy-bar-n">{n}</span>
+        {/* T814: folded away at rest; a hover, keyboard focus, a note or the open stack unfolds it (board.css) */}
+        <span className="fy-bar-more"><span className="fy-bar-in">
+          {p.note ? <span className="fy-bar-lead" role="status" data-stack-note>{p.note}</span> : <span className="fy-bar-lead">{lead}</span>}
+          <span className="fy-bar-up" aria-hidden>⌃</span>
+        </span></span>
+      </button>
+      <div ref={deck} className="fy-deck" inert={!open} tabIndex={0} role="group"
+        aria-label="Up and down arrows change cards. Enter opens the front card."
+        onPointerMove={e => {
+          const d = drag.current;
+          if (!d || e.pointerId !== d.id) return;
+          const dy = e.clientY - d.start;
+          if (!moved.current && Math.abs(dy) < TAP_SLOP) return;
+          moved.current = true;
+          d.y = e.clientY;
+          d.card.setPointerCapture(e.pointerId);
+          d.card.setAttribute('data-drag', '');
+          d.card.style.transform = `translateY(${dy > 0 ? dy : dy * .3}px)`;
+          d.card.style.opacity = String(1 - Math.min(1, Math.max(0, dy / d.card.offsetHeight)) * .5);
+        }}
+        onPointerUp={release} onPointerCancel={release}>
+        <span className="sr-only" aria-live="polite">{active && `${index + 1} of ${n}. ${p.titleOf?.(items[index]!)}`}</span>
+        {items.map((item, i) => {
+          const key = keys[i]!, depth = (i - index + n) % n;
+          return (
+            <div key={key} data-depth={depth} data-unread={marked.has(key) || (unread.has(key) && !held.includes(key)) || undefined} aria-hidden={depth !== 0} hidden={depth > 4 && key !== move.away}
+              className={'fy-deck-card' + (key === move.away ? ' fy-away' : key === move.rising ? ' fy-rise' : '')}
+              onAnimationEnd={e => { if (e.target === e.currentTarget) setMove({ away: '', rising: '' }); }}
+              style={{ '--d': Math.min(depth, 4), zIndex: n - depth, opacity: depth > 4 ? 0 : 1 } as React.CSSProperties}
+              onPointerDown={e => {
+                moved.current = false;
+                if (!depth && n > 1 && e.isPrimary && e.button === 0) {
+                  drag.current = { id: e.pointerId, start: e.clientY, y: e.clientY, at: e.timeStamp, card: e.currentTarget };
+                }
+              }}
+              onClickCapture={e => {
+                // a swipe or drag through the stack never presses a card's button (T804)
+                if (moved.current && e.detail) { e.stopPropagation(); e.preventDefault(); }
+              }}
+              onClick={e => {
+                if (moved.current && e.detail) return;
+                if (depth) step(depth);
+                else p.onOpen?.(key);
+              }}>
+              {p.openKey !== key && <motion.div data-stack-card={key} inert={depth !== 0}
+                layoutId={open && !depth ? p.layoutId?.(key) : undefined} transition={motionFor('collapse', reduce)}
+                onClickCapture={e => {
+                  if ((e.target as Element).closest('[data-idea]')) close();
+                }}>
+                {p.renderItem(item)}
+              </motion.div>}
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }

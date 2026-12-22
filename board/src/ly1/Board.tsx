@@ -1,8 +1,8 @@
 // The board (specs/BOARD.md). Its shape (T506 step two, the shell in shape/Shape.tsx): one 52 px bar (the mark, the
-// project, Idea / Project / Metrics, quiet environment links, the bell, the theme), Your work along the top (a CardStack:
+// project, Idea / Project / Metrics, quiet environment links, the bell, the theme), For you floating at the bottom left (a CardStack:
 // Decide, Look, Run, alarms, answers), then the Ideas list beside the idea's chat and track (Idea) or the kanban's
 // Queued, In progress, In review and Done (Project). This file builds what the shape's panes take from it: the stack,
-// the dialogs, Queued's cards and drag, the members, and the openers. The phone: the bar, the stack as a pile, the view
+// the dialogs, Queued's cards and drag, the members, and the openers. The phone: the bar, the same stack, the view
 // switch and levain's ColumnStrip; nothing drags there (T118). All actions go through the board's model
 // (core/board/actions.mjs).
 import { motion as motionFor } from '@levain/tokens';
@@ -12,11 +12,14 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { Clock, Moon, Sun } from 'lucide-react';
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { BoardAction, BoardQuestion, BoardState, IdeaOpen, Live, Todo, WorkerHarness } from '../../../core/types';
-import { DEMO, type Board as BoardApi } from '../api';
-import { reloadIfReady } from '../update';
+import { DEMO, project, told, type Board as BoardApi } from '../api';
+import { hasDraft, reloadIfReady } from '../update';
+import { useHold } from '../stack/hold';
+import { droppedLine, stillWaiting, waitingCheck } from '../stack/waiting';
+import { StackPressContext, type StackPress } from './stackPress';
 import { useOpenRequests } from '../notifications';
 import { DoneLineDialog, lineKey } from '../DoneLine';
-import { GoneNote, slotIdea, type Slot } from '../items';
+import { failedText, GoneNote, slotIdea, type Slot } from '../items';
 import { held as heldOpen, ideaGone, ticketGone } from '../gone';
 import { tag, useBoardModel } from '../model';
 import type { Run } from '../../../core/types';
@@ -26,7 +29,7 @@ import { slotIds, useViewed } from '../viewed';
 import { olderThan, secondsSince } from '../time';
 import './board.css';
 import { PM_WATCH, WatchPanel } from './WatchPanel';
-import { AgentDetails, agentOf, agentStatus, agentWord, AlarmFace, categoryMarker as categoryMarkerOf, WaitBox, AnswerFace, Logo, rank, SlotFace, TheirFace, TicketFace, ticketNumber, type Agent } from './faces';
+import { AgentDetails, agentOf, agentStatus, agentWord, AlarmCard, categoryMarker as categoryMarkerOf, WaitBox, AnswerFace, Logo, rank, SlotFace, TheirFace, TicketFace, ticketNumber, type Agent } from './faces';
 import { StatusIcon, StatusLabel } from './status';
 import { QueuedSections } from './columns';
 import { Switcher } from './Switcher';
@@ -48,6 +51,8 @@ import { CardChat, type CardAct, type ChatBrief, type Filed } from './CardChat';
 import { QuestionThread } from './QuestionThread';
 import { lastOf } from '../apply.mjs';
 import { PmStrip } from './PmLog';
+import { PmPanel } from './PmPanel';
+import type { FlowPm } from '../flow/PmStop';
 import { RestartConfirm } from './RestartPm';
 import { PmContextBar } from './context';
 import { SilenceActions } from './SilenceActions';
@@ -81,6 +86,9 @@ export function useNarrow() {
   }, []);
   return narrow;
 }
+
+/** How long a press on a For you card waits, with Undo, before it goes (T804: about 5 s). */
+const HOLD_MS = 5000;
 
 export interface BoardProps {
   board: BoardApi; state: BoardState; live: Live | null
@@ -195,6 +203,9 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   type Work = { key: string; it?: Slot; alarm?: Run; answer?: BoardQuestion };
   // the PM's context warning (T47) shows the context as a bar: the live reading when there is one, else the one it was raised at
   const pm = pmOf(state, live);
+  // T808: the PM's stop on the Flow map (flow/PmStop.tsx) opens the PM's strip in a panel of its own (PmPanel.tsx)
+  const [pmOpen, setPmOpen] = useState(false);
+  const pmStopRef = useRef<SVGGElement>(null);
   const contextOf = (r: Run) => (r.id === 'W-pm-context' ? pm?.tokens ?? r.context ?? null : null);
   // an alarm opens in its own plain dialog (D239: a tap on any card opens it); it keeps the last one shown while it closes
   const [openAlarm, setOpenAlarm] = useState<string | null>(null);
@@ -225,12 +236,10 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const askedWork = asked ? work.find(w => w.alarm?.id === asked || w.it?.id === asked || (w.it?.kind === 'pair' && w.it.decide.id === asked)) : undefined;
   const askedFor: AskedFor | undefined = !asked ? undefined
     : agents.some(a => a.who === asked) ? { view: 'project', go: () => setOpenAgent(asked) }
-    : askedWork ? { ...workTarget(askedWork.it), go: () => (askedWork.alarm ? setOpenAlarm(askedWork.key) : m.setOpen(askedWork.key)) }
+    : askedWork ? { ...workTarget(askedWork.it), go: () => openWork(askedWork.key) }
     : (state.ideas ?? []).some(i => i.id === asked) ? { idea: asked, go: () => {} } : undefined;
   // every stack card is one compact size (D241), so the piles read evenly; a tap opens the rest in its dialog
-  const workCard = (w: Work) => (w.it ? <SlotFace s={w.it} /> : w.answer ? <AnswerFace q={w.answer} /> : (
-    <div className="card compact" style={{ animation: 'none' }}><AlarmFace r={w.alarm!} context={contextOf(w.alarm!)} /></div>
-  ));
+  const workCard = (w: Work) => (w.it ? <SlotFace s={w.it} /> : w.answer ? <AnswerFace q={w.answer} /> : <AlarmCard r={w.alarm!} context={contextOf(w.alarm!)} />);
   // the stack's head carries its glyph: the dot ring, amber when an item in it blocks running work
   const stackIcon = <StatusIcon status={m.items.some(it => it.kind === 'decide' && !!it.d.blocks) ? 'stack-blocks' : 'stack'} decorative />;
   const stale = !state.work.updated || olderThan(state.work.updated, 0.25);
@@ -265,20 +274,91 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     const it = m.slots.find(x => x.id === k);
     if (it) { debugLog(`${k} viewed`); board.view(slotIds(it)); }
   }, state.project.name);
-  const openWork = (k: string) => { if (k.startsWith('alarm-')) setOpenAlarm(k); else if (k.startsWith('answer-')) setOpenAnswer(k.slice(7)); else m.setOpen(k); };
+  // opening a full card while a press waits: its own card's press is withdrawn (the full card answers it now), another
+  // card's goes at once; either way nothing is answered twice (there, then by the held press)
+  // (every opener of a For you item comes through here: the stack, a notification's tap, a card's link)
+  const openWork = (k: string) => {
+    const mine = hold.withdraw(k);
+    void hold.flush();
+    if (k.startsWith('alarm-')) setOpenAlarm(k); else if (k.startsWith('answer-')) setOpenAnswer(k.slice(7)); else m.setOpen(k);
+    // the withdrawn press is said on the full card (after the open, which forgets the last card's line)
+    if (mine) m.setFailed({ key: k, label: mine.label, why: '', withdrawn: true });
+  };
+  // answering from a For you card (T804, T806): a press waits 5 s in the page with Undo (stack/hold.ts), then goes
+  // through the full card's own action (told: keepalive when the page is going); one that didn't go opens the full card
+  // with the reason. The full card opens at once instead for what can't stand alone: Needs work (it needs words), words
+  // or images kept for the item (they'd go with it), a pair, and a look whose full card hasn't been opened yet
+  const hold = useHold(HOLD_MS);
+  const [lookedAt] = useState(() => new Set<string>());
+  if (workOpen) lookedAt.add(workOpen);
+  // a held press whose card left For you meanwhile (answered or cleared on another screen) is dropped, never sent over
+  // that answer; the bar says so a moment. Its own board only: one switched away from still goes, to its own project
+  const heldOn = useRef('');
+  const [dropped, setDropped] = useState<string | null>(null);
+  const workKeys = work.map(w => w.key).join('\n');
+  useEffect(() => {
+    const p = hold.pending;
+    if (!p || heldOn.current !== state.project.name || work.some(w => w.key === p.key)) return;
+    hold.undo();
+    setDropped(droppedLine(p.key, p.label, stillWaiting(state, p.key)));
+  }, [workKeys, hold.pending, state.project.name]); // eslint-disable-line react-hooks/exhaustive-deps -- `work` by its keys
+  useEffect(() => {
+    if (!dropped) return;
+    const t = setTimeout(() => setDropped(null), 8000);
+    return () => clearTimeout(t);
+  }, [dropped]);
+  const holdPress = (key: string, label: string, run: () => unknown, at = project()) => {
+    heldOn.current = state.project.name;
+    // one that didn't go opens its full card, on its own board only; after a switch the bar says it, naming that board
+    const failed = (error?: string) => {
+      const why = error ? error.replace(/[.\s]+$/, '') + '.' : 'The board couldn’t be reached.';
+      if (project() !== at) return setDropped(`“${label}” not sent${at && ` in ${at}`}: ${why}`);
+      m.setFailed({ key, label, why });
+      if (key.startsWith('answer-')) setOpenAnswer(key.slice(7));
+      else if (key.startsWith('alarm-')) setOpenAlarm(key);
+    };
+    // this page may not have heard of an answer from another screen (its socket quiet, or that answer only just in), and
+    // the server takes the later one: the board is asked again just before the press goes. The preview has no server
+    const check = DEMO ? undefined : waitingCheck(key, () => board.fresh(at),
+      () => setDropped(droppedLine(key, label) + (project() !== at && at ? ` in ${at}` : '')), () => failed());
+    hold.hold(key, label, away => told(run, away, at).then(r => { if (!r.ok) failed(r.error); return r.ok; }), undefined, check);
+  };
+  const answerActs = (q: BoardQuestion, key = 'answer-' + q.id) => (
+    <QuestionActions q={q} idea={ideaOf(q.idea)} task={ideaOf(q.task)} study={ideaOf(q.study)} onOpenIdea={openIdea}
+      archive={() => holdPress(key, 'Archive', () => m.archive(q.id))}
+      unarchive={() => holdPress(key, 'Unarchive', () => m.unarchive(q.id))}
+      dismiss={() => holdPress(key, 'Dismiss', () => m.dismissQuestion(q.id))}
+      makeIdea={o => holdPress(key, o ?? 'Save for later', () => m.makeIdea(q.id, q.id, o))}
+      makeTask={o => holdPress(key, o ?? 'Make a task', () => m.makeTask(q.id, q.id, o))}
+      makeStudy={o => holdPress(key, o ?? 'Make a study', () => m.makeStudy(q.id, q.id, o))}
+      respond={async text => { holdPress(key, text, () => m.respond(q.id, text)); return true; }}
+      reply={() => openWork(key)} />
+  );
   const stack = (
     <PickIdea of={k => workTarget(m.slots.find(x => x.id === k)).idea}>
-      {pick => (
-        <CardStack label="Your work" icon={stackIcon} variant={narrow ? 'pile' : 'row'} items={work} getKey={w => w.key} renderItem={workCard}
-          openKey={workOpen} layoutId={k => morphId(k)} onOpen={k => { pick(k); openWork(k); }}
-          cardWidth={340} onEvent={debugLog} onShown={setFaceUp} />
-      )}
+      {pick => {
+        const open = (k: string) => { pick(k); openWork(k); };
+        const press: StackPress = {
+          pending: hold.pending, undo: hold.undo, answerActions: q => answerActs(q), alarmActions: r => alarmActs(r, 'alarm-' + r.id),
+          press: (key, it, c, alone) => {
+            if (c.answer === null || !alone || hasDraft(state.project.name, it.id) || (it.kind === 'look' && !lookedAt.has(key))) return open(key);
+            const sends = c.answer;
+            holdPress(key, c.letter ? `${c.letter}. ${c.label}` : c.label, () => m.answer(it.id, sends));
+          },
+        };
+        return (
+          <StackPressContext.Provider value={press}>
+            <CardStack label="For you" icon={stackIcon} variant="floating" key={state.project.name}
+              titleOf={w => w.it ? (w.it.kind === 'pair' ? w.it.look.title : w.it.title) : w.answer?.text ?? w.alarm?.title ?? w.alarm?.what ?? w.key} items={work} getKey={w => w.key} renderItem={workCard}
+              openKey={workOpen} layoutId={k => morphId(k)} onOpen={open}
+              onEvent={debugLog} onShown={setFaceUp} readScope={state.project.name} onClose={() => void hold.flush()} note={dropped ?? undefined} />
+          </StackPressContext.Provider>
+        );
+      }}
     </PickIdea>
   );
-  // nothing for the designer (T647): no box in the stack's place; Shape folds Your work away (workEmpty). The hidden
-  // line keeps it open, as it has something to say
   const hidden = state.queue.hidden && Object.keys(state.queue.hidden).length > 0 && (
-    <p className="type-caption text-[var(--color-text-faint)]">Hidden until the PM checks them: {Object.entries(state.queue.hidden).map(([id, why]) => `${id} (${why})`).join('; ')}</p>
+    <p className="type-caption mx-lg mt-sm text-[var(--color-text-faint)]">Hidden until the PM checks them: {Object.entries(state.queue.hidden).map(([id, why]) => `${id} (${why})`).join('; ')}</p>
   );
 
   /* ----- Project view's Queued (T540 draws the kanban; Shape.tsx, Kanban.tsx) ----- */
@@ -336,7 +416,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // a Brainstorm is an idea (T541, step 3): its link picks the idea, its chat in Idea view; an Ask opens its answer
   const openQuestion = (id: string) => {
     if (openNote) closeNote(); setOpenTicket(null);
-    if ((state.ideas ?? []).some(i => i.id === id)) setAsked(id); else setOpenAnswer(id);
+    if ((state.ideas ?? []).some(i => i.id === id)) setAsked(id); else openWork('answer-' + id);
   };
   // the card chats (T453): their briefs on the state, their actions the board's
   const chats = state.cardChats as Record<string, ChatBrief> | undefined;
@@ -392,8 +472,24 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     if (why) setForceRefused(why);
     else setOpenAlarm(null);
   };
+  /** An alarm's actions (T806: the same on its For you card, `card` its key there, with Dismiss held like an answer):
+   *  Silence, Restart anyway for the PM stuck at a prompt, Dismiss. */
+  const alarmActs = (r: Run, card?: string) => {
+    const stuck = r.id === 'W-pm-prompt' && pm?.stuck ? pm.stuck : undefined;
+    return <>
+      {r.auto !== 'pm-guard' && <SilenceActions key={'Alarm:' + r.id} k={'Alarm:' + r.id} until={state.silences?.['Alarm:' + r.id]} silence={board.silence} />}
+      {(r.auto === 'suite' || r.dismiss !== false || stuck) && (
+        <div className="flex flex-wrap gap-3xs" data-dialog-actions>
+          {/* the PM stuck at a prompt (T171's alarm, T172): Restart anyway, after the same confirmation as the vitals'; from
+              the card its dialog opens under the confirmation, so a refusal has somewhere to say why */}
+          {stuck && <Button size="sm" variant="danger" onClick={() => { if (card) openWork(card); setForceRefused(''); setForcing(true); }}>Restart anyway</Button>}
+          {r.dismiss !== false && <Button size="sm" variant="outline" onClick={card ? () => holdPress(card, 'Dismiss', () => m.dismiss(r.id)) : () => { setOpenAlarm(null); void m.dismiss(r.id); }}>Dismiss</Button>}
+        </div>
+      )}
+    </>;
+  };
   const alarmDialog = shownAlarm && (
-    <StatusCardDialog id={'alarm-' + shownAlarm.id} open={alarmHeld.open} onClose={() => setOpenAlarm(null)}
+    <StatusCardDialog id={'alarm-' + shownAlarm.id} open={alarmHeld.open} onClose={() => { if (m.failed?.key.startsWith('alarm-')) m.setFailed(null); setOpenAlarm(null); }}
       number={shownAlarm.id} kind={{ label: shownAlarm.tone === 'warning' ? <StatusLabel status="warning" /> : <StatusLabel status="blocked">Needs you</StatusLabel> }} title={shownAlarm.title ?? shownAlarm.what}>
       {/* an alarm's words carry long unbroken paths (the red card's log): they wrap, never run past the edge (T156) */}
       <DialogBody className="space-y-sm [overflow-wrap:anywhere]">
@@ -406,15 +502,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       {forceRefused && shownAlarm.id === 'W-pm-prompt' && <p className="type-body-sm text-[var(--color-text-secondary)]" data-force-refused>Can't restart: {forceRefused}</p>}
       </DialogBody>
       {alarmHeld.gone && <div data-dialog-actions><GoneNote why="This has cleared." /></div>}
-      {!alarmHeld.gone && shownAlarm.auto !== 'pm-guard' && <SilenceActions key={'Alarm:' + shownAlarm.id} k={'Alarm:' + shownAlarm.id} until={state.silences?.['Alarm:' + shownAlarm.id]} silence={board.silence} />}
-      {!alarmHeld.gone && (shownAlarm.auto === 'suite' || shownAlarm.dismiss !== false || stuckAlarm) && (
-        <div className="flex flex-wrap gap-3xs" data-dialog-actions>
-          {/* the PM stuck at a prompt (T171's alarm, T172): Restart anyway, after the same confirmation as the vitals' */}
-          {stuckAlarm && <Button size="sm" variant="danger" onClick={() => { setForceRefused(''); setForcing(true); }}>Restart anyway</Button>}
-          {/* Main is red (T156): Rerun runs the suite again as the designer (its words say Rerunning); off while a run is going */}
-          {shownAlarm.dismiss !== false && <Button size="sm" variant="outline" onClick={() => { setOpenAlarm(null); void m.dismiss(shownAlarm.id); }}>Dismiss</Button>}
-        </div>
-      )}
+      {m.failed?.key === 'alarm-' + shownAlarm.id && <p role="alert" data-answer-failed className="type-body-sm rounded-[var(--radius-md)] bg-[var(--color-surface-section)] px-xs py-2xs">{failedText(m.failed)}</p>}
+      {!alarmHeld.gone && alarmActs(shownAlarm)}
     </StatusCardDialog>
   );
   // kept out of the alarm's dialog so it stays mounted as that dialog closes on success
@@ -461,6 +550,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const closeAnswer = () => {
     const q = answerOpen;
     if (q && !q.brainstorm && !q.archived && !q.read && lastOf(q).answer) void m.markRead(q.id);
+    if (m.failed?.key.startsWith('answer-')) m.setFailed(null);
     setOpenAnswer(null);
   };
   // a question still waiting on the PM (T80): read only, the thread's chat (T230) with "Waiting for the PM", no actions
@@ -482,6 +572,9 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       <QuestionThread key={'thread-' + shownAnswer.id} q={shownAnswer} data-answer data-answer-scroll
         respond={shownAnswer.archived || shownAnswer.idea || shownAnswer.task || shownAnswer.study ? undefined : text => m.respond(shownAnswer.id, text)}
         make={{ task: (_, o) => void m.makeTask(shownAnswer.id, shownAnswer.id, o), study: (_, o) => void m.makeStudy(shownAnswer.id, shownAnswer.id, o), idea: (_, o) => void m.makeIdea(shownAnswer.id, shownAnswer.id, o) }} />
+      {m.failed?.key === 'answer-' + shownAnswer.id && <p role="alert" data-answer-failed className="type-body-sm rounded-[var(--radius-md)] bg-[var(--color-surface-section)] px-xs py-2xs">
+        {failedText(m.failed)}
+      </p>}
       <QuestionActions key={shownAnswer.id} q={shownAnswer} idea={ideaOf(shownAnswer.idea)} task={ideaOf(shownAnswer.task)} study={ideaOf(shownAnswer.study)} onOpenIdea={openIdea}
         archive={() => { setOpenAnswer(null); void m.archive(shownAnswer.id); }}
         unarchive={() => { setOpenAnswer(null); void m.unarchive(shownAnswer.id); }}
@@ -534,7 +627,16 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       // the Release dialog is the next cut's: a release already shipped has nothing to open (plain words)
       : t.kind === 'release' ? isNextRelease(state.releases?.next, t.id) : true),
   };
-  const overlays = <>{g('dialog', m.dialog, true)}{g('Review or concept', docDialog, true)}{g('Done card', doneDialog, true)}<NotOnMetrics>{g('Add', addMenu, true)}</NotOnMetrics><Asked to={askedFor} done={() => setAsked(null)} />{g('Answer', answerDialog, true)}{g('Feature', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('Watch', <WatchPanel member={watching} card={watchingCard} state={state} onClose={() => { setWatching(null); setWatchingCard(null); }} />, true)}{DEBUG && <DebugOverlay />}{narrow && <StripDebug />}</>;
+  // the PM's strip (T137): In progress's, and the PM panel's from the Flow map's stop (T808): the same props, the same controls
+  // (the panel's shows every line it's given, In progress's its newest 5)
+  const pmStripOf = (all: boolean) => (
+    <PmStrip all={all} log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses}
+      onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} onSwitchHarness={board.switchPmHarness}
+      onWatch={state.hidden?.includes(PM_WATCH) ? () => setWatching(PM_WATCH) : undefined} />
+  );
+  const pmStrip = pmStripOf(false);
+  const pmStop: FlowPm = { vitals: pm, open: pmOpen, onToggle: () => setPmOpen(o => !o), onClose: () => setPmOpen(false), stop: pmStopRef };
+  const overlays = <>{g('dialog', m.dialog, true)}{g('Review or concept', docDialog, true)}{g('Done card', doneDialog, true)}<NotOnMetrics>{g('Add', addMenu, true)}</NotOnMetrics><Asked to={askedFor} done={() => setAsked(null)} />{g('Answer', answerDialog, true)}{g('Feature', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('PM', <PmPanel open={pmOpen} onClose={() => setPmOpen(false)} narrow={narrow} opener={pmStopRef}>{pmStripOf(true)}</PmPanel>, true)}{g('Watch', <WatchPanel member={watching} card={watchingCard} state={state} onClose={() => { setWatching(null); setWatchingCard(null); }} />, true)}{DEBUG && <DebugOverlay />}{narrow && <StripDebug />}</>;
   // In progress's head carries the exceptions' marks, so they're seen from any column
   const marks = (waitingCount || blockedCount) ? <span className="marks" role="img" aria-label={`${waitingCount} waiting on you, ${blockedCount} blocked`}>{waitingCount > 0 && <StatusIcon status="you" decorative />}{blockedCount > 0 && <StatusIcon status="blocked" decorative />}</span> : null;
 
@@ -548,11 +650,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // version, In progress's gear and marks, a done card's chat, and the tappable card
   const parts: KanbanParts = {
       queued: narrow ? queuedBody : <SortableGroup onMove={m.onMove}>{queuedBody}</SortableGroup>,
-      strip: (
-        <PmStrip log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses}
-          onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} onSwitchHarness={board.switchPmHarness}
-          onWatch={state.hidden?.includes(PM_WATCH) ? () => setWatching(PM_WATCH) : undefined} />
-      ),
+      strip: pmStrip,
       agents, openAgent, setOpenAgent,
       watch: who => (state.hidden?.includes(who) ? () => setWatching(who) : undefined),
       watchCard: code => setWatchingCard(code),
@@ -561,9 +659,9 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   return (
     <KanbanPartsContext.Provider value={parts}>
       <TrackOpenContext.Provider value={trackOpen}>
-        <Shape {...{ state, m, narrow, brand, picker, bell, themeButton, overlays, wipe, heading }} notices={connectionNotices(narrow ? 'px-sm pb-2xs' : 'px-lg pt-md')}
-          stack={g('Your work', <>{stack}{hidden}</>)} workEmpty={work.length === 0 && !hidden}
-          openers={{ card: id => cardAt(id)?.go, item: id => m.setOpen(slotOf(id)?.id ?? id), thread: setOpenAnswer, release: m.openRelease, doc: setOpenDoc, task: newTask, opens: trackOpen.opens, plain: setPlain }} />
+        <Shape {...{ state, m, narrow, brand, picker, bell, themeButton, overlays, wipe, heading, pmStop }} notices={connectionNotices(narrow ? 'px-sm pb-2xs' : 'px-lg pt-md')}
+          stack={g('For you', stack)} hidden={hidden}
+          openers={{ card: id => cardAt(id)?.go, item: id => openWork(slotOf(id)?.id ?? id), thread: id => openWork('answer-' + id), release: m.openRelease, doc: setOpenDoc, task: newTask, opens: trackOpen.opens, plain: setPlain }} />
       </TrackOpenContext.Provider>
     </KanbanPartsContext.Provider>
   );

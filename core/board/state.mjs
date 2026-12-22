@@ -26,7 +26,7 @@ import { pmVitals } from "./pm.mjs";
 import { detectHarnesses, featureDefault, pmConfigOf, workerHarnessOf } from "../pm-config.mjs";
 import { pmLogFile, readPmLog } from "../pm-log.mjs";
 import { questionsFor, settleIdeas } from "./questions.mjs";
-import { bell, isViewed, pruneViewed, viewedFile } from "./actions.mjs";
+import { bell, cardRevs, isViewed, pruneViewed, viewedFile } from "./actions.mjs";
 import { poolNames, poolSize, poolSource } from "../pool.mjs";
 import { askedFor, readAsked, releasesFor, releaseWarning } from "../release.mjs";
 import { landingLine, landingProgress } from "../landing-line.mjs";
@@ -400,6 +400,8 @@ export function readState(root, { readOnly = false } = {}) {
     evals: readEvals(p.data),
     origins: originsFor(p, { queue, next, taken, work }),
     categories: categoriesOf(p, next, taken),
+    // each decide's card as this state shows it (T782 round 6): the page sends it back with the answer
+    cardRevs: cardRevs(queue.decide, { next, taken, todo }),
     at: new Date().toISOString(),
   });
 }

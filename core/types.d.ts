@@ -130,7 +130,10 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   /** answered a decide, look or run item (the answer itself is in decisions-answers.json); an empty `text` withdrew the answer.
    *  `images` (T396): the images sent with it, absolute paths (also in decisions-answer-images.json); an answer from
    *  before T396 (T382, a look's Needs work) has them in `text`, its last line "Images: <absolute paths>" */
-  | { kind: 'answer'; id: string; text: string; images?: string[]; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string }
+  | { kind: 'answer'; id: string; text: string; images?: string[]; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string;
+      /** Pressed on the open board page (T763, T782): the decide's option it is, the project, the card the decide's id
+       *  names, that card's digest as the page showed it, and whether the decide changed under the page */
+      designer?: true; option?: string; project?: string; card?: string; cardDigest?: string; decideChanged?: true }
   /** queued approved work for the PM (added to next.json); `id` is the card's number: the to-do's when it was queued from
    *  one, a New task's (T251), or a Make a task reply's (T251, with `question`) */
   | { kind: 'next'; text: string; id?: string; /** the line's images, as absolute paths, when it has any */ images?: string[]; /** the board question it was made from (T69) */ question?: string; /** worker agent chosen on the board ('agy' = Gemini, 'codex' = Codex, 'claude' = Claude) */ agent?: WorkerAgent; /** worker model chosen on the board (T408) */ model?: string; /** worker effort chosen on the board (T408) */ effort?: Effort
@@ -138,7 +141,7 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   /** pressed Start on a to-do (taken off todo.json; this line carries it) */
   | { kind: 'start'; text: string; id?: string; images?: string[]; question?: string }
   /** took a queued line off someone's queue and back onto the to-do list */
-  | { kind: 'cancel'; text: string; whose: string; id?: string }
+  | { kind: 'cancel'; text: string; whose: string; id?: string; /** the project the card came off (T782 round 4): a pick matches a cancel by project and card */ project?: string }
   /** moved a To do or Queued line up or down past `other` (the line it now sits above or below, as the board shows
    *  the list); `list` names which (lines before it was added are Queued) */
   | { kind: 'move'; text: string; other: string; how: 'up' | 'down'; whose: string; id?: string; otherId?: string; list?: 'todo' | 'queued' }
@@ -685,6 +688,9 @@ export type BoardState = {
   /** Each decide and look's origins (T73, core/board/origins.mjs): the designer's cards its codes name, by item id; an
    *  item with none is left out. Absent from a server before it. */
   origins?: Record<string, Origin[]>
+  /** The revision of each decide and the card its id names, as this state shows them, by decide id (T782,
+   *  core/pm-config.mjs shownRev); a decide naming no card on the board is left out. Absent from a server before it. */
+  cardRevs?: Record<string, string>
   /** The categories (T213, core/categories.mjs) for a card's label menu, and each Queued or In progress card's by its
    *  code (next.json and taken.json). Absent from a server before it. */
   categories?: { list: Category[]; of: Record<string, string>; /** The open taken cards (not finished or closed): only these In progress cards can change theirs. */ open?: string[] }
@@ -861,8 +867,8 @@ export type CardChatReply = { ok: true; id: string; lines: CardChatLine[]; /** T
 export type BoardAction =
   /** `images` (T396, after T382): paths UploadReply gave, up to 4, images only, on any answer but a permission prompt's;
    *  the server keeps them in decisions-answer-images.json, beside the words (never in them), and rings them */
-  | { kind: 'answer'; id: string; text: string; images?: string[]; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string }
-  | { kind: 'answers'; answers: { id: string; text: string; images?: string[] }[] }
+  | { kind: 'answer'; id: string; text: string; images?: string[]; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string; /** A decide's revision as the page showed it (T782, BoardState.cardRevs) */ rev?: string }
+  | { kind: 'answers'; answers: { id: string; text: string; images?: string[]; rev?: string }[] }
   /** `images`: paths UploadReply gave, up to 4 */
   | { kind: 'todo'; text: string; images?: string[] }
   /** A message in a card's chat (T451): up to 4,000 characters; its host answers on the card's thread. No bell */

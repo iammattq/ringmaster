@@ -1,0 +1,82 @@
+/* T794 (D-T794flow): a drag pans the map. The phone's full map keeps the page's own scroll. */
+.flow-map > svg { cursor:grab }
+.flow-map > svg:active { cursor:grabbing }
+.flow-map:not([data-level="0"]) > svg { touch-action:none }
+/* T795: the details panel's ×, one level back (Escape goes home). */
+.rm-flow .flow-panel header:has(.flow-close) { position:relative; padding-right:48px }
+.flow-close { position:absolute; top:6px; right:6px; width:36px; height:36px; display:grid; place-items:center; border-radius:6px;
+  font-size:22px; line-height:1; color:var(--muted); cursor:pointer }
+.flow-close:hover { color:var(--ink); background:color-mix(in srgb,var(--ink) 8%,transparent) }
+.flow-close:focus-visible { outline:2px solid var(--ink); outline-offset:-2px; color:var(--ink) }
+.rm-flow[data-phone] .flow-panel header:has(.flow-close) { padding-right:44px }
+/* The short phone's one-row header: the × at its end. */
+@media (max-height:320px) {
+  .rm-flow[data-phone] .flow-close { position:static; width:28px; height:28px; margin-left:auto }
+  .rm-flow[data-phone] .flow-panel header:has(.flow-close) { padding-right:8px; gap:8px }
+}
+/* T797, T801: chips take a hover, a focus or a click only where they show: a station's at Items, a train's from Items on. */
+.flow-map .ticket { pointer-events:none }
+.flow-map[data-level="1"] .ticket.parked, .flow-map:not([data-level="0"]) .train .ticket { pointer-events:auto; cursor:pointer; outline:none }
+.flow-map .ticket:focus-visible rect { stroke:var(--ink); stroke-width:1.6 }
+.flow-panel article[data-row] { outline:none }
+.flow-panel article[data-row]:focus-visible { box-shadow:inset 2px 0 0 var(--good) }
+/* the preview is the kanban card itself: no arrival rise inside the tooltip's own fade */
+.flow-peek-card > .card { animation:none }
+/* T800, T824: Ready's to Prod's versions, each with its count and its action */
+.flow-panel .flow-version, .flow-panel .flow-past { border-top:1px solid var(--color-border-subtle); padding-top:12px }
+.flow-panel .flow-version > :is(.flow-version-head,.flow-version-heading,small,[data-deploy]) { padding-inline:18px }
+.flow-panel .flow-version > [data-deploy] { padding-block:8px }
+/* the panel breaks long words anywhere: its Deployed line stays whole */
+.flow-panel [data-deploy] span { white-space:nowrap; overflow-wrap:normal }
+.flow-version-head { display:flex; align-items:center; gap:8px; min-height:32px }
+.flow-version-head h3, .flow-past h3 { font-size:15px; font-weight:600; color:var(--ink) }
+/* the head's action sits at its right edge */
+.flow-pill { margin-right:auto; font-size:11px; color:var(--muted); border:1px solid var(--color-border-subtle); border-radius:999px; padding:1px 8px }
+.flow-version-heading { font-size:13px; color:var(--ink); margin-top:2px }
+.flow-version > small { display:block; padding-bottom:8px }
+.flow-past { padding-inline:18px; padding-bottom:12px }
+.flow-past > details { margin-top:6px }
+.flow-past > details > :is(.flow-version-heading) { padding-block:4px }
+.flow-past > details article { padding-inline:0 }
+.rm-flow[data-phone] .flow-panel .flow-version > :is(.flow-version-head,.flow-version-heading,small,[data-deploy]), .rm-flow[data-phone] .flow-past { padding-inline:12px }
+/* T824: Prod's release notes, then the cards they came from */
+.flow-notes { padding:4px 18px 14px; font-size:13px; color:var(--ink) }
+.flow-notes .md { font-size:13px; line-height:1.45 }
+.flow-notes a { display:inline-block; margin-top:10px; color:var(--color-text-link) }
+.flow-shipped { padding:0 18px 12px }
+.flow-shipped article { padding-inline:0 }
+.rm-flow[data-phone] .flow-notes { padding-inline:12px }
+.rm-flow[data-phone] .flow-shipped { padding-inline:12px }
+/* T802: a station's chips fade with its node off the visible map, and take no hover or click while gone */
+.flow-map .stop .chips { transition:opacity 200ms ease, visibility 0s }
+/* hidden after the fade: out of the tab order too */
+.flow-map .stop[data-off] .chips { opacity:0; visibility:hidden; transition:opacity 200ms ease, visibility 0s 200ms }
+.flow-map .stop[data-off] .chips .ticket.parked { pointer-events:none }
+@media (prefers-reduced-motion:reduce) { .flow-map .stop .chips { transition:none } }
+/* T807: the details panel ends with the visible map and scrolls inside itself; its header and × stay put */
+.rm-flow .flow-panel { display:flex; flex-direction:column; max-height:max(160px, calc(var(--panel-bottom,100vh) - var(--panel-top,16px) - 8px)); overflow:hidden; align-self:start }
+.rm-flow .flow-panel > header { flex:none }
+.flow-panel-body { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; border-top:1px solid var(--color-border-subtle) }
+.flow-panel-body > :first-child { border-top:0 }
+.flow-panel-body > p { padding:12px 18px }
+.rm-flow[data-phone] .flow-panel-body > p { padding:10px 12px }
+@media (max-height:320px) {
+  .rm-flow[data-phone] .flow-panel { max-height:max(80px, calc(var(--panel-bottom,100vh) - var(--panel-top,12px) + 2px)) }
+}
+/* T815: Review's, PR checks' and Landing CI's cards, each at rest on its lane: a car at Overview, its chip from Items on.
+   One off the visible map fades, its lane's place its own (camera.ts cull). */
+.flow-map .lane-chip { transition:transform 200ms ease, opacity 200ms ease, visibility 0s }
+.flow-map .lane-chip[data-off] { opacity:0; visibility:hidden; transition:transform 200ms ease, opacity 200ms ease, visibility 0s 200ms }
+.flow-map .lane-chip .ticket.parked { opacity:var(--items,0) }
+.flow-map:not([data-level="0"]) .lane-chip .ticket { pointer-events:auto; cursor:pointer; outline:none }
+/* a lane moves to its next place with its chip (Safari has no `d` transition: at once) */
+.flow-map .lane { transition:d 200ms ease }
+.flow-map .lane[data-dense] { stroke-width:calc(5px * var(--thin,1)) }
+.flow-map .lanes[data-dense] .car { height:10px; y:-5px; stroke-width:2 }
+/* the cards past a station's lanes, counted beside them */
+.rm-flow .flow-map .stop .more { fill:var(--muted); font-size:10px; font-weight:400; letter-spacing:0; opacity:var(--items,0) }
+/* who has a card, over its chip: from about 1.5 times the full map's zoom, never on the full map */
+.flow-map .ticket .who { opacity:clamp(0, (var(--items,0) - .59) * 4, 1) }
+.flow-map .ticket .who rect { fill:var(--ground); stroke:none }
+.rm-flow .flow-map .ticket .who > text { fill:var(--muted); font-size:6px; font-weight:400; letter-spacing:0 }
+@media (prefers-reduced-motion:reduce) { .flow-map .lane, .flow-map .lane-chip, .flow-map .lane-chip[data-off] { transition:none } }

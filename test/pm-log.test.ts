@@ -1,4 +1,4 @@
-// T137: the PM's log, the strip at the top of In progress. The helper (core/pm-log.mjs): newest first, at most 5, a line
+// T137: the PM's log, the strip at the top of In progress. The helper (core/pm-log.mjs): newest first, at most 30 (D-T808log), a line
 // set again replaces its older copy, a status line's kind read from its words. And each command that already runs adds
 // its line with its own kind (status: the PM's now; merge: merged; reply --back: back; next take: started; ask:
 // waiting; release tagged: released), run as the CLI runs them against a scratch project and its git repo.
@@ -55,11 +55,19 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe("the helper", () => {
   const at = (n: number) => `2026-11-24T12:0${n}:00.000Z`;
-  it("adds newest first and keeps at most 5", () => {
+  it("adds newest first and keeps at most 30 (D-T808log: the PM's panel shows them all)", () => {
     let l: unknown[] = [];
-    for (let i = 1; i <= 7; i++) l = addPmLine(l, `line ${i}`, "other", at(i));
-    expect(PM_LOG_MAX).toBe(5);
-    expect(l.map((x: any) => x.text)).toEqual(["line 7", "line 6", "line 5", "line 4", "line 3"]);
+    for (let i = 1; i <= 32; i++) l = addPmLine(l, `line ${i}`, "other", `2026-11-24T12:${String(i).padStart(2, "0")}:00.000Z`);
+    expect(PM_LOG_MAX).toBe(30);
+    expect(l).toHaveLength(30);
+    expect((l[0] as any).text).toBe("line 32");
+    expect((l[29] as any).text).toBe("line 3");
+  });
+  it("reads at most 30", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pm-log-"));
+    const lines = Array.from({ length: 34 }, (_, i) => ({ at: at(1), text: `l${i}`, kind: "other" }));
+    fs.writeFileSync(dir + "/log.json", JSON.stringify(lines));
+    expect(readPmLog(dir + "/log.json").map(l => l.text)).toEqual(lines.slice(0, 30).map(l => l.text));
   });
   it("a line set again replaces its older copy (whitespace and case aside), on top with its new time", () => {
     let l = addPmLine([], "Reviewing T5", "reviewing", at(1));

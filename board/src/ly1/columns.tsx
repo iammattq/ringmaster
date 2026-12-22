@@ -55,22 +55,6 @@ export function Column({ title, glyph, count, pool, you, marks, action, hideCoun
 }
 
 /**
- * The column container's surface and inner padding (D245), as levain's Column draws them on its section and its body
- * (patterns/Column.tsx): its corners, its quiet fill, the room above its head and round its cards. levain doesn't export
- * them (GAPS), so they're copied here; test/board-work-container.test.ts holds them to levain's.
- */
-export const COLUMN_BOX = 'rounded-[calc(var(--radius-lg)+0.25rem)] pt-2xs bg-[var(--color-border-subtle)] dark:bg-[var(--color-surface-section)]';
-export const COLUMN_PAD = 'px-xs pb-xs';
-
-/**
- * Your work's container (T135): the columns' container (D245) round the stack, its head ("Your work N", its glyph, Show
- * all), its cards and its empty box. Its head lines up with the cards' edge as the columns' do (board.css).
- */
-export function WorkBox({ children }: { children: ReactNode }) {
-  return <div data-work-box="" className={'min-w-0 text-[var(--color-text-default)] ' + COLUMN_BOX}><div className={'space-y-2xs ' + COLUMN_PAD}>{children}</div></div>;
-}
-
-/**
  * A column's pill on the phone (T109, for levain's ColumnStrip; T141: Ideas' is lucide's lightbulb, as the head's now, T145; the cards keep
  * the dashed ring, D250): its glyph and its count, no words; In progress keeps
  * "3 / 8" (T137: no + PM) and the exceptions' marks (a space before them, so the name doesn't run "8 workers1 waiting"). The words are in its name, "Queued, 7" (visually hidden), and on

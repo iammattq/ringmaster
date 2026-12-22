@@ -224,3 +224,40 @@ describe("useReloadOnUpdate: a new version arriving on a page in view and being 
     } finally { vi.useRealTimers(); }
   });
 });
+
+describe("the card revision an answer carries (T782 round 6)", () => {
+  type M = Model & { answer: (id: string, text: string) => unknown; answerAll: (l: { id: string; text: string }[]) => unknown };
+  const probe = async () => {
+    const { useBoardModel } = await import("../board/src/model");
+    const sent: Record<string, unknown>[] = [];
+    let m: M | null = null;
+    const Probe = ({ s }: { s: never }) => { m = useBoardModel({ act: async (a: Record<string, unknown>) => { sent.push(a); return true; } } as never, s, null) as never; return null; };
+    const root = createRoot(doc.createElement("div") as never);
+    return { sent, now: () => m!, show: async (s: never) => { await act(async () => root.render(h(Probe, { s }))); } };
+  };
+  it("is the one shown when the dialog opened, though the card changes under it; reopened, the new one", async () => {
+    const { sent, now, show } = await probe();
+    await show(board({ decide: [decide("D-T1w")] }, { cardRevs: { "D-T1w": "old" } }));
+    await act(async () => now().setOpen("D-T1w"));
+    await show(board({ decide: [decide("D-T1w")] }, { cardRevs: { "D-T1w": "new" } }));
+    await act(async () => { now().answer("D-T1w", "Merge"); });
+    expect(sent.at(-1)).toEqual({ kind: "answer", id: "D-T1w", text: "Merge", rev: "old" });
+    await act(async () => now().setOpen(null));
+    await act(async () => now().setOpen("D-T1w"));
+    await act(async () => { now().answer("D-T1w", "Merge"); });
+    expect(sent.at(-1)).toMatchObject({ rev: "new" });
+  });
+  it("goes with a pair's decide, not its look; an older server's state sends none", async () => {
+    const { sent, now, show } = await probe();
+    const pair = { decide: [decide("D-T1w")], look: [look("L1", "D-T1w")] };
+    await show(board(pair, { cardRevs: { "D-T1w": "old" } }));
+    await act(async () => now().setOpen("L1"));
+    await show(board(pair, { cardRevs: { "D-T1w": "new" } }));
+    await act(async () => { now().answerAll([{ id: "L1", text: "Good" }, { id: "D-T1w", text: "Merge" }]); });
+    expect(sent.at(-1)).toEqual({ kind: "answers", answers: [{ id: "L1", text: "Good" }, { id: "D-T1w", text: "Merge", rev: "old" }] });
+    await act(async () => now().setOpen(null));
+    await show(board(pair));
+    await act(async () => { now().answer("D-T1w", "Merge"); });
+    expect(sent.at(-1)).toEqual({ kind: "answer", id: "D-T1w", text: "Merge" });
+  });
+});

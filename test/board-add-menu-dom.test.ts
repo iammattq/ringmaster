@@ -99,7 +99,7 @@ describe("the board's + window in a DOM (T482)", () => {
     expect(panel().textContent).toContain("It goes straight to Queued, for the PM to brief.");
     await tab("Ask");
     expect(shown()).toEqual(["question"]);
-    expect(panel().textContent).toContain("Answered in Your work");
+    expect(panel().textContent).toContain("Answered in For you");
   });
 
   it("the tab last used opens next time, per project", async () => {

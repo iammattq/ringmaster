@@ -294,6 +294,7 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', children }: {
       if (!f) return;
       f.style.transform = `translate3d(${r.left}px, 0, 0)`;
       f.style.width = `${r.width}px`;
+      root.style.setProperty('--rm-chat-height', `${f.offsetHeight}px`);
       el.style.setProperty('--chat-foot-h', `${f.offsetHeight}px`);
       // the first time this idea's chat is the column in view: the page lands on the thread's newest
       if (here.current && !landed.current) {
@@ -316,7 +317,7 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', children }: {
     ro?.observe(strip); ro?.observe(el); if (pills) ro?.observe(pills);
     const mo = body && typeof MutationObserver !== 'undefined' ? new MutationObserver(place) : null;
     if (body) mo?.observe(body, { attributes: true, attributeFilter: ['style'] });
-    return () => { if (column) column.style.minHeight = ''; settled.current(); stop(); ro?.disconnect(); mo?.disconnect(); strip.removeEventListener('scroll', place); window.removeEventListener('resize', place); root.removeAttribute('data-chat-in-view'); };
+    return () => { if (column) column.style.minHeight = ''; settled.current(); stop(); ro?.disconnect(); mo?.disconnect(); strip.removeEventListener('scroll', place); window.removeEventListener('resize', place); root.removeAttribute('data-chat-in-view'); root.style.removeProperty('--rm-chat-height'); };
   }, [phone, swap]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // phone: the page follows a new message only from the thread's end, while Chat is the column in view. The end is

@@ -2,17 +2,17 @@
 // T537 is the shell: the bar's tabs (Board and Metrics, T653; T634 had left Metrics alone there), the grid, the wipe between the views, the Ideas list
 // (IdeasList.tsx) and the phone's switch and columns. The panes' insides are S3 (chat), S4 (track), S5 (kanban).
 //
-// Desktop: the bar (Board | Metrics), Your work, the switch Features | Project (T634: the phone's, in a row of its own), then one grid:
+// Desktop: the bar (Board | Metrics), the switch Features | Project (T634: the phone's, in a row of its own), then one grid:
 // the Ideas list (Features view alone, its width the designer's: IdeasEdge, ideaColumns.tsx) and beside it the idea's
 // chat and its track, or the kanban at the full width (Project). In Idea view the panes share one height, measured: the
-// window less the bar, Your work and the paddings (--rm-pane-h, shell.css); the chat scrolls inside itself.
-// Phone: the bar as today's (menu, project, usage, bell; Board and Metrics are rows in the menu), Your work's pile, then the
+// window less the header, switch and paddings (--rm-pane-h, shell.css); the chat scrolls inside itself.
+// Phone: the bar as today's (menu, project, usage, bell; Board and Metrics are rows in the menu), then the
 // switch Idea | Project (levain's SegmentedControl) right above the column pills, the two pinned together under the bar,
 // and levain's ColumnStrip: Ideas, Chat, Where it is (Idea) or the kanban's four (Project), one useColumnScroll each, so
 // each view keeps its column and each column its scroll.
 // The wipe is ProjectWipe's, three deep: a project switch (everything under the bar, Board's), a switch to or from
-// Metrics (the same box), and Features <-> Project (the grid under Your work).
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+// Metrics (the same box), and Features <-> Project (the grid below the switch).
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { motion as motionFor } from '@levain/tokens';
 import { Button, ColumnStrip, SegmentedControl } from '@levain/ui-react';
@@ -20,8 +20,10 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import type { BoardState, IdeaOpen } from '../../../../core/types';
 import type { useBoardModel } from '../../model';
 import { Guard } from '../../boundary';
+import { Flow } from '../../flow/Flow';
+import type { FlowPm } from '../../flow/PmStop';
 import { Metrics } from '../../metrics/Metrics';
-import { Column, Count, WorkBox, pill, type ColumnSpec } from '../columns';
+import { Column, Count, pill, type ColumnSpec } from '../columns';
 import { useColumnScroll } from '../columnScroll';
 import { viewOf, viewTitle, VIEW_NAMES } from '../pageTitle';
 import { PhoneBrand, PhoneMenu, Spot, useSpot } from '../PhoneMenu';
@@ -43,10 +45,12 @@ export interface ShapeProps {
   /** the bar's pieces, as Board builds them: the desktop's brand (logo, wordmark, project), the project's name or
    *  switcher alone (the phone), the bell and the theme switch */
   brand: ReactNode; picker: ReactNode; bell: ReactNode; themeButton: ReactNode
+  /** the PM's stop on the Flow map (T808, flow/PmStop.tsx): its vitals and its panel's open state */
+  pmStop?: FlowPm
   /** Your work (the stack), today's dialogs, and the connection's notices */
   stack: ReactNode; overlays: ReactNode; notices: ReactNode
-  /** nothing in Your work (T647): the section folds away after WORK_HOLD, and opens again when an item arrives */
-  workEmpty: boolean
+  /** Items held for a PM check stay in an inline notice. */
+  hidden: ReactNode
   wipe: ReturnType<typeof useProjectWipe>
   /** the project's name as the bar shows it (the one being switched to, mid-switch), for the page's title */
   heading: string
@@ -73,65 +77,9 @@ export const isPicked = (picked: string | null, idea: { id: string } | undefined
 
 /** The least height Idea view's panes share (the brief: never under 480 px). */
 export const PANE_MIN = 480;
-/** Idea view's panes' height: the window less what is above the grid (the bar, Your work, the paddings) and the
+/** Idea view's panes' height: the window less what is above the grid (the header, switch and paddings) and the
  *  page's bottom padding, never under PANE_MIN. `top`: the grid's top edge with the page scrolled to its start. */
 export const paneHeight = (windowH: number, top: number, pad: number) => Math.max(PANE_MIN, Math.floor(windowH - top - pad));
-
-/** T647: how long Your work stays open after its last item leaves, so an item that goes and comes back within about a
- *  second never folds it away and opens it again. Meanwhile it reads "Your work 0" above the row's empty room. */
-export const WORK_HOLD = 1000;
-
-/** Whether Your work is open: at once when it has something, and WORK_HOLD after it last had something. */
-export function useHeldOpen(has: boolean, hold = WORK_HOLD) {
-  const [held, setHeld] = useState(has);
-  useEffect(() => {
-    if (has) { setHeld(true); return; }
-    const t = setTimeout(() => setHeld(false), hold);
-    return () => clearTimeout(t);
-  }, [has, hold]);
-  return has || held;
-}
-
-// T647's motion. Opening: the height on an iOS-like drawer curve (a strong ease-out, no overshoot) over 320 ms, the box
-// fading in a beat behind it and resting at 360 ms, its cards rising meanwhile (board.css, [data-work-reveal='opening']). Closing is quicker: the
-// box fades out in 150 ms as its height folds over 260. Reduced motion: no height change on screen, a quick fade only (the
-// height jumps while the contents are invisible: after the fade out, before the fade in). Not levain recipes: levain
-// has no height reveal (its springOut eases in as well, and its spring overshoots); the durations are levain's.
-const DRAWER = [0.32, 0.72, 0, 1] as const, FADE = [0, 0, 0.58, 1] as const;
-const s = (ms: number) => ms / 1000;
-export const REVEAL_IN = 320, REVEAL_OUT = 260; // levain's travel and shift, about
-export function revealTransition(open: boolean, reduce: boolean) {
-  if (reduce) return open
-    ? { height: { duration: 0 }, opacity: { duration: s(150), ease: FADE } }
-    : { height: { duration: 0, delay: s(150) }, opacity: { duration: s(150), ease: FADE } };
-  return open
-    ? { height: { duration: s(REVEAL_IN), ease: DRAWER }, opacity: { duration: s(300), delay: s(60), ease: FADE } }
-    : { height: { duration: s(REVEAL_OUT), ease: DRAWER }, opacity: { duration: s(150), ease: FADE } };
-}
-
-/**
- * Your work's box, folding to nothing when `open` goes off and opening again, pushing what is under it down (T647).
- * Starts as it is (no motion on load). While closed or closing it is out of the accessibility tree and takes no focus;
- * once closed it is hidden. Clipped only while it moves, so the cards' edges and shadows show once it is open.
- */
-export function WorkReveal({ open, boxRef, children }: { open: boolean; boxRef?: Ref<HTMLDivElement>; children: ReactNode }) {
-  const reduce = !!useReducedMotion();
-  // where it last came to rest; null from the moment it is told to move (a reversal mid-way included) until it rests
-  const [settled, setSettled] = useState<'open' | 'closed' | null>(open ? 'open' : 'closed');
-  const [was, setWas] = useState(open);
-  if (was !== open) { setWas(open); setSettled(null); }
-  const phase = open ? (settled === 'open' ? 'open' : 'opening') : settled === 'closed' ? 'closed' : 'closing';
-  return (
-    <motion.div ref={boxRef} data-work-reveal={phase} initial={false} animate={open ? 'open' : 'closed'}
-      variants={{ open: { height: 'auto', opacity: 1 }, closed: { height: 0, opacity: 0 } }}
-      transition={revealTransition(open, reduce)}
-      onAnimationComplete={def => { if (def === (open ? 'open' : 'closed')) setSettled(def); }}
-      aria-hidden={open ? undefined : true} inert={!open}
-      style={{ overflow: phase === 'open' ? 'visible' : 'hidden', visibility: phase === 'closed' ? 'hidden' : undefined }}>
-      {children}
-    </motion.div>
-  );
-}
 
 /** The view the board was last on (Features or Project): where Board goes back to from Metrics (T653). An address that
  *  opens on Metrics goes back to Project, the board's own first view. */
@@ -161,14 +109,30 @@ export function BarTabs({ view, last, setView }: { view: ShapeView; last: BoardV
   );
 }
 
-export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stack, overlays, notices, wipe, heading, openers, workEmpty }: ShapeProps) {
+export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmStop, stack, overlays, notices, wipe, heading, openers, hidden }: ShapeProps) {
   const reduce = useReducedMotion();
   // the view asked for (the tab lit at the press); the one drawn is the wipe's (`shown`): the old view stays while it
   // wipes out, the new one is first drawn as it wipes in. A project switch's wipe wins: the view's is dropped
   const [view, setView] = useState<ShapeView>(() => viewOf(location.search));
+  const [flow, setFlow] = useState<boolean | null>(null);
+  // The Project strip stays mounted. Keep its page position separate from
+  // the long phone map, inheriting the current position on first entry.
+  const scroll = useRef<{ map?: number; kanban?: number }>({});
+  const restore = useRef<number | undefined>(undefined);
+  const toggleFlow = () => {
+    scroll.current[flow ? 'map' : 'kanban'] = window.scrollY;
+    restore.current = scroll.current[flow ? 'kanban' : 'map'];
+    setFlow(!flow);
+  };
+  useLayoutEffect(() => {
+    if (restore.current === undefined) return;
+    window.scrollTo({ top: restore.current, behavior: 'instant' });
+    restore.current = undefined;
+  }, [flow]);
   const last = useLastBoardView(view);
   const vw = useViewWipe(view, wipe.phase !== 'idle');
   const shown = vw.shown;
+  const mapping = shown === 'project' && !!flow;
   // a wipe to or from Metrics is everything under the bar's; Idea <-> Project is the panes' alone. Held for the whole
   // wipe, so a wipe-out over the page isn't answered by a wipe-in over the panes
   const page = useRef(false);
@@ -185,7 +149,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
   const usageSpot = useSpot(), bellSpot = useSpot();
   const fresh = picked === FRESH;
   const idea = fresh ? undefined : (state.ideas ?? []).find(i => i.id === picked) ?? firstIdea(state);
-  const bar = useRef<HTMLElement>(null), grid = useRef<HTMLElement>(null), work = useRef<HTMLDivElement>(null), panes = useRef<HTMLDivElement>(null), switchRow = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLElement>(null), grid = useRef<HTMLElement>(null), panes = useRef<HTMLDivElement>(null), switchRow = useRef<HTMLDivElement>(null);
   // the phone: one keeper per view, so each view comes back on its column, each column at its place; Chat lands at its
   // end the first time (its newest message)
   const keepIdea = useColumnScroll(ideaAt, narrow && shown === 'idea', { end: [CHAT] });
@@ -193,11 +157,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
 
   useEffect(() => { document.title = viewTitle(heading, view); }, [heading, view]);
 
-  const workOpen = useHeldOpen(!workEmpty);
-  // Idea view's panes' height, measured: the window less the bar, Your work and the paddings, so Show all on the stack
-  // moves them, and Your work folding away or opening (T647) moves them frame by frame: their bottom stays on the
-  // window's (the observer is told before each paint, so the two never part). Set on the grid before the first paint (no jump on load), and again when Your work or the window
-  // changes size. Read with the page's scroll taken out, so scrolling never changes it
+  // Keep the panes above the floating controls as the header or window changes size.
   useLayoutEffect(() => {
     const el = grid.current;
     if (!el || narrow) return;
@@ -207,7 +167,6 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
     };
     set();
     const seen = new ResizeObserver(set);
-    if (work.current) seen.observe(work.current);
     if (el.previousElementSibling) seen.observe(el.previousElementSibling);
     window.addEventListener('resize', set);
     return () => { seen.disconnect(); window.removeEventListener('resize', set); };
@@ -254,8 +213,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
     const top = Math.max(r.top, bar.current?.getBoundingClientRect().bottom ?? 0);
     return { top, left: r.left, width: r.width, height: Math.max(1, window.innerHeight - top) };
   };
-  // the phone's: the strip (its pills included) from the switch's bottom edge, wherever it is (under Your work, or
-  // pinned under the bar), to the screen's bottom; the switch, Your work and the bar never wipe
+  // The phone wipes the strip and pills below the pinned switch. The floating stack stays put.
   const stripBox = (): Box | null => {
     const r = panes.current?.getBoundingClientRect();
     if (!r) return null;
@@ -263,13 +221,16 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
     return { top, left: 0, width: document.documentElement.clientWidth, height: Math.max(1, window.innerHeight - top) };
   };
   // Features | Project. The phone's: full width, right above the pills and pinned with them. The desktop's (T634): a row
-  // under Your work, not pinned. Not on Metrics (T653): the way back is Board, the bar's tab or the menu's row
+  // below the header, not pinned. Not on Metrics (T653): the way back is Board, the bar's tab or the menu's row
   const viewSwitch = (
     <div ref={switchRow} data-view-switch="" className={narrow ? 'rm-switch sticky top-[calc(var(--rm-top)+var(--rm-bar))] z-[26] flex items-center bg-[var(--color-surface-canvas)] px-sm' : 'flex items-center px-lg pt-md'}>
       <SegmentedControl aria-label="View" fullWidth={narrow} size="md" className={narrow ? '[&_[role=radio]]:h-11' : undefined} value={view === 'metrics' ? '' : view} onChange={v => setView(v as ShapeView)}
         options={[{ value: 'idea', label: VIEW_NAMES.idea }, { value: 'project', label: VIEW_NAMES.project }]} />
+      {shown === 'project' && <button type="button" className="ml-sm shrink-0 px-sm type-body text-[var(--color-text-faint)] hover:text-[var(--color-text-default)]" data-flow-switch="" onClick={toggleFlow}>{mapping ? 'Kanban' : 'Flow'}</button>}
     </div>
   );
+  const flowMap = flow !== null && shown === 'project' &&
+    <Flow key={state.project.name} state={state} phone={narrow} visible={mapping} pm={pmStop} />;
   const contentIn = motionFor('contentIn', reduce);
 
   return (
@@ -312,15 +273,17 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
               <main className={narrow ? 'fab-room px-sm pb-lg pt-xs' : 'px-lg py-md'}><div className="mx-auto max-w-5xl">{metrics}</div></main>
             ) : (
               <>
-                <WorkReveal open={workOpen} boxRef={work}><section aria-label="Your work" className={narrow ? 'px-sm pb-sm pt-xs' : 'px-lg pt-md'}><WorkBox>{stack}</WorkBox></section></WorkReveal>
+                {hidden}
                 {!narrow && viewSwitch}
+                {!narrow && flowMap}
                 {narrow ? (
                   <>
                     {viewSwitch}
+                    {flowMap}
                     {/* the wipe's part: the strip, its pills with it (Idea's three, Project's four). The strip is
                         the view's own (keyed): it arrives on the view's column, the page where that column was */}
                     <ProjectWipe phase={page.current ? 'idle' : vw.phase} ended={vw.ended} area={stripBox} className="flex flex-1 flex-col">
-                      <div ref={panes} className="flex flex-1 flex-col">
+                      <div ref={panes} hidden={mapping} className="flex flex-1 flex-col">
                         <ColumnStrip key={shown} label="Columns" className="flex flex-1 flex-col" current={at} onCurrentChange={setAt}
                           pillsClassName="sticky top-[calc(var(--rm-top)+var(--rm-bar)+var(--rm-switch))] z-20 border-b border-[var(--color-border-subtle)] px-sm pb-sm pt-xs"
                           columns={stripCols.map(({ body, ...c }) => ({
@@ -333,7 +296,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
                     </ProjectWipe>
                   </>
                 ) : (
-                  <main ref={grid} className="rm-shell fab-room px-lg pb-lg pt-md" data-shell={shown}>
+                  <main ref={grid} hidden={mapping} className="rm-shell fab-room px-lg pb-lg pt-md" data-shell={shown}>
                     {/* the wipe's part: the whole grid. The Features list is Features view's alone (T634: Project is the
                         kanban, full width), so it wipes with the panes beside it */}
                     <ProjectWipe phase={page.current ? 'idle' : vw.phase} ended={vw.ended} area={panesBox} className="grid min-w-0">
@@ -362,6 +325,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, stac
             )}
           </ProjectWipe>
         </ProjectWipe>
+        {shown !== 'metrics' && stack}
         {overlays}
       </div>
     </ShapeContext.Provider>

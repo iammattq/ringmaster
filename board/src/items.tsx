@@ -17,7 +17,7 @@ import { NEEDS_WORDS, WRITE_FIRST, PAIR_STEPS, lookEnds, lookOnly, needsWords, p
 import { useDraft } from './update';
 import { PrLine } from './pr';
 import { ConceptIntent, LookConcepts } from './concepts';
-import { LetterButtons, OptionList, recOf } from './options';
+import { LetterButtons, letterOf, OptionList, recOf } from './options';
 import { ImageField } from './ly1/TodoDialog';
 import { ShapeContext } from './ly1/shape/context';
 import { IdeaChip } from './ly1/shape/IdeaChip';
@@ -415,6 +415,28 @@ function LookContent({ item, onPick }: { item: LookItem; onPick?: (o: string) =>
   );
 }
 const optionsOf = (d: Decision) => (d.options?.length ? d.options : ['Yes', 'No']);
+/** An item's answers as its full card offers them (T804, for its For you card's buttons): each one's words, its letter
+ *  when it has one, whether it's the recommendation, and what it sends (ItemBody's press); `answer: null` needs words
+ *  (Needs work), so the full card opens for them. */
+export type Choice = { label: string; answer: string | null; letter?: string; rec?: boolean };
+/** A For you press that didn't go (T804), said on its full card: refused or lost (`why`), or withdrawn by opening the
+ *  card while it waited. `key` is the stack's key (an item's id, or answer-<id>). */
+export type Failed = { key: string; label: string; why: string; withdrawn?: boolean };
+export const failedText = (f: Failed) => f.withdrawn ? `“${f.label}” wasn’t sent. Answer it here.` : `“${f.label}” didn’t go: ${f.why} Answer again here.`;
+const NEEDS_WORK = 'Needs work';
+export function choicesOf(it: Item): Choice[] {
+  const lettered = (options: string[], rec: string | undefined, sends: (o: string) => string | null) => {
+    const named = recOf(rec, options);
+    return options.map((o, i) => ({ label: o, letter: letterOf(i), answer: sends(o), rec: o === named }));
+  };
+  if (it.kind === 'decide') return it.d.options?.length ? lettered(it.d.options, it.d.rec, o => o) : optionsOf(it.d).map(o => ({ label: o, answer: o, rec: o === it.d.rec }));
+  if (it.kind === 'look') {
+    // Needs work needs words, so it opens the full card; a look whose own options name it has it once, in its place
+    const own: Choice[] = it.l.options?.length ? lettered(it.l.options, it.l.rec, o => (o === NEEDS_WORK ? null : lookAnswer(it.l, o))) : [{ label: 'Good', answer: 'Good' }];
+    return own.some(c => c.label === NEEDS_WORK) ? own : [...own, { label: NEEDS_WORK, answer: null }];
+  }
+  return (it.r.options?.length ? it.r.options : ['Done']).map(o => ({ label: o, answer: o }));
+}
 
 /** One choice of several, held until Send: picked, it shows active (levain's Button) and says so (aria-pressed). */
 function Pick({ options, value, onPick, label, off, caption }: { options: string[]; value: string | null; onPick: (o: string) => void; label: string; off?: string; caption?: string }) {
@@ -545,7 +567,10 @@ function DecideStep({ decide, notes, images, label, onBack, onSend, gone }: { de
 /** An item's whole content in its dialog, with its answers. `answer` posts and reports success. Every answer (a button,
  *  an option, the box's Send) carries the images under the notes (T396), and waits while one is still uploading. */
 /** With `gone` (T292: the item left the queue while open), its words stay and the note takes the answers' place. */
-export function ItemBody({ item, answer, project, gone }: { item: Item; answer: (text: string, images?: string[]) => Promise<boolean>; project: string; gone?: ReactNode }) {
+export function ItemBody({ item, answer, project, gone, failed }: {
+  item: Item; answer: (text: string, images?: string[]) => Promise<boolean>; project: string; gone?: ReactNode
+  /** pressed on its For you card and it didn't go (T804): what was pressed and why, said over the answers */ failed?: Failed
+}) {
   // kept in the browser until sent, so a reload onto a new version doesn't lose it; an answer button sends it too
   const draft = useDraft(project, item.id);
   // the answer's images (T396), and whether one is still uploading (every answer waits for it)
@@ -556,7 +581,12 @@ export function ItemBody({ item, answer, project, gone }: { item: Item; answer: 
   const [asked, setAsked] = useState(false);
   const hint = asked && !draft[0].trim() ? NEEDS_WORDS : undefined;
   const pick = gone ? undefined : (o: string) => void press(o);
-  const actions = (node: ReactNode) => <div className="space-y-sm" data-dialog-actions>{gone ?? node}</div>;
+  const didntGo = failed && (
+    <p role="alert" data-answer-failed className="type-body-sm rounded-[var(--radius-md)] bg-[var(--color-surface-section)] px-xs py-2xs">
+      {failedText(failed)}
+    </p>
+  );
+  const actions = (node: ReactNode) => <div className="space-y-sm" data-dialog-actions>{didntGo}{gone ?? node}</div>;
   /** Sends `text` with the images; the words' draft and the images clear on success. */
   const send = async (text: string) => {
     if (busy) return false;

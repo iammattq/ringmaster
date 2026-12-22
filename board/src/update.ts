@@ -102,6 +102,12 @@ export function addToDraft(project: string, id: string, text: string) {
   } catch {}
 }
 
+/** Whether an item has words or images kept for its answer (T804: a press on its For you card then opens the full card,
+ *  so they go with it). */
+export function hasDraft(project: string, id: string) {
+  try { return [id, id + '#images'].some(k => !!localStorage.getItem(draftKey(project, k))?.trim()); } catch { return false; }
+}
+
 /** A text field's value kept in the browser per project and item, so it survives a reload; `clear` after sending. */
 export function useDraft(project: string, id: string): [string, (v: string) => void, () => void] {
   const key = draftKey(project, id);
