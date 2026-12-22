@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { stations, versionsOf } from '../board/src/flow/model';
-import { chipSpots, layout, nodeWidth } from '../board/src/flow/layout';
+import { chipSpots, layout } from '../board/src/flow/layout';
 import type { BoardState, DeployState } from '../core/types';
 
 // T824: a version from planned to production. Ready: landed in no version, and the planned versions after the next one.
@@ -111,16 +111,15 @@ it('shows Ready holding a later version that has no cards yet', () => {
   expect(stations(board(null, { groups }))[5]).toMatchObject({ caption: 'v5 · planned', tone: 'good', count: '0' });
 });
 
-it('fits Prod on both maps: last, its capsule clear of its label and its chips inside', () => {
+it('fits Prod on both maps: last, its ring clear of its label and its chips inside', () => {
   for (const phone of [false, true]) {
     const { stops, tracks, width, height } = layout(phone);
     expect([stops.length, tracks.length]).toEqual([9, 8]);
     expect(tracks[7]!.map(String)).toEqual([String(stops[7].slice(0, 2)), String(stops[8].slice(0, 2))]);
-    const [x, y, lx, ly] = stops[8], half = nodeWidth(phone, 'v10.56.10') / 2;
+    const [x, y, lx, ly] = stops[8], half = phone ? 15 : 21;
     expect(x - half).toBeGreaterThan(0);
     if (phone) expect(lx - x - half).toBeGreaterThan(8);
     else expect(ly - y - 21).toBeGreaterThan(14);
     for (const [cx, cy] of chipSpots(phone, 8, 12)) expect(cx - 14 >= 0 && cx + 14 <= width && cy + 6 <= height).toBe(true);
-    expect(nodeWidth(phone, '?')).toBe(phone ? 30 : 42); // a ring, as the others
   }
 });

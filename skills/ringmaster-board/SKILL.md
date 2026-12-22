@@ -14,19 +14,19 @@ person sees on their board, believe the board and say so.
 
 ## The layout
 
-The header has two tabs: **Board** and **Metrics** (on a phone, rows in the menu). Board shows the switch **Features** |
-**Project**, and goes back to whichever was last. **Your work** runs across the top of both Features and Project: everything waiting on the designer, as a stack, each card naming its feature. **Show all N** spreads it out;
+The header has two tabs: **Board** and **Metrics** (on a phone, rows in the menu). Board shows the switch **Knowledge and
+Ideas** | **Build and Deploy**, and goes back to whichever was last. **Your work** runs across the top of both: everything waiting on the designer, as a stack, each card naming its feature. **Show all N** spreads it out;
 **Stack** folds it again.
 
-- **Features**: the **Features** list at the left (Active open; Parked and Done folded; **New** in its head starts one), the picked
+- **Knowledge and Ideas**: the features list at the left (Active open; Parked and Done folded; **New** in its head starts one), the picked
   feature's **Chat** in the middle, and **Where it is** at the right: its stages, from Talk to Done, and its cards.
-- **Project**: four columns. **Queued** (approved work, in order, waiting for a member), **In progress** (one card per
+- **Build and Deploy**: four columns. **Queued** (approved work, in order, waiting for a member), **In progress** (one card per
   member at work, its latest line under it, and a count like "3 / 4": members working / the pool's size), **In review**
   and **Done**, grouped by release, the planned one with **Release…** on it.
 
 **Metrics** shows shipping (releases so far, how often, what's done but not released, PRs) and each release's figures.
-On a phone the view switch sits above the column pills, and the columns are swiped one at a time: three in Features, four
-in Project.
+On a phone the view switch sits above the column pills, and the columns are swiped one at a time: three in Knowledge
+and Ideas, four in Build and Deploy.
 
 More: [A day with it](https://github.com/iammattq/ringmaster/blob/main/docs/day.md),
 [the README's screenshots](https://github.com/iammattq/ringmaster/blob/main/README.md)
@@ -79,11 +79,11 @@ aside (Later, as Parked; or No, as Done and dropped), with a line of why; **Pick
 The round button at the bottom right opens the + window: one box with three tabs at the top, **Feature**, **Task** and
 **Ask**. Type, pick a tab, send.
 
-- **Feature** starts a feature, as **New** does: the board switches to Features with its chat open (on a phone, the
+- **Feature** starts a feature, as **New** does: the board switches to Knowledge and Ideas with its chat open (on a phone, the
   Chat column), and the PM's first answer arrives there.
 - **Task** goes straight to Queued, for the PM to brief. **Park** on a Queued card's dialog makes it a Parked feature.
 - **Ask** asks the PM about the work. It answers in Your work and doesn't act on it. Reply, and at your third message
-  the thread becomes a feature, Active in Features.
+  the thread becomes a feature, Active in Knowledge and Ideas.
 
 Paste a screenshot to attach it. Each tab keeps its own draft through a close or a reload until it's sent; switching
 to a tab with nothing in it takes what you typed along. A task's chat starts with the words you filed it with.

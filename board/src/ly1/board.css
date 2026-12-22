@@ -459,8 +459,9 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
    are all lighter than the column (its ground is the hairline token, border-subtle) and there is no sunken token (GAPS),
    so the well mixes the column's ground 5% toward the text, about a rung, its hairline one step stronger. Its head: "PM"
    and its vitals (T139, PmVitals.tsx), the head's button opening the PM's dialog, Restart at the right end. Then the last 5
-   status lines, oldest at the top and the newest at the bottom as in a chat: the kind's icon, the words (one line, two
-   on the phone), the age at the right */
+   status lines, the newest at the top (T840): the kind's icon, the words (one line, two
+   on the phone), the age at the right. T840: levain's 2xs (8 px) between lines, on their own 2 px above and below: 12 px
+   between one line's words and the next's, none between a line's own two rows */
 .rmb { --rm-pm-well: var(--color-surface-canvas); --rm-pm-rim: var(--color-border-subtle); }
 html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtle) 95%, var(--color-text-emphasis)); --rm-pm-rim: var(--color-border-default); }
 .rmb .pm-log { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.5rem 0.75rem 0.625rem;
@@ -480,7 +481,7 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 .rmb .pm-name { font-weight: 500; color: var(--color-text-default); }
 .rmb .pm-head-end { display: inline-flex; flex: none; align-items: center; margin-left: auto; }
 .rmb .pm-head-end:empty { display: none; }
-.rmb .pm-lines { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.rmb .pm-lines { display: flex; flex-direction: column; gap: var(--spacing-2xs); margin: 0; padding: 0; list-style: none; }
 .rmb .pm-lines li { display: flex; align-items: flex-start; gap: 0.375rem; min-height: 1.5rem; padding: 0.125rem 0; font-size: 10px; line-height: 20px; color: var(--color-text-secondary); }
 .rmb .pm-kind { display: inline-grid; place-items: center; flex: none; width: 14px; height: 20px; }
 .rmb .pm-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -500,7 +501,7 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 /* the landing queue's line (T517), pinned under the PM's: the info tint, still (no loop: it isn't the PM's newest) */
 .rmb .pm-lines li[data-kind='ci-queue'] { --rm-pm-tint: var(--color-info-fg); }
 /* the icons' motion (L-T137b), CSS alone (D-T137zone: cheap, no timers): a line's icon eases in as its line mounts (a
-   fade and a scale, 200 ms); the newest line's icon (the last) loops in its kind's way, from the start (no delay), a
+   fade and a scale, 200 ms); the newest line's icon (the first, T840) loops in its kind's way, from the start (no delay), a
    move of about half a second then still, every 3 s. T148: big enough to see at a glance on a 14 px icon (T137's
    moved ~100 ms in 4.8 s, after 600 ms: the probe found it running in WebKit too, just unseen): the eye blinks twice,
    the hourglass turns over, sent back and answered tip back twice, started nudges forward twice, released swings,
@@ -508,7 +509,7 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 .rmb .pm-kind { animation: rm-pm-in 200ms var(--rm-ease-out) both; }
 @keyframes rm-pm-in { from { opacity: 0; transform: scale(0.6); } }
 .rmb .pm-kind > .lucide { transform-box: fill-box; transform-origin: center; }
-.rmb .pm-lines li:last-child .pm-kind > .lucide { animation: var(--rm-pm-loop, none) 3000ms ease-in-out infinite; }
+.rmb .pm-lines li:first-child .pm-kind > .lucide { animation: var(--rm-pm-loop, none) 3000ms ease-in-out infinite; }
 .rmb .pm-lines li[data-kind='reviewing'] { --rm-pm-loop: rm-pm-blink; }
 .rmb .pm-lines li[data-kind='waiting'] { --rm-pm-loop: rm-pm-turn; }
 .rmb .pm-lines li[data-kind='back'], .rmb .pm-lines li[data-kind='answered'] { --rm-pm-loop: rm-pm-tip; }
@@ -779,8 +780,9 @@ html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(
 .fy-bar-glyph svg { width: 18px; height: 18px; }
 .fy-bar-word { font-weight: 600; white-space: nowrap; }
 .fy-bar-n { min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; background: color-mix(in srgb, var(--fy-ink) 16%, transparent); color: inherit; font: 600 10px/22px Inter, system-ui, sans-serif; text-align: center; font-variant-numeric: tabular-nums; }
-/* T814 · at rest the button is its glyph, "For you" and the count. The title and chevron sit in a one-column grid that
-   opens 0fr to 1fr, so the button's width follows it, from its left edge, with nothing else on the board moving. */
+/* T814 · at rest the button is its glyph, "For you" and the unread count (T837: no badge once all are read). The title
+   and chevron sit in a one-column grid that opens 0fr to 1fr, so the button's width follows it, from its left edge, with
+   nothing else on the board moving. */
 .fy-bar-more { flex: 1 1 auto; align-self: stretch; display: grid; grid-template-columns: 0fr; align-items: center; overflow: hidden; opacity: 0;
   margin-left: calc(-1 * var(--fy-gap)); transition: grid-template-columns 200ms var(--ease-out), opacity 200ms var(--ease-out); }
 .fy-bar-in { min-width: 0; display: flex; align-items: center; }
@@ -796,7 +798,7 @@ html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(
 .fy-floating[data-open="true"] .fy-bar-up { transform: rotate(180deg) translateY(-1px); }
 /* empty: calm and grey: no amber, no count, until it slides off: a second, or while a dropped press's line shows (T813) */
 .fy-bar[data-empty="true"] { --fy-a: var(--color-text-faint); cursor: default; background: var(--color-surface-card); box-shadow: var(--elevation-1), inset 0 0 0 1px var(--color-border-subtle); color: var(--color-text-muted); }
-.fy-bar[data-empty="true"] .fy-bar-n, .fy-bar[data-empty="true"] .fy-bar-up { display: none; }
+.fy-bar[data-empty="true"] .fy-bar-up { display: none; }
 /* one pulse on an arrival: a small spring pop (recipe.morph) and an amber ring that spreads and fades (--duration-arrival). Not a loop. */
 .fy-bar::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; box-shadow: 0 0 0 0 var(--fy-a); }
 .fy-bar.fy-pulse { animation: fy-pulse var(--duration-morph) var(--ease-spring); }
@@ -834,7 +836,7 @@ html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(
   --fy-w: calc(100vw - 2rem - 56px - 24px - var(--safe-left, 0px) - var(--safe-right, 0px)); --fy-w-open: calc(100vw - 2rem - var(--safe-left, 0px) - var(--safe-right, 0px)); --lift: 36px; --fy-front: 46dvh;
   --fy-gap: 10px; --fy-rest: 174px; } }
 /* phone: on open the bar widens over Add (under the scrim) to the full gutter, so the stack can too, and still match it */
-.fy-floating .fy-bar { left: var(--fy-left); bottom: var(--fy-bottom); width: max-content; min-width: 120px; max-width: none; height: var(--fy-barh);
+.fy-floating .fy-bar { left: var(--fy-left); bottom: var(--fy-bottom); width: max-content; min-width: 96px; max-width: none; height: var(--fy-barh);
   transition: background-color var(--duration-shift) var(--ease-out), box-shadow var(--duration-shift) var(--ease-out), color var(--duration-shift) var(--ease-out),
     transform var(--duration-quick) var(--ease-out), min-width var(--duration-morph) var(--ease-spring-out),
     translate var(--fy-in-t) var(--ease-out), opacity var(--fy-in-t) var(--ease-out), visibility 0s; }
@@ -945,8 +947,8 @@ button.fy-more-opt:active, button.fy-more-pick:active { transform: scale(.98); }
 /* One card, no box in it (round 3): in the panel and the phone's sheet the PM's strip drops In progress's well (its
    ground, rim and padding) and sits straight on the card. */
 .rmb .pm-panel-body .pm-log { padding: 0; border: 0; border-radius: 0; background: none; }
-/* All 30 lines scroll under the strip's head (the PM's vitals, its picker, Watch and Restart), which stays in view at the
-   card's top: the card opens at the newest line, the bottom (PmPanel.tsx, useNewest). */
+/* The lines scroll under the strip's head (the PM's vitals, its picker, Watch and Restart), which stays in view at the
+   card's top: the card opens at the newest line, the first (T840). */
 /* a hairline under it, so a line half under it reads as scrolled */
 .rmb .pm-panel-body .pm-head { position: sticky; top: 0; z-index: 1; background: var(--rm-card); box-shadow: 0 1px 0 var(--color-border-subtle); }
 /* the sheet's scroller (levain's BottomSheet) has a 3xs top padding the head would stick under, the lines showing

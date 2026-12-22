@@ -450,8 +450,10 @@ export type Completed = {
 export type Stage = 'queued' | 'briefed' | 'building' | 'review' | 'checks' | 'you' | 'landing' | 'merged'
 /** A card's PR checks while it's at Checks (T494): running (`pending`: those still to pass), passed, or failed (`failed`: which); `pr`: its number. */
 export type StageChecks = { state: 'running' | 'passed' | 'failed'; failed: string[]; pending: string[]; pr?: number }
+/** Usual minutes per stage (T834); `tiers` holds only the tiers with enough history. */
+export type Estimates = { building: number; review: number; checks: number; landing: number; tiers: Record<string, number> }
 /** A card's status facts (T510): see Progress['facts']. */
-export type StatusFacts = { waiting?: { on: string; card?: string; versions?: string[] }; running?: string; last?: { text: string; at?: string }; round?: number; doneAt?: string; reviewed?: string; suite?: string; at?: string; item?: { kind: 'look' | 'decide'; at?: string } }
+export type StatusFacts = { waiting?: { on: string; card?: string; versions?: string[] }; running?: string; last?: { text: string; at?: string }; round?: number; doneAt?: string; reviewed?: string; suite?: string; at?: string; since?: string; item?: { kind: 'look' | 'decide'; at?: string } }
 /** Progression (D277, D286, T33), every stage read from a harness fact. */
 export type Progress = {
   /** Each work card's stage, by its code; `who` is the member that owns it (its brief, its `now`, or its inbox: T72);
@@ -653,6 +655,9 @@ export type BoardState = {
    *  "Landed T310 · T311 sent back: …"; "" or absent with nothing landing. */
   landing?: string
   landingProgress?: { cards: string[]; at: string; about?: number | null; step: string; stepAt: string; stepAbout?: number | null }
+  /** How many minutes a card usually stays at each of the Flow map's stages (T834, core/board/estimate.mjs), from this
+   *  project's history; `tiers`: Building's own by tier. Absent from a server before it. */
+  estimates?: Estimates
   /** The PM's doorbell: the harness version it runs and the current one. `behind`: the header says "PM on an older
    *  doorbell; restart the PM when convenient". */
   doorbell: { version: string | null; current: string | null; behind: boolean }

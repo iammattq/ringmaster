@@ -1,19 +1,19 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type SyntheticEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import { Button } from '@levain/ui-react';
 import type { BoardState } from '../../../core/types';
-import { LaneChip, Train, Transfers } from './Trains';
+import { cardAt, chipOf, LaneChip, named, Train, Transfers, WaitLines } from './Trains';
 import { DEMO } from '../api';
 import { SignalLine, historySignals } from './Signal';
 import { useCamera } from './camera';
-import { codeOf, compareTen, elapsed, stations, versionsOf, type Card, type Feed, type Tag } from './model';
+import { carry, chipsOf, codeOf, elapsed, landingCaption, stations, versionsOf, type Card, type Feed, type Tag } from './model';
 import { DeployActions, GREEN } from '../Release';
 import { releaseLine } from '../release-lists';
-import { pillOf } from '../ly1/shape/Kanban';
+import { kanbanCardOf, pillOf } from '../ly1/shape/Kanban';
 import { useShapeContext } from '../ly1/shape/context';
 import { day } from '../time';
-import { bend, branch, chipSpots, lane, layout, maxLanes, morePlace, nodeWidth, rounded } from './layout';
+import { bend, branch, chipSpots, lane, layout, maxLanes, morePlace, rounded } from './layout';
 import { Notes } from './Notes';
-import { Peek, useChipOpen } from './Peek';
+import { CardsContext, Peek, Pinned, useCards } from './Peek';
 import { PmStop, type FlowPm } from './PmStop';
 import './flow.css';
 
@@ -24,19 +24,33 @@ function observeMotion(update: () => void) {
   return () => media.removeEventListener('change', update);
 }
 
-/** The landing line, in the map's corner. It tells the map how high it is, so the fit starts below it (flow.css --head). */
-function Landing({ text }: { text: string }) {
-  const line = useRef<HTMLParagraphElement>(null);
+/** The landing line and, offline, the history's, in the map's corner. It tells the map how high it is, so the fit starts
+ *  below it (flow.css --head). */
+function Corner({ landing, offline }: { landing?: string | null; offline: boolean }) {
+  const line = useRef<HTMLDivElement>(null);
   // behind the kanban it has no height: the map keeps the last, so it comes back as you left it
   const read = () => { const p = line.current!; if (p.offsetHeight) p.parentElement!.style.setProperty('--line', p.offsetHeight + 'px'); };
-  useLayoutEffect(read, [text]);
+  useLayoutEffect(read, [landing, offline]);
   useLayoutEffect(() => {
     const p = line.current!, map = p.parentElement!;
     const observer = new ResizeObserver(read);
     observer.observe(p);
     return () => { observer.disconnect(); map.style.removeProperty('--line'); };
   }, []);
-  return <p ref={line} className="flow-landing">{text}</p>;
+  return <div ref={line} className="flow-corner">
+    {landing && <p className="flow-landing">{landing}</p>}
+    {offline && <p role="status">History unavailable</p>}
+  </div>;
+}
+
+/** T834: Landing CI's time left, a line that ticks on its own: the map doesn't render for it. */
+function TimeLeft({ round, queued }: { round: BoardState['landingProgress']; queued: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return landingCaption(round, queued, now);
 }
 
 function useFeed(state: BoardState, visible: boolean) {
@@ -88,22 +102,24 @@ const words = (n: number) => n + (n === 1 ? ' card' : ' cards');
 
 export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: boolean; visible: boolean; pm?: FlowPm }) {
   const { feed, offline } = useFeed(state, visible);
-  const instant = useSyncExternalStore(observeMotion, () => matchMedia(motionQuery).matches) || !visible;
-  const [compare, setCompare] = useState(false);
-  const live = stations(state, feed);
-  const stops = compare ? compareTen(live) : live;
+  const reduced = useSyncExternalStore(observeMotion, () => matchMedia(motionQuery).matches, () => false), instant = reduced || !visible;
+  // T834: where each card was at the last push, so this one never moves it back
+  const last = useRef<ReturnType<typeof stations>>(undefined), now = Date.now();
+  const stops = carry(last.current, stations(state, feed, now), now);
+  useLayoutEffect(() => { last.current = stops; });
   const { width, height, tracks, stops: positions } = layout(phone);
   const builds = stops[1].cards;
   // T815: Review, PR checks and Landing CI fan out as Building does, a lane per card
   const lanes = stops.map((s, i) => i >= 2 && i <= 4 ? s.cards.slice(0, maxLanes(phone)) : []);
   const returns = builds.filter(c => c.history?.backs.length);
   const dense = builds.length > 6;
-  const { svg, readout, still, level, free, least, most, zoom, home, nudge, tapped } = useCamera(phone, instant);
+  const { svg, still, level, zoom, home, nudge, tapped } = useCamera(phone, instant);
   // T823: the station whose details are open, and the side of the map they sit on: the one its station isn't
   const [panel, setPanel] = useState<{ station: number; left: boolean }>();
   const selected = stops[panel?.station ?? 0];
-  function select(station: number, e: SyntheticEvent<SVGGElement>) {
-    const map = svg.current!.getBoundingClientRect(), ring = e.currentTarget.querySelector('.ring')!.getBoundingClientRect();
+  function select(station: number) {
+    unpin(); // a click has already, a key hasn't
+    const map = svg.current!.getBoundingClientRect(), ring = svg.current!.querySelector(`[data-station="${station}"] .ring`)!.getBoundingClientRect();
     setPanel({ station, left: (ring.left + ring.right) / 2 > map.left + map.width * (phone ? .5 : .6) });
   }
   function close() {
@@ -112,15 +128,32 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
     setPanel(undefined);
   }
   const radius = phone ? 15 : 21;
-  const slow = stops.filter(s => s.tone === 'late').length;
-  const opens = level > 0 && !compare, peek = still && opens;
-  const chip = useChipOpen();
+  const opens = level > 0, peek = still && opens;
+  const cards = useCards(), { chip, pinned, unpin } = cards;
+  // T827: a pinned preview goes once the map moves under it, or its card or the map does
+  const pin = pinned && still && visible && kanbanCardOf(state, pinned) ? pinned : undefined;
+  useEffect(() => { if (pinned && !pin) unpin(); }, [pinned, pin, unpin]);
+  const seat = stops.find(s => s.cards.some(c => c.id === pin));
+  const place = seat ? [stops.indexOf(seat), seat.cards.findIndex(c => c.id === pin), seat.cards.length].join() : '';
+  /** T827: a tap on a card's car or chip, or near it, opens the card at every zoom, before the station or the line under
+   *  it; a chip, its details and a station's own circle and name keep theirs. The click that ends a drag or a pinch is no
+   *  tap: on a station, a chip or the PM's stop. */
+  function tap(e: MouseEvent) {
+    if (!tapped()) return e.stopPropagation();
+    const on = e.target as Element;
+    if (on.closest('[data-chip], .member') || on.closest('.stop') && !on.closest('.lanes')) return;
+    const id = cardAt(svg.current!, e.clientX, e.clientY);
+    if (id && cards.show(id, e.nativeEvent)) e.stopPropagation();
+  }
   const { m, open } = useShapeContext();
   const v = versionsOf(state);
-  const row = (c: Card, key: string = c.id) => <Peek key={key} id={c.id} on={peek} placement={phone ? 'bottom' : 'left'}><article tabIndex={0} data-row={c.id}>
+  // T835: Prod's node is a check; the version it holds is in its label, its age in one unit ("3d") so the longest fits the map
+  const inProd = v.live && `${v.live.tag} · deployed ${elapsed(Math.max(0, Date.now() - Date.parse(v.live.deploy!.deployedAt!)) / 60000).split(' ')[0]}`;
+  const row = (c: Card, key: string = c.id) => <Peek key={key} id={c.id} reason={c.reason} on={peek} placement={phone ? 'bottom' : 'left'}><article tabIndex={0} data-row={c.id}>
     {(!c.plain || c.member || elapsed(c.age)) && <small>{!c.plain && <b>{c.id}</b>} {c.member} {elapsed(c.age)}</small>}
     {c.title.length > 160 ? <details className="full-title"><summary>{c.title.slice(0,150)}…</summary>{c.title}</details> : <p>{c.title}</p>}
-    {c.wait && <small>{c.wait}</small>}
+    {c.reason && <small className="flow-reason">{c.reason}</small>}
+    {(!c.reason || c.waitsOn) && c.wait && <small>{c.wait}</small>}
     {c.context && <SignalLine {...c.context} />}
     {c.history && !!(c.history.queue.length || c.history.backs.length || c.history.rounds.length) && <details>
       <summary>History · {c.history.backs.length} {c.history.backs.length === 1 ? 'return' : 'returns'}</summary>
@@ -146,68 +179,63 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
       <small data-release-count>{words(g.count)}</small>
     </>;
   };
-  return <main data-phone={phone || undefined} className="rm-flow" hidden={!visible} aria-label="Flow">
-    <div className="flow-status flow-bar">
-      <strong>Flow</strong>
-      <span style={{ color: 'var(--late)' }}>{slow} {slow === 1 ? 'bottleneck' : 'bottlenecks'}</span>
-      {!phone && <span>Trains · estimated</span>}
-      <button className="flow-scale" aria-pressed={compare} onClick={() => setCompare(!compare)}>{compare ? 'Example · 10 members' : 'Compare 10 members'}</button>
-      <div className="flow-camera">
-        <button aria-label="Zoom out" disabled={least} onClick={() => zoom(-1)}>−</button>
-        <button aria-label="Home" title="Show the whole map" onClick={home}><span ref={readout} /></button>
-        <button aria-label="Zoom in" disabled={most} onClick={() => zoom(1)}>+</button>
-      </div>
-      {offline && <span role="status">History unavailable</span>}
-    </div>
-    <div className="flow-map" data-dense={dense || undefined} data-level={level} data-free={free || undefined}>
-      {/* the click that ends a drag or a pinch is no tap: on a station, a chip or the PM's stop */}
-      <svg ref={svg} tabIndex={0} onClickCapture={e => { if (!tapped()) e.stopPropagation(); }} onKeyDown={e => {
+  return <CardsContext.Provider value={cards}><main data-phone={phone || undefined} className="rm-flow" hidden={!visible} aria-label="Flow">
+    <div className="flow-map" data-dense={dense || undefined} data-level={level}>
+      <svg ref={svg} tabIndex={0} onClickCapture={tap} onKeyDown={e => {
         if (e.altKey || e.ctrlKey || e.metaKey) return; // the browser's own: back, its zoom
         if (e.key === '+' || e.key === '=') zoom(1);
         else if (e.key === '-') zoom(-1);
         else if (e.key === 'Escape' && panel) close();
         else if (e.key === 'Home' || e.key === 'Escape') home();
-        else if (e.key in arrows && (free || !phone)) nudge(...arrows[e.key]);
+        else if (e.key in arrows) nudge(...arrows[e.key]);
         else return;
         e.preventDefault();
-      }} viewBox={`0 0 ${width} ${height}`} aria-label="Work from Queued to Prod">
+      }} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio={phone ? 'xMidYMin slice' : undefined} aria-label="Work from Queued to Prod">
         <g>
+          {/* T827: a tap on a station's lines, between its cards, opens the station: unseen, wide enough for a finger, under everything */}
+          {[1, 2, 3, 4].map(i => (i > 1 ? lanes[i].length ? lanes[i].map((_,j) => lane(phone,i,j,lanes[i].length).d) : [rounded(tracks[i]!, bend(phone))]
+            : (builds.length ? builds : [0]).map((_,j) => branch(phone,j,builds.length || 1).d)).map((d,j) =>
+              <path key={i + '-' + j} className="line-reach" data-line={i} d={d} onClick={() => select(i)} />))}
           {tracks.map((points,i) => points && !lanes[i].length && <path key={i} className="rail" d={rounded(points, bend(phone))}
             strokeDasharray={i === 7 ? '1 17' : undefined} data-tone={stops[i === 7 ? 8 : i === 2 ? 3 : i].tone} />)}
           {lanes.map((cards,i) => cards.map((card,j) => <path key={'lane-'+card.id} className="rail lane" data-lane={i}
-            data-dense={cards.length > 6 || undefined} data-tone={stops[i].tone} d={lane(phone,i,j,cards.length).d} />))}
+            data-dense={cards.length > 6 || undefined} data-tone={card.failed ? 'stop' : stops[i].rest} d={lane(phone,i,j,cards.length).d} />))}
           {!builds.length && <path className="rail" data-tone="idle" d={branch(phone,0,1).d} />}
-          {builds.map((card,index) => <path key={'rail-'+card.id} className="rail branch" data-tone="good" d={branch(phone,index,builds.length).d} />)}
+          {builds.map((card,index) => <path key={'rail-'+card.id} className="rail branch" data-tone={card.failed ? 'stop' : 'good'} d={branch(phone,index,builds.length).d} />)}
+          <WaitLines stops={stops} phone={phone} visible={visible} />
           {builds.map((card,index) => <Train key={card.id} card={card} phone={phone} index={index}
             count={builds.length} instant={instant} ready={!!feed || offline || DEMO} peek={peek} opens={opens} />)}
-          <Transfers stops={live} phone={phone} instant={instant || compare} />
-          {stops.map(({ name, cards, tone, caption, count }, i) => {
+          {stops.map(({ name, cards, tone, caption: word, count }, i) => {
             const [x,y,lx,ly,anchor] = positions[i];
-            const chips = i >= 1 && i <= 4 ? [] : cards.filter(c => !c.plain);
+            const prod = i === 8, caption = prod && inProd || word;
+            const chips = i >= 1 && i <= 4 ? [] : chipsOf(cards, i);
             const spots = chipSpots(phone, i, chips.length);
-            const w = i === 8 ? nodeWidth(phone, count) : radius * 2;
             return <g key={name} className="stop" data-tone={tone} data-station={i}
-              role="button" tabIndex={0} aria-label={[name,count,caption].join(', ')}
-              aria-expanded={panel?.station === i} onClick={e => select(i, e)} onKeyDown={e => {
-                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(i, e); }
+              role="button" tabIndex={0} aria-label={(prod ? [name,caption] : [name,count,caption]).join(', ')}
+              aria-expanded={panel?.station === i} onClick={() => select(i)} onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(i); }
               }}>
-              <rect x={x-w/2-8} y={y-radius-8} width={w+16} height={radius*2+16} rx={radius+8} fill="var(--ground)" />
-              <rect className="ring" x={x-w/2} y={y-radius} width={w} height={radius*2} rx={radius} />
-              <text className="count" x={x} y={y} dy=".355em" textAnchor="middle">{count}</text>
-              {phone && <text className="compact" textAnchor="middle" x={x} y={y+34}>{name}</text>}
+              <rect x={x-radius-8} y={y-radius-8} width={radius*2+16} height={radius*2+16} rx={radius+8} fill="var(--ground)" />
+              <rect className="ring" data-prod={prod || undefined} x={x-radius} y={y-radius} width={radius*2} height={radius*2} rx={radius} />
+              {/* lucide's Check, about its middle: as an <svg> it would take the phone map's own width */}
+              {prod ? <path className="check" d="M8 -5.5 -3 5.5 -8 .5" transform={`translate(${x} ${y}) scale(${radius / 17})`} />
+                : <text className="count" x={x} y={y} dy=".355em" textAnchor="middle">{count}</text>}
+              {/* T826: beside the rail that leaves the ring, above where a fan's lanes fork */}
+              {phone && <text className="compact" x={x+5} y={y+29}>{name}</text>}
               <g className="station-label" transform={`translate(${lx} ${ly})`} textAnchor={anchor}>
                 <text>{name}</text>
-                <text className="caption" y={phone ? 18 : 24}>{caption}</text>
+                <text className="caption" y={phone ? 18 : 24}>{i === 4 && caption.startsWith('Running') && visible
+                  ? <TimeLeft round={state.landingProgress} queued={cards.length} /> : caption}</text>
               </g>
               {!!lanes[i].length && <g className="lanes" data-dense={lanes[i].length > 6 || undefined}>{lanes[i].map((c,j) =>
-                <LaneChip key={c.id} card={c} phone={phone} station={i} index={j} count={lanes[i].length} peek={peek} opens={opens} />)}
+                <LaneChip key={c.id} card={c} tone={c.failed ? 'stop' : stops[i].rest} phone={phone} station={i} index={j} count={lanes[i].length} instant={instant} peek={peek} opens={opens} />)}
                 {cards.length > lanes[i].length && <text className="more" textAnchor={phone ? 'start' : 'middle'} dy=".35em"
                   transform={`translate(${morePlace(phone,i)})`}>+{cards.length - lanes[i].length} more</text>}</g>}
               {/* T802: fades once it's off the visible map (camera.ts cull) */}
               <g className="chips">{spots.map(([cx,cy],j) => { const c = chips[j];
-                return <Peek key={c.id} id={c.id} on={peek} placement="bottom">
-                  <g className="ticket parked" data-chip={c.id} role="button" tabIndex={peek ? 0 : -1}
-                    aria-label={c.id + ': ' + c.title} {...chip(c.id, opens)} transform={`translate(${cx} ${cy})`}>
+                return <Peek key={c.id} id={c.id} reason={c.reason} on={peek} placement="bottom">
+                  <g className="ticket parked" data-chip={c.id} data-tone={c.waitsOn && 'stop'} role="button" tabIndex={peek ? 0 : -1}
+                    aria-label={named(c)} {...chip(c.id, opens)} transform={`translate(${cx} ${cy})`}>
                     <rect x="-14" y="-6" width="28" height="12" rx="2" />
                     <text textAnchor="middle" dy=".35em">{c.id}</text>
                   </g>
@@ -215,13 +243,15 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
             </g>;
           })}
           {pm && <PmStop pm={pm} phone={phone} radius={radius} />}
+          {/* over the stations: a moving card stops at each it passes */}
+          <Transfers key={phone ? 'phone' : 'desktop'} stops={stops} phone={phone} still={!visible} reduced={reduced} />
           {!!returns.length && <g className="signals" textAnchor={phone ? 'start' : 'middle'} transform={phone ? 'translate(157 291)' : 'translate(320 275)'}>
             <text fill="var(--muted)">{returns.some(c => c.history?.backs.at(-1)?.notice) ? 'Returns & notices' : 'Sent back'}</text>
             {returns.slice(0,4).map((c,i) => <text fill="var(--stop)" key={c.id} y={(i+1)*22}>{c.id} · {c.history?.backs.at(-1)?.notice ? 'auto rebase' : c.history?.backs.at(-1)?.why ?? 'unclassified'}</text>)}
           </g>}
         </g>
       </svg>
-      {state.landing && <Landing text={state.landing} />}
+      {(state.landing || offline) && <Corner landing={state.landing} offline={offline} />}
       {panel && <aside key={panel.station} className="flow-panel" data-left={panel.left || undefined} aria-label="Station details">
         <header>Details · {panel.station === 8 && !v.live ? 'no version' : words(selected.rows.length)}<h2>{selected.name}</h2>
           <button type="button" className="flow-close" aria-label="Close details" title="Close details" onClick={close}>×</button>
@@ -271,5 +301,6 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
         </div>
       </aside>}
     </div>
-  </main>;
+    {pin && <Pinned key={pin} id={pin} reason={seat?.cards.find(c => c.id === pin)?.reason} place={place} at={() => chipOf(svg.current!, pin)} />}
+  </main></CardsContext.Provider>;
 }

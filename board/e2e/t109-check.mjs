@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd, closeAdd, isOpen, FIELD } from './add-menu.mjs';
+import { show } from './flow-lib.mjs';
 
 const out = path.resolve(process.argv[2] ?? 't109-out'), dist = path.resolve(process.argv[3] ?? 'dist-sample');
 const beforeDist = process.argv[4] ? path.resolve(process.argv[4]) : null;
@@ -82,7 +83,7 @@ try {
   for (const mode of ['dark', 'light']) {
     const ctx = await b.newContext(DESK), p = await ctx.newPage();
     p.on('pageerror', e => errors.push(`desktop ${mode}: ${e.message}`));
-    await p.goto(after.base + `?mode=${mode}`, { waitUntil: 'networkidle' }); await p.addStyleTag({ content: STILL }); await pause(1000);
+    await p.goto(after.base + `?mode=${mode}`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await p.addStyleTag({ content: STILL }); await pause(1000);
     desk[mode] = {};
     for (const n of COLUMNS) {
       desk[mode][n] = await head(p, n);
@@ -96,7 +97,7 @@ try {
     const tag = `${w} ${mode}`;
     if (before) {
       const ctx = await b.newContext(phoneCtx(w)), p = await ctx.newPage();
-      await p.goto(before.base + `?mode=${mode}`, { waitUntil: 'networkidle' }); await p.addStyleTag({ content: STILL }); await pause(1000);
+      await p.goto(before.base + `?mode=${mode}`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await p.addStyleTag({ content: STILL }); await pause(1000);
       await p.screenshot({ path: `${out}/before-${w}-${mode}.png`, fullPage: true });
       const r = await p.locator('[data-pills]').boundingBox();
       await p.screenshot({ path: `${out}/before-${w}-${mode}-strip.png`, clip: { x: 0, y: r.y - 8, width: w, height: r.height + 140 } });
@@ -104,7 +105,7 @@ try {
     }
     const ctx = await b.newContext(phoneCtx(w)), p = await ctx.newPage();
     p.on('pageerror', e => errors.push(`${tag}: ${e.message}`));
-    await p.goto(after.base + `?mode=${mode}`, { waitUntil: 'networkidle' }); await p.addStyleTag({ content: STILL }); await pause(1200);
+    await p.goto(after.base + `?mode=${mode}`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await p.addStyleTag({ content: STILL }); await pause(1200);
     await p.screenshot({ path: `${out}/after-${w}-${mode}.png`, fullPage: true });
     { const r = await p.locator('[data-pills]').boundingBox();
       await p.screenshot({ path: `${out}/after-${w}-${mode}-strip.png`, clip: { x: 0, y: r.y - 8, width: w, height: r.height + 140 } }); }

@@ -12,6 +12,7 @@
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import { openAdd, closeAdd, isOpen, sendOf, TRIGGER } from './add-menu.mjs';
+import { show } from './flow-lib.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4791/';
 const exe = [process.env.CHROMIUM, '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium', '/usr/bin/google-chrome'].find(p => p && fs.existsSync(p));
@@ -31,7 +32,7 @@ const b = await chromium.launch({ executablePath: exe, headless: true });
 try {
   const p = await b.newPage({ viewport: { width: 1440, height: 1800 } });
   const errors = []; p.on('pageerror', e => errors.push(e.message));
-  await p.goto(base, { waitUntil: 'networkidle' }); await pause(800);
+  await p.goto(base, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(800);
   const card = id => p.locator('[role="listitem"]', { hasText: id }).first();
   const centre = async loc => { const bb = await loc.boundingBox(); return { x: bb.x + bb.width / 2, y: bb.y + bb.height / 2 }; };
 
@@ -188,7 +189,7 @@ try {
   // a draft survives a reload
   { await p.getByText('Onboarding, second pass').first().click(); await pause(900);
     await p.getByRole('dialog').locator('textarea').fill('Keep this while the page reloads');
-    await p.reload({ waitUntil: 'networkidle' }); await pause(800);
+    await p.reload({ waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(800);
     await p.getByText('Onboarding, second pass').first().click(); await pause(900);
     check('a comment draft survives a reload', (await p.getByRole('dialog').locator('textarea').inputValue()) === 'Keep this while the page reloads', null);
     // …and a look's Good takes that draft with it (D268)
@@ -210,7 +211,7 @@ try {
     check('…and reloads once the page has been away and back', await p.evaluate(() => window.__before !== true), null); }
 
   // below md the board is the phone layout: column pills, and the real lists
-  { await p.reload({ waitUntil: 'networkidle' }); await pause(700);
+  { await p.reload({ waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(700);
     await p.setViewportSize({ width: 390, height: 844 }); await pause(900);
     // T109: each pill is an icon and a count, named "Queued, 7"
     // T541: Project view's four columns on the phone's strip
@@ -221,7 +222,7 @@ try {
 
   // the project switcher (LY4) on the served page: a pick loads the other project's state and socket in place, and an
   // action lands on the project shown; one registered project leaves the name plain text
-  { await p.goto(base, { waitUntil: 'networkidle' }); await pause(800);
+  { await p.goto(base, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(800);
     await p.evaluate(() => { window.__stay = true; });
     const button = p.locator('header .switcher-button').first();
     await button.click(); await pause(900);
@@ -232,7 +233,7 @@ try {
     const site = await (await api('/api/state?project=sample-site')).json();
     check('…and an action there lands on sample-site, not the project left', site.next.some(t => t.text === 'Queued on the site') && !(await state()).next.some(t => t.text === 'Queued on the site'), ids(site.next));
     await api('/__fixture/solo', { method: 'POST' });
-    await p.goto(base, { waitUntil: 'networkidle' }); await pause(800);
+    await p.goto(base, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(800);
     check('one registered project: the name is plain text, no button', (await p.locator('header .switcher-button').count()) === 0 && (await p.locator('header').first().innerText()).includes('sample-app')); }
 
   if (errors.length) results.push('FAIL page errors: ' + [...new Set(errors)].join(' | '));

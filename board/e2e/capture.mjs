@@ -6,6 +6,7 @@
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import { openAdd, closeAdd, sendOf } from './add-menu.mjs';
+import { show } from './flow-lib.mjs';
 
 const [base, out] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
@@ -30,7 +31,7 @@ try {
     const page = await browser.newPage({ viewport: { width, height: width > 500 ? 900 : 844 }, deviceScaleFactor: width > 500 ? 1 : 2 });
     page.on('pageerror', e => errors.push(e.message));
     for (const [name, qs, click] of shots) {
-      await page.goto(base + qs, { waitUntil: 'networkidle' });
+      await page.goto(base + qs, { waitUntil: 'networkidle' }); await show(page, 'Kanban');
       await pause(800);
       // the designer's work is a stack (D240): fan it out so a card under a pile can be tapped
       if (click && !qs) { await page.getByRole('button', { name: /^Show all/ }).first().click(); await pause(900); }
@@ -40,7 +41,7 @@ try {
       await page.screenshot({ path: `${out}/${name}-${label}.png`, fullPage: !dialog });
     }
     // the + window's New task form (T23, T482): empty; then with two thumbnails; then the queued card and its dialog
-    { await page.goto(base, { waitUntil: 'networkidle' }); await pause(800);
+    { await page.goto(base, { waitUntil: 'networkidle' }); await show(page, 'Kanban'); await pause(800);
       const task = await openAdd(page, 'task'); await pause(400); await settled(page);
       await page.screenshot({ path: `${out}/add-task-empty-${label}.png` });
       const png = Buffer.from(await page.evaluate(async () => { const c = Object.assign(document.createElement('canvas'), { width: 640, height: 400 }); const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 640, 400); gr.addColorStop(0, '#2b6'); gr.addColorStop(1, '#16a'); g.fillStyle = gr; g.fillRect(0, 0, 640, 400); g.fillStyle = '#fff'; g.fillRect(40, 40, 560, 48); g.fillRect(40, 120, 260, 220); const b = await new Promise(r => c.toBlob(r, 'image/png')); return [...new Uint8Array(await b.arrayBuffer())]; }));
@@ -61,7 +62,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, recordVideo: { dir: `${out}/video`, size: { width: 1280, height: 800 } } });
   const p = await ctx.newPage();
   p.on('pageerror', e => errors.push(e.message));
-  await p.goto(base, { waitUntil: 'networkidle' });
+  await p.goto(base, { waitUntil: 'networkidle' }); await show(p, 'Kanban');
   await pause(900);
   const item = id => p.locator('[role="listitem"]', { hasText: id }).first();
   const a = await item('T8').boundingBox(), t = await item('T7').boundingBox();

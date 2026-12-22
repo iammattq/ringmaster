@@ -4,10 +4,10 @@ import fs from "node:fs";
 import { kindWord, viewOf, viewTitle, VIEW_NAMES } from "../board/src/ly1/pageTitle";
 
 describe("the page title and views (T537, T541)", () => {
-  it("reads Features, Project, Metrics, in that order, and titles the page by the view", () => {
-    expect(Object.values(VIEW_NAMES)).toEqual(["Features", "Project", "Metrics"]);
-    expect(viewTitle("ringmaster", "idea")).toBe("ringmaster: Features | Ringmaster");
-    expect(viewTitle("ringmaster", "project")).toBe("ringmaster: Project | Ringmaster");
+  it("reads Knowledge and Ideas, Build and Deploy, Metrics (T838), in that order, and titles the page by the view", () => {
+    expect(Object.values(VIEW_NAMES)).toEqual(["Knowledge and Ideas", "Build and Deploy", "Metrics"]);
+    expect(viewTitle("ringmaster", "idea")).toBe("ringmaster: Knowledge and Ideas | Ringmaster");
+    expect(viewTitle("ringmaster", "project")).toBe("ringmaster: Build and Deploy | Ringmaster");
     expect(viewTitle("other", "metrics")).toBe("other: Metrics | Ringmaster");
   });
   it("?tab= picks the view; the old work and done open Project, as does none", () => {

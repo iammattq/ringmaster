@@ -8,6 +8,7 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { show } from './flow-lib.mjs';
 
 const out = path.resolve(process.argv[2] ?? 'th1-out');
 const here = path.dirname(new URL(import.meta.url).pathname), dist = path.join(here, '..', 'dist-demo');
@@ -41,6 +42,7 @@ try {
     page.on('pageerror', e => errors.push(e.message));
     for (const [key, theme] of OPTIONS) for (const mode of ['light', 'dark']) for (const [view, qs, click] of VIEWS) {
       await page.goto(`${base}?theme=${encodeURIComponent(theme)}&mode=${mode}${qs}`, { waitUntil: 'networkidle' });
+      await show(page, 'Kanban');
       await pause(700);
       if (click) { await page.getByText(click, { exact: false }).first().click(); await pause(1000); }
       await page.screenshot({ path: `${out}/shots/${key}-${mode}-${view}-${label}.png`, fullPage: !click });
@@ -51,7 +53,7 @@ try {
   // selected tab and a neutral page
   { const page = await b.newPage({ viewport: { width: 402, height: 874 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true });
     page.on('pageerror', e => errors.push(e.message));
-    await page.goto(`${base}?mode=dark&debug`, { waitUntil: 'networkidle' }); await pause(900);
+    await page.goto(`${base}?mode=dark&debug`, { waitUntil: 'networkidle' }); await show(page, 'Kanban'); await pause(900);
     const readout = await page.locator('[aria-live="polite"]').first().textContent();
     await page.screenshot({ path: `${out}/shots/default-dark-402.png` });
     console.log(`${readout?.startsWith('Theme Cobalt Mono · dark') ? 'PASS' : 'FAIL'} the board opens in Cobalt Mono: "${readout}"`);

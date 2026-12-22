@@ -18,6 +18,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import { show } from './flow-lib.mjs';
 
 const [base, only] = process.argv.slice(2);
 const wanted = name => !only || only.split(',').some(w => name.includes(w));
@@ -45,6 +46,7 @@ const open = async (url, width, reduce) => {
   await page.goto(url + '/?mode=dark&tab=project', { waitUntil: 'networkidle' });
   await page.evaluate(() => document.fonts.ready);
   await page.locator('#rm-startup').waitFor({ state: 'detached', timeout: 12000 });
+  await show(page, 'Kanban');
   return { page, phone, errors };
 };
 

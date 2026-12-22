@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd } from './add-menu.mjs';
+import { show } from './flow-lib.mjs';
 
 const [beforeDist, afterDist, outArg] = process.argv.slice(2);
 if (!beforeDist || !afterDist || !outArg) { console.error('usage: t151-compare.mjs <before dist> <after dist> <out>'); process.exit(2); }
@@ -39,7 +40,7 @@ async function shoot(build, tag, scene, viewport, phone, mode) {
   const ctx = await b.newContext({ viewport, reducedMotion: 'reduce', ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : { deviceScaleFactor: 2 }) });
   const p = await ctx.newPage(); p.on('pageerror', e => errors.push(`${build} ${tag} ${scene}: ${e.message}`));
   await p.clock.setFixedTime(NOW);
-  await p.goto(builds[build].url + `?mode=${mode}` + (scene === 'release' ? '&release' : ''), { waitUntil: 'networkidle' }); await pause(1800);
+  await p.goto(builds[build].url + `?mode=${mode}` + (scene === 'release' ? '&release' : ''), { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1800);
   const press = async l => { await (phone ? l.tap() : l.click()); };
   const menu = async () => { await press(p.locator('header').getByRole('button', { name: 'Menu' })); await pause(700); return p.getByRole('dialog', { name: 'Menu' }); };
   if (scene === 'todo') {

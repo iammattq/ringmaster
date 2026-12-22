@@ -6,6 +6,7 @@ import type { BoardAction, BoardQuestion, BoardState, Decision, Effort, FeatureP
 import { DEMO, type Board } from './api';
 import { GoneNote, ItemBody, itemMarkers, KIND, LOOK_WIDTH, PairDialog, type Failed, type Item, type Slot } from './items';
 import { followSlot, held, slotGone } from './gone';
+import { plainText } from './mdBlocks';
 import { slotIds } from './viewed';
 import { holdRev, pairEnded, pairUp, withRev, type ShownRev } from './pairs';
 import { apply as applyTo, lastOf } from './apply.mjs';
@@ -127,9 +128,9 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
     return [
       ...(releaseRun ? [{ kind: 'run' as const, id: releaseRun.id, title: releaseRun.title, r: releaseRun }] : []),
       // each decide and look with the designer's cards it answers (T73); an older server has none
-      ...state.queue.decide.map(d => ({ kind: 'decide' as const, id: d.id, title: d.title ?? d.q, d, origins: state.origins?.[d.id] })),
-      ...state.queue.look.map(l => ({ kind: 'look' as const, id: l.id, title: l.title ?? l.what, l, origins: state.origins?.[l.id] })),
-      ...runs.map(r => ({ kind: 'run' as const, id: r.id, title: r.title ?? r.what, r })),
+      ...state.queue.decide.map(d => ({ kind: 'decide' as const, id: d.id, title: d.title ?? plainText(d.q), d, origins: state.origins?.[d.id] })),
+      ...state.queue.look.map(l => ({ kind: 'look' as const, id: l.id, title: l.title ?? plainText(l.what), l, origins: state.origins?.[l.id] })),
+      ...runs.map(r => ({ kind: 'run' as const, id: r.id, title: r.title ?? plainText(r.what), r })),
     ].filter(it => !(it.id in state.answers));
   }, [state.queue, state.answers, state.origins, state.next, state.releases]);
   // Your work's slots: a look `for` a decide is pinned over it, one slot (T36)

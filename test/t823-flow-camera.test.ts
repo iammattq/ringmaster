@@ -6,13 +6,13 @@ import { createRoot, type Root } from '../board/node_modules/react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bound, detail, isWhole, least, levelOf, step, zoomAt, type Room, type View } from '../board/src/flow/camera';
 import { Flow } from '../board/src/flow/Flow';
-import { branch, details, detailsWidth, lane, layout, maxLanes, nameWidth } from '../board/src/flow/layout';
+import { branch, lane, layout, maxLanes, nameWidth, timeWidth } from '../board/src/flow/layout';
 import { ShapeContext, type ShapeValue } from '../board/src/ly1/shape/context';
 import type { BoardState } from '../core/types';
 
 const under = (v: View, [x, y]: readonly number[]) => [(x - v.x) / v.scale, (y - v.y) / v.scale];
-const desk: Room = { left: 0, right: 1560, top: 0, bottom: 620, above: 0, below: 0 };
-const hand: Room = { left: 0, right: 390, top: 20, bottom: 650, above: 100, below: 700 };
+const desk: Room = { left: 0, right: 1560, top: 0, bottom: 620 };
+const hand: Room = { left: 0, right: 390, top: 20, bottom: 650 };
 
 describe('the camera\'s sums', () => {
   it('zooms about a point: what is under it stays under it, in and out', () => {
@@ -30,20 +30,82 @@ describe('the camera\'s sums', () => {
         const [mx, my] = under(bound({ x, y, scale }, phone, room), [(room.left + room.right) / 2, (room.top + room.bottom) / 2]);
         const { width, height } = layout(phone);
         expect(mx >= 0 && mx <= width, `${phone} ${scale}: ${mx} across`).toBe(true);
-        // the phone's full map may show less than the page can: its own page scrolls as far
-        if (scale > 1) expect(my >= 0 && my <= height, `${phone} ${scale}: ${my} down`).toBe(true);
+        expect(my >= 0 && my <= height, `${phone} ${scale}: ${my} down`).toBe(true);
       }
     const inside = { x: -300, y: -200, scale: 2 };
     expect(bound(inside, false, desk)).toEqual(inside);
   });
 
-  it('gives the phone\'s full map back exactly at 1: no way aside, and only as far up and down as the page scrolls', () => {
-    expect(bound({ x: 200, y: 900, scale: 1 }, true, hand)).toEqual({ x: 0, y: 100, scale: 1 });
-    expect(bound({ x: -200, y: -900, scale: 1 }, true, hand)).toEqual({ x: 0, y: -700, scale: 1 });
-    // and nothing jumps on the way there
-    const near = bound({ x: 200, y: 900, scale: 1.001 }, true, hand);
-    expect(Math.abs(near.x)).toBeLessThan(2);
-    expect(Math.abs(near.y - 100)).toBeLessThan(2);
+  it('has no place the map jumps to: every scale, 100% and below too, keeps the view it is given (T831)', () => {
+    for (const [phone, room] of [[false, desk], [true, hand]] as const) for (let scale = .5; scale < 2; scale += .01) {
+      const { width, height } = layout(phone), middle = [(room.left + room.right) / 2, (room.top + room.bottom) / 2];
+      const v = { x: middle[0] - width * .3 * scale, y: middle[1] - height * .7 * scale, scale };
+      expect(bound(v, phone, room)).toEqual(v);
+    }
+  });
+
+  it('never pulls a view already past its ends back in under the hand, only stops it going further (T831)', () => {
+    const now = { x: 600, y: 30, scale: 1 }; // the middle, at 195, is over nothing
+    expect(bound({ ...now, x: 620 }, true, hand, now)).toEqual(now);
+    expect(bound({ ...now, x: 580 }, true, hand, now)).toEqual({ ...now, x: 580 });
+    expect(bound(now, true, hand).x).toBe(155);
+  });
+
+  const [line] = layout(true).stops[0], pm = layout(true).pm;
+  /** The phone's line, or the top row's rings, inside its canvas. */
+  const shows = (v: View) => line * v.scale + v.x >= hand.left + 15.99 || pm[1] * v.scale + v.y >= hand.top + 15.99;
+
+  it('keeps the phone\'s line in view at every scale, or the top row, whichever way it goes (T831)', () => {
+    const middle = (hand.top + hand.bottom) / 2;
+    for (const scale of [.6, 1, 1.3, 2, 2.8, 4]) for (const down of [300, 800, 1500]) {
+      const now = { x: 100 - line * scale, y: middle - down * scale, scale };
+      if (pm[1] * scale + now.y >= hand.top) continue; // the top row still shows
+      const v = bound({ ...now, x: -9e4 }, true, hand, now);
+      expect(v.y, `it slides at ${scale}`).toBe(now.y);
+      expect(line * scale + v.x, `the line at ${scale}, ${down} down`).toBeGreaterThan(15.99);
+      if (scale > 1) expect(line * scale + v.x).toBeCloseTo(16);
+      expect(bound({ ...v, y: v.y - 200 }, true, hand, v).x, 'nor on the way down').toBe(v.x);
+    }
+    // a pinch lower down about a point beside the line: held a little more on each step, never at once
+    let v: View = { x: 0, y: -300, scale: 1 };
+    for (let scale = 1.02; scale <= 4; scale *= 1.02) {
+      const free = zoomAt(v, [300, 400], scale), next = bound(free, true, hand, v);
+      expect(shows(next), `zoomed to ${scale}`).toBe(true);
+      expect(Math.hypot(next.x - free.x, next.y - free.y)).toBeLessThan(8);
+      v = next;
+    }
+  });
+
+  it('reaches the PM\'s stop along the top row at every scale, and stops there going down (T831)', () => {
+    let v: View = { x: 0, y: 0, scale: 1 };
+    for (let scale = 1; scale <= 4; scale += .05) {
+      const next = zoomAt({ x: 0, y: 0, scale: 1 }, [pm[0], pm[1]], scale);
+      expect(bound(next, true, hand, v), `a pinch over it at ${scale}`).toEqual(next);
+      v = next;
+    }
+    for (const scale of [2, 2.8, 4]) {
+      let v: View = { x: 100 - line * scale, y: 100 - pm[1] * scale, scale };
+      for (let i = 0; i < 200; i++) v = bound({ ...v, x: v.x - 10 }, true, hand, v);
+      expect(pm[0] * scale + v.x, `at ${scale}`).toBeLessThan(370);
+      const down = bound({ ...v, y: v.y - 900 }, true, hand, v);
+      expect(down).toEqual({ ...v, y: hand.top + 16 - pm[1] * scale });
+    }
+  });
+
+  it('never moves the phone\'s map further than the hand, wherever it wanders (T831)', () => {
+    let seed = 7;
+    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647 - .5;
+    for (const scale of [1.4, 2, 2.8, 4]) {
+      let v: View = { x: 100 - line * scale, y: 100 - pm[1] * scale, scale };
+      for (let i = 0; i < 4000; i++) {
+        const [dx, dy] = [random() * 60 - 4 * Math.sin(i / 90), random() * 60 - 4 * Math.cos(i / 130)];
+        const next = bound({ ...v, x: v.x + dx, y: v.y + dy }, true, hand, v);
+        expect(Math.abs(next.x - v.x)).toBeLessThanOrEqual(Math.abs(dx) + 1e-9);
+        expect(Math.abs(next.y - v.y)).toBeLessThanOrEqual(Math.abs(dy) + 1e-9);
+        expect(shows(next)).toBe(true);
+        v = next;
+      }
+    }
   });
 
   it('steps the buttons through the full map, from the least to the most, and fits the phone\'s whole map at the least', () => {
@@ -75,24 +137,21 @@ describe('the camera\'s sums', () => {
   });
 });
 
-describe('a card\'s details on its lane', () => {
-  it('cuts the title to the room, the time alone where a few letters don\'t fit, nothing where it doesn\'t either', () => {
-    expect(details('12m', 'Compare board layouts', 200)).toBe('12m · Compare board layouts');
-    expect(details('12m', 'Compare board layouts', 60)).toBe('12m · Compare boa…');
-    expect(details('12m', 'Compare board layouts', 30)).toBe('12m');
-    expect(details('12m', 'Compare board layouts', 8)).toBe('');
-    expect(details('', 'Compare board layouts', 60)).toBe('Compare board lay…');
+describe('a card\'s time on its lane', () => {
+  it('is whole or not there: nothing where it doesn\'t fit, or for a card with no time (T843)', () => {
+    expect([200, 27, 24, 22, 21].map(room => timeWidth('9h 49m', room))).toEqual([27, 27, 24, 22, 0]); // its space gives way first
+    expect(timeWidth('1d 2h', 200)).toBe(21);
+    expect(timeWidth('', 200)).toBe(0);
   });
 
   it('stays on its lane\'s straight run, clear of the next lane\'s', () => {
-    const title = 'A long title that never fits its lane whole, whatever the lane';
     for (const phone of [false, true]) for (const i of [2, 3, 4]) for (let n = 1; n <= maxLanes(phone); n++) {
       const lanes = Array.from({ length: n }, (_, j) => lane(phone, i, j, n));
       const across = lanes.map(l => l.at[phone ? 0 : 1]);
       lanes.forEach((l, j) => {
-        const end = 16 + (l.inline ? nameWidth('eng10') : 0), text = details('12h 34m', title, l.room - end);
-        if (!text) return;
-        expect(end + detailsWidth(text), `${phone} ${i}: ${j} of ${n}`).toBeLessThanOrEqual(l.room);
+        const end = 16 + (l.inline ? nameWidth('eng10') : 0), width = timeWidth('12h 34m', l.room - end);
+        if (!width) return;
+        expect(end + width, `${phone} ${i}: ${j} of ${n}`).toBeLessThanOrEqual(l.room);
         if (j) expect(Math.abs(across[j] - across[j - 1])).toBeGreaterThanOrEqual(11);
       });
     }
@@ -124,7 +183,7 @@ describe('a card\'s details on its lane', () => {
 
 // The whole view, laid out by hand: a unit of the map is a pixel, the map's top is at 100.
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
-let host: HTMLDivElement, root: Root;
+let host: HTMLDivElement, root: Root, observers: (() => void)[];
 const at = '2026-12-21T12:00:00Z', card = (id: string) => ({ id, text: 'Card ' + id, at });
 const state = {
   project: { name: 'sample' }, next: Array.from({ length: 3 }, (_, i) => card('T' + (i + 1))), inReview: [card('T9')],
@@ -132,10 +191,10 @@ const state = {
 } as unknown as BoardState;
 beforeEach(() => {
   window.matchMedia = (q => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as never;
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  observers = [];
+  vi.stubGlobal('ResizeObserver', class { constructor(read: () => void) { observers.push(read); } observe() {} disconnect() {} });
   vi.stubGlobal('fetch', async () => { throw Error('offline'); });
   vi.stubGlobal('innerHeight', 900);
-  vi.stubGlobal('scrollTo', () => {});
   // jsdom's own frames count from another start than performance.now(), a browser's from the same; it has no PointerEvent
   vi.stubGlobal('requestAnimationFrame', (draw: (now: number) => void) => setTimeout(() => draw(performance.now()), 8));
   vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
@@ -153,7 +212,6 @@ const wait = (ms: number) => act(async () => { await new Promise(r => setTimeout
 async function open(phone = false) {
   const { width, height } = layout(phone);
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    if (this.classList.contains('flow-bar')) return new DOMRect(0, 52, width, 48);
     if (this.classList.contains('ring')) {
       const mid = (from: string, size: string) => +this.getAttribute(from)! + +this.getAttribute(size)! / 2;
       const v = view(), x = mid('x', 'width') * v.scale + v.x, y = mid('y', 'height') * v.scale + v.y + 100;
@@ -186,6 +244,7 @@ const touch = (type: string, points: [number, number][]) => act(async () => {
   svg().dispatchEvent(e);
 });
 const click = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+const key = (key: string) => act(async () => { svg().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
 const button = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
 const station = (i: number) => host.querySelector(`[data-station="${i}"]`)!;
 const title = () => host.querySelector('.flow-panel h2')?.textContent;
@@ -194,28 +253,67 @@ describe('the Flow map', () => {
   it('follows a drag pixel for pixel and stays where it is let go, on the full map and zoomed in', async () => {
     await open();
     for (const zoomed of [false, true]) {
-      if (zoomed) { await click(button('Zoom in')); await wait(400); }
+      if (zoomed) { await key('+'); await wait(400); }
       const from = view();
       await pointer('pointerdown', 600, 300);
       await pointer('pointermove', 540, 320);
       await pointer('pointermove', 477, 341);
       await wait(30);
       const held = view();
-      expect(held).toEqual({ x: from.x - 123, y: from.y + 41, scale: from.scale });
+      // all but the 3 px a click may wobble, which the drag starts from: the map never catches up on them
+      const wobble = 3 / Math.hypot(60, 20);
+      expect(held.x).toBeCloseTo(from.x - 123 + 60 * wobble, 6);
+      expect(held.y).toBeCloseTo(from.y + 41 - 20 * wobble, 6);
+      expect(held.scale).toBe(from.scale);
       await pointer('pointerup', 477, 341);
       await wait(600);
       expect(view()).toEqual(held);
     }
   });
 
-  it('pans on a trackpad swipe, also once it runs fast, and stays', async () => {
+  it('zooms about the pointer on a smooth wheel\'s or a trackpad\'s small steps, also once they run fast, and never pans (T844)', async () => {
     await open();
-    for (const [deltaX, deltaY] of [[0, 12], [4, 40], [0, 130]]) await wheel(600, 300, { deltaX, deltaY });
-    await wait(30);
+    const at = [600, 200], map = under(view(), at);
+    const same = () => under(view(), at).forEach((n, i) => expect(n).toBeCloseTo(map[i], 4));
+    let turned = 0;
+    // a hand's drift sideways pans nothing
+    for (const [deltaX, deltaY] of [[0, -4], [2, -4], [-3, -9], [0, -40], [4, -30], [0, -130], [1, -13]]) {
+      await wheel(600, 300, { deltaX, deltaY });
+      turned += deltaY;
+      await wait(20);
+      same();
+      expect(view().scale).toBeCloseTo(1.25 ** (-turned / 120), 4);
+    }
     const left = view();
-    expect(left).toEqual({ x: -4, y: -182, scale: 1 });
-    await wait(600);
+    await wait(400);
     expect(view()).toEqual(left);
+    // back out, as far in small steps as in notches
+    for (let i = 0; i < 30; i++) await wheel(600, 300, { deltaY: 4 });
+    await wait(250);
+    same();
+    expect(view().scale).toBeCloseTo(left.scale / 1.25);
+    await wheel(600, 300, { deltaY: 120 });
+    await wait(400);
+    same();
+    expect(view().scale).toBeCloseTo(left.scale / 1.25 ** 2);
+  });
+
+  it('pans sideways only on a sideways scroll or shift and the wheel, whatever drift it has (T844)', async () => {
+    await open();
+    for (const [deltaX, deltaY] of [[12, 0], [40, 6], [5, 6], [130, -20]]) await wheel(600, 300, { deltaX, deltaY });
+    await wait(300);
+    expect(view()).toEqual({ x: -187, y: 0, scale: 1 });
+    await wheel(600, 300, { deltaY: -120, shiftKey: true }); // a browser that leaves shift to the page
+    await wait(300);
+    expect(view()).toEqual({ x: -67, y: 0, scale: 1 });
+    // a new gesture is its own: the last one's way doesn't hold it
+    await wheel(600, 300, { deltaY: -6 });
+    await wait(300);
+    const { scale } = view();
+    expect(scale).toBeGreaterThan(1);
+    await wheel(600, 300, { deltaY: -20, ctrlKey: true, shiftKey: true }); // ctrl zooms, shift or not
+    await wait(300);
+    expect(view().scale).toBeCloseTo(scale * Math.exp(.2));
   });
 
   it('zooms on a wheel and a trackpad pinch about the pointer, and keeps the scale it is left at', async () => {
@@ -235,23 +333,23 @@ describe('the Flow map', () => {
     same();
     await wait(400);
     expect(view()).toEqual(left);
-    expect(host.querySelector('.flow-camera')!.textContent).toContain('196%');
     for (let i = 0; i < 30; i++) await wheel(500, 310, { deltaY: -60, ctrlKey: true });
     await wait(250);
     expect(view().scale).toBe(4);
-    expect(button('Zoom in').disabled).toBe(true);
+    await key('+'); await wait(400);
+    expect(view().scale).toBe(4);
   });
 
-  it('steps with the buttons and the keys, and Home shows the whole map', async () => {
+  it('steps with the keys, and Home shows the whole map', async () => {
     await open();
-    await click(button('Zoom in')); await click(button('Zoom in'));
+    await key('+'); await key('+');
     await wait(450);
     expect(view().scale).toBe(2.8);
     expect(host.querySelector('.flow-map')!.getAttribute('data-level')).toBe('2');
-    await act(async () => { svg().dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true })); });
+    await key('-');
     await wait(450);
     expect(view().scale).toBe(1.7);
-    await click(button('Home'));
+    await key('Home');
     await wait(500);
     expect(isWhole(view())).toBe(true);
   });
@@ -271,7 +369,7 @@ describe('the Flow map', () => {
       expect(document.activeElement).toBe(station(0));
       await wait(100);
       expect(view()).toEqual(before);
-      if (scale < 4) { await click(button('Zoom in')); await wait(400); }
+      if (scale < 4) { await key('+'); await wait(400); }
     }
     // empty map: nothing
     await click(svg());
@@ -293,77 +391,139 @@ describe('the Flow map', () => {
     expect(title()).toBe('Queued');
   });
 
-  it('leaves the map and the page alone while a wheel is over the panel (T807)', async () => {
+  it('leaves the map alone while a wheel is over the panel (T807)', async () => {
     await open();
     await click(station(0));
     const before = view(), body = host.querySelector('.flow-panel-body')!;
     Object.defineProperty(body, 'scrollHeight', { value: 900 }); Object.defineProperty(body, 'clientHeight', { value: 300 });
     expect((await wheel(1400, 300, { deltaY: 120 }, body)).defaultPrevented).toBe(false); // the list's own scroll
     body.scrollTop = 600;
-    expect((await wheel(1400, 300, { deltaY: 120 }, body)).defaultPrevented).toBe(true); // at its end: nor the page
+    expect((await wheel(1400, 300, { deltaY: 120 }, body)).defaultPrevented).toBe(true); // at its end: nor what is around it
     await wait(300);
     expect(view()).toEqual(before);
   });
 
-  it('on the phone: the full map is the page\'s to scroll; a pinch zooms about its middle, one finger then pans, and stays', async () => {
+  it('on the phone: one finger pans at every scale, a pinch zooms about its middle, and both stay (T831)', async () => {
     await open(true);
-    await pointer('pointerdown', 200, 400, 'touch'); await pointer('pointermove', 200, 300, 'touch'); await pointer('pointerup', 200, 300, 'touch');
-    expect((await wheel(200, 400, { deltaY: 40 })).defaultPrevented).toBe(false);
-    await wait(30);
-    expect(isWhole(view())).toBe(true);
-    expect(host.querySelector('.flow-map')!.hasAttribute('data-free')).toBe(false);
-
-    const middle = [200, 300], map = under(view(), middle);
-    await touch('touchstart', [[170, 400], [230, 400]]);
-    for (const d of [40, 50, 63]) {
-      await touch('touchmove', [[200 - d, 400], [200 + d, 400]]);
+    const drag = async () => {
+      const from = view(), wobble = 6 / Math.hypot(20, 50);
+      await pointer('pointerdown', 200, 400, 'touch');
+      await pointer('pointermove', 198, 397, 'touch'); // a tap's wobble
       await wait(20);
-      under(view(), middle).forEach((n, i) => expect(n).toBeCloseTo(map[i], 4));
-    }
-    await touch('touchend', []);
-    await wait(400);
+      expect(view()).toEqual(from);
+      await pointer('pointermove', 180, 350, 'touch'); await pointer('pointermove', 171, 322, 'touch');
+      await pointer('pointerup', 171, 322, 'touch');
+      await wait(300);
+      expect(view().x).toBeCloseTo(from.x - 29 + 20 * wobble, 6);
+      expect(view().y).toBeCloseTo(from.y - 78 + 50 * wobble, 6);
+      expect(view().scale).toBe(from.scale);
+    };
+    await drag();
+    const pinch = async (spans: number[]) => {
+      const middle = [65, 300], map = under(view(), middle);
+      await touch('touchstart', [[65 - spans[0], 400], [65 + spans[0], 400]]);
+      for (const d of spans.slice(1)) {
+        await touch('touchmove', [[65 - d, 400], [65 + d, 400]]);
+        await wait(20);
+        under(view(), middle).forEach((n, i) => expect(n).toBeCloseTo(map[i], 4));
+      }
+      const held = view();
+      await touch('touchend', []);
+      await wait(300);
+      expect(view()).toEqual(held);
+    };
+    await pinch([30, 40, 50, 63]);
     expect(view().scale).toBeCloseTo(2.1);
-    under(view(), middle).forEach((n, i) => expect(n).toBeCloseTo(map[i], 4));
-    expect(host.querySelector('.flow-map')!.hasAttribute('data-free')).toBe(true);
-
-    const from = view();
-    await pointer('pointerdown', 200, 400, 'touch'); await pointer('pointermove', 180, 350, 'touch'); await pointer('pointermove', 171, 322, 'touch');
-    await pointer('pointerup', 171, 322, 'touch');
-    await wait(400);
-    expect(view()).toEqual({ x: from.x - 29, y: from.y - 78, scale: from.scale });
+    await drag();
+    // back out over 100%, a little at a time: the map holds to the fingers all the way
+    await pinch([105, 90, 75, 60, 54, 52, 50, 48, 45, 40, 35, 32]);
+    expect(view().scale).toBeCloseTo(.64);
+    await drag();
+    expect((await wheel(200, 400, { deltaX: 5, deltaY: -40 })).defaultPrevented).toBe(true);
+    await wait(300);
+    expect(view().scale).toBeCloseTo(.64 * 1.25 ** (1 / 3)); // a narrow window with a mouse (T844)
   });
 
-  it('on the phone: a pinch back to about the full map, or past it, gives the finger back to the page, and nothing jumps', async () => {
-    vi.stubGlobal('scrollY', 300);
-    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
-    Object.defineProperty(document.documentElement, 'scrollHeight', { value: 2400, configurable: true });
+  for (const fingers of [1, 2]) it(`on the phone: ${fingers === 1 ? 'a drag' : 'two fingers'} round the end by the PM's stop move${fingers === 1 ? 's' : ''} the map no further than the hand did (T831)`, async () => {
     await open(true);
-    const free = () => host.querySelector('.flow-map')!.hasAttribute('data-free');
-    for (const to of [1.03, .8]) {
-      await touch('touchstart', [[170, 400], [230, 400]]);
-      await touch('touchmove', [[140, 400], [260, 400]]);
-      await touch('touchend', []);
-      await wait(30);
-      expect(view().scale).toBeGreaterThan(1.9);
-      expect(free()).toBe(true);
-      const span = 30 * to / view().scale;
-      await touch('touchstart', [[170, 400], [230, 400]]);
-      // the fingers drag it down too: past the full map's place, as far as the page has room above
-      await touch('touchmove', [[200 - span, 600], [200 + span, 600]]);
-      await wait(30);
-      const held = view().y - scrollY;
-      await touch('touchend', []);
-      await wait(30);
-      expect(view().scale).toBeCloseTo(to);
-      expect(free()).toBe(false);
-      expect(view().y - scrollY).toBeCloseTo(held, 4);
-      const left = view();
-      await pointer('pointerdown', 200, 400, 'touch'); await pointer('pointermove', 200, 300, 'touch'); await pointer('pointerup', 200, 300, 'touch');
-      expect((await wheel(200, 400, { deltaY: 40 })).defaultPrevented).toBe(false);
-      await wait(30);
-      expect(view()).toEqual(left);
+    const put = (type: 'down' | 'move' | 'up', x: number, y: number) => fingers === 1 ? pointer('pointer' + type, x, y, 'touch')
+      : touch({ down: 'touchstart', move: 'touchmove', up: 'touchend' }[type], type === 'up' ? [] : [[x, y - 40], [x, y + 40]]);
+    await touch('touchstart', [[346, 122], [346, 182]]);
+    for (const d of [40, 55, 70, 84]) await touch('touchmove', [[346, 152 - d], [346, 152 + d]]);
+    await touch('touchend', []);
+    await wait(20);
+    expect(view().scale).toBeCloseTo(2.8);
+    // up, past where the top row stops it, then right until the line is back, where it can go down again
+    let [x, y] = [100, 700], last = view();
+    await put('down', x, y);
+    const by = async (dx: number, dy: number) => {
+      await put('move', x += dx, y += dy);
+      await wait(12);
+      const now = view(), step = [now.x - last.x, now.y - last.y];
+      last = now;
+      return step;
+    };
+    for (let i = 0; i < 15; i++) await by(0, -20);
+    for (const n of await by(0, -20)) expect(n).toBeCloseTo(0, 6);
+    for (let i = 0; i < 30; i++) {
+      const [dx, dy] = await by(20, 0);
+      expect(dx).toBeCloseTo(20);
+      expect(dy).toBeCloseTo(0, 6);
     }
-    delete (document.documentElement as { scrollHeight?: number }).scrollHeight;
+    expect((await by(0, -20))[1]).toBeCloseTo(-20);
+    expect(view().scale).toBeCloseTo(2.8);
+    await put('up', x, y);
+  });
+
+  it('on the phone: a new fit leaves a map a pinch out had left past its end where it is, and brings in one it puts past it (T831)', async () => {
+    await open(true);
+    const pinch = async (x: number, spans: number[]) => {
+      await touch('touchstart', [[x, 152 - spans[0]], [x, 152 + spans[0]]]);
+      for (const d of spans.slice(1)) await touch('touchmove', [[x, 152 - d], [x, 152 + d]]);
+      await touch('touchend', []);
+      await wait(20);
+    };
+    const refit = async (top: number, height: number) => {
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 100, layout(true).width, height));
+      (SVGElement.prototype as unknown as { getScreenCTM: () => object }).getScreenCTM = () => ({ a: 1, e: 0, f: top });
+      await act(async () => observers.forEach(read => read()));
+      await wait(20);
+    };
+    const { height } = layout(true);
+    await refit(100, height);
+    // to the PM's stop at 200%, and out again about the middle to 130%, whose own end is further in
+    await pinch(346, [30, 45, 60]);
+    await pinch(195, [60, 50, 39]);
+    const left = view();
+    expect(left.scale).toBeCloseTo(1.3);
+    expect((195 - left.x) / left.scale).toBeGreaterThan(260);
+    await refit(110, height);
+    expect(view().x).toBeCloseTo(left.x, 6);
+    expect(view().y).toBeCloseTo(left.y - 10, 6);
+    // the whole map dragged down to its end, then half the canvas gone: its middle is back on the map
+    await refit(100, height);
+    await key('Home'); await wait(500);
+    await pointer('pointerdown', 195, 100, 'touch');
+    for (const y of [400, 800, 1200]) await pointer('pointermove', 195, y, 'touch');
+    await pointer('pointerup', 195, 1200, 'touch');
+    await wait(20);
+    const shown = (top: number, tall: number) => (100 + tall / 2 - top - view().y) / view().scale;
+    expect(shown(100, height)).toBeCloseTo(40);
+    await refit(110, height / 2);
+    expect(shown(110, height / 2)).toBeCloseTo(40);
+  });
+
+  it('shows all of the map on a step out past the full map, wherever it was (T831)', async () => {
+    for (const phone of [true, false]) {
+      await open(phone);
+      const { width, height } = layout(phone);
+      await pointer('pointerdown', 200, 400); await pointer('pointermove', 150, 300); await pointer('pointerup', 150, 300);
+      await key('-'); await wait(400);
+      const { x, y, scale } = view();
+      expect(scale).toBe(.6);
+      expect([x >= 0, y >= 0, x + width * scale <= width, y + height * scale <= height]).toEqual([true, true, true, true]);
+      await act(async () => root.unmount()); root = createRoot(host);
+    }
   });
 
   it('forgets a press let go off the map, and leaves the browser its own keys', async () => {
@@ -384,22 +544,23 @@ describe('the Flow map', () => {
 
   it('takes Chrome\'s mouse notch for one whatever the page\'s zoom makes of its pixels, and a trackpad\'s pinch and swipe for theirs', async () => {
     await open();
-    const roll = async (deltaY: number, wheelDeltaY: number, ctrlKey = false) => {
+    const roll = async (deltaY: number, wheelDeltaY: number, ctrlKey = false, ms = 400) => {
       const e = new WheelEvent('wheel', { clientX: 500, clientY: 310, deltaY, ctrlKey, bubbles: true, cancelable: true });
       Object.defineProperty(e, 'wheelDeltaY', { value: wheelDeltaY });
       await act(async () => { svg().dispatchEvent(e); });
-      await wait(400);
+      await wait(ms);
     };
-    await roll(-80, 120);
+    await roll(-80, 120, false, 30);
+    expect(view().scale).toBeLessThan(1.15); // on its way
+    await wait(400);
     expect(view().scale).toBeCloseTo(1.25 ** (80 / 120));
-    await click(button('Home')); await wait(500);
+    await key('Home'); await wait(500);
     await roll(-3, 120, true);
     expect(view().scale).toBeCloseTo(Math.exp(.03));
-    // a trackpad's swipe straight down, whose steps make 120s too: a pan
-    await click(button('Home')); await wait(500);
-    await roll(-40, 120); await roll(-80, 240);
-    expect(view().scale).toBe(1);
-    expect(view().y).toBeGreaterThan(0);
+    // a trackpad's swipe straight down, whose steps make 120s too: nothing to ease, it is there at once (T844)
+    await key('Home'); await wait(500);
+    await roll(-40, 120, false, 30); await roll(-80, 240, false, 30);
+    expect(view().scale).toBeCloseTo(1.25);
   });
 
   it('hides a station\'s chips only once they are off the map themselves, whatever their station does', async () => {
@@ -407,10 +568,10 @@ describe('the Flow map', () => {
     const { width, height } = layout(false);
     const place = (chips: DOMRect) => vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
       return this.classList.contains('chips') ? chips : this.classList.contains('ring') ? new DOMRect(100, 20, 40, 40)
-        : this.classList.contains('flow-bar') ? new DOMRect(0, 52, width, 48) : new DOMRect(0, 100, width, height);
+        : new DOMRect(0, 100, width, height);
     });
-    const off = async () => { await act(async () => { window.dispatchEvent(new Event('scroll')); }); return station(0).hasAttribute('data-off'); };
-    place(new DOMRect(60, 80, 120, 60)); // its ring is above the bar, its chips are half under it
+    const off = async () => { await act(async () => { window.dispatchEvent(new Event('resize')); }); return station(0).hasAttribute('data-off'); };
+    place(new DOMRect(60, 80, 120, 60)); // its ring is off the canvas, its chips are half on it
     expect(await off()).toBe(false);
     place(new DOMRect(60, 30, 120, 60));
     expect(await off()).toBe(true);
@@ -418,19 +579,19 @@ describe('the Flow map', () => {
 
   it('leaves no lane chip half under the phone\'s bottom edge once still, and flickers none on the way', async () => {
     await open(true);
-    await click(button('Zoom in')); await wait(400);
-    const { width, height } = layout(true), start = view().y;
+    await key('+'); await wait(400);
+    const { width } = layout(true), start = view().y;
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      // 12 of its 24 px past the window's bottom, 900, where the map is now
+      // 12 of its 24 px past the canvas's bottom, 900, where the map is now
       return this.matches('.lane-chip .ticket > rect') ? new DOMRect(60, 888 + view().y - start, 56, 24)
-        : this.classList.contains('flow-bar') ? new DOMRect(0, 52, width, 48) : new DOMRect(0, 100, width, height);
+        : new DOMRect(0, 100, width, 800);
     });
     const off = () => host.querySelector('.lane-chip')!.hasAttribute('data-off');
     const move = async (dy: number) => { await pointer('pointermove', 200, 400 + dy, 'touch'); await wait(20); return off(); };
-    await act(async () => { window.dispatchEvent(new Event('scroll')); });
+    await act(async () => { window.dispatchEvent(new Event('resize')); });
     expect(off()).toBe(true);
     await pointer('pointerdown', 200, 400, 'touch');
-    expect(await move(-8)).toBe(true); // still half under: not in yet
+    expect(await move(-8)).toBe(true); // 2 px past a tap's wobble, still half under: not in yet
     expect(await move(-40)).toBe(false);
     expect(await move(-4)).toBe(false); // half under again, under the finger: not out yet
     expect(await move(40)).toBe(true);

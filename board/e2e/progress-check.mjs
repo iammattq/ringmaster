@@ -14,6 +14,7 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { show } from './flow-lib.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname), dist = path.join(here, '..', 'dist-sample');
 const out = path.resolve(process.argv[2] ?? 'progress-out');
@@ -39,7 +40,7 @@ try {
       const ctx = await b.newContext({ viewport, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}) });
       const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message)); p.setDefaultTimeout(4000);
       await p.goto(base + `?mode=${mode}`, { waitUntil: 'networkidle' });
-      await p.waitForSelector('#rm-startup', { state: 'detached', timeout: 15_000 }).catch(() => {}); await pause(600); // T541: the startup page
+      await p.waitForSelector('#rm-startup', { state: 'detached', timeout: 15_000 }).catch(() => {}); await show(p, 'Kanban'); await pause(600); // T541: the startup page
       const queued = p.getByRole('region', { name: 'Queued', exact: true }), prog = p.getByRole('region', { name: 'In progress', exact: true });
       if (phone) { await p.getByRole('button', { name: /^Queued/ }).tap(); await pause(900); }
       // why a card waits: a held card's status line (T147, T510); the first ready card says Next up, a New one nothing

@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd, isOpen, sendOf } from './add-menu.mjs';
+import { show } from './flow-lib.mjs';
 
 const [branchDist, outArg, mainDist] = process.argv.slice(2);
 if (!outArg) { console.error('usage: questions-check.mjs <branch dist> <out> [<main dist>]'); process.exit(2); }
@@ -41,7 +42,7 @@ try {
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
     const tap = l => (phone ? l.tap() : l.click());
     const dialog = p.getByRole('dialog');
-    await p.goto(branch + '?questions&mode=dark', { waitUntil: 'networkidle' }); await pause(1400);
+    await p.goto(branch + '?questions&mode=dark', { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1400);
     const ideas = phone ? p.getByRole('region', { name: 'Ideas', exact: true }) : p.locator('section.column[aria-label="Ideas"]');
     const qs = ideas.locator('section[aria-label="Questions"]'), head = qs.locator('[data-questions-head]');
     const cards = qs.getByRole('listitem');
@@ -105,7 +106,7 @@ try {
       const ctx = await b.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
       const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
       const read = async (url) => {
-        await p.goto(url, { waitUntil: 'networkidle' }); await pause(1400);
+        await p.goto(url, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1400);
         return p.evaluate(() => {
           const col = document.querySelector('section.column[aria-label="Ideas"]') ?? document.querySelector('section[aria-label="Ideas"] > .column');
           const r = el => el.getBoundingClientRect(), round = x => Math.round(x * 10) / 10;
@@ -144,7 +145,7 @@ try {
       if (!phone) check(`the two heads' titles line up (${g.branch.ideasHeadInset} and ${g.branch.questionsHeadInset} px)`, near(g.branch.ideasHeadInset, g.branch.questionsHeadInset));
       // zoomed: both heads and their first cards, dark and light
       if (!phone) for (const mode of ['dark', 'light']) {
-        await p.goto(branch + `?questions&mode=${mode}`, { waitUntil: 'networkidle' }); await pause(1400);
+        await p.goto(branch + `?questions&mode=${mode}`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1400);
         const col = p.locator('section.column[aria-label="Ideas"]'), box = await col.boundingBox();
         await p.setViewportSize({ width: w, height: Math.max(h, Math.ceil(box.y + box.height + 24)) }); await pause(600);
         // from the Ideas head to the Questions head's first card: both heads and the room under each
@@ -161,7 +162,7 @@ try {
   for (const [label, w, h, phone] of [['desktop', 1440, 900, false], ['phone', 402, 874, true]]) {
     const ctx = await b.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
-    await p.goto(branch + '?questions&context&mode=dark', { waitUntil: 'networkidle' }); await pause(1400);
+    await p.goto(branch + '?questions&context&mode=dark', { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1400);
     const all = p.getByRole('button', { name: /^Show all/ });
     if (await all.count()) { await all.first().click(); await pause(1200); }
     const both = (await p.locator('[data-stack-card="answer-Q3"]').count()) === 1 && (await p.locator('[data-stack-card="alarm-W-pm-context"]').count()) === 1;
@@ -178,7 +179,7 @@ try {
       const ctx = await b.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
       const p = await ctx.newPage();
       const shot = async (base, mode) => {
-        await p.goto(`${base}?questions&mode=${mode}`, { waitUntil: 'networkidle' }); await pause(1400);
+        await p.goto(`${base}?questions&mode=${mode}`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1400);
         const col = phone ? p.getByRole('region', { name: 'Ideas', exact: true }) : p.locator('section.column[aria-label="Ideas"]');
         const r = await col.boundingBox();
         await p.setViewportSize({ width: w, height: Math.max(h, Math.ceil(r.y + r.height + 24)) }); await pause(600);

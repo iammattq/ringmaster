@@ -5,7 +5,7 @@ import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { details, viewOf } from './flow-lib.mjs';
+import { centre, details, key, pan, viewOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const sample = JSON.parse(fs.readFileSync('e2e/fixture/ideas.json'));
@@ -65,7 +65,7 @@ try {
     });
     await p.goto(url + '/?mode=dark', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    const toggle = p.locator('[data-flow-switch]');
+    const toggle = p.locator('[data-flow-switch]'), to = name => p.getByRole('tab', { name, exact: true }).click();
     const shot = name => p.screenshot({ path: out + '/' + name + '-' + width + '-after.png' });
     if (process.argv.includes("--before")) {
       await p.waitForSelector("[data-view-switch]");
@@ -74,14 +74,15 @@ try {
       continue;
     }
     await toggle.waitFor();
+    await to('Kanban');
     await shot('switch');
     const switchTop = (await toggle.boundingBox()).y;
-    await toggle.click();
+    await to('Flow');
     await p.waitForSelector('.train');
     await p.waitForTimeout(950);
     assert.equal(feed.cards.T779.backs[0].why,'designer');
     const floating = p.locator('[data-stack="floating"] .fy-bar');
-    const checkBar = async (selectors = '.flow-camera, .flow-scale, .flow-panel') => {
+    const checkBar = async (selectors = '.flow-panel') => {
       const bar = await floating.boundingBox();
       assert.ok(bar && bar.y + bar.height <= height);
       for (const selector of selectors.split(', ')) {
@@ -94,8 +95,8 @@ try {
       }
     };
     assert.equal(await p.locator('.flow-landing').innerText(),sample.landing);
-    await checkBar(phone ? '.flow-camera, .flow-scale, [data-station="2"] .ring, [data-station="2"] .caption, .rail.branch'
-      : '.flow-camera, .flow-scale, .stop .ring, .rail, [data-station="7"] .caption, .flow-landing');
+    await checkBar(phone ? '[data-station="2"] .ring, [data-station="2"] .caption, .rail.branch'
+      : '.stop .ring, .rail, [data-station="7"] .caption, .flow-landing');
     assert.ok(Math.abs((await toggle.boundingBox()).y-switchTop)<2,'switch moved');
     await shot("send-back");
     await p.waitForTimeout(950);
@@ -140,53 +141,49 @@ try {
       await p.waitForTimeout(440);
       assert.equal(await p.locator('.flow-map').getAttribute('data-level'),String(want));
     };
-    const press = async (key,n) => {
-      const b = p.getByRole('button',{name:key,exact:true});
-      if (phone) await b.tap(); else await b.click();
+    const press = async (name,n) => {
+      await key(p,name);
       await level(n);
     };
-    // T823: a station's click opens its details, at any zoom; the camera is the buttons'
+    // T823: a station's click opens its details, at any zoom; the camera is the keys'
     const shut = async () => {
       await p.locator('.flow-close').click();
       await p.waitForSelector('.flow-panel',{state:'detached'});
     };
-    await record('buttons',async () => {
-      await press('Zoom in',1);
+    await record('keys',async () => {
+      await press('+',1);
       if (phone) {
-        // T815: a card's chip rides its lane, clear of the bar or faded out
-        await p.waitForTimeout(250);
-        const bar = await p.locator('.fy-bar').boundingBox();
+        // T815: a card's chip rides its lane, clear of the bar or faded out: Review's, dragged under it
+        const bar = await p.locator('.fy-bar').boundingBox(), chip = await p.locator('[data-station="2"] .lane-chip .ticket > rect').boundingBox();
+        await pan(p,0,bar.y + bar.height / 2 - chip.y - chip.height / 2);
         const chips = await p.locator('.lane-chip').evaluateAll(l => l.map(e => { const r = e.querySelector('.ticket > rect').getBoundingClientRect(); return { x: r.left, bottom: r.bottom, shown: +getComputedStyle(e).opacity }; }));
         assert.ok(chips.some(c => c.bottom > bar.y), 'no chip as low as the bar: nothing checked');
         assert.deepEqual(chips.filter(c => c.shown && c.bottom > bar.y && c.x < bar.x + bar.width), [], 'For you overlaps a chip');
       }
+      await press('Home',0);
+      await press('+',1);
       await shot('items');
-      await press('Zoom in',2);
+      await press('+',2);
       await details(p,1);
       if (phone) await checkBar();
       await shot('details');
       assert.equal(await p.locator('.flow-panel article').count(),4);
-      await press('Zoom out',1);
-      await press('Zoom out',0);
+      await press('-',1);
+      await press('-',0);
       await shut();
     });
     if (phone) {
-      await press('Zoom in',1);
-      await press('Zoom in',2);
+      await press('+',1);
+      await press('+',2);
       await details(p,1);
-      // Keep the same selection through a keyboard-sized resize. At 220px
-      // the floating bar starts above the map, so there is no usable gap.
+      // Keep the same selection through a keyboard-sized resize, the panel's title
+      // in the gap above For you. T839: without the top bar 220px has one too.
       for (const short of [260,220]) {
         await p.setViewportSize({ width, height:short });
         await level(2);
-        const top = await p.locator('.flow-map > svg').evaluate(el => el.getBoundingClientRect().top);
-        const bottom = (await floating.boundingBox()).y;
         assert.equal(await p.locator('.flow-panel h2').innerText(),'Building');
-        if (short === 260) {
-          await checkBar('.flow-panel header');
-          await shot('details-short');
-        }
-        else assert.ok(bottom < top, 'expected no room above For you');
+        await checkBar('.flow-panel header');
+        if (short === 260) await shot('details-short');
       }
       await p.setViewportSize({ width, height });
       await level(2);
@@ -195,22 +192,20 @@ try {
       await press('Home',0);
     }
     await record('home',async () => {
-      await press('Zoom in',1);
-      await press('Zoom in',2);
+      await press('+',1);
+      await press('+',2);
       await press('Home',0);
     });
     const center = async () => {
       const r = await p.locator('.flow-map > svg').boundingBox();
       return [r.x + r.width * (phone ? 86/390 : .4),r.y + r.height * (phone ? .29 : .25)];
     };
-    await p.evaluate(() => scrollTo(0,80));
     await p.mouse.move(...await center());
-    // T823: a mouse wheel zooms the computer's map and leaves the page; the phone's full map leaves it to the page
-    const scrolled = await p.evaluate(() => scrollY);
+    // T823: a mouse wheel zooms the map; T831: the phone's too, and there is no page to scroll
     await p.mouse.wheel(0,-120);
     await level(0);
-    assert.equal(await p.evaluate(() => scrollY),phone ? 0 : scrolled);
-    assert.ok(Math.abs((await viewOf(p)).scale-(phone ? 1 : 1.25))<.001);
+    assert.equal(await p.evaluate(() => scrollY),0);
+    assert.ok(Math.abs((await viewOf(p)).scale-1.25)<.001);
     await press('Home',0);
     await record('wheel',async () => {
       await p.keyboard.down('Control');
@@ -236,25 +231,20 @@ try {
       }
     });
     await press('Home',0);
-    await p.locator('.flow-scale').click();
-    await p.waitForTimeout(4200);
-    await shot('ten');
-    assert.equal(await p.locator('.train').count(),10);
-    await p.locator('.flow-scale').click();
     if (phone) {
-      await p.evaluate(() => scrollTo(0,document.body.scrollHeight));
+      await centre(p,p.locator('[data-station="5"] .ring'));
       await p.waitForTimeout(200);
       await record('scrolled',async () => {
         await p.locator('[data-station="5"] .ring').tap();
         await p.waitForSelector('.flow-panel');
         await level(0);
         assert.equal(await p.locator('.flow-panel h2').innerText(),'Ready');
-        const [head,bar] = await Promise.all(['.flow-panel > header','.flow-bar'].map(q => p.locator(q).boundingBox()));
-        assert.ok(head.y >= bar.y+bar.height-1 && head.y < 300,'the panel is off the screen: '+JSON.stringify([head,bar]));
+        const [head,map] = await Promise.all(['.flow-panel > header','.flow-map'].map(q => p.locator(q).boundingBox()));
+        assert.ok(head.y >= map.y-1 && head.y < 300,'the panel is off the screen: '+JSON.stringify([head,map]));
         await shot('scrolled');
         await shut();
       });
-      await p.evaluate(() => scrollTo(0,0));
+      await press('Home',0);
     }
     const fps = await p.evaluate(async () => {
       const times = [];
@@ -263,15 +253,15 @@ try {
         if (times.length < 121) requestAnimationFrame(measure);
       };
       requestAnimationFrame(measure);
-      for (const key of ['Zoom in','Zoom in','Zoom out','Home']) {
-        document.querySelector('button[aria-label="'+key+'"]').click();
+      for (const key of ['+','+','-','Home']) {
+        document.querySelector('.flow-map > svg').dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));
         await new Promise(r=>setTimeout(r,550));
       }
       return (times.length-1)*1000/(times.at(-1)-times[0]);
     });
     console.log(width,'zoom rAF',fps);
     // A push while zoomed must move the card without resetting the camera.
-    await press('Zoom in',1);
+    await press('+',1);
     const updated = await (await p.request.get(url + '/api/state')).json();
     updated.at = new Date(Date.now()+1000).toISOString();
     updated.progress.stages.T771 = { stage:'checks' };
@@ -285,30 +275,26 @@ try {
     await p.waitForTimeout(100);
     for (let i=0; i<9; i++) {
       const ring = p.locator('[data-station="'+i+'"] .ring');
-      await ring.scrollIntoViewIfNeeded();
       await ring.evaluate(el => el.dispatchEvent(new MouseEvent('click',{bubbles:true})));
       for (const n of [1,2]) {
-        await p.locator('button[aria-label="Zoom in"]').click();
+        await key(p,'+');
         await p.waitForSelector('.flow-map[data-level="'+n+'"]');
       }
       assert.equal(await p.locator('.flow-panel h2').innerText(), ['Queued','Building','Review','PR checks','Landing CI','Ready','Release','Deploy','Prod'][i]);
       assert.equal(await p.locator('.flow-map > svg').evaluate(s=>s.style.getPropertyValue('--detail')),'1');
-      await p.locator('button[aria-label="Home"]').click();
+      await key(p,'Home');
       await p.waitForSelector('.flow-map[data-level="0"]');
       await shut();
     }
-    await p.evaluate(() => scrollTo(0,0));
-    await press('Zoom in',1);
-    if (phone) await p.evaluate(() => scrollTo(0,180));
-    await toggle.click();
+    await press('+',1);
+    await to('Kanban');
     assert.equal(await p.locator('.rm-flow').isVisible(), false);
     if (phone) {
       assert.equal(await p.evaluate(() => scrollY),0);
       await shot('return');
     }
-    await toggle.click();
+    await to('Flow');
     await level(1);
-    if (phone) assert.equal(await p.evaluate(() => scrollY),180);
     await p.close();
   }
 } finally {

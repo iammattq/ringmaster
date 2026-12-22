@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
+import { centre, key, show } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), tag = before ? 'before' : 'after';
@@ -64,19 +65,19 @@ try {
 
     await p.goto(servers[name].url + '/?mode=dark', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    await p.waitForSelector('[data-shape]');
+    await show(p, 'Kanban');
     if (phone) await press(p.locator('[data-pills] nav button').filter({ hasText: 'Done' }).first());
     await p.waitForTimeout(900);
     await check('kanban', `[data-release="${version}"]`);
 
-    await press(p.locator('[data-flow-switch]'));
+    await press(p.getByRole('tab', { name: 'Flow', exact: true }));
     await p.waitForSelector('.flow-map .stop');
     await p.waitForTimeout(2500);
-    if (phone) await p.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    if (phone) await centre(p, p.locator('[data-station="6"] .ring')); // T831: the map is dragged, there is no page to scroll
     await p.waitForTimeout(300);
     await press(p.locator('[data-station="6"] .ring'));
     await p.waitForTimeout(700);
-    await p.getByRole('button', { name: 'Zoom in', exact: true }).click();
+    await key(p, '+');
     await p.waitForSelector('.flow-panel');
     await p.waitForTimeout(700);
     await check('flow', `.flow-panel [data-version="${version}"]`);

@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd, closeAdd } from './add-menu.mjs';
+import { show } from './flow-lib.mjs';
 
 const [outArg, afterDir, beforeDir] = process.argv.slice(2);
 if (!beforeDir) { console.error('usage: t60-check.mjs <out> <after dist> <before dist>'); process.exit(2); }
@@ -38,7 +39,7 @@ const STACK = ['D12', 'D13', 'L7', 'R4'];
 const CAPTURE = new Set(['Add task', 'D12', 'Ask a question']);
 // T541: the startup page (#rm-startup, T185) covers the board for up to ~5 s; a tap by position before then lands on it
 // (T611: the + was tapped there, so the Task tab never showed)
-const startup = page => page.waitForSelector('#rm-startup', { state: 'detached', timeout: 15_000 }).catch(() => {});
+const startup = page => page.waitForSelector('#rm-startup', { state: 'detached', timeout: 15_000 }).catch(() => {}).then(() => show(page, 'Kanban')); // T848: the board opens on the Flow map
 
 // every input, textarea and select in scope: its type, whether it can zoom (a text box), its computed size and height
 const measure = scope => scope.evaluate(root => [...root.querySelectorAll('input, textarea, select')].map(e => {

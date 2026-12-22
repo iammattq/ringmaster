@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
+import { centre, key } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before');
@@ -48,7 +49,7 @@ try {
     });
     await p.goto(servers[name].url + '/?mode=dark', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    await p.locator('[data-flow-switch]').click();
+    await p.getByRole('tab', { name: 'Flow', exact: true }).click();
     await p.waitForSelector('.flow-map .stop');
     await p.waitForTimeout(2500);
     // a rerun (--resume) keeps the frames already taken; FRAMES: only these, "today-stations-390 sample-prod-1440"
@@ -61,18 +62,21 @@ try {
     // T823: a station's click opens its panel at any zoom, and the panel stays until its ×
     const home = async () => {
       if (await p.locator('.flow-close').count()) await p.locator('.flow-close').click();
-      await p.getByRole('button', { name: 'Home', exact: true }).click();
+      await key(p, 'Home');
       await level(0);
     };
-    // the four stations: on the phone, the end of its column
-    const end = () => p.evaluate(phone => scrollTo(0, phone ? document.body.scrollHeight : 0), phone);
+    // the four stations: on the phone, the end of its column. T831: no page to scroll, there the map is swiped
+    const end = async (i = 7) => {
+      await p.evaluate(phone => scrollTo(0, phone ? document.body.scrollHeight : 0), phone);
+      if (phone && !before) await centre(p, p.locator(`[data-station="${i}"] .ring`));
+    };
     const panel = async i => {
-      await end();
+      await end(i);
       await p.waitForTimeout(300);
       await press(p.locator(`[data-station="${i}"] .ring`));
       if (before) {
         await level(1);
-        await p.getByRole('button', { name: 'Zoom in', exact: true }).click();
+        await key(p, '+');
       }
       await p.waitForSelector('.flow-panel');
       await level(before ? 2 : 0);
@@ -87,11 +91,12 @@ try {
       assert.deepEqual(await p.locator('[data-station] .station-label > text:first-child').allTextContents(),
         ['Queued', 'Building', 'Review', 'PR checks', 'Landing CI', 'Ready', 'Release', 'Deploy', 'Prod']);
       assert.equal(await text('[data-station="7"] .count'), '1');
-      assert.equal(await text('[data-station="8"] .count'), sample ? live : '?');
-      // Prod's version inside its ring, its name and caption on screen
-      const [ring, n, name, caption] = await p.evaluate(() => ['.ring', '.count', '.station-label > text', '.caption'].map(q => {
+      // T835: Prod's node is a check, its version in its caption; all of it on screen
+      assert.equal(await p.locator('[data-station="8"] .count').count(), 0);
+      assert.match(await text('[data-station="8"] .caption'), sample ? /^v\S+ · deployed \d/ : /^Not recorded$/);
+      if (sample) assert.ok((await text('[data-station="8"] .caption')).startsWith(live + ' '));
+      const [ring, name, caption] = await p.evaluate(() => ['.ring', '.station-label > text', '.caption'].map(q => {
         const b = document.querySelector('[data-station="8"] ' + q).getBoundingClientRect(); return { left: b.left, right: b.right }; }));
-      assert.ok(n.left > ring.left + 3 && n.right < ring.right - 3, 'the version runs over its ring: ' + JSON.stringify([ring, n]));
       for (const b of [ring, name, caption]) assert.ok(b.left >= 0 && b.right <= width, 'Prod is cut off: ' + JSON.stringify(b));
       assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width);
     }

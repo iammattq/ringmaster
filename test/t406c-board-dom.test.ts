@@ -35,6 +35,7 @@ beforeAll(async () => {
   // a pasted image's upload (taken by the box) answers no: only whether the paste was taken is checked
   globalThis.fetch = (async () => new Response("{}", { status: 500 })) as never;
   Element.prototype.scrollIntoView = noop;
+  Object.assign(SVGElement.prototype, { getTotalLength: () => 100, getPointAtLength: (x: number) => ({ x, y: 0 }), getScreenCTM: () => ({ a: 1, e: 0, f: 0 }) }); // jsdom has none; the Flow map (T848: the opening view) measures by them
   (Element.prototype as unknown as { getAnimations: () => [] }).getAnimations = () => [];
   ({ Ly1Board } = await import("../board/src/ly1/Board") as never);
   ({ TodoFields } = await import("../board/src/ly1/TodoDialog") as never);

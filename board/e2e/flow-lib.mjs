@@ -24,11 +24,27 @@ export function board(cards) {
   return s;
 }
 
+/** Build and Deploy's Kanban or Flow, by its tab, whichever the build opens on (T848: Flow; before it, the Kanban). On a
+ *  build before the tabs (T845) it presses the one button if the other is up; with no such button (an older build, Knowledge
+ *  and Ideas, Metrics) it changes nothing. */
+export async function show(p, name) {
+  await p.waitForSelector('[data-shape]', { state: 'attached', timeout: 15000 });
+  const now = () => p.evaluate(() => (document.querySelector('.flow-map')?.checkVisibility() ? 'Flow' : 'Kanban'));
+  if (!await p.locator('[data-flow-switch]').count() || await now() === name) return;
+  await p.locator('[data-flow-switch]').evaluate((e, name) => ([...e.querySelectorAll('[role="tab"]')].find(t => t.textContent === name) ?? e).click(), name);
+  await p.waitForFunction(name => (document.querySelector('.flow-map')?.checkVisibility() ? 'Flow' : 'Kanban') === name, name);
+}
+
 /** The world's transform as drawn. */
 export const viewOf = p => p.locator('.flow-map > svg > g').evaluate(g => {
   const [x, y, scale] = g.getAttribute('transform').match(/-?[\d.]+(?:e-?\d+)?/g).map(Number);
   return { x, y, scale };
 });
+/** The map's own keys: + and - a step, Home the whole map. Flow has no buttons for them (T839). */
+export async function key(p, name) {
+  await p.locator('.flow-map > svg').evaluate(e => e.focus({ preventScroll: true }));
+  await p.keyboard.press(name);
+}
 export const ringOf = async (p, i) => {
   const r = await p.locator(`[data-station="${i}"] .ring`).boundingBox();
   return [r.x + r.width / 2, r.y + r.height / 2];
@@ -44,32 +60,56 @@ export async function pinchWheel(p, amount, most = 40) {
   await p.keyboard.up('Control');
   await p.waitForTimeout(300);
 }
-/** Zooms to `scale` at a station, then swipes it to the middle of the map you see. */
+/** Until the map stands still: an ease still running on a busy computer changes the scale a zoom counts from. */
+async function settled(p) {
+  for (let i = 0, last; i < 30; i++) {
+    const now = JSON.stringify(await viewOf(p));
+    if (now === last) return;
+    last = now;
+    await p.waitForTimeout(100);
+  }
+}
+/** Zooms to `scale` at a station, then drags it to the middle of the map you see. */
 export async function look(p, station, scale) {
+  await settled(p);
   await p.locator(`[data-station="${station}"] .ring`).evaluate(e => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  // T831: no page to scroll, so one off the phone's canvas is dragged onto it (a build before that has just scrolled there)
+  const [, y] = await ringOf(p, station), { height } = p.viewportSize();
+  if (y < 180 || y > height - 120) await centre(p, p.locator(`[data-station="${station}"] .ring`));
   await p.mouse.move(...await ringOf(p, station));
+  await settled(p);
   await pinchWheel(p, 100 * Math.log(scale / (await viewOf(p)).scale));
   await centre(p, p.locator(`[data-station="${station}"] .ring`));
   const got = (await viewOf(p)).scale;
   assert.ok(Math.abs(got / scale - 1) < .03, `at ${got} times, not ${scale}`);
 }
-/** Swipes a part of the zoomed map to the middle of what you see of it. */
-export async function centre(p, part) {
-  const [mx, my] = await p.evaluate(() => {
-    const map = document.querySelector('.flow-map > svg').getBoundingClientRect(), bar = document.querySelector('.flow-bar').getBoundingClientRect();
-    const floating = document.querySelector('[data-stack="floating"] .fy-bar')?.getBoundingClientRect().top ?? innerHeight;
-    return [(map.left + map.right) / 2, (Math.max(map.top, bar.bottom) + Math.min(map.bottom, innerHeight, floating)) / 2];
-  });
-  await p.mouse.move(mx, my);
-  const b = await part.boundingBox(), [x, y] = [b.x + b.width / 2, b.y + b.height / 2], step = v => Math.max(-80, Math.min(80, v));
-  // never straight down: the browser calls that a mouse's wheel, whatever its size
-  for (let dx = Math.round(x - mx) || 1, dy = Math.round(y - my); dx || dy;) {
-    await p.mouse.wheel(step(dx), step(dy));
-    dx -= step(dx);
-    dy -= step(dy);
+/** What a drag by `to` moves the map: the hand's way less the wobble a tap is allowed (T831: it never catches up on it). */
+export const dragged = (to, slop) => to.map(n => n * (1 - slop / Math.hypot(...to)));
+/** The middle of what you see of the map. */
+const middle = p => p.evaluate(() => {
+  const map = document.querySelector('.flow-map > svg').getBoundingClientRect(), { top } = document.querySelector('.flow-map').getBoundingClientRect();
+  const floating = document.querySelector('[data-stack="floating"] .fy-bar')?.getBoundingClientRect().top ?? innerHeight;
+  return [(map.left + map.right) / 2, (Math.max(map.top, top) + Math.min(map.bottom, innerHeight, floating)) / 2];
+});
+/** Moves the map by so many px with the mouse, a drag or more (T844: a wheel only zooms). */
+export async function pan(p, dx, dy) {
+  const [mx, my] = await middle(p), step = v => Math.max(-150, Math.min(150, v));
+  while (Math.hypot(dx, dy) > .5) {
+    const [x, y] = [step(dx), step(dy)], hand = 1 + 3 / Math.hypot(x, y); // and the wobble a click is allowed
+    await p.mouse.move(mx, my);
+    await p.mouse.down();
+    await p.mouse.move(mx + x * hand, my + y * hand);
+    await p.mouse.up();
+    dx -= x;
+    dy -= y;
   }
   await p.mouse.move(5, 5);
   await p.waitForTimeout(400);
+}
+/** Drags a part of the zoomed map to the middle of what you see of it. */
+export async function centre(p, part) {
+  const [mx, my] = await middle(p), b = await part.boundingBox();
+  await pan(p, mx - b.x - b.width / 2, my - b.y - b.height / 2);
 }
 /** A click on a station: its details open, the map stays. */
 export async function details(p, station) {

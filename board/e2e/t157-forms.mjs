@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd } from './add-menu.mjs';
+import { show } from './flow-lib.mjs';
 
 const [dist, outArg, tag] = process.argv.slice(2);
 if (!dist || !outArg || !tag) { console.error('usage: t157-forms.mjs <dist> <out> <before|after>'); process.exit(2); }
@@ -54,7 +55,7 @@ try {
     p.on('pageerror', e => errors.push(`${at}: ${e.message}`));
     p.on('console', m => { if (/controlled|uncontrolled/i.test(m.text())) errors.push(`${at} console: ${m.text().slice(0, 160)}`); });
     const click = async l => { if (phone) { const r = await l.boundingBox(); await p.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2); } else await l.click(); };
-    const open = async q => { await p.goto(base + `?mode=${mode}${q}`, { waitUntil: 'networkidle' }); await p.addStyleTag({ content: STILL }); await pause(1200); };
+    const open = async q => { await p.goto(base + `?mode=${mode}${q}`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await p.addStyleTag({ content: STILL }); await pause(1200); };
     const shot = async (screen, scope, full = false) => {
       await pause(500);
       await p.screenshot({ path: `${out}/${tag}-${at}-${screen}.png`, fullPage: full });

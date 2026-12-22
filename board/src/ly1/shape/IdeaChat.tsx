@@ -23,7 +23,7 @@ import { lastOf } from '../../apply.mjs';
 import { watchKeyboard } from '../../dialog';
 import { useDraft } from '../../update';
 import { modelLabel } from '../modelLabel';
-import { kindWord } from '../pageTitle';
+import { kindWord, VIEW_NAMES } from '../pageTitle';
 import { jobRows, PickMark, type JobRow } from '../QuestionActions';
 import { atNewest, boxScroller, Jumps, messagesOf, ResponseInput, actsOf, ThreadList, useFollow, type Message, type Scroller } from '../QuestionThread';
 import { StatusIcon } from '../status';
@@ -585,7 +585,7 @@ export function IdeaChat() {
   if (fresh) return <NewIdea />;
   if (!idea) return (
     <Frame kind="none">
-      {() => <p className="chat-empty" data-chat-empty>No feature picked. Pick one from Features, or press New.</p>}
+      {() => <p className="chat-empty" data-chat-empty>No feature picked. Pick one from {VIEW_NAMES.idea}, or press New.</p>}
     </Frame>
   );
   // keyed by the idea: its box, its Park dialog and its arrivals are its own

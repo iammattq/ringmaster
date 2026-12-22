@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { compareTen, stations } from '../board/src/flow/model';
-import { bend, chipSpots, lane, layout, maxLanes, morePlace, nameWidth, nodeWidth, rounded } from '../board/src/flow/layout';
+import { stations } from '../board/src/flow/model';
+import { bend, chipSpots, lane, layout, maxLanes, morePlace, nameWidth, rounded } from '../board/src/flow/layout';
 import type { BoardState } from '../core/types';
 
 // T815: Review, PR checks and Landing CI hold their own cards, each with who works on it.
@@ -28,7 +28,6 @@ it('names who has each card from Building to Landing CI: PM for one the PM has, 
   expect(stops.slice(0, 5).map(s => s.cards.map(c => [c.id, c.who]))).toEqual([
     [['T1', undefined]], [['T2', 'eng1'], ['T9', undefined]], [['T3', 'PM'], ['T4', 'eng6'], ['T5', undefined], ['T6', undefined]], [['T7', 'eng4']], [['T8', 'eng5']],
   ]);
-  expect(compareTen(stops)[3].cards.map(c => c.who)).toEqual(Array.from({ length: 10 }, (_, i) => 'eng' + (i + 1)));
 });
 
 // The T802 rule, for lanes: nothing on the map meets a lane's chip or its name, however many cards, at any zoom (one viewBox).
@@ -44,7 +43,7 @@ it('keeps every lane\'s chip and name apart, clear of the other stations, from o
     const still = [...stops, pm].flatMap(([x, y, lx, ly, anchor], i): Box[] => {
       const w = i === stops.length ? 80 : phone ? 120 : 150, left = anchor === 'start' ? lx : anchor === 'end' ? lx - w : lx - w / 2;
       const r = phone ? 15 : 21;
-      return [{ what: `node ${i}`, x, y, w: i === 8 ? nodeWidth(phone, 'v10.56.10') : r * 2, h: r * 2 },
+      return [{ what: `node ${i}`, x, y, w: r * 2, h: r * 2 },
         { what: `label ${i}`, x: left + w / 2, y: ly + (phone ? 5 : 6), w, h: phone ? 32 : 42 },
         ...(i === stops.length || i >= 1 && i <= 4 ? [] : chipSpots(phone, i, 12).map(([cx, cy]): Box => ({ what: `chip of ${i}`, x: cx, y: cy, w: 28, h: 12 })))];
     });

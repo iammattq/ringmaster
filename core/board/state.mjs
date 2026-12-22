@@ -34,6 +34,7 @@ import { prsFor, withPrs } from "./prs.mjs";
 import { waitsOf } from "./waiting.mjs";
 import { workersFor } from "./worker.mjs";
 import { holdersFor } from "./holder.mjs";
+import { estimatesFor } from "./estimate.mjs";
 import { readRepeat } from "./notify.mjs";
 import { versionCompare } from "../eval/score.mjs";
 import { cardChats } from "../card-chat.mjs";
@@ -385,6 +386,8 @@ export function readState(root, { readOnly = false } = {}) {
     landingProgress: landingProgress(landingState),
     // who has each card now (T570, core/board/holder.mjs): its line on the kanban's cards
     holders: holdersFor({ progress, waiting, watch, inbox: lines, landing: landingState, held: heldMerges, prs: readJson(`${stateFor(p.name)}/prs.json`, {}) ?? {} }),
+    // how long a card usually stays at each stage (T834, core/board/estimate.mjs): the Flow map moves its cards by it
+    estimates: estimatesFor(p, stateFor(p.name), taken),
     doorbell: doorbellStatus(stateFor(p.name), HARNESS),
     completed,
     releases: warning ? { ...releases, warning } : releases,

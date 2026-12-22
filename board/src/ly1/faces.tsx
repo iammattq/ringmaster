@@ -16,7 +16,7 @@ import { ShapeContext } from './shape/context';
 import { originLine } from '../origins';
 import { tag } from '../model';
 import { silencedWord } from './SilenceActions';
-import { firstLine } from '../markdown';
+import { firstLine, plainText } from '../markdown';
 import { secondsSince } from '../time';
 import { StatusIcon, type Status } from './status';
 import { PmContextBar } from './context';
@@ -229,6 +229,16 @@ export function WaitBox({ wait, state, silenced, onOpenCard }: { wait: Wait; sta
   );
 }
 
+/** Why a card stopped where its member waits on nothing (T836): its landing or its PR checks failed, its session ended. */
+export function StoppedBox({ id, reason, ago }: { id: string; reason: string; ago: string }) {
+  return (
+    <div className="held" data-stopped={id}>
+      <p className="held-label flag blocked">{reason}</p>
+      <p className="held-reason">{id}{ago && ` · ${ago} ago`}</p>
+    </div>
+  );
+}
+
 const Check = () => <svg className="ic" viewBox="0 0 16 16" aria-hidden><path d="M4.5 8.4 L7 10.8 L11.5 5.6" /></svg>;
 
 /**
@@ -332,8 +342,8 @@ export function AlarmFace({ r, context }: { r: Run; context?: number | null }) {
   return (
     <>
       <Meta left={<><StatusIcon status={alarmStatus(r)} label={warning ? 'Warning' : 'Needs you'} /><Lead>{warning ? 'Warning' : 'Alarm'}</Lead> · {r.id}</>} />
-      <h3 className="title" data-card-title>{r.title ?? r.what}</h3>
-      {context ? <p className="line"><PmContextBar n={context} /></p> : <p className="line">{r.title && r.what ? r.what : 'Needs you'}</p>}
+      <h3 className="title" data-card-title>{r.title ?? plainText(r.what)}</h3>
+      {context ? <p className="line"><PmContextBar n={context} /></p> : <p className="line">{r.title && r.what ? plainText(r.what) : 'Needs you'}</p>}
     </>
   );
 }
@@ -349,7 +359,8 @@ export function ItemFace({ it, slot = it.id, alone = true }: { it: Item; /** its
   const sample = isSample(it.kind === 'decide' ? it.d : it.kind === 'look' ? it.l : it.r);
   const blocks = it.kind === 'decide' && it.d.blocks ? <span>Blocks <span className="ref n">{it.d.blocks.replace(/ build$/, '')}</span></span> : null;
   const kind = it.kind === 'decide' ? 'Decide' : it.kind === 'look' ? 'Look' : 'Run';
-  const text = it.kind === 'decide' ? it.d.q : it.kind === 'look' ? it.l.what : it.r.what;
+  // plain words here, cut short; the dialog draws the Markdown (T832)
+  const text = plainText((it.kind === 'decide' ? it.d.q : it.kind === 'look' ? it.l.what : it.r.what) ?? '');
   const n = it.kind === 'decide' ? (it.d.options?.length || 2) : it.kind === 'look' ? imagesOf(it).length : it.r.commands.length;
   const what = it.kind === 'decide' ? 'option' : it.kind === 'look' ? 'image' : 'command';
   const line = text && text !== it.title ? text : n > 0 ? `${n} ${what}${n === 1 ? '' : 's'}` : '';

@@ -59,6 +59,7 @@ describe("the press, on the whole board (T825)", () => {
     window.scrollTo = noop as never;
     globalThis.fetch = (async () => new Response("{}", { status: 500 })) as never;
     Element.prototype.scrollIntoView = noop;
+    Object.assign(SVGElement.prototype, { getTotalLength: () => 100, getPointAtLength: (x: number) => ({ x, y: 0 }), getScreenCTM: () => ({ a: 1, e: 0, f: 0 }) }); // jsdom has none; the Flow map (T848: the opening view) measures by them
     (Element.prototype as unknown as { getAnimations: () => [] }).getAnimations = () => [];
     localStorage.clear();
     const { Ly1Board } = await import("../board/src/ly1/Board") as unknown as { Ly1Board: (p: object) => never };

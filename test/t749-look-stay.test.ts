@@ -20,6 +20,7 @@ beforeAll(async () => {
   Object.assign(window, { scrollTo: noop, matchMedia: () => ({ matches: false, addEventListener: noop,
     removeEventListener: noop, addListener: noop, removeListener: noop }) });
   Object.assign(Element.prototype, { scrollIntoView: noop, getAnimations: () => [] });
+  Object.assign(SVGElement.prototype, { getTotalLength: () => 100, getPointAtLength: (x: number) => ({ x, y: 0 }), getScreenCTM: () => ({ a: 1, e: 0, f: 0 }) }); // jsdom has none; the Flow map (T848: the opening view) measures by them
   ({ Ly1Board: Board } = await import("../board/src/ly1/Board"));
 });
 afterEach(async () => {

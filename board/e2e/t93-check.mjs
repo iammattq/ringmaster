@@ -12,6 +12,7 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { show } from './flow-lib.mjs';
 
 const out = path.resolve(process.argv[2] ?? 't93-out'), dist = path.resolve(process.argv[3] ?? 'dist-sample'), before = process.argv[4] === 'before';
 fs.mkdirSync(out, { recursive: true });
@@ -93,7 +94,7 @@ try {
         const ctx = await b.newContext(opts);
         const p = await ctx.newPage(); p.setDefaultTimeout(10_000); p.on('pageerror', e => errors.push(`${tag}: ${e.message}`));
         try {
-          await p.goto(base + `?mode=${mode}${query ? '&' + query : ''}`, { waitUntil: 'networkidle' }); await pause(1200);
+          await p.goto(base + `?mode=${mode}${query ? '&' + query : ''}`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1200);
           await open(p, phone); await pause(1300); await settled(p);
           const m = await measure(p);
           await p.screenshot({ path: `${out}/${name}-${label}-${mode}.png` });
@@ -119,7 +120,7 @@ try {
       const ctx = await b.newContext(phoneCtx(w));
       const p = await ctx.newPage(); p.setDefaultTimeout(10_000); p.on('pageerror', e => errors.push(`${tag}: ${e.message}`));
       try {
-        await p.goto(base + `?mode=${mode}&pair`, { waitUntil: 'networkidle' }); await pause(1200);
+        await p.goto(base + `?mode=${mode}&pair`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1200);
         await toTop(p, 'L8');
         await press(p, true, p.locator('[data-stack-card="L8"] .pair > .card.compact [data-card-title]').first()); await pause(1400); await settled(p);
         const s = await p.evaluate(() => [...document.querySelectorAll('[data-sheet]')].map(d => { const r = d.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, front: d.getAttribute('role') === 'dialog', label: d.getAttribute('aria-label') }; }));
@@ -149,7 +150,7 @@ try {
       const ctx = await b.newContext(phoneCtx(402));
       const p = await ctx.newPage(); p.setDefaultTimeout(10_000); p.on('pageerror', e => errors.push(`frames ${mode}: ${e.message}`));
       try {
-        await p.goto(base + `?mode=${mode}`, { waitUntil: 'networkidle' }); await pause(1200);
+        await p.goto(base + `?mode=${mode}`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1200);
         await page(p, true, 'Queued'); // T541: a Queued card's sheet (the Ideas column went with the old shape)
         const card = p.getByRole('region', { name: 'Queued', exact: true }).locator('[data-card-title]').first();
         await card.tap();

@@ -36,6 +36,18 @@ describe("the board's text, one step down (T829)", () => {
     // the For you button's chevron, a glyph drawn as text: an icon, so it kept its size
     expect(off).toEqual([".fy-bar-up 15px"]);
   });
+  it("steps the Flow map: its corner lines and the details panel on the scale, the words drawn on the map to 7/8", () => {
+    const css = bare(read("src/styles.css")) + bare(read("src/flow/flow.css")), scale = new Set(sizes(levain, "type-size").map(([, v]) => v));
+    const rules = [...css.slice(css.indexOf(".rm-flow {")).matchAll(/([^{};]+)\{([^{}]*)\}/g)].map(([, rule, body]) => [rule!.trim(), body!] as const);
+    // what an svg draws: a station's words, a chip's, a card's time
+    const drawn = (rule: string) => /\.(stop|ticket|member|station-label)\b/.test(rule);
+    const off = rules.filter(([rule]) => !drawn(rule)).flatMap(([rule, body]) => [...body.matchAll(/font(?:-size)?:[^;]*?\b([\d.]+(?:px|rem))/g)].filter(m => !scale.has(px(m[1]!))).map(m => `${rule} ${m[1]}`));
+    // the panel's ×: a glyph drawn as text, an icon, so it kept its size
+    expect(off).toEqual([".flow-close 22px"]);
+    const units = rules.filter(([rule]) => drawn(rule)).flatMap(([, body]) => [...body.matchAll(/font-size:(?:calc\()?([\d.]+)px(?: \+ ([\d.]+)px)?/g)].map(m => +m[1]! + +(m[2] ?? 0)));
+    const was = [20, 16, 15, 16, 7, 20, 15, 16, 7, 9, 16, 12, 13, 10, 5.5, 6];
+    expect(units.map((v, i) => Math.abs(v / was[i]! - 7 / 8) < .012)).toEqual(was.map(() => true));
+  });
   it("steps the offline page too, which the service worker writes with no stylesheet of the board's", () => {
     const page = read("public/sw.js").match(/<style>([\s\S]*?)<\/style>/)![1]!;
     // the body, its title, its line and Retry: 16, 20, 14 and 14 before

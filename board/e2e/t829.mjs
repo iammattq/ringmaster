@@ -2,11 +2,12 @@
 // screen, every element of one against the same element of the other: its text a step smaller, its spacing and icons the
 // same, and nothing cut off or running over that wasn't.
 // Run from board/ on the PC: node e2e/t829.mjs <main's dist>   (t829-pc.sh builds both). Pairs: <frame>-<width>-{before,after}.png
-// `--check` takes no pictures. The Flow map (.rm-flow) is left out: its sizes are a later step of T829's.
+// `--check` takes no pictures. The Flow map (.rm-flow) is left out: t829-flow.mjs has it.
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { show } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT, NOW = '2026-01-15T15:30:00.000Z';
 const load = f => JSON.parse(fs.readFileSync('e2e/fixture/' + f));
@@ -67,7 +68,8 @@ const read = () => {
       space: ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'marginTop', 'marginBottom', 'rowGap', 'columnGap'].map(k => num(c[k])).join(' '),
       // sideways: past its box. Downwards: only where the box hides it (a one-line box of line height 1 is always a little under its letters)
       cut: !!text && !svg && c.display !== 'inline' && [e.scrollWidth - e.clientWidth > 1, e.scrollHeight - e.clientHeight > 1 && /hidden|clip/.test(c.overflowY)] });
-    if (!svg) [...e.children].forEach((k, i) => walk(k, at + '/' + i));
+    // T848: the map, there once Build and Deploy opens on it, doesn't count in its neighbours' places
+    if (!svg) [...e.children].filter(k => !k.matches('.rm-flow')).forEach((k, i) => walk(k, at + '/' + i));
     else [...e.querySelectorAll('text')].forEach((t, i) => list.push({ at: at + '/text' + i, name: 'svg text', text: t.textContent.slice(0, 50), size: num(getComputedStyle(t).fontSize), pseudo: [], svg: null, space: '', cut: false, shown: true, box: false }));
   };
   walk(document.body, '');
@@ -98,6 +100,7 @@ await Promise.all([1440, 390].map(async width => {
         await p.clock.setFixedTime(new Date(NOW));
         await p.goto(sides[side].url + '/?mode=dark' + query, { waitUntil: 'networkidle' });
         await p.waitForSelector('#rm-startup', { state: 'detached' });
+        await show(p, 'Kanban');
         await p.evaluate(() => document.fonts.ready);
         await p.waitForTimeout(1500);
         await steps(p);

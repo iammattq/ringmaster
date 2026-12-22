@@ -3,11 +3,12 @@
 import { useRef, useState, type ReactNode } from 'react';
 import type { BoardState } from '../../../../core/types';
 import type { ColumnSpec } from '../columns';
+import { VIEW_NAMES } from '../pageTitle';
 import { IdeaChat } from './IdeaChat';
 import { IdeasList } from './IdeasList';
 import { Track, TrackBadge } from './Track';
 
-export const IDEAS = 'Features', CHAT = 'Chat', TRACK = 'Where it is';
+export const IDEAS = VIEW_NAMES.idea, CHAT = 'Chat', TRACK = 'Where it is';
 
 /** The Ideas column alone (the desktop's Features pane, with its New). */
 export function ideasColumn(state: BoardState): ColumnSpec & { body: ReactNode } {

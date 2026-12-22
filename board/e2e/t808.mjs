@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { show } from './flow-lib.mjs';
 
 const [outArg, distArg, phaseArg = 'after'] = process.argv.slice(2);
 if (!outArg || !distArg) { console.error('usage: t808.mjs <out> <dist> [before|after]'); process.exit(2); }
@@ -39,7 +40,7 @@ const PMS = {
   // red context: Restart PM offered
   red: { state: 'working', since: -2 * 60_000, tokens: 320_000 },
 };
-// D-T808log: the PM's log keeps 30 lines; the fixture's 5, then 25 older ones (so the panel fills and scrolls), oldest last
+// D-T808log: the PM's log keeps 30 lines; the fixture's 5, then 25 older ones, two rows each (so the panel's 20 fill it and scroll, T840), oldest last
 const OLDER = [
   ['merged', 'Merged B1: the search index'], ['started', 'Started B4: saved searches, briefed for eng2'],
   ['reviewing', 'Reviewing the settings page'], ['back', "Sent eng1's work back: the empty search state needs copy"],
@@ -53,7 +54,7 @@ const OLDER = [
   ['back', "Sent eng3's work back: the picker needs a phone layout"], ['started', 'Started B3: the settings page, grouped and searchable'],
   ['merged', 'Merged B11: the notification settings'], ['reviewing', 'Reviewing the audit log'], ['other', 'Planning the week'],
 ];
-const thirty = log => [...(log ?? []), ...OLDER.map(([kind, text], i) => ({ at: new Date(Date.parse(log?.at(-1)?.at ?? '2026-01-15T13:45:00Z') - (i + 1) * 23 * 60_000).toISOString(), text, kind }))];
+const thirty = log => [...(log ?? []), ...OLDER.map(([kind, text], i) => ({ at: new Date(Date.parse(log?.at(-1)?.at ?? '2026-01-15T13:45:00Z') - (i + 1) * 23 * 60_000).toISOString(), text: `${text}, in words enough to take a second row in the panel`, kind }))];
 const stateFor = kase => {
   const f = path.join(tmp, `state-${kase}.json`), s = PMS[kase];
   fs.writeFileSync(f, JSON.stringify({ ...raw, pmLog: thirty(raw.pmLog), pm: { ...s, since: Date.now() + s.since, cost: 3.2 }, hidden: ['PM'] }));
@@ -86,7 +87,7 @@ const shot = (p, name, opts = {}) => p.screenshot({ path: `${out}/${name}-${phas
 /** On the phone, In progress's column (the PM block's on main). */
 const toProgress = async p => { await p.locator('[data-pill="In progress"]').first().click(); await pause(900); };
 /** To the Flow map, settled. */
-const toFlow = async p => { await p.locator('[data-flow-switch]').click(); await p.locator('.rm-flow:not([hidden]) .flow-map svg').waitFor(); await pause(1500); };
+const toFlow = async p => { await p.getByRole('tab', { name: 'Flow', exact: true }).click(); await p.locator('.rm-flow:not([hidden]) .flow-map svg').waitFor(); await pause(1500); };
 const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 const focused = p => p.evaluate(() => document.activeElement?.hasAttribute('data-pm-stop'));
 const pulseClip = async p => { const r = await p.locator('[data-pm-stop] .ring').boundingBox(); return { x: r.x - r.width * 0.6, y: r.y - r.height * 0.6, width: r.width * 2.2, height: r.height * 2.2 }; };
@@ -94,6 +95,7 @@ const pulseClip = async p => { const r = await p.locator('[data-pm-stop] .ring')
 try {
   // the PM idle: the Project view's In progress, then the Flow map; after, the stop and its panel
   for (const size of ['desktop', 'phone']) await on('idle', size, async (p, phone) => {
+    await show(p, 'Kanban');
     if (phone) await toProgress(p);
     await shot(p, `progress-${size}`);
     if (after) {
@@ -161,10 +163,13 @@ try {
     if (!after) return;
     const well = await p.locator('[data-pm-panel] [data-pm-log]').evaluate(el => { const s = getComputedStyle(el); return { bg: s.backgroundColor, border: s.borderTopWidth, pad: s.paddingTop }; });
     must(well.bg === 'rgba(0, 0, 0, 0)' && well.border === '0px' && well.pad === '0px', `${name}: no box inside: the strip sits straight on the card`, well);
-    must(lines === 30, `${name}: every log line the state gives (30)`, lines);
+    must(lines === 20, `${name}: the newest 20 of the log's 30 (T840)`, lines);
     const scroll = await p.locator(phone ? '[data-sheet-overlay] [role=dialog]' : '[data-pm-panel] .pm-panel-body').evaluate(el => { const s = [el, ...el.querySelectorAll('*')].find(e => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight); return s ? { top: Math.round(s.scrollTop), max: s.scrollHeight - s.clientHeight } : null; });
     must(!!scroll && scroll.max > 0, `${name}: the log runs past the card and scrolls inside it`, scroll);
-    must(Math.abs(scroll.top - scroll.max) <= 2, `${name}: it opens at the newest line (the bottom)`, scroll);
+    must(scroll.top <= 2, `${name}: it opens at the newest line (the top, T840)`, scroll);
+    // scrolled, not at rest: it opens at the top now (T840), where no line is above the head to peek through
+    await p.locator('[data-pm-panel] .pm-head').evaluate(h => { let s = h.parentElement; while (s && !(/(auto|scroll)/.test(getComputedStyle(s).overflowY) && s.scrollHeight > s.clientHeight)) s = s.parentElement; if (s) s.scrollTop = 60; });
+    await pause(200);
     const head = await p.locator('[data-pm-panel] .pm-head').boundingBox(), card = await p.locator(phone ? '[data-sheet-overlay] [role=dialog]' : '[data-pm-panel]').boundingBox();
     must(head && head.y >= card.y && head.y < card.y + 140, `${name}: the PM's head (vitals, picker, Watch) stays in view at the top`, { head, card });
     // no line shows between the scroller's top and the head: the head is flush with the scroller's top
