@@ -40,6 +40,13 @@
 //                                overlaps its Touches (D-harnessLine), so it is never re-held by hand when the pair changes;
 //                                refused when the line has room now (take it with --tier H)
 //   ringmaster next unhold <n|id>            clear its hold
+//   ringmaster next pick <id> --agent agy|codex|claude [--model <m>] [--effort <e>] --decide <D-id>   set a queued or
+//                                taken card's worker from a decide the designer answered (T782): refused unless that
+//                                decide's id names the card and the designer pressed one of its options ending in
+//                                [worker: <agent> [<model>]] for that worker (written words pick none). The card records
+//                                it as the designer's pick (agentBy: designer, pickDecide: <D-id>), so ringmaster team
+//                                starts it on that worker with no AGENT= while the decide holds and the card's text is
+//                                what it was when the designer pressed it. Fable stays New task's
 //   ringmaster next close <id> "<why>"       finish a taken card without a merge (PM-only work, a review): its taken.json
 //                                entry keeps {closed: {why, at}} and the board stops listing it as started (T72). It writes
 //                                no done or ledger line: add a done line yourself when the work is a feature or a fix.
@@ -66,13 +73,14 @@
 // metrics-events.mjs holdOn): the designer (its reason names a decide or look), a release (a version), or other work;
 // the take ends it. Ask to main leaves the designer's and the release's spans out of a card's wait.
 import fs from "node:fs";
-import { BOARD, DATA, NEXT, PROJECT, STATE, TAKEN, needProject, projectPaths } from "./paths.mjs";
+import { BOARD, DATA, LEDGER, NEXT, PROJECT, STATE, TAKEN, needProject, projectPaths } from "./paths.mjs";
 import { addCategory, categoryNamed, namesOf, readCategories } from "./categories.mjs";
 import { numberAll } from "./board/ids.mjs";
-import { readJson, writeJson } from "./queue-lib.mjs";
-import { freshWorker } from "./pm-config.mjs";
+import { readJson, updateJson, writeJson } from "./queue-lib.mjs";
+import { decideSources, freshWorker, workerDecide } from "./pm-config.mjs";
+import { readLedger } from "./ledger.mjs";
 import { formatPick, parsePick, unhold } from "./board/actions.mjs";
-import { H_MAX, TIERS, blockerWords, briefOf, harnessBlock, holdFacts, mainMerges, harnessHold, outsideReason, holdDrift, knownCodes, parseAfter, queueGone, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
+import { H_MAX, TIERS, blockerWords, briefOf, harnessBlock, holdFacts, mainMerges, harnessHold, outsideReason, holdDrift, knownCodes, parseAfter, resolveCodes, queueGone, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
 import { append, holdOn } from "./metrics-events.mjs";
 import { finishTaken } from "./done.mjs";
 import { dropMergedNotes } from "./card-note.mjs";
@@ -85,7 +93,8 @@ import { answerCard, asks } from "./asker.mjs";
 /** An answer-card line already written for queued card `card` (T597): one naming its id, made since it was queued. */
 const priorAnswer = (lines, card) => [...lines].reverse().find(l => l?.kind === "answer-card" && card?.id && l.id === card.id && !(Date.parse(l.at) < (Date.parse(card.at) || 0))) ?? null;
 
-const USAGE = 'usage: ringmaster next [sweep [--dry] | add \'<text>\' [--category <name>] [--agent agy|codex|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids> [--merged]] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>" [--answer "<text>"]]';
+const PICK_USAGE = "usage: ringmaster next pick <id> --agent agy|codex|claude [--model <m>] [--effort <e>] --decide <D-id>";
+const USAGE = 'usage: ringmaster next [sweep [--dry] | pick <id> --agent agy|codex|claude [--model <m>] [--effort <e>] --decide <D-id> | add \'<text>\' [--category <name>] [--agent agy|codex|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids> [--merged]] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>" [--answer "<text>"]]';
 const ADD_USAGE = 'usage: ringmaster next add \'<text>\' [--category <name>] [--agent agy|codex|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]]';
 // --help or -h, as any argument: the usage, and nothing written (T465: `next add --help` queued a card named "--help")
 if (process.argv.slice(2).some(a => a === "--help" || a === "-h")) { console.log(process.argv[2] === "add" ? ADD_USAGE : USAGE); process.exit(0); }
@@ -120,14 +129,18 @@ const holdWhy = holdAt >= 0 ? args.splice(holdAt, 2)[1] : undefined;
 const mergedAt = args.indexOf("--merged");
 const merged = mergedAt >= 0 ? !!args.splice(mergedAt, 1) : false;
 const afterAt = args.indexOf("--after");
-const after = afterAt >= 0 ? parseAfter(args.splice(afterAt, 2)[1]) : undefined;
+let after = afterAt >= 0 ? parseAfter(args.splice(afterAt, 2)[1]) : undefined;
 // --from (T607): the card whose review this one came from
 const fromAt = args.indexOf("--from");
-const fromGiven = fromAt >= 0 ? String(args.splice(fromAt, 2)[1] ?? "").trim().toUpperCase() : undefined;
+let fromGiven = fromAt >= 0 ? String(args.splice(fromAt, 2)[1] ?? "").trim() : undefined;
+// --decide (T782): the answered decide a worker pick comes from
+const decideAt = args.indexOf("--decide");
+const decideGiven = decideAt >= 0 ? String(args.splice(decideAt, 2)[1] ?? "").trim() : undefined;
 const answerAt = args.indexOf("--answer");
 const answer = answerAt >= 0 ? String(args.splice(answerAt, 2)[1] ?? "") : undefined;
 const [cmd, n, reason] = args;
 if (fromAt >= 0 && cmd !== "add") { console.error(`ringmaster next${cmd ? ` ${cmd}` : ""}: --from goes only on next add (the card a follow-up came from)`); process.exit(2); }
+if (decideAt >= 0 && cmd !== "pick") { console.error(`ringmaster next${cmd ? ` ${cmd}` : ""}: --decide goes only on next pick (the decide the designer chose the worker in)`); process.exit(2); }
 if (merged && cmd !== "hold" && cmd !== "add") { console.error(`ringmaster next${cmd ? ` ${cmd}` : ""}: --merged goes only on a hold (next hold or next add --hold)`); process.exit(2); }
 let block;
 // by its card number (T12), or by its place in the list as it stands now; -1 if neither
@@ -140,12 +153,14 @@ function checkAfter(self) {
   if (merged && afterAt < 0) { console.error(`ringmaster next ${cmd}: --merged goes with --after <ids> (the cards whose merge it waits for)`); process.exit(2); }
   if (afterAt < 0) return {};
   if (!after.length) { console.error(`ringmaster next ${cmd}: --after needs card codes (--after T87,T108)`); process.exit(2); }
-  const known = knownCodes({ list });
-  const bad = after.filter(c => c === self || !known.has(c));
+  // each as its card is stored, in any case or by the code it was taken from (T771)
+  const { codes, unknown, ambiguous } = resolveCodes(after, { known: knownCodes({ list }) });
+  const bad = [...codes.filter(c => c === self).map(c => `${c} is this card`), ...unknown.map(c => `${c} isn't a known card`), ...ambiguous.map(a => `${a.code} matches ${a.cards.join(" and ")}: name one exactly`)];
   if (bad.length) {
-    console.error(`ringmaster next ${cmd}: ${bad.map(c => c === self ? `${c} is this card` : `${c} isn't a known card`).join("; ")}. Looked on the queue, the taken cards, the members' work and main's merges.`);
+    console.error(`ringmaster next ${cmd}: ${bad.join("; ")}. Looked on the queue, the taken cards, the members' work and main's merges.`);
     process.exit(2);
   }
+  after = codes;
   // a --merged hold starts from main once they merge: not stacked on them
   return merged ? { after, stacked: [], merged: true } : { after, stacked: after };
 }
@@ -186,7 +201,10 @@ if (!cmd) {
     } catch (error) { console.error(error.message); process.exit(2); }
   }
   // a follow-up's card (T607): a known card, the one whose review it came from
-  if (fromAt >= 0 && (!fromGiven || !knownCodes({ list }).has(fromGiven))) { console.error(`ringmaster next add: --from needs the card this one came from (--from T87)${fromGiven ? `: ${fromGiven} isn't a known card (looked on the queue, the taken cards, the members' work and main's merges)` : ""}`); process.exit(2); }
+  // as its card is stored, in any case or by the code it was taken from (T771)
+  const fromCard = fromGiven ? resolveCodes([fromGiven], { known: knownCodes({ list }) }) : null;
+  if (fromAt >= 0 && fromCard?.codes.length !== 1) { console.error(`ringmaster next add: --from needs the card this one came from (--from T87)${fromCard?.ambiguous.length ? `: ${fromGiven} matches ${fromCard.ambiguous[0].cards.join(" and ")}, name one exactly` : fromGiven ? `: ${fromGiven} isn't a known card (looked on the queue, the taken cards, the members' work and main's merges)` : ""}`); process.exit(2); }
+  if (fromCard) fromGiven = fromCard.codes[0];
   const links = holdWhy?.trim() ? linksFor(holdWhy) : checkAfter();
   const at = new Date().toISOString();
   writeJson(NEXT, [...list, { text, at, ...(category ? { category } : {}), ...(fromGiven ? { from: fromGiven } : {}), ...pick, ...(holdWhy?.trim() ? { hold: { reason: holdWhy.trim(), at, ...links } } : {}) }]);
@@ -290,7 +308,10 @@ if (!cmd) {
   const [item] = list.splice(index, 1);
   writeJson(NEXT, list);
   const id = as || item.id;
-  if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tier ? { tier } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.agent && item.agentBy === "designer" ? { agentBy: "designer" } : {}), ...(item.model ? { model: item.model } : {}), ...(item.model && item.modelBy ? { modelBy: item.modelBy } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}), ...(item.from ? { from: item.from } : {}) }]);
+  // taken under another code (--as), a pick a decide set (`next pick --decide`) stays behind: that decide is about the old
+  // card, so the renamed one starts on the board default (T782 review)
+  if (as && item.pickDecide && item.id !== as) for (const k of ["agent", "agentBy", "model", "modelBy", "effort", "pickDecide"]) delete item[k];
+  if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tier ? { tier } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.agent && item.agentBy === "designer" ? { agentBy: "designer" } : {}), ...(item.model ? { model: item.model } : {}), ...(item.model && item.modelBy ? { modelBy: item.modelBy } : {}), ...(item.agent && item.pickDecide ? { pickDecide: item.pickDecide } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}), ...(item.from ? { from: item.from } : {}) }]);
   logPm(`Started ${id ? id + ": " : ""}${item.text.split("\n")[0]}`, "started");
   const holdMins = ready && Number.isFinite(ready.at) ? Math.max(0, Math.round((Date.now() - ready.at) / 60_000)) : undefined;
   // its kept state goes; taken under another code (--as), its last state ends here too: no started names it (T603 review 1)
@@ -327,6 +348,8 @@ if (!cmd) {
   writeJson(NEXT, list);
   if (had && list[index].id) append(DATA, { kind: "held", code: list[index].id, on: null });
   console.log(`Unheld: ${list[index].id ?? list[index].text}`);
+} else if (cmd === "pick") {
+  pickWorker();
 } else if ((cmd === "hold" || cmd === "unhold") && index < 0 && readJson(TAKEN, []).some(t => t.id && t.id.toUpperCase() === String(n).toUpperCase())) {
   // a taken card has no hold (T435): another project's T251 was taken, then its hold was refused with the usage, unread
   console.error(`ringmaster next ${cmd}: ${String(n).toUpperCase()} is taken already (off the queue): a hold is only on a queued card. ${cmd === "hold" ? "Start it when its blocker is done, or close it (ringmaster next close)." : "Nothing to lift."}`);
@@ -336,6 +359,56 @@ if (!cmd) {
   process.exit(2);
 }
 
+/** `next pick` (T782): a queued or taken card's worker, from the decide the designer answered naming it. The card is
+ *  changed from a fresh read and written only if the file is unchanged since (round 5, updateJson): a hold, unqueue or
+ *  take the board makes meanwhile is kept, and the pick is checked again on the card as it is then. */
+function pickWorker() {
+  if (!n || args.length !== 2 || !pick.agent || !decideGiven) { console.error(PICK_USAGE); process.exit(2); }
+  const want = String(n).toUpperCase(), mine = x => x?.id && String(x.id).toUpperCase() === want;
+  const inTaken = readJson(TAKEN, []).some(mine);
+  if (!inTaken && !readJson(NEXT, []).some(mine)) { console.error(`ringmaster next pick: ${n} isn't a queued or taken card`); process.exit(2); }
+  const file = inTaken ? TAKEN : NEXT;
+  // the designer's press of a tagged option on the board (its bell's stamped line), on a decide about this card
+  const src = decideSources();
+  if (src.error) { console.error(`ringmaster next pick: ${src.error}. Fix the file, or ask the designer to add the card from New task.`); process.exit(2); }
+  const fail = (msg) => { throw Object.assign(new Error(msg), { pick: true }); };
+  let done;
+  let r;
+  try {
+    r = updateJson(file, [], (read) => {
+      const cards = Array.isArray(read) ? read : [];
+      const i = cards.findIndex(mine);
+      if (i < 0) fail(`${n} came off ${inTaken ? "the taken list" : "the queue"} while it was picked: run it again`);
+      const card = cards[i];
+      if (card.closed || card.finished) fail(`${card.id} is ${card.closed ? "closed" : "finished"}: nothing to start`);
+      // a card taken under another code (`take --as`, the PM's naming) can't take a decide's pick: its code may be a
+      // decide's card it isn't (T782 review); the designer picks its worker from New task
+      if (card.was) fail(`${card.id} was taken as ${card.was}, so a decide about ${card.id} may not be about it. Ask the designer to add it from New task with the worker selected.`);
+      const ok = workerDecide({ ...src, id: decideGiven, agent: pick.agent, model: pick.model, codes: [card.id], card }); // not its was code: `take --as` is the PM's naming
+      if (ok.error) fail(ok.error);
+      // another worker drops the old one's model and effort (a Claude model or Max means nothing to Codex); the same keeps them
+      const same = card.agent === pick.agent;
+      const { agent: _a, agentBy: _ab, model: _m, modelBy: _mb, effort: _e, pickDecide: _d, ...rest } = card;
+      // the option's model when it names one (workerDecide refused another); else the PM's --model, or the card's own
+      const model = ok.worker.model ?? pick.model ?? (same ? card.model : undefined);
+      const effort = pick.effort ?? (same ? card.effort : undefined);
+      const checked = parsePick({ agent: pick.agent, model, effort });
+      if (checked.error) fail(checked.error);
+      const modelBy = !checked.model ? "" : ok.worker.model ? "designer" : pick.model ? "" : (same ? card.modelBy ?? "" : "");
+      cards[i] = { ...rest, ...checked, agentBy: "designer", ...(modelBy ? { modelBy } : {}), pickDecide: ok.entry.id };
+      done = { card, checked, ok };
+      return cards;
+    });
+  } catch (e) {
+    if (!e.pick) throw e;
+    console.error(`ringmaster next pick: ${e.message}`);
+    process.exit(2);
+  }
+  if (r.error) { console.error(`ringmaster next pick: ${r.error}; nothing was picked. Run it again.`); process.exit(2); }
+  const { card, checked, ok } = done;
+  logPm(`${card.id}'s worker: ${formatPick(checked) || checked.agent}, the designer's pick in ${ok.entry.id}`, "other");
+  console.log(`${card.id} (${inTaken ? "taken" : "queued"}) starts on ${formatPick(checked) || checked.agent}: the designer's pick in ${ok.entry.id} ("${ok.option}"). ringmaster team starts it with no AGENT=; a member already on it keeps its worker until a fresh start.`);
+}
 
 /** The one-off sweep (T114): the old inference from done lines, written onto the cards as `finished: {by: "sweep"}`. */
 function sweep(dry) {

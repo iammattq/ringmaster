@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T634, the desktop: Project is the kanban alone (no Features list beside it); the Features | Project switch is the
-// phone's, in a row under Your work (Metrics stays in the bar); the Features list's width is the designer's: its right
+// phone's, in a row under the header (Metrics stays in the bar); the Features list's width is the designer's: its right
 // edge dragged or keyed, held between 220 px and 30% of the window (it opens at 300, T644) (never over 420), kept in this browser.
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
@@ -30,9 +30,9 @@ describe("Project on the desktop", () => {
   });
 });
 
-describe("the switch under Your work", () => {
-  it("the desktop draws the phone's switch in a row after Your work; Metrics has none (T653)", () => {
-    expect(shape).toMatch(/<WorkBox>\{stack\}<\/WorkBox><\/section><\/WorkReveal>\s*\{!narrow && viewSwitch\}/);
+describe("the switch under the header", () => {
+  it("the desktop draws the phone's switch in a row after the header; Metrics has none (T653)", () => {
+    expect(shape).toMatch(/\{hidden\}\s*\{!narrow && viewSwitch\}/);
     expect(shape).toMatch(/shown === 'metrics' \? \(\s*<main /);
     expect(shape.match(/<SegmentedControl aria-label="View"/g)).toHaveLength(1);
     // the phone's is as it was: full width, 44 px rows, pinned under the bar

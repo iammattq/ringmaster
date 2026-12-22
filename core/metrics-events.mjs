@@ -163,6 +163,7 @@ export const REFUSAL_RULES = {
   "board-by-hand": "team-status.json written by hand",
   "releases-by-hand": "releases.json written by hand",
   "cards-by-hand": "next.json or taken.json written by hand",
+  "records-by-hand": "bell.jsonl, questions.json or unqueued.json written, truncated or removed by hand",
   "pick-by-post": "a task with a model posted to the board's /api/action",
   "board-key": "the board's live socket opened, or its page key sent, from a shell",
   "gate-chain": "ringmaster ask, looks add, merge or withdraw piped or chained",

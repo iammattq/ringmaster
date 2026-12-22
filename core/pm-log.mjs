@@ -1,15 +1,15 @@
-// The PM's log (T137, D-T137zone): its last 5 status lines, newest first, each with the kind of action it was, for the
+// The PM's log (T137, D-T137zone; 30 lines since D-T808log, for the PM's panel, T808): its last 30 status lines, newest first, each with the kind of action it was, for the
 // strip at the top of the board's In progress (board/src/ly1/PmLog.tsx). <data>/pm-log.json: [{ at, text, kind }].
 //
 // The PM writes nothing new for it. It fills from what already happens: each `ringmaster status` that sets the PM's
 // `now` adds that line (its kind read from the words, kindOf), and the commands that already run add theirs with the
 // kind set by the command (merge: merged, reply --back: back, next take: started, ask: waiting, release tagged:
-// released). A line set again replaces its older copy; past 5, the oldest drops. Nothing reads it but the board.
+// released). A line set again replaces its older copy; past 30, the oldest drops (In progress's strip shows the newest 5, the PM's panel them all). Nothing reads it but the board.
 import fs from "node:fs";
 import { DATA, MACHINE } from "./paths.mjs";
 import { readJson } from "./queue-lib.mjs";
 
-export const PM_LOG_MAX = 5;
+export const PM_LOG_MAX = 30;
 /** A line's most characters: a status line is a sentence, not a report. */
 const LONG = 120;
 export const KINDS = ["reviewing", "back", "merged", "waiting", "started", "released", "answered", "other"];
@@ -44,7 +44,7 @@ const norm = (t) => String(t ?? "").replace(/\s+/g, " ").trim();
 const short = (t) => (t.length > LONG ? t.slice(0, LONG - 1).trimEnd() + "…" : t);
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 
-/** The log read from a file: only well-formed lines, newest first, at most 5. */
+/** The log read from a file: only well-formed lines, newest first, at most PM_LOG_MAX (30). */
 export function readPmLog(file = pmLogFile()) {
   const log = readJson(file, []);
   return (Array.isArray(log) ? log : [])
@@ -53,7 +53,7 @@ export function readPmLog(file = pmLogFile()) {
     .slice(0, PM_LOG_MAX);
 }
 
-/** The log with `text` added on top (pure): its older copy gone, at most 5 lines. An empty line changes nothing. */
+/** The log with `text` added on top (pure): its older copy gone, at most PM_LOG_MAX (30) lines. An empty line changes nothing. */
 export function addPmLine(log, text, kind, at = new Date().toISOString()) {
   const t = short(norm(text));
   if (!t) return log;

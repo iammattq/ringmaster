@@ -11,12 +11,15 @@
 //   node core/pm-config.mjs harnesses                print JSON { claude: bool, agy: bool }
 //   node core/pm-config.mjs worker-harness [--data <dir>] [--pm <harness>] [--card <agent>] [--picked] [--budget] [--tsv]
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { claudeDir, codexHome, machine } from "./board/usage-collect.mjs";
 import os from "node:os";
 import path from "node:path";
 import { read as readMachine } from "./machine.mjs";
-import { DATA } from "./paths.mjs";
+import { DATA, LEDGER, MACHINE_FILE, PROJECT, STATE } from "./paths.mjs";
+import { workerOf } from "./board/options.mjs";
+import { cardCode, readLedger } from "./ledger.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 
 export const PM_HARNESSES = ["claude", "agy", "codex"];
@@ -175,6 +178,137 @@ export function freshWorker({ name, override, designer, ...options }) {
     throw new Error(`The board default is ${workerNames[base.agent]}. ${requested} was requested for ${name}. Ask the designer "Can you add ${name} from New task on the board with ${requested} selected?"`);
   }
   return pick;
+}
+
+/**
+ * The answered decide that lets a PM set a card's worker (T782, `ringmaster next pick … --decide`), the rules T763's
+ * designerDecide (security-review.mjs) uses for a named reviewer, made structured (T782 back 3): `id`'s one line in the
+ * ledger sections (ledger.mjs readLedger) is a decide (not a look's notes, a brainstorm's B- conclusion, backfilled or
+ * superseded) whose id names one of `codes` (D-T780worker); the designer's newest answer to it on the board's bell
+ * (`bells`, parsed lines) carries `designer: true` and `option` (both stamped by the board server, saveAnswers, for an
+ * answer that is one of the decide's own options, pressed on the open page), is that option with no notes, and is the
+ * ledger's answer; the press was for this `project` and for `card` as it is now (its digest, stamped with the press:
+ * the card the page showed them, sent with the answer, so one edited between their look and their press, or since, isn't
+ * the one they chose for; nor is a decide whose question or options changed under them, `decideChanged`), and the card hasn't come off the queue since (a `cancel` bell
+ * line, the board's unqueue or a dropped idea, or `unqueued`, `next unqueue`'s list: queued again, it is asked again); and the option
+ * ends in a `[worker: …]` tag (board/options.mjs workerOf) naming `agent`, and `model` when it names one. Free text picks
+ * no worker. Returns { entry, option, worker, namesModel } or { error }.
+ */
+export function workerDecide({ sections = [], bells = [], unqueued = [], id, agent, model = "", codes = [], card, project = PROJECT } = {}) {
+  const want = String(id ?? "").trim().toLowerCase();
+  const entries = sections.flatMap(s => s.entries).filter(e => e.id.toLowerCase() === want);
+  const entry = entries.at(-1);
+  const requested = workerNames[agent] ?? agent;
+  const ask = `Put an option ending in [worker: ${agent}] on a decide about the card for the designer to press, or have them add the card from New task with ${requested} selected.`;
+  if (!entry) return { error: `${id} isn't answered in the ledger (decided.md): a worker pick needs the designer's answer. ${ask}` };
+  // an id used twice (a decide cleared and asked again) can pair the new line with the old answer's stamp: no pick from it
+  if (entries.length > 1) return { error: `${entry.id} is in the ledger more than once, so its board answer can't be tied to one of them. ${ask}` };
+  if (entry.supersededBy) return { error: `${entry.id} is superseded by ${entry.supersededBy}: name the decide that holds now.` };
+  if (entry.look || /^b-/i.test(entry.id) || /^answer unknown/.test(entry.answer)) return { error: `${entry.id} is ${entry.look ? "a look's notes" : /^b-/i.test(entry.id) ? "a brainstorm's conclusion" : "a backfilled line with no answer"}, not a decide: a worker pick needs the designer's answer to a decide.` };
+  // the decide's own card: the code in its id ("D-T780worker"); an id with no card code ("D42") picks no card's worker
+  const own = cardCode(entry.id) === entry.id.toUpperCase() ? "" : cardCode(entry.id); // "D42" is its own code, not a card's
+  const about = !!own && codes.filter(Boolean).some(c => own === c.toUpperCase());
+  if (!about) return { error: `${entry.id} isn't about ${codes.filter(Boolean).join(" or ")}: a worker pick needs a decide whose id names the card (D-${codes.filter(Boolean)[0] ?? "T…"}worker). ${ask}` };
+  // its newest answer on the board's bell for this project, by the bell's own order (one file, appended to: a clock
+  // that moves back can't reorder it); a line naming another project is that one's, one naming none still counts, so it
+  // can't be skipped; and the one the ledger recorded
+  const here = path.resolve(project);
+  const lastAt = bells.findLastIndex(b => b?.kind === "answer" && String(b.id ?? "").toLowerCase() === want && (b.project == null || b.project === here));
+  const last = bells[lastAt];
+  const words = String(last?.text ?? "").replace(/\s+/g, " ").trim();
+  if (!words) return { error: `${entry.id} has no answer from the designer on the board's bell: a worker pick needs their own answer. ${ask}` };
+  if (last.designer !== true) return { error: `${entry.id}'s answer didn't come from the board page (no designer stamp on its bell line). ${ask}` };
+  const option = typeof last.option === "string" ? last.option.replace(/\s+/g, " ").trim() : "";
+  if (!option) return { error: `${entry.id}'s answer isn't one of its options pressed on the board ("${words}"): written words pick no worker. ${ask}` };
+  if (words !== option) return { error: `${entry.id}'s answer is its option with notes ("${words}"): the notes may change it, so it picks no worker. ${ask}` };
+  // the same words, bar the " · Images: <paths>" `ringmaster answer` adds for an answer's pictures
+  const recorded = entry.answer.replace(/\s+/g, " ").trim().replace(/ · Images: .*$/, "");
+  if (recorded !== words) return { error: `${entry.id}'s answer in the ledger ("${entry.answer}") isn't the designer's newest on the board ("${words}"). ${ask}` };
+  // pressed on this project's board (two unregistered checkouts of one name share a state folder) and for this card's words
+  if (last.project !== here) return { error: `${entry.id}'s press on the board wasn't for this project (${here}). ${ask}` };
+  if (last.card !== own) return { error: `${entry.id} was pressed when ${own} wasn't on the board, so the press can't say which card it chose for. ${ask}` };
+  // the card as the page showed it, not as it was stored when the answer came in (T782 round 6)
+  if (last.decideChanged) return { error: `${entry.id}'s question or options changed between the designer opening it and pressing its option. ${ask}` };
+  if (!last.cardDigest) return { error: `${entry.id}'s press doesn't say which version of ${own} the board showed (a page from before an update, or ${own} wasn't on it): reload the board and ask again. ${ask}` };
+  if (!card || last.cardDigest !== cardDigest(card)) return { error: `${own}'s text or images changed since the designer saw it and pressed ${entry.id}'s option. ${ask}` };
+  // off the queue since the press: a cancel line after it on the bell for this project (one naming another project is
+  // that one's, round 4; one naming none still counts), or a next unqueue entry from after its time (a
+  // time either can't read counts as after); queued again, the designer is asked again
+  const pressedAt = Date.parse(last.at) || 0, after = at => (Date.parse(at) || Infinity) >= pressedAt;
+  if (bells.slice(lastAt + 1).some(b => b?.kind === "cancel" && String(b.id ?? "").toUpperCase() === own && (b.project == null || b.project === here)) || unqueued.some(u => String(u?.id ?? "").toUpperCase() === own && after(u.unqueued?.at)))
+    return { error: `${own} came off the queue after the designer pressed ${entry.id}'s option, so that press doesn't pick for it now. ${ask}` };
+  const worker = workerOf(option);
+  if (worker.error) return { error: `${entry.id}'s option: ${worker.error}` };
+  if (!worker.agent) return { error: `${entry.id}'s option ("${option}") names no worker (no [worker: …] tag at its end). ${ask}` };
+  if (worker.agent !== agent) return { error: `${entry.id}'s option picks ${workerNames[worker.agent] ?? worker.agent}, not ${requested} ("${option}").` };
+  const m = String(model ?? "").toLowerCase();
+  if (worker.model && m && worker.model !== m) return { error: `${entry.id}'s option names the model ${worker.model}, not ${m} ("${option}").` };
+  return { entry, option, worker, words, namesModel: !!worker.model && (!m || worker.model === m) };
+}
+
+/** A card's text and images, as a short digest (T782 back 3): a decide's pick holds for the card as it was when the
+ *  designer pressed. */
+const digest = v => crypto.createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16);
+export const cardDigest = card => digest([String(card?.text ?? ""), card?.images ?? []]);
+/** What the board page shows of a decide and the card its id names (T782 round 6), as "<card digest>.<decide digest>":
+ *  the state carries it (state.mjs cardRevs) and the page sends it back with the answer (board/actions.mjs pressed). */
+export const shownRev = (card, decide) => `${cardDigest(card)}.${digest([String(decide?.q ?? ""), decide?.options ?? []])}`;
+
+/** A bell's lines; a missing bell is none, but one that can't be read, or a line that isn't JSON, throws: a withdrawn
+ *  answer in it can't be ruled out, so a decide pick fails closed. */
+const bellLines = f => {
+  let text;
+  try { text = fs.readFileSync(f, "utf8"); } catch (e) { if (e.code === "ENOENT") return []; throw new Error(`${f} can't be read (${e.code ?? e.message})`); }
+  return text.split("\n").filter(l => l.trim()).map((l, i) => { try { return JSON.parse(l); } catch { throw new Error(`${f} line ${i + 1} isn't JSON`); } });
+};
+/** `next unqueue`'s list; missing is none, but one that can't be read or isn't a list throws, as a bell does. */
+const unqueuedList = f => {
+  let text;
+  try { text = fs.readFileSync(f, "utf8"); } catch (e) { if (e.code === "ENOENT") return []; throw new Error(`${f} can't be read (${e.code ?? e.message})`); }
+  let list;
+  try { list = JSON.parse(text); } catch { throw new Error(`${f} isn't JSON`); }
+  if (!Array.isArray(list)) throw new Error(`${f} isn't a list`);
+  return list;
+};
+/** The bell the board writes for this project now (board/actions.mjs bellFile): the data folder's once the project is
+ *  registered in the machine config, the harness's state folder before. The other is never read for a pick: a data bell
+ *  of an unregistered project is the repo's file, not the board's. */
+export const boardBell = ({ project = PROJECT, data = DATA, state = STATE, machine = MACHINE_FILE } = {}) => {
+  // a machine config that's missing registers nothing; one that can't be read or parsed throws, so a registered project
+  // can't fall back to its older state-folder bell (a decide pick fails closed)
+  let text;
+  try { text = fs.readFileSync(machine, "utf8"); } catch (e) { if (e.code === "ENOENT") return `${state}/bell.jsonl`; throw new Error(`${machine} can't be read (${e.code ?? e.message})`); }
+  let projects;
+  try { projects = JSON.parse(text).projects ?? []; } catch { throw new Error(`${machine} isn't JSON`); }
+  if (!Array.isArray(projects)) throw new Error(`${machine}'s projects isn't a list`);
+  return projects.some(r => path.resolve(r) === path.resolve(project)) ? `${data}/bell.jsonl` : `${state}/bell.jsonl`;
+};
+/** The ledger, the board's bell and `next unqueue`'s list workerDecide reads, or { error } when the bell can't be read whole. */
+export const decideSources = () => {
+  try { return { sections: readLedger(LEDGER), bells: bellLines(boardBell()), unqueued: unqueuedList(`${DATA}/unqueued.json`) }; }
+  catch (e) { return { error: `the designer's answers can't be read whole: ${e.message}` }; }
+};
+
+/**
+ * A taken card's worker at a fresh start (T782): a pick set from a decide (`pickDecide`, by `next pick`) counts only while
+ * that decide still holds for the card as it is now (workerDecide: the designer's press stamps the card's text). Otherwise the card
+ * goes back to the board default: its agent, model, effort and pick marks dropped, with `why` saying so.
+ */
+export function heldPick(card, sources = decideSources()) {
+  if (!card?.pickDecide) return { card };
+  // the same cards next pick refuses: a closed or finished card has nothing to start, a renamed one isn't the decide's card
+  const gone = card.closed ? "it is closed" : card.finished ? "it is finished" : card.was ? `it was taken as ${card.was}` : "";
+  const ok = gone ? { error: gone } : sources.error ? { error: sources.error } : workerDecide({ ...sources, id: card.pickDecide, agent: card.agent, model: card.model, codes: [card.id], card });
+  // still that worker, but the option no longer names the designer's model: the model goes, the worker stays
+  if (!ok.error && card.modelBy === "designer" && !ok.namesModel) {
+    const { model: _m, modelBy: _mb, ...rest } = card;
+    return { card: rest, why: `${card.id}'s model ${card.model} isn't named in ${card.pickDecide}'s option any more, so it starts on ${card.agent}'s default model` };
+  }
+  // pressed again for a named model the card doesn't carry: the pick is the designer's old one, so record it again
+  if (!ok.error && ok.worker.model && card.model !== ok.worker.model) ok.error = `${card.pickDecide}'s option now names the model ${ok.worker.model}: run next pick again`;
+  if (!ok.error) return { card };
+  const { agent: _a, agentBy: _ab, model: _m, modelBy: _mb, effort: _e, pickDecide: _d, ...rest } = card;
+  return { card: rest, why: `${card.id}'s worker pick from ${card.pickDecide} no longer holds, so it starts on the board default: ${ok.error}` };
 }
 
 /** Builds a PATH that also covers common user-local / mise / Homebrew install dirs (systemd services have a minimal PATH). */

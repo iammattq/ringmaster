@@ -14,7 +14,7 @@ import { localIso, readJson, writeJson } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
 import { unbrokenSince } from "../pm-compactions.mjs";
 import { featureOf, record } from "../ledger.mjs";
-import { actionOf, letterOf, parseOptions, pickOf } from "./options.mjs";
+import { actionOf, letterOf, parseOptions, pickOf, workerOf } from "./options.mjs";
 import { JOB_MS, askerOn, asks, attachmentLines, lockHeld, openAsks, rekeySession, takeTasks, tasksFile, withLock } from "../asker.mjs";
 import { conceptProblems, draftOf, knowledgeOf, readSaves, savesFile, SLUG, slugOf, titleOf } from "../knowledge.mjs";
 
@@ -309,7 +309,7 @@ export function addMake(p, ids, id, make, at = new Date().toISOString(), option 
   if (stale.length) writeJson(p.questions, qs.map(x => (stale.includes(x) ? { ...x, dismissed: at } : x)));
   const label = `Make ${NOUN[make]} from ${root.id}`;
   const answer = from ? `your answer that begins "${String(answers[from].text ?? "").replace(/\s+/g, " ").slice(0, 120)}"` : undefined;
-  const picked = option ? `option ${letterOf(k)} of ${answer ?? "your last answer"}, which the designer picked ("${actionOf(option).words}"),` : answer;
+  const picked = option ? `option ${letterOf(k)} of ${answer ?? "your last answer"}, which the designer picked ("${workerOf(actionOf(option).words).words}"),` : answer;
   const short = `${label}: ${ASK[make](root.id, picked)}`;
   const ring = `${short}\n\nThe thread, oldest first:\n\n${threadText(qs, answers, root.id, p.data)}`;
   return { q: addQuestion(p, ids, label, at, [], "", { [MAKES[make].turn]: root.id, ...(Object.keys(pick).length ? { taskPick: pick } : {}), ...(from ? { from } : {}), ...(option ? { option, on } : {}) }), ring, root, short };
@@ -363,9 +363,13 @@ export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
     if (!text || text.length > IDEA_MAX || !open) { qs = qs.map(x => (x.id === turn.id ? { ...x, failed: at } : x)); continue; }
     const images = (Array.isArray(root.images) ? [...new Set(root.images)] : []).filter(i => typeof i === "string" && fs.existsSync(path.join(p.data, i))).slice(0, 4);
     // a study (T406) is queued as research, so its member's start prompt carries the studies index (previews isStudy)
-    const { agent, model, effort } = make === "task" && turn.taskPick || {};
+    // a task's or (T782) a study's pick: the one sent with the press, or the worker its option named
+    // never Fable (New task's only, D-T562fable): the make path refuses one, so one here was written by hand, and the card
+    // queues with no pick
+    const sent = make !== "idea" && turn.taskPick && !/^(claude-)?fable/i.test(String(turn.taskPick.model ?? "").trim()) ? turn.taskPick : null;
+    const { agent, model, effort } = sent || {};
     const pick = { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
-    const line = { at, text, question: root.id, ...pick, ...(agent && turn.taskPick.agentBy === "designer" ? { agentBy: "designer" } : {}), ...(make === "study" ? { category: "research" } : {}), ...(images.length ? { images } : {}) };
+    const line = { at, text, question: root.id, ...pick, ...(agent && sent.agentBy === "designer" ? { agentBy: "designer" } : {}), ...(model && sent.modelBy === "designer" ? { modelBy: "designer" } : {}), ...(make === "study" ? { category: "research" } : {}), ...(images.length ? { images } : {}) };
     const file = make === "idea" ? p.todo : p.next;
     writeJson(file, [...list(file), line]);
     const numbered = numberAll(p)[make === "idea" ? "todo" : "next"];

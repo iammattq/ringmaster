@@ -32,16 +32,19 @@ export const PM_KINDS: Record<PmLogKind, { Icon: LucideIcon; word: string }> = {
 /** The landing queue's kind (T517): not the PM's, so not in the log's kinds. */
 export const CI_QUEUE = { Icon: ListOrdered, word: 'CI queue' };
 
-/** The lines the strip shows: the log's newest 5, oldest first (the newest last, as in a chat), else the PM's `now` alone, else none. */
-export function pmLines(log: PmLogLine[] | undefined, now?: string, since?: string): PmLogLine[] {
-  if (log?.length) return log.slice(0, 5).reverse();
+/** The lines the strip shows: the log's newest `max` (5 in In progress; every line in the PM's panel, T808), oldest first
+ * (the newest last, as in a chat), else the PM's `now` alone, else none. */
+export function pmLines(log: PmLogLine[] | undefined, now?: string, since?: string, max = 5): PmLogLine[] {
+  if (log?.length) return log.slice(0, max).reverse();
   return now ? [{ at: since ?? '', text: now, kind: 'other' }] : [];
 }
 
-export function PmStrip({ log, now, since, landing, pm, pmConfig, harnesses, onOpen, onRestart, onForce, onWatch, onSwitchHarness }: {
+export function PmStrip({ log, all, now, since, landing, pm, pmConfig, harnesses, onOpen, onRestart, onForce, onWatch, onSwitchHarness }: {
+  /** every line of the log rather than its newest 5 (the PM's panel, T808: it has the room) */
+  all?: boolean;
   log?: PmLogLine[]; now?: string; since?: string; landing?: string; pm: PmVitals | null; pmConfig?: PmConfig; harnesses?: Harnesses; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart; onWatch?: () => void; onSwitchHarness?: OnSwitchPm
 }) {
-  const lines = pmLines(log, now, since);
+  const lines = pmLines(log, now, since, all ? Infinity : 5);
   return (
     <section className="pm-log" aria-label="PM statuses" data-pm-log>
       <PmHead pm={pm} pmConfig={pmConfig} harnesses={harnesses} onOpen={onOpen} onRestart={onRestart} onForce={onForce} onWatch={onWatch} onSwitchHarness={onSwitchHarness} />

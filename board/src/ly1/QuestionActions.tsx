@@ -2,6 +2,7 @@
 // box under them (T230). An Ask's only since T541: a Brainstorm is an idea, in its chat (shape/IdeaChat.tsx), and the
 // old Brainstorm dialog's foot (Close with conclusion, Archive, Dismiss, its Makes under each answer) is gone with it.
 import { Button } from '@levain/ui-react';
+import { Reply } from 'lucide-react';
 import type { BoardQuestion, Todo } from '../../../core/types';
 import { lastOf } from '../apply.mjs';
 import { AnswerLetters, parseOptions } from '../options';
@@ -58,11 +59,12 @@ export function PickMark({ m, q, pick }: { m: Message; q: BoardQuestion; pick: (
  * show (a lost turn never strands the thread), the box off; once made into either, no box; an archived question is
  * read only: Unarchive, the links, and the other Make while it wasn't made.
  */
-export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, unarchive, dismiss, makeIdea, makeTask, makeStudy, respond }: {
+export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, unarchive, dismiss, makeIdea, makeTask, makeStudy, respond, reply }: {
   q: BoardQuestion; idea?: Todo; task?: Todo; study?: Todo; onOpenIdea: (id: string) => void
   archive: () => void; unarchive: () => void; dismiss: () => void
   /** each Make, given the answer's option picked to make it (T646), or none (its button) */ makeIdea: (option?: string) => void
   makeTask: (option?: string) => void; makeStudy: (option?: string) => void; respond: (text: string, images?: string[]) => Promise<boolean>
+  /** on its For you card (T806): a Reply button that opens the full card for typing, in the reply box's place */ reply?: () => void
 }) {
   // made into an idea, a task or a study (T406) already: the link to each, never its Make again; `card` is it while it's on the board
   const link = (kind: 'idea' | 'task' | 'study', id: string | undefined, card: Todo | undefined) => id && (
@@ -105,10 +107,11 @@ export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, una
           {studyButton}
           <Button size="sm" variant={q.idea && q.task ? 'primary' : 'outline'} onClick={archive}>Archive</Button>
           <Button size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>
+          {!made && reply && <Button size="sm" variant="ghost" Icon={Reply} onClick={reply} data-reply-open>Reply</Button>}
           {madeInto}
         </div>
       )}
-      {!made && <ReplyBox id={q.id} respond={respond} waiting={waiting} writing={writingWhat} turns={q.thread?.length ?? 0} />}
+      {!made && !reply && <ReplyBox id={q.id} respond={respond} waiting={waiting} writing={writingWhat} turns={q.thread?.length ?? 0} />}
     </div>
   );
 }

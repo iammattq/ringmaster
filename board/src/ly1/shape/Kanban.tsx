@@ -32,7 +32,7 @@ import type { Item } from '../../items';
 import { DeployActions, GREEN } from '../../Release';
 import { day } from '../../time';
 import { Chevron, Collapse, useCollapsed, type ColumnSpec } from '../columns';
-import { agentOf, CardLine, JOIN, KanbanFace, StartedFace, StatusLine, useStatusLine, type Agent } from '../faces';
+import { agentOf, CardLine, JOIN, KanbanFace, StartedFace, StatusLine, TicketFace, useStatusLine, type Agent } from '../faces';
 import { LandingLine } from '../PmLog';
 import { StatusIcon } from '../status';
 import { ThinkingMark } from '../ThinkingMark';
@@ -239,9 +239,21 @@ function YouLine({ id }: { id: string }) {
     : <p className="status-line kb-you-line" data-you-line="" data-status-line="you" title={text}>{inside}</p>;
 }
 
+/** An In review card's face: the column's, and the Flow preview's (KanbanCard). */
+function ReviewFace({ c }: { c: NonNullable<BoardState['inReview']>[number] }) {
+  const { state } = useShapeContext();
+  const { target } = useParts();
+  return (
+    <KanbanFace status={c.you ? 'you' : 'idle'} icon={c.you ? undefined : <ReviewGlyph label="In review" />} number={c.id} chip={<IdeaChip id={c.id} />} version={target(c.id)} title={c.text}>
+      {c.you ? <YouLine id={c.id} /> : <StatusLine code={c.id} state={state} />}
+      <HolderLine code={c.id} />
+    </KanbanFace>
+  );
+}
+
 function InReview() {
   const { state, open } = useShapeContext();
-  const { target, TapCard } = useParts();
+  const { TapCard } = useParts();
   const cards = reviewOrder(state);
   return (
     <>
@@ -250,10 +262,7 @@ function InReview() {
       {cards.map((c, i) => (
         <div key={c.id} className={c.you ? 'kb-you' : undefined} data-review-card={c.id} data-you={c.you || undefined}>
           <TapCard id={c.id} i={i} open={false} onOpen={() => open({ kind: 'card', id: c.id })} label={`${c.id}: ${c.text}${c.you ? ', waiting on you' : ''}`}>
-            <KanbanFace status={c.you ? 'you' : 'idle'} icon={c.you ? undefined : <ReviewGlyph label="In review" />} number={c.id} chip={<IdeaChip id={c.id} />} version={target(c.id)} title={c.text}>
-              {c.you ? <YouLine id={c.id} /> : <StatusLine code={c.id} state={state} />}
-              <HolderLine code={c.id} />
-            </KanbanFace>
+            <ReviewFace c={c} />
           </TapCard>
         </div>
       ))}
@@ -270,6 +279,17 @@ export const doneKey = (state: BoardState, g: DoneGroup, i: number): string => {
   return `${mine}@${g.version ?? 'none'}${n ? '#' + n : ''}`;
 };
 
+/** A Done card's face: the column's, and the Flow preview's (KanbanCard). */
+function DoneFace({ c }: { c: DoneGroup['cards'][number] }) {
+  const { state } = useShapeContext();
+  const words = mergedLine(c, doneLine(state, c));
+  return (
+    <KanbanFace status="done" word="Merged" number={c.id ?? ''} chip={<IdeaChip id={c.id} />} title={c.text}>
+      <CardLine lead={words} text={words} kind="merged" />
+    </KanbanFace>
+  );
+}
+
 /** A Done group's cards: each the kanban's face with "Merged Dec 6"; a tap opens the done line's dialog. */
 function DoneCards({ g, opened, onOpen }: { g: DoneGroup; opened: string | null; onOpen: (key: string) => void }) {
   const { state } = useShapeContext();
@@ -277,13 +297,11 @@ function DoneCards({ g, opened, onOpen }: { g: DoneGroup; opened: string | null;
   return (
     <div className={cardsBox} role="list" aria-label={`${g.version ?? 'Not in a release yet'}: merged cards`}>
       {g.cards.map((c, i) => {
-        const line = doneLine(state, c), key = doneKey(state, g, i), words = mergedLine(c, line);
+        const key = doneKey(state, g, i);
         return (
           <div key={key} role="listitem">
             <TapCard id={key} i={i} morph={morphId(key)} open={opened === key} onOpen={() => onOpen(key)} label={`${c.id ?? 'Done'}: ${c.text}`}>
-              <KanbanFace status="done" word="Merged" number={c.id ?? ''} chip={<IdeaChip id={c.id} />} title={c.text}>
-                <CardLine lead={words} text={words} kind="merged" />
-              </KanbanFace>
+              <DoneFace c={c} />
             </TapCard>
           </div>
         );
@@ -407,6 +425,40 @@ function Done() {
       {line && shown && <DoneLineDialog id={shown} line={line} open={opened === shown} onClose={() => setOpened(null)} chat={chat} />}
     </>
   );
+}
+
+/** The column a card is drawn in, by its number: what KanbanCard draws for it; null when no column holds it. */
+export function kanbanCardOf(state: BoardState, id: string) {
+  const review = state.inReview?.find(c => c.id === id);
+  if (review) return { kind: 'review' as const, card: review };
+  const started = building(state).find(c => c.id === id);
+  if (started) return { kind: 'progress' as const, card: started };
+  const queued = state.next.find(t => t.id === id);
+  if (queued) return { kind: 'queued' as const, card: queued };
+  const done = (state.doneGroups ?? []).flatMap(g => g.cards).find(c => c.id === id);
+  if (done) return { kind: 'done' as const, card: { ...done, id } };
+  return null;
+}
+
+/** One card as its kanban column draws it (T797: the Flow map's hover preview), by its number: the same face and
+ *  lines, without the column's tap, morph or drag. Nothing when no column holds it. */
+export function KanbanCard({ id }: { id: string }) {
+  const { state, m } = useShapeContext();
+  const { agents, target } = useParts();
+  const of = kanbanCardOf(state, id);
+  if (!of) return null;
+  let face: ReactNode;
+  if (of.kind === 'review') {
+    face = <ReviewFace c={of.card} />;
+  } else if (of.kind === 'progress') {
+    const c = of.card, a = agents.find(x => x.who === c.who || x.codes.includes(c.id));
+    face = <><StartedFace t={c} state={state} chip={<IdeaChip id={c.id} />} member={a && { a }} version={target(c.id)} /><HolderLine code={c.id} /></>;
+  } else if (of.kind === 'queued') {
+    face = <TicketFace t={of.card} version={target(of.card.id)} chip={<IdeaChip id={of.card.id} />} first={of.card.id === m.ready[0]?.id} state={state} />;
+  } else {
+    face = <DoneFace c={of.card} />;
+  }
+  return <article className="card" data-id={id} data-card-preview={of.kind}>{face}</article>;
 }
 
 /**

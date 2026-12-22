@@ -176,9 +176,8 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 .rmb .count .of { color: var(--color-text-faint); }
 .rmb [data-column-head] .count.you { color: var(--rm-amber); }
 /* T135 (over D-T67margin's heads): a head's glyph and its action sit on its cards' edges, not on their text. levain's
-   Column insets its head px-md inside the body's px-xs and has no prop for it (GAPS), and CardStack's head (Your work,
-   in its WorkBox) px-3xs: both taken off here, so each head's padding is its cards' container's */
-.rmb [data-column-head], .rmb [data-work-box] [data-stack] > div:first-child { padding-inline: 0; }
+   Column insets its head px-md inside the body's px-xs and has no prop for it (GAPS). */
+.rmb [data-column-head] { padding-inline: 0; }
 
 /* ---- the card: three levels, meta 12 / title 16 / supporting 14 ---- */
 .rmb .card {
@@ -314,14 +313,6 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 .rmb .pair > .card.compact { position: relative; z-index: 1; }
 .rmb .pair > .pair-under { position: relative; z-index: 0; margin: -0.75rem 0.5rem 0; padding: 1.25rem 1rem 0.5rem; animation: none; }
 .rmb .pair > .pair-under .meta .title-inline { color: var(--color-text-muted); }
-/* the empty Your work: one card's size, dashed outline, muted centred text (no hover, no entrance) */
-/* T647: Your work opening (Shape.tsx WorkReveal): its cards rise in a beat behind the box, 28 ms apart (levain's
-   stagger), on a strong ease-out (no overshoot), each done before the box comes to rest (360 ms) and the rule stops
-   matching. Only while it opens: a card coming back from its dialog never replays it. Reduced motion: none (above) */
-.rmb [data-work-reveal='opening'] [data-stack-card] { animation: rm-rise 200ms cubic-bezier(0.23, 1, 0.32, 1) 80ms both, rm-fade 200ms var(--rm-ease-out) 80ms both; }
-.rmb [data-work-reveal='opening'] [role='listitem']:nth-child(2) [data-stack-card] { animation-delay: 108ms; }
-.rmb [data-work-reveal='opening'] [role='listitem']:nth-child(n + 3) [data-stack-card] { animation-delay: 136ms; }
-
 /* ---- a dialog is never cut off at the top (BOARD.md, "Opening"). levain centres it in a fixed, scrolling layer
    from md up, and a centred box taller than the screen loses its top above the scroll. Centre it with auto margins
    instead: they give way when it's taller, so it starts at the top and the layer scrolls. (A levain gap.) ---- */
@@ -762,3 +753,205 @@ html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(
 @media (prefers-reduced-motion: reduce) {
   .rmb .landing-timer * { transition: none !important; animation: none !important; }
 }
+
+
+/* T792 · For you, T779 G. Fixed outside the column strip and view wipes. */
+/* T814: the button's yellow is dark's amber in both themes (light's amber is a text colour, too dark to carry dark words) */
+.fy-floating { --fy-a: var(--rm-amber); --fy-y: #f2af48; --fy-ink: #1a1408; }
+/* T813: the room for the bar goes with it while it's gone (data-gone: nothing waiting) and comes back as it slides up
+   (:where keeps these rules' weight as it was, so chat.css's fab-room:has(.chat-pane) still wins) */
+.rmb:has(:where(.fy-floating:not([data-gone]))) .rm-shell.fab-room { padding-bottom: calc(64px + 1.5rem + var(--safe-bottom) + var(--spacing-sm)); }
+:root[data-chat-in-view]:has(:where(.fy-floating:not([data-gone]))) .rmb .chat-pane[data-phone] { padding-bottom: calc(var(--chat-foot-h, 7.5rem) + 76px); }
+:root[data-chat-in-view] .fy-floating[data-open="false"] { --fy-bottom: calc(var(--rm-chat-height, 7.5rem) + 12px + var(--rm-keyboard, 0px)); }
+.fy-bar { position: fixed; z-index: 31;
+  display: flex; align-items: center; gap: 10px; padding: 0 16px 0 14px;
+  border-radius: 999px; background: var(--fy-y); color: var(--fy-ink); cursor: pointer;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / .4), 0 2px 6px rgb(0 0 0 / .5), 0 10px 28px 2px rgb(0 0 0 / .65);
+  font: 500 14px/1 Inter, system-ui, sans-serif;
+}
+.fy-bar:active { transform: scale(.98); }
+.fy-bar:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.fy-bar-glyph { display: inline-flex; }
+.fy-floating .fy-bar .fy-bar-glyph .ic.st { color: inherit; }
+.fy-bar-glyph svg { width: 18px; height: 18px; }
+.fy-bar-word { font-weight: 600; white-space: nowrap; }
+.fy-bar-n { min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; background: color-mix(in srgb, var(--fy-ink) 16%, transparent); color: inherit; font: 600 12px/22px Inter, system-ui, sans-serif; text-align: center; font-variant-numeric: tabular-nums; }
+/* T814 · at rest the button is its glyph, "For you" and the count. The title and chevron sit in a one-column grid that
+   opens 0fr to 1fr, so the button's width follows it, from its left edge, with nothing else on the board moving. */
+.fy-bar-more { flex: 1 1 auto; align-self: stretch; display: grid; grid-template-columns: 0fr; align-items: center; overflow: hidden; opacity: 0;
+  margin-left: calc(-1 * var(--fy-gap)); transition: grid-template-columns 200ms var(--ease-out), opacity 200ms var(--ease-out); }
+.fy-bar-in { min-width: 0; display: flex; align-items: center; }
+.fy-bar-lead { flex: none; box-sizing: border-box; max-width: calc(var(--fy-w) - var(--fy-rest)); margin: 0 var(--fy-gap); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; line-height: 1.4; }
+.fy-floating[data-open="true"] .fy-bar-lead { max-width: calc(var(--fy-w-open) - var(--fy-rest)); }
+.fy-floating[data-open="true"] .fy-bar-more, .fy-bar:has([data-stack-note]) .fy-bar-more, .fy-bar:focus-visible:not([data-empty="true"]) .fy-bar-more {
+  grid-template-columns: 1fr; opacity: 1; transition-duration: 240ms; }
+@media (hover: hover) and (pointer: fine) {
+  .fy-bar:hover:not([data-empty="true"]) .fy-bar-more { grid-template-columns: 1fr; opacity: 1; transition-duration: 240ms; }
+}
+.fy-bar-lead::before { content: ''; display: inline-block; width: 1px; height: 14px; margin-right: 10px; vertical-align: -2px; background: color-mix(in srgb, currentColor 35%, transparent); }
+.fy-bar-up { flex: none; margin-left: auto; font-size: 15px; line-height: 1; transform: translateY(3px); transition: transform var(--duration-shift) var(--ease-spring-out); }
+.fy-floating[data-open="true"] .fy-bar-up { transform: rotate(180deg) translateY(-1px); }
+/* empty: calm and grey: no amber, no count, until it slides off: a second, or while a dropped press's line shows (T813) */
+.fy-bar[data-empty="true"] { --fy-a: var(--color-text-faint); cursor: default; background: var(--color-surface-card); box-shadow: var(--elevation-1), inset 0 0 0 1px var(--color-border-subtle); color: var(--color-text-muted); }
+.fy-bar[data-empty="true"] .fy-bar-n, .fy-bar[data-empty="true"] .fy-bar-up { display: none; }
+/* one pulse on an arrival: a small spring pop (recipe.morph) and an amber ring that spreads and fades (--duration-arrival). Not a loop. */
+.fy-bar::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; box-shadow: 0 0 0 0 var(--fy-a); }
+.fy-bar.fy-pulse { animation: fy-pulse var(--duration-morph) var(--ease-spring); }
+.fy-bar.fy-pulse::after { animation: fy-ring var(--duration-arrival) var(--ease-out); }
+.fy-bar.fy-pulse .fy-bar-n { animation: fy-bump var(--duration-morph) var(--ease-spring); }
+@keyframes fy-pulse { 0% { transform: scale(1); } 35% { transform: scale(1.04); } 100% { transform: scale(1); } }
+@keyframes fy-ring { 0% { opacity: .55; box-shadow: 0 0 0 0 var(--fy-a); } 100% { opacity: 0; box-shadow: 0 0 0 14px var(--fy-a); } }
+@keyframes fy-bump { from { transform: scale(.55); } }
+/* T798 · unread: while an item in For you is unread, the closed bar nudges every 7 s: a few-px shake with a small pop
+   and a soft amber ring, all in the cycle's first 0.7 s, then still. Never while open, never over an arrival's pulse.
+   Reduced motion: no movement, a static dot on the count instead. */
+@media (prefers-reduced-motion: no-preference) {
+.fy-floating[data-open="false"] .fy-bar[data-unread="true"]:not(.fy-pulse, :active) { animation: fy-nudge 7s var(--ease-out) 1.2s infinite; }
+.fy-floating[data-open="false"] .fy-bar[data-unread="true"]:not(.fy-pulse, :active)::after { animation: fy-nudge-ring 7s var(--ease-out) 1.2s infinite; }
+}
+/* T813: slid up from gone, the nudge plays as the slide lands, not 1.2 s on */
+@media (prefers-reduced-motion: no-preference) {
+.fy-floating[data-arrived][data-open="false"] .fy-bar[data-unread="true"]:not(.fy-pulse, :active),
+.fy-floating[data-arrived][data-open="false"] .fy-bar[data-unread="true"]:not(.fy-pulse, :active)::after { animation-delay: var(--fy-in-t); }
+}
+@keyframes fy-nudge {
+  0% { transform: none; } 1.5% { transform: translateX(-3px) scale(1.02); } 3.5% { transform: translateX(3px) scale(1.03); }
+  5.5% { transform: translateX(-2px) scale(1.02); } 7.5% { transform: translateX(1px) scale(1.01); } 10%, 100% { transform: none; }
+}
+@keyframes fy-nudge-ring { 0% { opacity: .4; box-shadow: 0 0 0 0 var(--fy-a); } 11% { opacity: 0; box-shadow: 0 0 0 10px var(--fy-a); } 100% { opacity: 0; } }
+.fy-bar-n { position: relative; }
+@media (prefers-reduced-motion: reduce) {
+.fy-floating .fy-bar[data-unread="true"] .fy-bar-n::after { content: ''; position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 9999px;
+  background: var(--fy-ink); box-shadow: 0 0 0 2px var(--fy-y); }
+}
+.fy-floating { --fy-left: calc(1.5rem + var(--safe-left, 0px)); --fy-bottom: calc(1.5rem + var(--safe-bottom, 0px)); --fy-barh: 64px;
+  --fy-w: min(620px, calc(100vw - 3rem - 56px - 24px)); --fy-w-open: var(--fy-w); --lift: 30px; --fy-front: min(58dvh, 720px);
+  --fy-gap: 14px; --fy-rest: 226px; /* the bar less its title: what the title may not take */ }
+@media (width < 48rem) { .fy-floating { --fy-left: calc(1rem + var(--safe-left, 0px)); --fy-bottom: calc(1.5rem + 4px + var(--safe-bottom, 0px)); --fy-barh: 48px;
+  --fy-w: calc(100vw - 2rem - 56px - 24px - var(--safe-left, 0px) - var(--safe-right, 0px)); --fy-w-open: calc(100vw - 2rem - var(--safe-left, 0px) - var(--safe-right, 0px)); --lift: 36px; --fy-front: 46dvh;
+  --fy-gap: 10px; --fy-rest: 174px; } }
+/* phone: on open the bar widens over Add (under the scrim) to the full gutter, so the stack can too, and still match it */
+.fy-floating .fy-bar { left: var(--fy-left); bottom: var(--fy-bottom); width: max-content; min-width: 120px; max-width: none; height: var(--fy-barh);
+  transition: background-color var(--duration-shift) var(--ease-out), box-shadow var(--duration-shift) var(--ease-out), color var(--duration-shift) var(--ease-out),
+    transform var(--duration-quick) var(--ease-out), min-width var(--duration-morph) var(--ease-spring-out),
+    translate var(--fy-in-t) var(--ease-out), opacity var(--fy-in-t) var(--ease-out), visibility 0s; }
+.fy-floating[data-open="true"] .fy-bar { min-width: var(--fy-w-open); z-index: 48; }
+/* T813 · gone (nothing waiting): the bar slides down past the screen's bottom edge and is hidden there (no focus, no
+   pointer, out of the accessibility tree); back, it slides up. Its own `translate`, so the pulse and nudge (transform)
+   still play over it. levain has no enter/exit slide pair at 280/220 ms nor an ease-in curve: literals here (DS gap). */
+.fy-floating { --fy-in-t: 280ms; --fy-out-t: 220ms; --fy-ease-in: cubic-bezier(0.4, 0, 1, 1); }
+.fy-floating[data-gone] .fy-bar { translate: 0 calc(var(--fy-bottom) + var(--fy-barh) + 32px); visibility: hidden; pointer-events: none;
+  transition: translate var(--fy-out-t) var(--fy-ease-in), visibility 0s var(--fy-out-t); }
+@media (width >= 48rem) {
+.fy-floating .fy-bar { gap: var(--fy-gap); padding: 0 24px 0 22px; font-size: 17px; }
+.fy-floating .fy-bar-glyph svg { width: 22px; height: 22px; }
+.fy-floating .fy-bar-n { min-width: 28px; height: 28px; border-radius: 14px; font-size: 14px; line-height: 28px; }
+}
+@media (hover: hover) and (pointer: fine) {
+.fy-floating .fy-bar:hover:not([data-empty="true"]) { background-color: color-mix(in oklab, var(--fy-y) 88%, white); }
+}
+
+.fy-scrim, .fy-deck { position: fixed; visibility: hidden; opacity: 0; touch-action: none;
+  transition: transform var(--duration-sheet-out) var(--ease-away), opacity var(--duration-sheet-out) var(--ease-away), visibility 0s var(--duration-sheet-out); }
+.fy-scrim { inset: 0; z-index: 46; background: rgb(0 0 0 / .72); }
+.fy-deck { z-index: 47; left: var(--fy-left); bottom: calc(var(--fy-bottom) + var(--fy-barh) + 12px); width: var(--fy-w-open);
+  height: min(var(--fy-front), calc(100dvh - var(--fy-bottom) - var(--fy-barh) - var(--safe-top) - 28px - 4 * var(--lift)));
+  transform-origin: 24px calc(100% + 36px); transform: translateY(8px) scale(.88); outline: none; user-select: none; }
+.fy-floating[data-open="true"] :is(.fy-deck, .fy-scrim) { visibility: visible; opacity: 1; transform: none;
+  transition: transform var(--duration-morph) var(--ease-spring-out), opacity var(--duration-content-in) var(--ease-out); }
+.fy-deck-card { position: absolute; inset: 0; transform-origin: 50% 0%; cursor: pointer;
+  transform: translateY(calc(var(--d) * var(--lift) * -1)) scale(calc(1 - var(--d) * .05));
+  filter: brightness(calc(1 - var(--d) * .12));
+  transition: transform var(--duration-morph) var(--ease-spring-out), filter var(--duration-morph) var(--ease-out), opacity var(--duration-content-in) var(--ease-out); }
+.fy-deck-card[data-drag] { transition: none; }
+.fy-deck-card > [data-stack-card], .fy-deck-card .pair { height: 100%; }
+.fy-deck-card .pair { display: flex; flex-direction: column; }
+.rmb .fy-deck-card .card.compact { height: 100%; min-height: 0; display: flex; flex-direction: column; box-shadow: var(--elevation-3); }
+/* T805 · an unread card wears a 2px amber edge (the count's colour) in place of its own, until it's read */
+.rmb .fy-deck-card[data-unread] .card.compact:not(.pair-under) { box-shadow: var(--elevation-3), inset 0 0 0 2px var(--rm-amber); }
+.rmb .fy-deck-card .pair-under { flex: none; }
+.rmb .fy-deck-card .card.compact .line { white-space: normal; text-overflow: clip; font-size: 15px; line-height: 1.45; flex: none; max-height: 42%; }
+.rmb .fy-deck-card .card .title { font-size: 19px; line-height: 1.3; flex: none; }
+.fy-deck-card .card > * { transition: opacity var(--duration-content-in) var(--ease-out); }
+.fy-deck-card:not([data-depth="0"]) .card > * { opacity: 0; transition-duration: var(--duration-content-out); }
+.fy-deck-card.fy-away { animation: fy-drop var(--duration-sheet-out) var(--ease-away); }
+.fy-deck-card.fy-rise { animation: fy-drop var(--duration-morph) var(--ease-spring-out) reverse; }
+@keyframes fy-drop {
+  0% { transform: none; opacity: 1; filter: none; z-index: 10000; }
+  99% { z-index: 10000; }
+  100% { transform: translateY(36%) scale(.97); opacity: 0; }
+}
+.fy-more { display: flex; flex-direction: column; gap: 10px; flex: 1; margin-top: 12px; overflow: hidden; font-size: 14px; }
+.fy-more-hint { margin: auto 0 0; padding-top: 6px; color: var(--color-text-faint); font-size: 13px; }
+.fy-more-opts { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.fy-more-opt { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border-subtle); background: color-mix(in oklab, var(--color-surface-section, #000) 40%, transparent); }
+.fy-more-letter { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--color-text-muted); border: 1px solid var(--color-border-default); }
+.fy-more-label { flex: 1; min-width: 0; color: var(--color-text-default); line-height: 1.4; }
+.fy-more-rec { flex: none; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; color: #1a1408; background: var(--fy-a); }
+.fy-more-picks { display: flex; gap: 8px; }
+.fy-more-pick { padding: 6px 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border-default); color: var(--color-text-default); font-size: 13px; }
+.fy-more-idea { color: var(--color-text-faint, var(--color-text-muted)); font-size: 13px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+/* T804, T806: the card's answers are buttons (the full card's), and a press waits with Undo in their place */
+button.fy-more-opt, button.fy-more-pick { font: inherit; text-align: left; cursor: pointer; transition: background-color var(--duration-micro, 120ms) ease, border-color var(--duration-micro, 120ms) ease; }
+button.fy-more-opt { width: 100%; }
+button.fy-more-pick { font-size: 13px; background: transparent; }
+button.fy-more-pick[data-rec] { border-color: var(--fy-a); }
+/* only where a pointer hovers: on a phone the tap's hover would stick, on the next card's row (T804) */
+@media (hover: hover) { button.fy-more-opt:hover, button.fy-more-pick:hover { background: var(--color-state-hover); border-color: var(--color-border-emphasis); } }
+button.fy-more-opt:focus-visible, button.fy-more-pick:focus-visible, .fy-sent-undo:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+button.fy-more-opt:active, button.fy-more-pick:active { transform: scale(.98); }
+.fy-sent { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border-subtle); background: color-mix(in oklab, var(--color-surface-section, #000) 40%, transparent); }
+.fy-sent-what { flex: 1; min-width: 0; color: var(--color-text-default); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fy-sent-when { flex: none; color: var(--color-text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.fy-sent-undo { flex: none; font: inherit; font-size: 13px; font-weight: 600; padding: 4px 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border-default); background: transparent; color: var(--color-text-default); cursor: pointer; }
+.fy-sent-undo:hover { background: var(--color-state-hover); }
+.fy-answer-acts { overflow: auto; }
+@media (width >= 48rem) {
+  .rmb .fy-deck-card .card.compact { padding: 28px 30px; gap: 12px; }
+  .rmb .fy-deck-card .card .meta { font-size: 14px; }
+  .rmb .fy-deck-card .card .title { font-size: 25px; line-height: 1.28; }
+  .rmb .fy-deck-card .card.compact .line { font-size: 17px; line-height: 1.55; }
+  .fy-more { gap: 14px; margin-top: 18px; font-size: 16px; }
+  .fy-more-opt { padding: 12px 14px; gap: 12px; }
+}
+@media (height < 600px) {
+  .fy-floating { --lift: 4dvh; }
+  .rmb .fy-deck-card .card.compact { padding: 12px; gap: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-floating *, .fy-floating *::after { transition: none !important; animation: none !important; }
+  /* T813: reduced motion, the bar fades out and in where it stands instead of sliding */
+  .fy-floating .fy-bar { transition: opacity var(--fy-in-t) var(--ease-out), visibility 0s !important; }
+  .fy-floating[data-gone] .fy-bar { translate: none; opacity: 0; transition: opacity var(--fy-out-t) var(--fy-ease-in), visibility 0s var(--fy-out-t) !important; }
+}
+
+/* ---- T808 · the PM's panel (PmPanel.tsx), opened from the PM's stop on the Flow map (flow/PmStop.tsx) ---- */
+/* The panel (a computer), round 3 (the designer: "just have it be a card that fills the space"): one card, rounded and
+   inset from the window's left edge and the header as For you's cards are (1.5rem), running down to just above the
+   For you bar (its 64 px and its 1.5rem foot, 12 px clear: the gap For you's deck keeps over it), about 380 px wide, over
+   the board (fixed: the map doesn't move), under the bar's open stack (46+) and every dialog (50). The card is the
+   board's card (--rm-card, its radius and edge) on the floating shadow; it scrolls inside. */
+.rmb .pm-panel { position: fixed; z-index: 30; display: flex; flex-direction: column; outline: none; overflow: hidden;
+  top: calc(var(--rm-bar) + 1.5rem); left: calc(1.5rem + var(--safe-left, 0px));
+  bottom: calc(1.5rem + var(--safe-bottom, 0px) + 64px + 12px); width: min(380px, calc(100vw - 3rem));
+  background: var(--rm-card); border-radius: var(--radius-lg, 0.5rem); box-shadow: var(--rm-edge), var(--elevation-3); }
+.rmb .pm-panel-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md) var(--spacing-xs); }
+.rmb .pm-panel[data-pm-panel='side'] .pm-panel-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 0 var(--spacing-md) var(--spacing-md); }
+/* One card, no box in it (round 3): in the panel and the phone's sheet the PM's strip drops In progress's well (its
+   ground, rim and padding) and sits straight on the card. */
+.rmb .pm-panel-body .pm-log { padding: 0; border: 0; border-radius: 0; background: none; }
+/* All 30 lines scroll under the strip's head (the PM's vitals, its picker, Watch and Restart), which stays in view at the
+   card's top: the card opens at the newest line, the bottom (PmPanel.tsx, useNewest). */
+/* a hairline under it, so a line half under it reads as scrolled */
+.rmb .pm-panel-body .pm-head { position: sticky; top: 0; z-index: 1; background: var(--rm-card); box-shadow: 0 1px 0 var(--color-border-subtle); }
+/* the sheet's scroller (levain's BottomSheet) has a 3xs top padding the head would stick under, the lines showing
+   through it: the head sticks that much higher, flush with the scroller's top */
+.rmb .pm-panel-body[data-pm-panel='sheet'] .pm-head { top: calc(-1 * var(--spacing-3xs)); background-color: var(--color-surface-canvas); background-image: linear-gradient(var(--color-surface-elevated), var(--color-surface-elevated)); }
+/* In the panel (and the phone's sheet) the strip's head and lines keep the look they had in In progress's quarter
+   column: the head's parts may take a second line (the harness and Watch after the cost) rather than run over; each
+   status line takes two, breaking between words, so one still too long ends on a whole word and its ellipsis (T564);
+   the whole line is its tooltip (PmLog's title) */
+.rmb .pm-panel-body .pm-head { flex-wrap: wrap; row-gap: 0; }
+.rmb .pm-panel-body .pm-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }

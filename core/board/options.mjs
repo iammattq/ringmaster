@@ -90,3 +90,25 @@ export function actionOf(option) {
   const m = ACTION.exec(String(option ?? ""));
   return m ? { kind: /** @type {"task" | "study" | "idea"} */ (m[1].toLowerCase()), words: m[2] } : { kind: null, words: String(option ?? "").trim() };
 }
+
+/** The worker an option names (T782): a trailing `[worker: <agent>]` or `[worker: <agent> <model>]` tag, the agent
+ *  claude, codex or gemini (agy too). "Study: map the flows [worker: codex gpt-6.3-astra]" is a study the designer's
+ *  press starts on Codex · Astra 6.3. It sits at the end, so the Task:/Study:/Idea: prefix still leads. */
+const WORKER = /\s*\[worker:\s*([^\]]*)\][\s.!?,;:]*$/i; // trailing punctuation after the tag ("[worker: codex].") still reads
+const WORKER_AGENT = { claude: "claude", codex: "codex", gemini: "agy", agy: "agy" };
+
+/**
+ * An option's worker (T782): { agent, model?, words } (the words without the tag) for a tagged option, { words } for
+ * one with none, { error } for a tag that names no worker this board runs.
+ * @param {string} option
+ * @returns {{ agent?: "claude" | "codex" | "agy", model?: string, words: string, error?: string }}
+ */
+export function workerOf(option) {
+  const s = String(option ?? "");
+  const m = WORKER.exec(s);
+  if (!m) return { words: s.trim() };
+  const [name, model, ...more] = m[1].trim().split(/\s+/).filter(Boolean);
+  const agent = WORKER_AGENT[String(name ?? "").toLowerCase()];
+  if (!agent || more.length) return { words: s.trim(), error: `The option's worker tag "${m[0].trim()}" names no worker: write [worker: claude|codex|gemini] or [worker: codex <model>]` };
+  return { agent, ...(model ? { model: model.toLowerCase() } : {}), words: s.slice(0, m.index).trim() };
+}

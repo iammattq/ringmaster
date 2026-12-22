@@ -74,6 +74,7 @@ import { readUsage, servedUsage, usageDir } from "./usage.mjs";
 import { claudeCacheFile, collector, usageDaysDir } from "./usage-collect.mjs";
 import { dayParam, monthParam, readMonth } from "./month.mjs";
 import { readLanded } from "./landed.mjs";
+import { readFlow } from "./flow.mjs";
 import { rowsScanner } from "./usage-days.mjs";
 import { currentVersion, ownVersion } from "../version.mjs";
 import { spawn } from "node:child_process";
@@ -313,6 +314,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         if (month !== null && !monthParam(month)) return json(res, 400, { ok: false, error: "month must be YYYY-MM" });
         return json(res, 200, readLanded({ root: proj.root, ...(month ? { month } : end ? { end } : {}) }));
       }
+      if (url.pathname === "/api/flow" && req.method === "GET") return json(res, 200, readFlow(proj.root, url.searchParams.getAll("id")));
       if (url.pathname === "/api/state" && req.method === "GET") return json(res, 200, read(proj.root));
       // a card's chat (T451): its thread, oldest first, under every id it has had, and its history (T503) (CardChatReply)
       if (url.pathname === "/api/card-chat" && req.method === "GET") {

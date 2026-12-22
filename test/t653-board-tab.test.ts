@@ -18,7 +18,7 @@ let host: HTMLDivElement, root: Root;
 beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
 
-// the bar as Shape draws it: its view, the last board view, and a stand-in for the switch under Your work
+// the bar as Shape draws it: its view, the last board view, and a stand-in for the switch under the header
 let go: (v: ShapeView) => void = () => {};
 function Bar({ start }: { start: ShapeView }) {
   const [view, setView] = useState<ShapeView>(start);
@@ -88,8 +88,8 @@ describe("no switch on Metrics", () => {
     const branch = shape.slice(shape.indexOf("{shown === 'metrics' ? ("), shape.indexOf(") : (", shape.indexOf("{shown === 'metrics' ? (")));
     expect(branch).toMatch(/^\{shown === 'metrics' \? \(\s*<main [^\n]*\{metrics\}<\/div><\/main>\s*$/);
     expect(branch).not.toContain("viewSwitch");
-    // outside Metrics it stays where it was: under Your work on the desktop, above the pills on the phone
-    expect(shape).toMatch(/<\/WorkReveal>\s*\{!narrow && viewSwitch\}/);
+    // outside Metrics it stays where it was: under the header on the desktop, above the pills on the phone
+    expect(shape).toMatch(/\{hidden\}\s*\{!narrow && viewSwitch\}/);
     expect(shape).toMatch(/\{narrow \? \(\s*<>\s*\{viewSwitch\}/);
     expect(shape.match(/\{viewSwitch\}|\{!narrow && viewSwitch\}/g)).toHaveLength(2);
   });

@@ -16,6 +16,7 @@
 //   POST /__fixture/withdraw {"id", "why", "repost"?: {"id", "title"}}   the PM withdraws a decide (its pm-log line, as
 //                                              `ringmaster withdraw` writes it), and re-posts it under a new id (T292)
 //   POST /__fixture/answer {"project", "id", "text"}   the answer to a question's turn still waiting (T538: the idea's chat)
+//   POST /__fixture/stage {"id", "stage", "start"?}   a card's stage and steps (T809: a card entering Building and advancing)
 //   POST /__fixture/reset                    sample-app's state as it loaded, the actions undone (T213: a check that changes it, then frames)
 //   POST /__fixture/card-chat-delta {"id", "text"}   a card host's reply so far, to the open pages as the server's
 //                                              card-chat-delta (T453)
@@ -205,6 +206,14 @@ const server = http.createServer((req, res) => {
         const { project, id, text } = JSON.parse(body || '{}'), st = states[project], at = new Date().toISOString();
         const give = t => (t.answer ? t : { ...t, answer: { at, text } });
         if (st) { states[project] = { ...st, questions: st.questions.map(q => (q.id !== id ? q : q.thread?.length ? { ...q, thread: q.thread.map((t, k) => (k === q.thread.length - 1 ? give(t) : t)) } : give(q))) }; push(project); }
+      }
+      // T809: a card's progress, as core/board/progress.mjs reads it: {"id", "stage": {stage, who, step, steps}, "start"?: true}
+      // sets its stage and, with start, moves it from Queued into started (a member picked it up)
+      if (url.pathname === '/__fixture/stage') {
+        const { id, stage, start } = JSON.parse(body || '{}'), st = states['sample-app'], p = st.progress, todo = st.next.find(t => t.id === id);
+        const started = start && todo ? [...p.started, todo] : p.started;
+        states['sample-app'] = { ...st, next: start ? st.next.filter(t => t.id !== id) : st.next, progress: { ...p, started, stages: { ...p.stages, [id]: stage } } };
+        push('sample-app');
       }
       if (url.pathname === '/__fixture/reset') { states['sample-app'] = moved(raw); push('sample-app'); for (const n of FIXTURES) { states[n] = loadFixture(n); push(n); } }
       if (url.pathname === '/__fixture/solo') for (const n of Object.keys(states)) { states[n] = { ...states[n], projects: states[n].projects.filter(p => p.name === n) }; push(n); }

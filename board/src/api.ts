@@ -284,6 +284,18 @@ let liveKey = '';
 export const inFlight = () => flying > 0;
 /** A signal that aborts a request after `ms` (T173: a request on a dropped link can hang for minutes). */
 const timeout = (ms: number): AbortSignal | undefined => (typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(ms) : undefined);
+/** The stack's held presses (T804) send through the board's own actions (model.tsx answer, dismissQuestion…), not a
+ *  second copy of them: `told(fn, away)` runs `fn`, and the one action it starts at once goes with keepalive when `away`
+ *  (the page is hidden or unloading, so the request outlives it); what comes back is how it went, the board's refusal
+ *  in its own words. An action never starts inside `fn`: it didn't go. */
+let telling: { away: boolean; at?: string; result?: Promise<{ ok: boolean; error?: string }> } | null = null;
+/** `at`: the project shown when the press was made (`project()`), so a press held across a switch goes to its own board. */
+export function told(fn: () => unknown, away = false, at?: string): Promise<{ ok: boolean; error?: string }> {
+  const t: NonNullable<typeof telling> = { away, at };
+  telling = t;
+  try { fn(); } finally { telling = null; }
+  return t.result ?? Promise.resolve({ ok: false });
+}
 /** The browser says there's no network: an action fails at once instead of hanging. */
 const offlineNow = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 
@@ -305,6 +317,8 @@ export type Board = {
   act: (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => Promise<boolean>;
   /** `act`, saying why the board refused (`error`; none when the network lost it) */
   tell: (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => Promise<{ ok: boolean; error?: string }>;
+  /** `at`'s state read from the server now, shown too when it's the board on screen; null when it couldn't be had (T804). */
+  fresh: (at: string) => Promise<BoardState | null>;
   /** Restart PM (T50): "" when the board took it, else why not, said where it was pressed (no notice). */
   restartPm: () => Promise<string>;
   /** Restart anyway (T172): "" when the board took it, else why not. */
@@ -455,7 +469,7 @@ export function useBoard(): Board {
 
   /** An action, and why it didn't go: `error` is the board's refusal in its own words; none when the network lost it
    *  (the header says that). */
-  const tell = useCallback(async (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState): Promise<{ ok: boolean; error?: string }> => {
+  const send = async (a: BoardAction, away: boolean, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState, at = shown): Promise<{ ok: boolean; error?: string }> => {
     if (DEMO) {
       // the preview: the same rules as the server, in memory
       void optimistic;
@@ -476,7 +490,7 @@ export function useBoard(): Board {
     if (optimistic) batch.pending++;
     flying++;
     try {
-      const post = () => fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json', ...(liveKey ? { 'x-board-key': liveKey } : {}) }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS) });
+      const post = () => fetch('/api/action' + qFor(at), { method: 'POST', headers: { 'content-type': 'application/json', ...(liveKey ? { 'x-board-key': liveKey } : {}) }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS), ...(away ? { keepalive: true } : {}) });
       let r = await post();
       // the server answers 503 "updating" for a moment while it hands over to a new version: once more, a second later
       if (r.status === 503) { await new Promise(res => setTimeout(res, 1000)); r = await post(); }
@@ -507,7 +521,17 @@ export function useBoard(): Board {
       }
       flying--;
     }
-  }, [receive]);
+  };
+  const tell = useCallback((a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState): Promise<{ ok: boolean; error?: string }> => {
+    // inside told() (T804): this one action is its, keepalive when the page is going
+    const t = telling;
+    telling = null;
+    // a held press whose board was switched away from: to its own project, and nothing changed on the board shown
+    const elsewhere = t?.at !== undefined && t.at !== shown;
+    const result = elsewhere ? send(a, t.away, undefined, undefined, t.at) : send(a, t?.away ?? false, optimistic, revert);
+    if (t) t.result = result;
+    return result;
+  }, [receive]); // eslint-disable-line react-hooks/exhaustive-deps -- `send` reads refs and setters only, as tell did
   const act = useCallback(async (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => (await tell(a, optimistic, revert)).ok, [tell]);
 
   /** Restart PM (T50) or Restart anyway (T172): "" when the board took it, else why not. */
@@ -565,7 +589,17 @@ export function useBoard(): Board {
     void fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'viewed', ids } satisfies BoardAction), signal: timeout(ACTION_TIMEOUT_MS) }).catch(() => {});
   }, []);
 
-  return { state, live, connected, loaded, error, lost, dismissLost, act, tell, restartPm, restartPmForce, switchPmHarness, silence, view, switching: target };
+  const fresh = useCallback(async (at: string) => {
+    const load = loads.current;
+    try {
+      const s: unknown = await (await fetch('/api/state' + qFor(at), { signal: timeout(LOAD_TIMEOUT_MS) })).json();
+      if (!isState(s)) return null;
+      if (load === loads.current && at === shown) receive(s);
+      return s;
+    } catch { return null; }
+  }, [receive]);
+
+  return { state, live, connected, loaded, error, lost, dismissLost, act, tell, fresh, restartPm, restartPmForce, switchPmHarness, silence, view, switching: target };
 }
 
 /** The preview's Restart PM (no server, no PM): `?restartrefuse` refuses as a member's open question would; else the
