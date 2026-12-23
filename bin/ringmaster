@@ -72,6 +72,9 @@
 #   ringmaster next category [<n|id> <name> | --new <name> "<meaning>"]   list the categories, set a card's (queued or
 #                                 started), or add one (<data>/categories.json); take refuses a card with none (T213)
 #   ringmaster say <ID> "<text>"  the PM's reply about a card, on the card's thread (T503): its own bubble, labelled PM
+#   ringmaster feedback bug|request "<text>" [--card <ID>] [--cmd "<command>"] [--error "<output>"] [--cause "<guess>"] [--ask "<fix>"] [--repro "<commands>"]
+#                                 report a Ringmaster bug or request from any project (T817): files R-<n> with the installed
+#                                 release filled in and prints its ID and status, new or held for the designer (core/feedback.mjs)
 #   ringmaster concept save <project> <slug>   a concept the designer saved from a Brainstorm, into the project's
 #                                 knowledge/ (T508, core/knowledge.mjs)
 #   ringmaster reply [--back [--branch <b>]] <member> "<answer>"   answer a member's question or blocker (--back: send work back): recorded in its inbox
@@ -674,6 +677,7 @@ case "$cmd" in
   sessions) exec node "$core/sessions.mjs" "$@" ;;
   report) exec "$core/report.sh" "$@" ;;
   say) exec node "$core/card-chat.mjs" say "$@" ;;
+  feedback) exec node "$core/feedback.mjs" "$@" ;;
   concept) exec node "$core/knowledge.mjs" "$@" ;;
   stats) exec node "$core/stats.mjs" "$@" ;;
   experiment) exec node "$core/experiments.mjs" readout "$@" ;;

@@ -16,6 +16,11 @@
 //   Landing      approved in held-merges.json, unless the queue sent it back (T691)
 //   For you      a decide or look item naming the code (in its id, title, question, what or blocks), or a look whose
 //                branch carries it (feature/t33-progression)
+//   Outside      a taken card no member carries or ever reported on, whose branch has commits of its own ahead of main
+//                (T852): a session outside the pool builds it. Its branch is the one its PR's record names, its brief's
+//                `Target: <branch>`, or one named for it. Building, until `ringmaster reviewed` records the branch's
+//                head now: then Review (Checks with its PR open there); a commit since makes it Building again. Its
+//                `who` is its brief's "Built by the … session", else "outside session", and `outside` is set
 //   Merged       a merge commit on main naming the code in its final parenthetical ("Merge t57-fold: … (T57, T56)")
 // The furthest stage reached wins. A member carries the codes of the brief `ringmaster team` opened it with (the session
 // registry): its file name's run (T50-T63-….md) and its title's head, before the colon ("# T57 (+ T56): …"); plus the
@@ -172,6 +177,35 @@ const stepOf = (text) => {
   return m ? Math.max(Number(m[1]), Number(m[2] ?? 0)) : null;
 };
 
+/** Who builds a card outside the pool (T852), from its brief's (or its own) words "Built by the designer's night
+ *  session": "night session"; "outside session" when neither says. */
+export function outsideName(...texts) {
+  for (const t of texts) {
+    const m = /\bbuilt by (?:(?:the|an?) )?(?:designer['’]s )?((?:[\w-]+ ){1,4}session)\b/i.exec(String(t ?? ""));
+    if (m) return m[1];
+  }
+  return "outside session";
+}
+
+// Inboxes that aren't a builder's: the harness's own notes about the PM's reviewer, led by the card's code.
+const NOT_BUILDERS = ["reviewer"];
+
+/** A card's branch built outside the pool (T852), from the facts `f`: of its PRs' branches and its brief's `Target:`, else
+ *  the branches named for it, the one with the newest commit of its own: { branch, last: {text, at}, reviewed? } (when
+ *  its head now was recorded as reviewed); null when none is ahead of main, or a member has or had it. */
+function outsideBranch(f, code, brief) {
+  const members = new Set([...(f.registry ?? []).map(r => r.branch), ...(f.past ?? [])].filter(Boolean));
+  const newest = (names) => [...new Set(names)].filter(b => b && !members.has(b))
+    .flatMap(branch => { const last = f.ahead?.(branch); return last ? [{ branch, last }] : []; })
+    .sort((a, b) => Date.parse(b.last.at) - Date.parse(a.last.at))[0];
+  const target = /^Target:\s+`?([\w.-]+(?:\/[\w.-]*[\w-])+)/m.exec(brief ?? "")?.[1];
+  const prs = Object.entries(f.prs ?? {}).filter(([, r]) => (r?.codes ?? []).includes(code)).map(([b]) => b);
+  const found = newest([...prs, target]) ?? newest((f.branches?.() ?? []).filter(b => branchCodes(b).includes(code)));
+  if (!found) return null;
+  const pass = f.reviewed?.[found.branch];
+  return { ...found, ...(pass?.head && pass.head === f.heads?.(found.branch) ? { reviewed: pass.at } : {}) };
+}
+
 /** A PR record's checks as a card shows them (T494): { state: running | passed | failed, failed: names, pending: names }.
  *  GitHub's read when it's on the PR's head; before it, the suite's result there and the required checks still to come. */
 export function checksOf(r) {
@@ -190,7 +224,7 @@ export function checksOf(r) {
  * @param {{
  *   next: {id?: string}[], taken: {id: string, text: string, at: string, closed?: {why: string, at: string}}[],
  *   people: {who: string, now?: string}[],
- *   registry: {name: string, task?: string, started?: number}[],
+ *   registry: {name: string, task?: string, started?: number, branch?: string}[],
  *   inbox: Record<string, {kind: string, text: string, at?: string, back?: boolean}[]>,
  *   queue: {decide?: object[], look?: object[]}, answers?: Record<string, unknown> (answered items drop out, T522),
  *   briefs: Record<string, string> | ((code: string) => string | null),
@@ -199,10 +233,14 @@ export function checksOf(r) {
  *   landing?: {state?: string, cards?: string[], step?: string} | null,
  *   prs?: Record<string, {head?: string, codes?: string[], state?: string, opened?: string, suite?: object, checks?: object}>,
  *   heads?: (branch: string) => string | null,
+ *   ahead?: (branch: string) => {text: string, at: string} | null, branches?: () => string[],
+ *   reviewed?: Record<string, {head: string, at: string}>, past?: string[],
  *   reviews?: Record<string, {round: number, at: string}[]> | ((code: string) => {round: number, at: string}[]),
  * }} f   `briefs`: each brief's text by its code (or a function giving it, null for none); `merges`: main's merge commit
- *        subjects; `prs`: STATE/prs.json by branch; `heads`: a branch's head commit now (null when it's gone); `reviews`:
- *        each card's review files (round, written at). Returns `facts` too: each card's status facts (factsOf, T510)
+ *        subjects; `prs`: STATE/prs.json by branch; `heads`: a branch's head commit now (null when it's gone); `ahead`:
+ *        a branch's newest commit of its own not on main (null for none), `branches`: every branch, `reviewed`:
+ *        STATE/reviewed.json by branch, `past`: earlier members' branches (T852); `reviews`: each card's review files (round, written at).
+ *        Returns `facts` too: each card's status facts (factsOf, T510)
  */
 export function progression(f) {
   // a card's stage key is its real code (T575): never a sentence a card was taken under, nor a decide's title
@@ -266,6 +304,9 @@ export function progression(f) {
       }
     }
   }
+  const queued = new Set((f.next ?? []).map(x => x.id));
+  const notDone = (f.taken ?? []).filter(t => t.id && !t.closed && !t.finished && !queued.has(t.id));
+  const underway = new Set(notDone.map(t => t.id));
   const stages = {}, facts = {};
   for (const code of codes) {
     const led = ledBy(code);
@@ -288,6 +329,10 @@ export function progression(f) {
     const otherTask = sent && !sent.branch && by !== reporter && leadingCodes(sent.text).some(c => owners[reporter]?.includes(c));
     const back = otherTask ? -1 : handoff?.back ?? -1;
     if (back >= 0) stage = "building";
+    const merged = (f.merges ?? []).some(s => finalCodes(s).includes(code));
+    // no member has it or ever reported on it, and its branch is ahead of main: a session outside the pool's (T852)
+    const outside = !by && !handoff && !merged && underway.has(code) && led.every(e => NOT_BUILDERS.includes(e.who)) ? outsideBranch(f, code, brief) : null;
+    if (outside) stage = outside.reviewed ? "review" : "building";
     const pr = stage === "review" ? prOf(code, by) : null;
     if (pr) stage = "checks";
     if (approved.has(code)) stage = "landing";
@@ -295,9 +340,10 @@ export function progression(f) {
     const approval = approved.get(code)?.id;
     const open = approval ? items.filter(it => it.kind !== "Look" || it.for !== approval) : items;
     if (open.some(it => namesCode(it, code))) stage = "you";
-    if ((f.merges ?? []).some(s => finalCodes(s).includes(code))) stage = "merged";
+    if (merged) stage = "merged";
     const s = { stage };
     if (by) s.who = by;
+    if (outside) Object.assign(s, { who: outsideName(brief, (f.taken ?? []).find(t => t.id === code)?.text), outside: true });
     if (stage === "checks") s.checks = { ...checksOf(pr), ...(pr.number ? { pr: pr.number } : {}) };
     if (stage === "building") {
       const counted = back >= 0 ? led.filter(e => e.who === reporter && e.i > back) : led;
@@ -313,11 +359,10 @@ export function progression(f) {
       facts[code] = { waiting: approved.get(code).waiting, ...(running ? { running: f.landing.step || "whole suite" } : {}) };
       continue;
     }
-    const fact = factsOf({ stage, code, by, led, bundle, ledBy, back, pr, items: open, decides: open.filter(x => x.kind === "Decide"), reviews: f.reviews, done: handoff?.done.at });
+    const fact = factsOf({ stage, code, by, led, bundle, ledBy, back, pr, items: open, decides: open.filter(x => x.kind === "Decide"), reviews: f.reviews, done: handoff?.done.at ?? outside?.reviewed, outside });
     if (fact) facts[code] = fact;
   }
-  const waiting = new Set((f.next ?? []).map(x => x.id));
-  const started = (f.taken ?? []).filter(t => t.id && !t.closed && !t.finished && !waiting.has(t.id) && stages[t.id]?.stage !== "merged");
+  const started = notDone.filter(t => stages[t.id]?.stage !== "merged");
   return { stages, started, members, facts };
 }
 
@@ -334,8 +379,12 @@ const latest = (...ts) => ts.filter(t => t && Number.isFinite(Date.parse(t))).so
  * `since` (T834): when the card came to its stage, where the times above don't say: the Flow map moves it by that. Review,
  * the done of a card handed on since; For you, the done before it was asked, unless its pull request came between; Checks,
  * their start on this head.
+ * A card built outside the pool (`outside`, T852) has no inbox: Building, its branch's newest commit; Review, when its
+ * head was recorded as reviewed.
  */
-function factsOf({ stage, code, by, led, bundle, ledBy, back, pr, items, decides, reviews, done }) {
+function factsOf({ stage, code, by, led, bundle, ledBy, back, pr, items, decides, reviews, done, outside }) {
+  if (outside && stage === "building") return { last: outside.last };
+  if (outside && stage === "review") return { doneAt: outside.reviewed, reviewed: outside.reviewed };
   if (stage === "building") {
     const after = back >= 0 ? back : -1;
     const lines = (by ? bundle.flatMap(c => ledBy(c).filter(e => e.who === by)) : led).filter(e => e.l.kind === "progress" && e.i > after);
@@ -415,18 +464,33 @@ const headIn = (root) => (branch) => {
   try { return execFileSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; } catch { return null; }
 };
 
+/** The branches of repo `root`, read once however many cards ask, and each one's newest commit of its own not on the
+ *  project's main branch, main or master ({ text, at }, merges left out; null for none, or no such branch) (T852). */
+const branchesIn = (root) => { let all; return () => (all ??= readBranches(root)); };
+const readBranches = (root) => {
+  try { return execFileSync("git", ["-C", root, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n").filter(Boolean); } catch { return []; }
+};
+const aheadIn = (root) => { let main; return (branch) => {
+  main ??= ["main", "master"].find(headIn(root)) ?? "main";
+  try {
+    const l = execFileSync("git", ["-C", root, "log", "-1", "--no-merges", "--format=%cI%x09%s", `refs/heads/${main}..refs/heads/${branch}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return l ? { text: l.slice(l.indexOf("\t") + 1), at: new Date(l.slice(0, l.indexOf("\t"))).toISOString() } : null;
+  } catch { return null; }
+}; };
+
 /** Progression for a project: `p` from projectPaths, its board, queue, next and taken as read, and git (gitFor); its
- *  PRs from its state folder's prs.json (core/pr.mjs). */
-export function progressFor(p, { held, landing, work, queue, answers = {}, next, taken, registry, git, prs = readPrsIn(stateFor(p.name)) }) {
+ *  PRs, recorded reviews and earlier members' branches from its state folder's prs.json (core/pr.mjs), reviewed.json
+ *  (core/reviewed.mjs) and sessions.json (core/sessions.mjs). */
+export function progressFor(p, { held, landing, work, queue, answers = {}, next, taken, registry, git, prs = recordsIn(stateFor(p.name), "prs.json"), reviewed = recordsIn(stateFor(p.name), "reviewed.json"), sessions = recordsIn(stateFor(p.name), "sessions.json") }) {
   return progression({
     held, landing, next, taken, people: work.people, registry, queue, answers,
     inbox: inboxAll(p.inbox), briefs: briefsIn(p.tasks), merges: git.merges?.() ?? [],
-    prs, heads: git.head ?? headIn(p.project),
+    prs, heads: git.head ?? headIn(p.project), reviewed, past: [...Object.values(sessions.history ?? {}).flat(), ...Object.values(sessions.last ?? {})].map(r => r?.branch), ahead: aheadIn(p.project), branches: branchesIn(p.project),
     reviews: reviewsIn(path.join(p.tasks, "reports")),
   });
 }
 
-/** STATE/prs.json's records by branch; {} for none or a broken file. */
-function readPrsIn(dir) {
-  try { const r = JSON.parse(fs.readFileSync(path.join(dir, "prs.json"), "utf8")); return r && typeof r === "object" && !Array.isArray(r) ? r : {}; } catch { return {}; }
+/** A state file's records (prs.json, reviewed.json, sessions.json); {} for none or a broken file. */
+function recordsIn(dir, file) {
+  try { const r = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")); return r && typeof r === "object" && !Array.isArray(r) ? r : {}; } catch { return {}; }
 }

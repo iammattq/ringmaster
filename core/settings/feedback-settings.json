@@ -1,0 +1,20 @@
+{
+  "disableAllHooks": true,
+  "permissions": {
+    "deny": [
+      "Bash",
+      "Read",
+      "Edit",
+      "Write",
+      "MultiEdit",
+      "NotebookEdit",
+      "Glob",
+      "Grep",
+      "Agent",
+      "Skill",
+      "WebFetch",
+      "WebSearch",
+      "mcp__*"
+    ]
+  }
+}

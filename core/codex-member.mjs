@@ -822,7 +822,7 @@ export function heavyMeaning(code) {
   if (code === 0) return "It passed.";
   if (code === 75) return "The PC didn't take it (off, not answering, or not set up): nothing ran. Don't retry in a loop: report.sh blocked \"PC down: <the job you need>\" and end your turn.";
   if (code === 76) return "The link to the PC dropped: its result is unknown. Ask for it once more; if that drops too, report.sh blocked.";
-  if (code === 124) return "It ran far past its usual length and was stopped at its limit. Look at why before asking again (--limit <min> if it truly needs longer).";
+  if (code === 124) return "It was stopped: far past its usual length, or a test job that printed nothing for minutes (the output says which, and names the file still running). Look at why before asking again (--limit <min> if it truly needs longer).";
   if (code === 2) return "heavy refused the job (its reason is in the output).";
   return code === null ? "It didn't run." : "It failed: read the output.";
 }

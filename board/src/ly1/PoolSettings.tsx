@@ -3,12 +3,15 @@
 // (the `pool` action writes `pool` into the project's .ringmaster/config.json); the PM's next `ringmaster team pick`
 // reads it.
 //
-// The popover is HeadPopover.tsx, anchored to the button's right edge, since the button ends the column's head. On the
-// phone the same fields sit in the More menu instead (PoolInline): the pill row has no room for another button.
-import { Slider } from '@levain/ui-react';
-import { Settings2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+// The popover is HeadPopover.tsx, anchored to the button's right edge, since the button ends the column's head, on
+// the phone too (T109).
+//
+// The PM's panel has them too (T856, PoolRow): a "Workers 7 · Claude" row under the PM's head.
+import { Popover, Slider } from '@levain/ui-react';
+import { ChevronDown, Settings2 } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ComponentPropsWithRef } from 'react';
 import type { Harnesses, PmHarness, WorkerHarness } from '../../../core/types';
+import { defaultTaskPick } from './AddMenu';
 import { HeadPopover } from './HeadPopover';
 
 const HARNESS_OPTIONS: readonly { id: WorkerHarness; label: string }[] = [
@@ -119,5 +122,40 @@ export function PoolSettings({ pool, onSave, ...harnessProps }: { pool: number; 
     <HeadPopover icon={<Settings2 aria-hidden size={16} />} label="Workers" title="Workers" onClose={flush}>
       <PoolFields value={value} change={change} {...harnessProps} />
     </HeadPopover>
+  );
+}
+
+/** The PM panel's row (T856): the count and the harness new workers get (Match PM reads as the one it matches), a button
+ *  for the same fields. On a computer they open in levain's Popover, as the PM's harness picker above it does (over the
+ *  panel, which would clip HeadPopover's); in the phone's sheet they open in place, under the row. */
+export function PoolRow({ pool, onSave, narrow, ...harnessProps }: { pool: number; onSave: (n: number) => void; narrow: boolean } & PoolHarnessProps) {
+  const { value, change, flush } = usePool(pool, onSave);
+  // the panel closing on a pending value saves it
+  useEffect(() => flush, []);
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const { agent } = defaultTaskPick(null, { harness: harnessProps.pmHarness ?? 'claude' }, harnessProps.workerHarness);
+  const row = (props: ComponentPropsWithRef<'button'>) => (
+    <button type="button" className="pm-workers" data-pool-row="" {...props}>
+      <span>Workers</span>{' '}
+      <span className="pm-workers-now">{value} · {HARNESS_OPTIONS.find(o => o.id === agent)?.label}</span>
+      <ChevronDown aria-hidden size={12} />
+    </button>
+  );
+  const fields = <PoolFields value={value} change={change} {...harnessProps} />;
+  if (narrow) {
+    return (
+      <div className="pm-workers-wrap">
+        {row({ 'aria-expanded': open, 'aria-controls': open ? id : undefined, onClick: () => setOpen(o => !o) })}
+        {open && <div id={id} role="group" aria-label="Workers" className="pm-workers-fields" data-pool-fields="">{fields}</div>}
+      </div>
+    );
+  }
+  return (
+    <div className="pm-workers-wrap">
+      <Popover label="Workers" align="end" alignOffset={-8} className="flex w-60 flex-col gap-2 p-3" onOpenChange={o => { if (!o) flush(); }} data-pool-fields="" trigger={row}>
+        {fields}
+      </Popover>
+    </div>
   );
 }

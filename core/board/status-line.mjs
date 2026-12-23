@@ -95,6 +95,8 @@ export function statusLine(card, state, now = Date.now()) {
     return out("building", "finished", `${who} · ${what || "progress"}`, since(last.at), last.at);
   }
   if (s.stage === "review") {
+    // built outside the pool (T852): no member's card to say who, so the line does
+    if (s.outside) return out("review", "finished", `${who} · reviewed`, since(fact.reviewed), fact.reviewed);
     if (fact.reviewed) return out("review", "finished", `Review${fact.round ? ` round ${fact.round}` : ""} finished`, since(fact.reviewed), fact.reviewed);
     return out("review", "started", "Waiting for review", since(fact.doneAt, false), fact.doneAt);
   }

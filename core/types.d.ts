@@ -458,8 +458,9 @@ export type StatusFacts = { waiting?: { on: string; card?: string; versions?: st
 export type Progress = {
   /** Each work card's stage, by its code; `who` is the member that owns it (its brief, its `now`, or its inbox: T72);
    *  `step`/`steps` while Building; `since`: the first send-back (`ringmaster reply --back`) after the member's last
-   *  done, when that made it Building again; `checks` at Checks: its PR's checks (T494). */
-  stages: Record<string, { stage: Stage; who?: string; step?: number; steps?: number; since?: string; checks?: StageChecks }>
+   *  done, when that made it Building again; `checks` at Checks: its PR's checks (T494); `outside`: a session
+   *  outside the pool builds it, `who` its name (T852). */
+  stages: Record<string, { stage: Stage; who?: string; outside?: true; step?: number; steps?: number; since?: string; checks?: StageChecks }>
   /** Cards taken from the queue (taken.json) and not finished yet (merged, named in a `done` line's final parenthetical,
    *  or closed with `ringmaster next close`): drawn in In progress, as their member's card or their own (T127). */
   started: { id: string; text: string; at: string; tier?: string }[]

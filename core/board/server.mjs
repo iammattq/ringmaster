@@ -9,6 +9,8 @@
 //                                     { type: "card-chat-delta", id, text } with its text so far
 //   GET  /api/knowledge?project=&slug=   a saved concept (T508), <knowledge dir>/<slug>.md as plain text; or a release's
 //                                        notes (T536): slug releases/<version> or releases/index, nothing else under it
+//   GET  /api/knowledge-docs?project=    the Knowledge documents (T859, core/knowledge-docs.mjs readDocs), by subject, each with
+//                                        its rules, sources and open questions: { ok, documents }; a badly formed one has `error`
 //   GET  /api/file?project=&path=     an image or video a queue item names (a look's screenshot or target, an item's
 //                                     link): only those paths, only those types (checked by their bytes), with range
 //                                     requests so a video can seek
@@ -83,6 +85,7 @@ import { CARD_ID, cardHistory, chatsDir, parsedLines, streamDir, threadOf } from
 import { cardStory, verdictOf } from "./holder.mjs";
 import { leadingCodes } from "./progress.mjs";
 import { knowledgeFile } from "../knowledge.mjs";
+import { readDocs } from "../knowledge-docs.mjs";
 
 /** This server's harness release, or null when it runs from a checkout (then it never restarts itself). */
 export const VERSION = ownVersion(import.meta.url);
@@ -353,6 +356,11 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         const file = knowledgeFile(projectPaths(proj.root), url.searchParams.get("slug") ?? "");
         if (!file) return json(res, 404, { ok: false, error: "no such concept or release notes" });
         return sendFile(req, res, file, "text/plain; charset=utf-8");
+      }
+      // the Knowledge documents (T859): the project's own folder, no path or name taken from the request
+      if (url.pathname === "/api/knowledge-docs" && req.method === "GET") {
+        const docs = readDocs(projectPaths(proj.root));
+        return json(res, docs.ok ? 200 : 500, docs);
       }
       if (url.pathname === "/api/file" && (req.method === "GET" || req.method === "HEAD")) {
         const file = itemFile(proj.root, url.searchParams.get("path") ?? "");

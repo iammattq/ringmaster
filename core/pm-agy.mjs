@@ -36,6 +36,7 @@ import { agyBin, lastCheckpoint, resolveAgyModel, runClaudeHook, runGuard, trans
 import { DATA, HARNESS, MACHINE_FILE, PROJECT, STATE, TEAM } from "./paths.mjs";
 import { pmFile } from "./pm-restart.mjs";
 import { isMain, readJson } from "./queue-lib.mjs";
+import { readsFeedback } from "./tool-guard.mjs";
 
 const CORE = path.dirname(fileURLToPath(import.meta.url));
 const PLAYBOOK = path.resolve(CORE, "..", "playbook", "PM.md");
@@ -75,6 +76,29 @@ const WRITE_TOOLS = ["write_file", "write_to_file", "create_file"];
 const EDIT_TOOLS = ["edit_file", "replace_file_content", "multi_replace_file_content", "apply_patch", "delete_file", "move_file"];
 const PATH_KEYS = ["Path", "TargetFile", "AbsolutePath", "FilePath", "File", "file_path", "path", "Destination", "Source"];
 
+/** Every file a writing tool's call names, a patch's too. */
+function editedPaths(args) {
+  const text = Object.values(args).filter(v => typeof v === "string").join("\n");
+  const patched = [...text.matchAll(/^(?:\*\*\* (?:Add|Update|Delete) File:|\*\*\* Move to:|\+\+\+ (?:b\/)?|--- (?:a\/)?)\s*(\S+)/gm)].map(m => m[1]).filter(f => f !== "/dev/null");
+  return [...PATH_KEYS.map(k => args[k]).filter(v => typeof v === "string" && v.trim()), ...patched];
+}
+
+// agy's own reading tools, as the Claude tool the feedback-read rule knows (T817)
+const READERS = { view_file: "Read", read_file: "Read", view_file_outline: "Read", view_code_item: "Read", list_dir: "Read", find_by_name: "Glob", read_resource: "Read", grep_search: "Grep", codebase_search: "Grep" };
+/** Every path a call names, each as a Claude tool call: a writing tool's files; a reading tool's arguments whose key says
+ *  so or whose value is a path. find_by_name looks in every folder below its own. */
+function looksOf(name, args) {
+  if (WRITE_TOOLS.includes(name) || EDIT_TOOLS.includes(name)) return editedPaths(args).map(p => ({ tool_name: "Edit", tool_input: { file_path: p } }));
+  const as = READERS[name], out = [];
+  if (!as) return out;
+  const walk = (v, key) => {
+    if (typeof v === "string") { if (/path|file|dir|uri/i.test(key) || (/^(\/|~|file:)/.test(v) && !/query|pattern/i.test(key))) out.push(v.replace(/^file:\/\//, "")); }
+    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, Array.isArray(v) ? key : k);
+  };
+  walk(args, "");
+  return (as !== "Read" && !out.length ? ["."] : out).map(p => ({ tool_name: as, tool_input: as === "Read" ? { file_path: p } : { path: p, pattern: "**" } }));
+}
+
 /** Maps an agy tool call to Claude's `{ tool_name, tool_input }` for `core/tool-guard.mjs` (PM mode). */
 export function toolOfPm(call = {}) {
   const name = String(call.name ?? ""), args = call.args ?? {};
@@ -85,10 +109,8 @@ export function toolOfPm(call = {}) {
     return { tool_name: "Bash", tool_input: { command, cwd: typeof args.Cwd === "string" ? args.Cwd : undefined } };
   }
   if (WRITE_TOOLS.includes(name) || EDIT_TOOLS.includes(name)) {
-    const paths = PATH_KEYS.map(k => args[k]).filter(v => typeof v === "string" && v.trim());
     const text = Object.values(args).filter(v => typeof v === "string").join("\n");
-    const patched = [...text.matchAll(/^(?:\*\*\* (?:Add|Update|Delete|Move to) File:|\+\+\+ (?:b\/)?|--- (?:a\/)?)\s*(\S+)/gm)].map(m => m[1]).filter(f => f !== "/dev/null");
-    const all = [...paths, ...patched];
+    const all = editedPaths(args);
     if (!all.length) return { refuse: `${name} came with no file path the guard can read` };
     if (all.some(p => AGENTS_PATH_RE.test(p)) || AGENTS_PATH_RE.test(text)) {
       return { refuse: "modifying .agents/ is not allowed (it holds Ringmaster's PM hooks)" };
@@ -208,11 +230,20 @@ export function pmHook(event, input = {}, env = process.env) {
   if (event === "PreToolUse") {
     const mapped = toolOfPm(input.toolCall);
     if (mapped.refuse) return { decision: "deny", reason: mapped.refuse };
-    if (mapped.allowDirect) return { decision: "allow" };
+    // a reading tool goes ahead without the guard's process, unless it reaches the feedback intake (T817): then the guard
+    // refuses it and counts it. So it does for any file a writing tool names, and for a command by the folder it runs in
+    const at = path.resolve(cwd || ".", mapped.tool_name === "Bash" && mapped.tool_input.cwd || ".");
+    let intake;
+    try {
+      const looks = mapped.tool_name === "Bash" ? [mapped] : looksOf(String(input.toolCall?.name ?? ""), input.toolCall?.args ?? {});
+      intake = looks.find(l => readsFeedback(l.tool_name, l.tool_input, at));
+    } catch { return { decision: "deny", reason: "the feedback intake's check failed on this call" }; }
+    if (mapped.allowDirect && !intake) return { decision: "allow" };
+    if (intake) Object.assign(mapped, intake);
     const claudeIn = {
       hook_event_name: "PreToolUse",
       session_id: conv,
-      cwd,
+      cwd: intake ? at : cwd,
       transcript_path: transcript,
       tool_name: mapped.tool_name,
       tool_input: mapped.tool_input,

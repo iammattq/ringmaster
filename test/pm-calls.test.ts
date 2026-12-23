@@ -427,10 +427,11 @@ describe("T85: a look alone merges on Good; checkin --ring for the doorbell's ti
     write(data("decisions-answers.json"), { L9: "Good" });
     const r = run("merge", ["feature/t79-fold", "L9"]);
     expect(r.err).toBe("");
-    expect(r.out.split("\n").slice(0, 5)).toEqual([
+    expect(r.out.split("\n").slice(0, 6)).toEqual([
       `guard: feature/t79-fold is at its recorded head ${head}; L9 answered "Good"`,
       expect.stringMatching(/^merge: feature\/t79-fold merged into main at \w{10}$/),
       "answer: L9 recorded and cleared",
+      "answer: still on the board for feature/t79-fold, not cleared: L10 (no answer)", // T773
       "done: The fold row (T79, L9, eng1)",
       "now: eng1's now cleared",
     ]);

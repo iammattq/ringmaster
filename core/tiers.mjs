@@ -4,8 +4,8 @@
 //      diff-only review the PM records (`ringmaster reviewed`), then `ringmaster merge <branch>` with no decide or look.
 //   V  a visible product change: a look; Good merges.
 //   L  product logic with no look: a merge decide.
-//   H  harness: anything under the harness paths below; the guard files are H at any size. At most two H cards
-//      being built at once (H_MAX; a built one waiting on review, the designer or the landing frees its place, D-effq2),
+//   H  harness: anything under the harness paths below; the guard files are H at any size. At most H_MAX H
+//      cards being built at once (a built one waiting on review, the designer or the landing frees its place, D-effq2),
 //      never one whose Touches overlap an unmerged H card's, built or not (D-harnessLine).
 // The path lists live here, in code, until a second project needs different ones (the PM, T104).
 //
@@ -145,8 +145,10 @@ export function branchTier(branch, taken = readJson(TAKEN, []), events = undefin
 /* ---------------- holds ---------------- */
 
 /** The most H cards being built at once (D-harnessLine, D-effq2), and never one whose Touches overlap an unmerged H
- *  card's. The hold's words say "two". */
-export const H_MAX = 2;
+ *  card's. The hold's words name it (H_BUILDING). */
+export const H_MAX = 4;
+/** The hold's words when H_MAX H cards are being built: "four harness cards being built". */
+const H_BUILDING = `${["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"][H_MAX] ?? H_MAX} harness card${H_MAX === 1 ? "" : "s"} being built`;
 
 /** The paths a running card touches: its member's branch's diff against main, and its brief's Touches. */
 function touchesOf(t, branches) {
@@ -190,7 +192,7 @@ export function isBuilt(t, inbox = readInboxes()) {
  * unlanded harness change); a send-back makes it count again until its next done.
  * { after, cards, building, why, reason }: `after` is the card the hold waits for (with H_MAX being built, the earliest
  * taken of them; the take is checked again once one is done), `cards` every unmerged H card, `building` those being
- * built, `why` the words after the code ("two harness cards being built", "same core/next.mjs").
+ * built, `why` the words after the code (H_BUILDING, "same core/next.mjs").
  */
 export function harnessBlock(id, { touches = [], stackedOn = [], taken = readJson(TAKEN, []), board = readJson(BOARD, { people: [] }), inbox = readInboxes() } = {}) {
   // a card stacked on a running H card (held after it, D-T130) builds on that card's branch: it neither counts against
@@ -200,7 +202,7 @@ export function harnessBlock(id, { touches = [], stackedOn = [], taken = readJso
   if (!cards.length) return null;
   const building = cards.filter(t => !isBuilt(t, inbox));
   const block = (after, why) => ({ after, cards, building, why, reason: `after ${after.id}, ${why}` });
-  if (building.length >= H_MAX) return block(building[0], "two harness cards being built");
+  if (building.length >= H_MAX) return block(building[0], H_BUILDING);
   const mine = [...touches, ...parseTouches(briefOf(id))];
   if (!mine.length) return block(cards[0], "no Touches line to show it's separate");
   const branches = memberBranches(board);

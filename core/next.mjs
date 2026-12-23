@@ -9,7 +9,7 @@
 //                                that card number, print it, and record it in taken.json under its card number (or <ID>: the brief
 //                                is <ID>-…), with its screenshots (`images`), so a merge decide can show the card it came from (T73),
 //                                and its tier (T104, core/tiers.mjs: set once, here; `team` and `merge` read it). An H card is refused
-//                                while two run, or one whose Touches overlap its own, naming them, and held after it
+//                                while H_MAX are being built, or one whose Touches overlap its own, naming them, and held after it
 //   ringmaster next add '<text>' [--category <name>] [--agent agy|codex|claude] [--model <m>] [--effort <e>] [--from <ID>] [--hold "<reason>" [--after <ids> [--merged]]]   a queued
 //                                card from the PM (T65), numbered at once like the board's; --from <ID> marks it a follow-up
 //                                from card <ID>'s review (T607: a minors sweep, a send-back split off as its own card), kept
@@ -35,9 +35,9 @@
 //                                Both link every known card the reason names by themselves (T142), the set the PM guard
 //                                checks; a reason naming the harness line or a harness card gets a line suggesting --after harness
 //   ringmaster next hold <n|id> --after harness   hold an H card on the harness line (T132): the automatic H hold, which
-//                                follows whichever H cards run and lifts itself once fewer than two are being built (a
+//                                follows whichever H cards run and lifts itself once fewer than H_MAX are being built (a
 //                                built one waiting on review or the designer doesn't count, D-effq2) and no unmerged one
-//                                overlaps its Touches (D-harnessLine), so it is never re-held by hand when the pair changes;
+//                                overlaps its Touches (D-harnessLine), so it is never re-held by hand when those cards change;
 //                                refused when the line has room now (take it with --tier H)
 //   ringmaster next unhold <n|id>            clear its hold
 //   ringmaster next pick <id> --agent agy|codex|claude [--model <m>] [--effort <e>] --decide <D-id>   set a queued or

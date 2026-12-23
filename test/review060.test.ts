@@ -177,27 +177,28 @@ describe("(7) the harness line's hold follows whichever H cards run", () => {
     write(data("taken.json"), taken.map((t: any) => (t.id === id ? { ...t, closed: { why: "x", at: "t" } } : t)));
   };
   const setup = () => {
-    write(data("next.json"), ["T20", "T21", "T22", "T23", "T24"].map(id => ({ category: "feature", at: "t", text: `card ${id}`, id })));
+    write(data("next.json"), ["T20", "T21", "T22", "T23", "T24", "T25", "T26"].map(id => ({ category: "feature", at: "t", text: `card ${id}`, id })));
     brief("T20", "doorbell/");
     brief("T21", "bin/");
     brief("T22", "core/next.mjs");
     brief("T23", "systemd/");
     brief("T24", "bin/ringmaster");
-    expect(next("take", "T20", "--tier", "H").status).toBe(0);
-    expect(next("take", "T21", "--tier", "H").status).toBe(0);
+    brief("T25", "playbook/");
+    brief("T26", ".claude/");
+    for (const id of ["T20", "T21", "T25", "T26"]) expect(next("take", id, "--tier", "H").status).toBe(0);
   };
 
-  it("an automatic H hold re-words itself when the running pair changes, and lifts once the line has room", () => {
+  it("an automatic H hold re-words itself when the running cards change, and lifts once the line has room", () => {
     setup();
     expect(next("take", "T22", "--tier", "H").status).toBe(1);
-    expect(holdOf("T22")).toMatchObject({ reason: "after T20, two harness cards being built", auto: { after: "T20", why: "H" } });
-    // T20 finishes and T23 starts in its place before the next run: still two running; the hold follows them
+    expect(holdOf("T22")).toMatchObject({ reason: "after T20, four harness cards being built", auto: { after: "T20", why: "H" } });
+    // T20 finishes and T23 starts in its place before the next run: still four running; the hold follows them
     close("T20");
     const taken = JSON.parse(fs.readFileSync(data("taken.json"), "utf8"));
     write(data("taken.json"), [...taken, { id: "T23", text: "card T23", at: new Date().toISOString(), tier: "H" }]);
     expect(next().status).toBe(0);
-    expect(holdOf("T22")).toMatchObject({ reason: "after T21, two harness cards being built", auto: { after: "T21", why: "H" } });
-    // T21 finishes: one H card runs and doesn't overlap: the next `next` run lifts the hold, and T22 can be taken
+    expect(holdOf("T22")).toMatchObject({ reason: "after T21, four harness cards being built", auto: { after: "T21", why: "H" } });
+    // T21 finishes: three H cards run and none overlaps: the next `next` run lifts the hold, and T22 can be taken
     close("T21");
     expect(next().status).toBe(0);
     expect(holdOf("T22")).toBeUndefined();
@@ -216,7 +217,7 @@ describe("(7) the harness line's hold follows whichever H cards run", () => {
     setup();
     let r = next("hold", "T22", "--after", "harness");
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("Held: T22 on the harness line (after T20, two harness cards being built)");
+    expect(r.stdout).toContain("Held: T22 on the harness line (after T20, four harness cards being built)");
     expect(holdOf("T22")).toMatchObject({ auto: { after: "T20", why: "H" } });
     expect(next("hold", "T23", "--after", "harness,T20").status).toBe(2);
     expect(next("hold", "T23", "two harness cards running (T20, T21)", "--after", "T20,T21").status).toBe(0);

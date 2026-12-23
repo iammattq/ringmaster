@@ -173,11 +173,3 @@ export function waitPath(which: Which, route: Route, aside: number, from: Point,
   };
   return draw([...lead, ...rest].reverse()) + (own.length ? ' ' + draw(own) : '');
 }
-
-/** Between two of Queued's chips, from edge to edge: just over the first row or just under the second, and from one row to
- *  the other through the gap between them. */
-export function waitArc(which: Which, [x,y]: Point, [tx,ty]: Point) {
-  if (y !== ty) { const way = Math.sign(ty - y) * 6; return `M${x} ${y + way} L${tx} ${ty - way}`; }
-  const way = wayOf(which, [x,y]), edge = y + 6 * way, over = edge + 5 * way, side = Math.sign(tx - x) * 5;
-  return rounded([[x,edge], [x + side, over], [tx - side, over], [tx,edge]], 5);
-}

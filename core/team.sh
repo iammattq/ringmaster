@@ -358,6 +358,30 @@ if [ "$agent" != claude ]; then
     else echo "ringmaster team: $what, and $a_member has no WAIT (it runs only with a task): AGENT=claude WAIT=1 opens $member on Claude to wait" >&2; fi
     exit 2
   fi
+  # The harness makes a Codex member's commits, and refuses them on a branch with no card code (codex-member.mjs
+  # finishRun): a new conversation, with a brief or "-", stops here instead, read by the same branchCodes (T785). A
+  # Gemini member commits its own, and is held to the same names. (By env: see TEAM_MOD above.)
+  if [ -z "${RESUME:-}" ] && [ "${CONTINUE:-}" != 1 ]; then
+    codes="$(TEAM_MOD="$here/board/origins.mjs" TEAM_BRANCH="$branch" node --input-type=module -e '
+      const { branchCodes } = await import(process.env.TEAM_MOD);
+      console.log(branchCodes(process.env.TEAM_BRANCH).join(" "));')" || exit 1
+    if [ -z "$codes" ]; then
+      # the brief's card (card_ids: its file name's code first); a brief with none leaves the place to fill in
+      code="$(printf %s "${card_ids%%,*}" | tr '[:upper:]' '[:lower:]')"
+      prefix=feature; case "$branch" in */*) prefix="${branch%/*}" ;; esac
+      named="$prefix/${code:-<card>}-${branch##*/}"
+      # a new name for an existing branch would start again from main, without its commits: rename it (the command is
+      # quoted for a shell, and left out while the card is a place to fill in); never main, which every start needs
+      rename=""
+      if [ "$branch" != main ] && git -C "$repo" show-ref --quiet "refs/heads/$branch"; then
+        rename=" ($branch exists: rename it first"; [ -z "$code" ] || rename="$rename, $(printf 'git branch -m -- %q %q' "$branch" "$named")"
+        rename="$rename)"
+      fi
+      needs="$a_member's commits need one"; [ "$agent" = codex ] || needs="$a_member's branch needs one"
+      echo "ringmaster team: $branch carries no card code, and $needs: use e.g. $named$rename" >&2
+      exit 2
+    fi
+  fi
 fi
 # Check the executable before a fresh assignment can mark a slot busy.
 # Carry the same user-local and mise search paths as the board into the slot.

@@ -30,7 +30,9 @@
 // a prompt.
 //
 // A person the PM parked (`ringmaster status --park <name> "<why>"`, the board's `park`, T101) is held or waiting on
-// purpose: "parked", never silent; a permission prompt still raises its own alarm.
+// purpose: "parked", never silent; a permission prompt still raises its own alarm. Its job on the PC isn't covered (T769):
+// one that heavy stopped for its silence or at its limit, or that is past either and still up, rings the PM once per
+// job, J-<name>-<pid>-<start> in watch.json's `pm`: the PM's own alarm, off the designer's board.
 //
 // A person whose code is out to the designer (T119): an unanswered decide, look or run item on the queue names one of
 // its codes (its brief's, from the session registry, and the run its `now` starts with), as the board's progression
@@ -215,6 +217,19 @@ function jobLimit(j) {
   const u = Math.max(1, Math.round(usual / 60));
   return { mins: Math.max(JOB_MIN_MIN, (2 * usual) / 60), words: `past twice its usual ${u} min` };
 }
+/** Why a job on the PC is stalled (T769), or "": stopped by heavy for its silence or at its limit, or still up though it
+ *  has printed nothing for its silence limit or is past its time limit (heavy's own stop failed). heavy puts those on the
+ *  card once the command has started there, so a wait for a slot never counts. A minute over, for a stop under way. */
+const STALL_GRACE_MS = 60_000;
+function stalledWords(j) {
+  if (j.machine !== "pc" || j.later) return "";
+  if (j.state === "limit") return `was ${j.limit || "stopped at its limit"}`;
+  if (j.state !== "running") return "";
+  const over = (from, secs) => now - Date.parse(from) > secs * 1000 + STALL_GRACE_MS;
+  if (j.silentSecs && over(j.outAt, j.silentSecs)) return `has printed nothing for ${Math.round((now - Date.parse(j.outAt)) / 60000)} min and is still running`;
+  if (j.limitSecs && over(j.startedAt, j.limitSecs)) return `is past its ${Math.round(j.limitSecs / 60)} min limit and still running`;
+  return "";
+}
 /** A waiting job's place in the PC's line (its ticket's pid), or undefined. */
 function placeOf(pid) {
   const i = pcLine("pc").findIndex((t) => Number(t.split("-")[1]) === pid);
@@ -313,6 +328,8 @@ function boardRestarts() {
 
 const procs = SEES ? claudes() : [];
 const people = {};
+/** The PM's alarms for parked members' stalled PC jobs (T769): this tick's, the last tick's, and the last one's ids. */
+const jobRuns = [], jobsBefore = [].concat(readJson(WATCH, {})?.pm ?? []).filter(r => /^J-/.test(r?.id ?? "")), pmBefore = new Set(jobsBefore.map(r => r.id));
 const runs = [];
 // the members' alarm ids raised this tick: each raise is an incident (T180)
 const memberAlarms = new Set();
@@ -390,6 +407,16 @@ for (const p of board.people ?? []) {
   const job = jobOf(p.tree);
   // it covers silence only: a member whose Claude exited, or at a permission prompt, still raises that alarm
   const limit = job && !endedCard(job) ? jobLimit(job) : null;
+  // a park doesn't cover its stalled PC job (T769): the PM's own alarm, once per job, kept up while the job's card is
+  // there so a tick, or a new park, never rings it twice. Not a stop from before the park: its member had that one. A
+  // wait on the designer counts as a park while its Claude runs, as in the silence alarm below
+  const heldFrom = park ? p.parkSince : theirs?.asked, held = !!park || (!!theirs && alive);
+  if (SEES && p.now && !done) for (const j of heavyJobs.filter(x => inTree(real(x.tree), real(p.tree)))) {
+    const words = stalledWords(j), id = `J-${name}-${j.pid}-${Date.parse(j.startedAt ?? j.since)}`;
+    if (!words || !(pmBefore.has(id) || (held && !(endedCard(j) && Date.parse(j.since) < Date.parse(heldFrom))))) continue;
+    jobRuns.push({ id, title: `${name} is parked and its PC job ${j.label} stalled`, member: name, auto: "watchdog",
+      what: `${name} ${held ? `is parked (${parkWhy})` : "was parked"}, and its ${j.kind || "heavy"} job ${j.label} on the PC ${words}. ${endedCard(j) ? "Nothing runs it again on its own: its output names the test file it was on" : `Its laptop side is pid ${j.pid}`}. Have ${name} look at why.`, commands: [] });
+  }
   const jobOk = !!limit && job.mins < limit.mins && alive && !prompt;
   const lostJob = endedCard(job) ? job : null;
   const isBusy = jobOk || busy.some((h) => h.toLowerCase().startsWith(name.toLowerCase()));
@@ -397,7 +424,7 @@ for (const p of board.people ?? []) {
   if (alive && !done) for (const c of procs.filter(c => inTree(c.cwd, p.tree))) {
     try { flagShells(name, longShells(c.pid), { now, dry: process.argv.includes("--dry") }); } catch (e) { console.error("watchdog: shell check failed:", e); }
   }
-  people[name] = { state, lastSeen: lastSeen ? localIso(new Date(lastSeen)) : null, alive, branch: g.branch, ...(isBusy ? { busy: true } : {}), ...(jobOk ? { job: job.words, ...(job.pcJob ? { pcJob: job.pcJob } : {}) } : lostJob ? { job: lostJob.words, lost: true, ...(lostJob.state === "limit" ? { limit: true } : {}) } : {}), ...(parked ? { parked: parkWhy } : {}), ...(gone.length ? { parkGone: gone } : {}), ...(agy ? (agy.agent === "codex" ? { agent: "codex", allowance: codexWords() } : { agent: "agy", allowance: allowanceWords() }) : {}) };
+  people[name] = { state, lastSeen: lastSeen ? localIso(new Date(lastSeen)) : null, alive, branch: g.branch, ...(isBusy ? { busy: true } : {}), ...(jobOk ? { job: job.words, ...(job.pcJob ? { pcJob: job.pcJob } : {}) } : lostJob ? { job: lostJob.words, lost: true, ...(lostJob.state === "limit" && !lostJob.silent ? { limit: true } : {}) } : {}), ...(parked ? { parked: parkWhy } : {}), ...(gone.length ? { parkGone: gone } : {}), ...(agy ? (agy.agent === "codex" ? { agent: "codex", allowance: codexWords() } : { agent: "agy", allowance: allowanceWords() }) : {}) };
   // An explicit park covers stopped runs too. A designer wait alone still flags an exit.
   // nor while it compacts (T446): no prompt to answer, and its transcript is still until the compaction lands
   if (p.now && !done && !isBusy && !compacting && quiet >= SILENT_MIN && (prompt || (!park && !(theirs && alive)))) {
@@ -407,6 +434,7 @@ for (const p of board.people ?? []) {
     const look = tmux ? "Watch it on the board" : "check its window";
     const why = !alive ? (agy ? `its ${agentWord} run has ended without a done (each ${agentWord} run is one headless turn)` : `its Claude process isn't running (${tmux ? "its tmux session was closed" : "the window was closed"} or crashed)`)
       : prompt ? `it is waiting at a permission prompt${asked ? ` to run: ${asked}` : ""}${ask ? ` (Allow or Deny it on the board, ${ask.id}, or ${tmux ? "in its tmux session" : "in its window"})` : ""}`
+      : lostJob?.silent ? `its ${job.kind || "heavy"} job ${job.label} was ${job.words} (ringmaster heavy exited 124), so it is likely stuck; its output names the test file it was on. Nothing runs it again on its own`
       : lostJob?.state === "limit" ? `its ${job.kind || "heavy"} job ${job.label} was ${job.words} (ringmaster heavy exited 124), so it ran far longer than usual. Nothing runs it again on its own: see why, then run it again, with a longer --limit <min> if it needs longer`
       : lostJob ? `its ${job.kind || "heavy"} job ${job.label} ${job.words} (ringmaster heavy exited 76): check the PC answers, then run it again`
       : job ? `its ${job.kind || "heavy"} job ${job.label} has been ${job.state} ${job.mins} minutes, ${limit?.words}: it may be hung (ringmaster heavy, pid ${job.pid})`
@@ -532,6 +560,8 @@ try {
 } catch (e) { console.error("watchdog: passed PRs not read:", e); }
 // The PM sitting on them with no turn (T571, above)
 { const item = pmIdleItem(pmRuns, readJson(`${STATE}/pm-turn.json`, {}), now); if (item) runs.push(item); }
+// the stalled jobs of parked members (T769, above); a tick that can't see the jobs keeps the last one's
+pmRuns.push(...(SEES ? jobRuns : jobsBefore));
 
 // The project's own watches (config `extraWatch`): scripts run each tick from the project's root, each printing run items
 // for the board, one JSON object a line ({ id, title, what, commands }), nothing when all is well. A script that fails
@@ -590,7 +620,7 @@ if (!dry && SEES) {
 if (!dry && SEES) {
   try {
     const file = `${STATE}/alarms.json`, p = projectPaths(PROJECT);
-    const active = [...all, ...pmRuns, ...contextRuns(STATE)].map(r => ({ id: r.id, type: alarmType(r.id, memberAlarms.has(r.id)) }));
+    const active = [...all, ...pmRuns, ...contextRuns(STATE)].map(r => ({ id: r.id, type: /^J-/.test(r.id) ? "job-stalled" : alarmType(r.id, memberAlarms.has(r.id)) }));
     const bellLines = () => [p.bell, `${STATE}/bell.jsonl`].flatMap(f => { try { return fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } });
     const { ends, keep } = alarmEnds(readJson(file, {}), active, bellLines, new Date(now).toISOString());
     for (const e of ends) append(DATA, { kind: "alarm-end", id: e.id, type: e.type, outcome: e.outcome, since: e.since });

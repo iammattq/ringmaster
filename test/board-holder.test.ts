@@ -13,6 +13,14 @@ describe("holderOf: each state", () => {
   it("member building: who and how long it has had the card", () => {
     expect(line("T5", { stage: { stage: "building", who: "eng2" }, started: ago(12), w: { state: "active" } })).toEqual(["eng2 building · 12 min", false]);
   });
+  it("built outside the pool: the session's whole name (T852)", () => {
+    expect(line("T5", { stage: { stage: "building", who: "night session", outside: true }, started: ago(12) })).toEqual(["night session building · 12 min", false]);
+  });
+  it("built outside the pool and reviewed: its session's, never the PM's, and never late (T852)", () => {
+    const over = { stage: { stage: "review", who: "night session", outside: true }, fact: { doneAt: ago(180), reviewed: ago(180) }, started: ago(300) };
+    expect(line("T5", over)).toEqual(["With night session · 3 h", false]);
+    expect(holderOf("T5", over as never)).toEqual({ kind: "member", who: "night session", lead: "With night session", at: ago(180) });
+  });
   it("a sent-back card counts from the send-back", () => {
     expect(line("T5", { stage: { stage: "building", who: "eng2", since: ago(3) }, started: ago(90) })).toEqual(["eng2 building · 3 min", false]);
   });

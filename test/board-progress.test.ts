@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { briefCodes, checksOf, finalCodes, leadingCodes, progressFor, progression, stepCount } from "../core/board/progress.mjs";
+import { briefCodes, checksOf, finalCodes, leadingCodes, outsideName, progressFor, progression, stepCount } from "../core/board/progress.mjs";
 
 const BRIEF = "# T5\n\nTarget.\n\n## Steps (20 minutes or less each)\n1. Server.\n2. Page.\n\n3. Captures.\n\nStop if: never.\n";
 const at = "2026-11-23T06:00:00.000Z";
@@ -161,6 +161,97 @@ describe("Checks: the branch's PR open at its head (T494)", () => {
   });
   it("never before Review: a member still building has no Checks", () => {
     expect(progression(facts({ people: [{ who: "eng3", now: "T5: x" }] }, [])).stages.T5.stage).toBe("building");
+  });
+});
+
+// T852: four cards built by a session outside the pool: in no member's brief, now or inbox
+describe("built outside the pool (T852)", () => {
+  const H = (c: string) => c.repeat(40), T863 = H("e"), then = "2026-12-22T20:00:00.000Z", review = "2026-12-22T21:00:00.000Z";
+  const brief = (target: string) => `# T8xx\n\nTarget: ${target}.\nBuilt by the designer's night session, not a pool member.\n\n## Steps\n1. One.\n2. Two.\n`;
+  const heads: Record<string, string> = { "feature/alpha": H("a"), "feature/beta": H("b"), "feature/gamma": H("c"), "feature/delta": T863, "feature/t870-named": H("d") };
+  const pr = (code: string, head: string) => ({ head, codes: [code], state: "closed", opened: at });
+  const facts = (o: object = {}) => ({
+    ...base(), taken: ["T860", "T861", "T862", "T863"].map(take),
+    inbox: { reviewer: [{ kind: "progress", text: "T863: the repo changed while your reviewer ran" }] } as Record<string, { kind: string; text: string }[]>,
+    briefs: { T860: brief("feature/alpha"), T861: "# T861\n", T862: brief("feature/gamma"), T863: brief("feature/delta") } as Record<string, string>,
+    // T860 and T861 went on after a review, T862 has no PR yet (its brief's Target names its branch), T863 was reviewed as it is
+    prs: { "feature/alpha": pr("T860", H("0")), "feature/beta": pr("T861", H("b")), "feature/delta": pr("T863", T863) },
+    reviewed: { "feature/alpha": { head: H("0"), at: review }, "feature/beta": { head: H("0"), at: review }, "feature/delta": { head: T863, at: review } },
+    heads: (b: string) => heads[b] ?? null, ahead: (b: string) => (heads[b] ? { text: `work on ${b}`, at: then } : null), branches: () => Object.keys(heads), ...o,
+  });
+  const none = { ahead: () => null };
+
+  it("T860, T861 and T862 are Building, T863 (reviewed at its head) Review, each naming its builder", () => {
+    const { stages, facts: f, started } = progression(facts());
+    expect(stages.T860).toEqual({ stage: "building", who: "night session", outside: true, steps: 2 });
+    expect(stages.T861).toEqual({ stage: "building", who: "outside session", outside: true });
+    expect(stages.T862).toMatchObject({ stage: "building", who: "night session" });
+    expect(stages.T863).toEqual({ stage: "review", who: "night session", outside: true });
+    expect(f.T862).toEqual({ last: { text: "work on feature/gamma", at: then } });
+    expect(f.T863).toEqual({ doneAt: review, reviewed: review });
+    expect(started.map((t: { id: string }) => t.id)).toEqual(["T860", "T861", "T862", "T863"]);
+  });
+  it("a branch named for the card counts when nothing else names one", () => {
+    expect(progression(facts({ taken: [take("T870")] })).stages.T870).toEqual({ stage: "building", who: "outside session", outside: true });
+  });
+  it("stays where it was: no branch, a stale one with nothing of its own, a card back in the queue, a finished or closed one", () => {
+    expect(progression(facts({ taken: [take("T871")] })).stages.T871).toEqual({ stage: "queued" });
+    expect(progression(facts(none)).stages).toMatchObject({ T860: { stage: "briefed" }, T861: { stage: "briefed" }, T862: { stage: "briefed" }, T863: { stage: "briefed" } });
+    expect(progression(facts({ taken: [], next: [{ id: "T870", text: "x", at }] })).stages.T870).toEqual({ stage: "queued" });
+    expect(progression(facts({ taken: [{ ...take("T870"), finished: at }] })).stages.T870?.outside).toBeUndefined();
+    expect(progression(facts({ taken: [{ ...take("T870"), closed: { why: "x", at } }] })).stages.T870?.outside).toBeUndefined();
+  });
+  it("a pool member's card is unchanged: by its brief, its now, its inbox or its own branch", () => {
+    const same = (o: object, code = "T860") => { const got = progression(facts(o)); expect(got).toEqual(progression(facts({ ...o, ...none, taken: (o as { taken?: object[] }).taken ?? [take(code)] }))); return got.stages[code]; };
+    const only = { taken: [take("T860")] };
+    expect(same({ ...only, people: [{ who: "eng1", now: "the first part" }], registry: [{ name: "eng1", task: "/x/tasks/T860-x.md" }] })).toEqual({ stage: "building", who: "eng1", steps: 2 });
+    expect(same({ ...only, people: [{ who: "eng1", now: "T860: first part" }] })).toMatchObject({ stage: "building", who: "eng1" });
+    expect(same({ ...only, inbox: { eng9: [{ kind: "progress", text: "T860 step 1: a" }] } })).not.toHaveProperty("outside");
+    expect(same({ ...only, registry: [{ name: "eng1", branch: "feature/alpha" }] })).toEqual({ stage: "briefed" });
+    expect(same({ ...only, past: ["feature/alpha"] })).toEqual({ stage: "briefed" });
+  });
+  it("Checks with its PR open at the reviewed head; For you, Landing and Merged still win", () => {
+    const only = { taken: [take("T863")] }, open = { prs: { "feature/delta": { ...pr("T863", T863), state: "open" } } };
+    expect(progression(facts({ ...only, ...open })).stages.T863).toMatchObject({ stage: "checks", who: "night session", outside: true });
+    expect(progression(facts({ ...only, queue: { decide: [], look: [{ id: "L-T863", what: "x" }] } })).stages.T863.stage).toBe("you");
+    expect(progression(facts({ ...only, merges: ["Merge delta: x (T863)"] })).stages.T863).toEqual({ stage: "merged" });
+  });
+  it("an open PR on a head nobody reviewed is still Building", () => {
+    expect(progression(facts({ prs: { "feature/gamma": { ...pr("T862", H("c")), state: "open" } } })).stages.T862.stage).toBe("building");
+  });
+  it("the builder's name: the words before \"session\", from the brief, then the card", () => {
+    expect(outsideName("Built by the designer's night session, not a pool member.")).toBe("night session");
+    expect(outsideName("Built by the designer’s night session.")).toBe("night session");
+    expect(outsideName(null, "A card (built by the night session)")).toBe("night session");
+    expect(outsideName("Built by eng2.", "x")).toBe("outside session");
+  });
+  it("progressFor reads the branches and commits from git and the review from reviewed.json", () => {
+    const data = fs.mkdtempSync(path.join(os.tmpdir(), "progress-")), was = process.env.RINGMASTER_STATE_ROOT, repo = path.join(data, "repo");
+    const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" }).trim();
+    try {
+      for (const d of ["tasks", "inbox", "repo", "state/t852proj"]) fs.mkdirSync(path.join(data, d), { recursive: true });
+      fs.writeFileSync(path.join(data, "tasks", "T863-x.md"), brief("`feature/delta`"));
+      git("init", "-q", "-b", "main"); git("commit", "-q", "--allow-empty", "-m", "first");
+      git("branch", "t864-stale");
+      git("checkout", "-q", "-b", "feature/delta"); git("commit", "-q", "--allow-empty", "-m", "First part"); git("checkout", "-q", "main");
+      process.env.RINGMASTER_STATE_ROOT = path.join(data, "state");
+      const read = () => progressFor({ name: "t852proj", project: repo, inbox: path.join(data, "inbox"), tasks: path.join(data, "tasks") }, {
+        work: { people: [] }, queue: { decide: [], look: [] }, next: [], taken: [take("T863"), take("T864")], registry: [], git: { merges: () => [] },
+      });
+      expect(read().stages).toEqual({ T863: { stage: "building", who: "night session", outside: true, steps: 2 }, T864: { stage: "queued" } });
+      expect(read().facts.T863.last.text).toBe("First part");
+      git("branch", "-m", "main", "master"); // a project whose main branch is master reads the same
+      expect(read().stages.T864).toEqual({ stage: "queued" });
+      expect(read().facts.T863.last.text).toBe("First part");
+      fs.writeFileSync(path.join(data, "state", "t852proj", "reviewed.json"), JSON.stringify({ "feature/delta": { head: git("rev-parse", "feature/delta"), at: review } }));
+      expect(read().stages.T863.stage).toBe("review");
+      // a member that has since moved on or closed built it: sessions.json keeps its branch
+      fs.writeFileSync(path.join(data, "state", "t852proj", "sessions.json"), JSON.stringify({ members: [], history: { eng1: [{ branch: "feature/delta" }] }, last: {} }));
+      expect(read().stages.T863).toEqual({ stage: "briefed" });
+    } finally {
+      if (was === undefined) delete process.env.RINGMASTER_STATE_ROOT; else process.env.RINGMASTER_STATE_ROOT = was;
+      fs.rmSync(data, { recursive: true, force: true });
+    }
   });
 });
 

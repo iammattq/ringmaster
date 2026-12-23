@@ -27,6 +27,8 @@ export type Card = {
   /** T847: the cards its hold waits for (`--after`): it is red with a line to each one still on its way (Trains.tsx WaitLines).
    *  It hasn't failed, so its station keeps its tone. A hold on anything else has none. */
   waitsOn?: string[];
+  /** T852: reviewed and built outside the pool: its session has it, so Review's word, time and tone leave it out */
+  outside?: boolean;
 };
 /** T834: what places a card on its lane: when it came there (ms), the stage's usual minutes, how far its reported steps put
  *  it, and the least it has already shown (`carry`). */
@@ -172,12 +174,13 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
     const waitsOn = !i && t.hold?.after?.length ? t.hold.after : undefined; // started, it's held no more
     const context = worker?.parked || worker?.job || f?.last?.text;
     const reason = [history?.queue.at(-1)?.state ?? 'Ready for pickup', f?.last?.text ?? 'Building',
-      s?.stage === 'you' ? 'Waiting for you' : 'Waiting for PM', s?.checks?.state ?? 'Checking',
+      s?.stage === 'you' ? 'Waiting for you' : s?.outside ? 'With ' + s.who : 'Waiting for PM', s?.checks?.state ?? 'Checking',
       f?.running ?? f?.waiting?.on ?? 'Waiting for landing', 'Awaiting release'][i];
     // whoever has it now (core/board/holder.mjs): the server names the builder on every card, also one that waits
     const yours = h ? h.kind === 'you' : s?.stage === 'you';
     const who = i < 1 || i > 4 || yours ? undefined : h?.kind === 'pm' ? 'PM' : member;
-    add(i, { id, title: t.text || id, member, who, age: age(stop ? stop.at : at), history, held: !!t.hold,
+    const outside = (i === 2 && s?.stage === 'review' && s.outside && h?.kind !== 'pm' && !stop) || undefined;
+    add(i, { id, title: t.text || id, member, who, outside, age: age(stop ? stop.at : at), history, held: !!t.hold,
       context: context ? signalFor(context) ?? { station:i, label:context, kind:worker?.lost || worker?.limit ? 'Stop' : worker?.parked ? 'Wait' : 'Info' } : undefined,
       ride: rideOf(id, i, t),
       wait: t.hold?.reason || waiting?.text || h?.lead || reason, failed: !!stop, waitsOn, reason: stop?.reason ?? (waitsOn && 'Waits for ' + waitsOn.join(', ')) });
@@ -215,7 +218,7 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
   const paused = state.landing?.startsWith('Landing paused');
   return lists.map((cards, i) => {
     // a card a later version already holds waits for that version: it makes Ready no bottleneck
-    const longest = (of: Card[]) => Math.max(-Infinity, ...of.filter(c => i !== 5 || !c.version).map(c => c.age).filter(Number.isFinite));
+    const longest = (of: Card[]) => Math.max(-Infinity, ...of.filter(c => !c.outside && (i !== 5 || !c.version)).map(c => c.age).filter(Number.isFinite));
     // T836: a station a card stopped counts from that card's stop, and draws it even past its lanes
     const bad = i < 5 ? cards.filter(c => c.failed) : [], well = cards.filter(c => !bad.includes(c));
     if (bad.length && cards.length > maxLanes(true)) cards = [...bad, ...well];
@@ -232,7 +235,7 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
     const frozen = holds.filter(c => /freeze/i.test(c.wait)).length;
     const queue = [frozen && frozen + ' frozen', holds.length > frozen && (holds.length - frozen) + ' held',
       cards.length > holds.length && (cards.length - holds.length) + ' ready'].filter(Boolean).join(' · ');
-    const word = [queue, stop ? broke : 'In progress', stop ? broke : cards.some(c => /\byou\b/i.test(c.wait)) ? 'Waiting for you' : 'Waiting for PM',
+    const word = [queue, stop ? broke : 'In progress', stop ? broke : cards.some(c => /\byou\b/i.test(c.wait)) ? 'Waiting for you' : cards.every(c => c.outside) ? 'Reviewed' : 'Waiting for PM',
       stop ? broke : 'Checking', paused || stop ? (paused ? 'Paused' : broke) + ' · ' + cards.length + ' queued' : landingCaption(state.landingProgress, cards.length, now),
       listed.some(c => !c.version) || !later[0] ? 'Landed' : later[0].version + ' · planned', next ? next.version + ' · next' : '',
       failed ? failed.tag + ' · failed' : waiting[0] ? waiting[0].tag + (deploy ? ' · to deploy' : ' · tagged') : '',

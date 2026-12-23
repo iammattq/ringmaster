@@ -14,13 +14,13 @@ import type { BoardState } from '../core/types';
 
 const now = Date.parse('2026-12-22T13:05:00Z');
 const ago = (minutes: number) => new Date(now - minutes * 60000).toISOString();
-type Of = { stage: string; age?: number; checks?: string; wait?: object; w?: object; held?: object; fact?: object };
+type Of = { outside?: true; stage: string; age?: number; checks?: string; wait?: object; w?: object; held?: object; fact?: object };
 /** Cards T1, T2, … each with a member of its own, its holder read as the server reads it. */
 function board(cards: Of[], more: object = {}) {
   const state = { next: [], progress: { started: [], stages: {}, facts: {}, members: {} }, holders: {}, waiting: {}, watch: { people: {} }, ...more } as any;
-  cards.forEach(({ stage, age = 5, checks, wait, w, held, fact }, i) => {
+  cards.forEach(({ outside, stage, age = 5, checks, wait, w, held, fact }, i) => {
     const id = 'T' + (i + 1), who = 'eng' + (i + 1);
-    const s = { stage, who, since: ago(age), ...(checks && { checks: { state: checks } }) };
+    const s = { stage, who, since: ago(age), ...(outside && { outside }), ...(checks && { checks: { state: checks } }) };
     state.progress.started.push({ id, text: 'Sample ' + id, at: ago(age) });
     state.progress.stages[id] = s;
     state.progress.facts[id] = fact;
@@ -143,4 +143,18 @@ it('its chip and car are red and name the reason, its label is its time alone; a
   expect(['T1', 'T2', 'T3'].map(words)).toEqual(['12m', '5m', '9m']);
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
+});
+
+it('a reviewed card built outside the pool leaves Review calm: no PM wait, no time and no late tone (T852)', () => {
+  const theirs = { stage: 'review', outside: true as const, age: 200, fact: { doneAt: ago(147) } };
+  const review = read([theirs])[2];
+  expect([review.caption, review.tone, review.rest, review.count]).toEqual(['Reviewed', 'good', 'good', '1']);
+  expect(review.cards[0]).toMatchObject({ who: 'eng1', wait: 'With eng1', outside: true });
+  // beside one the PM has, the station's word, time and tone are that one's
+  const both = read([theirs, { stage: 'review', age: 9, fact: { doneAt: ago(5) } }])[2];
+  expect([both.caption, both.tone, both.count]).toEqual(['Waiting for PM · 5m', 'good', '2']);
+  // a failed landing fixed and reviewed again is the PM's, as its card says
+  const again = read([{ ...theirs, held: { back: { at: ago(160) } } }])[2];
+  expect([again.caption, again.tone, again.cards[0].who]).toEqual(['Waiting for PM · 2h 27m', 'late', 'PM']);
+  expect(read([{ ...theirs, outside: undefined }])[2]).toMatchObject({ caption: 'Waiting for PM · 2h 27m', tone: 'late' });
 });

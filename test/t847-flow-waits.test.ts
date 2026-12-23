@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // T847: a card held on another is red on the Flow map with a dashed line to it; a hold on anything else is as it was.
+// T879: no line while the card it waits on is in Queued too.
 // The same in a browser, as painted, zoomed and moving: board/e2e/t847.mjs, on the PC.
 import { act, createElement } from '../board/node_modules/react';
 import { createRoot } from '../board/node_modules/react-dom/client';
@@ -7,7 +8,7 @@ import { expect, it, vi } from 'vitest';
 import { chipsOf, stations, stoppedCards } from '../board/src/flow/model';
 import { places, WaitLines } from '../board/src/flow/Trains';
 import { branch, chipSpots, lane, layout, maxLanes, type Point } from '../board/src/flow/layout';
-import { asides, rowOf, waitArc, waitPath, waitRoute } from '../board/src/flow/waits';
+import { asides, rowOf, waitPath, waitRoute } from '../board/src/flow/waits';
 import type { BoardState } from '../core/types';
 
 const at = '2026-12-22T12:00:00Z', now = Date.parse(at) + 60000;
@@ -29,11 +30,11 @@ async function lines(state: BoardState) {
   return drawn;
 }
 
-it('each card of a chain waits on the one before it, back to its lead', async () => {
+it('each card of a chain waits on the one before it, back to its lead; only the one whose blocker has left Queued has a line', async () => {
   const state = board(card('T819', ['T817']), card('T821', ['T819']), card('T822', ['T821']));
   expect(queued(state).cards.map(c => [c.id, c.waitsOn, c.reason])).toEqual([
     ['T819', ['T817'], 'Waits for T817'], ['T821', ['T819'], 'Waits for T819'], ['T822', ['T821'], 'Waits for T821']]);
-  expect(await lines(state)).toEqual(['T819 T817', 'T821 T819', 'T822 T821']);
+  expect(await lines(state)).toEqual(['T819 T817']);
 });
 
 it('a card held on two has a line to each', async () => {
@@ -75,35 +76,37 @@ it('held cards and the queued ones they wait on take Queued\'s first chips, at b
   expect(chipsOf([...queue[0].cards], 5).map(c => c.id)).toEqual(queue[0].cards.map(c => c.id));
 });
 
-it('between two queued cards the line runs from edge to edge beside their row, never through a chip', () => {
-  // the first row's over it, the second's under it, and between the rows in the gap
-  expect(waitArc(false, [132, 407], [100, 407])).toMatch(/^M132,401 .*Q127,396 .*Q105,396 .*L100,401$/);
-  expect(waitArc(false, [132, 422], [100, 422])).toMatch(/^M132,428 .*Q127,433 .*Q105,433 .*L100,428$/);
-  expect(waitArc(false, [40, 422], [168, 407])).toBe('M40 416 L168 413');
+it('a card waiting on a queued one has no line, zoomed in or out; one waiting on a card in Building, Review, PR checks or Landing CI has', async () => {
+  const both = board(card('T950'), card('T951', ['T950']));
+  expect(await lines(both)).toEqual([]);
+  expect(queued(both).cards.map(c => [c.id, c.waitsOn, c.reason])).toEqual([['T950', undefined, undefined], ['T951', ['T950'], 'Waits for T950']]);
+  for (const [k, stage] of ['building', 'review', 'checks', 'landing'].entries()) {
+    const state = board(card('T951', ['T950']));
+    state.progress = { ...state.progress, started: [...state.progress.started, card('T950')], stages: { ...state.progress.stages, T950: { stage, who: 'eng3', since: at } } } as typeof state.progress;
+    expect(places(stations(state, undefined, now), false).get('T950')!.station).toBe(k + 1);
+    expect(await lines(state), stage).toEqual(['T951 T950']);
+  }
+  // held on one of each: a line to the one that has started only
+  expect(await lines(board(card('T950'), card('T951', ['T950', 'T817'])))).toEqual(['T951 T817']);
 });
 
-it('two queued cards have no line to see on the full map, where neither has a chip', async () => {
+it('a line appears once the card waited on is taken, on the full map too', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div'), root = createRoot(host), state = board(card('T819', ['T817']), card('T820', ['T819']));
   const draw = (items: string) => act(async () => root.render(createElement('svg', { style: { '--items': items } as object },
     createElement('g', {}, createElement(WaitLines, { stops: stations(state, undefined, now), phone: false, visible: true })))));
-  const line = () => host.querySelector('[data-waits="T820 T819"]')!.getAttribute('d');
-  await draw('0');
-  expect(line() ?? '').toBe('');
-  await draw('1');
-  expect(line()).toMatch(/^M\S+,401 L/);
-  // its blocker starts, seen from the full map: the same line now goes to Building, and shows
-  await draw('0');
-  const path = host.querySelector<SVGPathElement>('[data-waits="T820 T819"]')!;
-  expect(path.style.opacity).toBe('0');
+  const drawn = () => [...host.querySelectorAll<SVGPathElement>('[data-waits]')].map(p => [p.dataset.waits, !!p.getAttribute('d')]);
+  for (const items of ['1', '0']) {
+    await draw(items);
+    expect(drawn()).toEqual([['T819 T817', true]]);
+  }
   state.next = state.next.filter(t => t.id !== 'T819');
   state.progress = { ...state.progress, started: [...state.progress.started, card('T819', ['T817'])],
     stages: { ...state.progress.stages, T819: { stage: 'building', who: 'eng3', since: at } } } as typeof state.progress;
   await draw('0');
-  expect(host.querySelector('[data-waits="T820 T819"]')).toBe(path);
-  expect([path.style.opacity, path.getAttribute('d')?.endsWith(' L104,312')]).toEqual(['', true]);
   // started, T819 is held no more, whatever its hold said
-  expect(host.querySelector('[data-waits="T819 T817"]')).toBeNull();
+  expect(drawn()).toEqual([['T820 T819', true]]);
+  expect(host.querySelector('[data-waits]')!.getAttribute('d')).toMatch(/ L104,312$/); // from Building to Queued's ring
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
 });
