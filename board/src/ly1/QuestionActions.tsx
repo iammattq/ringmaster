@@ -6,7 +6,7 @@ import { Reply } from 'lucide-react';
 import type { BoardQuestion, Todo } from '../../../core/types';
 import { lastOf } from '../apply.mjs';
 import { AnswerLetters, parseOptions } from '../options';
-import { actsOf, ReplyBox, type Message } from './QuestionThread';
+import { actsOf, ReplyBox, settleActs, type Message } from './QuestionThread';
 import { kindWord } from './pageTitle';
 import { ThinkingMark } from './ThinkingMark';
 
@@ -56,14 +56,16 @@ export function PickMark({ m, q, pick }: { m: Message; q: BoardQuestion; pick: (
  * idea from the answer (D-T105): "Writing…" until it lands in To do, linked back, and the question goes to the archive.
  * Make a task (T251) does the same with a task, queued in Queued. One of each per question: once made, the link to it
  * instead, and the other still offered, in the archive too. While a response waits on the PM only Archive and Dismiss
- * show (a lost turn never strands the thread), the box off; once made into either, no box; an archived question is
+ * show (a lost turn never strands the thread), the box off; once made into either, no box (until a message from its idea's chat reopens it, T858); an archived question is
  * read only: Unarchive, the links, and the other Make while it wasn't made.
  */
-export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, unarchive, dismiss, makeIdea, makeTask, makeStudy, respond, reply }: {
+export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, unarchive, dismiss, makeIdea, makeTask, makeStudy, settle, parked, respond, reply }: {
   q: BoardQuestion; idea?: Todo; task?: Todo; study?: Todo; onOpenIdea: (id: string) => void
   archive: () => void; unarchive: () => void; dismiss: () => void
   /** each Make, given the answer's option picked to make it (T646), or none (its button) */ makeIdea: (option?: string) => void
-  makeTask: (option?: string) => void; makeStudy: (option?: string) => void; respond: (text: string, images?: string[]) => Promise<boolean>
+  makeTask: (option?: string) => void; makeStudy: (option?: string) => void
+  /** the last answer's Park:, Drop: or Decided: option (T858), on a thread that is an idea's */ settle?: (option: string) => void
+  /** that idea is parked: no Park */ parked?: boolean; respond: (text: string, images?: string[]) => Promise<boolean>
   /** on its For you card (T806): a Reply button that opens the full card for typing, in the reply box's place */ reply?: () => void
 }) {
   // made into an idea, a task or a study (T406) already: the link to each, never its Make again; `card` is it while it's on the board
@@ -73,16 +75,18 @@ export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, una
     </p>
   );
   const madeInto = <>{link('idea', q.idea, idea)}{link('task', q.task, task)}{link('study', q.study, study)}</>;
-  const made = !!(q.idea || q.task || q.study);
+  // one a message reopened since (T858) is a Brainstorm that takes more: its options and its box are back, the link stays
+  const made = !q.brainstorm && !!(q.idea || q.task || q.study);
   const ideaButton = !q.idea && <Button size="sm" variant="primary" disabled={!!q.writing} onClick={() => makeIdea()} data-make-idea={q.writing ? 'writing' : undefined}>{q.writing ? <><ThinkingMark />Writing…</> : 'Save for later'}</Button>;
   const taskButton = !q.task && <Button size="sm" variant={q.idea ? 'primary' : 'outline'} disabled={!!q.writingTask} onClick={() => makeTask()} data-make-task={q.writingTask ? 'writing' : undefined}>{q.writingTask ? <><ThinkingMark />Writing…</> : 'Make a task'}</Button>;
   // Make a study (T406), beside Make a task: a research card that publishes a page
   const studyButton = !q.study && <Button size="sm" variant="outline" disabled={!!q.writingStudy} onClick={() => makeStudy()} data-make-study={q.writingStudy ? 'writing' : undefined}>{q.writingStudy ? <><ThinkingMark />Writing…</> : 'Make a study'}</Button>;
   const writingWhat = q.writing ? 'idea' : q.writingTask ? 'task' : q.writingStudy ? 'study' : undefined;
-  // archived: Unarchive; the other Makes while one was made (a plain Archive offers neither: unarchive first)
+  // archived: Unarchive; the other Makes while one was made (a plain Archive offers neither: unarchive first; nor a
+  // closed one, T858: the server refuses it)
   if (q.archived) return (
     <div className="flex flex-wrap items-center gap-3xs" data-question-actions="archived">
-      {made && <>{ideaButton}{taskButton}{studyButton}</>}
+      {made && !q.closed && <>{ideaButton}{taskButton}{studyButton}</>}
       <Button size="sm" variant="outline" onClick={unarchive}>Unarchive</Button>
       {madeInto}
     </div>
@@ -94,7 +98,7 @@ export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, una
   const options = !waiting && !made ? parseOptions(last.answer!.text).options : [];
   return (
     <div className="space-y-xs" data-question-foot>
-      {options.length > 0 && <AnswerLetters options={options} respond={respond} acts={actsOf(q, { task: (_, o) => makeTask(o), study: (_, o) => makeStudy(o), idea: (_, o) => makeIdea(o) })} />}
+      {options.length > 0 && <AnswerLetters options={options} respond={respond} acts={actsOf(q, { task: (_, o) => makeTask(o), study: (_, o) => makeStudy(o), idea: (_, o) => makeIdea(o), ...(settle ? settleActs((_, o) => settle(o), parked) : {}) })} />}
       {waiting ? (
         <div className="flex flex-wrap items-center gap-3xs" data-question-actions="waiting">
           <Button size="sm" variant="outline" onClick={archive}>Archive</Button>

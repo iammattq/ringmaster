@@ -155,7 +155,7 @@ export const REFUSAL_RULES = {
   // the tool check (core/tool-guard.mjs): role pm or member, by whose session
   "asker-tools": "the asker reaching past its read-only tools",
   "ask-background": "a background sub-agent on an /ask turn",
-  "feedback-read": "the PM reaching into the feedback intake, other projects' reports in their own words (T817)",
+  "feedback-read": "the PM or a member reaching into the feedback intake, other projects' reports in their own words (T817)",
   "agent-not-read-only": "the PM starting a sub-agent that edits",
   "agents-max": "the PM over its running sub-agents",
   "ask-in-terminal": "the PM's AskUserQuestion",

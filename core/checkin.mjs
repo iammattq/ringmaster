@@ -32,7 +32,8 @@
 // A member idle IDLE_FINISHED_MIN minutes after its card landed or closed (T561, `idleWatch`), slot registry or not, gets
 // one run item asking the designer to close it (never twice per member and card; it never closes one itself).
 // `node core/checkin.mjs idle [--dry]` lists who it flags now.
-// Once a day it raises the flaky test files (T490, core/flaky.mjs) as one To do item.
+// Once a day it raises the flaky test files (T490, core/flaky.mjs) as one To do item, and checks the Knowledge documents
+// against the ledger (T865, core/knowledge-check.mjs): two decisions that disagree are one question in For you.
 // The dev Mac runs a Cut waits on (T511, STATE/mac-runs.json, written by `release ready` and the board's Release): a
 // pass posts the Cut to Your work while its version is still ready, or, once the designer said go, rings the tag
 // command at the tested commit; a fail posts none, naming the run's link and its failed step; a run never found or
@@ -723,4 +724,6 @@ if (isMain(import.meta.url) && process.argv[2] === "idle") {
   await idleWatch();
   // T490: flaky test files raised as one To do item, at most once a day; never fails the check-in
   try { await (await import("./flaky.mjs")).run(PROJECT, { state: process.env.HEAVY_STATE || STATE }); } catch (e) { console.error(e.message); }
+  // T865: the Knowledge documents against the ledger, at most once a day; never fails the check-in
+  try { (await import("./knowledge-check.mjs")).run(PROJECT); } catch (e) { console.error(`knowledge check: ${e.message}`); }
 }

@@ -76,23 +76,26 @@ const WRITE_TOOLS = ["write_file", "write_to_file", "create_file"];
 const EDIT_TOOLS = ["edit_file", "replace_file_content", "multi_replace_file_content", "apply_patch", "delete_file", "move_file"];
 const PATH_KEYS = ["Path", "TargetFile", "AbsolutePath", "FilePath", "File", "file_path", "path", "Destination", "Source"];
 
-/** Every file a writing tool's call names, a patch's too. */
-function editedPaths(args) {
-  const text = Object.values(args).filter(v => typeof v === "string").join("\n");
-  const patched = [...text.matchAll(/^(?:\*\*\* (?:Add|Update|Delete) File:|\*\*\* Move to:|\+\+\+ (?:b\/)?|--- (?:a\/)?)\s*(\S+)/gm)].map(m => m[1]).filter(f => f !== "/dev/null");
+/** Every file a writing tool's call names, a patch's too: its header's whole path, up to a tab (diff's timestamp). `patch`
+ *  false: the text is a file's own words, where a header is only a mention. */
+function editedPaths(args, patch = true) {
+  const text = !patch ? "" : Object.values(args).filter(v => typeof v === "string").join("\n");
+  const patched = [...text.matchAll(/^(?:\*\*\* (?:Add|Update|Delete) File:|\*\*\* Move to:|\+\+\+ (?:b\/)?|--- (?:a\/)?)[^\S\n]*(\S[^\t\n]*)/gm)].map(m => m[1].trim()).filter(f => f !== "/dev/null");
   return [...PATH_KEYS.map(k => args[k]).filter(v => typeof v === "string" && v.trim()), ...patched];
 }
 
 // agy's own reading tools, as the Claude tool the feedback-read rule knows (T817)
-const READERS = { view_file: "Read", read_file: "Read", view_file_outline: "Read", view_code_item: "Read", list_dir: "Read", find_by_name: "Glob", read_resource: "Read", grep_search: "Grep", codebase_search: "Grep" };
+const READERS = { view_file: "Read", read_file: "Read", view_file_outline: "Read", view_code_item: "Read", list_dir: "Read", find_by_name: "Glob", read_resource: "Read", read_url_content: "Read", grep_search: "Grep", codebase_search: "Grep" };
+/** A file: address as the path it opens (its %-escapes read); anything else, and one that can't be read, as it is. */
+const localPath = (v) => { try { return /^file:/i.test(v) ? fileURLToPath(v) : v; } catch { return v.replace(/^file:\/\//i, ""); } };
 /** Every path a call names, each as a Claude tool call: a writing tool's files; a reading tool's arguments whose key says
  *  so or whose value is a path. find_by_name looks in every folder below its own. */
-function looksOf(name, args) {
-  if (WRITE_TOOLS.includes(name) || EDIT_TOOLS.includes(name)) return editedPaths(args).map(p => ({ tool_name: "Edit", tool_input: { file_path: p } }));
+export function looksOf(name, args) {
+  if (WRITE_TOOLS.includes(name) || EDIT_TOOLS.includes(name)) return editedPaths(args, name === "apply_patch").map(p => ({ tool_name: "Edit", tool_input: { file_path: p } }));
   const as = READERS[name], out = [];
   if (!as) return out;
   const walk = (v, key) => {
-    if (typeof v === "string") { if (/path|file|dir|uri/i.test(key) || (/^(\/|~|file:)/.test(v) && !/query|pattern/i.test(key))) out.push(v.replace(/^file:\/\//, "")); }
+    if (typeof v === "string") { if (/path|file|dir|uri/i.test(key) || (/^(\/|~|file:)/i.test(v) && !/query|pattern/i.test(key))) out.push(localPath(v)); }
     else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, Array.isArray(v) ? key : k);
   };
   walk(args, "");

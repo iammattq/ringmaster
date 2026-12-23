@@ -1,7 +1,7 @@
 // The board's actions applied to a BoardState in memory: the way core/board/actions.mjs applies them to the data files.
 // Shared by the demo build (a preview with no server) and the e2e fixture server. Pure: returns a new state, or an error.
 //   apply(state, action, now?) → { state } | { error }
-import { parseOptions, pickOf } from '../../core/board/options.mjs';
+import { actionOf, letterOf, parseOptions, pickedIn, settles } from '../../core/board/options.mjs';
 import { releasingWords } from '../../core/board/release-words.mjs';
 import { doneWord, parkRefusal } from '../../core/board/park-rule.mjs';
 /** The turn at which an Ask thread becomes a brainstorm (T406 step 3): as core/board/questions.mjs BRAINSTORM_TURN. */
@@ -235,13 +235,18 @@ export function apply(state, a, now = new Date().toISOString()) {
         if (!root) return { error: `no question ${id}` };
         // a brainstorm (T339) makes any number of cards, from any answer in it, and stays open for Respond
         const made = root.brainstorm ? '' : make ? (root[make] ? make : '') : ['idea', 'task', 'study'].find(k => root[k]) ?? '';
-        if (made) return { error: `${root.id} is already ${made} ${root[made]}` };
-        if (root.archived && (root.brainstorm || !(make && (root.idea || root.task || root.study)))) return { error: `${root.id} is archived: unarchive it first` };
+        // an idea still on the go takes a response whatever its question was made into, archived or not (T858): threadRefusal's `back`
+        const shut = !!made || !!root.closed || (!!root.archived && (!!root.brainstorm || !(make && (root.idea || root.task || root.study))));
+        const talks = (s.ideas ?? []).find(i => i.id === root.id), reopens = shut && !make && !!talks && (talks.state !== 'done' || !!talks.cardsDone);
+        if (!make && talks?.dropped && talks.state === 'done') return { error: `${root.id} is dropped: it takes no messages` };
+        if (made && !reopens) return { error: `${root.id} is already ${made} ${root[made]}` };
+        if (shut && !reopens) return { error: root.closed && !root.brainstorm ? `${root.id} is closed: its conclusion is in decided.md` : `${root.id} is archived: unarchive it first` };
         if (!lastOf(root).answer) return { error: `${root.id} is waiting on its answer` };
         const flag = { idea: 'writing', task: 'writingTask', study: 'writingStudy' };
         const busy = make ? (root[flag[make]] ? make : '') : ['idea', 'task', 'study'].find(k => root[flag[k]]) ?? '';
         if (busy) return { error: `${root.id}'s ${busy} is being written` };
         if (make) {
+          if (typeof a.option === 'string' && settles(actionOf(a.option).kind)) return { error: "That option makes no card" };
           s.ids.last.Q++;
           root[flag[make]] = now;
           if (root.brainstorm && id !== root.id && (root.thread ?? []).some(x => x.id === id && x.answer)) root.from = id;
@@ -256,12 +261,14 @@ export function apply(state, a, now = new Date().toISOString()) {
         if (text.length > 2000) return { error: 'This question is too long (2,000 characters at most)' };
         if (images.length > 4) return { error: 'A response holds 4 images at most' };
         // an Ask thread's third turn makes it a brainstorm (T406 step 3), as questions.mjs addFollowUp
-        if (!root.brainstorm && 1 + (root.thread ?? []).length + 1 >= BRAINSTORM_TURN) root.brainstorm = true;
+        if (!root.brainstorm && (reopens || 1 + (root.thread ?? []).length + 1 >= BRAINSTORM_TURN)) root.brainstorm = true;
+        if (reopens) { delete root.archived; delete root.closed; }
         // a brainstorm's pick (T406 step 2), as questions.mjs addFollowUp: a response picking an option is its conclusion
-        const picked = root.brainstorm ? pickOf(parseOptions(lastOf(root).answer.text).options, text) : null;
+        // (never a Park, Drop or Decided one, T858: only its press does that)
+        const picked = root.brainstorm ? pickedIn(parseOptions(lastOf(root).answer.text).options, text) : null;
         s.ids.last.Q++;
         root.thread = [...(root.thread ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, ...(images.length ? { images } : {}), followUp: root.id }];
-        if (picked) root.conclusion = { text: picked, at: now, from: 'Q' + s.ids.last.Q };
+        if (picked && !settles(actionOf(picked.option).kind)) root.conclusion = { text: picked.line, at: now, from: 'Q' + s.ids.last.Q };
         delete root.done; delete root.unarchived; delete root.read;
         break;
       }
@@ -356,12 +363,39 @@ export function apply(state, a, now = new Date().toISOString()) {
     }
     // Park, Drop and Pick up on an idea (T535), as actions.mjs idea-park / idea-pickup say them: the idea's state, reason
     // and badge at once; its cards, track and events are the server's (core/board/ideas.mjs) on the next state
-    case 'idea-park': {
+    // and an answer's Park:, Drop: or Decided: option pressed (T858, idea-option): the same with its words, once
+    case 'idea-option': case 'idea-park': {
       const i = (s.ideas ?? []).find(x => x.id === a.id);
+      let opt = null;
+      if (a.kind === 'idea-option') {
+        const q = (s.questions ?? []).find(x => x.id === a.id), t = q && [q, ...(q.thread ?? [])].find(x => x.id === a.on);
+        if (!q || !i) return { error: `no idea ${a.id} on this board` };
+        if (!t?.answer) return { error: `${a.on} isn't an answer in ${a.id}` };
+        const k = parseOptions(t.answer.text).options.indexOf(a.option), { kind, words } = actionOf(a.option);
+        if (k < 0) return { error: `That option isn't one of ${a.on}'s` };
+        if (!settles(kind)) return { error: `Option ${letterOf(k)} of ${a.on} doesn't park, drop or decide the idea` };
+        if ((q.picks ?? []).some(x => x.on === a.on && x.option === a.option)) return { error: `Option ${letterOf(k)} of ${a.on} is used already` };
+        if (lastOf(q).id !== a.on) return { error: `${a.id} has gone on since ${a.on}: use its last answer` };
+        opt = { q, kind, pick: { on: a.on, option: a.option, make: kind, at: now } };
+        const line = words.replace(/\s+/g, ' ').trim();
+        if (kind === 'decided') {
+          if (doneWord(q)) return { error: `${i.id} is done already: it's ${doneWord(q)}` };
+          if (i.dropped && i.state !== 'active') return { error: `${i.id} is dropped already` };
+          if (line.length > 2000) return { error: `A conclusion is at most 2,000 characters (this one is ${line.length.toLocaleString('en-CA')})` };
+          if (q.writing || q.writingTask || q.writingStudy) return { error: `${q.id}'s card is being written: close it once it's made` };
+          Object.assign(q, { conclusion: { text: line, at: now }, closed: now, archived: q.archived ?? now, picks: [...(q.picks ?? []), opt.pick] });
+          // Done, unless a card of it is still open (ideasOf's settle): the server's next state says which
+          const busy = i.state === 'active' && (i.cards ?? []).some(c => (s.next ?? []).some(t => t.id === c) || i.track?.Build?.length || i.track?.['In review']?.length);
+          const { badge: _b, you: _y, dropped: _d, unread: _u, ...rest } = i;
+          if (!busy) s.ideas = s.ideas.map(x => (x !== i ? x : { ...rest, state: 'done', reason: line, at: now }));
+          break;
+        }
+        a = { kind: 'idea-park', id: a.id, how: kind === 'drop' ? 'no' : 'later', reason: line };
+      }
       const reason = String(a.reason ?? '').replace(/\s+/g, ' ').trim();
       if (a.how !== 'later' && a.how !== 'no') return { error: 'Park it for later, or say no' };
       if (!reason) return { error: a.how === 'no' ? "Say why it's dropped, in a line" : "Say why it's parked, in a line" };
-      if (reason.length > 200) return { error: `A reason is one line of at most 200 characters (this one is ${reason.length})` };
+      if (!opt && reason.length > 200) return { error: `A reason is one line of at most 200 characters (this one is ${reason.length})` };
       // a To do note a Brainstorm, question or study made (T661: its own row, `of` that idea) is its card, not an idea
       if (!i || i.of) return { error: `no idea ${a.id} on this board` };
       // the server's rule (T549, parkRefusal): a parked idea can be dropped, a Done one takes neither
@@ -369,9 +403,10 @@ export function apply(state, a, now = new Date().toISOString()) {
       const root = i.from === 'brainstorm' || i.from === 'question' ? (s.questions ?? []).find(q => q.id === i.id) : null;
       const study = i.from === 'study' ? [['decided', s.studiesDecided], ['archived', s.studiesArchived]].find(([, l]) => (l ?? []).some(x => `study:${x.name}` === i.id)) : null;
       const done = root ? doneWord(root) : study ? study[0] : '';
-      const refused = parkRefusal({ id: i.id, dropped: !!i.dropped, parked: i.state === 'parked', done }, a.how);
+      const refused = parkRefusal({ id: i.id, dropped: !!i.dropped && !(opt && i.state === 'active'), parked: i.state === 'parked', done }, a.how);
       if (refused) return { error: refused };
-      const { badge: _b, you: _y, ...rest } = i;
+      if (opt) opt.q.picks = [...(opt.q.picks ?? []), opt.pick];
+      const { badge: _b, you: _y, dropped: _d, ...rest } = i;
       const queued = (s.next ?? []).filter(t => t.id && i.cards.includes(t.id));
       s.next = (s.next ?? []).filter(t => !queued.includes(t));
       const shelved = [...(i.shelved ?? []), ...queued.map(t => ({ id: t.id, text: t.text }))];
@@ -387,7 +422,27 @@ export function apply(state, a, now = new Date().toISOString()) {
       const want = Array.isArray(a.cards) ? a.cards : [];
       const missing = want.filter(c => !(i.shelved ?? []).some(x => x.id === c));
       if (missing.length) return { error: `${missing.join(', ')} ${missing.length === 1 ? "isn't a card" : "aren't cards"} ${i.id} offers back` };
+      // a To do note becomes a new Brainstorm (T858: with its chat's first message), the note off To do, as the server's
+      if (i.from === 'todo') {
+        if (want.length) return { error: `${i.id} has no cards to queue` };
+        const note = (s.todo ?? []).find(t => t.id === i.id), said = String(a.text ?? '').trim();
+        if (i.dropped && (said || a.images?.length)) return { error: `${i.id} is dropped: it takes no messages` };
+        if (said.length > 2000) return { error: 'This message is too long (2,000 characters at most)' };
+        const words = note?.text ?? i.title, images = [...new Set([...(note?.images ?? []), ...(Array.isArray(a.images) ? a.images : [])])];
+        // the two together are held to a question's limits (T858), as the server's; the note alone always picks up
+        const both = said ? `${words}\n\n${said}` : words;
+        if (said && both.length > 2000) return { error: `${i.id} and this message together are ${both.length.toLocaleString('en-CA')} characters; the most is 2,000. Pick it up first, then send the message` };
+        if (a.images?.length && images.length > 4) return { error: `${i.id} and this message hold ${images.length} images together; the most is 4. Pick it up first, then send the message` };
+        s.ids.last.Q++;
+        const id = 'Q' + s.ids.last.Q;
+        s.todo = (s.todo ?? []).filter(t => t.id !== i.id);
+        s.questions = [...(s.questions ?? []), { id, at: now, text: both, ...(images.length ? { images } : {}), brainstorm: true }];
+        s.ideas = s.ideas.map(x => (x !== i ? x : { id, title: i.title, state: 'active', from: 'brainstorm', at: now, badge: 'Talking', note: i.id, cards: [], messages: 1, track: {}, events: [{ at: now, text: 'Picked up' }] }));
+        break;
+      }
       const fresh = i.state === 'parked' || !!i.dropped;
+      const done = doneWord((s.questions ?? []).find(q => q.id === i.id) ?? {});
+      if ((fresh || want.length) && done) return { error: `${i.id} is done: it's ${done}, so it can't be picked up` };
       if (!fresh && !want.length) return { error: `${i.id} isn't parked` };
       const back = (i.shelved ?? []).filter(c => want.includes(c.id)), left = (i.shelved ?? []).filter(c => !want.includes(c.id));
       s.next = [...(s.next ?? []), ...back.map(c => ({ ...c, at: now }))];
@@ -420,6 +475,7 @@ export function apply(state, a, now = new Date().toISOString()) {
       if (a.kind === 'question-idea') {
         const text = String(a.text ?? '').trim();
         if (q.idea) return { error: 'already an idea' };
+        if (q.closed) return { error: `${q.id} is closed: its conclusion is in decided.md` };
         if (!text) return { error: 'an empty idea' };
         if (text.length > 2000) return { error: 'This idea is too long (2,000 characters at most)' };
         s.ids.last.T++;

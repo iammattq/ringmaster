@@ -236,20 +236,20 @@ describe("New, and no idea picked", () => {
   });
 });
 
-describe("Parked and Done: read only", () => {
-  it("what stands in the composer's place", () => {
+describe("Parked and Done", () => {
+  it("what stands over a Parked idea's composer, and in a Done one's place", () => {
     expect(restLine(ideaOf(chat, "Q910"))).toEqual({ text: "Parked: waits for netcode", drop: true, pickUp: true });
     expect(restLine(ideaOf(chat, "Q909"))).toEqual({ text: "Shipped in v0.35.0" });
     expect(restLine(ideaOf(chat, "Q908"))).toEqual({ text: "Dropped: too slow to read" });
     expect(restLine(ideaOf(chat, "Q925"))).toBeNull();
     expect(restLine({ ...ideaOf(chat, "Q910"), from: "study" })).toEqual({ text: "Parked: waits for netcode" });
   });
-  it("a Parked idea: its thread, no composer, no Park; Pick up brings its shelved cards back", async () => {
+  it("a Parked idea: its thread, its composer under Drop and Pick up (T858), no tools and no Park; Pick up brings its shelved cards back", async () => {
     await draw(value(chat, "Q910"));
     expect($("[data-pane=chat]")!.getAttribute("data-chat")).toBe("parked");
     expect(document.querySelectorAll("[data-message]").length).toBe(4);
-    expect($("[data-chat-composer]")).toBeNull();
-    expect(box()).toBeNull();
+    expect(box()).not.toBeNull();
+    expect($("[data-start-job]")).toBeNull();
     expect($("[data-park]")).toBeNull();
     expect($("[data-chat-rest]")!.textContent).toBe("Parked: waits for netcodeDropPick up");
     await act(async () => { $("[data-pick-up]")!.click(); });
@@ -319,7 +319,7 @@ describe("review 1", () => {
     for (const state of ["parked", "done"]) {
       const s = { ...chat, ideas: (chat as Any).ideas.map((i: Any) => (i.id === q.id ? { ...i, state, ...(state === "parked" ? { parked: { at: i.at, reason: "waits" } } : { dropped: { at: i.at, reason: "no" } }) } : i)) };
       await draw(value(s, q.id));
-      expect($("[data-chat-composer]")).toBeNull();
+      expect(!!$("[data-chat-composer]")).toBe(state === "parked");
       expect($("[data-concept-save]")).not.toBeNull();
       expect($("[data-concept-edit-toggle]")).not.toBeNull();
     }

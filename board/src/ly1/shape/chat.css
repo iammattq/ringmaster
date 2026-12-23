@@ -64,6 +64,8 @@
 /* ---- the foot: the composer and its tools, or a read-only idea's bar ---- */
 .rmb .chat-foot { flex-shrink: 0; padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-3xs); }
 .rmb .chat-composer { display: flex; flex-direction: column; gap: var(--spacing-2xs); }
+/* a Parked idea's bar over its composer (T858) */
+.rmb .chat-parked { display: flex; flex-direction: column; gap: var(--spacing-xs); }
 /* one row, never a second: it scrolls sideways when it doesn't fit */
 /* (its 3 px of room keeps a button's edge and focus ring from the scroll box's clip) */
 .rmb .chat-tools { display: flex; flex-wrap: nowrap; gap: var(--spacing-3xs); margin: -3px; padding: 3px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }

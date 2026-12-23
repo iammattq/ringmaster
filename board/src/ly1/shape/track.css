@@ -4,8 +4,12 @@
 .rmb .track { display: flex; flex-direction: column; padding: var(--spacing-2xs) var(--spacing-2xs) 0; }
 .rmb .track-none { margin: 0; padding: var(--spacing-xs) var(--spacing-2xs); font-size: 0.75rem; color: var(--color-text-muted); }
 
-/* the head's note (the column's head, at its right): the idea's badge, muted; amber when it waits on the designer */
-.rmb .track-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--rm-2xs); font-weight: 400; color: var(--color-text-muted); }
+/* the head's note (the column's head, at its right): the idea's badge, muted; amber when it waits on the designer.
+   A Parked idea's reason can be long (T858): two lines at most, its whole words its tooltip. levain's head wraps its
+   action in a box that won't shrink, so that box gives way here and the pane's title keeps its width */
+[data-shape] [data-column-head]:has(.track-note) h2 { flex: none; }
+[data-shape] [data-column-head] > :has(> .track-note) { min-width: 0; }
+.rmb .track-note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; min-width: 0; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; text-align: right; font-size: var(--rm-2xs); font-weight: 400; color: var(--color-text-muted); }
 .rmb .track-note.you { color: var(--rm-amber); }
 
 /* a stage: a 22 px gutter with its ring, then its name and its items; 44 px at least, 14 px under its last item */

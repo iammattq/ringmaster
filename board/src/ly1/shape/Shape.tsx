@@ -20,7 +20,7 @@ import { motion as motionFor } from '@levain/tokens';
 import { Button, ColumnStrip, Tabs, Tooltip } from '@levain/ui-react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Route, SquareKanban, type LucideIcon } from 'lucide-react';
-import type { BoardState, IdeaOpen } from '../../../../core/types';
+import type { BoardState, Idea, IdeaOpen } from '../../../../core/types';
 import type { useBoardModel } from '../../model';
 import { Guard } from '../../boundary';
 import { Flow } from '../../flow/Flow';
@@ -76,7 +76,11 @@ export const firstIdea = (state: BoardState) => {
 
 /** Whether the idea in view was picked (T633 review 1): its row, or the address's ?idea. With none picked the page
  *  shows firstIdea by itself, and that isn't the designer opening it. */
-export const isPicked = (picked: string | null, idea: { id: string } | undefined) => !!idea && picked === idea.id;
+export const isPicked = (picked: string | null, idea: { id: string; note?: string } | undefined) => !!idea && !!picked && (picked === idea.id || picked === idea.note);
+
+/** The idea a pick names: its own id, or the To do note it was picked up from (T858), so a note's chat stays on screen as
+ *  the note becomes an idea. */
+export const pickedIdea = (picked: string | null, ideas: Idea[] = []) => (picked ? ideas.find(i => i.id === picked) ?? ideas.find(i => i.note === picked) : undefined);
 
 /** The least height Idea view's panes share (the brief: never under 480 px). */
 export const PANE_MIN = 480;
@@ -168,7 +172,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   // the bar's usage ring and bell, rendered once and moved into the menu while it's open (T237: Spot, PhoneMenu.tsx)
   const usageSpot = useSpot(), bellSpot = useSpot();
   const fresh = picked === FRESH;
-  const idea = fresh ? undefined : (state.ideas ?? []).find(i => i.id === picked) ?? firstIdea(state);
+  const idea = fresh ? undefined : pickedIdea(picked, state.ideas) ?? firstIdea(state);
   const bar = useRef<HTMLElement>(null), grid = useRef<HTMLElement>(null), panes = useRef<HTMLDivElement>(null), switchRow = useRef<HTMLDivElement>(null);
   // the phone: one keeper per view, so each view comes back on its column, each column at its place; Chat lands at its
   // end the first time (its newest message)

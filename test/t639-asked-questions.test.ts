@@ -178,10 +178,10 @@ describe("the question's chat", () => {
     await act(async () => host.querySelector<HTMLButtonElement>("[data-start-job]")!.click());
     expect([...document.querySelectorAll("[data-job]")].map(b => b.getAttribute("data-job"))).toEqual(["study"]);
   });
-  it("made into a task, it takes no response, as in Ask", async () => {
+  it("made into a task, it still takes a response (T858), and nothing says it doesn't", async () => {
     await draw(asked("Q743", { archived: ago(5), task: "T5" }), ideaOf({ badge: "Queued", cards: ["T5"] }));
-    expect(host.querySelector("[data-reply-box]")).toBeNull();
-    expect(host.querySelector('[data-chat-rest="made"]')!.textContent).toBe("Made into T5: a question takes no response after that.");
+    expect(host.querySelector("[data-reply-box]")).not.toBeNull();
+    expect(host.querySelector("[data-chat-rest]")).toBeNull();
     expect(host.querySelector("[data-park]")).not.toBeNull();
   });
   it("a Done one from before QUESTIONS_FROM reads as Done", async () => {

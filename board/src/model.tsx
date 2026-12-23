@@ -249,6 +249,10 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
     return tell(a, s => (applyTo(s, a) as { state?: BoardState }).state ?? s);
   };
   const pickUpIdea = (id: string, cards?: string[]) => outcome({ kind: 'idea-pickup', id, ...(cards?.length ? { cards } : {}) });
+  /** A To do note's first message (T858): the note is picked up with it, a Brainstorm from its words and the message. */
+  const talkOnNote = (id: string, text: string, images: string[] = []) => act({ kind: 'idea-pickup', id, ...(text ? { text } : {}), ...(images.length ? { images } : {}) });
+  /** An answer's Park:, Drop: or Decided: option pressed (T858): done at once, with its words, and never twice. */
+  const settleIdea = (id: string, on: string, option: string) => outcome({ kind: 'idea-option', id, on, option });
   /** New task (T251, T408, T414): straight to Queued's New, numbered; never in Ideas. */
   const addTask = (text: string, images: string[] = [], pick?: { agent?: 'claude' | 'agy' | 'codex'; model?: string; effort?: Effort }) => act({
     kind: 'task',
@@ -311,5 +315,5 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
     </StatusCardDialog>
   ));
 
-  return { failed, setFailed, parkIdea, pickUpIdea, items, slots, todo, queued, fresh, ready, waiting, theirs, working, allQuestions, studies, studiesArchived, studiesDecided, studyNeedsWork, studyGo, studyDrop, pickConclusion, closeBrainstorm, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, answer, answerAll, dialog };
+  return { failed, setFailed, parkIdea, pickUpIdea, talkOnNote, settleIdea, items, slots, todo, queued, fresh, ready, waiting, theirs, working, allQuestions, studies, studiesArchived, studiesDecided, studyNeedsWork, studyGo, studyDrop, pickConclusion, closeBrainstorm, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, answer, answerAll, dialog };
 }

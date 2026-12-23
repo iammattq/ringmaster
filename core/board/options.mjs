@@ -54,6 +54,11 @@ const norm = (t) => fold(t).toLowerCase().replace(/[.!]+$/, "");
  * @returns {string | null}
  */
 export function pickOf(options, text) {
+  const i = pickedIn(options, text);
+  return i ? i.line : null;
+}
+/** pickOf's option and its line: { option (as the answer has it), line }, or null. */
+export function pickedIn(options, text) {
   const t = fold(text);
   if (!options.length || !t) return null;
   let i = -1, rest = "";
@@ -73,23 +78,28 @@ export function pickOf(options, text) {
   let notes = fold(rest);
   if (norm(notes).startsWith(norm(option))) notes = notes.slice(option.replace(/[.!]+$/, "").length);
   notes = notes.replace(/^[\s.!:,;—–-]+/, "").trim();
-  return notes ? `${option}: ${notes}` : option;
+  return { option: options[i], line: notes ? `${option}: ${notes}` : option };
 }
 
 /** What an option does when picked (T646): its prefix, "Task:", "Study:" or "Idea:" (any case, bold or not), names the
- *  card the board makes from its words in one press; an option with none is a reply. */
-const ACTION = /^\s*(?:\*\*|__)?(task|study|idea)(?:\*\*|__)?\s*:(?:\*\*|__)?\s*(\S[\s\S]*?)\s*$/i;
+ *  card the board makes from its words in one press; "Park:", "Drop:" or "Decided:" (T858) settles the idea the chat is
+ *  about, its words the reason or the conclusion; an option with none is a reply. */
+const ACTION = /^\s*(?:\*\*|__)?(task|study|idea|park|drop|decided)(?:\*\*|__)?\s*:(?:\*\*|__)?\s*(\S[\s\S]*?)\s*$/i;
 
 /**
- * An option's action (T646): { kind: "task" | "study" | "idea", words } for a prefixed one ("Task: rewrite T370" is a
- * task whose words are "rewrite T370"), { kind: null, words: <the whole option> } for a reply.
+ * An option's action (T646, T858): { kind, words } for a prefixed one ("Task: rewrite T370" is a task whose words are
+ * "rewrite T370"), { kind: null, words: <the whole option> } for a reply.
  * @param {string} option
- * @returns {{ kind: "task" | "study" | "idea" | null, words: string }}
+ * @returns {{ kind: "task" | "study" | "idea" | "park" | "drop" | "decided" | null, words: string }}
  */
 export function actionOf(option) {
   const m = ACTION.exec(String(option ?? ""));
-  return m ? { kind: /** @type {"task" | "study" | "idea"} */ (m[1].toLowerCase()), words: m[2] } : { kind: null, words: String(option ?? "").trim() };
+  return m ? { kind: /** @type {"task" | "study" | "idea" | "park" | "drop" | "decided"} */ (m[1].toLowerCase()), words: m[2] } : { kind: null, words: String(option ?? "").trim() };
 }
+/** Whether an option's kind settles its idea (T858: Park, Drop, Decided) rather than making a card.
+ * @param {string | null | undefined} kind
+ * @returns {kind is "park" | "drop" | "decided"} */
+export const settles = (kind) => kind === "park" || kind === "drop" || kind === "decided";
 
 /** The worker an option names (T782): a trailing `[worker: <agent>]` or `[worker: <agent> <model>]` tag, the agent
  *  claude, codex or gemini (agy too). "Study: map the flows [worker: codex gpt-6.3-astra]" is a study the designer's

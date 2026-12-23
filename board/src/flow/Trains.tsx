@@ -1,8 +1,8 @@
 import { useContext, useId, useLayoutEffect, useReducer, useRef, useState, type MouseEvent } from 'react';
 import { duration } from '@levain/tokens';
 import { useMap } from './Arrange';
-import { bend, branch, chipSpots, lane, layout, maxLanes, nameWidth, rounded, timeWidth, type Point, type Which } from './layout';
-import { chipsOf, elapsed, overdue, placeAt, type Card, type stations } from './model';
+import { bend, branch, chipSpots, lane, layout, nameWidth, rounded, timeWidth, type Point, type Which } from './layout';
+import { chipsOf, elapsed, overdue, placeAt, seated, type Card, type stations } from './model';
 import { CardsContext, Peek } from './Peek';
 import { asides, waitPath, waitRoute } from './waits';
 
@@ -40,11 +40,11 @@ function Who({ name, at }: { name?: string; at?: number }) {
 }
 
 /** A card's chip on a line: its ID, and who works on it. */
-function Face({ card, at }: { card: Card; at?: number }) {
+function Face({ card, at, nameless }: { card: Card; at?: number; nameless?: boolean }) {
   return <>
     <rect x="-15" y="-5.5" width="30" height="11" rx="2" />
     <text textAnchor="middle" dy=".35em">{card.id}</text>
-    <Who name={card.who} at={at} />
+    <Who name={nameless ? undefined : card.who} at={at} />
   </>;
 }
 
@@ -70,24 +70,25 @@ function Time({ card, room, x, before, onClick }: { card: Card; room: number; x:
  */
 function track(which: Which, station: number, index: number, count: number) {
   if (station === 1) {
-    const { at, span, inline, half, way, upright } = branch(which, index, count);
-    return { middle: at, span, inline, half, way, upright };
+    const { at, span, inline, half, way, upright, tight } = branch(which, index, count);
+    return { middle: at, span, inline, half, way, upright, tight };
   }
-  const own = lane(which, station, index, count), only = lane(which, station, 0, 1), { way, upright } = own, across = upright ? 0 : 1;
-  if (!own.room) return { middle: own.at, span: 0, inline: own.inline, half: 0, way, upright };
+  const own = lane(which, station, index, count), only = lane(which, station, 0, 1), { way, upright, tight } = own, across = upright ? 0 : 1;
+  if (!own.room) return { middle: own.at, span: 0, inline: own.inline, half: 0, way, upright, tight };
   const middle: Point = [...only.at], off = Math.abs(own.at[across] - only.at[across]);
   middle[across] = own.at[across];
   // the same clearance as Building's trains have
-  return { middle, span: Math.max(2, only.straight - off - (which === true ? 22 : 26)), inline: own.inline, half: only.room - off, way, upright };
+  return { middle, span: Math.max(2, only.straight - off - (which === true ? 22 : 26)), inline: own.inline, half: only.room - off, way, upright, tight };
 }
 /** A card's place on its run now: how far its chip is from the middle, to the right or down; its name and time go on
- *  its roomier side, `x` and on (`before`: back from `x`), in `room` units. */
+ *  its roomier side, `x` and on (`before`: back from `x`), in `room` units. On a short line its name goes where it doesn't
+ *  fit on the lane (T878). */
 function seatOf(run: ReturnType<typeof track>, card: Card, now = Date.now()) {
   const along = run.span * (2 * (card.ride ? placeAt(card.ride, now) : 0) - 1), at = run.way * along;
   const before = at > 0, near = before && card.history?.backs.length ? 32 : 16;
-  const nameSpan = run.inline && card.who ? nameWidth(card.who) : 0;
+  const size = run.inline && card.who ? nameWidth(card.who) : 0, fits = !run.tight || size <= run.half + Math.abs(at) - near, nameSpan = fits ? size : 0;
   return { along, at, before, room: Math.max(0, run.half + Math.abs(at) - near - nameSpan),
-    x: before ? -near - nameSpan : near + nameSpan, name: run.inline ? before ? -near - nameSpan : near : undefined };
+    x: before ? -near - nameSpan : near + nameSpan, name: run.inline ? before ? -near - nameSpan : near : undefined, nameless: !fits };
 }
 
 /** Draws at each frame until `draw` is done easing, then about ten times a second: a card's own way takes minutes. */
@@ -118,7 +119,7 @@ export function LaneChip({ card, tone, phone, station, index, count, instant, pe
   card: Card; tone: string; phone: boolean; station: number; index: number; count: number; instant: boolean; peek: boolean; opens: boolean;
 }) {
   const { chip } = useContext(CardsContext);
-  const run = track(useMap(phone), station, index, count), { x, before, room, name } = seatOf(run, card);
+  const run = track(useMap(phone), station, index, count), { x, before, room, name, nameless } = seatOf(run, card);
   const car = useRef<SVGGElement>(null), last = useRef<number>(undefined);
   const look = useLooks(card, run);
   useLayoutEffect(() => {
@@ -138,28 +139,49 @@ export function LaneChip({ card, tone, phone, station, index, count, instant, pe
       <rect className="car" x="-12" y="-7" width="24" height="14" rx="4" />
       <Peek id={card.id} reason={card.reason} on={peek} placement={run.upright ? 'right' : 'bottom'}><g className="ticket parked" data-chip={card.id} role="button"
         tabIndex={peek ? 0 : -1} aria-label={named(card)} {...chip(card.id, opens)}>
-        <Face card={card} at={name} />
+        <Face card={card} at={name} nameless={nameless} />
       </g></Peek>
       <Time card={card} room={room} x={x} before={before} onClick={chip(card.id, opens).onClick} />
     </g>
+  </g>;
+}
+/** T878: the cards a short line has no lane for, a count on its last lane at every zoom: a click opens its station's details. */
+export function Fold({ cards, all, tone, station, index, count, phone }: { cards: Card[]; all: boolean; tone: string; station: number; index: number; count: number; phone: boolean }) {
+  const { middle, upright } = track(useMap(phone), station, index, count);
+  return <g className="fold" data-fold={station} data-tone={cards.some(c => c.failed) ? 'stop' : tone} transform={`translate(${middle}) rotate(${upright ? 90 : 0})`}>
+    <title>{cards.map(named).join('\n')}</title>
+    <rect x="-14" y="-6" width="28" height="12" rx="6" />
+    <text textAnchor="middle" dy=".35em">{all ? '' : '+'}{cards.length}</text>
   </g>;
 }
 export const named = (card: Card) => card.id + (card.who ? ', ' + card.who : '') + ': ' + card.title + (card.reason ? '. ' + card.reason : '');
 
 // Each train owns its frame handle. Camera gestures never reset a trip, and
 // board pushes adjust a destination without replaying the departure.
-export function Train({ card, phone, index, count, instant, ready, peek, opens }: {
-  card: Card; phone: boolean; index: number; count: number; instant: boolean; ready: boolean; peek: boolean; opens: boolean;
+// `placed` (T878): it's put at its place and never sets out: while the stations are arranged, and back from a count.
+export function Train({ card, phone, index, count, instant, ready, peek, opens, placed = false, arranging = false }: {
+  card: Card; phone: boolean; index: number; count: number; instant: boolean; ready: boolean; peek: boolean; opens: boolean; placed?: boolean; arranging?: boolean;
 }) {
   const { chip } = useContext(CardsContext);
   const path = useRef<SVGPathElement>(null), train = useRef<SVGGElement>(null);
   const map = useMap(phone), line = branch(map, index, count), run = track(map, 1, index, count);
-  const { along, x, before, room, name } = seatOf(run, card), { since, usual, step } = card.ride ?? {};
+  const { along, x, before, room, name, nameless } = seatOf(run, card), { since, usual, step } = card.ride ?? {};
   const backs = card.history?.backs.length ?? 0;
   const look = useLooks(card, run);
   const trip = useRef({ backs: -1, start: 0, distance: 0, path: '' });
   useLayoutEffect(() => {
-    const rail = path.current!, car = train.current!, length = rail.getTotalLength();
+    const rail = path.current!, car = train.current!, prev = trip.current;
+    if (placed && prev.backs < 0) { prev.backs = backs; prev.start = -Infinity; }
+    // T878: straight to its run, which is level or upright: nothing is measured along its line in a drag
+    if (arranging) {
+      const [mx, my] = run.middle, { at } = seatOf(run, card);
+      car.setAttribute('transform', `translate(${run.upright ? mx : mx + at} ${run.upright ? my + at : my}) rotate(${run.upright ? 90 : 0})`);
+      car.classList.remove('returning');
+      car.style.opacity = '1';
+      prev.backs = backs; prev.start = -Infinity; prev.path = '';
+      return;
+    }
+    const length = rail.getTotalLength();
     // T846: an arranged line can bend before its run or after it
     const middle = typeof map === 'object' ? nearest(rail, run.middle) : length / 2;
     // T834: its end moves on with time; each frame reads it
@@ -173,7 +195,6 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens }
       }, duration.arrival);
       return () => clearTimeout(timer);
     }
-    const prev = trip.current;
     const now = performance.now();
     if (ready && prev.backs !== backs) {
       prev.backs = backs;
@@ -211,7 +232,7 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens }
     if (instant) { draw(now); return; }
     return keep(draw);
     // one that only gets placed is placed at each render
-  }, [line.d, line.span, index, since, usual, step, phone, backs, instant, ready, instant && along]);
+  }, [line.d, line.span, index, since, usual, step, phone, backs, instant, ready, instant && along, arranging, arranging && String(run.middle)]);
   return <g className="train" data-tone={card.failed ? 'stop' : 'good'} data-progress={card.ride ? placeAt(card.ride, Date.now()) : 0}>
     <path ref={path} fill="none" d={line.d} />
     <g ref={train}>
@@ -219,7 +240,7 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens }
       <rect className="car" x="-12" y="-7" width="24" height="14" rx="4" />
       <Peek id={card.id} reason={card.reason} on={peek} placement={run.upright ? 'right' : 'bottom'}><g className="ticket" data-chip={card.id} role="button"
         tabIndex={peek ? 0 : -1} aria-label={named(card)} {...chip(card.id, opens)}>
-        <Face card={card} at={name} />
+        <Face card={card} at={name} nameless={nameless} />
       </g></Peek>
       <Time card={card} room={room} x={x} before={before} onClick={chip(card.id, opens).onClick} />
       {!!backs && <g transform={run.upright ? 'translate(-24 0) rotate(-90)' : 'translate(-24 0)'}>
@@ -244,22 +265,25 @@ export function moment(t: number, hops: number) {
 }
 
 /** Where a card is: its station, its place there, and its chip's middle (none past the chips a station shows). */
-type Place = { card: Card; station: number; index: number; tone: string; node: Point; spot?: Point; onLine: boolean; turn: number; name?: number };
+type Place = { card: Card; station: number; index: number; tone: string; node: Point; spot?: Point; onLine: boolean; turn: number; name?: number; nameless?: boolean };
 type Stops = ReturnType<typeof stations>;
 export function places(stops: Stops, which: Which) {
   const all = new Map<string, Place>(), { stops: nodes, fans } = layout(which);
   stops.forEach(({ cards, tone }, station) => {
-    const shown = chipsOf(cards, station), n = Math.min(shown.length, maxLanes(which === true));
-    const onLine = station >= 1 && station <= 4, spots = onLine ? [] : chipSpots(which, station, shown.length);
+    const shown = chipsOf(cards, station), onLine = station >= 1 && station <= 4, seats = onLine ? seated(which, station, shown) : undefined;
+    const spots = onLine ? [] : chipSpots(which, station, shown.length);
     const [x, y] = nodes[station];
-    shown.forEach((card, index) => {
+    // the cards on lanes, the ones folded into a count on the last (T878), then the ones past the lanes
+    const seat = (card: Card, i: number) => { const j = seats!.cards.indexOf(card); return j >= 0 ? j : seats!.folded.length ? seats!.count - 1 : i; };
+    shown.forEach((card, i) => {
+      const index = seats ? seat(card, i) : i, folded = !!seats?.folded.includes(card);
       // T834: on a lane it moves on by itself: where it is when asked
-      const run = onLine && (station === 1 || index < n) ? track(which, station, index, station === 1 ? shown.length : n) : undefined;
+      const run = seats && index < seats.count ? track(which, station, index, seats.count) : undefined, own = run && seatOf(run, card);
       const at: Place = { card, station, index, tone: station === 1 ? 'good' : tone, node: [x, y], onLine, turn: onLine && fans[station]!.upright ? 90 : 0,
-        name: run && seatOf(run, card).name,
+        name: own?.name, nameless: own?.nameless,
         get spot(): Point | undefined {
           if (!run) return spots[index];
-          const [mx, my] = run.middle, { at } = seatOf(run, card);
+          const [mx, my] = run.middle, at = folded ? 0 : seatOf(run, card).at;
           return run.upright ? [mx, my + at] : [mx + at, my];
         } };
       all.set(card.id, at);
@@ -269,9 +293,9 @@ export function places(stops: Stops, which: Which) {
 }
 /** The lines drawn out of a station. */
 function linesOf(which: Which, stops: Stops, station: number) {
-  const count = stops[station].cards.length, n = Math.min(count, maxLanes(which === true));
-  if (station === 1) return Array.from({ length: Math.max(1, count) }, (_, j) => branch(which, j, Math.max(1, count)).d);
-  if (station >= 2 && station <= 4 && n) return Array.from({ length: n }, (_, j) => lane(which, station, j, n).d);
+  const n = station >= 1 && station <= 4 ? seated(which, station, stops[station].cards).count : 0;
+  if (station === 1) return Array.from({ length: Math.max(1, n) }, (_, j) => branch(which, j, Math.max(1, n)).d);
+  if (n) return Array.from({ length: n }, (_, j) => lane(which, station, j, n).d);
   return [rounded(layout(which).tracks[station]!, bend(which))];
 }
 /** How far along a path the point nearest to `at` is. */
@@ -362,9 +386,9 @@ function Moving({ trip, place, stops, map, done }: { trip: Trip; place: Place; s
     {rides.map((r, k) => <path key={k} fill="none" d={r.d} />)}
     {!trip.rolling && from.spot && <g className="leaving" data-leaving={id} data-tone={from.tone} transform={`translate(${from.spot}) rotate(${from.turn})`}>
       {from.onLine && <rect className="car" x="-12" y="-7" width="24" height="14" rx="4" />}
-      <g className="ticket"><Face card={from.card} at={from.name} /></g>
+      <g className="ticket"><Face card={from.card} at={from.name} nameless={from.nameless} /></g>
     </g>}
-    {!!hops && <g className="moving" data-moving={id} data-tone={place.tone}><g className="ticket"><Face card={place.card} at={place.name} /></g></g>}
+    {!!hops && <g className="moving" data-moving={id} data-tone={place.tone}><g className="ticket"><Face card={place.card} at={place.name} nameless={place.nameless} /></g></g>}
   </g>;
 }
 
@@ -411,7 +435,7 @@ export function WaitLines({ stops, phone, visible }: { stops: Stops; phone: bool
     return to && to.station >= 1 && to.station <= 4 ? [{ key: from.card.id + ' ' + id, from, to }] : [];
   }));
   const spots = [...all.values()].flatMap(p => p.station || !p.spot ? [] : [p.spot]);
-  const counts = stops.map(({ cards }, i) => { const n = chipsOf(cards, i).length; return i === 1 ? n : Math.min(n, maxLanes(phone)); });
+  const counts = stops.map(({ cards }, i) => { const all = chipsOf(cards, i); return i >= 1 && i <= 4 ? seated(which, i, all).count : all.length; });
   // the line that goes farthest is the farthest out, and to lanes side by side each in their order: none crosses another
   const right = ({ station, index }: Place) => { const { a, b, upright } = layout(which).fans[station]!; return index * (b > a !== upright ? 1 : -1); };
   const blockers = [...new Set(lines.map(l => l.to))].sort((p, q) => p.station - q.station || right(p) - right(q));
@@ -427,7 +451,8 @@ export function WaitLines({ stops, phone, visible }: { stops: Stops; phone: bool
     const on = ({ a, e, f }: NonNullable<Screen>, x: number, y: number): Point => [(x - e) / a, (y - f) / a];
     function end(place: Place, near: number, screen: Screen): Point {
       const id = place.card.id;
-      const chip = map.querySelector(`[data-moving="${id}"] rect`) ?? map.querySelector(`[data-chip="${id}"] > rect`);
+      const chip = map.querySelector(`[data-moving="${id}"] rect`) ?? map.querySelector(`[data-chip="${id}"] > rect`)
+        ?? (place.onLine && map.querySelector(`[data-fold="${place.station}"] > rect`)); // T878: in its station's count
       // a train not set out yet (Train's `ready`) has no place of its own
       if (!chip || !near || chip.closest('.train > g:not([transform])')) return place.node;
       const box = chip.getBoundingClientRect(), [nx, ny] = place.node;
@@ -442,7 +467,8 @@ export function WaitLines({ stops, phone, visible }: { stops: Stops; phone: bool
         return box.width ? `M${round(left - 4)} ${round(top - 1)}H${round(right + 4)}V${round(bottom + 1)}H${round(left - 4)}Z` : '';
       }).join('');
     }
-    // at each frame while an end moves, else ten times a second, as the cards' own way is drawn (keep)
+    // at each frame while an end moves, else ten times a second, as the cards' own way is drawn (keep). T878: also under a stop
+    // in hand, which draws it at each step of the grid itself: only the gap by its name moves between them
     function draw() {
       const screen = (g.parentNode as SVGGElement).getScreenCTM?.(), items = +map.style.getPropertyValue('--items') || 0;
       let moved = false;
@@ -453,7 +479,7 @@ export function WaitLines({ stops, phone, visible }: { stops: Stops; phone: bool
         set(paths[k], waitPath(which, route, aside, at(from), at(to), items, from.spot, spots));
       });
       set(gaps, cuts(screen));
-      if (moved) frame = requestAnimationFrame(draw);
+      if (moved && !map.querySelector('.stop[data-held]')) frame = requestAnimationFrame(draw);
       else timer = window.setTimeout(draw, 100);
     }
     draw();

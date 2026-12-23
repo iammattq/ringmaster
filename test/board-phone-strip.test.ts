@@ -10,8 +10,8 @@ const pkg = JSON.parse(fs.readFileSync(new URL("../board/package.json", import.m
 const phone = shape.slice(shape.indexOf("{narrow ? ("));
 
 describe("the phone's strip is levain's ColumnStrip (T109)", () => {
-  it("levain is pinned at v0.16.1 2d4064b (T326; main 0cd33c7 before, v0.15.0 with Modal size='6xl', T299; levain-ds c890b58 before, T259 round 4; 2496473 before that; 1ec381b at T259, 82296fe at T201, 16d72b0 at T175), which has ColumnStrip", () => {
-    for (const p of ["@levain/tokens", "@levain/ui-react"]) expect(pkg.dependencies[p]).toContain("#2d4064bee8f0bd30e4a6beef6cfd47d674d88976&");
+  it("levain is pinned at v0.17.0 06342f2 (T742; v0.16.1 2d4064b before, T326; main 0cd33c7 before, v0.15.0 with Modal size='6xl', T299; levain-ds c890b58 before, T259 round 4; 2496473 before that; 1ec381b at T259, 82296fe at T201, 16d72b0 at T175), which has ColumnStrip", () => {
+    for (const p of ["@levain/tokens", "@levain/ui-react"]) expect(pkg.dependencies[p]).toContain("#06342f2520e85af494b009e489952e140910568a&");
   });
   it("the Phone pages through ColumnStrip, controlled by the column in view, with no strip of its own", () => {
     expect(phone).toMatch(/<ColumnStrip key=\{shown\} label="Columns" (className="[^"]*" )?current=\{at\} onCurrentChange=\{setAt\}/);

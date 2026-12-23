@@ -90,6 +90,7 @@ export type Question = { id: string; at: string; text: string; done?: string
    *  question for its own; a brainstorm sets no `idea` or `task`; T406: `studies` the same). */ ideas?: string[]; tasks?: string[]; studies?: string[]
   /** A brainstorm's Make turn (T339): the answered question in the thread it makes the card from. */ from?: string
   /** A Make turn from a picked option (T646): the option's text ("Task: rewrite T370…") and the answer's question it was picked on. */ option?: string; on?: string
+  /** The answers' options used that settled its idea (T858: Park, Drop, Decided); the board gets them as `picks`. */ picked?: OptionPick[]
   /** A brainstorm's conclusion line (T406 step 2): the option the designer's last pick named (and their notes), or their
    *  own response marked as the pick (`from`: the response), or what Close with conclusion wrote. */ conclusion?: { text: string; at: string; from?: string }
   /** Closed with its conclusion (T406 step 2): out of the open list (archived too), its decided.md line B-<id>. */ closed?: string
@@ -99,6 +100,7 @@ export type Question = { id: string; at: string; text: string; done?: string
   /** A Summarize to doc turn on brainstorm `makeConcept` (T508): its answer is a concept draft, never a card. */ makeConcept?: string }
 /** The answers to board questions, by question id: the /ask turn's final reply, saved by the doorbell at turn end. */
 export type QuestionAnswers = Record<string, { at: string; text: string; /** the Claude session that answered (the asker's or the PM's) */ session?: string
+  /** the idea's name and where it stands, from the asker's reply (T864) */ name?: string; stand?: string
   /** a Fable review's result (T507, keyed by the review's id): `kind: "review"`, its real cost in dollars (past its cap
    *  too), its time, its cap, and `stopped` when its cap or the clock stopped it */ kind?: string; model?: string; cost?: number; ms?: number; cap?: number; stopped?: 'cap' | 'time'; failed?: boolean }>
 /** A Brainstorm's review as the board shows it (T507): its result once back. */
@@ -106,7 +108,7 @@ export type BoardReview = { id: string; at: string; cap: number; answer?: { at: 
   /** the call failed (an error, no review): its text says why */ failed?: true }
   /** still running: no result yet, started under JOBS.ms ago (one with neither didn't come back) */ running?: true }
 /** A question as the board shows it: with its answer once there is one. */
-export type BoardQuestion = Question & { answer?: { at: string; text: string }
+export type BoardQuestion = Question & { answer?: { at: string; text: string; /** the idea's name and where it stands (T864) */ name?: string; stand?: string }
   /** The thread's responses (T105), oldest first, each with its answer once there is one. */ thread?: BoardQuestion[]
   /** A Make an idea turn on it is being written (T105): when it was asked. */ writing?: string
   /** A Make a task turn on it is being written (T251): when it was asked. */ writingTask?: string
@@ -114,9 +116,10 @@ export type BoardQuestion = Question & { answer?: { at: string; text: string }
   /** The asker has asked the PM on this thread and waits on the reply (T444, an open ask in asker-asks.jsonl). */ asking?: true
   /** A Brainstorm's jobs' spend (T507): the finished reviews' real cost, its limit, and what's left. */ jobs?: { spent: number; limit: number; left: number }
   /** A Brainstorm's concept drafts (T508, Summarize to doc), oldest first. */ concepts?: BoardConcept[]
-  /** The answers' options picked to make a card (T646): made (`card`) or being written. */ picks?: OptionPick[] }
-/** An answer's option picked to make a card (T646): `on` the answer's question, `option` its text. */
-export type OptionPick = { on: string; option: string; make: 'idea' | 'task' | 'study'; at: string; card?: string; writing?: true }
+  /** The answers' options picked: to make a card (T646), made (`card`) or being written; or to settle the idea (T858). */ picks?: OptionPick[] }
+/** An answer's option picked to make a card (T646), or to park, drop or decide its idea (T858: done as it's pressed, so no
+ *  `card` or `writing`): `on` the answer's question, `option` its text. */
+export type OptionPick = { on: string; option: string; make: 'idea' | 'task' | 'study' | 'park' | 'drop' | 'decided'; at: string; card?: string; writing?: true }
 /** A concept draft as the board shows it (T508): being written, back (`draft`, shaped by core/knowledge.mjs draftOf, and
  *  `slug` from its title), or lost (never came back); `save` once Saved (<data>/concepts.json's entry): waiting on the
  *  PM, then `saved` (private: in <data>/knowledge/) or `branch` (public: on knowledge/<slug>), or `error`. */
@@ -579,10 +582,19 @@ export type IdeaEvent = { at: string; text: string; open?: IdeaOpen; you?: true 
  *  Active idea's one-line need. `reason`: a Parked idea's why, a Done idea's conclusion or drop reason. `doc`: its study
  *  page's address, or its saved concept's file. `release`: the newest release its cards shipped in. `cards`: its cards'
  *  codes, oldest first. `messages`: the designer's and the model's turns in its chat. */
+export type KeptLine = { id: string; at: string; on: string; by: 'you' | 'answer'; text: string; note?: string }
 export type Idea = {
   id: string; title: string; state: 'active' | 'parked' | 'done'; at: string; from: 'brainstorm' | 'question' | 'todo' | 'study'
   badge?: string; you?: true; reason?: string; doc?: string; release?: string; dropped?: true
   cards: string[]; messages: number; track: Partial<Record<IdeaStage, IdeaItem[]>>; events: IdeaEvent[]
+  /** The asker's short name for it and where it stands, one line (T864): the last good pair an answer gave; absent until
+   *  an answer has (`title` stays the question's first line). */
+  name?: string; stand?: string
+  /** What its last quiet spell's run wrote (T864, core/idea-summary.mjs), covering the chat up to `upTo`: each decision
+   *  the designer's own words (`quote`) and what they decided, each topic with the message (`on`, a Q#) it is from. */
+  summary?: { at: string; upTo: string; text: string; decisions: { on: string; quote: string; what: string }[]; topics: { on: string; title: string }[] }
+  /** The chat's lines the designer kept (T864), oldest first: `on` the turn (Q#), `by` whose words. Absent with none. */
+  kept?: KeptLine[]
   /** Done because its cards are (T632): its Brainstorm is still open, so its chat keeps the composer, and a response
    *  (or a new card) brings it back to Active. */
   cardsDone?: true
@@ -594,6 +606,8 @@ export type Idea = {
   /** A To do note a Brainstorm or a question made (T661): that idea's id. It has its own Parked row, with Start and
    *  Drop; Park and Pick up are the plain notes'. */
   of?: string
+  /** The To do note (T#) it was picked up from (T858): the page's chat on that note goes on as this idea's. */
+  note?: string
 }
 /** A card in review (T506: everything after a member's done: reviewer, tests on the PC, your look): its words, its
  *  T510 `line`, its member, and `you` when a look or decide naming it waits. */
@@ -951,7 +965,15 @@ export type BoardAction =
   /** Pick up a parked or dropped idea (T535): Active again, same id and chat; its next turn starts a fresh model session
    *  from its concept and conclusion. A To do idea starts a Brainstorm from its words (a new Q number). `cards`: the
    *  offered cards to put back in Queued (none are re-queued without it) */
-  | { kind: 'idea-pickup'; id: string; cards?: string[] }
+  /** `text`, `images` (T858): on a To do note, its chat's first message, sent with the note's words. */
+  | { kind: 'idea-pickup'; id: string; cards?: string[]; text?: string; images?: string[] }
+  /** An answer's "Park: …", "Drop: …" or "Decided: …" option pressed (T858): `on` the answered question in idea `id`'s
+   *  chat, `option` its whole text; its words are the reason or the conclusion. Once: a second press is refused. */
+  | { kind: 'idea-option'; id: string; on: string; option: string }
+  /** Keep a line of idea `id`'s chat (T864): `text` its words as they stand in turn `on` (the message or its answer), with
+   *  a note or none; and take kept line `line` off again. */
+  | { kind: 'idea-keep'; id: string; on: string; text: string; note?: string; by?: 'you' | 'answer' }
+  | { kind: 'idea-unkeep'; id: string; line: string }
   /** Start a job → Fable review on an open brainstorm (T507), and Raise its job limit from the refusal ($10 more, a decided.md line) */
   | { kind: 'brainstorm-review' | 'brainstorm-raise'; id: string }
   /** a study into or out of this board's archive (T400) */

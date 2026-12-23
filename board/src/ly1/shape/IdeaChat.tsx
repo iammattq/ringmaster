@@ -25,7 +25,7 @@ import { useDraft } from '../../update';
 import { modelLabel } from '../modelLabel';
 import { kindWord, VIEW_NAMES } from '../pageTitle';
 import { jobRows, PickMark, type JobRow } from '../QuestionActions';
-import { atNewest, boxScroller, Jumps, messagesOf, ResponseInput, actsOf, ThreadList, useFollow, type Message, type Scroller } from '../QuestionThread';
+import { atNewest, boxScroller, Jumps, messagesOf, ResponseInput, actsOf, settleActs, ThreadList, useFollow, type Message, type Scroller } from '../QuestionThread';
 import { StatusIcon } from '../status';
 import { ThinkingMark } from '../ThinkingMark';
 import { fits, ImageField } from '../TodoDialog';
@@ -61,9 +61,13 @@ export const answererOf = (q?: BoardQuestion) =>
 export const threadOf = (i: Idea, questions: BoardQuestion[]) =>
   i.from === 'brainstorm' || i.from === 'question' ? questions.find(x => x.id === i.id) : undefined;
 
-/** What an Ask question was made into (T639): its one idea, task or study. Ask takes no response after that, so the
- *  chat takes none either. */
-export const madeInto = (q: BoardQuestion) => (q.brainstorm ? undefined : q.task ?? q.study ?? q.idea);
+/** Whether a thread makes no card until a response opens it again (T858): archived or closed, or a question already made
+ *  into one. */
+export const isShut = (q: BoardQuestion) => !!q.archived || !!q.closed || (!q.brainstorm && !!(q.task ?? q.study ?? q.idea));
+
+/** Whether an idea is a plain To do note (T858): no thread yet, but a reply box, whose first message picks it up. A note
+ *  an idea made is that idea's card, so it has none. */
+export const isNote = (i: Idea) => i.from === 'todo' && i.state === 'parked' && !i.of;
 
 /** What a review's event says once it's back: the event's words, and what stopped it when something did. */
 const reviewEnd = (r: BoardReview) => (r.answer?.stopped === 'cap' ? ` · stopped at its $${Number.isInteger(r.cap) ? r.cap : r.cap.toFixed(2)} cap` : r.answer?.stopped === 'time' ? ' · stopped at its time limit' : '');
@@ -115,8 +119,8 @@ export function paneMessages(i: Idea, q?: BoardQuestion): Message[] {
 /** A draft's key in the browser: one for each idea, one for a new idea's first message. */
 export const draftId = (idea?: string) => 'idea-chat-' + (idea ?? 'new');
 
-/** What stands in the composer's place on an idea that takes no response: a Parked one's reason (with Drop and Pick
- *  up; a study has its own bar, StudyBar), a shipped one's release, a dropped one's reason. */
+/** What stands in the composer's place on an idea that takes no response, or over it on a Parked one: its reason (with
+ *  Drop and Pick up; a study has its own bar, StudyBar), a shipped one's release, a dropped one's reason. */
 export function restLine(i: Idea): { text: string; pickUp?: true; drop?: true } | null {
   // a To do note an idea made (T661) is that idea's card: no Park or Pick up of its own (its row has Start and Drop)
   if (i.state === 'parked' && i.of) return { text: `Parked: ${i.reason ?? 'no reason given'} · a card of ${i.of}` };
@@ -410,7 +414,7 @@ function StartJob({ q }: { q: BoardQuestion }) {
 }
 
 /** The composer on an idea that takes a response: the box (its words kept for this idea), then the tools once the
- *  idea has an answer. Off while the thread waits on its answer or a card is being written from it. */
+ *  idea has an answer (none while it's Parked, or its thread is shut: a response is all it takes then, T858). Off while the thread waits on its answer or a card is being written from it. */
 function Composer({ idea, q }: { idea: Idea; q: BoardQuestion }) {
   const { state, m } = useShapeContext();
   const [text, setText] = useDraft(state.project.name, draftId(idea.id));
@@ -427,12 +431,26 @@ function Composer({ idea, q }: { idea: Idea; q: BoardQuestion }) {
       <ResponseInput id={'idea-chat-' + idea.id} text={text} setText={setText} off={off} setSending={setSending}
         respond={(...a) => m.respond(q.id, ...a)}
         placeholder={waiting || sending ? `Waiting for ${answererOf(q)}…` : writing ? `Writing the ${kindWord(writing)}…` : 'Respond…'} />
-      {q.answer && <Tools q={q} />}
+      {q.answer && idea.state !== 'parked' && !isShut(q) && <Tools q={q} />}
     </div>
   );
 }
 
-/** In the composer's place on a Parked or Done idea: what it is, and Drop and Pick up on a Parked one (Drop opens
+/** A To do note's composer (T858): its first message picks the note up as Pick up does, and starts its chat. The page
+ *  then shows the idea it became (Shape.tsx, `note`), which has a composer of its own. */
+function NoteComposer({ idea }: { idea: Idea }) {
+  const { state, m } = useShapeContext();
+  const [text, setText] = useDraft(state.project.name, draftId(idea.id));
+  const [sending, setSending] = useState(false);
+  return (
+    <div className="chat-composer" data-chat-composer="note">
+      <ResponseInput id={'idea-chat-' + idea.id} text={text} setText={setText} off={sending} setSending={setSending}
+        respond={(...a) => m.talkOnNote(idea.id, ...a)} placeholder={sending ? `Waiting for ${ANSWERER}…` : 'Respond…'} />
+    </div>
+  );
+}
+
+/** On a Parked idea, over its composer, or in the composer's place on a Done one: what it is, and Drop and Pick up on a Parked one (Drop opens
  *  Park's No, T541: D-T541homes2 (c)). A study's is its own bar (StudyBar). */
 function Rest({ idea, drop }: { idea: Idea; drop: () => void }) {
   const { m } = useShapeContext();
@@ -480,7 +498,7 @@ function useReadWhileShown(unread: boolean, read: () => void) {
   }, [unread]);
 }
 
-/** An idea's chat: its thread, and its composer (Active, or Done by its cards) or its bar (Parked, Done). */
+/** An idea's chat: its thread, and its composer (Active, Done by its cards, or Parked under its bar) or its bar (Done). */
 function IdeaThread({ idea }: { idea: Idea }) {
   const { state, m, open, chatSeen, picked } = useShapeContext();
   const q = threadOf(idea, state.questions);
@@ -488,30 +506,34 @@ function IdeaThread({ idea }: { idea: Idea }) {
   // the chat on screen marks its last answer read (T633): the Ideas row's dot goes; one that comes while it's open too.
   // Not the idea the page opened on by itself (T633 review 1): its dot stays until it's picked or its chat touched
   const touched = useTouched(idea.id);
-  const unread = chatSeen && (picked || touched) && !!q && idea.state === 'active' && !q.read && !!lastOf(q).answer;
+  const unread = chatSeen && (picked || touched) && !!q && idea.state !== 'done' && !q.read && !!lastOf(q).answer;
   useReadWhileShown(unread, () => void m.markRead(idea.id));
-  // the composer on an Active idea, and on one Done because its cards are (T632: a response brings it back)
-  // (T639: a question made into a card takes no response, as in Ask)
-  const active = idea.state === 'active', made = q && madeInto(q), live = (active || idea.cardsDone) && q && !made ? q : undefined;
+  // the composer on an Active idea, on one Done because its cards are (T632: a response brings it back), and on a Parked
+  // one, which stays parked (T858). A question made into a card takes one too: the talk goes on, on the same idea (T858)
+  const active = idea.state === 'active', parked = idea.state === 'parked', live = active || idea.cardsDone || parked ? q : undefined;
   const [parking, setParking] = useState(false), [dropping, setDropping] = useState(false);
   const arrival = useArrivals(idea.id, messages);
   // under each of the designer's responses in an open Brainstorm (not a question's, T639): Use as conclusion (T541: D-T541homes2 (a), Q16),
   // which Park's Decided (Done) starts from
-  const pickMark = live?.brainstorm && !live.closed && !live.archived ? (msg: Message) => <PickMark m={msg} q={live} pick={from => void m.pickConclusion(live.id, from)} /> : undefined;
+  const pickMark = live?.brainstorm && !parked && !live.closed && !live.archived ? (msg: Message) => <PickMark m={msg} q={live} pick={from => void m.pickConclusion(live.id, from)} /> : undefined;
+  // an answer's Park:, Drop: and Decided: options (T858; no Park on a Parked one: it's a plain reply there), and its
+  // Task:, Study: and Idea: ones where its tools show
+  const acts = live && actsOf(live, { ...settleActs((from, o) => void m.settleIdea(idea.id, from, o), parked),
+    ...(parked || isShut(live) ? {} : { task: (from, o) => void m.makeTask(live.id, from, o), study: (from, o) => void m.makeStudy(live.id, from, o), idea: (from, o) => void m.makeIdea(live.id, from, o) }) });
   return (
     <>
       <Frame kind={idea.state} id={idea.id} swap={idea.id} messages={messages}
-        head={<Head label={`Feature · ${ideaNumber(idea.id)}`} title={idea.title} action={active && <Button size="sm" variant="outline" onClick={() => setParking(true)} data-park>Park</Button>} />}
-        foot={live ? <Composer idea={idea} q={live} /> : made && (active || idea.cardsDone) ? <div className="chat-rest" data-chat-rest="made"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">Made into {made}: a question takes no response after that.</p></div> : active ? <div className="chat-rest" data-chat-rest="plain"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">This feature has no chat to respond to.</p></div> : <Rest idea={idea} drop={() => setDropping(true)} />}>
+        head={<Head label={`Feature · ${ideaNumber(idea.id)}`} title={idea.title} action={active && idea.from !== 'study' && <Button size="sm" variant="outline" onClick={() => setParking(true)} data-park>Park</Button>} />}
+        foot={parked && (live || isNote(idea)) ? <div className="chat-parked"><Rest idea={idea} drop={() => setDropping(true)} />{live ? <Composer idea={idea} q={live} /> : <NoteComposer idea={idea} />}</div> : live ? <Composer idea={idea} q={live} /> : active ? <div className="chat-rest" data-chat-rest="plain"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">This feature has no chat to respond to.</p></div> : <Rest idea={idea} drop={() => setDropping(true)} />}>
         {list => (
           <ThreadList listRef={list} messages={messages} itemClass={arrival}
             respond={live ? text => m.respond(live.id, text) : undefined}
-            acts={live ? actsOf(live, { task: (from, o) => void m.makeTask(live.id, from, o), study: (from, o) => void m.makeStudy(live.id, from, o), idea: (from, o) => void m.makeIdea(live.id, from, o) }) : undefined} makes={pickMark}
+            acts={acts} makes={pickMark}
             saveConcept={q ? m.saveConcept : undefined}
             line={e => <EventLine m={e} open={open} />} />
         )}
       </Frame>
-      {active && <ParkDialog idea={idea} open={parking} onClose={() => setParking(false)} />}
+      {active && idea.from !== 'study' && <ParkDialog idea={idea} open={parking} onClose={() => setParking(false)} />}
       {idea.state === 'parked' && <ParkDialog idea={idea} open={dropping} onClose={() => setDropping(false)} drop />}
     </>
   );

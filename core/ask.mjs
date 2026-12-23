@@ -29,6 +29,12 @@
 //
 // Each item is stamped `asked` (now, T179; a run item by addRun): `ringmaster answer` puts it on the metrics log with the answer's time.
 //
+// `rule: { doc, id, wording, card? }` (optional, T865): the answer changes a rule of a Knowledge document: `doc` its file's
+// name in <data>/knowledge/documents, `id` the rule's bold name, `wording` its new words. The question's end shows them
+// beside the words it has now. Only pressing an option that starts with Merge or Yes changes it: the rule then reads "Decided, not
+// live yet" until the card lands (the decide's branch, a card its title names, or `card`), and the merge writes the new
+// words in (core/knowledge-docs.mjs, the flow). The decide's id names a card open on the board (D-T900rule).
+//
 // `wake: true` (optional, T128) marks an item the PM waits on: when the doorbell acts on its answer itself (a routine
 // merge or answer), it rings the PM instead of only telling it in the next turn's digest. The same field works on a look
 // (`ringmaster looks add`) and on a run item.
@@ -53,7 +59,7 @@
 // A merge decide (with `branch`) whose words claim reviews passed ("two reviews passed") is read against the send-backs
 // logged for its branch (T239, finding 6): a warning when they claim more passes than the log allows, else the logged
 // rounds ("2 reviews: back, pass") to copy.
-import { DATA, LEDGER, PROJECT, QUEUE, STATE, WATCH, needProject, rel, tidyLooks } from "./paths.mjs";
+import { DATA, LEDGER, PROJECT, QUEUE, STATE, WATCH, needProject, projectPaths, rel, tidyLooks } from "./paths.mjs";
 import { offered, readAskerLines, readChoices, settle, standing } from "./choices.mjs";
 import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { addRun, fileLink, readJson, writeJson } from "./queue-lib.mjs";
@@ -65,6 +71,8 @@ import { logPm } from "./pm-log.mjs";
 import { checkPostingReview, commitsSince, prepareLook, saveLook } from "./looks.mjs";
 import { fullHead } from "./reviewed.mjs";
 import { headOf } from "./merge-heads.mjs";
+import { keepChange, ruleChange, ruleWords } from "./knowledge-docs.mjs";
+import { cardRevs } from "./board/actions.mjs";
 
 needProject();
 // T571 (b): `ringmaster ask --settled <id> "<why>"` marks a choice the PM offered in a reply (an Options block) settled
@@ -180,7 +188,7 @@ const INTERNAL = {
   bypass: "skip", hook: "the check that runs before each of my commands", guard: "the check that runs before each of my commands",
   worktree: "the member's copy of the code",
 };
-const shown = [item.title, item.q, item.rec, ...(Array.isArray(item.options) ? item.options : [item.options])]
+const shown = [item.title, item.q, item.rec, item.rule?.wording, ...(Array.isArray(item.options) ? item.options : [item.options])]
   .map(x => (typeof x === "string" ? x : x === undefined ? "" : JSON.stringify(x))).join("\n");
 const internal = Object.keys(INTERNAL).filter(w => new RegExp(`\\b${w.replace(/ /g, "\\s+")}\\b`, "i").test(shown));
 if (internal.length) {
@@ -235,6 +243,18 @@ if (item.branch !== undefined) {
   catch (e) { console.error(e.message); process.exit(1); }
   item.head = headOf(PROJECT, head) || head;
 }
+// T865: a rule's new wording, shown at the end of the question beside the words it has now
+let change;
+if (item.rule !== undefined) {
+  try {
+    const p = projectPaths(PROJECT), list = (f) => [].concat(readJson(f, []) ?? []);
+    change = ruleChange(p, item);
+    // the board sends a question's revision with its answer only for one whose id names an open card, and no rule changes without it
+    if (!cardRevs([item], { next: list(p.next), taken: list(p.taken), todo: list(p.todo) })[item.id]) throw new Error(`its id names no card open on the board, so no answer to it could change the rule: name it after one (D-${change.codes[0]}rule)`);
+    item.q = `${String(item.q).trimEnd()}\n\n${ruleWords(projectPaths(PROJECT), change)}`;
+    item.rule = { ...item.rule, wording: change.wording };
+  } catch (e) { console.error(`${item.id} not added: ${e.message}`); process.exit(1); }
+}
 const looks = String(`${item.title} ${item.q} ${item.rec ?? ""}`).match(/\bL\d{2,}\b/g);
 if (!item.link && looks) console.log(`Warning: ${item.id} names ${[...new Set(looks)].join(", ")} but has no "link": add the look's link so the designer can open it from the item.`);
 const q = readJson(QUEUE, null);
@@ -269,6 +289,9 @@ if (flags.look) {
   if (item.branch !== undefined) { const w = boardWarning(item); if (w) console.log(w); }
   writeJson(QUEUE, tidyLooks(withDecide));
 }
+// T865: the rule change is kept only once its question is up, so a refused one leaves nothing behind
+try { keepChange(projectPaths(PROJECT), item, change); }
+catch (e) { console.error(`${item.id} is on the queue, but its rule change wasn't kept (${e.message}): withdraw it and ask again`); process.exitCode = 1; }
 logPm(`Asked the designer ${item.id}: ${item.title}`, "waiting");
 console.log(`${item.id} added`);
 

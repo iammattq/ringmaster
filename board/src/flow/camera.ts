@@ -223,7 +223,8 @@ export function useCamera(phone: boolean, instant: boolean, height = layout(phon
   }
 
   // new chips and stations (a board push) start right
-  useLayoutEffect(hide);
+  // T878: under a stop in hand they stay as they are till it's set down, or each step of a drag would measure every chip
+  useLayoutEffect(() => { if (!svg.current?.querySelector('.stop[data-held]')) hide(); });
   useLayoutEffect(() => {
     // a window that changes size keeps the view, and the map in it
     const resized = () => {

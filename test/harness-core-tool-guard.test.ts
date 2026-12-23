@@ -74,9 +74,9 @@ describe("tool-guard", () => {
     expect(out).toContain("isn't watching this window");
     expect(hook(ask, {})).toBe("");
     expect(read(CORE + "/settings/pm-settings.json").hooks.PreToolUse.find((h: any) => JSON.stringify(h).includes("tool-guard.mjs")).matcher.split("|")).toContain("AskUserQuestion");
-    // members' guard: Bash, and the file tools for their briefs (T518); never AskUserQuestion (their questions go by
+    // members' guard: Bash, Monitor (its command is a shell's, T881), the file tools for their briefs (T518) and the reading tools for the feedback intake (T877); never AskUserQuestion (their questions go by
     // report.sh; their permission hook already takes any tool to the board)
-    expect(read(CORE + "/settings/team-settings.json").hooks.PreToolUse.find((h: any) => JSON.stringify(h).includes("tool-guard.mjs")).matcher).toBe("Bash|Write|Edit|MultiEdit|NotebookEdit");
+    expect(read(CORE + "/settings/team-settings.json").hooks.PreToolUse.find((h: any) => JSON.stringify(h).includes("tool-guard.mjs")).matcher).toBe("Bash|Monitor|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit");
   });
 
   it("refuses a member's write to a brief by any path, file tool or shell; reports, reading and the PM go through (T518)", () => {

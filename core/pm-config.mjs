@@ -256,7 +256,7 @@ export const shownRev = (card, decide) => `${cardDigest(card)}.${digest([String(
 
 /** A bell's lines; a missing bell is none, but one that can't be read, or a line that isn't JSON, throws: a withdrawn
  *  answer in it can't be ruled out, so a decide pick fails closed. */
-const bellLines = f => {
+export const bellLines = f => {
   let text;
   try { text = fs.readFileSync(f, "utf8"); } catch (e) { if (e.code === "ENOENT") return []; throw new Error(`${f} can't be read (${e.code ?? e.message})`); }
   return text.split("\n").filter(l => l.trim()).map((l, i) => { try { return JSON.parse(l); } catch { throw new Error(`${f} line ${i + 1} isn't JSON`); } });

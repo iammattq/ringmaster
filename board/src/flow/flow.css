@@ -38,8 +38,13 @@ html:has(.rm-flow:not([hidden])) { overscroll-behavior:none }
 .flow-map .arrange-grid { pointer-events:none }
 .flow-map .arrange-grid pattern circle { fill:var(--muted); opacity:.35 }
 .flow-map .arrange-grid .refused { fill:none; stroke:var(--stop); stroke-width:2.5; stroke-dasharray:6 5 }
-.flow-map[data-arranging] .stop[data-station] { cursor:move }
-.flow-map[data-arranging] :is(.lanes,.pm-stop,.car,.line-reach) { cursor:grab }
+.flow-map[data-arranging] :is(.stop[data-station],.pm-stop) { cursor:move }
+.flow-map[data-arranging] :is(.lanes,.car,.line-reach) { cursor:grab }
+/* T878: the stop in hand is at the pointer, the rest of it where the grid has it (Arrange.tsx); let go, it eases there */
+.flow-map[data-arranging] .stop > :not(.lanes) { transition:translate 160ms var(--ease-out) }
+.flow-map[data-arranging] .stop > .chips { transition:translate 160ms var(--ease-out), opacity 200ms ease, visibility 0s }
+.flow-map[data-arranging] .stop[data-off] > .chips { transition:translate 160ms var(--ease-out), opacity 200ms ease, visibility 0s 200ms }
+.flow-map[data-arranging] .stop[data-held] > * { transition:none }
 /* a chip parked by its station is a hold on that station; the ones on the lanes are map to pan */
 .flow-map[data-arranging][data-level] :is(.ticket,.member) { cursor:inherit }
 /* the lines go with the station in hand, not after it */
@@ -135,6 +140,10 @@ html:has(.rm-flow:not([hidden])) { overscroll-behavior:none }
 .flow-map .lane { transition:d 200ms ease }
 .flow-map .lane[data-dense] { stroke-width:calc(5px * var(--thin,1)) }
 .flow-map .lanes[data-dense] .car { height:10px; y:-5px; stroke-width:2 }
+/* T878: the cards a short line has no lane for: a count on its last lane, as high as a chip, at every zoom */
+.flow-map .fold { cursor:pointer }
+.flow-map .fold rect { fill:var(--ground); stroke:currentColor; stroke-width:1.2 }
+.rm-flow .flow-map .stop .fold text { font-size:8.75px; letter-spacing:0 }
 /* the cards past a station's lanes, counted beside them */
 .rm-flow .flow-map .stop .more { fill:var(--muted); font-size:8.75px; font-weight:400; letter-spacing:0; opacity:var(--items,0) }
 /* who has a card, over its chip: from about 1.5 times the full map's zoom, never on the full map */
@@ -147,7 +156,7 @@ html:has(.rm-flow:not([hidden])) { overscroll-behavior:none }
 .flow-map .member { pointer-events:none }
 .flow-map[data-level="2"] .member { pointer-events:auto; cursor:pointer }
 .rm-flow .flow-map .ticket .who > text { fill:var(--muted); font-size:5.25px; font-weight:400; letter-spacing:0 }
-@media (prefers-reduced-motion:reduce) { .flow-map .lane, .flow-map .lane-chip, .flow-map .lane-chip[data-off] { transition:none } }
+@media (prefers-reduced-motion:reduce) { .flow-map .lane, .flow-map .lane-chip, .flow-map .lane-chip[data-off], .flow-map[data-arranging] .stop > :not(.lanes), .flow-map[data-arranging] .stop[data-off] > .chips { transition:none } }
 /* T833: a card on its way between stations is its own chip, over the stations and never a click. On the full map, where
    chips at rest are cars, it is drawn larger and upright so its ID reads; zoomed in it is its chip at rest exactly. */
 .flow-map .flow-transfers .ticket { pointer-events:none }

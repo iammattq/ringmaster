@@ -20,6 +20,7 @@ import { poolSlots } from "./pool-slots.mjs";
 import { readInboxes } from "../tiers.mjs";
 import { poolWhy } from "./pool-why.mjs";
 import { ideasOf } from "./ideas.mjs";
+import { summaries } from "../idea-summary.mjs";
 import { readBoard } from "./normalize.mjs";
 import { liveSessions } from "../sessions.mjs";
 import { pmVitals } from "./pm.mjs";
@@ -339,7 +340,7 @@ export function readState(root, { readOnly = false } = {}) {
   const waiting = waitsOf(work.people, { inbox: lines, watch, codes, open, parked: parkedItems(queue, answers, readJson(stateFor(p.name) + "/parked-answers.json", {})), stacks: stacksFor(stackedBranches(root), watch, codes) });
   const silences = Object.fromEntries(Object.entries(readRepeat(p.name)?.silences ?? {}).filter(([, t]) => t > Date.now()).map(([k, t]) => [k, new Date(t).toISOString()]));
   const questions = questionsFor(p), studies = studiesOf(p, queue.look);
-  const ideas = withIdeaNotes(p, ideasOf({ questions, todo, next, taken, unqueued: readJson(`${p.data}/unqueued.json`, []), ...studies, queue, answers, progress, completed, releases, marks: readJson(`${p.data}/ideas.json`, {}) }));
+  const ideas = withIdeaNotes(p, ideasOf({ questions, todo, next, taken, unqueued: readJson(`${p.data}/unqueued.json`, []), ...studies, queue, answers, progress, completed, releases, marks: readJson(`${p.data}/ideas.json`, {}), summaries: summaries(p) }));
   const workers = workersFor(progress, sessions, watch, code => readJson(`${stateFor(p.name)}/codex/activity/${code}.json`, null));
   const slots = poolSlots(p, pool, { sessions, progress, inReview: ideas.inReview, people: work.people, inbox: lines, watch, open, waiting, workers });
   const pm = pmVitals(p), pmConfig = pmConfigOf(p.data, machine());

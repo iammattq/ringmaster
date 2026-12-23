@@ -1,18 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import { Button } from '@levain/ui-react';
 import type { BoardState } from '../../../core/types';
-import { cardAt, chipOf, LaneChip, named, Train, Transfers, WaitLines } from './Trains';
+import { cardAt, chipOf, Fold, LaneChip, named, Train, Transfers, WaitLines } from './Trains';
 import { Arranged, Grid, reason, useArrange } from './Arrange';
 import { DEMO } from '../api';
 import { SignalLine, historySignals } from './Signal';
 import { useCamera } from './camera';
-import { carry, chipsOf, codeOf, elapsed, landingCaption, stations, versionsOf, type Card, type Feed, type Tag } from './model';
+import { carry, chipsOf, codeOf, elapsed, landingCaption, seated, stations, versionsOf, type Card, type Feed, type Tag } from './model';
 import { DeployActions, GREEN } from '../Release';
 import { releaseLine } from '../release-lists';
 import { kanbanCardOf, pillOf } from '../ly1/shape/Kanban';
 import { useShapeContext } from '../ly1/shape/context';
 import { day } from '../time';
-import { bend, branch, chipSpots, lane, layout, maxLanes, morePlace, returnsPlace, rounded, type Which } from './layout';
+import { bend, branch, chipSpots, lane, layout, morePlace, returnsPlace, rounded, type Which } from './layout';
 import { Notes } from './Notes';
 import { CardsContext, Peek, Pinned, useCards } from './Peek';
 import { PmStop, type FlowPm } from './PmStop';
@@ -92,11 +92,13 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
   // T846: the computer's map is the one arranged in this browser, if there is one
   const box = useRef<HTMLDivElement>(null), arranging = useArrange(box, phone, visible), { height } = arranging;
   const map: Which = arranging.map ?? phone, { width, tracks, fans, stops: positions } = layout(map);
-  const builds = stops[1].cards;
-  // T815: Review, PR checks and Landing CI fan out as Building does, a lane per card
-  const lanes = stops.map((s, i) => i >= 2 && i <= 4 ? s.cards.slice(0, maxLanes(phone)) : []);
-  const returns = builds.filter(c => c.history?.backs.length);
-  const dense = builds.length > 6;
+  // T815: Review, PR checks and Landing CI fan out as Building does, a lane per card; T878: on a short line the last can be a count
+  const seats = stops.map((s, i) => i >= 1 && i <= 4 ? seated(map, i, s.cards) : { cards: [], folded: [], count: 0 }), lanes = seats.map((s, i) => i > 1 ? s.count : 0);
+  const builds = seats[1].cards, building = seats[1].count, returns = stops[1].cards.filter(c => c.history?.backs.length);
+  const packed = (i: number, n: number) => n > 6 || (i === 1 ? branch(map, 0, n) : lane(map, i, 0, n)).inline, dense = packed(1, building);
+  /** The builds that were in the count: one that has a lane again is at its place, it doesn't set out from Building. */
+  const folded = useRef(new Set<string>());
+  useEffect(() => { folded.current = new Set(seats[1].folded.map(c => c.id)); });
   const { svg, still, level, zoom, home, nudge, tapped, grab } = useCamera(phone, instant, height);
   // T823: the station whose details are open, and the side of the map they sit on: the one its station isn't
   const [panel, setPanel] = useState<{ station: number; left: boolean }>();
@@ -120,13 +122,16 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
   useEffect(() => { if (pinned && !pin) unpin(); }, [pinned, pin, unpin]);
   const seat = stops.find(s => s.cards.some(c => c.id === pin));
   const place = seat ? [stops.indexOf(seat), seat.cards.findIndex(c => c.id === pin), seat.cards.length].join() : '';
+  /** A station's count of the cards its lanes have no room for. */
+  const fold = (i: number) => !!seats[i].folded.length && <Fold cards={seats[i].folded} all={!seats[i].cards.length} tone={i === 1 ? 'good' : stops[i].rest}
+    station={i} index={seats[i].count - 1} count={seats[i].count} phone={phone} />;
   /** T827: a tap on a card's car or chip, or near it, holds the card open at every zoom, before the station or the line under
    *  it; a chip, its details and a station's own circle and name keep theirs. The click that ends a drag or a pinch is no
    *  tap: on a station, a chip or the PM's stop. T846: nor is any while the stations are being arranged. */
   function tap(e: MouseEvent) {
     if (!tapped() || arranging.on) return e.stopPropagation();
     const on = e.target as Element;
-    if (on.closest('[data-chip], .member') || on.closest('.stop') && !on.closest('.lanes')) return;
+    if (on.closest('[data-chip], .member, .fold') || on.closest('.stop') && !on.closest('.lanes')) return;
     const id = cardAt(svg.current!, e.clientX, e.clientY);
     if (id && cards.show(id, e.nativeEvent)) e.stopPropagation();
   }
@@ -180,18 +185,19 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
         <g>
           {arranging.on && <Grid height={height} no={arranging.no} radius={radius} />}
           {/* T827: a tap on a station's lines, between its cards, opens the station: unseen, wide enough for a finger, under everything */}
-          {[1, 2, 3, 4].map(i => (i > 1 ? lanes[i].length ? lanes[i].map((_,j) => lane(map,i,j,lanes[i].length).d) : [rounded(tracks[i]!, bend(map))]
-            : (builds.length ? builds : [0]).map((_,j) => branch(map,j,builds.length || 1).d)).map((d,j) =>
+          {[1, 2, 3, 4].map(i => (i > 1 ? lanes[i] ? Array.from({ length: lanes[i] }, (_,j) => lane(map,i,j,lanes[i]).d) : [rounded(tracks[i]!, bend(map))]
+            : Array.from({ length: building || 1 }, (_,j) => branch(map,j,building || 1).d)).map((d,j) =>
               <path key={i + '-' + j} className="line-reach" data-line={i} d={d} onClick={() => select(i)} />))}
-          {tracks.map((points,i) => points && !lanes[i].length && <path key={i} className="rail" d={rounded(points, bend(map))}
+          {tracks.map((points,i) => points && !lanes[i] && <path key={i} className="rail" d={rounded(points, bend(map))}
             strokeDasharray={i === 7 ? '1 17' : undefined} data-tone={stops[i === 7 ? 8 : i === 2 ? 3 : i].tone} />)}
-          {lanes.map((cards,i) => cards.map((card,j) => <path key={'lane-'+card.id} className="rail lane" data-lane={i}
-            data-dense={cards.length > 6 || undefined} data-tone={card.failed ? 'stop' : stops[i].rest} d={lane(map,i,j,cards.length).d} />))}
-          {!builds.length && <path className="rail" data-tone="idle" d={branch(map,0,1).d} />}
-          {builds.map((card,index) => <path key={'rail-'+card.id} className="rail branch" data-tone={card.failed ? 'stop' : 'good'} d={branch(map,index,builds.length).d} />)}
+          {seats.map(({ cards, folded, count: n },i) => i > 1 && [...cards, ...folded.length ? [undefined] : []].map((card,j) => <path key={'lane-'+(card?.id ?? i)} className="rail lane" data-lane={i}
+            data-dense={packed(i,n) || undefined} data-tone={(card ? card.failed : folded.some(c => c.failed)) ? 'stop' : stops[i].rest} d={lane(map,i,j,n).d} />))}
+          {!building && <path className="rail" data-tone="idle" d={branch(map,0,1).d} />}
+          {builds.map((card,index) => <path key={'rail-'+card.id} className="rail branch" data-tone={card.failed ? 'stop' : 'good'} d={branch(map,index,building).d} />)}
+          {!!seats[1].folded.length && <path className="rail branch" data-tone={seats[1].folded.some(c => c.failed) ? 'stop' : 'good'} d={branch(map,building-1,building).d} />}
           <WaitLines stops={stops} phone={phone} visible={visible} />
           {builds.map((card,index) => <Train key={card.id} card={card} phone={phone} index={index}
-            count={builds.length} instant={instant} ready={!!feed || offline || DEMO} peek={peek} opens={opens} />)}
+            count={building} instant={instant || arranging.on} placed={folded.current.has(card.id)} arranging={arranging.on} ready={!!feed || offline || DEMO} peek={peek} opens={opens} />)}
           {stops.map(({ name, cards, tone, caption: word, count }, i) => {
             const [x,y,lx,ly,anchor] = positions[i];
             const prod = i === 8, caption = prod && inProd || word;
@@ -214,10 +220,12 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
                 <text className="caption" y={phone ? 18 : 24}>{i === 4 && caption.startsWith('Running') && visible
                   ? <TimeLeft round={state.landingProgress} queued={cards.length} /> : caption}</text>
               </g>
-              {!!lanes[i].length && <g className="lanes" data-dense={lanes[i].length > 6 || undefined}>{lanes[i].map((c,j) =>
-                <LaneChip key={c.id} card={c} tone={c.failed ? 'stop' : stops[i].rest} phone={phone} station={i} index={j} count={lanes[i].length} instant={instant} peek={peek} opens={opens} />)}
-                {cards.length > lanes[i].length && <text className="more" textAnchor={fans[i]!.upright ? 'start' : 'middle'} dy=".35em"
-                  transform={`translate(${morePlace(map,i)})`}>+{cards.length - lanes[i].length} more</text>}</g>}
+              {i === 1 && !!seats[1].folded.length && <g className="lanes">{fold(1)}</g>}
+              {!!lanes[i] && <g className="lanes" data-dense={packed(i,lanes[i]) || undefined}>{seats[i].cards.map((c,j) =>
+                <LaneChip key={c.id} card={c} tone={c.failed ? 'stop' : stops[i].rest} phone={phone} station={i} index={j} count={lanes[i]} instant={instant || arranging.on} peek={peek} opens={opens} />)}
+                {fold(i)}
+                {!seats[i].folded.length && cards.length > lanes[i] && <text className="more" textAnchor={fans[i]!.upright ? 'start' : 'middle'} dy=".35em"
+                  transform={`translate(${morePlace(map,i)})`}>+{cards.length - lanes[i]} more</text>}</g>}
               {/* T802: fades once it's off the visible map (camera.ts cull) */}
               <g className="chips">{spots.map(([cx,cy],j) => { const c = chips[j];
                 return <Peek key={c.id} id={c.id} reason={c.reason} on={peek} placement="bottom">
@@ -241,7 +249,7 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
       {/* T842: no landing notice here: Landing CI's details have the whole line */}
       {offline && <p className="flow-corner" role="status">History unavailable</p>}
       {!phone && <div className="flow-arrange">
-        {arranging.on && <span role="status" data-refused={!!arranging.no || undefined}>{arranging.no ? reason(arranging.no.why, stops.map(s => s.name)) : 'Drag a station to move it'}</span>}
+        {arranging.on && <span role="status" data-refused={!!arranging.no || undefined}>{arranging.no ? reason(arranging.no.why, [...stops.map(s => s.name), 'PM']) : 'Drag a station to move it'}</span>}
         {arranging.on && <button type="button" disabled={!arranging.moved} onClick={arranging.reset}>Reset</button>}
         <button type="button" aria-pressed={arranging.on} onClick={() => { setPanel(undefined); arranging.setOn(!arranging.on); }}>Arrange</button>
       </div>}

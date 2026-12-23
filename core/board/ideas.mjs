@@ -17,15 +17,19 @@
 //
 // Park, Drop and Pick up (core/board/actions.mjs idea-park, idea-pickup) are kept apart in <data>/ideas.json (`marks`,
 // by idea id), so questions.json, todo.json and the studies files stay as today's board reads them:
-//   { parked?: { at, reason }, dropped?: { at, reason }, pickedUp?: at, seed?: { at, text }, cards?: Todo[] }
+//   { parked?: { at, reason }, dropped?: { at, reason }, pickedUp?: at, seed?: { at, text }, cards?: Todo[], kept?: [] }
 // Parked wins over what the source says; dropped makes it Done with its reason; Pick up clears both. `cards`: the
 // queued cards that left Queued with it (whole, as next.json had them), offered back once it is picked up. `seed`:
-// what its next fresh model session starts from (its concept and conclusion).
+// what its next fresh model session starts from (its summary, concept and conclusion). `kept`: the chat's lines the
+// designer kept (T864, idea-extras.mjs).
+//
+// A summary (T864, `summaries`: <data>/idea-summaries.json, core/idea-summary.mjs) shows as the idea's `summary`.
 //
 // A look or decide belongs to an idea when it names the idea's Q ("D-Q715colour", decided.md's rule for an item's id, or
 // the Q in its title) or one of its cards: an open one marks the idea as needing the designer, `itemIdea` maps it to the
 // idea (the idea chip on Your work's items), and its event stays on the idea once the item is cleared from the queue,
 // read from the decisions decided.md keeps (`completed.decisions`).
+import { keptOf } from "./idea-extras.mjs";
 import { byCode, finalCodes, namesCode } from "./progress.mjs";
 import { landingWaitWords } from "./holder.mjs";
 import { statusLine, span } from "./status-line.mjs";
@@ -80,7 +84,7 @@ const lastTurn = (q) => newest(...turns(q).flatMap(t => [t.at, t.answer?.at]));
 export function ideasOf(f, now = Date.now()) {
   // cards by their real codes (T575): a card taken under a sentence ("Sliders snap…", was T336) is T336, with its words
   const questions = f.questions ?? [], todo = f.todo ?? [], next = byCode(f.next), taken = byCode(f.taken);
-  const queue = f.queue ?? {}, answers = f.answers ?? {}, progress = f.progress ?? {}, marks = f.marks ?? {};
+  const queue = f.queue ?? {}, answers = f.answers ?? {}, progress = f.progress ?? {}, marks = f.marks ?? {}, summaries = f.summaries ?? {};
   const lines = f.completed?.lines ?? [], tags = f.completed?.releases ?? [];
   const stages = progress.stages ?? {};
   const state = { progress, next };
@@ -286,7 +290,8 @@ export function ideasOf(f, now = Date.now()) {
     const was = q.brainstorm
       ? (q.archived || q.closed ? { state: "done", ...(first(q.conclusion?.text) ? { reason: first(q.conclusion.text) } : {}) } : { state: "active" })
       : earlier.has(q) ? { state: "done", reason: "asked before questions were features" }
-        : q.archived && !(q.idea || q.task || q.study) ? { state: "done", reason: "archived" }
+        : q.closed ? { state: "done", ...(first(q.conclusion?.text) ? { reason: first(q.conclusion.text) } : {}) } // called decided (T858)
+          : q.archived && !(q.idea || q.task || q.study) ? { state: "done", reason: "archived" }
           : q.done ? { state: "done", reason: "done in Ask" } : { state: "active" };
     const { track: cardStages, you: cardYou, release } = cardTrack(cards);
     // a card's look or decide first, then one naming the idea itself
@@ -321,13 +326,20 @@ export function ideasOf(f, now = Date.now()) {
       // an item that names both the idea's Q and one of its cards is said once
     ].filter((e, i, all) => all.findIndex(x => x.text === e.text && x.at === e.at && x.open?.id === e.open?.id) === i));
     const shelved = m?.cards?.length ? m.cards.map(c => ({ id: c.id, text: c.text })) : undefined;
+    // T864: the asker's name for it and where it stands, from the last answer that gave a good pair
+    const said = turns(q).findLast(t => t.answer?.name && t.answer.stand)?.answer;
+    const sum = summaries[q.id]?.summary ? summaries[q.id] : null, kept = keptOf(m);
     ideas.push({
-      id: q.id, title: first(q.text), ...st, from: q.brainstorm ? "brainstorm" : "question",
+      id: q.id, title: first(q.text), ...(said ? { name: said.name, stand: said.stand } : {}), ...st, from: q.brainstorm ? "brainstorm" : "question",
       at: newest(q.at, ...turns(q).flatMap(t => [t.at, t.answer?.at]), ...reviews.flatMap(r => [r.at, r.answer?.at]), ...concepts.map(c => c.at), m?.parked?.at, m?.dropped?.at, m?.pickedUp, q.closed, q.archived),
       ...(st.state === "active" ? badgeOf({ you, running: reviews.some(r => r.running && !r.answer), track, cards, reopened, release }) : {}),
       // T633: the PM's last answer in its chat not opened since (`read`, cleared by the designer's next response)
       ...(st.state === "active" && turns(q).at(-1).answer && !q.read ? { unread: true } : {}),
+      // T858: the To do note it was picked up from, so the note's open chat goes on as this one's
+      ...(m?.from ? { note: m.from } : {}),
       ...(doc ? { doc } : {}), ...(release ? { release } : {}),
+      ...(sum ? { summary: { at: sum.at, upTo: sum.upTo, text: sum.summary, decisions: sum.decisions ?? [], topics: sum.topics ?? [] } } : {}),
+      ...(kept.length ? { kept } : {}),
       cards, messages: n, track, events, ...(shelved ? { shelved } : {}),
     });
   }
