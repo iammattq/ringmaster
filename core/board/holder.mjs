@@ -12,9 +12,11 @@
 //             sent back by the landing round                         "PM · landing failed"          red past PM_LATE
 //   you       an unanswered look or decide names it                  "Waiting on you · look"
 //             its member asks the designer, or sits at a prompt      "Waiting on you · question"
-//   pm        its member asks the PM (its first 15 minutes)          "PM answering eng2"            red past 15 min
-//   member    its member is blocked                                  "eng2 blocked"                 red
-//             its session ended (stopped, or no longer alive)        "eng4 stopped · 3 h"           red (age from lastSeen)
+//   pm        its member asks the PM (its first 15 minutes)          "eng2 waiting on PM · which port · 5 min"   red past 15 min
+//   member    its member is blocked                                  "eng2 blocked · the PC is down · 12 min"    red
+//             the block is a usage limit (T902)                      "eng2 stopped · hit its usage limit"        red
+//             its session ended (stopped, or no longer alive) with nothing recorded, and it hasn't written since
+//                                                                    "eng4 stopped · reason unknown · 3 h"       red (age from lastSeen)
 //             building                                               "eng2 building · 12 min"       red while silent
 //                                                                    (the watchdog's silent alarm: no transcript,
 //                                                                    commit or edit for 15 min and no PC job)
@@ -26,6 +28,7 @@
 //                                                                    usual time (the median of the last PRs' runs)
 
 import { waitsWords } from "../landing-line.mjs";
+import { clause } from "./status-line.mjs";
 
 /** Past this many minutes the PM's hold on a card turns red. */
 export const PM_LATE = 20;
@@ -42,6 +45,8 @@ const FALLBACK = ["you", "question", "blocked"];
 /** The kind of a wait's item (waitsOf's `item`, "Decide:D-T5"; a decide with its look reads as the look): decide, run or look. */
 const itemKind = (wait) => { const k = String(wait.item ?? "").split(":")[0].toLowerCase(); return ["decide", "run", "look"].includes(k) ? k : "look"; };
 const shorten = (t, n = REASON_MAX) => { const s = String(t ?? "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s; };
+/** A question's or a block's first words (T902): its first clause, or its start when that says too little ("Yes"). */
+const few = (t) => { const c = clause(t); return shorten(c.length < 12 ? t : c); };
 const ms = (at) => { const t = Date.parse(at ?? ""); return Number.isFinite(t) ? t : null; };
 const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
@@ -59,6 +64,18 @@ export function landingWaitWords(w) {
     parts.push("main conflict" + (w.files?.length ? ` · ${w.files.join(", ")}` : ""));
   }
   return parts.join(" · ");
+}
+
+/** Whether a block is its run hitting a usage limit (T902): only the harness's own lines (core/codex-member.mjs), its refused
+ *  start or a run that ended on Codex's error. A member's own blocker, or its answer quoted after the exit, can name a limit too. */
+export const limitHit = (text) => /^Codex reports its [^.]*? limit is used up\b|\brun (?:then )?ended (?:without done|badly) \(exit [^)]*?(?:hit your usage limit|usage limit reached)/i.test(String(text ?? ""));
+/** What a stopped member's line says of a usage limit, and of a stop with nothing recorded. */
+export const LIMIT = "hit its usage limit", UNKNOWN = "reason unknown";
+/** Whether a member's session has ended (T902): the watchdog's snapshot of `at` says so, and the member's inbox has no line
+ *  since. The snapshot is up to five minutes old, and a worker resumed by an answer is at work again before the next. */
+export function ended(w, line, at) {
+  if (w?.state !== "stopped" && w?.alive !== false) return false;
+  return !(ms(line?.at) > (ms(at) ?? Infinity));
 }
 
 /** When a PR's checks started at its head: its suite's start there, else its opening. */
@@ -88,13 +105,15 @@ export function usualChecksMin(prs) {
  *   pr?: object | null,
  *   usualChecks?: number | null,
  *   fallback?: boolean,
+ *   seen?: string,
  * }} f   `stage`, `fact`: progression's (progress.mjs); `started`: when the card was taken; `wait`: its member's wait
  *        (waiting.mjs); `w`: its member in watch.json; `line`: its member's latest inbox line; `landing`, `held`: the
  *        landing queue's state and queue; `pr`: the open PR carrying the code; `usualChecks`: usualChecksMin; `fallback`:
- *        its member builds nothing and this is the card its question, prompt or block shows on (holdersFor picks it)
+ *        its member builds nothing and this is the card its question, prompt or block shows on (holdersFor picks it);
+ *        `seen`: when watch.json was written
  * @returns {{ kind: string, who: string, lead: string, at?: string, of?: number, late?: number, red?: true } | null}
  */
-export function holderOf(code, { stage = null, fact = null, started, wait = null, w = null, line = null, landing = null, held = [], pr = null, usualChecks = null, fallback = false } = {}) {
+export function holderOf(code, { stage = null, fact = null, started, wait = null, w = null, line = null, landing = null, held = [], pr = null, usualChecks = null, fallback = false, seen } = {}) {
   const s = stage?.stage;
   if (!s || s === "queued" || s === "briefed" || s === "merged") return null;
   // progression's `who` is the bare name already; a session outside the pool's is several words (T852)
@@ -120,17 +139,17 @@ export function holderOf(code, { stage = null, fact = null, started, wait = null
   // the designer; a member's question, prompt or block before its card's look or decide (T594: the card's amber line
   // already names the look, so the holder's line carries the member's wait, not a second "look")
   if (mine?.kind === "you" || (mine?.kind === "question" && mine.to === "you")) return out("you", "you", `Waiting on you · ${mine.kind === "question" ? "question" : mine.id ? itemKind(mine) : "permission"}`, mine.at);
-  if (mine && s !== "building" && who) {
-    if (mine.kind === "question") return out("pm", "PM", `PM answering ${who}`, mine.at, { late: MEMBER_LATE });
-    if (mine.kind === "blocked") return out("member", who, `${who} blocked`, mine.at, { red: true });
+  // what its member asks the PM or is blocked on, in a few words (T902)
+  if (mine && who) {
+    const why = few(mine.text), says = why && ` · ${why}`;
+    if (mine.kind === "question") return out("pm", "PM", `${who} waiting on PM${says}`, mine.at, { late: MEMBER_LATE });
+    if (mine.kind === "blocked") return out("member", who, limitHit(mine.text) ? `${who} stopped · ${LIMIT}` : `${who} blocked${says}`, mine.at, { red: true });
   }
   if (s === "you") return out("you", "you", `Waiting on you · ${fact?.item?.kind === "decide" ? "decide" : "look"}`, fact?.item?.at);
   if (s === "building" && who) {
-    if (wait?.kind === "question") return out("pm", "PM", `PM answering ${who}`, wait.at, { late: MEMBER_LATE });
-    if (wait?.kind === "blocked") return out("member", who, `${who} blocked`, wait.at, { red: true });
-    // its session ended (stopped, or not alive) with the card still building: it says so, red (T540's eng4), its age
-    // from the session's end (its last sign of life, as the status line counts it; T574)
-    if (w?.state === "stopped" || w?.alive === false) return out("member", who, `${who} stopped`, (ms(w.lastSeen) !== null ? w.lastSeen : null) ?? stage.since ?? started, { red: true });
+    // its session ended (stopped, or not alive) with the card still building and nothing said why: it says so, red
+    // (T540's eng4), its age from the session's end (its last sign of life, as the status line counts it; T574)
+    if (ended(w, line, seen)) return out("member", who, `${who} stopped · ${UNKNOWN}`, (ms(w.lastSeen) !== null ? w.lastSeen : null) ?? stage.since ?? started, { red: true });
     const silent = w?.state === "silent" && !w.busy;
     return out("member", who, `${who} building`, stage.since ?? started, silent ? { red: true } : {});
   }
@@ -151,7 +170,7 @@ export function holderOf(code, { stage = null, fact = null, started, wait = null
 /**
  * Every started or in-review card's holder, by code.
  * @param {{ progress?: { stages?: Record<string, any>, facts?: Record<string, any>, started?: { id: string, at?: string }[] }, waiting?: Record<string, any>,
- *   watch?: { people?: Record<string, any> } | null, inbox?: Record<string, any>, landing?: any, held?: any[], prs?: Record<string, any> }} f
+ *   watch?: { at?: string, people?: Record<string, any> } | null, inbox?: Record<string, any>, landing?: any, held?: any[], prs?: Record<string, any> }} f
  *   `inbox`: each member's latest line, by name; `prs`: prs.json by branch
  */
 export function holdersFor({ progress = {}, waiting = {}, watch = null, inbox = {}, landing = null, held = [], prs = {} } = {}) {
@@ -177,7 +196,7 @@ export function holdersFor({ progress = {}, waiting = {}, watch = null, inbox = 
     const h = holderOf(code, {
       stage, fact: progress.facts?.[code], started: started.get(code), wait: who ? waiting?.[who] ?? null : null,
       w: who ? watch?.people?.[who] ?? null : null, line: who ? inbox?.[who] ?? null : null, landing, held, pr, usualChecks,
-      fallback: !!who && carrier[who] === code,
+      fallback: !!who && carrier[who] === code, seen: watch?.at,
     });
     if (h) out[code] = h;
   }

@@ -1,6 +1,5 @@
-// T364: the PM's tool guard runs what the PM meant instead of refusing it for form. A pipe from `ask`, `looks add`,
-// `withdraw` or `merge` into tail or head is cut off (Claude Code's PreToolUse `updatedInput`); a chain whose one gate is
-// its last command runs; what stays refused names the calls to send instead, one per call.
+// T364, T887: a line of the PM's whose form hides a refusal is refused with the calls to send instead, one per call, each
+// of which passes as sent; nothing is rewritten. A chain whose one gate is its last command runs.
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { fixInPlace, lineCommands } from "../core/tool-guard.mjs";
@@ -25,7 +24,7 @@ describe("lineCommands: a line's top-level commands as typed", () => {
   });
 });
 
-describe("a pipe into tail or head is cut off", () => {
+describe("a pipe into tail or head is refused with the command without it", () => {
   const cases: [string, string][] = [
     [`ringmaster ask "$(cat d.json)" 2>&1 | tail -3`, `ringmaster ask "$(cat d.json)" 2>&1`],
     [`ringmaster looks add '{"id":"L1"}' --capture x.png |& tail -n 2`, `ringmaster looks add '{"id":"L1"}' --capture x.png`],
@@ -35,11 +34,12 @@ describe("a pipe into tail or head is cut off", () => {
     [`cd /x && ringmaster merge feature/x D1 --feature 2>&1 | tail -20`, `cd /x && ringmaster merge feature/x D1 --feature 2>&1`],
     [`cat > /tmp/d.json <<'EOF'\n{"q":"x | tail; y"}\nEOF\nringmaster ask "$(cat /tmp/d.json)" 2>&1 | tail -2`, `cat > /tmp/d.json <<'EOF' &&\n{"q":"x | tail; y"}\nEOF\nringmaster ask "$(cat /tmp/d.json)" 2>&1`],
   ];
-  for (const [sent, ran] of cases) it(`runs: ${sent.split("\n").at(-1)}`, () => {
+  for (const [sent, ran] of cases) it(`names the call for: ${sent.split("\n").at(-1)}`, () => {
     const f = fixInPlace(sent);
-    expect(f.deny).toBeUndefined();
     expect(f.command).toBe(ran);
-    expect(f.note).toMatch(/without "\|/);
+    expect(f.deny).toMatch(/exit code is (tail|head)'s/);
+    expect(f.deny!.endsWith(`Send this call instead:\n\n${ran}`)).toBe(true);
+    expect(fixInPlace(ran)).toEqual({});
   });
   it("leaves help into head, and other commands, alone", () => {
     expect(fixInPlace(`ringmaster ask --help 2>&1 | head -20`)).toEqual({});
@@ -47,7 +47,7 @@ describe("a pipe into tail or head is cut off", () => {
     expect(fixInPlace(`ls | tail -2`)).toEqual({});
     expect(fixInPlace(`echo 'ringmaster ask x | tail'`)).toEqual({});
   });
-  it("still refuses one it can't cut: inside a $(…) or backquote, or through tee", () => {
+  it("refuses it inside a $(…) or backquote, or through tee, too", () => {
     expect(fixInPlace(`out=$(ringmaster ask '{"id":"D1"}' | tail -1)`).deny).toMatch(/exit code is tail's/);
     expect(fixInPlace("x=`ringmaster looks add l.json | head`; echo $x").deny).toMatch(/into head/);
     expect(fixInPlace(`ringmaster ask x | tee out.log | tail -2`).deny).toMatch(/Run it bare/);
@@ -122,7 +122,7 @@ describe("what stays refused names the calls to send", () => {
     expect(fixInPlace(`ringmaster ask "a; b" | tail -1`).command).toBe(`ringmaster ask "a; b"`);
     expect(fixInPlace(`cd /x && echo "a; b" && ringmaster merge feature/x D1`).deny).toMatch(/Call 1:\ncd \/x && echo "a; b"\n\nCall 2:\ncd \/x && ringmaster merge feature\/x D1$/);
   });
-  it("a gate inside a { …; } group or an if, for or while body is refused plainly", () => {
+  it("a gate inside a { …; } group or an if, for or while body is refused with its own call", () => {
     for (const c of [`{ cd /x; ringmaster merge feature/x D1; }`, `if true; then ringmaster ask d; fi`, `for i in 1 2; do ringmaster withdraw D$i x; done`, `while read l; do ringmaster ask "$l"; done < a.txt`])
       expect(fixInPlace(c).deny).toMatch(/in a call without a \{ …; \} group or an if, for, while or case body/);
     // the line is split at the loop's ; too, so a loop anywhere in the line refuses it: conservative
@@ -140,11 +140,11 @@ describe("what stays refused names the calls to send", () => {
 });
 
 describe("the hook", () => {
-  it("hands the PM's call back with the pipe cut off, and no decision, so auto mode still judges it", () => {
+  it("refuses a piped gate with the call to send, and rewrites nothing", () => {
     const out = hook(`cd /x && ringmaster ask '{"id":"D1"}' 2>&1 | tail -3`);
-    expect(out.permissionDecision).toBeUndefined();
-    expect(out.updatedInput).toEqual({ command: `cd /x && ringmaster ask '{"id":"D1"}' 2>&1`, description: "d" });
-    expect(out.additionalContext).toMatch(/ran this without "\| tail -3"/);
+    expect(out.permissionDecision).toBe("deny");
+    expect(out.updatedInput).toBeUndefined();
+    expect(out.permissionDecisionReason).toContain(`Send this call instead:\n\ncd /x && ringmaster ask '{"id":"D1"}' 2>&1`);
   });
   it("denies a chain it can't run, with the calls; a member's line is left alone", () => {
     const out = hook(`ringmaster withdraw D1 'x' && ringmaster merge feature/x L1`);

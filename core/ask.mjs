@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Puts a decide item on the designer's queue, after reading the ledger: it prints the three settled
-// decisions nearest the question, and adds the item only if it says why it isn't one of them, either
-// `supersedes: "D###"` (the designer is asked to change a settled answer) or `newBecause: "<one line>"`.
+// Puts a decide item on the designer's queue, after reading the ledger: it adds the item only if it says why no settled
+// decision answers it, either `supersedes: "D###"` (the designer is asked to change a settled answer) or
+// `newBecause: "<one line>"`; without one, it prints the three settled decisions nearest the question.
+// Everything wrong with an item (and with its --look) is said in one refusal (T887).
 //
 //   ringmaster ask '{"id":"D203","feature":"Mixer","title":"…","q":"…","rec":"…","options":["A","B"],"newBecause":"…"}'
 //
@@ -68,11 +69,11 @@ import { MERGE_AS_IS } from "./review-gate.mjs";
 import { AREAS, AREA_QUOTED, sendBacks } from "./metrics-events.mjs";
 import { stackRefusal } from "./stack.mjs";
 import { logPm } from "./pm-log.mjs";
-import { checkPostingReview, commitsSince, prepareLook, saveLook } from "./looks.mjs";
+import { inferArea } from "./fix-area.mjs";
+import { Refused, checkPostingReview, collector, commitsSince, prepareLook, saveLook } from "./looks.mjs";
 import { fullHead } from "./reviewed.mjs";
 import { headOf } from "./merge-heads.mjs";
 import { keepChange, ruleChange, ruleWords } from "./knowledge-docs.mjs";
-import { cardRevs } from "./board/actions.mjs";
 
 needProject();
 // T571 (b): `ringmaster ask --settled <id> "<why>"` marks a choice the PM offered in a reply (an Options block) settled
@@ -131,39 +132,44 @@ function scratchPath(command) {
   }
   return "";
 }
+// T887: every problem is collected, then all are said in one refusal
+const { problems, attempt } = collector(), bad = (why) => { problems.push(why); };
+const refuseAll = () => { if (problems.length) { console.error(new Refused(problems).message); process.exit(1); } };
 const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
 if (item?.kind === "run") {
   if (flags.look) { console.error("a run item has no look: --look goes with a decide"); process.exit(2); }
   const { kind, ...run } = item;
-  for (const k of ["id", "title", "what"]) if (!String(run[k] ?? "").trim()) { console.error(`a run item needs ${k}`); process.exit(1); }
+  for (const k of ["id", "title", "what"]) if (!String(run[k] ?? "").trim()) bad(`a run item needs ${k}`);
   // T239 (PM review v0.16.0, finding 2): what is already installed or set up, and how a member checked the step works
-  if (typeof run.checked !== "string" || !run.checked.trim()) { console.error(`${run.id} not added: a run item needs "checked": one line saying what is already installed or set up, and how the step was checked to work (a member ran it, or its first part). Two sign-in items cost the designer two rounds: one didn't say gemini was installed, the other couldn't work`); process.exit(1); }
-  run.checked = run.checked.trim().replace(/\s+/g, " ");
+  if (typeof run.checked !== "string" || !run.checked.trim()) bad(`${run.id} not added: a run item needs "checked": one line saying what is already installed or set up, and how the step was checked to work (a member ran it, or its first part). Two sign-in items cost the designer two rounds: one didn't say gemini was installed, the other couldn't work`);
+  run.checked = String(run.checked ?? "").trim().replace(/\s+/g, " ");
   run.what = `${String(run.what).trimEnd()} Checked: ${run.checked}`;
   if (run.commands === undefined) run.commands = [];
-  if (!Array.isArray(run.commands) || run.commands.some(c => typeof c !== "string" || !c.trim())) { console.error("a run item's commands are a list of command lines"); process.exit(1); }
+  if (!Array.isArray(run.commands) || run.commands.some(c => typeof c !== "string" || !c.trim())) bad("a run item's commands are a list of command lines");
   // T434: an optional check run on Done, and no step only the laptop's own session folders can take
-  if (run.verify !== undefined && (typeof run.verify !== "string" || !run.verify.trim() || /\n/.test(run.verify.trim()))) { console.error(`${run.id} not added: "verify" is one shell command line, run in the project folder when the designer answers Done; exit 0 means the step happened`); process.exit(1); }
-  if (run.verify !== undefined) run.verify = run.verify.trim();
-  if (run.notCheckable !== undefined && (typeof run.notCheckable !== "string" || !run.notCheckable.trim())) { console.error(`${run.id} not added: "notCheckable" is one line saying why the step can't be checked`); process.exit(1); }
-  const scratch = run.notCheckable === undefined ? run.commands.map(scratchPath).find(Boolean) : "";
-  if (scratch) { console.error(`${run.id} not added: its commands name ${scratch}, a session's scratch folder on the laptop. The designer may be remote and can't reach it, and the folder is cleared without notice. Move what it needs into the project (or publish it yourself), or add "notCheckable": "<why>" if the designer is at the laptop and the step is theirs alone`); process.exit(1); }
+  if (run.verify !== undefined && (typeof run.verify !== "string" || !run.verify.trim() || /\n/.test(run.verify.trim()))) bad(`${run.id} not added: "verify" is one shell command line, run in the project folder when the designer answers Done; exit 0 means the step happened`);
+  if (typeof run.verify === "string") run.verify = run.verify.trim();
+  if (run.notCheckable !== undefined && (typeof run.notCheckable !== "string" || !run.notCheckable.trim())) bad(`${run.id} not added: "notCheckable" is one line saying why the step can't be checked`);
+  const commands = Array.isArray(run.commands) ? run.commands.filter(c => typeof c === "string") : [];
+  const scratch = run.notCheckable === undefined ? commands.map(scratchPath).find(Boolean) : "";
+  if (scratch) bad(`${run.id} not added: its commands name ${scratch}, a session's scratch folder on the laptop. The designer may be remote and can't reach it, and the folder is cleared without notice. Move what it needs into the project (or publish it yourself), or add "notCheckable": "<why>" if the designer is at the laptop and the step is theirs alone`);
   // Only a word or phrase tight against both brackets. Skip <<EOF and < file > out.
   if (run.notCheckable === undefined) {
-    for (const command of run.commands) {
+    for (const command of commands) {
       // A tag in quoted prose can be literal. A whole quoted argument can still be a blank.
       const text = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, quoted =>
         /^<[a-z]+>$/i.test(quoted.slice(1, -1).trim()) ? quoted : quoted.replace(/(?<=[\s'"])<[a-z]+>(?=[\s'"])/gi, " "));
       const blank = text.match(/(?<!<)<[a-z]+(?:[ -]+[a-z]+)*>/i)?.[0];
-      if (blank) { console.error(`${run.id} not added: fill in ${blank} in the command or put the question in "what"`); process.exit(1); }
+      if (blank) bad(`${run.id} not added: fill in ${blank} in the command or put the question in "what"`);
     }
   }
   const q = readJson(QUEUE, null);
   if (!q) { console.error(`can't read ${QUEUE}`); process.exit(1); }
-  if (onQueue(q, run.id)) { console.error(`${run.id} is already on the queue`); process.exit(1); }
+  if (onQueue(q, run.id)) bad(`${run.id} is already on the queue`);
   // T286 (PM review v0.20.0, finding 4): not an item the board's own alarms (watch.json) already show; matched on topic
   const dup = repeatsAlarm(run, readJson(WATCH, {}).runs ?? []);
-  if (dup) { console.error(`${run.id} not added: the board already shows this as ${dup.id} ("${dup.title}"), the watchdog's own alarm, and clears it by itself. Don't post it again`); process.exit(1); }
+  if (dup) bad(`${run.id} not added: the board already shows this as ${dup.id} ("${dup.title}"), the watchdog's own alarm, and clears it by itself. Don't post it again`);
+  refuseAll();
   if (!addRun(QUEUE, run)) { console.error(`${run.id} not added`); process.exit(1); }
   logPm(`Asked the designer to run ${run.id}: ${run.title}`, "waiting");
   console.log(`${run.id} added (run)`);
@@ -172,13 +178,13 @@ if (item?.kind === "run") {
 // kind: "run", or a decide's: left out or "decide", or its done line's kind (T163)
 if (item?.kind !== undefined && item.kind !== "decide" && !KINDS.includes(item.kind)) { console.error(`kind is "run", "fix", "feature" or "breaking" (a decide's done line), or left out (a decide), not ${JSON.stringify(item.kind)}`); process.exit(2); }
 if (item.kind === "decide") delete item.kind;
-for (const k of ["id", "title", "q"]) if (!item[k]) { console.error(`a decide item needs ${k}`); process.exit(1); }
+for (const k of ["id", "title", "q"]) if (!item[k]) bad(`a decide item needs ${k}`);
 // T286 (PM review v0.20.0, finding 5: "Mac 5?", "Mac groundwork 2?"): a title that is only a code name, a word or two
 // and a bare number once its task codes, decision ids and a leading "Merge"/"Merge:" are gone. A short title with no
 // number ("Split order", "Merge: notifications (T59)") names the work and passes (review 1).
-const bareTitle = String(item.title).replace(/^\s*merge\b\s*[:,-]?/i, "").replace(/\b(?:D-[\w-]+|[A-Z]{1,4}\d+[a-z]?)\b/g, " ");
+const bareTitle = String(item.title ?? "").replace(/^\s*merge\b\s*[:,-]?/i, "").replace(/\b(?:D-[\w-]+|[A-Z]{1,4}\d+[a-z]?)\b/g, " ");
 const titleWords = bareTitle.match(/\p{L}[\p{L}'’-]*/gu) ?? [];
-if (titleWords.length < 3 && /(?<![\p{L}\d.])\d+(?![\p{L}\d])/u.test(bareTitle)) { console.error(`${item.id} not added: its title, "${item.title}", is a code name ("${bareTitle.replace(/[\s?:()·,]+/g, " ").trim()}") once its codes and "Merge" are gone. The designer reads the title first: say what the work is or does ("Merge: the Mac build signs in offline (T290)")`); process.exit(1); }
+if (titleWords.length < 3 && /(?<![\p{L}\d.])\d+(?![\p{L}\d])/u.test(bareTitle)) bad(`${item.id} not added: its title, "${item.title}", is a code name ("${bareTitle.replace(/[\s?:()·,]+/g, " ").trim()}") once its codes and "Merge" are gone. The designer reads the title first: say what the work is or does ("Merge: the Mac build signs in offline (T290)")`);
 // T223: the team's own words, refused in what the designer reads (whole words, any case)
 // T239 (PM review v0.16.0, finding 3): "trust bypassed" in a rec; the rest are the same kind of word
 // T596: each with a word to say instead, named in the refusal
@@ -194,8 +200,7 @@ const shown = [item.title, item.q, item.rec, item.rule?.wording, ...(Array.isArr
 const internal = Object.keys(INTERNAL).filter(w => new RegExp(`\\b${w.replace(/ /g, "\\s+")}\\b`, "i").test(shown));
 if (internal.length) {
   const said = internal.map(w => `"${w}"`), list = said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said.at(-1)}` : said[0];
-  console.error(`${item.id} not added: it says ${list}, the team's own ${internal.length > 1 ? "words" : "word"}, which the designer doesn't know. Put ${internal.length > 1 ? "them" : "it"} in plain words (what the work is or does) in the title, q, options and rec: ${internal.map(w => `for "${w}", say "${INTERNAL[w]}"`).join("; ")}.`);
-  process.exit(1);
+  bad(`${item.id} not added: it says ${list}, the team's own ${internal.length > 1 ? "words" : "word"}, which the designer doesn't know. Put ${internal.length > 1 ? "them" : "it"} in plain words (what the work is or does) in the title, q, options and rec: ${internal.map(w => `for "${w}", say "${INTERNAL[w]}"`).join("; ")}.`);
 }
 // T245 (PM review v0.17.0, finding 1: "at most $75" read as the price): a "$" limit never stands alone in what the designer reads.
 // Each part on its own (review 1): the title with the q (read together), the rec, and each option, so an expected figure in
@@ -203,39 +208,41 @@ if (internal.length) {
 const asText = (x) => (typeof x === "string" ? x : x === undefined ? "" : JSON.stringify(x));
 const money = [`${asText(item.title)}\n${asText(item.q)}`, asText(item.rec), ...(Array.isArray(item.options) ? item.options : [item.options]).map(asText)]
   .map(moneyLimitAlone).find(Boolean);
-if (money) { console.error(`${item.id} not added: it says "${money}", a limit, with no expected cost. Add the expected spend from real runs of the same kind, named as an estimate ("about $N" or "expected $N"), and name the limit as a limit.`); process.exit(1); }
+if (money) bad(`${item.id} not added: it says "${money}", a limit, with no expected cost. Add the expected spend from real runs of the same kind, named as an estimate ("about $N" or "expected $N"), and name the limit as a limit.`);
 // T764 (one project's D-T648-merge): a decide that reads as a merge goes up with its branch, or its Merge press can't merge.
 // A legitimate branchless one (a stacked branch's plan decide, a hand merge) says why in "noBranch", kept on the item.
 // A review send-back's own "Merge as is, gaps listed" (sendBack, review-gate.mjs) puts it up for merge later: it merges
 // nothing itself, so that one option is left alone; its title and other options are still read.
 const refusal = mergeAskRefusal(item);
-if (refusal) { console.error(refusal); process.exit(1); }
-if (item.branch !== undefined && item.kind === undefined) { console.error(`${item.id} not added: a merge decide (with "branch") needs "kind": "fix", "feature" or "breaking", the kind of the done line its merge writes`); process.exit(1); }
+if (refusal) bad(refusal);
+if (item.branch !== undefined && item.kind === undefined) bad(`${item.id} not added: a merge decide (with "branch") needs "kind": "fix", "feature" or "breaking", the kind of the done line its merge writes`);
 // T180: its merge refuses a fix without an area, so a fix decide with a branch carries a valid one
-if (item.area !== undefined && !AREAS.includes(item.area)) { console.error(`${item.id} not added: "area" is ${AREA_QUOTED}, not ${JSON.stringify(item.area)}`); process.exit(1); }
-if (item.branch !== undefined && item.kind === "fix" && item.area === undefined) { console.error(`${item.id} not added: a fix decide with "branch" needs "area": ${AREA_QUOTED}, what broke (its merge logs the repair); add "fixes": "<code>" or "old" if it repairs one`); process.exit(1); }
+if (item.area !== undefined && !AREAS.includes(item.area)) bad(`${item.id} not added: "area" is ${AREA_QUOTED}, not ${JSON.stringify(item.area)}`);
+// one that says none takes it from what the branch changed (T887)
+const area = item.branch !== undefined && item.kind === "fix" && item.area === undefined ? inferArea(item.branch) : null;
+if (area) { item.area = area.area; console.log(`${area.why}; "area" overrides it`); }
+if (item.branch !== undefined && item.kind === "fix" && item.area === undefined) bad(`${item.id} not added: a fix decide with "branch" needs "area": ${AREA_QUOTED}, what broke (its merge logs the repair); add "fixes": "<code>" or "old" if it repairs one`);
 const text = `${item.title} ${item.q}`;
 const near = nearest(text, 3, undefined, e => !isUnknown(e));
 const hints = nearest(text, 2, undefined, isUnknown);
 const show = n => `  [${n.feature}] ${formatEntry(n.entry).slice(2)}`;
-console.log(near.length ? "Nearest settled decisions:\n" + near.map(show).join("\n") : `No settled decision near it in ${rel(LEDGER)}.`);
-if (hints.length) console.log("Asked before, answer unknown (hints only, not decisions):\n" + hints.map(show).join("\n"));
 // the designer's open Needs-work notes on the feature (T195: a look's notes, in the ledger since `ringmaster answer`)
 // (T202: under "General", only its own lineage's: its code's and its branch's)
 const notes = notesFor(item);
 if (notes.length) console.log(`Needs-work notes on ${[...new Set(notes.map(n => n.by))].join(" and ")}, still open:\n` + notes.map(n => `  ${formatEntry(n.entry).slice(2)}`).join("\n"));
 if (!item.supersedes && !String(item.newBecause ?? "").trim()) {
-  console.error(`Not added. If one of these answers it, use that answer instead of asking. Otherwise add "supersedes": "D###" or a one-line "newBecause".`);
-  process.exit(1);
+  // the list only when it is the reason (T887): it is what the missing line answers
+  console.log(near.length ? "Nearest settled decisions:\n" + near.map(show).join("\n") : `No settled decision near it in ${rel(LEDGER)}.`);
+  if (hints.length) console.log("Asked before, answer unknown (hints only, not decisions):\n" + hints.map(show).join("\n"));
+  bad(`${item.id} not added: it says neither "supersedes" nor "newBecause". If one of the settled decisions listed answers it, use that answer instead of asking. Otherwise add "supersedes": "D###" or a one-line "newBecause".`);
 }
 // T202: a settled answer printed above, on the item's feature, that turned the PM's rec down: the item says how it differs.
 // Not a merge decide (one with a branch): its "One more round" is the designer asking for that round.
-let meets;
-try { meets = item.branch === undefined ? meetsNote(item.id, item.meets, turnedDownNear(near, item.feature)) : ""; } catch (e) { console.error(e.message); process.exit(1); }
+const meets = attempt(() => (item.branch === undefined ? meetsNote(item.id, item.meets, turnedDownNear(near, item.feature)) : ""), "");
 if (meets && !String(item.q).includes(meets)) item.q = `${String(item.q).trimEnd()}\n\n${meets}`;
 // T239 (finding 9): a repo-relative path that exists becomes its file:// link instead of a refusal
 if (item.link !== undefined) item.link = fileLink(item.link, PROJECT);
-if (item.link !== undefined && !/^(file:\/\/|https?:\/\/)/.test(String(item.link))) { console.error(`link should be a file:// path or a localhost URL, not ${item.link}`); process.exit(1); }
+if (item.link !== undefined && !/^(file:\/\/|https?:\/\/)/.test(String(item.link))) bad(`link should be a file:// path or a localhost URL, not ${item.link}`);
 if (item.branch !== undefined) {
   const claim = reviewClaim(`${item.title}\n${item.q}\n${item.rec ?? ""}`, sendBacks(DATA, item.branch));
   if (claim) console.log(claim);
@@ -243,53 +250,54 @@ if (item.branch !== undefined) {
   // its look's words count with it (T898); a look that can't be read is refused below
   let look;
   try { look = flags.look && JSON.parse(flags.look); } catch {}
-  try { checkPostingReview(item.id, item.branch, head, { decide: item, look: look || undefined }); }
-  catch (e) { console.error(e.message); process.exit(1); }
+  attempt(() => checkPostingReview(item.id, item.branch, head, { decide: item, look: look || undefined }));
   item.head = headOf(PROJECT, head) || head;
 }
 // T865: a rule's new wording, shown at the end of the question beside the words it has now
 let change;
 if (item.rule !== undefined) {
   try {
-    const p = projectPaths(PROJECT), list = (f) => [].concat(readJson(f, []) ?? []);
-    change = ruleChange(p, item);
-    // the board sends a question's revision with its answer only for one whose id names an open card, and no rule changes without it
-    if (!cardRevs([item], { next: list(p.next), taken: list(p.taken), todo: list(p.todo) })[item.id]) throw new Error(`its id names no card open on the board, so no answer to it could change the rule: name it after one (D-${change.codes[0]}rule)`);
+    change = ruleChange(projectPaths(PROJECT), item);
     item.q = `${String(item.q).trimEnd()}\n\n${ruleWords(projectPaths(PROJECT), change)}`;
     item.rule = { ...item.rule, wording: change.wording };
-  } catch (e) { console.error(`${item.id} not added: ${e.message}`); process.exit(1); }
+  } catch (e) { bad(`${item.id} not added: ${e.message}`); }
 }
 const looks = String(`${item.title} ${item.q} ${item.rec ?? ""}`).match(/\bL\d{2,}\b/g);
 if (!item.link && looks) console.log(`Warning: ${item.id} names ${[...new Set(looks)].join(", ")} but has no "link": add the look's link so the designer can open it from the item.`);
 const q = readJson(QUEUE, null);
 if (!q) { console.error(`can't read ${QUEUE}`); process.exit(1); }
-if (onQueue(q, item.id)) { console.error(`${item.id} is already on the queue`); process.exit(1); }
+if (onQueue(q, item.id)) bad(`${item.id} is already on the queue`);
 // T373: a merge decide's branch stacked on one that isn't in main, with no approved merge for it on the queue: its merge would stop
-const stacked = item.branch !== undefined ? stackRefusal(item.id, item.branch, { q }) : "";
-if (stacked) { console.error(stacked); process.exit(1); }
+const stacked = item.branch !== undefined && item.head ? stackRefusal(item.id, item.branch, { q }) : "";
+if (stacked) bad(stacked);
 item.asked = new Date().toISOString(); // when it was asked, for the metrics log's time to answer (T179)
 const withDecide = { ...q, decide: [...(q.decide ?? []), item] };
 if (flags.look) {
   // T293: the look goes through every check `looks add` runs, against the queue with this decide in, before either is
   // written; a refused look leaves both off (D-T289m had to be withdrawn and re-asked as D-T289m2 when its look failed)
-  let look, prepared;
-  try {
-    look = JSON.parse(flags.look);
+  const own = problems.length;
+  const prepared = attempt(() => {
+    const look = JSON.parse(flags.look);
     if (!look || typeof look !== "object" || Array.isArray(look)) throw new Error("--look is a look's json object");
-    if (look.for !== undefined && look.for !== item.id) throw new Error(`the look's "for" is ${look.for}, but it goes up with ${item.id}: leave "for" off`);
-    if (look.id !== undefined && look.id === item.id) throw new Error(`the look's id is ${look.id}, the same as its decide's: give the look its own (L-…)`);
+    const pair = collector();
+    if (look.for !== undefined && look.for !== item.id) pair.problems.push(`the look's "for" is ${look.for}, but it goes up with ${item.id}: leave "for" off`);
+    if (look.id !== undefined && look.id === item.id) pair.problems.push(`the look's id is ${look.id}, the same as its decide's: give the look its own (L-…)`);
     look.for = item.id;
     if (look.branch === undefined && item.branch !== undefined) look.branch = item.branch;
     // T293 review 1: a merge decide's look shows the branch it merges, nothing else
-    if (item.branch !== undefined && look.branch !== item.branch) throw new Error(`the look's branch is ${look.branch}, but ${item.id} merges ${item.branch}: a merge decide's look shows its own branch (leave "branch" off the look and it takes the decide's)`);
-    prepared = prepareLook(look, { capture: flags.capture, relook: flags.relook, sizesDiffer: flags["sizes-differ"]?.trim(), q: withDecide });
-  } catch (e) {
-    console.error(String(e.message ?? e));
-    console.error(`${item.id} not added either: a decide and its look go up together or not at all. Fix the look and ask again.`);
-    process.exit(1);
-  }
+    if (item.branch !== undefined && look.branch !== item.branch) pair.problems.push(`the look's branch is ${look.branch}, but ${item.id} merges ${item.branch}: a merge decide's look shows its own branch (leave "branch" off the look and it takes the decide's)`);
+    const made = pair.attempt(() => prepareLook(look, { capture: flags.capture, relook: flags.relook, sizesDiffer: flags["sizes-differ"]?.trim(), q: withDecide }));
+    // what the decide was refused for already (its branch's safety review, its stacked base) isn't said again for its look
+    const said = new Set(problems.map(p => p.replaceAll(item.id, "·")));
+    const more = pair.problems.filter(p => !said.has(p.replaceAll(look.id, "·")));
+    if (more.length) throw new Refused(more);
+    return made;
+  });
+  if (problems.length > own) problems.push(`${item.id} not added either: a decide and its look go up together or not at all. Fix the look and ask again.`);
+  refuseAll();
   saveLook(prepared, withDecide);
 } else {
+  refuseAll();
   if (item.branch !== undefined) { const w = boardWarning(item); if (w) console.log(w); }
   writeJson(QUEUE, tidyLooks(withDecide));
 }

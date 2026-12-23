@@ -11,7 +11,7 @@ import { maybeThrow } from '../../boundary';
 import { StatusIcon } from '../status';
 import { ThinkingMarkView } from '../ThinkingMark';
 import { useShapeContext } from './context';
-import { ideaNumber, studyName } from './ParkDialog';
+import { ideaNumber, studyName } from './PrototypeCard';
 
 /** The most done ideas a search shows at first; the rest are behind Show all. */
 export const DONE_SHOWN = 20;

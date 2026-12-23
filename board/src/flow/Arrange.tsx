@@ -5,7 +5,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { busy } from '../update';
-import { arrange, kept, layout, PITCH, PM, refused, snap, TODAY, type Layout, type Point, type Refused, type Which } from './layout';
+import { arrange, kept, LARGEST, layout, PM, refused, snap, TODAY, type Layout, type Point, type Refused, type Which } from './layout';
 
 /** The arranged map, for what is drawn on it; none on the phone or until a station is moved. */
 export const Arranged = createContext<Layout | undefined>(undefined);
@@ -45,9 +45,10 @@ export function useArrange(box: RefObject<HTMLElement | null>, phone: boolean, v
   const [made, setMade] = useState(load), [wanted, setOn] = useState(false), on = wanted && !phone;
   const [no, setNo] = useState<No>(), [held, setHeld] = useState(false);
   const map = phone ? undefined : made?.map;
-  // the canvas keeps its height under a drag; it takes its new one when the station is let go
-  const height = (map ?? layout(phone)).height, calm = useRef(height);
-  if (!held) calm.current = height;
+  // the canvas keeps its size under a drag; it takes its new one when the station is let go
+  const drawnOn = map ?? layout(phone), calm = useRef(drawnOn);
+  if (!held) calm.current = drawnOn;
+  const { width, height } = calm.current;
   const latest = useRef(made);
   useLayoutEffect(() => { latest.current = made; });
   /** Lets go of the station in hand, for a Reset from the keyboard. */
@@ -160,14 +161,18 @@ export function useArrange(box: RefObject<HTMLElement | null>, phone: boolean, v
   }, [on, visible, box]);
 
   const moved = !!made && String(made.places) !== String(TODAY);
-  return { on, setOn, map, height: calm.current, no, moved, reset: () => { letGo.current?.(); save(); setMade(latest.current = undefined); } };
+  // T901: while Arrange is on the camera goes as far as a station can
+  return { on, setOn, map, size: { width, height }, canvas: on ? LARGEST : { width, height }, no, moved, reset: () => { letGo.current?.(); save(); setMade(latest.current = undefined); } };
 }
 
-/** The grid the stations snap to, and the spot the one in hand can't have. Under the lines. */
-export function Grid({ height, no, radius }: { height: number; no?: No; radius: number }) {
-  return <g className="arrange-grid" aria-hidden="true">
-    <pattern id="flow-grid" width={PITCH * 2} height={PITCH * 2} patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1.2" /></pattern>
-    <rect x="-780" y="-620" width="3120" height={height + 1240} fill="url(#flow-grid)" />
-    {no && <circle className="refused" cx={no.at[0]} cy={no.at[1]} r={radius} />}
-  </g>;
-}
+/** T903: the map's grid, its dots at the spots the stations snap to. It is no part of what the camera scales: camera.ts puts
+ *  the dots in their places, as large on the screen at every scale, and has it fill the canvas. */
+export const Grid = () => <>
+  <pattern id="flow-grid" patternUnits="userSpaceOnUse"><circle /></pattern>
+  <rect className="flow-grid" fill="url(#flow-grid)" aria-hidden="true" />
+</>;
+
+/** The spot the station in hand can't have. Under the lines. */
+export const NoRoom = ({ no, radius }: { no: No; radius: number }) => <g className="arrange-grid" aria-hidden="true">
+  <circle className="refused" cx={no.at[0]} cy={no.at[1]} r={radius} />
+</g>;

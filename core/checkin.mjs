@@ -11,7 +11,7 @@
 // The snapshot: each member's inbox (its line count and last line), each worktree's branch and head (team-status people
 // with a `tree`), each person's `now`, whether the board is stale (over 15 minutes), the designer's answers waiting
 // (decisions-answers.json; not those the doorbell already rang, STATE/bell-rung.json and bell-cleared.json), the watchdog's alarms (watch.json runs, and the PM's own in `pm`, T571), and the PC's jobs (heavy-times.jsonl's last 5 lines, pc-down),
-// and the held cards that can start (T125, `canStart`): one line each, kept in the snapshot so it rings once per state;
+// and the held cards that can start (T125, `canStart`): one line each, kept in the snapshot so it rings once per hold (T887);
 // the asker's open asks to the PM (T339, asker-asks.jsonl: a line, which rings, per new ask the doorbell hasn't rung, T444),
 // and the open release PRs' checks (T309, `publishing`): a line, which rings, when they pass or fail; the same for the
 // open merge PRs on the dev repo (T321, `pulls`), with CodeRabbit's open findings on each (T486), and a PR's own check that
@@ -32,6 +32,8 @@
 // A running PC job, a card with no PR yet or a member's uncommitted pile well past its own history (T767,
 // core/flow-watch.mjs) rings once, and again each time it doubles; what rang is kept in the snapshot's alerts.flow. Quiet
 // for a parked member, and for a card waiting on the designer, queued to land or with no member on it.
+// Two running cards whose branches change the same files (T765, tiers.mjs overlapAlarms) ring once per pair, and again
+// when a new file joins; what rang is kept in the snapshot's alerts.overlaps. A card stacked on the other is quiet.
 // A member idle IDLE_FINISHED_MIN minutes after its card landed or closed (T561, `idleWatch`), slot registry or not, gets
 // one run item asking the designer to close it (never twice per member and card; it never closes one itself).
 // `node core/checkin.mjs idle [--dry]` lists who it flags now.
@@ -49,8 +51,8 @@ import path from "node:path";
 import { ANSWERS, BOARD, CONFIG, DATA, INBOX, NEXT, PROJECT, projectPaths, QUEUE, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { leadingCodes } from "./board/progress.mjs";
-import { addRun, isMain, readJson, writeJson } from "./queue-lib.mjs";
-import { blockerDone, finishedCodes, isCapacityHold, outsideReason, runningCards } from "./tiers.mjs";
+import { addRun, isMain, pastBand, readJson, writeJson } from "./queue-lib.mjs";
+import { READY_RUNG, blockerDone, finishedCodes, harnessRoom, holdKey, isCapacityHold, outsideReason, overlapAlarms, pmHold, runningBranches, runningCards } from "./tiers.mjs";
 import { flowWatch } from "./flow-watch.mjs";
 import { dirtyCount } from "./pool.mjs";
 import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChecks, publicResult } from "./publish.mjs";
@@ -163,11 +165,16 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
   const taken = readJson(TAKEN, []);
   const finished = finishedCodes(taken);
   const held = canStart({ list: Array.isArray(list) ? list : [], taken, finished, inbox: boxes, branchOf: who => heads[who]?.branch || "" });
+  // not an H card the harness line has no room for (T887): its take would be refused; it rings once there is room
+  const card = (id) => list.find(x => x.id === id);
+  for (const id of Object.keys(held)) if (card(id).tier === "H" && harnessRoom(card(id))) delete held[id];
+  const holdKeys = Object.fromEntries((Array.isArray(list) ? list : []).filter(x => x.id && pmHold(x)?.after?.length).map(x => [x.id, holdKey(pmHold(x))]));
   const age = (now - Date.parse(board.updated)) / 60000;
   // the PM's own alarms (watch.json `pm`, T571: the passed-PR ones, off the designer's board) ring like the rest
   const w = readJson(WATCH, {}) ?? {};
-  const runs = Object.fromEntries([...(Array.isArray(w.runs) ? w.runs : []), ...(Array.isArray(w.pm) ? w.pm : [])]
-    .filter(r => !parkedSilence(board, r)).map(r => [r.id, r.title ?? r.what ?? r.id]));
+  const raised = [...(Array.isArray(w.runs) ? w.runs : []), ...(Array.isArray(w.pm) ? w.pm : [])].filter(r => !parkedSilence(board, r));
+  const runs = Object.fromEntries(raised.map(r => [r.id, r.title ?? r.what ?? r.id]));
+  const levels = Object.fromEntries(raised.filter(r => Number.isFinite(r.level)).map(r => [r.id, r.level]));
   const answers = readJson(ANSWERS, {}) ?? {};
   const times = lines(`${process.env.HEAVY_STATE || STATE}/heavy-times.jsonl`);
   const down = readJson(`${process.env.HEAVY_STATE || STATE}/pc-down.json`, {}).since ?? null;
@@ -206,14 +213,19 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
   // a card rings only while a member works on it: one done and waiting, its member moved on, has had its own ring
   const on = id => Object.keys(people).find(who => who !== "PM" && leadingCodes(people[who]).includes(id));
   const quiet = id => { const who = on(id); return !who || parked.includes(who) || landing.has(id) || designer.some(it => names(it, id)); };
+  const running = runningCards(Array.isArray(taken) ? taken : [], finished), events = readEvents(DATA);
   const flow = flowWatch({
-    now, jobs: stale || sample.blind ? null : sample.pcJobs ?? [], jobsAt: sample.at, runs: times.map(parse).filter(Boolean), events: readEvents(DATA),
-    cards: Object.fromEntries(runningCards(Array.isArray(taken) ? taken : [], finished).map(t => [t.id, quiet(t.id)])),
+    now, jobs: stale || sample.blind ? null : sample.pcJobs ?? [], jobsAt: sample.at, runs: times.map(parse).filter(Boolean), events,
+    cards: Object.fromEntries(running.map(t => [t.id, quiet(t.id)])),
     trees: Object.entries(heads).filter(([who]) => who !== "PM").map(([who, h]) => ({ who, ...h, dirty: dirtyCount(h.tree), merging: !!git(h.tree, "rev-parse", "-q", "--verify", "MERGE_HEAD"), quiet: !people[who] || parked.includes(who) })),
   }, previous.flow);
   if (Object.keys(flow.seen).length) seen.flow = flow.seen;
-  alerts.push(...alarms, ...flow.lines);
-  return { alerts: seen, at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, publishing: publishing(), pulls: pulled(), stalls: stalled, parks };
+  // two running cards whose branches change the same files (T765): once per pair, again when a new file joins
+  const members = Object.values(heads).filter(h => h.branch && h.branch !== "main" && h.branch !== "master");
+  const shared = overlapAlarms(runningBranches({ running, members, events, inbox: boxes }), previous.overlaps);
+  if (Object.keys(shared.seen).length) seen.overlaps = shared.seen;
+  alerts.push(...alarms, ...flow.lines, ...shared.lines);
+  return { alerts: seen, at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, levels, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, holdKeys, publishing: publishing(), pulls: pulled(), stalls: stalled, parks };
 }
 
 /** The open PRs' checks (pollChecks), and the landing queue's runner (T517) started when cards wait and none is
@@ -311,14 +323,18 @@ export function blockerState(code, facts, { merged = false } = {}) {
 }
 
 /** The held cards whose `--after` blockers (T116) are all done or finished (T125): { <card>: "<card> can start: …" }.
- *  Automatic holds (Touches, H) clear themselves and aren't listed. */
+ *  Automatic holds (Touches, H) clear themselves and aren't listed; nor is a hold written after they were all done (T887):
+ *  the PM held it knowing that. */
 export function canStart({ list = [], ...facts }) {
   const out = {};
   for (const item of list) {
     const after = item.hold?.after ?? [];
     if (!item.id || !after.length) continue;
     const words = after.map(c => blockerState(c, facts, { merged: !!item.hold.merged }));
-    if (words.every(Boolean)) out[item.id] = `${item.id} can start: ${words.join("; ")}`;
+    if (!words.every(Boolean)) continue;
+    const ends = after.map(c => { const b = blockerDone(c, facts); return item.hold.merged ? b.end : b.at; });
+    if (Date.parse(item.hold.at) > Math.max(...ends)) continue;
+    out[item.id] = `${item.id} can start: ${words.join("; ")}`;
   }
   return out;
 }
@@ -484,6 +500,9 @@ function noticeLines(a, b) {
   return n > 0 ? box.tail.slice(-n).map(parse).filter(l => isNotice(l) && NOTICE.test(l.text)).map(l => `harness: ${cut(l.text)}`) : [];
 }
 
+/** Whether the alarm `id` has a level in both snapshots and it hasn't risen past the next band since it last rang (T887). */
+const sameBand = (a, b, id) => Number.isFinite(a.levels?.[id]) && Number.isFinite(b.levels?.[id]) && !pastBand(b.levels[id], a.levels[id]);
+
 /** The changes from `a` to `b`, one line each (empty when nothing changed). */
 /** `stamps`, when given, gets each inbox line's time (ms) by its printed line. */
 export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()) {
@@ -539,7 +558,8 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
     const id = key.split(" ")[0];
     out.push(`asker question: ${id}: ${cut(text)} (answer: ringmaster reply asker ${id} "<answer>")`);
   }
-  for (const [id, title] of Object.entries(b.runs)) if (a.runs?.[id] !== title) out.push(`alarm: ${cut(title)}`);
+  // an alarm with a level (/tmp's, T887) rings again only past the next band above the level it last rang at
+  for (const [id, title] of Object.entries(b.runs)) if (a.runs?.[id] !== title && !sameBand(a, b, id)) out.push(`alarm: ${cut(title)}`);
   // a sent-back card nobody is on (T463): once per send-back
   for (const [key, line] of Object.entries(b.stalls ?? {})) if (!(key in (a.stalls ?? {}))) out.push(line);
   // a park past an hour (T628): once per park, by its start
@@ -550,8 +570,13 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
   const seen = new Set((a.pc?.last ?? []).map(parse).filter(Boolean).map(jobKey));
   for (const j of b.pc.last.map(parse).filter(j => j && !seen.has(jobKey(j)))) out.push(`pc job ${j.label} (${j.kind ?? "job"}) on the ${j.machine}: exit ${j.code}, ${Math.round(j.secs)} s`);
   if (b.pc.down && !a.pc?.down) out.push(`pc: down since ${b.pc.down}`);
-  // a held card that can start (T125): once per blocker state, since the line is the state
-  for (const [id, line] of Object.entries(b.canStart ?? {})) if (a.canStart?.[id] !== line) out.push(line);
+  // a held card that can start (T125): once per hold (T887, holdKey), not again as its blocker is merged or sent back and
+  // done again, nor after the Stop guard named it (`rang.holds`). A snapshot from before T887 has only the line
+  for (const [id, line] of Object.entries(b.canStart ?? {})) {
+    const key = b.holdKeys?.[id];
+    if (a.canStartRung ? a.canStartRung[id] === key : a.canStart?.[id] === line) continue;
+    if (!key || rang.holds?.[id] !== key) out.push(line);
+  }
   if (!b.pc.down && a.pc?.down) out.push("pc: answering again");
   out.push(...publicLines(a, b));
   // a merge PR's checks finished (T321): once per outcome on each head (T387: review fixes pushed after a pass, passing
@@ -677,6 +702,10 @@ export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
   const a = readJson(FILE(), null);
   watch = [...watch];
   const b = snapshot(now, a?.alerts, watch);
+  // the holds said ready already (T887) stay said while they are the same holds, ready or not in between
+  b.canStartRung = Object.fromEntries(Object.entries(b.holdKeys).filter(([id, key]) => id in b.canStart || a?.canStartRung?.[id] === key));
+  // an alarm's level stays the one it last rang at, until it rings again or clears (T887)
+  for (const id of Object.keys(b.levels)) if (a && sameBand(a, b, id)) b.levels[id] = a.levels[id];
   const previous = { ...a?.publishing };
   for (const [v, x] of Object.entries(b.publishing)) {
     if (previous[v]?.pr !== x.pr) delete previous[v];
@@ -700,7 +729,7 @@ export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
     return quiet ? [] : ring ? [newLine(watch), ...watch, ...told] : [...watch, ...told, `first check-in: snapshot saved at ${hhmm(b.at)}; the next one shows what changed`];
   }
   const stamps = new Map();
-  const out = [...watch, ...delta({ ...a, publishing: previous }, b, { rung: readJson(`${STATE}/bell-rung.json`, {}) ?? {}, cleared: [].concat(readJson(`${STATE}/bell-cleared.json`, []) ?? []) }, stamps)];
+  const out = [...watch, ...delta({ ...a, publishing: previous }, b, { rung: readJson(`${STATE}/bell-rung.json`, {}) ?? {}, cleared: [].concat(readJson(`${STATE}/bell-cleared.json`, []) ?? []), holds: readJson(`${STATE}/${READY_RUNG}`, {}) ?? {} }, stamps)];
   const turn = readJson(`${STATE}/pm-turn.json`, {});
   const fresh = ring ? newSince(out, stamps, lastTurn(turn), turnBegan(turn), turn?.heard) : [];
   if ((ring && !fresh.length) || !out.length) {

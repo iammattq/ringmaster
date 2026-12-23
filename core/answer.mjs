@@ -185,10 +185,11 @@ function heldFor(item) {
 }
 
 /** The card an item is about: its branch's first code, else its title's (leading, then final parenthetical), else its id's
- *  ("D-T57m" reads T57m: the id is the last resort); never the item's own id ("L3"). Null for none. */
+ *  ("D-T57m" reads T57m: the id is the last resort); never the item's own id ("L3"). A plan decide's id ends in "plan"
+ *  ("D-T842plan" reads T842, T887), so a Wait on it is known to be the card's (core/pr.mjs heldByAnswer). Null for none. */
 export function codeOf(it) {
   const title = String(it.title ?? "");
-  return [...branchCodes(it.branch), ...leadingCodes(title), ...finalCodes(title), ...taskIds(it.id ?? "")].find(c => c !== it.id) ?? null;
+  return [...branchCodes(it.branch), ...leadingCodes(title), ...finalCodes(title), ...taskIds(it.id ?? "")].find(c => c !== it.id) ?? /^D-([A-Z]{1,3}\d+[a-z]?)plan\d*$/.exec(it.id ?? "")?.[1] ?? null;
 }
 
 /** Takes item `id` (of `kind`) off the board for good: the queue `q`, its answer in `given`, that answer's images, its

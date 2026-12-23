@@ -51,7 +51,7 @@ describe("holderOf: each state", () => {
   });
   it("waiting on you: its member's question past the PM's 15 minutes; the PM's before", () => {
     expect(line("T5", { stage: { stage: "building", who: "eng2" }, wait: { kind: "question", to: "you", at: ago(30) } })).toEqual(["Waiting on you · question · 30 min", false]);
-    expect(line("T5", { stage: { stage: "building", who: "eng2" }, wait: { kind: "question", to: "the PM", at: ago(5) } })).toEqual(["PM answering eng2 · 5 min", false]);
+    expect(line("T5", { stage: { stage: "building", who: "eng2" }, wait: { kind: "question", to: "the PM", at: ago(5) } })).toEqual(["eng2 waiting on PM · 5 min", false]);
   });
   it("landing: the round's suite against its usual time", () => {
     const landing = { state: "running", cards: ["T4", "T5"], at: ago(4), about: 9 * 60 };
@@ -93,11 +93,52 @@ describe("holderOf: each state", () => {
     expect(line("T5", { stage: { stage: "building", who: "eng2" }, started: ago(30), wait: { kind: "card", branch: "t4-x", text: "Stacked on t4-x: merges after it" } })).toEqual(["eng2 building · 30 min", false]);
   });
   it("blocked is red at once", () => {
-    expect(line("T5", { stage: { stage: "building", who: "eng2" }, wait: { kind: "blocked", text: "no PC", at: ago(1) } })).toEqual(["eng2 blocked · 1 min", true]);
+    expect(line("T5", { stage: { stage: "building", who: "eng2" }, wait: { kind: "blocked", text: "no PC", at: ago(1) } })).toEqual(["eng2 blocked · no PC · 1 min", true]);
   });
   it("no holder for queued, briefed or merged cards", () => {
     for (const stage of ["queued", "briefed", "merged"]) expect(holderOf("T5", { stage: { stage } })).toBeNull();
     expect(holderOf("T5", {})).toBeNull();
+  });
+});
+
+describe("holderOf: why a card waits, is blocked or stopped, in a few words (T902)", () => {
+  const building = { stage: "building", who: "eng3" };
+  const says = (wait: object | null, more: object = {}) => line("T5", { stage: building, started: ago(40), wait: wait as never, ...more });
+  it("a question to the PM: its first clause, plain for its first 15 minutes, also when its run ended by asking (T881)", () => {
+    const asks = (min: number) => ({ kind: "question", to: "the PM", at: ago(min), text: "T881 should the hunt cover the old captures as well, or only this week's?" });
+    expect(says(asks(3), { w: { state: "stopped", alive: false, lastSeen: ago(3) } })).toEqual(["eng3 waiting on PM · should the hunt cover the old captures as well · 3 min", false]);
+    expect(says(asks(MEMBER_LATE))![1]).toBe(false);
+    expect(says({ ...asks(3), text: "Yes, but which port?" })![0]).toBe("eng3 waiting on PM · Yes, but which port? · 3 min");
+    expect(says({ ...asks(3), text: "x".repeat(100) })![0]).toBe(`eng3 waiting on PM · ${"x".repeat(59)}… · 3 min`);
+  });
+  it("a question to the designer, as before", () => {
+    expect(says({ kind: "question", to: "you", at: ago(20), text: "which layout?" })).toEqual(["Waiting on you · question · 20 min", false]);
+  });
+  it("a blocker: its first clause, red", () => {
+    expect(says({ kind: "blocked", at: ago(2), text: "the PC is down, so its browser check can't run" })).toEqual(["eng3 blocked · the PC is down · 2 min", true]);
+    expect(says({ kind: "blocked", at: ago(2), text: "the capture job was refused; it needs a slot" })).toEqual(["eng3 blocked · the capture job was refused · 2 min", true]);
+  });
+  it("a usage limit: stopped by it, red; a blocker that only names a limit isn't one", () => {
+    for (const text of ["Codex reports its Weekly (7-day) limit is used up (100%): no Codex run starts until it resets, Mon, Dec 21, 4:06 pm.",
+      "T5 Codex run ended without done (exit 1: You've hit your usage limit. Try again at 6:15 PM.).",
+      "Codex asked to finish, but its run then ended badly (exit 1: You've hit your usage limit.), so nothing was committed."])
+      expect(says({ kind: "blocked", at: ago(8), text })).toEqual(["eng3 stopped · hit its usage limit · 8 min", true]);
+    for (const text of ["the 'usage limit reached' test fails here", "T5 Codex run ended without done (exit 1). The test expects: You've hit your usage limit."])
+      expect(says({ kind: "blocked", at: ago(8), text })![0]).toMatch(/^eng3 blocked · /);
+    expect(says({ kind: "blocked", at: ago(8), text: "the frame is over the 1 ms limit" })![0]).toBe("eng3 blocked · the frame is over the 1 ms limit · 8 min");
+  });
+  it("a session that ended with nothing recorded: reason unknown, red; not once the member has written since the snapshot (T881)", () => {
+    const f = (at: number, seen?: string) => says(null, { w: { state: "stopped", alive: false, lastSeen: ago(6) }, line: { kind: "progress", at: ago(at) }, seen });
+    expect(f(9, ago(4))).toEqual(["eng3 stopped · reason unknown · 6 min", true]);
+    expect(f(1, ago(4))).toEqual(["eng3 building · 40 min", false]);
+    expect(f(1)).toEqual(["eng3 stopped · reason unknown · 6 min", true]); // a snapshot with no time
+    const hs = (at: number) => holdersFor({ progress: { stages: { T5: building } }, watch: { at: ago(4), people: { eng3: { state: "stopped", lastSeen: ago(6) } } }, inbox: { eng3: { kind: "answer", at: ago(at) } } });
+    expect([hs(9).T5.lead, hs(2).T5.lead]).toEqual(["eng3 stopped · reason unknown", "eng3 building"]);
+  });
+  it("the same words on the one card in review of a member building nothing (T559)", () => {
+    const review = { stage: { stage: "review", who: "eng3" }, fallback: true };
+    expect(line("T5", { ...review, wait: { kind: "question", to: "the PM", at: ago(4), text: "which name should it have?" } })).toEqual(["eng3 waiting on PM · which name should it have? · 4 min", false]);
+    expect(line("T5", { ...review, wait: { kind: "blocked", at: ago(4), text: "Codex reports its Weekly (7-day) limit is used up (100%): no Codex run starts until it resets." } })).toEqual(["eng3 stopped · hit its usage limit · 4 min", true]);
   });
 });
 
@@ -116,15 +157,15 @@ describe("holderOf: the red rules", () => {
   });
   it("a member whose session ended with the card still building says so, red", () => {
     const f = (w: object) => line("T5", { stage: { stage: "building", who: "eng4" }, started: ago(40), w });
-    expect(f({ state: "stopped" })).toEqual(["eng4 stopped · 40 min", true]);
-    expect(f({ state: "done", alive: false })).toEqual(["eng4 stopped · 40 min", true]);
+    expect(f({ state: "stopped" })).toEqual(["eng4 stopped · reason unknown · 40 min", true]);
+    expect(f({ state: "done", alive: false })).toEqual(["eng4 stopped · reason unknown · 40 min", true]);
     expect(f({ state: "active", alive: true })).toEqual(["eng4 building · 40 min", false]);
   });
   it("a stopped member's age counts from its session's end (watch.json lastSeen, as the status line reads it), not the stage's start (T574)", () => {
     const f = (w: object) => line("T5", { stage: { stage: "building", who: "eng4", since: ago(300) }, started: ago(400), w });
-    expect(f({ state: "stopped", alive: false, lastSeen: ago(180) })).toEqual(["eng4 stopped · 3 h", true]);
+    expect(f({ state: "stopped", alive: false, lastSeen: ago(180) })).toEqual(["eng4 stopped · reason unknown · 3 h", true]);
     // no lastSeen: from the stage's start, as before
-    expect(f({ state: "stopped" })).toEqual(["eng4 stopped · 5 h", true]);
+    expect(f({ state: "stopped" })).toEqual(["eng4 stopped · reason unknown · 5 h", true]);
   });
   it("a question with the PM past 15 minutes", () => {
     const f = (min: number) => line("T5", { stage: { stage: "building", who: "eng2" }, wait: { kind: "question", to: "the PM", at: ago(min) } })![1];

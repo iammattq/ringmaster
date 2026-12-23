@@ -167,7 +167,7 @@ export const REFUSAL_RULES = {
   "records-by-hand": "bell.jsonl, questions.json or unqueued.json written, truncated or removed by hand",
   "pick-by-post": "a task with a model posted to the board's /api/action",
   "board-key": "the board's live socket opened, or its page key sent, from a shell",
-  "gate-chain": "ringmaster ask, looks add, merge or withdraw piped or chained",
+  "gate-chain": "a ringmaster command that changes something piped into tail, head or grep, or ask, merge or withdraw chained",
   "push-other-main": "a push onto another project's main",
   "push-private": "a push the private-data check refuses",
   "merge-moved": "a git merge of a branch moved since its recorded head",

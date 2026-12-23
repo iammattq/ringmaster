@@ -94,6 +94,8 @@ Read the member's last inbox or board progress line before re-tasking or resumin
 
 For a delegated Codex worker, select the card's agent and use a pool slot. Keep the configured PM and other worker choices intact. The separate call budget and exploration gate do not apply. Codex requests focused PC checks and submits its message, paths and report through `codex-finish`. Ringmaster commits and files completion. Arrange any Git conflict resolution outside the worker's read-only Git environment, between runs. See `ringmaster guide team` for the handoff.
 
+Run a ringmaster command that changes state bare, never piped into tail, head or grep.
+
 Never chain a file copy (`cp … /dev/null;` or any `cp`) onto a `ringmaster` call in one Bash command: the chain trips a permission prompt the designer has to clear. Read a background task's output file directly instead.
 
 Never re-send an action auto mode denied, whether split up, reworded or through another command: report it on the board.

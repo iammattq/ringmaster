@@ -86,14 +86,30 @@ import { formatEntry, isUnknown, lineage, meetsNote, nearest, notesFor, turnedDo
 import { fileLink, isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { KINDS } from "./done.mjs";
 import { AREAS, AREA_QUOTED } from "./metrics-events.mjs";
-import { previewOf, published } from "./previews.mjs";
+import { previewOf, previewsDir, published } from "./previews.mjs";
+import { lookCode, pageAt, studyPage } from "./study-first.mjs";
 import { headOf } from "./merge-heads.mjs";
 import { marked } from "./memo.mjs";
 import { fileMark, refStamp } from "./ref-stamp.mjs";
+import { inferArea } from "./fix-area.mjs";
 import { checkSecurityReview, outsideFindings, outsideRefusal } from "./security-review.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
 import { mainMergedIn } from "./notices.mjs";
 import { lookApproves, stackRefusal } from "./stack.mjs";
+
+/** Everything wrong with a question or a look, said in one refusal (T887: seven asks in a row were each refused for one more
+ *  thing): the one problem as it reads, or a numbered list. `problems` keeps them apart. */
+export class Refused extends Error {
+  constructor(problems) {
+    super(problems.length === 1 ? problems[0] : `${problems.length} things to fix (all of them, so one more try is enough):\n${problems.map((p, i) => `${i + 1}. ${p}`).join("\n")}`);
+    this.problems = problems;
+  }
+}
+/** A list of problems, and `attempt`: runs a check that throws, keeps what it threw, and goes on with `otherwise`. */
+export function collector() {
+  const problems = [];
+  return { problems, attempt: (check, otherwise) => { try { return check(); } catch (e) { problems.push(...(e?.problems ?? [String(e?.message ?? e)])); return otherwise; } } };
+}
 
 /** Check the exact commit the question or look will carry, and that `items` ({ decide, look }) list what the safety review
  *  left open outside the change (T898). */
@@ -116,7 +132,13 @@ const HEADS = STATE + "/look-heads.json";
 const RENDERED = /^board\/(?!e2e\/)/;
 
 function gitIn(root, ...args) {
-  try { return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
+  try { return gitOrThrow(root, ...args); } catch { return ""; }
+}
+/** The same, but a git that fails throws: for a caller to whom "" means an empty history. */
+function gitOrThrow(root, ...args) {
+  const r = spawnSync("git", ["-c", "core.quotePath=false", "-C", root, ...args], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  if (r.error || r.status !== 0) throw new Error(`git ${args[0]}: ${r.error?.message ?? (r.stderr.trim().split("\n")[0] || `exit ${r.status}`)}`);
+  return r.stdout.trim();
 }
 const git = (...args) => gitIn(REPO, ...args);
 const local = p => (p.startsWith("file://") ? p.slice(7) : p);
@@ -149,6 +171,19 @@ function captureOnlySince(root, head, ms) {
   const out = gitIn(root, "log", "--no-merges", "--format=%x00%ct", "--name-only", `--since=@${Math.floor(ms / 1000)}`, head);
   const later = out.split("\0").filter(x => x.trim()).map(b => b.split("\n").filter(Boolean)).filter(([ct]) => Number(ct) * 1000 > ms);
   return later.length > 0 && later.every(([, ...files]) => files.length > 0 && files.every(f => CAPTURE.test(f)));
+}
+/** The picture files (full paths) taken before a later commit on `head` that isn't on main and touches a page, in board/
+ *  (less its capture scripts) or site/ (less its capture, build and deploy scripts) (T887): null, or { frames, sha, subject, touched } with the newest such commit. A
+ *  merge counts by the files its conflict fix changed. Throws when git can't read the branch's history. */
+export function capturesBehind(root, files, head = "HEAD", base = "main") {
+  if (!files.length || !gitIn(root, "rev-parse", "--verify", "--quiet", `${base}^{commit}`)) return null;
+  const page = f => RENDERED.test(f) || /^site\/(?!(?:capture|storyboard|build|deploy)\b[^/]*$)/.test(f);
+  const commit = gitOrThrow(root, "log", "--cc", "--format=%x00%ct %h %s", "--name-only", `${base}..${head}`).split("\0").filter(x => x.trim()).map(block => {
+    const [line, ...names] = block.split("\n").filter(Boolean), [, at, sha, subject] = /^(\d+) (\S+) ?(.*)$/.exec(line);
+    return { at: Number(at) * 1000, sha, subject, touched: names.filter(page) };
+  }).filter(c => c.touched.length).sort((a, b) => b.at - a.at)[0];
+  const frames = commit ? files.filter(f => fs.statSync(f).mtimeMs < commit.at) : [];
+  return frames.length ? { frames, sha: commit.sha, subject: commit.subject, touched: commit.touched } : null;
 }
 /** Why a re-look's commits since its base rule it out (a commit touched a rendered file), or "". */
 function relookProblem(look, head, root) {
@@ -254,60 +289,75 @@ export function drawnSince(root, head, ms, page) {
   return { sha: head.slice(0, 8), subject: subjectOf(head), touched };
 }
 
-/** Why a look fails the gate, or "" if it passes. `others` are the queue's other looks; `at` the project (the board
- *  server checks several). */
-export function lookProblem(look, others = [], at = { root: REPO, seen: SEEN }) {
-  if (look.study === true) return studyProblem(look);
+/** Why a look fails the gate, everything wrong with it (T887), or "" if it passes. `others` are the queue's other looks;
+ *  `at` the project (the board server checks several). */
+export const lookProblem = (look, others = [], at = { root: REPO, seen: SEEN }) => lookProblems(look, others, at).join("; ");
+/** The same, one entry per problem. */
+export function lookProblems(look, others = [], at = { root: REPO, seen: SEEN }) {
+  if (look.study === true) return [studyProblem(look, at.root)].filter(Boolean);
   const git = (...a) => gitIn(at.root, ...a), abs = p => absIn(at.root, p);
-  for (const k of ["branch", "verifiedAt", "screenshot", "target"]) if (!look[k]) return `no ${k}`;
-  const head = git("rev-parse", "--verify", "--quiet", `${look.branch}^{commit}`);
-  if (!head) return `branch ${look.branch} not found`;
+  const head = look.branch ? git("rev-parse", "--verify", "--quiet", `${look.branch}^{commit}`) : "";
+  // a branch that isn't there has no commit to check a look at, so it says that and not "no verifiedAt"
+  const problems = ["branch", "verifiedAt", "screenshot", "target"].filter(k => !look[k] && !(k === "verifiedAt" && !head)).map(k => `no ${k}`);
+  if (look.branch && !head) problems.push(`branch ${look.branch} not found`);
   // the commit the pictures are held to: the head, or the checked head when main was merged in on it since (T519)
-  let shows = head;
-  if (!head.startsWith(look.verifiedAt) || look.verifiedAt.length < 7) {
-    const stale = `stale: ${look.branch} is at ${head.slice(0, 8)}, the look was checked at ${look.verifiedAt}`;
-    const m = look.verifiedAt.length >= 7 ? mainMergedIn(look.verifiedAt, head, "main", at.root) : null;
-    if (!m?.merges) return stale;
-    // the conflict fix stands unless it touches what the pictures show (the re-look test: board/ and, in ringmaster's
-    // tree, every file the page loads); in another project's tree, any file but a capture script
-    const page = pageFiles(at.root, head);
-    const pictured = m.fix.filter(f => page ? RENDERED.test(f) || page.has(f) : !CAPTURE.test(f));
-    if (pictured.length) return `${stale}: it merged main in, and the conflict fix touches ${listed(pictured)}, which the pictures show: take new pictures`;
-    shows = git("rev-parse", `${look.verifiedAt}^{commit}`);
-  }
-  const shot = abs(look.screenshot);
-  if (!fs.existsSync(shot)) return `screenshot ${look.screenshot} not found`;
-  const committed = Number(git("log", "-1", "--format=%ct", shows)) * 1000;
+  const shows = head && look.verifiedAt ? shownHead(look, head, at.root) : {};
+  if (shows.why) problems.push(shows.why);
   // a re-look (T152) may reuse its earlier look's screenshot, or an older one, while nothing rendered changed since
   const re = look.relook?.base ? look.relook : null;
-  const taken = fs.statSync(shot).mtimeMs;
-  if (taken < committed) {
-    // T366: in ringmaster's tree it still shows the head while nothing since its base touches a file the page loads
-    const page = re ? null : pageFiles(at.root, shows);
-    if (re) {
-      const why = relookProblem(look, shows, at.root);
-      if (why) return why;
-    } else if (page) {
-      const c = drawnSince(at.root, shows, taken, page);
-      if (c?.noBase) return `screenshot is older than every commit on ${look.branch}`;
-      if (c) return `screenshot is older than ${c.sha} (${c.subject}), which touches ${listed(c.touched)}, a file the page loads`;
-    } else if (!captureOnlySince(at.root, shows, taken)) return `screenshot is older than ${look.branch}'s head commit`;
+  const shot = look.screenshot ? abs(look.screenshot) : "";
+  if (shot && !fs.existsSync(shot)) problems.push(`screenshot ${look.screenshot} not found`);
+  else if (shot) {
+    const old = shows.sha ? olderThan(look, shows.sha, shot, re, at.root) : "";
+    if (old) problems.push(old);
+    const seen = readJson(at.seen, {})[digest(shot)];
+    if (others.some(o => o.id !== look.id && o.id !== re?.of && o.screenshot && abs(o.screenshot) === shot)) problems.push("screenshot used by another look");
+    else if (seen && seen !== look.id && seen !== re?.of) problems.push(`screenshot already used by ${seen}`);
   }
-  if (others.some(o => o.id !== look.id && o.id !== re?.of && o.screenshot && abs(o.screenshot) === shot)) return "screenshot used by another look";
-  const seen = readJson(at.seen, {})[digest(shot)];
-  if (seen && seen !== look.id && seen !== re?.of) return `screenshot already used by ${seen}`;
-  if (!/^(https?|file):\/\//.test(look.target) && !fs.existsSync(abs(look.target))) return `target ${look.target} not found`;
-  return "";
+  if (look.target && !/^(https?|file):\/\//.test(look.target) && !fs.existsSync(abs(look.target))) problems.push(`target ${look.target} not found`);
+  return problems;
+}
+/** The commit a look's pictures are held to at `head`: { sha }, or { why } when the branch moved past what was checked. */
+function shownHead(look, head, root) {
+  if (head.startsWith(look.verifiedAt) && look.verifiedAt.length >= 7) return { sha: head };
+  const stale = `stale: ${look.branch} is at ${head.slice(0, 8)}, the look was checked at ${look.verifiedAt}`;
+  const m = look.verifiedAt.length >= 7 ? mainMergedIn(look.verifiedAt, head, "main", root) : null;
+  if (!m?.merges) return { why: stale };
+  // the conflict fix stands unless it touches what the pictures show (the re-look test: board/ and, in ringmaster's
+  // tree, every file the page loads); in another project's tree, any file but a capture script
+  const page = pageFiles(root, head);
+  const pictured = m.fix.filter(f => page ? RENDERED.test(f) || page.has(f) : !CAPTURE.test(f));
+  if (pictured.length) return { why: `${stale}: it merged main in, and the conflict fix touches ${listed(pictured)}, which the pictures show: take new pictures` };
+  return { sha: gitIn(root, "rev-parse", `${look.verifiedAt}^{commit}`) };
+}
+/** Why a look's screenshot file `shot` is too old for commit `shows`, or "". */
+function olderThan(look, shows, shot, re, root) {
+  const taken = fs.statSync(shot).mtimeMs;
+  if (taken >= Number(gitIn(root, "log", "-1", "--format=%ct", shows)) * 1000) return "";
+  if (re) return relookProblem(look, shows, root) || "";
+  // T366: in ringmaster's tree it still shows the head while nothing since its base touches a file the page loads
+  const page = pageFiles(root, shows);
+  if (!page) return captureOnlySince(root, shows, taken) ? "" : `screenshot is older than ${look.branch}'s head commit`;
+  const c = drawnSince(root, shows, taken, page);
+  if (!c) return "";
+  return c.noBase ? `screenshot is older than every commit on ${look.branch}` : `screenshot is older than ${c.sha} (${c.subject}), which touches ${listed(c.touched)}, a file the page loads`;
 }
 
 /** Why a study look's page isn't up (T297), or "": its link is a preview address on this machine whose index.html is in
- *  the previews folder. */
-export function studyProblem(look) {
-  if (!look.link) return "no link: a study look's link is its page's preview address (ringmaster previews publish <name> <folder> prints it)";
-  const name = previewOf(look.link);
-  if (!name) return `its link ${look.link} isn't a preview address: publish the page with ringmaster previews publish <name> <folder> and use the address it prints`;
-  if (!published(name)) return `its page ${name} isn't published (no index.html for it in the previews folder): ringmaster previews publish ${name} <folder>`;
-  return "";
+ *  the previews folder. The refusal names the exact page it wants (T887): the card's own published study page, else the
+ *  file the page has to be. `root` is the look's project. */
+export function studyProblem(look, root = REPO) {
+  const name = look.link ? previewOf(look.link) : "";
+  if (name && published(name)) return "";
+  const dir = previewsDir(), code = lookCode(look), page = studyPage(code, { project: projectPaths(root).name, dir });
+  const at = page && published(page.name, dir) ? pageAt(page.name, dir) : null;
+  const want = at ? `: ${code}'s study page is ${at.file}, so ${look.id ?? "the look"}'s link is ${at.url}` : null;
+  const publish = (n) => `ringmaster previews publish ${n} <folder>${code ? ` --card ${code} --study` : ""}`;
+  const first = name || (code ? `${code.toLowerCase()}-study` : "<name>");
+  const make = `${publish(first)} makes ${path.join(dir, first, "index.html")}, and ${look.id ?? "the look"}'s link is ${name ? look.link : code ? pageAt(first, dir).url : "the address it prints"}`;
+  if (!look.link) return `no link: a study look's link is its page's preview address${want ?? `, and no study page is published${code ? ` for ${code}` : ""}: ${make}`}`;
+  if (!name) return `its link ${look.link} isn't a preview address${want ?? `: ${make}`}`;
+  return `its page ${name} isn't published (there is no ${path.join(dir, name, "index.html")})${want ?? `: ${make}`}`;
 }
 
 /** The answers the cards in the landing queue (T517, <state>/held-merges.json) were approved on, as [id, words] pairs;
@@ -358,7 +408,7 @@ export function gateFor(p, queue) {
   const key = JSON.stringify([looks, refs, looks.map(l => { const n = l?.study === true && l.link ? previewOf(l.link) : ""; return n ? !!published(n) : null; }),
     [p.answers, seen, `${state}/held-merges.json`, `${state}/parked-answers.json`, ...files].map(fileMark)]);
   // the branch is there (it has a mark), so "not found" is git failing to run: not kept
-  const bad = gates(p.project, key, () => { const b = gateFailures(queue, at); return Object.values(b).some(w => /^branch .* not found$/.test(w)) ? void (lost = b) : b; });
+  const bad = gates(p.project, key, () => { const b = gateFailures(queue, at); return Object.values(b).some(w => /(^|; )branch \S+ not found/.test(w)) ? void (lost = b) : b; });
   return { ...(bad ?? lost) };
 }
 
@@ -519,53 +569,57 @@ export function lookOptions(look) {
   if (look.for !== undefined) no(`a look for ${look.for} takes its decide's options: leave "options" and "rec" off the look`);
   if (!Array.isArray(look.options) || look.options.some(o => typeof o !== "string" || !o.trim())) no('"options" is a list of the choices, in words');
   look.options = look.options.map(o => o.replace(/\s+/g, " ").trim());
-  if (look.options.length < 2) no('"options" needs two or more choices (one is just Good)');
-  if (new Set(look.options.map(o => o.toLowerCase())).size !== look.options.length) no('"options" has the same choice twice');
+  const problems = [], also = (why) => problems.push(`${look.id} not added: ${why}`);
+  if (look.options.length < 2) also('"options" needs two or more choices (one is just Good)');
+  if (new Set(look.options.map(o => o.toLowerCase())).size !== look.options.length) also('"options" has the same choice twice');
   const own = look.options.find(o => /^(good|needs work)\b/i.test(o));
-  if (own) no(`the option "${own}" reads as the look's own answer: name the choice itself`);
-  if (typeof look.rec !== "string" || !look.options.includes(look.rec.replace(/\s+/g, " ").trim())) no(`"rec" is one of its options, word for word (${look.options.map(o => JSON.stringify(o)).join(", ")}): Good answers with it`);
+  if (own) also(`the option "${own}" reads as the look's own answer: name the choice itself`);
+  if (typeof look.rec !== "string" || !look.options.includes(look.rec.replace(/\s+/g, " ").trim())) also(`"rec" is one of its options, word for word (${look.options.map(o => JSON.stringify(o)).join(", ")}): Good answers with it`);
+  if (problems.length) throw new Refused(problems);
   look.rec = look.rec.replace(/\s+/g, " ").trim();
 }
 
 /**
  * Every check `looks add` runs on a look (T293: shared with `ringmaster ask --look`), writing nothing: returns the look
- * as it would go on and the commits a re-look lets through, or throws naming why it's refused. `q` is the queue to check
+ * as it would go on and the commits a re-look lets through, or throws Refused naming everything it's refused for (T887). `q` is the queue to check
  * it against (a look's `for` must name a decide on it; ask passes the queue with its new decide already in).
  */
 export function prepareLook(json, { capture, relook, sizesDiffer, retaken = false, q = readJson(QUEUE, null) } = {}) {
   const look = typeof json === "string" ? JSON.parse(json) : { ...json };
+  if (!q) throw new Error(`can't read ${QUEUE}`);
+  const { problems, attempt } = collector(), bad = (why) => { problems.push(why); };
   if (capture) look.screenshot = capture;
   // T239 (finding 9): a repo-relative path that exists, as its file:// link (the board opens links, not project paths)
   if (look.link !== undefined) look.link = fileLink(look.link, REPO);
-  for (const k of ["id", "what"]) if (!look[k]) throw new Error(`a look needs ${k}`);
+  for (const k of ["id", "what"]) if (!look[k]) bad(`a look needs ${k}`);
   // a study look (T297): a page opened from its link, with none of a capture's fields
-  if (look.study !== undefined && look.study !== true) throw new Error(`${look.id} not added: "study" is true (a study page opened from its link) or left off, not ${JSON.stringify(look.study)}`);
+  if (look.study !== undefined && look.study !== true) bad(`${look.id} not added: "study" is true (a study page opened from its link) or left off, not ${JSON.stringify(look.study)}`);
   const study = look.study === true;
   if (study) {
-    if (capture) throw new Error(`${look.id} not added: a study look is its page, opened from its link: no --capture`);
-    if (relook) throw new Error(`${look.id} not added: a study look is its page, opened from its link: no --relook`);
-    const extra = ["screenshot", "target", "branch", "noBefore", "recording", "reference"].find(k => look[k] !== undefined);
-    if (extra) throw new Error(`${look.id} not added: a study look is its page, opened from its link: leave "${extra}" off`);
+    if (capture) bad(`${look.id} not added: a study look is its page, opened from its link: no --capture`);
+    if (relook) bad(`${look.id} not added: a study look is its page, opened from its link: no --relook`);
+    const extra = ["screenshot", "target", "branch", "noBefore", "recording", "reference"].filter(k => look[k] !== undefined && !(k === "screenshot" && capture));
+    if (extra.length) bad(`${look.id} not added: a study look is its page, opened from its link: leave ${extra.map(k => `"${k}"`).join(", ")} off`);
   }
-  lookOptions(look);
+  attempt(() => lookOptions(look));
   if (look.reference !== undefined && typeof look.reference !== "boolean")
-    throw new Error(`${look.id} not added: "reference" is true (the target is a design the work copies) or false, not ${JSON.stringify(look.reference)}`);
+    bad(`${look.id} not added: "reference" is true (the target is a design the work copies) or false, not ${JSON.stringify(look.reference)}`);
   // the feature's open Needs-work notes (T195): printed, and the look needs "answers" while any are open
-  const noted = answerNotes(look);
+  const noted = attempt(() => answerNotes(look), { look, open: [] });
   if (noted.open.length) console.log(`Needs-work notes on ${noted.on} (${rel(LEDGER)}):\n${noted.open.map(e => `  ${formatEntry(e).slice(2)}`).join("\n")}`);
   else if (look.feature === undefined) console.log(`note: ${look.id} has no "feature": the designer's earlier Needs-work notes can't be checked against it`);
   Object.assign(look, noted.look);
   // a settled answer on its feature that turned the PM's rec down (T202): the look says how it differs
   const forDecide = look.for !== undefined ? (q?.decide ?? []).find(d => d.id === look.for) : undefined;
   // a study can't stand in for a merge's look (T297 review): a merge decide's look shows its branch, before and after
-  if (study && forDecide?.branch !== undefined) throw new Error(`${look.id} not added: ${look.for} merges ${forDecide.branch}, and a merge decide's look shows that branch (a screenshot and its before), not a study page. Put the study up on its own, or for a decide without a branch`);
-  const met = meetLook(look, forDecide);
+  if (study && forDecide?.branch !== undefined) bad(`${look.id} not added: ${look.for} merges ${forDecide.branch}, and a merge decide's look shows that branch (a screenshot and its before), not a study page. Put the study up on its own, or for a decide without a branch`);
+  const met = attempt(() => meetLook(look, forDecide), { look, down: [] });
   if (met.down.length) console.log(`Turned down before, on ${look.feature}:\n${met.down.map(n => `  ${formatEntry(n.entry).slice(2)}`).join("\n")}`);
   Object.assign(look, met.look);
   // an image card's look (T420, D-imgproc): the picture beside the designer's reference, plus the picture in the card at
   // phone size, plus a still when the link is a page (a WebGL page can render black on a phone, L-T116-boombox2)
   const img = imageCardOf(look);
-  if (img) imageLook(look, img, { study });
+  if (img) attempt(() => imageLook(look, img, { study }));
   // T509: the card's concepts (its brief's Concepts: line), each one's diff on the branch or the report's why; set here,
   // never given
   delete look.concepts;
@@ -581,76 +635,88 @@ export function prepareLook(json, { capture, relook, sizesDiffer, retaken = fals
     const before = beforeOf(capture);
     if (before) { look.target = before; console.log(`target: ${before} (the capture's -before.png)`); }
   }
+  const wrongTarget = problems.length;
   if (look.target && !/^(https?|file):\/\//.test(look.target) && !fs.existsSync(abs(look.target)))
-    throw new Error(`target must be a file or URL: no file at ${JSON.stringify(look.target)}`);
+    bad(`target must be a file or URL: no file at ${JSON.stringify(look.target)}`);
   // the pair (T176): the target is the before image of the same frame, unless the look says why it has none
   if (study) { /* no before: the page itself is what the designer opens */ }
   else if (look.noBefore !== undefined) {
-    if (typeof look.noBefore !== "string" || !look.noBefore.trim()) throw new Error(`${look.id} not added: "noBefore" says why the look has no before, in words`);
-    look.noBefore = look.noBefore.trim();
-    look.what = withNoBefore(look.what, look.noBefore);
-  } else if (!look.target || /^https?:\/\//.test(look.target) || !IMAGE.test(local(look.target)))
-    throw new Error(`${look.id} not added: ${look.target ? `its target ${JSON.stringify(look.target)} isn't an image file (png, jpg or webp)` : "no target"}. ${HOW_BEFORE}.`);
+    if (typeof look.noBefore !== "string" || !look.noBefore.trim()) bad(`${look.id} not added: "noBefore" says why the look has no before, in words`);
+    else {
+      look.noBefore = look.noBefore.trim();
+      look.what = withNoBefore(look.what, look.noBefore);
+    }
+  } else if (problems.length === wrongTarget && (!look.target || /^https?:\/\//.test(look.target) || !IMAGE.test(local(look.target))))
+    bad(`${look.id} not added: ${look.target ? `its target ${JSON.stringify(look.target)} isn't an image file (png, jpg or webp)` : "no target"}. ${HOW_BEFORE}.`);
+  const targetSaid = problems.length > wrongTarget;
   // a motion look's recording (T221): named, or found in its what or links; the board plays it on the look's card
   const rec = study ? {} : recordingOf(look);
-  if (rec.error) throw new Error(`${look.id} not added: ${rec.error}`);
+  if (rec.error) bad(`${look.id} not added: ${rec.error}`);
   if (rec.path) { if (look.recording !== rec.path) console.log(`recording: ${rec.path} (from its ${rec.from})`); look.recording = rec.path; }
-  if (!q) throw new Error(`can't read ${QUEUE}`);
   const looks = Array.isArray(q.look) ? q.look : [];
-  if (looks.some(l => l.id === look.id)) throw new Error(`${look.id} is already on the queue`);
+  if (looks.some(l => l.id === look.id)) bad(`${look.id} is already on the queue`);
   // `for`: the decide this look shows; the board pins the two together and they're answered in one batch
   if (look.for !== undefined) {
-    if (!(q.decide ?? []).some(d => d.id === look.for)) throw new Error(`${look.id} is for ${look.for}, which isn't a decide on the queue`);
+    if (!(q.decide ?? []).some(d => d.id === look.for)) bad(`${look.id} is for ${look.for}, which isn't a decide on the queue`);
     const taken = looks.find(l => l.for === look.for);
-    if (taken) throw new Error(`${taken.id} is already the look for ${look.for}`);
+    if (taken) bad(`${taken.id} is already the look for ${look.for}`);
   }
   // T373: its branch (or its decide's) stacked on one that isn't in main, with no approved merge for it on the queue: its merge would stop
   const branch = look.branch ?? forDecide?.branch;
-  const stacked = branch ? stackRefusal(look.id, branch, { q }) : "";
-  if (stacked) throw new Error(stacked);
+  const stacked = branch && fullHead(branch) ? stackRefusal(look.id, branch, { q }) : ""; // one that isn't there is said below
+  if (stacked) bad(stacked);
   // its merge's done line needs a kind (T163): the look's own, or (a look with `for`) its decide's
   const decideKind = look.for !== undefined ? (q.decide ?? []).find(d => d.id === look.for)?.kind : undefined;
-  if (look.kind !== undefined && !KINDS.includes(look.kind)) throw new Error(`${look.id}'s kind is "fix", "feature" or "breaking", not ${JSON.stringify(look.kind)}`);
-  if (look.kind !== undefined && decideKind !== undefined && look.kind !== decideKind) throw new Error(`${look.id}'s kind is ${look.kind}, but its decide ${look.for}'s is ${decideKind}: leave the look's out, it takes its decide's`);
+  if (look.kind !== undefined && !KINDS.includes(look.kind)) bad(`${look.id}'s kind is "fix", "feature" or "breaking", not ${JSON.stringify(look.kind)}`);
+  else if (look.kind !== undefined && decideKind !== undefined && look.kind !== decideKind) bad(`${look.id}'s kind is ${look.kind}, but its decide ${look.for}'s is ${decideKind}: leave the look's out, it takes its decide's`);
   if (look.branch && look.kind === undefined && decideKind === undefined)
-    throw new Error(`${look.id} not added: a look with "branch" needs "kind": "fix", "feature" or "breaking", the kind of the done line its merge writes${look.for !== undefined ? ` (or ${look.for} carries it)` : ""}`);
+    bad(`${look.id} not added: a look with "branch" needs "kind": "fix", "feature" or "breaking", the kind of the done line its merge writes${look.for !== undefined ? ` (or ${look.for} carries it)` : ""}`);
   // T180: its merge refuses a fix without an area: a fix look with a branch carries a valid one, or (with `for`) its decide does
   const decideArea = look.for !== undefined ? (q.decide ?? []).find(d => d.id === look.for)?.area : undefined;
-  if (look.area !== undefined && !AREAS.includes(look.area)) throw new Error(`${look.id}'s area is ${AREA_QUOTED}, not ${JSON.stringify(look.area)}`);
-  if (look.area !== undefined && decideArea !== undefined && look.area !== decideArea) throw new Error(`${look.id}'s area is ${look.area}, but its decide ${look.for}'s is ${decideArea}: leave the look's out, it takes its decide's`);
-  if (look.branch && (look.kind ?? decideKind) === "fix" && look.area === undefined && !AREAS.includes(decideArea))
-    throw new Error(`${look.id} not added: a fix look with "branch" needs "area": ${AREA_QUOTED}, what broke (its merge logs the repair)${look.for !== undefined ? ` (or ${look.for} carries it)` : ""}`);
+  if (look.area !== undefined && !AREAS.includes(look.area)) bad(`${look.id}'s area is ${AREA_QUOTED}, not ${JSON.stringify(look.area)}`);
+  else if (look.area !== undefined && decideArea !== undefined && look.area !== decideArea) bad(`${look.id}'s area is ${look.area}, but its decide ${look.for}'s is ${decideArea}: leave the look's out, it takes its decide's`);
+  const needsArea = look.branch && (look.kind ?? decideKind) === "fix" && look.area === undefined && !AREAS.includes(decideArea);
+  // from what the branch changed (T887)
+  const inferred = needsArea ? inferArea(look.branch) : null;
+  if (inferred) { look.area = inferred.area; console.log(`${inferred.why}; "area" overrides it`); }
+  else if (needsArea)
+    bad(`${look.id} not added: a fix look with "branch" needs "area": ${AREA_QUOTED}, what broke (its merge logs the repair)${look.for !== undefined ? ` (or ${look.for} carries it)` : ""}`);
   // Pin the commit now, but report capture problems before asking for a review.
   const head = look.branch ? fullHead(look.branch) : "";
   if (study) delete look.verifiedAt;
   else look.verifiedAt = head && (headOf(REPO, head) || head);
   delete look.relook;
   let since = [];
-  if (relook) {
-    const { base, from } = relookBase(look, relook, q);
+  const earlier = relook && !study && head ? attempt(() => relookBase(look, relook, q)) : undefined;
+  if (earlier) {
+    const { base, from } = earlier;
     look.relook = { of: relook, base };
     since = commitsSince(REPO, base, look.verifiedAt, drawnIn(REPO, look.verifiedAt)) ?? [];
     console.log(`re-look of ${relook}: from ${base} (${from}) to ${look.verifiedAt}, ${since.length ? `${since.length} commit${since.length === 1 ? "" : "s"}` : "no commits"}`);
   }
   const share = look.screenshot ? oneColourShare(abs(look.screenshot)) : null;
   if (share !== null && share >= BLANK_SHARE)
-    throw new Error(`${look.id} not added: its screenshot ${look.screenshot} is ${Math.floor(share * 1000) / 10}% one colour, a blank or black frame (the limit is ${BLANK_SHARE * 100}%). Open the page, wait for it to draw, and capture it again.`);
-  const why = lookProblem(look, looks);
-  if (why && study) throw new Error(`${look.id} not added: ${why}`);
-  if (why) throw new Error(`${look.id} fails the look gate: ${why}. Open the link, compare it with the target, take a fresh screenshot, and try again.`);
-  if (study) return { look, since };
-  const after = imageSize(abs(look.screenshot)), before = IMAGE.test(local(look.target)) && !/^https?:\/\//.test(look.target) ? imageSize(abs(look.target)) : null;
+    bad(`${look.id} not added: its screenshot ${look.screenshot} is ${Math.floor(share * 1000) / 10}% one colour, a blank or black frame (the limit is ${BLANK_SHARE * 100}%). Open the page, wait for it to draw, and capture it again.`);
+  // a target already named above isn't said twice, nor a re-look whose base wasn't found held to its picture's age
+  const why = lookProblems(look, looks).filter(w => !(targetSaid && /^(no target$|target )/.test(w)) && !(relook && !earlier && /^screenshot (is older|.* not found)/.test(w))).join("; ");
+  if (why && study) bad(`${look.id} not added: ${why}`);
+  else if (why) bad(`${look.id} fails the look gate: ${why}. Open the link, compare it with the target, take a fresh screenshot, and try again.`);
+  if (study) { if (problems.length) throw new Refused(problems); return { look, since }; }
+  const after = look.screenshot ? imageSize(abs(look.screenshot)) : null, before = look.target && IMAGE.test(local(look.target)) && !/^https?:\/\//.test(look.target) ? imageSize(abs(look.target)) : null;
   // T245 (finding 5): a pair of different sizes is refused unless the PM says why (it goes on the look's what)
   if (!img && after && before && (after.width !== before.width || after.height !== before.height)) {
     const sizes = `the target ${look.target} is ${before.width}×${before.height}, the screenshot ${look.screenshot} ${after.width}×${after.height}`;
-    if (!sizesDiffer) throw new Error(`${look.id} not added: its before and after differ in size (${sizes}); the slider lines them up only when they match. Take both at the same viewport, scroll and device scale, or give --sizes-differ "<why>" (shown on the look).`);
-    look.what = `${String(look.what).trimEnd()} (Sizes differ: ${sizesDiffer})`;
-    console.log(`note: ${look.id}'s before and after differ in size (${sizes}); the why is on its what`);
+    if (!sizesDiffer) bad(`${look.id} not added: its before and after differ in size (${sizes}); the slider lines them up only when they match. Take both at the same viewport, scroll and device scale, or give --sizes-differ "<why>" (shown on the look).`);
+    else {
+      look.what = `${String(look.what).trimEnd()} (Sizes differ: ${sizesDiffer})`;
+      console.log(`note: ${look.id}'s before and after differ in size (${sizes}); the why is on its what`);
+    }
   }
-  checkPostingReview(look.id, look.branch, head, { decide: forDecide, look });
+  if (head) attempt(() => checkPostingReview(look.id, look.branch, head, { decide: forDecide, look }));
   // T898: nor does a look added later put words into an answer already given (one retaken keeps its own)
-  if (!retaken && forDecide && String(readJson(ANSWERS, {})[forDecide.id] ?? "").trim() && outsideFindings(look.branch, head).length)
-    throw new Error(`${look.id} not added: ${forDecide.id} is answered already, and the safety review left points outside this change open. Ask a new question that lists them, with this look`);
+  if (head && !retaken && forDecide && String(readJson(ANSWERS, {})[forDecide.id] ?? "").trim() && outsideFindings(look.branch, head).length)
+    bad(`${look.id} not added: ${forDecide.id} is answered already, and the safety review left points outside this change open. Ask a new question that lists them, with this look`);
+  if (problems.length) throw new Refused(problems);
   return { look, since };
 }
 
@@ -671,11 +737,12 @@ function lookImageProblem(file, what) {
  * The image-card rules on a look (T420, D-imgproc rule 4), in place: its target is the brief's reference (filled in when
  * it has none) and marked `reference`; `phone` is a capture of the picture in the real card at phone size (no wider
  * than PHONE_MAX px); a look whose link is a page, not an image, has `still`, a static image of that page. A study page
- * doesn't put the reference beside the result, so an image card's look is a capture look. Throws naming what's missing.
+ * doesn't put the reference beside the result, so an image card's look is a capture look. Throws naming everything missing.
  */
 export function imageLook(look, { card, brief }, { study = false } = {}) {
-  const no = why => { throw new Error(`${look.id} not added: ${card} is an image card (its brief's Image reference: line). ${why}`); };
-  if (study) no("Its look shows the picture beside the designer's reference on the board, so it is a capture look (screenshot the picture, target the reference, phone, still), not a study page.");
+  const problems = [], said = why => `${look.id} not added: ${card} is an image card (its brief's Image reference: line). ${why}`;
+  const no = why => { problems.push(said(why)); };
+  if (study) throw new Error(said("Its look shows the picture beside the designer's reference on the board, so it is a capture look (screenshot the picture, target the reference, phone, still), not a study page."));
   const refs = brief.refs.map(r => ({ given: r.path, at: briefPath(r.path, { root: REPO }) }));
   if (refs.length) {
     const real = p => { try { return fs.realpathSync(p); } catch { return p; } };
@@ -686,16 +753,17 @@ export function imageLook(look, { card, brief }, { study = false } = {}) {
     look.reference = true;
   }
   const phone = lookImageProblem(look.phone, "phone capture");
+  const size = phone ? null : imageSize(abs(local(look.phone)));
   if (phone) no(`It needs "phone": a capture of the picture in the real card at phone size (portrait, ${PHONE_MAX}px wide or less), to catch legibility and cropping: ${phone}.`);
-  const size = imageSize(abs(local(look.phone)));
   if (size && (size.width > PHONE_MAX || size.height <= size.width)) no(`Its phone capture ${look.phone} is ${size.width}x${size.height}px: take it at phone size, portrait (taller than wide) and ${PHONE_MAX}px wide or less.`);
-  look.phone = lookRow(abs(local(look.phone)), REPO);
+  if (!phone) look.phone = lookRow(abs(local(look.phone)), REPO);
   const page = look.link && !IMAGE.test(local(String(look.link)).split(/[?#]/)[0]);
   if (page || look.still !== undefined) {
     const still = lookImageProblem(look.still, "still");
     if (still) no(`Its link ${look.link ?? ""} is a page: it needs "still", a static image of it as the designer's phone shows it (a WebGL page can render black, L-T116-boombox2): ${still}.`);
-    look.still = lookRow(abs(local(look.still)), REPO);
+    else look.still = lookRow(abs(local(look.still)), REPO);
   }
+  if (problems.length) throw new Refused(problems);
 }
 
 /** Puts a look `prepareLook` passed on queue `q` and writes it (with whatever else `q` carries: ask's new decide),

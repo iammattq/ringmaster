@@ -168,10 +168,11 @@ export function runClaudeHook(script, input, env = process.env) {
 }
 
 /** Runs the guard (core/tool-guard.mjs, or `script`, a path) on a Claude hook input: its parsed answer ({} for no
- *  opinion) only when it exits 0 with empty or JSON output; null otherwise (crashed, timed out, killed, not JSON). */
+ *  opinion) only when it exits 0 with empty or JSON output; null otherwise (crashed, timed out, killed, not JSON).
+ *  It is an agy or Codex hook that calls it, so the guard logs its refusals (RINGMASTER_HOOK, T887). */
 export function runGuard(input, env = process.env, { script = `${CORE}/tool-guard.mjs`, timeout = 30_000 } = {}) {
   const { RINGMASTER_SLOT: _s, ...rest } = env;
-  const r = spawnSync("node", [script], { input: JSON.stringify(input), env: rest, encoding: "utf8", cwd: input.cwd && fs.existsSync(input.cwd) ? input.cwd : process.cwd(), timeout, killSignal: "SIGKILL" });
+  const r = spawnSync("node", [script], { input: JSON.stringify(input), env: { ...rest, RINGMASTER_HOOK: "1" }, encoding: "utf8", cwd: input.cwd && fs.existsSync(input.cwd) ? input.cwd : process.cwd(), timeout, killSignal: "SIGKILL" });
   if (r.error || r.signal || r.status !== 0) return null;
   const o = r.stdout.trim();
   if (!o) return {};

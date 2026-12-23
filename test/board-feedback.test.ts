@@ -213,6 +213,12 @@ describe("held reports on the designer's list", () => {
     expect(fs.existsSync(data("decisions-answers.json")) ? fs.readFileSync(data("decisions-answers.json"), "utf8") : "").not.toContain("mine");
     for (const id of ["R-2held", ["R-2held"]]) for (const key of [page.key, ""]) expect((await post({ kind: "answers", answers: [{ id, text: "Drop" }] }, key)).json.error).toMatch(/on its own/);
     expect(report(2).status).toBe("held");
+    // T885: a page just closed still stamps an answer for a moment, but acts on no report
+    const shut = await live();
+    shut.close();
+    await new Promise(r => setTimeout(r, 150));
+    expect((await post({ kind: "answer", id: "R-2held", text: "Drop" }, shut.key)).json.error).toMatch(/Only the designer/);
+    expect(report(2).status).toBe("held");
     expect((await post({ kind: "answer", id: "R-2held", text: "Drop" }, page.key)).status).toBe(200);
     expect(report(2).status).toBe("dropped");
     expect(queue().run.map((r: any) => r.id)).toEqual(["R-x"]);

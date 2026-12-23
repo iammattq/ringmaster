@@ -9,6 +9,7 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { BoardQuestion, BoardState, Category, Live, Person, Run, Study, Todo, Wait, Watch, WorkerActivity } from '../../../core/types';
 import { askOf } from '../../../core/board/asks.mjs';
 import { statusLine } from '../../../core/board/status-line.mjs';
+import { ended, LIMIT, limitHit, UNKNOWN } from '../../../core/board/holder.mjs';
 import { choicesOf, imagesOf, isCut, isSample, ItemIdea, type Item, type Slot } from '../items';
 import { ownClick, PendingLine, useStackPress } from './stackPress';
 import { letterOf, recOf } from '../options';
@@ -24,6 +25,7 @@ import { onItSince } from './stageTip';
 import { allMerged, waitingFor, waitWord, type Waiting } from './waitingFor';
 import { lastOf } from '../apply.mjs';
 import { PrMark } from '../pr';
+import { passageOf } from '../passage';
 import { pickTag } from './AddMenu';
 
 /* ---------------- icons: the mark; the status glyphs are status.tsx ---------------- */
@@ -138,9 +140,11 @@ export function AnswerFace({ q }: { q: BoardQuestion }) {
   const a = lastOf(q).answer;
   // in For you (T806): the full card's actions, each press held with Undo; what's pressed shows in their place
   const press = useStackPress(), key = 'answer-' + q.id;
+  // asked from a rule (T874): its document's name
+  const from = passageOf(q);
   return (
     <div className="card compact" style={{ animation: 'none' }}>
-      <Meta left={<><StatusIcon status="stack" label="Answer" /><Lead>Answer</Lead> · {q.id}</>} right={a ? <span><RelativeTime at={a.at} /></span> : null} />
+      <Meta left={<><StatusIcon status="stack" label="Answer" /><Lead>Answer</Lead> · {q.id}{from && ` · ${from.subject || from.doc}`}</>} right={a ? <span><RelativeTime at={a.at} /></span> : null} />
       <h3 className="title" data-card-title>{q.text}</h3>
       <p className="line">{firstLine(a?.text ?? '') || '\u00a0'}</p>
       {press && <div className="fy-more fy-answer-acts" onClick={ownClick} data-answer-acts>
@@ -287,8 +291,9 @@ export const StartedFace = ({ t, state, chip = null, member, version }: { t: { i
 /**
  * A member's card's one line on the kanban's face (T540): an exception says what it needs, its lead words in the
  * status colour as today's member card has them (waiting on you: "Asked 5 min ago: …" or "At a permission prompt";
- * blocked: "Blocked 3 min: …"); compacting says so; else T510's status line ("eng1 · step 2: the card face · 4 min ago",
- * "eng3 · no word for 40 min · …"), and with no line to read the member's latest word.
+ * blocked: "Blocked 3 min: …"; stopped, T902: "Stopped 3 min ago: hit its usage limit", or "reason unknown"; its question
+ * still the PM's: "Asked the PM 3 min ago: …", plain); compacting says so; else T510's status line ("eng1 · step 2: the
+ * card face · 4 min ago", "eng3 · no word for 40 min · …"), and with no line to read the member's latest word.
  */
 export function MemberLine({ a, code, state }: { a: Agent; code?: string; state: Pick<BoardState, 'next' | 'progress'> }) {
   const line = useStatusLine({ code, who: a.who, held: a.parked || undefined }, state);
@@ -302,16 +307,18 @@ export function MemberLine({ a, code, state }: { a: Agent; code?: string; state:
     return <CardLine kind="you" text={asked ? `Asked: ${a.line!.text}` : 'At a permission prompt'}
       lead={asked ? <><span className="flag you">Asked <RelativeTime at={a.line!.at} /> ago</span>: {a.line!.text}</> : <span className="flag you">At a permission prompt</span>} />;
   }
+  const stopped = (at: string | null | undefined, why: string) => <CardLine kind="blocked" text={`Stopped: ${why}`}
+    lead={<><span className="flag blocked">Stopped{at && <> <RelativeTime at={at} /> ago</>}</span>: {why}</>} />;
+  if (a.blocked && limitHit(a.line?.text)) return stopped(a.line!.at, LIMIT);
+  if (a.stopped) return stopped(a.w?.lastSeen, UNKNOWN);
   if (a.blocked && a.line) {
     const why = a.line.text.replace(/^[a-z0-9/._-]+:\s*/i, '');
     return <CardLine kind="blocked" text={`Blocked: ${why}`} lead={<><span className="flag blocked">Blocked <RelativeTime at={a.line.at} /></span>: {why}</>} />;
   }
   if (a.compacting) return <CardLine kind="compacting" text={`${a.who} · ${COMPACTING}`} lead={`${a.who} · ${COMPACTING}`} />;
-  if (worker && worker.who === a.who && !a.parked) {
-    // A fresh question is still the PM's. Show its words without the designer's amber flag.
-    const text = a.asked && a.line ? `${workerLine(worker)}: ${a.line.text}` : workerLine(worker);
-    return <CardLine kind="member" text={text} lead={text} />;
-  }
+  // A fresh question is still the PM's. Show its words without the designer's amber flag.
+  if (a.asked && a.line) return <CardLine kind="member" text={`Asked the PM: ${a.line.text}`} lead={<>Asked the PM <RelativeTime at={a.line.at} /> ago: {a.line.text}</>} />;
+  if (worker && worker.who === a.who && !a.parked) return <CardLine kind="member" text={workerLine(worker)} lead={workerLine(worker)} />;
   if (line) return <CardLine lead={line.lead} age={line.age} text={line.text} kind={line.kind} phase={line.phase} />;
   const word = a.line && a.line.kind !== 'done' && a.line.kind !== 'answer' ? a.line.text.replace(/^[A-Z]+\d+ /, '') : agentWord(a);
   return <CardLine kind="member" text={`${a.who} · ${word}`} lead={`${a.who} · ${word}`} />;
@@ -410,14 +417,14 @@ export function ItemFace({ it, slot = it.id, alone = true }: { it: Item; /** its
               {recommended === option && <span className="fy-more-rec">Recommended</span>}
             </li>)}
           </ol>
-        ) : it.kind !== 'run' && (
+        ) : it.kind !== 'run' && !(it.kind === 'look' && it.prototype) && (
           <div className="fy-more-picks">
             {(it.kind === 'look' ? ['Good', 'Needs work'] : ['Yes', 'No']).map(o => <span key={o} className="fy-more-pick">{o}</span>)}
           </div>
         )}
         {from && <p className="fy-more-idea" data-origin-line>{from}</p>}
       </div>}
-      <p className="fy-more-hint"><span className="md:hidden">Tap</span><span className="hidden md:inline">Click</span> {live ? 'the card for more' : `to ${it.kind === 'run' ? 'open' : 'answer'}`}</p>
+      <p className="fy-more-hint"><span className="md:hidden">Tap</span><span className="hidden md:inline">Click</span> {live ? 'the card for more' : `to ${it.kind === 'run' || (it.kind === 'look' && it.prototype) ? 'open' : 'answer'}`}</p>
     </>
   );
 }
@@ -480,8 +487,13 @@ export function agentOf(p: Person, state: BoardState, live: Live | null) {
   const since = onItSince(pm ? [] : codes, state.progress?.started, p.since, stages.map(x => x.s));
   // what it waits on (T187): the server's reading (core/board/waiting.mjs), for its box
   const wait = state.waiting?.[who];
+  // its session ended with a card still building and nothing said why (T902), by the holder's rule (core/board/holder.mjs):
+  // one parked, or waiting on the designer or another project, is that first, its session ended or not
+  const held = ['parked', 'project', 'you'].includes(wait?.kind ?? '');
+  const builds = Object.values(state.progress?.stages ?? {}).some(x => x?.stage === 'building' && x.who === who);
+  const stopped = builds && !blocked && !waiting && !asked && !done && !parked && !held && ended(w, line, state.watch?.at);
   const worker = codes.filter(code => state.progress?.stages?.[code]?.stage === 'building').map(code => state.workers?.[code]).find(w => w?.who === who);
-  return { who, p, since, worker, workers: state.workers, codes, stages, line, w, s, nowS, wait, tree, proc, pm, moving, turn, lastChange, word, blocked, waiting, asked, done, parked, compacting, ring, ticket, title, version, agents: pm ? state.watch?.agents ?? [] : [], slots: (state.watch?.slots ?? []).filter(x => pm || x.member === who), codex: codexLine(codes, state.watch?.codex), allowance: w?.allowance || null, next: p.next?.length ?? 0 };
+  return { who, p, since, worker, workers: state.workers, codes, stages, line, w, s, nowS, wait, tree, proc, pm, moving, turn, lastChange, word, blocked, waiting, asked, done, parked, stopped, compacting, ring, ticket, title, version, agents: pm ? state.watch?.agents ?? [] : [], slots: (state.watch?.slots ?? []).filter(x => pm || x.member === who), codex: codexLine(codes, state.watch?.codex), allowance: w?.allowance || null, next: p.next?.length ?? 0 };
 }
 export type Agent = ReturnType<typeof agentOf>;
 

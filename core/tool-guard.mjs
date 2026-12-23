@@ -100,10 +100,11 @@
 // briefs start from `ringmaster new-task`, which fills Settled from the ledger and catches a duplicate. Editing a brief
 // new-task made is fine.
 //
-// PreToolUse on Bash, PM only (T221, T364): `ringmaster looks add`, `ask`, `withdraw` or `merge` piped into `tail` or `head`
-// runs with the pipe cut off (fixInPlace, Claude Code's `updatedInput`): the pipeline's exit is tail's, so a refusal (exit 1,
-// on stderr) read as success. Three looks (L-T201b, L-T203, L-T208) were refused unseen that way in v0.14.0. Inside a
-// `$(…)` it is still refused (gatePipedToTail).
+// PreToolUse on Bash, PM only (T221, T364, T887): a ringmaster command that changes something (ask, looks add, merge, withdraw,
+// next hold|take|add, reply, team, say, answer, reviewed, pr, security-review, done, status '{…}') piped into `tail`, `head`
+// or `grep` is refused with the command to send instead (fixInPlace): the pipeline's exit is the last stage's, so a refusal
+// (exit 1, on stderr) read as success. Three looks (L-T201b, L-T203, L-T208) were refused unseen that way in v0.14.0. The
+// guard rewrites nothing (T887): a rewritten call ran without auto mode's verdict.
 //
 // PreToolUse on Bash, PM only (T245 finding 7, T364): `ringmaster ask`, `withdraw` or `merge` runs chained only as the last
 // command of its line, one per line (`cd /x && ringmaster ask …`), so its refusal is the call's. A command after it, or a
@@ -1351,22 +1352,61 @@ function substitutions(s) {
 
 /** A pipeline stage that runs the look gate or ask: `ringmaster looks add`, `ringmaster ask`, or their core scripts. */
 const GATE = /(^|\s)(\S*ringmaster\s+(looks\s+add|ask)|node\s+\S*(looks\.mjs\s+add|ask\.mjs))(\s|$)/;
-/** What the PM's command pipes `looks add` or `ask` into: "tail" or "head" (a later stage of the same pipeline), or "".
+/** The later stages that hide a refusal (T887): each trims the output and makes the pipeline's exit its own. */
+const HIDES = ["tail", "head", "grep"];
+/** The other ringmaster commands that change something (T887), each with whether its
+ *  arguments do (or the subcommand that does); none is a read or a usage. */
+const CHANGING = {
+  // next and looks take their options before the subcommand too (next --tier H take T1), so it is looked for in every word
+  next: (a) => a.find(w => /^(add|take|hold|unhold|close|unqueue|pick|sweep)$/.test(w)) ?? (a[0] === "category" && a.length > 1 && "category"),
+  looks: (a) => a.find(w => /^(add|edit)$/.test(w)), // looks check is a read
+  team: (a) => a.length > 0 && a[0] !== "pick" && !(a[0] === "prune" && a.includes("--dry")), pr: (a) => a.length > 0 && a[0] !== "status",
+  previews: (a) => a.find(w => /^(publish|note)$/.test(w)) ?? (a[0] === "backfill" && a.includes("--write") && "backfill"), suite: (a) => a.find(w => /^(pause|resume|requeue)$/.test(w)),
+  // release plan alone writes the plan too; only publish has a --dry
+  release: (a) => a.length > 0 && !/^(status|help)$/.test(a[0]) && !(a[0] === "publish" && a.includes("--dry")) && a[0],
+  "review-ask": (a) => a.length > 0 && !a.includes("--dry-run"),
+  "security-review": (a) => a.length > 0 && a[0] !== "--tally",
+  sync: (a) => !a.includes("--dry"), feedback: (a) => a.find(w => /^(bug|request)$/.test(w)), concept: (a) => a[0] === "save" && "save",
+  sessions: (a) => /^(close|sweep)$/.test(a[0]) && !a.includes("--dry") && a[0],
+  ...Object.fromEntries(["stats", "decisions"].map(c => [c, (a) => a[0] === "backfill" && !a.includes("--dry") && "backfill"])),
+  ...Object.fromEntries(["reply", "say", "answer", "withdraw", "merge", "land", "new-task", "reviewed", "done", "status", "commit", "close"].map(c => [c, (a) => a.length > 0])),
+};
+/** The state-changing ringmaster command a pipeline stage (commandText's) runs, as its words ("ask", "next hold"), or "". */
+function changingWord(stage) {
+  if (HELP.test(stage)) return "";
+  const gate = gateWord(stage);
+  if (gate) return gate;
+  const words = stage.replace(/\d*(>>?|<)&?\s*\S+/g, " ").replace(/^[\s({!]*((then|do|else|elif|if|while|until)\s)?/, "").trim().split(/\s+/);
+  const at = commandAt(words), node = path.basename(words[at] ?? "") === "node";
+  let cmd = node ? /(?:^|\/)([\w-]+)\.mjs$/.exec(words[at + 1] ?? "")?.[1] : path.basename(words[at] ?? "") === "ringmaster" ? words[at + 1] : "";
+  const args = words.slice(at + 2).map(w => w.replace(/\)+$/, "")).filter(Boolean);
+  // the two whose script has another name
+  if (node && cmd === "review-gate") cmd = "review-ask";
+  if (node && cmd === "card-chat" && args[0] === "say") cmd = args.shift();
+  const does = Object.hasOwn(CHANGING, cmd ?? "") && CHANGING[cmd](args);
+  return !does ? "" : does === true ? cmd : `${cmd} ${does}`;
+}
+/** What the PM's command pipes a state-changing ringmaster command into: "tail", "head" or "grep" (a later stage of the
+ *  same pipeline; every such command since T887, `looks add` and `ask` before), or "".
  *  T239 (PM review v0.16.0, finding 9): a `$(…)` in the line is one word, so `ask "$(cat d.json)" | tail` stays one
  *  pipeline, and each `$(…)` or backquote is then checked as a command of its own (`out=$(ringmaster ask '…' | tail)`);
  *  a stage asking for `--help` (or `-h`) adds nothing, so its help may go into head. */
 export function gatePipedToTail(command) {
   const line = String(command);
   for (const body of substitutions(line)) { const into = gatePipedToTail(body); if (into) return into; }
-  for (const list of commandText(line, false).split(/&&|\|\||;|\n/)) {
+  // a | that ends a line goes on to the next
+  for (const list of commandText(line, false).replace(/\|(&?)[ \t]*\n\s*/g, "|$1 ").split(/&&|\|\||;|\n|(?<![&|<>])&(?![&>])/)) {
     const stages = list.split("|");
-    const at = stages.findIndex(s => GATE.test(s) && !/(^|\s)(--help|-h)(\s|$)/.test(s));
+    const at = stages.findIndex(changingWord);
     if (at < 0) continue;
-    const into = stages.slice(at + 1).map(s => s.replace(/^&/, "").trim().split(/\s+/)[0]?.split("/").pop()).find(w => w === "tail" || w === "head");
-    if (into) return into;
+    const into = stages.slice(at + 1).map(firstWord);
+    const hides = HIDES.find(h => into.includes(h));
+    if (hides) return hides;
   }
   return "";
 }
+/** The command a later stage runs, past any wrapper (`command tail`) or redirection (`tail>out.log`). */
+const firstWord = (stage) => { const w = stage.replace(/^&/, "").replace(/\d*(>>?|<)&?\s*\S+/g, " ").trim().split(/\s+/); return w[commandAt(w)]?.split("/").pop() ?? ""; };
 
 /** A command that answers the designer or merges: `ringmaster ask`, `withdraw` or `merge` (or their core scripts). */
 const ONE_PER_CALL = /(^|\s)(\S*ringmaster\s+(ask|withdraw|merge)|node\s+\S*\b(ask|withdraw|merge)\.mjs)(\s|$)/;
@@ -1439,6 +1479,7 @@ export function lineCommands(s) {
       i = end;
       continue;
     }
+    if (c === "\n" && stages.length && !s.slice(sa, i).trim()) continue; // a | that ends a line goes on to the next (T887)
     // a heredoc's first line ending in && (or ||, ;): the command goes on through its body, and that is its sep (T624)
     const op = s.startsWith("&&", i) || s.startsWith("||", i) ? s.slice(i, i + 2) : c === ";" ? ";" : "";
     if (op && docs.length) {
@@ -1462,68 +1503,79 @@ export function partText(s, p) {
   return out + s.slice(at, p.end);
 }
 
-/** What a pipeline stage pipes into may only read and trim the output (T364): these, as a stage's first word. */
-const TRIMS = new Set(["tail", "head", "grep", "cat"]);
 /** The gate a command runs, as its ringmaster word ("ask", "merge", "looks add"), or "". */
 const gateWord = (t) => { const m = t.match(ONE_PER_CALL); if (m) return m[3] ?? m[4]; const g = t.match(GATE); return g ? (/looks/.test(g[0]) ? "looks add" : "ask") : ""; };
 
+/** A command held in one wrapper, `( … )` or `bash -c "…"` (sh, zsh, eval), with nothing after it but a redirect: what is
+ *  inside, or "" when it can't be taken out exactly as typed (an escape or a $ in double quotes). */
+function unwrapped(text) {
+  const t = text.trim();
+  if (t.startsWith("(")) { const k = closing(t, 0); return /^\s*(\d*>&?\s*\S+\s*)*$/.test(t.slice(k)) ? t.slice(1, k - 1).trim() : ""; }
+  const m = /^(?:(?:ba|z)?sh\s+-c|eval)\s+(?:'([^']*)'|"([^"\\$`]*)")\s*(?:\d*>&?\s*\S+\s*)*$/.exec(t);
+  return m ? (m[1] ?? m[2]).trim() : "";
+}
+
 /**
- * T364 (T356's count over four days: `ask` chained 32 times, `ask`/`looks add` piped into tail or head 16, `merge` chained
- * 9, withdraw chained 2): the PM's line as it can run, in place of a refusal over its form. Returns {} when there is nothing
- * to fix, { command, note } to run instead (Claude Code's PreToolUse `updatedInput`: the call goes on with the new command,
- * and auto mode still judges it), or { deny } when it can't run as sent.
- * - `ask`, `looks add`, `withdraw` or `merge` piped into tail or head (and grep or cat): the pipe is cut, so the command's
- *   own exit, and a refusal, is the call's. One inside a `$(…)` or backquote is still refused (gatePipedToTail): its output
- *   is the point there.
- * - A chain whose one gate is its last command runs, the gate's exit and output being the call's (T364 review 1):
- *   before `ask`, any command, each joined by && (a heredoc's at the end of its first line, T624: its closing new line
- *   is no &&); before `merge`
- *   or `withdraw`, only setup (a cd, a plain variable, a heredoc written to a file), each joined by &&.
- * - Still refused, with the calls to send instead (each joined by &&, each passing as sent): a chain that breaks those
- *   rules, a gate with a command after it (`… && ringmaster next hold …`: that command's output follows a refusal and `;`
- *   or `||` hides it), or two gates in one line (each refusal must be seen before the next runs; auto mode denies a
- *   chained withdraw and merge as destructive). A gate in a line with a { …; } group or an if/for/while/case body, in
- *   the background, or inside a script or subshell chain is refused plainly.
+ * T364, T887: what is wrong with the form of the PM's line, with the calls to send instead. Returns {} when nothing is,
+ * else { deny, calls, command }: the refusal, its corrected calls in order (none only for a script it can't take apart), and
+ * the corrected call when it is one. Nothing is rewritten for the PM (T887): a call the guard rewrote ran with no verdict
+ * from auto mode, so what runs is what was sent and reviewed. Every case goes the same way, and each call named passes here
+ * as sent. Everything wrong is said at once.
+ * - A state-changing ringmaster command (changingWord) piped into tail, head or grep: its exit, and so a refusal, is lost.
+ * - `ask`, `withdraw` and `merge` (ONE_PER_CALL) are the last command of their call, one per call, in the foreground and
+ *   outside a { …; } group, an if/for/while/case body, a subshell chain or a script. A command after one hides its refusal;
+ *   auto mode denies a chained withdraw and merge as destructive.
+ * - Before `ask`, any command, each joined by && (a heredoc's at the end of its first line, T624: its closing new line is no
+ *   &&): the ask is posted only once they worked, and it can be withdrawn. Before `merge` or `withdraw`, which can't be taken
+ *   back, only setup each joined by &&: a cd, a plain variable, a write into the scratchpad or a report (T596).
  */
 export function fixInPlace(command) {
   const s = String(command ?? "");
   if (!/ringmaster|\.mjs/.test(s)) return {};
+  const listed = (calls) => calls.length === 1 ? `this call instead:\n\n${calls[0]}` : `these ${calls.length} calls instead, in order, each once the one before it worked:\n\n${calls.map((c, k) => `Call ${k + 1}:\n${c}`).join("\n\n")}`;
+  const whys = [];
+  const refuse = (why, calls) => ({ deny: [...whys, why].filter(Boolean).join(" ") + (calls.length ? ` Send ${listed(calls)}` : ""), calls, ...(calls.length === 1 ? { command: calls[0] } : {}) });
+  // a line taken out of its wrapper: the calls it would be told to send, or itself when it passes
+  const callsOf = (inner) => fixInPlace(inner).calls ?? [inner.trim()];
+  const pipeWhy = (word, into) => `Don't pipe ringmaster ${word} into ${into}: the pipeline's exit code is ${into}'s, so ringmaster's own is hidden and a refusal (exit 1, its reason on stderr) reads as success. L-T201b, L-T203 and L-T208 were refused unseen that way. Run it bare.`;
+
   let line = s;
-  const cut = [];
   for (const p of lineCommands(s).reverse()) {
     const words = p.stages.map(([a, b]) => commandText(s.slice(a, b), false).trim());
-    const g = words.findIndex(w => (GATE.test(w) || ONE_PER_CALL.test(w)) && !HELP.test(w));
-    if (g < 0 || g === words.length - 1) continue;
-    const into = words.slice(g + 1).map(w => w.replace(/^&/, "").trim().split(/\s+/)[0]?.split("/").pop() ?? "");
-    if (!into.every(w => TRIMS.has(w)) || !into.some(w => w === "tail" || w === "head")) continue;
-    const [from, to] = [p.stages[g][1], p.stages.at(-1)[1]];
-    cut.unshift(s.slice(from, to).trim());
-    line = line.slice(0, from).trimEnd() + line.slice(to);
+    const g = words.findIndex(changingWord);
+    const into = g < 0 ? [] : words.slice(g + 1).map(firstWord), hides = HIDES.find(h => into.includes(h));
+    if (!hides) continue;
+    whys.unshift(pipeWhy(changingWord(words[g]), hides));
+    line = line.slice(0, p.stages[g][1]).trimEnd() + line.slice(p.stages.at(-1)[1]);
   }
-  const piped = gatePipedToTail(line);
-  // what is left can't be cut off: a pipe inside a `$(…)` or backquote, or through a stage that does more than trim (tee)
-  if (piped) return { deny: `Don't pipe ringmaster looks add or ringmaster ask into ${piped}: the pipeline's exit code is ${piped}'s, so a refusal (exit 1, its reason on stderr) reads as success. L-T201b, L-T203 and L-T208 were refused unseen that way. The guard cuts a plain pipe into ${piped} off itself, but not this one (inside a $(…) or backquote, or through another command). Run it bare, in a call of its own: its output is short.` };
-
   const parts = lineCommands(line);
   const texts = parts.map(p => partText(line, p));
-  // a gate a part runs inside a script (`bash -c "ringmaster ask …; ls"`) can't be cut out of the line: refused as before
-  const inner = texts.map(chainedGate).find(Boolean);
-  if (inner) return { deny: `Run ringmaster ${inner} on its own, one per call, not chained with another command inside a script (bash -c, eval): a refusal inside a chain goes unseen ("harness card" in D-T183run). Send it as a call of its own.` };
+  const unwrap = (i) => { const body = unwrapped(texts[i]); return body ? callsOf(line.slice(0, parts[i].start) + " " + body + line.slice(parts[i].end)) : []; };
+  // a pipe still there is inside a $(…), a backquote or a script
+  const piped = gatePipedToTail(line);
+  if (piped) {
+    const body = substitutions(line).find(gatePipedToTail), at = texts.findIndex(gatePipedToTail);
+    return refuse(pipeWhy(gateWord(commandText(line)) || "commands that change something", piped) + " Not inside a $(…), a backquote or a script either.", body ? callsOf(body) : at >= 0 ? unwrap(at) : []);
+  }
+  // a gate chained inside a script (`bash -c "ringmaster ask …; ls"`) or a subshell
+  const inner = texts.findIndex(chainedGate);
+  if (inner >= 0) return refuse(`Run ringmaster ${chainedGate(texts[inner])} on its own, one per call, not chained with another command inside a script (bash -c, eval, a subshell): a refusal inside a chain goes unseen ("harness card" in D-T183run).`, unwrap(inner));
   const gates = texts.map((t, i) => { const c = commandText(t, false); const m = !HELP.test(c) && c.match(ONE_PER_CALL); return m ? [m[3] ?? m[4], i] : null; }).filter(Boolean);
-  // a gate inside a `{ …; }` group or an if/for/while body: the split above can't name calls that run, so refuse it plainly
-  const compound = gates.length && texts.find(t => /^\s*(\{|\}|if|then|else|elif|fi|for|while|until|do|done|case|esac)(\s|$)/.test(t));
-  if (compound) return { deny: `Run ringmaster ${gates[0][0]} in a call without a { …; } group or an if, for, while or case body: a refusal in one goes unseen ("harness card" in D-T183run). Send it as a plain call of its own (a cd and variables before it, joined by &&, are fine).` };
-  const bg = gates.find(([, i]) => parts[i].bg);
-  if (bg) return { deny: `Run ringmaster ${bg[0]} in the foreground, without the &: in the background its refusal (exit 1, on stderr) is never seen.` };
-  const fixed = () => line === s ? {} : { command: line.trim(), note: `The tool guard ran this without ${cut.map(c => `"${c}"`).join(" and ")} (T364): a pipe after ringmaster ${gateWord(commandText(line, false)) || "ask"} makes the pipeline's exit the last stage's, so a refusal would read as success. Its output is short; run it bare next time.` };
-  // setup: a `cd`, a plain assignment (`S=/tmp/x`, no `$(…)`), or (heredoc) a cat that writes a heredoc to a file
-  const setup = (i) => { const c = commandText(texts[i], false).trim(); return /^cd(\s+\S+)?$/.test(c) || (/^(export\s+)?[A-Za-z_]\w*=\S*$/.test(c) && !/\$\(|`/.test(texts[i])); };
-  // T596 send-back 3: only into the scratchpad or a report, read by scratchWrite (no other file, no $( body, no trailing \)
-  const heredoc = (i) => /^\s*cat\s+(>\s*\S+\s+<<-?\s*\S+|<<-?\s*\S+\s+>\s*\S+)\s*\n/.test(texts[i]) && scratchWrite(texts[i]);
-  if (!gates.length) return fixed();
-  // T596: a write only into the scratchpad (/tmp) or a report (tasks/reports/), its target typed out in full
-  const scratch = (i) => parts[i].stages.length === 1 && scratchWrite(texts[i]);
-  const prep = (i) => setup(i) || heredoc(i) || scratch(i);
+  // setup: a `cd`, or a plain assignment (`S=/tmp/x`, no `$(…)`)
+  const isSetup = (t) => { const c = commandText(t, false).trim(); return /^cd(\s+\S+)?$/.test(c) || (/^(export\s+)?[A-Za-z_]\w*=\S*$/.test(c) && !/\$\(|`/.test(t)); };
+  const setup = (i) => isSetup(texts[i]);
+  // a gate inside a `{ …; }` group or an if/for/while body: the group's lines without its braces; a body's gate alone,
+  // with the setup before it, since its condition or loop can't be written as a call
+  const KEYWORD = /^\s*(\{|\}|if|then|else|elif|fi|for|while|until|do|done|case|esac)(\s|$)/;
+  if (gates.length && texts.some(t => KEYWORD.test(t))) {
+    const why = `Run ringmaster ${gates[0][0]} in a call without a { …; } group or an if, for, while or case body: a refusal in one goes unseen ("harness card" in D-T183run).`;
+    const bare = (t) => { while (KEYWORD.test(t)) t = t.replace(KEYWORD, ""); return t.trim(); };
+    if (!texts.some(t => /^\s*(if|then|else|elif|fi|for|while|until|do|done|case|esac)(\s|$)/.test(t)))
+      return refuse(why, callsOf(texts.map((t, i) => /^\s*\}/.test(t) || !bare(t) ? "" : bare(t) + (parts[i].sep === "\n" ? "\n" : ` ${parts[i].sep || ";"} `)).join("").trim().replace(/;$/, "")));
+    return refuse(`${why} Check its condition yourself, and write a loop's variable out, one call per value.`, gates.map(([, i]) => [...texts.slice(0, i).map(bare).filter(isSetup), bare(texts[i])].join(" && ")));
+  }
+  if (!gates.length) return whys.length ? refuse("", [line.trim()]) : {};
+  const prep = (i) => setup(i) || (parts[i].stages.length === 1 && scratchWrite(texts[i]));
   // T624: a heredoc's closing new line is no && (a failed write still runs the next line): a heredoc is joined by an &&
   // at the end of its first line, which lineCommands reads as its sep
   const joined = (i) => parts[i].sep === "&&";
@@ -1547,59 +1599,20 @@ export function fixInPlace(command) {
   };
   for (const [, i] of gates) call(i);
   if (from < parts.length) call(parts.length - 1);
-  const list = calls.length === 1 ? `this call instead:\n\n${calls[0]}` : `these ${calls.length} calls instead, in order, each once the one before it worked:\n\n${calls.map((c, k) => `Call ${k + 1}:\n${c}`).join("\n\n")}`;
+  const bg = gates.find(([, i]) => parts[i].bg);
+  if (bg) return refuse(`Run ringmaster ${bg[0]} in the foreground, without the &: in the background its refusal (exit 1, on stderr) is never seen.`, calls);
   if (gates.length === 1 && gates[0][1] === parts.length - 1) {
     const [word, at] = gates[0];
     const before = [...Array(at).keys()];
-    // ask: anything may come before it, each joined by &&, so the ask is posted only once it worked: a `git push; ringmaster
-    // ask` was posted after a failed push, and a failed `cd /x;` posts it on the wrong project's board (T364 reviews 1, 2).
-    // ask only posts an item for the designer, which can be withdrawn, and its output and exit are the call's, so its own
-    // refusal is seen. merge and withdraw change what can't be taken back: before them only setup, each joined by &&, so
-    // a failed cd never merges from the wrong tree and nothing that changes state runs ahead of them unseen.
-    // T596: setup and scratchpad or report writes before it, joined by ; or a new line: run with && between them, so the
-    // gate runs only once they worked and its exit is the call's
-    // (only with such a write among them, and never over a ||, which runs the next command only when one fails)
-    const rejoins = before.every(prep) && before.some(i => !setup(i) && scratch(i)) && before.every(i => !["||", "&"].includes(parts[i].sep));
-    const rejoin = () => {
-      const was = fixed();
-      return { command: join([...before, at]), note: `${was.note ? was.note + " " : ""}The tool guard joined the commands before ringmaster ${word} with && (T596): it runs only once they worked, and its exit is the call's. Join them with && yourself next time.` };
-    };
-    if (word === "ask") {
-      if (before.every(joined)) return fixed();
-      // a heredoc write closed by its new line among commands joined by && (T624 review): passed before T624 (that new
-      // line counted as &&), so it runs rewritten, the && on the heredoc's first line, rather than refused
-      if (rejoins || before.every(i => joined(i) || (heredoc(i) && parts[i].sep === "\n"))) return rejoin();
-      // T738: only ask can also follow plain setup alone or drafts under a variable.
-      // Read assignments in order, validating a copy of each cat header. Keep the original
-      // text for execution. Quoted bodies cannot change a binding between two writes.
-      const dirs = new Map();
-      const askPrep = before.every(i => {
-        if (parts[i].stages.length !== 1 || ![";", "\n", "&&"].includes(parts[i].sep)) return false;
-        const text = texts[i].trim();
-        if (/^cd(?:[ \t]+[A-Za-z0-9_./-]+)?$/.test(text)) return true;
-        const set = text.match(/^(?:export[ \t]+)?([A-Za-z_]\w*)=([A-Za-z0-9_./-]*)$/);
-        if (set) {
-          // Bash can replace the value of a special variable before the write.
-          if (dirs.has(set[1]) || /^(IFS|PWD|OLDPWD|_|RANDOM|SRANDOM|SECONDS|LINENO|BASH_.*|PIPESTATUS|DIRSTACK|GROUPS|FUNCNAME|EPOCHSECONDS|EPOCHREALTIME|HISTCMD|BASHPID)$/.test(set[1])) return false;
-          dirs.set(set[1], set[2]);
-          return true;
-        }
-        const cat = text.match(/^cat[ \t]+>[ \t]*\$(\w+)(\/[A-Za-z0-9_./-]+)[ \t]+<<-?\s*(["'])[A-Za-z_]\w*\3[ \t]*\n/);
-        if (!cat) return false;
-        const dir = dirs.get(cat[1]);
-        return !!dir && SCRATCH_TARGET(dir) && scratchWrite(text.replace("$" + cat[1], dir));
-      });
-      if (askPrep) return rejoin();
-      return { deny: `Join each command before ringmaster ask to the next with && (T364): with ; or a new line the ask is posted even when the command before it failed (a failed cd posts it on the wrong project's board). Send ${list}` };
-    }
-    if (before.every(i => prep(i) && joined(i))) return fixed();
-    if (rejoins) return rejoin();
-    return { deny: `Before ringmaster ${word}, only a cd, variables or a heredoc written to a file, each joined by && (T364), and writes into the scratchpad or a report (T596): with ; a failed cd still runs it, and a command that changes something must be seen working first. Send ${list}` };
+    if (before.every(i => joined(i) && (word === "ask" || prep(i)))) return whys.length ? refuse("", [line.trim()]) : {};
+    return refuse(word === "ask"
+      ? "Join each command before ringmaster ask to the next with && (T364): with ; or a new line the ask is posted even when the command before it failed (a failed cd posts it on the wrong project's board)."
+      : `Before ringmaster ${word}, only a cd, variables or a heredoc written to a file, each joined by && (T364), and writes into the scratchpad or a report (T596): with ; a failed cd still runs it, and a command that changes something must be seen working first.`, calls);
   }
   const names = [...new Set(gates.map(([w]) => `ringmaster ${w}`))].join(" and ");
   const why = gates.length > 1 ? "two in one call: each refusal must be seen before the next runs, and auto mode denies a chained withdraw and merge as destructive"
     : "a command after it hides its refusal (D-T183run): with ; or || it runs anyway, and its output comes last";
-  return { deny: `${names} must be the last command of its call, one per call (${why}). Send ${list}` };
+  return refuse(`${names} must be the last command of its call, one per call (${why}).`, calls);
 }
 
 /**
@@ -2401,7 +2414,9 @@ async function main() {
   // each refusal names its rule (T376, REFUSAL_RULES): one refused event on the metrics log, after the refusal is out
   const deny = (rule, reason) => {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }));
-    refused(DATA, isPm ? "pm" : "member", isPm ? "pm" : whoseSession(input.cwd), rule);
+    // only a real hook's (T887): its command in the settings sets this. A script that times or tests the guard doesn't, and
+    // logged 97 refusals no member had
+    if (process.env.RINGMASTER_HOOK === "1") refused(DATA, isPm ? "pm" : "member", isPm ? "pm" : whoseSession(input.cwd), rule);
   };
 
   if (input.hook_event_name === "SubagentStop") {
@@ -2463,12 +2478,10 @@ async function main() {
     const rule = { board: "board-by-hand", releases: "releases-by-hand", cards: "cards-by-hand" }[which];
     if (rule) return deny(rule, `${{ board: BOARD_BY_HAND, releases: RELEASES_BY_HAND, cards: CARDS_BY_HAND }[which]}\n${REPAIR}`);
   }
-  // T364: the PM's line as it can run (a pipe into tail cut off), else refused with the calls to send instead
-  let fixed = null;
+  // T364, T887: a line whose form hides a refusal is refused with the calls to send instead, never rewritten
   if (input.tool_name === "Bash" && isPm) {
     const f = fixInPlace(String(t.command ?? ""));
     if (f.deny) return deny("gate-chain", f.deny);
-    if (f.command) { fixed = f; t.command = f.command; }
   }
   if (input.tool_name === "Bash") {
     const other = pushesOtherMain(String(t.command ?? ""), input.cwd ?? "");
@@ -2539,8 +2552,6 @@ async function main() {
       return deny(no.kind === "config" ? "config-deny" : `${no.kind}-on-laptop`, `No ${what} on the laptop while the PC is up (${no.why}): run it on the designer's PC with ringmaster heavy <label> --kind ${kind} --on pc <command>, the same command, your uncommitted changes included.`);
     }
   }
-  // every check passed on the fixed line: run it in place of the one sent (no permissionDecision, so auto mode still judges it)
-  if (fixed) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { ...t }, additionalContext: fixed.note } }));
 }
 
 if (isMain(import.meta.url)) main();

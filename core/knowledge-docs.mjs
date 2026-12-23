@@ -35,7 +35,13 @@
 //            supersedes) and a line into its Changes, then drops the kept change (landRules, called by core/merge.mjs).
 //            One whose card landed before it could be written (not answered yet, or the write failed) is kept as
 //            `landed`, and any later merge writes it
-// The status is never in the file: a line's labels are still only the four below. landRules is the one writer here.
+// The status is never in the file: a line's labels are still only the four below. landRules is the one writer here: a
+// merge runs it and so does the board, on a press (T873), so it holds a lock of its own from its first read to its last write.
+//
+// A change of wording only (T873, D-T886m): the asker found that a task made from the rule asks for other words, not
+// another rule. Its question comes up in For you with the old and the new words (askWording, core/board/actions.mjs
+// settleSort) and its Yes is checked as any other here, but nothing has to land: the press itself has landRules write it,
+// and its Changes line keeps the words it replaced.
 //
 // A rule's words changed any other way are refused (T886): a branch's by `ringmaster merge` (branchRules), a commit's by
 // git's pre-commit hook in the data folder's repo and by `ringmaster commit` (core/rule-guard.mjs). Only a rule's words
@@ -48,7 +54,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { SLUG, commitPrivate } from "./knowledge.mjs";
 import { appendChange, changeLine } from "./concepts.mjs";
 import { itemCodes } from "./board/origins.mjs";
@@ -69,9 +75,12 @@ import { localIso, readJson, updateJson } from "./queue-lib.mjs";
  * `error` "" when the file is well formed, else what is wrong with it. A rule's `status` and `next` are readDocs's, on a
  * rule whose new wording is decided and not live yet; parseDoc never gives them.
  * @typedef {{ doc: string, id: string, wording: string, was: string, asked: string, codes: string[], branch?: string,
- *   head?: string, supersedes?: string }} Change
+ *   head?: string, supersedes?: string, wordingOnly?: boolean }} Change
  * A kept change: `id` the rule's name, `was` its words when asked, `asked` its decide's own stamp; the rest is its decide's, to read its answer and its
- * landing once it has left the queue.
+ * landing once it has left the queue. `wordingOnly`: its Yes writes it in at once (askWording's alone).
+ * @typedef {{ doc: string, rule: string, subject: string, words: string, link: string }} Passage
+ * A rule as a task, a question or an idea made from it keeps it (T873): its document's slug, its name, the document's
+ * subject, its words then, and the board's address that opens at it.
  */
 
 export const NEEDED = ["Rules", "Open", "Sources"];
@@ -276,9 +285,10 @@ const liveDigest = (p, ...parts) => digestOf(fs.realpathSync(p.project), ...part
 const liveFile = (p) => path.join(stateFor(p.name), "rule-live.json");
 const digestOf = (...parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 /** A change's digest: all that ask kept of it. */
-const askedDigest = ({ doc, id, wording, was, asked, codes, branch, head, supersedes }) => digestOf(doc, id, wording, was, asked, codes, branch, head, supersedes);
-/** Its question's: all the designer reads and presses, and the rule it says it changes. */
-const questionDigest = ({ title, q, rec, options, rule }) => digestOf(title, q, rec, options, rule);
+const askedDigest = ({ doc, id, wording, was, asked, codes, branch, head, supersedes, wordingOnly }) => digestOf(doc, id, wording, was, asked, codes, branch, head, supersedes, ...(wordingOnly ? ["wording only"] : []));
+/** Its question's: all the designer reads and presses, and the rule it says it changes. The board sends it with each
+ *  question and records it with the press (T885, core/board/actions.mjs cardRevs and pressed). */
+export const questionDigest = ({ title, q, rec, options, rule }) => digestOf(title, q, rec, options, rule);
 /** Whether change `a` replaces `b`: it says so, and both are to the same rule. */
 const replaces = (a, b) => a.supersedes === b.decision && a.doc === b.doc && a.id === b.id;
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
@@ -357,28 +367,30 @@ function presses(p) {
 
 /** Why bell line `b` approves no rule change; "" when it does: the board page's stamp on it (`designer`, as the security
  *  review's named reviewer needs, core/security-review.mjs designerDecide), on an option of the question that starts with
- *  Merge or Yes (`option`, core/board/actions.mjs pressed: whole, or with notes after ": "), for this project, and with
- *  the revision of the question the page showed (its `cardDigest`, there only when the page sent one), which hasn't
- *  changed since (`decideChanged`). */
-function unapproved(p, b) {
+ *  Merge or Yes (`option`, core/board/actions.mjs pressed: whole, or with notes after ": "), for this project, on a page
+ *  that showed `question`, the digest of the question as it was asked (T885: the press's own `question`, there only when
+ *  the page sent one), which hadn't changed by the press (`decideChanged`). `question` null: its record is gone (a rule
+ *  already written), so any version the page named counts, by the card's digest too for a press from before T885. */
+function unapproved(p, b, question) {
   if (!b?.text) return "it has no answer from the board";
   if (b.designer !== true) return "its answer has no stamp from the board page, so it may not be the designer's";
   if (typeof b.option !== "string" || !b.option) return `"${oneLine(b.text).slice(0, 120)}" is the designer's own words, not one of the question's options`;
   if (b.project !== path.resolve(p.project)) return "its answer doesn't say it is for this project";
   if (b.decideChanged) return "the question changed after the page showed it to the designer";
-  if (!b.cardDigest) return "its answer doesn't say which version of the question the page showed (the card its id names wasn't open, or the page is from before an update)";
+  if (!b.question && !(question === null && b.cardDigest)) return "its answer doesn't say which version of the question the page showed (the page is from before an update)";
+  if (question !== null && b.question !== question) return "the page showed the designer another version of the question than the one that was asked";
   return says(b.option) ? "" : `the designer pressed "${oneLine(b.option)}"`;
 }
 
 /** The designer's answer to question `id`, on the queue (`item`) or off it with ledger line `e`: { answer, press, unread, why }.
- *  `why`: what keeps it from approving, "" when it does: the newest press since `since` must be a yes (unapproved), and
+ *  `why`: what keeps it from approving, "" when it does: the newest press since `since` must be a yes to `question` (unapproved), and
  *  the queue or the ledger must have the same. `unread`: the board's answers can't be read whole. */
-function approval(p, id, { item, e, since = -Infinity }, { answers, pressed }) {
+function approval(p, id, { item, e, since = -Infinity, question }, { answers, pressed }) {
   const answer = String((item ? answers?.[id] : e.answer) ?? "").trim();
   let press = null, unread = "";
   try { press = pressed().filter(b => b.id === id && b.at >= since).reduce((a, b) => (!a || b.at >= a.at ? b : a), null); }
   catch (err) { unread = `the board's answers can't be read whole (${err.message})`; }
-  const why = unread || unapproved(p, press) || (item && answer !== press.text ? "the answer on the queue isn't the one last pressed on the board" : "")
+  const why = unread || unapproved(p, press, question) || (item && answer !== press.text ? "the answer on the queue isn't the one last pressed on the board" : "")
     || (!item && !says(answer) ? `the ledger has its answer as "${oneLine(answer).slice(0, 120)}"` : "");
   return { answer, press, unread, why };
 }
@@ -391,7 +403,7 @@ function liveUnproven(p, decision, at) {
   const item = [].concat(at.queue?.decide ?? []).find(d => d?.id === decision);
   const e = item ? null : at.ledger().filter(x => x.id === decision).pop();
   if (!decision || (!item && (!e || e.look))) return "it is no question on the queue or in the ledger";
-  return approval(p, decision, { item, e }, at).why;
+  return approval(p, decision, { item, e, question: null }, at).why;
 }
 
 /** Where kept change `c`'s question stands: { state, answer, why, no, altered, unread }. "asked": on the queue with no
@@ -413,7 +425,7 @@ function stateOf(p, c, at) {
   if (!c.asked || (item && item.asked !== c.asked)) return over;
   if (item && asked[c.decision].question !== questionDigest(item)) return altered("the question on the queue isn't as it was asked");
   if (item && !String(at.answers?.[c.decision] ?? "").trim()) return { state: "asked", answer: "" };
-  const { answer, press, unread, why } = approval(p, c.decision, { item, e, since: Date.parse(c.asked) }, at);
+  const { answer, press, unread, why } = approval(p, c.decision, { item, e, since: Date.parse(c.asked), question: asked[c.decision].question ?? "" }, at);
   if (unread && (item || says(answer))) return { state: "asked", answer, unread: true, why: unread };
   if (!why) return { state: "decided", answer: press.text };
   return { state: item ? "asked" : "", answer, why, no: press?.designer === true && !!press.option && !says(press.option) };
@@ -483,6 +495,39 @@ export function keepChange(p, item, change) {
     if (r.error) throw new Error(r.error);
   }
 }
+
+/** Puts `item`, a question on a rule's wording only, up as one whose Yes writes it in at once: its words shown, its change
+ *  kept. Throws as ruleChange does, with nothing written, and when the rule no longer reads as `item.passage` has it: the
+ *  new words were made from those, and would undo what changed since. The caller puts the item on the queue. */
+export function askWording(p, item) {
+  const change = { ...ruleChange(p, item), wordingOnly: true };
+  // (the words this very change was read with, which its Yes is held to: a landing may have come between any earlier look and it)
+  if (oneLine(change.was) !== item.passage.words) throw new Error("the rule has changed since you asked");
+  const asked = { ...item, q: `${item.q}\n\n${ruleWords(p, change)}`, rule: { ...item.rule, wording: change.wording } };
+  keepChange(p, asked, change);
+  return asked;
+}
+
+/** The address the board's Knowledge view opens a rule at (T873; the reader reads it from T874 on). */
+export const ruleLink = (p, doc, rule) => `/?${new URLSearchParams({ project: p.name, tab: "knowledge", doc, rule })}`;
+
+/** The Passage of rule `rule` in document `doc`, as the document has it now. Throws, saying why not. */
+export function passageAt(p, { doc, rule }) {
+  const d = parseDoc(docText(p, doc), doc);
+  if (d.error) throw new Error(`the document ${doc} can't be read (${d.error})`);
+  const r = d.rules.find(x => x.name === rule);
+  if (!r) throw new Error(`the document ${doc} has no rule ${rule}`);
+  return { doc, rule, subject: d.subject, words: oneLine(wordsOf(r)), link: ruleLink(p, doc, rule) };
+}
+
+/** How a passage reads in a line's text, where it goes wherever the text does: to the PM, the asker, a card once taken
+ *  (which keeps no other field) and its brief. */
+export const passageText = (x) => `From the rule ${x.rule} in “${x.subject}” (knowledge/documents/${x.doc}.md, ${x.link}):\n“${x.words}”`;
+const PASSAGE = /(?:^|\n\n)(From the rule [a-z0-9-]+ in “[^\n\r\u2028\u2029]*” \(knowledge\/documents\/[^\n\r\u2028\u2029]*\):\n“[^\n\r\u2028\u2029]*”)$/;
+/** The passage at the end of a line's text, as passageText wrote it; "" for none. */
+export const passageIn = (text) => PASSAGE.exec(String(text ?? "").trimEnd())?.[1] ?? "";
+/** The text without it: what the designer typed. */
+export const typedOf = (text) => { const t = String(text ?? "").trimEnd(), x = passageIn(t); return x ? t.slice(0, -x.length).trimEnd() : t; };
 
 /**
  * What changed in the rules between two sets of documents ({ <slug>: its text, or null when it isn't there }, the same
@@ -636,29 +681,73 @@ const leaks = (p, words) => !!p.config?.publicRepo && inProject(p)
 
 const git = (cwd, ...args) => { try { return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return null; } };
 
+/** The lock on the documents couldn't be had in time: nothing was written. */
+class RulesBusy extends Error {}
+/** Runs `land` (synchronous) holding the lock on the data folder's documents and their kept changes, waiting `seconds` for
+ *  it (long: commits are made inside). flock on an empty folder of its own, as the queue's (core/queue-lib.mjs
+ *  withQueueLock). Always the innermost: nothing inside takes the answer lock or the queue's. */
+function withRulesLock(p, seconds, land) {
+  const lock = path.join(p.data, ".rules-lock");
+  fs.mkdirSync(lock, { recursive: true });
+  const fd = fs.openSync(lock, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+  try {
+    const got = spawnSync("flock", ["-w", String(seconds), "-E", "75", "3"], { stdio: ["ignore", "ignore", "ignore", fd] });
+    if (got.status === 75) throw new RulesBusy();
+    if (got.status !== 0) throw new Error("they couldn't be locked");
+    return land();
+  } finally { fs.closeSync(fd); }
+}
+
+/** Of the kept changes, what a landing carries (landRules says which), and `mine`: its own, when that isn't approved. */
+function carriedBy(p, { id, only, codes }) {
+  const all = standing(p), mine = all.find(c => c.decision === id && c.state !== "decided");
+  const carried = (c) => only ? c.decision === id && c.wordingOnly === true : c.decision === id || (!!c.landed
+    || (c.branch ? !!c.head && git(p.project, "merge-base", "--is-ancestor", c.head, "main") !== null : c.codes.some(x => codes.includes(x))));
+  return { mine, changes: all.filter(c => (c.state || c.altered) && c !== mine && carried(c)) };
+}
+
 /**
  * The merge's step for the documents, beside the concepts' (core/concepts.mjs mergeChanges): each decided change this
  * landing carries is written into its document and its kept change dropped. A change whose decide names a branch is
  * carried by that decide's merge (`id`), or by any other once main has its head (a branch stacked on it that merged first,
  * an earlier question on the same branch, a write that failed);
  * one with no branch, by the landing of the card it names (`codes`). One marked `landed` (its card landed while it wasn't
- * answered yet, or its write failed) is carried by any merge.
+ * answered yet, or its write failed) is carried by any merge. `only`: the change of decide `id` and no other (T873, the
+ * press on a wording fix: no merge, so it carries nothing else), and only when it was kept as one of wording only.
+ * `wrote` gets the decides whose change was written.
  *
  * Where it goes: the data folder's own repo, a commit there. A data folder kept in the project's repo: folded into the
  * merge commit while no remote has it and the document had no other change waiting; after a queue landing (`at`), or once pushed, the file is left changed for the
  * PM's next `ringmaster commit`, as decided.md is, so main never gets a commit of its own for it.
  *
+ * One landing at a time (withRulesLock). When another one holds the documents for longer than `wait` seconds, nothing is
+ * written and what this one carries is marked `landed`, as after a failed write, so the next merge writes it.
+ *
  * Returns the lines to print. Never throws: a change it can't write keeps its mark and is named.
  */
-export function landRules(p, { id = "", codes = [], at = "", date = localIso().slice(0, 10) } = {}) {
+export function landRules(p, { wait = 30, ...landing } = {}) {
+  try { return withRulesLock(p, wait, () => landHeld(p, landing)); }
+  catch (e) {
+    if (!(e instanceof RulesBusy)) return [`rules: warning: the documents weren't checked: ${e.message}`];
+    let late = [];
+    try {
+      late = carriedBy(p, { id: "", codes: [], ...landing }).changes.filter(c => !c.altered).map(c => c.decision);
+      // (one the other landing has just written has no record any more, and gets none)
+      const r = late.length ? updateJson(askedFile(p), {}, (now) => ({ ...now, ...Object.fromEntries(late.filter(k => now?.[k]).map(k => [k, { ...now[k], landed: true }])) })) : {};
+      if (r.error) throw new Error(r.error);
+    } catch (err) { return [`rules: warning: another landing has been writing the documents for ${wait} seconds, so nothing was written${late.length ? ` (${late.join(", ")})` : ""}, and it may not be tried again: ${err.message}`]; }
+    return [`rules: warning: another landing has been writing the documents for ${wait} seconds, so nothing was written${late.length ? `: the next merge writes ${late.join(", ")}` : ""}`];
+  }
+}
+
+/** landRules, once it holds the lock. */
+function landHeld(p, { id = "", only = false, wrote = [], codes = [], at = "", date = localIso().slice(0, 10) }) {
   const out = [];
   try {
-    const all = standing(p), mine = all.find(c => c.decision === id && c.state !== "decided");
+    const { mine, changes } = carriedBy(p, { id, only, codes });
     if (mine) out.push(notChanged(mine));
-    const carried = (c) => !!c.landed || c.decision === id
-      || (c.branch ? !!c.head && git(p.project, "merge-base", "--is-ancestor", c.head, "main") !== null : c.codes.some(x => codes.includes(x)));
     const marks = {};
-    for (const c of all.filter(c => (c.state || c.altered) && c !== mine && carried(c))) {
+    for (const c of changes) {
       if (c.altered) {
         // said once: it is over, and stays only so its id isn't used again
         if (!c.refused) { marks[c.decision] = { refused: true }; out.push(notChanged(c)); }
@@ -670,8 +759,9 @@ export function landRules(p, { id = "", codes = [], at = "", date = localIso().s
         if (c.why && !c.no) out.push(notChanged(c));
         continue;
       }
-      try { out.push(...landRule(p, c, { codes, at, date })); }
+      try { out.push(...landRule(p, c, { codes, at, date })); wrote.push(c.decision); }
       catch (e) {
+        if (e.over) { out.push(`rules: warning: ${c.id} in ${c.doc} isn't written: ${e.message}`); continue; }
         const failed = String(e.stderr || e.message).trim().split("\n").pop();
         marks[c.decision] = { landed: true, failed, ...(e.wrote && { wrote: e.wrote }) };
         out.push(`rules: warning: ${c.id} in ${c.doc} ${c.failed === failed ? "still " : ""}isn't written: ${failed}. It stays "${DECIDED}"; the next merge tries again`);
@@ -688,7 +778,8 @@ export function landRules(p, { id = "", codes = [], at = "", date = localIso().s
 const hash = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
 /** Writes one decided change; an error thrown once the document was written carries its hash (`wrote`), when nothing else
- *  waited in it, so the next try knows the file as its own and commits it. */
+ *  waited in it, so the next try knows the file as its own and commits it. One with `over` won't be tried again: a wording
+ *  fix of a rule that has changed since it was asked, whose words would undo that change; its kept change is dropped. */
 function landRule(p, c, { codes, at, date }) {
   const out = [], file = path.join(docsDir(p), `${c.doc}.md`), text = docText(p, c.doc);
   const rule = parseDoc(text, c.doc).rules.find(r => r.name === c.id);
@@ -700,10 +791,18 @@ function landRule(p, c, { codes, at, date }) {
   const top = git(p.data, "rev-parse", "--show-toplevel"), rel = top && path.relative(top, fs.realpathSync(file));
   const clean = (!!top && git(top, "cat-file", "-e", `HEAD:${rel}`) !== null && git(top, "diff", "--quiet", "HEAD", "--", rel) !== null)
     || (there && !!c.wrote && hash(file) === c.wrote);
+  const over = [c.decision, ...readChanges(p).filter(x => replaces(c, x)).map(x => x.decision)];
+  const drop = (f, ids = over) => updateJson(f, {}, (all) => Object.fromEntries(Object.entries(all ?? {}).filter(([k]) => !ids.includes(k))));
+  if (!there && c.wordingOnly && (!rule || wordsOf(rule) !== c.was)) {
+    const r = drop(changesFile(p), [c.decision]);
+    if (r.error) throw new Error(r.error);
+    try { drop(askedFile(p), [c.decision]); } catch { /* a record with no change approves nothing */ }
+    throw Object.assign(new Error(`${rule ? "it has changed" : "it was taken out of the document"} since ${c.decision} was asked, and the new words were made from the old ones. Ask again if they should still change`), { over: true });
+  }
   if (!there) {
     const next = withWording(text, c.doc, c), card = c.codes.find(x => codes.includes(x)) ?? c.codes[0];
     const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, appendChange(next, changeLine(date, card, `${c.id}: new wording (${c.decision})`)), { flag: "wx", mode: 0o600 });
+    fs.writeFileSync(tmp, appendChange(next, changeLine(date, card, `${c.id}: new wording (${c.decision})${c.wordingOnly && rule ? `. ${leaks(p, wordsOf(rule)) ? "Its old words named a private project, so they are left out here" : `It read: ${wordsOf(rule)}`}` : ""}`)), { flag: "wx", mode: 0o600 });
     fs.chmodSync(tmp, fs.statSync(file).mode & 0o777);
     fs.renameSync(tmp, file);
     if (rule && wordsOf(rule) !== c.was) out.push(`rules: warning: ${c.id} had changed since ${c.decision} was asked; it now has the wording the designer approved. It read: ${wordsOf(rule)}`);
@@ -715,8 +814,6 @@ function landRule(p, c, { codes, at, date }) {
   // the document may be committed later, by the PM: its kept change is gone by then, so this says the words are approved
   const live = updateJson(liveFile(p), {}, (all) => ({ ...all, [`${c.doc}/${c.id}`]: { digest: liveDigest(p, c.doc, c.id, had ? oneLine(wordsOf(had)) : "", c.wording), decision: c.decision } }));
   if (live.error) throw new Error(live.error);
-  const over = [c.decision, ...readChanges(p).filter(x => replaces(c, x)).map(x => x.decision)];
-  const drop = (f) => updateJson(f, {}, (all) => Object.fromEntries(Object.entries(all ?? {}).filter(([k]) => !over.includes(k))));
   const r = drop(changesFile(p));
   if (r.error) throw new Error(r.error);
   try { drop(askedFile(p)); } catch { /* a record with no change approves nothing */ }

@@ -23,9 +23,9 @@ describe("a member building nothing: its wait on its one In review card (T559)",
     expect(words(only(prompt))).toEqual({ T4: "Waiting on you · permission" });
   });
   it("a question to the PM, and a block (red)", () => {
-    expect(words(only({ kind: "question", to: "the PM", at: ago(4) }))).toEqual({ T4: "PM answering eng2 · 4 min" });
+    expect(words(only({ kind: "question", to: "the PM", at: ago(4) }))).toEqual({ T4: "eng2 waiting on PM · 4 min" });
     const b = only({ kind: "blocked", at: ago(2), text: "no PC" });
-    expect(words(b)).toEqual({ T4: "eng2 blocked · 2 min" });
+    expect(words(b)).toEqual({ T4: "eng2 blocked · no PC · 2 min" });
     expect(b.T4.red).toBe(true);
   });
   it("a hold is not a question: the In review card stays the PM's", () => {
@@ -49,8 +49,8 @@ describe("a member building nothing: its wait on its one In review card (T559)",
       },
       waiting: { eng2: { kind: "question", to: "the PM", at: ago(4) } },
     });
-    expect(words(hs).T3).toBe("PM answering eng2 · 4 min");
-    expect(words(hs).T4).not.toMatch(/PM answering/);
+    expect(words(hs).T3).toBe("eng2 waiting on PM · 4 min");
+    expect(words(hs).T4).not.toMatch(/waiting on PM/);
   });
   it("its only card waiting on the designer's look: the question on that card's holder line (T594)", () => {
     const youOnly = (wait: object) => holdersFor({
@@ -58,7 +58,7 @@ describe("a member building nothing: its wait on its one In review card (T559)",
       waiting: { eng2: wait },
     });
     expect(words(youOnly(asks))).toEqual({ T4: "Waiting on you · question · 30 min" });
-    expect(words(youOnly({ kind: "question", to: "the PM", at: ago(4) }))).toEqual({ T4: "PM answering eng2 · 4 min" });
+    expect(words(youOnly({ kind: "question", to: "the PM", at: ago(4) }))).toEqual({ T4: "eng2 waiting on PM · 4 min" });
     // a hold, or no wait: the look's line, as before
     expect(words(youOnly({ kind: "parked", text: "waits for the pick", at: ago(5) }))).toEqual({ T4: "Waiting on you · look · 10 min" });
     expect(words(holdersFor({ progress: { stages: { T4: { stage: "you", who: "eng2" } }, facts: { T4: { item: { kind: "look", at: ago(10) } } } } }))).toEqual({ T4: "Waiting on you · look · 10 min" });

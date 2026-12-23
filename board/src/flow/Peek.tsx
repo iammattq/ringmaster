@@ -4,10 +4,18 @@ import { anchorPopup, Tooltip, type Anchored, type TooltipProps } from '@levain/
 import { KanbanCard, kanbanCardOf } from '../ly1/shape/Kanban';
 import { useShapeContext } from '../ly1/shape/context';
 import { TrackOpenContext } from '../ly1/shape/Track';
+import { holderWords } from '../../../core/board/holder.mjs';
+import type { BoardState } from '../../../core/types';
 
 const look = 'w-[18rem] max-w-[calc(100vw-1rem)] bg-transparent p-0 shadow-[var(--elevation-3)]';
-/** `reason` (T836): why a failed card stopped, in full, under the face, whose own blocked line gives way (flow.css). */
-const face = (id: string, reason?: string) => <div inert className="flow-peek-card" data-reason={!!reason || undefined}><KanbanCard id={id} />{reason && <p className="flow-reason">{reason}</p>}</div>;
+/** `reason` (T836): why a failed card stopped, in full, under the face, whose own line of it gives way (flow.css). T902: it is
+ *  said once: not again where the holder's line is the same words, and in its place, with its age, where that line cuts a block short. */
+function face(state: BoardState, id: string, reason?: string) {
+  const h = state.holders?.[id], same = !!reason && reason === h?.lead, whole = !same && !!h && !!reason?.startsWith(h.who + ' blocked · ');
+  const age = whole && holderWords(h)!.age;
+  return <div inert className="flow-peek-card" data-reason={reason ? whole ? 'whole' : 'also' : undefined}><KanbanCard id={id} />
+    {reason && !same && <p className="flow-reason">{reason}{age && ` · ${age}`}</p>}</div>;
+}
 
 /** T797: a card's kanban face over its chip or row, beside it and kept on screen. None while the map moves or a
  *  card is held open (T827), and none for a number no kanban column holds (a release line, the 10-member example).
@@ -16,7 +24,7 @@ const face = (id: string, reason?: string) => <div inert className="flow-peek-ca
 export function Peek({ id, on, reason, placement, children }: { id: string; on: boolean; reason?: string; placement: TooltipProps['placement']; children: ReactElement }) {
   const { state } = useShapeContext();
   const { pinned } = useContext(CardsContext);
-  const card = on && !pinned && kanbanCardOf(state, id) ? face(id, reason) : null;
+  const card = on && !pinned && kanbanCardOf(state, id) ? face(state, id, reason) : null;
   return <Tooltip content={card} placement={placement} sideOffset={8} data-flow-peek={id} className={look + ' pointer-events-none'}>{children}</Tooltip>;
 }
 
@@ -107,5 +115,5 @@ export function Pinned({ id, reason, place, at, grab }: { id: string; reason?: s
   };
   return createPortal(<div ref={box} role="tooltip" {...button} data-flow-pinned={id}
     className={'fixed z-[60] touch-none rounded-[var(--radius-lg)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ' + (details ? 'cursor-pointer ' : '') + look}
-    style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? undefined : 'hidden' }}>{face(id, reason)}</div>, document.body);
+    style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? undefined : 'hidden' }}>{face(state, id, reason)}</div>, document.body);
 }

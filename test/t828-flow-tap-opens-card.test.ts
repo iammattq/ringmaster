@@ -162,7 +162,7 @@ describe('a card whose member has left, on the whole board', () => {
     await click(alone());
     expect(dialog()!.textContent).toContain('Show the dry input');
     expect(dialog()!.textContent).toContain('Stopped');
-    expect(dialog()!.querySelector('[data-stopped] > p')!.textContent).toBe('Blocked: needs a key');
+    expect(dialog()!.querySelector('[data-stopped] > p')!.textContent).toBe('eng1 blocked · needs a key');
     expect(dialog()!.querySelector('[data-stopped]')!.textContent).toContain('T522');
   });
 

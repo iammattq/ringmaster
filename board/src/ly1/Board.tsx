@@ -10,7 +10,7 @@ import { StripDebug } from './StripDebug';
 import { Button, formatSpan, morphId, RelativeTime, SortableGroup, SortableList, StatusCardDialog } from '@levain/ui-react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { Clock, Moon, Sun } from 'lucide-react';
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { BoardAction, BoardQuestion, BoardState, IdeaOpen, Live, Todo, WorkerHarness } from '../../../core/types';
 import { DEMO, project, told, type Board as BoardApi } from '../api';
 import { hasDraft, reloadIfReady } from '../update';
@@ -50,6 +50,7 @@ import { noticesFor } from '../notices';
 import { fits, IdeaActions, Thumbs, TodoFields } from './TodoDialog';
 import { DialogBody } from '../dialog';
 import { FromQuestion, QuestionActions } from './QuestionActions';
+import { FromRule, lifted, useRuleRequests } from '../passage';
 import { CardChat, type CardAct, type ChatBrief, type Filed } from './CardChat';
 import { QuestionThread, settleActs } from './QuestionThread';
 import { lastOf } from '../apply.mjs';
@@ -107,7 +108,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // T260: a switch wipes the board under the bar away and the new one in (ProjectWipe.tsx); the board shown is held by
   // it, the old project's until the new one wipes in. The bar's name is the project being switched to from the pick
   const wipe = useProjectWipe(liveState, board.switching);
-  const state = wipe.shown;
+  // (what came from a Knowledge rule has the rule beside its words, not in them: T874)
+  const state = useMemo(() => lifted(wipe.shown), [wipe.shown]);
   const heading = board.switching || liveState.project.name;
   const pageBuilt = usePageBuilt();
   const reduce = useReducedMotion();
@@ -443,6 +445,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   };
   // the card chats (T453): their briefs on the state, their actions the board's
   const chats = state.cardChats as Record<string, ChatBrief> | undefined;
+  // a press on a rule's link (T874): what is open over the page closes, and Shape opens the reader at the rule
+  useRuleRequests(() => { if (openNote) closeNote(); if (openAnswer) closeAnswer(); setOpenTicket(null); setOpenAgent(null); setOpenAlone(null); setOpenDone(null); setOpenDoc(null); });
   const cardAct: CardAct = a => board.act(a as unknown as BoardAction);
   // a Task or Idea card's own words, its chat's first message (T482)
   const filedOf = (t: Todo): Filed => ({ id: t.id!, text: t.text, images: t.images, at: t.at });
@@ -459,6 +463,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       <TodoFields id={'todo-' + shownNote.id} text={draft} onText={setDraft} onBlur={() => void saveNote()} images={draftImages} onBusy={setNoteBusy}
         onImages={setDraftImages} />
       </fieldset>
+      <FromRule of={shownNote} />
       {shownNote.question && <FromQuestion id={shownNote.question} known={m.allQuestions.some(q => q.id === shownNote.question)} onOpen={openQuestion} />}
       </CardChat>
     </StatusCardDialog>
@@ -481,6 +486,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
         {/* T836: why the card stopped, where its member's wait doesn't say */}
         {!shownAgent.pm && stoppedCards(state, [...shownAgent.codes, ...(agentCard ? [agentCard] : [])]).map(c => <StoppedBox key={c.id} id={c.id} reason={c.reason!} ago={elapsed(c.age)} />)}
         <AgentDetails a={shownAgent} />
+        {!shownAgent.pm && (state.progress?.started ?? []).filter(t => shownAgent.codes.includes(t.id)).map(t => <FromRule key={t.id} of={t} />)}
       </CardChat>
     </StatusCardDialog>
   );
@@ -493,6 +499,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       <CardChat key={'chat-' + shownAlone.id} ids={[shownAlone.id]} chats={chats} act={cardAct} narrow={narrow}
         footer={aloneHeld.gone && <div data-dialog-actions><GoneNote why="This card has left In progress and In review." /></div>}>
         {aloneStop && <StoppedBox id={aloneStop.id} reason={aloneStop.reason!} ago={elapsed(aloneStop.age)} />}
+        <FromRule of={state.progress?.started?.find(t => t.id === shownAlone.id)} />
       </CardChat>
     </StatusCardDialog>
   );
@@ -557,6 +564,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       {!!shownTicket.hold?.after?.length && <p className="type-body text-[var(--color-text-secondary)]" data-waits-for>Waits for {shownTicket.hold.after.join(', ')}</p>}
       {shownTicket.hold && <p className="type-body text-[var(--color-text-secondary)]" data-hold><span className="flag waiting">Waiting</span>: {shownTicket.hold.reason}</p>}
       {shownTicket.text.includes('\n') && <p className="type-body whitespace-pre-wrap text-[var(--color-text-secondary)]">{shownTicket.text.split('\n').slice(1).join('\n').trim()}</p>}
+      <FromRule of={shownTicket} />
       <Thumbs images={shownTicket.images} />
       {shownTicket.question && <FromQuestion id={shownTicket.question} known={m.allQuestions.some(q => q.id === shownTicket.question)} onOpen={openQuestion} />}
       </CardChat>

@@ -24,12 +24,15 @@
 //
 // T770: a brief with more than 5 steps, and a port or removal that doesn't test after each step, get a warning
 // (core/brief-checks.mjs stepsProblem, portProblem); not an S card's.
+//
+// T873: the brief of a card made from a Knowledge document's rule has the rule's words and its link above `Settled:`.
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { LEDGER, NEXT, PROJECT, TAKEN, TASKS, needProject, rel } from "./paths.mjs";
 import { readJson } from "./queue-lib.mjs";
 import { BRIEF_CAP, briefSettled, formatEntry } from "./ledger.mjs";
 import { NO_TYPECHECK, dryallProblem, hasTypecheck, portProblem, stepsProblem } from "./brief-checks.mjs";
+import { passageIn } from "./knowledge-docs.mjs";
 import { isHarness, parseTouches } from "./tiers.mjs";
 import { readWatch, signalNames } from "./metrics-events.mjs";
 
@@ -75,7 +78,11 @@ const filled = given !== null ? `${given}\n\nSettled:${settled}\n` : template
   .replace(/<!--[\s\S]*?-->\n\n/, "")
   .replace("<ID>: <title>", `${id}: ${title}`)
   .replace(/^Settled: .*$/m, "Settled:" + settled);
-const body = hasTypecheck() ? filled : filled.replace(/^Settled:/m, `${NO_TYPECHECK}\n\nSettled:`);
+const checked = hasTypecheck() ? filled : filled.replace(/^Settled:/m, `${NO_TYPECHECK}\n\nSettled:`);
+// the card's own line, queued or taken: a taken one keeps only its text, which has the rule in it
+const queued0 = readJson(NEXT, []), card = [...readJson(TAKEN, []), ...(Array.isArray(queued0) ? queued0 : [])].find(t => t?.id === id);
+const from = passageIn(card?.text);
+const body = from && !checked.includes(from) ? checked.replace(/^(\*\*)?Settled:/m, (s) => `${from}\n\n${s}`) : checked;
 fs.mkdirSync(TASKS, { recursive: true });
 fs.writeFileSync(out, body);
 console.log(out);
@@ -83,7 +90,6 @@ const dryall = dryallProblem(body);
 if (dryall) console.error(`warning: ringmaster team will refuse ${out} as it is: ${dryall}`);
 
 // T374 (D-T374): a harness or logic brief names the number its change should lower; new-task warns, never refuses
-const queued0 = readJson(NEXT, []), card = [...readJson(TAKEN, []), ...(Array.isArray(queued0) ? queued0 : [])].find(t => t?.id === id);
 if (card?.tier !== "S") for (const why of [stepsProblem(body), portProblem(body)]) if (why) console.error(`warning: ${out}: ${why}`);
 const watch = readWatch(body);
 // the template's own Touches placeholder names example paths: no Touches yet

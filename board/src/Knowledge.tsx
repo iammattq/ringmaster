@@ -4,7 +4,7 @@
 // far down it you were are Shape's, so both are there when you come back from Product.
 import { Button, Column, EmptyState, Notice, StatusCard } from '@levain/ui-react';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { DocView, plural, type KnowledgeDoc } from './DocView';
+import { DocView, plural, type KnowledgeDoc, type Sending } from './DocView';
 import { Count } from './ly1/columns';
 import { ThinkingMark } from './ly1/ThinkingMark';
 
@@ -18,10 +18,12 @@ async function readDocs(project: string): Promise<KnowledgeDoc[]> {
   return ((await res.json()) as { documents: KnowledgeDoc[] }).documents;
 }
 
-export function Knowledge({ project, phone, doc, onDoc, at }: {
+export function Knowledge({ project, phone, doc, onDoc, at, rule, onRule, sending }: {
   project: string; phone: boolean
   /** the open document, by its slug */ doc: string | null; onDoc: (slug: string | null) => void
   /** how far down the open document you are */ at: RefObject<number>
+  /** the rule a link asked for (T874), until the reader has gone to it: `onRule` */ rule: string | null; onRule: () => void
+  /** what is sent from its rules */ sending: Sending
 }) {
   const [docs, setDocs] = useState<KnowledgeDoc[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -62,7 +64,7 @@ export function Knowledge({ project, phone, doc, onDoc, at }: {
     <div data-knowledge="empty"><EmptyState minHeight={160} message="No documents yet. Each one will say how a part of this project works today, in plain rules." /></div>
   );
 
-  const reader = shown && <DocView key={shown.slug} doc={shown} phone={phone} pressed={pressed} at={at} onClose={() => onDoc(null)} />;
+  const reader = shown && <DocView key={shown.slug} doc={shown} phone={phone} pressed={pressed} at={at} project={project} rule={rule} onRule={onRule} sending={sending} onClose={() => onDoc(null)} />;
   if (phone && reader) return <div data-knowledge="reader">{reader}</div>;
   const cards = (
     <Column className="column" title="Documents" count={<Count n={docs.length} />} density="compact" scroll={!phone}>

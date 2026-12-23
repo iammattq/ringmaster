@@ -216,9 +216,9 @@ describe("T596 (3): the laptop's browser check skips heredoc bodies and files on
   });
 });
 
-describe("T596 (4): a scratchpad or report write before a gate is joined to it, not refused", () => {
+describe("T596 (4): a scratchpad or report write before a gate stays in its call, joined by &&", () => {
   const S = "/tmp/claude-1000/-home-mq-Projects-ringmaster/x/scratchpad";
-  it("joins a leading scratchpad or report write to merge, withdraw and ask with &&", () => {
+  it("names the call with a leading scratchpad or report write joined to merge, withdraw and ask with &&", () => {
     const cases: [string, string][] = [
       ["printf '# T9 review\\n' > private/tasks/reports/T9-review.md; ringmaster merge fix/t9-x",
         "printf '# T9 review\\n' > private/tasks/reports/T9-review.md && ringmaster merge fix/t9-x"],
@@ -228,9 +228,9 @@ describe("T596 (4): a scratchpad or report write before a gate is joined to it, 
         `echo '{"id":"D-z2"}' > ${S}/z2.json && ringmaster ask "$(cat ${S}/z2.json)"`],
     ];
     for (const [sent, ran] of cases) {
-      const r = fixInPlace(sent) as { command?: string; note?: string };
+      const r = fixInPlace(sent) as { command?: string; deny?: string };
       expect(r.command, sent).toBe(ran);
-      expect(r.note).toContain("joined the commands before ringmaster");
+      expect(r.deny).toContain("Send this call instead:\n\n" + ran);
     }
   });
   it("still refuses a write elsewhere, code that starts programs, and a command after the gate", () => {

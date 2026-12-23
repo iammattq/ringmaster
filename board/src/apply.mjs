@@ -4,9 +4,11 @@
 import { actionOf, letterOf, parseOptions, pickedIn, settles } from '../../core/board/options.mjs';
 import { releasingWords } from '../../core/board/release-words.mjs';
 import { doneWord, parkRefusal } from '../../core/board/park-rule.mjs';
-import { keepLine, unkeepLine } from '../../core/board/idea-extras.mjs';
+import { dropSide, keepLine, openSide, saySide, unkeepLine, VERDICTS } from '../../core/board/idea-extras.mjs';
 /** The turn at which an Ask thread becomes a brainstorm (T406 step 3): as core/board/questions.mjs BRAINSTORM_TURN. */
 export const BRAINSTORM_TURN = 3;
+/** What was sent from a Knowledge document's rule keeps it (T873): `{doc, rule}`; the server adds the rule's words. */
+const fromRule = (a) => (a.passage ? { passage: a.passage } : {});
 /** A thread's last question (T105): its last response, or the question itself. */
 export const lastOf = (q) => q.thread?.at(-1) ?? q;
 
@@ -70,7 +72,7 @@ export function apply(state, a, now = new Date().toISOString()) {
       if (a.text?.trim().length > 2000) return { error: 'This to-do is too long (2,000 characters at most)' };
       if ((a.images ?? []).length > 4) return { error: 'A to-do holds 4 images at most' };
       s.ids.last.T++;
-      s.todo.push({ at: now, text: a.text, id: 'T' + s.ids.last.T, ...(a.images?.length ? { images: a.images } : {}) });
+      s.todo.push({ at: now, text: a.text, id: 'T' + s.ids.last.T, ...fromRule(a), ...(a.images?.length ? { images: a.images } : {}) });
       break;
     }
     case 'task': {
@@ -91,7 +93,7 @@ export function apply(state, a, now = new Date().toISOString()) {
       if (effort && !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) return { error: `unknown effort ${JSON.stringify(a.effort)}` };
       if (agent === 'agy' && effort === 'max') return { error: 'effort "max" isn\'t offered for Gemini (expected low, medium, high, xhigh)' };
       s.ids.last.T++;
-      s.next.push({ at: now, text, id: 'T' + s.ids.last.T, ...(a.images?.length ? { images: a.images } : {}), ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+      s.next.push({ at: now, text, id: 'T' + s.ids.last.T, ...fromRule(a), ...(a.images?.length ? { images: a.images } : {}), ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
       break;
     }
     case 'drop': if (!take(s.todo, a.id)) return { error: 'no such to-do' }; break;
@@ -280,7 +282,7 @@ export function apply(state, a, now = new Date().toISOString()) {
       const images = Array.isArray(a.images) ? [...new Set(a.images)] : [];
       if (images.length > 4) return { error: 'A question holds 4 images at most' };
       s.ids.last.Q++;
-      s.questions = [...(s.questions ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, ...(images.length ? { images } : {}), ...(a.brainstorm === true ? { brainstorm: true } : {}) }];
+      s.questions = [...(s.questions ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, ...fromRule(a), ...(images.length ? { images } : {}), ...(a.brainstorm === true ? { brainstorm: true } : {}) }];
       // a Brainstorm is an idea from its first message (T590), as the server's ideasOf (core/board/ideas.mjs) lists it:
       // Active, Talking; the New idea chat waits for it to show (IdeaChat madeBy), then opens it
       if (a.brainstorm === true) s.ideas = [...(s.ideas ?? []), { id: 'Q' + s.ids.last.Q, title: text.split('\n')[0].trim(), state: 'active', from: 'brainstorm', at: now, badge: 'Talking', cards: [], messages: 1, track: {}, events: [] }];
@@ -421,6 +423,91 @@ export function apply(state, a, now = new Date().toISOString()) {
       const r = a.kind === 'idea-keep' ? keepLine({ kept: i.kept }, [q, ...(q.thread ?? [])], a, now) : unkeepLine({ kept: i.kept }, a.line);
       if (r.error) return { error: r.error };
       if (r.mark.kept) i.kept = r.mark.kept; else delete i.kept;
+      break;
+    }
+    // side threads (T869, T872), on the idea's first question; the answers are the asker's
+    case 'idea-side': case 'idea-side-say': case 'idea-side-back': case 'idea-side-remove': {
+      const i = (s.ideas ?? []).find(x => x.id === a.id), q = (s.questions ?? []).find(x => x.id === a.id);
+      if (!i || !q) return { error: `no idea ${a.id} on this board` };
+      const side = (q.sides ?? []).find(x => x.id === a.side && !x.removed), text = String(a.text ?? '').trim();
+      if (a.kind !== 'idea-side' && !side) return { error: `no side thread ${a.side} on ${i.id}` };
+      let mark = { sides: q.sides };
+      if (a.kind === 'idea-side-remove') {
+        if (side.bringing) return { error: `${side.id} is being brought back` };
+        mark = dropSide(mark, side.id, side.back, now);
+      } else {
+        if (i.dropped || (i.state === 'done' && !i.cardsDone)) return { error: `${i.id} is ${i.dropped ? 'dropped' : 'done'}: it takes no messages` };
+        if (text.length > 2000) return { error: `This message is ${text.length.toLocaleString('en-CA')} characters; the most is 2,000` };
+        if (side && (side.bringing || side.turns.some(t => !t.answer))) return { error: `${side.id} is waiting on its answer` };
+        if (a.kind === 'idea-side-back') side.bringing = now;
+        else {
+          if (!text && side) return { error: 'an empty message' };
+          s.ids.last.Q++;
+          const id = 'Q' + s.ids.last.Q;
+          if (!side) {
+            const r = openSide(mark, [q, ...(q.thread ?? [])], a, id, now);
+            if (r.error) return { error: r.error };
+            mark = r.mark;
+          }
+          if (text) mark = saySide(mark, side?.id ?? id, { id, at: now, text });
+        }
+      }
+      if (mark.sides?.length) q.sides = mark.sides; else delete q.sides;
+      break;
+    }
+    // the verdict on an idea's prototype (T867, T872), as the server's ideaVerdict; what Change goes back to is kept beside
+    // the state (`verdictWas`), for a board with no server: with one, Change shows when the server has it
+    case 'idea-verdict': {
+      const i = (s.ideas ?? []).find(x => x.id === a.id), how = Object.hasOwn(VERDICTS, a.verdict) ? a.verdict : '', aside = how === 'park' || how === 'drop';
+      if (!how) return { error: 'Proceed, Refine, Park or Drop' };
+      if (!i) return { error: `no idea ${a.id} on this board` };
+      const look = s.queue.look.find(l => l.id === a.look);
+      if (!i.prototype?.look || i.prototype.look !== a.look || !look) return { error: `${a.look || 'That look'} isn't ${i.id}'s open prototype: look again` };
+      const words = aside ? String(a.text ?? '').replace(/\s+/g, ' ').trim() : String(a.text ?? '').trim();
+      if (how === 'refine' && !words) return { error: 'Say what to change' };
+      if (aside && words.length > 200) return { error: `A reason is one line of at most 200 characters (this one is ${words.length})` };
+      const { study, title, url } = i.prototype;
+      s.verdictWas = { ...s.verdictWas, [i.id]: structuredClone({ ideas: i, queue: s.queue, next: s.next, studies: s.studies, studiesDecided: s.studiesDecided }) };
+      s.queue.look = s.queue.look.filter(l => l !== look);
+      if (look.for) s.queue.decide = s.queue.decide.filter(d => d.id !== look.for);
+      const st = (s.studies ?? []).find(x => x.name === study);
+      if (st && how === 'refine') st.round = (st.round ?? 1) + 1;
+      if (st && (how === 'proceed' || how === 'drop')) {
+        s.studies = s.studies.filter(x => x !== st);
+        s.studiesDecided = [{ ...st, ...(how === 'drop' ? { archived: now } : {}), decided: { how: how === 'drop' ? 'drop' : 'go', at: now, ...(words ? { words } : {}) } }, ...(s.studiesDecided ?? [])];
+      }
+      const queued = aside ? (s.next ?? []).filter(t => t.id && i.cards.includes(t.id)) : [];
+      if (queued.length) s.next = s.next.filter(t => !queued.includes(t));
+      const shelved = [...(i.shelved ?? []), ...queued.map(t => ({ id: t.id, text: t.text }))];
+      const { badge: _b, you: _y, dropped: _d, reason: was, ...rest } = i;
+      const reason = how === 'proceed' ? 'in Build and Deploy' : aside ? words : i.from === 'study' ? was : '';
+      // a dropped idea is Active while a card of it is still being built (ideas.mjs settle)
+      const building = how === 'drop' && !!(i.track?.Build?.length || i.track?.['In review']?.length);
+      s.ideas = s.ideas.map(x => (x !== i ? x : { ...rest, state: building ? 'active' : how === 'proceed' || how === 'drop' ? 'done' : how === 'park' || i.from === 'study' ? 'parked' : 'active',
+        ...(building ? { badge: 'Fix open' } : {}), ...(how === 'drop' ? { dropped: true } : {}), ...(reason ? { reason } : {}), at: now, ...(shelved.length ? { shelved } : {}),
+        prototype: { study, title, url, verdict: { how, at: now, ...(words ? { words } : {}), ...(aside && !words ? { asks: 'why' } : {}) } } }));
+      break;
+    }
+    case 'idea-why': {
+      const i = (s.ideas ?? []).find(x => x.id === a.id), v = i?.prototype?.verdict, why = String(a.text ?? '').replace(/\s+/g, ' ').trim();
+      if (!i) return { error: `no idea ${a.id} on this board` };
+      if (v?.how !== 'park' && v?.how !== 'drop') return { error: `Nothing asks why on ${i.id}` };
+      if (v.asks !== 'why') return { error: `${i.id} has its why already` };
+      if (!why) return { error: 'Say why, in a line' };
+      if (why.length > 200) return { error: `A reason is one line of at most 200 characters (this one is ${why.length})` };
+      delete v.asks;
+      v.words = i.reason = why;
+      break;
+    }
+    case 'idea-change': {
+      const i = (s.ideas ?? []).find(x => x.id === a.id), v = i?.prototype?.verdict, was = s.verdictWas?.[a.id];
+      if (!i) return { error: `no idea ${a.id} on this board` };
+      if (!v) return { error: `${i.id} has no verdict to change` };
+      if (v.locked) return { error: v.locked };
+      if (!was) break;
+      s.ideas = s.ideas.map(x => (x === i ? was.ideas : x));
+      Object.assign(s, { queue: was.queue, next: was.next, studies: was.studies, studiesDecided: was.studiesDecided });
+      delete s.verdictWas[a.id];
       break;
     }
     case 'idea-pickup': {

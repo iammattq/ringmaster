@@ -24,7 +24,7 @@
   },
   "hooks": {
     "PreToolUse": [
-      { "matcher": "Bash|Monitor|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit", "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/tool-guard.mjs\"" }] }
+      { "matcher": "Bash|Monitor|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit", "hooks": [{ "type": "command", "command": "RINGMASTER_HOOK=1 node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/tool-guard.mjs\"" }] }
     ],
     "PermissionRequest": [
       { "matcher": ".*", "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/permission.mjs\"", "timeout": 660 }] }
@@ -43,7 +43,7 @@
       { "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/member-notes.mjs\"" }] }
     ],
     "SubagentStop": [
-      { "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/tool-guard.mjs\"" }] }
+      { "hooks": [{ "type": "command", "command": "RINGMASTER_HOOK=1 node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/tool-guard.mjs\"" }] }
     ]
   }
 }

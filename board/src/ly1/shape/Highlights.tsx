@@ -4,11 +4,12 @@
 // another device has them. They are tinted with the browser's own highlights, which leave the message's Markdown as it is;
 // a highlight can't take focus, so each line is a button in its message too, seen only while it has the keyboard's focus.
 import { Button, Menu, Outline, Popover, SelectionBar, TextInput } from '@levain/ui-react';
-import { Bookmark, BookmarkX, MessageSquareText, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Bookmark, BookmarkX, MessageSquareQuote, MessageSquareText, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as PressEvent, type ReactNode, type RefObject } from 'react';
 import type { BoardQuestion, Idea, KeptLine } from '../../../../core/types';
 import type { Message } from '../QuestionThread';
 import { useShapeContext } from './context';
+import { openSideThread, takesTalk } from './SideThread';
 
 /** Room over a place the chat is taken to, so it doesn't sit against the pane's edge. */
 const OVER = 16;
@@ -63,6 +64,9 @@ function selected(kept: KeptLine[]): Picked | null {
     const r = all.cloneRange();
     if (!w.contains(r.startContainer)) r.setStart(w, 0);
     if (!w.contains(r.endContainer)) r.setEnd(w, w.childNodes.length);
+    // the Knowledge rule under a message isn't its words (T874)
+    const rule = w.querySelector('[data-from-rule]');
+    if (rule && r.comparePoint(rule.parentNode!, [...rule.parentNode!.childNodes].indexOf(rule)) <= 0) r.setEndBefore(rule);
     return r;
   };
   // the first message it holds words of: one can start at the very end of the message before
@@ -76,10 +80,89 @@ function selected(kept: KeptLine[]): Picked | null {
 }
 
 /** Tints `ranges` (levain's highlight colour, chat.css) until the function it returns is called. */
-function tint(ranges: Range[]) {
+function tint(ranges: Range[], name: 'rm-kept' | 'rm-rule' = 'rm-kept') {
   if (typeof CSS === 'undefined' || !('highlights' in CSS)) return () => {};
-  CSS.highlights.set('rm-kept', new Highlight(...ranges));
-  return () => { CSS.highlights.delete('rm-kept'); };
+  CSS.highlights.set(name, new Highlight(...ranges));
+  return () => { CSS.highlights.delete(name); };
+}
+
+const isTouch = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
+/** A rule picked in a Knowledge document (T874): its name, its words, where its menu opens, and the rule itself (`all`), which
+ *  its box opens under. `tapped`: the whole rule was tapped, so there is no selection it goes with. */
+export type RulePick = { rule: string; words: string; at: Box; all: Box; tapped?: boolean };
+const ruleOf = (words: HTMLElement) => ({ rule: words.closest<HTMLElement>('[data-doc-rule]')!.dataset.docRule!, words: flat(words.textContent ?? ''), all: words });
+
+/** The first rule in `page` the selection holds words of. */
+function selectedRule(page: HTMLElement | null): RulePick | null {
+  const s = getSelection();
+  if (!s?.rangeCount || s.isCollapsed || !page) return null;
+  for (const words of page.querySelectorAll<HTMLElement>('[data-rule-words]')) {
+    const range = s.getRangeAt(0).cloneRange();
+    if (!range.intersectsNode(words)) continue;
+    if (!words.contains(range.startContainer)) range.setStart(words, 0);
+    if (!words.contains(range.endContainer)) range.setEnd(words, words.childNodes.length);
+    const end = endOf(range);
+    // under the whole rule, where the selection ends
+    if (range.toString().trim()) return { ...ruleOf(words), at: { getBoundingClientRect: () => { const x = end.getBoundingClientRect(), all = words.getBoundingClientRect(); return new DOMRect(x.left, all.top, x.width, all.height); } } };
+  }
+  return null;
+}
+
+/**
+ * Picking a rule of the document in `page` (T874): words selected in it, or on a touch screen a tap on it (again lets it
+ * go). What is sent is always the whole rule (T873), so the whole rule is tinted, as is `marked`, the one a link opened.
+ * `writing`: a box is open about it, and on a touch screen nothing else takes its place. `press`: the page's own click
+ * handler, there for iOS too, which sends no click from words nothing listens on. `hold`: a press on the bar, which may
+ * clear the selection first.
+ */
+export function useRulePick(page: RefObject<HTMLElement | null>, { writing, marked, unmark }: { writing: boolean; marked: string | null; unmark: () => void }) {
+  const [touch] = useState(isTouch);
+  const [pick, setPick] = useState<RulePick | null>(null);
+  const held = useRef(false), now = useRef({ writing, unmark });
+  now.current = { writing, unmark };
+  const take = (p: RulePick) => { held.current = false; now.current.unmark(); setPick(p); };
+  const drop = () => { held.current = false; setPick(null); getSelection()?.removeAllRanges(); };
+
+  useLayoutEffect(() => {
+    const words = [...page.current?.querySelectorAll<HTMLElement>('[data-rule-words]') ?? []].filter(w => [pick?.rule, marked].includes(ruleOf(w).rule));
+    return tint(words.map(w => { const r = document.createRange(); r.selectNodeContents(w); return r; }), 'rm-rule');
+  });
+
+  const taking = useRef(take); taking.current = take;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined, began = false, grew = false;
+    const inPage = (t: EventTarget | null) => t instanceof Node && !!page.current?.contains(t);
+    const read = () => { const p = selectedRule(page.current); if (p) taking.current(p); return !!p; };
+    // read as useKeeping reads the chat: a mouse as its button comes up, Shift and the arrows as Shift does
+    const down = (e: PointerEvent) => { began = e.button === 0 && inPage(e.target); };
+    const up = () => { if (began) timer = setTimeout(read); began = false; };
+    const keying = (e: KeyboardEvent) => { if (e.shiftKey && /^(Arrow|Home|End|Page)/.test(e.key)) grew = true; };
+    const keyed = (e: KeyboardEvent) => { if (e.key !== 'Shift') return; if (grew && inPage(getSelection()?.anchorNode ?? null)) read(); grew = false; };
+    // touch: once it settles; cleared, what it picked goes, but not a rule that was tapped
+    const changed = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { if (now.current.writing) return; if (!read() && !held.current) setPick(p => (p?.tapped ? p : null)); }, 300);
+    };
+    if (touch) document.addEventListener('selectionchange', changed);
+    else { document.addEventListener('pointerdown', down, true); document.addEventListener('pointerup', up); document.addEventListener('keydown', keying, true); document.addEventListener('keyup', keyed); }
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('selectionchange', changed);
+      document.removeEventListener('pointerdown', down, true); document.removeEventListener('pointerup', up); document.removeEventListener('keydown', keying, true); document.removeEventListener('keyup', keyed);
+    };
+  }, [touch, page]);
+
+  const press = (e: PressEvent) => {
+    const at = e.target as Element, s = getSelection();
+    if (at.closest('a, button') || (s && !s.isCollapsed)) return;
+    now.current.unmark();
+    if (!touch || now.current.writing) return;
+    const words = at.closest('[data-doc-rule]')?.querySelector<HTMLElement>('[data-rule-words]');
+    if (!words || ruleOf(words).rule === pick?.rule) drop();
+    else take({ ...ruleOf(words), at: words, tapped: true });
+  };
+  return { touch, pick, drop, press, hold: () => { held.current = true; } };
 }
 
 /** The note that goes with a line: one field and Keep. */
@@ -102,9 +185,9 @@ function NoteForm({ start, keep, cancel }: { start: string; keep: (note: string)
  * with it. `layer`: the menu and the note's panel. `can`: the idea has a chat the board can keep from.
  */
 export function useKeeping(idea: Idea, can: boolean) {
-  const { m } = useShapeContext();
+  const { state, m } = useShapeContext();
   const kept = idea.kept ?? [];
-  const [touch] = useState(() => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
+  const [touch] = useState(isTouch);
   const [pick, setPick] = useState<Picked | null>(null), [noting, setNoting] = useState(false);
   // a note the board refused, given back to its field
   const [again, setAgain] = useState('');
@@ -186,6 +269,15 @@ export function useKeeping(idea: Idea, can: boolean) {
     }
     drop();
   };
+  // a side thread on the picked words (T872): opened, and made by its first message; not on an idea that takes none
+  const talks = takesTalk(idea);
+  const aside = () => {
+    if (!pick) return;
+    const { on, by, text } = pick, before = (state.questions.find(x => x.id === idea.id)?.sides ?? []).map(s => s.id);
+    drop();
+    // once the menu has given the focus back, so the thread's reply box takes it
+    requestAnimationFrame(() => openSideThread({ idea: idea.id, on, by, line: text, before }));
+  };
   const row = (Icon: typeof Bookmark, words: string) => <span className="flex items-center gap-2xs"><Icon size={14} aria-hidden />{words}</span>;
   // what the menu last held, for its way out
   const was = useRef(false);
@@ -207,7 +299,8 @@ export function useKeeping(idea: Idea, can: boolean) {
             {noting ? <NoteForm start={again} keep={keep} cancel={drop} /> : (
               <SelectionBar open label="The words you picked" onClose={drop} actions={pick.line
                 ? [{ label: 'Remove', icon: BookmarkX, onClick: remove }]
-                : [{ label: 'Keep', icon: Bookmark, onClick: () => void keep() }, { label: 'Add a note', icon: MessageSquareText, onClick: () => setNoting(true) }]} />
+                : [{ label: 'Keep', icon: Bookmark, onClick: () => void keep() }, { label: 'Add a note', icon: MessageSquareText, onClick: () => setNoting(true) },
+                  ...(talks ? [{ label: 'Side thread', icon: MessageSquareQuote, onClick: aside }] : [])]} />
             )}
           </div>
         )}
@@ -218,9 +311,10 @@ export function useKeeping(idea: Idea, can: boolean) {
         <Menu label="The words you picked" anchor={pick?.at ?? null} open={!!pick && !noting} returnFocus={back}
           // (choosing a note closes the menu too, and its words stay picked)
           onOpenChange={on => { if (!on) setNoting(n => { if (!n) setPick(null); return n; }); }}
-          onSelect={v => { if (v === 'note') setNoting(true); else if (v === 'remove') remove(); else void keep(); }}
+          onSelect={v => { if (v === 'note') setNoting(true); else if (v === 'remove') remove(); else if (v === 'side') aside(); else void keep(); }}
           items={was.current ? [{ value: 'remove', label: row(BookmarkX, 'Remove') }]
-            : [{ value: 'keep', label: row(Bookmark, 'Keep this line') }, { value: 'note', label: row(MessageSquareText, 'Keep with a note') }]} />
+            : [{ value: 'keep', label: row(Bookmark, 'Keep this line') }, { value: 'note', label: row(MessageSquareText, 'Keep with a note') },
+              ...(talks ? [{ value: 'side', label: row(MessageSquareQuote, 'Start a side thread') }] : [])]} />
         <Popover label="Keep with a note" anchor={pick?.at ?? null} open={!!pick && noting} onOpenChange={on => { if (!on) drop(); }} returnFocus={back} className="w-80">
           <NoteForm start={again} keep={keep} />
         </Popover>

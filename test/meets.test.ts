@@ -80,7 +80,7 @@ describe("ringmaster ask with a turned-down answer near it (T202)", () => {
   it("refuses T199's ask without meets, naming D-T189pick, and adds nothing", () => {
     const r = ask(T199);
     expect(r.status).toBe(1);
-    expect(r.stdout).toContain("D-T189pick");
+    expect(r.stdout).not.toContain("Nearest settled"); // it says newBecause: the list isn't why (T887)
     expect(r.stderr).toMatch(/D-T199pick not added: the designer turned down your recommendation[\s\S]*D-T189pick · 2026-11-25 · Codex word marks: a direction\? — Stop the word mark for now/);
     expect(queue().decide).toEqual([]);
   });

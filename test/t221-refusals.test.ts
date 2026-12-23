@@ -126,12 +126,12 @@ describe("the PM's tool guard: no looks add / ask into tail or head", () => {
     input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, cwd: repo }),
     env: env(pm ? { RINGMASTER_PM: "1" } : {}), encoding: "utf8",
   });
-  // T364: the PM's is run with the pipe cut off (updatedInput), not refused
-  it("runs it in the PM's session without the tail, saying why; a member's is left alone", () => {
+  // T887: refused with the command to send, not run with the pipe cut off (T364)
+  it("refuses it in the PM's session, with the command without the tail; a member's is left alone", () => {
     const out = JSON.parse(hook(`ringmaster looks add '{"id":"L1"}' 2>&1 | tail -3`, true));
-    expect(out.hookSpecificOutput.permissionDecision).toBeUndefined();
-    expect(out.hookSpecificOutput.updatedInput.command).toBe(`ringmaster looks add '{"id":"L1"}' 2>&1`);
-    expect(out.hookSpecificOutput.additionalContext).toMatch(/refusal would read as success/);
+    expect(out.hookSpecificOutput.permissionDecision).toBe("deny");
+    expect(out.hookSpecificOutput.updatedInput).toBeUndefined();
+    expect(out.hookSpecificOutput.permissionDecisionReason).toMatch(/reads as success[^]*\n\nringmaster looks add '\{"id":"L1"\}' 2>&1$/);
     expect(hook(`ringmaster looks add '{"id":"L1"}' 2>&1 | tail -3`, false)).toBe("");
   });
 });

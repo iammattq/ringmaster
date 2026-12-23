@@ -120,7 +120,7 @@ const say = (id: string, a: string, over: object = {}, file = data("bell.jsonl")
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.appendFileSync(file, JSON.stringify({ v: 1, at: new Date().toISOString(), kind: "answer", id, text: a, ...stamp, ...over }) + "\n");
 };
-const UNSTAMPED = { designer: undefined, option: undefined, project: undefined, card: undefined, cardDigest: undefined };
+const UNSTAMPED = { designer: undefined, option: undefined, project: undefined, card: undefined, cardDigest: undefined, question: undefined };
 const ALTERED = "the change kept in rule-changes.json isn't the one its question was asked with";
 const queued = () => read(data("decisions.json")).decide;
 
@@ -479,24 +479,60 @@ describe("only the designer's own press on this very question approves it (secur
   it("a press that doesn't say which version of the question the page showed changes nothing, and warns", () => {
     project();
     expect(ask(PLAIN).code).toBe(0);
-    say("D-T70plain", "Yes", { cardDigest: undefined });
+    // a page from before T885 sent its card's digest alone
+    say("D-T70plain", "Yes", { question: undefined });
     expect(rule().status).toBeUndefined();
     const why = "its answer doesn't say which version of the question the page showed";
     expect(landRules(p(), { codes: ["T70"] })).toEqual([expect.stringContaining(why)]);
-    // the card its id names left the board before the press: the page had no revision to send
-    const taken = read(data("taken.json"));
-    write(data("taken.json"), taken.map((t: object) => ({ ...t, finished: { by: "merge", at: "2026-12-02T00:00:00Z" } })));
-    say("D-T70plain", "Yes");
-    expect(rule().status).toBeUndefined();
     expect(node("answer.mjs", "D-T70plain").out).toContain(why);
     expect(text(docFile())).toBe(DOC);
   });
 
-  it("a question whose id names no open card is refused, since no answer could change the rule", () => {
+  it("T885: a press still counts when the card its id names left the board before it", () => {
     project();
-    for (const id of ["D-lamps", "D-T99rule"]) expect(ask({ ...PLAIN, id }).err).toContain("its id names no card open on the board");
-    expect(queued()).toEqual([]);
-    expect(fs.existsSync(data("rule-changes.json"))).toBe(false);
+    expect(ask(PLAIN).code).toBe(0);
+    write(data("taken.json"), read(data("taken.json")).map((t: object) => ({ ...t, finished: { by: "merge", at: "2026-12-02T00:00:00Z" } })));
+    say("D-T70plain", "Yes");
+    expect(rule().status).toBe(DECIDED);
+  });
+
+  it.each([["its words", { q: "Lamps stay as they are." }], ["its title", { title: "Keep the lamps? (T70)" }], ["its recommendation", { rec: "No" }], ["the rule it names", { rule: { ...RULE, id: "oil-runs-out" } }]])("T885: a question edited on the queue before the page showed it (%s) approves nothing, once it is cleared too", (_, edit) => {
+    project();
+    expect(ask(PLAIN).code).toBe(0);
+    const q = read(data("decisions.json"));
+    write(data("decisions.json"), { ...q, decide: [{ ...q.decide[0], ...edit }] });
+    say("D-T70plain", "Yes");
+    expect(rule().status).toBeUndefined();
+    // off the queue, nothing but the press says which question it was
+    write(data("decisions.json"), { decide: [], look: [], run: [] });
+    write(data("decided.md"), `${LEDGER}- D-T70plain · 2026-12-20 · Should lamps and lanterns light together? — Yes\n`);
+    expect(rule().status).toBeUndefined();
+    expect(landRules(p(), { codes: ["T70"] })).toEqual([]);
+    expect(text(docFile())).toBe(DOC);
+  });
+
+  it("T885: a question edited after the page showed it: the press names the one shown, and approves no other", () => {
+    project();
+    expect(ask(PLAIN).code).toBe(0);
+    const old = cardRevs(queued(), { next: [], todo: [], taken: read(data("taken.json")) })["D-T70plain"];
+    // withdrawn, and asked again under its id with another question
+    write(data("decisions.json"), { decide: [], look: [], run: [] });
+    expect(ask({ ...PLAIN, q: "They'd differ." }).code).toBe(0);
+    const late = pressed(read(data("decisions.json")), "D-T70plain", "Yes", p(), old);
+    expect(late).toMatchObject({ decideChanged: true });
+    say("D-T70plain", "Yes", { ...late, decideChanged: undefined });
+    expect(rule().status).toBeUndefined();
+    expect(landRules(p(), { codes: ["T70"] })).toEqual([expect.stringContaining("another version of the question")]);
+    say("D-T70plain", "Yes");
+    expect(rule().status).toBe(DECIDED);
+  });
+
+  it.each(["D-lamps", "D-T99rule"])("T885: a question whose id names no open card (%s) is asked, and its press approves it", (id) => {
+    project();
+    const r = ask({ ...PLAIN, id });
+    expect(r.code, r.err).toBe(0);
+    say(id, "Yes");
+    expect(rule().status).toBe(DECIDED);
   });
 
   it.each([

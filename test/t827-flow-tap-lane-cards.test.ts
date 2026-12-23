@@ -128,10 +128,19 @@ describe('a tap on a lane', () => {
   });
 
   it('says in the pinned preview why a card stopped, as a hover does (T836)', async () => {
-    await show(true, { ...board, waiting: { eng2: { kind: 'blocked', text: 'the PC is down', at } },
-      holders: { T9: { kind: 'member', who: 'eng2', lead: 'eng2 blocked', at, red: true } } } as unknown as BoardState);
+    const why = (text: string) => ({ ...board, waiting: { eng2: { kind: 'blocked', text, at } },
+      holders: { T9: { kind: 'member', who: 'eng2', lead: 'eng2 blocked · the PC is down', at, red: true } } }) as unknown as BoardState;
+    await show(true, why('the PC is down; it needs a go to finish without the pictures'));
     await tap(car(1), 204, 312);
-    expect(document.querySelector('[data-flow-pinned] .flow-reason')?.textContent).toBe('Blocked: the PC is down');
+    // T902: once, in full, where the holder's line (hidden by flow.css) cuts it short
+    const face = () => document.querySelector('[data-flow-pinned] .flow-peek-card')!;
+    expect(face().querySelector('.flow-reason')?.textContent).toMatch(/^eng2 blocked · the PC is down; it needs a go to finish without the pictures · \d/);
+    expect(face().getAttribute('data-reason')).toBe('whole');
+    // the holder's line already says it all
+    await show(true, why('the PC is down'));
+    expect(face().querySelector('.flow-reason')).toBeNull();
+    expect(face().getAttribute('data-reason')).toBe('also');
+    expect(face().querySelector('.kb-holder')?.textContent).toContain('eng2 blocked · the PC is down');
   });
 
   it('puts the card away when it changes place, not on any other push, and when a key opens a station', async () => {

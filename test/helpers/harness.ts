@@ -24,7 +24,8 @@ export function env(extra: Record<string, string> = {}) {
   // the session and /tmp clean-up (sessions.mjs) the watchdog and team run look only at scratch copies, never the live ones
   // and the watchdog reads a quiet laptop (T298: the machine running the tests may be busy), unless a test says otherwise
   // and a sync here never reads or marks this machine's own feedback reports (T822)
-  const safe = { RINGMASTER_TMP: dir + "/tmp", RINGMASTER_TMP_USAGE: "0,100", RINGMASTER_CLAUDE_SESSIONS: dir + "/sessions", SESSIONS_PROBE: dir + "/probe.json", SESSIONS_SYSTEMCTL: "false", WATCHDOG_LOAD: "0 0 8", RINGMASTER_SORTER: "off", RINGMASTER_STATE_ROOT: dir + "/state-root" };
+  // a guard run here stands in for a real hook's, whose command sets this (T887): its refusals are logged
+  const safe = { RINGMASTER_HOOK: "1", RINGMASTER_TMP: dir + "/tmp", RINGMASTER_TMP_USAGE: "0,100", RINGMASTER_CLAUDE_SESSIONS: dir + "/sessions", SESSIONS_PROBE: dir + "/probe.json", SESSIONS_SYSTEMCTL: "false", WATCHDOG_LOAD: "0 0 8", RINGMASTER_SORTER: "off", RINGMASTER_STATE_ROOT: dir + "/state-root" };
   return { ...e, ...safe, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: state, RINGMASTER_HARNESS: dir + "/h", RINGMASTER_CONFIG: dir + "/machine.json", ...extra };
 }
 export const PM = { RINGMASTER_PM: "1" };

@@ -42,13 +42,15 @@ function checkWords(message: string) {
   expect(result.status, result.stderr).toBe(0);
 }
 
-it("refuses the paired look too, with one plain line", () => {
+it("refuses the paired look too, the review said once in one plain line", () => {
   makeBranch();
   const result = ask(decide, "--look", JSON.stringify({ id: "L-T739", what: "The checks" }));
   expect(result.status).toBe(1);
   expect(result.stderr).toContain("ringmaster security-review T739");
   expect(queue()).toEqual({ decide: [], look: [], run: [] });
-  checkWords(result.stderr);
+  const review = result.stderr.split("\n").filter(l => l.includes("ringmaster security-review T739"));
+  expect(review).toHaveLength(1);
+  checkWords(review[0].replace(/^\d+\. /, ""));
 });
 
 function recordReview() {

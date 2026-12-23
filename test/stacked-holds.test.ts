@@ -1,5 +1,5 @@
 // T125 (D-T122fix remedy 1, D-T130): stacked holds. A hold "after X" can lift when X is done, not merged: the check-in
-// rings the PM once per state, `team --base` starts the held card on X's branch, the base's merge tells the stacked
+// rings the PM once per hold, `team --base` starts the held card on X's branch, the base's merge tells the stacked
 // member to rebase, and a stacked branch can't merge before its base. Run as the CLI runs them, against a scratch
 // project and its git repo.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -117,7 +117,7 @@ describe("the check-in says when a held card can start (T125 1)", () => {
     expect(ring()).toContain("T116 can start: T105 is done (stack on feature/t105-answer-respond)");
   });
 
-  it("waits for every blocker; a merged or closed one counts, and a new state rings again", () => {
+  it("waits for every blocker; a merged or closed one counts, and the hold rings once, not again at the merge (T887)", () => {
     held(["T105", "T108"]);
     inbox("eng1", { kind: "done", text: "T105 answers", branch: "feature/t105-answer-respond" });
     expect(ring()).not.toContain("can start");
@@ -125,10 +125,9 @@ describe("the check-in says when a held card can start (T125 1)", () => {
     // a closed card is no inbox line: it shows on the next check-in that rings, or a plain one
     expect(run("checkin").out).toContain("T116 can start: T105 is done (stack on feature/t105-answer-respond); T108 closed");
     expect(run("checkin").out).toMatch(/^no change since/);
-    // T105 merges: a new state, said once
+    // T105 merges: the same hold, said already
     commit(path.join(team, "eng1"), "src/b.ts", "b\n", "T105 step 1");
     git("merge", "--no-ff", "-q", "-m", "Merge t105-answer-respond: answers (T105, D1)", "feature/t105-answer-respond");
-    expect(loud(ring())).toEqual(["T116 can start: T105 merged; T108 closed"]);
     expect(ring()).toBe("");
   });
 

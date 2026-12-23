@@ -5,7 +5,7 @@ import { createRoot, type Root } from '../board/node_modules/react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ARRANGE_KEY } from '../board/src/flow/Arrange';
 import { Flow } from '../board/src/flow/Flow';
-import { arrange, branch, chipSpots, kept, lane, layout, maxLanes, morePlace, PITCH, PM, refused, returnsPlace, snap, TODAY, type Layout, type Point } from '../board/src/flow/layout';
+import { arrange, branch, chipSpots, kept, lane, LARGEST, layout, maxLanes, morePlace, PITCH, PM, refused, returnsPlace, snap, TODAY, type Layout, type Point } from '../board/src/flow/layout';
 import { seated, type Card } from '../board/src/flow/model';
 import { places as cardPlaces } from '../board/src/flow/Trains';
 import { asides, waitPath, waitRoute } from '../board/src/flow/waits';
@@ -212,8 +212,9 @@ describe('the PM’s stop', () => {
     expect(map.tracks).toEqual(layout(false).tracks);
   });
   it('is refused as a station is: too close to one, or on a line or lanes that can’t go another way', () => {
-    expect(arrange([...put({}), [200, 312]])).toEqual({ why: 'close', station: PM, other: 0 });
-    expect(arrange([...put({}), [230, 488]])).toMatchObject({ why: 'close' });
+    expect(arrange([...put({}), [184, 312]])).toEqual({ why: 'close', station: PM, other: 0 });
+    expect(arrange([...put({}), [184, 488]])).toMatchObject({ why: 'close' });
+    expect(arrange([...put({}), [230, 488]])).toMatchObject({ why: 'through', other: PM });
     expect(arrange([...put({}), [500, 152]])).toMatchObject({ why: 'through', other: PM });
     // under the line, by the lanes: they are on less of it
     const { a, b } = (arrange([...put({}), [500, 220]]) as Layout).fans[BUILDING]!;
@@ -226,6 +227,71 @@ describe('the PM’s stop', () => {
     expect(kept(JSON.stringify(older))).toEqual(older);
     expect(kept(JSON.stringify(newer))).toEqual(newer);
     for (const bad of [[...older, [104, 330]], [...newer, [840, 600]], [...older, null]]) expect(kept(JSON.stringify(bad))).toBeUndefined();
+  });
+});
+
+describe('a larger map (T901)', () => {
+  const CORNER: Point = [2904, 1608];
+  /** All the stations spread over it, one in its far corner. */
+  const WIDE: Point[] = [[104,200], [504,200], [1304,200], [2104,200], CORNER, [2104,1608], [1304,1608], [1304,1000], [504,1000]];
+  it('has a station in its far corner, kept, and is as wide and high as its stations make it', () => {
+    expect(snap([9000, 9000], TODAY)).toEqual(CORNER);
+    const places = put({ 4: CORNER }), map = made({ 4: CORNER });
+    expect(kept(JSON.stringify(places))).toEqual(places);
+    expect([map.width, map.height]).toEqual([3000, 1740]);
+    expect([LARGEST.width, LARGEST.height]).toEqual([3000, 1740]);
+    expect(made({ 4: [2104, 344] })).toMatchObject({ width: 2200, height: 620 });
+    expect(made({ 4: [1304, 344] }).width, 'never narrower than the one that comes').toBe(1560);
+    expect((arrange([...put({}), CORNER]) as Layout).width, 'the PM’s stop counts').toBe(3000);
+  });
+  it('has the names, the lanes and the count of what they have no room for on it, spread out to its ends', () => {
+    const map = arrange(WIDE) as Layout;
+    expect(refused(map)).toBe(false);
+    for (const [, y, lx, ly, anchor] of [...map.stops, map.pm]) {
+      const left = anchor === 'start' ? lx : anchor === 'end' ? lx - 150 : lx - 75;
+      expect([left >= 0, left + 150 <= map.width, Math.min(y, ly) > 0, ly + 27 <= map.height]).toEqual([true, true, true, true]);
+    }
+    for (const i of [1, 2, 3, 4]) for (const [x, y] of [lane(map, i, 0, 4).at, morePlace(map, i)])
+      expect([x > 0, x < map.width, y > 0, y < map.height]).toEqual([true, true, true, true]);
+  });
+  it('puts a count right of a fan past the old edge, where the map goes on, and left of it at the new one', () => {
+    // PR checks’ lanes run down to Landing CI
+    const count = (x: number) => { const map = made({ [CHECKS]: [x, 152], 4: [x, 744] }); expect(map.fans[CHECKS]!.upright).toBe(true); return morePlace(map, CHECKS)[0] - x; };
+    expect(count(1464)).toBe(-132);
+    expect(count(2904)).toBe(-132);
+    const map = arrange([...put({ [CHECKS]: [1464, 152], 4: [1464, 744] }), [2104, 312]]) as Layout;
+    expect(morePlace(map, CHECKS)[0] - 1464).toBe(92);
+  });
+});
+
+describe('stations close together (T901)', () => {
+  const RELEASE = 6, DEPLOY = 7, PROD = 8;
+  /** The names that lie on another or on a ring, by their boxes. */
+  const clashes = ({ stops, pm }: Layout) => {
+    const all = [...stops, pm], boxes = all.map(([, , lx, ly, anchor]) => [anchor === 'start' ? lx + 75 : anchor === 'end' ? lx - 75 : lx, ly + 6, 150, 42]), rings = all.map(([x, y]) => [x, y, 42, 42]);
+    const meet = (a: number[], b: number[]) => Math.abs(a[0] - b[0]) < (a[2] + b[2]) / 2 && Math.abs(a[1] - b[1]) < (a[3] + b[3]) / 2;
+    return boxes.flatMap((b, i) => all.flatMap((_, k) => k !== i && (meet(b, rings[k]) || k > i && meet(b, boxes[k])) ? [`${i} on ${k}`] : []));
+  };
+  it.each([
+    ['Deploy by Prod', { [DEPLOY]: [200, 488] }, { [DEPLOY]: [184, 488] }],
+    ['Prod under Queued', { [PROD]: [104, 408] }, { [PROD]: [104, 392] }],
+    ['Release by Deploy', { [RELEASE]: [456, 488] }, { [RELEASE]: [440, 488] }],
+    ['Review by Building', { [REVIEW]: [416, 152] }, { [REVIEW]: [400, 152] }],
+  ] as [string, Record<number, Point>, Record<number, Point>][])('takes two at six steps of the grid, their names clear, and none a step nearer: %s', (_, near, nearer) => {
+    expect(clashes(made(near))).toEqual([]);
+    expect(arrange(put(nearer))).toMatchObject({ why: 'close' });
+    expect(kept(JSON.stringify(put(near)))).toEqual(put(near));
+  });
+  it('takes the PM’s stop as near', () => {
+    const map = arrange([...put({}), [200, 312]]) as Layout;
+    expect([refused(map), clashes(map)]).toEqual([false, []]);
+    expect(arrange([...put({}), [184, 312]])).toMatchObject({ why: 'close' });
+  });
+  it('counts all the cards but one lane’s on the least line, and draws the one', () => {
+    const map = made({ [REVIEW]: [416, 152] }), all = cards(5);
+    expect(seated(map, BUILDING, all)).toMatchObject({ cards: [], count: 1 });
+    expect(seated(map, BUILDING, all).folded).toHaveLength(5);
+    expect(seated(map, BUILDING, all.slice(0, 1)).cards).toHaveLength(1);
   });
 });
 
@@ -243,7 +309,8 @@ describe('the spots it refuses', () => {
   it('snaps to the grid or to another station’s row or column, inside the map', () => {
     expect(snap([270, 660], [])).toEqual([104 + PITCH * 10, 104 + PITCH * 35]);
     expect(snap([322, 660], TODAY)).toEqual([320, 664]);
-    expect(snap([-500, 5000], [])).toEqual([104, 824]);
+    expect(snap([-500, 5000], [])).toEqual([104, 1608]);
+    expect(snap([5000, -500], [])).toEqual([2904, 104]);
   });
   it('drops a kept map that is not one, or no longer fits', () => {
     const good = put(REVIEW_BELOW);
@@ -347,12 +414,12 @@ describe('Arrange', () => {
     await click(ring(PM));
     expect(opened).not.toHaveBeenCalled();
     expect(JSON.parse(localStorage.getItem(ARRANGE_KEY)!)).toEqual([...TODAY, [840, 312]]);
-    await drag(PM, [200, 312], false);
+    await drag(PM, [184, 312], false);
     expect([at(PM), words()]).toEqual([[840, 312], 'PM and Queued are too close']);
-    await send(window, 'pointerup', [200, 312]);
-    await drag(REVIEW, [840, 200], false);
+    await send(window, 'pointerup', [184, 312]);
+    await drag(REVIEW, [840, 232], false);
     expect(words()).toBe('Review and PM are too close');
-    await send(window, 'pointerup', [840, 200]);
+    await send(window, 'pointerup', [840, 232]);
     await drag(PM, [500, 152]);
     expect(at(PM)).toEqual([840, 312]);
     await act(async () => root.unmount());
@@ -423,6 +490,48 @@ describe('Arrange', () => {
     expect(button('Arrange')!.getAttribute('aria-pressed')).toBe('true');
     await escape();
     expect(button('Arrange')!.getAttribute('aria-pressed')).toBe('false');
+  });
+  it('takes its new size once a station is let go past the old edge, and has it after a reload (T901)', async () => {
+    const box = () => host.querySelector('.flow-map > svg')!.getAttribute('viewBox');
+    await click(button('Arrange')!);
+    await drag(4, [2905, 1607], false);
+    expect([at(4), box()]).toEqual([[2904, 1608], '0 0 1560 620']);
+    await send(window, 'pointerup', [2905, 1607]);
+    expect(box()).toBe('0 0 3000 1740');
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await show();
+    expect([at(4), box()]).toEqual([[2904, 1608], '0 0 3000 1740']);
+    await click(button('Arrange')!);
+    await click(button('Reset')!);
+    expect(box()).toBe('0 0 1560 620');
+  });
+  it('pans as far as a station can go while Arrange is on, and back over the map once it’s off (T901)', async () => {
+    const svg = host.querySelector('.flow-map > svg')!, view = () => svg.querySelector('g')!.getAttribute('transform');
+    const pan = async (by: Point) => { await send(svg, 'pointerdown', [700, 600]); await send(svg, 'pointermove', [700 + by[0], 600 + by[1]]); await send(window, 'pointerup', [0, 0]); };
+    await pan([-9000, 0]);
+    expect(view(), 'the middle of the window over the map').toBe('translate(-700 0) scale(1)');
+    await click(button('Arrange')!);
+    await pan([-9000, -9000]);
+    expect(view()).toBe(`translate(${780 - (3000 - 80)} ${310 - (1740 - 80)}) scale(1)`);
+    await click(button('Arrange')!);
+    expect(view()).toBe('translate(-700 -230) scale(1)');
+  });
+  it.each(['pan', 'ease'])('comes back over the map when Arrange goes off in the middle of a %s (T901)', async how => {
+    const svg = host.querySelector('.flow-map > svg')!, view = () => svg.querySelector('g')!.getAttribute('transform');
+    const key = (key: string) => act(async () => { svg.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
+    if (how === 'ease') { // with motion, so an arrow key's step is still going when Arrange goes off
+      window.matchMedia = (q => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as never;
+      await show();
+    }
+    await click(button('Arrange')!);
+    await send(svg, 'pointerdown', [700, 600]);
+    await send(svg, 'pointermove', [-8300, -8400]);
+    if (how === 'ease') { await send(window, 'pointerup', [0, 0]); await key('ArrowLeft'); }
+    await key('Escape');
+    expect(button('Arrange')!.getAttribute('aria-pressed')).toBe('false');
+    await send(window, 'pointerup', [0, 0]);
+    await act(() => vi.waitFor(() => expect(view()).toBe('translate(-700 -230) scale(1)'), 3000));
   });
   it('moves no station outside Arrange, and the phone has no Arrange and its own map', async () => {
     await drag(REVIEW, [264, 664]);

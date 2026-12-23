@@ -14,7 +14,7 @@
 //              paired decide's (`for`) when it names none itself.
 import fs from "node:fs";
 import path from "node:path";
-import { STUDIES_FILE } from "./previews.mjs";
+import { STUDIES_FILE, previewUrl } from "./previews.mjs";
 import { eventsFile } from "./metrics-events.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { finalCodes, leadingCodes } from "./board/progress.mjs";
@@ -59,11 +59,25 @@ export function lastLook(code, { looks = [], decides = [], events = [] }) {
 
 export const readEvents = (data) => { try { return fs.readFileSync(eventsFile(data), "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
 
-/** Whether a review send-back on `code` must wait for the study look: { page, published, look } (ms; look null when the card
- *  has none) when its study page is newer than its last look, else null. */
+/** The page a refusal wants shown (T887), by name: its file in the previews folder, and the address a look's link takes. */
+export const pageAt = (name, dir) => ({ file: path.join(dir, name, "index.html"), url: previewUrl(name) });
+
+/** The id a card's next look takes (T887): L-<card>, then L-<card>-b, -c, … past the ones on the queue or answered before.
+ *  The dash keeps it the card's: L-T251b reads as card T251b (lookCode), whose look wouldn't lift T251's refusal. */
+export function nextLookId(code, { looks = [], events = [] } = {}) {
+  const used = new Set([...(Array.isArray(looks) ? looks : []).map(l => l?.id), ...events.filter(e => e?.kind === "answered").map(e => e.id)]);
+  const ids = ["", ..."bcdefghijklmnopqrstuvwxyz"].map(x => `L-${code}${x && "-" + x}`);
+  return ids.find(id => !used.has(id)) ?? `${ids[0]}-${used.size}`;
+}
+
+/** Whether a review send-back on `code` must wait for the study look: { page, published, look, file, url, id, open } (ms;
+ *  look null when the card has none) when its study page is newer than its last look, else null. What to post (T887): the
+ *  page's `file` and `url`, the look's `id`, and `open`, the card's looks still on the queue, which show the older page. */
 export function lookFirst(code, { project, dir, looks, decides, events }) {
   const page = studyPage(code, { project, dir });
   if (!page) return null;
   const look = lastLook(code, { looks, decides, events });
-  return look !== null && look >= page.at ? null : { page: page.name, published: page.at, look };
+  if (look !== null && look >= page.at) return null;
+  const open = (Array.isArray(looks) ? looks : []).filter(l => l?.id && lastLook(code, { looks: [l], decides }) !== null).map(l => l.id);
+  return { page: page.name, published: page.at, look, ...pageAt(page.name, dir), id: nextLookId(code, { looks, events }), open };
 }

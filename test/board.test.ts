@@ -119,7 +119,7 @@ describe("state", () => {
     put(data("decisions.json"), { decide: [], look: [{ id: "L1", title: "x", what: "w" }], run: [] });
     const s = (await req("GET", "/api/state")).json;
     expect(s.queue.look).toEqual([]);
-    expect(s.queue.hidden).toEqual({ L1: "no branch" });
+    expect(s.queue.hidden).toEqual({ L1: "no branch; no screenshot; no target" });
   });
 });
 

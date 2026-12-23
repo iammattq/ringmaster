@@ -39,7 +39,7 @@ s.work.people = [s.work.people[0], ...Object.keys(s.progress.members).map(who =>
 // T785's member is on another card by now: its opened card must still say why T785 stopped
 s.progress.members.eng7 = ['T790'];
 s.watch.people = Object.fromEntries(Object.keys(s.progress.members).map(who => [who, { state: 'active', lastSeen: ago(1), alive: true }]));
-const want = { 1: ['T780', 'Blocked: ' + words, 'Blocked · 12m'], 2: ['T784', 'Landing failed', 'Failed · 8m'], 3: ['T785', 'PR checks failed', 'Failed · 6m'] };
+const want = { 1: ['T780', 'eng2 blocked · ' + words, 'Blocked · 12m'], 2: ['T784', 'Landing failed', 'Failed · 8m'], 3: ['T785', 'PR checks failed', 'Failed · 6m'] };
 
 const file = `${out}/t836-${tag}.json`;
 fs.writeFileSync(file, JSON.stringify(s));
@@ -119,7 +119,7 @@ try {
     if (!before) {
       assert.equal((await peek.innerText()).split(words).length, 2, `${where}: the preview has the words once`);
       const line = peek.locator('.flow-reason');
-      assert.equal(await line.textContent(), want[1][1]);
+      assert.equal(await line.textContent(), want[1][1] + ' · 12\u00a0min');
       assert.ok(await line.evaluate(e => e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth), `${where}: the reason is cut`);
       const left = e => { const r = document.createRange(); r.selectNodeContents(e); return Math.round(r.getBoundingClientRect().left); };
       assert.equal(await line.evaluate(left), await peek.locator('.title').first().evaluate(left), `${where}: the reason isn't in line with the title`);

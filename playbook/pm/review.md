@@ -18,6 +18,12 @@ Give the independent reviewer the whole `<tasks>/reports/<ID>-security.md`, the 
 
 Keep the report with the card. A missing or changed report, missing verdict, confirmed defect or unresolved dispute stops the merge. Repeat the check if the head changes or the reviewed base is no longer an ancestor of the current merge base. A stacked card keeps its review when its base lands and its head stays the same. The usual approval still applies. Record fixed counts with `ringmaster security-review <ID> --fixed <n>` for `--tally` only.
 
+After three rounds that each found something new, the next run is refused and puts one question on the board, `D-<ID>rounds<n>` (T904). A finding is a repeat only when it names the same lines as an earlier round, unchanged since. The answer rings you:
+
+- **Merge with the gaps**: the member puts the branch back at the head the last round read (the newest `head` for the card in `security-reviews.jsonl`). Record that head's verdict, then post the merge decide naming each gap. The merge check is unchanged: a head already marked `confirmed` can't merge.
+- **One more round**: tell the member to run it once more. If that finds something new, the next run asks again.
+- **Stop**: close the card.
+
 | Tier | Evidence and approval |
 | --- | --- |
 | S | Give a Sonnet reviewer only the small brief and diff. Verify touched tests on the PC and the applicable typecheck. Check each fix against its Done =. After a pass record the exact head with `ringmaster reviewed <branch> <sha>`. A kept S fix can merge without a decide or look. Configured dev PR checks still apply. |

@@ -4,7 +4,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { duration } from '@levain/tokens';
 import { stationAt } from './Arrange';
-import { layout } from './layout';
+import { layout, PITCH } from './layout';
 import { clamp, smooth } from './Trains';
 
 /** The world group's transform, in viewBox units. */
@@ -14,6 +14,8 @@ export const isWhole = (v: View) => !v.x && !v.y && v.scale === 1;
 
 /** The canvas, less what the For you bar covers, in viewBox units. */
 export type Room = { left: number; right: number; top: number; bottom: number };
+/** A map's own size (an arranged one can be larger, T846, T901), or how far the camera goes. */
+export type Size = { width: number; height: number };
 
 const MOST = 4;
 /** The least scale: 0.6 of the fitted map, or less where the phone's whole map needs it to fit its screen. */
@@ -27,9 +29,17 @@ export function zoomAt(v: View, [px, py]: readonly [number, number], scale: numb
   return { x: px - (px - v.x) * k, y: py - (py - v.y) * k, scale };
 }
 
-/** The next scale the keys stop at, in (1) or out (-1). */
-export function step(scale: number, way: number, min: number) {
-  const stops = [min, 1, 1.7, 2.8, MOST];
+/** T901: how much smaller a map this large is fitted in a canvas than the one that comes: 1 for that one. What shows at a
+ *  scale, and how far in the camera goes, is by a station's size on the screen, so a larger map's scales are this times it. */
+export function fitted(size: Size, base: Size, canvas: Size) {
+  const fit = (map: Size) => Math.min(canvas.width / map.width, canvas.height / map.height);
+  return canvas.width > 0 && canvas.height > 0 ? fit(base) / fit(size) : 1;
+}
+
+/** The next scale the keys stop at, in (1) or out (-1): the whole map, a station as large as on the map that comes when
+ *  that's well further in (T901, `by`: `fitted`), and on from there. */
+export function step(scale: number, way: number, min: number, by = 1) {
+  const stops = [min, 1, ...by > 1.3 ? [by] : [], 1.7 * by, 2.8 * by, MOST * by];
   return (way > 0 ? stops.find(s => s > scale * 1.02) : stops.findLast(s => s < scale / 1.02)) ?? scale;
 }
 
@@ -40,9 +50,9 @@ const INSIDE = 16;
  *  The phone's map is a line down its left side, blank beside it but for the PM's stop at the end of the top row. So the
  *  line stays in view at every scale, or else the top row: past the line's end sideways the map stops going down, and
  *  below the top row it stops going sideways. Which one stops is where it comes from. */
-export function bound(v: View, phone: boolean, room: Room, now?: View, height = layout(phone).height): View {
+export function bound(v: View, phone: boolean, room: Room, now?: View, { width, height }: Size = layout(phone)): View {
   if (room.right <= room.left || room.bottom <= room.top) return v; // not on screen
-  const { width, stops, pm } = layout(phone), pad = phone ? 40 : 80, half = (room.right - room.left) / 2 / v.scale;
+  const { stops, pm } = layout(phone), pad = phone ? 40 : 80, half = (room.right - room.left) / 2 / v.scale;
   const line = stops[0][0], right = phone ? Math.min(width - pad, Math.max(line + half - INSIDE / v.scale, pm[0] + 34 - half)) : width - pad;
   const hold = (axis: 'x' | 'y', most: number, middle: number) => {
     const over = (view: View) => (middle - view[axis]) / view.scale, was = now ? over(now) : pad;
@@ -54,6 +64,17 @@ export function bound(v: View, phone: boolean, room: Room, now?: View, height = 
   if (!phone || to.x >= end.x || to.y >= end.y) return to;
   const was = now && ends(now), onLine = !!was && now.x >= was.x, onTop = !!was && now.y >= was.y;
   return (onLine === onTop ? end.x - to.x <= end.y - to.y : onLine) ? { ...to, x: end.x } : { ...to, y: end.y };
+}
+
+/** T903: how near each other the grid's dots get on the screen, in pixels, and how large a dot is there at every scale. */
+const NEAREST = 12, DOT = 1;
+/** The grid at a view, `unit` pixels to a viewBox unit: how far apart its dots are, in viewBox units, and where one of them
+ *  is. Zoomed in there's one at every spot the stations snap to; further out at every second, then every fourth. */
+export function gridAt({ x, y, scale }: View, unit: number) {
+  let step = PITCH;
+  while (step * scale * unit < NEAREST) step *= 2;
+  // the spots are half a step off the map's corner (layout.ts FIELD)
+  return { gap: step * scale, x: x + PITCH / 2 * scale, y: y + PITCH / 2 * scale };
 }
 
 /** What shows at a scale, each 0 to 1 over a short stretch of it: chips for cars about 1.4×, who works on each card
@@ -102,9 +123,12 @@ function cull(map: SVGSVGElement | null, over: DOMRect | undefined, phone: boole
     judge(chip, [chip.querySelector('.ticket > rect'), timed ? chip.querySelector('.member') : null], phone);
 }
 
-/** `height`: the map's, which an arranged one can have more of (T846). */
-export function useCamera(phone: boolean, instant: boolean, height = layout(phone).height) {
-  const svg = useRef<SVGSVGElement>(null), tall = useRef(height);
+/** `size`: the map's. `canvas` (T901): how far the camera goes, past the map while its stations are arranged. */
+export function useCamera(phone: boolean, instant: boolean, size: Size = layout(phone), canvas = size) {
+  const { width, height } = size;
+  const svg = useRef<SVGSVGElement>(null), sized = useRef(size), field = useRef(canvas);
+  // `fitted`, for the map and the canvas there are now
+  const by = useRef(1);
   const view = useRef(whole);
   // Where a running ease ends: the next press of a key or notch of a wheel goes on from there.
   const goal = useRef<View | null>(null);
@@ -112,6 +136,8 @@ export function useCamera(phone: boolean, instant: boolean, height = layout(phon
   const origin = useRef(whole), held = useRef(whole);
   const frame = useRef(0);
   const moving = useRef(false);
+  /** T901: Arrange went off under a hand's gesture, so the view is brought back over the map when it ends. */
+  const astray = useRef(false);
   // When a drag last moved the map. The click that ends it is no tap.
   const dragged = useRef(-Infinity);
   /** T828: hands the map the gestures that set out from a card's face held open over it (Peek.tsx Pinned). */
@@ -122,7 +148,7 @@ export function useCamera(phone: boolean, instant: boolean, height = layout(phon
 
   /** Client coordinates to the svg's viewBox, and how many pixels a unit is. */
   function lens() {
-    const m = svg.current!.getScreenCTM();
+    const m = svg.current!.getScreenCTM?.();
     const unit = m?.a || 1, left = m?.e ?? 0, top = m?.f ?? 0;
     return { unit, left, top, at: (x: number, y: number) => [(x - left) / unit, (y - top) / unit] as const };
   }
@@ -133,21 +159,39 @@ export function useCamera(phone: boolean, instant: boolean, height = layout(phon
     return { left, right, top, bottom };
   }
 
+  function refit() {
+    const map = svg.current!, { width, height } = map.getBoundingClientRect(), cover = parseFloat(getComputedStyle(map).paddingBottom) || 0;
+    by.current = fitted(sized.current, layout(phone), { width, height: height - cover });
+  }
+
   /** The phone's For you bar; none of it is over the map once it has slid away. */
   const forYou = useRef<Element | null>(null);
   const hide = () => cull(svg.current, forYou.current?.closest('[data-gone]') ? undefined : forYou.current?.getBoundingClientRect(), phone, view.current, goal.current ?? view.current, moving.current);
+  /** T903: the dots for the view there is, over the whole canvas: a frame's work is a few attributes, no render. */
+  function grid() {
+    const map = svg.current!, { unit, at } = lens(), box = map.getBoundingClientRect(), { gap, x, y } = gridAt(view.current, unit);
+    const [left, top] = at(box.left, box.top), r = DOT / unit;
+    const set = (part: string, to: Record<string, number | string>) => { const e = map.querySelector(part)!; for (const [name, value] of Object.entries(to)) e.setAttribute(name, String(value)); };
+    // a pixel more on each side, so no rounding leaves an edge bare
+    set('.flow-grid', { x: left - r, y: top - r, width: box.width / unit + 2 * r, height: box.height / unit + 2 * r });
+    // a whole dot in the tile's corner, the tile that much up and to the left of its spot
+    set('#flow-grid', { width: gap, height: gap, patternTransform: `translate(${x - r} ${y - r})` });
+    set('#flow-grid circle', { cx: r, cy: r, r });
+  }
   const drawn = useRef(0);
   function draw() {
     const map = svg.current;
     if (!map) return;
     const { x, y, scale } = view.current;
     map.querySelector('g')!.setAttribute('transform', `translate(${x} ${y}) scale(${scale})`);
-    if (scale !== drawn.current) {
-      drawn.current = scale;
-      const near = Math.max(1, scale), shown = detail(scale);
+    const seen = scale / by.current;
+    if (seen !== drawn.current) {
+      drawn.current = seen;
+      const near = Math.max(1, seen), shown = detail(seen);
       const vars = { ...shown, type: near ** -.6, thin: near ** -.8 };
       for (const [name, value] of Object.entries(vars)) map.style.setProperty('--' + name, String(+value.toFixed(4)));
     }
+    grid();
     hide();
   }
   function stop() {
@@ -165,9 +209,16 @@ export function useCamera(phone: boolean, instant: boolean, height = layout(phon
     if (!svg.current) return;
     if (frame.current) { stop(); draw(); }
     moving.current = false;
-    setLevel(levelOf(view.current.scale));
+    setLevel(levelOf(view.current.scale / by.current));
     setStill(true);
     hide();
+    if (astray.current) back();
+  }
+  /** T901: eases a view, or where it was easing to, back over the map. */
+  function back() {
+    astray.current = false;
+    const to = goal.current ?? view.current;
+    if (!isWhole(to)) ease(bound(to, phone, room(), undefined, field.current), duration.shift);
   }
   /** Follows a gesture: many moves in a frame are one drawing. */
   function follow(next: View) {
@@ -200,16 +251,15 @@ export function useCamera(phone: boolean, instant: boolean, height = layout(phon
   }
   function scaled(v: View, at: readonly [number, number], scale: number, seen = room()) {
     // a scale already past an end (the room changed) stays there until it's changed
-    return zoomAt(v, at, Math.min(Math.max(MOST, v.scale), Math.max(Math.min(least(phone, seen), v.scale), scale)));
+    return zoomAt(v, at, Math.min(Math.max(MOST * by.current, v.scale), Math.max(Math.min(least(phone, seen), v.scale), scale)));
   }
   /** A gesture's next view, in bounds. */
-  const reach = (next: View) => bound(next, phone, room(), view.current, tall.current);
+  const reach = (next: View) => bound(next, phone, room(), view.current, field.current);
   /** The + and - keys: a step in or out about the middle of what you see. A step out past the full map shows all of it. */
   function zoom(way: number) {
     const seen = room(), now = goal.current ?? view.current;
-    const to = bound(scaled(view.current, [(seen.left + seen.right) / 2, (seen.top + seen.bottom) / 2], step(now.scale, way, least(phone, seen)), seen), phone, seen, view.current, height);
+    const to = bound(scaled(view.current, [(seen.left + seen.right) / 2, (seen.top + seen.bottom) / 2], step(now.scale, way, least(phone, seen), by.current), seen), phone, seen, view.current, canvas);
     if (to.scale < 1) {
-      const { width } = layout(phone);
       to.x = Math.max(seen.left, Math.min(seen.right - width * to.scale, to.x));
       to.y = Math.max(seen.top, Math.min(seen.bottom - height * to.scale, to.y));
     }
@@ -219,7 +269,7 @@ export function useCamera(phone: boolean, instant: boolean, height = layout(phon
   /** The arrow keys, in pixels: a station out of view is within reach of the keyboard too. */
   function nudge(dx: number, dy: number) {
     const { unit } = lens(), now = goal.current ?? view.current;
-    ease(bound({ ...now, x: now.x + dx / unit, y: now.y + dy / unit }, phone, room(), now, height), duration.quick);
+    ease(bound({ ...now, x: now.x + dx / unit, y: now.y + dy / unit }, phone, room(), now, canvas), duration.quick);
   }
 
   // new chips and stations (a board push) start right
@@ -228,7 +278,8 @@ export function useCamera(phone: boolean, instant: boolean, height = layout(phon
   useLayoutEffect(() => {
     // a window that changes size keeps the view, and the map in it
     const resized = () => {
-      if (!moving.current && !isWhole(view.current)) view.current = bound(view.current, phone, room(), undefined, tall.current);
+      refit();
+      if (!moving.current && !isWhole(view.current)) view.current = bound(view.current, phone, room(), undefined, field.current);
       draw();
       if (!moving.current) settle();
     };
@@ -251,10 +302,10 @@ export function useCamera(phone: boolean, instant: boolean, height = layout(phon
     const slid = (e: Event) => { if (e.target === bar && (e as TransitionEvent).propertyName === 'translate') hide(); };
     holder.addEventListener('transitionend', slid);
     // and it covers more of them open, or with a note
-    const sized = new ResizeObserver(hide);
-    sized.observe(bar);
+    const wider = new ResizeObserver(hide);
+    wider.observe(bar);
     hide();
-    return () => { forYou.current = null; leaving.disconnect(); sized.disconnect(); holder.removeEventListener('transitionend', slid); };
+    return () => { forYou.current = null; leaving.disconnect(); wider.disconnect(); holder.removeEventListener('transitionend', slid); };
   }, [phone]);
 
   // T816: the For you bar slides in or out (T813) or the landing line wraps, so the map has less or more room to
@@ -272,10 +323,11 @@ export function useCamera(phone: boolean, instant: boolean, height = layout(phon
     if (goal.current && !isWhole(goal.current)) goal.current = kept(goal.current);
     return kept;
   }
-  // T846: an arranged map can be higher than the one before: the same, and the whole map eases to its new fit
+  // T846: an arranged map can be larger than the one before: the same, and the whole map eases to its new fit
   useLayoutEffect(() => {
-    if (tall.current === height) return;
-    tall.current = height;
+    if (sized.current.width === width && sized.current.height === height) return;
+    sized.current = size;
+    refit();
     const old = fit.current, box = svg.current!.getBoundingClientRect(), { unit, left, top } = lens();
     if (!old || !box.width) return;
     const full = isWhole(goal.current ?? view.current), now = { ...old, unit, left: left - box.left, top: top - box.top };
@@ -284,11 +336,19 @@ export function useCamera(phone: boolean, instant: boolean, height = layout(phon
     draw();
     if (full) home();
     else if (!moving.current) settle();
-  }, [height]);
+  }, [width, height]);
+  // T901: Arrange is over with the view past the map: it eases back over it
+  useLayoutEffect(() => {
+    field.current = canvas;
+    if (phone) return;
+    if (moving.current && !goal.current) astray.current = true;
+    else back();
+  }, [canvas.width, canvas.height]);
   useLayoutEffect(() => {
     const map = svg.current!;
     const middle = (r: Room): View => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2, scale: 1 });
     const observer = new ResizeObserver(() => {
+      refit();
       const box = map.getBoundingClientRect(), { unit, left, top } = lens();
       const now = { width: box.width, unit, left: left - box.left, top: top - box.top, middle: middle(room()) };
       const was = fit.current, moved = was && (was.unit !== unit || was.left !== now.left || was.top !== now.top);
@@ -298,12 +358,12 @@ export function useCamera(phone: boolean, instant: boolean, height = layout(phon
           // the scale and the ends are of the fit, so a new fit can put it past them; one a pinch out had left past an
           // end already (bound) goes no further, but isn't pulled back
           const { x, y, scale } = view.current, m = now.middle, from = kept(old.middle);
-          const next = zoomAt(view.current, [m.x, m.y], Math.min(MOST, Math.max(least(phone, room()), scale)));
-          view.current = bound(next, phone, room(), { x: x + m.x - from.x, y: y + m.y - from.y, scale }, tall.current);
+          const next = zoomAt(view.current, [m.x, m.y], Math.min(MOST * by.current, Math.max(least(phone, room()), scale)));
+          view.current = bound(next, phone, room(), { x: x + m.x - from.x, y: y + m.y - from.y, scale }, field.current);
         }
         draw();
         if (!moving.current && old.unit !== unit) settle();
-      }
+      } else grid(); // a new canvas under the same view
       fit.current = now;
     });
     observer.observe(map);
@@ -316,6 +376,7 @@ export function useCamera(phone: boolean, instant: boolean, height = layout(phon
   useLayoutEffect(() => {
     stop();
     view.current = whole;
+    refit();
     draw();
     settle();
   }, [phone]);

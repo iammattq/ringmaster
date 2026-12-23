@@ -235,9 +235,10 @@ describe("a thread option naming its worker (the make path)", () => {
     const ask = (more: object = {}) => put(path.join(dataDir, "decisions.json"), { decide: [{ ...d, ...more }, { id: "D42", q: "x" }], look: [], run: [] });
     ask();
     cards("Study: map the flows");
-    // the state the page shows carries the revision of a decide's card, and only of one that names a card
+    // the state the page shows carries each decide's revision, with a card's digest only when it names one (T885)
     const revs = readState(root).cardRevs!;
-    expect(Object.keys(revs)).toEqual(["D-T780worker"]);
+    expect(revs["D-T780worker"]).toMatch(/^[0-9a-f]{16}\.[0-9a-f]{16}\.[0-9a-f]{64}$/);
+    expect(revs.D42).toMatch(/^\.[0-9a-f]{16}\.[0-9a-f]{64}$/);
     const press = (rev?: string) => expect(mod.apply(root, { kind: "answer", id: "D-T780worker", text: OPT, ...(rev ? { rev } : {}) }, { designer: true })).toBe("");
     press(revs["D-T780worker"]);
     expect(pick().error).toBeUndefined();

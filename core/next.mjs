@@ -28,7 +28,7 @@
 //                                only (D-T116): nothing unholds or starts itself when they merge
 //                                A hold whose every --after card is done (its member's done line, or merged or closed) is
 //                                ready (T435): the list shows "ready: <blocker> done at <time> …" and how to start it
-//                                stacked, and the PM guard asks for it at every stop until it's taken or held again with
+//                                stacked, and the PM guard asks for it once per hold (T887) until it's taken or held again with
 //                                new words (the same words keep the hold's time, so they don't count). Its take logs
 //                                {kind: "started", code, holdMins} on the metrics log: the minutes it waited once ready.
 //                                --merged requires a decide, look or version in the reason and waits for the merge.
@@ -80,7 +80,7 @@ import { QueueBusy, readJson, updateJson, withQueueLock, writeJson } from "./que
 import { bellLines, cardDigest, decideSources, freshWorker, workerDecide } from "./pm-config.mjs";
 import { readLedger } from "./ledger.mjs";
 import { formatPick, parsePick, unhold } from "./board/actions.mjs";
-import { H_MAX, TIERS, blockerWords, briefOf, cardNow, harnessBlock, holdFacts, mainMerges, harnessHold, outsideReason, holdDrift, knownCodes, lookalikes, parseAfter, resolveCodes, queueGone, readyHolds, refreshNext, startWords } from "./tiers.mjs";
+import { H_MAX, TIERS, blockerWords, briefOf, cardNow, harnessRoom, holdFacts, mainMerges, harnessHold, outsideReason, holdDrift, knownCodes, lookalikes, parseAfter, resolveCodes, queueGone, readyHolds, refreshNext, startWords } from "./tiers.mjs";
 import { append, holdOn } from "./metrics-events.mjs";
 import { finishTaken } from "./done.mjs";
 import { dropMergedNotes } from "./card-note.mjs";
@@ -225,7 +225,7 @@ const pickWord = (x) => { const w = formatPick(x); return w ? `[${w}] ` : ""; };
 const readyNow = () => (list.some(x => x.hold && !x.hold.auto && x.hold.after?.length) ? readyHolds(list, holdFacts()) : []);
 if (!cmd) {
   const ready = new Map(readyNow().map(r => [r.item, r]));
-  const readyLine = (x) => { const r = ready.get(x); return r ? `\n   ready: ${r.blockers.map(blockerWords).join("; ")}; ${startWords(r)}` : ""; };
+  const readyLine = (x) => { const r = ready.get(x); if (!r) return ""; const full = x.tier === "H" ? harnessRoom(x) : null; return `\n   ready: ${r.blockers.map(blockerWords).join("; ")}; ${full ? `the harness line has no room for it yet (${full.reason})` : startWords(r)}`; };
   console.log(list.length ? list.map((x, i) => `${i + 1}. ${x.id ? x.id + " " : ""}${catWord(x)}${pickWord(x)}${x.text}  (queued ${x.at})${x.hold ? `\n   held: ${x.hold.reason}${afterWords(x.hold)}${x.hold.auto ? " (automatic)" : ""}` : ""}${readyLine(x)}`).join("\n") : "Nothing queued.");
 } else if (cmd === "add") {
   const text = args.slice(1).join(" ").replace(/\s+/g, " ").trim();
@@ -387,26 +387,29 @@ if (!cmd) {
   const ready = readyNow().find(r => r.item === list[index]);
   // off the queue, and its hold with it; the + conversation it came from (`question`, `study`) rides along (T506)
   // both files in one hold (T896), the card as the queue has it then; one that left it meanwhile isn't taken
-  let id, block;
+  let id, block, tierNow, savedH;
   const item = locked(() => {
     const now = readJson(NEXT, []), item = cardNow(now, list[index]);
     if (!item) return null;
     // at most H_MAX H cards being built at once (D-effq2), never one overlapping an unmerged H card's Touches
     // (D-harnessLine): refused, and held after the one it waits for. Asked in this hold, of the cards taken by now, so
     // two takes at once can't both pass (T896)
-    block = tier === "H" ? harnessBlock(as || item.id, { touches: Array.isArray(item.touches) ? item.touches : [], stackedOn: item.hold?.auto ? [] : item.hold?.stacked ?? [] }) : null;
-    if (block) { item.hold = harnessHold(block); writeJson(NEXT, now); return item; }
+    // a card its hold or a refused take marked H stays H when no --tier is given (T887)
+    tierNow = tier ?? item.tier;
+    savedH = !tier && item.tier === "H";
+    block = tierNow === "H" ? harnessRoom(item, { id: as || item.id }) : null;
+    if (block) { Object.assign(item, { hold: harnessHold(block, item.hold), tier: "H" }); writeJson(NEXT, now); return item; }
     writeJson(NEXT, now.filter(x => x !== item));
     id = as || item.id;
     // taken under another code (--as), a pick a decide set (`next pick --decide`) stays behind: that decide is about the old
     // card, so the renamed one starts on the board default (T782 review)
     if (as && item.pickDecide && item.id !== as) for (const k of ["agent", "agentBy", "model", "modelBy", "effort", "pickDecide"]) delete item[k];
-    if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tier ? { tier } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.agent && item.agentBy === "designer" ? { agentBy: "designer" } : {}), ...(item.model ? { model: item.model } : {}), ...(item.model && item.modelBy ? { modelBy: item.modelBy } : {}), ...(item.agent && item.pickDecide ? { pickDecide: item.pickDecide } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}), ...(item.idea ? { idea: item.idea } : {}), ...(item.from ? { from: item.from } : {}) }]);
+    if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tierNow ? { tier: tierNow } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.agent && item.agentBy === "designer" ? { agentBy: "designer" } : {}), ...(item.model ? { model: item.model } : {}), ...(item.model && item.modelBy ? { modelBy: item.modelBy } : {}), ...(item.agent && item.pickDecide ? { pickDecide: item.pickDecide } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}), ...(item.idea ? { idea: item.idea } : {}), ...(item.from ? { from: item.from } : {}) }]);
     return item;
   }) ?? gone(list[index]);
   if (block) {
     const named = block.cards.map(t => `${t.id} ("${t.text}"${block.building.includes(t) ? "" : ", built"})`).join(" and ");
-    console.error(`ringmaster next take: ${named} ${block.cards.length === 1 ? "is the unmerged harness card" : "are the unmerged harness cards"}; H cards build ${H_MAX} at once at most, never overlapping an unmerged one. Held: ${item.hold.reason}`);
+    console.error(`ringmaster next take: ${named} ${block.cards.length === 1 ? "is the unmerged harness card" : "are the unmerged harness cards"}; H cards build ${H_MAX} at once at most, never overlapping an unmerged one.${savedH ? ` No --tier was given, so the H saved on ${item.id ?? "the card"} by an earlier hold or take was used; give --tier S, V or L if it isn't an H card.` : ""} Held: ${item.hold.reason}`);
     process.exit(1);
   }
   logPm(`Started ${id ? id + ": " : ""}${item.text.split("\n")[0]}`, "started");
@@ -423,9 +426,9 @@ if (!cmd) {
   const item = list[index];
   if (merged) { console.error("ringmaster next hold: --merged doesn't go with --after harness (the harness line's hold lifts itself)"); process.exit(2); }
   if (after.length > 1) { console.error("ringmaster next hold: --after harness stands alone (the harness line's hold follows whichever H cards run)"); process.exit(2); }
-  const b = harnessBlock(item.id, { touches: Array.isArray(item.touches) ? item.touches : [] });
+  const b = harnessRoom(item);
   if (!b) { console.error(`ringmaster next hold: the harness line has room for ${item.id ?? item.text} now (fewer than ${H_MAX} H cards being built, no unmerged one overlapping): take it, ringmaster next take ${item.id ?? n} --tier H`); process.exit(1); }
-  changeQueued(item, c => { c.hold = harnessHold(b); });
+  changeQueued(item, c => { c.hold = harnessHold(b, c.hold); c.tier = "H"; });
   if (item.id) append(DATA, { kind: "held", code: item.id, on: "other" });
   console.log(`Held: ${item.id ?? item.text} on the harness line (${b.reason}); it lifts itself when the line has room`);
 } else if (cmd === "hold" && index >= 0 && reason?.trim()) {

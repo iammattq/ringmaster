@@ -49,6 +49,11 @@
 // sweep starts one short call on Haiku, no tools, its own prompt, the chat on its stdin. What it writes is checked
 // against the chat and goes to <data>/idea-summaries.json; it holds its own lock, never the thread's.
 //
+// A sort (T873, `kind: "sort"`): a Queued card made from a Knowledge document's rule. One call with no tools, on ASKER.md's
+// "Sorting a task made from a rule" alone: does the task change the rule, or only its words? What it says is carried out by
+// core/board/actions.mjs settleSort, under the queue's locks; it changes no rule. A run that fails, or that is started
+// again after it was lost (sweepAskers; it pays for no second call), is unsure, so the designer is asked.
+//
 // The asker session itself writes nothing; this script writes the sessions file, the asks and tasks files and the answer, each
 // under one lock (a folder made exclusively), since several threads can be answered at once.
 import { execFileSync, spawn as nodeSpawn } from "node:child_process";
@@ -64,6 +69,7 @@ import { proc } from "./proc.mjs";
 import { previewsDir, studiesIndex, studyLine } from "./previews.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { append } from "./metrics-events.mjs";
+import { typedOf } from "./knowledge-docs.mjs";
 import { chatOf, due, readSummary, summable, summaries, summariesFile, summaryPrompt, SUMMARY_CAP, SUMMARY_MODEL, SUMMARY_SYSTEM } from "./idea-summary.mjs";
 import { sidesOf } from "./board/idea-extras.mjs";
 import { appendLine, cardSheet, changedParts, keepSent, sentParts, settle, sheetParts, streamFile } from "./card-chat.mjs";
@@ -391,6 +397,42 @@ export async function summarize(p, job, deps = {}) {
   log(`${job.id}: summarized, ${got.decisions.length} decisions${got.dropped ? ` (${got.dropped} dropped: not the designer's words)` : ""}, $${cost}`);
   return line;
 }
+
+export const SORT_MODEL = "sonnet", SORT_CAP = 0.25;
+/** The sorter's labels (T873), as ASKER.md and the board name them. */
+export const WORDING = "wording only", CHANGES = "changes the rule", UNSURE = "unsure";
+/** A sorting run's whole system prompt: its own section of ASKER.md, and none of the rest. */
+export function sortSystem() {
+  const section = fs.readFileSync(PROMPT_FILE, "utf8").split(/^## /m).find(s => s.startsWith("Sorting a task made from a rule\n"));
+  if (!section) throw new Error("playbook/ASKER.md has no section on sorting a task made from a rule");
+  return section.slice(section.indexOf("\n")).trim();
+}
+export const sortPrompt = (rule, task) => `<rule>\n${rule}\n</rule>\n\n<task>\n${task}\n</task>`;
+
+/** What a sorting run replied: { label, why, wording }. Anything it can't be held to is unsure, `wording` "" with none. */
+export function readSort(text) {
+  const line = (name) => new RegExp(`^[ \\t]*[*\`_]*${name}[*\`_]*[ \\t]*:[*\`_]*[ \\t]*([^\\n]*?)[ \\t]*$`, "im").exec(String(text ?? ""))?.[1] ?? "";
+  const label = line("label").toLowerCase().replace(/[*`_.]/g, "").trim(), why = line("why").slice(0, 300), words = line("new words");
+  if (![WORDING, CHANGES, UNSURE].includes(label)) return { label: UNSURE, why: "The sorter's reply couldn't be read.", wording: "" };
+  const wording = label === CHANGES || /^[*`_]*none[*`_.]*$/i.test(words) ? "" : words;
+  if (label === WORDING && !wording) return { label: UNSURE, why: "The sorter called it wording only and gave no new words.", wording: "" };
+  return { label, why, wording };
+}
+
+/** Sorts Queued card `job.id` (T873): { label, why, wording }, or null when it isn't waiting to be sorted any more. */
+export async function sortTask(p, job, deps = {}) {
+  const call = deps.call ?? ((a) => callSummary(p, a)), log = deps.log ?? (() => {});
+  const card = sorting(p, job.id);
+  if (!card || (job.task !== undefined && typedOf(card.text) !== job.task)) { log(`${job.id}: not waiting to be sorted any more`); return null; }
+  if (job.got) return job.got; // (sorted by a run that couldn't carry it out)
+  if (job.retry) return { label: UNSURE, why: "The sorter's run was lost.", wording: "" };
+  const r = await call({ model: SORT_MODEL, system: sortSystem(), prompt: sortPrompt(card.passage.words, typedOf(card.text)), cap: SORT_CAP });
+  const got = r.ok ? readSort(r.text) : { label: UNSURE, why: `The sorter didn't answer (${r.error || "no reply"}).`, wording: "" };
+  log(`${job.id}: sorted ${got.label}, $${Math.round((Number(r.cost) || 0) * 10_000) / 10_000}`);
+  return got;
+}
+/** Queued card `id` while it waits to be sorted, or undefined. */
+const sorting = (p, id) => [].concat(readJson(p.next, []) ?? []).find(c => c?.id === id && c.sort === "sorting" && c.passage);
 
 /** Runs `fn` holding the data folder's asker lock (one older than a minute is a dead run's, taken over). */
 export const lockDir = (p) => path.join(p.data, ".asker.lock");
@@ -762,7 +804,7 @@ function launch(p, job, file, ts, spawn) {
   });
 }
 
-const threadLock = (p, job) => path.join(jobsDir(p), `${job.kind === "review" || job.kind === "summary" ? job.id : job.thread ?? job.id}.lock`);
+const threadLock = (p, job) => path.join(jobsDir(p), `${["review", "summary", "sort"].includes(job.kind) ? job.id : job.thread ?? job.id}.lock`);
 // A sibling may have taken over a stale directory while the board was down.
 function lockIdentity(lock) {
   const stat = fs.statSync(lock, { throwIfNoEntry: false, bigint: true });
@@ -807,14 +849,18 @@ export function sweepAskers(p, { spawn = nodeSpawn, now = Date.now() } = {}) {
   const dir = jobsDir(p);
   if (!fs.existsSync(dir) || lockHeld(p)) return;
   for (const name of fs.readdirSync(dir)) {
-    const match = /^(Q\d+)-(\d+)\.json$/.exec(name);
+    const match = /^([QT]\d+)-(\d+)\.json$/.exec(name);
     if (!match) continue;
     const file = path.join(dir, name);
     const candidate = readJson(file, null);
     if (candidate?.project !== p.project || candidate.id !== match[1] || candidate.card || candidate.kind === "review") continue;
-    if (!/^Q\d+$/.test(candidate.thread ?? candidate.id)) continue;
+    // a card's own job is a sort (T873), a question's never is
+    const sort = candidate.kind === "sort";
+    if (sort !== match[1].startsWith("T") || (!sort && !/^Q\d+$/.test(candidate.thread ?? candidate.id))) continue;
     const lock = threadLock(p, candidate);
     if (!dead(candidate, file, lock, now)) continue;
+    // a sort is started again for as long as its card waits (it pays for no second call), a while apart
+    if (sort && candidate.retry && now - fs.statSync(file).mtimeMs < LOCK_STALE_MS) continue;
     const retry = withLock(p, () => {
       const job = readJson(file, null);
       if (!job || job.id !== candidate.id || job.thread !== candidate.thread || job.project !== p.project || !dead(job, file, lock, now)) return;
@@ -823,9 +869,9 @@ export function sweepAskers(p, { spawn = nodeSpawn, now = Date.now() } = {}) {
         try { fs.rmdirSync(lock); } catch (e) { if (e.code !== "ENOENT") throw e; }
       }
       const answers = record(p.questionAnswers);
-      if (!answers[job.id] && !sideGone(p, job)) {
+      if (sort ? sorting(p, job.id) : !answers[job.id] && !sideGone(p, job)) {
         const queued = Date.parse(job.queued) || Number(match[2]);
-        if (!job.retry && now - queued <= 24 * 60 * 60_000) {
+        if (sort || (!job.retry && now - queued <= 24 * 60 * 60_000)) {
           const { pid, start, locked, ...rest } = job;
           const next = { ...rest, retry: 1 };
           writeJson(file, next);
@@ -880,6 +926,15 @@ async function main() {
     const touch = () => { try { const t = new Date(); fs.utimesSync(lock, t, t); } catch {} };
     if (job.kind === "review") { const line = await review(p, job, { log }); answered = true; log(`${job.id}: ${line.failed ? "no review" : "reviewed"}`); return; }
     if (job.kind === "summary") { await summarize(p, job, { log }); answered = true; return; }
+    if (job.kind === "sort") {
+      // loaded here only: the board's actions load this file
+      const got = await sortTask(p, job, { log });
+      if (got) writeJson(file, { ...worker, locked: lockIdentity(lock), got }); // kept for the sweep's next run, should this one fail
+      const { settleSort } = got ? await import("./board/actions.mjs") : {};
+      if (got) settleSort(p, job.id, got, job.task);
+      answered = true;
+      return;
+    }
     const text = await answer(p, job, { log, touch });
     answered = true;
     log(text ? `${job.id}: answered` : `${job.id}: no answer after two tries; it waits`);
@@ -888,7 +943,9 @@ async function main() {
     // a card job that ends with no host line (a throw, a give-up) says so, so the chat never waits for good
     // (only when answer didn't end: it settles a failure itself, and once it has, the last line may be a newer message's)
     if (job.card && !answered) try { if (settle(p, String(job.card), { model: MODEL.question })) log(`${job.id}: no answer; a failed host line left`); } catch (e) { log(`${job.id}: ${e.stack ?? e}`); }
-    try { fs.rmSync(file); } catch {} if (held) try { fs.rmdirSync(lock); } catch {}
+    // (a sort that didn't end keeps its file: the sweep starts it again, so its card never waits for good)
+    if (job.kind !== "sort" || answered) try { fs.rmSync(file); } catch {}
+    if (held) try { fs.rmdirSync(lock); } catch {}
   }
 }
 

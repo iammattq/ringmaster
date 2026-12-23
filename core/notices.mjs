@@ -81,6 +81,12 @@ export const baseOf = (branch, root = PROJECT) => git(root, "config", "--get", `
 /** Whether `ref` is in `main` (false when either is missing). */
 export const inMain = (ref, main = "main", root = PROJECT) => spawnSync("git", ["-C", root, "merge-base", "--is-ancestor", ref, main]).status === 0;
 
+/** The base `branch` is stacked on while that base is still a branch with commits not in `main` (T765), else "". */
+export function liveBase(branch, main = "main", root = PROJECT) {
+  const base = baseOf(branch, root);
+  return base && git(root, "rev-parse", "--verify", "-q", `refs/heads/${base}`) && !inMain(base, main, root) ? base : "";
+}
+
 /**
  * Whether `to` is `from` with only merges of main on top (T519): approved commits never rewritten, the conflict fix the
  * only new code. Every first-parent commit in from..to is a merge whose first parent is the one before it (the last's

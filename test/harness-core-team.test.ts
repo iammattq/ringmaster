@@ -215,11 +215,12 @@ describe("session-context handoff", () => {
     fs.rmSync(handoff(), { force: true });
     expect(ctxFor("startup")).not.toContain("Your handoff");
   });
-  it("cuts the handoff at 20,000 characters and says where the rest is", () => {
+  it("cuts a long handoff to what fits (T887) and says to read the whole file", () => {
     fs.writeFileSync(handoff(), "a".repeat(20_000) + "TAILMARK");
     const c = ctxFor("startup");
     expect(c).not.toContain("TAILMARK");
-    expect(c).toContain("[cut at 20000 characters: the rest is in .ringmaster/PM-HANDOFF.md]");
+    expect(c.length).toBeLessThanOrEqual(9_500);
+    expect(c).toContain("[cut here, 20008 characters in all: read the whole of .ringmaster/PM-HANDOFF.md before anything else]");
   });
 });
 
@@ -456,7 +457,7 @@ describe("main guards", () => {
   it("every script's main guard compares real paths through isMain", () => {
     const raw = scripts.filter(([f, src]) => f !== "queue-lib.mjs" && /process\.argv\[1\][^\n]*import\.meta|import\.meta[^\n]*process\.argv\[1\]|import\.meta\.main/.test(src));
     expect(raw.map(([f]) => f)).toEqual([]);
-    expect(scripts.filter(([, src]) => /isMain\(import\.meta\.url\)/.test(src)).map(([f]) => f)).toEqual(["agy-member.mjs", "answer.mjs", "asker.mjs", "bench-later.mjs", "brief-checks.mjs", "card-chat.mjs", "checkin.mjs", "codex-member.mjs", "codex.mjs", "commit-hook.mjs", "concepts.mjs", "decisions.mjs", "doctor.mjs", "done.mjs", "experiments.mjs", "feedback-sort.mjs", "feedback.mjs", "flaky.mjs", "frames.mjs", "heavy.mjs", "knowledge-check.mjs", "knowledge.mjs", "laptop.mjs", "launchd.mjs", "looks.mjs", "machine.mjs", "merge.mjs", "metrics.mjs", "page.mjs", "permission.mjs", "pm-agy.mjs", "pm-codex.mjs", "pm-config.mjs", "pm-restart.mjs", "pool.mjs", "pr.mjs", "pre-push.mjs", "previews.mjs", "proc.mjs", "release-scan.mjs", "release.mjs", "review-gate.mjs", "reviewed.mjs", "rule-guard.mjs", "security-review.mjs", "self-review.mjs", "sessions.mjs", "show.mjs", "slots.mjs", "stamps.mjs", "stats.mjs", "status.mjs", "suite.mjs", "tiers.mjs", "tool-guard.mjs", "withdraw.mjs"]);
+    expect(scripts.filter(([, src]) => /isMain\(import\.meta\.url\)/.test(src)).map(([f]) => f)).toEqual(["agy-member.mjs", "answer.mjs", "asker.mjs", "bench-later.mjs", "brief-checks.mjs", "card-chat.mjs", "checkin.mjs", "codex-member.mjs", "codex.mjs", "commit-hook.mjs", "concepts.mjs", "decisions.mjs", "doctor.mjs", "done.mjs", "experiments.mjs", "feedback-sort.mjs", "feedback.mjs", "flaky.mjs", "frames.mjs", "heavy.mjs", "knowledge-check.mjs", "knowledge.mjs", "laptop.mjs", "launchd.mjs", "looks.mjs", "machine.mjs", "merge.mjs", "metrics.mjs", "page.mjs", "permission.mjs", "pm-agy.mjs", "pm-codex.mjs", "pm-config.mjs", "pm-restart.mjs", "pool.mjs", "pr.mjs", "pre-push.mjs", "previews.mjs", "proc.mjs", "release-scan.mjs", "release.mjs", "review-gate.mjs", "reviewed.mjs", "rule-guard.mjs", "security-review.mjs", "self-review.mjs", "session-context.mjs", "sessions.mjs", "show.mjs", "slots.mjs", "stamps.mjs", "stats.mjs", "status.mjs", "suite.mjs", "tiers.mjs", "tool-guard.mjs", "withdraw.mjs"]);
   });
 
   it("guarded scripts run through a linked copy, as from HARNESS/current", () => {

@@ -162,11 +162,11 @@ describe("(3) the guard's && never lands after a # comment", () => {
 
 describe("(4) a heredoc write before a gate is joined by an && on its first line", () => {
   const S = "/tmp/claude-1000/x/scratchpad";
-  it("rewrites a heredoc ended by its closing new line so a failed write stops the gate", () => {
+  it("names the call with a heredoc ended by its closing new line joined, so a failed write stops the gate", () => {
     for (const gate of [`ringmaster withdraw D-x "why"`, `ringmaster merge fix/x`, `ringmaster ask "$(cat ${S}/a.json)"`]) {
-      const r = fixInPlace(`cat > ${S}/a.json <<'EOF'\n{}\nEOF\n${gate}`) as { command?: string; note?: string };
+      const r = fixInPlace(`cat > ${S}/a.json <<'EOF'\n{}\nEOF\n${gate}`) as { command?: string; deny?: string };
       expect(r.command, gate).toBe(`cat > ${S}/a.json <<'EOF' &&\n{}\nEOF\n${gate}`);
-      expect(r.note).toContain("joined the commands before ringmaster");
+      expect(r.deny).toMatch(/&& \(T364\)/);
     }
   });
 
@@ -180,9 +180,9 @@ describe("(4) a heredoc write before a gate is joined by an && on its first line
     expect(fixInPlace(`python3 - <<'EOF' &&\nprint(1)\nEOF\nringmaster ask "$(cat ${S}/a.json)"`)).toEqual({});
   });
 
-  it("rewrites a heredoc closed by its new line, then a command joined by &&, before ask (it passed before T624; review 1)", () => {
+  it("names the joined call for a heredoc closed by its new line, then a command joined by &&, before ask (it passed before T624; review 1)", () => {
     const r = fixInPlace(`cat > /tmp/d.json <<'EOF'\n{"id":"D1"}\nEOF\nringmaster next category T1 feature && ringmaster ask "$(cat /tmp/d.json)"`) as { command?: string; deny?: string };
-    expect(r.deny).toBeUndefined();
+    expect(r.deny).toContain("Join each command before ringmaster ask");
     expect(r.command).toBe(`cat > /tmp/d.json <<'EOF' &&\n{"id":"D1"}\nEOF\nringmaster next category T1 feature && ringmaster ask "$(cat /tmp/d.json)"`);
     // a ; among them is still refused, as before
     expect((fixInPlace(`cat > /tmp/d.json <<'EOF'\n{}\nEOF\nringmaster next category T1 feature; ringmaster ask "$(cat /tmp/d.json)"`) as { deny?: string }).deny).toBeTruthy();

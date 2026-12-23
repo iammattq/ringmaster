@@ -191,7 +191,7 @@ describe("approved looks waiting for a fix (T704)", () => {
     write(repo + "/shots/row-after.png", page());
     const bad = (row = looks()[0]) => gateFailures({ look: [row] }, { root: repo, state: dir + "/state", seen: dir + "/state/look-screenshots.json" });
     expect(bad()).toEqual({});
-    expect(bad({ ...looks()[0], target: "" })).toEqual({ L1: "no target" });
+    expect(bad({ ...looks()[0], target: "" })).toEqual({ L1: expect.stringMatching(/^no target; stale: /) });
     write(answers(), { L1: "GOOD" });
     expect(bad().L1).toMatch(/^stale:/);
     write(answers(), { L1: "Good with notes" });

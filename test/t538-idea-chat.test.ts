@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T538: the idea's chat as a pane (board/src/ly1/shape/IdeaChat.tsx): the thread with the idea's events placed by
 // time, nothing said twice (a review that is back and a saved concept are their event), a draft kept for each idea,
-// Park's one button and its required reason, read-only Parked and Done ideas, the follow-from-the-bottom rule, the …
+// the board's own refusals of a Park, read-only Parked and Done ideas, the follow-from-the-bottom rule, the …
 // menu's review row, and the + window's tabs under the switch. The scroll, the phone's pinned composer and the pictures run in
 // a real browser: board/e2e/shape-capture.mjs, on the PC.
 import { act, createElement, useState } from "../board/node_modules/react";
@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { draftKey } from "../core/board/reload.mjs";
 import { ShapeContext, type ShapeValue, type Started } from "../board/src/ly1/shape/context";
 import { ANSWERER, answererOf, chatLines, draftId, IdeaChat, landingTop, madeBy, paneMessages, restLine } from "../board/src/ly1/shape/IdeaChat";
-import { ParkDialog, parkButton, parkFailure, parkRefusal, REASON_MAX } from "../board/src/ly1/shape/ParkDialog";
+import { apply } from "../board/src/apply.mjs";
 import { atNewest, follows, waitingFor, type Message } from "../board/src/ly1/QuestionThread";
 import { jobRows } from "../board/src/ly1/QuestionActions";
 import { TABS, tabOf } from "../board/src/ly1/AddMenu";
@@ -38,8 +38,6 @@ const Host = ({ v }: { v: ShapeValue }) => {
   return createElement(ShapeContext.Provider, { value: { ...v, started, setStarted } }, createElement(IdeaChat));
 };
 const draw = (v: ShapeValue) => act(async () => root.render(createElement(Host, { v })));
-/** Park's dialog, open: nothing on the page opens its Later and Decided since T868 (they're asked for); a study's Drop does its No */
-const drawPark = (v: ShapeValue) => act(async () => root.render(createElement(ShapeContext.Provider, { value: v }, createElement(ParkDialog, { idea: v.idea!, open: true, onClose: () => {} }))));
 // the phone's composer is a portal on the body: look in the whole page
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel);
 const box = () => $("[data-chat-composer] textarea") as HTMLTextAreaElement | null;
@@ -285,26 +283,14 @@ describe("Done by its cards (T632): the composer stays", () => {
 });
 
 describe("Park", () => {
-  it("one button: Park, or Drop while No is chosen; off until there's a reason", () => {
-    expect(parkButton("later", "")).toEqual({ label: "Park", off: true });
-    expect(parkButton("later", "   ")).toEqual({ label: "Park", off: true });
-    expect(parkButton("later", "waits for netcode")).toEqual({ label: "Park", off: false });
-    expect(parkButton("no", "")).toEqual({ label: "Drop", off: true });
-    expect(parkButton("no", "too slow to read")).toEqual({ label: "Drop", off: false });
-  });
   it("the board's own refusals, in its words: no reason, one too long, an idea parked already", () => {
+    const parkRefusal = (state: Any, id: string, how: string, reason: string) => (apply as Any)(state, { kind: "idea-park", id, how, reason }).error ?? null;
     expect(parkRefusal(chat as Any, "Q925", "later", "waits for netcode")).toBeNull();
     expect(parkRefusal(chat as Any, "Q925", "no", "too fiddly")).toBeNull();
     expect(parkRefusal(chat as Any, "Q925", "later", " ")).toBe("Say why it's parked, in a line");
     expect(parkRefusal(chat as Any, "Q925", "no", "")).toBe("Say why it's dropped, in a line");
-    expect(parkRefusal(chat as Any, "Q925", "later", "x".repeat(REASON_MAX + 1))).toMatch(/at most 200 characters/);
+    expect(parkRefusal(chat as Any, "Q925", "later", "x".repeat(201))).toMatch(/at most 200 characters/);
     expect(parkRefusal(chat as Any, "Q910", "later", "again")).toBe("Q910 is parked already");
-  });
-  it("a Park the server refused says the server's reason; the general line only when there is none", () => {
-    expect(parkFailure("Q925 has a review running: wait for it, or stop it first.")).toBe("Q925 has a review running: wait for it, or stop it first. Nothing changed.");
-    expect(parkFailure("Q910 is parked already")).toBe("Q910 is parked already. Nothing changed.");
-    expect(parkFailure()).toBe("The board didn’t take it. Nothing changed: try again.");
-    expect(parkFailure(" ")).toBe("The board didn’t take it. Nothing changed: try again.");
   });
 });
 
@@ -466,19 +452,6 @@ describe("T558: the review's minors", () => {
       await act(async () => { for (const w of watchers) if (w.seen.includes(pills)) w.cb(); });
       expect(column.style.minHeight).toBe(`${parseInt(before) - 40}px`);
     } finally { (globalThis as Any).ResizeObserver = was; document.body.append(host); wrap.remove(); }
-  });
-  it("Park's No is a drop: its words say so and there is no Summarize to doc; Later keeps it, ticked", async () => {
-    await drawPark(value(chat, "Q925"));
-    const tick = () => document.querySelector<HTMLInputElement>("input#park-summarize-Q925");
-    expect(tick()?.checked).toBe(true);
-    const no = [...document.querySelectorAll<HTMLElement>("[data-park-dialog] [role=radio]")].find(b => b.textContent === "No (Done, dropped)")!;
-    await act(async () => { no.click(); });
-    expect($("[data-park-words]")!.textContent).toBe("Dropping says no: it goes to Done with its reason.");
-    expect($("[data-park-summarize]")).toBeNull();
-    expect(tick()).toBeNull();
-    const later = [...document.querySelectorAll<HTMLElement>("[data-park-dialog] [role=radio]")].find(b => b.textContent === "Later (Parked)")!;
-    await act(async () => { later.click(); });
-    expect(tick()?.checked).toBe(true);
   });
   it("Save as knowledge/… is one line that fits the pane: its words in a truncating span, the whole name in its tip", async () => {
     await draw(value(chat, "Q923"));
