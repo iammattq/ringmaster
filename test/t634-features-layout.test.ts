@@ -11,7 +11,7 @@ import { IDEAS_MAX, IDEAS_MIN, IDEAS_W, IDEAS_W_KEY, IdeasEdge, clampIdeas, idea
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const shape = fs.readFileSync(path.join(import.meta.dirname, "../board/src/ly1/shape/Shape.tsx"), "utf8");
-const desk = shape.slice(shape.indexOf("<main ref={grid}"), shape.indexOf("</main>", shape.indexOf("<main ref={grid}")));
+const desk = shape.slice(shape.indexOf("<main ref={grid} hidden"), shape.indexOf("</main>", shape.indexOf("<main ref={grid} hidden")));
 const css = fs.readFileSync(path.join(import.meta.dirname, "../board/src/ly1/shape/shell.css"), "utf8");
 
 let host: HTMLDivElement, root: Root;
@@ -40,7 +40,7 @@ describe("the switch under the header", () => {
     expect(css).toMatch(/--rm-switch: 44px;/);
     expect(css).toMatch(/\.rm-switch \[role='tab'\]::after \{[^}]*inset: -10px 0;/);
   });
-  it("the bar has no Features or Project tab: Board and Metrics (T653, t653-board-tab.test.ts)", () => {
+  it("the bar has no Ideas or Build and Deploy tab: Product, Knowledge and Metrics (T871, t653-board-tab.test.ts)", () => {
     expect(shape).not.toMatch(/role="tablist"|role="tab"/);
     const bar = shape.slice(shape.lastIndexOf("<header ref={bar}"), shape.indexOf("</header>", shape.lastIndexOf("<header ref={bar}")));
     expect(bar).toContain("<BarTabs view={view} last={last} setView={setView} />");

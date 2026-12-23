@@ -13,6 +13,25 @@ Read the current queue and settled decisions. Use a few words for the title and 
 
 Use `ringmaster show <id>` to read an item, including a Cut item's tag command. `ringmaster looks edit <id> --title <t> --what <w>` rewords a look. Use `ringmaster withdraw <id> "<why>"` on an unanswered, superseded item and say why you removed it. An answered one goes through `ringmaster answer` after you act.
 
+### Plain words
+
+`ringmaster ask` refuses a decide whose title, question, options, recommendation or new rule wording uses one of these team words. This is the same list as `INTERNAL` in `core/ask.mjs`: change both together.
+
+| Team word | Say instead |
+| --- | --- |
+| harness card | a change to how I work |
+| H card | a change to how I work |
+| tier | size |
+| look gate | your look at the pictures |
+| decide item | question |
+| Stop guard | the check when I stop |
+| doorbell | the notice that wakes me |
+| trust | allowed |
+| bypass | skip |
+| hook | the check that runs before each of my commands |
+| guard | the check that runs before each of my commands |
+| worktree | the member's copy of the code |
+
 ## When the designer answers
 
 The bell includes their answer, the title and your recommendation. Read the named source files when the line says it was cut. Open attached images. Process each answer to a paired item. Clear outstanding answers with `ringmaster answer <id>`. A decide answer enters the ledger in the designer's words.

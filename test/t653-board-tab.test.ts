@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// T653: a Board tab beside Metrics in the desktop bar (lit outside Metrics, back to the last of Features and Project),
-// no Features | Project switch on Metrics (desktop and phone), and the phone menu's Board row (Shape.tsx BarTabs,
+// T653: a Product tab (T871; Board before) beside Knowledge and Metrics in the desktop bar (lit on its own views, back to
+// the last of them), no switch on Knowledge or Metrics (desktop and phone), and the phone menu's Product row (Shape.tsx BarTabs,
 // useLastBoardView; PhoneMenu.tsx MenuRows).
 import { act, createElement, useState } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
@@ -27,15 +27,15 @@ function Bar({ start }: { start: ShapeView }) {
   return createElement("div", { "data-view": view }, createElement(BarTabs, { view, last, setView }));
 }
 const draw = (start: ShapeView) => act(async () => root.render(createElement(Bar, { start })));
-const tab = (name: "board" | "metrics") => host.querySelector(`[data-${name}-tab]`) as HTMLButtonElement;
-const lit = (b: HTMLButtonElement) => b.getAttribute("aria-current") === "page" && !!b.querySelector("span.absolute");
+const tab = (name: "board" | "knowledge" | "metrics") => host.querySelectorAll<HTMLButtonElement>('[role="tab"]')[["board", "knowledge", "metrics"].indexOf(name)];
+const lit = (b: HTMLButtonElement) => b.getAttribute("aria-selected") === "true";
 const view = () => host.querySelector("[data-view]")!.getAttribute("data-view");
 const press = (b: HTMLButtonElement) => act(async () => b.click());
 
 describe("the desktop bar", () => {
-  it("Board then Metrics, side by side; Board lit outside Metrics, Metrics on it", async () => {
+  it("Product, Knowledge, Metrics, side by side; Product lit on its own views, the others on theirs", async () => {
     await draw("project");
-    expect([...host.querySelectorAll("button")].map(b => b.textContent)).toEqual(["Board", "Metrics"]);
+    expect([...host.querySelectorAll("button")].map(b => b.textContent)).toEqual(["Product", "Knowledge", "Metrics"]);
     expect(lit(tab("board"))).toBe(true);
     expect(lit(tab("metrics"))).toBe(false);
     await act(async () => go("idea"));
@@ -44,34 +44,41 @@ describe("the desktop bar", () => {
     expect(view()).toBe("metrics");
     expect(lit(tab("metrics"))).toBe(true);
     expect(lit(tab("board"))).toBe(false);
-    expect(tab("board").getAttribute("aria-current")).toBeNull();
+    await press(tab("knowledge"));
+    expect(view()).toBe("knowledge");
+    expect([lit(tab("board")), lit(tab("knowledge")), lit(tab("metrics"))]).toEqual([false, true, false]);
   });
-  it("in today's tab look: the unlit one faint, the lit one the default text", async () => {
+  it("in levain's quiet tabs: no bar or fill, the lit one in the default text over its line, the others muted", async () => {
     await draw("metrics");
-    expect(tab("board").className).toContain("text-[var(--color-text-faint)]");
-    expect(tab("metrics").className).toContain("text-[var(--color-text-default)]");
-    const base = (b: HTMLButtonElement) => b.className.replace(/text-\[var[^ ]*\]|hover:\S+/g, "").trim().split(/\s+/);
-    expect(base(tab("board"))).toEqual(base(tab("metrics")));
+    expect(host.querySelector('[role="tablist"]')!.getAttribute("aria-label")).toBe("Views");
+    expect(host.innerHTML).not.toContain("bg-[");
+    expect(tab("metrics").className).toContain("border-b-[var(--color-text-default)]");
+    for (const name of ["board", "knowledge"] as const) expect(tab(name).className).toContain("text-[var(--color-text-muted)]");
   });
-  it("Board from Metrics goes back to Features when Features was last", async () => {
+  it("Product from Metrics, or from Knowledge after it, goes back to Ideas when Ideas was last", async () => {
     await draw("idea");
     await press(tab("metrics"));
+    await press(tab("knowledge"));
     await press(tab("board"));
     expect(view()).toBe("idea");
   });
-  it("Board from Metrics goes back to Project when Project was last", async () => {
+  it("Product from Metrics goes back to Build and Deploy when that was last", async () => {
     await draw("idea");
     await act(async () => go("project"));
     await press(tab("metrics"));
     await press(tab("board"));
     expect(view()).toBe("project");
   });
-  it("opened on Metrics (?tab=metrics), Board goes to Project, the board's first view", async () => {
-    await draw("metrics");
-    await press(tab("board"));
-    expect(view()).toBe("project");
+  it("opened on Metrics or Knowledge (?tab=), Product goes to Build and Deploy, the board's first view", async () => {
+    for (const whole of ["metrics", "knowledge"] as const) {
+      await act(async () => root.unmount());
+      root = createRoot(host);
+      await draw(whole);
+      await press(tab("board"));
+      expect(view()).toBe("project");
+    }
   });
-  it("Board while on the board stays where it is", async () => {
+  it("Product while on it stays where it is", async () => {
     await draw("idea");
     await press(tab("board"));
     expect(view()).toBe("idea");
@@ -83,29 +90,32 @@ describe("the desktop bar", () => {
   });
 });
 
-describe("no switch on Metrics", () => {
-  it("the Metrics page is the page alone, desktop and phone; the switch is drawn only outside Metrics", () => {
-    const branch = shape.slice(shape.indexOf("{shown === 'metrics' ? ("), shape.indexOf(") : (", shape.indexOf("{shown === 'metrics' ? (")));
-    expect(branch).toMatch(/^\{shown === 'metrics' \? \(\s*<main [^\n]*\{metrics\}<\/div><\/main>\s*$/);
-    expect(branch).not.toContain("viewSwitch");
-    // outside Metrics it stays where it was: under the header on the desktop, above the pills on the phone
+describe("no switch on Knowledge or Metrics", () => {
+  it("each is the page alone, desktop and phone; the switch is drawn only on Product's views", () => {
+    const from = (t: string, end: string) => { const at = shape.indexOf(t); return shape.slice(at, shape.indexOf(end, at)); };
+    const metrics = from("{shown === 'metrics' ? (", ") : shown === 'knowledge' ? (");
+    expect(metrics).toMatch(/^\{shown === 'metrics' \? \(\s*<main [^\n]*\{metrics\}<\/div><\/main>\s*$/);
+    const knowledge = from(") : shown === 'knowledge' ? (", ") : (");
+    expect(knowledge).toContain("<main ");
+    for (const branch of [metrics, knowledge]) expect(branch).not.toContain("viewSwitch");
+    // on them it stays where it was: under the header on the desktop, above the pills on the phone
     expect(shape).toMatch(/\{hidden\}\s*\{!narrow && viewSwitch\}/);
     expect(shape).toMatch(/\{narrow \? \(\s*<>\s*\{viewSwitch\}/);
     expect(shape.match(/\{viewSwitch\}|\{!narrow && viewSwitch\}/g)).toHaveLength(2);
   });
 });
 
-describe("the phone menu's Board row", () => {
-  const props = (over = {}) => ({ release: "v0.8.0", themeButton: null, onBoard: () => {}, onMetrics: () => {}, projects: [], current: "ringmaster",
+describe("the phone menu's Product row", () => {
+  const props = (over = {}) => ({ release: "v0.8.0", themeButton: null, onBoard: () => {}, onKnowledge: () => {}, onMetrics: () => {}, projects: [], current: "ringmaster",
     usage: null, bell: null, view: "main" as const, onView: () => {}, onPick: () => {}, ...over });
   const elements = (node: any): any[] => node == null || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(elements) : [node, ...elements(node.props?.children)];
-  it("sits right above Metrics, a row like it, named Board", () => {
+  it("sits above Knowledge and Metrics, a row like them, named Product", () => {
     const html = renderToStaticMarkup(createElement(MenuRows, props()));
     const rows = [...html.matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1]);
-    expect(rows.indexOf("board")).toBe(rows.indexOf("metrics") - 1);
+    expect(rows.slice(rows.indexOf("board"), rows.indexOf("metrics") + 1)).toEqual(["board", "knowledge", "metrics"]);
     const board = html.match(/<button [^>]*data-menu-row="board"[^>]*>([\s\S]*?)<\/button>/)!;
     const metrics = html.match(/<button [^>]*data-menu-row="metrics"[^>]*>([\s\S]*?)<\/button>/)!;
-    expect(board[1]).toBe("<span>Board</span>");
+    expect(board[1]).toBe("<span>Product</span>");
     expect(board[0].match(/class="([^"]*)"/)![1]).toBe(metrics[0].match(/class="([^"]*)"/)![1]);
   });
   it("pressing it calls onBoard, not onMetrics", () => {

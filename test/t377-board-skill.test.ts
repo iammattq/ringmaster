@@ -51,7 +51,7 @@ describe("the board's skill (T377)", () => {
     for (const c of ["Chat", "This idea"]) expect(text).toContain(`**${c}**`);
     // the header's tabs (pageTitle.ts VIEW_NAMES); no Work board or Releases tab
     const tabs = fs.readFileSync(`${ROOT}/board/src/ly1/pageTitle.ts`, "utf8");
-    for (const t of ["Knowledge and Ideas", "Build and Deploy", "Metrics"]) { expect(tabs).toContain(`'${t}'`); expect(text).toContain(`**${t}**`); }
+    for (const t of ["Ideas", "Build and Deploy", "Knowledge", "Metrics"]) { expect(tabs).toContain(`'${t}'`); expect(text).toContain(`**${t}**`); }
     for (const gone of ["Work board", "Releases tab", "**Releases**", "Later**", "Brainstorms"]) expect(text).not.toContain(gone);
     const add = fs.readFileSync(`${ROOT}/board/src/ly1/AddMenu.tsx`, "utf8");
     // T482, T538, T643: the + window's tabs, Feature then Task then Ask, named in the skill in that order

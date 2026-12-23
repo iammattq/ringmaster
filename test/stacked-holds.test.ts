@@ -252,7 +252,7 @@ describe("a stacked branch's whole path (T125 2, 3)", () => {
     run("reviewed", ["feature/t116-y", gitIn(t116, "rev-parse", "HEAD")]);
     const ok = merge(["feature/t116-y"]);
     expect(ok.code, ok.err).toBe(0);
-    expect(ok.out).toContain("guard: feature/t116-y was stacked on feature/t105-x, which is no longer a branch: merged as not stacked");
+    expect(ok.out).toContain("guard: feature/t116-y was stacked on feature/t105-x, which is no longer a branch and is in main: merged as not stacked");
     expect(git("log", "-1", "--format=%s", "main")).toBe("Merge t116-y: Y (T116)");
   });
 

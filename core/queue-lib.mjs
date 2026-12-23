@@ -2,6 +2,7 @@
 // is renamed into place, so the board never reads half a file.
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { withAnswerLock } from "./answer-lock.mjs";
 import { fileURLToPath } from "node:url";
 
@@ -18,11 +19,11 @@ export function writeJson(file, value) {
 
 /** A file's text, or null when it is missing. */
 const readText = (file) => { try { return fs.readFileSync(file, "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw e; } };
-/** Changes a JSON file from a fresh read and writes it back only if the file is still as it was read (T782 round 5): the
- *  board writes next.json and taken.json with no lock, so a whole-file write from an older read would drop a hold, an
- *  unqueue or a take made in between. `change` gets the parsed value (`fallback` when missing or not JSON) and returns the
- *  value to write; it runs again on a fresh read when the file changed, up to `tries` times, then { error }. What's left
- *  is the moment between the last compare and the rename. */
+/** Changes a JSON file from a fresh read and writes it back only if the file is still as it was read (T782 round 5), so
+ *  a whole-file write from an older read never drops one made in between. The queue's own files are changed under
+ *  withQueueLock as well (T896), which closes what is left here: the moment between the last compare and the rename.
+ *  `change` gets the parsed value (`fallback` when missing or not JSON) and returns the value to write; it runs again on a
+ *  fresh read when the file changed, up to `tries` times, then { error }. */
 export function updateJson(file, fallback, change, tries = 3) {
   for (let i = 0; i < tries; i++) {
     const before = readText(file);
@@ -34,6 +35,36 @@ export function updateJson(file, fallback, change, tries = 3) {
     return { value: next };
   }
   return { error: `${path.basename(file)} changed while it was being written, ${tries} times over` };
+}
+
+/** The queue's lock couldn't be had in time (T896): nothing was written. */
+export class QueueBusy extends Error {}
+const holding = new Set();
+/** Runs `change` (synchronous) holding the lock on the queued, taken and To do cards in data folder `dir` (T896): next.json,
+ *  taken.json and todo.json are each read and written whole, by `ringmaster next`, the board and the harness, so whoever
+ *  changes one holds this from the read to the write, and a move between two holds it once around both. Throws QueueBusy
+ *  after `seconds`. A holder may take it again (a press numbers its cards). flock, as the answer lock (answer-lock.mjs): it
+ *  ends with its holder, killed too. That one locks the data folder itself and a verdict changes cards while it holds it, so
+ *  this one has a folder of its own, always empty (git never shows it). The answer lock comes first: nothing takes it
+ *  while holding this one (a report's own, on the feedback folder, is taken inside; its holders never take this). The asker's comes first too, but for Pick up on a parked idea, which drops the idea's session
+ *  inside its hold: both waits end by themselves, so the two orders can only be slow, never stuck. */
+export function withQueueLock(dir, change, seconds = 3) {
+  const lock = path.join(path.resolve(dir), ".queue-lock");
+  if (holding.has(lock)) return change();
+  let fd;
+  // a link or a file in its place is refused: two holders could be locking different things
+  try { fs.mkdirSync(lock, { recursive: true }); fd = fs.openSync(lock, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW); }
+  catch (e) { throw new Error(`Could not lock the queue: ${lock} isn't a folder that can be opened (${e.code})`); }
+  try {
+    const got = spawnSync("flock", ["-w", String(seconds), "-E", "75", "3"], { stdio: ["ignore", "ignore", "ignore", fd] });
+    if (got.status === 75) throw new QueueBusy("The queue is busy, try again");
+    if (got.status !== 0) throw new Error("Could not lock the queue. Try again.");
+    holding.add(lock);
+    return change();
+  } finally {
+    holding.delete(lock);
+    fs.closeSync(fd);
+  }
 }
 
 /** Adds a `run` item to the queue unless one with its id is there already, stamped `asked` (now: the metrics log's time

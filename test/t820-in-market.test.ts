@@ -211,9 +211,9 @@ describe("the phone", () => {
     expect(document.activeElement).toBe($("[data-report-row='R-1']"));
     expect(host.querySelectorAll("[data-report-row]")).toHaveLength(2);
   });
-  it("its menu has In-market under Board where the board has feedback, and no such row elsewhere", () => {
+  it("its menu has In-market under Product where the board has feedback, and no such row elsewhere", () => {
     const rows = (over: Any) => [...renderToStaticMarkup(createElement(MenuRows, { release: null, themeButton: null, onBoard: () => {}, onMetrics: () => {}, projects: [], current: "x", usage: null, bell: null, view: "main", onView: () => {}, onPick: () => {}, ...over } as Any)).matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1]);
-    expect(rows({ onMarket: () => {} }).slice(2, 5)).toEqual(["board", "market", "metrics"]);
+    expect(rows({ onMarket: () => {} }).slice(2, 6)).toEqual(["board", "market", "knowledge", "metrics"]);
     expect(rows({})).not.toContain("market");
   });
 });

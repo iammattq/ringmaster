@@ -1,4 +1,5 @@
 // The Ideas list (T537; T866: two groups of cards, Active and Parked, both open, and a search box over them). An idea that
+// has a name says it, with one line for where it stands (T870); until then, its first words. An idea that
 // needs the designer comes first in Active, in the board's amber: the stack is the one place to act, so there is no "Needs
 // you" group. Done and dropped ones are listed nowhere; the search finds them, by title or by why they ended. Any card opens
 // its idea's chat, a done one's read only.
@@ -30,9 +31,10 @@ export const unreadOf = (i: Idea, questions: { id: string; read?: string }[] = [
 /** Active's order: the ones waiting on the designer first, each group as the board gives it. */
 export const needsYouFirst = (ideas: Idea[]) => [...ideas.filter(i => i.you), ...ideas.filter(i => !i.you)];
 
-/** The search (T866): an idea whose title and reason hold every word typed, in any case. Nothing typed: every idea. */
-export const matches = (i: Pick<Idea, 'title' | 'reason'>, query: string) => {
-  const text = `${i.title} ${i.reason ?? ''}`.toLowerCase();
+/** The search (T866): an idea whose name, line, first words and reason together hold every word typed, in any case.
+ *  Nothing typed: every idea. */
+export const matches = (i: Pick<Idea, 'title' | 'reason' | 'name' | 'stand'>, query: string) => {
+  const text = [i.name, i.stand, i.title, i.reason].filter(Boolean).join(' ').toLowerCase();
   return query.toLowerCase().split(/\s+/).every(word => text.includes(word));
 };
 
@@ -63,21 +65,22 @@ export function IdeasList() {
 
   /** A card: levain's, its open target the whole face; the idea in view's has the stronger edge, only while Idea view is
    *  shown. (`aria-current` is on the row: levain's card has no current state, GAPS.md.) */
-  const row = (i: Idea, under: ReactNode, actions?: ReactNode) => {
+  const row = (i: Idea, under: ReactNode, actions?: ReactNode, line?: string) => {
     const current = view === 'idea' && idea?.id === i.id;
     const unread = unreadOf(i, state.questions);
     return (
       <li key={i.id} data-id={i.id} data-state={i.state} data-unread={unread || undefined} aria-current={current ? 'true' : undefined} className="rm-idea">
-        <StatusCard id={'idea-list-' + i.id} number={ideaNumber(i.id)} onOpen={() => pickIdea(i.id)} actions={actions} className="rm-idea-card"
+        <StatusCard id={'idea-list-' + i.id} number={ideaNumber(i.id)} onOpen={() => pickIdea(i.id)} actions={actions} className="rm-idea-card" caption={line && <span title={line} data-stand>{line}</span>}
           // T633: Your work's dot for an unread answer, leading the title it belongs to
-          title={<span className="rm-idea-title">{unread && <span className="rm-idea-unread"><StatusIcon status="stack" label="Unread answer" /></span>}{i.title}</span>}>
+          title={<span className="rm-idea-title">{unread && <span className="rm-idea-unread"><StatusIcon status="stack" label="Unread answer" /></span>}{i.name ? <span className="font-semibold" title={i.title}>{i.name}</span> : i.title}</span>}>
           {under}
         </StatusCard>
       </li>
     );
   };
   // a Parked or a done one: its reason and its doc, two lines at most, then its actions
-  const quiet = (i: Idea, actions?: ReactNode) => row(i, quietLine(i) && <p className="rm-idea-quiet type-caption" title={quietLine(i)}>{quietLine(i)}</p>, actions);
+  // (where it stood is said only when there's neither: a parked idea's reason is the newer word)
+  const quiet = (i: Idea, actions?: ReactNode) => row(i, quietLine(i) && <p className="rm-idea-quiet type-caption" title={quietLine(i)}>{quietLine(i)}</p>, actions, quietLine(i) ? undefined : i.stand);
   const act = (label: string, onClick: () => void, mark?: string, danger?: boolean) => (
     <button type="button" className={'text-action rm-idea-pick' + (danger ? ' rm-idea-danger' : '')} onClick={onClick} {...(mark ? { [mark]: '' } : {})}>{label}</button>
   );
@@ -93,11 +96,13 @@ export function IdeasList() {
       <div className="rm-ideas-groups" data-ideas-scroll>
         <Group id="active" name="Active" n={active.length}>
           {active.map(i => row(i, (
+            // T870: "Talking" says less than where the idea stands, so its line takes that badge's place
+            i.stand && i.badge === 'Talking' ? null
             // no badge yet: just started, its first message sent and no answer back; the thinking mark stands in
-            i.badge
+            : i.badge
               ? <p data-badge data-you={i.you || undefined} title={i.badge} className="rm-idea-badge type-caption">{i.you && <StatusIcon status="you" decorative />}<span>{i.badge}</span></p>
               : <p data-badge data-starting className="rm-idea-badge type-caption"><ThinkingMarkView still={!!reduce} /></p>
-          )))}
+          ), undefined, i.stand))}
         </Group>
         <Group id="parked" name="Parked" n={parked.length}>
           {parked.map(i => i.from === 'todo' && dropping === i.id

@@ -118,8 +118,15 @@ describe("looks add: a branch stacked on an unmerged base (T373)", () => {
     expect(r.err).toContain(`L-T238 not added: ${TOP} is stacked on ${BASE}, which isn't in main: no merge for it on the queue`);
   });
 
-  it("passes a branch whose base is no longer a branch (merge treats it as not stacked)", () => {
-    git("config", `branch.${TOP}.ringmasterBase`, "feature/gone");
+  it("a base that is no longer a branch: refused when it never merged (T892), passed when it did", () => {
+    const base = git("rev-parse", BASE);
+    git("branch", "-qD", BASE);
+    const no = addLook(topLook());
+    expect(no.code).toBe(1);
+    expect(no.err).toContain(`L-T238 not added: ${TOP} is stacked on ${BASE} (T239), which is no longer a branch`);
+    git("branch", BASE, base);
+    git("merge", "-q", "--no-ff", "-m", "merge the base", BASE);
+    git("branch", "-qD", BASE);
     const r = addLook(topLook());
     expect(r.code, r.err).toBe(0);
   });

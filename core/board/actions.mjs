@@ -5,11 +5,11 @@ import { withAnswerLock } from "../answer-lock.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { HARNESS, MACHINE_FILE, projectPaths, stateFor } from "../paths.mjs";
-import { localIso, readJson, runKey, writeJson } from "../queue-lib.mjs";
+import { QueueBusy, localIso, readJson, runKey, withQueueLock, writeJson } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
 import { actionOf, workerOf } from "./options.mjs";
 import { categoryNamed, guessCategory, readCategories } from "../categories.mjs";
-import { addFollowUp, addMake, addQuestion, addSummary, questionsFor, brainstormClose, closeIdea, markSettled, settleOption, brainstormPick, byId, raiseJobLimit, saveConceptDraft, startReview, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionRead, questionUnarchive, rootId } from "./questions.mjs";
+import { addFollowUp, addMake, addQuestion, addSummary, broughtBack, broughtLine, ideasFile, marksOf, removeSide, saveMark, sideAsk, sideTurn, startSide, questionsFor, brainstormClose, closeIdea, markSettled, settleOption, brainstormPick, byId, raiseJobLimit, saveConceptDraft, startReview, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionRead, questionUnarchive, rootId } from "./questions.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { openAsks } from "../open-asks.mjs";
@@ -48,11 +48,14 @@ export function bellFile(p) {
   const registered = (readJson(MACHINE_FILE, {}).projects ?? []).some(r => path.resolve(r) === path.resolve(p.project));
   return registered ? p.bell : `${stateFor(p.name)}/bell.jsonl`;
 }
+/** The lines about a queued or To do card: each names the project's folder, since unregistered projects of one folder name
+ *  share a state folder's bell, and their cards share numbers (T896, `ringmaster next unqueue`). */
+const CARD_LINES = new Set(["next", "start", "cancel", "move", "edit", "nudge"]);
 /** Appends bell lines in one write, so the doorbell reads them in one poll and rings once with them all. */
 export function bell(p, ...lines) {
   const f = bellFile(p), at = new Date().toISOString();
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.appendFileSync(f, lines.map(line => JSON.stringify({ v: BELL_VERSION, at, ...line }) + "\n").join(""));
+  fs.appendFileSync(f, lines.map(line => JSON.stringify({ v: BELL_VERSION, at, ...(CARD_LINES.has(line.kind) ? { project: path.resolve(p.project) } : {}), ...line }) + "\n").join(""));
 }
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const AGY_EFFORTS = ["low", "medium", "high", "xhigh"];
@@ -169,9 +172,9 @@ function toAnswer(p, line, job) {
   if (askerOn(p)) starter(p, { ...job, queued: new Date().toISOString() });
   else bell(p, line);
 }
-/** The ideas' marks (T535, core/board/ideas.mjs): <data>/ideas.json, by idea id. */
-export const ideasFile = (p) => path.join(p.data, "ideas.json");
-const marksOf = (p) => { const m = readJson(ideasFile(p), {}); return m && typeof m === "object" && !Array.isArray(m) ? m : {}; };
+export { ideasFile };
+/** The idea `id` names, with its chat, as the board shows it (a Brainstorm, or an Ask question that is one), or undefined. */
+const ideaRoot = (p, id) => (/^Q\d+$/.test(id) ? questionsFor(p).find(q => q.id === id && (q.brainstorm || isAsked(q))) : undefined);
 /** Whether To do note `id` is an idea (T549): one no Brainstorm or study made. A note a Brainstorm made is that idea's
  *  card, and one a study names as its card is the study's (T552: read with the studies, as the board's state is). */
 const noteIsIdea = (p, id, marks) => !(id in ideasNow(p, marks).cardIdea);
@@ -203,6 +206,7 @@ function seedOf(p, root, mark, summary = null) {
     `The idea: ${root.text}`,
     ...(summary ? [summaryText(summary)] : []),
     ...(later.length ? [`What the designer said after that summary was written, in their own words (your answers aren't here). Where it differs from the summary, it holds; ask when one isn't clear without its answer:\n\n${later.map(q => `${q.id}: ${wordsOf(p, q)}`).join("\n\n")}`] : []),
+    ...broughtBack(p, root.id).map(broughtLine),
     concept ? `Its concept, as last written:\n\n${concept}` : "No concept was written for it.",
     root.conclusion?.text ? `Its conclusion: ${root.conclusion.text}` : "It has no conclusion yet.",
   ].join("\n\n");
@@ -221,7 +225,10 @@ function seededJob(p, root, last, whole, skip, { message = false } = {}) {
 }
 /** A fresh session's prompt on a picked-up idea: its seed, the turns since the pick-up, then `last` (this turn's ask). */
 function seededThread(p, rootId, seed, last, skip) {
-  return [seed.text, ...turnsSaid(p, list(p.questions).filter(q => q.followUp === rootId && q.id !== skip && q.at > seed.at)), last].join("\n\n");
+  const turns = list(p.questions).filter(q => q.followUp === rootId && q.id !== skip && q.at > seed.at), said = turnsSaid(p, turns);
+  // with what its side threads brought back since (T869; the seed has those before), each in its place among them
+  const parts = [...turns.map((q, i) => ({ at: q.at, text: said[i] })), ...broughtBack(p, rootId).filter(b => b.at > seed.at).map(b => ({ at: b.at, text: broughtLine(b) }))];
+  return [seed.text, ...parts.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).map(x => x.text), last].join("\n\n");
 }
 /** What the designer said in idea `id`'s chat, its first message and each one after, without its Makes. */
 const saidIn = (p, id) => list(p.questions).filter(q => q.id === id || (q.followUp === id && !q.makeIdea && !q.makeTask && !q.makeStudy && !q.makeConcept));
@@ -239,10 +246,40 @@ function summedThread(p, root, mark, summary, last, skip) {
   const turns = saidIn(p, root.id).filter(q => q.id !== skip);
   const since = turns.filter((q, i) => q.at > summary.upTo || i === turns.length - 1), why = asideOf(mark);
   const attached = turns.filter(q => q.images?.length && !since.includes(q));
-  // the Fable reviews that came back: the summary is of the chat alone
+  // the Fable reviews and the side threads' lines (T869) that came back: the summary is of the chat alone
   const answers = readJson(p.questionAnswers, {}), reviews = (root.reviews ?? []).filter(r => answers[r.id]?.text && !answers[r.id].failed).map(r => `An earlier Fable review (${answers[r.id].at}):\n${answers[r.id].text}`);
   return [`This is a fresh session on the idea ${root.id}: you have none of the earlier chat, only what is below.${why ? ` The idea is ${why}.` : ""}`,
-    `The idea: ${root.text}`, summaryText(summary), ...(attached.length ? [`Attached earlier, not read for the summary:\n\n${attached.map(q => `With ${q.id}: ${wordsOf(p, q)}`).join("\n\n")}`] : []), ...reviews, `Its last turns:`, ...turnsSaid(p, since), last].join("\n\n");
+    `The idea: ${root.text}`, summaryText(summary), ...(attached.length ? [`Attached earlier, not read for the summary:\n\n${attached.map(q => `With ${q.id}: ${wordsOf(p, q)}`).join("\n\n")}`] : []), ...reviews, ...broughtBack(p, root.id).map(broughtLine), `Its last turns:`, ...turnsSaid(p, since), last].join("\n\n");
+}
+/** A side thread's action (T869): open one on a line of idea `a.id`'s chat, say something in it, bring it back, or remove
+ *  it. Each turn is a job on the thread's own session (`thread`, its id), never the main chat's, and `side` names the idea
+ *  it is on. What it brings back reaches the main chat with that chat's next turn (broughtBack). No bell. */
+function sideAction(p, ids, a) {
+  const id = String(a.id ?? ""), root = ideaRoot(p, id), sideId = String(a.side ?? "");
+  if (!root) return `no idea ${id} on this board`;
+  if (a.kind === "idea-side-remove") return removeSide(p, id, sideId);
+  if (!askerOn(p)) return "A side thread needs the asker, and this project answers questions through the PM";
+  if (!ideaTalks(p, id)) return `${id} is ${marksOf(p)[id]?.dropped ? "dropped" : "done"}: it takes no messages`;
+  const text = String(a.text ?? "").trim(), long = tooLong("This message", text, MAX_QUESTION);
+  if (long) return long;
+  if (a.kind === "idea-side-say" && !text) return "an empty message";
+  const r = a.kind === "idea-side" ? startSide(p, ids, root, { on: String(a.on ?? ""), line: a.line, by: a.by }, text)
+    : sideTurn(p, ids, id, sideId, a.kind === "idea-side-say" ? text : undefined);
+  if (r.error) return r.error;
+  if (!r.turn) return ""; // opened, nothing asked yet
+  const ask = sideAsk(r.turn);
+  starter(p, { id: r.turn.id, thread: r.side.id, side: id, text: ask, full: sideFull(p, root, r.side, r.turn, ask), brainstorm: !!root.brainstorm, ...(root.featurePick ? { featurePick: root.featurePick } : {}), queued: r.turn.at });
+  return "";
+}
+/** A fresh session's prompt in side thread `side`: the idea, its summary when it has one, the message the line is in, the
+ *  line, what was said in the thread before `turn`, then `ask`. */
+function sideFull(p, root, side, turn, ask) {
+  const summary = summaryOf(p, root.id), on = [root, ...(root.thread ?? [])].find(q => q.id === side.on), before = side.turns.filter(t => !t.back && t.id !== turn.id);
+  return [`This is a side thread on the idea ${root.id}: a short conversation of its own about one line of that idea's chat. You have only what is below.`,
+    `The idea: ${wordsOf(p, root)}`, ...(summary ? [summaryText(summary)] : []),
+    ...(on ? [`The message the line is in (${on.id}):`, ...turnsSaid(p, [on])] : []),
+    `The line, ${side.by === "you" ? "the designer's words" : "from your answer"}: "${side.line}"`,
+    ...(before.length ? ["The side thread so far, oldest first:", ...turnsSaid(p, before)] : []), ask].join("\n\n");
 }
 /** `<id>, the designer asks: <text>`: a new thread's first prompt for the asker. */
 const asks = (q) => `${q.id}, the designer ${q.brainstorm ? "starts a brainstorm" : "asks"}: ${q.text}`;
@@ -759,18 +796,20 @@ function saveAnswers(root, p, a, designer, reached) {
       const report = cardPress(root, p, q, a.id, text, { designer });
       if (report?.error) return refuse(report.error, "the report can't be made a card");
       // a report's card (T821) is made before the answer is saved: one that fails leaves the question open on the
-      // designer's list, to press again, never answered with no card
-      const card = report?.make();
+      // designer's list, to press again, never answered with no card. It rings in the hold that queues it (T896: `next unqueue` tells the
+      // designer's card by its bell line), so before the answer: the PM reads the answer with the card there
+      if (report) withQueueLock(p.data, () => {
+        const card = report.make();
+        if (card) bell(p, { kind: "next", text: card.text, id: card.id });
+      });
       const answers = readJson(p.answers, {});
       if (text) answers[a.id] = text; else delete answers[a.id];
       writeJson(p.answers, answers);
       reached("answer saved");
       writeAnswerImages(p, answers, [[a.id, im.images]]);
       reached("images saved");
-      // the card's line rings first, so the PM reads the answer with the card there
-      const queued = card ? [{ kind: "next", text: card.text, id: card.id }] : [];
       // a member's permission prompt is answered by its own hook (core/permission.mjs), not the PM: no ring
-      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, ...queued, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}), ...(designer ? { designer: true, ...pressed(q, a.id, text, p, a.rev) } : {}) });
+      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}), ...(designer ? { designer: true, ...pressed(q, a.id, text, p, a.rev) } : {}) });
       return { q, given: [[a.id, text]] };
     }
     case "answers": {
@@ -844,7 +883,7 @@ function parkIdea(p, ids, a, option = false) {
     const r = addSummary(p, ids, id);
     if (r.error) return r.error;
     const line = { kind: "question", id: r.q.id, text: r.ring, makeConcept: r.q.makeConcept, ...ring(p, { images: r.root.images }) };
-    toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.short, r.ring, r.q.id), brainstorm: true });
+    toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.plain, r.ring, r.q.id), brainstorm: true });
   }
   const at = new Date().toISOString(), title = String((root ?? note)?.text ?? study?.title ?? id).split("\n")[0];
   const queued = root || study ? queuedOf(p, id) : [];
@@ -1008,10 +1047,24 @@ const onReport = (root, p, a, designer) => feedbackAct(root, p, a, {
   began: (q) => toAnswer(p, { kind: "question", id: q.id, text: q.text, brainstorm: true }, { id: q.id, thread: q.id, text: asks(q), images: [], brainstorm: true }),
 });
 
+/** The presses that change next.json, taken.json or todo.json: each runs whole in one hold of the queue's lock (T896), so
+ *  a move between two of them is one change. A verdict and its Change take it inside the answer lock; a report's card, a
+ *  Make's and the numbers take it where they write (queueCard, settleIdeas, numberAll). Close on a brainstorm writes none of
+ *  the three: it's here so that its check for a verdict and its write over one are in the hold a verdict is given in. */
+const QUEUE_KINDS = new Set(["brainstorm-close", "todo", "task", "drop", "start", "queue", "edit", "unqueue", "nudge", "category", "move", "idea-park", "idea-option", "idea-pickup", "question-idea"]);
+
+/** Applies one action (applyOne) and returns its refusal, or "" when done; a queue held too long is one, with nothing
+ *  written. */
+export function apply(root, a, how = {}) {
+  const run = () => applyOne(root, a, how);
+  try { return QUEUE_KINDS.has(a?.kind) ? withQueueLock(projectPaths(root).data, run) : run(); }
+  catch (e) { if (e instanceof QueueBusy) return e.message; throw e; }
+}
+
 /** Applies one action to the project at `root`. Returns "" when done, or why it couldn't be. `designer`: the action came
  *  from the board page in the designer's browser (T566: the server saw its live socket's key); only then does a task
  *  carry a model, and an answer's bell line say `designer: true` (T763: the security check's named reviewer needs it). */
-export function apply(root, a, { designer = false } = {}) {
+function applyOne(root, a, { designer = false } = {}) {
   const p = projectPaths(root);
   if (a?.kind === "answer" || a?.kind === "answers") {
     // a held report's item (T819): its button is the action itself, never an answer left for the PM
@@ -1321,7 +1374,7 @@ export function apply(root, a, { designer = false } = {}) {
         if (r.error) return r.error;
         const on = make === "idea" ? { makeIdea: r.q.makeIdea } : make === "task" ? { makeTask: r.q.makeTask } : { makeStudy: r.q.makeStudy };
         const line = { kind: "question", id: r.q.id, text: r.ring, ...on, ...ring(p, { images: r.root.images }) };
-        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.short, r.ring, r.q.id), brainstorm: !!r.root.brainstorm });
+        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.plain, r.ring, r.q.id), brainstorm: !!r.root.brainstorm });
         return "";
       }
       // Summarize to doc (T508): the Brainstorm's session writes a concept from the thread; its reply is a draft the
@@ -1330,7 +1383,7 @@ export function apply(root, a, { designer = false } = {}) {
         const r = addSummary(p, ids, String(a.makeConcept));
         if (r.error) return r.error;
         const line = { kind: "question", id: r.q.id, text: r.ring, makeConcept: r.q.makeConcept, ...ring(p, { images: r.root.images }) };
-        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.short, r.ring, r.q.id), brainstorm: true });
+        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.plain, r.ring, r.q.id), brainstorm: true });
         return "";
       }
       const text = String(a.text ?? "").trim();
@@ -1440,9 +1493,9 @@ export function apply(root, a, { designer = false } = {}) {
     // `summarize`: a Brainstorm's Summarize to doc turn first (T508), on the session it still has. Rings the PM
     case "idea-park": return parkIdea(p, ids, a);
     // The verdict on an idea's prototype, the why after it, and taking it back (T867)
-    case "idea-verdict": return !designer ? VERDICT_ON_BOARD : withAnswerLock(p.queue, () => ideaVerdict(root, p, a));
+    case "idea-verdict": return !designer ? VERDICT_ON_BOARD : withAnswerLock(p.queue, () => withQueueLock(p.data, () => ideaVerdict(root, p, a)));
     case "idea-why": return !designer ? VERDICT_ON_BOARD : withAnswerLock(p.queue, () => ideaWhy(p, String(a.id ?? ""), a.text));
-    case "idea-change": return !designer ? VERDICT_ON_BOARD : withAnswerLock(p.queue, () => ideaChange(p, String(a.id ?? "")));
+    case "idea-change": return !designer ? VERDICT_ON_BOARD : withAnswerLock(p.queue, () => withQueueLock(p.data, () => ideaChange(p, String(a.id ?? ""))));
     // An answer's option that parks, drops or decides its idea (T858, "Park: <reason>"): what the button does, with the
     // option's words as the reason or the conclusion, once: used, it is marked on the thread and refused after
     case "idea-option": {
@@ -1467,14 +1520,15 @@ export function apply(root, a, { designer = false } = {}) {
     }
     // Keep a line of an idea's chat, or take one off (T864): on the idea's mark, whatever its state; no bell, no job
     case "idea-keep": case "idea-unkeep": {
-      const id = String(a.id ?? ""), marks = marksOf(p), root = /^Q\d+$/.test(id) ? questionsFor(p).find(q => q.id === id && (q.brainstorm || isAsked(q))) : null;
+      const id = String(a.id ?? ""), mark = marksOf(p)[id], root = ideaRoot(p, id);
       if (!root) return `no idea ${id} on this board`;
-      const r = a.kind === "idea-keep" ? keepLine(marks[id], [root, ...(root.thread ?? [])], { on: String(a.on ?? ""), text: a.text, note: a.note, by: a.by }) : unkeepLine(marks[id], String(a.line ?? ""));
+      const r = a.kind === "idea-keep" ? keepLine(mark, [root, ...(root.thread ?? [])], { on: String(a.on ?? ""), text: a.text, note: a.note, by: a.by }) : unkeepLine(mark, String(a.line ?? ""));
       if (r.error) return r.error;
-      const { [id]: _was, ...others } = marks;
-      writeJson(ideasFile(p), Object.keys(r.mark).length ? { ...marks, [id]: r.mark } : others);
+      saveMark(p, id, r.mark);
       return "";
     }
+    // A side thread on one line of an idea's chat (T869): opened, said in, brought back in one line, removed
+    case "idea-side": case "idea-side-say": case "idea-side-back": case "idea-side-remove": return sideAction(p, ids, a);
     // Pick up an idea (T535): a parked or dropped Brainstorm is Active again, the same id and chat; its model session is
     // forgotten, so its next turn starts a fresh one from its concept and conclusion (`seed`), never the old transcript.
     // Its cards are offered back, not queued: `cards` names the offered ones to put back in Queued (on a picked-up idea
@@ -1506,7 +1560,7 @@ export function apply(root, a, { designer = false } = {}) {
         bell(p, { kind: "idea", id: q.id, how: "pickup", text: `The designer picked up the To do idea ${id} (${note.text.split("\n")[0]}): it is the Brainstorm ${q.id} now, and ${id} is off To do.` });
         return "";
       }
-      const root = /^Q\d+$/.test(id) ? questionsFor(p).find(q => q.id === id && (q.brainstorm || isAsked(q))) : null;
+      const root = ideaRoot(p, id);
       if (!root) return id.startsWith("study:") ? "A study is picked up from its card: New brainstorm" : `no idea ${id} on this board`;
       const offered = was.cards ?? [], back = offered.filter(c => want.includes(c.id));
       const missing = want.filter(c => !offered.some(x => x.id === c));

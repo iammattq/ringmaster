@@ -72,15 +72,15 @@
 // Each hold the PM writes or lifts here (hold, add --hold, unhold) logs what it waits on ({kind: "held", on}, T607,
 // metrics-events.mjs holdOn): the designer (its reason names a decide or look), a release (a version), or other work;
 // the take ends it. Ask to main leaves the designer's and the release's spans out of a card's wait.
-import fs from "node:fs";
+import { realpathSync } from "node:fs";
 import { BOARD, DATA, LEDGER, NEXT, PROJECT, STATE, TAKEN, needProject, projectPaths } from "./paths.mjs";
 import { addCategory, categoryNamed, namesOf, readCategories } from "./categories.mjs";
 import { numberAll } from "./board/ids.mjs";
-import { readJson, updateJson, writeJson } from "./queue-lib.mjs";
-import { decideSources, freshWorker, workerDecide } from "./pm-config.mjs";
+import { QueueBusy, readJson, updateJson, withQueueLock, writeJson } from "./queue-lib.mjs";
+import { bellLines, cardDigest, decideSources, freshWorker, workerDecide } from "./pm-config.mjs";
 import { readLedger } from "./ledger.mjs";
 import { formatPick, parsePick, unhold } from "./board/actions.mjs";
-import { H_MAX, TIERS, blockerWords, briefOf, harnessBlock, holdFacts, mainMerges, harnessHold, outsideReason, holdDrift, knownCodes, parseAfter, resolveCodes, queueGone, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
+import { H_MAX, TIERS, blockerWords, briefOf, cardNow, harnessBlock, holdFacts, mainMerges, harnessHold, outsideReason, holdDrift, knownCodes, lookalikes, parseAfter, resolveCodes, queueGone, readyHolds, refreshNext, startWords } from "./tiers.mjs";
 import { append, holdOn } from "./metrics-events.mjs";
 import { finishTaken } from "./done.mjs";
 import { dropMergedNotes } from "./card-note.mjs";
@@ -90,8 +90,10 @@ import { closeAsks } from "./pool.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { answerCard, asks } from "./asker.mjs";
 
-/** An answer-card line already written for queued card `card` (T597): one naming its id, made since it was queued. */
-const priorAnswer = (lines, card) => [...lines].reverse().find(l => l?.kind === "answer-card" && card?.id && l.id === card.id && !(Date.parse(l.at) < (Date.parse(card.at) || 0))) ?? null;
+/** An answer-card line already written for queued card `card` (T597): one naming its id, made since it was queued, for the
+ *  card as it is (T896): its words the same, and no `edit` line on `bells` since (one of its images alone too). */
+const priorAnswer = (lines, card, bells) => [...lines].reverse().find(l => l?.kind === "answer-card" && card?.id && l.id === card.id && !(Date.parse(l.at) < (Date.parse(card.at) || 0))
+  && l.text === String(card.text ?? "") && !bells.some(b => b?.kind === "edit" && b.id === card.id && !(Date.parse(b.at) < Date.parse(l.at)))) ?? null;
 
 const PICK_USAGE = "usage: ringmaster next pick <id> --agent agy|codex|claude [--model <m>] [--effort <e>] --decide <D-id>";
 const USAGE = 'usage: ringmaster next [sweep [--dry] | pick <id> --agent agy|codex|claude [--model <m>] [--effort <e>] --decide <D-id> | add \'<text>\' [--category <name>] [--agent agy|codex|claude] [--model <m>] [--effort <e>] [--from <ID>] [--idea <Q#|study:name>] [--hold "<reason>" [--after <ids> [--merged]]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids> [--merged]] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>" [--answer "<text>"]]';
@@ -99,11 +101,11 @@ const ADD_USAGE = 'usage: ringmaster next add \'<text>\' [--category <name>] [--
 // --help or -h, as any argument: the usage, and nothing written (T465: `next add --help` queued a card named "--help")
 if (process.argv.slice(2).some(a => a === "--help" || a === "-h")) { console.log(process.argv[2] === "add" ? ADD_USAGE : USAGE); process.exit(0); }
 needProject();
-const bellLines = (f) => { try { return fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }); } catch { return []; } };
 /** Cards taken off the queue unstarted, each with {unqueued: {why, at}} (T239). */
 const UNQUEUED = `${DATA}/unqueued.json`;
-const list = readJson(NEXT, []);
-if (Array.isArray(list) && refreshHolds(list)) writeJson(NEXT, list);
+// before the queue is read, so a change to a card after that read is never older than an answer given for it (T896)
+const readAt = new Date().toISOString();
+const list = refreshNext(writeJson);
 const args = process.argv.slice(2);
 const tierAt = args.indexOf("--tier");
 const tier = tierAt >= 0 ? String(args.splice(tierAt, 2)[1] ?? "").toUpperCase() : undefined;
@@ -146,7 +148,6 @@ if (fromAt >= 0 && cmd !== "add") { console.error(`ringmaster next${cmd ? ` ${cm
 if (ideaAt >= 0 && cmd !== "add") { console.error(`ringmaster next${cmd ? ` ${cmd}` : ""}: --idea goes only on next add (the idea the card is for)`); process.exit(2); }
 if (decideAt >= 0 && cmd !== "pick") { console.error(`ringmaster next${cmd ? ` ${cmd}` : ""}: --decide goes only on next pick (the decide the designer chose the worker in)`); process.exit(2); }
 if (merged && cmd !== "hold" && cmd !== "add") { console.error(`ringmaster next${cmd ? ` ${cmd}` : ""}: --merged goes only on a hold (next hold or next add --hold)`); process.exit(2); }
-let block;
 // by its card number (T12), or by its place in the list as it stands now; -1 if neither
 const at = list.findIndex(x => x.id && x.id === n);
 const index = at >= 0 ? at : Number(n) >= 1 && Number(n) <= list.length ? Number(n) - 1 : -1;
@@ -179,6 +180,37 @@ function linksFor(why, self) {
   const named = holdDrift({ reason: why, after: links.after ?? [] }, knownCodes({ list }), self);
   return named.length ? { ...links, after: [...(links.after ?? []), ...named] } : links;
 }
+/** Runs `fn` holding the queue's lock (T896, queue-lib.mjs withQueueLock); a lock that can't be had refuses the command. */
+function locked(fn) {
+  try { return withQueueLock(DATA, fn); }
+  catch (e) {
+    if (!(e instanceof QueueBusy)) throw e;
+    console.error(`ringmaster next: ${e.message}`);
+    process.exit(1);
+  }
+}
+/** Card `x` has no number yet and another queued card has its words and time, in the list it was named by or in the queue
+ *  now (T896): which one its place meant can't be told later, so it's refused, each numbered to be named by. */
+function notOneOfTwo(x) {
+  if (x.id) return;
+  const alike = (l) => lookalikes(l, x).length > 1;
+  if (!alike(list) && !alike(readJson(NEXT, []))) return;
+  const ids = locked(() => lookalikes(numberAll(projectPaths(PROJECT)).next, x)).map(y => y.id);
+  console.error(`ringmaster next ${cmd}: more than one queued card has the same words and time as ${JSON.stringify(x.text)}${ids.length ? `: ${ids.join(" and ")}` : ""}. Nothing else changed: look again (ringmaster next) and name the card by its number`);
+  process.exit(2);
+}
+if (index >= 0 && ["take", "hold", "unhold", "category", "unqueue"].includes(cmd)) notOneOfTwo(list[index]);
+/** The card came off the queue since it was read (the board, another command): refused, nothing written. */
+const gone = (x) => { notOneOfTwo(x); console.error(`ringmaster next ${cmd}: ${x.id ?? x.text} came off the queue meanwhile: nothing changed`); process.exit(1); };
+/** Changes queued card `x` (read at the start) on the queue as it is now, under the lock (T896); returns it as changed. */
+function changeQueued(x, change) {
+  const card = locked(() => {
+    const now = readJson(NEXT, []), it = cardNow(now, x);
+    if (it) { change(it); writeJson(NEXT, now); }
+    return it;
+  });
+  return card ?? gone(x);
+}
 /** A reason that names the harness line (or a harness card) but isn't on it: one line suggesting --after harness. */
 const harnessHint = (why, id) => (/\bharness (line|card)/i.test(why ?? "")
   ? `\nIts reason names the harness line: to hold it there instead (it lifts itself when the line has room), ringmaster next hold ${id} --after harness`
@@ -210,20 +242,30 @@ if (!cmd) {
   if (fromAt >= 0 && fromCard?.codes.length !== 1) { console.error(`ringmaster next add: --from needs the card this one came from (--from T87)${fromCard?.ambiguous.length ? `: ${fromGiven} matches ${fromCard.ambiguous[0].cards.join(" and ")}, name one exactly` : fromGiven ? `: ${fromGiven} isn't a known card (looked on the queue, the taken cards, the members' work and main's merges)` : ""}`); process.exit(2); }
   if (fromCard) fromGiven = fromCard.codes[0];
   // the idea it is for, as the board lists it: a chat by its Q (its cards' `question`), a loose study by its own name
-  if (ideaAt >= 0) {
-    const { readState } = await import("./board/state.mjs");
+  const { readState } = ideaAt >= 0 ? await import("./board/state.mjs") : {};
+  const noIdea = () => {
+    if (ideaAt < 0) return "";
     const i = (readState(PROJECT, { readOnly: true }).ideas ?? []).find(x => x.id === ideaGiven && x.from !== "todo");
     // set aside by the designer; a loose study nobody has answered is listed as parked too, and isn't
     const aside = i?.dropped ? "dropped" : i?.prototype?.verdict?.how === "park" || (i?.state === "parked" && i.from !== "study") ? "parked" : "";
-    if (aside) { console.error(`ringmaster next add: the designer ${aside} ${ideaGiven}: no card goes on it until they ${ideaGiven.startsWith("study:") ? "start a New brainstorm from its card" : "pick it up"}`); process.exit(2); }
-    if (!i) { console.error(`ringmaster next add: ${ideaGiven || "--idea"} isn't an idea on this board (--idea Q12, or --idea study:<name>)`); process.exit(2); }
-  }
+    if (aside) return `the designer ${aside} ${ideaGiven}: no card goes on it until they ${ideaGiven.startsWith("study:") ? "start a New brainstorm from its card" : "pick it up"}`;
+    return i ? "" : `${ideaGiven || "--idea"} isn't an idea on this board (--idea Q12, or --idea study:<name>)`;
+  };
+  let no = noIdea();
+  if (no) { console.error(`ringmaster next add: ${no}`); process.exit(2); }
   const forIdea = !ideaGiven ? {} : ideaGiven.startsWith("study:") ? { idea: ideaGiven } : { question: ideaGiven };
   const links = holdWhy?.trim() ? linksFor(holdWhy) : checkAfter();
   const at = new Date().toISOString();
-  writeJson(NEXT, [...list, { text, at, ...(category ? { category } : {}), ...(fromGiven ? { from: fromGiven } : {}), ...forIdea, ...pick, ...(holdWhy?.trim() ? { hold: { reason: holdWhy.trim(), at, ...links } } : {}) }]);
+  const card = { text, at, ...(category ? { category } : {}), ...(fromGiven ? { from: fromGiven } : {}), ...forIdea, ...pick, ...(holdWhy?.trim() ? { hold: { reason: holdWhy.trim(), at, ...links } } : {}) };
   // its card number now, as the board gives one (core/board/ids.mjs)
-  const added = numberAll(projectPaths(PROJECT)).next.at(-1);
+  // the idea is asked about again under the lock (T896): a verdict made meanwhile has taken its cards off the queue already
+  const added = locked(() => {
+    no = noIdea();
+    if (no) return null;
+    writeJson(NEXT, [...readJson(NEXT, []), card]);
+    return numberAll(projectPaths(PROJECT)).next.at(-1);
+  });
+  if (no) { console.error(`ringmaster next add: ${no}`); process.exit(2); }
   const id = added?.id ?? "<id>";
   // what it waits on (T607): a hold on the designer or a release is left out of ask to main
   if (added?.id && holdWhy?.trim()) append(DATA, { kind: "held", code: added.id, on: holdOn(holdWhy) });
@@ -237,13 +279,15 @@ if (!cmd) {
 } else if (cmd === "category" && args.length === 3) {
   // a queued card, or a taken one not finished (the board changes those too)
   const name = categoryNamed(categories, reason) ?? notCategory(reason);
-  const taken = index >= 0 ? null : readJson(TAKEN, []);
-  // by its id or its real code (T581): a card taken under a sentence is found as its `was` code
-  const card = index >= 0 ? list[index] : taken.find(t => (t.id === n || cardCode(t) === n) && !t.closed && !t.finished);
+  // the PM's pick replaces the board's guess (T465)
+  const put = (c) => { c.category = name; delete c.categoryBy; };
+  const card = index >= 0 ? changeQueued(list[index], put) : locked(() => {
+    // by its id or its real code (T581): a card taken under a sentence is found as its `was` code
+    const taken = readJson(TAKEN, []), it = taken.find(t => (t.id === n || cardCode(t) === n) && !t.closed && !t.finished);
+    if (it) { put(it); writeJson(TAKEN, taken); }
+    return it;
+  });
   if (!card) { console.error(`ringmaster next category: ${n} isn't a queued or taken card (${list.map(x => x.id).filter(Boolean).join(", ") || "none queued"})`); process.exit(2); }
-  card.category = name;
-  delete card.categoryBy; // the PM's pick replaces the board's guess (T465)
-  writeJson(taken ? TAKEN : NEXT, taken ?? list);
   console.log(`Category: ${card.id ?? card.text} is ${name}`);
 } else if (cmd === "take" && index >= 0 && !list[index].category) {
   // every taken card carries its category to the metrics (T213): classified first
@@ -256,23 +300,19 @@ if (!cmd) {
 } else if (cmd === "take" && tierAt >= 0 && !TIERS.includes(tier)) {
   console.error("usage: ringmaster next take <n|id> --tier S|V|L|H (S small, V a look, L logic, H harness)");
   process.exit(2);
-} else if (cmd === "take" && index >= 0 && tier === "H" && (block = harnessBlock(as || list[index].id, { touches: Array.isArray(list[index].touches) ? list[index].touches : [], stackedOn: list[index].hold?.auto ? [] : list[index].hold?.stacked ?? [] }))) {
-  // at most H_MAX H cards being built at once (D-effq2), never one overlapping an unmerged H card's Touches
-  // (D-harnessLine): refused, and held after the one it waits for
-  list[index].hold = harnessHold(block);
-  writeJson(NEXT, list);
-  const named = block.cards.map(t => `${t.id} ("${t.text}"${block.building.includes(t) ? "" : ", built"})`).join(" and ");
-  console.error(`ringmaster next take: ${named} ${block.cards.length === 1 ? "is the unmerged harness card" : "are the unmerged harness cards"}; H cards build ${H_MAX} at once at most, never overlapping an unmerged one. Held: ${list[index].hold.reason}`);
-  process.exit(1);
 } else if (cmd === "close") {
-  const taken = readJson(TAKEN, []);
-  const card = taken.find(t => t.id === n);
+  let taken = readJson(TAKEN, []), card = taken.find(t => t.id === n);
+  if (card && reason?.trim()) locked(() => {
+    taken = readJson(TAKEN, []); // as it is under the lock (T896)
+    card = taken.find(t => t.id === n);
+    if (!card) return;
+    card.closed = { why: reason.trim(), at: new Date().toISOString() };
+    writeJson(TAKEN, taken);
+  });
   if (!card || !reason?.trim()) {
     console.error(card ? 'usage: ringmaster next close <id> "<why>"' : `ringmaster next close: ${n ?? "(no id)"} isn't a taken card (${taken.filter(t => !t.closed).map(t => t.id).join(", ") || "none taken"})`);
     process.exit(2);
   }
-  card.closed = { why: reason.trim(), at: new Date().toISOString() };
-  writeJson(TAKEN, taken);
   try { dropMergedNotes(projectPaths(PROJECT), card.id, "closed"); }
   catch (error) { console.error(`Could not clear held notes for ${card.id}: ${error.message}`); }
   console.log(`Closed: ${card.id} (${card.closed.why})`);
@@ -290,25 +330,52 @@ if (!cmd) {
   }
   // the designer's own card (T571 (c)): its answer goes where they see it, so it needs one
   const p = projectPaths(PROJECT);
-  const theirs = !!list[index].id && bellLines(p.bell).some(l => l?.kind === "next" && l.id === list[index].id);
-  if (theirs && !answer?.trim()) {
-    console.error(`ringmaster next unqueue: ${list[index].id} is a card the designer queued: answer it where they see it, with --answer "<text>" (it shows on the board as an answered Ask thread)`);
-    process.exit(2);
-  }
-  const why = reason.trim(), at = new Date().toISOString();
+  // both bells the board writes: the data folder's, and the state folder's from before the project was registered (T896)
+  // unregistered projects of one folder name share the second: a line there that names another folder is that project's.
+  // One naming none (from before the board said), or a folder that's gone (this one, moved?), counts as this project's
+  const real = (d) => { try { return realpathSync(d); } catch { return ""; } };
+  const others = (l) => { const d = typeof l?.project === "string" && real(l.project); return !!d && d !== real(PROJECT); };
+  const bells = () => [...bellLines(p.bell), ...bellLines(`${STATE}/bell.jsonl`).filter(l => !others(l))];
+  // why card `c` can't come off with no answer, or "": it is theirs, or the bell can't say whose it is (T896)
+  const unanswered = (c) => {
+    if (answer?.trim() || !c.id) return "";
+    let lines;
+    try { lines = bells(); }
+    catch (e) { return `can't tell whether ${c.id} is a card the designer queued: ${e.message}. Repair that file and run this again, or answer the card with --answer "<text>"`; }
+    return lines.some(l => l?.kind === "next" && l.id === c.id) ? `${c.id} is a card the designer queued: answer it where they see it, with --answer "<text>" (it shows on the board as an answered Ask thread)` : "";
+  };
+  const refuse = (no) => { console.error(`ringmaster next unqueue: ${no}`); process.exit(2); };
+  let no = unanswered(list[index]);
+  if (no) refuse(no);
+  const why = reason.trim();
+  // a card named by its place may have no number yet: it gets it now, since the board shows an answer by its card (T896)
+  if (answer?.trim() && !list[index].id) list[index].id = (locked(() => cardNow(numberAll(p).next, list[index])) ?? gone(list[index])).id;
   // the answer first: if the asker's lock can't be had, the card stays queued and the command can be run again. A run
   // that stopped after the answer and before the queue's write (T597) left its answer-card line: the rerun reuses it, so
   // the board makes one thread, not two
-  const earlier = answer?.trim() ? priorAnswer(asks(p), list[index]) : null;
-  if (answer?.trim() && !earlier) answerCard(p, list[index].id, String(list[index].text ?? ""), answer.trim(), at);
+  // (a bell that can't be read can't say the card is unchanged since: a second thread, never an old answer reused)
+  const earlier = answer?.trim() ? (() => { try { return priorAnswer(asks(p), list[index], bells()); } catch { return null; } })() : null;
+  if (answer?.trim() && !earlier) answerCard(p, list[index].id, String(list[index].text ?? ""), answer.trim(), readAt);
   if (earlier) console.log(`ringmaster next unqueue: ${list[index].id} was answered on the board already (${earlier.at}): that answer stands`);
   // the queue as it is now (T590): the board may have added or changed a card while the answer waited for the asker's
-  // lock, so the card comes off a fresh read, found by its id; the list read at the start is never written back over it
-  const id = list[index].id, now = id ? readJson(NEXT, []) : list;
-  const from = Array.isArray(now) ? now : list, at2 = id ? from.findIndex(x => x?.id === id) : index;
-  const [item] = at2 >= 0 ? from.splice(at2, 1) : [list[index]];
-  if (at2 >= 0) writeJson(NEXT, from);
-  writeJson(UNQUEUED, [...readJson(UNQUEUED, []), { ...item, unqueued: { why, at, ...(answer?.trim() ? { answer: answer.trim() } : {}) } }]);
+  // lock, so the card comes off a fresh read, found by its id; the list read at the start is never written back over it.
+  // Whose card it is is asked again there: the board rings a designer's card in the hold that queues it (T896). An answer
+  // takes off only the card it was given for: one whose words or images changed while it waited stays
+  let left = false, changed = false;
+  const item = locked(() => {
+    const now = readJson(NEXT, []), it = cardNow(now, list[index]);
+    left = !it;
+    changed = !!it && !!answer?.trim() && cardDigest(it) !== cardDigest(list[index]);
+    no = it ? unanswered(it) : "";
+    if (left || changed || no) return null;
+    writeJson(NEXT, now.filter(x => x !== it));
+    writeJson(UNQUEUED, [...readJson(UNQUEUED, []), { ...it, unqueued: { why, at: new Date().toISOString(), ...(answer?.trim() ? { answer: answer.trim() } : {}) } }]);
+    return it;
+  });
+  if (left && answer?.trim()) { console.error(`ringmaster next unqueue: ${list[index].id ?? list[index].text} came off the queue meanwhile: the answer is on the board, nothing else changed`); process.exit(1); }
+  if (changed) { console.error(`ringmaster next unqueue: ${list[index].id} was changed while the answer waited: it stays queued. That answer is on the board, for the card as it was; read the card again (ringmaster next) and run this again with an answer for it as it is now`); process.exit(1); }
+  if (left) gone(list[index]);
+  if (no) refuse(no);
   // its last state ends here (T603): a release's free minutes stop counting it
   queueGone(item.id);
   logPm(`Took ${item.id ? item.id + " " : ""}off the queue: ${why}${answer?.trim() ? ` (answered on the board: ${answer.trim()})` : ""}`, "other");
@@ -319,13 +386,29 @@ if (!cmd) {
   // the minutes it stayed held once every card it waited for was done (T435), for the started event below
   const ready = readyNow().find(r => r.item === list[index]);
   // off the queue, and its hold with it; the + conversation it came from (`question`, `study`) rides along (T506)
-  const [item] = list.splice(index, 1);
-  writeJson(NEXT, list);
-  const id = as || item.id;
-  // taken under another code (--as), a pick a decide set (`next pick --decide`) stays behind: that decide is about the old
-  // card, so the renamed one starts on the board default (T782 review)
-  if (as && item.pickDecide && item.id !== as) for (const k of ["agent", "agentBy", "model", "modelBy", "effort", "pickDecide"]) delete item[k];
-  if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tier ? { tier } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.agent && item.agentBy === "designer" ? { agentBy: "designer" } : {}), ...(item.model ? { model: item.model } : {}), ...(item.model && item.modelBy ? { modelBy: item.modelBy } : {}), ...(item.agent && item.pickDecide ? { pickDecide: item.pickDecide } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}), ...(item.idea ? { idea: item.idea } : {}), ...(item.from ? { from: item.from } : {}) }]);
+  // both files in one hold (T896), the card as the queue has it then; one that left it meanwhile isn't taken
+  let id, block;
+  const item = locked(() => {
+    const now = readJson(NEXT, []), item = cardNow(now, list[index]);
+    if (!item) return null;
+    // at most H_MAX H cards being built at once (D-effq2), never one overlapping an unmerged H card's Touches
+    // (D-harnessLine): refused, and held after the one it waits for. Asked in this hold, of the cards taken by now, so
+    // two takes at once can't both pass (T896)
+    block = tier === "H" ? harnessBlock(as || item.id, { touches: Array.isArray(item.touches) ? item.touches : [], stackedOn: item.hold?.auto ? [] : item.hold?.stacked ?? [] }) : null;
+    if (block) { item.hold = harnessHold(block); writeJson(NEXT, now); return item; }
+    writeJson(NEXT, now.filter(x => x !== item));
+    id = as || item.id;
+    // taken under another code (--as), a pick a decide set (`next pick --decide`) stays behind: that decide is about the old
+    // card, so the renamed one starts on the board default (T782 review)
+    if (as && item.pickDecide && item.id !== as) for (const k of ["agent", "agentBy", "model", "modelBy", "effort", "pickDecide"]) delete item[k];
+    if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tier ? { tier } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.agent && item.agentBy === "designer" ? { agentBy: "designer" } : {}), ...(item.model ? { model: item.model } : {}), ...(item.model && item.modelBy ? { modelBy: item.modelBy } : {}), ...(item.agent && item.pickDecide ? { pickDecide: item.pickDecide } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}), ...(item.idea ? { idea: item.idea } : {}), ...(item.from ? { from: item.from } : {}) }]);
+    return item;
+  }) ?? gone(list[index]);
+  if (block) {
+    const named = block.cards.map(t => `${t.id} ("${t.text}"${block.building.includes(t) ? "" : ", built"})`).join(" and ");
+    console.error(`ringmaster next take: ${named} ${block.cards.length === 1 ? "is the unmerged harness card" : "are the unmerged harness cards"}; H cards build ${H_MAX} at once at most, never overlapping an unmerged one. Held: ${item.hold.reason}`);
+    process.exit(1);
+  }
   logPm(`Started ${id ? id + ": " : ""}${item.text.split("\n")[0]}`, "started");
   const holdMins = ready && Number.isFinite(ready.at) ? Math.max(0, Math.round((Date.now() - ready.at) / 60_000)) : undefined;
   // its kept state goes; taken under another code (--as), its last state ends here too: no started names it (T603 review 1)
@@ -342,24 +425,22 @@ if (!cmd) {
   if (after.length > 1) { console.error("ringmaster next hold: --after harness stands alone (the harness line's hold follows whichever H cards run)"); process.exit(2); }
   const b = harnessBlock(item.id, { touches: Array.isArray(item.touches) ? item.touches : [] });
   if (!b) { console.error(`ringmaster next hold: the harness line has room for ${item.id ?? item.text} now (fewer than ${H_MAX} H cards being built, no unmerged one overlapping): take it, ringmaster next take ${item.id ?? n} --tier H`); process.exit(1); }
-  item.hold = harnessHold(b);
-  writeJson(NEXT, list);
+  changeQueued(item, c => { c.hold = harnessHold(b); });
   if (item.id) append(DATA, { kind: "held", code: item.id, on: "other" });
   console.log(`Held: ${item.id ?? item.text} on the harness line (${b.reason}); it lifts itself when the line has room`);
 } else if (cmd === "hold" && index >= 0 && reason?.trim()) {
   const links = linksFor(reason, list[index].id);
   // the same words again keep the hold's time (T435): only a new reason counts as re-holding a ready card
-  const was = list[index].hold;
-  const at = was && !was.auto && was.reason === reason.trim() && was.at ? was.at : new Date().toISOString();
-  list[index].hold = { reason: reason.trim(), at, ...links };
-  writeJson(NEXT, list);
+  changeQueued(list[index], c => {
+    const was = c.hold, at = was && !was.auto && was.reason === reason.trim() && was.at ? was.at : new Date().toISOString();
+    c.hold = { reason: reason.trim(), at, ...links };
+  });
   // what it waits on now (T607), as each hold is written: the designer, a release, or other work
   if (list[index].id) append(DATA, { kind: "held", code: list[index].id, on: holdOn(reason) });
   console.log(`Held: ${list[index].id ?? list[index].text}${afterWords(links)}${harnessHint(reason, list[index].id ?? n)}`);
 } else if (cmd === "unhold" && index >= 0) {
-  const had = !!list[index].hold;
-  unhold(list[index]);
-  writeJson(NEXT, list);
+  let had;
+  changeQueued(list[index], c => { had = !!c.hold; unhold(c); });
   if (had && list[index].id) append(DATA, { kind: "held", code: list[index].id, on: null });
   console.log(`Unheld: ${list[index].id ?? list[index].text}`);
 } else if (cmd === "pick") {
@@ -374,22 +455,23 @@ if (!cmd) {
 }
 
 /** `next pick` (T782): a queued or taken card's worker, from the decide the designer answered naming it. The card is
- *  changed from a fresh read and written only if the file is unchanged since (round 5, updateJson): a hold, unqueue or
- *  take the board makes meanwhile is kept, and the pick is checked again on the card as it is then. */
+ *  changed from a fresh read under the queue's lock (T896) and written only if the file is unchanged since (round 5,
+ *  updateJson): a hold, unqueue or take made meanwhile is kept, and the pick is checked on the card as it is then. */
 function pickWorker() {
   if (!n || args.length !== 2 || !pick.agent || !decideGiven) { console.error(PICK_USAGE); process.exit(2); }
   const want = String(n).toUpperCase(), mine = x => x?.id && String(x.id).toUpperCase() === want;
   const inTaken = readJson(TAKEN, []).some(mine);
   if (!inTaken && !readJson(NEXT, []).some(mine)) { console.error(`ringmaster next pick: ${n} isn't a queued or taken card`); process.exit(2); }
   const file = inTaken ? TAKEN : NEXT;
-  // the designer's press of a tagged option on the board (its bell's stamped line), on a decide about this card
-  const src = decideSources();
-  if (src.error) { console.error(`ringmaster next pick: ${src.error}. Fix the file, or ask the designer to add the card from New task.`); process.exit(2); }
   const fail = (msg) => { throw Object.assign(new Error(msg), { pick: true }); };
   let done;
   let r;
   try {
-    r = updateJson(file, [], (read) => {
+    r = locked(() => updateJson(file, [], (read) => {
+      // the designer's press of a tagged option on the board (its bell's stamped line), on a decide about this card; read
+      // in this hold, so a card taken off the queue and queued again meanwhile is asked about again (T896)
+      const src = decideSources();
+      if (src.error) fail(`${src.error}. Fix the file, or ask the designer to add the card from New task.`);
       const cards = Array.isArray(read) ? read : [];
       const i = cards.findIndex(mine);
       if (i < 0) fail(`${n} came off ${inTaken ? "the taken list" : "the queue"} while it was picked: run it again`);
@@ -412,7 +494,7 @@ function pickWorker() {
       cards[i] = { ...rest, ...checked, agentBy: "designer", ...(modelBy ? { modelBy } : {}), pickDecide: ok.entry.id };
       done = { card, checked, ok };
       return cards;
-    });
+    }));
   } catch (e) {
     if (!e.pick) throw e;
     console.error(`ringmaster next pick: ${e.message}`);
@@ -448,6 +530,6 @@ function sweep(dry) {
     said.push(`${dry ? "would finish" : "finished"} ${t.id} (${t.text}): done line "${line}"`);
     marks.push(t.id);
   }
-  if (!dry && marks.length) finishTaken(marks, "sweep");
+  if (!dry && marks.length) locked(() => finishTaken(marks, "sweep"));
   console.log([...said, dry ? `${marks.length} to finish, ${skipped} skipped (dry run: nothing written)` : `${marks.length} finished, ${skipped} skipped`].join("\n"));
 }

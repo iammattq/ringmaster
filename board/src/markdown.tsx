@@ -29,20 +29,29 @@ export function inline(text: string): ReactNode[] {
 const lines = (text: string) => text.split('\n').map((l, i) => <Fragment key={i}>{i > 0 && <br />}{inline(l)}</Fragment>);
 
 /** Markdown, as the board's type; `className` sets another (a run's note: small and muted). */
-export function Markdown({ text, className = 'type-body' }: { text: string; className?: string }) {
+export const Markdown = ({ text, className = 'type-body' }: { text: string; className?: string }) =>
+  <div className={'md ' + className}><MarkdownBlocks text={text} /></div>;
+
+/** Its blocks alone, for a box that styles plain elements itself: levain's Prose (`prose`, T868: real headings, which
+ *  Prose sizes). */
+export function MarkdownBlocks({ text, prose = false }: { text: string; prose?: boolean }) {
   return (
-    <div className={'md ' + className}>
+    <>
       {blocks(text).map((b, i) => {
         switch (b.kind) {
           case 'p': return <p key={i}>{lines(b.text)}</p>;
           case 'quote': return <blockquote key={i}>{lines(b.text)}</blockquote>;
-          case 'h': return <p key={i} className="md-h" role="heading" aria-level={Math.min(6, b.level + 2)}>{inline(b.text)}</p>;
+          case 'h': {
+            const level = Math.min(6, b.level + 2), H = `h${level}` as 'h3';
+            if (prose) return <H key={i}>{inline(b.text)}</H>;
+            return <p key={i} className="md-h" role="heading" aria-level={level}>{inline(b.text)}</p>;
+          }
           case 'ul': return <ul key={i}>{b.items.map((t, j) => <li key={j}>{inline(t)}</li>)}</ul>;
           case 'ol': return <ol key={i} start={b.start}>{b.items.map((t, j) => <li key={j}>{inline(t)}</li>)}</ol>;
           case 'code': return <pre key={i} className="md-pre"><code>{b.text}</code></pre>;
           case 'table': return (
             // wider than the dialog, it scrolls sideways in its own box (T69)
-            <div key={i} className="md-table" role="region" aria-label="Table" tabIndex={0}>
+            <div key={i} className={prose ? 'md-table overflow-x-auto' : 'md-table'} role="region" aria-label="Table" tabIndex={0}>
               <table>
                 <thead><tr>{b.head.map((c, j) => <th key={j} style={{ textAlign: b.align[j] ?? undefined }}>{inline(c)}</th>)}</tr></thead>
                 <tbody>{b.rows.map((r, k) => <tr key={k}>{r.map((c, j) => <td key={j} style={{ textAlign: b.align[j] ?? undefined }}>{inline(c)}</td>)}</tr>)}</tbody>
@@ -52,6 +61,6 @@ export function Markdown({ text, className = 'type-body' }: { text: string; clas
           case 'hr': return <hr key={i} />;
         }
       })}
-    </div>
+    </>
   );
 }

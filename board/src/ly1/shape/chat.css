@@ -1,5 +1,5 @@
-/* The idea's chat (T538): the pane's frame, the event lines, the composer and its tools. The bubbles, the input and the
-   labels are QuestionThread's and levain's; nothing here draws a second chat. */
+/* The idea's chat (T538): the pane's frame, the event lines, the composer. The transcript (T868) and the input are
+   levain's, the review and concept lines QuestionThread's; nothing here draws a second chat. */
 
 /* ---- the pane ---- */
 .rmb .chat-pane { position: relative; display: flex; min-width: 0; flex-direction: column; color: var(--color-text-default); }
@@ -29,6 +29,26 @@
 .rmb .chat-scroll > * { min-width: 0; max-width: 100%; }
 .rmb .chat-scroll [data-message] { min-width: 0; overflow-wrap: anywhere; }
 .rmb .chat-scroll [data-message="you"] > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+/* the words can be selected on the phone (T628: its page turns selection off); an option's buttons can't */
+.rmb .chat-transcript .type-prose > :not(.not-prose) { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+/* a kept line (T870): tinted in its message; its button there is seen only while it has the keyboard's focus */
+::highlight(rm-kept) { background-color: var(--color-highlight); }
+.rmb .chat-transcript [data-message-id] { position: relative; }
+.rmb .chat-kept { position: absolute; bottom: 0; left: 0; z-index: 1; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rmb .chat-kept:is(:focus-visible, [aria-expanded=true]) { width: auto; max-width: 100%; height: auto; padding: var(--spacing-3xs) var(--spacing-2xs); clip-path: none; text-overflow: ellipsis; border-radius: var(--radius-md); background: var(--color-surface-elevated); box-shadow: var(--elevation-3); outline: 2px solid var(--color-border-focus); }
+.rmb .chat-note { display: flex; align-items: center; gap: var(--spacing-2xs); }
+.rmb .chat-refused { margin: 0; color: var(--color-error); }
+.rmb .chat-refused:not(:empty) { padding-bottom: var(--spacing-2xs); }
+.rmb .chat-options { margin-block: var(--spacing-xs); }
+.rmb .chat-options:first-child { margin-top: 0; }
+.rmb .chat-options:last-child { margin-bottom: 0; }
+
+/* an idea you come back to (T870): its summary, then how much is folded and the way to it, and a line before what is new */
+.rmb .chat-fold { display: flex; flex-direction: column; gap: var(--spacing-xs); }
+.rmb .chat-fold-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--spacing-3xs) var(--spacing-sm); padding-top: var(--spacing-2xs); border-top: 1px solid var(--color-border-default); }
+/* the button's own padding (Levain's px-3) hangs outside, so its words line up with the text on either side */
+.rmb .chat-fold-foot button { margin-inline: -0.75rem; }
+.rmb .chat-fold + .chat-transcript { margin-top: var(--spacing-md); }
 
 /* a message or an event that arrived while the idea was in view: the board's content arrival (instant under Reduce
    Motion: .rmb zeroes the duration) */
@@ -65,19 +85,16 @@
 .rmb .chat-composer { display: flex; flex-direction: column; gap: var(--spacing-2xs); }
 /* a Parked idea's bar over its composer (T858) */
 .rmb .chat-parked { display: flex; flex-direction: column; gap: var(--spacing-xs); }
-/* one row, never a second: it scrolls sideways when it doesn't fit */
-/* (its 3 px of room keeps a button's edge and focus ring from the scroll box's clip) */
-.rmb .chat-tools { display: flex; flex-wrap: nowrap; gap: var(--spacing-3xs); margin: -3px; padding: 3px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
-.rmb .chat-tools::-webkit-scrollbar { display: none; }
+/* a study's actions (StudyBar): they wrap, none hidden off the edge */
+.rmb .chat-tools { display: flex; flex-wrap: wrap; gap: var(--spacing-3xs); margin: -3px; padding: 3px; }
 .rmb .chat-tools > * { flex-shrink: 0; white-space: nowrap; }
 .rmb .chat-rest { display: flex; min-height: 2.75rem; align-items: center; gap: var(--spacing-xs); padding: var(--spacing-2xs) var(--spacing-sm);
   border-radius: var(--radius-lg, 0.5rem); background: var(--color-surface-elevated); }
 /* a study's bar (T541): its line, the outcome's box when one is open, then the one row of actions */
 .rmb .chat-study { flex-direction: column; align-items: stretch; gap: var(--spacing-2xs); padding-block: var(--spacing-xs); }
-.rmb .chat-study .chat-tools { flex-wrap: wrap; overflow: visible; } /* the study's actions wrap: none hidden off the edge */
 .rmb .chat-study-box { display: flex; flex-direction: column; gap: var(--spacing-2xs); }
 
-/* Start a job's panel (levain's Popover) */
+/* the head's … menu (levain's Popover) */
 .rmb .chat-jobs { display: flex; min-width: 13rem; flex-direction: column; padding: var(--spacing-3xs); }
 .rmb .chat-job { min-height: 2rem; padding: var(--spacing-3xs) var(--spacing-xs); border: 0; border-radius: var(--radius-md, 0.375rem); background: none;
   color: var(--color-text-default); font: inherit; font-size: var(--rm-xs); text-align: left; cursor: pointer; }
@@ -95,7 +112,7 @@
    Chat is in view, so its room below the column goes: no band of the page above the composer, T558) */
 .rmb .chat-pane[data-phone] { padding-bottom: var(--chat-foot-h, 7.5rem); }
 .rmb .fab-room:has(.chat-pane[data-phone]) { padding-bottom: 0; }
-/* the + gives way while Chat is the column in view (the composer's Make a task does its job there) */
+/* the + gives way while Chat is the column in view (the chat's own box takes its place) */
 :root[data-chat-in-view] .rmb [data-fab-menu] { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity var(--rm-quick) var(--rm-ease-out), visibility 0s var(--rm-quick); }
 .rmb [data-fab-menu] { transition: opacity var(--rm-quick) var(--rm-ease-out); }
 
@@ -112,3 +129,14 @@
 /* levain's Checkbox draws its tick white on the accent; the board's accent in dark is light, so the tick takes the
    colour made for content on the accent (a levain gap) */
 [data-park-dialog] label:has(input[type='checkbox']) .text-white { color: var(--color-text-on-accent); }
+
+/* This idea's kept lines (T870): the words, cut at three lines, take the chat to them; the tint is the chat's own */
+.rmb .kept-cards { display: flex; flex-direction: column; gap: var(--spacing-3xs); }
+.rmb .kept-card { display: flex; align-items: flex-start; border-radius: var(--radius-md); background: var(--color-surface-canvas); }
+.rmb .kept-go { flex: 1; min-width: 0; padding: var(--spacing-2xs); border-radius: inherit; text-align: left; cursor: pointer; }
+.rmb .kept-words { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--color-text-default); }
+.rmb .kept-note { display: block; margin-top: var(--spacing-3xs); overflow-wrap: anywhere; color: var(--color-text-muted); }
+.rmb .kept-remove { display: flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-md); color: var(--color-text-muted); cursor: pointer; }
+.rmb :is(.kept-go, .kept-remove):hover { background: var(--color-state-hover); }
+.rmb :is(.kept-go, .kept-remove):focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+@media (max-width: 767px) { .rmb .kept-go { min-height: 44px; } .rmb .kept-remove { width: 44px; height: 44px; } }

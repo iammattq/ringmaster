@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
-// T539: the idea's track (seven stages, each one's ring by its own items, the head's note, items that open), what a
+// T539: the idea's track (the head's note, items that open; This idea draws them, T868), what a
 // review and a concept are in their dialogs, a look's concept change as Was and Now, and an item's idea.
 import fs from "node:fs";
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
-import { STAGES, Track, TrackBadge, TrackOpenContext, itemState, stageGlyph, stageItems, trackNote } from "../board/src/ly1/shape/Track";
+import { TrackBadge, TrackOpenContext, stageItems, trackNote } from "../board/src/ly1/shape/Track";
+import { ThisIdea } from "../board/src/ly1/shape/IdeaSide";
 import { reviewState, runningLine } from "../board/src/ly1/shape/ReviewDialog";
 import { conceptStage, readConcept, slugOf } from "../board/src/ly1/shape/ConceptDialog";
 import { LookConcepts, wasNow } from "../board/src/concepts";
@@ -20,45 +21,13 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); })
 const fixture = JSON.parse(fs.readFileSync("board/e2e/fixture/ideas.json", "utf8"));
 const states = JSON.parse(fs.readFileSync("board/e2e/fixture/ideas-track.json", "utf8"));
 const of = (id: string, s = fixture) => s.ideas.find((i: { id: string }) => i.id === id);
-const glyphs = (i: never) => STAGES.map(s => stageGlyph(i, s));
 
 const picked: string[] = [], opened: unknown[] = [];
-const value = (idea: unknown, state: unknown = fixture) => ({ state, m: {}, idea, view: "idea", setView: () => {}, setAbout: () => {}, pickIdea: (id: string) => picked.push(id), open: (t: unknown) => opened.push(t) }) as unknown as ShapeValue;
+const value = (idea: unknown, state: unknown = fixture) => ({ state, m: {}, idea, view: "idea", setView: () => {}, about: true, setAbout: () => {}, pickIdea: (id: string) => picked.push(id), open: (t: unknown) => opened.push(t) }) as unknown as ShapeValue;
 const draw = (el: unknown, v: ShapeValue) => act(async () => root.render(createElement(ShapeContext.Provider, { value: v }, el as never)));
 
-describe("a stage's ring is what is true of its own items", () => {
-  it("the sample's four ideas", () => {
-    expect(glyphs(of("Q712"))).toEqual(["done", "done", "done", "done", "done", "you", "todo"]);
-    expect(glyphs(of("Q715"))).toEqual(["done", "todo", "done", "idle", "active", "todo", "todo"]);
-    // its fix is built and waits on its review: Build is here, and still
-    expect(glyphs(of("Q705"))).toEqual(["done", "todo", "done", "done", "idle", "todo", "done"]);
-    expect(glyphs(of("Q718"))).toEqual(["done", "active", "todo", "todo", "todo", "todo", "todo"]);
-  });
-  it("an empty stage is the dashed ring wherever it sits, never a tick", () => {
-    // Q705 shipped: Review and In review hold nothing, between stages that are finished
-    expect(stageGlyph(of("Q705"), "Review")).toBe("todo");
-    expect(stageGlyph(of("Q705"), "In review")).toBe("todo");
-  });
-  it("a brand-new idea: Talk is where it is, the rest dashed", () => {
-    expect(glyphs(of("Q801", states))).toEqual(["idle", "todo", "todo", "todo", "todo", "todo", "todo"]);
-    expect(stageItems(of("Q801", states), "Talk")).toEqual([{ text: "This chat", line: "1 message" }]);
-  });
-  it("nothing turns on a Parked or a Done idea", () => {
-    const running = { state: "parked", messages: 2, track: { Review: [{ text: "Fable review", line: "running · 3 min" }] } } as never;
-    expect(stageGlyph(running, "Review")).toBe("idle");
-    expect(glyphs(of("Q803", states))).toEqual(["done", "todo", "done", "done", "done", "todo", "done"]);
-    expect(glyphs(of("Q802", states))).not.toContain("active");
-  });
-  it("an item's state from its stage and its words", () => {
-    const idea = { state: "active", track: {} } as never;
-    expect(itemState("Review", { text: "r", line: "failed" }, idea)).toBe("done");
-    expect(itemState("Concept", { text: "c", line: "writing" }, idea)).toBe("running");
-    expect(itemState("Concept", { text: "c", line: "saved" }, idea)).toBe("done");
-    expect(itemState("Cards", { text: "T1", line: "shelved" }, idea)).toBe("waiting");
-    expect(itemState("Build", { text: "T1", line: "eng1 · 4 min ago" }, idea)).toBe("running");
-    expect(itemState("Build", { text: "T1", line: "quick fix · in review" }, idea)).toBe("waiting");
-    expect(itemState("Done", { text: "T1", line: "waiting", you: true }, idea)).toBe("you");
-  });
+it("a brand-new idea has its chat, whatever its track holds", () => {
+  expect(stageItems(of("Q801", states), "Talk")).toEqual([{ text: "This chat", line: "1 message" }]);
 });
 
 describe("the head's note", () => {
@@ -77,43 +46,41 @@ describe("the head's note", () => {
   });
 });
 
-describe("the track", () => {
-  it("always seven stages; an item's words and live line; needs you; every item a button", async () => {
-    await draw(createElement(Track), value(of("Q712")));
-    expect([...host.querySelectorAll("[data-stage]")].map(s => `${s.getAttribute("data-stage")}:${s.getAttribute("data-glyph")}`))
-      .toEqual(["Talk:done", "Review:done", "Concept:done", "Cards:done", "Build:done", "In review:you", "Done:todo"]);
-    const rows = [...host.querySelectorAll("[data-track-item]")];
-    expect(rows.map(r => r.getAttribute("title"))).toEqual(["This chat · 7 messages", "Fable review · done · $0.84", "light-fading.md · saved",
+describe("the items, in This idea (T868)", () => {
+  const side = () => createElement(ThisIdea);
+  const rows = (p = "") => [...document.querySelectorAll<HTMLElement>(`${p} [data-track-item]`)];
+  it("an item's words and live line; a card's rows together; needs you amber; every item a button", async () => {
+    await draw(side(), value(of("Q712")));
+    expect(rows().map(r => r.getAttribute("title"))).toEqual(["This chat · 7 messages", "light-fading.md · saved", "Fable review · done · $0.84",
       "T520 · Light fades 10% per tile", "T520 · built by eng2 · 22 min", "T520 · your look · waiting on you"]);
-    expect(rows.every(r => r.tagName === "BUTTON")).toBe(true);
-    expect([...host.querySelectorAll(".track-you")].map(e => e.closest("[data-stage]")?.getAttribute("data-stage"))).toEqual(["In review"]);
-    expect(host.querySelector('[data-stage="In review"] .track-live')?.className).toContain("you");
-    // the rings are the board's (status.tsx), one a stage
-    expect(host.querySelectorAll(".track-rail .ic.st").length).toBe(7);
+    expect(rows().every(r => r.tagName === "BUTTON")).toBe(true);
+    expect([...document.querySelectorAll(".track-live.you")].map(e => e.textContent)).toEqual(["waiting on you"]);
   });
-  it("an item opens what it names; Talk's shows the chat", async () => {
+  it("an item opens what it names; This chat shuts the panel on the chat", async () => {
     opened.length = 0; picked.length = 0;
-    await draw(createElement(Track), value(of("Q712")));
-    for (const b of host.querySelectorAll<HTMLButtonElement>("button[data-id]")) await act(async () => b.click());
-    expect(opened).toEqual([{ kind: "review", id: "Q712-R1" }, { kind: "concept", id: "Q712-C1" }, { kind: "card", id: "T520" }, { kind: "card", id: "T520" }, { kind: "look", id: "L-T520" }]);
-    await act(async () => (host.querySelector('[data-track-item="chat"]') as HTMLButtonElement).click());
+    await draw(side(), value(of("Q712")));
+    for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-id]")) await act(async () => b.click());
+    expect(opened).toEqual([{ kind: "concept", id: "Q712-C1" }, { kind: "review", id: "Q712-R1" }, { kind: "card", id: "T520" }, { kind: "card", id: "T520" }, { kind: "look", id: "L-T520" }]);
+    await act(async () => (document.querySelector('[data-track-item="chat"]') as HTMLButtonElement).click());
     expect(picked).toEqual(["Q712"]);
   });
   it("an item whose target has nothing to open is plain words, not a button", async () => {
     const open = { opened: null, keyOf: () => undefined, opens: (t: { kind: string }) => t.kind !== "card" };
-    await act(async () => root.render(createElement(TrackOpenContext.Provider, { value: open }, createElement(ShapeContext.Provider, { value: value(of("Q712")) }, createElement(Track)))));
-    const card = host.querySelector('[data-stage="Cards"] [data-track-item]')!;
+    await act(async () => root.render(createElement(TrackOpenContext.Provider, { value: open }, createElement(ShapeContext.Provider, { value: value(of("Q712")) }, side()))));
+    const card = rows("[data-idea-part=cards]")[0];
     expect(card.tagName).toBe("DIV");
     expect(card.hasAttribute("data-plain")).toBe(true);
-    expect(host.querySelector('[data-stage="Review"] [data-track-item]')!.tagName).toBe("BUTTON");
+    expect(rows("[data-idea-part=reviews]")[0].tagName).toBe("BUTTON");
   });
-  it("14 cards under Cards; a 140-character title whole in its title; no idea", async () => {
-    await draw(createElement(Track), value(of("Q804", states), states));
-    expect(host.querySelectorAll('[data-stage="Cards"] [data-track-item]').length).toBe(14);
-    await draw(createElement(Track), value(of("Q805", states), states));
-    expect(host.querySelector('[data-stage="Cards"] [data-track-item]')?.getAttribute("title")).toMatch(/^T620 · Light that has travelled .{100,} · queued$/);
-    await draw(createElement(Track), value(undefined));
-    expect(host.textContent).toBe("");
+  it("14 cards; a 140-character title whole in its title", async () => {
+    await draw(side(), value(of("Q804", states), states));
+    expect(new Set(rows("[data-idea-part=cards]").map(r => r.dataset.id)).size).toBe(14);
+    await draw(side(), value(of("Q805", states), states));
+    expect(rows("[data-idea-part=cards]")[0].getAttribute("title")).toMatch(/^T620 · Light that has travelled .{100,} · queued$/);
+  });
+  it("no idea: nothing", async () => {
+    await draw(side(), value(undefined));
+    expect(document.body.textContent).toBe("");
   });
 });
 

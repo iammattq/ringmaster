@@ -158,31 +158,27 @@ describe("the question's chat", () => {
       setView: () => {}, pickIdea: () => {}, open: () => {}, chatSeen: true } as unknown as ShapeValue,
   }, createElement(IdeaChat))));
 
-  it("its answer is Sonnet's; the composer takes a response; Make a task and A study, no summary or Fable review", async () => {
-    const q = asked("Q743");
+  it("its answer is Sonnet's; the composer takes a response; its last answer's options make the task or study (T868); no … menu", async () => {
+    const q: Any = asked("Q743");
     expect(paneMessages(ideaOf() as Any, q as Any).map(x => `${x.from}:${x.label}`)).toEqual(["you:You", "pm:Sonnet"]);
     await draw(q, ideaOf({ unread: true }));
     expect(host.querySelector("[data-reply-box]")).not.toBeNull();
-    expect(host.querySelector("[data-park]")).not.toBeNull();
-    expect(host.querySelector("[data-summarize]")).toBeNull();
-    const make = [...host.querySelectorAll("button")].find(b => b.textContent === "Make a task")!;
-    await act(async () => make.click());
-    expect(calls.find(c => c[0] === "makeTask")).toEqual(["makeTask", "Q743", "Q743"]);
+    expect(host.querySelector("[data-chat-more]")).toBeNull();
     // the chat on screen reads it (T633)
     expect(calls.filter(c => c[0] === "markRead")).toEqual([["markRead", "Q743"]]);
     const respond = host.querySelector<HTMLTextAreaElement>("[data-reply-box] textarea, textarea[data-reply-box]");
     expect(respond).not.toBeNull();
-  });
-  it("Start a job offers A study alone", async () => {
-    await draw(asked("Q743"), ideaOf());
-    await act(async () => host.querySelector<HTMLButtonElement>("[data-start-job]")!.click());
-    expect([...document.querySelectorAll("[data-job]")].map(b => b.getAttribute("data-job"))).toEqual(["study"]);
+    const offers = { ...q, answer: { ...q.answer, text: "Which?\n\nOptions:\na. Task: split the release\nb. Study: how it split" } };
+    await draw(offers, ideaOf());
+    for (const [kind, call, option] of [["task", "makeTask", "Task: split the release"], ["study", "makeStudy", "Study: how it split"]]) {
+      await act(async () => host.querySelector<HTMLButtonElement>(`[data-makes="${kind}"] button`)!.click());
+      expect(calls.at(-1)).toEqual([call, "Q743", "Q743", option]);
+    }
   });
   it("made into a task, it still takes a response (T858), and nothing says it doesn't", async () => {
     await draw(asked("Q743", { archived: ago(5), task: "T5" }), ideaOf({ badge: "Queued", cards: ["T5"] }));
     expect(host.querySelector("[data-reply-box]")).not.toBeNull();
     expect(host.querySelector("[data-chat-rest]")).toBeNull();
-    expect(host.querySelector("[data-park]")).not.toBeNull();
   });
   it("a Done one from before QUESTIONS_FROM reads as Done", async () => {
     await draw(asked("Q5", { at: before(60) }), ideaOf({ id: "Q5", state: "done", reason: "asked before questions were features" }));

@@ -34,7 +34,7 @@
 // --help (or -h) anywhere prints the usage and runs nothing, for anyone (T428 round 1); a line starting with "-" is refused, as a mistyped flag (T129).
 import path from "node:path";
 import { DATA, PROJECT, QUEUE, TAKEN, TEAM, needProject, projectPaths, tidyLooks } from "./paths.mjs";
-import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { QueueBusy, isMain, readJson, withQueueLock, writeJson } from "./queue-lib.mjs";
 import { dropMergedNotes } from "./card-note.mjs";
 import { finalCodes, markFinished } from "./board/progress.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
@@ -110,12 +110,24 @@ export function addDone(board, text) {
   return true;
 }
 
-/** Marks the taken cards `codes` names finished, by `by` ("merge", "done"), in taken.json; returns the codes marked. */
+/** Marks the taken cards `codes` names finished, by `by` ("merge", "done"), in taken.json; returns the codes marked. The
+ *  work is on main by now, so a queue busy past 30 seconds (T896) stops nothing: it says which weren't marked and what
+ *  puts that right, and returns none. A merge counts them finished by itself (tiers.mjs finishedCodes; the sweep skips
+ *  them), so their held notes are left to clear, and the merge takes no stats snapshot of them. */
 export function finishTaken(codes, by) {
-  const taken = readJson(TAKEN, []);
-  if (!Array.isArray(taken)) return [];
-  const marked = markFinished(taken, codes, by);
-  if (marked.length) writeJson(TAKEN, taken);
+  let marked = [];
+  try {
+    marked = withQueueLock(path.dirname(TAKEN), () => {
+      const taken = readJson(TAKEN, []);
+      if (!Array.isArray(taken)) return [];
+      const m = markFinished(taken, codes, by);
+      if (m.length) writeJson(TAKEN, taken);
+      return m;
+    }, 30);
+  } catch (e) {
+    if (!(e instanceof QueueBusy)) throw e;
+    console.error(`The queue is busy: ${codes.join(", ")} not marked finished in taken.json. ${by === "merge" ? 'Main\'s merge counts as finished all the same; ringmaster next close <id> "merged" clears the notes held for each' : "Run ringmaster next sweep to mark them"}`);
+  }
   for (const id of marked) {
     try { dropMergedNotes(projectPaths(PROJECT), id, by === "merge" ? "merged" : "finished"); }
     catch (error) { console.error(`Could not clear held notes for ${id}: ${error.message}`); }

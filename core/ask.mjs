@@ -189,7 +189,8 @@ const INTERNAL = {
   worktree: "the member's copy of the code",
 };
 const shown = [item.title, item.q, item.rec, item.rule?.wording, ...(Array.isArray(item.options) ? item.options : [item.options])]
-  .map(x => (typeof x === "string" ? x : x === undefined ? "" : JSON.stringify(x))).join("\n");
+  .map(x => (typeof x === "string" ? x : x === undefined ? "" : JSON.stringify(x))).join("\n")
+  .replace(/[\w.@+-]*[./][\w.@+/-]*:\d+|[\w.@+-]+\/[\w.@+/-]*\.\w+/g, ""); // T898: a place in the code (core/tool-guard.mjs:12, or the file alone) names a file, not one of the team's words
 const internal = Object.keys(INTERNAL).filter(w => new RegExp(`\\b${w.replace(/ /g, "\\s+")}\\b`, "i").test(shown));
 if (internal.length) {
   const said = internal.map(w => `"${w}"`), list = said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said.at(-1)}` : said[0];
@@ -239,7 +240,10 @@ if (item.branch !== undefined) {
   const claim = reviewClaim(`${item.title}\n${item.q}\n${item.rec ?? ""}`, sendBacks(DATA, item.branch));
   if (claim) console.log(claim);
   const head = fullHead(item.branch);
-  try { checkPostingReview(item.id, item.branch, head); }
+  // its look's words count with it (T898); a look that can't be read is refused below
+  let look;
+  try { look = flags.look && JSON.parse(flags.look); } catch {}
+  try { checkPostingReview(item.id, item.branch, head, { decide: item, look: look || undefined }); }
   catch (e) { console.error(e.message); process.exit(1); }
   item.head = headOf(PROJECT, head) || head;
 }

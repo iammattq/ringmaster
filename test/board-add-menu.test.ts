@@ -73,7 +73,7 @@ for (const phone of [false, true]) {
       expect(m).not.toContain('data-add-form="idea"');
       expect(form("question")).toMatch(/id="add-question-text"[\s\S]*aria-label="Ask"/);
       expect(form("task")).toMatch(/id="add-task-text"[\s\S]*aria-label="Queue"/);
-      expect(form("question")).toContain("Answered in For you, without acting on it. Past two turns, the thread becomes a feature, Active in Knowledge and Ideas.");
+      expect(form("question")).toContain("Answered in For you, without acting on it. Past two turns, the thread becomes a feature, Active in Ideas.");
       expect(form("task")).toContain("It goes straight to Queued, for the PM to brief.");
       // the model and effort pick on Task only
       expect(form("task")).toContain("data-task-pick-trigger");

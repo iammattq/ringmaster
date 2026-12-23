@@ -82,7 +82,7 @@ export function when(iso: string, now = new Date()) {
   return d.toDateString() === now.toDateString() ? time : `${day(iso)} · ${time}`;
 }
 
-const Time = ({ at, className = '' }: { at: string; className?: string }) =>
+export const Time = ({ at, className = '' }: { at: string; className?: string }) =>
   at ? <time dateTime={at} title={new Date(at).toLocaleString('en-CA')} className={'type-caption text-[var(--color-text-faint)] ' + className}>{when(at)}</time> : null;
 
 /** A PM answer: its Markdown, and an `Options:` block at its end as the lettered list (T238), what follows the block
@@ -549,17 +549,24 @@ export function sendResponse(text: string, respond: (text: string, images?: stri
  * and Enter sends nothing (T742); typing goes on, and no send is queued for when it lands. A pasted image is the box's
  * only while focus is in it (`data-paste-focused`), so another field on the page never takes it too.
  */
-export function ResponseInput({ id, boxRef, text, setText, placeholder, off, respond, setSending }: {
+export function ResponseInput({ id, boxRef, text, setText, placeholder, off, respond, setSending, kept }: {
   id: string; boxRef?: RefObject<HTMLTextAreaElement | null>; text: string; setText: (t: string) => void; placeholder: string; off: boolean
   respond: (text: string, images?: string[]) => Promise<boolean>; setSending: (on: boolean) => void
+  /** the images kept with the words by the caller (T868: an idea's draft); without it they're the box's own. `stored`: the
+   *  draft as it's kept now, for a send that fails after this box has gone: more may have been typed in another since */
+  kept?: { images: string[]; setImages: (images: string[]) => void; stored: () => { text: string; images: string[] } }
 }) {
-  const [images, setImagesNow] = useState<string[]>([]);
+  const own = useState<string[]>([]);
+  const images = kept ? kept.images : own[0], setImagesNow = kept ? kept.setImages : own[1];
   const [busy, setBusy] = useState(false);
   const now = useRef(text), shown = useRef(images);
   now.current = text; shown.current = images;
-  const setImages = (f: (im: string[]) => string[]) => setImagesNow(f(shown.current));
+  const gone = useRef(false);
+  useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
+  const latest = () => (gone.current && kept ? kept.stored() : { text: now.current, images: shown.current });
+  const setImages = (f: (im: string[]) => string[]) => setImagesNow(f(latest().images));
   const chipsOnly = !text.trim() && images.length > 0;
-  const send = () => { if (!off && !busy) sendResponse(text, respond, f => setText(f(now.current)), setSending, { images, setImages }); };
+  const send = () => { if (!off && !busy) sendResponse(text, respond, f => setText(f(latest().text)), setSending, { images, setImages }); };
   return (
     <div className="flex flex-col gap-2xs" data-response-input data-paste-focused>
       <ChatInput ref={boxRef} id={id} aria-label="Response" submitLabel="Send" data-reply-box placeholder={placeholder}

@@ -10,7 +10,7 @@ import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
 import { IdeaChip, cut } from "../board/src/ly1/shape/IdeaChip";
 import { DONE_SHOWN, IdeasList, needsYouFirst, quietLine } from "../board/src/ly1/shape/IdeasList";
 import { chatLines } from "../board/src/ly1/shape/IdeaChat";
-import { Track } from "../board/src/ly1/shape/Track";
+import { ThisIdea } from "../board/src/ly1/shape/IdeaSide";
 import { building, kanbanColumns } from "../board/src/ly1/shape/Kanban";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -150,13 +150,12 @@ describe("the bare panes' data", () => {
     expect(host.querySelector("button.cat")!.getAttribute("data-idea")).toBe("Q712");
     expect(host.querySelector(".idea-none")!.textContent).toBe("quick task");
   });
-  it("the track: all seven stages in order (T539), needs you on its stage, an item's live line, and Open", async () => {
+  it("This idea: its parts in order (T868), an item's live line, and Open", async () => {
     opened.length = 0;
-    await draw(createElement(Track));
-    expect([...host.querySelectorAll("[data-stage]")].map(s => s.getAttribute("data-stage"))).toEqual(["Talk", "Review", "Concept", "Cards", "Build", "In review", "Done"]);
-    expect(host.querySelector('[data-stage="In review"] h3 .track-you')?.textContent).toBe("needs you");
-    expect(host.querySelector('[data-stage="Review"] .track-live')?.textContent).toBe("done · $0.84");
-    await act(async () => (host.querySelector('[data-stage="In review"] button') as HTMLButtonElement).click());
+    await draw(createElement(ThisIdea), value({ about: true, setAbout: () => {} }));
+    expect([...document.querySelectorAll("[data-idea-part]")].map(s => s.getAttribute("data-idea-part"))).toEqual(["started", "reviews", "cards"]);
+    expect(document.querySelector('[data-idea-part="reviews"] .track-live')?.textContent).toBe("done · $0.84");
+    await act(async () => (document.querySelector('[data-idea-part="cards"] [data-you]') as HTMLButtonElement).click());
     expect(opened).toEqual([{ kind: "look", id: "L-T520" }]);
   });
   it("the kanban: four columns with their counts; In progress leaves out the cards in review (their bodies: test/t540-kanban-dom.test.ts)", () => {

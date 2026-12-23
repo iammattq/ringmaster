@@ -25,7 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FEEDBACK, HARNESS, MACHINE, NAME, PM_NAME, PROJECT, needProject, projectPaths } from "./paths.mjs";
-import { isMain, readJson, updateJson, writeJson } from "./queue-lib.mjs";
+import { isMain, readJson, updateJson, withQueueLock, writeJson } from "./queue-lib.mjs";
 import { numberAll } from "./board/ids.mjs";
 import { addQuestion } from "./board/questions.mjs";
 import { CARD_ID, onBoard } from "./card-chat.mjs";
@@ -303,8 +303,9 @@ export function file(report, dir = FEEDBACK) {
 const list = (f) => { const l = readJson(f, []); return Array.isArray(l) ? l : []; };
 
 /** Queues report `r` as a card, as the board queues a New task (`next add`'s line), unless the very card is there already:
- *  { id, text }. */
-export function queueCard(p, r, from, at = new Date().toISOString()) {
+ *  { id, text }. Looked for, added and numbered in one hold of the queue's lock (T896). */
+export const queueCard = (p, r, from, at = new Date().toISOString()) => withQueueLock(path.dirname(p.next), () => addCard(p, r, from, at));
+function addCard(p, r, from, at) {
   const text = `${r.sorted.summary} (from ${from}, ${r.id})`, mine = (c) => c?.id && c.text === text;
   const had = [...list(p.next), ...list(p.taken)].find(mine);
   if (had) return { id: had.id, text };

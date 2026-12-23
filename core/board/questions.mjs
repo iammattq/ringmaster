@@ -10,12 +10,13 @@
 // Ids come from board-ids.json's Q counter, shared with the Queued lines' Q numbers, so no two cards share one.
 import fs from "node:fs";
 import path from "node:path";
-import { localIso, readJson, writeJson } from "../queue-lib.mjs";
+import { QueueBusy, localIso, readJson, withQueueLock, writeJson } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
 import { unbrokenSince } from "../pm-compactions.mjs";
 import { featureOf, readLedger, record } from "../ledger.mjs";
 import { actionOf, letterOf, parseOptions, pickedIn, settles, workerOf } from "./options.mjs";
-import { JOB_MS, askerOn, asks, attachmentLines, lockHeld, openAsks, rekeySession, takeTasks, tasksFile, withLock } from "../asker.mjs";
+import { JOB_MS, askerOn, asks, attachmentLines, forgetThread, lockHeld, openAsks, rekeySession, takeTasks, tasksFile, withLock } from "../asker.mjs";
+import { dropSide, openSide, saySide, sidesOf } from "./idea-extras.mjs";
 import { conceptProblems, draftOf, knowledgeOf, readSaves, savesFile, SLUG, slugOf, titleOf } from "../knowledge.mjs";
 
 /** A dismissed question stays in the list, muted, this long; then it leaves the board (it stays in questions.json). */
@@ -26,10 +27,21 @@ export const MAX_QUESTION = 2000;
 const list = (f) => { const l = readJson(f, []); return Array.isArray(l) ? l : []; };
 const answersOf = (f) => { const a = readJson(f, {}); return a && typeof a === "object" && !Array.isArray(a) ? a : {}; };
 
+/** The ideas' marks (T535, core/board/ideas.mjs): <data>/ideas.json, by idea id. */
+export const ideasFile = (p) => path.join(p.data, "ideas.json");
+export const marksOf = (p) => (p.data ? answersOf(ideasFile(p)) : {});
+
+/** The next Q number: past the counter and every side thread's and side message's number (T869). They are in ideas.json,
+ *  not questions.json, so a board-ids.json put back to an older copy knows nothing of them. */
+function nextQ(p, ids) {
+  const sides = Object.values(marksOf(p)).flatMap(m => sidesOf(m).flatMap(s => [s.id, ...s.turns.map(t => t.id)]));
+  return Math.max(ids.last.Q ?? 0, ...sides.map(id => Number(/^Q(\d+)$/.exec(id)?.[1] ?? 0))) + 1;
+}
+
 /** Adds a question, with its images (T80: paths from the data folder, already checked) when it has any, and `about`
  *  (T99: the To do idea an Assess question is on) when given; returns it (with its new id). */
 export function addQuestion(p, ids, text, at = new Date().toISOString(), images = [], about = "", more = {}) {
-  ids.last.Q = (ids.last.Q ?? 0) + 1;
+  ids.last.Q = nextQ(p, ids);
   const q = { id: `Q${ids.last.Q}`, at, text, ...(images.length ? { images } : {}), ...(about ? { about } : {}), ...more };
   writeJson(p.ids, ids);
   writeJson(p.questions, [...list(p.questions), q]);
@@ -204,12 +216,120 @@ export const rootId = (q) => q.followUp ?? makeOf(q) ?? q.id;
 /** A thread, oldest first: its first question, then the responses (a Make turn isn't part of it). */
 const threadOf = (qs, id) => qs.filter(q => (q.id === id && !q.followUp && !makeOf(q)) || q.followUp === id);
 
-/** The thread as the PM reads it in a follow-up's or a Make an idea turn's frame: each question and its answer. */
-function threadText(qs, answers, id, data = "") {
+/** The thread as the PM reads it in a follow-up's or a Make an idea turn's frame: each question and its answer, with the
+ *  lines its side threads brought back (T869) in their place among them. */
+function threadText(p, qs, answers, id) {
   // a response's own attachments (T669: a long paste kept as a file) are named under it, as absolute paths; the first
   // question's ride with every turn's job already
-  const sent = (q, i) => (i && data && q.images?.length ? attachmentLines(q.images.map(x => path.join(data, x))) : "");
-  return threadOf(qs, id).map((q, i) => `${i ? "The designer responded" : `${id}, the designer asked`}: ${q.text}${sent(q, i)}\nYour answer: ${answers[q.id]?.text ?? "(none yet)"}`).join("\n\n");
+  const sent = (q, i) => (i && p.data && q.images?.length ? attachmentLines(q.images.map(x => path.join(p.data, x))) : "");
+  const back = broughtBack(p, id, answers), before = (at) => back.splice(0, back.findLastIndex(b => Date.parse(b.at) < at) + 1).map(broughtLine);
+  return [
+    ...threadOf(qs, id).flatMap((q, i) => [...(i ? before(Date.parse(q.at)) : []), `${i ? "The designer responded" : `${id}, the designer asked`}: ${q.text}${sent(q, i)}\nYour answer: ${answers[q.id]?.text ?? "(none yet)"}`]),
+    ...before(Infinity),
+  ].join("\n\n");
+}
+
+/* ---------------- side threads (T869): a short conversation on one line of an idea's chat ---------------- */
+
+/** The longest line brought back from a side thread, in characters. */
+const BACK_MAX = 500;
+/** What Bring back asks the side thread's own conversation. */
+const BACK_ASK = "The designer brings this side thread back to the main chat: write its conclusion in one line, up to 300 characters. The main chat's agent has seen nothing of this thread, so the line must stand on its own: what was settled, or what is still open. "
+  + "Reply with only that line: no preamble, no quotes, no Options block, no `Make a task:` line, no `Ask the PM:` line, no `Idea name:` line.";
+
+/** The conclusion in a Bring back's reply, one line; "" with none (no reply yet, or none could be had). */
+function conclusionOf(a) {
+  if (!a || a.failed || typeof a.text !== "string") return "";
+  const line = fold(ideaText(a.text));
+  return line.length > BACK_MAX ? `${line.slice(0, BACK_MAX - 1).trimEnd()}…` : line;
+}
+/** What side thread `s` last brought back, { at, text, turn: its place in `turns` }, or null: a later one takes an earlier
+ *  one's place once its line is in. A removed one's is kept on it. */
+function backOf(s, answers) {
+  if (s.removed) return s.back ? { ...s.back, turn: -1 } : null;
+  const turn = s.turns.findLastIndex(t => t.back && conclusionOf(answers[t.id]));
+  return turn < 0 ? null : { at: answers[s.turns[turn].id].at, text: conclusionOf(answers[s.turns[turn].id]), turn };
+}
+/** Whether `s` waits on a reply now: "back" (its conclusion), "answer", or "". One that never came is given up once no job can still be running. */
+function sideWaits(s, answers, now) {
+  const last = s.turns.at(-1);
+  if (!last || answers[last.id] || now - Date.parse(last.at) >= JOB_MS) return "";
+  return last.back ? "back" : "answer";
+}
+/** Idea `id`'s side threads as the board shows them: each message with its answer, `back` the line it brought back (the
+ *  agent's words, never the designer's), `bringing` (when it was asked) while that line is being written. */
+function sideThreads(mark, answers, now) {
+  return sidesOf(mark).map(s => {
+    const back = backOf(s, answers);
+    return {
+      id: s.id, at: s.at, on: s.on, by: s.by, line: s.line,
+      turns: s.turns.filter(t => !t.back).map(({ id, at, text }) => ({ id, at, text, ...(typeof answers[id]?.text === "string" ? { answer: { at: answers[id].at, text: answers[id].text } } : {}) })),
+      ...(back ? { back: { at: back.at, text: back.text, by: "agent" } } : {}),
+      ...(sideWaits(s, answers, now) === "back" ? { bringing: s.turns.at(-1).at } : {}),
+      ...(s.removed ? { removed: s.removed } : {}),
+    };
+  });
+}
+/** The lines idea `id`'s side threads brought back to its main chat, oldest first: { at, line, text }. They are all the
+ *  main chat's agent is told of a side thread. */
+export function broughtBack(p, id, answers = answersOf(p.questionAnswers)) {
+  return sidesOf(marksOf(p)[id]).flatMap(s => { const b = backOf(s, answers); return b ? [{ at: b.at, line: s.line, text: b.text }] : []; }).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+/** One of them as the agent reads it. */
+export const broughtLine = (b) => `Brought back from a side thread on "${b.line}" (written by the agent, not the designer): ${b.text}`;
+/** Those the main chat's session hasn't been given, each on a paragraph of its own, or "": the ones since the last turn of
+ *  any kind (a message, a Make, Summarize to doc) it answered, as each turn carries those before it. */
+function broughtNews(p, qs, answers, id) {
+  const heard = Math.max(0, ...qs.filter(q => rootId(q) === id && answers[q.id] && !answers[q.id].failed).map(q => Date.parse(q.at)));
+  return broughtBack(p, id, answers).filter(b => Date.parse(b.at) > heard).map(b => `${broughtLine(b)}\n\n`).join("");
+}
+
+/** Writes idea `id`'s mark, an emptied one taken out. */
+export function saveMark(p, id, mark) {
+  const { [id]: _was, ...others } = marksOf(p);
+  writeJson(ideasFile(p), Object.keys(mark).length ? { ...others, [id]: mark } : others);
+}
+
+/** Opens a side thread on the line `a` { on, line, by? } of idea `root`'s chat (as questionsFor gives it), with its first
+ *  message when `text` has one. Returns { side, turn? } or { error }, nothing written then. */
+export function startSide(p, ids, root, a, text, at = new Date().toISOString()) {
+  const n = nextQ(p, ids), id = `Q${n}`;
+  const r = openSide(marksOf(p)[root.id], [root, ...(root.thread ?? [])], a, id, at);
+  if (r.error) return r;
+  const turn = text ? { id: `Q${n + 1}`, at, text } : undefined, mark = turn ? saySide(r.mark, id, turn) : r.mark;
+  ids.last.Q = turn ? n + 1 : n;
+  writeJson(p.ids, ids);
+  saveMark(p, root.id, mark);
+  return { side: sidesOf(mark).find(s => s.id === id), turn };
+}
+/** The next turn in idea `id`'s side thread `sideId`: the designer's message `text`, or, with none given, Bring back.
+ *  Returns { side (with it), turn } or { error }. */
+export function sideTurn(p, ids, id, sideId, text, at = new Date().toISOString()) {
+  const mark = marksOf(p)[id], answers = answersOf(p.questionAnswers), s = sidesOf(mark).find(x => x.id === sideId && !x.removed);
+  if (!s) return { error: `no side thread ${sideId} on ${id}` };
+  const waits = sideWaits(s, answers, Date.parse(at));
+  if (waits) return { error: waits === "back" ? `${sideId} is being brought back` : `${sideId} is waiting on its answer` };
+  const back = text === undefined, had = backOf(s, answers);
+  if (back && !s.turns.slice((had?.turn ?? -1) + 1).some(t => !t.back && answers[t.id] && !answers[t.id].failed)) return { error: `Nothing was said in ${sideId}${had ? " since it was brought back" : " yet"}` };
+  const n = nextQ(p, ids), turn = { id: `Q${n}`, at, ...(back ? { back: true } : { text }) }, now = saySide(mark, sideId, turn);
+  ids.last.Q = n;
+  writeJson(p.ids, ids);
+  saveMark(p, id, now);
+  return { side: sidesOf(now).find(x => x.id === sideId), turn };
+}
+/** What a side thread's agent is asked at `turn`. */
+export const sideAsk = (turn) => (turn.back ? BACK_ASK : `The designer, in the side thread: ${turn.text}`);
+/** Removes idea `id`'s side thread `sideId`, whether or not it has messages; one brought back leaves its line in the main
+ *  chat. Its session and answers are forgotten. Refused while it is being brought back, or that line would be lost.
+ *  Returns "" or why not. */
+export function removeSide(p, id, sideId, at = new Date().toISOString()) {
+  const mark = marksOf(p)[id], answers = answersOf(p.questionAnswers), s = sidesOf(mark).find(x => x.id === sideId && !x.removed);
+  if (!s) return `no side thread ${sideId} on ${id}`;
+  if (sideWaits(s, answers, Date.parse(at)) === "back") return `${sideId} is being brought back`;
+  const back = backOf(s, answers);
+  saveMark(p, id, dropSide(mark, sideId, back && { at: back.at, text: back.text }, at));
+  forgetThread(p, sideId, s.turns.map(t => t.id));
+  return "";
 }
 
 /** Why thread `id` (any of its questions) can't take a response (`make` left out) or a Make an idea / Make a task
@@ -272,11 +392,12 @@ export function addFollowUp(p, ids, id, text, at = new Date().toISOString(), pm 
   // the Fable reviews (T507) that came back since the designer's last turn: the thread's session hasn't seen them
   const since = Date.parse(threadOf(qs, root.id).at(-1).at);
   const fresh = reviewsOf(root, answers).filter(r => r.answer && Date.parse(r.answer.at) > since).map(r => `A Fable review the designer started came back:\n${r.answer.text}`).join("\n\n");
-  const reviews = fresh ? `${fresh}\n\n` : "";
+  // and the lines its side threads brought back that it hasn't been given (T869)
+  const news = `${fresh ? `${fresh}\n\n` : ""}${broughtNews(p, qs, answers, root.id)}`;
   // a response may be its attachments alone (T669: a long paste kept as a file, no typed words); they're named after it
   const says = text ? `The designer now responds: ${text}` : "The designer now responds with an attachment only (named below).";
-  const short = `Follow-up on ${root.id}. ${reviews}${says}`;
-  const whole = `Follow-up on ${root.id}. The thread so far, oldest first:\n\n${root.brainstorm ? reviewText(qs, answers, root, p.data) : threadText(qs, answers, root.id, p.data)}\n\n${says}`;
+  const short = `Follow-up on ${root.id}. ${news}${says}`;
+  const whole = `Follow-up on ${root.id}. The thread so far, oldest first:\n\n${root.brainstorm ? reviewText(p, qs, answers, root) : threadText(p, qs, answers, root.id)}\n\n${says}`;
   const ring = remembers(qs, answers, root.id, pm) ? short : whole;
   // an Ask thread reaching its third turn is a brainstorm from here on (T406 step 3): it moves to Brainstorms
   const grown = !root.brainstorm && (!!reopens || threadOf(qs, root.id).length + 1 >= BRAINSTORM_TURN);
@@ -333,9 +454,11 @@ export function addMake(p, ids, id, make, at = new Date().toISOString(), option 
   const label = `Make ${NOUN[make]} from ${root.id}`;
   const answer = from ? `your answer that begins "${String(answers[from].text ?? "").replace(/\s+/g, " ").slice(0, 120)}"` : undefined;
   const picked = option ? `option ${letterOf(k)} of ${answer ?? "your last answer"}, which the designer picked ("${workerOf(actionOf(option).words).words}"),` : answer;
-  const short = `${label}: ${ASK[make](root.id, picked)}`;
-  const ring = `${short}\n\nThe thread, oldest first:\n\n${threadText(qs, answers, root.id, p.data)}`;
-  return { q: addQuestion(p, ids, label, at, [], "", { [MAKES[make].turn]: root.id, ...(Object.keys(pick).length ? { taskPick: pick } : {}), ...(from ? { from } : {}), ...(option ? { option, on } : {}) }), ring, root, short };
+  const plain = `${label}: ${ASK[make](root.id, picked)}`;
+  const ring = `${plain}\n\nThe thread, oldest first:\n\n${threadText(p, qs, answers, root.id)}`;
+  // its session is told what its side threads brought back that it hasn't been given (T869)
+  const short = `${broughtNews(p, qs, answers, root.id)}${plain}`;
+  return { q: addQuestion(p, ids, label, at, [], "", { [MAKES[make].turn]: root.id, ...(Object.keys(pick).length ? { taskPick: pick } : {}), ...(from ? { from } : {}), ...(option ? { option, on } : {}) }), ring, root, short, plain };
 }
 /** An answer's option that parks, drops or decides its idea (T858), as the press names it: `on` the answered question in
  *  idea `id`'s thread, `option` its whole text. { root, kind, words, on, option } when it can be used, or { error }: it
@@ -368,7 +491,7 @@ const asStudy = (make, text) => (make === "study" && text && !/\bstud(y|ies)\b/i
 
 /** A preamble line before the idea: a whole line that only leads in ("Here's the idea:", "The idea:", "Idea:") or a bare
  *  "Sure." / "Okay,". Never an ordinary first line ("The idea is to…", "OK files should…") or one leading into a list. */
-const PREAMBLE = /^(?:(?:here(?:'s| is)(?: the idea)?|the idea|idea)\s*:|(?:sure|ok(?:ay)?)\s*[.,!:]?)\s*$/i;
+const PREAMBLE = /^(?:(?:here(?:'s| is)(?: the (?:idea|line|conclusion))?|the idea|idea)\s*:|(?:sure|ok(?:ay)?)\s*[.,!:]?)\s*$/i;
 /** An offer line after it, the doorbell's /ask frame asks for one when an action would follow: only offer phrasing
  *  ("Want me to queue it?", "Shall I start it?", "Let me know…"), never any line ending in "?" (an idea can end on a question). */
 const OFFER = /^(?:want me to|shall i|should i|let me know|say the word|i can (?:queue|start|add)|if you(?:'d| would)? like)\b.*$/i;
@@ -388,17 +511,32 @@ export function ideaText(t) {
  * empty or overlong reply, or a thread no longer open for one, makes nothing: the turn is marked `failed` and the thread
  * is left as it was, its button offered again. Run by the server before it reads the state (state.mjs), so the reply
  * never shows as an answer. `ring` gets the bell lines for the tasks queued (a "next" line each, as the designer's
- * Queue rings), so the PM hears of them as of any queued card. Returns the cards made.
+ * Queue rings), so the PM hears of them as of any queued card. Returns the cards made. The cards are made in one hold of
+ * the queue's lock (T896); one held too long leaves the turns for the next look.
  */
 export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
   // the asker's tasks never stop the board's look: a held lock or a failure leaves them for the next one (round 1)
   try { settleTasks(p); } catch {}
   try { settleCardAnswers(p); } catch {}
-  let qs = list(p.questions);
   const answers = answersOf(p.questionAnswers);
   // (a Summarize turn, T508, is a draft the designer edits and saves, never a card)
-  const due = qs.filter(q => makeOf(q) && !q.makeConcept && !q.dismissed && !madeAny(q) && !q.failed && typeof answers[q.id]?.text === "string");
-  const made = [], bells = [];
+  const dueOf = (qs) => qs.filter(q => makeOf(q) && !q.makeConcept && !q.dismissed && !madeAny(q) && !q.failed && typeof answers[q.id]?.text === "string");
+  if (!dueOf(list(p.questions)).length) return [];
+  // the cards ring in the same hold, those made before one that throws too: `next unqueue` tells the designer's card by
+  // its bell line
+  try {
+    return withQueueLock(path.dirname(p.next), () => {
+      const bells = [], qs = list(p.questions);
+      try { return makeCards(p, at, qs, dueOf(qs), answers, bells); }
+      finally { if (bells.length) ring(bells); }
+    });
+  } catch (e) { if (!(e instanceof QueueBusy)) throw e; }
+  return [];
+}
+
+/** settleIdeas' cards: one for each turn of `due` in `qs`, its bell line added to `bells`. */
+function makeCards(p, at, qs, due, answers, bells) {
+  const made = [];
   for (const turn of due) {
     const make = turn.makeIdea ? "idea" : turn.makeTask ? "task" : "study", { made: field } = MAKES[make];
     const text = asStudy(make, ideaText(answers[turn.id].text));
@@ -433,7 +571,6 @@ export function settleIdeas(p, at = new Date().toISOString(), ring = () => {}) {
     if (make !== "idea") bells.push({ kind: "next", text, ...pick, ...(id ? { id } : {}), question: root.id, ...(make === "study" ? { study: true } : {}), ...(images.length ? { images: images.map(i => path.join(p.data, i)) } : {}) });
   }
   if (due.length) writeJson(p.questions, qs);
-  if (bells.length) ring(bells);
   return made;
 }
 
@@ -465,9 +602,12 @@ export function settleTasks(p, { number = numberAll } = {}) {
     const ok = tasks.filter(t => typeof t?.text === "string" && t.text.trim() && t.text.trim().length <= IDEA_MAX && typeof t.at === "string");
     if (!ok.length) return [];
     const line = (t) => ({ at: t.at, text: t.text.trim(), ...(t.card ? { from: String(t.card) } : t.thread ? { question: String(t.thread) } : {}) });
-    writeJson(p.todo, [...list(p.todo), ...ok.map(line)]);
-    fs.rmSync(tasksFile(p), { force: true });
-    const todo = number(p).todo;
+    // one hold of the queue's lock (T896); a busy one throws before anything is written, so they wait for the next look
+    const todo = withQueueLock(path.dirname(p.todo), () => {
+      writeJson(p.todo, [...list(p.todo), ...ok.map(line)]);
+      fs.rmSync(tasksFile(p), { force: true });
+      return number(p).todo;
+    });
     return ok.map(t => ({ id: todo.findLast(x => x.at === t.at && x.text === t.text.trim())?.id, thread: t.card ? "" : String(t.thread ?? "") })).filter(x => x.id);
   });
   // after the lock is let go: the move takes it again
@@ -496,7 +636,7 @@ export function settleCardAnswers(p, { number = numberAll } = {}) {
     const { ids } = number(p);
     const made = [];
     for (const l of lines) {
-      const id = `Q${(ids.last.Q ?? 0) + 1}`;
+      const id = `Q${nextQ(p, ids)}`;
       writeJson(p.questionAnswers, { ...answersOf(p.questionAnswers), [id]: { at: l.at, text: l.answer.trim() } });
       made.push(addQuestion(p, ids, `Your card ${l.id}: ${String(l.text ?? "").trim() || "(no text)"}`, l.at, [], "", { cardAnswer: l.id }).id);
     }
@@ -510,7 +650,7 @@ export function settleCardAnswers(p, { number = numberAll } = {}) {
  *  `writing` (when it was asked) while a Make an idea turn on it is being written, `writingTask` while a Make a task
  *  turn is (T251); `asking` while the asker waits on the PM's reply to its ask on the thread (T444). */
 export function questionsFor(p, now = Date.now()) {
-  const answers = answersOf(p.questionAnswers);
+  const answers = answersOf(p.questionAnswers), marks = marksOf(p);
   const all = list(p.questions).filter(q => q && typeof q.id === "string" && typeof q.text === "string");
   // the asker asking the PM on a thread (T444): an open ask (no reply yet, under ASK_WAIT_MS) names its thread's first question
   const asking = new Set(p.data ? openAsks(p, now).map(a => a.thread || a.id) : []);
@@ -530,8 +670,9 @@ export function questionsFor(p, now = Date.now()) {
       // its concept drafts (T508)
       const concepts = q.brainstorm && summariesOf(all, q.id).length ? { concepts: conceptsOf(all, answers, q, readSaves(p), now) } : {};
       const picks = picksOf(all, answers, q.id, now);
+      const sides = sideThreads(marks[q.id], answers, now); // its side threads (T869)
       const { picked: _p, ...first } = shown(q); // its used options go out as `picks`
-      return { ...first, ...jobs, ...concepts, ...(thread.length ? { thread } : {}), ...(picks.length ? { picks } : {}), ...(w ? { writing: w.at } : {}), ...(wt ? { writingTask: wt.at } : {}), ...(ws ? { writingStudy: ws.at } : {}), ...(asking.has(q.id) ? { asking: true } : {}) };
+      return { ...first, ...jobs, ...concepts, ...(thread.length ? { thread } : {}), ...(sides.length ? { sides } : {}), ...(picks.length ? { picks } : {}), ...(w ? { writing: w.at } : {}), ...(wt ? { writingTask: wt.at } : {}), ...(ws ? { writingStudy: ws.at } : {}), ...(asking.has(q.id) ? { asking: true } : {}) };
     });
 }
 
@@ -580,9 +721,9 @@ export const REVIEW_ASK = "This is a Fable review, a background job the designer
   + "Read what bears on it first. No Options block, no `Make a task:` line, no `Ask the PM:` line: reply with the review only.";
 
 /** The thread as a review reads it: each question and its answer, with the reviews that came back between them. */
-function reviewText(qs, answers, root, data = "") {
+function reviewText(p, qs, answers, root) {
   const done = reviewsOf(root, answers).filter(r => r.answer);
-  return [threadText(qs, answers, root.id, data), ...done.map(r => `An earlier Fable review (${r.answer.at}):\n${r.answer.text}`)].join("\n\n");
+  return [threadText(p, qs, answers, root.id), ...done.map(r => `An earlier Fable review (${r.answer.at}):\n${r.answer.text}`)].join("\n\n");
 }
 
 /** Why brainstorm `id` can't start a review now, or "": it must be open, have no review running, and have at least
@@ -608,7 +749,7 @@ export function startReview(p, id, at = new Date().toISOString()) {
   const had = Array.isArray(root.reviews) ? root.reviews : [];
   const review = { id: `${root.id}-R${had.length + 1}`, at, cap: Math.min(JOBS.cap, jobs.left) };
   writeJson(p.questions, qs.map(x => (isRoot(x, root.id) ? { ...x, reviews: [...had, review] } : x)));
-  return { review, job: { id: review.id, thread: root.id, kind: "review", cap: review.cap, text: `${reviewText(qs, answers, root, p.data)}\n\n${REVIEW_ASK}` } };
+  return { review, job: { id: review.id, thread: root.id, kind: "review", cap: review.cap, text: `${reviewText(p, qs, answers, root)}\n\n${REVIEW_ASK}` } };
 }
 
 /**
@@ -660,9 +801,11 @@ export function addSummary(p, ids, id, at = new Date().toISOString()) {
   // the Fable reviews (T507) back since the designer's last turn: the session hasn't seen them
   const since = Date.parse(last.at);
   const fresh = reviewsOf(root, answers).filter(r => r.answer && Date.parse(r.answer.at) > since).map(r => `A Fable review the designer started came back:\n${r.answer.text}`).join("\n\n");
-  const short = `${label}. ${fresh ? `${fresh}\n\n` : ""}${SUMMARY_ASK(root.id, localIso(new Date(at)).slice(0, 10))}`;
-  const ring = `${label}. The thread so far, oldest first:\n\n${reviewText(qs, answers, root, p.data)}\n\n${SUMMARY_ASK(root.id, localIso(new Date(at)).slice(0, 10))}`;
-  return { q: addQuestion(p, ids, label, at, [], "", { makeConcept: root.id }), ring, root, short };
+  const asked = (news) => `${label}. ${fresh ? `${fresh}\n\n` : ""}${news}${SUMMARY_ASK(root.id, localIso(new Date(at)).slice(0, 10))}`;
+  // and what its side threads brought back that it hasn't been given (T869); a fresh session's prompt has them already (`plain`)
+  const short = asked(broughtNews(p, qs, answers, root.id)), plain = asked("");
+  const ring = `${label}. The thread so far, oldest first:\n\n${reviewText(p, qs, answers, root)}\n\n${SUMMARY_ASK(root.id, localIso(new Date(at)).slice(0, 10))}`;
+  return { q: addQuestion(p, ids, label, at, [], "", { makeConcept: root.id }), ring, root, short, plain };
 }
 
 /** A Brainstorm's concept drafts as the board shows them (T508): { id, at, writing?, lost?, draft?: { at, text },

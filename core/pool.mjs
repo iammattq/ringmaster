@@ -23,7 +23,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ANSWERS, BOARD, CONFIG, DATA, INBOX, NAME, NEXT, PROJECT, QUEUE, SCRATCH, STATE, TAKEN, TEAM, needProject, treeAt } from "./paths.mjs";
-import { isMain, openItems, readJson, writeJson } from "./queue-lib.mjs";
+import { QueueBusy, isMain, openItems, readJson, withQueueLock, writeJson } from "./queue-lib.mjs";
 import { askOf, latestLine } from "./board/asks.mjs";
 import { branchCodes, itemCodes } from "./board/origins.mjs";
 import { writeBoardFile } from "./status.mjs";
@@ -252,9 +252,11 @@ export const plainWhy = (w, name = "") => String(w)
  * `team auto`'s card (T561): the queued card its branch's code or its brief's file name names. With no member free, the
  * per-member reasons (plainWhy) become its hold, unless the PM's own hold is on it; when a member is free, a hold this
  * wrote earlier is lifted. A taken card (off the queue) has no hold: its reasons are only printed. Returns
- * { id, held?, cleared?, taken? } or null when the card isn't found on the queue or among the taken.
+ * { id, held?, cleared?, taken? } or null when the card isn't found on the queue or among the taken. Throws QueueBusy,
+ * with nothing written, when the queue's lock can't be had (T896).
  */
-export function poolHold(branch, brief, why, { next = NEXT, taken = readJson(TAKEN, []), size = poolSize(poolSource(), () => {}) } = {}) {
+export const poolHold = (branch, brief, why, opts = {}) => withQueueLock(path.dirname(opts.next ?? NEXT), () => setPoolHold(branch, brief, why, opts));
+function setPoolHold(branch, brief, why, { next = NEXT, taken = readJson(TAKEN, []), size = poolSize(poolSource(), () => {}) } = {}) {
   const fromBrief = /^([A-Z]{1,4}\d+[a-z]?)\b/.exec(path.basename(String(brief ?? "")))?.[1];
   const codes = [...branchCodes(branch), ...(fromBrief ? [fromBrief] : [])];
   const list = readJson(next, []);
@@ -494,7 +496,14 @@ if (isMain(import.meta.url)) {
     // `team auto` names its card (T561): --card <branch> <brief>
     const ci = a.indexOf("--card"), card = ci >= 0 ? { branch: a[ci + 1], brief: a[ci + 2] } : null;
     const r = pick({ size, dry });
-    const h = card && !dry ? poolHold(card.branch, card.brief, r.name ? null : r.reasons, { size }) : null;
+    let h = null;
+    // a busy queue (T896) never costs the start its member: the card's hold stays as it was, said
+    try { if (card && !dry) h = poolHold(card.branch, card.brief, r.name ? null : r.reasons, { size }); }
+    catch (e) {
+      if (!(e instanceof QueueBusy)) throw e;
+      h = { busy: true };
+      console.error(`The queue is busy: ${card.branch}'s card keeps its hold as it was${r.name ? ` (ringmaster next unhold <id> lifts it)` : ""}.`);
+    }
     if (!r.name) {
       // T597: a card found neither queued nor taken (its branch's codes and brief name no card) is said too, so the
       // reasons aren't silently on no card

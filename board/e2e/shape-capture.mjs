@@ -61,8 +61,8 @@ const WIPE = 1500;
 // the view's control: the switch (above the pills on the phone, under Your work on the desktop, T634), and Metrics in
 // the desktop's bar (the bar's tabs before T634)
 const viewControl = (p, v) => {
-  const name = v === 'idea' ? 'Knowledge and Ideas' : v === 'metrics' ? 'Metrics' : 'Build and Deploy';
-  return p.locator(`[role="tablist"][aria-label="Board"] [role="tab"], [data-view-switch] [role="tab"], [data-metrics-tab]`).filter({ hasText: new RegExp(`^${name}$`) }).first();
+  const name = v === 'idea' ? '(Knowledge and )?Ideas' : v === 'metrics' ? 'Metrics' : 'Build and Deploy';
+  return p.locator(`[role="tablist"][aria-label="Board"] [role="tab"], [data-view-switch] [role="tab"], [data-top-tabs] [role="tab"], [data-metrics-tab]`).filter({ hasText: new RegExp(`^${name}$`) }).first();
 };
 const bView = v => async p => {
   const on = await p.getAttribute('[data-shape]', 'data-view');
@@ -231,10 +231,8 @@ export const FRAMES = [
   state('chat-done-dropped', bChat('Q908')),
   state('chat-none', bView('idea'), 'ideas-empty'),
   state('chat-park-drop', then(bPark('Q925'), async p => { await p.locator('[data-park-dialog]').getByText('No (Done, dropped)').click(); await p.fill('[data-park-dialog] input[type="text"], [data-park-why]', 'too fiddly to tune'); })),
-  // T541 (D-T541homes2): what the old board did, now in the idea's chat. (a) Use as conclusion under a response, and Park's
-  // Decided (Done) with the conclusion prefilled; (b) a study's bar, open and decided, Needs work's box; (c) Drop on a
-  // Parked idea's bar, opening Park's No alone
-  state('homes-a-conclusion', then(bChat('Q925'), async p => { await p.locator('[data-pick-mark]').first().scrollIntoViewIfNeeded(); })),
+  // T541 (D-T541homes2): what the old board did, now in the idea's chat. (a) Park's Decided
+  // (Done) with the conclusion prefilled; (b) a study's bar, open and decided, Needs work's box; (c) Drop on a Parked idea's bar, opening Park's No alone
   state('homes-a-decided', then(bPark('Q925'), async p => { await p.locator('[data-park-dialog]').getByText('Decided (Done)').click(); await pause(400); })),
   state('homes-b-study-open', bChat('study:wire-colours')),
   state('homes-b-study-needs-work', then(bChat('study:wire-colours'), async p => { await p.click('[data-study-outcome="needs-work"]'); await p.locator('[data-study-box] textarea').fill('Palette C too, and B a shade warmer'); })),

@@ -146,3 +146,35 @@ body {
 .rm-market-tab .count.you { color:var(--rm-amber) }
 /* the phone's switch: under 380 px In-market's tab doesn't fit beside Kanban | Flow; the menu's row opens the view there, which has no Kanban | Flow, so its tab shows then */
 @media (max-width:379px) { .rm-switch [role='tab'][aria-selected='false']:has(.rm-market-tab) { display:none } }
+
+/* Knowledge (T871, Knowledge.tsx, DocView.tsx): the documents, and on the desktop the open one beside them, both as tall as
+   the Ideas view's panes (--rm-pane-h, shape/shell.css). The text is 42rem at most, about 75 characters a line. */
+.rm-docs { display:grid; grid-template-columns:clamp(15rem,26vw,20rem) minmax(0,1fr); gap:var(--spacing-sm) }
+.rm-docs-list { display:flex; flex-direction:column; gap:var(--spacing-2xs); margin:0; padding:0; list-style:none }
+.rm-doc:not([data-phone]) { display:flex; flex-direction:column; min-width:0; height:var(--rm-pane-h); overflow:hidden; border-radius:calc(var(--radius-lg) + 0.25rem); background:var(--rm-card); box-shadow:var(--rm-edge) }
+.rm-doc:not([data-phone]) .rm-doc-head { flex:none; padding:var(--spacing-xs) var(--spacing-sm) var(--spacing-xs) var(--spacing-lg); border-bottom:1px solid var(--color-border-subtle) }
+.rm-doc:not([data-phone]) .rm-doc-body { display:grid; flex:1 1 0; min-height:0; grid-template-columns:minmax(0,1fr) }
+.rm-doc:not([data-phone]) .rm-doc-body[data-wide] { grid-template-columns:minmax(0,calc(42rem + 2*var(--spacing-lg))) 15rem }
+.rm-doc:not([data-phone]) .rm-doc-page { min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; padding:var(--spacing-md) var(--spacing-lg) var(--spacing-xl) }
+.rm-doc-page:focus-visible { outline:2px solid var(--color-border-focus); outline-offset:-2px }
+.rm-doc:not([data-phone]) .rm-doc-contents { display:flex; flex-direction:column; gap:var(--spacing-2xs); min-height:0; overflow-y:auto; padding:var(--spacing-md) var(--spacing-sm) var(--spacing-xl) }
+/* the phone: the page scrolls, and the reader's head stays under the board's bar */
+.rm-doc[data-phone] .rm-doc-head { position:sticky; top:calc(var(--rm-top) + var(--rm-bar)); z-index:20; margin-inline:calc(-1*var(--spacing-sm)); padding:0 var(--spacing-sm) var(--spacing-2xs); border-bottom:1px solid var(--color-border-subtle); background:var(--color-surface-canvas) }
+.rm-doc[data-phone] .rm-doc-body { padding-block:var(--spacing-sm) }
+.rm-doc-text { display:flex; flex-direction:column; gap:var(--spacing-2xs); max-width:42rem; overflow-wrap:anywhere }
+/* the phone's page can't be selected; a document's words can, as a chat's can */
+.rm-doc-text { -webkit-user-select:text; user-select:text; -webkit-touch-callout:default }
+.rm-doc-text p { margin:0 }
+.rm-doc-text .type-body { font-size:0.9375rem; line-height:1.6 }
+.rm-doc[data-phone] .rm-doc-text .type-body { font-size:1rem; line-height:1.5 }
+.rm-doc-section { display:flex; flex-direction:column; gap:var(--spacing-sm); margin-top:var(--spacing-xl) }
+.rm-doc h2, .rm-doc-section h3, .rm-docs-about { margin:0; font-size:1.125rem; line-height:1.5; font-weight:500; outline:none }
+.rm-docs-about { font-size:1.25rem }
+.rm-doc-section h3 + .md { margin-top:calc(var(--spacing-3xs) - var(--spacing-sm)) }
+.rm-doc-section ul { display:flex; flex-direction:column; gap:var(--spacing-sm); margin:0; padding:0; list-style:none }
+.rm-doc-section li { display:flex; flex-direction:column; gap:var(--spacing-3xs) }
+/* a thumb's height for the reader's own controls, which are drawn smaller */
+.rm-doc[data-phone] .rm-doc-head > :first-child { min-height:44px }
+.rm-doc[data-phone] :is([data-doc-back], [data-doc-tabs] [role='tab']) { position:relative }
+.rm-doc[data-phone] [data-doc-back]::after { content:''; position:absolute; inset:-4px }
+.rm-doc[data-phone] [data-doc-tabs] [role='tab']::after { content:''; position:absolute; inset:-4px 0 -12px }

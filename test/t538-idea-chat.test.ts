@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // T538: the idea's chat as a pane (board/src/ly1/shape/IdeaChat.tsx): the thread with the idea's events placed by
 // time, nothing said twice (a review that is back and a saved concept are their event), a draft kept for each idea,
-// Park's one button and its required reason, read-only Parked and Done ideas, the follow-from-the-bottom rule, Start a
-// job's rows, and the + window's tabs under the switch. The scroll, the phone's pinned composer and the pictures run in
+// Park's one button and its required reason, read-only Parked and Done ideas, the follow-from-the-bottom rule, the …
+// menu's review row, and the + window's tabs under the switch. The scroll, the phone's pinned composer and the pictures run in
 // a real browser: board/e2e/shape-capture.mjs, on the PC.
 import { act, createElement, useState } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { draftKey } from "../core/board/reload.mjs";
 import { ShapeContext, type ShapeValue, type Started } from "../board/src/ly1/shape/context";
 import { ANSWERER, answererOf, chatLines, draftId, IdeaChat, landingTop, madeBy, paneMessages, restLine } from "../board/src/ly1/shape/IdeaChat";
-import { parkButton, parkFailure, parkRefusal, REASON_MAX } from "../board/src/ly1/shape/ParkDialog";
+import { ParkDialog, parkButton, parkFailure, parkRefusal, REASON_MAX } from "../board/src/ly1/shape/ParkDialog";
 import { atNewest, follows, waitingFor, type Message } from "../board/src/ly1/QuestionThread";
 import { jobRows } from "../board/src/ly1/QuestionActions";
 import { TABS, tabOf } from "../board/src/ly1/AddMenu";
@@ -38,6 +38,8 @@ const Host = ({ v }: { v: ShapeValue }) => {
   return createElement(ShapeContext.Provider, { value: { ...v, started, setStarted } }, createElement(IdeaChat));
 };
 const draw = (v: ShapeValue) => act(async () => root.render(createElement(Host, { v })));
+/** Park's dialog, open: nothing on the page opens its Later and Decided since T868 (they're asked for); a study's Drop does its No */
+const drawPark = (v: ShapeValue) => act(async () => root.render(createElement(ShapeContext.Provider, { value: v }, createElement(ParkDialog, { idea: v.idea!, open: true, onClose: () => {} }))));
 // the phone's composer is a portal on the body: look in the whole page
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel);
 const box = () => $("[data-chat-composer] textarea") as HTMLTextAreaElement | null;
@@ -148,25 +150,20 @@ describe("the follow rule", () => {
 });
 
 describe("the composer", () => {
-  it("an Active idea: Respond…, then Start a job, Summarize to doc, Make a task, in that order; Park in the head", async () => {
+  it("an Active idea: Respond… and nothing under it; This idea and … in the head (T868)", async () => {
     await draw(value(chat, "Q925"));
     expect($("[data-pane=chat]")!.getAttribute("data-chat")).toBe("active");
     expect($("[data-chat-label]")!.textContent).toBe("Feature · Q925");
     expect($("[data-chat-title]")!.textContent).toBe("Is the fade rule sound?");
     expect(box()!.placeholder).toBe("Respond…");
     expect(box()!.disabled).toBe(false);
-    expect([...$("[data-chat-tools]")!.querySelectorAll("button")].map(b => b.textContent)).toEqual(["Start a job", "Summarize to doc", "Make a task"]);
-    expect($("[data-park]")!.textContent).toBe("Park");
-    await act(async () => { [...$("[data-chat-tools]")!.querySelectorAll("button")].at(-1)!.click(); });
-    expect(calls.at(-1)).toEqual(["makeTask", "Q925", "Q1200"]);
-    await act(async () => { $("[data-summarize]")!.click(); });
-    expect(calls.at(-1)).toEqual(["summarize", "Q925"]);
+    expect([...$("[data-chat-head]")!.querySelectorAll("button")].map(b => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["This idea", "More"]);
   });
-  it("waiting on the first answer: the box is off and there are no tools yet", async () => {
+  it("waiting on the first answer: the box is off and there is no … menu yet", async () => {
     await draw(value(chat, "Q930"));
     expect(box()!.disabled).toBe(true);
     expect(box()!.placeholder).toBe("Waiting for Opus…");
-    expect($("[data-chat-tools]")).toBeNull();
+    expect($("[data-chat-more]")).toBeNull();
   });
   it.each([
     [{ agent: "codex", model: "gpt-6.3-astra", effort: "high" }, "Codex · Astra 6.3"],
@@ -180,7 +177,7 @@ describe("the composer", () => {
     q.thread = [{ id: "Q931", at: q.at, text: "More?" }];
     await draw(value(state, "Q930"));
     const replies = [...host.querySelectorAll('[data-message="pm"]')];
-    expect(replies.map(el => el.querySelector("p > span")?.textContent)).toEqual([label, label]);
+    expect(replies[0].querySelector("article .type-caption > span")!.textContent).toBe(label);
     expect(replies[1].textContent).toContain(`Waiting for ${label}…`);
     expect(box()!.placeholder).toBe(`Waiting for ${label}…`);
   });
@@ -222,7 +219,7 @@ describe("New, and no idea picked", () => {
     expect($("[data-pane=chat]")!.getAttribute("data-chat")).toBe("new");
     expect($("[data-chat-empty]")!.textContent).toBe("Start anywhere. One line is enough.");
     expect(box()!.placeholder).toBe("What’s on your mind?");
-    expect($("[data-chat-tools]")).toBeNull();
+    expect($("[data-chat-more]")).toBeNull();
     expect($("[data-park]")).toBeNull();
   });
   it("its first message starts the idea and shows as sent, waiting on its answer", async () => {
@@ -243,20 +240,19 @@ describe("New, and no idea picked", () => {
 
 describe("Parked and Done", () => {
   it("what stands over a Parked idea's composer, and in a Done one's place", () => {
-    expect(restLine(ideaOf(chat, "Q910"))).toEqual({ text: "Parked: waits for netcode", drop: true, pickUp: true });
+    expect(restLine(ideaOf(chat, "Q910"))).toEqual({ text: "Parked: waits for netcode", pickUp: true });
     expect(restLine(ideaOf(chat, "Q909"))).toEqual({ text: "Shipped in v0.35.0" });
     expect(restLine(ideaOf(chat, "Q908"))).toEqual({ text: "Dropped: too slow to read" });
     expect(restLine(ideaOf(chat, "Q925"))).toBeNull();
     expect(restLine({ ...ideaOf(chat, "Q910"), from: "study" })).toEqual({ text: "Parked: waits for netcode" });
   });
-  it("a Parked idea: its thread, its composer under Drop and Pick up (T858), no tools and no Park; Pick up brings its shelved cards back", async () => {
+  it("a Parked idea: its thread, its composer under Pick up (T858; no Drop, T868), no … menu; Pick up brings its shelved cards back", async () => {
     await draw(value(chat, "Q910"));
     expect($("[data-pane=chat]")!.getAttribute("data-chat")).toBe("parked");
     expect(document.querySelectorAll("[data-message]").length).toBe(4);
     expect(box()).not.toBeNull();
-    expect($("[data-start-job]")).toBeNull();
-    expect($("[data-park]")).toBeNull();
-    expect($("[data-chat-rest]")!.textContent).toBe("Parked: waits for netcodeDropPick up");
+    expect($("[data-chat-more]")).toBeNull();
+    expect($("[data-chat-rest]")!.textContent).toBe("Parked: waits for netcodePick up");
     await act(async () => { $("[data-pick-up]")!.click(); });
     expect(calls.at(-1)).toEqual(["pickUpIdea", "Q910", ["T530"]]);
   });
@@ -329,26 +325,33 @@ describe("review 1", () => {
       expect($("[data-concept-edit-toggle]")).not.toBeNull();
     }
   });
-  it("Summarize to doc while it writes: the thinking mark and one short word, so the row fits", async () => {
+  it("Summarize to doc while it writes: its row in the … menu says so, off", async () => {
     const q = (chat as Any).questions.find((x: Any) => x.concepts?.some((c: Any) => c.writing));
     await draw(value(chat, q.id));
+    await act(async () => { $("[data-chat-more]")!.click(); });
     expect($("[data-summarize=writing]")!.textContent).toBe("Summarizing…");
+    expect(($("[data-summarize]") as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
-describe("Start a job's rows", () => {
-  it("the review with its cap, then a study", () => {
-    expect(jobRows(qOf(chat, "Q925")).map(r => [r.value, r.label, !!r.disabled])).toEqual([["review", "Fable review · cap $4", false], ["study", "A study", false]]);
+describe("the … menu's review row", () => {
+  it("the review with its cap, alone (T868: a study is one of the agent's options)", () => {
+    expect(jobRows(qOf(chat, "Q925")).map(r => [r.value, r.label, !!r.disabled])).toEqual([["review", "Fable review · cap $4", false]]);
   });
   it("a review running: its row says so, off", () => {
     expect(jobRows(qOf(chat, "Q926"))[0]).toEqual({ value: "review", label: "Fable review running", disabled: true });
   });
-  it("the idea's job money spent: Raise the limit…, which asks first", () => {
+  it("the idea's job money spent: Raise the limit…, which asks first", async () => {
     const [raise] = jobRows(qOf(chat, "Q924"));
     expect(raise).toMatchObject({ value: "raise", label: "Raise the limit…", asks: { line: "$9.52 of this feature’s $10 for jobs is spent. Raise the limit to $20?", go: "Raise to $20" } });
-  });
-  it("a study is off while the thread waits on its answer", () => {
-    expect(jobRows(qOf(chat, "Q930"))[1]).toMatchObject({ value: "study", disabled: true });
+    await draw(value(chat, "Q924"));
+    calls.length = 0;
+    await act(async () => { $("[data-chat-more]")!.click(); });
+    await act(async () => { $("[data-job=raise]")!.click(); });
+    expect(calls).toEqual([]);
+    expect($("[data-chat-raise] p")!.textContent).toBe(raise.asks!.line);
+    await act(async () => { $("[data-chat-raise] button")!.click(); });
+    expect(calls).toEqual([["raiseJobs", "Q924"]]);
   });
 });
 
@@ -377,7 +380,7 @@ describe("T558: the review's minors", () => {
       expect(boxes).toHaveLength(0); // no thread yet: nothing to follow
       await type(box()!, "Mirrors could split a beam");
       await enter();
-      expect($("[data-chat-scroll] [role=list], [data-chat-scroll] [role=listitem]")).not.toBeNull();
+      expect($("[data-chat-scroll] [role=log] article")).not.toBeNull();
       expect(boxes).toEqual([$("[data-chat-scroll]")]);
     } finally { HTMLElement.prototype.addEventListener = add; }
   });
@@ -465,8 +468,7 @@ describe("T558: the review's minors", () => {
     } finally { (globalThis as Any).ResizeObserver = was; document.body.append(host); wrap.remove(); }
   });
   it("Park's No is a drop: its words say so and there is no Summarize to doc; Later keeps it, ticked", async () => {
-    await draw(value(chat, "Q925"));
-    await act(async () => { $("[data-park]")!.click(); });
+    await drawPark(value(chat, "Q925"));
     const tick = () => document.querySelector<HTMLInputElement>("input#park-summarize-Q925");
     expect(tick()?.checked).toBe(true);
     const no = [...document.querySelectorAll<HTMLElement>("[data-park-dialog] [role=radio]")].find(b => b.textContent === "No (Done, dropped)")!;

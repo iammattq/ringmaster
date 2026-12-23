@@ -4,6 +4,7 @@
 import { actionOf, letterOf, parseOptions, pickedIn, settles } from '../../core/board/options.mjs';
 import { releasingWords } from '../../core/board/release-words.mjs';
 import { doneWord, parkRefusal } from '../../core/board/park-rule.mjs';
+import { keepLine, unkeepLine } from '../../core/board/idea-extras.mjs';
 /** The turn at which an Ask thread becomes a brainstorm (T406 step 3): as core/board/questions.mjs BRAINSTORM_TURN. */
 export const BRAINSTORM_TURN = 3;
 /** A thread's last question (T105): its last response, or the question itself. */
@@ -412,6 +413,14 @@ export function apply(state, a, now = new Date().toISOString()) {
       const shelved = [...(i.shelved ?? []), ...queued.map(t => ({ id: t.id, text: t.text }))];
       s.ideas = s.ideas.map(x => (x !== i ? x : { ...rest, state: a.how === 'no' ? 'done' : 'parked', ...(a.how === 'no' ? { dropped: true } : {}), reason, at: now, ...(shelved.length ? { shelved } : {}),
         events: [...i.events, { at: now, text: `${a.how === 'no' ? 'Dropped' : 'Parked'}: ${reason}` }] }));
+      break;
+    }
+    case 'idea-keep': case 'idea-unkeep': {
+      const i = (s.ideas ?? []).find(x => x.id === a.id), q = (s.questions ?? []).find(x => x.id === a.id);
+      if (!i || !q) return { error: `no idea ${a.id} on this board` };
+      const r = a.kind === 'idea-keep' ? keepLine({ kept: i.kept }, [q, ...(q.thread ?? [])], a, now) : unkeepLine({ kept: i.kept }, a.line);
+      if (r.error) return { error: r.error };
+      if (r.mark.kept) i.kept = r.mark.kept; else delete i.kept;
       break;
     }
     case 'idea-pickup': {

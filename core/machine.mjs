@@ -9,6 +9,8 @@
 //   (core/open-window --tmux; the board's Watch shows it); "windows" opens a terminal window per member, as before. With
 //   no tmux installed, members open in windows whatever it says (`ringmaster doctor` offers to install tmux). On a Mac
 //   `ringmaster setup` asks which once and writes it (T393), then checks only that one's tool: tmux or Ghostty.
+//   `mac` (T776): the SSH host of the Mac that runs `ringmaster heavy --on mac --kind ios`: an alias or a user@host, whose
+//   user is the one the builds run as (macHost; RINGMASTER_MAC overrides).
 //
 //   node core/machine.mjs get <key>              print a value ("" if unset)
 //   node core/machine.mjs set-default <key> <v>  set a value unless it is set already
@@ -26,6 +28,10 @@ export const set = (key, value) => writeJson(MACHINE_FILE, { ...read(), [key]: v
 /** How members run (T289): "windows" only when the config says so, else "hidden". */
 // MACHINE_MEMBER_WINDOWS overrides the machine's (the test config sets "windows": the older tests are of windows)
 export const memberWindows = (m = read()) => ((process.env.MACHINE_MEMBER_WINDOWS || m.memberWindows) === "windows" ? "windows" : "hidden");
+/** The only user iOS builds run as on the Mac (T776): an account with nothing of the designer's in it. */
+export const MAC_USER = "builder";
+/** The Mac's SSH host for iOS builds (T776), or "". */
+export const macHost = (m = read()) => process.env.RINGMASTER_MAC ?? m.mac ?? "";
 /** The tmux server a project's hidden members run in, and a member's session on it (tmux turns . and : into _). */
 export const tmuxServer = (project) => `ringmaster-${project}`;
 export const tmuxSession = (project, name) => `${project}-${name}`.replace(/[.:]/g, "_");

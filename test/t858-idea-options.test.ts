@@ -46,7 +46,7 @@ describe("the server", () => {
   const press = (option: string, on = "Q1", id = "Q1") => mod.apply(root, { kind: "idea-option", id, on, option } as Any);
   const say = (text: string, id = "Q1") => mod.apply(root, { kind: "question", text, followUp: id } as Any);
   /** Every data file's text: unchanged means nothing was written. */
-  const files = () => fs.readdirSync(data).sort().map(f => [f, fs.statSync(file(f)).isFile() ? fs.readFileSync(file(f), "utf8") : ""]);
+  const files = () => fs.readdirSync(data).filter(f => f !== ".queue-lock").sort().map(f => [f, fs.statSync(file(f)).isFile() ? fs.readFileSync(file(f), "utf8") : ""]);
 
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "t858-"));
@@ -407,7 +407,7 @@ describe("the page", () => {
     await act(async () => { box()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
   };
 
-  it("Active: each option's row presses it, named for what it does; Park at the top stays", async () => {
+  it("Active: each option's row presses it, named for what it does; no Park at the top (T868)", async () => {
     await draw(idea(), thread());
     for (const [kind, option, verb] of [["park", PARK, "Park it"], ["drop", DROP, "Drop it"], ["decided", DECIDED, "Mark it decided"]]) {
       const row = $(`[data-makes="${kind}"]`)!;
@@ -415,7 +415,7 @@ describe("the page", () => {
       await act(async () => { row.querySelector("button")!.click(); });
       expect(calls.at(-1)).toEqual(["settleIdea", "Q1", "Q1", option]);
     }
-    expect($("[data-park]")).not.toBeNull();
+    expect($("[data-park]")).toBeNull();
   });
   it("a used option says what it did and isn't a button", () => {
     const h = renderToStaticMarkup(createElement(AnswerOptions, { options: [PARK, DROP, DECIDED, PLAIN], respond: () => {}, acts: actsOf(thread() as Any, settleActs(() => {})),
@@ -425,10 +425,10 @@ describe("the page", () => {
     expect(h).not.toMatch(/aria-label="Park it/);
     expect(h).toMatch(/aria-label="Drop it \(option b\)/);
   });
-  it("Parked: the box under its line, Drop and Pick up; a message goes to its thread; its options press; no tools", async () => {
+  it("Parked: the box under its line and Pick up; a message goes to its thread; its options press; no … menu", async () => {
     await draw(idea({ state: "parked", reason: "later" }), thread());
-    expect($("[data-chat-rest]")!.textContent).toBe("Parked: laterDropPick up");
-    expect($("[data-start-job]")).toBeNull();
+    expect($("[data-chat-rest]")!.textContent).toBe("Parked: laterPick up");
+    expect($("[data-chat-more]")).toBeNull();
     for (const kind of ["drop", "decided"]) expect($(`[data-makes="${kind}"]`), kind).not.toBeNull();
     // parked already: its Park is a plain reply, never a press the server refuses
     expect($('[data-makes="park"]')).toBeNull();
@@ -439,7 +439,7 @@ describe("the page", () => {
   });
   it("a question made into a card: the box, and no Make it would be refused", async () => {
     await draw(idea({ from: "question", cards: ["T5"] }), thread({ brainstorm: undefined, archived: at, task: "T5" }));
-    expect($("[data-start-job]")).toBeNull();
+    expect($("[data-chat-more]")).toBeNull();
     await send("and then?");
     expect(calls.find(c => c[0] === "respond")).toEqual(["respond", "Q1", "and then?"]);
   });

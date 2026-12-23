@@ -6,16 +6,27 @@
 //      Queued line never gets a number a question has (T214)
 //   F  the done lines, by their text, oldest first (as the panel does)
 // A T number two lines share (two writers numbering in the same moment) stays with the first; the other gets a new one.
-import { readJson, writeJson } from "../queue-lib.mjs";
+import path from "node:path";
+import { QueueBusy, readJson, withQueueLock, writeJson } from "../queue-lib.mjs";
 import { readBoard } from "./normalize.mjs";
 
 const fresh = () => ({ last: { T: 0, Q: 0, F: 0 }, queued: {}, done: {} });
 
 /**
  * Numbers every card without one; writes only the files that changed. Returns { ids, todo, next }, the lists as numbered.
- * With `write: false` (the read-only board) nothing is written: the numbers are worked out for this look only.
+ * With `write: false` (the read-only board) nothing is written: the numbers are worked out for this look only. New
+ * numbers are worked out again and written under the queue's lock (T896); while another holds it too long they are this
+ * look's only too, and the next one writes them.
  */
 export function numberAll(p, { write = true } = {}) {
+  const look = number(p, false);
+  if (!write || !look.changed) return look;
+  try { return withQueueLock(path.dirname(p.next), () => number(p, true)); }
+  // (read again: a question asked next writes these counters, and those from before the wait may be seconds old)
+  catch (e) { if (e instanceof QueueBusy) return number(p, false); throw e; }
+}
+
+function number(p, write) {
   const ids = { ...fresh(), ...readJson(p.ids, {}) };
   ids.last = { ...fresh().last, ...ids.last };
   let changed = false;
@@ -44,5 +55,5 @@ export function numberAll(p, { write = true } = {}) {
   for (const t of queued) if (!ids.queued[t]) { ids.queued[t] = `Q${++ids.last.Q}`; changed = true; }
   for (const t of [...(work.done ?? [])].reverse()) if (!ids.done[t]) { ids.done[t] = `F${++ids.last.F}`; changed = true; }
   if (changed && write) writeJson(p.ids, ids);
-  return { ids, todo: out[0], next: out[1] };
+  return { ids, todo: out[0], next: out[1], changed };
 }
