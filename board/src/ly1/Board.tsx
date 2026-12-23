@@ -55,7 +55,7 @@ import { lastOf } from '../apply.mjs';
 import { PmStrip } from './PmLog';
 import { PmPanel } from './PmPanel';
 import type { FlowPm } from '../flow/PmStop';
-import { elapsed, stoppedCards } from '../flow/model';
+import { elapsed, stations, stoppedCards } from '../flow/model';
 import { RestartConfirm } from './RestartPm';
 import { PmContextBar } from './context';
 import { SilenceActions } from './SilenceActions';
@@ -189,11 +189,23 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const [openAgent, setOpenAgent] = useState<string | null>(null);
   // T836: the card its dialog was opened for, which its member may have left for another
   const [agentCard, setAgentCard] = useState<string | null>(null);
-  const openAgentOn = (who: string, card: string | null = null) => { setAgentCard(card); setOpenAgent(who); };
+  // T828: a member now on other cards has left this one, which opens as its own
+  const movedOn = (who: string, id: string) => { const codes = agents.find(a => a.who === who)?.codes; return !!codes?.length && !codes.includes(id) && !!aloneCard(id); };
+  const openAgentOn = (who: string, card: string | null = null) => {
+    if (card && movedOn(who, card)) return setOpenAlone(card);
+    setAgentCard(card); setOpenAgent(who);
+  };
   // Watch (T289): the hidden member whose screen is open, if any
   const [watching, setWatching] = useState<string | null>(null);
   // Watch on a card (T570): its member's screen while it works on it, else its story
   const [watchingCard, setWatchingCard] = useState<string | null>(null);
+  // T828: a card being built or in review that no member here carries (its member has left, or is on another card): its own small dialog
+  const [openAlone, setOpenAlone] = useState<string | null>(null);
+  const [shownAlone, setShownAlone] = useState<{ id: string; text: string } | null>(null);
+  const aloneCard = (id: string | null) => [...(state.inReview ?? []), ...(state.progress?.started ?? [])].find(c => c.id === id) ?? null;
+  const aloneOpen = aloneCard(openAlone);
+  if (aloneOpen && aloneOpen !== shownAlone) setShownAlone(aloneOpen);
+  const aloneHeld = heldOpen(openAlone, aloneOpen, shownAlone, c => c.id);
   // the dialog keeps the last agent it showed while it closes (by name: agentOf makes a new object every render)
   const [shownWho, setShownWho] = useState<string | null>(null);
   if (openAgent && openAgent !== shownWho) setShownWho(openAgent);
@@ -467,6 +479,18 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       </CardChat>
     </StatusCardDialog>
   );
+  // T828: the member dialog's header, stopped box and chat, for a card with no member to show
+  const aloneStop = shownAlone && stations(state).flatMap(s => s.cards).find(c => c.id === shownAlone.id && c.reason);
+  const aloneDialog = shownAlone && (
+    <StatusCardDialog id={'card-' + shownAlone.id + plainId} open={aloneHeld.open} onClose={() => setOpenAlone(null)} number={shownAlone.id}
+      kind={{ label: aloneStop ? <StatusLabel status="blocked">Stopped</StatusLabel> : <StatusLabel status="idle">{state.inReview?.some(c => c.id === shownAlone.id) ? 'In review' : 'Started'}</StatusLabel> }}
+      title={shownAlone.text} markers={[cardIdeaMarker(state, [shownAlone.id]), ...categoryMarker(shownAlone.id)]}>
+      <CardChat key={'chat-' + shownAlone.id} ids={[shownAlone.id]} chats={chats} act={cardAct} narrow={narrow}
+        footer={aloneHeld.gone && <div data-dialog-actions><GoneNote why="This card has left In progress and In review." /></div>}>
+        {aloneStop && <StoppedBox id={aloneStop.id} reason={aloneStop.reason!} ago={elapsed(aloneStop.age)} />}
+      </CardChat>
+    </StatusCardDialog>
+  );
   // T292: an alarm that clears while open: the dialog keeps it and says it cleared
   const lastAlarm = useRef<{ key: string; alarm: Run } | null>(null);
   const alarmNow = work.find(w => w.key === shownAlarmKey)?.alarm;
@@ -614,22 +638,24 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   if (openDone && openDone !== shownDone) setShownDone(openDone);
   const shownDoneLine = state.completed.lines.find(l => l.stats && lineKey(l) === shownDone);
   const doneDialog = shownDoneLine ? <DoneLineDialog plain={plain} line={shownDoneLine} open={openDone === shownDone} onClose={() => setOpenDone(null)} chat={{ chats, act: cardAct, narrow }} markers={[cardIdeaMarker(state, [shownDoneLine.stats?.id, shownDoneLine.id])]} /> : null;
-  // a card, wherever it is: queued (its ticket), in progress (its member), an idea still a note, done (its done line)
+  // a card, wherever it is: queued (its ticket), in progress (its member), an idea still a note, done (its done line),
+  // its own small dialog when its member has left (T828)
   const cardAt = (id: string): { key: string; go: () => void } | undefined => {
     if (m.queued.some(t => t.id === id)) return { key: 'ticket-' + id, go: () => setOpenTicket(id) };
     const who = state.progress?.stages?.[id]?.who;
-    if (who && m.working.some(p => tag(p) === who)) return { key: 'agent-' + who, go: () => openAgentOn(who, id) };
+    if (who && m.working.some(p => tag(p) === who) && !movedOn(who, id)) return { key: 'agent-' + who, go: () => openAgentOn(who, id) };
     if (m.todo.some(t => t.id === id)) return { key: 'note-' + id, go: () => setOpenNote(id) };
     const l = doneLine(id);
-    return l ? { key: lineKey(l), go: () => setOpenDone(lineKey(l)) } : undefined;
+    if (l) return { key: lineKey(l), go: () => setOpenDone(lineKey(l)) };
+    return aloneCard(id) ? { key: 'card-' + id, go: () => setOpenAlone(id) } : undefined;
   };
   // one of Your work's items, by its own id or as half of a pair
   const slotOf = (id: string) => m.slots.find(s => s.id === id || (s.kind === 'pair' && (s.look.id === id || s.decide.id === id)));
   // once its dialog has closed (and gone), the next open is the board's own again
-  const anyOpen = !!(openDoc || openDone || openTicket || openAgent || openNote);
+  const anyOpen = !!(openDoc || openDone || openTicket || openAgent || openAlone || openNote);
   useEffect(() => { if (!plain || anyOpen) return; const t = window.setTimeout(() => setPlain(false), 500); return () => window.clearTimeout(t); }, [plain, anyOpen]);
   const trackOpen: TrackOpen = {
-    opened: plain ? null : openDoc ? (openDoc.kind === 'review' ? reviewKey(openDoc.id) : conceptKey(openDoc.id)) : openDone ?? (openTicket ? 'ticket-' + openTicket : openAgent ? 'agent-' + openAgent : openNote ? 'note-' + openNote : null),
+    opened: plain ? null : openDoc ? (openDoc.kind === 'review' ? reviewKey(openDoc.id) : conceptKey(openDoc.id)) : openDone ?? (openTicket ? 'ticket-' + openTicket : openAgent ? 'agent-' + openAgent : openAlone ? 'card-' + openAlone : openNote ? 'note-' + openNote : null),
     // a look or a decide grows from its card in Your work, the release from its own: no key
     keyOf: t => (t.kind === 'review' ? (reviewOf(t.id) ? reviewKey(t.id) : undefined) : t.kind === 'concept' ? conceptKey(t.id) : t.kind === 'card' ? cardAt(t.id)?.key : undefined),
     opens: t => (t.kind === 'review' ? !!reviewOf(t.id) : t.kind === 'card' ? !!cardAt(t.id) : t.kind === 'look' || t.kind === 'decide' ? !!slotOf(t.id)
@@ -645,7 +671,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   );
   const pmStrip = pmStripOf(false);
   const pmStop: FlowPm = { vitals: pm, open: pmOpen, onToggle: () => setPmOpen(o => !o), onClose: () => setPmOpen(false), stop: pmStopRef };
-  const overlays = <>{g('dialog', m.dialog, true)}{g('Review or concept', docDialog, true)}{g('Done card', doneDialog, true)}<NotOnMetrics>{g('Add', addMenu, true)}</NotOnMetrics><Asked to={askedFor} done={() => setAsked(null)} />{g('Answer', answerDialog, true)}{g('Feature', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('PM', <PmPanel open={pmOpen} onClose={() => setPmOpen(false)} narrow={narrow} opener={pmStopRef}>{pmStripOf(true)}</PmPanel>, true)}{g('Watch', <WatchPanel member={watching} card={watchingCard} state={state} onClose={() => { setWatching(null); setWatchingCard(null); }} />, true)}{DEBUG && <DebugOverlay />}{narrow && <StripDebug />}</>;
+  const overlays = <>{g('dialog', m.dialog, true)}{g('Review or concept', docDialog, true)}{g('Done card', doneDialog, true)}<NotOnMetrics>{g('Add', addMenu, true)}</NotOnMetrics><Asked to={askedFor} done={() => setAsked(null)} />{g('Answer', answerDialog, true)}{g('Feature', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Card', aloneDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('PM', <PmPanel open={pmOpen} onClose={() => setPmOpen(false)} narrow={narrow} opener={pmStopRef}>{pmStripOf(true)}</PmPanel>, true)}{g('Watch', <WatchPanel member={watching} card={watchingCard} state={state} onClose={() => { setWatching(null); setWatchingCard(null); }} />, true)}{DEBUG && <DebugOverlay />}{narrow && <StripDebug />}</>;
   // In progress's head carries the exceptions' marks, so they're seen from any column
   const marks = (waitingCount || blockedCount) ? <span className="marks" role="img" aria-label={`${waitingCount} waiting on you, ${blockedCount} blocked`}>{waitingCount > 0 && <StatusIcon status="you" decorative />}{blockedCount > 0 && <StatusIcon status="blocked" decorative />}</span> : null;
 

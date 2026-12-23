@@ -1,6 +1,5 @@
 // T827: a tap or a click on any card on a Flow lane opens that card, on the whole map (a small car) and zoomed in (a
-// chip), up to 16 px off its middle: its dialog, or its preview pinned where its member has finished and the board has no
-// dialog for it. On the empty line it opens the station's details; a drag that sets out from a card pans and opens nothing.
+// chip), up to 16 px off its middle: its face held open, and a press on that opens its details (T828). On the empty line it opens the station's details; a drag that sets out from a card pans and opens nothing.
 // Chromium and WebKit, 390×844 by touch and 1440×900 by mouse, a page for each scale, all at once. Playwright can't move a
 // finger in WebKit: there the drags are the events Safari sends, made by hand (as T831's check does).
 // Run from board/ after pnpm build, on the PC (t827-pc.sh). `--before` (FIXTURE_DIST: the base's build) only says what each
@@ -20,9 +19,9 @@ const file = `${out}/t827-${only ?? 'all'}-${wide || 'all'}-${tag}.json`;
 const cards = [['building', 'eng1'], ['building', 'eng2'], ['building', 'eng3'], ['review', 'eng5'], ['review', undefined, 'pm'],
   ['review', 'eng6', 'you'], ['checks', 'eng7'], ['checks', 'eng8'], ['landing', 'eng9']];
 const stationOf = { building: 1, review: 2, checks: 3, landing: 4 };
-// as on a real board: some cards' members have finished (T782, T786), and nobody has T783
+// as on a real board: some cards' members have finished (T782, T786), and nobody has T783: their details are a dialog of their own
 const gone = ['T782', 'T783', 'T786'];
-const ids = cards.map(([stage], i) => ({ id: 'T' + (779 + i), station: stationOf[stage] })).map(c => ({ ...c, want: (gone.includes(c.id) ? 'preview ' : 'dialog ') + c.id }));
+const ids = cards.map(([stage], i) => ({ id: 'T' + (779 + i), station: stationOf[stage] })).map(c => ({ ...c, want: 'preview ' + c.id }));
 const names = { 1: 'Building', 2: 'Review', 3: 'PR checks', 4: 'Landing CI' };
 const state = board(cards), at = state.recordedAt;
 for (const [i, [, who]] of cards.entries()) if (who && !gone.includes(ids[i].id) && !state.work.people.some(x => x.who === who))
@@ -205,7 +204,7 @@ async function run(name, engine, width, scale) {
     const to = await see('T783');
     if (phone && cdp) await expect('Review T783 with a wobble', async () => { await touch('touchStart', [to]); await touch('touchMove', [[to[0] + 3, to[1] + 3]]); await touch('touchEnd', []); }, 'preview T783');
     if (!before) {
-      // a pinned preview goes on a second tap, a tap away, a tap on it, Escape (the map stays) and a drag
+      // a pinned preview goes on a second tap, a tap away, a tap on it (its details open), Escape (the map stays) and a drag
       await expect('T783, for a second tap', () => press(to), 'preview T783', true);
       await expect('the second tap', () => press(to), 'nothing');
       await expect('T783, for a tap away', () => press(to), 'preview T783', true);
@@ -214,7 +213,7 @@ async function run(name, engine, width, scale) {
       await expect('a tap away', () => press(away), 'nothing');
       await expect('T783, for a tap on its preview', () => press(to), 'preview T783', true);
       const face = await p.locator('[data-flow-pinned]').boundingBox();
-      await expect('a tap on its preview', () => press([face.x + face.width / 2, face.y + face.height / 2]), 'nothing');
+      await expect('a tap on its preview', () => press([face.x + face.width / 2, face.y + face.height / 2]), 'dialog T783');
       await expect('T783, for Escape', () => press(to), 'preview T783', true);
       await expect('Escape', () => p.keyboard.press('Escape'), 'nothing');
       await expect('T783, for a drag', () => press(to), 'preview T783', true);

@@ -67,7 +67,7 @@ try {
       await ck(`a finished member's card stays, waiting for review (${b8.kind}; ${b8.label})`, async () => [/^B8, eng7:/.test(b8.label ?? '') && b8.kind === 'review' && /Waiting for review/.test(b8.text)]);
       await ck('…no silent, amber or activity text', async () => [!/silent|asked|blocked/i.test(b8.text)]);
       // T127: each running code once; B9, taken with no member, is its own card
-      const b9 = prog.locator('article[data-alone="B9"]');
+      const b9 = prog.locator('[data-alone="B9"]');
       await ck('B9, taken with no member, is In progress\'s own card', async () => [(await b9.count()) === 1 && /Billing export/.test(await b9.innerText())]);
       const idsIn = l => l.locator('[data-id]').evaluateAll(els => els.map(x => x.getAttribute('data-id')));
       const ids = [...await idsIn(queued), ...await idsIn(prog)].filter(x => /^B\d/.test(x));

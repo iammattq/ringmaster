@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { details, dragged, key, look, viewOf } from './flow-lib.mjs';
+import { details, dragged, key, look, openCard, viewOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before');
@@ -379,7 +379,7 @@ try {
           await tip.waitFor({ timeout: 3000 });
           await p.waitForTimeout(400);
           peeked = Date.now();
-          if (phone) await chip.tap(); else await chip.click();
+          await openCard(p, chip, phone);
           await p.locator('[role="dialog"]:not([inert])').first().waitFor({ timeout: 3000 });
           await p.waitForTimeout(1100);
         });

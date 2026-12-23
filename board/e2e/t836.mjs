@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { holderOf } from '../../core/board/holder.mjs';
-import { board, centre, details, show, look } from './flow-lib.mjs';
+import { board, centre, details, look, openCard, show } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), only = process.argv.find(a => a.startsWith('--frames='))?.slice(9).split(',');
@@ -130,9 +130,9 @@ try {
     }
     if (mode === 'dark') await shot('peek');
     await p.mouse.move(5, 5);
-    // a click or tap opens the card, which says why too: on a phone there is no hover
+    // a click or tap and one on its face open the card, which says why too: on a phone there is no hover
     if (!before) {
-      await (phone ? chip.locator('> rect').tap() : chip.locator('> rect').click());
+      await openCard(p, chip.locator('> rect'), phone);
       const card = p.locator('[role="dialog"][aria-modal="true"]');
       await card.waitFor();
       assert.ok((await card.innerText()).includes(words), `${where}: the opened card doesn't say why`);
@@ -151,7 +151,7 @@ try {
         assert.equal(await its.locator('.flow-reason').textContent(), says, `${where}: ${id}'s preview`);
         if (i === 3 && !phone && mode === 'dark') await shot('', 'peek-t785-1440-dark');
         await p.mouse.move(5, 5);
-        await (phone ? face.tap() : face.click());
+        await openCard(p, face, phone);
         await card.waitFor();
         await p.waitForTimeout(500);
         assert.deepEqual(await card.locator('[data-stopped] > p').allTextContents(), [says, `${id} · ${caption.split(' · ')[1]} ago`], `${where}: ${id}'s opened card`);

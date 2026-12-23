@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { board, centre, key, look, show } from './flow-lib.mjs';
+import { board, centre, key, look, openCard, show } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), only = process.argv.find(a => a.startsWith('--frames='))?.slice(9).split(',');
@@ -58,7 +58,9 @@ const drawn = p => p.evaluate(() => {
       return { ...own, arc: true, size: size * m.a, rise: (boxes[0].top - path.getBoundingClientRect().top) / m.a,
         off: Math.max(...ends.map((q, i) => Math.hypot(q.x - (boxes[i].left + boxes[i].right) / 2, q.y - boxes[i].top))) };
     }
-    const off = [[0, from], [size, to]].map(([at, id]) => { const q = path.getPointAtLength(at).matrixTransform(m); let [x, y] = spot(id);
+    // drawn from the card waited on; zoomed in, its second piece is from the held card's own chip
+    const second = path.getAttribute('d').split('M')[2]?.trim().split(/[ ,]/).map(Number);
+    const off = [[second ? new DOMPoint(...second.slice(0, 2)) : path.getPointAtLength(size), from], [path.getPointAtLength(0), to]].map(([at, id]) => { const q = at.matrixTransform(m); let [x, y] = spot(id);
       if (edged && id === from) { const b = edged.getBoundingClientRect(); y = q.y < y ? b.top : b.bottom; } // it leaves its chip's own edge
       return Math.hypot(q.x - x, q.y - y); });
     return { ...own, off: Math.max(...off), size: size * m.a };
@@ -92,16 +94,33 @@ const drawn = p => p.evaluate(() => {
       }
     }
   }
+  // it keeps by the subway line, and behind no card of the lanes but its own
+  const lanes = [...map.querySelectorAll('.rail, .lane, .train > path')].flatMap(e => { const n = e.getTotalLength?.() ?? 0; return Array.from({ length: Math.ceil(n / 4) }, (_, i) => { const q = e.getPointAtLength(i * 4); return [q.x, q.y]; }); });
+  const cars = [...map.querySelectorAll('.lanes .car, .lane-chip .car, .train .car')].filter(e => e.getBoundingClientRect().width).map(e => [e.parentElement.querySelector('[data-chip]')?.dataset.chip, e.getBoundingClientRect()]);
+  const stray = {}, under = new Set();
+  for (const path of map.querySelectorAll('[data-waits]')) {
+    const m = path.getScreenCTM(), size = path.getTotalLength(), [, to] = path.dataset.waits.split(' ');
+    if (map.querySelector(`[data-station="0"] [data-chip="${to}"]`)) continue;
+    let far = 0;
+    for (let at = 0; at <= size; at += 3) {
+      const q = path.getPointAtLength(at), { x, y } = q.matrixTransform(m);
+      if (!items) far = Math.max(far, Math.min(...lanes.map(([lx, ly]) => Math.hypot(q.x - lx, q.y - ly))));
+      for (const [id, b] of cars) if (id !== to && x > b.left && x < b.right && y > b.top && y < b.bottom) under.add(path.dataset.waits + ' behind ' + id);
+    }
+    stray[path.dataset.waits] = Math.round(far);
+  }
   // the mask covers the whole map: one that starts elsewhere cuts lines off at the map's far side
   const whole = gaps.closest('mask'), covers = [whole.x, whole.y, whole.width, whole.height].map(v => v.baseVal.value).join(' ') === map.getAttribute('viewBox');
   const order = [...map.querySelectorAll('[data-station="0"] .chips [data-chip]')].map(e => e.dataset.chip);
   const chips = [...map.querySelectorAll('.ticket[data-chip]')].map(e => ({ id: e.dataset.chip, stroke: paint(e.querySelector('rect'), 'stroke'), label: e.getAttribute('aria-label') }));
   const first = map.querySelector('.flow-waits'), over = [...map.querySelectorAll('.station-label, .ring, .car')].filter(e => first.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_PRECEDING).length;
-  return { items, covers, behind: [...behind], lines, chips, order, crossed: [...crossed], cut, shows: [...new Set(shows)], masked: paint(gaps.closest('.flow-waits').querySelector(':scope > g'), 'mask'), over, stop: paint(first, 'color'), ring: paint(map.querySelector('[data-station="0"] .ring'), 'stroke'), caption: map.querySelector('[data-station="0"] .caption').textContent };
+  return { items, covers, stray, under: [...under], cars: cars.length, behind: [...behind], lines, chips, order, crossed: [...crossed], cut, shows: [...new Set(shows)], masked: paint(gaps.closest('.flow-waits').querySelector(':scope > g'), 'mask'), over, stop: paint(first, 'color'), ring: paint(map.querySelector('[data-station="0"] .ring'), 'stroke'), caption: map.querySelector('[data-station="0"] .caption').textContent };
 });
 
-async function run(width, mode) {
-  const phone = width === 390, where = `${width} ${mode}`;
+/** T846: Review below Building and PR checks far right, so the line from Queued runs through Building's lanes. */
+const PLACES = JSON.stringify([[104,312],[320,152],[264,664],[1464,696],[1464,344],[1000,488],[620,376],[360,488],[104,488]]);
+async function run(width, mode, places) {
+  const phone = width === 390, where = `${width} ${mode}${places ? ' arranged' : ''}`;
   // its own server: the check moves a card
   const server = spawn(process.execPath, ['e2e/fixture-server.mjs'], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, FIXTURE_STATE: file, FIXTURE_NOW: s.recordedAt } });
   try {
@@ -110,6 +129,7 @@ async function run(width, mode) {
     p.setDefaultTimeout(10000);
     p.on('pageerror', e => { console.error(e); process.exitCode = 1; });
     await p.clock.setFixedTime(new Date(s.recordedAt));
+    if (places) await p.addInitScript(places => localStorage.setItem('rm-flow-stations', places), places);
     await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
     await p.goto(url + '/?mode=' + mode + '&tab=project', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
@@ -117,6 +137,15 @@ async function run(width, mode) {
     await show(p, 'Flow');
     await p.waitForSelector('.flow-map .stop');
     await p.waitForTimeout(4000);
+    if (places) {
+      const d = await drawn(p), review = await p.locator('[data-station="2"] .ring').evaluate(e => +e.getAttribute('y') + +e.getAttribute('height') / 2);
+      assert.equal(review, 664, `${where}: Review is at ${review}`);
+      assert.deepEqual(Object.keys(d.stray), LINES.filter(l => l !== 'T820 T819'), `${where}: the lines`);
+      for (const [line, far] of Object.entries(d.stray)) assert.ok(far <= 24, `${where}: ${line} is ${far} units off the subway line`);
+      for (const l of d.lines) if (!l.arc) assert.ok(l.off < 2 && l.size > 20, `${where}: ${l.key} ends ${l.off.toFixed(1)} px from its card`);
+      console.log(where, d.lines.map(l => `${l.key} ${Math.round(l.size)}px`).join(', '), '· off the line', JSON.stringify(d.stray));
+      return await p.close();
+    }
     const shot = frame => { const name = `${frame}-${mode}-${width}`; return (!only || only.includes(name)) && p.screenshot({ path: `${out}/${name}-${tag}.png` }); };
 
     const check = async (zoom, gone) => {
@@ -126,6 +155,9 @@ async function run(width, mode) {
       assert.match(d.masked, /url/);
       assert.ok(d.covers, `${where} ${zoom}: the mask leaves a part of the map out`);
       assert.deepEqual(d.shows, [], `${where} ${zoom}: a line shows on a name`);
+      assert.ok(d.cars >= 4, `${where} ${zoom}: ${d.cars} cards on the lanes`);
+      assert.deepEqual(d.under, [], `${where} ${zoom}: a line runs behind a card it doesn't wait on`);
+      for (const [line, far] of Object.entries(d.stray)) assert.ok(far <= (phone ? 32 : 24), `${where} ${zoom}: ${line} is ${far} units off the subway line`);
       assert.deepEqual(d.behind, [], `${where} ${zoom}: a line runs behind a chip`);
       for (const l of d.lines) {
         assert.equal(!!l.arc, !gone && l.key === 'T820 T819', `${where} ${zoom}: ${l.key}`);
@@ -142,7 +174,7 @@ async function run(width, mode) {
       assert.deepEqual(d.chips.filter(c => c.stroke === d.stop).map(c => c.id).sort(), RED.filter(id => id !== gone), `${where} ${zoom}: the red chips`);
       for (const c of d.chips) assert.equal(/Waits for/.test(c.label), c.id !== gone && RED.includes(c.id), `${where}: ${c.label}`);
       assert.notEqual(d.ring, d.stop, `${where}: Queued is red`);
-      console.log(where, zoom, d.caption, d.lines.map(l => `${l.key} ${Math.round(l.size)}px`).join(', '), '· cut at', d.crossed.join(', ') || 'no name', JSON.stringify(d.cut));
+      console.log(where, zoom, d.caption, d.lines.map(l => `${l.key} ${Math.round(l.size)}px`).join(', '), '· off the line', JSON.stringify(d.stray), '· cut at', d.crossed.join(', ') || 'no name', JSON.stringify(d.cut));
     };
 
     if (!before) await check('full');
@@ -160,7 +192,7 @@ async function run(width, mode) {
       await peek.locator('.card').waitFor();
       assert.equal(await peek.locator('.flow-reason').textContent(), 'Waits for T817', `${where}: its preview`);
       // opened, it says the same, over the hold's own reason
-      await chip.click();
+      await openCard(p, chip, phone);
       const opened = p.locator('[role="dialog"] [data-waits-for]');
       await opened.waitFor();
       assert.equal(await opened.textContent(), 'Waits for T817', `${where}: the opened card`);
@@ -176,7 +208,7 @@ async function run(width, mode) {
         requestAnimationFrame(function step() {
           const chip = map.querySelector('[data-moving="T817"] rect'), path = map.querySelector('[data-waits="T819 T817"]');
           if (chip) {
-            const b = chip.getBoundingClientRect(), q = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
+            const b = chip.getBoundingClientRect(), q = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
             offs.push(Math.hypot(q.x - (b.left + b.right) / 2, q.y - (b.top + b.bottom) / 2));
           }
           if (performance.now() - start < 4500) requestAnimationFrame(step); else done(offs);
@@ -203,7 +235,7 @@ async function run(width, mode) {
 
 try {
   // each to its end, so one that fails hides none of the others
-  const runs = await Promise.allSettled([1440, 390].flatMap(width => ['dark', 'light'].map(mode => run(width, mode))));
+  const runs = await Promise.allSettled([...[1440, 390].flatMap(width => ['dark', 'light'].map(mode => run(width, mode))), ...before ? [] : [run(1440, 'dark', PLACES)]]);
   for (const { reason } of runs.filter(r => r.status === 'rejected')) { console.error(reason); process.exitCode = 1; }
   console.log(`t847 ${tag}: ${runs.filter(r => r.status === 'fulfilled').length} of ${runs.length} passed, ${Math.round(performance.now() / 1000)} s`);
 } finally {

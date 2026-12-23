@@ -3,6 +3,7 @@
 // finger pans at every scale and the map moves only as the hand does.
 import { useLayoutEffect, useRef, useState } from 'react';
 import { duration } from '@levain/tokens';
+import { stationAt } from './Arrange';
 import { layout } from './layout';
 import { clamp, smooth } from './Trains';
 
@@ -39,9 +40,9 @@ const INSIDE = 16;
  *  The phone's map is a line down its left side, blank beside it but for the PM's stop at the end of the top row. So the
  *  line stays in view at every scale, or else the top row: past the line's end sideways the map stops going down, and
  *  below the top row it stops going sideways. Which one stops is where it comes from. */
-export function bound(v: View, phone: boolean, room: Room, now?: View): View {
+export function bound(v: View, phone: boolean, room: Room, now?: View, height = layout(phone).height): View {
   if (room.right <= room.left || room.bottom <= room.top) return v; // not on screen
-  const { width, height, stops, pm } = layout(phone), pad = phone ? 40 : 80, half = (room.right - room.left) / 2 / v.scale;
+  const { width, stops, pm } = layout(phone), pad = phone ? 40 : 80, half = (room.right - room.left) / 2 / v.scale;
   const line = stops[0][0], right = phone ? Math.min(width - pad, Math.max(line + half - INSIDE / v.scale, pm[0] + 34 - half)) : width - pad;
   const hold = (axis: 'x' | 'y', most: number, middle: number) => {
     const over = (view: View) => (middle - view[axis]) / view.scale, was = now ? over(now) : pad;
@@ -101,8 +102,9 @@ function cull(map: SVGSVGElement | null, over: DOMRect | undefined, phone: boole
     judge(chip, [chip.querySelector('.ticket > rect'), timed ? chip.querySelector('.member') : null], phone);
 }
 
-export function useCamera(phone: boolean, instant: boolean) {
-  const svg = useRef<SVGSVGElement>(null);
+/** `height`: the map's, which an arranged one can have more of (T846). */
+export function useCamera(phone: boolean, instant: boolean, height = layout(phone).height) {
+  const svg = useRef<SVGSVGElement>(null), tall = useRef(height);
   const view = useRef(whole);
   // Where a running ease ends: the next press of a key or notch of a wheel goes on from there.
   const goal = useRef<View | null>(null);
@@ -112,6 +114,8 @@ export function useCamera(phone: boolean, instant: boolean) {
   const moving = useRef(false);
   // When a drag last moved the map. The click that ends it is no tap.
   const dragged = useRef(-Infinity);
+  /** T828: hands the map the gestures that set out from a card's face held open over it (Peek.tsx Pinned). */
+  const grab = useRef<(face: HTMLElement) => void>(() => {});
   // What React knows of the camera: nothing while it moves but that it does, so no gesture waits for a render.
   const [still, setStill] = useState(true);
   const [level, setLevel] = useState(0);
@@ -199,13 +203,13 @@ export function useCamera(phone: boolean, instant: boolean) {
     return zoomAt(v, at, Math.min(Math.max(MOST, v.scale), Math.max(Math.min(least(phone, seen), v.scale), scale)));
   }
   /** A gesture's next view, in bounds. */
-  const reach = (next: View) => bound(next, phone, room(), view.current);
+  const reach = (next: View) => bound(next, phone, room(), view.current, tall.current);
   /** The + and - keys: a step in or out about the middle of what you see. A step out past the full map shows all of it. */
   function zoom(way: number) {
     const seen = room(), now = goal.current ?? view.current;
-    const to = bound(scaled(view.current, [(seen.left + seen.right) / 2, (seen.top + seen.bottom) / 2], step(now.scale, way, least(phone, seen)), seen), phone, seen, view.current);
+    const to = bound(scaled(view.current, [(seen.left + seen.right) / 2, (seen.top + seen.bottom) / 2], step(now.scale, way, least(phone, seen)), seen), phone, seen, view.current, height);
     if (to.scale < 1) {
-      const { width, height } = layout(phone);
+      const { width } = layout(phone);
       to.x = Math.max(seen.left, Math.min(seen.right - width * to.scale, to.x));
       to.y = Math.max(seen.top, Math.min(seen.bottom - height * to.scale, to.y));
     }
@@ -215,7 +219,7 @@ export function useCamera(phone: boolean, instant: boolean) {
   /** The arrow keys, in pixels: a station out of view is within reach of the keyboard too. */
   function nudge(dx: number, dy: number) {
     const { unit } = lens(), now = goal.current ?? view.current;
-    ease(bound({ ...now, x: now.x + dx / unit, y: now.y + dy / unit }, phone, room(), now), duration.quick);
+    ease(bound({ ...now, x: now.x + dx / unit, y: now.y + dy / unit }, phone, room(), now, height), duration.quick);
   }
 
   // new chips and stations (a board push) start right
@@ -223,7 +227,7 @@ export function useCamera(phone: boolean, instant: boolean) {
   useLayoutEffect(() => {
     // a window that changes size keeps the view, and the map in it
     const resized = () => {
-      if (!moving.current && !isWhole(view.current)) view.current = bound(view.current, phone, room());
+      if (!moving.current && !isWhole(view.current)) view.current = bound(view.current, phone, room(), undefined, tall.current);
       draw();
       if (!moving.current) settle();
     };
@@ -255,32 +259,51 @@ export function useCamera(phone: boolean, instant: boolean) {
   // T816: the For you bar slides in or out (T813) or the landing line wraps, so the map has less or more room to
   // fit in. The full map eases to its new fit (flow.css); one you've zoomed or panned stays where it is on the screen, also
   // under a drag, a pinch or an ease: what they set out from and where they go shift with it.
+  type Fit = { width: number; unit: number; left: number; top: number; middle: View };
+  const fit = useRef<Fit>(undefined);
+  /** A new fit: the view stays where it is on the screen, and so do a gesture's start and an ease's ends, but for the whole map. */
+  function keep(old: Fit, now: Fit) {
+    const { unit } = now;
+    const kept = ({ x, y, scale }: View) => ({ x: (old.left + x * old.unit - now.left) / unit, y: (old.top + y * old.unit - now.top) / unit, scale: scale * old.unit / unit });
+    view.current = kept(view.current);
+    held.current = kept(held.current);
+    origin.current = kept(origin.current);
+    if (goal.current && !isWhole(goal.current)) goal.current = kept(goal.current);
+    return kept;
+  }
+  // T846: an arranged map can be higher than the one before: the same, and the whole map eases to its new fit
+  useLayoutEffect(() => {
+    if (tall.current === height) return;
+    tall.current = height;
+    const old = fit.current, box = svg.current!.getBoundingClientRect(), { unit, left, top } = lens();
+    if (!old || !box.width) return;
+    const full = isWhole(goal.current ?? view.current), now = { ...old, unit, left: left - box.left, top: top - box.top };
+    keep(old, now);
+    fit.current = now;
+    draw();
+    if (full) home();
+    else if (!moving.current) settle();
+  }, [height]);
   useLayoutEffect(() => {
     const map = svg.current!;
-    let was: { width: number; unit: number; left: number; top: number; middle: View } | undefined;
     const middle = (r: Room): View => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2, scale: 1 });
     const observer = new ResizeObserver(() => {
       const box = map.getBoundingClientRect(), { unit, left, top } = lens();
       const now = { width: box.width, unit, left: left - box.left, top: top - box.top, middle: middle(room()) };
-      const moved = was && (was.unit !== unit || was.left !== now.left || was.top !== now.top);
+      const was = fit.current, moved = was && (was.unit !== unit || was.left !== now.left || was.top !== now.top);
       if (was && moved && was.width === now.width && (moving.current || !isWhole(view.current))) {
-        const old = was;
-        const kept = ({ x, y, scale }: View) => ({ x: (old.left + x * old.unit - now.left) / unit, y: (old.top + y * old.unit - now.top) / unit, scale: scale * old.unit / unit });
-        view.current = kept(view.current);
-        held.current = kept(held.current);
-        origin.current = kept(origin.current);
-        if (goal.current && !isWhole(goal.current)) goal.current = kept(goal.current);
+        const old = was, kept = keep(old, now);
         if (!moving.current) {
           // the scale and the ends are of the fit, so a new fit can put it past them; one a pinch out had left past an
           // end already (bound) goes no further, but isn't pulled back
           const { x, y, scale } = view.current, m = now.middle, from = kept(old.middle);
           const next = zoomAt(view.current, [m.x, m.y], Math.min(MOST, Math.max(least(phone, room()), scale)));
-          view.current = bound(next, phone, room(), { x: x + m.x - from.x, y: y + m.y - from.y, scale });
+          view.current = bound(next, phone, room(), { x: x + m.x - from.x, y: y + m.y - from.y, scale }, tall.current);
         }
         draw();
         if (!moving.current && old.unit !== unit) settle();
       }
-      was = now;
+      fit.current = now;
     });
     observer.observe(map);
     // the line's room can move the fit without resizing it: then only the box around it changes
@@ -305,6 +328,7 @@ export function useCamera(phone: boolean, instant: boolean) {
       // a second finger is a pinch: the touch listeners below take it
       if (!e.isPrimary) { down = null; panning = false; return; }
       if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.target instanceof Element && e.target.closest('[data-arranging]') && stationAt(e.target)) return; // T846: it moves the station
       if (frame.current) { stop(); draw(); } // caught mid-ease
       down = { id: e.pointerId, x: e.clientX, y: e.clientY };
       held.current = view.current;
@@ -415,32 +439,31 @@ export function useCamera(phone: boolean, instant: boolean) {
       grip = null;
       if (moving.current) settle();
     };
-    root.addEventListener('pointerdown', press);
-    root.addEventListener('pointermove', drag);
+    const hear = (how: 'addEventListener' | 'removeEventListener', hand: HTMLElement | SVGSVGElement, around: HTMLElement) => {
+      hand[how]('pointerdown', press as EventListener);
+      hand[how]('pointermove', drag as EventListener);
+      around[how]('wheel', roll as EventListener, { passive: false });
+      around[how]('touchstart', start as EventListener, { passive: false });
+      around[how]('touchmove', move as EventListener, { passive: false });
+      around[how]('touchend', end as EventListener);
+      around[how]('touchcancel', end as EventListener);
+    };
+    hear('addEventListener', root, map);
+    // never taken off: the map's first move puts the face away, and a finger's events go on to where it was put down
+    grab.current = face => hear('addEventListener', face, face);
     // let go off the map before it's a drag: no capture brings that here
     window.addEventListener('pointerup', lift);
     window.addEventListener('pointercancel', lift);
-    map.addEventListener('wheel', roll, { passive: false });
-    map.addEventListener('touchstart', start, { passive: false });
-    map.addEventListener('touchmove', move, { passive: false });
-    map.addEventListener('touchend', end);
-    map.addEventListener('touchcancel', end);
     return () => {
       clearTimeout(quiet);
       if (moving.current) settle();
-      root.removeEventListener('pointerdown', press);
-      root.removeEventListener('pointermove', drag);
+      hear('removeEventListener', root, map);
       window.removeEventListener('pointerup', lift);
       window.removeEventListener('pointercancel', lift);
-      map.removeEventListener('wheel', roll);
-      map.removeEventListener('touchstart', start);
-      map.removeEventListener('touchmove', move);
-      map.removeEventListener('touchend', end);
-      map.removeEventListener('touchcancel', end);
     };
   }, [phone, instant]);
 
   /** Whether a click or tap is one, not the end of a drag or a pinch. */
   const tapped = () => performance.now() - dragged.current > 250;
-  return { svg, still, level, zoom, home, nudge, tapped };
+  return { svg, still, level, zoom, home, nudge, tapped, grab };
 }

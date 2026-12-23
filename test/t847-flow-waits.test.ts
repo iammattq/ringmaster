@@ -5,8 +5,9 @@ import { act, createElement } from '../board/node_modules/react';
 import { createRoot } from '../board/node_modules/react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { chipsOf, stations, stoppedCards } from '../board/src/flow/model';
-import { places, rowOf, waitArc, WaitLines, waitPath } from '../board/src/flow/Trains';
-import { chipSpots, layout, type Point } from '../board/src/flow/layout';
+import { places, WaitLines } from '../board/src/flow/Trains';
+import { branch, chipSpots, lane, layout, maxLanes, type Point } from '../board/src/flow/layout';
+import { asides, rowOf, waitArc, waitPath, waitRoute } from '../board/src/flow/waits';
 import type { BoardState } from '../core/types';
 
 const at = '2026-12-22T12:00:00Z', now = Date.parse(at) + 60000;
@@ -76,8 +77,8 @@ it('held cards and the queued ones they wait on take Queued\'s first chips, at b
 
 it('between two queued cards the line runs from edge to edge beside their row, never through a chip', () => {
   // the first row's over it, the second's under it, and between the rows in the gap
-  expect(waitArc(false, [132, 407], [100, 407])).toBe('M132 401 Q116 391 100 401');
-  expect(waitArc(false, [132, 422], [100, 422])).toBe('M132 428 Q116 438 100 428');
+  expect(waitArc(false, [132, 407], [100, 407])).toMatch(/^M132,401 .*Q127,396 .*Q105,396 .*L100,401$/);
+  expect(waitArc(false, [132, 422], [100, 422])).toMatch(/^M132,428 .*Q127,433 .*Q105,433 .*L100,428$/);
   expect(waitArc(false, [40, 422], [168, 407])).toBe('M40 416 L168 413');
 });
 
@@ -90,7 +91,7 @@ it('two queued cards have no line to see on the full map, where neither has a ch
   await draw('0');
   expect(line() ?? '').toBe('');
   await draw('1');
-  expect(line()).toMatch(/^M\S+ 401 Q/);
+  expect(line()).toMatch(/^M\S+,401 L/);
   // its blocker starts, seen from the full map: the same line now goes to Building, and shows
   await draw('0');
   const path = host.querySelector<SVGPathElement>('[data-waits="T820 T819"]')!;
@@ -100,52 +101,96 @@ it('two queued cards have no line to see on the full map, where neither has a ch
     stages: { ...state.progress.stages, T819: { stage: 'building', who: 'eng3', since: at } } } as typeof state.progress;
   await draw('0');
   expect(host.querySelector('[data-waits="T820 T819"]')).toBe(path);
-  expect([path.style.opacity, path.getAttribute('d')?.slice(0, 9)]).toEqual(['', 'M104 312 ']);
+  expect([path.style.opacity, path.getAttribute('d')?.endsWith(' L104,312')]).toEqual(['', true]);
   // started, T819 is held no more, whatever its hold said
   expect(host.querySelector('[data-waits="T819 T817"]')).toBeNull();
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
 });
 
-it('a line to another station leaves the ring on the full map, and its own chip\'s edge zoomed in, beside the row', () => {
-  const ends = (d: string) => d.match(/^M(\S+) (\S+) .* (\S+) (\S+)$/)!.slice(1).map(Number);
-  for (const phone of [false, true]) {
-    expect(ends(waitPath(phone, [104, 312], [450, 152], 1))).toEqual([104, 312, 450, 152]);
-    expect(ends(waitPath(phone, [72, 407], [450, 152], 1, 1, { way: -1, high: 2, end: 200 }))).toEqual([72, 401, 450, 152]);
-    expect(ends(waitPath(phone, [72, 422], [450, 152], 1, 1, { way: 1, high: 2, end: 200 }))).toEqual([72, 428, 450, 152]);
-  }
-});
-
-/** Points along a path of M, Q, H and C. */
+/** Points along a path of M, L and Q, a list for each of its pieces. */
 function along(d: string) {
-  const all: Point[] = [];
+  const pieces: Point[][] = [];
   let at: Point = [0, 0];
-  for (const [, kind, rest] of d.matchAll(/([MQHC])([^MQHC]*)/g)) {
-    const n = rest.trim().split(/\s+/).map(Number), to: Point[] = kind === 'H' ? [[n[0], at[1]]] : n.flatMap((x, i) => i % 2 ? [] : [[x, n[i + 1]] as Point]);
-    for (let t = 0; kind !== 'M' && t <= 1; t += .002) {
+  for (const [, kind, rest] of d.matchAll(/([MLQ])([^MLQ]*)/g)) {
+    const to = rest.trim().split(' ').map(p => p.split(',').map(Number) as Point);
+    if (kind === 'M') pieces.push([to[0]]);
+    else for (let t = .01; t < 1.001; t += .01) {
       let points = [at, ...to]; // de Casteljau
       while (points.length > 1) points = points.slice(1).map(([x, y], i): Point => [points[i][0] + (x - points[i][0]) * t, points[i][1] + (y - points[i][1]) * t]);
-      all.push(points[0]);
+      pieces.at(-1)!.push(points[0]);
     }
     at = to.at(-1)!;
   }
-  return all;
+  return pieces;
 }
+const cardAt = (which: boolean, station: number, j: number, n: number) => (station === 1 ? branch(which, j, n) : lane(which, station, j, n)).at;
+/** The line from Queued's ring, or a chip of its, to a card at `station`, the `k`th of `n` lines. */
+const wait = (which: boolean, counts: number[], station: number, j: number | undefined, [k, n] = [0, 1], near = 0, spot?: Point, spots: Point[] = []) => {
+  const aside = asides(which, n)[k], node = layout(which).stops[0].slice(0, 2) as Point;
+  return waitPath(which, waitRoute(which, station, j, counts, aside), aside, near ? spot! : node,
+    j === undefined ? layout(which).stops[station].slice(0, 2) as Point : cardAt(which, station, j, counts[station]), near, spot, spots);
+};
+
+it('a line runs along the subway line: from the card it waits on to Queued\'s ring, and zoomed in to the edge of its own chip', () => {
+  for (const phone of [false, true]) {
+    const spots = chipSpots(phone, 0, 10), node = layout(phone).stops[0].slice(0, 2), counts = [0, 3, 2, 1, 1];
+    for (const to of [1, 2, 3, 4]) {
+      const [full, ...none] = along(wait(phone, counts, to, 0));
+      expect(none).toEqual([]);
+      expect([full[0], full.at(-1)!.map(Math.round)]).toEqual([cardAt(phone, to, 0, counts[to]), node]);
+      for (const spot of spots) {
+        const [line, own] = along(wait(phone, counts, to, 0, [0, 1], 1, spot, spots));
+        expect(line[0]).toEqual(cardAt(phone, to, 0, counts[to]));
+        expect(own[0]).toEqual([spot[0], spot[1] + (spot[1] === spots[0][1] ? -6 : 6)]);
+        for (const i of [0, 1]) expect(own.at(-1)![i]).toBeCloseTo(line.at(-1)![i]); // the pieces meet
+      }
+    }
+  }
+});
+
+it('it keeps a little to the right of the line, and passes every lane\'s cards on the outside, at any number of them', () => {
+  for (const phone of [false, true]) for (const n of [0, 1, 2, 3, 5, 8, maxLanes(phone)]) for (const lines of [1, 3, 6]) {
+    const counts = [0, n, n, n, n], { stops, fans } = layout(phone);
+    const cards = [1, 2, 3, 4].flatMap(s => Array.from({ length: n }, (_, j) => ({ s, j, at: cardAt(phone, s, j, n) })));
+    for (let k = 0; k < lines; k++) for (const to of [2, 3, 4]) {
+      const [line] = along(wait(phone, counts, to, undefined, [k, lines]));
+      for (const { s, at: [x, y] } of cards.filter(c => c.s < to)) {
+        const [w, h] = fans[s]!.upright ? [7, 15] : [15, 7];
+        expect(line.some(([px, py]) => Math.abs(px - x) < w && Math.abs(py - y) < h), `${phone ? 'phone' : 'computer'}: ${n} cards, line ${k + 1} of ${lines} to ${to}, station ${s}`).toBe(false);
+      }
+      expect(line.every(([x, y]) => x > 0 && x < layout(phone).width && y > 0 && y < layout(phone).height)).toBe(true);
+      // beside the line between the stations it passes, never on it
+      const [sx, sy] = stops[to - 1], near = line.filter(([x, y]) => Math.abs(phone ? y - sy : x - sx) < 20);
+      if (!phone && to <= 3) for (const [, y] of near) expect(y - sy).toBeGreaterThan(8);
+    }
+  }
+});
+
+it('each card waited on has its own distance from the line, and two that wait on one card share it, dash on dash', () => {
+  for (const phone of [false, true]) {
+    expect(asides(phone, 3)).toEqual(phone ? [12, 20, 28] : [12, 17, 22]);
+    expect(asides(phone, 9).at(-1)).toBe(asides(phone, 9)[0] + (phone ? 16 : 14));
+    const spots = chipSpots(phone, 0, 3), [a, b] = [0, 2].map(i => wait(phone, [0, 2, 1, 0, 0], 2, 0, [0, 1], 1, spots[i], spots).split(' M')[0]);
+    const same = a.split(' ').filter((w, i) => w === b.split(' ')[i]).length;
+    expect(same).toBeGreaterThan(a.split(' ').length - 7); // their chips' heights differ, so where they turn off
+  }
+});
+
 it('zoomed in, a line passes no chip of Queued\'s, from any chip to any station, and stays under the caption and off the phone\'s small name', () => {
   for (const phone of [false, true]) for (let n = 1; n <= (phone ? 6 : 10); n++) {
     const spots = chipSpots(phone, 0, n), { stops } = layout(phone);
-    for (const spot of spots) for (const to of [1, 2, 3, 4]) {
-      const points = along(waitPath(phone, spot, [stops[to][0], stops[to][1]], to, 1, rowOf(phone, spot, spots)));
+    for (const spot of spots) for (const to of [1, 2, 3, 4]) for (const k of [0, 2]) {
+      const points = along(wait(phone, [0, 2, 2, 2, 2], to, 1, [k, 3], 1, spot, spots)).flat();
       const met = spots.filter(([x, y]) => points.some(([px, py]) => Math.abs(px - x) < 14 && Math.abs(py - y) < 5.99));
       expect(met, `${phone ? 'phone' : 'computer'}, ${n} chips, from ${spot} to ${to}`).toEqual([]);
       // the phone's small name, about 35 by 9 units beside the line out of Queued
       if (phone) expect(points.some(([x, y]) => x > stops[0][0] + 1 && x < stops[0][0] + 44 && y > stops[0][1] + 21 && y < stops[0][1] + 32)).toBe(false);
       // over the first row there are 9 units to the caption on a computer, 5 on the phone
-      const row = points.filter(([px]) => spots.some(([x]) => Math.abs(px - x) < 14));
-      if (spot[1] === spots[0][1]) expect(Math.min(...row.map(([, y]) => y))).toBeGreaterThan(spot[1] - 6 - (phone ? 3.5 : 7));
+      const row = points.filter(([px]) => spots.some(([x]) => Math.abs(px - x) <= 2)); // by the last chip's end it turns up
+      if (spot[1] === spots[0][1]) expect(Math.min(...row.filter(([, y]) => y > stops[0][1] + 15).map(([, y]) => y))).toBeGreaterThan(spot[1] - 6 - (phone ? 3.5 : 7));
     }
     // each chip of a row at its own height
-    const heights = spots.map(spot => rowOf(phone, spot, spots)).map(r => r.way + ' ' + r.high);
-    expect(new Set(heights).size).toBe(n);
+    for (const side of [1, -1]) expect(new Set(spots.map(spot => rowOf(phone, spot, spots, side)).map(r => r.way + ' ' + r.high)).size).toBe(n);
   }
 });
