@@ -1,24 +1,24 @@
-// The Ideas list (T537; T535 was its bare data): the pane at the left of both views. Three sections, one open at a time
-// (T648: Active as the page loads), each idea a row that shows it in Idea view. The stack is the one place to act, so there is
-// no "Needs you" section: ideas that need the designer come first in Active, in the board's amber.
-// A Parked or Done row opens its chat too, read only, so an old idea can be read (the prototype's are inert).
-import { useState, type ReactNode } from 'react';
-import { motion as motionFor } from '@levain/tokens';
-import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
+// The Ideas list (T537; T866: two groups of cards, Active and Parked, both open, and a search box over them). An idea that
+// needs the designer comes first in Active, in the board's amber: the stack is the one place to act, so there is no "Needs
+// you" group. Done and dropped ones are listed nowhere; the search finds them, by title or by why they ended. Any card opens
+// its idea's chat, a done one's read only.
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useReducedMotion } from 'framer-motion';
+import { StatusCard, TextInput } from '@levain/ui-react';
 import type { Idea } from '../../../../core/types';
 import { maybeThrow } from '../../boundary';
-import { Chevron, Collapse } from '../columns';
 import { StatusIcon } from '../status';
 import { ThinkingMarkView } from '../ThinkingMark';
 import { useShapeContext } from './context';
 import { ideaNumber, studyName } from './ParkDialog';
 
-/** Done shows its newest ones; the rest are behind Show all. */
+/** The most done ideas a search shows at first; the rest are behind Show all. */
 export const DONE_SHOWN = 20;
 
-/** An idea's quiet line: a Parked one's reason, a Done one's release or why it was dropped, and its doc. */
+/** An idea's quiet line: a Parked one's reason; why a Done one was dropped, or its release and its conclusion (the search
+ *  finds it by that; "its cards are done" says no more than the release); and its doc. */
 export const quietLine = (i: Idea) => [
-  i.state === 'done' && i.dropped ? `dropped: ${i.reason ?? ''}` : i.state === 'done' && i.release ? `shipped ${i.release}` : i.reason,
+  i.state === 'done' && i.dropped ? `dropped: ${i.reason ?? ''}` : i.state === 'done' && i.release ? [`shipped ${i.release}`, !i.cardsDone && i.reason].filter(Boolean).join(' · ') : i.reason,
   !studyName(i.id) && i.doc?.split('/').pop(), // a study's doc is its page's address: the bar links it
 ].filter(Boolean).join(' · ');
 
@@ -30,137 +30,99 @@ export const unreadOf = (i: Idea, questions: { id: string; read?: string }[] = [
 /** Active's order: the ones waiting on the designer first, each group as the board gives it. */
 export const needsYouFirst = (ideas: Idea[]) => [...ideas.filter(i => i.you), ...ideas.filter(i => !i.you)];
 
-type SectionId = 'active' | 'parked' | 'done';
+/** The search (T866): an idea whose title and reason hold every word typed, in any case. Nothing typed: every idea. */
+export const matches = (i: Pick<Idea, 'title' | 'reason'>, query: string) => {
+  const text = `${i.title} ${i.reason ?? ''}`.toLowerCase();
+  return query.toLowerCase().split(/\s+/).every(word => text.includes(word));
+};
 
-/** A section (T648: the list is an accordion, one section open at a time): its caption head ("Active · 4") with the
- *  board's chevron, and its body under the board's Collapse. On the desktop the open one fills the list's height and its
- *  rows scroll in its body, the closed ones' heads below it; switching moves the room from one to the other (their
- *  flex-grow, with the board's collapse motion) as the rows fade in and out. On the phone the page scrolls as one, as
- *  before: the sections stack, the open one as tall as its rows. An empty one reads "· 0", shut, with no chevron. */
-function Section({ id, name, n, open, onToggle, children }: { id: SectionId; name: string; n: number; open: boolean; onToggle: () => void; children: ReactNode }) {
-  const reduce = useReducedMotion();
-  const body = 'ideas-' + id;
-  const shown = open && n > 0;
+/** A group: its caption head ("Active · 4") over its cards; none at all when it is empty. */
+function Group({ id, name, n, children }: { id: string; name: string; n: number; children: ReactNode }) {
+  if (!n) return null;
   return (
-    <motion.section aria-label={name} data-ideas={id} data-open={shown || undefined} className="rm-ideas-section"
-      initial={false} animate={{ flexGrow: shown ? 1 : 0 }} transition={motionFor('collapse', reduce)}>
-      <div className="rm-ideas-head">
-        <h3 className="type-caption m-0 font-medium text-[var(--color-text-muted)]">{name} · {n}</h3>
-        {n > 0 && <Chevron name={name} collapsed={!shown} onToggle={onToggle} controls={body} />}
-      </div>
-      <div className="rm-ideas-body" data-ideas-scroll={id}>
-        <Collapse id={body} collapsed={!shown}><ul className="rm-ideas-rows">{children}</ul></Collapse>
-      </div>
-    </motion.section>
+    <section aria-label={name} data-ideas={id} className="rm-ideas-group">
+      <h3 className="type-caption m-0 px-xs font-medium text-[var(--color-text-muted)]">{name} · {n}</h3>
+      <ul className="rm-ideas-rows">{children}</ul>
+    </section>
   );
-}
-
-const SECTIONS: SectionId[] = ['active', 'parked', 'done'];
-
-/** Which section is open (T648): Active, as the page loads, whatever was open before (nothing is kept); opening one
- *  closes the others, and its own chevron closes it. When the open one empties (its last Parked idea picked up, Active's
- *  last one parked), Active opens instead, or, Active being the empty one, the first section with rows: the list never
- *  sits shut over a blank pane. Closed by its chevron, it stays closed. With nothing to open (every count 0: the list
- *  opened empty, or emptied, even one closed by its chevron), none is open until rows arrive, and then the section with
- *  rows opens, Active first (T660). */
-export function useOpenSection(counts: Record<SectionId, number>): [SectionId | null, (id: SectionId) => void] {
-  // 'shut': closed by its chevron; null: nothing had rows to open
-  type Open = SectionId | 'shut' | null;
-  const any = SECTIONS.some(id => counts[id] > 0);
-  const fallback = (from: Open): Open => from === 'shut' ? (any ? from : null) : from === null ? fallback('active')
-    : counts[from] > 0 ? from : from !== 'active' && counts.active > 0 ? 'active' : SECTIONS.find(id => counts[id] > 0) ?? null;
-  const [open, setOpen] = useState<Open>(() => fallback('active'));
-  const want = fallback(open);
-  // React's adjust-while-rendering: the state itself moves, so the emptied section's rows coming back don't reopen it
-  if (want !== open) setOpen(want);
-  return [want === 'shut' ? null : want, id => setOpen(o => (o === id ? 'shut' : id))];
 }
 
 export function IdeasList() {
   const { state, m, idea, view, pickIdea } = useShapeContext();
   const reduce = useReducedMotion();
   maybeThrow('Ideas'); // ?throw=Ideas: the captures' way to show the pane's error state
-  const [allDone, setAllDone] = useState(false);
+  const [typed, setTyped] = useState('');
+  // the search whose done ones are all shown (Show all): another search starts short again
+  const [allOf, setAllOf] = useState<string | null>(null);
   // a To do row's Drop asks once, in the row (T661): the row asking, if any
   const [dropping, setDropping] = useState<string | null>(null);
-  const ideas = state.ideas ?? [];
-  const active = needsYouFirst(ideas.filter(i => i.state === 'active')), parked = ideas.filter(i => i.state === 'parked'), done = ideas.filter(i => i.state === 'done');
-  const [open, toggle] = useOpenSection({ active: active.length, parked: parked.length, done: done.length });
-  const section = (id: SectionId) => ({ open: open === id, onToggle: () => toggle(id) });
-  const shift = motionFor('shift', reduce);
+  const ideas = state.ideas ?? [], query = typed.trim();
+  const found = ideas.filter(i => matches(i, query));
+  const active = needsYouFirst(found.filter(i => i.state === 'active')), parked = found.filter(i => i.state === 'parked');
+  const done = query ? found.filter(i => i.state === 'done') : [];
 
-  /** A row: its title is the button, stretched over the whole row; the current idea's has the card's surface and edge,
-   *  only while Idea view is shown, and the surface slides from row to row. */
-  const row = (i: Idea, under: ReactNode, beside?: ReactNode) => {
+  /** A card: levain's, its open target the whole face; the idea in view's has the stronger edge, only while Idea view is
+   *  shown. (`aria-current` is on the row: levain's card has no current state, GAPS.md.) */
+  const row = (i: Idea, under: ReactNode, actions?: ReactNode) => {
     const current = view === 'idea' && idea?.id === i.id;
     const unread = unreadOf(i, state.questions);
     return (
-      <li key={i.id} data-id={i.id} data-state={i.state} data-unread={unread || undefined} className="rm-idea">
-        {current && <motion.span layoutId="rm-idea-current" transition={shift} aria-hidden className="rm-idea-surface" />}
-        <div className="rm-idea-top">
-          {/* T633: Your work's dot for an unread answer, leading the title it belongs to */}
-          {unread && <span className="rm-idea-unread"><StatusIcon status="stack" label="Unread answer" /></span>}
-          <button type="button" aria-current={current ? 'true' : undefined} onClick={() => pickIdea(i.id)} className="rm-idea-title">{i.title}</button>
-          {beside}
-        </div>
-        {under}
+      <li key={i.id} data-id={i.id} data-state={i.state} data-unread={unread || undefined} aria-current={current ? 'true' : undefined} className="rm-idea">
+        <StatusCard id={'idea-list-' + i.id} number={ideaNumber(i.id)} onOpen={() => pickIdea(i.id)} actions={actions} className="rm-idea-card"
+          // T633: Your work's dot for an unread answer, leading the title it belongs to
+          title={<span className="rm-idea-title">{unread && <span className="rm-idea-unread"><StatusIcon status="stack" label="Unread answer" /></span>}{i.title}</span>}>
+          {under}
+        </StatusCard>
       </li>
     );
   };
-  const number = (i: Idea) => <span className="rm-idea-n">{ideaNumber(i.id)}</span>;
-  // every row has its number beside the title (D-T537badge: the badge has the 220 px line to itself). A Parked or Done
-  // row: under it the reason and its doc (two lines at most), the action at the right
-  const quiet = (i: Idea, action?: ReactNode) => row(i, (
-    <div className="meta">
-      <span className="rm-idea-quiet" title={quietLine(i)}>{quietLine(i)}</span>
-      {action}
-    </div>
-  ), number(i));
+  // a Parked or a done one: its reason and its doc, two lines at most, then its actions
+  const quiet = (i: Idea, actions?: ReactNode) => row(i, quietLine(i) && <p className="rm-idea-quiet type-caption" title={quietLine(i)}>{quietLine(i)}</p>, actions);
+  const act = (label: string, onClick: () => void, mark?: string, danger?: boolean) => (
+    <button type="button" className={'text-action rm-idea-pick' + (danger ? ' rm-idea-danger' : '')} onClick={onClick} {...(mark ? { [mark]: '' } : {})}>{label}</button>
+  );
 
   if (ideas.length === 0) return <p data-pane="ideas" data-ideas-none className="type-caption m-0 px-xs py-xs text-[var(--color-text-muted)]">No features yet. New starts one.</p>;
+  const nothing = !active.length && !parked.length && !done.length;
   return (
-    <LayoutGroup id="rm-ideas">
-      <div data-pane="ideas" className="rm-ideas">
-        <Section id="active" name="Active" n={active.length} {...section('active')}>
-          {active.map(i => row(i, (
-            <div className="meta">
-              {/* no badge yet: just started, its first message sent and no answer back; the thinking mark stands in */}
-              {i.badge
-                ? <span data-badge data-you={i.you || undefined} title={i.badge} className="ver rm-idea-badge">{i.you && <StatusIcon status="you" decorative />}<span>{i.badge}</span></span>
-                : <span data-badge data-starting className="rm-idea-badge"><ThinkingMarkView still={!!reduce} /></span>}
-            </div>
-          ), number(i)))}
-        </Section>
-        <Section id="parked" name="Parked" n={parked.length} {...section('parked')}>
-          {parked.map(i => i.from === 'todo' && dropping === i.id
-            ? row(i, (
-              <div className="meta" data-drop-confirm>
-                <span className="rm-idea-quiet">Drop {i.id} from To do?</span>
-                <span className="rm-idea-acts">
-                  <button type="button" className="text-action rm-idea-pick rm-idea-danger" onClick={() => { setDropping(null); void m.drop(i.id); }} data-todo-drop-confirm>Drop</button>
-                  <button type="button" className="text-action rm-idea-pick" onClick={() => setDropping(null)}>Keep</button>
-                </span>
-              </div>
-            ), number(i))
-            : quiet(i, i.from === 'todo' ? (
-              // T661: every To do note, one a Brainstorm or a question made (`of`) too: Start (to the PM) and Drop (off
-              // To do, after one ask); Pick up (a Brainstorm from its words) is a plain note's only
-              <span className="rm-idea-acts">
-                <button type="button" className="text-action rm-idea-pick" onClick={() => { void m.start(i.id); }} data-todo-start>Start</button>
-                <button type="button" className="text-action rm-idea-pick" onClick={() => setDropping(i.id)} data-todo-drop>Drop</button>
-                {!i.of && <button type="button" className="text-action rm-idea-pick" onClick={() => { void m.pickUpIdea(i.id); }}>Pick up</button>}
-              </span>
-            ) : i.from !== 'study' && (
-              <button type="button" className="text-action rm-idea-pick" onClick={() => { void m.pickUpIdea(i.id); }}>Pick up</button>
-            )))}
-        </Section>
-        <Section id="done" name="Done" n={done.length} {...section('done')}>
-          {(allDone ? done : done.slice(0, DONE_SHOWN)).map(i => quiet(i))}
-          {!allDone && done.length > DONE_SHOWN && (
-            <li className="rm-idea-more"><button type="button" className="archive-link type-caption" onClick={() => setAllDone(true)}>Show all · {done.length}</button></li>
-          )}
-        </Section>
+    <div data-pane="ideas" className="rm-ideas">
+      <div data-ideas-search className="rm-ideas-search">
+        <TextInput size="sm" label="Search features" hideLabel placeholder="Search, done and dropped too" role="searchbox" enterKeyHint="search" autoComplete="off" value={typed} onChange={e => setTyped(e.target.value)}
+          onKeyDown={(e: KeyboardEvent) => { if (e.key === 'Escape' && typed) { e.preventDefault(); e.stopPropagation(); setTyped(''); } }} />
       </div>
-    </LayoutGroup>
+      <div className="rm-ideas-groups" data-ideas-scroll>
+        <Group id="active" name="Active" n={active.length}>
+          {active.map(i => row(i, (
+            // no badge yet: just started, its first message sent and no answer back; the thinking mark stands in
+            i.badge
+              ? <p data-badge data-you={i.you || undefined} title={i.badge} className="rm-idea-badge type-caption">{i.you && <StatusIcon status="you" decorative />}<span>{i.badge}</span></p>
+              : <p data-badge data-starting className="rm-idea-badge type-caption"><ThinkingMarkView still={!!reduce} /></p>
+          )))}
+        </Group>
+        <Group id="parked" name="Parked" n={parked.length}>
+          {parked.map(i => i.from === 'todo' && dropping === i.id
+            ? row(i, <p className="rm-idea-quiet type-caption" data-drop-confirm>Drop {i.id} from To do?</p>, <>
+              {act('Drop', () => { setDropping(null); void m.drop(i.id); }, 'data-todo-drop-confirm', true)}
+              {act('Keep', () => setDropping(null))}
+            </>)
+            : quiet(i, i.from === 'todo' ? <>
+              {/* T661: every To do note, one a Brainstorm or a question made (`of`) too: Start (to the PM) and Drop (off
+                  To do, after one ask); Pick up (a Brainstorm from its words) is a plain note's only */}
+              {act('Start', () => { void m.start(i.id); }, 'data-todo-start')}
+              {act('Drop', () => setDropping(i.id), 'data-todo-drop')}
+              {!i.of && act('Pick up', () => { void m.pickUpIdea(i.id); })}
+            </> : i.from !== 'study' && act('Pick up', () => { void m.pickUpIdea(i.id); })))}
+        </Group>
+        <Group id="done" name="Done and dropped" n={done.length}>
+          {(allOf === query ? done : done.slice(0, DONE_SHOWN)).map(i => quiet(i))}
+          {allOf !== query && done.length > DONE_SHOWN && (
+            <li className="rm-idea-more"><button type="button" className="archive-link type-caption" onClick={() => setAllOf(query)}>Show all · {done.length}</button></li>
+          )}
+        </Group>
+        {nothing && !query && <p data-ideas-quiet className="rm-ideas-note type-caption">Nothing active or parked. Search finds the done and dropped ones.</p>}
+        {/* there before it has words, so a screen reader hears them come */}
+        <p role="status" data-ideas-nomatch={nothing && query ? '' : undefined} className="rm-ideas-note type-caption">{nothing && query ? `Nothing matches “${query}”.` : ''}</p>
+      </div>
+    </div>
   );
 }

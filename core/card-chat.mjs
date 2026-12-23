@@ -212,8 +212,8 @@ export function briefOf(p, id) {
 
 /** The member and branch working the card, from the session registry (its task's file name leads with the id): the
  *  latest record, with when it began and when the member's next task began (0 while it's the last). null with none. */
-export function memberOf(p, id) {
-  const reg = readJson(path.join(stateFor(p.name), "sessions.json"), {}) ?? {};
+export function memberOf(p, id, read = readJson) {
+  const reg = read(path.join(stateFor(p.name), "sessions.json"), {}) ?? {};
   const leads = (task) => { const b = path.basename(String(task ?? "")); return b.startsWith(`${id}-`) || (/^([A-Z]{1,4}\d+[a-z]?-)+/.test(b) && b.split("-").includes(id)); };
   let best = null;
   for (const [name, recs] of Object.entries(reg.history ?? {})) {
@@ -231,11 +231,12 @@ export function memberOf(p, id) {
   return { ...best, tree };
 }
 
-/** Where the card is: its To do, Queued or taken entry ({ where, item }), or null. */
-export function placeOf(p, id) {
+/** Where the card is: its To do, Queued or taken entry ({ where, item }), or null. `read`: the lists already read, for a
+ *  caller asking about many cards (T880). */
+export function placeOf(p, id, read = list) {
   const data = (f) => path.join(p.data, f);
   for (const [f, where] of [["taken.json", "taken into work"], ["next.json", "Queued"], ["todo.json", "To do (an idea)"]]) {
-    const item = list(data(f)).find(x => x?.id === id);
+    const item = read(data(f)).find(x => x?.id === id);
     if (item) return { where: item.finished ? "finished" : item.closed ? "closed" : where, item };
   }
   return null;

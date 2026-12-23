@@ -360,7 +360,9 @@ describe("what a member's Claude started (core/sessions.mjs)", () => {
     expect(r.status, r.stderr).toBe(0);
     const o = JSON.parse(r.stdout);
     expect(o.young).toBe(0);
-    expect(o.first).toMatch(/^harness: eng8: a shell has been waiting 70 min \(.*srv\.sh\)$/);
+    // the command as flagShells shows it, cut at 80: this folder's path is longer inside a PC job's own TMPDIR (T890)
+    const cmd = `bash ${dir}/.claude/shell-snapshots/srv.sh`, shown = cmd.length > 80 ? cmd.slice(0, 79) + "…" : cmd;
+    expect(o.first).toBe(`harness: eng8: a shell has been waiting 70 min (${shown})`);
     expect(o.again).toBe("");
     const inbox = spawnSync("node", [CORE + "/env.mjs"], { env: env(), encoding: "utf8" }).stdout.match(/inbox='?([^'\n]+)/)![1];
     const lines = fs.readFileSync(`${inbox}/eng8.jsonl`, "utf8").trim().split("\n").map((l) => JSON.parse(l));

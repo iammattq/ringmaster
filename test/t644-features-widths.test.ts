@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// T644, Features view on the desktop: Chat takes the bulk, Where it is is the small fixed one on the right (320 px,
-// giving way first, to 180, so Chat keeps 360 down to a 1024 window), and the Features list opens wider (300, from 220,
-// still resizable down to 220; a width kept under the new default stays).
+// T644, Idea view on the desktop: Chat takes the bulk, and the list opens wider (300, from 220, still resizable down to
+// 220; a width kept under the new default stays). T866: two panels; "This idea" opens beside the chat, inside its half,
+// and the panes share one height (T648), each scrolling in itself.
 import { beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,13 +12,20 @@ const desk = shape.slice(shape.indexOf("<main ref={grid}"), shape.indexOf("</mai
 
 beforeEach(() => localStorage.clear());
 
-describe("the Features view's grid", () => {
-  it("Chat is the 1fr, Where it is the small clamp after it", () => {
-    const inner = desk.slice(desk.indexOf('self-stretch'), desk.indexOf('data-pane="chat"'));
-    expect(inner).toContain("gridTemplateColumns: 'minmax(0, 1fr) clamp(180px, calc(100% - 360px - var(--spacing-sm)), 320px)'");
-    // Chat first, Where it is after it: the 1fr goes to Chat
-    expect(desk.indexOf('data-pane="chat"')).toBeLessThan(desk.indexOf('data-pane="track"'));
-    expect(desk).not.toContain("calc(100% - 440px)");
+describe("Idea view's grid", () => {
+  it("two panels: the list, then the chat's row, which is the chat and This idea after it", () => {
+    expect(desk).not.toContain('data-pane="track"');
+    const row = desk.slice(desk.indexOf('className="rm-chat-row"'));
+    expect(desk.indexOf('data-pane="ideas"')).toBeLessThan(desk.indexOf('className="rm-chat-row"'));
+    expect(row.indexOf('data-pane="chat"')).toBeGreaterThan(0);
+    expect(row.indexOf("<ThisIdea />")).toBeGreaterThan(row.indexOf('data-pane="chat"'));
+  });
+  it("the panes share one height; the list's cards scroll under its search box, on the desktop only (the phone's page scrolls)", () => {
+    const css = fs.readFileSync(path.join(import.meta.dirname, "../board/src/ly1/shape/shell.css"), "utf8");
+    expect(css).toMatch(/^\.rmb \.rm-shell \.rm-pane > \.column \{[^}]*height: var\(--rm-pane-h\)/m);
+    expect(css).toMatch(/^\.rmb \.rm-chat-row \{[^}]*height: var\(--rm-pane-h\)/m);
+    expect(css).toMatch(/^\.rmb \.rm-shell \.rm-ideas-groups \{[^}]*flex: 1 1 0; min-height: 0; overflow-y: auto/m);
+    for (const m of css.matchAll(/^([^{\n]*rm-ideas-groups[^{]*)\{[^}]*overflow-y/gm)) expect(m[1]).toMatch(/\.rm-shell /);
   });
 });
 

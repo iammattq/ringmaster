@@ -84,10 +84,9 @@ describe("the Parked row (IdeasList)", () => {
   const row = (o: Partial<Idea>) => ({ from: "todo", state: "parked", reason: "saved for later", at: ago(10), cards: [], messages: 0, track: {}, events: [], ...o }) as Idea;
   const calls: string[] = [];
   const m = { start: (id: string) => { calls.push(`start ${id}`); return Promise.resolve(true); }, drop: (id: string) => { calls.push(`drop ${id}`); return Promise.resolve(true); }, pickUpIdea: (id: string) => { calls.push(`pickup ${id}`); return Promise.resolve(true); } };
-  // Parked alone, so the accordion opens it (Active's empty)
   const draw = (ideas: Idea[]) => act(async () => root.render(createElement(ShapeContext.Provider, { value: { state: { ideas, questions: [] }, m, idea: undefined, view: "idea", setView: () => {}, pickIdea: () => {}, open: () => {}, fresh: false, newIdea: () => {} } as unknown as ShapeValue }, createElement(IdeasList))));
   const li = (id: string) => host.querySelector(`[data-id="${id}"]`) as HTMLElement;
-  const buttons = (id: string) => [...li(id).querySelectorAll("button")].map(b => b.textContent).slice(1);
+  const buttons = (id: string) => [...li(id).querySelectorAll("button")].map(b => b.textContent);
   const press = (id: string, text: string) => act(async () => [...li(id).querySelectorAll("button")].find(b => b.textContent === text)!.click());
   beforeEach(() => { calls.length = 0; });
 

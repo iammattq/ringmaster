@@ -14,30 +14,42 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { isLookNote, isUnknown, readLedger } from "../ledger.mjs";
+import { marked } from "../memo.mjs";
 import { readJson } from "../queue-lib.mjs";
+import { refStamp } from "../ref-stamp.mjs";
 import { taskIds } from "../stats.mjs";
 import { readBoard } from "./normalize.mjs";
 
 /** Git, for one project; the tests pass their own. */
 export function gitFor(root) {
   const git = (...a) => { try { return execFileSync("git", ["-C", root, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return null; } };
-  const firstTag = new Map();
+  const firstTag = new Map(), commits = new Set(), had = marked();
+  // asked again only once a ref here moved (T880); the mark is read before git, so a move meanwhile is asked again
+  const ask = (key, fn) => had(key, refStamp(root), fn);
+  // a run's lines; undefined when git failed, so it isn't kept
+  const lines = (out) => out?.split("\n").filter(Boolean);
   return {
     /** The release tags, oldest first: [{ tag, date, at }] (at: the tag's time, ISO). */
-    tags: () => (git("for-each-ref", "--sort=creatordate", "--format=%(refname:short)%09%(creatordate:short)%09%(creatordate:iso-strict)", "refs/tags/v*") ?? "")
-      .split("\n").filter(Boolean).map(l => { const [tag, date, at] = l.split("\t"); return { tag, date: date || null, ...(at ? { at } : {}) }; }),
+    tags: () => ask("tags", () => lines(git("for-each-ref", "--sort=creatordate", "--format=%(refname:short)%09%(creatordate:short)%09%(creatordate:iso-strict)", "refs/tags/v*"))
+      ?.map(l => { const [tag, date, at] = l.split("\t"); return { tag, date: date || null, ...(at ? { at } : {}) }; })) ?? [],
     /** Main's merge commit subjects, newest first (progress.mjs: a merge naming a card's code is its Merged stage). */
-    merges: () => (git("log", "--merges", "--format=%s", "-n", "2000", "main") ?? git("log", "--merges", "--format=%s", "-n", "2000") ?? "").split("\n").filter(Boolean),
+    merges: () => ask("merges", () => lines(git("log", "--merges", "--format=%s", "-n", "2000", "main") ?? git("log", "--merges", "--format=%s", "-n", "2000"))) ?? [],
     /** Main's own line, newest first (first parent: a branch's commits come in with their merge): [{ hash, subject }].
      *  release.mjs finds the commit a version's Cut tags in it. */
-    mainLog: () => (git("log", "--first-parent", "--format=%H%x09%s", "-n", "2000", "main") ?? "").split("\n").filter(Boolean)
-      .map(l => { const i = l.indexOf("\t"); return { hash: l.slice(0, i), subject: l.slice(i + 1) }; }),
-    /** Whether a hex token names a commit here. */
-    isCommit: (h) => git("cat-file", "-e", `${h}^{commit}`) !== null,
-    /** The first release tag containing a commit, or null. Only a tagged answer is cached: a commit can be tagged later. */
+    mainLog: () => ask("mainLog", () => lines(git("log", "--first-parent", "--format=%H%x09%s", "-n", "2000", "main"))
+      ?.map(l => { const i = l.indexOf("\t"); return { hash: l.slice(0, i), subject: l.slice(i + 1) }; })) ?? [],
+    /** Whether a hex token names a commit here. A yes is kept; a no is asked again once a ref moved, or a
+     *  minute on (a fetched commit moves none). */
+    isCommit: (h) => {
+      if (commits.has(h)) return true;
+      const yes = ask(`commit ${h}`, () => git("cat-file", "-e", `${h}^{commit}`) !== null);
+      if (yes) commits.add(h);
+      return yes;
+    },
+    /** The first release tag containing a commit, or null. A tagged answer is kept; a commit can be tagged later. */
     firstTag: (h) => {
       if (firstTag.has(h)) return firstTag.get(h);
-      const t = (git("tag", "--contains", h, "--sort=v:refname", "--list", "v*") ?? "").split("\n").filter(Boolean)[0] ?? null;
+      const t = ask(`tag ${h}`, () => { const l = lines(git("tag", "--contains", h, "--sort=v:refname", "--list", "v*")); return l && (l[0] ?? null); }) ?? null;
       if (t) firstTag.set(h, t);
       return t;
     },

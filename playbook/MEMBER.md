@@ -111,7 +111,11 @@ For Claude in a pool slot (eng1…eng<pool>), your Claude ends itself a moment a
 
 ## Scratch
 
-Put temporary files under `/tmp/ringmaster/<project>/<your name>/`: the harness clears what goes stale there when `/tmp` fills. A pool member's folder is emptied when it opens a new task (not a resume); `context-handoff.md` stays. Keep nothing there that the next task needs: anything to keep goes in your branch or report.
+Every temporary file goes under `/tmp/ringmaster/<project>/<your name>/`, never loose in `/tmp` itself: `/tmp` is memory on the laptop. That covers scripts, logs and screenshots, and `mktemp` too (`mktemp -p /tmp/ringmaster/<project>/<your name>`).
+
+The harness removes the folder at your done or your close, once your card is merged or closed. It stays while the card is in Review, an open look points into it, or a process uses it. A pool member's folder is also emptied when it opens a new task (not a resume); `context-handoff.md` stays then. Keep nothing there that the next task needs: anything to keep goes in your branch or report. A loose file in `/tmp` that your own command wrote by its full name (`> /tmp/x.log`) goes too, after the merge. A folder there, or a file a script named, stays: remove it yourself.
+
+On the PC, a job has a temp folder of its own (`$TMPDIR`), removed when the job ends, and an `--out` folder in the PC's `/tmp` goes once its files are back. A PC job that writes elsewhere in `/tmp` removes it itself.
 
 ## Keeping sessions lean
 

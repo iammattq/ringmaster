@@ -30,6 +30,11 @@
 //                                     own collector's cache (T188, core/board/usage-collect.mjs; the fixture folder when
 //                                     RINGMASTER_USAGE_DIR is set): { claude, codex }, each trimmed, or null while it has
 //                                     none (core/board/usage.mjs)
+//   GET  /api/feedback?project=       the feedback intake (T819, core/board/feedback.mjs), on Ringmaster's own project only (404
+//                                     elsewhere): { ok, reports }, each report's checked fields and evidence, none of its words; why one is held
+//                                     (`held`, `failed`) only with x-board-key
+//   GET  /api/feedback-quote?project=&id=   one report's own words: { ok, id, quote: true, from, words }. Needs x-board-key, a
+//                                     live page's key (T566), else 403: the one route that returns them
 //   GET  /api/story?project=&id=     a card's story (T570, core/board/holder.mjs cardStory): { ok, id, lines }, newest first
 //   GET  /api/screen?project=&member= a hidden member's screen (T289, core/board/screen.mjs): { ok, text, cols, at }, its tmux
 //                                     pane's lines with their ANSI colours; 404 for a member not running hidden. The PM's also
@@ -44,8 +49,8 @@
 // `--read-only` writes nothing at all (no action, no card numbers, no folders: the switch-over's step 2, the board beside
 // a project's live files); `--project <dir>` serves that project alone, registered or not.
 // Updates: a server started from a harness release (HARNESS/releases/<hash>, as `ringmaster board` from the installed
-// copy is) restarts itself when `ringmaster sync` moves HARNESS/current to a newer release. It stops taking actions
-// (503, "updating"), lets the ones in flight finish, closes its sockets, and exits: under systemd
+// copy is) restarts itself when `ringmaster sync` moves HARNESS/current to a newer release. It takes the actions that
+// have already reached it, lets the ones in flight finish, closes its sockets, and exits: under systemd
 // (ringmaster-board.service) the unit starts the new version; started by hand, it starts the new version itself.
 // The state carries the server's `version`, so an open page can tell that it should reload.
 // Requests must name this server as their Host, and a write or a socket must come from its own page (Origin), so
@@ -58,16 +63,17 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { HARNESS, MACHINE, PROJECT, lookAt, projectPaths, stateFor } from "../paths.mjs";
+import { FEEDBACK, HARNESS, MACHINE, PROJECT, lookAt, projectPaths, stateFor } from "../paths.mjs";
 import { recentSteps } from "./worker.mjs";
 import { isMain, readJson } from "../queue-lib.mjs";
 import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, apply, imageFile, imageKind, isPlainText, isText, saveImage, saveText, tooBig, videoKind } from "./actions.mjs";
 import { pulse } from "./pulse.mjs";
-import { check as notifyCheck, checkRepeats, silence, silenceUntil } from "./notify.mjs";
+import { check as notifyCheck, checkRepeats, silence, silenceUntil, workItems } from "./notify.mjs";
 import { desktopOn, desktopSender } from "./desktop.mjs";
 import { pushChannel, pushDir, subjectFor, subscribe, unsubscribe } from "./push.mjs";
 import { askerOn, sweepAskers } from "../asker.mjs";
 import { projects, readState } from "./state.mjs";
+import { countFeedback, hasFeedback, listFeedback, quoteOf, syncHeld } from "./feedback.mjs";
 import { openProjectStudy, previewsDir, previewUrl, published } from "../previews.mjs";
 import { accept } from "./ws.mjs";
 import { clientOf, harmless, journalText, MOST_BYTES, rateLimitBy } from "./client-error.mjs";
@@ -167,6 +173,11 @@ function sendFile(req, res, file, type, extra = {}) {
 
 const PLACEHOLDER = `<!doctype html><meta charset="utf-8"><title>Ringmaster</title><body style="font:14px system-ui;padding:2rem">The board's page isn't built yet: <code>ringmaster sync</code> builds it. The API is up: <a href="/api/state">/api/state</a>.</body>`;
 
+/** How long a changed file waits for its rebuild (T880), in ms: 100, or after a rebuild that took long (`took`, ended
+ *  `since` ago) until three times that has passed, 2 s at most. A burst of changes then keeps the one thread busy a
+ *  quarter of the time, so answers still get through. */
+export const pushWait = (since, took) => Math.max(100, Math.min(3 * took, 2000) - since);
+
 /**
  * Starts the server. Returns { port, close() } once it listens.
  * @param {{ port?: number, dist?: string, pulseMs?: number }} [o]
@@ -188,11 +199,17 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       if (askerOn(p)) sweepAskers(p);
     } catch (e) { console.error("board: asker recovery failed:", e); }
   };
+  /** The held reports on the designer's list (T819), as they stand now. */
+  const holdItems = root => {
+    if (readOnly || !hasFeedback(root)) return;
+    try { syncHeld(projectPaths(root)); } catch (e) { console.error("board: held reports not listed:", e.message); }
+  };
   const read = root => {
     recover(root); // before readState settles the project's answers
-    return { ...readState(root, { readOnly }), version: VERSION };
+    holdItems(root);
+    return { ...readState(root, { readOnly }), ...(hasFeedback(root) ? { feedback: countFeedback() } : {}), version: VERSION };
   };
-  let draining = false, inFlight = 0;
+  let updating = false, inFlight = 0, taken = 0; // taken: every write this server took, for the hand-over
   const pick = (url) => { const name = url.searchParams.get("project"), list = all(); return name ? list.find(p => p.name === name) : list[0]; };
   const clients = new Map(); // root -> Set<socket>
   const pages = new Map(); // socket -> { project, v }: the page version each open page said it runs
@@ -223,8 +240,17 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
   function watch(root) {
     if (watchers.has(root)) return;
     const p = projectPaths(root);
-    let timer = null;
-    const soon = () => { clearTimeout(timer); timer = setTimeout(() => push(root), 100); };
+    // changes close together make one rebuild, and a rebuild that took long is given room before the next (T880)
+    let timer = null, ended = 0, took = 0;
+    const soon = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const t = performance.now();
+        push(root);
+        ended = performance.now();
+        took = ended - t;
+      }, pushWait(performance.now() - ended, took));
+    };
     const ws = [];
     for (const d of [p.data, p.inbox]) { try { if (!readOnly) fs.mkdirSync(d, { recursive: true }); ws.push(fs.watch(d, soon)); } catch {} }
     try { ws.push(fs.watch(HARNESS, (_e, f) => { if (f === "sync.json") soon(); })); } catch {}
@@ -238,11 +264,17 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     try { if (!readOnly) fs.mkdirSync(chatsDir(p), { recursive: true }); ws.push(fs.watch(chatsDir(p), soon)); } catch {}
     // a card host's reply as it streams (T451): only that card's text so far goes out, never a whole state (T426)
     try { fs.mkdirSync(streamDir(p), { recursive: true }); ws.push(fs.watch(streamDir(p), (_e, f) => delta(root, p, String(f ?? "")))); } catch {}
-    const beat = setInterval(() => {
-      const set = clients.get(root);
-      if (!set?.size) return;
-      let msg; try { msg = JSON.stringify({ type: "pulse", live: pulse(p) }); } catch { return; }
-      for (const c of set) c.send(msg);
+    // a report filed, sorted or settled (T819)
+    if (hasFeedback(root)) try { if (!readOnly) fs.mkdirSync(FEEDBACK, { recursive: true, mode: 0o700 }); ws.push(fs.watch(FEEDBACK, soon)); } catch {}
+    // one pulse at a time (T880): on a busy laptop a slow one is waited for, never piled on
+    let beating = false;
+    const beat = setInterval(async () => {
+      if (beating || !clients.get(root)?.size) return;
+      beating = true;
+      try {
+        const msg = JSON.stringify({ type: "pulse", live: await pulse(p) });
+        for (const c of clients.get(root) ?? []) c.send(msg);
+      } catch {} finally { beating = false; }
     }, pulseMs);
     watchers.set(root, { close: () => { clearTimeout(timer); clearInterval(beat); for (const w of ws) w.close(); } });
   }
@@ -318,6 +350,14 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         return json(res, 200, readLanded({ root: proj.root, ...(month ? { month } : end ? { end } : {}) }));
       }
       if (url.pathname === "/api/flow" && req.method === "GET") return json(res, 200, readFlow(proj.root, url.searchParams.getAll("id")));
+      if ((url.pathname === "/api/feedback" || url.pathname === "/api/feedback-quote") && req.method === "GET") {
+        if (!hasFeedback(proj.root)) return json(res, 404, { ok: false, error: "no feedback on this board" });
+        const designer = keys.get(String(req.headers["x-board-key"] ?? "")) === proj.root;
+        if (url.pathname === "/api/feedback") return json(res, 200, listFeedback(projectPaths(proj.root), { designer }));
+        if (!designer) return json(res, 403, { ok: false, error: "a report's own words are for the designer, on the board" });
+        const quote = quoteOf(url.searchParams.get("id") ?? "");
+        return quote ? json(res, 200, quote) : json(res, 404, { ok: false, error: "no such report" });
+      }
       if (url.pathname === "/api/state" && req.method === "GET") return json(res, 200, read(proj.root));
       // a card's chat (T451): its thread, oldest first, under every id it has had, and its history (T503) (CardChatReply)
       if (url.pathname === "/api/card-chat" && req.method === "GET") {
@@ -398,10 +438,9 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         const most = text ? TEXT.bytes : recording ? RECORDING.bytes : IMAGE.bytes;
         const what = text ? "text" : recording ? "recording" : "image";
         if (readOnly) return json(res, 403, { ok: false, error: "the board is read-only" });
-        if (draining) return json(res, 503, { ok: false, error: "the board is updating: try again in a moment" });
         const told = Number(req.headers["content-length"]);
         if (tooBig(told, recording, text)) { res.setHeader("connection", "close"); return json(res, 413, { ok: false, error: tooBig(told, recording, text) }); }
-        inFlight++;
+        inFlight++; taken++;
         res.on("close", () => inFlight--);
         const parts = []; let size = 0, over = false;
         req.on("data", (d) => {
@@ -438,8 +477,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       if (url.pathname === "/api/action" && req.method === "POST") {
         if (!originOk(req) || !String(req.headers["content-type"] ?? "").startsWith("application/json")) return json(res, 403, { ok: false, error: "not from the board" });
         if (readOnly) return json(res, 403, { ok: false, error: "the board is read-only", state: read(proj.root) });
-        if (draining) return json(res, 503, { ok: false, error: "the board is updating: try again in a moment" });
-        inFlight++;
+        inFlight++; taken++;
         res.on("close", () => inFlight--);
         let body = "";
         req.on("data", (d) => { body += d; if (body.length > 1e6) req.destroy(); });
@@ -554,9 +592,12 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       const at = `/?project=${encodeURIComponent(n.project)}&open=${encodeURIComponent(n.id)}`;
       for (const send of channels) { try { send({ ...n, path: at, url: `http://localhost:${actual}${at}` }); } catch (e) { console.error("board: notify failed:", e); } }
     };
-    notifyCheck(list, out);
+    for (const x of list) holdItems(x.root);
+    // each project's items read once for both (T880)
+    const had = new Map(), items = (p) => { if (!had.has(p)) had.set(p, workItems(p)); return had.get(p); };
+    notifyCheck(list, out, items);
     // blocked items again, hourly, until they clear or are silenced (T187)
-    checkRepeats(list, out);
+    checkRepeats(list, out, Date.now(), items);
   };
   const notifier = channels.length ? setInterval(() => { try { announce(); } catch (e) { console.error("board: notify failed:", e); } }, notifyMs) : null;
 
@@ -575,12 +616,16 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     server.closeAllConnections?.();
   });
 
-  /** A newer release is current: stop taking actions, let those in flight finish (5 s at most), close, hand over. */
+  /** A newer release is current: hand over once nothing is in flight and no write came for 200 ms (5 s at most). Closing
+   *  drops whatever hasn't been read yet, and a server that was busy has answers waiting (T880), so those are taken first. */
   let versionWatch = null, versionCheck = null;
   async function update() {
-    if (draining) return;
-    draining = true;
-    for (let i = 0; i < 50 && inFlight > 0; i++) await new Promise(r => setTimeout(r, 100));
+    if (updating) return;
+    updating = true;
+    for (let i = 0, quiet = 0, had = taken; i < 50 && quiet < 2; i++, had = taken) {
+      await new Promise(r => setTimeout(r, 100));
+      quiet = inFlight > 0 || taken !== had ? 0 : quiet + 1;
+    }
     await close();
     (onUpdate ?? handOver)();
   }

@@ -29,7 +29,8 @@
 // the Q in its title) or one of its cards: an open one marks the idea as needing the designer, `itemIdea` maps it to the
 // idea (the idea chip on Your work's items), and its event stays on the idea once the item is cleared from the queue,
 // read from the decisions decided.md keeps (`completed.decisions`).
-import { keptOf } from "./idea-extras.mjs";
+import { memo } from "../memo.mjs";
+import { VERDICTS, keptOf, opensStudy, verdictLocked } from "./idea-extras.mjs";
 import { byCode, finalCodes, namesCode } from "./progress.mjs";
 import { landingWaitWords } from "./holder.mjs";
 import { statusLine, span } from "./status-line.mjs";
@@ -44,6 +45,7 @@ export const DONE_SHOWN = 50;
 // parkRefusal: its own module (park-rule.mjs), so the page's apply.mjs reads it without this file's node imports
 export { parkRefusal } from "./park-rule.mjs";
 
+const idWord = memo(code => new RegExp(String.raw`^[A-Z]+-${code}(?![0-9])[a-z0-9]*$`));
 const first = (text) => String(text ?? "").split("\n")[0].trim();
 const cut = (text, n) => { const t = first(text).replace(/\s+/g, " "); return t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t; };
 const dollars = (n) => "$" + (Number.isInteger(n) ? String(n) : (Math.round(n * 100) / 100).toFixed(2));
@@ -102,7 +104,7 @@ export function ideasOf(f, now = Date.now()) {
   const label = (code) => { const t = cut(textOf(code), CARD_TITLE); return t ? `${code} · ${t}` : code; };
   const decided = f.completed?.decisions ?? [];
   /** Whether an item's id is one of `code`'s, by decided.md's rule: D-T503chat, L-T498, D-Q715colour. */
-  const idOf = (itemId, code) => new RegExp(String.raw`^[A-Z]+-${code}(?![0-9])[a-z0-9]*$`).test(String(itemId ?? ""));
+  const idOf = (itemId, code) => idWord(code).test(String(itemId ?? ""));
   /** Whether a look or decide names a card (as its status line reads it) or an idea's Q (by its id too). */
   const names = (it, code) => namesCode(it, code) || (/^Q\d+$/.test(code) && idOf(it?.id, code));
   const reviewLine = (code) => {
@@ -156,7 +158,29 @@ export function ideasOf(f, now = Date.now()) {
   // a study its Brainstorm's card wrote is that idea's; any other study is an idea, and its card its own
   const ownStudies = studies.filter(s => !(s.card && s.card in cardIdea));
   for (const s of ownStudies) claim(s.card, `study:${s.name}`);
+  // a plan's card queued for a loose study (T867: `ringmaster next add --idea study:<name>`)
+  for (const t of [...todo, ...next, ...taken, ...(f.unqueued ?? [])]) if (t.id && ownStudies.some(s => t.idea === `study:${s.name}`)) claim(t.id, t.idea);
   const cardsOf = (id) => Object.keys(cardIdea).filter(c => cardIdea[c] === id);
+
+  /** An idea's prototype (T867): the study its newest open study look links, else the one its verdict was on. `look`: the
+   *  open look a verdict clears; one with a branch, or paired with a merge decide, is a merge's and isn't, nor is one of
+   *  a study decided or archived already. */
+  const ideaOfStudy = (s) => (ownStudies.includes(s) ? `study:${s.name}` : cardIdea[s.card]);
+  const prototypeOf = (id, m, cards) => {
+    const mine = studies.filter(s => ideaOfStudy(s) === id), v = m?.verdict;
+    const merges = (l) => { const d = l.for && (queue.decide ?? []).find(x => x.id === l.for); return !!(l.branch || d?.branch || d?.kind); };
+    const look = (queue.look ?? []).findLast(l => l.study === true && !(l.id in answers) && !merges(l) && mine.some(s => !s.decided && !s.archived && opensStudy(l.link, s.name)));
+    if (!look && !v) return undefined;
+    const s = mine.find(x => (look ? opensStudy(look.link, x.name) : x.name === v.study));
+    // any look of the verdict's study posted since, answered or not, whatever else is up on the idea
+    const newer = v && ((queue.look ?? []).findLast(l => l.study === true && !(Date.parse(l.asked) <= Date.parse(v.at)) && opensStudy(l.link, v.study))?.id ?? "");
+    const locked = v && verdictLocked(v, { cards, takenAt: c => inTaken.get(c)?.at ?? "", studyAt: mine.find(x => x.name === v.study)?.at, look: newer });
+    return {
+      study: s?.name ?? v.study, title: look ? String(look.title ?? s.title) : v.title, url: look ? look.link : v.url, ...(look ? { look: look.id } : {}),
+      ...(v ? { verdict: { how: v.how, at: v.at, ...(v.words ? { words: v.words } : {}), ...(v.ask ? { asks: v.ask } : {}), ...(locked ? { locked } : {}) } } : {}),
+    };
+  };
+  const prototyped = (id, m, cards) => { const prototype = prototypeOf(id, m, cards); return prototype ? { prototype } : {}; };
 
   /** The track's card stages, and the idea's needs, from its cards. */
   const cardTrack = (cards) => {
@@ -225,8 +249,9 @@ export function ideasOf(f, now = Date.now()) {
     })];
   const sorted = (events) => events.map((e, i) => ({ e, i })).sort((a, b) => (a.e.at < b.e.at ? -1 : a.e.at > b.e.at ? 1 : a.i - b.i)).map(x => x.e);
   const markEvents = (m) => [
-    ...(m?.parked ? [{ at: m.parked.at, text: `Parked: ${m.parked.reason}` }] : []),
-    ...(m?.dropped ? [{ at: m.dropped.at, text: `Dropped: ${m.dropped.reason}` }] : []),
+    ...(m?.parked ? [{ at: m.parked.at, text: m.parked.reason ? `Parked: ${m.parked.reason}` : "Parked" }] : []),
+    ...(m?.dropped ? [{ at: m.dropped.at, text: m.dropped.reason ? `Dropped: ${m.dropped.reason}` : "Dropped" }] : []),
+    ...(["proceed", "refine"].includes(m?.verdict?.how) ? [{ at: m.verdict.at, text: `${VERDICTS[m.verdict.how]}${m.verdict.words ? `: ${cut(m.verdict.words, CARD_TITLE)}` : ""}` }] : []),
     ...(m?.pickedUp ? [{ at: m.pickedUp, text: "Picked up" }] : []),
   ];
   /** Whether a card merged (T632): on a done line, its stage merged, or finished by a merge (taken.json). A card closed
@@ -261,12 +286,16 @@ export function ideasOf(f, now = Date.now()) {
     const since = newest(...activity, m?.pickedUp, ...cards.map(c => (inNext.get(c) ?? inTaken.get(c) ?? inTodo.get(c))?.at));
     return !(since > last);
   };
+  /** Why it was put aside; none while a verdict's why isn't answered (T867). */
+  const whyOf = (aside) => (aside.reason ? { reason: aside.reason } : {});
   /** An idea's state from its source's (`was`), its mark and its cards: parked wins; an Active one whose cards are
    *  done is Done (cardsDone, given its `activity`); a Done idea is Active again while a card of it is open. */
   const settle = (was, m, cards, activity = null) => {
-    if (m?.parked) return { state: "parked", reason: m.parked.reason };
+    if (m?.parked) return { state: "parked", ...whyOf(m.parked) };
+    // Proceed on its prototype (T867): out of Ideas for good, whatever its cards do
+    if (m?.verdict?.how === "proceed") return { state: "done", reason: "in Build and Deploy" };
     if (was.state === "active" && !m?.dropped && cardsDone(cards, m, activity)) return { state: "done", reason: "its cards are done", cardsDone: true };
-    const done = m?.dropped ? { state: "done", dropped: true, reason: m.dropped.reason } : was;
+    const done = m?.dropped ? { state: "done", dropped: true, ...whyOf(m.dropped) } : was;
     if (done.state === "done" && cards.some(open)) return { ...done, state: "active", reopened: true };
     return done;
   };
@@ -331,7 +360,7 @@ export function ideasOf(f, now = Date.now()) {
     const sum = summaries[q.id]?.summary ? summaries[q.id] : null, kept = keptOf(m);
     ideas.push({
       id: q.id, title: first(q.text), ...(said ? { name: said.name, stand: said.stand } : {}), ...st, from: q.brainstorm ? "brainstorm" : "question",
-      at: newest(q.at, ...turns(q).flatMap(t => [t.at, t.answer?.at]), ...reviews.flatMap(r => [r.at, r.answer?.at]), ...concepts.map(c => c.at), m?.parked?.at, m?.dropped?.at, m?.pickedUp, q.closed, q.archived),
+      at: newest(q.at, ...turns(q).flatMap(t => [t.at, t.answer?.at]), ...reviews.flatMap(r => [r.at, r.answer?.at]), ...concepts.map(c => c.at), m?.parked?.at, m?.dropped?.at, m?.verdict?.at, m?.pickedUp, q.closed, q.archived),
       ...(st.state === "active" ? badgeOf({ you, running: reviews.some(r => r.running && !r.answer), track, cards, reopened, release }) : {}),
       // T633: the PM's last answer in its chat not opened since (`read`, cleared by the designer's next response)
       ...(st.state === "active" && turns(q).at(-1).answer && !q.read ? { unread: true } : {}),
@@ -340,6 +369,7 @@ export function ideasOf(f, now = Date.now()) {
       ...(doc ? { doc } : {}), ...(release ? { release } : {}),
       ...(sum ? { summary: { at: sum.at, upTo: sum.upTo, text: sum.summary, decisions: sum.decisions ?? [], topics: sum.topics ?? [] } } : {}),
       ...(kept.length ? { kept } : {}),
+      ...prototyped(q.id, m, cards),
       cards, messages: n, track, events, ...(shelved ? { shelved } : {}),
     });
   }
@@ -361,8 +391,9 @@ export function ideasOf(f, now = Date.now()) {
     const { reopened, ...st } = settle(was, m, cards);
     const { track, you, release } = cardTrack(cards);
     ideas.push({
-      id, title: s.title || s.name, ...st, from: "study", at: newest(s.at, decided?.at, s.archived, m?.parked?.at, m?.dropped?.at),
+      id, title: s.title || s.name, ...st, from: "study", at: newest(s.at, decided?.at, s.archived, m?.parked?.at, m?.dropped?.at, m?.verdict?.at),
       ...(st.state === "active" ? badgeOf({ you, running: false, track, cards, reopened, release }) : {}),
+      ...prototyped(id, m, cards),
       doc: s.url, ...(release ? { release } : {}), cards, messages: 0, track, events: sorted([...cardEvents(cards), ...markEvents(m)]),
     });
   }

@@ -23,18 +23,20 @@ import { completedFor, gitFor } from "./completed.mjs";
 import { recordWithdrawal, withdraw } from "../withdraw.mjs";
 import { askerOn, attachmentLines, dropSession, startAsker } from "../asker.mjs";
 import { ideasOf, isAsked, parkRefusal } from "./ideas.mjs";
-import { keepLine, unkeepLine } from "./idea-extras.mjs";
+import { VERDICTS, dropVerdict, giveVerdict, keepLine, unkeepLine, whyVerdict } from "./idea-extras.mjs";
+import { codeOf, offBoard } from "../answer.mjs";
 import { summaryOf, summaryText } from "../idea-summary.mjs";
 import { doneWord } from "./park-rule.mjs";
 import { CARD_ID, MAX_MESSAGE, cardJob, onBoard, send } from "../card-chat.mjs";
 import { sendNote, stopMember, wakeNotes } from "../card-note.mjs";
-import { archiveStudy, noteOf, previewUrl, studyDecided, studyRound } from "../previews.mjs";
+import { archiveStudy, noteOf, previewUrl, readArchived, readOutcomes, restoreStudy, studyDecided, studyRound } from "../previews.mjs";
 import { readState, studiesOf } from "./state.mjs";
 import { cardCode } from "./progress.mjs";
-import { cardCode as ledgerCardCode, featureOf, record } from "../ledger.mjs";
+import { act as feedbackAct, actionIn, cardPress, isHeld, refused, reportOf } from "./feedback.mjs";
+import { cardCode as ledgerCardCode, featureOf, readLedger, record, supersede, writeLedger } from "../ledger.mjs";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { incident } from "../metrics-events.mjs";
+import { append, incident } from "../metrics-events.mjs";
 import { fileURLToPath } from "node:url";
 
 /** The bell lines' format version (core/types.d.ts, Bell). Fields are only ever added; a removal or rename bumps it. */
@@ -181,15 +183,15 @@ const ideaState = (p, id) => (readState(p.project, { readOnly: true }).ideas ?? 
 const ideaTalks = (p, id) => { const i = ideaState(p, id); return !!i && (i.state !== "done" || !!i.cardsDone); };
 /** A park or drop reason: one line, at most this long. */
 export const IDEA_REASON_MAX = 200;
-/** The queued cards of Brainstorm `id` (next.json): those it or its thread made (`tasks`, `ideas`, `studies`), or that
- *  name it or a turn of its thread as their `question`. */
+/** The queued cards of idea `id` (next.json): those a Brainstorm or its thread made (`tasks`, `ideas`, `studies`), or that
+ *  name it or a turn of its thread as their `question`; a loose study's name it as their `idea` (T867). */
 function queuedOf(p, id) {
   const thread = list(p.questions).filter(q => q.id === id || q.followUp === id || [q.makeIdea, q.makeTask, q.makeStudy].includes(id));
   const ids = new Set(thread.map(q => q.id)), made = new Set(thread.flatMap(q => [...(q.ideas ?? []), ...(q.tasks ?? []), ...(q.studies ?? []), q.idea, q.task, q.study].filter(Boolean)));
-  return list(p.next).filter(t => t.id && (made.has(t.id) || ids.has(t.question)));
+  return list(p.next).filter(t => t.id && (made.has(t.id) || ids.has(t.question) || t.idea === id));
 }
 /** Why an idea was put aside, from its mark: "parked: <reason>", "dropped: <reason>" or "". */
-const asideOf = (mark) => (mark?.parked ? `parked: ${mark.parked.reason}` : mark?.dropped ? `dropped: ${mark.dropped.reason}` : "");
+const asideOf = (mark) => { const put = mark?.parked ?? mark?.dropped; return put ? `${mark.parked ? "parked" : "dropped"}${put.reason ? `: ${put.reason}` : ""}` : ""; };
 /** What a picked-up Brainstorm's fresh session starts from (T535): its summary (T864) when it has one, its concept and
  *  its conclusion, never the chat. A summary written before the last messages (picked up within its half hour, or its
  *  run failed) comes with the designer's words since, so a changed mind isn't lost. */
@@ -515,15 +517,16 @@ export const endsPair = (text) => /^needs work(?::|$)/i.test(String(text ?? "").
 /**
  * Needs work on a paired look ends the pair (T325, the designer: "the decide shouldn't be asked"): the decide the look is
  * `for` comes off the queue with the look's answer, withdrawn (core/withdraw.mjs), not answered. `given` is the batch
- * being written; a decide answered in it, already answered, or gone is left alone. Returns null, or what to write: the
- * queue without the decide, the decide and its item, the look that ended it, and the why for the PM's log.
+ * being written; a decide answered in it, already answered, or gone is left alone, and so is a feedback report's (T821):
+ * only the designer's own answer takes that off. Returns null, or what to write: the queue without the decide, the decide
+ * and its item, the look that ended it, and the why for the PM's log.
  */
 export function pairEnd(q, answers, given) {
   for (const { id, text } of given) {
     if (!endsPair(text)) continue;
     const look = (q.look ?? []).find(l => l.id === id);
     const d = look?.for;
-    if (!d || given.some(x => x.id === d)) continue;
+    if (!d || given.some(x => x.id === d) || (q.decide ?? []).some(x => x.id === d && x.feedback)) continue;
     try {
       const r = withdraw(q, answers, d);
       if (r.kind === "decide") return { queue: r.queue, id: d, item: r.item, look: id, why: `the look ${id} needs work` };
@@ -740,10 +743,12 @@ export const cardRevs = (decides, cards) => Object.fromEntries((Array.isArray(de
 function saveAnswers(root, p, a, designer, reached) {
   const refuse = (error, reason) => ({ error, reason });
   const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
+  // a held report's item (T819) takes no answer: apply() turns its button into the action, one at a time
   switch (a?.kind) {
     case "answer": {
       const q = readJson(p.queue, {});
       if (!onQueue(q, a.id)) return refuse(`${a.id} isn't on the queue`, "item is no longer on the queue");
+      if (isHeld(root, q, a.id)) return refuse("Press one of the item's buttons", "a held report takes no answer");
       const words = String(a.text ?? "").trim();
       const long = tooLong("This answer", words, MAX.answer);
       if (long) return refuse(long, "answer too long");
@@ -751,14 +756,21 @@ function saveAnswers(root, p, a, designer, reached) {
       if (im.error) return refuse(im.error, "invalid answer images");
       const text = noImagesLine(words);
       if (!text && im.images.length) return refuse("Images go with an answer: say what you see, or pick one", "images without an answer");
+      const report = cardPress(root, p, q, a.id, text, { designer });
+      if (report?.error) return refuse(report.error, "the report can't be made a card");
+      // a report's card (T821) is made before the answer is saved: one that fails leaves the question open on the
+      // designer's list, to press again, never answered with no card
+      const card = report?.make();
       const answers = readJson(p.answers, {});
       if (text) answers[a.id] = text; else delete answers[a.id];
       writeJson(p.answers, answers);
       reached("answer saved");
       writeAnswerImages(p, answers, [[a.id, im.images]]);
       reached("images saved");
+      // the card's line rings first, so the PM reads the answer with the card there
+      const queued = card ? [{ kind: "next", text: card.text, id: card.id }] : [];
       // a member's permission prompt is answered by its own hook (core/permission.mjs), not the PM: no ring
-      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}), ...(designer ? { designer: true, ...pressed(q, a.id, text, p, a.rev) } : {}) });
+      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, ...queued, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}), ...(designer ? { designer: true, ...pressed(q, a.id, text, p, a.rev) } : {}) });
       return { q, given: [[a.id, text]] };
     }
     case "answers": {
@@ -770,6 +782,7 @@ function saveAnswers(root, p, a, designer, reached) {
       for (const x of raw) {
         const id = String(x?.id ?? ""), words = String(x?.text ?? "").trim();
         if (!onQueue(q, id)) return refuse(`${id} isn't on the queue`, "item is no longer on the queue");
+        if (isHeld(root, q, id)) return refuse("Answer a held report on its own", "a held report takes no answer");
         if (!words) return refuse(`an empty answer for ${id}`, "empty answer");
         const long = tooLong(`The answer for ${id}`, words, MAX.answer);
         if (long) return refuse(long, "answer too long");
@@ -778,6 +791,9 @@ function saveAnswers(root, p, a, designer, reached) {
         if (im.error) return refuse(im.error, "invalid answer images");
         const text = noImagesLine(words);
         if (!text) return refuse(`an empty answer for ${id}`, "empty answer");
+        // the words as they are saved, their Images line gone
+        const report = cardPress(root, p, q, id, text, { designer });
+        if (report) return refuse(report.error ?? `Answer ${id} on its own`, "a report's decide is answered alone");
         given.push({ id, text, images: im.images, rev: x?.rev });
       }
       if (new Set(given.map(x => x.id)).size < given.length) return refuse("an item answered twice", "an item answered twice");
@@ -831,26 +847,186 @@ function parkIdea(p, ids, a, option = false) {
     toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.short, r.ring, r.q.id), brainstorm: true });
   }
   const at = new Date().toISOString(), title = String((root ?? note)?.text ?? study?.title ?? id).split("\n")[0];
-  const queued = root ? queuedOf(p, id) : [];
-  if (queued.length) writeJson(p.next, list(p.next).filter(t => !queued.some(c => c.id === t.id)));
+  const queued = root || study ? queuedOf(p, id) : [];
   // dropping a parked idea lifts its park: parked would win over dropped (ideasOf). An earlier pick-up's `seed` stays
   // until the next one: a Parked idea still takes messages (T858), and a fresh session never gets the chat before it
-  const { pickedUp: _p, parked: _k, dropped: _d, ...rest } = was;
-  const cards = [...(was.cards ?? []).filter(c => !queued.some(x => x.id === c.id)), ...queued.map(unhold)];
+  const { pickedUp: _p, parked: _k, dropped: _d, verdict: _v, ...rest } = was;
+  const cards = shelve(p, was, queued);
   writeJson(ideasFile(p), { ...marks, [id]: { ...rest, [how === "no" ? "dropped" : "parked"]: { at, reason }, ...(cards.length ? { cards } : {}) } });
-  const left = queued.length ? ` Its queued ${queued.length === 1 ? "card" : "cards"} ${queued.map(c => c.id).join(", ")} left Queued and ${queued.length === 1 ? "stays" : "stay"} on the idea; don't start ${queued.length === 1 ? "it" : "them"}.` : "";
-  bell(p,
-    { kind: "idea", id, how, text: `The designer ${how === "no" ? "dropped" : "parked"} the idea ${id} (${title}): ${reason}.${left} Cards of it already in progress finish.`, ...(queued.length ? { cards: queued.map(c => c.id) } : {}) },
-    ...queued.map(c => ({ kind: "cancel", text: c.text, whose: "PM", id: c.id, project: path.resolve(p.project) })));
+  bell(p, ...asideLines(p, { id, how, title, reason, queued }));
   return "";
 }
+/** `queued` cards out of Queued: the cards idea mark `was` then holds, its earlier ones first. */
+function shelve(p, was, queued) {
+  if (queued.length) writeJson(p.next, list(p.next).filter(t => !queued.some(c => c.id === t.id)));
+  return [...(was.cards ?? []).filter(c => !queued.some(x => x.id === c.id)), ...queued.map(c => unhold({ ...c }))];
+}
+/** The PM's lines for an idea put aside: what happened, whole (`more`: said after the reason), and each card that left Queued. */
+function asideLines(p, { id, how, title, reason, queued, more = "" }) {
+  const left = queued.length ? ` Its queued ${queued.length === 1 ? "card" : "cards"} ${queued.map(c => c.id).join(", ")} left Queued and ${queued.length === 1 ? "stays" : "stay"} on the idea; don't start ${queued.length === 1 ? "it" : "them"}.` : "";
+  return [
+    { kind: "idea", id, how, text: `The designer ${how === "no" ? "dropped" : "parked"} the idea ${id} (${title})${reason ? `: ${reason}` : ""}.${more}${left} Cards of it already in progress finish.`, ...(queued.length ? { cards: queued.map(c => c.id) } : {}) },
+    ...queued.map(c => ({ kind: "cancel", text: c.text, whose: "PM", id: c.id, project: path.resolve(p.project) })),
+  ];
+}
+
+/** Look `id`'s ledger line that says `was`, and no other line under that ID, as `change` makes it ("": gone), and the lines
+ *  it superseded (`reopen`) open again. False with no such line, nothing written. */
+function amendLine(p, id, was, change, reopen = []) {
+  const mine = (e) => e.id === id && e.answer === was, sections = readLedger(p.ledger), s = sections.findLast(x => x.entries.some(mine));
+  if (!s) return false;
+  const i = s.entries.findLastIndex(mine);
+  s.entries.splice(i, 1, ...(change ? [{ ...s.entries[i], answer: change }] : []));
+  for (const e of sections.flatMap(x => x.entries)) if (reopen.includes(e.id) && e.supersededBy === id) delete e.supersededBy;
+  writeLedger(sections.filter(x => x.entries.length), p.ledger);
+  return true;
+}
+const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+/** The designer's words in a ledger line, with nothing its parser reads as a mark of its own ("[look]", "[rec: …]"). */
+const lineWords = (s) => oneLine(s).replace(/\[/g, "(").replace(/\]/g, ")").replace(/\((superseded by \S+)\)$/, "$1");
+
+/** Study `name`'s outcome and archive now, to tell whether anything changed them since a verdict (not Drop's why). */
+const studyStamp = (p, name) => { const o = readOutcomes(p.data)[name]; return [o?.rounds, o?.decided?.how, o?.decided?.at, readArchived(p.data)[name]].join("|"); };
+/** The three verdict actions are the designer's own press (T867): refused without the board page's key. */
+const VERDICT_ON_BOARD = "Only the designer gives, explains or changes a verdict, on the board";
+
+/** The designer's verdict on an idea's prototype (T867), in one press: its look (`a.look`, the one the page showed) leaves
+ *  the queue as an answered one does, with one line in the ledger, and the idea goes on, back or aside. Everything Change
+ *  needs to undo it is in the idea's mark (idea-extras.mjs). Returns "" or why not. */
+function ideaVerdict(root, p, a) {
+  const id = String(a.id ?? ""), how = typeof a.verdict === "string" && Object.hasOwn(VERDICTS, a.verdict) ? a.verdict : "", aside = how === "park" || how === "drop";
+  if (!how) return "Proceed, Refine, Park or Drop";
+  const state = readState(p.project, { readOnly: true }), it = (state.ideas ?? []).find(i => i.id === id);
+  if (!it) return `no idea ${id} on this board`;
+  const proto = it.prototype;
+  if (!proto?.look || proto.look !== a.look) return `${a.look || "That look"} isn't ${id}'s open prototype: look again`;
+  const words = aside ? oneLine(a.text) : noImagesLine(String(a.text ?? "").trim());
+  if (how === "refine" && !words) return "Say what to change";
+  if (aside && words.length > IDEA_REASON_MAX) return `A reason is one line of at most ${IDEA_REASON_MAX} characters (this one is ${words.length})`;
+  const long = tooLong("This answer", words, MAX.answer);
+  if (long) return long;
+  const im = aside ? { images: [] } : imagesFrom(root, a.images, "An answer");
+  if (im.error) return im.error;
+  const images = im.images.map(i => path.join(p.data, i));
+  const q = readJson(p.queue, {}), given = readJson(p.answers, {}), look = (q.look ?? []).find(l => l.id === a.look);
+  if (!look || look.id in given) return `${a.look} isn't ${id}'s open prototype: look again`;
+  const decide = (q.decide ?? []).find(d => d.id === look.for && !(d.id in given) && !d.feedback);
+  const st = Object.values(studiesOf(p)).flat().find(s => s.name === proto.study);
+  const at = new Date().toISOString(), marks = marksOf(p), was = marks[id] ?? {}, moved = aside ? queuedOf(p, id) : [];
+  const outcome = readOutcomes(p.data)[proto.study], archived = readArchived(p.data)[proto.study];
+
+  // the ledger: Refine's is the look note its next round answers, as a Needs work's is
+  const line = how === "refine" ? `Needs work: ${lineWords(words)}` : `${VERDICTS[how]}${words ? `: ${lineWords(words)}` : ""}`, said = `${line}${images.length ? ` · Images: ${images.join(", ")}` : ""}`;
+  record({ id: look.id, date: localIso().slice(0, 10), title: oneLine(look.title ?? look.what).replace(/ — /g, " - "), answer: said, ...(how === "refine" ? { look: true } : {}) },
+    look.feature ?? studyFeature(st?.card, p.ledger), undefined, p.ledger);
+  const closed = how === "proceed" && Array.isArray(look.answering) ? supersede(look.answering, look.id, p.ledger) : [];
+  // the study's own outcome, as its card shows it
+  let round;
+  if (how === "refine") round = studyRound(p.data, proto.study);
+  else if (how !== "park" && !outcome?.decided) {
+    if (how === "drop") archiveStudy(p.data, proto.study, true, { at });
+    studyDecided(p.data, proto.study, how === "drop" ? "drop" : "go", words, { at });
+  }
+  const verdict = {
+    how, at, study: proto.study, left: studyStamp(p, proto.study), title: proto.title, url: proto.url, ...(words ? { words } : {}), look, ...(decide ? { decide } : {}), cards: it.cards,
+    ...(moved.length ? { moved, order: list(p.next).map(t => t.id) } : {}), ...(outcome ? { outcome } : {}), ...(archived ? { archived } : {}), line: said, ...(closed.length ? { closed } : {}),
+  };
+  writeJson(ideasFile(p), { ...marks, [id]: giveVerdict(was, verdict, shelve(p, was, moved)) });
+  // its look leaves For you, and the question paired with it, which nobody answered
+  if (decide) q.decide = q.decide.filter(d => d.id !== decide.id);
+  offBoard({ queue: p.queue, answers: p.answers, answerImages: p.answerImages, state: stateFor(p.name), project: p.project }, q, given, "look", look.id);
+  if (decide) recordWithdrawal({ state: stateFor(p.name), data: p.data }, decide.id, decide, `${VERDICTS[how]} on ${look.id}`);
+  append(p.data, () => ({ kind: "answered", id: look.id, code: codeOf(look) ?? st?.card ?? null, asked: look.asked ?? null, answered: at, cleared: at, merge: false, rec: null, tag: null, approved: how === "proceed" }));
+
+  const pair = decide ? ` ${decide.id} went with its look, unanswered: ask it again only if the plan needs it.` : "";
+  const pics = images.length ? { images } : {};
+  if (how === "refine") bell(p, { kind: "study", name: proto.study, title: proto.title, text: words, url: st?.source ? previewUrl(proto.study) : proto.url, round, ...(st?.card ? { card: st.card } : {}), ...(st?.source ? { source: st.source } : {}), ...pics });
+  else if (aside) bell(p, ...asideLines(p, { id, how: how === "drop" ? "no" : "later", title: it.title, reason: words, queued: moved, more: ` It was their verdict on its prototype (${look.id}, cleared).${pair}` }));
+  else bell(p, { kind: "idea", id, how, text: `The designer said Proceed on the prototype of the idea ${id} (${it.title}): ${proto.title}, ${proto.url}. ${look.id} is cleared and in the ledger.${words ? ` Their words: ${words}` : ""}${images.length ? ` Images: ${images.join(", ")}` : ""}${pair} Write its plan now and don't ask what comes next: Proceed is the go for the plan, not for a merge. Queue each build card with ringmaster next add "<text>" --category <name> --idea ${id}, which links it back to the idea.` });
+  return "";
+}
+
+/** Takes back idea `id`'s latest verdict (T867): its line, its look and the question that went with it, the study's outcome
+ *  and the cards that left Queued, all as they were. Refused once the PM has started on it (verdictLocked). */
+function ideaChange(p, id) {
+  const it = ideaState(p, id), marks = marksOf(p), v = marks[id]?.verdict;
+  if (!it) return `no idea ${id} on this board`;
+  if (!v) return `${id} has no verdict to change`;
+  if (it.prototype?.verdict?.locked) return it.prototype.verdict.locked;
+  // nothing put back over what came since: the study's own outcome, or another item under the look's or the question's ID
+  if (studyStamp(p, v.study) !== v.left) return `${v.study} has changed since: its own card has its newest outcome`;
+  const q = readJson(p.queue, {}), up = Object.values(q).filter(Array.isArray).flat();
+  const taken = [v.look.id, v.decide?.id].find(x => x && up.some(y => y?.id === x));
+  if (taken) return `${taken} is on the board again: answer that one`;
+  const at = new Date().toISOString(), state = stateFor(p.name), back = v.moved ?? [];
+  const mark = dropVerdict(marks[id]), { [id]: _was, ...others } = marks;
+  if (!amendLine(p, v.look.id, v.line, "", v.closed)) return `${v.look.id}'s line in the ledger isn't this verdict's any more: it stands`;
+  restoreStudy(p.data, v.study, v.outcome, v.archived);
+  // a look whose question didn't go with it (answered, or gone some other way) comes back on its own: that ID may be another's now
+  const { for: _f, ...alone } = v.look;
+  // on the queue as it was; its wait counts from now, so the metrics never count the first one twice
+  const again = (l, x) => (x ? [...(l ?? []), { ...x, ...(x.asked ? { asked: at } : {}) }] : l ?? []);
+  writeJson(p.queue, { ...q, look: again(q.look, v.decide ? v.look : alone), decide: again(q.decide, v.decide) });
+  // a new answer to them rings again
+  const quiet = readJson(`${state}/bell-cleared.json`, []);
+  writeJson(`${state}/bell-cleared.json`, (Array.isArray(quiet) ? quiet : []).filter(x => x !== v.look.id && x !== v.decide?.id));
+  // each card before the first one that came after it, as Queued was at the press
+  const queued = list(p.next);
+  for (const c of [...back].reverse()) {
+    if (queued.some(t => t.id === c.id)) continue;
+    const after = v.order.slice(v.order.indexOf(c.id) + 1), i = queued.findIndex(t => after.includes(t.id));
+    queued.splice(i < 0 ? queued.length : i, 0, c);
+  }
+  if (back.length) writeJson(p.next, queued);
+  writeJson(ideasFile(p), Object.keys(mark).length ? { ...marks, [id]: mark } : others);
+  bell(p,
+    { kind: "idea", id, how: "change", text: `The designer took back ${VERDICTS[v.how]} on the idea ${id} (${it.title}): its look ${v.look.id}${v.decide ? ` and ${v.decide.id}` : ""} is up for them again. Stop anything you began on it and wait for their new verdict.${back.length ? ` Back in Queued: ${back.map(c => c.id).join(", ")}.` : ""}`, ...(back.length ? { cards: back.map(c => c.id) } : {}) },
+    ...back.map(c => ({ kind: "next", text: c.text, id: c.id, ...ring(p, c) })));
+  return "";
+}
+
+/** The why a Park or Drop verdict asked for (T867), once: on the idea, the study and the verdict's own ledger line. Rings
+ *  nobody: nothing waited on it. */
+function ideaWhy(p, id, text) {
+  const why = oneLine(text), marks = marksOf(p), r = whyVerdict(marks[id], id, why);
+  if (r.error) return r.error;
+  if (!why) return "Say why, in a line";
+  if (why.length > IDEA_REASON_MAX) return `A reason is one line of at most ${IDEA_REASON_MAX} characters (this one is ${why.length})`;
+  const v = r.mark.verdict;
+  const line = `${VERDICTS[v.how]}: ${lineWords(why)}`;
+  if (amendLine(p, v.look.id, v.line, line)) v.line = line;
+  writeJson(ideasFile(p), { ...marks, [id]: r.mark });
+  const said = readOutcomes(p.data)[v.study]?.decided;
+  if (v.how === "drop" && said?.at === v.at) studyDecided(p.data, v.study, "drop", why, { at: v.at });
+  return "";
+}
+
+/** A feedback report's action. Send to Discovery's new idea (T821) is answered as any brainstorm the designer starts: by the
+ *  asker, else the PM. A parked idea takes no more reports: nobody would see them there. */
+const onReport = (root, p, a, designer) => feedbackAct(root, p, a, {
+  designer, open: (id) => ideaState(p, id)?.state === "active",
+  began: (q) => toAnswer(p, { kind: "question", id: q.id, text: q.text, brainstorm: true }, { id: q.id, thread: q.id, text: asks(q), images: [], brainstorm: true }),
+});
 
 /** Applies one action to the project at `root`. Returns "" when done, or why it couldn't be. `designer`: the action came
  *  from the board page in the designer's browser (T566: the server saw its live socket's key); only then does a task
  *  carry a model, and an answer's bell line say `designer: true` (T763: the security check's named reviewer needs it). */
 export function apply(root, a, { designer = false } = {}) {
   const p = projectPaths(root);
-  if (a?.kind === "answer" || a?.kind === "answers") return press(root, p, a, designer);
+  if (a?.kind === "answer" || a?.kind === "answers") {
+    // a held report's item (T819): its button is the action itself, never an answer left for the PM
+    const q = a.kind === "answer" ? readJson(p.queue, {}) : null;
+    if (a.kind === "answer" && isHeld(root, q, a.id)) {
+      const no = refused(root, designer);
+      if (no) return no;
+      const does = actionIn(a.text), id = reportOf(q, a.id);
+      if (!id) return "This item isn't its report's any more: look again";
+      return does ? onReport(root, p, { id, ...does }, designer) : "Press one of the item's buttons; only In my words takes a note";
+    }
+    return press(root, p, a, designer);
+  }
+  // an idea's older actions end a verdict on it, so then they need the page's key as it does (T867)
+  if (!designer && ["idea-park", "idea-option", "idea-pickup", "brainstorm-close"].includes(a?.kind) && marksOf(p)[String(a.id ?? "")]?.verdict) return VERDICT_ON_BOARD;
   const { ids } = numberAll(p); // every To do and Queued line has its id before one is named
   switch (a?.kind) {
     case "todo": {
@@ -1089,6 +1265,8 @@ export function apply(root, a, { designer = false } = {}) {
       }
       return "";
     }
+    // a feedback report's actions (T819, feedback.mjs): the designer's alone; no bell but a new idea's
+    case "feedback": return onReport(root, p, a, designer);
     // a Your work card was face up a second, or opened (T252): no bell, the PM isn't told
     case "viewed": return markViewed(p, a.ids);
     case "desktop-notify": {
@@ -1229,8 +1407,8 @@ export function apply(root, a, { designer = false } = {}) {
     // idea would stay Parked over its conclusion and a message would reopen it
     case "brainstorm-close": {
       const id = String(a.id ?? ""), no = brainstormClose(p, id, String(a.text ?? "")), marks = marksOf(p);
-      if (no || !marks[id]?.parked) return no;
-      const { parked: _p, ...rest } = marks[id];
+      if (no || !(marks[id]?.parked || marks[id]?.verdict)) return no;
+      const { parked: _p, verdict: _v, ...rest } = marks[id];
       writeJson(ideasFile(p), { ...marks, [id]: rest });
       return "";
     }
@@ -1261,6 +1439,10 @@ export function apply(root, a, { designer = false } = {}) {
     // leave Queued and stay on the idea (kept whole in the mark, offered back at Pick up); cards in progress finish.
     // `summarize`: a Brainstorm's Summarize to doc turn first (T508), on the session it still has. Rings the PM
     case "idea-park": return parkIdea(p, ids, a);
+    // The verdict on an idea's prototype, the why after it, and taking it back (T867)
+    case "idea-verdict": return !designer ? VERDICT_ON_BOARD : withAnswerLock(p.queue, () => ideaVerdict(root, p, a));
+    case "idea-why": return !designer ? VERDICT_ON_BOARD : withAnswerLock(p.queue, () => ideaWhy(p, String(a.id ?? ""), a.text));
+    case "idea-change": return !designer ? VERDICT_ON_BOARD : withAnswerLock(p.queue, () => ideaChange(p, String(a.id ?? "")));
     // An answer's option that parks, drops or decides its idea (T858, "Park: <reason>"): what the button does, with the
     // option's words as the reason or the conclusion, once: used, it is marked on the thread and refused after
     case "idea-option": {
@@ -1275,7 +1457,7 @@ export function apply(root, a, { designer = false } = {}) {
         if (no) return no;
         // decided now: its park (or an old drop) is lifted, as parked would win over it (ideasOf); the cards that left
         // Queued stay on the idea
-        if (was.parked || was.dropped) { const { parked: _k, dropped: _d, ...rest } = was; writeJson(ideasFile(p), { ...marks, [id]: rest }); }
+        if (was.parked || was.dropped) { const { parked: _k, dropped: _d, verdict: _v, ...rest } = was; writeJson(ideasFile(p), { ...marks, [id]: rest }); }
       } else {
         const no = parkIdea(p, ids, { id, how: o.kind === "drop" ? "no" : "later", reason: o.words }, true);
         if (no) return no;
@@ -1335,8 +1517,11 @@ export function apply(root, a, { designer = false } = {}) {
       if ((fresh || back.length) && doneWord(root)) return `${id} is done: it's ${doneWord(root)}, so it can't be picked up`;
       if (!fresh && !back.length) return `${id} isn't parked`;
       const at = new Date().toISOString(), left = offered.filter(c => !back.includes(c));
-      const { parked: _k, dropped: _d, cards: _c, ...rest } = was;
+      const { parked: _k, dropped: _d, cards: _c, verdict, ...rest } = was;
+      if (!fresh && verdict) rest.verdict = verdict; // picked up, its Park or Drop is past changing (T867)
       if (fresh) dropSession(p, id);
+      // and the study a Drop put away with it is open again, unless its own card has changed it since
+      if (fresh && verdict?.how === "drop" && studyStamp(p, verdict.study) === verdict.left) restoreStudy(p.data, verdict.study, verdict.outcome, verdict.archived);
       writeJson(ideasFile(p), { ...marks, [id]: { ...rest, ...(fresh ? { pickedUp: at, seed: { at, text: seedOf(p, root, was, summaryOf(p, id)) } } : {}), ...(left.length ? { cards: left } : {}) } });
       if (back.length) writeJson(p.next, [...list(p.next), ...back.map(c => ({ ...c, at }))]);
       const title = String(root.text).split("\n")[0];

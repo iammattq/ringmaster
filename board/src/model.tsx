@@ -2,7 +2,7 @@
 // moves between To do and Queued, and the item dialog. Layouts only arrange these; the cards are ly1/faces.tsx.
 import { StatusCardDialog, type SortableMove } from '@levain/ui-react';
 import { useMemo, useState } from 'react';
-import type { BoardAction, BoardQuestion, BoardState, Decision, Effort, FeaturePick, Live, OptionPick, Person, Todo } from '../../core/types';
+import type { BoardAction, BoardQuestion, BoardState, Decision, Effort, FeaturePick, FeedbackAct, Live, OptionPick, Person, Todo } from '../../core/types';
 import { DEMO, type Board } from './api';
 import { GoneNote, ItemBody, itemMarkers, KIND, LOOK_WIDTH, PairDialog, type Failed, type Item, type Slot } from './items';
 import { followSlot, held, slotGone } from './gone';
@@ -315,5 +315,8 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
     </StatusCardDialog>
   ));
 
-  return { failed, setFailed, parkIdea, pickUpIdea, talkOnNote, settleIdea, items, slots, todo, queued, fresh, ready, waiting, theirs, working, allQuestions, studies, studiesArchived, studiesDecided, studyNeedsWork, studyGo, studyDrop, pickConclusion, closeBrainstorm, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, answer, answerAll, dialog };
+  /** What the designer does with a feedback report (T820): how it went, with the board's own words when it is refused. */
+  const feedback = (id: string, how: FeedbackAct, text?: string) => tell({ kind: 'feedback', id, act: how, ...(text ? { text } : {}) });
+
+  return { feedback, failed, setFailed, parkIdea, pickUpIdea, talkOnNote, settleIdea, items, slots, todo, queued, fresh, ready, waiting, theirs, working, allQuestions, studies, studiesArchived, studiesDecided, studyNeedsWork, studyGo, studyDrop, pickConclusion, closeBrainstorm, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, answer, answerAll, dialog };
 }

@@ -50,3 +50,56 @@ export function unkeepLine(mark, id) {
   const { kept: _k, ...rest } = mark;
   return { mark: left.length ? { ...rest, kept: left } : rest };
 }
+
+// The designer's verdict on an idea's prototype (T867), in the idea's mark too, so Change can take it back:
+//   verdict: { how, at, study, left, title, url, words?, ask?, look, line, decide?, cards, moved?, order?, before, outcome?, archived?, closed? }
+// `look` the cleared look whole, `line` its ledger answer, `decide` the question that went with it; `cards` the idea's cards
+// at the press, `moved` the queued ones it took out of Queued, as they were, `order` Queued's IDs then; `before` the mark's
+// earlier fields (an earlier verdict too); `outcome` and `archived` the study's, `left` the two as the verdict left them;
+// `closed` the ledger lines a Proceed superseded.
+
+/** Each verdict's word. */
+export const VERDICTS = { proceed: "Proceed", refine: "Refine", park: "Park", drop: "Drop" };
+/** Whether a look's link opens study `name`: its page, on the tailnet (/preview/<name>/) or on localhost (/<name>/). */
+export function opensStudy(link, name) {
+  let at;
+  try { at = new URL(String(link)).pathname.split("/").filter(Boolean); } catch { return false; }
+  return (at[0] === "preview" ? at[1] : at[0]) === name;
+}
+
+/** `mark` with verdict `v` ({ how, at, ... } as above, no `before`), which parks, drops or lifts both; `cards` those out of
+ *  Queued, the idea's still. One verdict stands at a time: the one before it is what Change goes back to. */
+export function giveVerdict(mark, v, cards = []) {
+  const { kept, ...before } = mark ?? {}, { verdict: _v, parked: _p, dropped: _d, cards: _c, ...rest } = before;
+  if (v.how === "park" || v.how === "drop") delete rest.pickedUp;
+  const aside = { at: v.at, ...(v.words ? { reason: v.words } : {}) };
+  return {
+    ...rest, ...(kept ? { kept } : {}),
+    ...(v.how === "park" ? { parked: aside } : v.how === "drop" ? { dropped: aside } : {}),
+    ...(cards.length ? { cards } : {}),
+    verdict: { ...v, ...(["park", "drop"].includes(v.how) && !v.words ? { ask: "why" } : {}), before },
+  };
+}
+
+/** `mark` with the why its Park or Drop asked for, or { error }. */
+export function whyVerdict(mark, id, why) {
+  const v = mark?.verdict, field = v?.how === "park" ? "parked" : v?.how === "drop" ? "dropped" : "";
+  if (!field) return { error: `Nothing asks why on ${id}` };
+  if (v.ask !== "why") return { error: `${id} has its why already` };
+  const { ask: _a, ...rest } = v;
+  return { mark: { ...mark, [field]: { ...mark[field], reason: why }, verdict: { ...rest, words: why } } };
+}
+
+/** `mark` as it was before its verdict, what was kept since kept. */
+export function dropVerdict(mark) {
+  const { verdict, kept } = mark;
+  return { ...verdict.before, ...(kept ? { kept } : {}) };
+}
+
+/** Why verdict `v` can't be changed any more, or "": the PM has started on it. `cards` the idea's now, `takenAt` when each
+ *  was started, `studyAt` when the study was last published, `look` the newer look of it. */
+export function verdictLocked(v, { cards = [], takenAt = () => "", studyAt = "", look = "" }) {
+  const on = cards.filter(c => !v.cards.includes(c) || takenAt(c) > v.at);
+  const why = on.length ? `${on.join(", ")} ${on.length === 1 ? "is" : "are"} on it` : look ? `${look} is its next look` : studyAt > v.at ? "the next round is published" : "";
+  return why && `The PM has started: ${why}`;
+}

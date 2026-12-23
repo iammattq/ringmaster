@@ -108,13 +108,34 @@ export function checkPictures(n, limit) {
   return words;
 }
 
+const byName = new Intl.Collator("en", { numeric: true }).compare;
+
+// Past its limit a capture is still good (T774): a warning naming the pictures past it, never a failure. Every
+// picture stays in the folder; publishing (checkPictures) is what refuses. `shots` holds each take in order, so a
+// frame taken again counts again.
+function countShots(shots, limit) {
+  const words = `${shots.length} of ${limit} pictures`, n = shots.length - limit;
+  if (n <= 0) return { words };
+  const shown = f => { const rel = path.relative(process.cwd(), f); return rel.startsWith("..") ? f : rel; };
+  // a frame taken again past the limit is the only copy of that frame: named, but not one to leave out
+  const kept = new Set(shots.slice(0, limit)), past = [...new Set(shots.slice(limit))];
+  const list = (say, files) => files.length ? ` ${say}: ${files.map(shown).join(", ")}.` : "";
+  return {
+    words: `${words}, ${n} over the limit`,
+    warning: `${words}: ${n} over the limit of ${limit}. A warning only: every picture is kept in the folder.` +
+      list("Past the limit, so leave them out of a look or study page (a higher limit is the designer's)", past.filter(f => !kept.has(f))) +
+      list("Taken again, so counted again", past.filter(f => kept.has(f))),
+  };
+}
+
+/** Starts a capture's count: the function to call when it ends, giving { words, warning? } (warning: over the limit). */
 export function startCapture(card, folder, state) {
   const { study, limit, round } = captureLimit(card);
-  if (study) return () => "study: no picture limit";
+  if (study) return () => ({ words: "study: no picture limit" });
   const before = card ? pictures(folder) : new Map();
   return (synced) => {
     const files = pictures(folder);
-    if (!card) return checkPictures(files.size, limit);
+    if (!card) return countShots([...files.keys()].sort(byName), limit);
     // Record each new or replaced picture. A later job can see deletions even
     // when the pruned folder belongs to a different job in the same round.
     const dir = path.join(state, "captures");
@@ -123,23 +144,18 @@ export function startCapture(card, folder, state) {
     // rsync --checksum replaces files by rename and can update timestamps alone
     // on unchanged files. A local job can instead overwrite an inode in place.
     const field = synced ? "ino" : "ctimeMs";
-    const changed = [...files.keys()].filter(f => before.get(f)?.[field] !== files.get(f)[field]);
+    const changed = [...files.keys()].filter(f => before.get(f)?.[field] !== files.get(f)[field]).sort(byName);
     const recreated = changed.filter(f => !before.has(f));
     fs.appendFileSync(tally, JSON.stringify({ added: changed, removed: recreated }) + "\n");
-    const live = new Map();
+    let shots = [];
     for (const line of fs.readFileSync(tally, "utf8").trim().split("\n")) {
       const { added, removed } = JSON.parse(line);
-      for (const f of removed ?? []) live.delete(f);
-      for (const f of added ?? []) live.set(f, (live.get(f) ?? 0) + 1);
+      const gone = new Set(removed);
+      shots = shots.filter(f => !gone.has(f)).concat(added ?? []);
     }
-    const removed = [];
-    let total = 0;
-    for (const [f, count] of live) {
-      if (fs.existsSync(f)) total += count;
-      else removed.push(f);
-    }
+    const removed = [...new Set(shots)].filter(f => !fs.existsSync(f));
     if (removed.length) fs.appendFileSync(tally, JSON.stringify({ removed }) + "\n");
-    return checkPictures(total, limit);
+    return countShots(shots.filter(f => !removed.includes(f)), limit);
   };
 }
 

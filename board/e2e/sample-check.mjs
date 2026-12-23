@@ -91,7 +91,7 @@ try {
           kinds: [...new Set(all.map(s => s.dataset.status))].sort().join(' '),
           // T611: the kanban's columns as T540 made them (Kanban.tsx); Project view has no Features list (IdeasList is
           // Features view's; T634 took it off the desktop's Project too)
-          heads: ['Knowledge and Ideas', 'Queued', 'In progress', 'In review', 'Done'].map(n => document.querySelector(`section[aria-label="${n}"] > header svg.st`)?.dataset.status).filter(Boolean).join(' '),
+          heads: ['Ideas', 'Queued', 'In progress', 'In review', 'Done'].map(n => document.querySelector(`section[aria-label="${n}"] > header svg.st`)?.dataset.status).filter(Boolean).join(' '),
           pills: [...document.querySelectorAll('[data-pill]')].map(t => t.querySelector('svg.st')?.dataset.status ?? '').join(' '),
           pillsFit: (() => { const n = document.querySelector('[data-pills]'); return !n || n.scrollWidth <= n.clientWidth + 1; })(),
           stackHead: document.querySelector('[data-stack] > div svg.st')?.dataset.status ?? '',
@@ -114,7 +114,7 @@ try {
     check('the stack is "Your work"', (await stack.getByRole('heading').first().innerText()).startsWith('Your work'));
     // T259: New task, New idea and New question are the add menu's rows (one button, bottom-right), not buttons in Ideas;
     // no head has a + (T136) and the pills' row has none (T109)
-    check('the add menu is the board\'s one New: no New buttons in Knowledge and Ideas, no head has a +', await p.locator('[data-fab-menu]').count() === 1 && await p.locator('section[aria-label="Knowledge and Ideas"] [data-new]').count() === 0 && await p.locator('header button[aria-label="Add idea"], header button[aria-label="Ask a question"]').count() === 0);
+    check('the add menu is the board\'s one New: no New buttons in Ideas, no head has a +', await p.locator('[data-fab-menu]').count() === 1 && await p.locator('section[aria-label="Ideas"] [data-new]').count() === 0 && await p.locator('header button[aria-label="Add idea"], header button[aria-label="Ask a question"]').count() === 0);
     check('the bar is one 52 px row (44 before T77)', (await p.locator('header').first().evaluate(h => h.lastElementChild?.getBoundingClientRect().height ?? h.getBoundingClientRect().height)) <= 54);
     check('no theme debug line without ?debug', (await p.getByText(/^Theme Cobalt/).count()) === 0);
     check('no "2h 0m" anywhere (one age format)', !/\b\d+h 0m\b/.test(await p.locator('body').innerText()));

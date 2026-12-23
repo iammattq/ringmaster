@@ -1,19 +1,26 @@
 // What every pane of the new shape reads (T535): the board's state and model, the idea in view, the view, and what
 // opens a thing. Shape.tsx provides it; a pane never reaches into Board.tsx.
-import { createContext, useContext } from 'react';
+import { createContext, useContext, type Dispatch, type SetStateAction } from 'react';
 import type { BoardState, Idea, IdeaOpen } from '../../../../core/types';
 import type { useBoardModel } from '../../model';
 
-export type ShapeView = 'idea' | 'project' | 'metrics';
+export type ShapeView = 'idea' | 'project' | 'market' | 'metrics';
+/** A new idea's first message, sent: `before`, the ideas there were; `failed`, the network lost it, and its words go back in the box. */
+export interface Started { project: string; text: string; images: string[]; at: string; before: Set<string>; failed?: boolean }
 export interface ShapeValue {
   state: BoardState
   m: ReturnType<typeof useBoardModel>
-  /** the idea in view (none on a board with no ideas) */
+  /** the idea in view: none while the chat is a new idea's, or when the one picked isn't on this board */
   idea: Idea | undefined
-  /** shows an idea: Idea view, its chat and its track (the phone pages to Chat) */
+  /** shows an idea's chat, in Idea view (the phone pages to it) */
   pickIdea: (id: string) => void
-  /** New was pressed (T537's New in the Ideas pane, T538's chat): no idea is in view (`idea` is undefined) and the chat is a new idea's, until one is picked */
+  /** no idea is picked (T866: how Idea view opens, and what New goes back to): the chat is a new idea's */
   fresh: boolean
+  /** how many times New was pressed: each press focuses the new idea's box; opening Idea view doesn't */
+  newAsked: number
+  /** a new idea's first message while it waits for the board to have the idea, kept while Idea view is away (T866) */
+  started: Started | null
+  setStarted: Dispatch<SetStateAction<Started | null>>
   /** New: the chat becomes a new idea's first message (the phone pages to Chat); `text` is added to its draft (a
    *  study's New brainstorm, T541) */
   newIdea: (text?: string) => void
@@ -22,9 +29,9 @@ export interface ShapeValue {
   view: ShapeView
   /** the chat is on screen (T633): Idea view, and on the phone its Chat column; opening it marks its answer read */
   chatSeen: boolean
-  /** the idea in view was picked (its row, or the address's ?idea), not opened on load as the first idea (T633 review
-   *  1): only a picked chat, or one the designer touches, reads its answer */
-  picked: boolean
+  /** "This idea" (T866, Track.tsx): the panel that opens from the chat's head */
+  about: boolean
+  setAbout: (on: boolean) => void
   setView: (v: ShapeView) => void
   /** opens what a track item, an event or a card names, in today's dialogs; `plain`: opened plainly, not grown from
    *  the track's item (the chat's Open) */

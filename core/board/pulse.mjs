@@ -2,7 +2,7 @@
 // uncommitted files and the newest edit) and their session's context size and last move, from its Claude transcript,
 // and what its Claude is doing (T348: Claude Code's own status, "busy" mid-turn, "shell" while a Bash call runs, "idle");
 // and the PM's vitals for the header (T31).
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,16 +13,31 @@ import { lastContext } from "../transcript.mjs";
 import { codexSlot } from "../card-note.mjs";
 import { pmVitals } from "./pm.mjs";
 
-const git = (tree, ...a) => { try { return execFileSync("git", ["-C", tree, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; } };
+/** Git without stopping the board (T880): run in turn on the server's one thread, a pool's worktrees held it for most of a
+ *  second every three. null when it fails or takes over 10 s. */
+const git = (tree, ...a) => new Promise(done => execFile("git", ["-C", tree, ...a], { encoding: "utf8", timeout: 10_000, maxBuffer: 1 << 26 }, (e, out) => done(e ? null : out)));
 
-function tree(dir) {
-  const head = git(dir, "log", "-1", "--format=%ct%x09%D%x09%s");
-  if (head === null) return null;
-  const [ct, refs, subject] = head.trim().split("\t");
-  const dirty = (git(dir, "status", "--porcelain") ?? "").split("\n").filter(Boolean);
+/** Each worktree's last commit as last read: { oid, ct, subject }. Asked again only when its head moves. */
+const heads = new Map();
+/** The path a `status --porcelain=v2` line names. */
+const pathOf = (l) => (l[0] === "?" ? l.slice(2) : l.split(" ").slice(l[0] === "1" ? 8 : l[0] === "2" ? 9 : 10).join(" ").split("\t")[0]).replace(/^"|"$/g, "");
+
+async function tree(dir) {
+  const out = await git(dir, "status", "--porcelain=v2", "--branch", "--no-ahead-behind");
+  if (out === null) return null;
+  const lines = out.split("\n").filter(Boolean), said = (k) => lines.find(l => l.startsWith(`# branch.${k} `))?.slice(k.length + 10) ?? "";
+  const oid = said("oid"), branch = said("head");
+  let head = heads.get(dir);
+  if (head?.oid !== oid) {
+    const log = await git(dir, "log", "-1", "--format=%ct%x09%s", oid);
+    if (log === null) return null;
+    const [ct, ...subject] = log.trim().split("\t");
+    heads.set(dir, head = { oid, ct: Number(ct) || 0, subject: subject.join("\t") });
+  }
+  const dirty = lines.filter(l => !l.startsWith("#"));
   let edited = 0;
-  for (const l of dirty.slice(0, 40)) { try { edited = Math.max(edited, fs.statSync(`${dir}/${l.slice(3).replace(/^"|"$/g, "")}`).mtimeMs); } catch {} }
-  return { commitAt: Number(ct) || 0, branch: (refs ?? "").replace(/^HEAD -> /, "").split(",")[0] || "detached", subject: subject ?? "", dirty: dirty.length, editedAt: Math.round(edited / 1000) };
+  for (const l of dirty.slice(0, 40)) { try { edited = Math.max(edited, fs.statSync(`${dir}/${pathOf(l)}`).mtimeMs); } catch {} }
+  return { commitAt: head.ct, branch: branch === "(detached)" ? "HEAD" : branch, subject: head.subject, dirty: dirty.length, editedAt: Math.round(edited / 1000) };
 }
 
 /** The newest transcript for a folder: its context size (the last reply's) and when it last moved, in seconds. */
@@ -57,18 +72,19 @@ function agySession(rec, state = "", who = "") {
 }
 
 /** The pulse for a project (paths.mjs, projectPaths): its board's people with a `tree`, keyed by the tree path and by the
- *  person's tag, and the PM's vitals (core/board/pm.mjs). */
-export function pulse(p) {
+ *  person's tag, and the PM's vitals (core/board/pm.mjs). One worktree at a time, so a big pool doesn't start a git each
+ *  at once on a busy laptop. */
+export async function pulse(p) {
   const work = readJson(p.board, { people: [] });
   const last = readJson(`${stateFor(p.name)}/sessions.json`, {}).last ?? {};
-  const live = { at: Math.round(Date.now() / 1000), trees: {}, sessions: {}, pm: pmVitals(p) };
+  const live = { trees: {}, sessions: {} };
   let claudes = [];
   try { claudes = liveSessions(); } catch {}
   for (const x of work.people ?? []) {
     if (!x.tree) continue;
     // keyed by the row's own `tree` (the page looks it up by that), read at its full path (T311: rows are relative)
     const dir = treeAt(x.tree, p.project);
-    const t = tree(dir);
+    const t = await tree(dir);
     if (t) live.trees[x.tree] = t;
     const who = x.who.split(" ")[0], rec = last[who];
     const agy = agySession(rec, stateFor(p.name), who);
@@ -83,5 +99,7 @@ export function pulse(p) {
     const status = agy ? undefined : statusIn(dir, claudes);
     if (s) live.sessions[x.who.split(" ")[0]] = status ? { ...s, status } : s;
   }
-  return live;
+  // the time and the PM's vitals together, once every tree has answered: the page takes these vitals over the board's own
+  // only when this time isn't older (board/src/vitals.ts)
+  return { at: Math.round(Date.now() / 1000), ...live, pm: pmVitals(p) };
 }

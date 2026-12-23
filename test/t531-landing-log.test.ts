@@ -62,6 +62,7 @@ beforeEach(() => {
   git("checkout", "-q", "main");
   git("reset", "-q", "--hard", git("rev-list", "--max-parents=0", "main"));
   fs.rmSync(state, { recursive: true, force: true });
+  fs.rmSync(repo + "/.ringmaster/taken.json", { force: true });
   n++;
 });
 
@@ -207,6 +208,7 @@ describe("the stuck ring (T531 step 4)", () => {
     git("config", `branch.${top.branch}.ringmasterBase`, base.branch);
     queue([base, top]);
     const plan = [{ version: "v0.53.0", items: [] }, { version: "v0.54.0", items: ["T425"] }];
+    put(".ringmaster/taken.json", JSON.stringify([{ id: "T431" }])); // unplanned, but a card the board knows (T884)
     // Its one reported check passed. The gate still returns exit 4 for the missing scan.
     const { checksState } = await import("../core/publish.mjs");
     const checks = checksState([{ name: "Test suite", bucket: "pass" }]);

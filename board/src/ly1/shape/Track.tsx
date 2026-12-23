@@ -1,14 +1,14 @@
-// Where the idea is (T539, T506 step two): the picked idea's seven stages, always all seven, each with what is on it
+// "This idea" (T539, T506 step two; T866: "Where it is" until then, a third column): the picked idea's seven stages, always all seven, each with what is on it
 // (its reviews, concepts and cards), one live line for each, and the stage that needs the designer marked. Stages are
 // groups, not a progress rail (ideas pivot): a stage's glyph says what is true of its own items, so an empty stage is
 // the dashed ring wherever it sits, never a tick.
 //
 // The glyphs are the board's status rings (status.tsx); an item is the folded Ask line's row (`.ask-row`), a button
 // when it opens something, growing into its dialog as a card does (a shared layoutId, `collapse`). Nothing scrolls
-// inside the track: the pane grows and the page scrolls (D242).
-import { createContext, useContext, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+// inside the track: levain's SidePanel, opened from the chat's head, scrolls it (T866).
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { morphId } from '@levain/ui-react';
+import { morphId, SidePanel } from '@levain/ui-react';
 import { motion as motionFor } from '@levain/tokens';
 import type { BoardQuestion, Idea, IdeaItem, IdeaOpen, IdeaStage } from '../../../../core/types';
 import { Guard, maybeThrow } from '../../boundary';
@@ -76,14 +76,14 @@ export function liveItem(item: IdeaItem, questions: Pick<BoardQuestion, 'reviews
 }
 const GLYPH_WORD: Record<ReturnType<typeof stageGlyph>, string> = { todo: 'nothing yet', you: 'needs you', done: 'finished', active: 'running', idle: 'here now' };
 
-/** The head's note, at the right: the idea's badge; a Parked idea's reason; how a Done one ended. */
+/** The note over the stages: the idea's badge; a Parked idea's reason; how a Done one ended. */
 export function trackNote(i: Pick<Idea, 'state' | 'badge' | 'reason' | 'release' | 'dropped'>): string {
   if (i.state === 'parked') return i.reason ? `Parked: ${i.reason}` : 'Parked';
   if (i.state === 'done') return i.badge ?? (i.dropped ? (i.reason ? `Dropped: ${i.reason}` : 'Dropped') : i.release ? `Shipped ${i.release}` : 'Done');
   return i.badge ?? '';
 }
 
-/** The track's head note, for the column's head (ideaColumns.tsx): muted, amber when the idea waits on the designer. */
+/** That note as drawn: muted, amber when the idea waits on the designer. */
 export function TrackBadge() {
   const { idea } = useShapeContext();
   const note = idea ? trackNote(idea) : '';
@@ -129,13 +129,14 @@ function Item({ item, i, morph, open, onOpen }: { item: IdeaItem; i: number; mor
 }
 
 function Stages({ idea }: { idea: Idea }) {
-  const { open, pickIdea, state } = useShapeContext();
+  const { open, pickIdea, setAbout, state } = useShapeContext();
   const { opened, keyOf, opens } = useContext(TrackOpenContext);
   const reduce = useReducedMotion();
   maybeThrow('track');
-  // Talk's item: the idea's chat at its newest message (the phone pages to Chat: pickIdea), the page to the pane's end
+  // Talk's item: the panel closes (T866) on the idea's chat at its newest message (the phone pages to Chat: pickIdea), the page to the pane's end
   // and the pane's own box to the thread's end (T619: out of a pinned send too, the way a thread reopens)
   const toChat = () => {
+    setAbout(false);
     pickIdea(idea.id);
     requestAnimationFrame(() => {
       const behavior = reduce ? 'auto' : 'smooth';
@@ -171,8 +172,24 @@ function Stages({ idea }: { idea: Idea }) {
   );
 }
 
+/** The panel (T866): beside the chat from 1024 px up, over the page below it (levain's SidePanel). */
+export const ABOUT = 'This idea';
+export function ThisIdea() {
+  const { idea, about, setAbout } = useShapeContext();
+  // closing gives the focus back to the button that opened it (levain's); after another pick that button is gone with
+  // its chat, so the new chat's own takes it
+  useEffect(() => {
+    if (!about && document.activeElement?.closest('[data-side-panel]')) document.querySelector<HTMLElement>('[data-this-idea]')?.focus({ preventScroll: true });
+  }, [about]);
+  return (
+    <SidePanel open={about && !!idea} onClose={() => setAbout(false)} title={ABOUT} className="rm-this-idea">
+      <TrackBadge /><Track />
+    </SidePanel>
+  );
+}
+
 export function Track() {
   const { idea } = useShapeContext();
-  if (!idea) return <p className="track-none" data-pane="track">Pick a feature to see where it is.</p>;
-  return <Guard where="Where it is" reset={idea}><Stages idea={idea} /></Guard>;
+  if (!idea) return null;
+  return <Guard where={ABOUT} reset={idea}><Stages idea={idea} /></Guard>;
 }

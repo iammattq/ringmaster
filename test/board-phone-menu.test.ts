@@ -109,7 +109,7 @@ describe("the phone's menu (T149, D-T112)", () => {
     for (const m of layers) { expect(m[1]).toContain("[data-drawer-overlay]"); expect(m[1]).toContain("[data-menu-overlay]"); }
     const panels = [...rules.matchAll(/\.rmb > \.fixed > \[role='dialog'\](:not\([^)]*\))?/g)];
     expect(panels.length).toBeGreaterThan(0);
-    for (const m of panels) expect(m[1]).toBe(":not([data-sheet], [data-drawer], [data-menu-panel])");
+    for (const m of panels) expect(m[1]).toBe(":not([data-sheet], [data-drawer], [data-menu-panel], [data-side-panel])");
   });
   it("Theme holds the board's toggle", () => {
     expect(rows()).toMatch(/data-menu-row="theme"[\s\S]*Theme[\s\S]*data-theme-button/);

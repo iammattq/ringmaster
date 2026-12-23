@@ -1,26 +1,22 @@
-// Idea view's panes as columns (T535): Ideas, Chat, Where it is. The desktop grid and the phone's strip both draw from
-// them, so a pane is written once.
+// Idea view's panes as columns (T535; T866: two, the list and the chat). The desktop grid and the phone's strip both draw
+// from them, so a pane is written once.
 import { useRef, useState, type ReactNode } from 'react';
 import type { BoardState } from '../../../../core/types';
 import type { ColumnSpec } from '../columns';
-import { VIEW_NAMES } from '../pageTitle';
+import { IDEAS } from '../pageTitle';
 import { IdeaChat } from './IdeaChat';
 import { IdeasList } from './IdeasList';
-import { Track, TrackBadge } from './Track';
 
-export const IDEAS = VIEW_NAMES.idea, CHAT = 'Chat', TRACK = 'Where it is';
+export const CHAT = 'Chat';
+export { IDEAS };
 
-/** The Ideas column alone (the desktop's Features pane, with its New). */
-export function ideasColumn(state: BoardState): ColumnSpec & { body: ReactNode } {
-  const active = (state.ideas ?? []).filter(i => i.state === 'active');
-  return { title: IDEAS, glyph: active.some(i => i.you) ? 'you' : 'todo', count: active.length, you: active.some(i => i.you), body: <IdeasList /> };
-}
-
-export function ideaColumns(state: BoardState, idea?: { messages: number; you?: true }): (ColumnSpec & { body: ReactNode })[] {
+/** The list and the chat. The list's count is its Active ones', amber while one waits on the designer; a new idea's chat has none.
+ * The list is keyed by project, so a search never carries over to another one's ideas. */
+export function ideaColumns(state: BoardState, idea?: { messages: number }): [list: ColumnSpec & { body: ReactNode }, chat: ColumnSpec & { body: ReactNode }] {
+  const active = (state.ideas ?? []).filter(i => i.state === 'active'), you = active.some(i => i.you);
   return [
-    ideasColumn(state),
-    { title: CHAT, glyph: 'ask', count: idea?.messages ?? 0, body: <IdeaChat /> },
-    { title: TRACK, glyph: idea?.you ? 'you' : 'stack', count: 0, hideCount: true, action: <TrackBadge />, body: <Track /> },
+    { title: IDEAS, glyph: you ? 'you' : 'todo', count: active.length, you, body: <IdeasList key={state.project?.name} /> },
+    { title: CHAT, glyph: 'ask', count: idea?.messages ?? 0, hideCount: !idea, body: <IdeaChat /> },
   ];
 }
 

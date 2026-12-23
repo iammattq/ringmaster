@@ -21,12 +21,15 @@
 // T374: a harness brief (its Touches names a harness path) or a logic one (its card's tier L or H, or category harness)
 // with no `Watch: <signal>` line gets a warning naming the signals (core/metrics-events.mjs, WATCH_SIGNALS); so does a
 // Watch line with a word that names none. It only warns.
+//
+// T770: a brief with more than 5 steps, and a port or removal that doesn't test after each step, get a warning
+// (core/brief-checks.mjs stepsProblem, portProblem); not an S card's.
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { LEDGER, NEXT, PROJECT, TAKEN, TASKS, needProject, rel } from "./paths.mjs";
 import { readJson } from "./queue-lib.mjs";
 import { BRIEF_CAP, briefSettled, formatEntry } from "./ledger.mjs";
-import { NO_TYPECHECK, dryallProblem, hasTypecheck } from "./brief-checks.mjs";
+import { NO_TYPECHECK, dryallProblem, hasTypecheck, portProblem, stepsProblem } from "./brief-checks.mjs";
 import { isHarness, parseTouches } from "./tiers.mjs";
 import { readWatch, signalNames } from "./metrics-events.mjs";
 
@@ -81,6 +84,7 @@ if (dryall) console.error(`warning: ringmaster team will refuse ${out} as it is:
 
 // T374 (D-T374): a harness or logic brief names the number its change should lower; new-task warns, never refuses
 const queued0 = readJson(NEXT, []), card = [...readJson(TAKEN, []), ...(Array.isArray(queued0) ? queued0 : [])].find(t => t?.id === id);
+if (card?.tier !== "S") for (const why of [stepsProblem(body), portProblem(body)]) if (why) console.error(`warning: ${out}: ${why}`);
 const watch = readWatch(body);
 // the template's own Touches placeholder names example paths: no Touches yet
 const touched = /^(?:\*\*)?Touches:(?:\*\*)?\s*</m.test(body) ? [] : parseTouches(body);

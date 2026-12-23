@@ -955,6 +955,16 @@ async function main() {
       said.push(...n.lines);
       if (n.empty.length) said.push(`notes: ${v.version} has no lines on record; its file says so`);
     } catch (e) { console.error(`notes: ${v.version}'s notes weren't written (${e instanceof Error ? e.message : e}); ringmaster release notes ${v.version} writes them`); }
+    // the feedback reports its cards fix (T822): each reporter is told once a sync installs this tag. Ringmaster's own
+    // releases only; a failure prints, in fixed words (an error can quote a report), never throws
+    try {
+      if ((await import("./board/feedback.mjs")).hasFeedback(p.project)) {
+        // a card taken under another code (--as) is the report's under the one it was queued with
+        const { idsOf } = await import("./card-chat.mjs"), codes = [...cards.keys()].flatMap(c => idsOf(p, c));
+        const ids = (await import("./feedback.mjs")).stampFixed(v.version, codes);
+        if (ids.length) said.push(`feedback: ${ids.join(", ")} fixed in ${v.version}; their reporters are told at the next sync`);
+      }
+    } catch { console.error(`feedback: the reports ${v.version} fixes weren't all marked; ringmaster release tagged ${v.version} again marks them`); }
     // its metrics snapshot (T181): the PM's cost banked, then <data>/metrics/<v>.json; a failure prints, never throws
     let snap = null;
     try { snap = await (await import("./metrics.mjs")).writeSnapshot(p, v.version); } catch (e) { console.error(`metrics: no snapshot for ${v.version} (${e instanceof Error ? e.message : e})`); }

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { CORE, BIN, dir, repo, env, teamEnv, PM, data, write, git } from "./helpers/harness";
-import { CHECK_FILES, DRYALL_LINE, NO_TYPECHECK, asksDryRun, checkTouches, doneSection, dryallProblem, notNeeded } from "../core/brief-checks.mjs";
+import { CHECK_FILES, DRYALL_LINE, NO_TYPECHECK, STEP_TEST_LINE, asksDryRun, checkTouches, doneSection, dryallProblem, notNeeded, portProblem, stepsIn, stepsProblem } from "../core/brief-checks.mjs";
 
 const brief = (touches: string, done: string, extra = "") =>
   `# T9: x\n\nTarget: the tests\n\nTouches: ${touches}\n\nDone = ${done}\n${extra}\n## Steps\n1. do it\n\nStop if: it doesn't\n\nSettled: none\n`;
@@ -85,6 +85,57 @@ describe("dryallProblem", () => {
   });
 });
 
+// T770: two warnings, never refusals: more than 5 steps, and a port or removal without its tests after each step
+const card = ({ title = "a new panel", target = "the panel opens", head = "## Steps (20 minutes or less each)", steps = 3, extra = "" } = {}) =>
+  `# T9: ${title}\n\nTarget: ${target}\n\nTouches: src/a.ts\n\nDone = the touched tests pass\n\n${head}\n${Array.from({ length: steps }, (_, i) => `${i + 1}. do part ${i + 1}`).join("\n")}\n${extra}\nStop if: it doesn't\n\nSettled: none\n1. an old line\n`;
+
+describe("a brief with more than 5 steps (T770)", () => {
+  it("warns above 5, naming the count and suggesting a split; 5 is fine", () => {
+    expect(stepsProblem(card({ steps: 5 }))).toBeNull();
+    const why = stepsProblem(card({ steps: 6 }));
+    expect(why).toContain("6 steps");
+    expect(why).toContain("split");
+  });
+
+  it("counts every way briefs write their steps", () => {
+    for (const head of ["Steps:", "**Steps** (each under 20 minutes):", "Steps (each ≤ 20 min, touched test after each):", "## Steps", "**Steps:**", "**Steps** — each under 20 min:"])
+      expect(stepsIn(card({ head, steps: 7 })), head).toBe(7);
+    expect(stepsIn("Target: t\n\nSteps (each about 20 minutes): 1. failing tests; 2. the check in 3.5 files; 3. the dry run.\n\nWatch: back\n")).toBe(3);
+    // blank lines, sub-points and wrapped lines between steps
+    expect(stepsIn("Steps:\n1. a\n   1. a sub-step\n   - a point\n\n2. b\nmore of b\n\nStop if: x\n1. no step\n")).toBe(2);
+    // steps in parts, and a range of steps written "3–N" (another project's T652)
+    expect(stepsIn("## Steps\n### Part A\n1. a\n2. b\n### Part B\n3. c\n\n## Notes\n1. no step\n")).toBe(3);
+    expect(stepsIn("Steps:\n1. a\n2. b\n3–N. one family each\nN+1. c\nN+2. d\nN+3. e\n\nDone = x\n")).toBe(6);
+    // a numbered list elsewhere is no step, nor is anything from Settled: on
+    expect(stepsIn("Build:\n1. a\n2. b\n\nStop if: x\n\nSettled:\nSteps:\n1. a\n")).toBe(0);
+  });
+});
+
+describe("a port or removal brief without its per-step test line (T770)", () => {
+  it("warns on a title or Target whose job is a port, move, removal, deletion or replacement, naming the line", () => {
+    for (const title of ["Port the light solver", "Move the queue code to core/queue", "Remove the leftovers", "Delete the old surface", "Replace the dialog", "Old board: removal", "Porting the tests", "Removes the old board", "Add the new dialog and remove the old one"])
+      expect(portProblem(card({ title })), title).toContain(STEP_TEST_LINE);
+    for (const target of ["remove the old renderer and its flags", "the designer: \"Delete both from the game\"", "The old default goes. Port the tests to the one ruleset.", "one ruleset\n- the bot tests are ported to it", "the old dialog is replaced by the new one", "Removes the old renderer"])
+      expect(portProblem(card({ target })), target).toContain(STEP_TEST_LINE);
+  });
+
+  it("leaves an ordinary brief alone, even when its words include move or remove", () => {
+    expect(portProblem(card())).toBeNull();
+    for (const target of ["every move of main sends the notice again", "the command moves the card from todo.json to next.json", "picking an idea replaces the greeting with its chat", "a find with `-delete` is refused", "the PC port is shown on the card", "an important report", "nothing is removed from the ledger", "the card is moved to Done when it lands"])
+      expect(portProblem(card({ target })), target).toBeNull();
+    for (const title of ["A deleted base no longer slips into a merge", "Phone menu rows move in with character", "Flow map: cards move along their lanes"])
+      expect(portProblem(card({ title })), title).toBeNull();
+  });
+
+  it("is satisfied by a line that runs tests after each step, not by one that only checks types or by a placeholder", () => {
+    const port = (o = {}) => portProblem(card({ title: "Port the solver", ...o }));
+    for (const extra of [STEP_TEST_LINE, "Run the touched tests after every step.", "**Test each step** on the touched files."]) expect(port({ extra }), extra).toBeNull();
+    for (const head of ["Steps (each ≤ 20 min, touched test after each):", "Steps (20 minutes each; each step ends with that step's touched tests):", "Steps (each with its touched tests, run on the PC):"]) expect(port({ head }), head).toBeNull();
+    for (const extra of ["Typecheck after each step.", "Run the touched tests at the end.", "Commit after each step. Run the tests at the end.", `<${STEP_TEST_LINE}>`]) expect(port({ extra }), extra).not.toBeNull();
+    expect(port({ head: "Steps (each about 20 minutes; typecheck and touched tests on the PC):" })).not.toBeNull();
+  });
+});
+
 describe("ringmaster team and new-task", () => {
   let rec: string;
   beforeEach(() => {
@@ -158,6 +209,27 @@ describe("ringmaster team and new-task", () => {
     expect(r.stderr).toContain(DRYALL_LINE);
     expect(newTask(body("core/pm-guard.mjs", "the tests pass\n" + DRYALL_LINE + "\nWatch: refused"), "T10").stderr).toBe("");
     expect(newTask(body("core/next.mjs", "the tests pass\nWatch: back"), "T11").stderr).toBe("");
+  });
+
+  it("new-task warns on more than 5 steps and on a port without its per-step tests, and writes the brief (T770)", () => {
+    const steps = (n: number) => `Steps:\n${Array.from({ length: n }, (_, i) => `${i + 1}. part ${i + 1}`).join("\n")}\n`;
+    const make = (id: string, title: string, extra: string) => spawnSync("node", [CORE + "/new-task.mjs", id, "x", title, "--body", "-"], { env: env(), encoding: "utf8", input: body("src/a.ts", "x", extra) });
+    const both = make("T9", "Remove the old board", steps(6));
+    expect(both.status).toBe(0);
+    expect(fs.existsSync(data("tasks/T9-x.md"))).toBe(true);
+    expect(both.stderr).toContain(`warning: ${data("tasks/T9-x.md")}: it has 6 steps`);
+    expect(both.stderr).toContain(STEP_TEST_LINE);
+    expect(make("T10", "Remove the old board", steps(5) + STEP_TEST_LINE + "\n").stderr).toBe("");
+    expect(make("T11", "A new panel", steps(5)).stderr).toBe("");
+    // an S card's brief keeps its own rules (T372)
+    write(data("taken.json"), [{ id: "T12", text: "x", at: "t", tier: "S" }]);
+    expect(make("T12", "Remove the old board", steps(6)).stderr).toBe("");
+  });
+
+  it("team starts a brief with more than 5 steps, and a port without its per-step tests (T770)", { timeout: 30_000 }, () => {
+    write(data("tasks/T9-x.md"), card({ title: "Remove the old board", steps: 7 }));
+    const r = team(".ringmaster/tasks/T9-x.md");
+    expect(r.status, r.stderr).toBe(0);
   });
 
   it("new-task writes 'Typecheck: none' above Settled: when the project has no typecheck script and no tsconfig", () => {

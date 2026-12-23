@@ -14,7 +14,7 @@
 // item stays. When each was first seen and last announced, and the silences, are kept beside notified.json
 // (repeat.json), so a board restart neither repeats one early nor forgets a silence. The first look (no file) announces
 // none of them and starts each one's hour.
-import { gateFailures } from "../looks.mjs";
+import { gateFor } from "../looks.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { stateFor } from "../paths.mjs";
 import { answerOpen } from "./questions.mjs";
@@ -39,7 +39,7 @@ const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 export function workItems(p) {
   const queue = obj(readJson(p.queue, {}));
   const answers = obj(readJson(p.answers, {}));
-  const bad = gateFailures({ ...queue, look: arr(queue.look) }, { root: p.project, seen: stateFor(p.name) + "/look-screenshots.json", state: stateFor(p.name) });
+  const bad = gateFor(p, { ...queue, look: arr(queue.look) });
   const out = [];
   const add = (kind, id, title, pair) => { if (typeof id === "string" && id) out.push({ key: `${kind}:${id}`, kind, id, title: String(title ?? ""), ...(pair ? { for: pair } : {}) }); };
   for (const d of arr(queue.decide)) if (!(d?.id in answers)) add("Decide", d?.id, d?.title ?? d?.q);
@@ -101,12 +101,13 @@ export function message(item, project, several) {
  * Looks at each project once: announces each new item through every channel (`send`), remembers the ids.
  * @param {{ name: string, root: string, p: any }[]} list
  * @param {(n: { project: string, kind: string, id: string, title: string, body: string }) => void} send
+ * @param {typeof workItems} read a project's items (the server reads them once for this and checkRepeats)
  */
-export function check(list, send) {
+export function check(list, send, read = workItems) {
   for (const { name, p } of list) {
     const file = stateFor(name) + "/notified.json";
     let items;
-    try { items = workItems(p); } catch { continue; }
+    try { items = read(p); } catch { continue; }
     const had = readJson(file, null);
     const { news, seen } = fresh(items, Array.isArray(had) ? had : null);
     if (!Array.isArray(had) || news.length || seen.length !== had.length || seen.some((k, i) => k !== had[i])) {
@@ -201,10 +202,10 @@ export function repeats(items, had, now = Date.now()) {
  * Each project's repeat alerts, once: announces what's due through `send` (with its `key`, for the Silence actions)
  * and keeps the repeat state. A state that can't be saved announces nothing (rather than every poll).
  */
-export function checkRepeats(list, send, now = Date.now()) {
+export function checkRepeats(list, send, now = Date.now(), read = workItems) {
   for (const { name, p } of list) {
     let items;
-    try { items = blockedItems(p, { now }); } catch { continue; }
+    try { items = blockedItems(p, { items: read(p), now }); } catch { continue; }
     const had = readRepeat(name);
     const { due, state } = repeats(items, had, now);
     if (JSON.stringify(state) !== JSON.stringify(had)) {

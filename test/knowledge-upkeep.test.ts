@@ -9,7 +9,11 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { removeScratch } from "./helpers/scratch-leftovers";
 // @ts-expect-error: plain ES module
-import { DECIDED, keepChange, landRules, readDocs, ruleChange, ruleWords, withWording } from "../core/knowledge-docs.mjs";
+import { branchRules, DECIDED, keepChange, landRules, readDocs, ruleChange, ruleRefusals, ruleWords, withWording } from "../core/knowledge-docs.mjs";
+// @ts-expect-error: plain ES module
+import { install } from "../core/rule-guard.mjs";
+// @ts-expect-error: plain ES module
+import { configHooks } from "../core/pre-push.mjs";
 // @ts-expect-error: plain ES module
 import { check, compare, PER_DAY, question } from "../core/knowledge-check.mjs";
 // @ts-expect-error: plain ES module
@@ -860,5 +864,412 @@ describe("the daily check", () => {
   it("a question's id is the pair's, whichever side is read first", () => {
     const x = { a: { id: "D1", date: "2026-11-01", title: "A?", answer: "x" }, b: { id: "D2", date: "2026-11-02", title: "B?", answer: "y" }, doc: "l", subject: "L", rule: "r", text: "t", why: "replaced" };
     expect(question({ ...x, a: x.b, b: x.a }).id).toBe(question(x).id);
+  });
+});
+
+// T886: a rule's words changed by hand, in a branch or in a commit to the data folder, with no approved question
+describe("the guard", () => {
+  const OLD = "A lamp lights before the lantern does.";
+  /** DOC with lamp-first's words changed, as someone would by hand. */
+  const edited = (words = NEW) => DOC.replace("A lamp lights before\n  the lantern does.", words);
+  const refusals = (after: string | null, more: { before?: Record<string, string | null>; after?: Record<string, string | null> } = {}) =>
+    ruleRefusals(p(), { lamps: DOC, ...more.before }, { lamps: after, ...more.after }) as string[];
+  /** The check on what is staged in `cwd`, as git's pre-commit runs it. */
+  const hook = (cwd = data()) => {
+    const r = spawnSync("node", [`${CORE}/rule-guard.mjs`], { env: env(), encoding: "utf8", cwd });
+    return { code: r.status, err: r.stderr.trim() };
+  };
+  const stage = (words: string, cwd = data()) => { write(docFile(), words); gitIn(cwd, "add", "-A"); };
+  /** The member's branch (branch()) with `words` as the document, in the project's repo at `rel`. */
+  const docBranch = (words: string, rel = "docs/knowledge/documents/lamps.md") => {
+    branch();
+    const tree = `${dir}/proj-team/eng1`;
+    write(`${tree}/${rel}`, words);
+    gitIn(tree, "add", "-f", rel); gitIn(tree, "commit", "-qm", "T65: the document too");
+  };
+  const NO_RULE = { ...MERGE, rule: undefined };
+  /** The merge of D-T65lamps, with `script` ($G is git in the project) run on main just before git's own merge. */
+  const mergeAfter = (script: string) => {
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    write(dir + "/bin/git", `#!/bin/sh\nG="${real} -C ${repo}"\ncase "$*" in *"merge --no-ff"*) ${script};; esac\nexec ${real} "$@"\n`);
+    fs.chmodSync(dir + "/bin/git", 0o755);
+    return spawnSync("node", [`${CORE}/merge.mjs`, "feature/t65-lamps", "D-T65lamps"], { env: { ...env(), PATH: `${dir}/bin:${process.env.PATH}` }, encoding: "utf8", cwd: repo });
+  };
+
+  it("passes everything but a rule's words", () => {
+    project();
+    expect(refusals(DOC)).toEqual([]);
+    expect(refusals(DOC.replace("before\n  the", "before the"))).toEqual([]);
+    // an end date is read with any space in it, so no spacing hides that one went
+    write(docFile(), DOC.replace("Ends 2027", "Ends  2027"));
+    expect(rule("oil-runs-out").ends).toBe("2027-01-01");
+    expect(refusals(text(docFile()))).toEqual([]);
+    expect(refusals(DOC.replace("From: D12, D13 (a note, kept). Used: D-T9a. In: core/lamp.mjs", "Study: docs/s.md. From: D12. Used: D-T9a, D-T9b. In: core/other.mjs"))).toEqual([]);
+    expect(refusals(DOC.replace("Written 2026-12-01.", "Draft, not in force.").replace("### Light\n", "### Lamps\n\nHow they light.\n").replace("## Open\n\nNone", "## Open\n\n- **Oil?** Which."))).toEqual([]);
+    expect(refusals(DOC.replace("- **oil", "- **wick-first** · A wick is trimmed. From: D12.\n- **oil"))).toEqual([]);
+    expect(refusals(DOC, { before: { doors: null }, after: { doors: DOC.replaceAll("lamp-first", "door-first") } })).toEqual([]);
+  });
+
+  it("names the rule, its words and the question it needs", () => {
+    project();
+    const [why, ...rest] = refusals(edited());
+    expect(rest).toEqual([]);
+    expect(why).toContain(`the rule lamp-first in lamps would read "${NEW}" (it reads "${OLD}"), and no answered question changes it`);
+    expect(why).toContain(`ringmaster ask, a decide with "rule": ${JSON.stringify(RULE)}`);
+  });
+
+  it.each([
+    ["an end date moved", DOC.replace("Ends 2027-01-01", "Ends 2028-01-01"), "the rule oil-runs-out in lamps would read"],
+    ["an end date taken off", DOC.replace("**Ends 2027-01-01.** ", ""), "the rule oil-runs-out in lamps would read"],
+    ["a rule taken out", DOC.replace(/- \*\*oil.*\n/, ""), "the rule oil-runs-out in lamps would be gone"],
+    ["a rule renamed", DOC.replace("oil-runs-out", "oil-lasts"), "the rule oil-runs-out in lamps would be gone"],
+    ["a second rule of the same name", DOC.replace("- **oil", "- **lamp-first** · Not on Sundays. From: D12.\n- **oil"), "the rule lamp-first in lamps would read"],
+    ["the document deleted", null, "the rule lamp-first in lamps would be gone"],
+    ["a document that no longer reads", DOC.replace("## Open", "## Opened"), "the document lamps couldn't be read after this (it needs the section ## Open)"],
+    ["words changed in one that no longer reads", edited().replace("## Open", "## Opened"), `the rule lamp-first in lamps would read "${NEW}"`],
+  ])("refuses %s", (_, after, why) => {
+    project();
+    expect(refusals(after as string | null).join("\n")).toContain(why);
+  });
+
+  it("a rule moved whole into another document passes; moved and reworded, it is gone", () => {
+    project();
+    const line = /- \*\*oil.*\n/.exec(DOC)![0], without = DOC.replace(line, "");
+    const oil = (l: string) => DOC.replace("# Lamps", "# Oil").replace(/- \*\*lamp-first[\s\S]*?core\/lamp\.mjs\n/, "").replace(line, l);
+    expect(refusals(without, { before: { oil: null }, after: { oil: oil(line) } })).toEqual([]);
+    expect(refusals(without, { before: { oil: null }, after: { oil: oil(line.replace("a night", "a week")) } })[0]).toContain("oil-runs-out in lamps would be gone");
+  });
+
+  it("only the exact words of an approved question pass, and one still open is named", () => {
+    project();
+    expect(ask(PLAIN).code).toBe(0);
+    expect(refusals(edited())[0]).toContain("D-T70plain asks for it and isn't approved yet");
+    expect(refusals(edited("They go out together."))[0]).toContain(`D-T70plain, not approved yet, asks for other words: "${NEW}"`);
+    say("D-T70plain", "Yes");
+    expect(refusals(edited())).toEqual([]);
+    expect(refusals(edited("They go out together."))[0]).toContain(`D-T70plain approved other words: "${NEW}"`);
+  });
+
+  it("a No, or an answer without the board's stamp, approves nothing", () => {
+    project();
+    expect(ask(PLAIN).code).toBe(0);
+    say("D-T70plain", "Yes", UNSTAMPED);
+    expect(refusals(edited())[0]).toContain("isn't approved: its answer has no stamp from the board page");
+    say("D-T70plain", "No");
+    expect(refusals(edited())).toHaveLength(1);
+  });
+
+  it("a branch that changes a rule's words doesn't merge, and main stays where it was", () => {
+    project("docs");
+    docBranch(edited());
+    expect(ask(NO_RULE).code).toBe(0);
+    say("D-T65lamps", "Merge");
+    const before = git("rev-parse", "main");
+    const r = node("merge.mjs", "feature/t65-lamps", "D-T65lamps");
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain("ringmaster merge stopped at guard: feature/t65-lamps: the rule lamp-first in lamps would read");
+    expect(git("rev-parse", "main")).toBe(before);
+  });
+
+  it("a small card's branch, which merges with no question, is refused the same", () => {
+    project("docs");
+    write(data("taken.json"), [{ id: "T140", text: "card 140", at: "t", tier: "S" }]);
+    branch("fix/t140");
+    const tree = `${dir}/proj-team/eng1`;
+    write(`${tree}/docs/knowledge/documents/lamps.md`, edited());
+    gitIn(tree, "commit", "-qa", "--amend", "-m", "T140: the document too");
+    expect(node("reviewed.mjs", "fix/t140", gitIn(tree, "rev-parse", "HEAD")).code).toBe(0);
+    const r = node("merge.mjs", "fix/t140", "--fix", "--area", "harness");
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain("guard: fix/t140: the rule lamp-first in lamps would read");
+  });
+
+  it("a branch with the words its own question asks for merges once they're approved", () => {
+    project("docs");
+    docBranch(edited());
+    expect(ask(MERGE).code).toBe(0);
+    say("D-T65lamps", "Merge");
+    const r = node("merge.mjs", "feature/t65-lamps", "D-T65lamps");
+    expect(r.code, r.err).toBe(0);
+    expect(git("show", "main:docs/knowledge/documents/lamps.md")).toContain(NEW);
+  });
+
+  it("a branch that changes the rest of a document merges", () => {
+    project("docs");
+    docBranch(DOC.replace("Written 2026-12-01.", "Written 2026-12-02."));
+    expect(ask(NO_RULE).code).toBe(0);
+    say("D-T65lamps", "Merge");
+    expect(node("merge.mjs", "feature/t65-lamps", "D-T65lamps").code).toBe(0);
+  });
+
+  it("a branch can't bring its own copy of a document kept outside the project's repo", () => {
+    project();
+    docBranch(edited(), ".ringmaster/knowledge/documents/lamps.md");
+    expect(ask(NO_RULE).code).toBe(0);
+    say("D-T65lamps", "Merge");
+    const r = node("merge.mjs", "feature/t65-lamps", "D-T65lamps");
+    expect(r.err).toContain("the rule lamp-first in lamps would read");
+    expect(text(docFile())).toBe(DOC);
+  });
+
+  it("nor put a file where their folder is", () => {
+    project();
+    branch();
+    const tree = `${dir}/proj-team/eng1`;
+    write(`${tree}/.ringmaster/knowledge/documents`, "a file");
+    gitIn(tree, "add", "-f", ".ringmaster/knowledge/documents"); gitIn(tree, "commit", "-qm", "T65: a file");
+    expect(() => branchRules(p(), gitIn(tree, "rev-parse", "HEAD"))).toThrow(".ringmaster/knowledge/documents is something else where a plain folder goes");
+  });
+
+  it("nor of one of several, when the project's repo holds the others", () => {
+    project("docs");
+    const rel = "docs/knowledge/documents/doors.md", doors = DOC.replaceAll("lamp-first", "door-first");
+    write(repo + "/.gitignore", `.ringmaster/\n${rel}\n`);
+    git("commit", "-qam", "One document kept out");
+    write(`${repo}/${rel}`, doors);
+    docBranch(doors.replace("A lamp lights before\n  the lantern does.", NEW), rel);
+    expect(ask(NO_RULE).code).toBe(0);
+    say("D-T65lamps", "Merge");
+    const r = node("merge.mjs", "feature/t65-lamps", "D-T65lamps");
+    expect(r.err).toContain("the rule door-first in doors would read");
+    expect(text(`${repo}/${rel}`)).toBe(doors);
+  });
+
+  it("a merge that makes other words of two edits, each fine alone, is refused", () => {
+    project("docs");
+    const noted = (l3: string, first = "", last = "and dries.") => DOC.replace("### Light\n\n", `### Light\n\n${first}A wick\nis cut\n${l3}\nand trimmed\n${last}\n\n`);
+    write(docFile(), noted("at dusk")); git("commit", "-qam", "A note above the rules");
+    docBranch(noted("at dawn"));
+    // main then makes the note a rule, around the line the branch changes
+    write(docFile(), noted("at dusk", "- **wick-first** · ", "and dries. From: D12.")); git("commit", "-qam", "The note is a rule");
+    expect(readDocs(p()).documents[0].error).toBe("");
+    expect(ask(NO_RULE).code).toBe(0);
+    say("D-T65lamps", "Merge");
+    const before = git("rev-parse", "main");
+    const r = node("merge.mjs", "feature/t65-lamps", "D-T65lamps");
+    expect(r.err).toContain('guard: feature/t65-lamps: the rule wick-first in lamps would read "A wick is cut at dawn and trimmed and dries."');
+    expect(git("rev-parse", "main")).toBe(before);
+  });
+
+  it("main moving between the guard and the merge doesn't get such a merge in: it is taken back", () => {
+    project("docs");
+    const noted = (l3: string, first = "", last = "and dries.") => DOC.replace("### Light\n\n", `### Light\n\n${first}A wick\nis cut\n${l3}\nand trimmed\n${last}\n\n`);
+    write(docFile(), noted("at dusk")); git("commit", "-qam", "A note above the rules");
+    docBranch(noted("at dawn"));
+    expect(ask(NO_RULE).code).toBe(0);
+    say("D-T65lamps", "Merge");
+    write(dir + "/ruled.md", noted("at dusk", "- **wick-first** · ", "and dries. From: D12."));
+    const r = mergeAfter(`cp ${dir}/ruled.md ${docFile()}; $G commit -qm "The note is a rule" ${docFile()}`);
+    expect(r.stderr).toContain("stopped at merge: main moved since the guard, and the rule wick-first in lamps would read");
+    expect(r.stderr).toContain("The merge was taken back");
+    expect([git("log", "-1", "--format=%s", "main"), git("status", "--porcelain", "docs/knowledge")]).toEqual(["The note is a rule", ""]);
+  });
+
+  it("a merge git had nothing to do for takes back no commit, whatever main's last one holds", () => {
+    project("docs");
+    branch();
+    expect(ask(NO_RULE).code).toBe(0);
+    say("D-T65lamps", "Merge");
+    write(dir + "/edited.md", edited());
+    mergeAfter(`$G merge -q -m "Merged meanwhile" --no-ff feature/t65-lamps; cp ${dir}/edited.md ${docFile()}; $G commit -qm "By hand" ${docFile()}`);
+    expect(git("log", "--format=%s", "main").split("\n")).toContain("By hand");
+    expect(git("show", "main:docs/knowledge/documents/lamps.md")).toContain(NEW);
+  });
+
+  it("nor the branch's own merge, when it was in already", () => {
+    project("docs");
+    docBranch(edited());
+    expect(ask(MERGE).code).toBe(0);
+    say("D-T65lamps", "Merge");
+    // merged meanwhile, and its approval gone with it: what main holds isn't this merge's to undo
+    const r = mergeAfter(`$G merge -q -m "Merged meanwhile" --no-ff feature/t65-lamps; echo "{}" > ${data("rule-changes.json")}`);
+    expect(r.stderr).not.toContain("taken back");
+    expect(git("log", "--format=%s", "main").split("\n")).toContain("Merged meanwhile");
+  });
+
+  it("a link in a document's place counts as the document gone, whatever it points at", () => {
+    project();
+    fs.rmSync(docFile());
+    // the link's target is the document's own text, so its blob reads the same
+    fs.symlinkSync(DOC, docFile());
+    gitIn(data(), "add", "-A");
+    expect(hook().err).toContain("the rule lamp-first in lamps would be gone");
+  });
+
+  it("a data folder in the project's repo, deleted with its documents, is still checked", () => {
+    project("docs");
+    git("rm", "-rqf", "docs");
+    fs.rmSync(data(), { recursive: true, force: true });
+    expect(hook(repo).err).toContain("the rule lamp-first in lamps would be gone");
+  });
+
+  it("a commit in the data folder's repo: what is staged counts, and an approved wording passes", () => {
+    project();
+    expect(hook().code).toBe(0);
+    write(docFile(), edited());
+    expect(hook().code).toBe(0);
+    gitIn(data(), "add", "-A");
+    expect(hook()).toEqual({ code: 1, err: expect.stringContaining("Commit refused (T886): the rule lamp-first in lamps would read") });
+    gitIn(data(), "reset", "-q"); write(docFile(), DOC);
+    expect(ask(PLAIN).code).toBe(0);
+    say("D-T70plain", "Yes");
+    stage(edited());
+    expect(hook()).toEqual({ code: 0, err: "" });
+  });
+
+  it("the first commit of a data folder's repo passes", () => {
+    project();
+    fs.rmSync(data(".git"), { recursive: true });
+    gitIn(data(), "init", "-q", "-b", "main"); gitIn(data(), "add", "-A");
+    expect(hook()).toEqual({ code: 0, err: "" });
+  });
+
+  it("the words a merge wrote but left to be committed later pass then, and no others", () => {
+    project();
+    expect(ask(PLAIN).code).toBe(0);
+    say("D-T70plain", "Yes");
+    write(docFile(), DOC.replace("Written 2026-12-01.", "Written 2026-12-02."));
+    expect(landRules(p(), { codes: ["T70"] })[0]).toContain("had other changes waiting");
+    expect(read(data("rule-changes.json"))).toEqual({});
+    gitIn(data(), "add", "-A");
+    expect(hook()).toEqual({ code: 0, err: "" });
+    stage(text(docFile()).replace(NEW, "They go out together."));
+    expect(hook().err).toContain('would read "They go out together."');
+    // the approval was for the words the rule had: a later rule of that name with others doesn't get it
+    const other = DOC.replace("A lamp lights before\n  the lantern does.", "A lamp is red.");
+    expect(ruleRefusals(p(), { lamps: DOC }, { lamps: edited() })).toEqual([]);
+    expect(ruleRefusals(p(), { lamps: other }, { lamps: edited() })[0]).toContain('(it reads "A lamp is red."), and no answered question changes it');
+  });
+
+  it("a data folder in the project's repo: a commit is checked on main only, a branch when it merges", () => {
+    project("docs");
+    stage(edited(), repo);
+    expect(hook(repo).err).toContain("the rule lamp-first in lamps would read");
+    git("checkout", "-q", "-b", "feature/x");
+    expect(hook(repo)).toEqual({ code: 0, err: "" });
+  });
+
+  it.each([["whole passes", DOC, ""], ["with other words is refused", "", "the rule lamp-first in lamps would read"], ["without them is refused", null, "the rule lamp-first in lamps would be gone"]])("a data folder moved by its config, its rules %s: at the merge and at the commit", (_, words, why) => {
+    project("docs");
+    write(repo + "/.gitignore", ""); git("add", "-f", ".ringmaster/config.json"); git("commit", "-qam", "The config is kept here");
+    branch();
+    const tree = `${dir}/proj-team/eng1`;
+    const move = (at: string) => {
+      write(at + "/.ringmaster/config.json", { name: "proj", dataDir: "papers", suite: "true" });
+      if (words !== null) write(at + "/papers/knowledge/documents/lamps.md", words || edited());
+      gitIn(at, "add", ".ringmaster/config.json", ...(words !== null ? ["papers"] : []));
+    };
+    move(tree); gitIn(tree, "commit", "-qm", "T65: the data folder moves");
+    const said = (branchRules(p(), gitIn(tree, "rev-parse", "HEAD")) as string[]).join("\n");
+    if (why) expect(said).toContain(why); else expect(said).toBe("");
+    move(repo);
+    if (why) expect(hook(repo).err).toContain(why); else expect(hook(repo)).toEqual({ code: 0, err: "" });
+  });
+
+  it("a data folder moved to where the repo doesn't hold it, or by a config that can't be read, is refused", () => {
+    project("docs");
+    write(repo + "/.gitignore", ""); git("add", "-f", ".ringmaster/config.json"); git("commit", "-qam", "The config is kept here");
+    const config = (v: unknown) => { write(repo + "/.ringmaster/config.json", v); git("add", ".ringmaster/config.json"); return hook(repo).err; };
+    // the same documents are at both on disk, and neither is in the commit
+    for (const at of [dir + "/other", repo + "/papers"]) write(at + "/knowledge/documents/lamps.md", DOC);
+    expect(config({ name: "proj", dataDir: "../other" })).toContain("the rule lamp-first in lamps would be gone");
+    expect(config({ name: "proj", dataDir: "papers" })).toContain("the rule lamp-first in lamps would be gone");
+    expect(config("{")).toContain(".ringmaster/config.json isn't JSON after this");
+    write(repo + "/.ringmaster/config.json", { name: "proj", dataDir: "linked", suite: "true" });
+    fs.symlinkSync("papers", repo + "/linked"); git("add", ".ringmaster/config.json", "linked");
+    expect(hook(repo).err).toContain("linked is a link where a plain folder goes");
+  });
+
+  it("moving the data folder off one the repo never held is refused too, by the folder the last commit names", () => {
+    project("docs");
+    write(repo + "/.gitignore", "docs/\n"); git("rm", "-rq", "--cached", "docs"); git("add", "-A"); git("commit", "-qm", "The config is kept here, the data folder isn't");
+    write(repo + "/.ringmaster/config.json", { name: "proj", dataDir: "papers", suite: "true" }); git("add", "-A");
+    expect(hook(repo).err).toContain("the rule lamp-first in lamps would be gone");
+  });
+
+  it("a machine config that can't be read refuses; an approval of another project's doesn't count here", () => {
+    project();
+    stage(DOC.replace("Written 2026-12-01.", "Written 2026-12-02."));
+    write(dir + "/machine.json", "{");
+    expect(hook()).toEqual({ code: 1, err: expect.stringContaining("couldn't be checked") });
+    write(dir + "/machine.json", { projects: [repo] });
+    expect(ask(PLAIN).code).toBe(0);
+    say("D-T70plain", "Yes");
+    expect(landRules(p(), { codes: ["T70"] })[0]).toContain("is live");
+    expect(ruleRefusals(p(), { lamps: DOC }, { lamps: edited() })).toEqual([]);
+    fs.mkdirSync(dir + "/twin");
+    expect(ruleRefusals({ ...p(), project: dir + "/twin" }, { lamps: DOC }, { lamps: edited() })).toHaveLength(1);
+  });
+
+  it("a git that can't answer refuses the commit; a first commit and a detached HEAD are no failure", () => {
+    project("docs");
+    git("checkout", "-q", "--detach");
+    stage(edited(), repo);
+    expect(hook(repo)).toEqual({ code: 0, err: "" });
+    git("checkout", "-q", "main");
+    write(repo + "/.git/index", "not an index");
+    expect(hook(repo)).toEqual({ code: 1, err: expect.stringContaining("couldn't be checked") });
+  });
+
+  it("the hook isn't put in a repo outside the project's folder, whatever its config names", () => {
+    project();
+    const other = dir + "/other";
+    fs.mkdirSync(other); gitIn(other, "init", "-q");
+    write(repo + "/.ringmaster/config.json", { name: "proj", dataDir: "../other" });
+    expect(install(repo)).toBe("");
+    // nor in one whose worktree is inside
+    gitIn(other, "commit", "-q", "--allow-empty", "-m", "start"); gitIn(other, "worktree", "add", "-q", repo + "/inner");
+    write(repo + "/.ringmaster/config.json", { name: "proj", dataDir: "inner" });
+    expect(install(repo)).toBe("");
+    expect(text(other + "/.git/config")).not.toContain("ringmaster");
+  });
+
+  it("a commit in a repo that holds no project's data folder isn't checked", () => {
+    project();
+    write(dir + "/machine.json", { projects: [] });
+    stage(edited());
+    expect(hook()).toEqual({ code: 0, err: "" });
+  });
+
+  it("ringmaster commit refuses the words by hand, and takes the ones a queue landing left", () => {
+    project("docs");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", dir + "/origin.git"]);
+    git("remote", "add", "origin", dir + "/origin.git"); git("push", "-q", "origin", "main");
+    const rel = "docs/knowledge/documents/lamps.md";
+    const commit = () => { const r = spawnSync("bash", [`${CORE}/pm-commit.sh`, "The document", rel], { env: env(), encoding: "utf8", cwd: repo }); return { code: r.status, err: r.stderr }; };
+    const before = git("rev-parse", "main");
+    write(docFile(), edited());
+    const no = commit();
+    expect(no.code).toBe(1);
+    expect(no.err).toContain("Commit refused (T886): the rule lamp-first in lamps would read");
+    expect([git("rev-parse", "main"), git("ls-remote", "origin", "refs/heads/main").split("\t")[0]]).toEqual([before, before]);
+    write(docFile(), DOC);
+    expect(ask(PLAIN).code).toBe(0);
+    say("D-T70plain", "Yes");
+    expect(landRules(p(), { codes: ["T70"], at: before })[0]).toContain("commit it with your next ringmaster commit");
+    const yes = commit();
+    expect(yes.code, yes.err).toBe(0);
+    expect(git("show", `main:${rel}`)).toContain(NEW);
+  });
+
+  it("installed, git refuses the commit itself, and the merge's own write goes through", () => {
+    project();
+    fs.mkdirSync(dir + "/h", { recursive: true });
+    fs.symlinkSync(path.resolve(__dirname, ".."), dir + "/h/current");
+    expect(fs.realpathSync(install(repo))).toBe(fs.realpathSync(data()));
+    // a git below 2.54 runs no hooks from config: the same command, from a file
+    if (!configHooks()) { write(data(".git/hooks/pre-commit"), `#!/bin/sh\n${gitIn(data(), "config", "hook.ringmaster-rules.command")}\n`); fs.chmodSync(data(".git/hooks/pre-commit"), 0o755); }
+    const commit = () => spawnSync("git", ["-C", data(), "commit", "-qam", "By hand"], { env: env(), encoding: "utf8" });
+    write(docFile(), edited());
+    const no = commit();
+    expect(no.status).not.toBe(0);
+    expect(no.stderr).toContain("Commit refused (T886): the rule lamp-first in lamps would read");
+    write(docFile(), DOC);
+    branch();
+    expect(ask(MERGE).code).toBe(0);
+    say("D-T65lamps", "Merge");
+    const r = node("merge.mjs", "feature/t65-lamps", "D-T65lamps");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toMatch(/lamp-first in lamps is live: .*commit \w+ in the data folder/);
   });
 });

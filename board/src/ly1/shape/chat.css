@@ -10,12 +10,11 @@
    body and scrolls its own thread, so the body doesn't */
 .rmb .rm-shell .rm-pane[data-pane='chat'] > .column > :last-child:has(.chat-pane) { display: flex; flex-direction: column; overflow: hidden; }
 .rmb .rm-shell .rm-pane[data-pane='chat'] .chat-pane:not([data-phone]) { height: auto; min-height: 0; flex: 1 1 0; }
-/* desktop: the pane's own head stands for the column's ("Chat" is the phone's column head), and the column stays under
-   the bar while a longer pane beside it scrolls the page */
+/* desktop: the pane's own head stands for the column's ("Chat" is the phone's column head) */
 .rmb [data-shape] main .column:has([data-pane="chat"]) > [data-column-head] { display: none; }
-.rmb [data-shape] main > .column:has([data-pane="chat"]) { position: sticky; top: calc(var(--rm-bar) + var(--spacing-md)); }
 
 .rmb .chat-head { display: flex; flex-shrink: 0; align-items: flex-start; gap: var(--spacing-xs); padding: var(--spacing-3xs) var(--spacing-xs) var(--spacing-xs); }
+.rmb .chat-head-acts { display: flex; flex-shrink: 0; gap: var(--spacing-2xs); }
 .rmb .chat-title { display: -webkit-box; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
   font-size: var(--rm-xs); font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
 

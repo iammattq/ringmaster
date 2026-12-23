@@ -4,8 +4,8 @@ import fs from "node:fs";
 import { kindWord, viewOf, viewTitle, VIEW_NAMES } from "../board/src/ly1/pageTitle";
 
 describe("the page title and views (T537, T541)", () => {
-  it("reads Knowledge and Ideas, Build and Deploy, Metrics (T838), in that order, and titles the page by the view", () => {
-    expect(Object.values(VIEW_NAMES)).toEqual(["Knowledge and Ideas", "Build and Deploy", "Metrics"]);
+  it("reads Knowledge and Ideas, Build and Deploy, In-market (T820), Metrics (T838), in that order, and titles the page by the view", () => {
+    expect(Object.values(VIEW_NAMES)).toEqual(["Knowledge and Ideas", "Build and Deploy", "In-market", "Metrics"]);
     expect(viewTitle("ringmaster", "idea")).toBe("ringmaster: Knowledge and Ideas | Ringmaster");
     expect(viewTitle("ringmaster", "project")).toBe("ringmaster: Build and Deploy | Ringmaster");
     expect(viewTitle("other", "metrics")).toBe("other: Metrics | Ringmaster");
@@ -13,6 +13,7 @@ describe("the page title and views (T537, T541)", () => {
   it("?tab= picks the view; the old work and done open Project, as does none", () => {
     expect(viewOf("?tab=idea&idea=Q712")).toBe("idea");
     expect(viewOf("?tab=metrics")).toBe("metrics");
+    expect(viewOf("?tab=market")).toBe("market");
     expect(viewOf("?tab=project")).toBe("project");
     expect(viewOf("?tab=work")).toBe("project");
     expect(viewOf("?tab=done")).toBe("project");

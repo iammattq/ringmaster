@@ -57,7 +57,7 @@ for (const tab of ["project", "idea"]) {
         const stayed = () => {
           expect(shape().want).toBe(tab);
           expect(shape().view).toBe(tab);
-          if (tab === "idea") expect(document.querySelector('[data-id="Q1"] button[aria-current=true]')).toBeTruthy();
+          if (tab === "idea") expect(document.querySelector('[data-id="Q1"][aria-current=true]')).toBeTruthy();
         };
         stayed();
         await act(async () => { if (entry === "tap") tap.click(); else notify(entry); });
