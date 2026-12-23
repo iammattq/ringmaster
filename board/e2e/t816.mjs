@@ -1,13 +1,13 @@
 // T816: the Flow map runs down to the board's bottom, the For you bar and + floating over it. What the map gains, that no
-// station hides behind either at the fitted view, the landing line without a row of its own, and T813's bar leaving and
-// coming back: the full map eases to its new fit, a zoomed one stays put.
+// station hides behind either at the fitted view, and T813's bar leaving and coming back: the full
+// map eases to its new fit, a zoomed one stays put.
 // Run from board/ after pnpm build, on the PC (t816-pc.sh). `--before` (FIXTURE_DIST: the base's build) takes only the
 // before frames, with the same boards, sizes, theme and gestures. Frames, each {before,after}:
 //   rest-1440, gone-1440    the full map, with items waiting and with none
 //   zoomed-1440             1.7 times in at Deploy, with items waiting
 //   top-390                 the phone's page at its top, with items waiting
 //   rest-390, gone-390      the phone's page at its end, with items waiting and with none
-//   long-1024, long-375     the top of the map under a long landing line, three cards sent back
+//   long-1024, long-375     the top of the map while the landing line is long, three cards sent back
 // `--frames=top-390,long-375` takes only those.
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
@@ -23,7 +23,7 @@ const frames = process.argv.find(a => a.startsWith('--frames='))?.slice(9).split
 const landing = 'Landing paused: freeze until 2026-12-25 (D-freeze, 7 days from v0.56.0)';
 const state = board([['building', 'eng1'], ['building', 'eng2'], ['building', 'eng3'], ['review', 'eng5'], ['review', undefined, 'pm'],
   ['checks', 'eng7'], ['landing', 'eng9']]);
-state.landing = landing;
+state.landing = landing; // T842: nowhere on the map, however long (t842.mjs)
 state.questions = [];
 state.watch = { ...state.watch, runs: [] };
 state.queue = { ...state.queue, run: [], look: [], decide: state.queue.decide.slice(0, 1) };
@@ -107,14 +107,8 @@ async function check(p, width, height, waiting) {
     assert.ok(!meet(part, m.add), `${name}: + covers ${part.what}`);
     assert.ok(part.bottom <= m.height, `${name}: ${part.what} is off the map`);
   }
-  const line = p.locator('.flow-landing');
-  assert.equal(await line.innerText(), landing);
+  assert.equal(await p.locator('.flow-landing, .flow-corner').count(), 0, name + ': a notice over the map');
   assert.equal(await p.locator('.flow-map + *').count(), 0, 'a row under the map');
-  const said = await line.evaluate(e => { const b = e.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, cut: e.scrollHeight > e.clientHeight + 1 }; });
-  assert.ok(!said.cut, name + ': the landing line is cut');
-  assert.ok(said.top >= m.map.top && said.left >= 0 && said.right <= width, name + ': the landing line leaves the map');
-  // the phone's map has been swiped to its end, under the line; the line clears the map at rest below
-  if (!phone) for (const part of m.drawn) assert.ok(!meet(part, said), `${name}: the landing line meets ${part.what}`);
 }
 
 try {
@@ -143,10 +137,6 @@ try {
           const panel = await p.locator('.flow-panel').boundingBox(), m = await measure(p);
           const box = { left: panel.x, right: panel.x + panel.width, top: panel.y, bottom: panel.y + panel.height };
           assert.ok(!meet(box, m.add) && !(waiting && meet(box, m.bar)), `${width}: station ${station}'s details run under For you or +: ${JSON.stringify([box, m.bar, m.add])}`);
-          if (!phone) {
-            const said = await p.locator('.flow-landing').boundingBox();
-            assert.ok(said.x + said.width <= box.left || said.x >= box.right, 'the details cover the landing line');
-          }
           await p.locator('.flow-close').evaluate(e => e.click());
         }
       }
@@ -169,39 +159,18 @@ try {
       await check(p, width, height, waiting);
       await p.close();
     } }));
-    // the landing line is all there and clears the stations, short and long
-    await Promise.all([[busy, 320, 568], [busy, 360, 740], [busy, 375, 667], [busy, 390, 844], [chatty, 375, 667], [chatty, 1024, 768], [chatty, 1440, 640]].map(async ([url, width, height]) => {
-      const p = await open(url, width, height), want = url === chatty ? long : landing;
-      const { said, hit, text, cut, clear, inside } = await p.evaluate(() => {
-        const line = document.querySelector('.flow-landing'), said = line.getBoundingClientRect();
-        const rings = [...document.querySelectorAll('.stop .ring')].map(e => e.getBoundingClientRect().top);
-        const hit = [...document.querySelectorAll('.stop .ring, .stop .station-label > text')].filter(e => {
-          const b = e.getBoundingClientRect();
-          return b.left < said.right && said.left < b.right && b.top < said.bottom && said.top < b.bottom;
-        }).map(e => e.textContent || 'a ring');
-        return { said: said.height, hit, text: line.innerText, cut: line.scrollHeight > line.clientHeight + 1 || line.scrollWidth > line.clientWidth + 1, clear: Math.min(...rings) - said.bottom, inside: said.left >= 0 && said.right <= innerWidth };
-      });
-      console.log(`${width}x${height} landing line of ${text.length} characters ${said} px high, meets ${hit.length} parts, ends ${clear.toFixed(1)} px above the first ring`);
-      assert.deepEqual(hit, []);
-      assert.equal(text, want);
-      assert.ok(!cut && inside, 'the landing line is cut');
-      assert.ok(clear >= 9, 'the landing line crowds the first ring');
-      await p.close();
-    }));
-    // a zoomed map stays where it is as the landing line wraps, and behind the kanban and back
+    // a zoomed map stays where it is behind the kanban and back
     await Promise.all([[1440, 900], [1440, 640]].map(async ([width, height]) => {
       const p = await open(busy, width, height);
       await p.mouse.move(...await ringOf(p, 7));
       await pinchWheel(p, 100 * Math.log(1.7));
       await p.waitForTimeout(600);
-      const from = await ringOf(p, 7), off = async () => { await p.waitForTimeout(600); const to = await ringOf(p, 7); return Math.hypot(to[0] - from[0], to[1] - from[1]); };
-      const high = await p.evaluate(text => { const line = document.querySelector('.flow-landing'); line.firstChild.data = text + ' · ' + text; return line.offsetHeight; }, long);
-      const wrapped = await off();
+      const from = await ringOf(p, 7);
       for (let i = 0; i < 6; i++) { await p.getByRole('tab', { name: i % 2 ? 'Flow' : 'Kanban', exact: true }).click(); await p.waitForTimeout(400); }
-      const back = await off();
-      console.log(`${width}x${height} zoomed: Deploy ${wrapped.toFixed(1)} px off as the line wraps to ${high} px, ${back.toFixed(1)} px off after the kanban and back three times`);
-      assert.ok(high >= 54, 'the line did not wrap');
-      assert.ok(wrapped < 1 && back < 1, 'the zoomed map moved with the landing line');
+      await p.waitForTimeout(600);
+      const to = await ringOf(p, 7), back = Math.hypot(to[0] - from[0], to[1] - from[1]);
+      console.log(`${width}x${height} zoomed: Deploy ${back.toFixed(1)} px off after the kanban and back three times`);
+      assert.ok(back < 1, 'the zoomed map moved behind the kanban');
       await p.close();
     }));
     // the last item leaves and another comes, live: at 900 px the width sets the fit, at 640 the height

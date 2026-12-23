@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { board, centre, dragged, key, look, pan, pinchWheel, ringOf, viewOf } from './flow-lib.mjs';
+import { board, centre, dragged, key, look, openCard, pan, pinchWheel, ringOf, viewOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before');
@@ -110,7 +110,7 @@ try {
       await look(p, 1, 2.8);
       await centre(p, time);
       const rest = await viewOf(p);
-      if (phone) await time.tap(); else await time.click();
+      await openCard(p, time, phone);
       await p.locator('[role="dialog"]:not([inert])').first().waitFor({ timeout: 3000 });
       assert.equal(await p.locator('.flow-panel').count(), 0);
       await p.keyboard.press('Escape');

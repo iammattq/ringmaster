@@ -94,9 +94,9 @@ try {
         }
       }
     };
-    assert.equal(await p.locator('.flow-landing').innerText(),sample.landing);
+    assert.equal(await p.locator('.flow-landing, .flow-corner').count(),0,'a notice over the map');
     await checkBar(phone ? '[data-station="2"] .ring, [data-station="2"] .caption, .rail.branch'
-      : '.stop .ring, .rail, [data-station="7"] .caption, .flow-landing');
+      : '.stop .ring, .rail, [data-station="7"] .caption');
     assert.ok(Math.abs((await toggle.boundingBox()).y-switchTop)<2,'switch moved');
     await shot("send-back");
     await p.waitForTimeout(950);

@@ -11,6 +11,7 @@ import type { RefObject } from 'react';
 import type { PmVitals } from '../../../core/types';
 import { PM_PANEL_ID, pmWorking } from '../ly1/PmPanel';
 import { PM_STATE } from '../vitals';
+import { useMap } from './Arrange';
 import { layout } from './layout';
 import { elapsed } from './model';
 
@@ -29,7 +30,7 @@ export function pmCaption(pm: PmVitals | null, now = Date.now()) {
 }
 
 export function PmStop({ pm, phone, radius }: { pm: FlowPm; phone: boolean; radius: number }) {
-  const [x, y, lx, ly, anchor] = layout(phone).pm;
+  const [x, y, lx, ly, anchor] = layout(useMap(phone)).pm;
   const working = pmWorking(pm.vitals);
   const caption = pmCaption(pm.vitals);
   return <g ref={pm.stop} className="stop pm-stop" data-pm-stop="" data-tone={pm.vitals ? TONE[pm.vitals.state] : 'idle'}

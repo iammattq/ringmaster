@@ -1,8 +1,10 @@
 import { useContext, useId, useLayoutEffect, useReducer, useRef, useState, type MouseEvent } from 'react';
 import { duration } from '@levain/tokens';
-import { bend, branch, chipSpots, lane, layout, maxLanes, nameWidth, rounded, timeWidth, type Point } from './layout';
+import { useMap } from './Arrange';
+import { bend, branch, chipSpots, lane, layout, maxLanes, nameWidth, rounded, timeWidth, type Point, type Which } from './layout';
 import { chipsOf, elapsed, overdue, placeAt, type Card, type stations } from './model';
 import { CardsContext, Peek } from './Peek';
+import { asides, waitArc, waitPath, waitRoute } from './waits';
 
 export const clamp = (x: number) => Math.min(1, Math.max(0, x));
 export const smooth = (x: number) => clamp(x) ** 2 * (3 - 2 * clamp(x));
@@ -61,22 +63,21 @@ function Time({ card, room, x, before, onClick }: { card: Card; room: number; x:
 
 /**
  * T834: the run a card moves along on its lane, Building to Landing CI: its middle, how far a chip goes each side of it
- * clear of the bends, which way it travels on the screen, and `half`, the run each side for its time. Chips resting in
+ * clear of the bends, which way it travels on the screen (`way`, 1 to the right or down; `upright`, up or down), and
+ * `half`, the run each side for its time. Chips resting in
  * two rows (ten or more on the phone, over fifteen on a computer) have no run: they stay in their rows.
  */
-function track(phone: boolean, station: number, index: number, count: number) {
+function track(which: Which, station: number, index: number, count: number) {
   if (station === 1) {
-    const { offset, span, inline, half } = branch(phone, index, count), [a, b] = layout(phone).stops.slice(1);
-    const [x, y] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    return { middle: (phone ? [x + offset, y] : [x, y + offset]) as Point, span, inline, half, way: 1 };
+    const { at, span, inline, half, way, upright } = branch(which, index, count);
+    return { middle: at, span, inline, half, way, upright };
   }
-  const own = lane(phone, station, index, count), only = lane(phone, station, 0, 1), across = phone ? 0 : 1;
-  if (!own.room) return { middle: own.at, span: 0, inline: own.inline, half: 0, way: 1 };
+  const own = lane(which, station, index, count), only = lane(which, station, 0, 1), { way, upright } = own, across = upright ? 0 : 1;
+  if (!own.room) return { middle: own.at, span: 0, inline: own.inline, half: 0, way, upright };
   const middle: Point = [...only.at], off = Math.abs(own.at[across] - only.at[across]);
   middle[across] = own.at[across];
   // the same clearance as Building's trains have
-  return { middle, span: Math.max(2, only.straight - off - (phone ? 22 : 26)), inline: own.inline, half: only.room - off,
-    way: !phone && station === 4 ? -1 : 1 };
+  return { middle, span: Math.max(2, only.straight - off - (which === true ? 22 : 26)), inline: own.inline, half: only.room - off, way, upright };
 }
 /** A card's place on its run now: how far its chip is from the middle, to the right or down; its name and time go on
  *  its roomier side, `x` and on (`before`: back from `x`), in `room` units. */
@@ -116,7 +117,7 @@ export function LaneChip({ card, tone, phone, station, index, count, instant, pe
   card: Card; tone: string; phone: boolean; station: number; index: number; count: number; instant: boolean; peek: boolean; opens: boolean;
 }) {
   const { chip } = useContext(CardsContext);
-  const run = track(phone, station, index, count), { x, before, room, name } = seatOf(run, card);
+  const run = track(useMap(phone), station, index, count), { x, before, room, name } = seatOf(run, card);
   const car = useRef<SVGGElement>(null), last = useRef<number>(undefined);
   const look = useLooks(card, run);
   useLayoutEffect(() => {
@@ -131,10 +132,10 @@ export function LaneChip({ card, tone, phone, station, index, count, instant, pe
     if (instant) { glide(start); return; }
     return keep(glide);
   });
-  return <g className="lane-chip" data-tone={tone} style={{ transform: `translate(${run.middle[0]}px,${run.middle[1]}px) rotate(${phone ? 90 : 0}deg)` }}>
+  return <g className="lane-chip" data-tone={tone} style={{ transform: `translate(${run.middle[0]}px,${run.middle[1]}px) rotate(${run.upright ? 90 : 0}deg)` }}>
     <g ref={car}>
       <rect className="car" x="-12" y="-7" width="24" height="14" rx="4" />
-      <Peek id={card.id} reason={card.reason} on={peek} placement={phone ? 'right' : 'bottom'}><g className="ticket parked" data-chip={card.id} role="button"
+      <Peek id={card.id} reason={card.reason} on={peek} placement={run.upright ? 'right' : 'bottom'}><g className="ticket parked" data-chip={card.id} role="button"
         tabIndex={peek ? 0 : -1} aria-label={named(card)} {...chip(card.id, opens)}>
         <Face card={card} at={name} />
       </g></Peek>
@@ -151,20 +152,22 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens }
 }) {
   const { chip } = useContext(CardsContext);
   const path = useRef<SVGPathElement>(null), train = useRef<SVGGElement>(null);
-  const line = branch(phone, index, count), run = track(phone, 1, index, count);
+  const map = useMap(phone), line = branch(map, index, count), run = track(map, 1, index, count);
   const { along, x, before, room, name } = seatOf(run, card), { since, usual, step } = card.ride ?? {};
   const backs = card.history?.backs.length ?? 0;
   const look = useLooks(card, run);
   const trip = useRef({ backs: -1, start: 0, distance: 0, path: '' });
   useLayoutEffect(() => {
     const rail = path.current!, car = train.current!, length = rail.getTotalLength();
+    // T846: an arranged line can bend before its run or after it
+    const middle = typeof map === 'object' ? nearest(rail, run.middle) : length / 2;
     // T834: its end moves on with time; each frame reads it
-    const endNow = () => length / 2 + seatOf(run, card).along, fraction = card.ride ? placeAt(card.ride, Date.now()) : 0;
+    const endNow = () => middle + seatOf(run, card).along, fraction = card.ride ? placeAt(card.ride, Date.now()) : 0;
     if (!ready && !instant) {
       car.style.opacity = '0';
       const timer = window.setTimeout(() => {
         const p = rail.getPointAtLength(endNow());
-        car.setAttribute('transform', `translate(${p.x} ${p.y}) rotate(${phone ? 90 : 0})`);
+        car.setAttribute('transform', `translate(${p.x} ${p.y}) rotate(${run.upright ? 90 : 0})`);
         car.style.opacity = '1';
       }, duration.arrival);
       return () => clearTimeout(timer);
@@ -195,7 +198,10 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens }
       if (progress === 1 && Math.abs(d - drawn) < .05) return false;
       prev.distance = drawn = d;
       const p = rail.getPointAtLength(d), a = rail.getPointAtLength(d-1), b = rail.getPointAtLength(d+1);
-      const angle = Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI;
+      let angle = Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI;
+      // T846: its ID is never upside down: to the left it reads as to the right, and up as down
+      const least = run.upright ? -40 : -60;
+      if (angle < least) angle += 180; else if (angle > least + 180) angle -= 180;
       car.setAttribute('transform', `translate(${p.x} ${p.y}) rotate(${angle})`);
       car.classList.toggle('returning', returning);
       car.style.opacity = String(clamp((Math.min(d,length-d)-(phone ? 22 : 30))/15));
@@ -210,12 +216,12 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens }
     <g ref={train}>
       {!peek && <title>{card.id} · {card.member} · {elapsed(card.age)}{card.reason && ' · ' + card.reason}</title>}
       <rect className="car" x="-12" y="-7" width="24" height="14" rx="4" />
-      <Peek id={card.id} reason={card.reason} on={peek} placement={phone ? 'right' : 'bottom'}><g className="ticket" data-chip={card.id} role="button"
+      <Peek id={card.id} reason={card.reason} on={peek} placement={run.upright ? 'right' : 'bottom'}><g className="ticket" data-chip={card.id} role="button"
         tabIndex={peek ? 0 : -1} aria-label={named(card)} {...chip(card.id, opens)}>
         <Face card={card} at={name} />
       </g></Peek>
       <Time card={card} room={room} x={x} before={before} onClick={chip(card.id, opens).onClick} />
-      {!!backs && <g transform={phone ? 'translate(-24 0) rotate(-90)' : 'translate(-24 0)'}>
+      {!!backs && <g transform={run.upright ? 'translate(-24 0) rotate(-90)' : 'translate(-24 0)'}>
         <circle r="7" fill="var(--stop)" /><text textAnchor="middle" dy=".35em" fontSize="7.9" fill="var(--ground)">{backs}</text>
       </g>}
     </g>
@@ -239,21 +245,21 @@ export function moment(t: number, hops: number) {
 /** Where a card is: its station, its place there, and its chip's middle (none past the chips a station shows). */
 type Place = { card: Card; station: number; index: number; tone: string; node: Point; spot?: Point; onLine: boolean; turn: number; name?: number };
 type Stops = ReturnType<typeof stations>;
-export function places(stops: Stops, phone: boolean) {
-  const all = new Map<string, Place>(), nodes = layout(phone).stops;
+export function places(stops: Stops, which: Which) {
+  const all = new Map<string, Place>(), { stops: nodes, fans } = layout(which);
   stops.forEach(({ cards, tone }, station) => {
-    const shown = chipsOf(cards, station), n = Math.min(shown.length, maxLanes(phone));
-    const onLine = station >= 1 && station <= 4, spots = onLine ? [] : chipSpots(phone, station, shown.length);
+    const shown = chipsOf(cards, station), n = Math.min(shown.length, maxLanes(which === true));
+    const onLine = station >= 1 && station <= 4, spots = onLine ? [] : chipSpots(which, station, shown.length);
     const [x, y] = nodes[station];
     shown.forEach((card, index) => {
       // T834: on a lane it moves on by itself: where it is when asked
-      const run = onLine && (station === 1 || index < n) ? track(phone, station, index, station === 1 ? shown.length : n) : undefined;
-      const at: Place = { card, station, index, tone: station === 1 ? 'good' : tone, node: [x, y], onLine, turn: onLine && phone ? 90 : 0,
+      const run = onLine && (station === 1 || index < n) ? track(which, station, index, station === 1 ? shown.length : n) : undefined;
+      const at: Place = { card, station, index, tone: station === 1 ? 'good' : tone, node: [x, y], onLine, turn: onLine && fans[station]!.upright ? 90 : 0,
         name: run && seatOf(run, card).name,
         get spot(): Point | undefined {
           if (!run) return spots[index];
           const [mx, my] = run.middle, { at } = seatOf(run, card);
-          return phone ? [mx, my + at] : [mx + at, my];
+          return run.upright ? [mx, my + at] : [mx + at, my];
         } };
       all.set(card.id, at);
     });
@@ -261,20 +267,23 @@ export function places(stops: Stops, phone: boolean) {
   return all;
 }
 /** The lines drawn out of a station. */
-function linesOf(phone: boolean, stops: Stops, station: number) {
-  const count = stops[station].cards.length, n = Math.min(count, maxLanes(phone));
-  if (station === 1) return Array.from({ length: Math.max(1, count) }, (_, j) => branch(phone, j, Math.max(1, count)).d);
-  if (station >= 2 && station <= 4 && n) return Array.from({ length: n }, (_, j) => lane(phone, station, j, n).d);
-  return [rounded(layout(phone).tracks[station]!, bend(phone))];
+function linesOf(which: Which, stops: Stops, station: number) {
+  const count = stops[station].cards.length, n = Math.min(count, maxLanes(which === true));
+  if (station === 1) return Array.from({ length: Math.max(1, count) }, (_, j) => branch(which, j, Math.max(1, count)).d);
+  if (station >= 2 && station <= 4 && n) return Array.from({ length: n }, (_, j) => lane(which, station, j, n).d);
+  return [rounded(layout(which).tracks[station]!, bend(which))];
 }
 /** How far along a path the point nearest to `at` is. */
 function nearest(path: SVGPathElement, [x, y]: Point) {
   const length = path.getTotalLength(), steps = 80;
   let best = 0, least = Infinity;
-  for (let k = 0; k <= steps; k++) {
-    const p = path.getPointAtLength(length * k / steps), far = Math.hypot(p.x - x, p.y - y);
-    if (far < least - .01) { least = far; best = length * k / steps; }
-  }
+  const look = (at: number) => {
+    const p = path.getPointAtLength(at), far = Math.hypot(p.x - x, p.y - y);
+    if (far < least - .01) { least = far; best = at; }
+  };
+  for (let k = 0; k <= steps; k++) look(length * k / steps);
+  const near = best;
+  for (let k = -20; k <= 20; k++) look(Math.min(length, Math.max(0, near + length * k / steps / 20)));
   return best;
 }
 
@@ -284,18 +293,18 @@ type Trip = { id: string; from: Place; to: number; start: number; hops: number; 
 const seat = (place: Place, near: boolean) => place.spot && (place.onLine || near) ? place.spot : place.node;
 
 /** One card on its way. Its arriving chip stays hidden until the moving one stops there (flow.css data-arriving). */
-function Moving({ trip, place, stops, phone, done }: { trip: Trip; place: Place; stops: Stops; phone: boolean; done: () => void }) {
+function Moving({ trip, place, stops, map, done }: { trip: Trip; place: Place; stops: Stops; map: Which; done: () => void }) {
   const { id, from, to, hops, near } = trip;
   const layer = useRef<SVGGElement>(null), last = useRef<Point>(undefined);
   const start = seat(from, near), end = seat(place, near);
   // The line out of each station on its way, then the one it stops on. It leaves on the drawn one that was its own, or
   // the next to it, and passes a station on the middle one.
   const rides = !hops ? [] : Array.from({ length: hops }, (_, k) => {
-    const lines = linesOf(phone, stops, from.station + k);
+    const lines = linesOf(map, stops, from.station + k);
     const index = k ? lines.length - 1 >> 1 : Math.min(from.index, lines.length - 1);
     return { index, d: lines[index] };
   });
-  if (hops && place.onLine && place.spot) rides.push({ index: place.index, d: linesOf(phone, stops, to)[place.index] });
+  if (hops && place.onLine && place.spot) rides.push({ index: place.index, d: linesOf(map, stops, to)[place.index] });
   useLayoutEffect(() => {
     const g = layer.current!;
     const chip = [...g.ownerSVGElement!.querySelectorAll<SVGElement>('[data-chip]')].find(e => e.dataset.chip === id);
@@ -363,7 +372,7 @@ function Moving({ trip, place, stops, phone, done }: { trip: Trip; place: Place;
 // A trip outlives the pushes that come while it runs: only its own card's next move changes it (T833).
 export function Transfers({ stops, phone, still, reduced }: { stops: Stops; phone: boolean; still: boolean; reduced: boolean }) {
   const layer = useRef<SVGGElement>(null);
-  const now = places(stops, phone);
+  const map = useMap(phone), now = places(stops, map);
   const previous = useRef(now);
   const [trips, setTrips] = useState<Trip[]>([]);
   useLayoutEffect(() => {
@@ -386,55 +395,26 @@ export function Transfers({ stops, phone, still, reduced }: { stops: Stops; phon
   });
   return <g ref={layer} className="flow-transfers" aria-hidden="true">
     {trips.map(t => now.get(t.id)?.station === t.to && <Moving key={`${t.id} ${t.to} ${t.start}`} trip={t} place={now.get(t.id)!}
-      stops={stops} phone={phone} done={() => setTrips(all => all.filter(x => x !== t))} />)}
+      stops={stops} map={map} done={() => setTrips(all => all.filter(x => x !== t))} />)}
   </g>;
 }
 
-/** T847: from a held card to one it waits on, round the stations' names. On a computer it goes under Building, Review and
- *  PR checks, each at the height that clears the names; on the phone every station is on one line, so it swings out to the
- *  left of the lanes. `near`: how far zoomed in to Queued's chips it is, where it first runs along its chip's own `row`. */
-const DIPS = [0, 440, 580, 500, 400];
-type Row = { way: number; high: number; end: number };
-export function waitPath(phone: boolean, [x, y]: Point, [tx, ty]: Point, to: number, near = 0, row?: Row) {
-  const mix = (far: number, close: number) => far + (close - far) * near;
-  let start = `M${x} ${y}`, out = phone ? (80 - tx) / 3 : x + 160, down = phone ? y + (ty - y) / 3 : y + 120, swing = (80 - x) / 3;
-  if (near && row) {
-    const edge = mix(y, y + 6 * row.way), beside = mix(y, y + (6 + row.high) * row.way), end = mix(x, row.end);
-    start = `M${x} ${edge} Q${x} ${beside} ${x + Math.sign(row.end - x) * 4 * near} ${beside} H${end}`;
-    out = mix(out, end + (phone ? -10 : 90)); // the phone's turns down before Queued's small name
-    swing = mix(swing, 10);
-    down = mix(down, beside);
-  }
-  const [bx, by] = phone ? [swing, ty - (ty - y) / 3] : [tx, DIPS[to]];
-  return `${start} C${out} ${down} ${bx} ${by} ${tx} ${ty}`;
-}
-/** Beside its row, a line passes no other chip: over the first row or under the second (`way`), each chip's at its own
- *  height, the farthest from the way out highest, and past all the chips (`end`) before it turns off to its station. */
-export function rowOf(phone: boolean, spot: Point, spots: Point[]): Row {
-  const side = phone ? -1 : 1, passed = spots.filter(([x, y]) => y === spot[1] && (x - spot[0]) * side > 0).length;
-  return { way: wayOf(phone, spot), high: phone ? 1 + passed : 1.5 + passed * 1.3, end: side * Math.max(...spots.map(([x]) => x * side)) + side * 16 };
-}
-/** Up or down from one of Queued's chips: away from its other row. */
-const wayOf = (phone: boolean, spot?: Point) => spot && spot[1] > chipSpots(phone, 0, 1)[0][1] ? 1 : -1;
-/** T847: between two of Queued's chips, from edge to edge: an arc just over the first row or just under the second, and
- *  from one row to the other through the gap between them. */
-export function waitArc(phone: boolean, [x, y]: Point, [tx, ty]: Point) {
-  if (y !== ty) { const way = Math.sign(ty - y) * 6; return `M${x} ${y + way} L${tx} ${ty - way}`; }
-  const way = wayOf(phone, [x, y]), edge = y + 6 * way;
-  return `M${x} ${edge} Q${(x + tx) / 2} ${edge + 10 * way} ${tx} ${edge}`;
-}
-
-/** T847: a thin dashed line from each held card to every card it waits on that hasn't landed. Under the cards and the
- *  stations, cut where it would cross a station's name or caption, and never a click's. Its ends are read from the drawn
+/** T847: a thin dashed line from each held card to every card it waits on that hasn't landed, along the subway line
+ *  (waits.ts), each card waited on with its own distance from it. Under the cards and the stations, cut where it would cross a station's name or caption, and never a click's. Its ends are read from the drawn
  *  chips, so it goes where they go; a card with no chip on the map (Queued's on the full map, one past its station's
  *  chips) is at its station. Between two queued cards there's a line only while their chips show. */
 export function WaitLines({ stops, phone, visible }: { stops: Stops; phone: boolean; visible: boolean }) {
-  const layer = useRef<SVGGElement>(null), mask = useId(), { width, height } = layout(phone), all = places(stops, phone);
+  const which = useMap(phone), layer = useRef<SVGGElement>(null), mask = useId(), { width, height } = layout(which), all = places(stops, which);
   const lines = [...all.values()].flatMap(from => (from.card.waitsOn ?? []).flatMap(id => {
     const to = all.get(id);
     return to && to !== from && to.station <= 4 ? [{ key: from.card.id + ' ' + id, from, to }] : [];
   }));
   const spots = [...all.values()].flatMap(p => p.station || !p.spot ? [] : [p.spot]);
+  const counts = stops.map(({ cards }, i) => { const n = chipsOf(cards, i).length; return i === 1 ? n : Math.min(n, maxLanes(phone)); });
+  // the line that goes farthest is the farthest out, and to lanes side by side each in their order: none crosses another
+  const right = ({ station, index }: Place) => { const { a, b, upright } = layout(which).fans[station]!; return index * (b > a !== upright ? 1 : -1); };
+  const blockers = [...new Set(lines.flatMap(l => l.to.station ? [l.to] : []))].sort((p, q) => p.station - q.station || right(p) - right(q));
+  const apart = asides(which, blockers.length), ways = new Map(blockers.map((p, k) => [p, { aside: apart[k], route: waitRoute(which, p.station, p.index, counts, apart[k]) }]));
   useLayoutEffect(() => {
     if (!visible || !lines.length) return;
     const g = layer.current!, map = g.ownerSVGElement!, paths = [...g.querySelectorAll<SVGPathElement>('[data-waits]')];
@@ -470,9 +450,10 @@ export function WaitLines({ stops, phone, visible }: { stops: Stops; phone: bool
         paths[k].style.opacity = to.station ? '' : String(items); // a queued blocker's line stays when it starts
         if (to.station) {
           const at = (place: Place) => end(place, place.onLine ? 1 : items, screen);
-          return set(paths[k], waitPath(phone, at(from), at(to), to.station, from.spot ? items : 0, from.spot && rowOf(phone, from.spot, spots)));
+          const { route, aside } = ways.get(to)!;
+          return set(paths[k], waitPath(which, route, aside, at(from), at(to), items, from.spot, spots));
         }
-        set(paths[k], items && from.spot && to.spot ? waitArc(phone, from.spot, to.spot) : '');
+        set(paths[k], items && from.spot && to.spot ? waitArc(which, from.spot, to.spot) : '');
       });
       set(gaps, cuts(screen));
       if (moved) frame = requestAnimationFrame(draw);

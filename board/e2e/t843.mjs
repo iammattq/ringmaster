@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { holderOf } from '../../core/board/holder.mjs';
-import { board, centre, key, look, show } from './flow-lib.mjs';
+import { board, centre, key, look, openCard, show } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), tag = before ? 'before' : 'after';
@@ -107,8 +107,8 @@ try {
     await shot('preview');
     await p.mouse.move(5, 5);
     if (!before) {
-      // a tap or click still opens the card, which has the title too
-      await (phone ? face.tap() : face.click());
+      // a tap or click, and one on the face it holds open (T828), open the card, which has the title too
+      await openCard(p, face, phone);
       const card = p.locator('[role="dialog"][aria-modal="true"]');
       await card.waitFor();
       const opened = await card.innerText();

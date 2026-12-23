@@ -1,8 +1,9 @@
 // T839: Flow has no top bar. The map starts at the switch row's bottom edge and gains the bar's height; the wheel, a pinch,
-// a drag and the keys work it as before, and "History unavailable" sits with the landing line, only while it is so.
+// a drag and the keys work it as before, and "History unavailable" sits in its corner, only while it is so. The landing line
+// that was there too is gone (T842).
 // Run from board/ after pnpm build, on the PC (t839-pc.sh). `--before` (FIXTURE_DIST: the base's build) takes the before
 // frames and prints its measures, and asserts nothing; `--check` takes no pictures. Frames, dark, each {before,after}:
-//   flow-1440, flow-390     the full map under a landing line
+//   flow-1440, flow-390     the full map while a card lands
 //   offline-390             the same with the history unavailable
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
@@ -57,7 +58,7 @@ const measure = p => p.evaluate(() => {
   return { switch: document.querySelector('[data-view-switch]').getBoundingClientRect().bottom, top: map.top, bottom: map.bottom, window: innerHeight,
     unit: +document.querySelector('.flow-map > svg').getScreenCTM().a.toFixed(4), first: Math.min(...parts.map(b => b.top)), last: Math.max(...parts.map(b => b.bottom)),
     met: !!corner && parts.some(b => b.left < corner.right && corner.left < b.right && b.top < corner.bottom && corner.top < b.bottom),
-    corner: [...document.querySelectorAll('.flow-corner > p')].map(e => e.textContent), scrolls: document.documentElement.scrollHeight - innerHeight };
+    corner: [...document.querySelectorAll('.flow-map > p, .flow-corner > p')].map(e => e.textContent), scrolls: document.documentElement.scrollHeight - innerHeight };
 });
 
 try {
@@ -72,19 +73,19 @@ try {
     assert.equal(m.scrolls, 0, name + ': the page scrolls');
     assert.equal(await p.locator('.rm-flow > *').count(), 1, name + ': something beside the map');
     assert.equal(await p.locator('.rm-flow button').count(), 0, name + ': a button over the map');
-    assert.deepEqual(m.corner, offline ? [landing, 'History unavailable'] : [landing], name);
+    assert.deepEqual(m.corner, offline ? ['History unavailable'] : [], name);
     assert.ok(m.first >= m.top && !m.met, name + ': a line or the edge covers a station');
     if (phone && offline) {
-      // a station's details, on either side: the landing line gives way, the history's stays whole beside them
+      // a station's details, on either side: the history's line stays whole beside them
       const beside = async side => {
         const got = await p.evaluate(() => {
-          const show = e => getComputedStyle(e).visibility, [land, line] = document.querySelectorAll('.flow-corner > p');
+          const line = document.querySelector('.flow-corner');
           const a = line.getBoundingClientRect(), b = document.querySelector('.flow-panel').getBoundingClientRect();
-          return { left: document.querySelector('.flow-panel').hasAttribute('data-left'), shown: [show(land), show(line)], line: [a.left, a.right], panel: [b.left, b.right], window: innerWidth };
+          return { left: document.querySelector('.flow-panel').hasAttribute('data-left'), shown: getComputedStyle(line).visibility, line: [a.left, a.right], panel: [b.left, b.right], window: innerWidth };
         });
         console.log(name, 'details', JSON.stringify(got));
         assert.equal(got.left, side === 'left', name + ': the panel is on the other side');
-        assert.deepEqual(got.shown, ['hidden', 'visible'], name + ': the corner beside the details');
+        assert.equal(got.shown, 'visible', name + ': the corner beside the details');
         assert.ok(got.line[0] >= 0 && got.line[1] <= got.window && (got.line[1] <= got.panel[0] || got.line[0] >= got.panel[1]), name + ': the details cut the history line');
       };
       await details(p, 1);

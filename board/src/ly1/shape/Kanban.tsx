@@ -18,7 +18,7 @@
 //                lines no version holds, the last shipped version (folded; its notes; Deploy), "Older releases".
 // Shape.tsx (S2's) calls kanbanColumns(state) and draws each column on the grid or the phone's strip; what Board.tsx
 // alone can build reaches the columns through KanbanParts, a context Board.tsx provides round the shape.
-import { createContext, useContext, useEffect, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { Button, morphId, Tooltip } from '@levain/ui-react';
 import { Eye } from 'lucide-react';
 import type { BoardState, DoneGroup, DoneLine, InReviewCard, Releases } from '../../../../core/types';
@@ -52,7 +52,8 @@ export interface KanbanParts {
   /** the members in progress (not the PM), the exceptions first, and the one whose dialog is open */
   agents: Agent[]
   openAgent: string | null
-  setOpenAgent: (who: string) => void
+  /** …opened from this card of theirs, whose stop it then explains too (T836, T828) */
+  setOpenAgent: (who: string, card?: string) => void
   /** Watch, for a member running hidden */
   watch: (who: string) => (() => void) | undefined
   /** Watch on a card (T570): its member's screen while it works on it, else the card's story */
@@ -185,7 +186,7 @@ function Queued() {
 }
 
 function InProgress() {
-  const { state } = useShapeContext();
+  const { state, open } = useShapeContext();
   const { strip, agents, openAgent, setOpenAgent, watch, watchCard, target, TapCard } = useParts();
   const cards = progressCards(state, agents);
   return (
@@ -194,17 +195,19 @@ function InProgress() {
       {/* in a quarter-width column the strip's head (its state, its cost, the harness, Watch) takes two lines: kanban.css */}
       <div className="kb-strip" data-kanban-strip="">{strip}</div>
       {cards.map((c, i) => {
-        // (faces.tsx's AloneCard, with the holder's line)
+        // (faces.tsx's AloneCard, with the holder's line); T828: a tap opens the card's own small dialog
         if (c.kind === 'card' && !c.a) return (
-          <article key={c.key} className="card" data-id={c.card.id} data-alone={c.card.id} style={{ '--i': i } as CSSProperties}>
-            <StartedFace t={c.card} state={state} chip={<IdeaChip id={c.card.id} />} version={target(c.card.id)} /><HolderLine code={c.card.id} />
-          </article>
+          <div key={c.key} data-alone={c.card.id}>
+            <TapCard id={c.card.id} i={i} open={false} onOpen={() => open({ kind: 'card', id: c.card.id })} label={`${c.card.id}: ${c.card.text}`}>
+              <StartedFace t={c.card} state={state} chip={<IdeaChip id={c.card.id} />} version={target(c.card.id)} /><HolderLine code={c.card.id} />
+            </TapCard>
+          </div>
         );
         const a = c.a!, who = a.who, onWatch = watch(who);
         // its member's dialog grows from the member's first card; a second card of the same member opens it plainly
         return (
           <TapCard key={c.key} id={c.kind === 'card' ? c.card.id : who} i={i} morph={c.kind === 'member' || c.first ? morphId('agent-' + who) : undefined} open={openAgent === who}
-            onOpen={() => setOpenAgent(who)} label={c.kind === 'card' ? `${c.card.id}, ${who}: ${c.card.text}` : `${who}: ${a.title}`}>
+            onOpen={() => setOpenAgent(who, c.kind === 'card' ? c.card.id : undefined)} label={c.kind === 'card' ? `${c.card.id}, ${who}: ${c.card.text}` : `${who}: ${a.title}`}>
             {c.kind === 'card'
               // a hidden member's eye opens Watch on the card (its screen while it works on it, T570)
               ? <><StartedFace t={c.card} state={state} chip={<IdeaChip id={c.card.id} />} member={{ a, onWatch: onWatch && (() => watchCard(c.card.id)) }} version={target(c.card.id)} /><HolderLine code={c.card.id} /></>

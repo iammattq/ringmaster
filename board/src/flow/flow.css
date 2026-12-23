@@ -13,26 +13,37 @@ html:has(.rm-flow:not([hidden])) { overscroll-behavior:none }
 .rm-flow[data-phone] { --float:calc(48px + 1.5rem + 4px + var(--safe-bottom,0px)) }
 .rmb:has(.fy-floating:not([data-gone])) .rm-flow { --cover:var(--float) }
 .flow-map { flex:1 1 0; min-height:0; grid-template-rows:minmax(0,1fr); overflow:clip }
-/* --head is the room the map keeps clear at its top: the corner lines' end (--line is its height, Flow.tsx) and 10px,
-   less what the fitted map leaves empty above its first label anyway (59 of 1560 wide, 32 of 390 on the phone). One line
-   needs none from about 1005 px wide (390 on the phone). */
-.flow-map { --head:max(0px,calc(var(--line,0px) + 20px - min(3.78vw,38px))) }
-.rm-flow[data-phone] .flow-map { --head:max(0px,calc(var(--line,0px) + 18px - min(8.21vw,40px))) }
 /* the svg is the canvas; what's drawn past the fitted map shows in both strips too */
-.flow-map > svg { position:absolute; inset:0; height:100%; overflow:visible; padding-block:var(--head) var(--cover); transition:padding 280ms var(--ease-out) }
+.flow-map > svg { position:absolute; inset:0; height:100%; overflow:visible; padding-bottom:var(--cover); transition:padding 280ms var(--ease-out) }
 /* the phone's map fits its width, up to 490px */
 .rm-flow[data-phone] .flow-map > svg { padding-inline:max(0px,(100% - 490px) / 2) }
 @media (prefers-reduced-motion:reduce) { .flow-map > svg { transition:none } }
-/* the landing line, whole, and offline the history's, in the map's top corner: no row of their own, and no click or drag */
-.flow-corner { position:absolute; top:10px; left:calc(4vw - 8px); max-width:60%; padding:0 8px; border-radius:6px; pointer-events:none;
-  overflow-wrap:anywhere; font-size:12px; line-height:18px; color:var(--muted); background:color-mix(in srgb,var(--ground) 85%,transparent) }
-.flow-map:has(.flow-panel[data-left]) .flow-corner { left:auto; right:calc(4vw - 8px) }
-/* the phone's panel would cut it across */
-.rm-flow[data-phone] .flow-corner { top:8px; inset-inline:8px; max-width:none; width:fit-content; padding:0 4px; font-size:10px; line-height:14px }
-.rm-flow[data-phone] .flow-map:has(.flow-panel) .flow-corner { visibility:hidden }
-/* the history's line is short: it stays, beside the panel */
-.rm-flow[data-phone] .flow-map:has(.flow-panel) .flow-corner > [role=status] { visibility:visible; width:fit-content; background:color-mix(in srgb,var(--ground) 85%,transparent) }
-.rm-flow[data-phone] .flow-map:has(.flow-panel[data-left]) .flow-corner > [role=status] { margin-left:auto }
+/* offline, the history's line in the map's top corner, on the side the details aren't: no row of its own, and no click or drag */
+.flow-corner { position:absolute; top:10px; left:calc(4vw - 8px); padding:0 8px; border-radius:6px; pointer-events:none;
+  font-size:12px; line-height:18px; color:var(--muted); background:color-mix(in srgb,var(--ground) 85%,transparent) }
+.rm-flow[data-phone] .flow-corner { top:8px; left:8px; padding:0 4px; font-size:10px; line-height:14px }
+.rm-flow .flow-map:has(.flow-panel[data-left]) .flow-corner { left:auto; right:calc(4vw - 8px) }
+/* T846: Arrange, in the map's other top corner: the stations are dragged, what a tap opens stays shut */
+.flow-arrange { position:absolute; z-index:1; top:10px; right:calc(4vw - 8px); display:flex; align-items:center; gap:8px; font-size:12px; line-height:18px; color:var(--muted) }
+.flow-arrange > * { padding:4px 10px; border-radius:6px; background:color-mix(in srgb,var(--ground) 85%,transparent) }
+.flow-arrange [data-refused] { color:var(--stop) }
+.flow-arrange button { cursor:pointer; color:var(--ink); background:var(--color-surface-card); border:1px solid var(--color-border-subtle) }
+.flow-arrange button:disabled { color:var(--idle); cursor:default }
+.flow-arrange button[aria-pressed=true] { color:var(--good); border-color:currentColor }
+.flow-arrange button:focus-visible { outline:2px solid var(--ink); outline-offset:1px }
+/* the details panel takes this corner; from the other one the history's line comes over, beside the button */
+.flow-map:has(.flow-panel:not([data-left])) .flow-arrange { visibility:hidden }
+.rm-flow:not([data-phone]) .flow-map:has(.flow-panel[data-left]) .flow-corner { right:calc(4vw + 84px); top:14px }
+.flow-map[data-arranging] { background-image:none }
+.flow-map .arrange-grid { pointer-events:none }
+.flow-map .arrange-grid pattern circle { fill:var(--muted); opacity:.35 }
+.flow-map .arrange-grid .refused { fill:none; stroke:var(--stop); stroke-width:2.5; stroke-dasharray:6 5 }
+.flow-map[data-arranging] .stop[data-station] { cursor:move }
+.flow-map[data-arranging] :is(.lanes,.pm-stop,.car,.line-reach) { cursor:grab }
+/* a chip parked by its station is a hold on that station; the ones on the lanes are map to pan */
+.flow-map[data-arranging][data-level] :is(.ticket,.member) { cursor:inherit }
+/* the lines go with the station in hand, not after it */
+.flow-map[data-arranging] :is(.lane,.lane-chip) { transition:none }
 /* T823: a drag pans the map at any zoom */
 .flow-map > svg { cursor:grab }
 .flow-map > svg:active { cursor:grabbing }

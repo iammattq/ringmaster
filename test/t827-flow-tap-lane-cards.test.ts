@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// T827: a tap on any card on a Flow lane opens that card at every zoom, before the station or the line under it.
+// T827, T828: a tap on any card on a Flow lane holds that card open at every zoom, before the station or the line under it.
 import { act, createElement } from '../board/node_modules/react';
 import { createRoot, type Root } from '../board/node_modules/react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -92,13 +92,15 @@ describe('a tap on a lane', () => {
     await show();
     expect(host.querySelector('.flow-map')!.getAttribute('data-level')).toBe('0');
     await tap(car(), 182, 312);
-    expect(open).toHaveBeenCalledExactlyOnceWith({ kind: 'card', id: 'T8' }, true);
-    expect([pinned(), panel()]).toEqual([undefined, undefined]);
-    await tap(svg(), 167, 312); // beside it, on the bare map
-    expect(open).toHaveBeenCalledTimes(2);
+    expect([pinned(), panel()]).toEqual(['T8', undefined]);
+    await tap(svg(), 167, 312); // beside it, on the bare map: its second tap
+    expect(pinned()).toBeUndefined();
+    await tap(svg(), 167, 312);
+    expect(pinned()).toBe('T8');
+    expect(open).not.toHaveBeenCalled(); // never the member's details (T828)
   });
 
-  it('pins the preview of a card the board has no dialog for, until a second tap, a tap away or Escape', async () => {
+  it('holds the card open until a second tap, a tap away or Escape', async () => {
     await show();
     const pin = async () => { await tap(car(1), 204, 312); expect(pinned()).toBe('T9'); };
     await pin();
@@ -107,7 +109,7 @@ describe('a tap on a lane', () => {
     await tap(car(1), 204, 312);
     expect(pinned()).toBeUndefined();
     await pin();
-    await tap(document.querySelector('[data-flow-pinned]')!, 204, 340); // on the preview itself
+    await tap(document.querySelector('[data-flow-pinned]')!, 204, 340); // on the face of a card the board has no details for
     expect(pinned()).toBeUndefined();
     await pin();
     await tap(document.body, 5, 5);
@@ -118,11 +120,11 @@ describe('a tap on a lane', () => {
     expect(pinned()).toBeUndefined();
     await wait(100);
     expect(host.querySelector('.flow-map > svg > g')!.getAttribute('transform')).toBe(map);
-    // and a tap on another card swaps it for that one's dialog
+    // and a tap on another card swaps it for that one
     await pin();
     await tap(car(), 182, 312);
-    expect(pinned()).toBeUndefined();
-    expect(open).toHaveBeenCalledTimes(1);
+    expect(pinned()).toBe('T8');
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('says in the pinned preview why a card stopped, as a hover does (T836)', async () => {
@@ -132,7 +134,7 @@ describe('a tap on a lane', () => {
     expect(document.querySelector('[data-flow-pinned] .flow-reason')?.textContent).toBe('Blocked: the PC is down');
   });
 
-  it('puts the preview away when its card changes place, not on any other push, and when a key opens a station', async () => {
+  it('puts the card away when it changes place, not on any other push, and when a key opens a station', async () => {
     await show();
     await tap(car(1), 204, 312);
     await show(true, { ...board, next: [card('T1'), card('T2')] } as BoardState);
@@ -158,6 +160,7 @@ describe('a tap on a lane', () => {
     expect(pinned()).toBeUndefined();
     await tap(chip, 204, 312);
     expect(pinned()).toBe('T9');
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('opens the station of an empty line, of all four, cards on it or none', async () => {

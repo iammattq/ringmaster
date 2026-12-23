@@ -119,3 +119,10 @@ export async function details(p, station) {
   await p.waitForTimeout(300);
   assert.deepEqual(await viewOf(p), before, 'the panel moved the map');
 }
+/** A press on a card holds its face open (T828), and one on the face opens its details. The page has one finger or a mouse. */
+export async function openCard(p, spot, phone) {
+  await (phone ? spot.tap() : spot.click());
+  const face = p.locator('[data-flow-pinned]');
+  await face.waitFor({ timeout: 3000 });
+  await (phone ? face.tap() : face.click());
+}
