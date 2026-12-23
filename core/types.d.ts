@@ -117,6 +117,7 @@ export type BoardQuestion = Question & { answer?: { at: string; text: string; /*
   /** A Make an idea turn on it is being written (T105): when it was asked. */ writing?: string
   /** A Make a task turn on it is being written (T251): when it was asked. */ writingTask?: string
   /** A Make a study turn on it is being written (T406): when it was asked. */ writingStudy?: string
+  /** An idea's side threads (T869), oldest first; absent with none. */ sides?: SideThread[]
   /** The asker has asked the PM on this thread and waits on the reply (T444, an open ask in asker-asks.jsonl). */ asking?: true
   /** A Brainstorm's jobs' spend (T507): the finished reviews' real cost, its limit, and what's left. */ jobs?: { spent: number; limit: number; left: number }
   /** A Brainstorm's concept drafts (T508, Summarize to doc), oldest first. */ concepts?: BoardConcept[]
@@ -587,6 +588,15 @@ export type IdeaEvent = { at: string; text: string; open?: IdeaOpen; you?: true 
  *  page's address, or its saved concept's file. `release`: the newest release its cards shipped in. `cards`: its cards'
  *  codes, oldest first. `messages`: the designer's and the model's turns in its chat. */
 export type KeptLine = { id: string; at: string; on: string; by: 'you' | 'answer'; text: string; note?: string }
+/** A side thread (T869): a short conversation of its own on one line of an idea's chat, `on` the turn (Q#) the line is in and
+ *  `by` whose words it is. The main chat's agent is told nothing of it but `back`, the one line it brought back, which the
+ *  agent wrote; `bringing` (when it was asked) while that line is being written. `removed`: its messages are gone and only
+ *  that line is left. */
+export type SideThread = {
+  id: string; at: string; on: string; by: 'you' | 'answer'; line: string
+  turns: { id: string; at: string; text: string; answer?: { at: string; text: string } }[]
+  back?: { at: string; text: string; by: 'agent' }; bringing?: string; removed?: string
+}
 /** A verdict on an idea's prototype (T867). */
 export type Verdict = 'proceed' | 'refine' | 'park' | 'drop'
 /** An idea's prototype (T867): the study its newest open study look links, else the one its last verdict was on. `look`:
@@ -1014,6 +1024,12 @@ export type BoardAction =
    *  a note or none; and take kept line `line` off again. */
   | { kind: 'idea-keep'; id: string; on: string; text: string; note?: string; by?: 'you' | 'answer' }
   | { kind: 'idea-unkeep'; id: string; line: string }
+  /** A side thread on a line of idea `id`'s chat (T869): `line` its words as they stand in turn `on`, `text` the first
+   *  message, if any. Then, on side thread `side`: another message; Bring back, which has the thread's own agent write its
+   *  conclusion in one line for the main chat; and removing it, with or without messages (a line it brought back stays). */
+  | { kind: 'idea-side'; id: string; on: string; line: string; by?: 'you' | 'answer'; text?: string }
+  | { kind: 'idea-side-say'; id: string; side: string; text: string }
+  | { kind: 'idea-side-back' | 'idea-side-remove'; id: string; side: string }
   /** Start a job → Fable review on an open brainstorm (T507), and Raise its job limit from the refusal ($10 more, a decided.md line) */
   | { kind: 'brainstorm-review' | 'brainstorm-raise'; id: string }
   /** a study into or out of this board's archive (T400) */

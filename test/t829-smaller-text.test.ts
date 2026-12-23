@@ -42,8 +42,9 @@ describe("the board's text, one step down (T829)", () => {
     // what an svg draws: a station's words, a chip's, a card's time
     const drawn = (rule: string) => /\.(stop|ticket|member|station-label)\b/.test(rule);
     const off = rules.filter(([rule]) => !drawn(rule)).flatMap(([rule, body]) => [...body.matchAll(/font(?:-size)?:[^;]*?\b([\d.]+(?:px|rem))/g)].filter(m => !scale.has(px(m[1]!))).map(m => `${rule} ${m[1]}`));
-    // the panel's ×: a glyph drawn as text, an icon, so it kept its size
-    expect(off).toEqual([".flow-close 22px"]);
+    // Knowledge's reader (T871), further down the same sheet: a document's text and headings at the sizes in the look the
+    // designer passed, 15 and 18 px, for long reading. The panel's ×: a glyph drawn as text, an icon, so it kept its size
+    expect(off).toEqual([".rm-doc-text .type-body 0.9375rem", ".rm-doc h2, .rm-doc-section h3, .rm-docs-about 1.125rem", ".flow-close 22px"]);
     const units = rules.filter(([rule]) => drawn(rule)).flatMap(([, body]) => [...body.matchAll(/font-size:(?:calc\()?([\d.]+)px(?: \+ ([\d.]+)px)?/g)].map(m => +m[1]! + +(m[2] ?? 0)));
     // T878: the second 10 is "+3", the cards a short line has no lane for, the size of "+N more"
     const was = [20, 16, 15, 16, 7, 20, 15, 16, 7, 9, 16, 12, 13, 10, 10, 5.5, 6];

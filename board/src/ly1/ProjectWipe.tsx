@@ -17,7 +17,7 @@
 // Reduce Motion: no wipe and no blur: the boards cross-fade quickly (duration.quick each way), and the loader is the
 // still ring.
 //
-// T537: the same wipe between the board's views (Idea, Project, Metrics). A view is there at once, so a local switch
+// T537: the same wipe between the board's views (Product's, Knowledge, Metrics). A view is there at once, so a local switch
 // (useViewWipe) has no loader: the wipe-out ends straight into the wipe-in; turning back and retargeting are the
 // project switch's. And the wipe can be held to an `area` smaller than the window under the bar (the panes right of the
 // Ideas list): the gradient and the blurred band are laid on that box, and only what the wrapper holds is masked.

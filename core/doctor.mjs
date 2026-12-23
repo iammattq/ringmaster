@@ -10,6 +10,7 @@ import http from "node:http";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { MAC_USER } from "./machine.mjs";
 import { HARNESS, MACHINE, projectPaths, stateFor, suiteOnce } from "./paths.mjs";
 import { prCheck } from "./pr.mjs";
 import { isMain, readJson } from "./queue-lib.mjs";
@@ -30,6 +31,12 @@ export function boardVersion(port) {
 /** The board's port: RINGMASTER_BOARD_PORT, else the machine config's, else 4777. */
 export const boardPort = (env = process.env, machine = MACHINE) => Number(env.RINGMASTER_BOARD_PORT || machine.port || 4777);
 
+/** The Mac that takes `ringmaster heavy --on mac` (T776), from what core/heavy.mjs probeMac found: whether it answers, as
+ *  which user, and what it lacks. */
+export const macLine = (m) => "mac       " + (!m.configured ? 'not set up ("mac" in the machine config: an SSH host for iOS builds)'
+  : !m.reachable ? `${m.host} doesn't answer over SSH`
+  : `answers as ${m.user} (${m.host})` + (m.user !== MAC_USER ? `, not ${MAC_USER}, so it takes no jobs` : m.missing.length ? `, but it lacks ${m.missing.join(", ")}` : ""));
+
 /** Everything doctor reports, found now. */
 export async function gather() {
   const current = currentVersion();
@@ -48,6 +55,9 @@ export async function gather() {
   const { desktopLine, notifier } = await import("./board/desktop.mjs");
   const n = notifier();
   const notify = desktopLine(n?.cmd ?? "", n?.kind);
+  // the Mac that builds iOS apps (T776)
+  const { probeMac } = await import("./heavy.mjs");
+  const mac = macLine(probeMac());
   // the installed units' PATH must reach node (both) and pnpm (sync's laptop build of the board page); a Mac's agents' too
   const files = MAC ? ["watchdog", "board"].map(n => ({ unit: launchd.label(n), file: `${launchd.agentsDir()}/${launchd.label(n)}.plist`, path: launchd.plistPath }))
     : ["ringmaster-watchdog.service", "ringmaster-board.service"].map(unit => ({ unit, file: `${process.env.RINGMASTER_UNITS || os.homedir() + "/.config/systemd/user"}/${unit}`, path: (t) => /^Environment=PATH=(.*)$/m.exec(t)?.[1] ?? "" }));
@@ -70,7 +80,7 @@ export async function gather() {
     try { w = suiteWarnings(p.project, p.config); } catch (e) { w = [`couldn't check its whole-suite settings: ${e.message}`]; }
     return w.map(text => ({ name: p.name, text }));
   });
-  return { current, sync, unit, port, version, phone, notify, units, doorbells, suite };
+  return { current, sync, unit, port, version, phone, notify, mac, units, doorbells, suite };
 }
 
 /** The files a project's members read as their role (core/env.mjs): its `roles` map's files and `readFirst`, relative
@@ -156,6 +166,7 @@ export function plainLines(d) {
   for (const p of d.version?.pages ?? []) out.push(`  page    ${p.project}: ${mark(p.v)}`);
   out.push(d.phone);
   out.push(d.notify);
+  if (d.mac) out.push(d.mac);
   for (const { unit, missing } of d.units) if (missing.length) out.push(`units     ${unit} can't find ${missing.join(" or ")} on its PATH: run ringmaster install again${missing.includes("pnpm") ? " (pnpm: the board page builds on the laptop only when the PC can't)" : ""}`);
   for (const b of d.doorbells) out.push(`doorbell  ${b.name}: ${b.version === null ? "no PM seen yet, or from a checkout" : mark(b.version)}`);
   for (const w of d.suite ?? []) out.push(`suite     ${w.name}: ${w.text}`);
@@ -182,6 +193,7 @@ export function versionRows(d) {
   const words = (l) => l.replace(/^\S+\s+/, "");
   rows.push({ id: "phone", label: "phone", state: /→ the board/.test(d.phone) ? "ok" : /not set up/.test(d.phone) ? "skip" : "warn", found: words(d.phone) });
   rows.push({ id: "notify", label: "notifications", state: / off/.test(d.notify) ? "warn" : "ok", found: words(d.notify) });
+  if (d.mac) rows.push({ id: "mac", label: "mac", state: /not set up/.test(d.mac) ? "skip" : /doesn't answer|, but it lacks |, so it takes no jobs/.test(d.mac) ? "warn" : "ok", found: words(d.mac) });
   for (const { unit, missing } of d.units) if (missing.length) rows.push({
     id: `units:${unit}`, label: unit, state: "fail", found: `can't find ${missing.join(" or ")} on its PATH`,
     why: `${unit} can't find ${missing.join(" or ")} on its PATH, so it can't run. The install writes its PATH again from the node and pnpm it runs with:`,

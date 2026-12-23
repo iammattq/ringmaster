@@ -58,7 +58,7 @@ describe("the phone's menu (T149, D-T112)", () => {
 
   it("holds its rows, top to bottom: the bar's (X, logo with the word, T237), Projects (T237), Board (T653), Metrics (T182), Usage and Notifications (T237), Theme, Version; no Work board or Releases (T541)", () => {
     const html = rows();
-    expect([...html.matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1])).toEqual(["top", "projects", "board", "metrics", "usage", "notify", "theme", "version"]);
+    expect([...html.matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1])).toEqual(["top", "projects", "board", "knowledge", "metrics", "usage", "notify", "theme", "version"]);
     expect(renderToStaticMarkup(createElement(MenuTop, { onClose: () => {} }))).toMatch(/class="[^"]*\blogo\b[\s\S]*Ringmaster/);
     expect(html).not.toMatch(/workers|harness|updated/i);
   });
@@ -300,7 +300,7 @@ describe("its motion (T240: it drops down, the X above it; T226: its rows cascad
     const all = flat(MenuRows({ ...props, variants: ROW })).filter(e => e.props?.["data-menu-row"] || e.props?.["data-menu-divider"]);
     const [top, divider, ...rows] = all;
     for (const e of [top, divider]) { expect(e.type).toBe("div"); expect(e.props).not.toHaveProperty("variants"); }
-    expect(rows.map(e => [e.props["data-menu-row"], e.props.custom])).toEqual([["projects", 1], ["board", 2], ["metrics", 3], ["usage", 4], ["notify", 5], ["theme", 6], ["version", 7]]);
+    expect(rows.map(e => [e.props["data-menu-row"], e.props.custom])).toEqual([["projects", 1], ["board", 2], ["knowledge", 3], ["metrics", 4], ["usage", 5], ["notify", 6], ["theme", 7], ["version", 8]]);
     for (const e of rows) expect(e.props).toMatchObject({ initial: "hidden", animate: "shown", exit: "gone", variants: ROW });
   });
   it("closing, the rows leave together and quickly: contentOut, no delay, no stagger", () => {

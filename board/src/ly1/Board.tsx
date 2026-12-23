@@ -35,7 +35,7 @@ import { StatusIcon, StatusLabel } from './status';
 import { QueuedSections } from './columns';
 import { Switcher } from './Switcher';
 import { fabShown, fabStyle, useProjectWipe } from './ProjectWipe';
-import { Shape, ShapeContext } from './shape/Shape';
+import { Shape, ShapeContext, wholePage } from './shape/Shape';
 import { ConceptDialog, conceptKey, slugOf, type ConceptTarget } from './shape/ConceptDialog';
 import { ReviewDialog, reviewKey } from './shape/ReviewDialog';
 import { isShut } from './shape/IdeaChat';
@@ -249,7 +249,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     slot?.kind === 'look' || slot?.kind === 'pair' ? { view: 'current' } : { idea: slot && slotIdea(state, slot) };
   // a notification's tap (T59): the item it names opens once it is on the board (another project's loads first), in
   // its view (T541): a member's dialog over Project; Your work as a tap on its card,
-  // else over the view open (Project from Metrics, where Your work isn't); an idea's own id (a Brainstorm's) picks it
+  // else over the view open (Project from Knowledge or Metrics); an idea's own id (a Brainstorm's) picks it
   const [asked, setAsked] = useState<string | null>(null);
   useOpenRequests(setAsked);
   const askedWork = asked ? work.find(w => w.alarm?.id === asked || w.it?.id === asked || (w.it?.kind === 'pair' && w.it.decide.id === asked)) : undefined;
@@ -734,7 +734,7 @@ function Asked({ to, done }: { to?: AskedFor; done: () => void }) {
     if (!to || !shape) return;
     done();
     if (to.idea) shape.pickIdea(to.idea);
-    else if (to.view === 'project' || (!to.view && shape.view === 'metrics')) shape.setView('project');
+    else if (to.view === 'project' || (!to.view && wholePage(shape.view))) shape.setView('project');
     to.go();
   });
   return null;

@@ -1,0 +1,95 @@
+// Knowledge (T871, T853's card 14): what is true now, a document for each subject (core/knowledge-docs.mjs, served at
+// /api/knowledge-docs). On a computer the documents are cards at the left and the one you open is beside them; on a phone
+// it takes the list's place, and the list comes back where it was. The reader is DocView.tsx. The open document and how
+// far down it you were are Shape's, so both are there when you come back from Product.
+import { Button, Column, EmptyState, Notice, StatusCard } from '@levain/ui-react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { DocView, plural, type KnowledgeDoc } from './DocView';
+import { Count } from './ly1/columns';
+import { ThinkingMark } from './ly1/ThinkingMark';
+
+/** An answer or a merge can change a document while it's open. */
+const REREAD_MS = 30_000;
+
+/** The project's documents by subject; throws when the board can't give them. */
+async function readDocs(project: string): Promise<KnowledgeDoc[]> {
+  const res = await fetch(`/api/knowledge-docs?project=${encodeURIComponent(project)}`);
+  if (!res.ok) throw new Error(`the board answered ${res.status}`);
+  return ((await res.json()) as { documents: KnowledgeDoc[] }).documents;
+}
+
+export function Knowledge({ project, phone, doc, onDoc, at }: {
+  project: string; phone: boolean
+  /** the open document, by its slug */ doc: string | null; onDoc: (slug: string | null) => void
+  /** how far down the open document you are */ at: RefObject<number>
+}) {
+  const [docs, setDocs] = useState<KnowledgeDoc[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    let live = true, had = false;
+    setFailed(false);
+    // read again as you come back to the window and every REREAD_MS in view; a miss then keeps the documents you have
+    const read = () => readDocs(project).then(got => { if (!live) return; had = true; setDocs(got); setFailed(false); }, () => { if (live && !had) setFailed(true); });
+    const again = () => { if (document.visibilityState === 'visible') void read(); };
+    void read();
+    const timer = setInterval(again, REREAD_MS);
+    document.addEventListener('visibilitychange', again);
+    return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', again); };
+  }, [project, tries]);
+
+  // opened by a press here, not there already as you came back: only then it fades in and takes the focus
+  const [pressed, setPressed] = useState(false);
+  const shown = docs?.find(d => d.slug === doc);
+  const list = useRef<HTMLUListElement>(null), listAt = useRef(0), was = useRef<string | null>(null);
+  const open = (slug: string) => { if (slug === doc) return; listAt.current = window.scrollY; setPressed(true); onDoc(slug); };
+  useLayoutEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }); }, []);
+  // closing gives the focus back to the card it came from, and the phone's list its place
+  useLayoutEffect(() => {
+    const from = was.current;
+    was.current = shown?.slug ?? null;
+    if (!from || shown) return;
+    const row = [...list.current?.children ?? []].find(r => (r as HTMLElement).dataset.docRow === from);
+    row?.querySelector<HTMLElement>('[data-opens]')?.focus({ preventScroll: true });
+    if (phone) window.scrollTo({ top: listAt.current, behavior: 'instant' });
+  }, [shown?.slug]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (failed) return (
+    <div data-knowledge="failed"><Notice tone="error" action={<Button size="xs" variant="ghost" onClick={() => setTries(n => n + 1)}>Try again</Button>}>The documents couldn’t be read.</Notice></div>
+  );
+  if (!docs) return <p data-knowledge="loading" role="status" className="type-body-sm m-0 flex items-center gap-xs text-[var(--color-text-muted)]"><ThinkingMark />Reading the documents…</p>;
+  if (!docs.length) return (
+    <div data-knowledge="empty"><EmptyState minHeight={160} message="No documents yet. Each one will say how a part of this project works today, in plain rules." /></div>
+  );
+
+  const reader = shown && <DocView key={shown.slug} doc={shown} phone={phone} pressed={pressed} at={at} onClose={() => onDoc(null)} />;
+  if (phone && reader) return <div data-knowledge="reader">{reader}</div>;
+  const cards = (
+    <Column className="column" title="Documents" count={<Count n={docs.length} />} density="compact" scroll={!phone}>
+      <ul ref={list} className="rm-docs-list">
+        {docs.map(d => (
+          // `aria-current` is on the row: levain's card has no current state (GAPS.md), as on the Ideas list
+          <li key={d.slug} data-doc-row={d.slug} aria-current={d === shown ? 'true' : undefined} className="rm-idea">
+            <StatusCard id={'doc-' + d.slug} onOpen={() => open(d.slug)} className="rm-idea-card" title={<span className="font-medium">{d.subject}</span>}
+              caption={d.error ? 'This one can’t be read' : d.draft ? 'A draft, not in force yet' : undefined}
+              markers={d.error ? undefined : [{ label: plural(d.rules.length, 'rule') }, ...(d.open.length ? [{ label: plural(d.open.length, 'open question') }] : [])]} />
+          </li>
+        ))}
+      </ul>
+    </Column>
+  );
+  if (phone) return <div data-knowledge="list">{cards}</div>;
+  return (
+    <div data-knowledge="list" className="rm-docs">
+      <div className="rm-pane min-w-0" data-pane="documents">{cards}</div>
+      {reader || (
+        <div className="grid place-items-center">
+          <div className="flex max-w-md flex-col gap-sm px-md pb-[12vh] text-center">
+            <h2 className="rm-docs-about">What’s true now</h2>
+            <p className="type-body-sm m-0 text-[var(--color-text-muted)]">Each document says how one part of {project} works today, in plain rules. Open one to read it.</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -90,15 +90,16 @@ import { previewOf, published } from "./previews.mjs";
 import { headOf } from "./merge-heads.mjs";
 import { marked } from "./memo.mjs";
 import { fileMark, refStamp } from "./ref-stamp.mjs";
-import { checkSecurityReview } from "./security-review.mjs";
+import { checkSecurityReview, outsideFindings, outsideRefusal } from "./security-review.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
 import { mainMergedIn } from "./notices.mjs";
 import { lookApproves, stackRefusal } from "./stack.mjs";
 
-/** Check the exact commit the question or look will carry. */
-export function checkPostingReview(id, branch, head) {
+/** Check the exact commit the question or look will carry, and that `items` ({ decide, look }) list what the safety review
+ *  left open outside the change (T898). */
+export function checkPostingReview(id, branch, head, items) {
   if (!head) throw new Error(`branch ${branch} not found: ${id} not added`);
-  try { checkSecurityReview(branch, head); }
+  try { checkSecurityReview(branch, head, items); }
   catch (e) {
     // Only a missing review calls for running one. Keep merge's advice for every other failure.
     const reason = e.message.replace(/^(missing .+ security review for .+\. Run ringmaster security-review \S+) in its worktree$/,
@@ -531,7 +532,7 @@ export function lookOptions(look) {
  * as it would go on and the commits a re-look lets through, or throws naming why it's refused. `q` is the queue to check
  * it against (a look's `for` must name a decide on it; ask passes the queue with its new decide already in).
  */
-export function prepareLook(json, { capture, relook, sizesDiffer, q = readJson(QUEUE, null) } = {}) {
+export function prepareLook(json, { capture, relook, sizesDiffer, retaken = false, q = readJson(QUEUE, null) } = {}) {
   const look = typeof json === "string" ? JSON.parse(json) : { ...json };
   if (capture) look.screenshot = capture;
   // T239 (finding 9): a repo-relative path that exists, as its file:// link (the board opens links, not project paths)
@@ -646,7 +647,10 @@ export function prepareLook(json, { capture, relook, sizesDiffer, q = readJson(Q
     look.what = `${String(look.what).trimEnd()} (Sizes differ: ${sizesDiffer})`;
     console.log(`note: ${look.id}'s before and after differ in size (${sizes}); the why is on its what`);
   }
-  checkPostingReview(look.id, look.branch, head);
+  checkPostingReview(look.id, look.branch, head, { decide: forDecide, look });
+  // T898: nor does a look added later put words into an answer already given (one retaken keeps its own)
+  if (!retaken && forDecide && String(readJson(ANSWERS, {})[forDecide.id] ?? "").trim() && outsideFindings(look.branch, head).length)
+    throw new Error(`${look.id} not added: ${forDecide.id} is answered already, and the safety review left points outside this change open. Ask a new question that lists them, with this look`);
   return { look, since };
 }
 
@@ -747,8 +751,10 @@ function retake(json, capture, id) {
   // Run the usual add checks without colliding with this row or its pairing. Only the pictures
   // and stamp change. In particular, keep the original question and asked time.
   const target = input.target === undefined ? old.target : input.target;
-  const { look } = prepareLook({ ...old, target }, { capture, q: { ...q, look: q.look.filter(l => l !== old) } });
+  const { look } = prepareLook({ ...old, target }, { capture, retaken: true, q: { ...q, look: q.look.filter(l => l !== old) } });
   if (!head.startsWith(look.verifiedAt)) throw new Error(`${old.branch} moved during --retake: try again`);
+  // T898: the points outside the change it listed are checked at the commit it was approved at
+  if (outsideFindings(old.branch, head).length) old.approvedAt ??= old.verifiedAt;
   Object.assign(old, { screenshot: look.screenshot, target: look.target, verifiedAt: look.verifiedAt });
   recordCapture(old);
   writeJson(QUEUE, tidyLooks(q));
@@ -812,7 +818,16 @@ if (isMain(import.meta.url)) {
     }
     const q = readJson(QUEUE, null);
     if (!q) { console.error(`ringmaster looks edit: can't read ${QUEUE}`); process.exit(1); }
-    try { writeJson(QUEUE, tidyLooks(editLook(q, id, words))); }
+    try {
+      const next = editLook(q, id, words), look = next.look.find(l => l.id === id), head = look.branch ? fullHead(look.verifiedAt) : "";
+      // T898: a reworded look still lists what the safety review left open outside the change, and an approval stays on
+      // the words it was given to
+      const given = readJson(ANSWERS, {}), said = head && [id, look.for].find(x => x && String(given[x] ?? "").trim());
+      if (said) throw new Error(`${id} not reworded: ${said} is answered already, and the answer is to the words it had`);
+      const why = head ? outsideRefusal(outsideFindings(look.branch, head), { look, decide: look.for && next.decide?.find(d => d.id === look.for) }) : "";
+      if (why) throw new Error(`${id} not reworded: ${why}`);
+      writeJson(QUEUE, tidyLooks(next));
+    }
     catch (e) { console.error(`ringmaster looks edit: ${e.message}`); process.exit(1); }
     console.log(`${id} reworded (${Object.keys(words).join(" and ")}); its branch, screenshot and verifiedAt are as they were`);
     process.exit(0);

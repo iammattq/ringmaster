@@ -11,6 +11,8 @@
 //        previews folder as <name>, replacing what was there, and prints its address: https://<remoteHost>/preview/<name>/,
 //        or http://localhost:<port>/<name>/ when there's no remoteHost. A name is letters, digits, . _ - (no .., no /,
 //        not starting with a dot). Links and dotfiles in the folder aren't copied (the server wouldn't serve them).
+//        A study keeps every round (T894): each publish also stays at <address>round-N/, and <address> shows the newest.
+//        They're inside the study's own folder, so removing <name> from the previews folder removes every round.
 //        It records the publish (T399) in the folder's .studies.json (a dotfile, never served): the project it ran in,
 //        the card when given as `--card <id>`, and when; `--note "<what it found>"` (T400) records the study's one-line
 //        note, shown under its title in the board's list and on its line in the asker's and a study member's index.
@@ -77,15 +79,45 @@ export function published(name, dir = previewsDir()) {
   } catch { return false; }
 }
 
+// A study's rounds (T894): <name>/round-1/, round-2/ and on, each publish whole; the newest is also at <name>/ itself.
+// ROUNDS_MARK (a dotfile: never copied in, never served) says the round-N folders there are kept rounds, not the page's own.
+const ROUND = /^round-([1-9]\d{0,5})$/;
+const ROUNDS_MARK = ".rounds";
+const roundsIn = (folder) => (fs.existsSync(path.join(folder, ROUNDS_MARK)) ? fs.readdirSync(folder, { withFileTypes: true }).filter(e => e.isDirectory() && ROUND.test(e.name)).map(e => Number(e.name.match(ROUND)[1])) : []);
+
+/** Copies a folder's files to `to` as hard links (no more disk used), leaving out links and dotfiles. */
+function linkTree(from, to) {
+  const entries = fs.readdirSync(from, { withFileTypes: true }); // read before `to` is made: it can be inside `from`
+  fs.mkdirSync(to, { recursive: true });
+  for (const e of entries) {
+    if (e.name.startsWith(".")) continue;
+    if (e.isDirectory()) linkTree(path.join(from, e.name), path.join(to, e.name));
+    else if (e.isFile()) fs.linkSync(path.join(from, e.name), path.join(to, e.name));
+  }
+}
+
+/** Puts the rounds in `tmp`, a study's new page about to replace the one at `dest`: the ones kept there (its page as
+ *  round 1 when it was published before rounds were kept), then the new page as the next. A `dest` or page that is a link
+ *  gives no round: it can lead out of the previews folder, where the server refuses to go. */
+function keepRounds(tmp, dest) {
+  const at = (f) => fs.lstatSync(f, { throwIfNoEntry: false }), here = !!at(dest)?.isDirectory();
+  const kept = here ? roundsIn(dest) : [], first = here && !kept.length && !!at(path.join(dest, "index.html"))?.isFile();
+  linkTree(tmp, path.join(tmp, `round-${first ? 2 : Math.max(0, ...kept) + 1}`));
+  if (first) linkTree(dest, path.join(tmp, "round-1"));
+  for (const n of kept) linkTree(path.join(dest, `round-${n}`), path.join(tmp, `round-${n}`));
+  fs.writeFileSync(path.join(tmp, ROUNDS_MARK), "");
+}
+
 // Only openProjectStudy can mark a copy discovered by the project study scan.
 const projectStudyCopy = Symbol("project study copy");
 
 /**
- * Copies `folder` into the previews folder as `name` (T297), replacing an earlier one whole; returns its URL. Throws
+ * Copies `folder` into the previews folder as `name` (T297), replacing an earlier one whole; returns its URL. A study
+ * (`study`, its record's mark, its card's, or one with rounds already) keeps each publish as a round (T894). Throws
  * naming why not: a bad name, no index.html in the folder, or a folder that holds the previews folder. Links and dotfiles
  * aren't copied; the new copy goes in beside under a dot name (never served) and is renamed into place.
  */
-export function publishPreview(name, folder, { card, [projectStudyCopy]: fromProject, dir = previewsDir(), remoteHost = MACHINE.remoteHost ?? "", port = previewsPort() } = {}) {
+export function publishPreview(name, folder, { card, study, [projectStudyCopy]: fromProject, dir = previewsDir(), remoteHost = MACHINE.remoteHost ?? "", port = previewsPort() } = {}) {
   const bad = nameProblem(name);
   if (bad) throw new Error(bad);
   let src;
@@ -98,12 +130,18 @@ export function publishPreview(name, folder, { card, [projectStudyCopy]: fromPro
   if (root === src || root.startsWith(src + path.sep)) throw new Error(`${folder} holds the previews folder itself`);
   const dest = path.join(root, name), tmp = path.join(root, `.${name}.new-${process.pid}`), old = path.join(root, `.${name}.old-${process.pid}`);
   fs.rmSync(tmp, { recursive: true, force: true });
+  let rounds = !fromProject && (study === true || readManifest(root)[name]?.study === true || fs.existsSync(path.join(dest, ROUNDS_MARK)));
   if (!fromProject && !builtApp(src)) {
     const policy = captureLimit(card);
     if (!card) console.error("ringmaster previews publish: no card found: default limit");
-    if (!policy.study) checkPictures(pictures(src, true).size, policy.publishLimit);
+    if (policy.study) rounds = true;
+    else checkPictures(pictures(src, true).size, policy.publishLimit);
   }
-  fs.cpSync(src, tmp, { recursive: true, filter: (f) => f === src || (!path.basename(f).startsWith(".") && !fs.lstatSync(f).isSymbolicLink()) });
+  // a study's round-N addresses are its kept rounds': a folder of that name in the page (made from a published one) stays out
+  const taken = rounds ? fs.readdirSync(src).filter(f => ROUND.test(f.toLowerCase())) : []; // Round-1 is round-1 on a Mac's disk
+  if (taken.length) console.error(`ringmaster previews publish: left out ${taken.join(", ")}: a study's earlier rounds are kept at those addresses`);
+  fs.cpSync(src, tmp, { recursive: true, filter: (f) => f === src || (!path.basename(f).startsWith(".") && !fs.lstatSync(f).isSymbolicLink() && !(path.dirname(f) === src && taken.includes(path.basename(f)))) });
+  if (rounds) keepRounds(tmp, dest);
   const had = fs.existsSync(dest);
   if (had) fs.renameSync(dest, old);
   fs.renameSync(tmp, dest);
@@ -539,7 +577,7 @@ if (isMain(import.meta.url) && process.argv[2] === "publish") {
         { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n");
     } catch { /* publication outside a checkout */ }
     const id = captureCard({ card, branch, top });
-    const url = publishPreview(name, folder, { card: id });
+    const url = publishPreview(name, folder, { card: id, study });
     try { recordPublish(name, { project: NAME ?? "", card: id ?? "", note, study }); } catch (e) { console.error(`ringmaster previews publish: published, but not recorded in ${STUDIES_FILE}: ${e.message}`); }
     console.log(url);
   }

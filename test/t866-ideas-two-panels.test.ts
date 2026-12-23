@@ -113,7 +113,7 @@ for (const narrow of [false, true]) describe(narrow ? "on a phone" : "on a compu
     await pick(other);
     await go("Build and Deploy", "project");
     expect(chat()).toBeUndefined();
-    await go("Knowledge and Ideas", "idea");
+    await go("Ideas", "idea");
     expect(chat()).toBe(other);
   });
   it("a half-written first message is there after another idea, and after Build and Deploy", async () => {
@@ -123,7 +123,7 @@ for (const narrow of [false, true]) describe(narrow ? "on a phone" : "on a compu
     await press("[data-new-idea]");
     expect(box().value).toBe("Mirrors could split");
     await go("Build and Deploy", "project");
-    await go("Knowledge and Ideas", "idea");
+    await go("Ideas", "idea");
     expect([chat(), box().value]).toEqual(["new", "Mirrors could split"]);
   });
   it("a first message sent just before leaving is still there on the way back, and becomes its idea's chat", async () => {
@@ -131,7 +131,7 @@ for (const narrow of [false, true]) describe(narrow ? "on a phone" : "on a compu
     await type(box(), "Mirrors could split a beam");
     await act(async () => { box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
     await go("Build and Deploy", "project");
-    await go("Knowledge and Ideas", "idea");
+    await go("Ideas", "idea");
     expect($("[data-message=you]")!.textContent).toContain("Mirrors could split a beam");
     const made = structuredClone(fixture);
     made.ideas.unshift({ ...made.ideas.find((i: Any) => i.id === other), id: "Q9001", title: "Mirrors", from: "brainstorm" });
@@ -150,7 +150,7 @@ for (const narrow of [false, true]) describe(narrow ? "on a phone" : "on a compu
       expect(box().value).toBe("");
       await go("Build and Deploy", "project");
       await act(async () => { done(false); });
-      await go("Knowledge and Ideas", "idea");
+      await go("Ideas", "idea");
       expect([chat(), box().value, box().disabled]).toEqual(["new", "Mirrors could split a beam", false]);
       expect($("[data-message]")).toBeNull();
     } finally { (api as Any).act = act0; }
@@ -159,7 +159,7 @@ for (const narrow of [false, true]) describe(narrow ? "on a phone" : "on a compu
     await load("?tab=idea");
     await press("[data-new-idea]");
     await go("Build and Deploy", "project");
-    await go("Knowledge and Ideas", "idea");
+    await go("Ideas", "idea");
     expect(chat()).toBe("new");
     expect(document.activeElement === box()).toBe(false);
   });
@@ -183,14 +183,14 @@ for (const narrow of [false, true]) describe(narrow ? "on a phone" : "on a compu
     await load(`?tab=idea&idea=${waiting}`);
     const button = () => $<HTMLButtonElement>("[data-this-idea]")!;
     expect([button().tagName, button().textContent, button().getAttribute("aria-expanded")]).toEqual(["BUTTON", "This idea", "false"]);
-    expect($("[data-stage]")).toBeNull();
+    expect($("[data-idea-part]")).toBeNull();
     button().focus();
     await act(async () => button().click());
     const panel = () => $("[data-side-panel]");
     expect(button().getAttribute("aria-expanded")).toBe("true");
     expect(panel()!.dataset.sidePanel).toBe(narrow ? "dialog" : "aside");
     expect(panel()!.querySelector("h2")!.textContent).toBe("This idea");
-    expect([...panel()!.querySelectorAll<HTMLElement>("[data-stage]")].map(s => s.dataset.stage)).toEqual(["Talk", "Review", "Concept", "Cards", "Build", "In review", "Done"]);
+    expect([...panel()!.querySelectorAll<HTMLElement>("[data-idea-part]")].map(s => s.dataset.ideaPart)).toEqual(["started", "concept", "reviews", "cards"]);
     expect(panel()!.querySelector("[data-badge]")!.textContent).toBe(fixture.ideas.find((i: Any) => i.id === waiting).badge);
     const x = panel()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
     x.focus();

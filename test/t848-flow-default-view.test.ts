@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T848: Build and Deploy opens on the Flow map, on the desktop and on a phone; the Kanban's tab switches to it and Flow's
-// back; a reload opens Flow again; Knowledge and Ideas and Metrics open as before. Drawn sizes, the first frames and the
+// back; a reload opens Flow again; Ideas, Knowledge and Metrics open with no map. Drawn sizes, the first frames and the
 // Kanban's own geometry: board/e2e/t848.mjs, on the PC.
 import fs from "node:fs";
 import path from "node:path";
@@ -56,9 +56,9 @@ for (const narrow of [false, true]) describe(narrow ? "on a phone" : "on the des
     await load();
     expect(view()).toEqual(onFlow);
   });
-  it("Knowledge and Ideas and Metrics open as before, with no map and no Kanban | Flow", async () => {
+  it("Ideas, Knowledge and Metrics open with no map and no Kanban | Flow", async () => {
     phone = narrow;
-    for (const tab of ["idea", "metrics"]) {
+    for (const tab of ["idea", "knowledge", "metrics"]) {
       await load("?tab=" + tab);
       expect(document.querySelector<HTMLElement>("[data-shape]")!.dataset.view).toBe(tab);
       expect([pair().length, document.querySelectorAll(".flow-map").length]).toEqual([0, 0]);

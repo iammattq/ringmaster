@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
 import { IdeaChat } from "../board/src/ly1/shape/IdeaChat";
 import { cardIdeaMarker } from "../board/src/ly1/shape/IdeaChip";
-import { parkTitle } from "../board/src/ly1/shape/ParkDialog";
+import { ParkDialog, parkTitle } from "../board/src/ly1/shape/ParkDialog";
 import { IdeasList } from "../board/src/ly1/shape/IdeasList";
 import { sampleIdeas, sampleLanded, sampleMetrics, sampleVersions } from "../board/src/sample-data";
 import { CATEGORIES } from "../core/categories.mjs";
@@ -51,8 +51,8 @@ describe("4: Park's title follows the choice", () => {
     expect(parkTitle("no", "Q910", true)).toBe("Drop this feature");
   });
   it("in the dialog: Park this feature, then Close this feature with Decided picked, Drop this feature with No", async () => {
-    await draw(value(chat, "Q925"));
-    await press($("[data-park]"));
+    const v = value(chat, "Q925");
+    await draw(v, createElement(ParkDialog, { idea: v.idea!, open: true, onClose: () => {} }));
     expect($("[data-park-dialog]")!.getAttribute("aria-label")).toBe("Park this feature");
     expect(dialogText()).toContain("Park this feature");
     await press(segment("Decided (Done)"));

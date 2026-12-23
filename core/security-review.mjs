@@ -16,6 +16,9 @@ import { readEvents } from "./metrics-events.mjs";
 import { needsReview } from "./containment-paths.mjs";
 import { createHash } from "node:crypto";
 import { limitRefusal, usageFile } from "./codex-member.mjs";
+import { baseOf, inMain } from "./notices.mjs";
+import { recOption } from "./board/rec.mjs";
+import { approves } from "./stack.mjs";
 
 /** Under this many reviewed cards the tally says nothing yet. */
 export const MIN_CARDS = 10;
@@ -52,10 +55,171 @@ export function reviewTarget(cwd, branch, head, takenFile = TAKEN) {
 const digest = text => createHash("sha256").update(text).digest("hex");
 const report = (tasks, id) => path.join(tasks, "reports", id + "-security.md");
 
+const HEADING = /^#{1,4}\s*(?:vuln(?:erability)?|finding|issue)\b/i;
 /** The count of issues in /security-review's text: its "# Vuln N:" headings (the built-in's format), or "Finding" /
  *  "Issue" headings; 0 when it reports none. A plain numbered heading ("## 1. Scope") is a section, not a finding. */
 export function countFindings(text) {
-  return String(text ?? "").split("\n").filter(l => /^#{1,4}\s*(?:vuln(?:erability)?|finding|issue)\b/i.test(l)).length;
+  return String(text ?? "").split("\n").filter(l => HEADING.test(l)).length;
+}
+
+// What may follow a Location in a finding. Only these end it: any other bold word may be part of the list.
+const LABEL = /^\W*(?:impact|correction|description|exploit scenario|recommendation|severity|category|confidence|effect|fix)\b(?:[^*:/\d]*\*\*|\s*:)/i;
+/** The indexes of `lines` inside a code block (``` or ~~~), where a "#" starts no heading. One never closed is no block:
+ *  it would hide every finding after it. */
+function inCode(lines) {
+  const inside = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    const [, mark] = /^\s*(`{3,}(?=[^`]*$)|~{3,})/.exec(lines[i]) ?? [];
+    if (!mark) continue;
+    const n = lines.slice(i + 1).findIndex(l => { const t = l.trim(); return t.length >= mark.length && t === mark[0].repeat(t.length); });
+    if (n < 0) continue;
+    for (const end = i + 1 + n; i < end; i++) inside.add(i);
+  }
+  return inside;
+}
+
+/** The places in code `text` names with lines: { refs: [{ at, file, ranges }], left: the text without them }. */
+function placesIn(text) {
+  const refs = [];
+  const left = text.replace(/(?!\d+:)([\w.@+/-]*[\w@+-]):(\d+(?:\s*[–—-]\s*\d+)?(?:\s*,\s*\d+(?:\s*[–—-]\s*\d+)?)*)(?!\w|:\d|\s*[–—,-]\s*\d)/g, (_, file, lines) => {
+    const at = plainLines(lines);
+    refs.push({ at: `${file}:${at}`, file, ranges: at.split(",").map(r => r.split("-").map(Number)).map(([a, b = a]) => [Math.min(a, b), Math.max(a, b)]) });
+    return " ";
+  });
+  return { refs, left };
+}
+
+/** A report's sections: [{ finding, name, text, refs }], split at the headings countFindings counts and at any other as
+ *  high. `finding`: it has such a heading, names a place in code or has a Location (a finding under another title); what
+ *  comes before the first is held to the same. `refs` is what its Location lines
+ *  and its heading name (Claude's built-in review uses only the heading): [{ at: "core/a.mjs:1-3,9", file, ranges }],
+ *  ranges null for a file named with no lines. null when any of its Location can't be read as files and lines (T898). */
+function sectionsIn(text) {
+  const all = String(text ?? "").split("\n"), code = inCode(all), depth = all.map((l, i) => code.has(i) ? 0 : /^#*/.exec(l)[0].length);
+  const top = Math.max(0, ...depth.filter((d, i) => d && HEADING.test(all[i])));
+  if (!top) return [];
+  // a lower heading ("### Location") is part of its finding
+  return all.reduce((parts, l, i) => {
+    if (depth[i] && depth[i] <= top) parts.push([]);
+    parts.at(-1).push({ l, depth: depth[i] });
+    return parts;
+  }, [[{ l: "The review's opening" }]]).map(lines => {
+    const [title, ...body] = lines.map(x => x.l), text = [title, ...body].join("\n"), titles = lines.filter((x, i) => !i || x.depth).map(x => x.l).join("\n");
+    const finding = HEADING.test(title) || /[./]\w+:\d|^\W*locations?\b/im.test(text);
+    const name = HEADING.test(title) ? /[a-z]+(?:\s+\d+)?/i.exec(title)[0].replace(/\s+/g, " ") : title.replace(/^#+\s*/, "").slice(0, 60);
+    // each Location runs on to the next heading or label ("**Impact:**", "* Severity: High"), or a blank line with no
+    // list, code, bold or place after it
+    const spots = body.flatMap((l, i) => {
+      if (!/^\W*locations?\b/i.test(l)) return [];
+      const rest = body.slice(i + 1), end = rest.findIndex((x, j) => /^#/.test(x) || LABEL.test(x)
+        || !x.trim() && !/^\s*(?:[-*+]\s|\d+[.)]\s|\*\*|`)|[./]\w+:\d/.test(rest.slice(j).find(y => y.trim()) ?? ""));
+      return [[l, ...rest.slice(0, end < 0 ? undefined : end)].join(" ")];
+    });
+    const refs = [];
+    const places = text => { const p = placesIn(text); refs.push(...p.refs); return p.left; };
+    // in a heading only a path with a folder and an extension is a file: the rest is prose
+    places(titles).replace(/[\w@+.-]+\/(?:[\w@+.-]+\/)*[\w@+-]+\.\w+/g, file => { refs.push({ at: file, file, ranges: null }); return " "; });
+    // a line number after the place's own ("core/a.mjs:5 and 10") is one it lost
+    let unread = /:\d[\d\s,–—-]*`?\s*(?:and|or|to|through|plus|[^\w\s,–—-])\s*(?:lines?\s*)?\d/i.test(titles);
+    if (!spots.length) return { finding, name, text, refs: refs.length && !unread ? refs : null };
+    for (const spot of spots) {
+      const before = refs.length;
+      const left = places(spot).replace(/[\w@+-]*(?:[./][\w@+-]+)+\/?|[\w@+-]+\//g, file => { refs.push({ at: file, file, ranges: null }); return " "; });
+      // no place at all, a line number with no file it can be tied to, or words that may name a place (not an aside in brackets, or the names in it after a dash)
+      unread ||= refs.length === before || /(?<!\w)\d/.test(left) || /\w/.test(left.replace(/[—–-]\s*`[\w$]+(?:\(\))?`(?:\s*(?:,|and)\s*`[\w$]+(?:\(\))?`)*/g, " ").replace(/\([^()]*(?:\(\)[^()]*)*\)/g, " ").replace(/\b(?:locations?|and|or|in|at|also|with|interacting|lines?)\b/gi, " "));
+    }
+    return { finding, name, text, refs: unread ? null : refs };
+  });
+}
+/** A report's findings: its sections that are one, as { name, text, refs }. */
+export const findingsIn = text => sectionsIn(text).filter(s => s.finding).map(({ finding, ...f }) => f);
+const plainLines = text => text.replace(/(\d)\s*([–—,-])\s*(?=\d)/g, (_, d, c) => d + (c === "," ? "," : "-"));
+
+/** The commit a finding is sorted against: where the change starts. While `branch` is stacked on another that has commits
+ *  not in main, the newest of that one's heads `branch` holds (another card's code isn't this change's; merge refuses until
+ *  that base lands by its own approval); else the review's base. { commit, name }. */
+function changeBase(cwd, branch, head, base) {
+  const on = baseOf(branch, cwd);
+  if (on) {
+    const r = spawnSync("git", ["-C", cwd, "merge-base", `refs/heads/${on}`, head], { encoding: "utf8" });
+    const commit = r.status === 0 ? r.stdout.trim() : "";
+    if (commit && commit !== head && !inMain(commit, "main", cwd)) return { commit, name: on };
+  }
+  return { commit: base, name: "main" };
+}
+
+/** T898: a report's findings by whether the change touches the code their Location names: { base, inside, outside:
+ *  [{ name, at: [location] }] }. One is outside only when every place it names was read, is lines of a file at `head`, and
+ *  has none of them changed, and its text names no other file the change touches and no changed line; anything unsure is the
+ *  change's own. So is a section that is no finding but names a file the change touches. */
+export function sortFindings(text, { cwd, branch, head, base }) {
+  const from = changeBase(cwd, branch, head, base);
+  const changed = new Set(changedFiles(cwd, from.commit, head));
+  const files = new Set(git(cwd, "ls-tree", "-r", "--full-tree", "--name-only", "-z", head).split("\0"));
+  const hunks = file => [...git(cwd, "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", "--inter-hunk-context=0", from.commit, head, "--", `:(top,literal)${file}`)
+    .matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)].map(([, at, n = "1"]) => [+at, +at + Math.max(+n - 1, n === "0" ? 1 : 0)]); // lines only removed: the ones either side
+  const touches = ({ file, ranges }) => {
+    if (!files.has(file)) return true;
+    const last = git(cwd, "show", `${head}:${file}`).split("\n").length;
+    if (ranges?.some(([a, b]) => a < 1 || b > last)) return true;
+    if (!changed.has(file)) return false;
+    const h = hunks(file);
+    return !ranges || !h.length || ranges.some(([a, b]) => h.some(([c, d]) => a <= d && c <= b));
+  };
+  // a changed file named anywhere in the finding but not read as a place: by its path or the end of it ("next.mjs")
+  const names = (text, refs) => {
+    const words = (text.match(/[\w.@+/-]+/g) ?? []).map(w => w.replace(/^(?:\.?\/)+|[./]+$/g, ""));
+    return [...changed].some(f => f && !refs.some(r => r.file === f) && (words.some(w => w === f || /[./]/.test(w) && f.endsWith("/" + w)) || /[^\w.@+/-]/.test(f) && text.includes(f)));
+  };
+  // changed lines cited anywhere in the finding, whatever its Location says; lines that can't be read count as the whole file
+  const cites = text => {
+    const { refs, left } = placesIn(text), loose = [...left.matchAll(/([\w.@+/-]*[\w@+-]):\d/g)].map(([, file]) => ({ file, ranges: null }));
+    return [...refs, ...loose].some(({ file, ranges }) => { const at = file.replace(/^(?:\.?\/)+/, ""); return [...changed].some(f => (f === at || f.endsWith("/" + at)) && touches({ file: f, ranges })); });
+  };
+  const inside = [], outside = [];
+  for (const { finding, name, text: said, refs } of sectionsIn(text)) {
+    const own = finding ? !refs || refs.some(touches) || names(said, refs) || cites(said) : names(said, []);
+    if (own || finding) (own ? inside : outside).push({ name, at: (refs ?? []).map(r => r.at) });
+  }
+  return { base: from, inside, outside };
+}
+
+/** The disputed findings outside `branch`'s change at `head`, which its merge question lists (T898). */
+export function outsideFindings(branch, head) {
+  const v = readJson(verdictFile({ branch, head }), {});
+  return v.verdict === "disputed" ? v.outside ?? [] : [];
+}
+
+const WITH_LISTED = "with the points outside this change listed";
+/** Why a merge question ({ decide, look }: either, or a look and its decide) can't go up with `points` outside the change
+ *  open, or "": the words the board shows name each location, and what it recommends isn't a bare approval. */
+export function outsideRefusal(points, { decide, look }) {
+  if (!points.length) return "";
+  const words = plainLines([decide?.q, look?.what, ...[decide, look].flatMap(i => [i?.title, i?.rec, ...[].concat(i?.options ?? [])])].filter(x => typeof x === "string").join("\n")
+    .replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1").replace(/^\s*(?:```|~~~).*$/gm, "").replaceAll("`", "")); // a link shows its words, not its address; a code fence's own line isn't shown
+  const named = at => new RegExp(`(?<![\\w./@+-])${esc(at)}(?![\\w/@+]|[.:-]\\w|,\\d)`).test(words);
+  const missing = [...new Set(points.flatMap(p => p.at.filter(at => !named(at)).map(at => `${at} (${p.name})`)))];
+  if (missing.length) return `the safety review left points outside this change open, and it doesn't name ${missing.join(", ")}. Name each one, with what stays as it is there`;
+  const listed = s => String(s ?? "").toLowerCase().includes(WITH_LISTED);
+  if (decide) {
+    const rec = recOption(decide.rec, decide.options?.length ? decide.options : ["Yes", "No"]);
+    return rec && (listed(rec) || !approves(rec, decide)) ? "" : `points outside this change are open, so the option it recommends says so: "Merge ${WITH_LISTED}"`;
+  }
+  return listed(look.rec ?? look.what) ? "" : `points outside this change are open, so ${look.rec ? "the option it recommends" : "its what"} says Good merges it "${WITH_LISTED}"`;
+}
+
+/** Whether the item a merge goes on ({ decide, look }: merge.mjs has checked its answer approves) lists `points` for
+ *  `branch`. It counts when asked after the same places were in dispute, at `head` or a commit it builds on (an approval
+ *  stands past a reviewed fix, T548). Read at the merge itself: an answer given before a fix or a new verdict raised the
+ *  points, or a small fix with no question, never showed them. */
+function listedBy({ decide, look }, branch, head, points) {
+  const pair = look?.branch === branch ? look : undefined, item = decide ?? pair; // another branch's look was never checked for this one's points
+  const at = decide?.head ?? pair?.approvedAt ?? pair?.verifiedAt;
+  if (!item || (decide?.branch ?? pair?.branch) !== branch || !at) return false;
+  if (spawnSync("git", ["-C", PROJECT, "merge-base", "--is-ancestor", at, head], { stdio: "ignore" }).status !== 0) return false;
+  const v = readJson(verdictFile({ branch, head: git(PROJECT, "rev-parse", at + "^{commit}") }), {}), then = (v.outside ?? []).flatMap(f => f.at);
+  return v.verdict === "disputed" && String(item.asked ?? "") >= v.at && points.every(p => p.at.every(x => then.includes(x)))
+    && !outsideRefusal(points, { decide, look: pair });
 }
 
 /** The jsonl's lines. */
@@ -238,12 +402,15 @@ function evidence(t) {
   if (!row || row.author !== t.author || (row.provider !== t.provider && !row.decide) || !coversBase(row.base, t.base, t.head))
     throw new Error(`missing ${t.provider} security review for ${t.branch} at ${t.head.slice(0, 10)}. Run ringmaster security-review ${t.ids[0]} in its worktree`);
   const md = report(TASKS, row.id);
-  if (!fs.existsSync(md) || digest(fs.readFileSync(md)) !== row.digest)
-    throw new Error(`${row.id} security report missing or changed. Repeat the review`);
-  return row;
+  // the text checked here is the text sorted: never read again
+  const bytes = fs.existsSync(md) ? fs.readFileSync(md) : undefined;
+  if (!bytes || digest(bytes) !== row.digest) throw new Error(`${row.id} security report missing or changed. Repeat the review`);
+  return { ...row, text: bytes.toString() };
 }
 
-export function checkSecurityReview(branch, head) {
+/** Throws while `branch` at `head` can't merge on its safety review. `items` ({ decide, look }) must list the points outside
+ *  the change: a merge question about to go up or, with `merging`, the one whose answer the merge goes on (none: {}). */
+export function checkSecurityReview(branch, head, items, merging = false) {
   const t = reviewTarget(PROJECT, branch, head);
   if (!t) return;
   const row = evidence(t);
@@ -251,18 +418,32 @@ export function checkSecurityReview(branch, head) {
   if (v.verdict === "confirmed") throw new Error(`${row.id} has a confirmed unfixed security finding: ${v.reason}`);
   if (v.digest !== row.digest || !["clear", "disputed"].includes(v.verdict))
     throw new Error(`${row.id} needs the PM reviewer's verdict: ringmaster security-review ${row.id} --verdict ${head} clear|confirmed|disputed "<reason>"`);
-  if (v.verdict === "disputed") {
+  // T898: a dispute only about code outside the change asked nothing: the merge question lists it (below)
+  if (v.verdict === "disputed" && (v.decide || !v.outside?.length)) {
     const settled = readLedger(LEDGER).flatMap(s => s.entries).find(e => e.id === v.decide && !e.supersededBy);
     const open = readJson(QUEUE, {}).decide?.some(d => d.id === v.decide);
     const answer = open ? readJson(ANSWERS, {})[v.decide] : settled?.answer;
     if (typeof answer !== "string" || answer.split(" · Images: ", 1)[0] !== dismiss) throw new Error(`${row.id} security dispute: the designer must dismiss the finding on ${v.decide} or the defect needs a fix`);
   }
+  const outside = v.verdict === "disputed" ? v.outside ?? [] : [];
+  // sorted again as things stand: a base that landed another way, was rewritten or is no longer the one it is stacked on
+  // can make a place left out part of what this merge brings in
+  if (outside.length) {
+    const { base, inside } = sortFindings(row.text, { cwd: PROJECT, branch, head, base: t.base }), now = inside.filter(f => outside.some(o => o.name === f.name && String(o.at) === String(f.at)));
+    if (now.length) throw new Error(`${row.id}'s safety review left out ${now.map(f => `${f.name} at ${f.at.join(", ")}`).join("; ")}, which ${branch} now brings in (compared with ${base.name} at ${base.commit.slice(0, 8)}). Bring ${branch} up to date and review the new head`);
+  }
+  if (!merging) { const why = outsideRefusal(outside, items); if (why) throw new Error(why); }
+  else if (outside.length && !listedBy(items, branch, head, outside))
+    throw new Error(`the safety review left points outside this change open (${outside.flatMap(f => f.at).join("; ")}), and this merge has no answer from the designer to a question listing them. Ask one that names each, recommending "Merge ${WITH_LISTED}", and merge on that one`);
 }
 
-function recordVerdict(id, head, verdict, reason) {
+const RECS = { fix: "Require a fix", dismiss };
+function recordVerdict(id, head, verdict, ...rest) {
   if (process.env.RINGMASTER_PM !== "1") throw new Error("only the PM records the reviewer's verdict");
-  if (!["clear", "confirmed", "disputed"].includes(verdict) || !reason?.trim())
-    throw new Error('use --verdict <full head> clear|confirmed|disputed "<reason>"');
+  const i = rest.indexOf("--rec"), [flag, pick] = i < 0 ? [] : rest.splice(i, 2), [reason, extra] = rest;
+  if (!["clear", "confirmed", "disputed"].includes(verdict) || !reason?.trim() || extra !== undefined)
+    throw new Error('use --verdict <full head> clear|confirmed|disputed [--rec fix|dismiss] "<reason>"');
+  if (flag && verdict !== "disputed") throw new Error("--rec goes only with disputed: it is the button you recommend on its question");
   const branch = git(process.cwd(), "rev-parse", "--abbrev-ref", "HEAD");
   if (git(process.cwd(), "rev-parse", "HEAD") !== head) throw new Error("review the current head first");
   const t = reviewTarget(process.cwd(), branch, head);
@@ -273,26 +454,36 @@ function recordVerdict(id, head, verdict, reason) {
   if (["confirmed", "disputed"].includes(previous.verdict))
     throw new Error(`${id} already has a ${previous.verdict} finding at this head`);
   const v = { id, head, digest: row.digest, verdict, reason, at: new Date().toISOString() };
-  if (verdict === "disputed") {
+  // A dispute that can't be sorted or asked must never leave an earlier clear verdict in force.
+  if (verdict === "disputed") writeJson(file, { ...v, verdict: "pending" });
+  // T898: only findings in code the change touches are the designer's question; a report with none that can be read is too
+  const { base, inside, outside } = verdict === "disputed" ? sortFindings(row.text, { cwd: process.cwd(), branch, head, base: row.base }) : { inside: [], outside: [] };
+  const on = base && (base.name === "main" ? ["main", ""] : [branchCodes(base.name).join(", ").toUpperCase() || "the work", ", which it builds on"]);
+  const against = base && `compared with ${on[0]} at ${base.commit.slice(0, 8)}${on[1]}`;
+  if (outside.length) v.outside = outside;
+  if (verdict === "disputed" && (inside.length || !outside.length)) {
+    if (!Object.hasOwn(RECS, pick ?? "")) throw new Error("a dispute about this change's own code needs --rec fix|dismiss: the button you recommend");
+    const own = inside.map(f => f.name), which = own.length > 1 ? `${own.slice(0, -1).join(", ")} and ${own.at(-1)} are` : own.length ? `${own[0]} is` : "The review is";
     v.decide = `D-${id}security${head.slice(0, 10)}`;
     const item = { id: v.decide, feature: `${id} safety review`, title: `Should we require a safety fix? (${id})`,
-      q: reason, options: ["Require a fix", dismiss], rec: "Require a fix", wake: true,
+      q: `Dismiss lets it merge; Require a fix sends it back.\n\n${reason}\n\n${which} ${own.length ? "in" : "about"} this change (${against}).`,
+      options: [RECS.fix, dismiss], rec: RECS[pick], wake: true,
       newBecause: "The reviewers disagree about this change." };
-    // A rejected question must never leave an earlier clear verdict in force.
-    writeJson(file, { ...v, verdict: "pending" });
     const ask = fileURLToPath(new URL("./ask.mjs", import.meta.url));
     const result = spawnSync(process.execPath, [ask, JSON.stringify(item)], { stdio: "inherit" });
     if (result.status !== 0) throw new Error("could not post the dispute. Correct the question and retry");
   }
   writeJson(file, v);
   console.log(`${id} security review: ${verdict} ${v.decide ?? ""}`);
+  if (flag && !v.decide) console.log("--rec wasn't used: every finding is outside this change, so there is no question to recommend on.");
+  if (outside.length) console.log(`Outside this change (${against}), so ${v.decide ? "not in that question" : "no question for the designer"}: ${outside.map(f => `${f.name} at ${f.at.join(", ")}`).join("; ")}. Name each location in the merge question or look, and recommend "Merge ${WITH_LISTED}".`);
 }
 
 function main(argv) {
   needProject();
   if (argv[0] === "--tally") { console.log(tally(readLines())); return 0; }
   const id = argv[0];
-  if (!id || id.startsWith("-")) { console.error('usage: ringmaster security-review <ID> [--fixed <n> | --verdict <head> clear|confirmed|disputed "<reason>" | --reviewer claude|codex[:<model>] --decide <D-id>] | --tally'); return 2; }
+  if (!id || id.startsWith("-")) { console.error('usage: ringmaster security-review <ID> [--fixed <n> | --verdict <head> clear|confirmed|disputed [--rec fix|dismiss] "<reason>" | --reviewer claude|codex[:<model>] --decide <D-id>] | --tally'); return 2; }
   if (!takenCard(id, readJson(TAKEN, []))) { console.error(`${id} isn't a card taken on this board`); return 1; }
   if (argv[1] === "--fixed") {
     const n = Number(argv[2]);

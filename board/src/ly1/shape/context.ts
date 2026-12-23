@@ -4,7 +4,7 @@ import { createContext, useContext, type Dispatch, type SetStateAction } from 'r
 import type { BoardState, Idea, IdeaOpen } from '../../../../core/types';
 import type { useBoardModel } from '../../model';
 
-export type ShapeView = 'idea' | 'project' | 'market' | 'metrics';
+export type ShapeView = 'idea' | 'project' | 'market' | 'knowledge' | 'metrics';
 /** A new idea's first message, sent: `before`, the ideas there were; `failed`, the network lost it, and its words go back in the box. */
 export interface Started { project: string; text: string; images: string[]; at: string; before: Set<string>; failed?: boolean }
 export interface ShapeValue {
@@ -29,7 +29,7 @@ export interface ShapeValue {
   view: ShapeView
   /** the chat is on screen (T633): Idea view, and on the phone its Chat column; opening it marks its answer read */
   chatSeen: boolean
-  /** "This idea" (T866, Track.tsx): the panel that opens from the chat's head */
+  /** "This idea" (T866, IdeaSide.tsx): the panel that opens from the chat's head */
   about: boolean
   setAbout: (on: boolean) => void
   setView: (v: ShapeView) => void

@@ -9,7 +9,7 @@ import { stampOf } from "./merge-heads.mjs";
 import { recOption } from "./ledger.mjs";
 import { baseOf, inMain } from "./notices.mjs";
 import { branchCodes } from "./board/origins.mjs";
-import { sendBacks } from "./metrics-events.mjs";
+import { readEvents, sendBacks } from "./metrics-events.mjs";
 
 const words = s => String(s ?? "").toLowerCase().replace(/’/g, "'").replace(/[^a-z0-9']+/g, " ").trim();
 const SAYS_MERGE = /^(merge|yes)(?= |$)/;
@@ -33,7 +33,7 @@ function picks(answer, option) {
 }
 
 /** Whether a Merge or Yes put off until a card lands ("Merge after T510, switched on") waits on the card `branch` is
- *  stacked on: merge's guard holds the branch while that base is a branch not in main (stackOf). No other card or time is
+ *  stacked on: merge's guard holds the branch while that base isn't in main, deleted or not (stackOf). No other card or time is
  *  checked there, so an answer that also names one (a card's code, or a word in WHEN) approves nothing; nor does one on a
  *  branch with no recorded base, or another card's. */
 function waitsOnBase(answer, branch, root) {
@@ -80,9 +80,68 @@ export function baseApproval(base, q = readJson(QUEUE, {}), given = readJson(ANS
   return null;
 }
 
+/** git's output in `root`; a failure throws, so evidence git couldn't read is never taken as none (T892). */
+function read(root, ...a) {
+  const r = spawnSync("git", ["-C", root, ...a], { encoding: "utf8", maxBuffer: 1 << 26 });
+  if (r.status !== 0) throw new Error(`git ${a[0]} failed: ${String(r.stderr || r.error?.message || "no reason given").trim().split("\n")[0]}`);
+  return r.stdout.trim();
+}
+/** Whether commit `a` is in `b`'s history; throws when git can't say. */
+function holds(root, b, a) {
+  const r = spawnSync("git", ["-C", root, "merge-base", "--is-ancestor", a, b], { encoding: "utf8" });
+  if (r.status === 0 || r.status === 1) return r.status === 0;
+  throw new Error(`git merge-base failed: ${String(r.stderr || r.error?.message || "no reason given").trim().split("\n")[0]}`);
+}
+
+/** A branch's reflog entries that put its own work on it (a Codex worker's commits are core/codex-commit.mjs's); any other
+ *  one moved it to a commit from elsewhere. */
+const OWN = /^(?:commit|ringmaster: Codex worker commit$|cherry-pick(?!: fast-forward)|revert|am\b|(?:merge|pull)\b.*: Merge made by)/;
+
+/** The commits `branch` ever took from elsewhere: { cut, took }, `cut` the one it was cut at, `took` the other side of each
+ *  merge on its own line, then, from its reflog, where it was cut, fast-forwarded, reset or rebased to, newest first. One a
+ *  rebase or reset has since dropped still counts: a rebase copies its commits under new hashes. null when the reflog no
+ *  longer has the cut (git keeps 90 days). */
+function tookIn(branch, tip, main, root) {
+  const moves = read(root, "reflog", "show", "--format=%H%x09%gs", `refs/heads/${branch}`).split("\n").filter(Boolean).map(l => l.split("\t"));
+  const [cut, how] = moves.at(-1) ?? [];
+  if (!/^branch: Created from /.test(how ?? "")) return null;
+  const jumps = moves.flatMap(([to, why], i) => {
+    const before = moves[i + 1]?.[0], onto = /\(finish\): .* onto ([0-9a-f]{40,64})$/.exec(why ?? "")?.[1];
+    if (onto) return [onto];
+    if (moves.slice(i + 1).some(m => m[0] === to)) return []; // back to where it stood
+    return !before || (!OWN.test(why ?? "") && !holds(root, before, to)) ? [to] : [];
+  });
+  const stood = [...new Set([tip, ...moves.map(m => m[0])])];
+  const sides = read(root, "rev-list", "--first-parent", "--merges", "--parents", ...stood, `^${main}`).split("\n").filter(Boolean).flatMap(l => l.split(" ").slice(2));
+  return { cut, from: how.slice("branch: Created from ".length).replace(/^refs\/heads\//, ""), took: [...sides, ...jumps] };
+}
+
+/**
+ * Whether `base`, no longer a branch, merged before it was deleted (T892). Git keeps only its name, and `branch` holds its
+ * commits, so it counts as merged only on proof: every commit `branch` ever took from elsewhere is in `main` (what the base
+ * held when the branch was cut from it, or took it in, would else land unapproved), and so is the base's newest head an
+ * answer logged. Another branch merged in and not in main refuses too: with the base gone, git can't tell it from the base
+ * rewritten. A merge's subject or its card proves nothing: another branch can share them. When git can't say, it isn't
+ * merged. Commits copied in (a cherry-pick, a squash) are the branch's own, and in its diff. Returns { merged, head: a commit
+ * of the base's to bring it back at, "" when none is sure (never one in main: the base back at that would pass), why }.
+ */
+export function baseLanded(branch, base, { root = PROJECT, data = DATA, main = "refs/heads/main", tip = `refs/heads/${branch}` } = {}) {
+  const head = readEvents(data).filter(e => e.kind === "answered" && e.branch === base && e.head).at(-1)?.head ?? "";
+  const no = (why, at = "") => ({ merged: false, head: at, why });
+  try {
+    const { cut, from, took } = tookIn(branch, tip, main, root) ?? {};
+    if (!cut) return no(`git no longer has the commit ${branch} was cut at, so what it holds of ${base} can't be told`);
+    const loose = took.find(c => !holds(root, main, c));
+    if (loose) return no(`${branch} took in ${loose.slice(0, 10)}, which isn't in main: it could land unapproved`, loose === cut && from === base ? cut : "");
+    if (head && !holds(root, main, head)) return no(`its last head on the board, ${head.slice(0, 10)}, isn't in main`, head);
+    return { merged: true, head };
+  } catch (e) { return no(`it couldn't be checked (${e.message})`); }
+}
+
 /**
  * Where `branch` stands on its stack: null when it isn't stacked or its base is in main; { base, gone: true } when the
- * base is no longer a branch (deleted after its merge: it stacks nothing any more); { base, approval } when the base's
+ * base is no longer a branch and merged before it was deleted (it stacks nothing any more), or { base, state: "deleted",
+ * why, fix } when nothing shows it did (baseLanded); { base, approval } when the base's
  * approved decide or look is on the queue (`merge` takes the base in first, on it); else the guard refuses it, as
  * { base, state, why }, `state` being "unmerged" (its merge is on the queue, unanswered), "sent back" (its merge was
  * answered without approving it, or none is on the queue and a send-back is logged for it) or "no merge on the queue".
@@ -90,7 +149,16 @@ export function baseApproval(base, q = readJson(QUEUE, {}), given = readJson(ANS
 export function stackOf(branch, { q = readJson(QUEUE, {}), given = readJson(ANSWERS, {}), root = PROJECT, data = DATA } = {}) {
   const base = baseOf(branch, root);
   if (!base) return null;
-  if (spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `refs/heads/${base}`]).status !== 0) return { base, gone: true };
+  if (spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `refs/heads/${base}`]).status !== 0) {
+    const was = baseLanded(branch, base, { root, data });
+    if (was.merged) return { base, gone: true };
+    const cards = branchCodes(base).join(", ");
+    return {
+      base, state: "deleted",
+      why: `${branch} is stacked on ${base}${cards ? ` (${cards})` : ""}, which is no longer a branch and doesn't show as merged: ${was.why}`,
+      fix: `Bring it back at its last commit (git branch ${base} ${was.head ? was.head.slice(0, 10) : "<its last commit>"}) and merge it first, or put ${branch}'s own commits on a new branch cut from main`,
+    };
+  }
   if (inMain(base, "main", root)) return null;
   const approval = baseApproval(base, q, given, root);
   if (approval) return { base, approval };
@@ -108,5 +176,6 @@ export function stackOf(branch, { q = readJson(QUEUE, {}), given = readJson(ANSW
 export function stackRefusal(id, branch, opts) {
   const s = stackOf(branch, opts);
   if (!s?.why) return "";
+  if (s.fix) return `${id} not added: ${s.why}. Its merge would stop there. ${s.fix}, then post this again`;
   return `${id} not added: ${s.why}. Its merge would stop there: merge ${s.base} first (or get its merge approved on the board), then post this again`;
 }

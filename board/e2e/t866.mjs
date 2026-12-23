@@ -122,7 +122,7 @@ const checks = {
       const b = p.locator('[data-this-idea]'), panel = p.locator('.rm-this-idea');
       await b.focus(); await p.keyboard.press('Enter'); await panel.waitFor();
       assert.equal(await b.getAttribute('aria-expanded'), 'true');
-      const items = await panel.locator('[data-stage]').count(); assert.equal(items, 7);
+      assert.ok(await panel.locator('[data-idea-part]').count() >= 2);
       await panel.locator('button').first().focus(); await p.keyboard.press('Escape'); await panel.waitFor({ state: 'detached' });
       assert.ok(await b.evaluate(e => e === document.activeElement), 'the focus is back on its button');
       await p.keyboard.press('Space'); await panel.waitFor(); await b.focus(); await p.keyboard.press('Enter'); await panel.waitFor({ state: 'detached' });

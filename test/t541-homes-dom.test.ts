@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 // T541 (D-T541homes2): what the old board did that the new one now does in the idea's chat.
-// (a) Park's third choice, Decided (Done): an open Brainstorm's Close with conclusion, prefilled from the response marked
-//     Use as conclusion (under each of the designer's responses).
+// (a) Park's third choice, Decided (Done): an open Brainstorm's Close with conclusion, prefilled from the chat's own
+//     conclusion (Use as conclusion, which marked it on a response, went with T870).
 // (b) a study's bar: Go ahead, Needs work and Drop on an open study; New task and New brainstorm on any, the study named
 //     and linked in the draft.
-// (c) Drop beside Pick up on a Parked idea's bar, opening Park's No alone.
+// (c) a Parked idea's bar: Pick up alone (T868).
 // The pictures of each are in the look (board/e2e/t541-homes-capture.mjs, on the PC).
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { draftKey } from "../core/board/reload.mjs";
 import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
 import { draftId, IdeaChat } from "../board/src/ly1/shape/IdeaChat";
-import { canDecide, parkAction, parkButton, parkRefusal } from "../board/src/ly1/shape/ParkDialog";
+import { canDecide, ParkDialog, parkAction, parkButton, parkRefusal } from "../board/src/ly1/shape/ParkDialog";
 import { studyLine, studyOf } from "../board/src/ly1/shape/StudyBar";
 import { addToDraft } from "../board/src/update";
 import chat from "../board/e2e/fixture/ideas-chat.json";
@@ -28,6 +28,8 @@ const calls: unknown[][] = [];
 const m = new Proxy({}, { get: (_, name) => (...a: unknown[]) => { calls.push([name, ...a]); return Promise.resolve(name === "parkIdea" ? { ok: true } : true); } });
 const value = (state: Any, id: string, over: Partial<ShapeValue> = {}) => ({ state, m, idea: ideaOf(state, id), fresh: false, view: "idea", setView: () => {}, pickIdea: () => {},
   newIdea: (t?: string) => calls.push(["newIdea", t]), newTask: (t: string) => calls.push(["newTask", t]), open: () => {}, ...over }) as unknown as ShapeValue;
+/** Park's dialog, open: since T868 nothing on the page opens its Later and Decided (they're asked for) */
+const drawPark = (v: ShapeValue) => act(async () => root.render(createElement(ShapeContext.Provider, { value: v }, createElement(ParkDialog, { idea: v.idea!, open: true, onClose: () => {} }))));
 const draw = (v: ShapeValue) => act(async () => root.render(createElement(ShapeContext.Provider, { value: v }, createElement(IdeaChat))));
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel);
 const $$ = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)];
@@ -38,21 +40,7 @@ const typeIn = (el: HTMLInputElement | HTMLTextAreaElement, text: string) => act
 });
 const segment = (label: string) => $$("[data-park-dialog] [role=radio], [data-park-dialog] button").find(b => b.textContent === label) ?? null;
 
-describe("(a) Decided (Done) and Use as conclusion", () => {
-  it("Use as conclusion under each of the designer's responses (not the first message); the marked one says so", async () => {
-    await draw(value(chat, "Q925"));
-    // Q925's one response, Q1200, is its conclusion in the sample
-    expect($$("[data-pick-mark]").map(e => e.getAttribute("data-pick-mark"))).toEqual(["picked"]);
-    expect($("[data-pick-mark=picked]")!.textContent).toBe("The conclusion");
-    const q = chat.questions.find(x => x.id === "Q925")!;
-    await draw(value({ ...chat, questions: chat.questions.map(x => (x.id === "Q925" ? { ...q, conclusion: undefined } : x)) }, "Q925"));
-    await press($("[data-pick-mark=Q1200]"));
-    expect(calls.at(-1)).toEqual(["pickConclusion", "Q925", "Q1200"]);
-  });
-  it("no marks on a Parked or Done idea's thread", async () => {
-    await draw(value(chat, "Q910"));
-    expect($("[data-pick-mark]")).toBeNull();
-  });
+describe("(a) Decided (Done)", () => {
   it("Decided (Done) is Park's third choice on an open Brainstorm only", () => {
     expect(canDecide(chat as Any, ideaOf(chat, "Q925"))).toBe(true);
     expect(canDecide(chat as Any, ideaOf(chat, "Q910"))).toBe(false);
@@ -68,8 +56,7 @@ describe("(a) Decided (Done) and Use as conclusion", () => {
     expect(parkRefusal(chat as Any, "Q925", "decided", "x".repeat(2001))).toMatch(/at most 2,000 characters/);
   });
   it("Park's dialog: three choices, Decided's box prefilled from the marked response, Close sends it", async () => {
-    await draw(value(chat, "Q925"));
-    await press($("[data-park]"));
+    await drawPark(value(chat, "Q925"));
     expect($("[data-park-dialog=park]")).not.toBeNull();
     expect($$("[data-park-dialog] [role=radio]").map(b => b.textContent)).toEqual(["Later (Parked)", "No (Done, dropped)", "Decided (Done)"]);
     await press(segment("Decided (Done)"));
@@ -83,8 +70,7 @@ describe("(a) Decided (Done) and Use as conclusion", () => {
   });
   it("Park's dialog on an Active idea with no Brainstorm left: two choices", async () => {
     const q = chat.questions.find(x => x.id === "Q925")!;
-    await draw(value({ ...chat, questions: chat.questions.map(x => (x.id === "Q925" ? { ...q, closed: "t" } : x)) }, "Q925"));
-    await press($("[data-park]"));
+    await drawPark(value({ ...chat, questions: chat.questions.map(x => (x.id === "Q925" ? { ...q, closed: "t" } : x)) }, "Q925"));
     expect($$("[data-park-dialog] [role=radio]").map(b => b.textContent)).toEqual(["Later (Parked)", "No (Done, dropped)"]);
   });
 });
@@ -151,21 +137,13 @@ describe("(b) a study's bar", () => {
   });
 });
 
-describe("(c) Drop on a Parked idea", () => {
-  it("a parked Brainstorm: Drop beside Pick up; Drop opens Park's No alone and sends it", async () => {
-    await draw(value(chat, "Q910"));
-    expect($$("[data-chat-rest] button").map(b => b.textContent)).toEqual(["Drop", "Pick up"]);
-    await press($("[data-drop]"));
-    expect($("[data-park-dialog=drop]")).not.toBeNull();
-    expect($("[data-park-how]")).toBeNull();
-    expect($("[data-park-go=no]")!.textContent).toBe("Drop");
-    await typeIn($("[data-park-why] input, input[data-park-why]") as HTMLInputElement, "netcode is years off");
-    await press($("[data-park-go=no]"));
-    expect(calls.at(-1)).toEqual(["parkIdea", "Q910", "no", "netcode is years off", false]);
+describe("(c) a Parked idea: Pick up alone (T868: dropping it is asked for)", () => {
+  for (const id of ["Q910", "T640"]) it(`${id}: Pick up, no Drop, and its box`, async () => {
+    await draw(value(chat, id));
+    expect($$("[data-chat-rest] button").map(b => b.textContent)).toEqual(["Pick up"]);
+    expect($("[data-chat-composer]")).not.toBeNull();
   });
-  it("a note saved for later: Drop too (the board takes it: a parked idea can be dropped)", async () => {
-    await draw(value(chat, "T640"));
-    expect($$("[data-chat-rest] button").map(b => b.textContent)).toEqual(["Drop", "Pick up"]);
+  it("the board still takes a parked idea's drop (an option's, T858)", () => {
     expect(parkRefusal(chat as Any, "T640", "no", "not this game")).toBeNull();
     expect(parkRefusal(chat as Any, "T640", "later", "again")).toBe("T640 is parked already");
   });

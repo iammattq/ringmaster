@@ -65,6 +65,7 @@ import { previewsDir, studiesIndex, studyLine } from "./previews.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { append } from "./metrics-events.mjs";
 import { chatOf, due, readSummary, summable, summaries, summariesFile, summaryPrompt, SUMMARY_CAP, SUMMARY_MODEL, SUMMARY_SYSTEM } from "./idea-summary.mjs";
+import { sidesOf } from "./board/idea-extras.mjs";
 import { appendLine, cardSheet, changedParts, keepSent, sentParts, settle, sheetParts, streamFile } from "./card-chat.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -414,12 +415,16 @@ export function withLock(p, fn) {
 const record = (f) => { const v = readJson(f, {}); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; };
 /** Thread `id`'s session ({ session, model, at }), or null. */
 export const threadSession = (p, id) => record(sessionsFile(p))[id] ?? null;
-function keepSession(p, id, session, model, at, extra = {}) {
-  withLock(p, () => writeJson(sessionsFile(p), { ...record(sessionsFile(p)), [id]: { session, model, at, ...extra } }));
+/** Whether job `job` is a side thread's (T869) that has been removed since. Read under the asker's lock before a write:
+ *  Remove takes the thread off its idea first and then forgets its session and answers under that lock (forgetThread), so
+ *  a job still running can't put them back. */
+const sideGone = (p, job) => !!job?.side && !sidesOf(record(path.join(p.data, "ideas.json"))[job.side]).some(s => s.id === job.thread && !s.removed);
+function keepSession(p, job, session, model, at, extra = {}) {
+  withLock(p, () => { if (!sideGone(p, job)) writeJson(sessionsFile(p), { ...record(sessionsFile(p)), [job.thread]: { session, model, at, ...extra } }); });
 }
 /** `extra`: the reply's `kind` (T376), and the idea's `name` and `stand` (T864), when it had them. */
-function saveAnswer(p, id, text, session, at, extra = {}) {
-  withLock(p, () => writeJson(p.questionAnswers, { ...record(p.questionAnswers), [id]: { at, text, ...(session ? { session } : {}), ...extra } }));
+function saveAnswer(p, job, text, session, at, extra = {}) {
+  withLock(p, () => { if (!sideGone(p, job)) writeJson(p.questionAnswers, { ...record(p.questionAnswers), [job.id]: { at, text, ...(session ? { session } : {}), ...extra } }); });
 }
 
 /** A card turn's spend for its thread line: cost in dollars (to a hundredth of a cent), ms, first, fresh. */
@@ -548,6 +553,14 @@ export function dropSession(p, id) {
     return true;
   });
 }
+/** Forgets a removed side thread (T869), under the asker's lock: thread `id`'s session and the answers to its `turns`. */
+export function forgetThread(p, id, turns) {
+  dropSession(p, id);
+  withLock(p, () => {
+    const all = record(p.questionAnswers), left = Object.fromEntries(Object.entries(all).filter(([k]) => !turns.includes(k)));
+    if (Object.keys(left).length < Object.keys(all).length) writeJson(p.questionAnswers, left);
+  });
+}
 /** Moves thread `from`'s session to `to` (T442: an Ask thread's to the To do card it made, so the card's chat starts
  *  with the thread), under the asker's lock. False when `from` has none or `to` has one. */
 export function rekeySession(p, from, to) {
@@ -562,7 +575,7 @@ export function rekeySession(p, from, to) {
 
 /**
  * One job, start to end: `job` is { id: the question the answer is for, thread: its thread's first question, text: what
- * a resumed thread is sent, full: what a fresh one is (the thread so far; else text), images, brainstorm, since: a session kept before this time isn't resumed (T535), queued: when it was asked (T549) }. Resolves the
+ * a resumed thread is sent, full: what a fresh one is (the thread so far; else text), images, brainstorm, since: a session kept before this time isn't resumed (T535), queued: when it was asked (T549), side: the idea a side thread is on (T869), `thread` then the side thread's own id }. Resolves the
  * answer saved, or "" when none could be had. `deps` stubs the call, the clock and the waits for the tests.
  *
  * A card's job (T451: `card` set, its id; `id` and `thread` the same id) is the card chat's: each call is built with the
@@ -577,6 +590,7 @@ export async function answer(p, job, deps = {}) {
   const log = deps.log ?? (() => {});
   // the thread's lock kept fresh while the job lives (main's), so a long job's lock is never taken for a stale one
   const touch = deps.touch ?? (() => {});
+  if (sideGone(p, job)) { log(`${job.id}: its side thread was removed`); return ""; }
   const images = attachmentLines(job.images);
   let kept = threadSession(p, job.thread);
   // when this job began: a session it starts is kept as of then, not as of its answer, so one begun before a pick-up
@@ -620,7 +634,7 @@ export async function answer(p, job, deps = {}) {
         if (sum > 0) {
           spent.cost += sum >= base ? sum - base : sum; total = sum;
           // a failed paid call on the kept session: its total kept now, so the next job doesn't count it again
-          if (a.resume && !(r.ok && r.text)) { kept = { ...kept, total }; keepSession(p, job.thread, kept.session, model, kept.at, { total }); }
+          if (a.resume && !(r.ok && r.text)) { kept = { ...kept, total }; keepSession(p, job, kept.session, model, kept.at, { total }); }
         }
         spent.ms += Number(r.ms) || 0; if (!spent.first && r.first) spent.first = spent.ms - r.ms + r.first;
       }
@@ -630,10 +644,10 @@ export async function answer(p, job, deps = {}) {
         if (!kept || kept.session !== session || card) {
           const extra = card ? { total } : selected;
           kept = { session, model, at: card ? now() : began, ...extra };
-          keepSession(p, job.thread, session, model, kept.at, extra);
+          keepSession(p, job, session, model, kept.at, extra);
         }
         // a question's session keeps its running total too (T442 round 1): a card it moves to counts only its own spend
-        if (!card && Number(r.cost) > 0 && kept.total !== Number(r.cost)) { kept = { ...kept, total: Number(r.cost) }; keepSession(p, job.thread, kept.session, model, kept.at, { ...selected, total: kept.total }); }
+        if (!card && Number(r.cost) > 0 && kept.total !== Number(r.cost)) { kept = { ...kept, total: Number(r.cost) }; keepSession(p, job, kept.session, model, kept.at, { ...selected, total: kept.total }); }
         return r.text;
       }
       log(`${job.id}: try ${t} failed: ${r.error || "an empty reply"}`);
@@ -641,7 +655,8 @@ export async function answer(p, job, deps = {}) {
     }
     return "";
   };
-  const tag = !card && designers(p, job.id), ask = tag ? KIND_ASK : "";
+  // a side thread's message (T869) is its answer alone: it names no idea, makes no task and has no kind
+  const tag = !card && !job.side && designers(p, job.id), ask = tag ? KIND_ASK : "";
   const failed = () => { if (card) settle(p, card, { model, ...money(spent) }, now()); return ""; };
   // The first turn already saved its session and PM question. Resume the
   // original wait (including a reply received while the worker was down).
@@ -652,6 +667,7 @@ export async function answer(p, job, deps = {}) {
   if (!pending) {
     text = await turn(job.text + images + ask, (job.full ?? job.text) + images + ask);
     if (!text) return failed();
+    if (sideGone(p, job)) return ""; // removed meanwhile: nor does it ask the PM
     text = close(text);
   }
   const asked = pending ? pending.text : askOf(text);
@@ -697,7 +713,7 @@ export async function answer(p, job, deps = {}) {
     if (!card) text = [text, addedLine(task)].filter(Boolean).join("\n\n");
   }
   if (card) { saveHost(p, card, { at: now(), from: "host", text, model, ...money(spent), ...(task ? { task } : {}) }); return text; }
-  saveAnswer(p, job.id, text, kept?.session ?? "", now(), { ...(kind ? { kind } : {}), ...pair });
+  saveAnswer(p, job, text, kept?.session ?? "", now(), { ...(kind ? { kind } : {}), ...pair });
   if (kind) append(p.data, { kind: "question", id: job.id, thread: job.thread, status: kind === "status" });
   return text;
 }
@@ -807,7 +823,7 @@ export function sweepAskers(p, { spawn = nodeSpawn, now = Date.now() } = {}) {
         try { fs.rmdirSync(lock); } catch (e) { if (e.code !== "ENOENT") throw e; }
       }
       const answers = record(p.questionAnswers);
-      if (!answers[job.id]) {
+      if (!answers[job.id] && !sideGone(p, job)) {
         const queued = Date.parse(job.queued) || Number(match[2]);
         if (!job.retry && now - queued <= 24 * 60 * 60_000) {
           const { pid, start, locked, ...rest } = job;

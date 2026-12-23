@@ -58,7 +58,8 @@
 //
 // Each step prints one line; the first that fails stops the command, says where, and exits 1:
 //   1. guard      a branch stacked on another (T125, `team --base`) is refused until its base is in main, naming it (a
-//                 base no longer a branch counts as not stacked, and the step says so); when the base has an approved
+//                 base no longer a branch counts as not stacked when it merged before it was deleted, and the step says
+//                 so; when nothing shows it did, the merge stops, T892); when the base has an approved
 //                 decide or look on the queue, the base merges first, on it, with its own kind (T245), and then this one;
 //                 the decide is on the queue with the designer's answer, which approves (Merge, Yes, or the rec's option), the branch has a recorded head (D339: never a
 //                 merge without one; a gone look's head is the one its logged clear carries, T624) and hasn't moved since (T48; a fix built on it that the reviewer passed keeps the answer, T548), and the main checkout
@@ -168,10 +169,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 class Stop extends Error {}
 
 // Both direct and queued merges check the pinned commit. _ff repeats --check
-// immediately before landing. --landed only finishes the bookkeeping.
-function securityGuard(branch, sha, mode) {
+// immediately before landing. --landed only finishes the bookkeeping. `items`: the
+// decide or look this merge goes on, which lists what the review left open (T898).
+function securityGuard(branch, sha, mode, items) {
   if (mode === "landed") return;
-  try { checkSecurityReview(branch, sha); }
+  try { checkSecurityReview(branch, sha, items, true); }
   catch (e) { throw new Stop(`guard: ${e.message}`); }
 }
 /** A branch that changes the words of a Knowledge document's rule merges only with the designer's approval of those words
@@ -566,7 +568,9 @@ export function merge(argv, say = console.log, carriedHead = null) {
     return [];
   };
   // stacked (T125): the base goes in first, then the branch, as it is (T519: never rebased)
-  // a base whose branch is gone (deleted after its merge) stacks nothing any more
+  // a base whose branch is gone stacks nothing any more if it merged first; else its commits, in this branch too, would
+  // land unapproved, and it stops here (T892). Not at --landed (or the check it repeats
+  // for a carried card), where main holds the card already, unless it's a concept or release notes: they merge in any mode
   // (core/stack.mjs, the rule `ask` and `looks add` refuse by too, T373)
   const stack = stackOf(branch);
   const base = stack?.base;
@@ -575,7 +579,9 @@ export function merge(argv, say = console.log, carriedHead = null) {
   // the runner admits the base to a round (or it lands).
   const waitingFix = mode === "check" && baseHeld?.fixing && ["checks", "reviewer", "guard", "card", "conflict", "release"].includes(baseHeld.waiting?.on);
   const baseQueued = baseHeld && !baseHeld.back && !waitingFix;
-  if (stack?.gone) say(`guard: ${branch} was stacked on ${base}, which is no longer a branch: merged as not stacked`);
+  const merges = (mode !== "landed" && !carriedHead) || (!id && (CONCEPT_BRANCH.test(branch) || NOTES_BRANCH.test(branch)));
+  if (stack?.state === "deleted") { if (merges) throw new Stop(`guard: ${stack.why}. ${stack.fix}. ${NO_KIND}`); }
+  else if (stack?.gone) say(`guard: ${branch} was stacked on ${base}, which is no longer a branch and is in main: merged as not stacked`);
   else if (stack && mode !== "direct" && baseQueued) say(`guard: ${branch} is stacked on ${base}, which is in the landing queue ahead of it`);
   // its base is queued but sent back (T532 step 2): it waits for the base's fix, still queued (exit 4), not dropped
   else if (stack && mode === "check" && waitingFix && !baseHeld.back) throw new Held(`guard: ${branch} is stacked on ${base}, which is in the landing queue waiting for its fix`);
@@ -646,7 +652,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
     const on = tryGit("symbolic-ref", "--short", "HEAD");
     if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
   }
-  securityGuard(branch, full, mode);
+  securityGuard(branch, full, mode, isLook ? { look: item } : { decide: item, look: pair });
   rulesGuard(branch, full, mode);
   const ignored = mode === "direct" ? cleanCheckout(full) : "";
   // the done line's kind (T163), and its words agreeing with it, before anything is merged
@@ -761,7 +767,7 @@ function small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, 
     const on = tryGit("symbolic-ref", "--short", "HEAD");
     if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
   }
-  securityGuard(branch, sha, mode);
+  securityGuard(branch, sha, mode, {});
   rulesGuard(branch, sha, mode);
   const ignored = mode === "direct" ? cleanCheckout(sha) : "";
   // T163: an S merge has no decide or look to carry the kind, so the flag gives it (one kind for every fix in a batch)

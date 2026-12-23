@@ -8,7 +8,8 @@ import path from "node:path";
 import { IDEAS_MIN, IDEAS_W, IDEAS_W_KEY, clampIdeas, ideasKey, storedIdeasW } from "../board/src/ly1/shape/ideaColumns";
 
 const shape = fs.readFileSync(path.join(import.meta.dirname, "../board/src/ly1/shape/Shape.tsx"), "utf8");
-const desk = shape.slice(shape.indexOf("<main ref={grid}"), shape.indexOf("</main>", shape.indexOf("<main ref={grid}")));
+// the panes' own main: Knowledge's page (T871) is a main on the same ref, before it and never hidden
+const desk = shape.slice(shape.indexOf("<main ref={grid} hidden"), shape.indexOf("</main>", shape.indexOf("<main ref={grid} hidden")));
 
 beforeEach(() => localStorage.clear());
 

@@ -6,7 +6,7 @@ import { Reply } from 'lucide-react';
 import type { BoardQuestion, Todo } from '../../../core/types';
 import { lastOf } from '../apply.mjs';
 import { AnswerLetters, parseOptions } from '../options';
-import { actsOf, ReplyBox, settleActs, type Message } from './QuestionThread';
+import { actsOf, ReplyBox, settleActs } from './QuestionThread';
 import { kindWord } from './pageTitle';
 import { ThinkingMark } from './ThinkingMark';
 
@@ -24,29 +24,17 @@ export function FromQuestion({ id, known, onOpen }: { id: string; known: boolean
 export const JOBS = { cap: 4, limit: 10, floor: 1, raise: 10 };
 const usd = (n: number) => '$' + (Number.isInteger(n) ? String(n) : n.toFixed(2));
 
-/** One row of the idea chat's Start a job (T538). `asks`: what it says before it goes ahead (Raise). */
-export type JobRow = { value: 'review' | 'raise' | 'study'; label: string; disabled?: boolean; asks?: { line: string; go: string } };
+/** One row of the idea chat's … menu (T538, T868). `asks`: what it says before it goes ahead (Raise). */
+export type JobRow = { value: 'review' | 'raise'; label: string; disabled?: boolean; asks?: { line: string; go: string } };
 
-/** Start a job's rows in the idea's chat (T538), as the server will take them: the Fable review with its cap; "Fable
- *  review running", off, while one runs; "Raise the limit…" once the idea's job money is spent (it asks first); then a
- *  study, off while the thread waits or a card is being written from it. */
+/** The Fable review's row in the idea chat's … menu (T538, T868), as the server will take them: the Fable review with its cap; "Fable
+ *  review running", off, while one runs; "Raise the limit…" once the idea's job money is spent (it asks first). */
 export function jobRows(q: BoardQuestion): JobRow[] {
   const j = q.jobs ?? { spent: 0, limit: JOBS.limit, left: JOBS.limit };
   const review: JobRow = q.reviews?.some(r => r.running) ? { value: 'review', label: 'Fable review running', disabled: true }
     : j.left < JOBS.floor ? { value: 'raise', label: 'Raise the limit…', asks: { line: `${usd(j.spent)} of this feature’s ${usd(j.limit)} for jobs is spent. Raise the limit to ${usd(j.limit + JOBS.raise)}?`, go: `Raise to ${usd(j.limit + JOBS.raise)}` } }
       : { value: 'review', label: `Fable review · cap ${usd(Math.min(JOBS.cap, j.left))}` };
-  return [review, { value: 'study', label: 'A study', disabled: !lastOf(q).answer || !!(q.writing || q.writingTask || q.writingStudy) }];
-}
-
-/**
- * Under each of the designer's responses in an open Brainstorm's chat (T406 step 2; T541, D-T541homes2): "Use as
- * conclusion" makes it the conclusion Park's Decided (Done) starts from (a later pick replaces it); the response that is
- * the pick says so instead.
- */
-export function PickMark({ m, q, pick }: { m: Message; q: BoardQuestion; pick: (from: string) => void }) {
-  if (m.from !== 'you' || m.key === q.id || q.archived) return null;
-  if (q.conclusion?.from === m.key) return <span className="type-caption text-[var(--color-text-muted)]" data-pick-mark="picked">The conclusion</span>;
-  return <button type="button" className="ref-button type-caption" onClick={() => pick(m.key)} data-pick-mark={m.key}>Use as conclusion</button>;
+  return [review];
 }
 
 /**

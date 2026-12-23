@@ -13,8 +13,9 @@
 // recorded, and its card goes back to Queued, held ("dropped from <branch> by the review"), for the PM to send again.
 // The PM only (RINGMASTER_PM=1): a member can't record its own pass.
 import { execFileSync, spawnSync } from "node:child_process";
+import path from "node:path";
 import { NEXT, PROJECT, STATE, TAKEN, needProject } from "./paths.mjs";
-import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { QueueBusy, isMain, readJson, withQueueLock, writeJson } from "./queue-lib.mjs";
 
 /** The full sha a branch is at, or "" (the review records it whole: merge merges exactly that commit). */
 export const fullHead = (branch) => { try { return execFileSync("git", ["-C", PROJECT, "rev-parse", "--verify", "--quiet", `${branch}^{commit}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
@@ -60,6 +61,7 @@ export function reviewed(argv) {
   for (const id of drop) if (!codes.includes(id)) throw new Error(`${id} isn't one of ${branch}'s fixes (${codes.join(", ")})`);
   if (drop.length && drop.length >= codes.length) throw new Error(`that drops every fix on ${branch}: close the cards instead (ringmaster next close)`);
   const said = [];
+  let busy = false;
   if (drop.length) {
     const tree = treeOf(branch);
     if (!tree) throw new Error(`${branch} isn't checked out in any worktree, so its dropped fixes can't be reverted`);
@@ -83,18 +85,26 @@ export function reviewed(argv) {
     // the head the reverts made, read right after the last one: that, not the branch, is what's recorded
     sha = g("rev-parse", "HEAD");
     // the dropped cards back to Queued, held for the PM
-    const taken = readJson(TAKEN, []), next = readJson(NEXT, []), at = new Date().toISOString();
-    for (const id of drop) {
-      const card = taken.find(t => t.id === id);
-      if (!card) continue;
-      next.push({ id, text: card.text, at: card.at, ...(card.images ? { images: card.images } : {}), ...(card.category ? { category: card.category } : {}), hold: { reason: `dropped from ${branch} by the review`, at } });
-    }
-    // (its taken.json entry stays, so the branch still reads as S; a card back in Queued isn't listed as started)
-    writeJson(NEXT, next);
+    const at = new Date().toISOString();
+    const back = () => {
+      const taken = readJson(TAKEN, []), next = readJson(NEXT, []);
+      for (const id of drop) {
+        const card = taken.find(t => t.id === id);
+        if (!card) continue;
+        next.push({ id, text: card.text, at: card.at, ...(card.images ? { images: card.images } : {}), ...(card.category ? { category: card.category } : {}), hold: { reason: `dropped from ${branch} by the review`, at } });
+      }
+      // (its taken.json entry stays, so the branch still reads as S; a card back in Queued isn't listed as started)
+      writeJson(NEXT, next);
+    };
+    // the reverts are made by now, so it waits longer than a command does (T896); a queue still busy leaves only the cards
+    // to put back: the review and its dropped codes are recorded all the same (the merge counts by them), then it says so
+    try { withQueueLock(path.dirname(NEXT), back, 30); }
+    catch (e) { if (!(e instanceof QueueBusy)) throw e; busy = true; }
   }
   const all = readJson(REVIEWED(), {});
   all[branch] = { head: sha, at: new Date().toISOString(), ...(drop.length ? { dropped: [...(all[branch]?.dropped ?? []), ...drop] } : {}) };
   writeJson(REVIEWED(), all);
+  if (busy) throw new Error(`the queue was busy: ${drop.join(", ")} reverted on ${branch} and the review recorded at ${sha.slice(0, 10)}, but ${drop.length > 1 ? "they aren't" : "it isn't"} back in Queued: queue ${drop.length > 1 ? "them" : "it"} again with ringmaster next add (it gets a new number). Don't run this again`);
   const then = tier === "S" ? `merge it with ringmaster merge ${branch}` : `open its PR (ringmaster pr open ${branch}), then its look or merge decide`;
   return [...said, `reviewed: ${branch} at ${sha.slice(0, 10)}${drop.length ? " (after the reverts)" : ""}; ${then}`];
 }

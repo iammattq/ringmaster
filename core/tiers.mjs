@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { BOARD, DATA, INBOX, NEXT, PROJECT, TAKEN, TASKS } from "./paths.mjs";
-import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { QueueBusy, isMain, readJson, withQueueLock, writeJson } from "./queue-lib.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { handoffs, briefCodes, finalCodes, leadingCodes } from "./board/progress.mjs";
 import { memberBranches } from "./notices.mjs";
@@ -512,11 +512,44 @@ export function startWords(r) {
     : `start it: ${take}, then ringmaster team …`;
 }
 
-/** next.json with its automatic holds brought up to date (written back when they changed). */
+/** The cards in `list` that `x`, one with no number yet, could be: those with its time and text (T896). */
+export const lookalikes = (list, x) => list.filter(y => y?.at === x.at && y?.text === x.text);
+/** Queued card `x`, read earlier, in `list` as it is now (T896): by its id, else by its time and text; undefined when it's
+ *  gone, or when two could be it. */
+export const cardNow = (list, x) => {
+  if (x.id) return list.find(y => y?.id === x.id);
+  const same = lookalikes(list, x);
+  return same.length === 1 ? same[0] : undefined;
+};
+
+/** next.json with its automatic holds brought up to date (written back when they changed). They are worked out from git,
+ *  so outside the queue's lock (T896); each changed one is then put on the queue as it is under the lock, unless that
+ *  card's hold was changed meanwhile. Returns the queue as it is then. With the queue busy nothing is written: the holds
+ *  are only this caller's, and the next run writes them. */
 export function refreshNext(writeJson) {
   const list = readJson(NEXT, []);
-  if (Array.isArray(list) && refreshHolds(list)) writeJson(NEXT, list);
-  return list;
+  if (!Array.isArray(list)) return list;
+  const holdOf = (x) => JSON.stringify(x?.hold ?? null), was = list.map(holdOf);
+  if (!refreshHolds(list)) return list;
+  try {
+    return withQueueLock(DATA, () => {
+      const now = readJson(NEXT, []);
+      if (!Array.isArray(now)) return now;
+      let changed = false;
+      list.forEach((x, i) => {
+        const card = holdOf(x) === was[i] ? null : cardNow(now, x);
+        if (!card || holdOf(card) !== was[i]) return;
+        if (x.hold) card.hold = x.hold; else delete card.hold;
+        changed = true;
+      });
+      if (changed) writeJson(NEXT, now);
+      return now;
+    });
+  } catch (e) {
+    if (!(e instanceof QueueBusy)) throw e;
+    console.error("The queue is busy: its automatic holds weren't written; the next run writes them");
+    return list;
+  }
 }
 
 /* ---------------- the team's side (core/team.sh) ---------------- */

@@ -1,17 +1,14 @@
 // T406 step 2: a brainstorm's conclusion line and Close with conclusion. The pick rule (core/board/options.mjs pickOf),
 // the feature rule (core/ledger.mjs featureOf), the board's simulator (board/src/apply.mjs, the demo's and the e2e
-// fixture's server) and the markup (faces.tsx ConclusionLine, QuestionActions.tsx). The server's own tests are in
-// board.test.ts ("a brainstorm's conclusion (T406 step 2)").
+// fixture's server). The server's own tests are in board.test.ts ("a brainstorm's conclusion (T406 step 2)"). The pick
+// mark under a response, Use as conclusion, went with T870.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createElement } from "../board/node_modules/react";
-import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it } from "vitest";
 import { parseOptions, pickOf } from "../core/board/options.mjs";
 import { featureOf } from "../core/ledger.mjs";
 import { apply } from "../board/src/apply.mjs";
-import { PickMark } from "../board/src/ly1/QuestionActions";
 
 const OPTIONS = ["Frosted rim", "Clear rim, thinner", "Leave it"];
 
@@ -86,21 +83,5 @@ describe("the board's simulator (apply.mjs) keeps a brainstorm's conclusion as t
     expect(apply(s, { kind: "question-unarchive", id: "Q3" }, now)).toEqual({ error: "Q3 is closed: its conclusion is in decided.md" });
     const writing = base(); writing.questions[0].writingTask = now;
     expect(apply(writing, { kind: "brainstorm-close", id: "Q3", text: "x" }, now).error).toMatch(/being written/);
-  });
-});
-
-describe("the markup", () => {
-  const q = (o: object = {}) => ({ id: "Q3", at: new Date().toISOString(), text: "which rim?", brainstorm: true, answer: { at: "t", text: "Two.\n\nOptions:\na. Frosted rim\nb. Clear" }, ...o }) as any;
-  const noop = () => {};
-  // T541: a brainstorm's card in the Ask list (its conclusion line) went with the old shape, and its dialog's foot (the
-  // conclusion line, Close with conclusion, Archive, Dismiss) with the old Brainstorm dialog: Close with conclusion is
-  // Park's Decided (Done) in the idea's chat, prefilled from the pick (t541-homes-dom.test.ts)
-  it("the pick mark: under the designer's responses in an open brainstorm, never its first question or a PM answer", () => {
-    const mark = (key: string, from: "you" | "pm", o: object = {}) => renderToStaticMarkup(createElement(PickMark, { m: { key, from, at: "t", text: "x" }, q: q(o), pick: noop }));
-    expect(mark("Q4", "you")).toContain(">Use as conclusion</button>");
-    expect(mark("Q4", "you", { conclusion: { text: "x", at: "t", from: "Q4" } })).toContain('data-pick-mark="picked">The conclusion<');
-    expect(mark("Q3", "you")).toBe("");
-    expect(mark("Q4-answer", "pm")).toBe("");
-    expect(mark("Q4", "you", { archived: "t" })).toBe("");
   });
 });

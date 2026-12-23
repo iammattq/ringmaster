@@ -3,7 +3,16 @@
 // answers, else on the laptop, under that machine's slot locks, for any project. See playbook/PM.md, "Machine time".
 //
 //   ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir> [--resume]] [--limit <min>|none] [--timing <why>] [--later | --close-pc] [--card <ID>] <command…>
+//   ringmaster heavy <label> --on mac --kind ios [--out <dir>] [--limit <min>|none] [<checks…>]
 //
+// - The Mac (T776) takes one kind, `ios`: the project's iOS simulator build and its checks, and nothing else goes there.
+//   It is an SSH host: RINGMASTER_MAC, else the machine config's `mac` (core/machine.mjs macHost); no host, no answer or a
+//   missing tool: exit 75, never another machine. The project's config says what to build (`ios`, iosConfig). The working
+//   tree is copied to ~/ringmaster-heavy/<repo>/tree there, its dependencies installed, `ios.build` run, the simulator app
+//   built with xcodebuild and started on a simulator device of the project's own, erased first. Then the checks run in the same
+//   folder of the copy, with HEAVY_OUT, IOS_UDID, IOS_BUNDLE_ID and IOS_APP set; with none, a screenshot is taken. --out
+//   <dir> brings HEAVY_OUT back, not the same path in the copy. One job at a time: a lock here, and one on the Mac for a
+//   job whose link dropped. Nothing is signed or installed on the Mac itself. See macScript.
 // - The PC is an SSH host: the project config's `heavy.pc`, else the machine config's `pc` (RINGMASTER_PC overrides).
 //   No host, no PC: the job runs on the laptop. It counts as on when it answers within 2 s. Its info file there (the
 //   machine config's `pcInfo`, a path from the PC's home, default .ringmaster-pc.json) says whether its headless
@@ -75,7 +84,8 @@
 //   not (T513, listedScript). `--timing "<why>"` marks a deliberate whole-suite timing run (a T330 or T335 measurement): it
 //   goes through, and its times line carries `timing: "<why>"`, so such runs can be counted.
 // HEAVY_COMMIT=<ref> runs that commit instead of the working tree: on the laptop in a worktree of its own (T578, commitTree).
-// Env for tests: HEAVY_SSH and HEAVY_RSYNC (the programs), HEAVY_LOCK_DIR (default /tmp/claude-<uid>), HEAVY_STATE.
+// Env for tests: HEAVY_SSH and HEAVY_RSYNC (the programs), HEAVY_LOCK_DIR (default /tmp/claude-<uid>), HEAVY_STATE, HEAVY_IOS_SETTLE (seconds before
+// the Mac's screenshot, default 40), HEAVY_SIMCTL_WAIT (seconds a short simctl call there may take, default 60).
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -83,6 +93,7 @@ import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
+import { MAC_USER, macHost } from "./machine.mjs";
 import { CONFIG, MACHINE, NAME, PROJECT, STATE, TASKS, WATCH, memberMarked, projectPaths, suiteOnce } from "./paths.mjs";
 import { isMain, readJson, writeJson, localIso } from "./queue-lib.mjs";
 import { proc } from "./proc.mjs";
@@ -90,7 +101,7 @@ import { PC_PUSH } from "./pre-push.mjs";
 import { ordinal } from "./board/waiting.mjs";
 import { branchCodes } from "./board/origins.mjs";
 
-export const KINDS = ["suite", "repeat", "capture", "bench", "build"];
+export const KINDS = ["suite", "repeat", "capture", "bench", "build", "ios"];
 const GPU_KINDS = ["capture", "bench"];
 const FORWARD = ["TEST_ALL", "TEST_WORKERS", "CAPDIR"];
 
@@ -111,7 +122,7 @@ export function inBenchHours(hours, now = new Date()) {
  *  that isn't one. `limit`: null (by the job's history), "none", or minutes. `timing`: why this is a timing run, there only with --timing. */
 export function parseArgs(argv) {
   const [label, ...rest] = argv;
-  if (!label) throw new Error(`usage: ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir> [--resume]] [--limit <min>|none] [--timing <why>] [--later | --close-pc] [--card <ID>] <command…>\n--later starts ${benchLaterHours()} local when the PC and its queue are empty`);
+  if (!label) throw new Error(`usage: ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir> [--resume]] [--limit <min>|none] [--timing <why>] [--later | --close-pc] [--card <ID>] <command…>\n       ringmaster heavy <label> --on mac --kind ios [--out <dir>] [--limit <min>|none] [<checks…>]\n--later starts ${benchLaterHours()} local when the PC and its queue are empty`);
   const o = { label, kind: null, on: null, out: null, limit: null, cmd: [] };
   let i = 0;
   for (; i < rest.length; i += 2) {
@@ -132,13 +143,16 @@ export function parseArgs(argv) {
   if ("card" in o && !o.later && o.kind !== "capture") throw new Error("ringmaster heavy: --card goes with --later or --kind capture");
   if (o.kind && !KINDS.includes(o.kind)) throw new Error(`ringmaster heavy: --kind is one of ${KINDS.join(", ")}`);
   if ("timing" in o && (!(o.timing = o.timing.trim()) || o.timing.startsWith("--"))) throw new Error('ringmaster heavy: --timing needs a reason: --timing "<why this whole-suite run is a timing run>"');
-  if (o.on && !["pc", "laptop"].includes(o.on)) throw new Error("ringmaster heavy: --on is pc or laptop");
+  if (o.on && !["pc", "laptop", "mac"].includes(o.on)) throw new Error("ringmaster heavy: --on is pc, laptop or mac");
+  // the Mac takes iOS builds and nothing else does (T776)
+  if (o.kind === "ios") o.on ??= "mac";
+  if ((o.on === "mac") !== (o.kind === "ios")) throw new Error("ringmaster heavy: --on mac and --kind ios go together: the Mac runs a project's iOS simulator build, everything else the PC or the laptop");
   if (o.limit !== null && o.limit !== "none") {
     const m = Number(o.limit);
     if (!(m > 0) || !Number.isFinite(m)) throw new Error("ringmaster heavy: --limit is a number of minutes, or none");
     o.limit = m;
   }
-  if (!o.cmd.length) throw new Error("ringmaster heavy: no command");
+  if (!o.cmd.length && o.kind !== "ios") throw new Error("ringmaster heavy: no command");
   return o;
 }
 
@@ -331,7 +345,7 @@ export function probePc() {
 }
 
 const lockDir = () => process.env.HEAVY_LOCK_DIR || `/tmp/claude-${os.userInfo().uid}`;
-const base = (machine) => path.join(lockDir(), machine === "pc" ? "heavy-pc" : "heavy");
+const base = (machine) => path.join(lockDir(), { pc: "heavy-pc", mac: "heavy-mac" }[machine] ?? "heavy");
 /** Slot i of a machine (the laptop's one slot is heavy.lock). */
 export const slotFiles = (machine, i = 0) => ({ lock: base(machine) + (i ? `-${i}` : "") + ".lock", who: base(machine) + (i ? `-${i}` : "") + ".who" });
 /** The gate a job passes to take a slot; a bench holds it once its quiet wait ends (T514), so nothing new gets in. */
@@ -582,7 +596,7 @@ export function clearLost(tree) {
   for (const j of jobs()) if (endedCard(j) && j.tree === tree) rm(path.join(jobsDir(), `${j.pid}.json`));
 }
 /** The line and the card's mark for a job whose link to the PC dropped after `secs`. */
-export const lostWords = (secs) => `lost the PC after ${Math.max(1, Math.round(secs / 60))} min`;
+export const lostWords = (secs, what = "the PC") => `lost ${what} after ${Math.max(1, Math.round(secs / 60))} min`;
 /** Whether ssh's exit was the link failing, not the command: 255 and ssh's own log (its -E file) saying the link went.
  *  A command that itself exits 255 leaves that log empty, so it keeps its code. */
 export const linkLost = (code, sshLog) => code === 255 && /not responding|closed by remote|reset by peer|broken pipe|timed out|connection refused|no route to host|network is unreachable|connection closed|could not resolve/i.test(sshLog);
@@ -649,7 +663,7 @@ export const heldSlots = (list, memberOf = () => undefined) => list.filter((j) =
 export function longSlots(list, memberOf = () => undefined, now = Date.now()) {
   return list.filter((j) => j.state === "running" && now - Date.parse(j.since) >= SLOT_MAX_MIN * 60_000).map((j) => {
     const mins = Math.round((now - Date.parse(j.since)) / 60_000), held = `${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, "0")}`;
-    const who = memberOf(j.tree) || path.basename(j.tree), where = j.machine === "pc" ? "a PC slot" : "the laptop's slot";
+    const who = memberOf(j.tree) || path.basename(j.tree), where = { pc: "a PC slot", mac: "the Mac's slot" }[j.machine] ?? "the laptop's slot";
     return {
       id: `W-slot-${j.pid}`,
       title: `${who}'s ${j.kind || "heavy"} job ${j.label} has held ${where} ${held}`,
@@ -1739,12 +1753,12 @@ export function testProgress(cmd) {
  * own (T628: a new job never borrows a limit from other, shorter jobs of its kind; one was cut off at the floor). A run counts when it ran to its end: not lost (255, 76), stopped (124, 128 and up)
  * or unrun (126, 127). The longest, not the median: under load the same suite runs 3 to 5 times its quiet length, and a
  * limit from its quiet runs would stop good ones (the T360 report). `--limit` (`limit`): minutes, or "none".
- * Returns { secs, words } or null for none.
+ * `machine`: whose runs count (the Mac's jobs have a limit the same way, T776). Returns { secs, words } or null for none.
  */
-export function limitFor(runs, { label, kind = null, cmd = "" }, limit = null, cfg = { ...JOB_LIMIT, ...(MACHINE.pcJobLimit ?? {}) }) {
+export function limitFor(runs, { label, kind = null, cmd = "", machine = "pc" }, limit = null, cfg = { ...JOB_LIMIT, ...(MACHINE.pcJobLimit ?? {}) }) {
   if (limit === "none") return null;
   if (typeof limit === "number") return { secs: limit * 60, words: `${minWords(limit * 60)}, from --limit` };
-  const done = (runs ?? []).filter((r) => r?.machine === "pc" && Number.isFinite(r.secs) && Number.isInteger(r.code) && r.code < LIMIT && r.code !== LOST_PC);
+  const done = (runs ?? []).filter((r) => r?.machine === machine && Number.isFinite(r.secs) && Number.isInteger(r.code) && r.code < LIMIT && r.code !== LOST_PC);
   const sameKind = (r) => (r.kind ?? null) === (kind ?? null);
   const pools = [
     [done.filter((r) => r.label === label && sameKind(r)).slice(-5), "its label's last"],
@@ -1798,11 +1812,12 @@ export function benchWarning(runs, { kind, card }, now = new Date()) {
 export function recordTime(entry) {
   const rows = pastRuns();
   const other = entry.machine === "pc" ? "laptop" : "pc";
-  const last = rows.filter((r) => r.cmd === entry.cmd && r.machine === other && r.code === 0).at(-1);
+  const alone = entry.machine === "mac"; // nothing else runs its jobs
+  const last = !alone && rows.filter((r) => r.cmd === entry.cmd && r.machine === other && r.code === 0).at(-1);
   fs.mkdirSync(stateDir(), { recursive: true });
   fs.appendFileSync(timesFile(), JSON.stringify(entry) + "\n");
   return `ringmaster heavy: ${fmt(entry.secs)} on the ${entry.machine} (exit ${entry.code})` +
-    (last ? `; ${other} last: ${fmt(last.secs)} (${last.at.slice(0, 10)})` : `; no ${other} time yet`);
+    (alone ? "" : last ? `; ${other} last: ${fmt(last.secs)} (${last.at.slice(0, 10)})` : `; no ${other} time yet`);
 }
 
 /** The PC's free space at this job's start, in GB (PC_FREE_MARK), or null. */
@@ -2064,6 +2079,161 @@ async function laptopRun(o, top = "") {
   return code;
 }
 
+/** The project's iOS build, from its config's `ios` (T776): { build, bundleId, scheme, where (xcodebuild's -project or
+ *  -workspace), device } or { error } naming the keys that are missing. `scheme` defaults to the project's or workspace's
+ *  name, `device` (a simulator device type) to the newest iPhone Pro the Mac has. */
+export function iosConfig(ios = CONFIG.ios) {
+  const v = (k) => (typeof ios?.[k] === "string" ? ios[k].trim() : "");
+  const file = v("workspace") || v("project"), scheme = v("scheme") || path.basename(file).replace(/\.\w+$/, "");
+  const missing = [...(v("build") ? [] : ["build"]), ...(scheme ? [] : ["project (or workspace, or scheme)"]), ...(v("bundleId") ? [] : ["bundleId"])];
+  // its folder on the Mac is emptied before each job, so the name can only be one folder's
+  if (!/^\w[\w.-]*$/.test(repo())) return { error: `a --kind ios job needs a plain folder name for the project on the Mac: ${JSON.stringify(repo())} (heavy.repo in .ringmaster/config.json, else its name) isn't one` };
+  if (missing.length) return { error: `a --kind ios job needs "ios" in the project's .ringmaster/config.json: missing ${missing.join(", ")}. All of it: "ios": { "build": "<command that builds the web app and syncs it>", "project": "ios/App/App.xcodeproj" (or "workspace", or a "scheme" alone), "bundleId": "com.example.app" }, and "scheme" and "device" if the defaults don't fit` };
+  return { build: v("build"), bundleId: v("bundleId"), scheme, where: file ? [v("workspace") ? "-workspace" : "-project", file] : [], device: v("device") };
+}
+
+// no forwards: a job needs none, a port already taken there would warn on every connection, and a project's code there
+// gets no use of this machine's keys or screen
+const MAC_SSH = ["BatchMode=yes", "ConnectTimeout=5", "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no"].flatMap((v) => ["-o", v]);
+/** Shell for the Mac, first on each connection that writes there: stops (75) as any user but MAC_USER (the host can change
+ *  while a job waits, and another user's files aren't ours), or when heavy's folder is a link. */
+const macSafe = `[ "$(id -un)" = ${MAC_USER} ] || { echo "ringmaster heavy: the mac's SSH host logs in as $(id -un), not ${MAC_USER}; nothing there is touched" >&2; exit 75; }; ` +
+  '[ ! -L "$HOME/ringmaster-heavy" ] || { echo "ringmaster heavy: ~/ringmaster-heavy on the mac is a link, so nothing in it is touched" >&2; exit 75; }';
+/** The Mac as this machine finds it: { configured, host, reachable, user, missing }, `missing` the tools it lacks. Read-only. */
+export function probeMac(h = macHost()) {
+  if (!h) return { configured: false };
+  const look = 'echo "user $(id -un)"; xcrun --find simctl >/dev/null 2>&1 && xcodebuild -version >/dev/null 2>&1 || echo "lacks Xcode"; command -v pnpm >/dev/null || echo "lacks pnpm"; perl -e "alarm 10; exec @ARGV" xcrun simctl list runtimes 2>/dev/null | grep -q "^iOS " || echo "lacks an iOS simulator runtime (or simctl didn\'t answer)"';
+  const r = spawnSync(sshBin(), [...MAC_SSH, h, "bash -c " + q(look)], { encoding: "utf8", timeout: 20_000 });
+  const user = /^user (.+)$/m.exec(r.stdout ?? "")?.[1];
+  if (r.status !== 0 && !user) return { configured: true, host: h, reachable: false };
+  return { configured: true, host: h, reachable: true, user, missing: [...r.stdout.matchAll(/^lacks (.+)$/gm)].map((m) => m[1]) };
+}
+/** Why the Mac can't take a job, or "". */
+const macProblem = (m) => !m.configured ? 'no mac set up: "mac" in the machine config (an SSH host), or RINGMASTER_MAC'
+  : !m.reachable ? "the mac doesn't answer" : m.user !== MAC_USER ? `the mac's SSH host logs in as ${m.user}, not ${MAC_USER}, the user its builds run as` : m.missing.length ? `the mac lacks ${m.missing.join(", ")}` : "";
+
+/**
+ * The job on the Mac (T776), for its bash 3.2 (no flock or setsid there, so perl takes the lock and `set -m` makes the
+ * groups): waits for the Mac's own lock, puts the uploaded copy in the project's place, installs, builds, starts the app
+ * and runs the checks. Each step is a process group of its own, stopped whole when it ends, at the limit (exit LIMIT) and
+ * when the laptop goes (stdin, a pipe it holds open, ends); the simulator device is shut down at every end. What fails
+ * before the project's own build, or in the simulator, is exit 75 with no end line: the job didn't run.
+ */
+export function macScript({ ios, cmd, env, token, label, cwdRel = "", shot = false, waitS = 1800, limit = 0, settle = 40, simS = 60, r = repo(), install = CONFIG.heavy?.install }) {
+  const how = install || 'for f in pnpm-lock.yaml package-lock.json */pnpm-lock.yaml */package-lock.json; do [ -f "$f" ] || continue; case "$f" in *pnpm-lock.yaml) i="pnpm install --frozen-lockfile --reporter=silent";; *) i="npm ci --silent";; esac; ( cd "$(dirname "$f")" && $i ) || exit; done';
+  return [
+    `root="$HOME/ringmaster-heavy"; p="$root/"${q(r)}; in="$root/.in-${token}"; dd="$p/dd"; out="$p/out-${token}"; id=${q(ios.bundleId)}`,
+    macSafe,
+    // groups are made with set -m on for just the start of each: left on, bash 3.2 reports every job that ends (disown too)
+    "exec 8<&0 </dev/null",
+    'grp=; timer=; watch=; udid=; app=; held=; ended=',
+    'say() { echo "ringmaster heavy: $*" >&2; }',
+    'end() { [ -z "$1" ] || kill -KILL -- "-$1"; } 2>/dev/null',
+    // TERM first, so what the job runs can tidy up; whatever is left after a moment is killed
+    // the short simctl calls, each run as a step: one that never answers can't outlast the limit or a dropped
+    // link, and the bound ends it where neither can: a job with no limit, and finish's own
+    `simctl() { perl -e 'alarm shift; exec @ARGV or exit 127' ${simS} xcrun simctl "$@"; }`,
+    `finish() { rc=$?; trap '' TERM INT HUP USR1 PIPE; if [ -n "$grp" ]; then kill -TERM -- "-$grp" 2>/dev/null; sleep 0.5; end "$grp"; fi; end "$timer"; end "$watch"`,
+    '  [ -z "$udid" ] || step simctl shutdown "$udid" >/dev/null 2>&1',
+    `  rm -rf "$in"; [ -z "$held" ] || rm -f "$root/who"; [ -z "$ended" ] || echo "${JOB_END_MARK} ${token} rc=$rc" >&2; exit "$rc"; }`,
+    "trap finish EXIT; trap 'ended=; exit 143' TERM INT HUP; trap 'ended=; exit 141' PIPE",
+    `trap 'ended=; exit ${LIMIT}' USR1`,
+    "set -m; { cat <&8 >/dev/null; kill -TERM $$; } >/dev/null 2>&1 9>&- & watch=$!; set +m; disown $watch",
+    // a step runs in the background and is waited for, so a signal is acted on at once
+    'step() { set -m; "$@" 8<&- 9>&- & grp=$!; set +m; wait "$grp"; local rc=$?; end "$grp"; grp=; return "$rc"; }',
+    `lock() { perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or exit 2; exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)'; }`,
+    `exec 9>>"$root/lock"; said=; until lock; do [ -n "$said" ] || say "waiting for the mac: $(cat "$root/who" 2>/dev/null || echo a job)"; said=1; [ "$SECONDS" -lt ${waitS} ] || { say "gave up waiting for the mac"; exit 75; }; sleep 1; done; held=1`,
+    `echo ${q(label)}" since $(date -u +%H:%MZ)" > "$root/who"`,
+    `find "$root" -mindepth 1 -maxdepth 1 -name '.in-*' ! -name ".in-${token}" -mmin +120 -exec rm -rf {} +`,
+    'for f in "$p" "$dd" "$dd/Build"; do [ ! -L "$f" ] || { say "$f is a link, so nothing in it is touched"; exit 75; }; done',
+    `mkdir -p "$p" && find "$p" -mindepth 1 -maxdepth 1 -name 'out-*' -mmin +120 -exec rm -rf {} +`,
+    'rm -rf "$p/tree" "$dd/Build/Products" && mv "$in" "$p/tree" && mkdir "$out" && cd "$p/tree" || { say "couldn\'t set up $p"; exit 75; }',
+    // the project's commands run through job, which alone sets the variables sent along: none can change this script's own
+    // (its own are read first, so what's sent along can't stand in for them either)
+    `job() { export HEAVY_MACHINE=mac HEAVY_OUT="$out" IOS_UDID="$udid" IOS_BUNDLE_ID="$id" IOS_APP="$app"; ${Object.entries(env).map(([k, v]) => `export ${k}=${q(v)}; `).join("")}exec "$@"; }`,
+    // the limit counts the install too: it runs the project's code, with the Mac's one slot held
+    ...(limit > 0 ? [`set -m; { sleep ${limit}; kill -USR1 $$; } >/dev/null 2>&1 8<&- 9>&- & timer=$!; set +m; disown $timer`] : []),
+    `say "installing the dependencies"; step job bash -c ${q(how)} >&2 || { say "the install failed (exit $?)"; exit 75; }`,
+    // the job itself, from here on: its end is told
+    `ended=1; say "building"; step job bash -c ${q(ios.build)} || { rc=$?; say ${q(`the project's build (${ios.build}) failed`)}" (exit $rc)"; exit "$rc"; }`,
+    `step xcodebuild -quiet ${[...ios.where, "-scheme", ios.scheme].map(q).join(" ")} -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd" CODE_SIGNING_ALLOWED=NO build || { rc=$?; say "xcodebuild failed (exit $rc)"; exit "$rc"; }`,
+    'app=; for a in "$dd/Build/Products/Debug-iphonesimulator/"*.app; do [ "$(plutil -extract CFBundleIdentifier raw -o - "$a/Info.plist" 2>/dev/null)" != "$id" ] || app=$a; done',
+    '[ -n "$app" ] || { say "the build made no app with the bundle id $id"; exit 1; }',
+    // the simulator: a device of the project's own, made once
+    "sim() { ended=; say \"$1\"; exit 75; }",
+    `mute() { sim "simctl $1 failed or didn't answer in ${simS} s"; }`,
+    `type=${q(ios.device)}; [ -n "$type" ] || { step simctl list devicetypes > "$p/simctl" || mute "list devicetypes"; type=$(sed -nE 's/^(iPhone [0-9]+ Pro) \\(.*/\\1/p' "$p/simctl" | sort -k2,2n | tail -1); }`,
+    // known by the id written down when it was made, never by its name: it is erased
+    `u=; if [ -f "$p/devices" ]; then step simctl list devices available > "$p/simctl" || mute "list devices"; while read -r d t; do [ "$t" != "$type" ] || ! grep -qF "($d)" "$p/simctl" || u=$d; done < "$p/devices"; fi`,
+    `[ -n "$u" ] || { step simctl create ${q(`ringmaster-${r}`)}" $type" "$type" > "$p/simctl" || mute create; u=$(cat "$p/simctl"); [ -n "$u" ] || sim "couldn't make a simulator device ($type)"; echo "$u $type" >> "$p/devices"; }`,
+    'step simctl shutdown "$u" >/dev/null 2>&1; udid=$u',
+    'step xcrun simctl erase "$udid" && step xcrun simctl bootstatus "$udid" -b >/dev/null || sim "the simulator didn\'t start"',
+    'step xcrun simctl install "$udid" "$app" || { rc=$?; say "the app didn\'t install on the simulator"; exit "$rc"; }',
+    'step xcrun simctl launch "$udid" "$id" > "$p/launched" || { rc=$?; say "the app didn\'t start on the simulator"; exit "$rc"; }',
+    ...(cmd.length
+      ? [`cd ${q("./" + cwdRel)} || exit; say "running the checks"; step job ${cmd.map(q).join(" ")}; exit $?`]
+      // an erased device starts its first app slowly: still black 15 s in, drawn by 30, on the real run (T776)
+      : [`step sleep ${settle}`,
+        // simulator apps are processes of the Mac's own: one gone by now crashed as it started
+        'pid=$(sed -nE "s/.*: ([0-9]+)$/\\1/p" "$p/launched"); [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null || { say "the app closed by itself after it started"; exit 1; }',
+        ...(shot ? ['step xcrun simctl io "$udid" screenshot "$out/launch.png" >/dev/null || sim "the screenshot failed"'] : []),
+        "exit 0"]),
+  ].join("\n");
+}
+
+/** Runs a --kind ios job on the Mac (T776): the tree up, macScript, HEAVY_OUT back. Its exit code, 75 when it couldn't
+ *  start, LIMIT or LOST_PC as on the PC. */
+async function macRun(o, ios, top, endCard, limit = null, snap = contentOf(top)) {
+  const h = macHost(), token = endToken();
+  const opts = [...MAC_SSH, ...linkOpts(spawnSync(sshBin(), ["-G", h], { encoding: "utf8" }).stdout ?? "")];
+  let packed = null;
+  const into = `"$HOME/ringmaster-heavy/.in-${token}"`;
+  const up = await run(sshBin(), [...opts, h, "bash -c " + q(`${macSafe}; mkdir -p ${into} && tar -xf - -C ${into} && cat >/dev/null || { rm -rf ${into}; exit 1; }`)], { stdio: ["pipe", "inherit", "inherit"], onChild: (c) => {
+    const tar = spawn("git", ["archive", "--format=tar", snap.commit], { cwd: top, stdio: ["ignore", "pipe", "inherit"] });
+    packed = new Promise((done) => { tar.once("error", () => done(1)); tar.once("close", (code) => done(code ?? 1)); });
+    c.once("exit", (code) => { if (code !== 0) tar.kill(); });
+    c.stdin.on("error", () => {});
+    tar.stdout.pipe(c.stdin);
+  } });
+  if (stopped) return stopped;
+  if (up !== 0 || await packed !== 0) { notRun("heavy couldn't copy the tree to the Mac"); console.error("ringmaster heavy: couldn't copy the tree to the mac; nothing ran"); return 75; }
+  const names = (process.env.HEAVY_ENV ?? "").split(/[\s,]+/).filter((k) => /^[A-Za-z_]\w*$/.test(k) && !/^(HEAVY_(MACHINE|OUT)|IOS_(UDID|BUNDLE_ID|APP))$/.test(k) && process.env[k] !== undefined);
+  const script = macScript({ ios, cmd: o.cmd, env: Object.fromEntries(names.map((k) => [k, process.env[k]])), token, label: o.label, cwdRel: path.relative(top, process.cwd()), shot: !!o.out,
+    waitS: Number(process.env.HEAVY_WAIT || 1800), limit: limit?.secs ?? 0, settle: Number(process.env.HEAVY_IOS_SETTLE ?? 40), simS: Number(process.env.HEAVY_SIMCTL_WAIT || 60) });
+  const sshLog = path.join(lockDir(), `heavy-ssh-${process.pid}.log`);
+  rm(sshLog);
+  const t0 = mono();
+  let tail = "", endRc = null;
+  const code = await run(sshBin(), [...opts, "-E", sshLog, h, "bash -c " + q(script)], { stdio: ["pipe", "inherit", "pipe"], onMarks: [],
+    onEnd: (t) => { tail = (tail + t).slice(-8192); endRc = pcEnded(tail, token) ?? endRc; } });
+  let said = "";
+  try { said = fs.readFileSync(sshLog, "utf8"); } catch {}
+  rm(sshLog);
+  if (said) process.stderr.write(said);
+  if (stopped) { notRun("heavy was stopped on the laptop while the job ran", true); return stopped; }
+  if (endRc !== code && linkLost(code, said)) {
+    const words = lostWords((mono() - t0) / 1000, "the Mac");
+    console.error(`ringmaster heavy: ${words}: the link dropped, so the job's state there is unknown (it stops itself once the Mac sees the link gone; the next job waits for that). Exit ${LOST_PC}.`);
+    endCard?.("lost", words);
+    notRun(`the link to the Mac dropped (${words})`, true);
+    return LOST_PC;
+  }
+  if (limit && code === LIMIT && endRc === null) {
+    console.error(`ringmaster heavy: stopped at its limit of ${limit.words}. ${LIMIT_HINT} See why it ran long; a longer one: --limit <min>. Exit ${LIMIT}.`);
+    endCard?.("limit", `stopped at its ${minWords(limit.secs)} limit`);
+    notRun(`heavy stopped it at its limit of ${limit.words}`, true);
+  } else if (endRc === code) ranTo(code, "mac");
+  else notRun(`the Mac side ended (exit ${code}) before the job did: a step before the build failed, or the simulator did`, true);
+  if (o.out) {
+    const local = process.env.HEAVY_OUT_LOCAL || path.resolve(o.out);
+    fs.mkdirSync(local, { recursive: true });
+    const back = code === 75 && !outcome.ran ? 0 : await run(process.env.HEAVY_RSYNC || "rsync", ["-a", "--safe-links", "-e", [sshBin(), ...opts].map(q).join(" "), `${h}:ringmaster-heavy/${repo()}/out-${token}/`, local + "/"]);
+    outcome.filesReturned = back === 0 && !(code === 75 && !outcome.ran);
+    if (back !== 0) console.error(`ringmaster heavy: couldn't bring back ${o.out} from the mac`);
+  }
+  return code;
+}
+
 async function main() {
   let o;
   // HEAVY_RESULT (T530): written at every exit; an old one never stands for this run
@@ -2079,16 +2249,23 @@ async function main() {
   if (shut) { notRun(`heavy refused the job: ${shut}`); console.error(`ringmaster heavy: ${shut}`); process.exit(2); }
   // --later (T516): queued for a waiter of its own, which runs it on an empty PC and posts its numbers on the card's thread
   if (o.later) { notRun("queued to run later (--later)"); const { queueLater } = await import("./bench-later.mjs"); process.exit(await queueLater(o, top)); }
-  const pc = o.on === "laptop" ? { configured: false } : probePc();
-  if (o.on !== "laptop") { try { if (notePc(pc)) console.error("ringmaster heavy: the pc is set up but not answering; the board says so"); } catch (e) { console.error(`ringmaster heavy: couldn't note the pc's state: ${e.message}`); } }
-  const c = choose(o, pc);
+  let ios = null;
+  if (o.on === "mac") {
+    ios = iosConfig();
+    if (ios.error) { notRun(`heavy refused the job: ${ios.error}`); console.error(`ringmaster heavy: ${ios.error}`); process.exit(2); }
+    const no = !top ? "asked for the mac, but this isn't a git checkout" : macProblem(probeMac());
+    if (no) { notRun(`the Mac didn't take it: ${no}`); console.error(`ringmaster heavy: ${no}; nothing ran`); process.exit(75); }
+  }
+  const pc = o.on === "laptop" || ios ? { configured: false } : probePc();
+  if (o.on !== "laptop" && !ios) { try { if (notePc(pc)) console.error("ringmaster heavy: the pc is set up but not answering; the board says so"); } catch (e) { console.error(`ringmaster heavy: couldn't note the pc's state: ${e.message}`); } }
+  const c = ios ? { machine: "mac", reason: "asked, ios" } : choose(o, pc);
   if (c.error) {
     notRun(`the PC didn't take it: ${c.error}`);
     if (process.env.HEAVY_LATER && pc.configured && !pc.reachable) outcome.pcDown = true;
     console.error(`ringmaster heavy: ${c.error}`); process.exit(75);
   }
   // on the PC only --out comes back: take it from CAPDIR or a ~/.cache/pm-out path, and refuse a capture with none
-  if (!o.out) o.out = impliedOut(o.cmd);
+  if (!o.out && !ios) o.out = impliedOut(o.cmd);
   if (c.machine === "pc" && !o.out && o.kind === "capture") {
     notRun("heavy refused the job: a capture on the pc needs --out");
     console.error("ringmaster heavy: a capture on the pc needs --out <dir> (or CAPDIR): only that folder comes back to the laptop. Add it, or --on laptop.");
@@ -2146,8 +2323,8 @@ async function main() {
     console.log(`on ${got.machine}: ${got.machine === c.machine ? c.reason : "pc busy" + (o.kind ? `, ${o.kind}` : "")}`);
     if (got.machine === "pc" && !o.out) console.error("ringmaster heavy: no --out, so only the output and exit code come back; files the job writes stay on the pc");
     // its limit on the PC (T360), from this project's past runs, said once so a member knows before it bites
-    limit = got.machine === "pc" ? limitFor(pastRuns(), { label: o.label, kind: o.kind, cmd: o.cmd.join(" ") }, o.limit) : null;
-    if (got.machine === "pc") console.error(limit ? `ringmaster heavy: limit ${limit.words} (--limit <min> or --limit none to change it)` : "ringmaster heavy: no limit (--limit none)");
+    limit = got.machine !== "laptop" ? limitFor(pastRuns(), { label: o.label, kind: o.kind, cmd: o.cmd.join(" "), machine: got.machine }, o.limit) : null;
+    if (got.machine !== "laptop") console.error(limit ? `ringmaster heavy: limit ${limit.words} (--limit <min> or --limit none to change it)` : "ringmaster heavy: no limit (--limit none)");
     const hush = got.machine === "pc" ? silentLimit(o.kind, o.limit) : null;
     if (hush) console.error(`ringmaster heavy: stopped too if it prints nothing for ${hush.words}, so let its output through (no \`| tail\`, no log file)`);
     if (!handlers) { for (const sig of Object.keys(STOP_CODES)) process.on(sig, () => stopRunning(sig)); handlers = true; }
@@ -2159,7 +2336,8 @@ async function main() {
     try { if (top) snap = contentOf(top); } catch {}
     outcome = null;
     try {
-      code = c.machine === "pc" ? await runPc(o, pc, top, got.slot, endCard, limit, snap ?? undefined) : await laptopRun(o, top);
+      code = c.machine === "pc" ? await runPc(o, pc, top, got.slot, endCard, limit, snap ?? undefined)
+        : c.machine === "mac" ? await macRun(o, ios, top, endCard, limit, snap ?? undefined) : await laptopRun(o, top);
       if (stopped) {
         code = stopped;
         if (outcome?.ran !== false) notRun("heavy was stopped while the job ran", outcome?.taken === true);

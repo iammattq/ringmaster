@@ -230,9 +230,8 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const studyNeedsWork = (name: string, text: string, images: string[] = []) => outcome({ kind: 'study-needs-work', name, text, ...(images.length ? { images } : {}) });
   const studyGo = (name: string, text = '') => outcome({ kind: 'study-go', name, ...(text.trim() ? { text: text.trim() } : {}) });
   const studyDrop = (name: string, text: string) => outcome({ kind: 'study-drop', name, text });
-  // a brainstorm's conclusion (T406 step 2): the designer's own response marked as the pick, and Close with conclusion
-  // (the line to decided.md, the brainstorm into the archive, closed); shown at once, as the server will have it
-  const pickConclusion = (id: string, from: string) => outcome({ kind: 'brainstorm-pick', id, from });
+  // Close with conclusion on a brainstorm (T406 step 2): the line to decided.md, the brainstorm into the archive,
+  // closed; shown at once, as the server will have it
   const closeBrainstorm = (id: string, text: string) => outcome({ kind: 'brainstorm-close', id, text });
   // Start a job → Fable review on a brainstorm (T507), and Raise its job limit from the refusal: the server's state shows them
   const startReview = (id: string) => act({ kind: 'brainstorm-review', id });
@@ -253,6 +252,11 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const talkOnNote = (id: string, text: string, images: string[] = []) => act({ kind: 'idea-pickup', id, ...(text ? { text } : {}), ...(images.length ? { images } : {}) });
   /** An answer's Park:, Drop: or Decided: option pressed (T858): done at once, with its words, and never twice. */
   const settleIdea = (id: string, on: string, option: string) => outcome({ kind: 'idea-option', id, on, option });
+  /** Keep a line of an idea's chat, or take one off (T864, T870): shown at once; what comes back is the board's refusal,
+   *  if it had one. */
+  const keepLine = (id: string, line: { on: string; by: 'you' | 'answer'; text: string; note?: string }) => keeping({ kind: 'idea-keep', id, ...line });
+  const unkeepLine = (id: string, line: string) => keeping({ kind: 'idea-unkeep', id, line });
+  const keeping = (a: BoardAction) => tell(a, s => (applyTo(s, a) as { state?: BoardState }).state ?? s);
   /** New task (T251, T408, T414): straight to Queued's New, numbered; never in Ideas. */
   const addTask = (text: string, images: string[] = [], pick?: { agent?: 'claude' | 'agy' | 'codex'; model?: string; effort?: Effort }) => act({
     kind: 'task',
@@ -318,5 +322,5 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   /** What the designer does with a feedback report (T820): how it went, with the board's own words when it is refused. */
   const feedback = (id: string, how: FeedbackAct, text?: string) => tell({ kind: 'feedback', id, act: how, ...(text ? { text } : {}) });
 
-  return { feedback, failed, setFailed, parkIdea, pickUpIdea, talkOnNote, settleIdea, items, slots, todo, queued, fresh, ready, waiting, theirs, working, allQuestions, studies, studiesArchived, studiesDecided, studyNeedsWork, studyGo, studyDrop, pickConclusion, closeBrainstorm, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, answer, answerAll, dialog };
+  return { feedback, failed, setFailed, parkIdea, pickUpIdea, talkOnNote, settleIdea, keepLine, unkeepLine, items, slots, todo, queued, fresh, ready, waiting, theirs, working, allQuestions, studies, studiesArchived, studiesDecided, studyNeedsWork, studyGo, studyDrop, closeBrainstorm, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, answer, answerAll, dialog };
 }

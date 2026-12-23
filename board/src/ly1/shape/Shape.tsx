@@ -1,21 +1,23 @@
 // The board's shape (T506 step two; T541 made it the board, with no switch). T535 was the frame;
-// T537 is the shell: the bar's tabs (Board and Metrics, T653; T634 had left Metrics alone there), the grid, the wipe between the views, the Ideas list
+// T537 is the shell: the bar's tabs (Product, Knowledge and Metrics, T871), the grid, the wipe between the views, the Ideas list
 // (IdeasList.tsx) and the phone's switch and columns. T866: Idea view is two panels, the list and the chat; the track is a
 // panel opened from the chat's head ("This idea", Track.tsx). It opens on a new idea's box, whatever waits.
 //
-// T838: the views read "Knowledge and Ideas" and "Build and Deploy" on screen; here they keep the names Features (or Idea)
+// The views read "Ideas" (T871) and "Build and Deploy" on screen, both under Product; here they keep the names Features (or Idea)
 // and Project, as the address keeps `idea` and `project`.
-// Desktop: the bar (Board | Metrics), the switch Features | Project (T634: the phone's, in a row of its own), then one grid:
+// Desktop: the bar (Product | Knowledge | Metrics), the switch Features | Project (T634: the phone's, in a row of its own), then one grid:
 // the Ideas list (Features view alone, its width the designer's: IdeasEdge, ideaColumns.tsx) and beside it the idea's
 // chat, or the kanban at the full width (Project). In Idea view the panes share one height, measured: the window less the
 // header, switch and paddings (--rm-pane-h, shell.css); each scrolls inside itself.
-// Phone: the bar as today's (menu, project, usage, bell; Board and Metrics are rows in the menu), then the
+// Phone: the bar as today's (menu, project, usage, bell; Product, Knowledge and Metrics are rows in the menu), then the
 // switch Idea | Project (levain's compact Tabs, T838) right above the column pills, the two pinned together under the bar,
 // and levain's ColumnStrip: Ideas and Chat (Idea) or the kanban's four (Project), one useColumnScroll each, so
 // each view keeps its column and each column its scroll.
 // The wipe is ProjectWipe's, three deep: a project switch (everything under the bar, Board's), a switch to or from
-// Metrics (the same box), and Features <-> Project (the grid below the switch).
+// Knowledge or Metrics (the same box), and Features <-> Project (the grid below the switch).
 // T820: In-market (InMarket.tsx) is the switch's third view, on a board whose state has `feedback`; it wipes as the other two.
+// T871: Knowledge (Knowledge.tsx) is a page of its own, as Metrics is, with no switch. The document open in it is held here,
+// so it is still open, where you were in it, when you come back.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { motion as motionFor } from '@levain/tokens';
@@ -28,10 +30,11 @@ import { Guard } from '../../boundary';
 import { Flow } from '../../flow/Flow';
 import type { FlowPm } from '../../flow/PmStop';
 import { InMarket } from '../../InMarket';
+import { Knowledge } from '../../Knowledge';
 import { Metrics } from '../../metrics/Metrics';
 import { Column, ColumnGlyph, Count, pill, type ColumnSpec } from '../columns';
 import { useColumnScroll } from '../columnScroll';
-import { viewOf, viewTitle, VIEW_NAMES } from '../pageTitle';
+import { PRODUCT, viewOf, viewTitle, VIEW_NAMES } from '../pageTitle';
 import { PhoneBrand, PhoneMenu, Spot, useSpot } from '../PhoneMenu';
 import { ProjectWipe, useViewWipe, type Box, type useProjectWipe } from '../ProjectWipe';
 import { UsageButton } from '../UsageButton';
@@ -40,7 +43,7 @@ import { ShapeContext, type ShapeValue, type ShapeView, type Started } from './c
 import { draftId } from './IdeaChat';
 import { CHAT, IdeasEdge, ideaColumns, ideasTrack, useIdeasWidth } from './ideaColumns';
 import { kanbanColumns } from './Kanban';
-import { ThisIdea } from './Track';
+import { ThisIdea } from './IdeaSide';
 import './shell.css';
 
 export { ShapeContext, useShapeContext } from './context';
@@ -79,31 +82,25 @@ export const PANE_MIN = 480;
  *  page's bottom padding, never under PANE_MIN. `top`: the grid's top edge with the page scrolled to its start. */
 export const paneHeight = (windowH: number, top: number, pad: number) => Math.max(PANE_MIN, Math.floor(windowH - top - pad));
 
-/** The view the board was last on (Features, Project or In-market): where Board goes back to from Metrics (T653). An address that
- *  opens on Metrics goes back to Project, the board's own first view. */
+/** A page of its own at the top (T871), beside Product's views: it has no switch, and the whole page wipes to and from it. */
+export const wholePage = (v: ShapeView): v is 'knowledge' | 'metrics' => v === 'knowledge' || v === 'metrics';
+/** The view Product was last on (Features, Project or In-market): where it goes back to from Knowledge or Metrics (T653). An
+ *  address that opens on one of those goes back to Project, the board's own first view. */
 export function useLastBoardView(view: ShapeView): BoardView {
-  const last = useRef<BoardView>(view === 'metrics' ? 'project' : view);
-  if (view !== 'metrics') last.current = view;
+  const last = useRef<BoardView>(wholePage(view) ? 'project' : view);
+  if (!wholePage(view)) last.current = view;
   return last.current;
 }
-export type BoardView = Exclude<ShapeView, 'metrics'>;
+export type BoardView = Exclude<ShapeView, 'knowledge' | 'metrics'>;
 
-const TAB = 'relative inline-flex h-full items-center pt-px text-[12px]! leading-[20px]! font-medium! ';
-/** The desktop bar's two tabs (T653): Board, lit while Features or Project shows, back to the last of them; Metrics, lit
- *  on Metrics. Today's tab look (T634's Metrics tab): the lit one in the default text with the link-coloured underline. */
+/** The desktop bar's three (T653, T871): Product, lit while one of its views shows, back to the last of them; Knowledge and
+ *  Metrics, each lit on its own. levain's quiet Tabs (T860): words alone, so they don't compete with Product's own switch. */
 export function BarTabs({ view, last, setView }: { view: ShapeView; last: BoardView; setView: (v: ShapeView) => void }) {
-  const tab = (on: boolean, name: string, go: () => void, mark: string) => (
-    <button type="button" aria-current={on ? 'page' : undefined} onClick={go} {...{ [mark]: '' }}
-      className={TAB + (on ? 'text-[var(--color-text-default)]' : 'text-[var(--color-text-faint)] hover:text-[var(--color-text-default)]')}>
-      {name}
-      {on && <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-[var(--color-text-link)]" />}
-    </button>
-  );
   return (
-    <nav aria-label="Views" className="flex h-full items-center gap-lg">
-      {tab(view !== 'metrics', 'Board', () => setView(last), 'data-board-tab')}
-      {tab(view === 'metrics', VIEW_NAMES.metrics, () => setView('metrics'), 'data-metrics-tab')}
-    </nav>
+    <div data-top-tabs="" className="flex shrink-0">
+      <Tabs label="Views" variant="text" value={wholePage(view) ? view : 'product'} onChange={v => setView(v === 'product' ? last : v as ShapeView)}
+        tabs={[{ value: 'product', label: PRODUCT }, { value: 'knowledge', label: VIEW_NAMES.knowledge }, { value: 'metrics', label: VIEW_NAMES.metrics }]} />
+    </div>
   );
 }
 
@@ -164,16 +161,19 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   const vw = useViewWipe(view, wipe.phase !== 'idle');
   const shown = vw.shown;
   const mapping = shown === 'project' && flow;
-  // a wipe to or from Metrics is everything under the bar's; Idea <-> Project is the panes' alone. Held for the whole
+  // a wipe to or from Knowledge or Metrics is everything under the bar's; Idea <-> Project is the panes' alone. Held for the whole
   // wipe, so a wipe-out over the page isn't answered by a wipe-in over the panes
   const page = useRef(false);
   if (vw.phase === 'idle') page.current = false;
-  else if (shown === 'metrics' || view === 'metrics') page.current = true;
+  else if (wholePage(shown) || wholePage(view)) page.current = true;
   // the idea picked: its row, the address's ?idea, For you. None (T866): the chat is a new idea's, as it opens and as New asks
   const [picked, setPicked] = useState<string | null>(() => new URLSearchParams(location.search).get('idea') || null);
   // the phone's column in view, one for each view: Idea opens on Chat (D-T853phone), Project on Queued (D-T268start)
   const [ideaAt, setIdeaAt] = useState(CHAT), [projectAt, setProjectAt] = useState('Queued');
   const [menu, setMenu] = useState(false);
+  // Knowledge's open document, and how far down it you were (T871)
+  const [doc, setDoc] = useState<string | null>(null), docAt = useRef(0);
+  const openDoc = (slug: string | null) => { docAt.current = 0; setDoc(slug); };
   // the desktop's Features list: its width, the designer's (dragged or keyed on its edge), kept in this browser
   const [ideasW, setIdeasW] = useIdeasWidth();
   // the bar's usage ring and bell, rendered once and moved into the menu while it's open (T237: Spot, PhoneMenu.tsx)
@@ -184,7 +184,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   const [started, setStarted] = useState<Started | null>(null);
   // another project's board, drawn by the same Shape: its own box, never the last one's idea (T866)
   const [project, setProject] = useState(state.project.name);
-  if (project !== state.project.name) { setProject(state.project.name); setPicked(null); setIdeaAt(CHAT); setAbout(false); setNewAsked(0); }
+  if (project !== state.project.name) { setProject(state.project.name); setPicked(null); setIdeaAt(CHAT); setAbout(false); setNewAsked(0); setDoc(null); }
   const bar = useRef<HTMLElement>(null), grid = useRef<HTMLElement>(null), panes = useRef<HTMLDivElement>(null), switchRow = useRef<HTMLDivElement>(null);
   // the phone: one keeper per view, so each view comes back on its column, each column at its place; Chat lands at its
   // end the first time (its newest message)
@@ -209,7 +209,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
     if (switchRow.current) seen.observe(switchRow.current);
     window.addEventListener('resize', set);
     return () => { seen.disconnect(); window.removeEventListener('resize', set); };
-  }, [narrow, shown === 'metrics', mapping]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [narrow, shown, mapping]);
 
   const value: ShapeValue = {
     state, m, idea, view, setView, fresh, chatSeen: shown === 'idea' && (!narrow || ideaAt === CHAT), about, setAbout, newAsked,
@@ -263,12 +263,12 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   };
   // Features | Project, levain's compact Tabs (T838). The phone's: right above the pills and pinned with them. The desktop's
   // (T634): a row
-  // below the header, not pinned. Not on Metrics (T653): the way back is Board, the bar's tab or the menu's row.
+  // below the header, not pinned. Not on Knowledge or Metrics (T653): the way back is Product, the bar's tab or the menu's row.
   // On Build and Deploy, Kanban | Flow at the row's right end (T845)
   const marketTab = state.feedback ? [{ value: 'market', label: <MarketTab held={state.feedback.held} fresh={state.feedback.new} icon={narrow} lit={view === 'market'} /> }] : [];
   const viewSwitch = (
     <div ref={switchRow} data-view-switch="" className={narrow ? 'rm-switch sticky top-[calc(var(--rm-top)+var(--rm-bar))] z-[26] flex items-center bg-[var(--color-surface-canvas)] px-sm' : 'flex items-center px-lg pt-md'}>
-      <Tabs label="View" size="compact" value={view === 'metrics' ? '' : view} onChange={v => setView(v as ShapeView)}
+      <Tabs label="View" size="compact" value={wholePage(view) ? '' : view} onChange={v => setView(v as ShapeView)}
         tabs={[{ value: 'idea', label: VIEW_NAMES.idea }, { value: 'project', label: VIEW_NAMES.project }, ...marketTab]} />
       {shown === 'project' && <FlowTabs flow={mapping} onToggle={toggleFlow} />}
     </div>
@@ -287,7 +287,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
           <>
             <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-30 h-[var(--rm-top)] bg-[var(--color-surface-canvas)]" />
             {/* the phone's bar: menu, the project, the usage ring and the bell. No view switch in it
-                (the designer, 2026-12-06): it is above the pills. Board and Metrics are rows in the menu */}
+                (the designer, 2026-12-06): it is above the pills. Product, Knowledge and Metrics are rows in the menu */}
             <header ref={bar} className="sticky top-0 z-30 shrink-0 bg-[var(--color-surface-canvas)] pt-[var(--rm-top)]">
               <div className="flex h-[var(--rm-bar)] items-center gap-2xs px-sm">
                 <PhoneBrand picker={picker} menuOpen={menu} onMenu={() => setMenu(o => !o)} />
@@ -297,7 +297,8 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
               </div>
               <PhoneMenu open={menu} onClose={() => setMenu(false)} under={bar} release={state.release} projects={state.projects} current={heading}
                 usage={<Spot el={usageSpot} />} bell={<Spot el={bellSpot} />} themeButton={themeButton}
-                onBoard={() => { setView(last); setMenu(false); }} onMarket={state.feedback && (() => { setView('market'); setMenu(false); })} onMetrics={() => { setView('metrics'); setMenu(false); }} />
+                onBoard={() => { setView(last); setMenu(false); }} onMarket={state.feedback && (() => { setView('market'); setMenu(false); })}
+                onKnowledge={() => { setView('knowledge'); setMenu(false); }} onMetrics={() => { setView('metrics'); setMenu(false); }} />
             </header>
           </>
         ) : (
@@ -315,6 +316,10 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
           <ProjectWipe phase={page.current ? vw.phase : 'idle'} ended={vw.ended} bar={() => bar.current} className="flex flex-1 flex-col">
             {shown === 'metrics' ? (
               <main className={narrow ? 'fab-room px-sm pb-lg pt-xs' : 'px-lg py-md'}><div className="mx-auto max-w-5xl">{metrics}</div></main>
+            ) : shown === 'knowledge' ? (
+              <main ref={grid} className={'fab-room pb-lg ' + (narrow ? 'px-sm pt-xs' : 'rm-shell px-lg pt-md')} data-shell={shown}>
+                <Guard where={VIEW_NAMES.knowledge} reset={state}><Knowledge key={state.project.name} project={state.project.name} phone={narrow} doc={doc} onDoc={openDoc} at={docAt} /></Guard>
+              </main>
             ) : (
               <>
                 {hidden}
